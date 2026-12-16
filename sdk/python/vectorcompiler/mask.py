@@ -130,7 +130,7 @@ def apply_mask_to_logits(logits: Any, mask: list[bool], fill_value: float = -1e9
         mx_mask = mx.array(mask)
         return mx.where(mx_mask, logits, mx.array(fill_value, dtype=logits.dtype))
     if mod.startswith("torch"):
-        import torch  # type: ignore[import-not-found]
+        import torch
 
         m_t = torch.tensor(mask, dtype=torch.bool, device=logits.device)
         return logits.masked_fill(~m_t, fill_value)

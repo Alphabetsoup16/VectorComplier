@@ -23,6 +23,10 @@ check_untyped_defs = true
 no_implicit_optional = true
 strict_equality = true
 
+[[tool.mypy.overrides]]
+module = ["numpy", "mlx", "mlx.*", "torch"]
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 testpaths = ["sdk/python/tests"]
 addopts = "-q"
