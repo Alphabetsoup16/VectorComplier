@@ -15,7 +15,7 @@ use egg::{
 use vc_ir::tokens::{decode_tokens, encode_module, I32_CONST_TABLE};
 use vc_ir::{validate_module, Func, Instr, Module, ValType, PROGRAM_IR_VERSION};
 
-/// Local parameter reference (`local_get`) distinct from `i32` literals in `egg` patterns.
+/// Local parameter reference (`local_get`) distinct from integer literals in `egg` patterns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct LocalVar(pub u32);
 
@@ -35,8 +35,48 @@ impl FromStr for LocalVar {
     }
 }
 
+/// Signed 64-bit literal (`<i64>L`) distinct from `i32` literals in `egg` patterns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct I64Lit(pub i64);
+
+impl fmt::Display for I64Lit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}L", self.0)
+    }
+}
+
+impl FromStr for I64Lit {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let rest = s.strip_suffix('L').ok_or(())?;
+        let val = rest.parse::<i64>().map_err(|_| ())?;
+        Ok(I64Lit(val))
+    }
+}
+
+/// Bit-exact IEEE-754 `f32` literal (`f32:<u32bits>`) for `egg`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct F32BitsLit(pub u32);
+
+impl fmt::Display for F32BitsLit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "f32:{}", self.0)
+    }
+}
+
+impl FromStr for F32BitsLit {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let rest = s.strip_prefix("f32:").ok_or(())?;
+        let bits = rest.parse::<u32>().map_err(|_| ())?;
+        Ok(F32BitsLit(bits))
+    }
+}
+
 egg::define_language! {
-    /// Algebraic S-expression view of stack-based `i32` Program IR expressions.
+    /// Algebraic S-expression view of stack-based `i32`, `i64`, and `f32` Program IR expressions.
     pub enum IrLang {
         "+" = Add([Id; 2]),
         "-" = Sub([Id; 2]),
@@ -50,9 +90,30 @@ egg::define_language! {
         "eqz" = Eqz([Id; 1]),
         "<s" = LtS([Id; 2]),
         ">s" = GtS([Id; 2]),
+        // 64-bit integer operations
+        "+64" = Add64([Id; 2]),
+        "-64" = Sub64([Id; 2]),
+        "*64" = Mul64([Id; 2]),
+        "&64" = And64([Id; 2]),
+        "|64" = Or64([Id; 2]),
+        "^64" = Xor64([Id; 2]),
+        "==64" = Eq64([Id; 2]),
+        "<s64" = LtS64([Id; 2]),
+        "ext32s" = ExtendI32S([Id; 1]),
+        "wrap64" = WrapI64([Id; 1]),
+        // 32-bit float operations
+        "+f" = FAdd([Id; 2]),
+        "-f" = FSub([Id; 2]),
+        "*f" = FMul([Id; 2]),
+        "/f" = FDiv([Id; 2]),
+        ">f" = FGt([Id; 2]),
+        "i2f" = F32FromI32([Id; 1]),
+        "f2i" = I32FromF32([Id; 1]),
         // Argument order matches Wasm stack order: [val_true, val_false, cond].
         "select" = Select([Id; 3]),
         Num(i32),
+        Num64(I64Lit),
+        NumF32(F32BitsLit),
         Var(LocalVar),
         Call(Symbol, Vec<Id>),
     }
@@ -66,40 +127,94 @@ fn parse_import_symbol(sym: Symbol) -> Option<u32> {
     sym.as_str().strip_prefix("@imp")?.parse::<u32>().ok()
 }
 
-/// Exact two's-complement `i32` constant folding e-class analysis.
+/// Exact scalar constant value used by e-class constant folding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ConstVal {
+    I32(i32),
+    I64(i64),
+    F32Bits(u32),
+}
+
+/// Exact two's-complement `i32` / `i64` / `f32` constant folding e-class analysis.
 #[derive(Default, Clone)]
 pub struct IrConstFold;
 
 impl Analysis<IrLang> for IrConstFold {
-    type Data = Option<i32>;
+    type Data = Option<ConstVal>;
 
     fn merge(&mut self, to: &mut Self::Data, from: Self::Data) -> DidMerge {
         egg::merge_max(to, from)
     }
 
     fn make(egraph: &mut EGraph<IrLang, Self>, enode: &IrLang) -> Self::Data {
-        let c = |id: &Id| egraph[*id].data;
+        let c32 = |id: &Id| match egraph[*id].data? {
+            ConstVal::I32(v) => Some(v),
+            _ => None,
+        };
+        let c64 = |id: &Id| match egraph[*id].data? {
+            ConstVal::I64(v) => Some(v),
+            _ => None,
+        };
+        let cf32 = |id: &Id| match egraph[*id].data? {
+            ConstVal::F32Bits(b) => Some(f32::from_bits(b)),
+            _ => None,
+        };
         match enode {
-            IrLang::Num(v) => Some(*v),
+            IrLang::Num(v) => Some(ConstVal::I32(*v)),
+            IrLang::Num64(I64Lit(v)) => Some(ConstVal::I64(*v)),
+            IrLang::NumF32(F32BitsLit(b)) => Some(ConstVal::F32Bits(*b)),
             IrLang::Var(_) | IrLang::Call(_, _) => None,
-            IrLang::Add([a, b]) => Some(c(a)?.wrapping_add(c(b)?)),
-            IrLang::Sub([a, b]) => Some(c(a)?.wrapping_sub(c(b)?)),
-            IrLang::Mul([a, b]) => Some(c(a)?.wrapping_mul(c(b)?)),
-            IrLang::And([a, b]) => Some(c(a)? & c(b)?),
-            IrLang::Or([a, b]) => Some(c(a)? | c(b)?),
-            IrLang::Xor([a, b]) => Some(c(a)? ^ c(b)?),
-            IrLang::Shl([a, b]) => Some(c(a)?.wrapping_shl(c(b)? as u32)),
-            IrLang::ShrS([a, b]) => Some(c(a)?.wrapping_shr(c(b)? as u32)),
-            IrLang::Eq([a, b]) => Some(i32::from(c(a)? == c(b)?)),
-            IrLang::Eqz([a]) => Some(i32::from(c(a)? == 0)),
-            IrLang::LtS([a, b]) => Some(i32::from(c(a)? < c(b)?)),
-            IrLang::GtS([a, b]) => Some(i32::from(c(a)? > c(b)?)),
+            IrLang::Add([a, b]) => Some(ConstVal::I32(c32(a)?.wrapping_add(c32(b)?))),
+            IrLang::Sub([a, b]) => Some(ConstVal::I32(c32(a)?.wrapping_sub(c32(b)?))),
+            IrLang::Mul([a, b]) => Some(ConstVal::I32(c32(a)?.wrapping_mul(c32(b)?))),
+            IrLang::And([a, b]) => Some(ConstVal::I32(c32(a)? & c32(b)?)),
+            IrLang::Or([a, b]) => Some(ConstVal::I32(c32(a)? | c32(b)?)),
+            IrLang::Xor([a, b]) => Some(ConstVal::I32(c32(a)? ^ c32(b)?)),
+            IrLang::Shl([a, b]) => Some(ConstVal::I32(c32(a)?.wrapping_shl(c32(b)? as u32))),
+            IrLang::ShrS([a, b]) => Some(ConstVal::I32(c32(a)?.wrapping_shr(c32(b)? as u32))),
+            IrLang::Eq([a, b]) => Some(ConstVal::I32(i32::from(c32(a)? == c32(b)?))),
+            IrLang::Eqz([a]) => Some(ConstVal::I32(i32::from(c32(a)? == 0))),
+            IrLang::LtS([a, b]) => Some(ConstVal::I32(i32::from(c32(a)? < c32(b)?))),
+            IrLang::GtS([a, b]) => Some(ConstVal::I32(i32::from(c32(a)? > c32(b)?))),
+            IrLang::Add64([a, b]) => Some(ConstVal::I64(c64(a)?.wrapping_add(c64(b)?))),
+            IrLang::Sub64([a, b]) => Some(ConstVal::I64(c64(a)?.wrapping_sub(c64(b)?))),
+            IrLang::Mul64([a, b]) => Some(ConstVal::I64(c64(a)?.wrapping_mul(c64(b)?))),
+            IrLang::And64([a, b]) => Some(ConstVal::I64(c64(a)? & c64(b)?)),
+            IrLang::Or64([a, b]) => Some(ConstVal::I64(c64(a)? | c64(b)?)),
+            IrLang::Xor64([a, b]) => Some(ConstVal::I64(c64(a)? ^ c64(b)?)),
+            IrLang::Eq64([a, b]) => Some(ConstVal::I32(i32::from(c64(a)? == c64(b)?))),
+            IrLang::LtS64([a, b]) => Some(ConstVal::I32(i32::from(c64(a)? < c64(b)?))),
+            IrLang::ExtendI32S([a]) => Some(ConstVal::I64(i64::from(c32(a)?))),
+            IrLang::WrapI64([a]) => Some(ConstVal::I32(c64(a)? as i32)),
+            IrLang::FAdd([a, b]) => {
+                let res = cf32(a)? + cf32(b)?;
+                (!res.is_nan()).then(|| ConstVal::F32Bits(res.to_bits()))
+            }
+            IrLang::FSub([a, b]) => {
+                let res = cf32(a)? - cf32(b)?;
+                (!res.is_nan()).then(|| ConstVal::F32Bits(res.to_bits()))
+            }
+            IrLang::FMul([a, b]) => {
+                let res = cf32(a)? * cf32(b)?;
+                (!res.is_nan()).then(|| ConstVal::F32Bits(res.to_bits()))
+            }
+            IrLang::FDiv([a, b]) => {
+                let res = cf32(a)? / cf32(b)?;
+                (!res.is_nan()).then(|| ConstVal::F32Bits(res.to_bits()))
+            }
+            IrLang::FGt([a, b]) => Some(ConstVal::I32(i32::from(cf32(a)? > cf32(b)?))),
+            IrLang::F32FromI32([a]) => Some(ConstVal::F32Bits((c32(a)? as f32).to_bits())),
+            IrLang::I32FromF32([a]) => {
+                let x = cf32(a)?;
+                (x.is_finite() && (-2147483648.0..2147483648.0).contains(&x))
+                    .then_some(ConstVal::I32(x as i32))
+            }
             IrLang::Select([v1, v2, cond]) => {
-                let cond_v = c(cond)?;
+                let cond_v = c32(cond)?;
                 if cond_v != 0 {
-                    c(v1)
+                    egraph[*v1].data
                 } else {
-                    c(v2)
+                    egraph[*v2].data
                 }
             }
         }
@@ -107,7 +222,11 @@ impl Analysis<IrLang> for IrConstFold {
 
     fn modify(egraph: &mut EGraph<IrLang, Self>, id: Id) {
         if let Some(val) = egraph[id].data {
-            let added = egraph.add(IrLang::Num(val));
+            let added = match val {
+                ConstVal::I32(v) => egraph.add(IrLang::Num(v)),
+                ConstVal::I64(v) => egraph.add(IrLang::Num64(I64Lit(v))),
+                ConstVal::F32Bits(b) => egraph.add(IrLang::NumF32(F32BitsLit(b))),
+            };
             egraph.union(id, added);
         }
     }
@@ -228,6 +347,41 @@ pub fn ir_rewrite_rules() -> Vec<Rewrite<IrLang, IrConstFold>> {
         rewrite!("select-zero"; "(select ?a ?b 0)" => "?b"),
         rewrite!("select-one"; "(select ?a ?b 1)" => "?a"),
         rewrite!("select-eqz"; "(select ?a ?b (eqz ?c))" => "(select ?b ?a ?c)"),
+        // 64-bit wrapping arithmetic, bitwise & Hacker's Delight identities
+        rewrite!("add64-comm"; "(+64 ?a ?b)" => "(+64 ?b ?a)"),
+        rewrite!("mul64-comm"; "(*64 ?a ?b)" => "(*64 ?b ?a)"),
+        rewrite!("and64-comm"; "(&64 ?a ?b)" => "(&64 ?b ?a)"),
+        rewrite!("or64-comm"; "(|64 ?a ?b)" => "(|64 ?b ?a)"),
+        rewrite!("xor64-comm"; "(^64 ?a ?b)" => "(^64 ?b ?a)"),
+        rewrite!("eq64-comm"; "(==64 ?a ?b)" => "(==64 ?b ?a)"),
+        rewrite!("add64-zero"; "(+64 ?a 0L)" => "?a"),
+        rewrite!("sub64-zero"; "(-64 ?a 0L)" => "?a"),
+        rewrite!("sub64-self"; "(-64 ?a ?a)" => "0L"),
+        rewrite!("dbl-neg64"; "(-64 0L (-64 0L ?a))" => "?a"),
+        rewrite!("add64-sub-cancel"; "(+64 (-64 ?a ?b) ?b)" => "?a"),
+        rewrite!("sub64-add-cancel"; "(-64 (+64 ?a ?b) ?b)" => "?a"),
+        rewrite!("mul64-zero"; "(*64 ?a 0L)" => "0L"),
+        rewrite!("mul64-one"; "(*64 ?a 1L)" => "?a"),
+        rewrite!("mul64-neg1"; "(*64 ?a -1L)" => "(-64 0L ?a)"),
+        rewrite!("and64-zero"; "(&64 ?a 0L)" => "0L"),
+        rewrite!("and64-ones"; "(&64 ?a -1L)" => "?a"),
+        rewrite!("and64-self"; "(&64 ?a ?a)" => "?a"),
+        rewrite!("or64-zero"; "(|64 ?a 0L)" => "?a"),
+        rewrite!("or64-ones"; "(|64 ?a -1L)" => "-1L"),
+        rewrite!("or64-self"; "(|64 ?a ?a)" => "?a"),
+        rewrite!("xor64-zero"; "(^64 ?a 0L)" => "?a"),
+        rewrite!("xor64-self"; "(^64 ?a ?a)" => "0L"),
+        rewrite!("xor64-cancel"; "(^64 (^64 ?a ?b) ?b)" => "?a"),
+        rewrite!("and64-or-absorb"; "(&64 ?a (|64 ?a ?b))" => "?a"),
+        rewrite!("or64-and-absorb"; "(|64 ?a (&64 ?a ?b))" => "?a"),
+        rewrite!("hd64-or-and-add"; "(+64 (|64 ?a ?b) (&64 ?a ?b))" => "(+64 ?a ?b)"),
+        rewrite!("hd64-or-and-sub"; "(-64 (|64 ?a ?b) (&64 ?a ?b))" => "(^64 ?a ?b)"),
+        rewrite!("hd64-mask-part-add"; "(+64 (&64 ?a ?b) (&64 ?a (^64 ?b -1L)))" => "?a"),
+        rewrite!("hd64-mask-part-or"; "(|64 (&64 ?a ?b) (&64 ?a (^64 ?b -1L)))" => "?a"),
+        rewrite!("hd64-twos-compl-not"; "(+64 (^64 ?a -1L) 1L)" => "(-64 0L ?a)"),
+        rewrite!("wrap64-ext32s"; "(wrap64 (ext32s ?a))" => "?a"),
+        rewrite!("eq64-self"; "(==64 ?a ?a)" => "1"),
+        rewrite!("lt64-self"; "(<s64 ?a ?a)" => "0"),
     ];
     rules.extend(rewrite!("mul-2-add"; "(* ?a 2)" <=> "(+ ?a ?a)"));
     rules.extend(rewrite!("eq-zero-eqz"; "(== ?a 0)" <=> "(eqz ?a)"));
@@ -263,47 +417,126 @@ pub struct CanonicalizeReport {
     pub changed: bool,
 }
 
-/// Convert a validated pure `i32` stack-expression [`Module`] into an `egg::RecExpr`.
+/// Convert a validated scalar (`i32`/`i64`/`f32`, including DAG `CallLocal` helpers)
+/// stack-expression [`Module`] into an `egg::RecExpr`.
 pub fn module_to_recexpr(module: &Module) -> Result<RecExpr<IrLang>> {
     validate_module(module)?;
-    if !module.func.sig.params.iter().all(|t| *t == ValType::I32) {
-        bail!("e-graph canonicalizer only supports i32 parameters");
+    for p in &module.func.sig.params {
+        if !matches!(p, ValType::I32 | ValType::I64 | ValType::F32) {
+            bail!("e-graph canonicalizer only supports i32/i64/f32 parameters");
+        }
     }
-    if module.func.sig.results != [ValType::I32] {
-        bail!("e-graph canonicalizer only supports a single i32 result");
+    if module.func.sig.results.len() != 1
+        || !matches!(
+            module.func.sig.results[0],
+            ValType::I32 | ValType::I64 | ValType::F32
+        )
+    {
+        bail!("e-graph canonicalizer only supports a single i32/i64/f32 result");
     }
     if !module.func.locals.is_empty() {
         bail!("e-graph canonicalizer does not support declared locals");
     }
+    for h in &module.helpers {
+        if !h.locals.is_empty() {
+            bail!("e-graph canonicalizer does not support declared locals in helpers");
+        }
+    }
 
     let mut expr = RecExpr::default();
+    let param_ids: Vec<Id> = (0..module.func.sig.params.len() as u32)
+        .map(|i| expr.add(IrLang::Var(LocalVar(i))))
+        .collect();
+    let root = lower_func_body(
+        &module.func.body,
+        &param_ids,
+        &module.imports,
+        &module.helpers,
+        &mut expr,
+    )?;
+    Ok(prune_to_root(&expr, root))
+}
+
+fn lower_func_body(
+    body: &[Instr],
+    params: &[Id],
+    imports: &[vc_ir::ImportDecl],
+    helpers: &[Func],
+    expr: &mut RecExpr<IrLang>,
+) -> Result<Id> {
     let mut stack: Vec<Id> = Vec::new();
     let mut saw_return = false;
 
-    for instr in &module.func.body {
+    for instr in body {
         match instr {
             Instr::I32Const { value } => {
                 stack.push(expr.add(IrLang::Num(*value)));
             }
-            Instr::LocalGet { index } => {
-                stack.push(expr.add(IrLang::Var(LocalVar(*index))));
+            Instr::I64Const { value } => {
+                stack.push(expr.add(IrLang::Num64(I64Lit(*value))));
             }
-            Instr::I32Add => push_bin(&mut expr, &mut stack, IrLang::Add)?,
-            Instr::I32Sub => push_bin(&mut expr, &mut stack, IrLang::Sub)?,
-            Instr::I32Mul => push_bin(&mut expr, &mut stack, IrLang::Mul)?,
-            Instr::I32And => push_bin(&mut expr, &mut stack, IrLang::And)?,
-            Instr::I32Or => push_bin(&mut expr, &mut stack, IrLang::Or)?,
-            Instr::I32Xor => push_bin(&mut expr, &mut stack, IrLang::Xor)?,
-            Instr::I32Shl => push_bin(&mut expr, &mut stack, IrLang::Shl)?,
-            Instr::I32ShrS => push_bin(&mut expr, &mut stack, IrLang::ShrS)?,
-            Instr::I32Eq => push_bin(&mut expr, &mut stack, IrLang::Eq)?,
-            Instr::I32LtS => push_bin(&mut expr, &mut stack, IrLang::LtS)?,
-            Instr::I32GtS => push_bin(&mut expr, &mut stack, IrLang::GtS)?,
+            Instr::F32Const { value } => {
+                stack.push(expr.add(IrLang::NumF32(F32BitsLit(value.to_bits()))));
+            }
+            Instr::LocalGet { index } => {
+                let id = *params
+                    .get(*index as usize)
+                    .ok_or_else(|| anyhow!("local_get index {index} out of bounds"))?;
+                stack.push(id);
+            }
+            Instr::I32Add => push_bin(expr, &mut stack, IrLang::Add)?,
+            Instr::I32Sub => push_bin(expr, &mut stack, IrLang::Sub)?,
+            Instr::I32Mul => push_bin(expr, &mut stack, IrLang::Mul)?,
+            Instr::I32And => push_bin(expr, &mut stack, IrLang::And)?,
+            Instr::I32Or => push_bin(expr, &mut stack, IrLang::Or)?,
+            Instr::I32Xor => push_bin(expr, &mut stack, IrLang::Xor)?,
+            Instr::I32Shl => push_bin(expr, &mut stack, IrLang::Shl)?,
+            Instr::I32ShrS => push_bin(expr, &mut stack, IrLang::ShrS)?,
+            Instr::I32Eq => push_bin(expr, &mut stack, IrLang::Eq)?,
+            Instr::I32LtS => push_bin(expr, &mut stack, IrLang::LtS)?,
+            Instr::I32GtS => push_bin(expr, &mut stack, IrLang::GtS)?,
             Instr::I32Eqz => {
                 let a = stack
                     .pop()
                     .ok_or_else(|| anyhow!("stack underflow at i32_eqz"))?;
                 stack.push(expr.add(IrLang::Eqz([a])));
+            }
+            Instr::I64Add => push_bin(expr, &mut stack, IrLang::Add64)?,
+            Instr::I64Sub => push_bin(expr, &mut stack, IrLang::Sub64)?,
+            Instr::I64Mul => push_bin(expr, &mut stack, IrLang::Mul64)?,
+            Instr::I64And => push_bin(expr, &mut stack, IrLang::And64)?,
+            Instr::I64Or => push_bin(expr, &mut stack, IrLang::Or64)?,
+            Instr::I64Xor => push_bin(expr, &mut stack, IrLang::Xor64)?,
+            Instr::I64Eq => push_bin(expr, &mut stack, IrLang::Eq64)?,
+            Instr::I64LtS => push_bin(expr, &mut stack, IrLang::LtS64)?,
+            Instr::I64ExtendI32S => {
+                let a = stack
+                    .pop()
+                    .ok_or_else(|| anyhow!("stack underflow at i64_extend_i32_s"))?;
+                stack.push(expr.add(IrLang::ExtendI32S([a])));
+            }
+            Instr::I32WrapI64 => {
+                let a = stack
+                    .pop()
+                    .ok_or_else(|| anyhow!("stack underflow at i32_wrap_i64"))?;
+                stack.push(expr.add(IrLang::WrapI64([a])));
+            }
+            Instr::F32Add => push_bin(expr, &mut stack, IrLang::FAdd)?,
+            Instr::F32Sub => push_bin(expr, &mut stack, IrLang::FSub)?,
+            Instr::F32Mul => push_bin(expr, &mut stack, IrLang::FMul)?,
+            Instr::F32Div => push_bin(expr, &mut stack, IrLang::FDiv)?,
+            Instr::F32Gt => push_bin(expr, &mut stack, IrLang::FGt)?,
+            Instr::F32ConvertI32S => {
+                let a = stack
+                    .pop()
+                    .ok_or_else(|| anyhow!("stack underflow at f32_convert_i32_s"))?;
+                stack.push(expr.add(IrLang::F32FromI32([a])));
+            }
+            Instr::I32TruncF32S => {
+                let a = stack
+                    .pop()
+                    .ok_or_else(|| anyhow!("stack underflow at i32_trunc_f32_s"))?;
+                stack.push(expr.add(IrLang::I32FromF32([a])));
             }
             Instr::Select => {
                 let cond = stack
@@ -323,14 +556,17 @@ pub fn module_to_recexpr(module: &Module) -> Result<RecExpr<IrLang>> {
                     .ok_or_else(|| anyhow!("stack underflow at drop"))?;
             }
             Instr::CallImport { index } => {
-                let imp = module
-                    .imports
+                let imp = imports
                     .get(*index as usize)
                     .ok_or_else(|| anyhow!("call_import index {index} out of bounds"))?;
-                if !imp.sig.params.iter().all(|t| *t == ValType::I32)
-                    || imp.sig.results != [ValType::I32]
+                if !imp
+                    .sig
+                    .params
+                    .iter()
+                    .all(|t| matches!(t, ValType::I32 | ValType::I64))
+                    || imp.sig.results.len() != 1
                 {
-                    bail!("e-graph canonicalizer only supports i32 import signatures");
+                    bail!("e-graph canonicalizer only supports scalar import signatures");
                 }
                 let mut args = Vec::with_capacity(imp.sig.params.len());
                 for _ in 0..imp.sig.params.len() {
@@ -342,6 +578,24 @@ pub fn module_to_recexpr(module: &Module) -> Result<RecExpr<IrLang>> {
                 }
                 args.reverse();
                 stack.push(expr.add(IrLang::Call(import_symbol(*index), args)));
+            }
+            Instr::CallLocal { index } => {
+                let h = helpers
+                    .get(*index as usize)
+                    .ok_or_else(|| anyhow!("call_local index {index} out of bounds"))?;
+                let mut h_args = Vec::with_capacity(h.sig.params.len());
+                for _ in 0..h.sig.params.len() {
+                    h_args.push(
+                        stack
+                            .pop()
+                            .ok_or_else(|| anyhow!("stack underflow at call_local"))?,
+                    );
+                }
+                h_args.reverse();
+                // Inline helper DAG directly into the e-graph (helpers are strictly acyclic).
+                let val_id =
+                    lower_func_body(&h.body, &h_args, imports, &helpers[..*index as usize], expr)?;
+                stack.push(val_id);
             }
             Instr::Return => {
                 saw_return = true;
@@ -357,9 +611,7 @@ pub fn module_to_recexpr(module: &Module) -> Result<RecExpr<IrLang>> {
         "expected stack depth 1 at return, got {}",
         stack.len()
     );
-    // `expr` already has the root node added last or accessible via `stack[0]`.
-    // Re-rebuild rooted cleanly from `stack[0]` so dead `Drop` subtrees are pruned immediately.
-    Ok(prune_to_root(&expr, stack[0]))
+    Ok(stack[0])
 }
 
 fn push_bin(
@@ -392,6 +644,10 @@ pub fn recexpr_to_body(expr: &RecExpr<IrLang>) -> Vec<Instr> {
     fn emit(expr: &RecExpr<IrLang>, id: Id, out: &mut Vec<Instr>) {
         match &expr[id] {
             IrLang::Num(v) => out.push(Instr::I32Const { value: *v }),
+            IrLang::Num64(I64Lit(v)) => out.push(Instr::I64Const { value: *v }),
+            IrLang::NumF32(F32BitsLit(b)) => out.push(Instr::F32Const {
+                value: f32::from_bits(*b),
+            }),
             IrLang::Var(LocalVar(index)) => out.push(Instr::LocalGet { index: *index }),
             IrLang::Add([a, b]) => {
                 emit(expr, *a, out);
@@ -452,6 +708,87 @@ pub fn recexpr_to_body(expr: &RecExpr<IrLang>) -> Vec<Instr> {
                 emit(expr, *b, out);
                 out.push(Instr::I32GtS);
             }
+            IrLang::Add64([a, b]) => {
+                emit(expr, *a, out);
+                emit(expr, *b, out);
+                out.push(Instr::I64Add);
+            }
+            IrLang::Sub64([a, b]) => {
+                emit(expr, *a, out);
+                emit(expr, *b, out);
+                out.push(Instr::I64Sub);
+            }
+            IrLang::Mul64([a, b]) => {
+                emit(expr, *a, out);
+                emit(expr, *b, out);
+                out.push(Instr::I64Mul);
+            }
+            IrLang::And64([a, b]) => {
+                emit(expr, *a, out);
+                emit(expr, *b, out);
+                out.push(Instr::I64And);
+            }
+            IrLang::Or64([a, b]) => {
+                emit(expr, *a, out);
+                emit(expr, *b, out);
+                out.push(Instr::I64Or);
+            }
+            IrLang::Xor64([a, b]) => {
+                emit(expr, *a, out);
+                emit(expr, *b, out);
+                out.push(Instr::I64Xor);
+            }
+            IrLang::Eq64([a, b]) => {
+                emit(expr, *a, out);
+                emit(expr, *b, out);
+                out.push(Instr::I64Eq);
+            }
+            IrLang::LtS64([a, b]) => {
+                emit(expr, *a, out);
+                emit(expr, *b, out);
+                out.push(Instr::I64LtS);
+            }
+            IrLang::ExtendI32S([a]) => {
+                emit(expr, *a, out);
+                out.push(Instr::I64ExtendI32S);
+            }
+            IrLang::WrapI64([a]) => {
+                emit(expr, *a, out);
+                out.push(Instr::I32WrapI64);
+            }
+            IrLang::FAdd([a, b]) => {
+                emit(expr, *a, out);
+                emit(expr, *b, out);
+                out.push(Instr::F32Add);
+            }
+            IrLang::FSub([a, b]) => {
+                emit(expr, *a, out);
+                emit(expr, *b, out);
+                out.push(Instr::F32Sub);
+            }
+            IrLang::FMul([a, b]) => {
+                emit(expr, *a, out);
+                emit(expr, *b, out);
+                out.push(Instr::F32Mul);
+            }
+            IrLang::FDiv([a, b]) => {
+                emit(expr, *a, out);
+                emit(expr, *b, out);
+                out.push(Instr::F32Div);
+            }
+            IrLang::FGt([a, b]) => {
+                emit(expr, *a, out);
+                emit(expr, *b, out);
+                out.push(Instr::F32Gt);
+            }
+            IrLang::F32FromI32([a]) => {
+                emit(expr, *a, out);
+                out.push(Instr::F32ConvertI32S);
+            }
+            IrLang::I32FromF32([a]) => {
+                emit(expr, *a, out);
+                out.push(Instr::I32TruncF32S);
+            }
             IrLang::Select([v1, v2, cond]) => {
                 emit(expr, *v1, out);
                 emit(expr, *v2, out);
@@ -481,7 +818,8 @@ pub fn recexpr_to_body(expr: &RecExpr<IrLang>) -> Vec<Instr> {
 
 /// Canonicalize and simplify a Program IR v2 [`Module`] using `egg` equality saturation.
 pub fn canonicalize_module(module: &Module, cfg: EGraphConfig) -> Result<CanonicalizeReport> {
-    let orig_instrs = module.func.body.len();
+    let orig_instrs =
+        module.func.body.len() + module.helpers.iter().map(|h| h.body.len()).sum::<usize>();
     let expr = module_to_recexpr(module)?;
     let runner = Runner::default()
         .with_node_limit(cfg.node_limit)
@@ -502,6 +840,7 @@ pub fn canonicalize_module(module: &Module, cfg: EGraphConfig) -> Result<Canonic
         export_name: module.export_name.clone(),
         imports: module.imports.clone(),
         memory_pages: module.memory_pages,
+        helpers: vec![],
         func: Func {
             sig: module.func.sig.clone(),
             locals: vec![],
@@ -568,6 +907,7 @@ mod tests {
             export_name: "run".into(),
             imports: vec![],
             memory_pages: None,
+            helpers: vec![],
             func: Func {
                 sig: FuncSig {
                     params: vec![ValType::I32; params],

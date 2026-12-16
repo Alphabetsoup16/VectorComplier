@@ -38,7 +38,7 @@ A Program IR v2 module defines a single exported function (`export_name`) with s
 | **i64 & Conversions** | `i64_add`, `i64_sub`, `i64_mul`, `i64_and`, `i64_or`, `i64_xor`, `i64_eq`, `i64_lt_s`, `i64_extend_i32_s`, `i32_wrap_i64` | Wasm `i64`/conversion rules |
 | **Float & Conversions** | `f32_add/sub/mul/div`, `f32_gt`, `f64_add/sub/mul/div`, `i32_trunc_f32_s`, `f32_convert_i32_s` | Wasm scalar rules |
 | **Branchless Conditional** | `select` (returns `val1` if `cond != 0` else `val2`) | `T, T, i32 → T` |
-| **Locals, Stack & Memory** | `local_get`, `local_set`, `drop`, `i32_load`, `i32_store` (guarded by `memory_pages <= 4`) | Wasm local/linear-memory rules |
+| **Locals, Calls & Memory** | `local_get`, `local_set`, `drop`, `call_import`, `call_local`, `i32_load`, `i32_store` (guarded by `memory_pages <= 4`, acyclic `helpers` DAG) | Wasm local/call/linear-memory rules |
 | **Structured Control** | `block`, `loop`, `if_else`, `br`, `br_if`, trailing top-level `return` | Type- & branch-label-checked stacks |
 
 ### Tier-1 Static Caps (`crates/vc-ir/src/limits.rs`)
@@ -48,6 +48,7 @@ A Program IR v2 module defines a single exported function (`export_name`) with s
 | `MAX_PARAMS` | 16 | `VCIR_LIM001` |
 | `MAX_DECLARED_LOCALS` | 64 | `VCIR_LIM002` |
 | `MAX_BODY_INSTRS` (AST tree nodes) | 4096 | `VCIR_LIM003` |
+| `MAX_HELPERS` (DAG internal functions) | 16 | `VCIR_LIM004` |
 | `MAX_CONTROL_DEPTH` | 32 | `VCIR_CTL002` |
 | `MAX_MEMORY_PAGES` | 4 | `VCIR_MEM001` |
 | `MAX_EXPORT_NAME_LEN` (UTF-8 bytes) | 128 | `VCIR_EXP002` |

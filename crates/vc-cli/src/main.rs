@@ -497,6 +497,7 @@ fn minimal_add_seed() -> Module {
         export_name: "run".into(),
         imports: vec![],
         memory_pages: None,
+        helpers: vec![],
         func: Func {
             sig: FuncSig {
                 params: vec![ValType::I32, ValType::I32],
@@ -1086,6 +1087,7 @@ fn walk_op_histogram(instrs: &[Instr], counts: &mut BTreeMap<&'static str, usize
                 "if_else"
             }
             Instr::CallImport { .. } => "call_import",
+            Instr::CallLocal { .. } => "call_local",
             Instr::Return => "return",
         };
         *counts.entry(tag).or_insert(0) += 1;

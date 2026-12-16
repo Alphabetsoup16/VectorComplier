@@ -129,6 +129,10 @@ pub enum Instr {
     CallImport {
         index: u32,
     },
+    /// Invoke an internal pure DAG helper function defined in `module.helpers[index]`.
+    CallLocal {
+        index: u32,
+    },
     /// Unconditional return (must leave exactly `results.len()` values on the stack).
     ///
     /// Allowed only as the **last** instruction of the function body, never inside `block` /
@@ -167,6 +171,9 @@ pub struct Module {
     /// Optional bounded linear memory size in 64 KiB Wasm pages (`<= MAX_MEMORY_PAGES`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory_pages: Option<u32>,
+    /// Optional internal DAG helper functions (`helpers[i]` may only call helpers `< i`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub helpers: Vec<Func>,
     pub func: Func,
 }
 

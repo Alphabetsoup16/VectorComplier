@@ -1,7 +1,7 @@
-use crate::ast::{FuncSig, ImportDecl, Instr, Module, ValType, PROGRAM_IR_VERSION};
+use crate::ast::{Func, FuncSig, ImportDecl, Instr, Module, ValType, PROGRAM_IR_VERSION};
 use crate::limits::{
-    MAX_BODY_INSTRS, MAX_CONTROL_DEPTH, MAX_DECLARED_LOCALS, MAX_EXPORT_NAME_LEN, MAX_IMPORTS,
-    MAX_IMPORT_NAME_LEN, MAX_MEMORY_PAGES, MAX_PARAMS,
+    MAX_BODY_INSTRS, MAX_CONTROL_DEPTH, MAX_DECLARED_LOCALS, MAX_EXPORT_NAME_LEN, MAX_HELPERS,
+    MAX_IMPORTS, MAX_IMPORT_NAME_LEN, MAX_MEMORY_PAGES, MAX_PARAMS,
 };
 use crate::metrics::instr_tree_node_count;
 use std::collections::HashSet;
@@ -39,6 +39,10 @@ pub enum ValidationError {
     MemoryRequired,
     #[error("branch depth {depth} exceeds enclosing control frame depth ({max})")]
     BranchDepthOob { depth: u32, max: usize },
+    #[error("helper function count {count} exceeds maximum {max}")]
+    TooManyHelpers { count: usize, max: usize },
+    #[error("call_local index {index} out of range (available helpers {total})")]
+    CallLocalOob { index: u32, total: u32 },
     #[error("stack underflow before {instr:?}")]
     StackUnderflow { instr: Instr },
     #[error("stack has {depth} values before return, expected {expected}")]
@@ -120,8 +124,33 @@ pub fn validate_module(module: &Module) -> Result<(), ValidationError> {
     }
 
     validate_imports(&module.imports)?;
+    if module.helpers.len() > MAX_HELPERS {
+        return Err(ValidationError::TooManyHelpers {
+            count: module.helpers.len(),
+            max: MAX_HELPERS,
+        });
+    }
+    for (idx, helper) in module.helpers.iter().enumerate() {
+        let hn = instr_tree_node_count(&helper.body);
+        if hn > MAX_BODY_INSTRS {
+            return Err(ValidationError::BodyTooLarge {
+                count: hn,
+                max: MAX_BODY_INSTRS,
+            });
+        }
+        // Strict DAG invariant: helper `idx` may only call helpers with index `< idx`.
+        validate_func_with_ctx(
+            &module.imports,
+            &module.helpers[..idx],
+            module.memory_pages.is_some(),
+            &helper.sig,
+            &helper.locals,
+            &helper.body,
+        )?;
+    }
     validate_func_with_ctx(
         &module.imports,
+        &module.helpers,
         module.memory_pages.is_some(),
         &module.func.sig,
         &module.func.locals,
@@ -212,11 +241,12 @@ pub fn validate_func_with_imports(
     locals_decl: &[ValType],
     body: &[Instr],
 ) -> Result<(), ValidationError> {
-    validate_func_with_ctx(imports, false, sig, locals_decl, body)
+    validate_func_with_ctx(imports, &[], false, sig, locals_decl, body)
 }
 
 fn validate_func_with_ctx(
     imports: &[ImportDecl],
+    helpers: &[Func],
     has_memory: bool,
     sig: &FuncSig,
     locals_decl: &[ValType],
@@ -255,6 +285,7 @@ fn validate_func_with_ctx(
         &mut stack,
         &mut frames,
         imports,
+        helpers,
         has_memory,
         sig,
         locals_decl,
@@ -285,6 +316,7 @@ fn validate_instr_list(
     stack: &mut Vec<ValType>,
     frames: &mut Vec<ControlFrame>,
     imports: &[ImportDecl],
+    helpers: &[Func],
     has_memory: bool,
     sig: &FuncSig,
     locals_decl: &[ValType],
@@ -316,6 +348,7 @@ fn validate_instr_list(
                     stack,
                     frames,
                     imports,
+                    helpers,
                     has_memory,
                     sig,
                     locals_decl,
@@ -368,6 +401,7 @@ fn validate_instr_list(
                     stack,
                     frames,
                     imports,
+                    helpers,
                     has_memory,
                     sig,
                     locals_decl,
@@ -482,6 +516,7 @@ fn validate_instr_list(
                     &mut then_stack,
                     frames,
                     imports,
+                    helpers,
                     has_memory,
                     sig,
                     locals_decl,
@@ -495,6 +530,7 @@ fn validate_instr_list(
                         &mut else_stack,
                         frames,
                         imports,
+                        helpers,
                         has_memory,
                         sig,
                         locals_decl,
@@ -663,6 +699,18 @@ fn validate_instr_list(
                 }
                 stack.push(imp.sig.results[0]);
             }
+            Instr::CallLocal { index } => {
+                let h = helpers
+                    .get(*index as usize)
+                    .ok_or(ValidationError::CallLocalOob {
+                        index: *index,
+                        total: helpers.len() as u32,
+                    })?;
+                for &param_ty in h.sig.params.iter().rev() {
+                    stack_pop(stack, param_ty, instr)?;
+                }
+                stack.push(h.sig.results[0]);
+            }
         }
     }
     Ok(())
@@ -699,6 +747,7 @@ mod tests {
             export_name: "run".into(),
             imports: vec![],
             memory_pages: None,
+            helpers: vec![],
             func: Func {
                 sig: FuncSig {
                     params: vec![ValType::I32, ValType::I32],
@@ -724,6 +773,7 @@ mod tests {
             export_name: "run".into(),
             imports: vec![],
             memory_pages: None,
+            helpers: vec![],
             func: Func {
                 sig: FuncSig {
                     params: vec![ValType::F32, ValType::F32],
@@ -753,6 +803,7 @@ mod tests {
             export_name: "run".into(),
             imports: vec![],
             memory_pages: None,
+            helpers: vec![],
             func: Func {
                 sig: FuncSig {
                     params: vec![ValType::I32],
@@ -779,6 +830,7 @@ mod tests {
             export_name,
             imports: vec![],
             memory_pages: None,
+            helpers: vec![],
             func: Func { sig, locals, body },
         }
     }
@@ -906,6 +958,7 @@ mod tests {
                 },
             }],
             memory_pages: None,
+            helpers: vec![],
             func: Func {
                 sig: FuncSig {
                     params: vec![ValType::I32, ValType::I32],

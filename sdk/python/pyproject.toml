@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vectorcompiler"
+version = "0.1.0"
+description = "Thin Python SDK and constrained logit-masking oracle for VectorCompiler / Manifold"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT OR Apache-2.0" }
+authors = [{ name = "VectorCompiler Contributors" }]
+keywords = ["webassembly", "program-synthesis", "egraph", "smt", "mcp", "logit-masking"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Rust",
+    "Topic :: Software Development :: Compilers",
+]
+dependencies = []
+
+[project.optional-dependencies]
+numpy = ["numpy>=1.24"]
+mlx = ["mlx>=0.18", "numpy>=1.24"]
+
+[tool.setuptools.packages.find]
+include = ["vectorcompiler*"]

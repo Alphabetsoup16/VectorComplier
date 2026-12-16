@@ -296,7 +296,8 @@ impl Token {
             | Instr::I64LtS
             | Instr::I32Load { .. }
             | Instr::I32Store { .. }
-            | Instr::CallImport { .. } => {
+            | Instr::CallImport { .. }
+            | Instr::CallLocal { .. } => {
                 return Err(TokenError::UnsupportedInstr("non-i32-token-op"))
             }
         })
@@ -374,6 +375,7 @@ pub fn decode_tokens(
         export_name: export_name.to_string(),
         imports: vec![],
         memory_pages: None,
+        helpers: vec![],
         func: Func {
             sig: FuncSig {
                 params: vec![ValType::I32; num_params],
@@ -665,6 +667,7 @@ pub fn decode_dynamic_tokens(
         export_name: export_name.to_string(),
         imports,
         memory_pages: None,
+        helpers: vec![],
         func: Func {
             sig: FuncSig {
                 params: vec![ValType::I32; num_params],
@@ -689,6 +692,7 @@ mod tests {
             export_name: "run".into(),
             imports: vec![],
             memory_pages: None,
+            helpers: vec![],
             func: Func {
                 sig: FuncSig {
                     params: vec![ValType::I32; params],

@@ -88,6 +88,7 @@ fn arb_valid_module() -> impl Strategy<Value = Module> {
                 export_name: export_name.clone(),
                 imports: vec![],
                 memory_pages: None,
+                helpers: vec![],
                 func: Func {
                     sig: FuncSig {
                         params: params.clone(),
@@ -113,6 +114,7 @@ proptest! {
             export_name: "run".into(),
             imports: vec![],
             memory_pages: None,
+            helpers: vec![],
             func: Func {
                 sig: FuncSig {
                     params: vec![],
@@ -135,6 +137,7 @@ proptest! {
             export_name: ws,
             imports: vec![],
             memory_pages: None,
+            helpers: vec![],
             func: Func {
                 sig: FuncSig {
                     params: vec![],
@@ -158,6 +161,7 @@ fn return_inside_nested_control_rejected() {
         export_name: "run".into(),
         imports: vec![],
         memory_pages: None,
+        helpers: vec![],
         func: Func {
             sig: FuncSig {
                 params: vec![],

@@ -54,6 +54,7 @@ fn lowered_import_call_executes_under_host_allowlist() {
             },
         }],
         memory_pages: None,
+        helpers: vec![],
         func: Func {
             sig: FuncSig {
                 params: vec![ValType::I32, ValType::I32],

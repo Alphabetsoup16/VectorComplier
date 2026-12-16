@@ -313,6 +313,7 @@ pub fn mine_verified_library(
             export_name: name.clone(),
             imports: Vec::new(),
             memory_pages: None,
+            helpers: vec![],
             func: Func {
                 sig: FuncSig {
                     params: vec![ValType::I32; entry.arity],

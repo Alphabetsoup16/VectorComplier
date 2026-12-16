@@ -74,6 +74,7 @@ impl LatentDecoder for GoldenLatentDecoder {
             export_name: "run".into(),
             imports: vec![],
             memory_pages: None,
+            helpers: vec![],
             func: Func {
                 sig: FuncSig {
                     params: vec![ValType::I32, ValType::I32],

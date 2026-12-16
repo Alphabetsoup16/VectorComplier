@@ -1,0 +1,306 @@
+"""Persistent stdio MCP client for the `manifold` Rust binary."""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Any
+
+
+class ManifoldError(RuntimeError):
+    """Raised when `manifold` returns a JSON-RPC or tool execution error."""
+
+
+def find_manifold_binary(explicit: str | Path | None = None) -> list[str]:
+    """Locate the `manifold` executable via explicit path, `MANIFOLD_BIN`, local bin, cargo target, or PATH."""
+    if explicit is not None:
+        return [str(explicit)]
+    env_bin = os.environ.get("MANIFOLD_BIN")
+    if env_bin:
+        return [env_bin]
+
+    local_bin = Path.home() / ".local" / "bin" / "manifold"
+    if local_bin.is_file():
+        return [str(local_bin)]
+
+    # Check repo target directories relative to sdk/python/vectorcompiler/client.py
+    repo = Path(__file__).resolve().parents[3]
+    for profile in ("release", "debug"):
+        cand = repo / "target" / profile / "manifold"
+        if cand.is_file():
+            return [str(cand)]
+
+    which_bin = shutil.which("manifold")
+    if which_bin:
+        return [which_bin]
+
+    return ["cargo", "run", "--locked", "-p", "vc-manifold", "--quiet", "--"]
+
+
+class ManifoldClient:
+    """Line-buffered persistent MCP stdio JSON-RPC 2.0 client over `manifold mcp`."""
+
+    PROTOCOL_VERSION = "2025-06-18"
+
+    def __init__(
+        self,
+        binary: str | Path | None = None,
+        *,
+        weights: str | Path | None = None,
+        encoder: str | Path | None = None,
+        cwd: str | Path | None = None,
+    ) -> None:
+        cmd = [*find_manifold_binary(binary)]
+        if weights is not None:
+            cmd.extend(["--weights", str(weights)])
+        if encoder is not None:
+            cmd.extend(["--encoder", str(encoder)])
+        cmd.append("mcp")
+
+        env = {**os.environ, "RUST_LOG": os.environ.get("RUST_LOG", "warn")}
+        self._proc = subprocess.Popen(
+            cmd,
+            cwd=str(cwd) if cwd is not None else None,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            bufsize=1,
+            env=env,
+        )
+        self._next_id = 1
+        self._server_info: dict[str, Any] = self._initialize()
+
+    def __enter__(self) -> "ManifoldClient":
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
+
+    def close(self) -> None:
+        if self._proc.poll() is None:
+            if self._proc.stdin is not None:
+                try:
+                    self._proc.stdin.close()
+                except OSError:
+                    pass
+            try:
+                self._proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self._proc.kill()
+                self._proc.wait(timeout=5)
+        for stream in (self._proc.stdin, self._proc.stdout, self._proc.stderr):
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+
+    @property
+    def server_info(self) -> dict[str, Any]:
+        return self._server_info
+
+    def _send_notification(self, method: str, params: dict[str, Any] | None = None) -> None:
+        assert self._proc.stdin is not None
+        msg: dict[str, Any] = {"jsonrpc": "2.0", "method": method}
+        if params is not None:
+            msg["params"] = params
+        self._proc.stdin.write(json.dumps(msg, separators=(",", ":")) + "\n")
+        self._proc.stdin.flush()
+
+    def _rpc(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        assert self._proc.stdin is not None and self._proc.stdout is not None
+        req_id = self._next_id
+        self._next_id += 1
+        msg: dict[str, Any] = {"jsonrpc": "2.0", "id": req_id, "method": method}
+        if params is not None:
+            msg["params"] = params
+        self._proc.stdin.write(json.dumps(msg, separators=(",", ":")) + "\n")
+        self._proc.stdin.flush()
+
+        line = self._proc.stdout.readline()
+        if not line:
+            stderr = self._proc.stderr.read() if self._proc.stderr is not None else ""
+            raise ManifoldError(f"manifold mcp exited unexpectedly: {stderr.strip()}")
+        resp = json.loads(line)
+        if "error" in resp and resp["error"] is not None:
+            err = resp["error"]
+            raise ManifoldError(f"MCP error {err.get('code')}: {err.get('message')}")
+        return resp["result"]
+
+    def _initialize(self) -> dict[str, Any]:
+        res = self._rpc(
+            "initialize",
+            {
+                "protocolVersion": self.PROTOCOL_VERSION,
+                "capabilities": {},
+                "clientInfo": {"name": "vectorcompiler-python-sdk", "version": "0.1.0"},
+            },
+        )
+        self._send_notification("notifications/initialized")
+        return res
+
+    def list_tools(self) -> list[dict[str, Any]]:
+        return self._rpc("tools/list")["tools"]
+
+    def list_resources(self) -> list[dict[str, Any]]:
+        return self._rpc("resources/list")["resources"]
+
+    def read_resource(self, uri: str) -> str:
+        res = self._rpc("resources/read", {"uri": uri})
+        return res["contents"][0]["text"]
+
+    def vcir_json_schema(self) -> dict[str, Any]:
+        """Fetch the authoritative Program IR v2 JSON Schema from MCP resources."""
+        return json.loads(self.read_resource("manifold://ir/schema"))
+
+    def call_tool(self, name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
+        res = self._rpc("tools/call", {"name": name, "arguments": arguments or {}})
+        if res.get("isError"):
+            msg = res.get("content", [{}])[0].get("text", "tool failed")
+            raise ManifoldError(msg)
+        structured = res.get("structuredContent")
+        if isinstance(structured, dict):
+            return structured
+        text = res.get("content", [{}])[0].get("text", "{}")
+        return json.loads(text)
+
+    def synth(
+        self,
+        io: str | None = None,
+        *,
+        cases: list[dict[str, Any]] | None = None,
+        ref_ir: dict[str, Any] | None = None,
+        solver: str = "auto",
+        link_builtin: bool = False,
+        decompile: str | None = None,
+        **extra: Any,
+    ) -> dict[str, Any]:
+        args: dict[str, Any] = {"solver": solver, "link_builtin": link_builtin, **extra}
+        if io is not None:
+            args["io"] = io
+        if cases is not None:
+            args["cases"] = cases
+        if ref_ir is not None:
+            args["ref_ir"] = ref_ir
+        if decompile is not None:
+            args["decompile"] = decompile
+        return self.call_tool("manifold_synth", args)
+
+    def optimize(
+        self,
+        ir: dict[str, Any],
+        *,
+        token_vocab: bool = False,
+        decompile: str | None = None,
+    ) -> dict[str, Any]:
+        args: dict[str, Any] = {"ir": ir, "token_vocab": token_vocab}
+        if decompile is not None:
+            args["decompile"] = decompile
+        return self.call_tool("manifold_optimize", args)
+
+    def prove_equiv(
+        self,
+        spec_ir: dict[str, Any],
+        cand_ir: dict[str, Any],
+        *,
+        solver: str = "auto",
+        emit_smt2: bool = False,
+        link_builtin: bool = False,
+    ) -> dict[str, Any]:
+        return self.call_tool(
+            "manifold_prove_equiv",
+            {
+                "spec_ir": spec_ir,
+                "cand_ir": cand_ir,
+                "solver": solver,
+                "emit_smt2": emit_smt2,
+                "link_builtin": link_builtin,
+            },
+        )
+
+    def decompile(
+        self,
+        ir: dict[str, Any],
+        *,
+        lang: str = "rust",
+        optimize: bool = True,
+    ) -> dict[str, Any]:
+        return self.call_tool("manifold_decompile", {"ir": ir, "lang": lang, "optimize": optimize})
+
+    def run(
+        self,
+        args: list[int],
+        *,
+        ir: dict[str, Any] | None = None,
+        wasm_path: str | None = None,
+        fuel: int = 50_000,
+        link_builtin: bool = False,
+        trace: bool = False,
+        memory_hex: str | None = None,
+        **extra: Any,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "args": args,
+            "fuel": fuel,
+            "link_builtin": link_builtin,
+            "trace": trace,
+            **extra,
+        }
+        if ir is not None:
+            payload["ir"] = ir
+        if wasm_path is not None:
+            payload["wasm_path"] = wasm_path
+        if memory_hex is not None:
+            payload["memory_hex"] = memory_hex
+        return self.call_tool("manifold_run", payload)
+
+    def link(self, action: str, **kwargs: Any) -> dict[str, Any]:
+        return self.call_tool("manifold_link", {"action": action, **kwargs})
+
+    def superopt(
+        self,
+        *,
+        ir: dict[str, Any] | None = None,
+        wasm_path: str | None = None,
+        args: list[int] | None = None,
+        prove: bool = True,
+        solver: str = "auto",
+        link_builtin: bool = False,
+        **extra: Any,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "prove": prove,
+            "solver": solver,
+            "link_builtin": link_builtin,
+            **extra,
+        }
+        if ir is not None:
+            payload["ir"] = ir
+        if wasm_path is not None:
+            payload["wasm_path"] = wasm_path
+        if args is not None:
+            payload["args"] = args
+        return self.call_tool("manifold_superopt", payload)
+
+    def mask(
+        self,
+        *,
+        mode: str = "i32_core",
+        num_params: int = 2,
+        prefix_tokens: list[int] | None = None,
+        decode: bool = True,
+        **extra: Any,
+    ) -> dict[str, Any]:
+        return self.call_tool(
+            "manifold_mask",
+            {
+                "mode": mode,
+                "num_params": num_params,
+                "prefix_tokens": list(prefix_tokens or []),
+                "decode": decode,
+                **extra,
+            },
+        )

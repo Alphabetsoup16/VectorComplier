@@ -1,0 +1,205 @@
+use vc_ir::{Func, FuncSig, Instr, Module, ValType, PROGRAM_IR_VERSION};
+use vc_lower_wasm::{lift_wasm_function, lower_module};
+use vc_refine::{canonicalize_module, EGraphConfig};
+use vc_smt::{check_equivalence, SolverBackend};
+use vc_verify::{invoke_scalar_return, Limits, WasmScalar};
+
+#[test]
+fn lifts_and_superoptimizes_multi_function_and_i64_and_f32_wasm_corpus() {
+    let lim = Limits {
+        fuel: 50_000,
+        max_wall_ms: None,
+    };
+
+    // 1. Multi-function `.wasm` DAG where helper 0 computes bloated `(x ^ y) + (x & ~x)` (= x ^ y),
+    //    called twice and XOR-cancelled inside `run(a, b)`.
+    let multi_fn = Module {
+        program_ir_version: PROGRAM_IR_VERSION,
+        export_name: "run".into(),
+        imports: vec![],
+        memory_pages: None,
+        helpers: vec![Func {
+            sig: FuncSig {
+                params: vec![ValType::I32, ValType::I32],
+                results: vec![ValType::I32],
+            },
+            locals: vec![],
+            body: vec![
+                Instr::LocalGet { index: 0 },
+                Instr::LocalGet { index: 1 },
+                Instr::I32Xor,
+                Instr::LocalGet { index: 0 },
+                Instr::LocalGet { index: 0 },
+                Instr::I32Const { value: -1 },
+                Instr::I32Xor,
+                Instr::I32And,
+                Instr::I32Add,
+                Instr::Return,
+            ],
+        }],
+        func: Func {
+            sig: FuncSig {
+                params: vec![ValType::I32, ValType::I32],
+                results: vec![ValType::I32],
+            },
+            locals: vec![],
+            body: vec![
+                Instr::LocalGet { index: 0 },
+                Instr::LocalGet { index: 1 },
+                Instr::CallLocal { index: 0 },
+                Instr::LocalGet { index: 1 },
+                Instr::I32Xor, // ((a ^ b) ^ b) -> a
+                Instr::Return,
+            ],
+        },
+    };
+    let wasm = lower_module(&multi_fn).expect("lower multi-fn");
+    let lifted = lift_wasm_function(&wasm, Some("run")).expect("lift multi-fn");
+    let rep = canonicalize_module(&lifted, EGraphConfig::default()).expect("superopt multi-fn");
+    assert!(rep.helpers_empty_or_shrunk(multi_fn.func.body.len() + multi_fn.helpers[0].body.len()));
+    assert_eq!(
+        rep.module.func.body,
+        vec![Instr::LocalGet { index: 0 }, Instr::Return]
+    );
+    let eq = check_equivalence(&multi_fn, &rep.module, SolverBackend::Auto).expect("z3 multi-fn");
+    assert!(eq.equivalent && eq.proven_formal);
+
+    // 2. Real 64-bit `i64` kernel: `(p0 | p1) - (p0 & p1)` + `(wrap64(ext32s(wrap64(p0))) ^ wrap64(p0))` etc.
+    //    Specifically: ((p0 | p1) + (p0 & p1)) + ((p0 & p1) + (p0 & ~p1) - p0) == p0 + p1
+    let i64_bloated = Module {
+        program_ir_version: PROGRAM_IR_VERSION,
+        export_name: "run64".into(),
+        imports: vec![],
+        memory_pages: None,
+        helpers: vec![],
+        func: Func {
+            sig: FuncSig {
+                params: vec![ValType::I64, ValType::I64],
+                results: vec![ValType::I64],
+            },
+            locals: vec![],
+            body: vec![
+                Instr::LocalGet { index: 0 },
+                Instr::LocalGet { index: 1 },
+                Instr::I64Or,
+                Instr::LocalGet { index: 0 },
+                Instr::LocalGet { index: 1 },
+                Instr::I64And,
+                Instr::I64Add,
+                Instr::LocalGet { index: 0 },
+                Instr::LocalGet { index: 1 },
+                Instr::I64And,
+                Instr::LocalGet { index: 0 },
+                Instr::LocalGet { index: 1 },
+                Instr::I64Const { value: -1 },
+                Instr::I64Xor,
+                Instr::I64And,
+                Instr::I64Add,
+                Instr::LocalGet { index: 0 },
+                Instr::I64Sub,
+                Instr::I64Add,
+                Instr::Return,
+            ],
+        },
+    };
+    let wasm64 = lower_module(&i64_bloated).expect("lower i64");
+    let lifted64 = lift_wasm_function(&wasm64, Some("run64")).expect("lift i64");
+    let rep64 = canonicalize_module(&lifted64, EGraphConfig::default()).expect("superopt i64");
+    assert!(rep64.opt_instrs < rep64.orig_instrs);
+    assert_eq!(
+        rep64.module.func.body,
+        vec![
+            Instr::LocalGet { index: 0 },
+            Instr::LocalGet { index: 1 },
+            Instr::I64Add,
+            Instr::Return,
+        ]
+    );
+    let opt_wasm64 = lower_module(&rep64.module).expect("lower opt64");
+    match invoke_scalar_return(
+        &opt_wasm64,
+        "run64",
+        &[WasmScalar::I64(1_000_000_000_000), WasmScalar::I64(-42)],
+        lim,
+    )
+    .expect("invoke i64")
+    {
+        WasmScalar::I64(v) => assert_eq!(v, 999_999_999_958),
+        other => panic!("expected i64, got {other:?}"),
+    }
+    let eq64 = check_equivalence(&i64_bloated, &rep64.module, SolverBackend::Auto).expect("z3 i64");
+    assert!(eq64.equivalent && eq64.proven_formal);
+
+    // 3. Mixed 32<->64 extend+wrap roundtrip + f32 constant folding
+    let ext_wrap = Module {
+        program_ir_version: PROGRAM_IR_VERSION,
+        export_name: "wrap_round".into(),
+        imports: vec![],
+        memory_pages: None,
+        helpers: vec![],
+        func: Func {
+            sig: FuncSig {
+                params: vec![ValType::I32],
+                results: vec![ValType::I32],
+            },
+            locals: vec![],
+            body: vec![
+                Instr::LocalGet { index: 0 },
+                Instr::I64ExtendI32S,
+                Instr::I32WrapI64,
+                Instr::Return,
+            ],
+        },
+    };
+    let rep_ew = canonicalize_module(&ext_wrap, EGraphConfig::default()).expect("ext wrap");
+    assert_eq!(
+        rep_ew.module.func.body,
+        vec![Instr::LocalGet { index: 0 }, Instr::Return]
+    );
+    assert!(
+        check_equivalence(&ext_wrap, &rep_ew.module, SolverBackend::Auto)
+            .expect("z3 wrap")
+            .equivalent
+    );
+
+    let f32_const_fold = Module {
+        program_ir_version: PROGRAM_IR_VERSION,
+        export_name: "fadd_fold".into(),
+        imports: vec![],
+        memory_pages: None,
+        helpers: vec![],
+        func: Func {
+            sig: FuncSig {
+                params: vec![ValType::F32],
+                results: vec![ValType::F32],
+            },
+            locals: vec![],
+            body: vec![
+                Instr::LocalGet { index: 0 },
+                Instr::F32Const { value: 2.5 },
+                Instr::F32Const { value: 1.5 },
+                Instr::F32Add,
+                Instr::F32Add,
+                Instr::Return,
+            ],
+        },
+    };
+    let rep_f = canonicalize_module(&f32_const_fold, EGraphConfig::default()).expect("f32 fold");
+    assert!(rep_f.opt_instrs < rep_f.orig_instrs);
+    let wasm_f = lower_module(&rep_f.module).expect("lower opt f32");
+    match invoke_scalar_return(&wasm_f, "fadd_fold", &[WasmScalar::F32(6.0)], lim)
+        .expect("run opt f32")
+    {
+        WasmScalar::F32(v) => assert!((v - 10.0).abs() < 1e-5),
+        other => panic!("expected f32, got {other:?}"),
+    }
+}
+
+trait ShrunkExt {
+    fn helpers_empty_or_shrunk(&self, orig_total: usize) -> bool;
+}
+impl ShrunkExt for vc_refine::CanonicalizeReport {
+    fn helpers_empty_or_shrunk(&self, orig_total: usize) -> bool {
+        self.module.helpers.is_empty() && self.opt_instrs < orig_total
+    }
+}

@@ -178,6 +178,51 @@ pub fn lift_wasm_function(wasm: &[u8], export: Option<&str>) -> Result<Module> {
         "export `{export_name}` refers directly to imported function index {global_fn_idx}"
     );
     let local_fn_idx = (global_fn_idx - num_imports) as usize;
+    let mut helpers: Vec<Func> = Vec::new();
+    let mut fn_to_helper: std::collections::HashMap<u32, u32> = std::collections::HashMap::new();
+    let mut visiting: Vec<u32> = Vec::new();
+
+    let main_func = lift_single_func(
+        global_fn_idx,
+        num_imports,
+        &types,
+        &func_type_indices,
+        &code_bodies,
+        &mut helpers,
+        &mut fn_to_helper,
+        &mut visiting,
+    )?;
+
+    let module = Module {
+        program_ir_version: PROGRAM_IR_VERSION,
+        export_name,
+        imports,
+        memory_pages,
+        helpers,
+        func: main_func,
+    };
+    let _ = local_fn_idx;
+    validate_module(&module)?;
+    Ok(module)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lift_single_func(
+    global_fn_idx: u32,
+    num_imports: u32,
+    types: &[Option<FuncSig>],
+    func_type_indices: &[u32],
+    code_bodies: &[wasmparser::FunctionBody<'_>],
+    helpers: &mut Vec<Func>,
+    fn_to_helper: &mut std::collections::HashMap<u32, u32>,
+    visiting: &mut Vec<u32>,
+) -> Result<Func> {
+    ensure!(
+        !visiting.contains(&global_fn_idx),
+        "recursive call cycle at Wasm function {global_fn_idx} is unsupported in Program IR v2"
+    );
+    visiting.push(global_fn_idx);
+    let local_fn_idx = (global_fn_idx - num_imports) as usize;
     let ty_idx = *func_type_indices
         .get(local_fn_idx)
         .with_context(|| format!("missing function type for local func {local_fn_idx}"))?;
@@ -290,17 +335,39 @@ pub fn lift_wasm_function(wasm: &[u8], export: Option<&str>) -> Result<Module> {
                 );
             }
             Operator::Call { function_index } => {
-                ensure!(
-                    function_index < num_imports,
-                    "internal Wasm function call {function_index} is unsupported (only imported calls supported)"
-                );
-                push_instr(
-                    &mut frames,
-                    &mut root,
-                    Instr::CallImport {
-                        index: function_index,
-                    },
-                );
+                if function_index < num_imports {
+                    push_instr(
+                        &mut frames,
+                        &mut root,
+                        Instr::CallImport {
+                            index: function_index,
+                        },
+                    );
+                } else {
+                    let helper_idx = if let Some(&idx) = fn_to_helper.get(&function_index) {
+                        idx
+                    } else {
+                        let lifted_callee = lift_single_func(
+                            function_index,
+                            num_imports,
+                            types,
+                            func_type_indices,
+                            code_bodies,
+                            helpers,
+                            fn_to_helper,
+                            visiting,
+                        )?;
+                        let idx = helpers.len() as u32;
+                        helpers.push(lifted_callee);
+                        fn_to_helper.insert(function_index, idx);
+                        idx
+                    };
+                    push_instr(
+                        &mut frames,
+                        &mut root,
+                        Instr::CallLocal { index: helper_idx },
+                    );
+                }
             }
             Operator::Block { blockty } => {
                 frames.push(LiftFrame::Block {
@@ -388,18 +455,10 @@ pub fn lift_wasm_function(wasm: &[u8], export: Option<&str>) -> Result<Module> {
     if !matches!(root.last(), Some(Instr::Return)) {
         root.push(Instr::Return);
     }
-
-    let module = Module {
-        program_ir_version: PROGRAM_IR_VERSION,
-        export_name,
-        imports,
-        memory_pages,
-        func: Func {
-            sig,
-            locals: declared_locals,
-            body: root,
-        },
-    };
-    validate_module(&module)?;
-    Ok(module)
+    visiting.pop();
+    Ok(Func {
+        sig,
+        locals: declared_locals,
+        body: root,
+    })
 }

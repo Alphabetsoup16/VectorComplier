@@ -5,7 +5,7 @@ use std::process::{Command, Stdio};
 
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
-use vc_ir::Module;
+use vc_ir::{Module, ValType};
 
 use crate::eval::{CompiledI32Ir, HostEvalFn};
 use crate::smtlib::equivalence_query_smtlib;
@@ -76,8 +76,39 @@ pub fn check_equivalence_with_host(
     backend: SolverBackend,
     host: Option<HostEvalFn<'_>>,
 ) -> Result<EquivReport> {
-    let spec_ir = CompiledI32Ir::new(spec)?;
-    let cand_ir = CompiledI32Ir::new(cand)?;
+    let pure_i32 = spec.func.sig.params.iter().all(|t| *t == ValType::I32)
+        && cand.func.sig.params.iter().all(|t| *t == ValType::I32)
+        && spec.func.sig.results == [ValType::I32]
+        && cand.func.sig.results == [ValType::I32];
+    let compiled_pair = if pure_i32 {
+        match (CompiledI32Ir::new(spec), CompiledI32Ir::new(cand)) {
+            (Ok(s), Ok(c)) => Some((s, c)),
+            (Err(_), _) | (_, Err(_)) => None,
+        }
+    } else {
+        None
+    };
+
+    let Some((spec_ir, cand_ir)) = compiled_pair else {
+        let smt = equivalence_query_smtlib(spec, cand)?;
+        let bins: &[(&str, &[&str])] = match backend {
+            SolverBackend::Z3 => &[("z3", &["-in", "-T:3"])],
+            SolverBackend::Bitwuzla => &[("bitwuzla", &["--produce-models", "--smt2"])],
+            SolverBackend::Auto => &[
+                ("z3", &["-in", "-T:3"]),
+                ("bitwuzla", &["--produce-models", "--smt2"]),
+            ],
+            SolverBackend::Fuzz => bail!("fuzz backend only supports pure i32 instructions"),
+        };
+        let mut last_err = anyhow::anyhow!("no formal SMT solver available for non-i32 check");
+        for (bin, args) in bins {
+            match run_bv_smt_only(bin, args, &smt) {
+                Ok(rep) => return Ok(rep),
+                Err(e) => last_err = e,
+            }
+        }
+        return Err(last_err);
+    };
     ensure!(
         spec_ir.num_params() == cand_ir.num_params(),
         "parameter count mismatch: spec={}, candidate={}",
@@ -198,6 +229,44 @@ fn run_external_solver(
                 cases_checked: None,
             })
         }
+        other => bail!(
+            "`{bin}` returned `{other}` (status={:?}, stderr={})",
+            output.status.code(),
+            stderr.trim()
+        ),
+    }
+}
+
+fn run_bv_smt_only(bin: &str, args: &[&str], smt: &str) -> Result<EquivReport> {
+    let mut child = Command::new(bin)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .with_context(|| format!("failed to spawn `{bin}`"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(smt.as_bytes())?;
+    }
+    let output = child.wait_with_output()?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let first_word = stdout.lines().next().map(str::trim).unwrap_or("");
+    match first_word {
+        "unsat" => Ok(EquivReport {
+            equivalent: true,
+            proven_formal: true,
+            solver: bin.to_string(),
+            counterexample: None,
+            cases_checked: None,
+        }),
+        "sat" => Ok(EquivReport {
+            equivalent: false,
+            proven_formal: true,
+            solver: bin.to_string(),
+            counterexample: None,
+            cases_checked: None,
+        }),
         other => bail!(
             "`{bin}` returned `{other}` (status={:?}, stderr={})",
             output.status.code(),

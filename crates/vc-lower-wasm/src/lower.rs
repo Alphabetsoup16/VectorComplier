@@ -51,7 +51,11 @@ fn wasm_local_groups(locals: &[ValType]) -> Vec<(u32, WasmValType)> {
     out
 }
 
-fn lower_instr_list(instrs: &[IrInstr], func: &mut Function) -> Result<(), LowerError> {
+fn lower_instr_list(
+    instrs: &[IrInstr],
+    func: &mut Function,
+    num_imports: u32,
+) -> Result<(), LowerError> {
     for instr in instrs {
         match instr {
             IrInstr::I32Const { value } => {
@@ -193,12 +197,12 @@ fn lower_instr_list(instrs: &[IrInstr], func: &mut Function) -> Result<(), Lower
             }
             IrInstr::Block { result, body } => {
                 func.instruction(&WasmInstr::Block(map_block_type(*result)));
-                lower_instr_list(body, func)?;
+                lower_instr_list(body, func, num_imports)?;
                 func.instruction(&WasmInstr::End);
             }
             IrInstr::Loop { result, body } => {
                 func.instruction(&WasmInstr::Loop(map_block_type(*result)));
-                lower_instr_list(body, func)?;
+                lower_instr_list(body, func, num_imports)?;
                 func.instruction(&WasmInstr::End);
             }
             IrInstr::Br { depth } => {
@@ -213,13 +217,16 @@ fn lower_instr_list(instrs: &[IrInstr], func: &mut Function) -> Result<(), Lower
                 else_body,
             } => {
                 func.instruction(&WasmInstr::If(map_block_type(*result)));
-                lower_instr_list(then_body, func)?;
+                lower_instr_list(then_body, func, num_imports)?;
                 func.instruction(&WasmInstr::Else);
-                lower_instr_list(else_body, func)?;
+                lower_instr_list(else_body, func, num_imports)?;
                 func.instruction(&WasmInstr::End);
             }
             IrInstr::CallImport { index } => {
                 func.instruction(&WasmInstr::Call(*index));
+            }
+            IrInstr::CallLocal { index } => {
+                func.instruction(&WasmInstr::Call(num_imports + *index));
             }
             IrInstr::Return => {
                 return Err(LowerError::MissingReturn);
@@ -234,6 +241,7 @@ pub fn lower_module(module: &IrModule) -> Result<Vec<u8>, LowerError> {
 
     let sig = &module.func.sig;
     let num_imports = module.imports.len() as u32;
+    let num_helpers = module.helpers.len() as u32;
 
     let mut wasm_mod = WasmModule::new();
 
@@ -241,6 +249,11 @@ pub fn lower_module(module: &IrModule) -> Result<Vec<u8>, LowerError> {
     for imp in &module.imports {
         let p: Vec<WasmValType> = imp.sig.params.iter().copied().map(map_valtype).collect();
         let r: Vec<WasmValType> = imp.sig.results.iter().copied().map(map_valtype).collect();
+        types.ty().function(p, r);
+    }
+    for h in &module.helpers {
+        let p: Vec<WasmValType> = h.sig.params.iter().copied().map(map_valtype).collect();
+        let r: Vec<WasmValType> = h.sig.results.iter().copied().map(map_valtype).collect();
         types.ty().function(p, r);
     }
     let params_wasm: Vec<WasmValType> = sig.params.iter().copied().map(map_valtype).collect();
@@ -257,7 +270,10 @@ pub fn lower_module(module: &IrModule) -> Result<Vec<u8>, LowerError> {
     }
 
     let mut funcs = FunctionSection::new();
-    funcs.function(num_imports);
+    for i in 0..num_helpers {
+        funcs.function(num_imports + i);
+    }
+    funcs.function(num_imports + num_helpers);
     wasm_mod.section(&funcs);
 
     if let Some(pages) = module.memory_pages {
@@ -273,13 +289,29 @@ pub fn lower_module(module: &IrModule) -> Result<Vec<u8>, LowerError> {
     }
 
     let mut exports = ExportSection::new();
-    exports.export(module.export_name.as_str(), ExportKind::Func, num_imports);
+    exports.export(
+        module.export_name.as_str(),
+        ExportKind::Func,
+        num_imports + num_helpers,
+    );
     if module.memory_pages.is_some() {
         exports.export("memory", ExportKind::Memory, 0);
     }
     wasm_mod.section(&exports);
 
     let mut codes = CodeSection::new();
+    for h in &module.helpers {
+        let h_locals = wasm_local_groups(&h.locals);
+        let mut hf = Function::new(h_locals);
+        let (ret, main) = h.body.split_last().ok_or(LowerError::MissingReturn)?;
+        if !matches!(ret, IrInstr::Return) {
+            return Err(LowerError::MissingReturn);
+        }
+        lower_instr_list(main, &mut hf, num_imports)?;
+        hf.instruction(&WasmInstr::Return);
+        hf.instruction(&WasmInstr::End);
+        codes.function(&hf);
+    }
 
     let local_groups = wasm_local_groups(&module.func.locals);
     let mut func = Function::new(local_groups);
@@ -290,7 +322,7 @@ pub fn lower_module(module: &IrModule) -> Result<Vec<u8>, LowerError> {
         return Err(LowerError::MissingReturn);
     }
 
-    lower_instr_list(main, &mut func)?;
+    lower_instr_list(main, &mut func, num_imports)?;
     func.instruction(&WasmInstr::Return);
     func.instruction(&WasmInstr::End);
     codes.function(&func);

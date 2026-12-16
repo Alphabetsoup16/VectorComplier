@@ -617,6 +617,7 @@ impl TypedStackMaskState {
             export_name: export_name.to_string(),
             imports: self.cfg.imports,
             memory_pages: self.cfg.memory_pages,
+            helpers: vec![],
             func: Func {
                 sig: FuncSig {
                     params: self.cfg.params,

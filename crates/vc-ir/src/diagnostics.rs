@@ -33,6 +33,8 @@ pub enum DiagnosticCode {
     VcirMem001,
     VcirMem002,
     VcirCtl006,
+    VcirLim004,
+    VcirCal002,
 }
 
 impl DiagnosticCode {
@@ -61,6 +63,8 @@ impl DiagnosticCode {
             Self::VcirMem001 => "VCIR_MEM001",
             Self::VcirMem002 => "VCIR_MEM002",
             Self::VcirCtl006 => "VCIR_CTL006",
+            Self::VcirLim004 => "VCIR_LIM004",
+            Self::VcirCal002 => "VCIR_CAL002",
         }
     }
 }
@@ -83,6 +87,8 @@ impl ValidationError {
             ValidationError::MemoryTooLarge { .. } => DiagnosticCode::VcirMem001,
             ValidationError::MemoryRequired => DiagnosticCode::VcirMem002,
             ValidationError::BranchDepthOob { .. } => DiagnosticCode::VcirCtl006,
+            ValidationError::TooManyHelpers { .. } => DiagnosticCode::VcirLim004,
+            ValidationError::CallLocalOob { .. } => DiagnosticCode::VcirCal002,
             ValidationError::StackUnderflow { .. } => DiagnosticCode::VcirStk001,
             ValidationError::BadReturnStack { .. } => DiagnosticCode::VcirStk002,
             ValidationError::StackTypeMismatch { .. } => DiagnosticCode::VcirStk003,
@@ -192,6 +198,8 @@ pub fn all_explain_entries() -> Vec<ExplainEntry> {
         DiagnosticCode::VcirMem001,
         DiagnosticCode::VcirMem002,
         DiagnosticCode::VcirCtl006,
+        DiagnosticCode::VcirLim004,
+        DiagnosticCode::VcirCal002,
     ]
     .into_iter()
     .map(|dc| ExplainEntry {
@@ -256,6 +264,8 @@ fn parse_code(s: &str) -> Option<DiagnosticCode> {
         "VCIR_MEM001" => DiagnosticCode::VcirMem001,
         "VCIR_MEM002" => DiagnosticCode::VcirMem002,
         "VCIR_CTL006" => DiagnosticCode::VcirCtl006,
+        "VCIR_LIM004" => DiagnosticCode::VcirLim004,
+        "VCIR_CAL002" => DiagnosticCode::VcirCal002,
         _ => return None,
     })
 }
@@ -377,6 +387,16 @@ fn repair_for_code(code: DiagnosticCode) -> RepairHint {
             safety: "safe",
             summary: "Keep br/br_if depth strictly less than current control-frame depth.",
         },
+        DiagnosticCode::VcirLim004 => RepairHint {
+            id: "reduce-helpers",
+            safety: "heuristic",
+            summary: "Inline or remove internal helper functions to stay within MAX_HELPERS.",
+        },
+        DiagnosticCode::VcirCal002 => RepairHint {
+            id: "fix-call-local-index",
+            safety: "safe",
+            summary: "Use call_local index < helper_index (strict DAG) and < module.helpers.len().",
+        },
     }
 }
 
@@ -483,6 +503,14 @@ fn field_hints(err: &ValidationError) -> (String, String, RepairHint) {
             format!("branch depth < {max}"),
             format!("branch depth == {depth}"),
         ),
+        ValidationError::TooManyHelpers { count, max } => (
+            format!("helpers.len() <= {max}"),
+            format!("helpers.len() == {count}"),
+        ),
+        ValidationError::CallLocalOob { index, total } => (
+            format!("call_local index < {total}"),
+            format!("call_local index == {index}"),
+        ),
     };
     (expected, actual, repair)
 }
@@ -512,6 +540,8 @@ fn explain_title(code: DiagnosticCode) -> String {
         DiagnosticCode::VcirMem001 => "Invalid memory_pages".into(),
         DiagnosticCode::VcirMem002 => "Memory operation without memory_pages".into(),
         DiagnosticCode::VcirCtl006 => "Branch depth out of range".into(),
+        DiagnosticCode::VcirLim004 => "Too many helper functions".into(),
+        DiagnosticCode::VcirCal002 => "Local helper index out of range".into(),
     }
 }
 
@@ -567,6 +597,10 @@ fn explain_detail(code: DiagnosticCode) -> String {
         }
         DiagnosticCode::VcirCtl006 => {
             "br/br_if label depth must reference an active enclosing block/loop/if frame."
+        }
+        DiagnosticCode::VcirLim004 => "Tier-1 cap on internal helper functions per module.",
+        DiagnosticCode::VcirCal002 => {
+            "call_local index must refer to an earlier helper in module.helpers (acyclic DAG)."
         }
     }
     .to_string()
@@ -703,6 +737,7 @@ fn instr_kind_label(instr: &Instr) -> String {
         Instr::BrIf { .. } => "br_if",
         Instr::IfElse { .. } => "if_else",
         Instr::CallImport { .. } => "call_import",
+        Instr::CallLocal { .. } => "call_local",
         Instr::Return => "return",
     }
     .to_string()
@@ -730,6 +765,7 @@ mod tests {
             export_name: "run".into(),
             imports: vec![],
             memory_pages: None,
+            helpers: vec![],
             func: Func {
                 sig: FuncSig {
                     params: vec![ValType::I32, ValType::I32],

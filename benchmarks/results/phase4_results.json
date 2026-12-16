@@ -1,0 +1,134 @@
+{
+  "model": "local/qwen4-nvfp4",
+  "total_tasks": 4,
+  "schema_valid_count": 4,
+  "verified_pass_count": 4,
+  "tasks": [
+    {
+      "id": "qwen4_01_i32_bitwise",
+      "schema_valid": true,
+      "completion_tokens": 683,
+      "qwen4_latency_sec": 3.67,
+      "run_ok": true,
+      "run_details": [
+        {
+          "args": [
+            3,
+            5
+          ],
+          "expect": 7,
+          "got": 7,
+          "ok": true
+        },
+        {
+          "args": [
+            12,
+            10
+          ],
+          "expect": 14,
+          "got": 14,
+          "ok": true
+        },
+        {
+          "args": [
+            -1,
+            0
+          ],
+          "expect": -1,
+          "got": -1,
+          "ok": true
+        }
+      ],
+      "superopt_ok": true,
+      "orig_instrs": 10,
+      "opt_instrs": 8,
+      "orig_wasm_bytes": 51,
+      "opt_wasm_bytes": 48,
+      "formal_equivalent_to_spec": true
+    },
+    {
+      "id": "qwen4_02_imported_popcnt",
+      "schema_valid": true,
+      "completion_tokens": 1098,
+      "qwen4_latency_sec": 6.03,
+      "run_ok": true,
+      "run_details": [
+        {
+          "args": [
+            10,
+            3
+          ],
+          "expect": 2,
+          "got": 2,
+          "ok": true
+        },
+        {
+          "args": [
+            255,
+            0
+          ],
+          "expect": 8,
+          "got": 8,
+          "ok": true
+        }
+      ],
+      "superopt_ok": true,
+      "orig_instrs": 5,
+      "opt_instrs": 5,
+      "orig_wasm_bytes": 70,
+      "opt_wasm_bytes": 70,
+      "formal_equivalent_to_spec": true
+    },
+    {
+      "id": "qwen4_03_i64_wrap_mul",
+      "schema_valid": true,
+      "completion_tokens": 519,
+      "qwen4_latency_sec": 2.71,
+      "run_ok": true,
+      "run_details": [],
+      "superopt_ok": true,
+      "orig_instrs": 6,
+      "opt_instrs": 6,
+      "orig_wasm_bytes": 45,
+      "opt_wasm_bytes": 45,
+      "formal_equivalent_to_spec": true
+    },
+    {
+      "id": "qwen4_04_memory_loop",
+      "schema_valid": true,
+      "completion_tokens": 1468,
+      "qwen4_latency_sec": 7.64,
+      "run_ok": true,
+      "run_details": [
+        {
+          "args": [
+            4
+          ],
+          "expect": 65,
+          "got": 65,
+          "ok": true
+        },
+        {
+          "args": [
+            2
+          ],
+          "expect": 30,
+          "got": 30,
+          "ok": true
+        }
+      ],
+      "superopt_ok": true,
+      "wasm_compiled": true,
+      "formal_equivalent_to_spec": true
+    }
+  ],
+  "hermes_tool_smoke": {
+    "ok": true,
+    "returncode": 0,
+    "elapsed_sec": 6.59,
+    "stdout_tail": "42",
+    "stderr_tail": ""
+  },
+  "qwen_stopped_cleanly": true,
+  "total_elapsed_sec": 28.93
+}

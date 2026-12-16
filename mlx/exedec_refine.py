@@ -19,6 +19,7 @@ from typing import Any
 import mlx.core as mx
 import numpy as np
 
+from exedec_model import ExeDecPolicy, load_exedec_safetensors
 from hybrid_search import hybrid_latent_search
 from latent_search import encode_initial_z
 from model import load_decoder_safetensors, load_encoder_safetensors, load_surrogate_safetensors
@@ -183,6 +184,77 @@ def _inv_div_exact(y: int, s: int) -> int | None:
     return _i32(-q if (y < 0) ^ (s < 0) else q)
 
 
+def _propose_direct_neural(
+    policy: ExeDecPolicy | None,
+    oracle: OracleClient,
+    np_: int,
+    inputs: list[list[int]],
+    vals: list[int],
+    cases: list[dict[str, Any]],
+    *,
+    num_samples: int = 96,
+    seed: int = 0,
+) -> list[int] | None:
+    if policy is None:
+        return None
+    seqs = policy.propose_sequences(
+        np_,
+        inputs,
+        vals,
+        s1_vals=None,
+        num_samples=num_samples,
+        temperature=0.75,
+        seed=seed,
+    )
+    if not seqs:
+        return None
+    evals = oracle.eval_tokens_batch(
+        [{"num_params": np_, "tokens": s, "cases": cases} for s in seqs]
+    )
+    for seq, ev in zip(seqs, evals):
+        if float(ev.get("execute_rate", 0.0)) >= 1.0:
+            return seq
+    return None
+
+
+def _propose_neural_continuation(
+    policy: ExeDecPolicy | None,
+    oracle: OracleClient,
+    np_: int,
+    inputs: list[list[int]],
+    vals: list[int],
+    s1_toks: list[int],
+    s1_outs: list[int],
+    cases: list[dict[str, Any]],
+    *,
+    num_samples: int = 128,
+    seed: int = 0,
+) -> list[int] | None:
+    if policy is None:
+        return None
+    suffixes = policy.propose_sequences(
+        np_,
+        inputs,
+        vals,
+        s1_vals=s1_outs,
+        num_samples=num_samples,
+        temperature=0.8,
+        seed=seed,
+    )
+    if not suffixes:
+        return None
+    s1_prefix = [t for t in s1_toks if t != RETURN_ID]
+    candidates = [[*s1_prefix, *suf] for suf in suffixes]
+    evals = oracle.eval_tokens_batch(
+        [{"num_params": np_, "tokens": c, "cases": cases} for c in candidates]
+    )
+    for cand, ev in zip(candidates, evals):
+        if float(ev.get("execute_rate", 0.0)) >= 1.0:
+            canon = oracle.canonicalize_tokens_batch([{"num_params": np_, "tokens": cand}])[0]
+            return canon["tokens"] if canon.get("ok") else cand
+    return None
+
+
 def _solve_subgoal(
     encoder,
     decoder,
@@ -194,45 +266,107 @@ def _solve_subgoal(
     checkpoints: list[list[int]],
     depth: int,
     seed_base: int = 0,
-) -> list[int] | None:
-    """Recursively synthesize IR tokens computing `vals` using execution-trace checkpoints."""
+    exedec_policy: ExeDecPolicy | None = None,
+) -> tuple[list[int] | None, str]:
+    """Recursively synthesize IR tokens computing `vals` using neural ExeDec + trace checkpoints."""
     cases = [{"args": a, "expect_i32": int(v)} for a, v in zip(inputs, vals)]
-    # 1. Direct hybrid search on target
+    # 1. Direct neural ExeDec policy proposal + hybrid latent search
+    direct_n = _propose_direct_neural(
+        exedec_policy, oracle, np_, inputs, vals, cases, num_samples=96, seed=seed_base + 7
+    )
+    if direct_n is not None:
+        return direct_n, "exedec_neural_direct"
+
     hyb = hybrid_latent_search(
         encoder, decoder, surrogate, oracle, np_, cases,
         grad_steps=20, smc_particles=32, cem_max_iters=14, cem_pop_size=48, seed=seed_base + 1,
     )
     if hyb.execute_rate >= 1.0:
-        return hyb.tokens
+        return hyb.tokens, "hybrid_direct"
     if depth <= 1:
-        return None
+        return None, "unsolved"
 
-    # 2. Trace-guided decomposition: look for any checkpoint series s1 we can solve cleanly,
-    #    then solve residual targets = targets INV_OP s1 and compose (s1, s2, OP).
+    # 2. Trace-guided decomposition: solve intermediate execution checkpoints (direct neural + hybrid),
+    #    and iteratively chain neural depth-1 continuations cp_a -> cp_b -> ... -> final!
     solved_subs: list[tuple[list[int], list[int]]] = []
+    seen_s1_outs: set[tuple[int, ...]] = set()
     for c_idx, cp in enumerate(checkpoints):
         if cp == vals:
             continue
+        cp_key = tuple(cp)
+        if cp_key in seen_s1_outs:
+            continue
         cp_cases = [{"args": a, "expect_i32": int(m)} for a, m in zip(inputs, cp)]
-        sub_res = hybrid_latent_search(
-            encoder, decoder, surrogate, oracle, np_, cp_cases,
-            grad_steps=16, smc_particles=24, cem_max_iters=10, cem_pop_size=40, seed=seed_base + 100 + c_idx,
+        s1_cand = _propose_direct_neural(
+            exedec_policy, oracle, np_, inputs, cp, cp_cases, num_samples=64, seed=seed_base + 50 + c_idx
         )
-        if sub_res.execute_rate >= 1.0:
-            ev = oracle.eval_tokens_batch([{"num_params": np_, "tokens": sub_res.tokens, "inputs": inputs}])[0]
+        if s1_cand is None:
+            sub_res = hybrid_latent_search(
+                encoder, decoder, surrogate, oracle, np_, cp_cases,
+                grad_steps=16, smc_particles=24, cem_max_iters=10, cem_pop_size=40, seed=seed_base + 100 + c_idx,
+            )
+            if sub_res.execute_rate >= 1.0:
+                s1_cand = sub_res.tokens
+        if s1_cand is not None:
+            ev = oracle.eval_tokens_batch([{"num_params": np_, "tokens": s1_cand, "inputs": inputs}])[0]
             outs = ev.get("outputs")
             if outs and len(outs) == len(inputs):
-                solved_subs.append((sub_res.tokens, [int(x) for x in outs]))
-                if len(solved_subs) >= 4:
-                    break
+                outs_i = [int(x) for x in outs]
+                seen_s1_outs.add(tuple(outs_i))
+                solved_subs.append((s1_cand, outs_i))
 
+    # 2b. Check 2-hop trace progression via neural depth-1 continuation onto remaining checkpoints
+    if exedec_policy is not None and solved_subs:
+        extra_subs: list[tuple[list[int], list[int]]] = []
+        for s_idx, (s1_toks, s1_outs) in enumerate(list(solved_subs)[:4]):
+            for c_idx, cp in enumerate(checkpoints):
+                cp_key = tuple(cp)
+                if cp == vals or cp_key in seen_s1_outs:
+                    continue
+                cp_cases = [{"args": a, "expect_i32": int(m)} for a, m in zip(inputs, cp)]
+                chained = _propose_neural_continuation(
+                    exedec_policy,
+                    oracle,
+                    np_,
+                    inputs,
+                    cp,
+                    s1_toks,
+                    s1_outs,
+                    cp_cases,
+                    num_samples=96,
+                    seed=seed_base + 300 + s_idx * 31 + c_idx,
+                )
+                if chained is not None:
+                    seen_s1_outs.add(cp_key)
+                    extra_subs.append((chained, list(cp)))
+        solved_subs.extend(extra_subs)
+
+    # 3. Neural depth-1 continuation directly from each solved intermediate trace to target `vals`
+    for s_idx, (s1_toks, s1_outs) in enumerate(solved_subs):
+        for attempt in range(2):
+            neural_cand = _propose_neural_continuation(
+                exedec_policy,
+                oracle,
+                np_,
+                inputs,
+                vals,
+                s1_toks,
+                s1_outs,
+                cases,
+                num_samples=160,
+                seed=seed_base + 700 + s_idx * 23 + attempt * 97,
+            )
+            if neural_cand is not None:
+                return neural_cand, "exedec_neural_continuation"
+
+    # 4. Fallback inverse-op residual decomposition
     bin_ops: list[tuple[str, Any]] = [
         ("i32_add", lambda y, s: _i32(y - s)),
         ("i32_sub", lambda y, s: _i32(s - y)),
         ("i32_xor", lambda y, s: _i32(y ^ s)),
         ("i32_mul", _inv_div_exact),
     ]
-    for s_idx, (s1_toks, s1_outs) in enumerate(solved_subs):
+    for s_idx, (s1_toks, s1_outs) in enumerate(solved_subs[:4]):
         for op_name, inv_fn in bin_ops:
             res_list: list[int] = []
             valid = True
@@ -244,9 +378,9 @@ def _solve_subgoal(
                 res_list.append(int(rv))
             if not valid:
                 continue
-            s2_toks = _solve_subgoal(
+            s2_toks, _ = _solve_subgoal(
                 encoder, decoder, surrogate, oracle, np_, inputs, res_list, checkpoints,
-                depth=depth - 1, seed_base=seed_base + 500 + s_idx * 17,
+                depth=depth - 1, seed_base=seed_base + 500 + s_idx * 17, exedec_policy=exedec_policy,
             )
             if s2_toks is None:
                 continue
@@ -255,8 +389,8 @@ def _solve_subgoal(
             final_toks = canon["tokens"] if canon.get("ok") else composed
             ev_final = oracle.eval_tokens_batch([{"num_params": np_, "tokens": final_toks, "cases": cases}])[0]
             if float(ev_final.get("execute_rate", 0.0)) >= 1.0:
-                return final_toks
-    return None
+                return final_toks, "exedec_trace_cegis"
+    return None, "unsolved"
 
 
 def solve_with_exedec(
@@ -265,6 +399,7 @@ def solve_with_exedec(
     decoder,
     surrogate,
     oracle: OracleClient,
+    exedec_policy: ExeDecPolicy | None = None,
 ) -> dict[str, Any]:
     """Solve a composite multi-step task using `eval_trace` residual decomposition + Z3 CEGIS."""
     np_ = int(task["num_params"])
@@ -334,8 +469,9 @@ def solve_with_exedec(
     cur_targets = list(targets)
     cur_checkpoints = list(checkpoints)
     for cegis_round in range(3):
-        cand_toks = _solve_subgoal(
-            encoder, decoder, surrogate, oracle, np_, cur_inputs, cur_targets, cur_checkpoints, depth=2, seed_base=cegis_round * 1000
+        cand_toks, strategy = _solve_subgoal(
+            encoder, decoder, surrogate, oracle, np_, cur_inputs, cur_targets, cur_checkpoints,
+            depth=2, seed_base=cegis_round * 1000, exedec_policy=exedec_policy,
         )
         if cand_toks is None:
             break
@@ -345,7 +481,7 @@ def solve_with_exedec(
                 "id": task["id"],
                 "greedy_solved": False,
                 "exedec_solved": True,
-                "strategy": "exedec_trace_cegis",
+                "strategy": strategy,
                 "subgoals_used": 2 if cur_checkpoints else 1,
                 "cegis_rounds": cegis_round + 1,
                 "composed_len": len(cand_toks),
@@ -387,12 +523,23 @@ def run_benchmark() -> dict[str, Any]:
     encoder = load_encoder_safetensors(str(root / "models" / "spec_encoder_v1.safetensors"))
     decoder = load_decoder_safetensors(str(root / "models" / "decoder_v1.safetensors"))
     surrogate = load_surrogate_safetensors(str(root / "models" / "neural_executor_v1.safetensors"))
+    exedec_path = root / "models" / "exedec_v1.safetensors"
+    exedec_policy = load_exedec_safetensors(str(exedec_path)) if exedec_path.is_file() else None
 
     t0 = time.perf_counter()
     task_reports = []
     with OracleClient() as oracle:
         for task in EXEDEC_COMPOSITE_TASKS:
-            task_reports.append(solve_with_exedec(task, encoder, decoder, surrogate, oracle))
+            task_reports.append(
+                solve_with_exedec(
+                    task,
+                    encoder,
+                    decoder,
+                    surrogate,
+                    oracle,
+                    exedec_policy=exedec_policy,
+                )
+            )
 
     greedy_n = sum(1 for r in task_reports if r["greedy_solved"])
     exedec_n = sum(1 for r in task_reports if r["exedec_solved"])

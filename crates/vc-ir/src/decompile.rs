@@ -176,6 +176,26 @@ fn module_to_expr(module: &Module) -> Result<Expr, DecompileError> {
                     args,
                 });
             }
+            Instr::CallLocal { index } => {
+                let h = module
+                    .helpers
+                    .get(*index as usize)
+                    .ok_or(DecompileError::Unsupported("call_local index out of range"))?;
+                let mut args = Vec::with_capacity(h.sig.params.len());
+                for _ in 0..h.sig.params.len() {
+                    args.push(
+                        stack
+                            .pop()
+                            .ok_or(DecompileError::StackUnderflow("call_local"))?,
+                    );
+                }
+                args.reverse();
+                stack.push(Expr::Call {
+                    module: "local".to_string(),
+                    name: format!("helper_{index}"),
+                    args,
+                });
+            }
             Instr::Return => {
                 saw_return = true;
                 break;
@@ -552,6 +572,7 @@ mod tests {
             export_name: "run".into(),
             imports: vec![],
             memory_pages: None,
+            helpers: vec![],
             func: Func {
                 sig: FuncSig {
                     params: vec![ValType::I32; params],

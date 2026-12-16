@@ -78,21 +78,10 @@ Every MCP tool maps 1:1 to a `manifold <subcommand>` and enforces strict JSON Sc
 ## Standalone `manifold` CLI Examples
 
 ```bash
-# 1. Inspect synced CLI/MCP tool definitions
 ./target/release/manifold tools
-
-# 2. Synthesize Hamming distance (std.bits::popcnt(a ^ b)) with identical --json as MCP structuredContent
-./target/release/manifold synth \
-  --link-builtin \
-  --io "10,12->2; 15,0->4; 42,42->0; 255,15->4" \
-  --decompile rust \
-  --json
-
-# 3. Search capabilities in R^256
+./target/release/manifold synth --link-builtin --io "10,12->2; 15,0->4; 42,42->0; 255,15->4" --decompile rust --json
 ./target/release/manifold link search --query "count set bits popcnt"
 ./target/release/manifold link search --io "48,18->6; 100,25->25; 17,13->1"
-
-# 4. Optimize, lift/superoptimize, prove equivalence, and run in sandbox (including traces & memory)
 ./target/release/manifold optimize -i benchmarks/programs/add.vcir --decompile expr
 ./target/release/manifold superopt --wasm /tmp/bloated.wasm --args 11,31 --json
 ./target/release/manifold prove-equiv --spec-ir benchmarks/programs/add.vcir --cand-ir benchmarks/programs/add.vcir
@@ -100,3 +89,15 @@ Every MCP tool maps 1:1 to a `manifold <subcommand>` and enforces strict JSON Sc
 ./target/release/manifold mask --mode typed-wasm --num-params 2 --allow-memory --json
 ./target/release/manifold mask-server   # Persistent NDJSON logit-mask oracle for LLMs
 ```
+
+---
+
+## Python SDK, Homebrew Packaging, & Hermes Integration
+
+- **Thin Python SDK ([`sdk/python/`](../sdk/python/README.md)):** Pure-Python `ManifoldClient` (persistent `manifold mcp` JSON-RPC 2.0) and `MaskOracle` (persistent `manifold mask-server` NDJSON + `apply_mask_to_logits` for NumPy/MLX/PyTorch/lists):
+  ```bash
+  pip install -e sdk/python
+  python -m unittest discover -s sdk/python/tests -v
+  ```
+- **Release Packaging:** Homebrew formula at [`packaging/homebrew/manifold.rb`](../packaging/homebrew/manifold.rb) and multi-arch release workflow at [`.github/workflows/release.yml`](../.github/workflows/release.yml) (`aarch64-apple-darwin` & `x86_64-unknown-linux-gnu`).
+- **Hermes / Splash (`local/qwen4-nvfp4`):** Registered as a schema-strict, read-only/compute-only 6-tool `manifold` plugin in Hermes (`additionalProperties: false`, zero host file-write args, 16 KiB output cap), verified live in [`mlx/qwen4_manifold_bench.py`](../mlx/qwen4_manifold_bench.py).

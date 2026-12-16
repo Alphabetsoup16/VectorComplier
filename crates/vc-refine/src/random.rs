@@ -188,6 +188,7 @@ pub fn wrong_sub_add_signature() -> Module {
         export_name: "run".into(),
         imports: vec![],
         memory_pages: None,
+        helpers: vec![],
         func: vc_ir::Func {
             sig: FuncSig {
                 params: vec![ValType::I32, ValType::I32],

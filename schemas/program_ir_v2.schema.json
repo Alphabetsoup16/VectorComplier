@@ -30,6 +30,12 @@
       "maximum": 4,
       "description": "Optional bounded Wasm linear memory pages (64 KiB per page)."
     },
+    "helpers": {
+      "type": "array",
+      "maxItems": 16,
+      "items": { "$ref": "#/$defs/func" },
+      "description": "Optional internal DAG helper functions invoked via call_local."
+    },
     "func": { "$ref": "#/$defs/func" }
   },
   "$defs": {
@@ -146,6 +152,7 @@
         { "$ref": "#/$defs/instr_br_if" },
         { "$ref": "#/$defs/instr_if_else" },
         { "$ref": "#/$defs/instr_call_import" },
+        { "$ref": "#/$defs/instr_call_local" },
         { "$ref": "#/$defs/instr_return" }
       ]
     },
@@ -486,6 +493,15 @@
       "required": ["op", "index"],
       "properties": {
         "op": { "const": "call_import" },
+        "index": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "instr_call_local": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "index"],
+      "properties": {
+        "op": { "const": "call_local" },
         "index": { "type": "integer", "minimum": 0 }
       }
     },

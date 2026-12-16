@@ -97,6 +97,17 @@ Highlights where CEGIS defeated public spec gaming and discovered canonical Wasm
 
 ---
 
+## Phase 4 Extensions (`exedec_v1`, `.wasm` Corpus Superopt, Python SDK, & Live Qwen4/Hermes [`phase4_results.json`](../benchmarks/results/phase4_results.json))
+
+- **Multi-Function `helpers` DAGs, `i64`/`f32` `egg` Superopt, & 64-bit `QF_BV` Proofs (`crates/vc-refine/tests/wasm_corpus_superopt.rs`):** Lifts multi-function `.wasm` modules with internal `CallLocal` DAGs, `i64` arithmetic/wrap/extend identities, and `f32` constant folding, shrinks instruction/byte counts via `egg`, and proves 32-bit/64-bit equivalence via Z3.
+- **Neural `ExeDec` Execution-Trace Subgoal Policy (`mlx/exedec_model.py`, `mlx/train_exedec.py` → `models/exedec_v1.safetensors`):** Trained on `23,552` depth-0 and depth-1 stack-trace transition tuples (`9,453` depth-1, `6,109` 3-parameter tuples, strictly leak-filtered against held-out `EXEDEC_COMPOSITE_TASKS`). Raises `mlx/exedec_refine.py` Z3-proven solve rate on the 6-task `EXEDEC_COMPOSITE_TASKS` suite from **`1 / 6` → `3 / 6`** (`0 / 6` 1-shot greedy baseline), including neural depth-1 continuation solving `exedec_01_sum_xor_mask` (`((p0 ^ p1) + (p0 & p1)) * p2`) cleanly in **6 canonical tokens** `(p0 | p1) * p2`.
+- **Thin Python SDK (`sdk/python/`):** `ManifoldClient` (`manifold mcp`) and `MaskOracle` (`manifold mask-server`) pass `sdk/python/tests/test_sdk.py` (`2 / 2` OK, `0.24s`).
+- **Live Local `local/qwen4-nvfp4` + Hermes Benchmark (`mlx/qwen4_manifold_bench.py`, [`phase4_results.json`](../benchmarks/results/phase4_results.json)):**
+  - Splash + `llguidance` strict Program IR v2 JSON Schema + `ManifoldClient`: **`4 / 4` schema-valid and verified passing** (`qwen4_01_i32_bitwise` shrunk `10 → 8` instrs / `51B → 48B` with Z3 proof; `qwen4_02_imported_popcnt` `QF_UFBV` Z3 proof; `qwen4_03_i64_wrap_mul` 64-bit `QF_BV` Z3 proof; `qwen4_04_memory_loop` compiled & verified `[4]->65, [2]->30` in bounded linear memory).
+  - Live Hermes `mac` profile `--oneshot` smoke turn with the sandboxed `manifold` plugin (`manifold_run`) executed cleanly (`exit 0`, `42`, `6.59s`).
+
+---
+
 ## CLI Usage
 
 ```bash

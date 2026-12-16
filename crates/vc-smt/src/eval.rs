@@ -6,7 +6,7 @@
 
 use anyhow::{anyhow, bail, ensure, Result};
 use serde::{Deserialize, Serialize};
-use vc_ir::{validate_module, ImportDecl, Instr, Module, ValType};
+use vc_ir::{validate_module, Func, ImportDecl, Instr, Module, ValType};
 
 /// Single step in an exact `i32` execution trace (used by ExeDec residual synthesis).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -47,6 +47,15 @@ impl<'a> CompiledI32Ir<'a> {
             {
                 bail!("i32 evaluator only supports i32 import signatures");
             }
+        }
+        for h in &module.helpers {
+            if !h.sig.params.iter().all(|t| *t == ValType::I32)
+                || h.sig.results != [ValType::I32]
+                || !h.locals.iter().all(|t| *t == ValType::I32)
+            {
+                bail!("i32 evaluator only supports i32 helpers");
+            }
+            check_supported_instrs(&h.body)?;
         }
         check_supported_instrs(&module.func.body)?;
         Ok(Self {
@@ -99,10 +108,13 @@ impl<'a> CompiledI32Ir<'a> {
         let mut pc = 0usize;
         eval_instrs(
             &self.module.func.body,
-            &self.module.imports,
+            EvalEnv {
+                imports: &self.module.imports,
+                helpers: &self.module.helpers,
+                host,
+            },
             &mut locals,
             &mut stack,
-            host,
             record_trace.then_some(&mut trace),
             &mut pc,
         )?;
@@ -136,6 +148,7 @@ fn check_supported_instrs(instrs: &[Instr]) -> Result<()> {
             | Instr::LocalGet { .. }
             | Instr::LocalSet { .. }
             | Instr::CallImport { .. }
+            | Instr::CallLocal { .. }
             | Instr::Return => {}
             Instr::Block { body, .. } => check_supported_instrs(body)?,
             Instr::IfElse {
@@ -174,17 +187,24 @@ fn instr_op_name(instr: &Instr) -> &'static str {
         Instr::Block { .. } => "block",
         Instr::IfElse { .. } => "if_else",
         Instr::CallImport { .. } => "call_import",
+        Instr::CallLocal { .. } => "call_local",
         Instr::Return => "return",
         _ => "other",
     }
 }
 
+#[derive(Clone, Copy)]
+struct EvalEnv<'a> {
+    imports: &'a [ImportDecl],
+    helpers: &'a [Func],
+    host: Option<HostEvalFn<'a>>,
+}
+
 fn eval_instrs(
     instrs: &[Instr],
-    imports: &[ImportDecl],
+    env: EvalEnv<'_>,
     locals: &mut [i32],
     stack: &mut Vec<i32>,
-    host: Option<HostEvalFn<'_>>,
     mut trace: Option<&mut Vec<TraceStep>>,
     pc: &mut usize,
 ) -> Result<()> {
@@ -246,7 +266,7 @@ fn eval_instrs(
                     .ok_or_else(|| anyhow!("stack underflow at drop"))?;
             }
             Instr::Block { body, .. } => {
-                eval_instrs(body, imports, locals, stack, host, trace.as_deref_mut(), pc)?;
+                eval_instrs(body, env, locals, stack, trace.as_deref_mut(), pc)?;
             }
             Instr::IfElse {
                 then_body,
@@ -257,29 +277,14 @@ fn eval_instrs(
                     .pop()
                     .ok_or_else(|| anyhow!("stack underflow at if_else cond"))?;
                 if cond != 0 {
-                    eval_instrs(
-                        then_body,
-                        imports,
-                        locals,
-                        stack,
-                        host,
-                        trace.as_deref_mut(),
-                        pc,
-                    )?;
+                    eval_instrs(then_body, env, locals, stack, trace.as_deref_mut(), pc)?;
                 } else {
-                    eval_instrs(
-                        else_body,
-                        imports,
-                        locals,
-                        stack,
-                        host,
-                        trace.as_deref_mut(),
-                        pc,
-                    )?;
+                    eval_instrs(else_body, env, locals, stack, trace.as_deref_mut(), pc)?;
                 }
             }
             Instr::CallImport { index } => {
-                let imp = imports
+                let imp = env
+                    .imports
                     .get(*index as usize)
                     .ok_or_else(|| anyhow!("call_import index {index} out of bounds"))?;
                 let mut call_args = Vec::with_capacity(imp.sig.params.len());
@@ -291,7 +296,7 @@ fn eval_instrs(
                     );
                 }
                 call_args.reverse();
-                let handler = host.ok_or_else(|| {
+                let handler = env.host.ok_or_else(|| {
                     anyhow!(
                         "module calls import `{}::{}` but no host evaluator was supplied",
                         imp.module,
@@ -300,6 +305,37 @@ fn eval_instrs(
                 })?;
                 let res = handler(&imp.module, &imp.name, &call_args)?;
                 stack.push(res);
+            }
+            Instr::CallLocal { index } => {
+                let h = env
+                    .helpers
+                    .get(*index as usize)
+                    .ok_or_else(|| anyhow!("call_local index {index} out of bounds"))?;
+                let np = h.sig.params.len();
+                let mut h_locals = vec![0i32; np + h.locals.len()];
+                for slot in (0..np).rev() {
+                    h_locals[slot] = stack
+                        .pop()
+                        .ok_or_else(|| anyhow!("stack underflow at call_local"))?;
+                }
+                let mut h_stack = Vec::with_capacity(16);
+                eval_instrs(
+                    &h.body,
+                    EvalEnv {
+                        imports: env.imports,
+                        helpers: &env.helpers[..*index as usize],
+                        host: env.host,
+                    },
+                    &mut h_locals,
+                    &mut h_stack,
+                    trace.as_deref_mut(),
+                    pc,
+                )?;
+                ensure!(
+                    h_stack.len() == 1,
+                    "expected call_local helper result stack depth 1"
+                );
+                stack.push(h_stack[0]);
             }
             Instr::Return => {
                 if let Some(ref mut tr) = trace {

@@ -294,6 +294,7 @@ fn mcp_stdio_lifecycle_tools_resources_prompts_and_cli_parity() {
         export_name: "run".into(),
         imports: vec![],
         memory_pages: None,
+        helpers: vec![],
         func: vc_ir::Func {
             sig: vc_ir::FuncSig {
                 params: vec![vc_ir::ValType::I32, vc_ir::ValType::I32],

@@ -96,6 +96,7 @@ fn lower_memory_loop_execute_and_lift_roundtrip() {
         export_name: "sum_mem".to_string(),
         imports: vec![],
         memory_pages: Some(1),
+        helpers: vec![],
         func: Func {
             sig: FuncSig {
                 params: vec![ValType::I32], // count
@@ -195,6 +196,7 @@ fn lift_scalar_branchy_wasm_roundtrip() {
         export_name: "abs_diff".to_string(),
         imports: vec![],
         memory_pages: None,
+        helpers: vec![],
         func: Func {
             sig: FuncSig {
                 params: vec![ValType::I32, ValType::I32],
@@ -280,4 +282,67 @@ fn lift_ignores_dead_instructions_after_top_level_return() {
     )
     .expect("invoke");
     assert_eq!(got, 42);
+}
+
+#[test]
+fn lower_and_lift_multi_function_dag_helpers() {
+    use vc_ir::{Func, FuncSig, Instr, Module, ValType, PROGRAM_IR_VERSION};
+    // helper 0: mix(x, y) = (x ^ y) + 1
+    // main run(a, b, c) = mix(a, b) * c
+    let module = Module {
+        program_ir_version: PROGRAM_IR_VERSION,
+        export_name: "run".to_string(),
+        imports: vec![],
+        memory_pages: None,
+        helpers: vec![Func {
+            sig: FuncSig {
+                params: vec![ValType::I32, ValType::I32],
+                results: vec![ValType::I32],
+            },
+            locals: vec![],
+            body: vec![
+                Instr::LocalGet { index: 0 },
+                Instr::LocalGet { index: 1 },
+                Instr::I32Xor,
+                Instr::I32Const { value: 1 },
+                Instr::I32Add,
+                Instr::Return,
+            ],
+        }],
+        func: Func {
+            sig: FuncSig {
+                params: vec![ValType::I32, ValType::I32, ValType::I32],
+                results: vec![ValType::I32],
+            },
+            locals: vec![],
+            body: vec![
+                Instr::LocalGet { index: 0 },
+                Instr::LocalGet { index: 1 },
+                Instr::CallLocal { index: 0 },
+                Instr::LocalGet { index: 2 },
+                Instr::I32Mul,
+                Instr::Return,
+            ],
+        },
+    };
+    let wasm = vc_lower_wasm::lower_module(&module).expect("lower multi-fn");
+    let lifted = vc_lower_wasm::lift_wasm_function(&wasm, Some("run")).expect("lift multi-fn");
+    assert_eq!(lifted.helpers.len(), 1);
+    vc_ir::validate_module(&lifted).expect("valid lifted multi-fn");
+    let wasm2 = vc_lower_wasm::lower_module(&lifted).expect("re-lower multi-fn");
+    let lim = vc_verify::Limits {
+        fuel: 50_000,
+        max_wall_ms: None,
+    };
+    for &(a, b, c) in &[(10, 3, 4), (7, 7, 9), (-2, 5, -3)] {
+        let exp = ((a ^ b) + 1) * c;
+        assert_eq!(
+            vc_verify::invoke_i32_return(&wasm, "run", &[a, b, c], lim).unwrap(),
+            exp
+        );
+        assert_eq!(
+            vc_verify::invoke_i32_return(&wasm2, "run", &[a, b, c], lim).unwrap(),
+            exp
+        );
+    }
 }
