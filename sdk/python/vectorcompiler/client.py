@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, cast
 
 DEFAULT_RELEASE_BASE_URL = "https://github.com/Alphabetsoup16/VectorComplier/releases"
-SDK_VERSION = "0.3.0"
+SDK_VERSION = "0.4.0"
 
 
 class ManifoldError(RuntimeError):
@@ -248,7 +248,7 @@ class ManifoldClient:
             {
                 "protocolVersion": self.PROTOCOL_VERSION,
                 "capabilities": {},
-                "clientInfo": {"name": "vectorcompiler-python-sdk", "version": "0.3.0"},
+                "clientInfo": {"name": "vectorcompiler-python-sdk", "version": SDK_VERSION},
             },
         )
         self._send_notification("notifications/initialized")
