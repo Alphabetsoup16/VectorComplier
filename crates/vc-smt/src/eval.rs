@@ -1,0 +1,193 @@
+//! Pure-Rust exact `i32` interpreter for Program IR v2 modules.
+//!
+//! Matches WebAssembly `i32` semantics (two's-complement wrapping arithmetic and
+//! `shift & 31` bitmasks) for sub-microsecond differential fuzzing and CEGIS
+//! counterexample confirmation.
+
+use anyhow::{anyhow, bail, ensure, Result};
+use vc_ir::{validate_module, Instr, Module, ValType};
+
+/// Validated `i32` Program IR evaluator ready for high-throughput differential fuzzing.
+#[derive(Clone, Debug)]
+pub struct CompiledI32Ir<'a> {
+    module: &'a Module,
+    num_params: usize,
+    total_locals: usize,
+}
+
+impl<'a> CompiledI32Ir<'a> {
+    /// Validate `module` and verify it lies in the supported `i32` scalar subset.
+    pub fn new(module: &'a Module) -> Result<Self> {
+        validate_module(module)?;
+        if !module.func.sig.params.iter().all(|t| *t == ValType::I32) {
+            bail!("i32 evaluator only supports i32 parameters");
+        }
+        if module.func.sig.results != [ValType::I32] {
+            bail!("i32 evaluator only supports a single i32 result");
+        }
+        if !module.func.locals.iter().all(|t| *t == ValType::I32) {
+            bail!("i32 evaluator only supports i32 declared locals");
+        }
+        check_supported_instrs(&module.func.body)?;
+        Ok(Self {
+            module,
+            num_params: module.func.sig.params.len(),
+            total_locals: module.func.sig.params.len() + module.func.locals.len(),
+        })
+    }
+
+    pub fn num_params(&self) -> usize {
+        self.num_params
+    }
+
+    /// Evaluate the function on `args` using exact Wasm `i32` semantics.
+    pub fn eval(&self, args: &[i32]) -> Result<i32> {
+        ensure!(
+            args.len() == self.num_params,
+            "argument count mismatch: expected {}, got {}",
+            self.num_params,
+            args.len()
+        );
+        let mut locals = vec![0i32; self.total_locals];
+        locals[..self.num_params].copy_from_slice(args);
+        let mut stack: Vec<i32> = Vec::with_capacity(32);
+        eval_instrs(&self.module.func.body, &mut locals, &mut stack)?;
+        ensure!(
+            stack.len() == 1,
+            "expected final stack depth 1, got {}",
+            stack.len()
+        );
+        Ok(stack[0])
+    }
+}
+
+fn check_supported_instrs(instrs: &[Instr]) -> Result<()> {
+    for instr in instrs {
+        match instr {
+            Instr::I32Const { .. }
+            | Instr::I32Add
+            | Instr::I32Sub
+            | Instr::I32Mul
+            | Instr::I32And
+            | Instr::I32Or
+            | Instr::I32Xor
+            | Instr::I32Shl
+            | Instr::I32ShrS
+            | Instr::I32Eq
+            | Instr::I32Eqz
+            | Instr::I32LtS
+            | Instr::I32GtS
+            | Instr::Select
+            | Instr::Drop
+            | Instr::LocalGet { .. }
+            | Instr::LocalSet { .. }
+            | Instr::Return => {}
+            Instr::Block { body, .. } => check_supported_instrs(body)?,
+            Instr::IfElse {
+                then_body,
+                else_body,
+                ..
+            } => {
+                check_supported_instrs(then_body)?;
+                check_supported_instrs(else_body)?;
+            }
+            other => bail!("unsupported non-i32 instruction in evaluator: {other:?}"),
+        }
+    }
+    Ok(())
+}
+
+fn eval_instrs(instrs: &[Instr], locals: &mut [i32], stack: &mut Vec<i32>) -> Result<()> {
+    for instr in instrs {
+        match instr {
+            Instr::I32Const { value } => stack.push(*value),
+            Instr::LocalGet { index } => {
+                let idx = *index as usize;
+                let v = *locals
+                    .get(idx)
+                    .ok_or_else(|| anyhow!("local_get index {idx} out of bounds"))?;
+                stack.push(v);
+            }
+            Instr::LocalSet { index } => {
+                let idx = *index as usize;
+                let v = stack
+                    .pop()
+                    .ok_or_else(|| anyhow!("stack underflow at local_set"))?;
+                let slot = locals
+                    .get_mut(idx)
+                    .ok_or_else(|| anyhow!("local_set index {idx} out of bounds"))?;
+                *slot = v;
+            }
+            Instr::I32Add => bin(stack, i32::wrapping_add)?,
+            Instr::I32Sub => bin(stack, i32::wrapping_sub)?,
+            Instr::I32Mul => bin(stack, i32::wrapping_mul)?,
+            Instr::I32And => bin(stack, |a, b| a & b)?,
+            Instr::I32Or => bin(stack, |a, b| a | b)?,
+            Instr::I32Xor => bin(stack, |a, b| a ^ b)?,
+            Instr::I32Shl => bin(stack, |a, b| a.wrapping_shl(b as u32))?,
+            Instr::I32ShrS => bin(stack, |a, b| a.wrapping_shr(b as u32))?,
+            Instr::I32Eq => bin(stack, |a, b| i32::from(a == b))?,
+            Instr::I32LtS => bin(stack, |a, b| i32::from(a < b))?,
+            Instr::I32GtS => bin(stack, |a, b| i32::from(a > b))?,
+            Instr::I32Eqz => {
+                let a = stack
+                    .pop()
+                    .ok_or_else(|| anyhow!("stack underflow at i32_eqz"))?;
+                stack.push(i32::from(a == 0));
+            }
+            Instr::Select => {
+                let cond = stack
+                    .pop()
+                    .ok_or_else(|| anyhow!("stack underflow at select cond"))?;
+                let v2 = stack
+                    .pop()
+                    .ok_or_else(|| anyhow!("stack underflow at select v2"))?;
+                let v1 = stack
+                    .pop()
+                    .ok_or_else(|| anyhow!("stack underflow at select v1"))?;
+                stack.push(if cond != 0 { v1 } else { v2 });
+            }
+            Instr::Drop => {
+                stack
+                    .pop()
+                    .ok_or_else(|| anyhow!("stack underflow at drop"))?;
+            }
+            Instr::Block { body, .. } => {
+                eval_instrs(body, locals, stack)?;
+            }
+            Instr::IfElse {
+                then_body,
+                else_body,
+                ..
+            } => {
+                let cond = stack
+                    .pop()
+                    .ok_or_else(|| anyhow!("stack underflow at if_else cond"))?;
+                if cond != 0 {
+                    eval_instrs(then_body, locals, stack)?;
+                } else {
+                    eval_instrs(else_body, locals, stack)?;
+                }
+            }
+            Instr::Return => break,
+            other => bail!("unsupported instruction in i32 eval: {other:?}"),
+        }
+    }
+    Ok(())
+}
+
+fn bin(stack: &mut Vec<i32>, op: fn(i32, i32) -> i32) -> Result<()> {
+    let b = stack
+        .pop()
+        .ok_or_else(|| anyhow!("stack underflow popping rhs"))?;
+    let a = stack
+        .pop()
+        .ok_or_else(|| anyhow!("stack underflow popping lhs"))?;
+    stack.push(op(a, b));
+    Ok(())
+}
+
+/// Evaluate a validated `i32` [`Module`] once on `args`.
+pub fn eval_i32_module(module: &Module, args: &[i32]) -> Result<i32> {
+    CompiledI32Ir::new(module)?.eval(args)
+}

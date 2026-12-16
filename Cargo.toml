@@ -5,6 +5,7 @@ members = [
     "crates/vc-lower-wasm",
     "crates/vc-verify",
     "crates/vc-refine",
+    "crates/vc-smt",
     "crates/vc-bridge",
     "crates/vc-cli",
 ]

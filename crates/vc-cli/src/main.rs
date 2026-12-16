@@ -18,7 +18,8 @@ use vc_ir::{
     instr_tree_node_count, max_control_nesting_depth, Func, FuncSig, Instr, Module, ValType,
     PROGRAM_IR_VERSION,
 };
-use vc_refine::{ProgramRefiner, RandomIrRefiner, Spec};
+use vc_refine::{canonicalize_module, EGraphConfig, ProgramRefiner, RandomIrRefiner, Spec};
+use vc_smt::{check_equivalence, equivalence_query_smtlib, SolverBackend};
 use vc_verify::MAX_WASM_BYTES;
 
 use oracle::{evaluate_vcir_path, BenchCase, CheckSummary};
@@ -270,6 +271,52 @@ enum Command {
         #[command(flatten)]
         guest_wall: GuestWallClockArgs,
     },
+    /// Simplify and canonicalize Program IR via Rust `egg` equality saturation.
+    Optimize {
+        #[arg(short = 'i', long)]
+        input: PathBuf,
+        #[arg(short = 'o', long)]
+        output: Option<PathBuf>,
+        /// Restrict extracted constants to the 31-token IR vocabulary.
+        #[arg(long)]
+        token_vocab: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Verify semantic equivalence of two Program IR modules (`QF_BV` SMT + fuzzer).
+    Equiv {
+        #[arg(long = "spec-ir")]
+        spec_ir: PathBuf,
+        #[arg(long = "cand-ir")]
+        cand_ir: PathBuf,
+        #[arg(long, value_enum, default_value_t = SolverBackendCli::Auto)]
+        solver: SolverBackendCli,
+        /// Print generated SMT-LIB2 (`QF_BV`) script and exit 0 without running solver.
+        #[arg(long)]
+        emit_smt2: bool,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Default, ValueEnum)]
+enum SolverBackendCli {
+    #[default]
+    Auto,
+    Z3,
+    Bitwuzla,
+    Fuzz,
+}
+
+impl From<SolverBackendCli> for SolverBackend {
+    fn from(value: SolverBackendCli) -> Self {
+        match value {
+            SolverBackendCli::Auto => SolverBackend::Auto,
+            SolverBackendCli::Z3 => SolverBackend::Z3,
+            SolverBackendCli::Bitwuzla => SolverBackend::Bitwuzla,
+            SolverBackendCli::Fuzz => SolverBackend::Fuzz,
+        }
+    }
 }
 
 #[derive(Subcommand)]
@@ -1356,6 +1403,89 @@ fn main() -> Result<()> {
         }
         Command::ServeOracle { guest_wall } => {
             oracle::run_serve_oracle(guest_wall.wall_ms)?;
+        }
+        Command::Optimize {
+            input,
+            output,
+            token_vocab,
+            json,
+        } => {
+            let bytes = read_bounded(&input)?;
+            let module = vc_ir::Module::parse_json_slice(&bytes)
+                .with_context(|| format!("parse Program IR {}", input.display()))?;
+            let orig_wasm_bytes = vc_lower_wasm::lower_module(&module)
+                .map(|w| w.len())
+                .unwrap_or(0);
+            let report = canonicalize_module(
+                &module,
+                EGraphConfig {
+                    token_vocab_only: token_vocab,
+                    ..EGraphConfig::default()
+                },
+            )?;
+            let opt_wasm = vc_lower_wasm::lower_module(&report.module)?;
+            ensure_wasm_emit_size(&opt_wasm)?;
+
+            if let Some(out) = output.as_ref() {
+                let encoded = serde_json::to_string_pretty(&report.module)?;
+                fs::write(out, format!("{encoded}\n"))
+                    .with_context(|| format!("write {}", out.display()))?;
+            }
+
+            if json {
+                let out_json = serde_json::json!({
+                    "ok": true,
+                    "changed": report.changed,
+                    "orig_instrs": report.orig_instrs,
+                    "opt_instrs": report.opt_instrs,
+                    "orig_wasm_bytes": orig_wasm_bytes,
+                    "opt_wasm_bytes": opt_wasm.len(),
+                    "module": report.module,
+                });
+                println!("{}", serde_json::to_string_pretty(&out_json)?);
+            } else {
+                println!(
+                    "optimize: instrs {} -> {}, wasm {}B -> {}B (changed={})",
+                    report.orig_instrs,
+                    report.opt_instrs,
+                    orig_wasm_bytes,
+                    opt_wasm.len(),
+                    report.changed
+                );
+            }
+        }
+        Command::Equiv {
+            spec_ir,
+            cand_ir,
+            solver,
+            emit_smt2,
+            json,
+        } => {
+            let spec_mod = vc_ir::Module::parse_json_slice(&read_bounded(&spec_ir)?)
+                .with_context(|| format!("parse spec IR {}", spec_ir.display()))?;
+            let cand_mod = vc_ir::Module::parse_json_slice(&read_bounded(&cand_ir)?)
+                .with_context(|| format!("parse candidate IR {}", cand_ir.display()))?;
+            if emit_smt2 {
+                println!("{}", equivalence_query_smtlib(&spec_mod, &cand_mod)?);
+                return Ok(());
+            }
+            let report = check_equivalence(&spec_mod, &cand_mod, solver.into())?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else if report.equivalent {
+                println!(
+                    "EQUIVALENT (solver={}, formal={})",
+                    report.solver, report.proven_formal
+                );
+            } else if let Some(cx) = &report.counterexample {
+                println!(
+                    "NOT EQUIVALENT (solver={}): args={:?} spec={} candidate={}",
+                    report.solver, cx.args, cx.spec_output, cx.candidate_output
+                );
+            }
+            if !report.equivalent {
+                std::process::exit(1);
+            }
         }
     }
 

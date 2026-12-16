@@ -1,10 +1,15 @@
 //! Verifier-driven refinement over Program IR (random search in v0).
 
 mod check;
+pub mod egraph;
 mod random;
 mod refiner;
 mod spec;
 
+pub use egraph::{
+    canonicalize_module, canonicalize_tokens, CanonicalizeReport, EGraphConfig, IrAstCost,
+    IrConstFold, IrLang, LocalVar, TokenVocabCost,
+};
 pub use random::{wrong_sub_add_signature, RandomIrRefiner};
 pub use refiner::ProgramRefiner;
 pub use spec::{Spec, SpecCase};

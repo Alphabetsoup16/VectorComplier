@@ -1,0 +1,18 @@
+[package]
+name = "vc-smt"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Zero-FFI bitvector SMT (QF_BV) lowering and differential equivalence checking for Program IR"
+
+[dependencies]
+anyhow = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+vc-ir = { path = "../vc-ir" }
+
+[dev-dependencies]
+vc-lower-wasm = { path = "../vc-lower-wasm" }
+vc-verify = { path = "../vc-verify" }

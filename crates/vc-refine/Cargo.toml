@@ -8,6 +8,7 @@ description = "Verifier-driven program refinement over Program IR"
 
 [dependencies]
 anyhow = { workspace = true }
+egg = "0.10"
 rand = "0.9"
 serde = { workspace = true }
 serde_json = { workspace = true }

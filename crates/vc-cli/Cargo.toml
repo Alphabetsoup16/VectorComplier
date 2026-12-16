@@ -15,6 +15,7 @@ vc-bridge = { path = "../vc-bridge" }
 vc-ir = { path = "../vc-ir" }
 vc-lower-wasm = { path = "../vc-lower-wasm" }
 vc-refine = { path = "../vc-refine" }
+vc-smt = { path = "../vc-smt" }
 vc-verify = { path = "../vc-verify" }
 anyhow = { workspace = true }
 clap = { workspace = true }

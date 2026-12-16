@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 use vc_ir::tokens::{decode_tokens, VOCAB_NAMES, VOCAB_SIZE};
 use vc_ir::{validate_module, Module, ValidationError};
 use vc_lower_wasm::lower_module;
+use vc_refine::canonicalize_tokens;
+use vc_smt::{check_equivalence, SolverBackend};
 use vc_verify::{CompiledModule, Limits, MAX_WASM_BYTES};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -258,6 +260,33 @@ enum OracleRequest {
         #[serde(default)]
         fuel: Option<u64>,
     },
+    CanonicalizeTokensBatch {
+        items: Vec<CanonicalizeItem>,
+    },
+    CheckEquiv {
+        num_params: usize,
+        cand_tokens: Vec<usize>,
+        spec_module: Module,
+        #[serde(default)]
+        solver: Option<String>,
+    },
+}
+
+#[derive(Debug, Deserialize)]
+struct CanonicalizeItem {
+    num_params: usize,
+    tokens: Vec<usize>,
+}
+
+#[derive(Debug, Serialize)]
+struct CanonicalizeItemResult {
+    ok: bool,
+    tokens: Vec<usize>,
+    orig_len: usize,
+    opt_len: usize,
+    changed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -455,6 +484,80 @@ fn handle_oracle_line(line: &str, max_wall_ms: Option<u64>) -> serde_json::Value
             serde_json::to_value(res).unwrap_or_else(
                 |e| serde_json::json!({ "ok": false, "error": format!("serialize error: {e}") }),
             )
+        }
+        OracleRequest::CanonicalizeTokensBatch { items } => {
+            let mut results = Vec::with_capacity(items.len());
+            for item in items {
+                let orig_len = item.tokens.len();
+                match canonicalize_tokens(&item.tokens, item.num_params) {
+                    Ok(opt) => {
+                        let opt_len = opt.len();
+                        let changed = opt != item.tokens;
+                        results.push(CanonicalizeItemResult {
+                            ok: true,
+                            tokens: opt,
+                            orig_len,
+                            opt_len,
+                            changed,
+                            error: None,
+                        });
+                    }
+                    Err(e) => {
+                        results.push(CanonicalizeItemResult {
+                            ok: false,
+                            tokens: item.tokens,
+                            orig_len,
+                            opt_len: orig_len,
+                            changed: false,
+                            error: Some(format!("canonicalize_tokens: {e}")),
+                        });
+                    }
+                }
+            }
+            serde_json::json!({
+                "ok": true,
+                "results": results,
+            })
+        }
+        OracleRequest::CheckEquiv {
+            num_params,
+            cand_tokens,
+            spec_module,
+            solver,
+        } => {
+            let backend = solver
+                .as_deref()
+                .and_then(SolverBackend::parse_name)
+                .unwrap_or(SolverBackend::Auto);
+            match decode_tokens(&cand_tokens, num_params, &spec_module.export_name) {
+                Ok(cand_module) => match check_equivalence(&spec_module, &cand_module, backend) {
+                    Ok(rep) => {
+                        let cx = rep.counterexample.map(|c| {
+                            serde_json::json!({
+                                "args": c.args,
+                                "expect_i32": c.spec_output,
+                                "got_i32": c.candidate_output,
+                            })
+                        });
+                        serde_json::json!({
+                            "ok": true,
+                            "equivalent": rep.equivalent,
+                            "proven_formal": rep.proven_formal,
+                            "solver": rep.solver,
+                            "counterexample": cx,
+                            "cases_checked": rep.cases_checked,
+                        })
+                    }
+                    Err(e) => serde_json::json!({
+                        "ok": false,
+                        "error": format!("check_equivalence: {e}"),
+                    }),
+                },
+                Err(e) => serde_json::json!({
+                    "ok": false,
+                    "error": format!("decode_tokens: {e}"),
+                }),
+            }
         }
     }
 }
