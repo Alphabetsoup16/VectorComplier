@@ -285,6 +285,7 @@ class ManifoldClient:
         *,
         cases: list[dict[str, Any]] | None = None,
         ref_ir: dict[str, Any] | None = None,
+        candidate_ir: dict[str, Any] | None = None,
         solver: str = "auto",
         link_builtin: bool = False,
         decompile: str | None = None,
@@ -297,6 +298,8 @@ class ManifoldClient:
             args["cases"] = cases
         if ref_ir is not None:
             args["ref_ir"] = ref_ir
+        if candidate_ir is not None:
+            args["candidate_ir"] = candidate_ir
         if decompile is not None:
             args["decompile"] = decompile
         return self.call_tool("manifold_synth", args)
@@ -347,6 +350,7 @@ class ManifoldClient:
         args: list[int] | None = None,
         *,
         typed_args: list[dict[str, Any]] | None = None,
+        cases: list[dict[str, Any]] | None = None,
         ir: dict[str, Any] | None = None,
         wasm_path: str | None = None,
         fuel: int = 50_000,
@@ -361,7 +365,9 @@ class ManifoldClient:
             "trace": trace,
             **extra,
         }
-        if typed_args is not None:
+        if cases is not None:
+            payload["cases"] = cases
+        elif typed_args is not None:
             payload["typed_args"] = typed_args
         elif args is not None:
             payload["args"] = args

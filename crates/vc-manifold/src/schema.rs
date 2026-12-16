@@ -74,6 +74,7 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     },
                     "ref_ir": { "type": "object", "description": "Optional reference Program IR v2 JSON object to enforce formal CEGIS equivalence." },
                     "ref_ir_path": { "type": "string", "description": "Optional path to reference `.vcir` JSON file for formal CEGIS equivalence." },
+                    "candidate_ir": { "type": "object", "description": "Optional candidate Program IR v2 JSON sketch to validate, repair constants if needed, e-graph simplify, and Z3-prove via CEGIS (falls back to CEM + constant solver if sketch cannot fit all cases)." },
                     "solver": { "type": "string", "enum": ["auto", "z3", "bitwuzla", "fuzz"], "default": "auto" },
                     "link_builtin": { "type": "boolean", "default": false, "description": "Allow Latent Dynamic Linking to std.math/std.bits/std.hash/std.signal host packs." },
                     "link_table": { "type": "string", "description": "Optional path to an indexed `.vlst.json` latent symbol table." },
@@ -255,7 +256,32 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "link_builtin": { "type": "boolean", "default": false, "description": "Bind std.* host capabilities when running imported Wasm." },
                     "link_table": { "type": "string", "description": "Optional `.vlst.json` symbol table when running linked `.wasm`." },
                     "trace": { "type": "boolean", "default": false, "description": "Record exact intermediate i32 execution trace steps (`CompiledI32Ir::eval_trace`)." },
-                    "memory_hex": { "type": "string", "description": "Optional hex-encoded initial linear memory bytes for bounded memory modules." }
+                    "memory_hex": { "type": "string", "description": "Optional hex-encoded initial linear memory bytes for bounded memory modules." },
+                    "cases": {
+                        "type": "array",
+                        "minItems": 1,
+                        "description": "Batch execution cases (compiles Wasm module once). Supply `cases` or top-level `args`/`typed_args`.",
+                        "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                                "args": { "type": "array", "items": { "type": "integer" } },
+                                "typed_args": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "additionalProperties": false,
+                                        "required": ["type", "value"],
+                                        "properties": {
+                                            "type": { "type": "string", "enum": ["i32", "i64", "f32", "f64"] },
+                                            "value": { "type": "number" }
+                                        }
+                                    }
+                                },
+                                "expect_i32": { "type": "integer" }
+                            }
+                        }
+                    }
                 }
             }),
             output_schema: json!({
@@ -269,7 +295,10 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "wasm_bytes": { "type": "integer" },
                     "fuel_used": { "type": ["integer", "null"] },
                     "trace": { "type": ["array", "null"] },
-                    "memory_out_hex": { "type": ["string", "null"] }
+                    "memory_out_hex": { "type": ["string", "null"] },
+                    "batch_results": { "type": ["array", "null"] },
+                    "cases_passed": { "type": ["integer", "null"] },
+                    "cases_total": { "type": ["integer", "null"] }
                 }
             }),
             annotations: ToolAnnotations {
@@ -531,6 +560,8 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "wasm_bytes": { "type": "integer" },
                     "formal_equivalent": { "type": ["boolean", "null"] },
                     "solver": { "type": ["string", "null"] },
+                    "cegis_rounds": { "type": "integer" },
+                    "counterexamples": { "type": "array" },
                     "decompiled": { "type": ["string", "null"] },
                     "module": { "type": "object" }
                 }

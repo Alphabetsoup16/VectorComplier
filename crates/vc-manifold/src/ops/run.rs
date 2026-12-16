@@ -7,7 +7,7 @@ use vc_ir::decompile::decompile_module;
 use vc_lower_wasm::lower_module;
 use vc_refine::{canonicalize_module, EGraphConfig};
 use vc_smt::{check_equivalence_with_host, equivalence_query_smtlib, CompiledI32Ir};
-use vc_verify::{CompileLimits, CompiledModule, Limits, WasmPolicy, WasmScalar};
+use vc_verify::{CompileLimits, CompiledModule, HostRegistry, Limits, WasmPolicy, WasmScalar};
 
 use super::common::{
     decode_hex_bytes, encode_hex_bytes, load_link_context, load_single_module, parse_lang,
@@ -185,67 +185,227 @@ pub(crate) fn op_decompile(args: &serde_json::Map<String, Value>) -> Result<OpOu
     })
 }
 
+fn parse_typed_args_value(v: &Value) -> Result<Vec<WasmScalar>, OpError> {
+    let arr = v.as_array().ok_or_else(|| {
+        OpError::new(
+            "`typed_args` must be an array",
+            "Pass `[{\"type\":\"i64\",\"value\":123}]`.",
+        )
+    })?;
+    let mut out = Vec::with_capacity(arr.len());
+    for item in arr {
+        let ty = item.get("type").and_then(Value::as_str).unwrap_or("i32");
+        let val = item.get("value").ok_or_else(|| {
+            OpError::new("`typed_args` element missing `value`", "Include `value`.")
+        })?;
+        let scalar = match ty {
+            "i32" => WasmScalar::I32(
+                val.as_i64()
+                    .and_then(|n| i32::try_from(n).ok())
+                    .ok_or_else(|| OpError::new("invalid i32 typed arg", "Use i32."))?,
+            ),
+            "i64" => WasmScalar::I64(
+                val.as_i64()
+                    .ok_or_else(|| OpError::new("invalid i64 typed arg", "Use i64."))?,
+            ),
+            "f32" => WasmScalar::F32(
+                val.as_f64()
+                    .map(|f| f as f32)
+                    .ok_or_else(|| OpError::new("invalid f32 typed arg", "Use number."))?,
+            ),
+            "f64" => WasmScalar::F64(
+                val.as_f64()
+                    .ok_or_else(|| OpError::new("invalid f64 typed arg", "Use number."))?,
+            ),
+            other => {
+                return Err(OpError::new(
+                    format!("unsupported scalar type `{other}`"),
+                    "Use `i32`, `i64`, `f32`, or `f64`.",
+                ));
+            }
+        };
+        out.push(scalar);
+    }
+    Ok(out)
+}
+
+fn parse_i32_args_value(v: &Value) -> Result<Vec<i32>, OpError> {
+    v.as_array()
+        .ok_or_else(|| {
+            OpError::new(
+                "missing required `args` (or `typed_args`) array",
+                "Provide `args` as an array of i32 integers matching the function arity, e.g. `[40, 2]`.",
+            )
+        })?
+        .iter()
+        .map(|item| {
+            item.as_i64()
+                .and_then(|n| i32::try_from(n).ok())
+                .ok_or_else(|| {
+                    OpError::new(
+                        format!("invalid i32 argument `{item}`"),
+                        "All entries in `args` must fit in signed 32-bit integer range.",
+                    )
+                })
+        })
+        .collect()
+}
+
+struct RunCaseSpec {
+    typed_args: Option<Vec<WasmScalar>>,
+    arg_vals: Vec<i32>,
+    expect: Option<i32>,
+}
+
+fn parse_run_case(
+    typed_val: Option<&Value>,
+    args_val: Option<&Value>,
+    expect_val: Option<&Value>,
+) -> Result<RunCaseSpec, OpError> {
+    let typed_args = match typed_val {
+        Some(v) => Some(parse_typed_args_value(v)?),
+        None => None,
+    };
+    let arg_vals = if typed_args.is_some() {
+        Vec::new()
+    } else {
+        let v = args_val.ok_or_else(|| {
+            OpError::new(
+                "missing required `args` (or `typed_args`) array",
+                "Provide `args` as an array of i32 integers matching the function arity, e.g. `[40, 2]`.",
+            )
+        })?;
+        parse_i32_args_value(v)?
+    };
+    let expect = expect_val
+        .and_then(Value::as_i64)
+        .and_then(|n| i32::try_from(n).ok());
+    Ok(RunCaseSpec {
+        typed_args,
+        arg_vals,
+        expect,
+    })
+}
+
+fn scalar_i32_value(scalar: &WasmScalar) -> Option<i32> {
+    match scalar {
+        WasmScalar::I32(v) => Some(*v),
+        _ => None,
+    }
+}
+
+fn scalar_to_json(scalar: &WasmScalar) -> Value {
+    match scalar {
+        WasmScalar::I32(v) => json!({"type": "i32", "value": v}),
+        WasmScalar::I64(v) => json!({"type": "i64", "value": v}),
+        WasmScalar::F32(v) => json!({"type": "f32", "value": v}),
+        WasmScalar::F64(v) => json!({"type": "f64", "value": v}),
+    }
+}
+
+fn scalar_to_display(scalar: &WasmScalar) -> String {
+    match scalar {
+        WasmScalar::I32(v) => v.to_string(),
+        WasmScalar::I64(v) => format!("{v}i64"),
+        WasmScalar::F32(v) => format!("{v}"),
+        WasmScalar::F64(v) => format!("{v}"),
+    }
+}
+
+fn execute_case(
+    compiled: &CompiledModule,
+    export: &str,
+    spec: &RunCaseSpec,
+    init_mem: Option<&[u8]>,
+    limits: Limits,
+    reg_opt: Option<&HostRegistry>,
+) -> Result<(WasmScalar, Option<u64>, Option<String>), OpError> {
+    if let Some(mem_in) = init_mem {
+        let sargs: Vec<WasmScalar> = match spec.typed_args {
+            Some(ref v) => v.clone(),
+            None => spec.arg_vals.iter().copied().map(WasmScalar::I32).collect(),
+        };
+        let (val, mem_out) = compiled
+            .invoke_scalar_with_memory(export, &sargs, mem_in, limits, reg_opt)
+            .map_err(|e| {
+                OpError::new(
+                    format!("Wasm memory execution failed: {e:#}"),
+                    "Check memory bounds, `export` name, or increase `fuel`.",
+                )
+            })?;
+        let out_len = mem_in.len().max(64).min(mem_out.len());
+        Ok((val, None, Some(encode_hex_bytes(&mem_out[..out_len]))))
+    } else if let Some(ref sargs) = spec.typed_args {
+        let val = if let Some(reg) = reg_opt {
+            compiled.invoke_scalar_return_with_host(export, sargs, limits, reg)
+        } else {
+            compiled.invoke_scalar_return(export, sargs, limits)
+        }
+        .map_err(|e| {
+            OpError::new(
+                format!("typed Wasm execution failed: {e:#}"),
+                "Check `typed_args` types matching function signature.",
+            )
+        })?;
+        Ok((val, None, None))
+    } else {
+        let (val, used) = compiled
+            .invoke_i32_return_with_fuel_used(export, &spec.arg_vals, limits, reg_opt)
+            .map_err(|e| {
+                OpError::new(
+                    format!("Wasm execution failed: {e:#}"),
+                    "Check `export` name, `args` arity, or increase `fuel`.",
+                )
+            })?;
+        Ok((WasmScalar::I32(val), Some(used), None))
+    }
+}
+
 pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome, OpError> {
-    let typed_args: Option<Vec<WasmScalar>> = match args.get("typed_args") {
+    let default_expect = args
+        .get("expect")
+        .and_then(Value::as_i64)
+        .and_then(|n| i32::try_from(n).ok());
+
+    let batch_cases: Option<Vec<RunCaseSpec>> = match args.get("cases") {
         Some(v) => {
             let arr = v.as_array().ok_or_else(|| {
                 OpError::new(
-                    "`typed_args` must be an array",
-                    "Pass `[{\"type\":\"i64\",\"value\":123}]`.",
+                    "`cases` must be a non-empty array",
+                    "Pass `cases` as `[{\"args\":[...],\"expect_i32\":...}]`.",
                 )
             })?;
-            let mut out = Vec::with_capacity(arr.len());
-            for item in arr {
-                let ty = item.get("type").and_then(Value::as_str).unwrap_or("i32");
-                let val = item.get("value").ok_or_else(|| {
-                    OpError::new("`typed_args` element missing `value`", "Include `value`.")
-                })?;
-                let scalar = match ty {
-                    "i32" => WasmScalar::I32(
-                        val.as_i64()
-                            .and_then(|n| i32::try_from(n).ok())
-                            .ok_or_else(|| OpError::new("invalid i32 typed arg", "Use i32."))?,
-                    ),
-                    "i64" => WasmScalar::I64(
-                        val.as_i64()
-                            .ok_or_else(|| OpError::new("invalid i64 typed arg", "Use i64."))?,
-                    ),
-                    "f32" => WasmScalar::F32(
-                        val.as_f64()
-                            .map(|f| f as f32)
-                            .ok_or_else(|| OpError::new("invalid f32 typed arg", "Use number."))?,
-                    ),
-                    "f64" => WasmScalar::F64(
-                        val.as_f64()
-                            .ok_or_else(|| OpError::new("invalid f64 typed arg", "Use number."))?,
-                    ),
-                    other => {
-                        return Err(OpError::new(
-                            format!("unsupported scalar type `{other}`"),
-                            "Use `i32`, `i64`, `f32`, or `f64`.",
-                        ));
-                    }
-                };
-                out.push(scalar);
+            if arr.is_empty() {
+                return Err(OpError::new(
+                    "`cases` must be non-empty",
+                    "Provide at least one case or omit `cases` and pass `args`.",
+                ));
             }
-            Some(out)
+            let mut specs = Vec::with_capacity(arr.len());
+            for item in arr {
+                let mut spec = parse_run_case(
+                    item.get("typed_args"),
+                    item.get("args"),
+                    item.get("expect_i32"),
+                )?;
+                if spec.expect.is_none() {
+                    spec.expect = default_expect;
+                }
+                specs.push(spec);
+            }
+            Some(specs)
         }
         None => None,
     };
 
-    let arg_vals: Vec<i32> = if typed_args.is_some() {
-        Vec::new()
+    let single_case = if batch_cases.is_none() {
+        Some(parse_run_case(
+            args.get("typed_args"),
+            args.get("args"),
+            args.get("expect"),
+        )?)
     } else {
-        args.get("args")
-            .and_then(Value::as_array)
-            .ok_or_else(|| OpError::new("missing required `args` (or `typed_args`) array", "Provide `args` as an array of i32 integers matching the function arity, e.g. `[40, 2]`."))?
-            .iter()
-            .map(|v| {
-                v.as_i64()
-                    .and_then(|n| i32::try_from(n).ok())
-                    .ok_or_else(|| OpError::new(format!("invalid i32 argument `{v}`"), "All entries in `args` must fit in signed 32-bit integer range."))
-            })
-            .collect::<Result<Vec<i32>, OpError>>()?
+        None
     };
 
     let export = args.get("export").and_then(Value::as_str).unwrap_or("run");
@@ -255,10 +415,6 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
         .unwrap_or(50_000)
         .max(1);
     let wall_ms = args.get("wall_ms").and_then(Value::as_u64);
-    let expect = args
-        .get("expect")
-        .and_then(Value::as_i64)
-        .and_then(|n| i32::try_from(n).ok());
     let link_builtin = args
         .get("link_builtin")
         .and_then(Value::as_bool)
@@ -338,44 +494,15 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
         )
     })?;
 
-    let (got_scalar, fuel_used, memory_out_hex) = if let Some(ref mem_in) = init_mem {
-        let sargs: Vec<WasmScalar> = match typed_args {
-            Some(ref v) => v.clone(),
-            None => arg_vals.iter().copied().map(WasmScalar::I32).collect(),
-        };
-        let (val, mem_out) = compiled
-            .invoke_scalar_with_memory(export, &sargs, mem_in, limits, reg_opt.as_ref())
-            .map_err(|e| {
-                OpError::new(
-                    format!("Wasm memory execution failed: {e:#}"),
-                    "Check memory bounds, `export` name, or increase `fuel`.",
-                )
-            })?;
-        let out_len = mem_in.len().max(64).min(mem_out.len());
-        (val, None, Some(encode_hex_bytes(&mem_out[..out_len])))
-    } else if let Some(ref sargs) = typed_args {
-        let val = if let Some(ref reg) = reg_opt {
-            compiled.invoke_scalar_return_with_host(export, sargs, limits, reg)
-        } else {
-            compiled.invoke_scalar_return(export, sargs, limits)
+    let trace_args = match (&single_case, &batch_cases) {
+        (Some(sc), _) => &sc.arg_vals,
+        (None, Some(bc)) => &bc[0].arg_vals,
+        (None, None) => {
+            return Err(OpError::new(
+                "missing execution inputs",
+                "Supply `args`, `typed_args`, or `cases`.",
+            ));
         }
-        .map_err(|e| {
-            OpError::new(
-                format!("typed Wasm execution failed: {e:#}"),
-                "Check `typed_args` types matching function signature.",
-            )
-        })?;
-        (val, None, None)
-    } else {
-        let (val, used) = compiled
-            .invoke_i32_return_with_fuel_used(export, &arg_vals, limits, reg_opt.as_ref())
-            .map_err(|e| {
-                OpError::new(
-                    format!("Wasm execution failed: {e:#}"),
-                    "Check `export` name, `args` arity, or increase `fuel`.",
-                )
-            })?;
-        (WasmScalar::I32(val), Some(used), None)
     };
 
     let trace_val = if want_trace {
@@ -398,32 +525,108 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
             r.invoke_i32(m, n, cargs)
         };
         let (_, steps) = ir
-            .eval_trace(&arg_vals, reg_opt.as_ref().map(|_| &host_cb as _))
+            .eval_trace(trace_args, reg_opt.as_ref().map(|_| &host_cb as _))
             .map_err(|e| OpError::new(format!("eval_trace failed: {e:#}"), "Check inputs."))?;
         Some(serde_json::to_value(steps).unwrap_or(Value::Null))
     } else {
         None
     };
 
-    let got_i32 = match got_scalar {
-        WasmScalar::I32(v) => Some(v),
-        _ => None,
-    };
-    let scalar_json = match got_scalar {
-        WasmScalar::I32(v) => json!({"type": "i32", "value": v}),
-        WasmScalar::I64(v) => json!({"type": "i64", "value": v}),
-        WasmScalar::F32(v) => json!({"type": "f32", "value": v}),
-        WasmScalar::F64(v) => json!({"type": "f64", "value": v}),
-    };
-    let scalar_display = match got_scalar {
-        WasmScalar::I32(v) => v.to_string(),
-        WasmScalar::I64(v) => format!("{v}i64"),
-        WasmScalar::F32(v) => format!("{v}"),
-        WasmScalar::F64(v) => format!("{v}"),
-    };
+    if let Some(specs) = batch_cases {
+        let total = specs.len();
+        let mut passed = 0usize;
+        let mut any_expect = false;
+        let mut all_matched = true;
+        let mut batch_results = Vec::with_capacity(total);
+        let mut first_scalar = WasmScalar::I32(0);
+        let mut first_fuel = None;
+        let mut first_mem_hex = None;
 
-    let matched_expect = expect.and_then(|e| got_i32.map(|g| g == e));
-    if let Some(exp) = expect {
+        for (index, spec) in specs.iter().enumerate() {
+            let (got_scalar, fuel_used, memory_out_hex) = execute_case(
+                &compiled,
+                export,
+                spec,
+                init_mem.as_deref(),
+                limits,
+                reg_opt.as_ref(),
+            )?;
+            let got_i32 = scalar_i32_value(&got_scalar);
+            let scalar_json = scalar_to_json(&got_scalar);
+            let matched = spec.expect.and_then(|e| got_i32.map(|g| g == e));
+            if spec.expect.is_some() {
+                any_expect = true;
+                if matched != Some(true) {
+                    all_matched = false;
+                }
+            }
+            let case_ok = matched.unwrap_or(true);
+            if case_ok {
+                passed += 1;
+            }
+            if index == 0 {
+                first_scalar = got_scalar.clone();
+                first_fuel = fuel_used;
+                first_mem_hex.clone_from(&memory_out_hex);
+            }
+            batch_results.push(json!({
+                "index": index,
+                "ok": case_ok,
+                "result_i32": got_i32,
+                "result_scalar": scalar_json,
+                "matched_expect": matched,
+                "fuel_used": fuel_used,
+                "memory_out_hex": memory_out_hex,
+            }));
+        }
+
+        let all_ok = passed == total;
+        let summary = format!(
+            "batch {passed}/{total} cases ok; first={}{}",
+            scalar_to_display(&first_scalar),
+            first_fuel
+                .map(|u| format!(" (fuel={u})"))
+                .unwrap_or_default()
+        );
+        return Ok(OpOutcome {
+            summary,
+            structured: json!({
+                "ok": all_ok,
+                "result_i32": scalar_i32_value(&first_scalar),
+                "result_scalar": scalar_to_json(&first_scalar),
+                "matched_expect": if any_expect { Some(all_matched) } else { None },
+                "wasm_bytes": wasm_bytes.len(),
+                "fuel_used": first_fuel,
+                "trace": trace_val,
+                "memory_out_hex": first_mem_hex,
+                "batch_results": batch_results,
+                "cases_passed": passed,
+                "cases_total": total,
+            }),
+        });
+    }
+
+    let spec = single_case.ok_or_else(|| {
+        OpError::new(
+            "missing execution inputs",
+            "Supply `args`, `typed_args`, or `cases`.",
+        )
+    })?;
+    let (got_scalar, fuel_used, memory_out_hex) = execute_case(
+        &compiled,
+        export,
+        &spec,
+        init_mem.as_deref(),
+        limits,
+        reg_opt.as_ref(),
+    )?;
+
+    let got_i32 = scalar_i32_value(&got_scalar);
+    let scalar_json = scalar_to_json(&got_scalar);
+    let scalar_display = scalar_to_display(&got_scalar);
+
+    let matched_expect = spec.expect.and_then(|e| got_i32.map(|g| g == e));
+    if let Some(exp) = spec.expect {
         if matched_expect == Some(false) {
             return Err(OpError::new(
                 format!("execution returned {scalar_display}, expected {exp}"),
@@ -448,6 +651,9 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
             "fuel_used": fuel_used,
             "trace": trace_val,
             "memory_out_hex": memory_out_hex,
+            "batch_results": Value::Null,
+            "cases_passed": Value::Null,
+            "cases_total": Value::Null,
         }),
     })
 }

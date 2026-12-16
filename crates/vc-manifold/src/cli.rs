@@ -118,6 +118,8 @@ pub enum ManifoldCommand {
         io: String,
         #[arg(long = "ref-ir")]
         ref_ir: Option<PathBuf>,
+        #[arg(long = "candidate-ir")]
+        candidate_ir: Option<PathBuf>,
         #[arg(long, value_enum, default_value_t = SolverArg::Auto)]
         solver: SolverArg,
         #[arg(long = "link-builtin")]
@@ -196,6 +198,8 @@ pub enum ManifoldCommand {
         trace: bool,
         #[arg(long = "memory-hex")]
         memory_hex: Option<String>,
+        #[arg(long = "cases-json", conflicts_with = "args")]
+        cases_json: Option<String>,
     },
     /// Latent Dynamic Linking: list built-in capabilities, search in R^256, index `.wasm`/`.wit`, or mine subroutines.
     Link {
@@ -331,7 +335,7 @@ pub fn run_cli_with(cli: ManifoldCli) -> Result<()> {
             return Ok(());
         }
         cmd => {
-            let (tool_name, payload) = command_to_tool_call(cmd);
+            let (tool_name, payload) = command_to_tool_call(cmd)?;
             let engine = ManifoldEngine::new(cfg);
             let outcome = engine.execute(tool_name, payload)?;
             if cli.json {
@@ -344,12 +348,13 @@ pub fn run_cli_with(cli: ManifoldCli) -> Result<()> {
     Ok(())
 }
 
-fn command_to_tool_call(cmd: ManifoldCommand) -> (&'static str, Value) {
+fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
     let mut m = Map::new();
-    match cmd {
+    let res = match cmd {
         ManifoldCommand::Synth {
             io,
             ref_ir,
+            candidate_ir,
             solver,
             link_builtin,
             link_table,
@@ -364,6 +369,13 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> (&'static str, Value) {
             m.insert("io".into(), Value::String(io));
             if let Some(p) = ref_ir {
                 m.insert("ref_ir_path".into(), Value::String(path_str(&p)));
+            }
+            if let Some(p) = candidate_ir {
+                let raw = std::fs::read_to_string(&p)
+                    .map_err(|e| anyhow::anyhow!("read candidate IR `{}`: {e}", p.display()))?;
+                let parsed: Value = serde_json::from_str(&raw)
+                    .map_err(|e| anyhow::anyhow!("parse candidate IR `{}`: {e}", p.display()))?;
+                m.insert("candidate_ir".into(), parsed);
             }
             m.insert("solver".into(), Value::String(solver.as_str().into()));
             m.insert("link_builtin".into(), Value::Bool(link_builtin));
@@ -437,6 +449,7 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> (&'static str, Value) {
             link_table,
             trace,
             memory_hex,
+            cases_json,
         } => {
             if let Some(p) = ir_path {
                 m.insert("ir_path".into(), Value::String(path_str(&p)));
@@ -445,7 +458,13 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> (&'static str, Value) {
                 m.insert("wasm_path".into(), Value::String(path_str(&p)));
             }
             m.insert("export".into(), Value::String(export));
-            m.insert("args".into(), json!(args));
+            if let Some(raw_cases) = cases_json {
+                let parsed: Value = serde_json::from_str(&raw_cases)
+                    .map_err(|e| anyhow::anyhow!("invalid `--cases-json`: {e}"))?;
+                m.insert("cases".into(), parsed);
+            } else {
+                m.insert("args".into(), json!(args));
+            }
             m.insert("fuel".into(), json!(fuel));
             if let Some(w) = wall_ms {
                 m.insert("wall_ms".into(), json!(w));
@@ -614,5 +633,6 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> (&'static str, Value) {
         ManifoldCommand::MaskServer | ManifoldCommand::Mcp | ManifoldCommand::Tools => {
             unreachable!()
         }
-    }
+    };
+    Ok(res)
 }

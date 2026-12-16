@@ -545,3 +545,71 @@ fn manifold_mask_server_ndjson_valid_rollout() {
     let status = child.wait().expect("wait mask-server");
     assert!(status.success());
 }
+
+#[test]
+fn cli_batch_cases_and_candidate_ir_parity() {
+    let tmp = std::env::temp_dir().join(format!("vc-manifold-cli-parity-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp).expect("create temp dir");
+    let ir_path = tmp.join("add.vcir");
+    let cand_path = tmp.join("cand.vcir");
+    let ir = json!({
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+            "sig": {"params": ["i32", "i32"], "results": ["i32"]},
+            "locals": [],
+            "body": [
+                {"op": "local_get", "index": 0},
+                {"op": "local_get", "index": 1},
+                {"op": "i32_add"},
+                {"op": "return"}
+            ]
+        }
+    });
+    std::fs::write(&ir_path, serde_json::to_vec_pretty(&ir).unwrap()).unwrap();
+    std::fs::write(&cand_path, serde_json::to_vec_pretty(&ir).unwrap()).unwrap();
+
+    let run_out = Command::new(manifold_bin())
+        .args([
+            "--json",
+            "run",
+            "--ir",
+            ir_path.to_str().unwrap(),
+            "--cases-json",
+            r#"[{"args":[1,2],"expect_i32":3},{"args":[40,2],"expect_i32":42}]"#,
+        ])
+        .output()
+        .expect("run manifold run --cases-json");
+    assert!(
+        run_out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&run_out.stderr)
+    );
+    let run_json: Value = serde_json::from_slice(&run_out.stdout).expect("parse batch run json");
+    assert_eq!(run_json["cases_passed"], 2);
+    assert_eq!(run_json["cases_total"], 2);
+
+    let synth_out = Command::new(manifold_bin())
+        .args([
+            "--json",
+            "synth",
+            "--io",
+            "1,2->3; 40,2->42",
+            "--candidate-ir",
+            cand_path.to_str().unwrap(),
+            "--ref-ir",
+            ir_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run manifold synth --candidate-ir");
+    let _ = std::fs::remove_dir_all(&tmp);
+    assert!(
+        synth_out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&synth_out.stderr)
+    );
+    let synth_json: Value =
+        serde_json::from_slice(&synth_out.stdout).expect("parse candidate synth json");
+    assert_eq!(synth_json["link_strategy"], "candidate_ir");
+    assert_eq!(synth_json["formal_equivalent"], true);
+}

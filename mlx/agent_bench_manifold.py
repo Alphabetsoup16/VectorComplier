@@ -625,11 +625,12 @@ def _manifold_tool_specs() -> list[dict[str, Any]]:
             "type": "function",
             "function": {
                 "name": "manifold_synth",
-                "description": "Synthesize a verified Wasm i32 kernel from I/O string `io` (`a,b->out; ...`), simplify via egg, and optionally Z3-prove equivalence against `ref_ir`.",
+                "description": "Synthesize a verified Wasm i32 kernel from I/O string `io` (`a,b->out; ...`), optionally validating/repairing a `candidate_ir` Program IR v2 sketch, simplifying via egg, and Z3-proving equivalence against `ref_ir`.",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "io": {"type": "string"},
+                        "candidate_ir": {"type": "object"},
                         "ref_ir": {"type": "object"},
                         "solver": {"type": "string", "enum": ["auto", "z3", "fuzz"]},
                     },
@@ -689,13 +690,23 @@ def _manifold_tool_specs() -> list[dict[str, Any]]:
             "type": "function",
             "function": {
                 "name": "manifold_run",
-                "description": "Run Program IR v2 module with `args` (i32) or `typed_args` ([{type, value}]) in Wasmtime.",
+                "description": "Run Program IR v2 module with `args` (i32), `typed_args` ([{type, value}]), or batch `cases` ([{args, expect_i32}]) in Wasmtime.",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "ir": {"type": "object"},
                         "args": {"type": "array", "items": {"type": "integer"}},
                         "typed_args": {"type": "array", "items": {"type": "object"}},
+                        "cases": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "args": {"type": "array", "items": {"type": "integer"}},
+                                    "expect_i32": {"type": "integer"},
+                                },
+                            },
+                        },
                     },
                     "required": ["ir"],
                 },
@@ -708,8 +719,9 @@ def _manifold_prompt(task: dict[str, Any]) -> str:
     cat = task["category"]
     if cat in ("bit_twiddling", "const_affine"):
         return (
-            f"Use `manifold_synth` or `manifold_latent_refine` with `io={json.dumps(task['io'])}` "
-            "and verify the resulting kernel cleanly, then confirm in one sentence."
+            f"Use `manifold_synth` (or `manifold_latent_refine`, or pass a `candidate_ir` Program IR v2 sketch to "
+            f"`manifold_synth`) with `io={json.dumps(task['io'])}`, verify edge cases in one call with batch "
+            "`manifold_run(cases=...)` if desired, then confirm in one sentence."
         )
     if cat == "superopt_proof":
         return (
@@ -724,8 +736,8 @@ def _manifold_prompt(task: dict[str, Any]) -> str:
         )
     if task["kind"] == "f32":
         return (
-            'Optimize and execute at x=1.0 (`typed_args=[{"type":"f32","value":1.0}]`) the following f32 DSP Program IR v2 kernel '
-            "using `manifold_superopt` (`prove=false`) and `manifold_run`:\n"
+            'Optimize, formally Z3-prove (`prove=true`), and execute at x=1.0 (`typed_args=[{"type":"f32","value":1.0}]`) '
+            "the following f32 DSP Program IR v2 kernel using `manifold_superopt` and `manifold_run`:\n"
             + json.dumps(task["ref_ir"])
         )
     return (

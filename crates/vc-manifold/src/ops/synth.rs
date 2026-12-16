@@ -11,7 +11,7 @@ use vc_ir::tokens::decode_tokens;
 use vc_ir::Module;
 use vc_link::{synthesize_linked, SynthLinkedConfig};
 use vc_lower_wasm::lower_module;
-use vc_refine::const_opt::synthesize_with_flexible_constants;
+use vc_refine::const_opt::{repair_candidate_constants, synthesize_with_flexible_constants};
 use vc_refine::{canonicalize_module, EGraphConfig};
 use vc_smt::{check_equivalence_with_host, CompiledI32Ir};
 
@@ -224,6 +224,10 @@ impl ManifoldEngine {
             (None, Some(p)) => Some(parse_module_path(p)?),
             (None, None) => None,
         };
+        let candidate_mod = match args.get("candidate_ir") {
+            Some(v) => Some(parse_module_value(v)?),
+            None => None,
+        };
         let solver = parse_solver(args.get("solver").and_then(Value::as_str))?;
         let link_builtin = args
             .get("link_builtin")
@@ -304,56 +308,77 @@ impl ManifoldEngine {
                 }
             };
 
-            let mut solved_via_link = false;
-            if let Some((ref sym_table, ref host_reg)) = link_ctx {
-                let pure_1shot = round_init.as_deref().and_then(|mu| {
-                    let toks = decoder.decode_tokens_with_params(mu, num_params).ok()?;
-                    let sc = score_pure_tokens(&toks, num_params, &cases);
-                    (sc.0 >= 1.0).then_some(toks)
-                });
-                if let Some(toks) = pure_1shot {
+            let mut solved_via_candidate = false;
+            if let Some(ref cand_m) = candidate_mod {
+                let case_refs: Vec<(&[i32], i32)> = cases
+                    .iter()
+                    .map(|c| (c.args.as_slice(), c.expect_i32))
+                    .collect();
+                if let Some(mut repaired) = repair_candidate_constants(cand_m, &case_refs) {
+                    repaired.export_name.clone_from(&export_name);
                     total_evals += 1;
-                    let decoded = decode_tokens(&toks, num_params, &export_name).map_err(ir_err)?;
-                    let canon = canonicalize_module(
-                        &decoded,
-                        EGraphConfig {
-                            token_vocab_only: true,
-                            ..EGraphConfig::default()
-                        },
-                    )
-                    .map_err(|e| OpError::new(e.to_string(), "Retry synth with more iterations."))?
-                    .module;
-                    final_module = Some(canon);
+                    final_module = Some(repaired);
                     solved_cases = true;
-                    link_strategy = None;
-                    solved_via_link = true;
-                } else {
-                    let case_pairs: Vec<(Vec<i32>, i32)> = cases
-                        .iter()
-                        .map(|c| (c.args.clone(), c.expect_i32))
-                        .collect();
-                    let lcfg = SynthLinkedConfig {
-                        pop_size: pop_size.min(48),
-                        max_iters: max_iters.min(16),
-                        smc_particles,
-                        fuel,
-                        seed: seed.wrapping_add((rnd as u64) * 31),
-                        export_name: export_name.clone(),
-                        ..SynthLinkedConfig::default()
-                    };
-                    if let Ok(linked) = synthesize_linked(
-                        sym_table,
-                        host_reg,
-                        Some(decoder),
-                        spec_encoder,
-                        &case_pairs,
-                        &lcfg,
-                    ) {
-                        total_evals += linked.evaluations;
-                        final_module = Some(linked.module);
+                    link_strategy = Some("candidate_ir".to_string());
+                    solved_via_candidate = true;
+                }
+            }
+
+            let mut solved_via_link = solved_via_candidate;
+            if !solved_via_link {
+                if let Some((ref sym_table, ref host_reg)) = link_ctx {
+                    let pure_1shot = round_init.as_deref().and_then(|mu| {
+                        let toks = decoder.decode_tokens_with_params(mu, num_params).ok()?;
+                        let sc = score_pure_tokens(&toks, num_params, &cases);
+                        (sc.0 >= 1.0).then_some(toks)
+                    });
+                    if let Some(toks) = pure_1shot {
+                        total_evals += 1;
+                        let decoded =
+                            decode_tokens(&toks, num_params, &export_name).map_err(ir_err)?;
+                        let canon = canonicalize_module(
+                            &decoded,
+                            EGraphConfig {
+                                token_vocab_only: true,
+                                ..EGraphConfig::default()
+                            },
+                        )
+                        .map_err(|e| {
+                            OpError::new(e.to_string(), "Retry synth with more iterations.")
+                        })?
+                        .module;
+                        final_module = Some(canon);
                         solved_cases = true;
-                        link_strategy = Some(linked.strategy);
+                        link_strategy = None;
                         solved_via_link = true;
+                    } else {
+                        let case_pairs: Vec<(Vec<i32>, i32)> = cases
+                            .iter()
+                            .map(|c| (c.args.clone(), c.expect_i32))
+                            .collect();
+                        let lcfg = SynthLinkedConfig {
+                            pop_size: pop_size.min(48),
+                            max_iters: max_iters.min(16),
+                            smc_particles,
+                            fuel,
+                            seed: seed.wrapping_add((rnd as u64) * 31),
+                            export_name: export_name.clone(),
+                            ..SynthLinkedConfig::default()
+                        };
+                        if let Ok(linked) = synthesize_linked(
+                            sym_table,
+                            host_reg,
+                            Some(decoder),
+                            spec_encoder,
+                            &case_pairs,
+                            &lcfg,
+                        ) {
+                            total_evals += linked.evaluations;
+                            final_module = Some(linked.module);
+                            solved_cases = true;
+                            link_strategy = Some(linked.strategy);
+                            solved_via_link = true;
+                        }
                     }
                 }
             }
@@ -560,7 +585,7 @@ impl ManifoldEngine {
         &self,
         args: &serde_json::Map<String, Value>,
     ) -> Result<OpOutcome, OpError> {
-        let cases = parse_synth_cases(args)?;
+        let mut cases = parse_synth_cases(args)?;
         let num_params = cases[0].args.len();
         let decoder = self.load_decoder()?;
         let spec_encoder = self.load_encoder();
@@ -634,22 +659,132 @@ impl ManifoldEngine {
             (None, None) => None,
         };
 
-        let search = cem_search(
-            decoder,
-            num_params,
-            &cases,
-            Some(&z_init),
-            sigma,
-            pop_size,
-            max_iters,
-            smc_particles,
-            seed,
-        )
-        .map_err(|e| OpError::new(format!("latent CEM search failed: {e:#}"), "Check inputs."))?;
+        let max_rounds = if ref_mod.is_some() { 5 } else { 1 };
+        let mut cegis_rounds = 0usize;
+        let mut total_evals = 0usize;
+        let mut counterexamples = Vec::new();
+        let mut seen_args: HashSet<Vec<i32>> = cases.iter().map(|c| c.args.clone()).collect();
+        let mut cur_z = z_init.clone();
+        let mut final_module: Option<Module> = None;
+        let mut solved_cases = false;
+        let mut formal_equiv: Option<bool> = None;
+        let mut solver_used: Option<String> = None;
 
-        let decoded = decode_tokens(&search.tokens, num_params, "run").map_err(ir_err)?;
-        let module =
-            canonicalize_module(&decoded, EGraphConfig::default()).map_or(decoded, |r| r.module);
+        for rnd in 1..=max_rounds {
+            cegis_rounds = rnd;
+            let round_init = if rnd == 1 {
+                z_init.clone()
+            } else if let Some(enc) = spec_encoder {
+                let pairs: Vec<(&[i32], i32)> = cases
+                    .iter()
+                    .map(|c| (c.args.as_slice(), c.expect_i32))
+                    .collect();
+                let z_enc = enc
+                    .encode_cases(num_params, &pairs)
+                    .unwrap_or_else(|_| z_init.clone());
+                if rnd % 2 == 1 {
+                    z_enc
+                } else {
+                    cur_z
+                        .iter()
+                        .zip(z_enc.iter())
+                        .map(|(&a, &b)| 0.5 * a + 0.5 * b)
+                        .collect()
+                }
+            } else {
+                cur_z.clone()
+            };
+            let round_sigma = if rnd == 1 {
+                sigma
+            } else {
+                (sigma * 1.15).clamp(0.05, 2.5)
+            };
+
+            let search = cem_search(
+                decoder,
+                num_params,
+                &cases,
+                Some(&round_init),
+                round_sigma,
+                pop_size,
+                max_iters,
+                smc_particles,
+                seed.wrapping_add((rnd as u64) * 31),
+            )
+            .map_err(|e| {
+                OpError::new(format!("latent CEM search failed: {e:#}"), "Check inputs.")
+            })?;
+
+            total_evals += search.evaluations;
+            cur_z = search.z;
+            let decoded = decode_tokens(&search.tokens, num_params, "run").map_err(ir_err)?;
+            let canon = canonicalize_module(&decoded, EGraphConfig::default())
+                .map_or(decoded, |r| r.module);
+            if search.solved {
+                final_module = Some(canon);
+                solved_cases = true;
+            } else {
+                let case_refs: Vec<(&[i32], i32)> = cases
+                    .iter()
+                    .map(|c| (c.args.as_slice(), c.expect_i32))
+                    .collect();
+                if let Some(flex) = synthesize_with_flexible_constants(
+                    num_params,
+                    std::slice::from_ref(&canon),
+                    &case_refs,
+                    "run",
+                ) {
+                    final_module = Some(flex);
+                    solved_cases = true;
+                } else {
+                    final_module = Some(canon);
+                    solved_cases = false;
+                }
+            }
+
+            if !solved_cases {
+                break;
+            }
+            let Some(ref spec_m) = ref_mod else {
+                break;
+            };
+            let Some(ref cand_m) = final_module else {
+                break;
+            };
+            let eq = check_equivalence_with_host(spec_m, cand_m, solver, None).map_err(|e| {
+                OpError::new(
+                    format!("formal proof check failed: {e:#}"),
+                    "Ensure solver (`z3` / `bitwuzla`) is installed or pass `solver: \"fuzz\"`.",
+                )
+            })?;
+            formal_equiv = Some(eq.equivalent);
+            solver_used = Some(eq.solver);
+            if eq.equivalent {
+                break;
+            }
+            let Some(cx) = eq.counterexample else {
+                break;
+            };
+            if !seen_args.insert(cx.args.clone()) {
+                break;
+            }
+            counterexamples.push(json!({
+                "args": cx.args,
+                "expect_i32": cx.spec_output,
+                "got_i32": cx.candidate_output,
+            }));
+            cases.push(CasePair {
+                args: cx.args,
+                expect_i32: cx.spec_output,
+            });
+        }
+
+        let module = final_module.ok_or_else(|| {
+            OpError::new(
+                "latent refinement produced no candidate",
+                "Check I/O cases or increase `pop_size`/`max_iters`.",
+            )
+        })?;
         let wasm = lower_module(&module).map_err(|e| {
             OpError::new(
                 format!("Wasm lowering failed: {e:#}"),
@@ -658,19 +793,6 @@ impl ManifoldEngine {
         })?;
         let passed = verify_wasm_cases(&module, &wasm, &cases, 100_000, None)?;
 
-        let mut formal_equiv: Option<bool> = None;
-        let mut solver_used: Option<String> = None;
-        if let Some(ref spec_m) = ref_mod {
-            let eq = check_equivalence_with_host(spec_m, &module, solver, None).map_err(|e| {
-                OpError::new(
-                    format!("formal proof check failed: {e:#}"),
-                    "Ensure solver (`z3` / `bitwuzla`) is installed or pass `solver: \"fuzz\"`.",
-                )
-            })?;
-            formal_equiv = Some(eq.equivalent);
-            solver_used = Some(eq.solver);
-        }
-
         let z_init_norm = z_init
             .iter()
             .map(|&v| f64::from(v) * f64::from(v))
@@ -678,7 +800,7 @@ impl ManifoldEngine {
             .sqrt();
         let z_delta_l2 = z_init
             .iter()
-            .zip(search.z.iter())
+            .zip(cur_z.iter())
             .map(|(&a, &b)| {
                 let d = f64::from(b) - f64::from(a);
                 d * d
@@ -696,32 +818,32 @@ impl ManifoldEngine {
             None => None,
         };
 
-        let all_ok = search.solved && passed == cases.len() && formal_equiv.unwrap_or(true);
-        let z_best: Vec<f64> = search
-            .z
+        let all_ok = solved_cases && passed == cases.len() && formal_equiv.unwrap_or(true);
+        let z_best: Vec<f64> = cur_z
             .iter()
             .map(|&v| (f64::from(v) * 1e6).round() / 1e6)
             .collect();
         let structured = json!({
             "ok": all_ok,
-            "solved": search.solved && passed == cases.len(),
+            "solved": solved_cases && passed == cases.len(),
             "z_init_norm": (z_init_norm * 1e6).round() / 1e6,
             "z_best": z_best,
             "z_delta_l2": (z_delta_l2 * 1e6).round() / 1e6,
             "cases_passed": passed,
             "cases_total": cases.len(),
-            "evaluations": search.evaluations,
+            "evaluations": total_evals,
             "wasm_bytes": wasm.len(),
             "formal_equivalent": formal_equiv,
             "solver": solver_used,
+            "cegis_rounds": cegis_rounds,
+            "counterexamples": counterexamples,
             "decompiled": decompiled,
             "module": module,
         });
 
         let summary = format!(
-            "latent-refine: ok={all_ok} cases={passed}/{} evals={} z_delta_l2={z_delta_l2:.4} wasm={}B{}",
+            "latent-refine: ok={all_ok} cases={passed}/{} evals={total_evals} z_delta_l2={z_delta_l2:.4} wasm={}B{}",
             cases.len(),
-            search.evaluations,
             wasm.len(),
             formal_equiv
                 .map(|eq| format!(" equiv={eq}"))

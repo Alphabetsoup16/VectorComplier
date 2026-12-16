@@ -165,3 +165,155 @@ fn v3_checkpoints_load_and_decode_valid_modules() {
         vc_ir::validate_module(&m).expect("smc particle validates");
     }
 }
+
+#[test]
+fn manifold_synth_supports_candidate_ir_repair_and_general_bittwiddle_and_xor_add() {
+    let eng = ManifoldEngine::new(ManifoldConfig::default());
+
+    // 1. Wrong-constant candidate_ir repaired cleanly and formally Z3-proven via CEGIS
+    let ref_affine = json!({
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+            "sig": {"params": ["i32"], "results": ["i32"]},
+            "locals": [],
+            "body": [
+                {"op": "local_get", "index": 0},
+                {"op": "i32_const", "value": 7},
+                {"op": "i32_mul"},
+                {"op": "i32_const", "value": 13},
+                {"op": "i32_add"},
+                {"op": "return"}
+            ]
+        }
+    });
+    let stale_candidate = json!({
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+            "sig": {"params": ["i32"], "results": ["i32"]},
+            "locals": [],
+            "body": [
+                {"op": "local_get", "index": 0},
+                {"op": "i32_const", "value": 1},
+                {"op": "i32_mul"},
+                {"op": "i32_const", "value": 0},
+                {"op": "i32_add"},
+                {"op": "return"}
+            ]
+        }
+    });
+    let res_cand = eng
+        .execute(
+            "manifold_synth",
+            json!({
+                "io": "0->13; 1->20; -3->-8; 10->83",
+                "candidate_ir": stale_candidate,
+                "ref_ir": ref_affine,
+                "solver": "z3"
+            }),
+        )
+        .expect("candidate_ir repair + z3");
+    assert_eq!(res_cand.structured["ok"], true);
+    assert_eq!(res_cand.structured["link_strategy"], "candidate_ir");
+    assert_eq!(res_cand.structured["formal_equivalent"], true);
+
+    // 2. Masked XOR+add: ((x ^ 165) + 37) & 255
+    let res_xor = eng
+        .execute(
+            "manifold_synth",
+            json!({
+                "io": "0->202; 1->201; 165->37; 255->127; 300->174",
+                "pop_size": 16,
+                "max_iters": 4
+            }),
+        )
+        .expect("synth masked xor+add");
+    assert_eq!(res_xor.structured["ok"], true);
+
+    // 3. Bit-twiddling is_pow2(x): (x > 0) & ((x & (x - 1)) == 0)
+    let res_pow2 = eng
+        .execute(
+            "manifold_synth",
+            json!({
+                "io": "0->0; 1->1; 2->1; 3->0; 8->1; 12->0; -8->0",
+                "pop_size": 16,
+                "max_iters": 4
+            }),
+        )
+        .expect("synth is_pow2");
+    assert_eq!(res_pow2.structured["ok"], true);
+
+    // 4. Branchless/select abs_diff(a, b)
+    let res_abs = eng
+        .execute(
+            "manifold_synth",
+            json!({
+                "io": "10,3->7; 3,10->7; -5,4->9; 0,0->0; -8,-2->6",
+                "pop_size": 16,
+                "max_iters": 4
+            }),
+        )
+        .expect("synth abs_diff");
+    assert_eq!(res_abs.structured["ok"], true);
+}
+
+#[test]
+fn manifold_run_batch_cases_reports_pass_and_fail_counts() {
+    let eng = ManifoldEngine::new(ManifoldConfig::default());
+    let ir = json!({
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+            "sig": {"params": ["i32", "i32"], "results": ["i32"]},
+            "locals": [],
+            "body": [
+                {"op": "local_get", "index": 0},
+                {"op": "local_get", "index": 1},
+                {"op": "i32_add"},
+                {"op": "return"}
+            ]
+        }
+    });
+
+    let ok_batch = eng
+        .execute(
+            "manifold_run",
+            json!({
+                "ir": ir,
+                "cases": [
+                    {"args": [1, 2], "expect_i32": 3},
+                    {"args": [40, 2], "expect_i32": 42},
+                    {"args": [-5, 5], "expect_i32": 0}
+                ]
+            }),
+        )
+        .expect("batch run ok");
+    assert_eq!(ok_batch.structured["ok"], true);
+    assert_eq!(ok_batch.structured["cases_passed"], 3);
+    assert_eq!(ok_batch.structured["cases_total"], 3);
+    assert_eq!(ok_batch.structured["matched_expect"], true);
+    assert_eq!(ok_batch.structured["batch_results"][1]["result_i32"], 42);
+
+    let partial_batch = eng
+        .execute(
+            "manifold_run",
+            json!({
+                "ir": ir,
+                "cases": [
+                    {"args": [1, 2], "expect_i32": 3},
+                    {"args": [10, 5], "expect_i32": 99}
+                ]
+            }),
+        )
+        .expect("batch run partial reports structured failure");
+    assert_eq!(partial_batch.structured["ok"], false);
+    assert_eq!(partial_batch.structured["cases_passed"], 1);
+    assert_eq!(partial_batch.structured["cases_total"], 2);
+    assert_eq!(partial_batch.structured["matched_expect"], false);
+    assert_eq!(partial_batch.structured["batch_results"][1]["ok"], false);
+    assert_eq!(
+        partial_batch.structured["batch_results"][1]["result_i32"],
+        15
+    );
+}

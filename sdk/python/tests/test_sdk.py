@@ -45,6 +45,39 @@ class VectorCompilerSdkTest(unittest.TestCase):
             self.assertEqual(run_res["result_i32"], 42)
             self.assertTrue(run_res["trace"])
 
+            batch_res = mc.run(
+                cases=[
+                    {"args": [1, 2], "expect_i32": 3},
+                    {"args": [40, 2], "expect_i32": 42},
+                ],
+                ir=opt["module"],
+            )
+            self.assertTrue(batch_res["ok"])
+            self.assertEqual(batch_res["cases_passed"], 2)
+            self.assertEqual(batch_res["cases_total"], 2)
+
+            cand_synth = mc.synth(
+                "0->13; 1->20; -3->-8; 10->83",
+                candidate_ir={
+                    "program_ir_version": 2,
+                    "export_name": "run",
+                    "func": {
+                        "sig": {"params": ["i32"], "results": ["i32"]},
+                        "locals": [],
+                        "body": [
+                            {"op": "local_get", "index": 0},
+                            {"op": "i32_const", "value": 1},
+                            {"op": "i32_mul"},
+                            {"op": "i32_const", "value": 0},
+                            {"op": "i32_add"},
+                            {"op": "return"},
+                        ],
+                    },
+                },
+            )
+            self.assertTrue(cand_synth["ok"])
+            self.assertEqual(cand_synth["link_strategy"], "candidate_ir")
+
             # Compact token-stream JSON Schema + prefix_names decode + typed i64 execution
             rf = mc.compact_token_schema(
                 mode="typed_wasm",
