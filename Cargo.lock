@@ -1547,6 +1547,7 @@ dependencies = [
  "tracing-subscriber",
  "vc-bridge",
  "vc-ir",
+ "vc-link",
  "vc-lower-wasm",
  "vc-refine",
  "vc-smt",
@@ -1561,6 +1562,24 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "vc-link"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "vc-bridge",
+ "vc-ir",
+ "vc-lower-wasm",
+ "vc-refine",
+ "vc-smt",
+ "vc-verify",
+ "wat",
 ]
 
 [[package]]
@@ -1606,6 +1625,7 @@ name = "vc-verify"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "serde",
  "tracing",
  "wasmparser 0.245.1",
  "wasmtime",

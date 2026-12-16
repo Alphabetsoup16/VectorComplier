@@ -1,8 +1,9 @@
 use thiserror::Error;
 use vc_ir::{Instr as IrInstr, Module as IrModule, ValType};
 use wasm_encoder::{
-    BlockType, CodeSection, ExportKind, ExportSection, Function, FunctionSection,
-    Instruction as WasmInstr, Module as WasmModule, TypeSection, ValType as WasmValType,
+    BlockType, CodeSection, EntityType, ExportKind, ExportSection, Function, FunctionSection,
+    ImportSection, Instruction as WasmInstr, Module as WasmModule, TypeSection,
+    ValType as WasmValType,
 };
 
 #[derive(Debug, Error)]
@@ -162,6 +163,9 @@ fn lower_instr_list(instrs: &[IrInstr], func: &mut Function) -> Result<(), Lower
                 lower_instr_list(else_body, func)?;
                 func.instruction(&WasmInstr::End);
             }
+            IrInstr::CallImport { index } => {
+                func.instruction(&WasmInstr::Call(*index));
+            }
             IrInstr::Return => {
                 return Err(LowerError::MissingReturn);
             }
@@ -174,21 +178,35 @@ pub fn lower_module(module: &IrModule) -> Result<Vec<u8>, LowerError> {
     vc_ir::validate_module(module)?;
 
     let sig = &module.func.sig;
+    let num_imports = module.imports.len() as u32;
 
     let mut wasm_mod = WasmModule::new();
 
     let mut types = TypeSection::new();
+    for imp in &module.imports {
+        let p: Vec<WasmValType> = imp.sig.params.iter().copied().map(map_valtype).collect();
+        let r: Vec<WasmValType> = imp.sig.results.iter().copied().map(map_valtype).collect();
+        types.ty().function(p, r);
+    }
     let params_wasm: Vec<WasmValType> = sig.params.iter().copied().map(map_valtype).collect();
     let results_wasm: Vec<WasmValType> = sig.results.iter().copied().map(map_valtype).collect();
     types.ty().function(params_wasm, results_wasm);
     wasm_mod.section(&types);
 
+    if !module.imports.is_empty() {
+        let mut imports_sec = ImportSection::new();
+        for (i, imp) in module.imports.iter().enumerate() {
+            imports_sec.import(&imp.module, &imp.name, EntityType::Function(i as u32));
+        }
+        wasm_mod.section(&imports_sec);
+    }
+
     let mut funcs = FunctionSection::new();
-    funcs.function(0);
+    funcs.function(num_imports);
     wasm_mod.section(&funcs);
 
     let mut exports = ExportSection::new();
-    exports.export(module.export_name.as_str(), ExportKind::Func, 0);
+    exports.export(module.export_name.as_str(), ExportKind::Func, num_imports);
     wasm_mod.section(&exports);
 
     let mut codes = CodeSection::new();

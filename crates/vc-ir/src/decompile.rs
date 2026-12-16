@@ -57,6 +57,11 @@ enum Expr {
         val_false: Box<Expr>,
         cond: Box<Expr>,
     },
+    Call {
+        module: String,
+        name: String,
+        args: Vec<Expr>,
+    },
 }
 
 fn param_name(idx: u32) -> String {
@@ -81,18 +86,37 @@ fn module_to_expr(module: &Module) -> Result<Expr, DecompileError> {
             "decompiler only supports a single i32 result",
         ));
     }
-    if !module.func.locals.is_empty() {
+    if !module.func.locals.iter().all(|t| *t == ValType::I32) {
         return Err(DecompileError::Unsupported(
-            "decompiler does not support declared locals",
+            "decompiler only supports i32 declared locals",
         ));
     }
+
+    let n_params = module.func.sig.params.len();
+    let mut locals: Vec<Expr> = (0..n_params).map(|i| Expr::Param(i as u32)).collect();
+    locals.resize(n_params + module.func.locals.len(), Expr::Const(0));
 
     let mut stack: Vec<Expr> = Vec::new();
     let mut saw_return = false;
     for instr in &module.func.body {
         match instr {
             Instr::I32Const { value } => stack.push(Expr::Const(*value)),
-            Instr::LocalGet { index } => stack.push(Expr::Param(*index)),
+            Instr::LocalGet { index } => {
+                let e = locals
+                    .get(*index as usize)
+                    .ok_or(DecompileError::StackUnderflow("local_get"))?
+                    .clone();
+                stack.push(e);
+            }
+            Instr::LocalSet { index } => {
+                let v = stack
+                    .pop()
+                    .ok_or(DecompileError::StackUnderflow("local_set"))?;
+                let slot = locals
+                    .get_mut(*index as usize)
+                    .ok_or(DecompileError::StackUnderflow("local_set"))?;
+                *slot = v;
+            }
             Instr::I32Add => push_bin(&mut stack, BinOp::Add)?,
             Instr::I32Sub => push_bin(&mut stack, BinOp::Sub)?,
             Instr::I32Mul => push_bin(&mut stack, BinOp::Mul)?,
@@ -129,6 +153,29 @@ fn module_to_expr(module: &Module) -> Result<Expr, DecompileError> {
             Instr::Drop => {
                 stack.pop().ok_or(DecompileError::StackUnderflow("drop"))?;
             }
+            Instr::CallImport { index } => {
+                let imp =
+                    module
+                        .imports
+                        .get(*index as usize)
+                        .ok_or(DecompileError::Unsupported(
+                            "call_import index out of range",
+                        ))?;
+                let mut args = Vec::with_capacity(imp.sig.params.len());
+                for _ in 0..imp.sig.params.len() {
+                    args.push(
+                        stack
+                            .pop()
+                            .ok_or(DecompileError::StackUnderflow("call_import"))?,
+                    );
+                }
+                args.reverse();
+                stack.push(Expr::Call {
+                    module: imp.module.clone(),
+                    name: imp.name.clone(),
+                    args,
+                });
+            }
             Instr::Return => {
                 saw_return = true;
                 break;
@@ -156,6 +203,15 @@ fn push_bin(stack: &mut Vec<Expr>, op: BinOp) -> Result<(), DecompileError> {
     Ok(())
 }
 
+fn sanitize_ident(s: &str) -> String {
+    s.chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect()
+}
+
+fn call_symbol_ident(module: &str, name: &str) -> String {
+    format!("{}_{}", sanitize_ident(module), sanitize_ident(name))
+}
 fn is_bool_expr(expr: &Expr) -> bool {
     matches!(
         expr,
@@ -212,6 +268,20 @@ fn render_c_expr(expr: &Expr, is_root: bool) -> String {
             let t = render_c_expr(val_true, false);
             let f = render_c_expr(val_false, false);
             wrap(format!("{c} ? {t} : {f}"))
+        }
+        Expr::Call { module, name, args } => {
+            let rendered_args = args
+                .iter()
+                .map(|a| render_c_expr(a, true))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let sym = if is_root {
+                format!("{module}::{name}")
+            } else {
+                call_symbol_ident(module, name)
+            };
+            let _ = sym;
+            format!("{module}::{name}({rendered_args})")
         }
     }
 }
@@ -270,6 +340,14 @@ fn render_rust_expr(expr: &Expr, is_root: bool) -> String {
             let t = render_rust_expr(val_true, true);
             let f = render_rust_expr(val_false, true);
             format!("if {c} {{ {t} }} else {{ {f} }}")
+        }
+        Expr::Call { module, name, args } => {
+            let rendered_args = args
+                .iter()
+                .map(|a| render_rust_expr(a, true))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("{}({rendered_args})", call_symbol_ident(module, name))
         }
     }
 }
@@ -331,6 +409,86 @@ fn render_python_expr(expr: &Expr, is_root: bool) -> String {
             let f = render_python_expr(val_false, true);
             wrap(format!("{t} if {c} else {f}"))
         }
+        Expr::Call { module, name, args } => {
+            let rendered_args = args
+                .iter()
+                .map(|a| render_python_expr(a, true))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("{}({rendered_args})", call_symbol_ident(module, name))
+        }
+    }
+}
+
+fn render_c_fn_expr(expr: &Expr, is_root: bool) -> String {
+    match expr {
+        Expr::Call { module, name, args } => {
+            let rendered_args = args
+                .iter()
+                .map(|a| render_c_fn_expr(a, true))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("{}({rendered_args})", call_symbol_ident(module, name))
+        }
+        Expr::Eqz(_) | Expr::Const(_) | Expr::Param(_) => render_c_expr(expr, is_root),
+        Expr::Bin(op, a, b) => {
+            let wrap = |s: String| if is_root { s } else { format!("({s})") };
+            let ls = render_c_fn_expr(a, false);
+            let rs = render_c_fn_expr(b, false);
+            let sym = match op {
+                BinOp::Add => "+",
+                BinOp::Sub => "-",
+                BinOp::Mul => "*",
+                BinOp::And => "&",
+                BinOp::Or => "|",
+                BinOp::Xor => "^",
+                BinOp::Shl => "<<",
+                BinOp::ShrS => ">>",
+                BinOp::Eq => "==",
+                BinOp::LtS => "<",
+                BinOp::GtS => ">",
+            };
+            wrap(format!("{ls} {sym} {rs}"))
+        }
+        Expr::Select {
+            val_true,
+            val_false,
+            cond,
+        } => {
+            let wrap = |s: String| if is_root { s } else { format!("({s})") };
+            let c = if is_bool_expr(cond) {
+                match cond.as_ref() {
+                    Expr::Eqz(x) => format!("{} == 0", render_c_fn_expr(x, false)),
+                    Expr::Bin(BinOp::Eq, x, y) => {
+                        format!(
+                            "{} == {}",
+                            render_c_fn_expr(x, false),
+                            render_c_fn_expr(y, false)
+                        )
+                    }
+                    Expr::Bin(BinOp::LtS, x, y) => {
+                        format!(
+                            "{} < {}",
+                            render_c_fn_expr(x, false),
+                            render_c_fn_expr(y, false)
+                        )
+                    }
+                    Expr::Bin(BinOp::GtS, x, y) => {
+                        format!(
+                            "{} > {}",
+                            render_c_fn_expr(x, false),
+                            render_c_fn_expr(y, false)
+                        )
+                    }
+                    _ => unreachable!(),
+                }
+            } else {
+                format!("{} != 0", render_c_fn_expr(cond, false))
+            };
+            let t = render_c_fn_expr(val_true, false);
+            let f = render_c_fn_expr(val_false, false);
+            wrap(format!("{c} ? {t} : {f}"))
+        }
     }
 }
 
@@ -373,7 +531,7 @@ pub fn decompile_module(module: &Module, lang: DecompileLang) -> Result<String, 
                     .collect::<Vec<_>>()
                     .join(", ")
             };
-            let body = render_c_expr(&expr, true);
+            let body = render_c_fn_expr(&expr, true);
             let mut out = String::new();
             let _ = writeln!(out, "int32_t {}({params}) {{", module.export_name);
             let _ = writeln!(out, "    return {body};");
@@ -392,6 +550,7 @@ mod tests {
         Module {
             program_ir_version: PROGRAM_IR_VERSION,
             export_name: "run".into(),
+            imports: vec![],
             func: Func {
                 sig: FuncSig {
                     params: vec![ValType::I32; params],
@@ -448,5 +607,31 @@ mod tests {
         assert!(decompile_module(&abs, DecompileLang::C)
             .unwrap()
             .contains("int32_t run(int32_t a)"));
+
+        let mut linked = make_mod(
+            2,
+            vec![
+                Instr::LocalGet { index: 0 },
+                Instr::LocalGet { index: 1 },
+                Instr::I32Xor,
+                Instr::CallImport { index: 0 },
+                Instr::Return,
+            ],
+        );
+        linked.imports.push(crate::ast::ImportDecl {
+            module: "std.bits".into(),
+            name: "popcnt".into(),
+            sig: FuncSig {
+                params: vec![ValType::I32],
+                results: vec![ValType::I32],
+            },
+        });
+        assert_eq!(
+            decompile_module(&linked, DecompileLang::Expr).unwrap(),
+            "std.bits::popcnt(a ^ b)"
+        );
+        assert!(decompile_module(&linked, DecompileLang::Rust)
+            .unwrap()
+            .contains("std_bits_popcnt(a ^ b)"));
     }
 }

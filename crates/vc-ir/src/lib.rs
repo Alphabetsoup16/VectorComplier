@@ -10,15 +10,16 @@ mod metrics;
 pub mod tokens;
 mod validate;
 
-pub use ast::{Func, FuncSig, Instr, Module, ValType, PROGRAM_IR_VERSION};
+pub use ast::{Func, FuncSig, ImportDecl, Instr, Module, ValType, PROGRAM_IR_VERSION};
 pub use decompile::{decompile_module, DecompileLang};
 pub use diagnostics::{
     all_explain_entries, explain_code, fix_plan, parse_summary, validate_report, Diagnostic,
     DiagnosticCode, ExplainEntry, FixPlan, ParseSummary, RepairHint, ValidateReport,
 };
 pub use limits::{
-    MAX_BODY_INSTRS, MAX_CONTROL_DEPTH, MAX_DECLARED_LOCALS, MAX_EXPORT_NAME_LEN, MAX_PARAMS,
+    MAX_BODY_INSTRS, MAX_CONTROL_DEPTH, MAX_DECLARED_LOCALS, MAX_EXPORT_NAME_LEN, MAX_IMPORTS,
+    MAX_IMPORT_NAME_LEN, MAX_PARAMS,
 };
 pub use metrics::{instr_tree_node_count, max_control_nesting_depth};
 pub use serde_json;
-pub use validate::{validate_module, ValidationError};
+pub use validate::{validate_func, validate_func_with_imports, validate_module, ValidationError};

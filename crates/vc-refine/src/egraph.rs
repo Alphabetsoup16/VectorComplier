@@ -10,7 +10,7 @@ use std::str::FromStr;
 use anyhow::{anyhow, bail, ensure, Result};
 use egg::{
     rewrite, Analysis, CostFunction, DidMerge, EGraph, Extractor, Id, Language, RecExpr, Rewrite,
-    Runner,
+    Runner, Symbol,
 };
 use vc_ir::tokens::{decode_tokens, encode_module, I32_CONST_TABLE};
 use vc_ir::{validate_module, Func, Instr, Module, ValType, PROGRAM_IR_VERSION};
@@ -54,7 +54,16 @@ egg::define_language! {
         "select" = Select([Id; 3]),
         Num(i32),
         Var(LocalVar),
+        Call(Symbol, Vec<Id>),
     }
+}
+
+fn import_symbol(idx: u32) -> Symbol {
+    Symbol::from(format!("@imp{idx}"))
+}
+
+fn parse_import_symbol(sym: Symbol) -> Option<u32> {
+    sym.as_str().strip_prefix("@imp")?.parse::<u32>().ok()
 }
 
 /// Exact two's-complement `i32` constant folding e-class analysis.
@@ -72,7 +81,7 @@ impl Analysis<IrLang> for IrConstFold {
         let c = |id: &Id| egraph[*id].data;
         match enode {
             IrLang::Num(v) => Some(*v),
-            IrLang::Var(_) => None,
+            IrLang::Var(_) | IrLang::Call(_, _) => None,
             IrLang::Add([a, b]) => Some(c(a)?.wrapping_add(c(b)?)),
             IrLang::Sub([a, b]) => Some(c(a)?.wrapping_sub(c(b)?)),
             IrLang::Mul([a, b]) => Some(c(a)?.wrapping_mul(c(b)?)),
@@ -290,6 +299,27 @@ pub fn module_to_recexpr(module: &Module) -> Result<RecExpr<IrLang>> {
                     .pop()
                     .ok_or_else(|| anyhow!("stack underflow at drop"))?;
             }
+            Instr::CallImport { index } => {
+                let imp = module
+                    .imports
+                    .get(*index as usize)
+                    .ok_or_else(|| anyhow!("call_import index {index} out of bounds"))?;
+                if !imp.sig.params.iter().all(|t| *t == ValType::I32)
+                    || imp.sig.results != [ValType::I32]
+                {
+                    bail!("e-graph canonicalizer only supports i32 import signatures");
+                }
+                let mut args = Vec::with_capacity(imp.sig.params.len());
+                for _ in 0..imp.sig.params.len() {
+                    args.push(
+                        stack
+                            .pop()
+                            .ok_or_else(|| anyhow!("stack underflow at call_import"))?,
+                    );
+                }
+                args.reverse();
+                stack.push(expr.add(IrLang::Call(import_symbol(*index), args)));
+            }
             Instr::Return => {
                 saw_return = true;
                 break;
@@ -405,6 +435,14 @@ pub fn recexpr_to_body(expr: &RecExpr<IrLang>) -> Vec<Instr> {
                 emit(expr, *cond, out);
                 out.push(Instr::Select);
             }
+            IrLang::Call(sym, args) => {
+                for a in args {
+                    emit(expr, *a, out);
+                }
+                if let Some(index) = parse_import_symbol(*sym) {
+                    out.push(Instr::CallImport { index });
+                }
+            }
         }
     }
 
@@ -439,6 +477,7 @@ pub fn canonicalize_module(module: &Module, cfg: EGraphConfig) -> Result<Canonic
     let candidate = Module {
         program_ir_version: PROGRAM_IR_VERSION,
         export_name: module.export_name.clone(),
+        imports: module.imports.clone(),
         func: Func {
             sig: module.func.sig.clone(),
             locals: vec![],
@@ -503,6 +542,7 @@ mod tests {
         Module {
             program_ir_version: PROGRAM_IR_VERSION,
             export_name: "run".into(),
+            imports: vec![],
             func: Func {
                 sig: FuncSig {
                     params: vec![ValType::I32; params],
@@ -646,5 +686,47 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn canonicalizes_glue_around_call_imports() {
+        use vc_ir::ImportDecl;
+        // (popcnt(p0 ^ 0) + 0) ^ (popcnt(p0) - popcnt(p0)) -> popcnt(p0)
+        let mut m = make_mod(
+            1,
+            vec![
+                Instr::LocalGet { index: 0 },
+                Instr::I32Const { value: 0 },
+                Instr::I32Xor,
+                Instr::CallImport { index: 0 },
+                Instr::I32Const { value: 0 },
+                Instr::I32Add,
+                Instr::LocalGet { index: 0 },
+                Instr::CallImport { index: 0 },
+                Instr::LocalGet { index: 0 },
+                Instr::CallImport { index: 0 },
+                Instr::I32Sub,
+                Instr::I32Xor,
+                Instr::Return,
+            ],
+        );
+        m.imports.push(ImportDecl {
+            module: "std.bits".into(),
+            name: "popcnt".into(),
+            sig: FuncSig {
+                params: vec![ValType::I32],
+                results: vec![ValType::I32],
+            },
+        });
+        let rep = canonicalize_module(&m, EGraphConfig::default()).expect("canonicalize import");
+        assert!(rep.changed);
+        assert_eq!(
+            rep.module.func.body,
+            vec![
+                Instr::LocalGet { index: 0 },
+                Instr::CallImport { index: 0 },
+                Instr::Return,
+            ]
+        );
     }
 }

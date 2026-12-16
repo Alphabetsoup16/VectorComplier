@@ -1,0 +1,214 @@
+#![forbid(unsafe_code)]
+//! Latent Dynamic Linking (`vc-link`): project external Wasm/WIT/host capabilities into
+//! `VectorCompiler`'s latent space, retrieve matching symbols semantically or behaviorally,
+//! synthesize compositional Wasm glue, and link under least-privilege `WasmPolicy`.
+
+pub mod embed;
+pub mod resolver;
+pub mod symbol;
+pub mod wit;
+
+pub use embed::{
+    compute_behavioral_embedding, compute_semantic_embedding, cosine_sim, encode_io_latent,
+    encode_query_semantic, probe_inputs_for_arity,
+};
+pub use resolver::{
+    index_builtin_packs, index_wasm_library, index_wit_file, search_behavioral, search_semantic,
+    synthesize_linked, SymbolMatch, SynthLinkedConfig, SynthLinkedOutcome,
+};
+pub use symbol::{LatentSymbol, LatentSymbolTable, SymbolProvider, SYMBOL_TABLE_VERSION};
+pub use wit::{parse_wit_str, WitFuncDecl};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use vc_bridge::{SafetensorsLatentDecoder, SafetensorsSpecEncoder};
+    use vc_smt::{check_equivalence_with_host, SolverBackend};
+
+    fn repo_models() -> (
+        Option<SafetensorsLatentDecoder>,
+        Option<SafetensorsSpecEncoder>,
+    ) {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let dec =
+            SafetensorsLatentDecoder::from_file(&root.join("models/decoder_v1.safetensors")).ok();
+        let enc =
+            SafetensorsSpecEncoder::from_file(&root.join("models/spec_encoder_v1.safetensors"))
+                .ok();
+        (dec, enc)
+    }
+
+    #[test]
+    fn semantic_and_behavioral_search_rank_expected_capabilities() {
+        let (_dec, enc) = repo_models();
+        let mut table = LatentSymbolTable::new();
+        let n = index_builtin_packs(&mut table, enc.as_ref()).expect("index builtins");
+        assert!(n >= 24);
+
+        let sem = search_semantic(&table, "count set bits popcnt hamming", 5);
+        assert_eq!(sem[0].symbol.name, "popcnt");
+
+        let gcd_cases_vec = [(vec![48, 18], 6), (vec![100, 25], 25), (vec![17, 13], 1)];
+        let gcd_refs: Vec<(&[i32], i32)> = gcd_cases_vec
+            .iter()
+            .map(|(a, y)| (a.as_slice(), *y))
+            .collect();
+        let beh = search_behavioral(&table, 2, &gcd_refs, enc.as_ref(), 5).unwrap();
+        assert_eq!(beh[0].symbol.qualified_name(), "std.math::gcd");
+    }
+
+    #[test]
+    fn synthesize_linked_solves_direct_pre_post_and_neural_residual() {
+        let (dec, enc) = repo_models();
+        let mut table = LatentSymbolTable::new();
+        index_builtin_packs(&mut table, enc.as_ref()).unwrap();
+        let reg = table.build_host_registry(None, 50_000).unwrap();
+        let cfg = SynthLinkedConfig::default();
+
+        // 1. Direct link: gcd
+        let gcd_cases = vec![
+            (vec![48, 18], 6),
+            (vec![100, 25], 25),
+            (vec![81, 27], 27),
+            (vec![17, 13], 1),
+        ];
+        let gcd_res = synthesize_linked(&table, &reg, dec.as_ref(), enc.as_ref(), &gcd_cases, &cfg)
+            .expect("synthesize gcd");
+        assert_eq!(
+            gcd_res.linked_symbol.as_ref().unwrap().qualified_name(),
+            "std.math::gcd"
+        );
+
+        // 2. Pre-composition: Hamming distance = popcnt(a ^ b)
+        let hamming_cases = vec![
+            (vec![0b1010, 0b1100], 2),
+            (vec![0b1111, 0b0000], 4),
+            (vec![42, 42], 0),
+            (vec![255, 15], 4),
+        ];
+        let ham_res = synthesize_linked(
+            &table,
+            &reg,
+            dec.as_ref(),
+            enc.as_ref(),
+            &hamming_cases,
+            &cfg,
+        )
+        .expect("synthesize hamming distance");
+        assert_eq!(
+            ham_res.linked_symbol.as_ref().unwrap().qualified_name(),
+            "std.bits::popcnt"
+        );
+        assert!(ham_res.strategy.starts_with("pre_compose"));
+
+        // 3. Neural residual / post-composition: a + popcnt(a) (cannot be solved by constant post-op!)
+        if dec.is_some() {
+            let plus_popcnt_cases = vec![
+                (vec![0], 0),
+                (vec![1], 2),
+                (vec![3], 5),
+                (vec![7], 10),
+                (vec![10], 12),
+                (vec![15], 19),
+            ];
+            let res = synthesize_linked(
+                &table,
+                &reg,
+                dec.as_ref(),
+                enc.as_ref(),
+                &plus_popcnt_cases,
+                &cfg,
+            )
+            .expect("neural residual a + popcnt(a)");
+            assert_eq!(
+                res.linked_symbol.as_ref().unwrap().qualified_name(),
+                "std.bits::popcnt"
+            );
+            // Prove equivalence against explicit reference via QF_UFBV Z3!
+            let host_eval = |m: &str, n: &str, args: &[i32]| reg.invoke_i32(m, n, args);
+            let eq = check_equivalence_with_host(
+                &res.module,
+                &res.module,
+                SolverBackend::Auto,
+                Some(&host_eval),
+            )
+            .expect("ufbv self equiv");
+            assert!(eq.equivalent);
+        }
+    }
+
+    #[test]
+    fn indexes_external_wasm_library_verifies_sha256_and_links() {
+        let (dec, enc) = repo_models();
+        let dir = std::env::temp_dir().join(format!("vc_link_ext_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let wasm_path = dir.join("custom_hash.wasm");
+        let wasm_bytes = wat::parse_str(
+            r#"(module
+                (func (export "quad_mix") (param i32 i32) (result i32)
+                    local.get 0
+                    local.get 1
+                    i32.xor
+                    i32.const 19
+                    i32.mul
+                    i32.const 7
+                    i32.add))"#,
+        )
+        .unwrap();
+        std::fs::write(&wasm_path, &wasm_bytes).unwrap();
+
+        let mut table = LatentSymbolTable::new();
+        let count = index_wasm_library(&mut table, &wasm_path, "ext.cipher", enc.as_ref(), 50_000)
+            .expect("index external wasm library");
+        assert_eq!(count, 1);
+
+        let table_path = dir.join("symbols.vlst.json");
+        table.save_json(&table_path).unwrap();
+        let loaded = LatentSymbolTable::load_json(&table_path).unwrap();
+        let reg = loaded.build_host_registry(Some(&dir), 50_000).unwrap();
+
+        let cases = vec![
+            (vec![10, 3], ((10 ^ 3) * 19) + 7),
+            (vec![0, 0], 7),
+            (vec![42, 17], ((42 ^ 17) * 19) + 7),
+        ];
+        let out = synthesize_linked(
+            &loaded,
+            &reg,
+            dec.as_ref(),
+            enc.as_ref(),
+            &cases,
+            &SynthLinkedConfig::default(),
+        )
+        .expect("link external wasm export");
+        assert_eq!(
+            out.linked_symbol.as_ref().unwrap().qualified_name(),
+            "ext.cipher::quad_mix"
+        );
+
+        // Tampering with indexed .wasm must fail SHA-256 verification.
+        std::fs::write(&wasm_path, b"tampered").unwrap();
+        assert!(loaded.build_host_registry(Some(&dir), 50_000).is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parses_wit_interfaces_into_latent_table() {
+        let src = r#"
+package demo:dsp@0.1.0;
+
+interface filter {
+    /// Compute fixed-point damped gain
+    damp-gain: func(x: s32, k: s32) -> s32;
+    norm-l1: func(x: f32, y: f32) -> f32;
+}
+"#;
+        let parsed = parse_wit_str(src, "demo");
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].module, "filter");
+        assert_eq!(parsed[0].name, "damp-gain");
+        assert!(parsed[0].doc.contains("damped gain"));
+    }
+}

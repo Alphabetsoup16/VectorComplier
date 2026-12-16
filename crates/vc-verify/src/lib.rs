@@ -5,14 +5,19 @@
 //! and optional guest [**wall-clock**][`Limits::max_wall_ms`] apply per invocation. For many
 //! cases against one module, use [`CompiledModule::prepare_invoke`] + [`InvokeSession`].
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc;
-use std::sync::Arc;
+#![forbid(unsafe_code)]
+
+pub mod host;
+
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
 
 use anyhow::{ensure, Context, Result};
-use wasmparser::{Encoding, Imports, Parser, Payload};
+pub use host::{HostCallback, HostFuncMeta, HostProviderKind, HostRegistry, HostValType};
+use wasmparser::{Encoding, Import, Imports, Parser, Payload, TypeRef};
 use wasmtime::{Config, Engine, Instance, Module, Store, Trap, Val};
 
 /// Hard limit on Wasm module bytes accepted for compilation (DoS mitigation for `run`/`bench`).
@@ -40,6 +45,44 @@ pub struct WasmPolicy {
 /// Scan Wasm bytes and reject modules that declare disallowed imports, memories, tables,
 /// component-model payloads, or non-module encodings.
 pub fn check_wasm_policy(wasm: &[u8], policy: WasmPolicy) -> Result<()> {
+    check_wasm_policy_with_allowlist(wasm, policy, None)
+}
+
+fn check_single_import_allowed(
+    import: &Import<'_>,
+    policy: WasmPolicy,
+    allowlist: Option<&HashSet<(String, String)>>,
+) -> Result<()> {
+    if !policy.allow_imports {
+        anyhow::bail!(
+            "wasm imports not allowed (found import `{}` / `{}`)",
+            import.module,
+            import.name
+        );
+    }
+    ensure!(
+        matches!(import.ty, TypeRef::Func(_)),
+        "only function imports allowed (found non-func import `{}::{}`)",
+        import.module,
+        import.name
+    );
+    if let Some(allowed) = allowlist {
+        ensure!(
+            allowed.contains(&(import.module.to_string(), import.name.to_string())),
+            "wasm import `{}::{}` is not in capability allowlist",
+            import.module,
+            import.name
+        );
+    }
+    Ok(())
+}
+
+/// Scan Wasm bytes under `policy` and optionally enforce a strict `(module, name)` function-import allowlist.
+pub fn check_wasm_policy_with_allowlist(
+    wasm: &[u8],
+    policy: WasmPolicy,
+    allowlist: Option<&HashSet<(String, String)>>,
+) -> Result<()> {
     for payload in Parser::new(0).parse_all(wasm) {
         match payload? {
             Payload::Version { encoding, .. } => {
@@ -64,20 +107,32 @@ pub fn check_wasm_policy(wasm: &[u8], policy: WasmPolicy) -> Result<()> {
             | Payload::ComponentExportSection(_) => {
                 anyhow::bail!("wasm component model sections not allowed");
             }
-            Payload::ImportSection(imports) if !policy.allow_imports => {
-                if let Some(group) = imports.into_iter().next() {
+            Payload::ImportSection(imports) => {
+                for group in imports {
                     match group? {
                         Imports::Single(_, import) => {
-                            anyhow::bail!(
-                                "wasm imports not allowed (found import `{}` / `{}`)",
-                                import.module,
-                                import.name
-                            );
+                            check_single_import_allowed(&import, policy, allowlist)?;
                         }
-                        Imports::Compact1 { module, .. } | Imports::Compact2 { module, .. } => {
-                            anyhow::bail!(
-                                "wasm imports not allowed (found import module `{module}`)"
-                            );
+                        Imports::Compact1 { module, items } => {
+                            for item in items {
+                                let item = item?;
+                                let imp = Import {
+                                    module,
+                                    name: item.name,
+                                    ty: item.ty,
+                                };
+                                check_single_import_allowed(&imp, policy, allowlist)?;
+                            }
+                        }
+                        Imports::Compact2 { module, ty, names } => {
+                            for name in names {
+                                let imp = Import {
+                                    module,
+                                    name: name?,
+                                    ty,
+                                };
+                                check_single_import_allowed(&imp, policy, allowlist)?;
+                            }
                         }
                     }
                 }
@@ -250,6 +305,25 @@ impl CompiledModule {
         Ok(Self { engine, module })
     }
 
+    /// Parse and compile Wasm after [`check_wasm_policy_with_allowlist`] against `registry`.
+    pub fn new_with_host(
+        wasm: &[u8],
+        policy: WasmPolicy,
+        compile: CompileLimits,
+        registry: &HostRegistry,
+    ) -> Result<Self> {
+        ensure!(
+            wasm.len() <= MAX_WASM_BYTES,
+            "wasm module too large ({} bytes, max {})",
+            wasm.len(),
+            MAX_WASM_BYTES
+        );
+        let allowlist = registry.allowed_keys();
+        check_wasm_policy_with_allowlist(wasm, policy, Some(&allowlist))?;
+        let (engine, module) = compile_engine_module(wasm, compile)?;
+        Ok(Self { engine, module })
+    }
+
     /// Reuse one store + instance across many cases (resets fuel each call).
     ///
     /// Runs [`Instance::new`] on the current thread (no guest fuel metering). For
@@ -261,6 +335,29 @@ impl CompiledModule {
         store.set_epoch_deadline(EPOCH_DEADLINE_FAR_TICKS);
 
         let instance = Instance::new(&mut store, &self.module, &[])?;
+        let func = instance
+            .get_func(&mut store, export)
+            .with_context(|| format!("missing export `{export}`"))?;
+
+        Ok(InvokeSession {
+            engine: self.engine.clone(),
+            store,
+            func,
+        })
+    }
+
+    /// Reuse one store + instance linked exclusively against `registry`.
+    pub fn prepare_invoke_with_host(
+        &self,
+        export: &str,
+        registry: &HostRegistry,
+    ) -> Result<InvokeSession> {
+        let mut store = Store::new(&self.engine, ());
+        store.epoch_deadline_trap();
+        store.set_epoch_deadline(EPOCH_DEADLINE_FAR_TICKS);
+
+        let linker = registry.build_linker(&self.engine)?;
+        let instance = linker.instantiate(&mut store, &self.module)?;
         let func = instance
             .get_func(&mut store, export)
             .with_context(|| format!("missing export `{export}`"))?;
@@ -284,6 +381,18 @@ impl CompiledModule {
         )
     }
 
+    /// Instantiate fresh store linked with `registry`, invoke `export(...) -> i32` under [`Limits`].
+    pub fn invoke_i32_return_with_host(
+        &self,
+        export: &str,
+        args: &[i32],
+        limits: Limits,
+        registry: &HostRegistry,
+    ) -> Result<i32> {
+        let mut sess = self.prepare_invoke_with_host(export, registry)?;
+        sess.invoke_i32_return(args, limits)
+    }
+
     /// Invoke a single-result export with [`WasmScalar`] arguments (any combination of `i32` /
     /// `i64` / `f32` / `f64` supported by Wasm MVP).
     pub fn invoke_scalar_return(
@@ -300,6 +409,18 @@ impl CompiledModule {
             limits.fuel,
             limits.max_wall_ms,
         )
+    }
+
+    /// Invoke a single-result export linked with `registry` under [`Limits`].
+    pub fn invoke_scalar_return_with_host(
+        &self,
+        export: &str,
+        args: &[WasmScalar],
+        limits: Limits,
+        registry: &HostRegistry,
+    ) -> Result<WasmScalar> {
+        let mut sess = self.prepare_invoke_with_host(export, registry)?;
+        sess.invoke_scalar_return(args, limits)
     }
 }
 
@@ -419,22 +540,36 @@ fn with_wall_watchdog<T>(
     f: impl FnOnce() -> Result<T>,
 ) -> Result<T> {
     let mut join_watchdog: Option<thread::JoinHandle<()>> = None;
-    let cancel = Arc::new(AtomicBool::new(false));
+    let state = Arc::new((Mutex::new(false), Condvar::new()));
 
     if let Some(ms) = wall_ms {
-        let cancelled = Arc::clone(&cancel);
+        let st = Arc::clone(&state);
         let eng = engine.clone();
+        let budget = Duration::from_millis(ms);
         join_watchdog = Some(thread::spawn(move || {
-            thread::sleep(Duration::from_millis(ms));
-            if !cancelled.load(Ordering::Acquire) {
-                eng.increment_epoch();
+            let (lock, cvar) = &*st;
+            let mut done = lock.lock().unwrap_or_else(|e| e.into_inner());
+            while !*done {
+                let (guard, timeout) = cvar
+                    .wait_timeout(done, budget)
+                    .unwrap_or_else(|e| e.into_inner());
+                done = guard;
+                if timeout.timed_out() && !*done {
+                    eng.increment_epoch();
+                    break;
+                }
             }
         }));
     }
 
     let result = f();
 
-    cancel.store(true, Ordering::Release);
+    {
+        let (lock, cvar) = &*state;
+        let mut done = lock.lock().unwrap_or_else(|e| e.into_inner());
+        *done = true;
+        cvar.notify_one();
+    }
 
     if let Some(h) = join_watchdog {
         let _ = h.join();
@@ -605,4 +740,100 @@ pub fn invoke_scalar_return(
     limits: Limits,
 ) -> Result<WasmScalar> {
     CompiledModule::new(wasm)?.invoke_scalar_return(export, args, limits)
+}
+
+#[cfg(test)]
+mod host_tests {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    fn wall_watchdog_exits_immediately_on_fast_completion() {
+        let wasm = wat::parse_str(
+            r#"(module (func (export "run") (param i32 i32) (result i32) local.get 0 local.get 1 i32.add))"#,
+        )
+        .unwrap();
+        let compiled = CompiledModule::new(&wasm).unwrap();
+        let t0 = Instant::now();
+        let out = compiled
+            .invoke_i32_return(
+                "run",
+                &[10, 32],
+                Limits {
+                    fuel: 10_000,
+                    max_wall_ms: Some(5_000),
+                },
+            )
+            .unwrap();
+        assert_eq!(out, 42);
+        assert!(
+            t0.elapsed() < Duration::from_millis(1_000),
+            "watchdog stalled for {:?}",
+            t0.elapsed()
+        );
+    }
+
+    #[test]
+    fn host_registry_executes_builtin_and_external_wasm_library() {
+        let mut reg = HostRegistry::builtin_std();
+        assert_eq!(
+            reg.invoke_i32("std.bits", "popcnt", &[0b101101]).unwrap(),
+            4
+        );
+        assert_eq!(reg.invoke_i32("std.math", "gcd", &[48, 18]).unwrap(), 6);
+        assert_eq!(
+            reg.invoke_i32("std.math", "gcd", &[i32::MIN, 4]).unwrap(),
+            4
+        );
+
+        // Compile an external Wasm helper library exporting `mix(a, b) -> (a ^ b) + 7`.
+        let lib_wasm = wat::parse_str(
+            r#"(module (func (export "mix") (param i32 i32) (result i32) local.get 0 local.get 1 i32.xor i32.const 7 i32.add))"#,
+        )
+        .unwrap();
+        let added = reg
+            .register_wasm_library("ext.demo", &lib_wasm, 50_000)
+            .expect("register wasm library");
+        assert_eq!(added.len(), 1);
+        assert_eq!(reg.invoke_i32("ext.demo", "mix", &[10, 3]).unwrap(), 16);
+
+        // Caller module importing ext.demo::mix
+        let caller_wasm = wat::parse_str(
+            r#"(module
+                (import "ext.demo" "mix" (func $mix (param i32 i32) (result i32)))
+                (func (export "run") (param i32 i32) (result i32)
+                    local.get 0
+                    local.get 1
+                    call $mix
+                    i32.const 2
+                    i32.mul))"#,
+        )
+        .unwrap();
+
+        let policy = WasmPolicy {
+            allow_imports: true,
+            allow_memory: false,
+            allow_tables: false,
+        };
+        let compiled =
+            CompiledModule::new_with_host(&caller_wasm, policy, CompileLimits::default(), &reg)
+                .expect("compile with host allowlist");
+        let least_priv = reg
+            .allow_only(&[("ext.demo".into(), "mix".into())])
+            .unwrap();
+        let out = compiled
+            .invoke_i32_return_with_host("run", &[10, 3], Limits::default(), &least_priv)
+            .expect("invoke with host");
+        assert_eq!(out, 32);
+
+        // Reject caller if allowlist omits ext.demo::mix
+        let empty = HostRegistry::new();
+        assert!(CompiledModule::new_with_host(
+            &caller_wasm,
+            policy,
+            CompileLimits::default(),
+            &empty
+        )
+        .is_err());
+    }
 }

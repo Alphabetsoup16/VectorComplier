@@ -8,6 +8,7 @@ description = "Sandboxed Wasm execution with deterministic fuel metering"
 
 [dependencies]
 anyhow = { workspace = true }
+serde = { workspace = true }
 tracing = { workspace = true }
 wasmparser = "0.245.1"
 wasmtime = { workspace = true }

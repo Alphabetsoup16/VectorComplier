@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 vc-bridge = { path = "../vc-bridge" }
 vc-ir = { path = "../vc-ir" }
+vc-link = { path = "../vc-link" }
 vc-lower-wasm = { path = "../vc-lower-wasm" }
 vc-refine = { path = "../vc-refine" }
 vc-smt = { path = "../vc-smt" }

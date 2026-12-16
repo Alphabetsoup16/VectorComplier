@@ -1,13 +1,14 @@
-//! SMT-LIB2 (`QF_BV`) lowering for Program IR v2 `i32` functions.
+//! SMT-LIB2 (`QF_BV` / `QF_UFBV`) lowering for Program IR v2 `i32` functions.
 //!
-//! Uses SSA `let`-bindings so repeated subexpressions / locals remain compact and
-//! faithfully models WebAssembly 32-bit wrapping arithmetic, `shift & 31`, signed
-//! comparisons, `select`, `block`, and `if_else`.
+//! Pure functions lower into `QF_BV`; modules declaring `imports` emit `QF_UFBV`
+//! with uninterpreted functions (`(declare-fun __imp_... ...)`) enabling formal
+//! equivalence proofs over surrounding algebraic glue.
 
+use std::collections::BTreeMap;
 use std::fmt::Write;
 
 use anyhow::{anyhow, bail, ensure, Result};
-use vc_ir::{validate_module, Instr, Module, ValType};
+use vc_ir::{validate_module, ImportDecl, Instr, Module, ValType};
 
 #[derive(Default)]
 struct SmtCtx {
@@ -43,8 +44,24 @@ fn bv32_hex(v: i32) -> String {
     format!("#x{:08x}", v as u32)
 }
 
+fn sanitize_smt_ident(s: &str) -> String {
+    s.chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect()
+}
+
+fn uf_symbol_name(imp: &ImportDecl) -> String {
+    format!(
+        "__imp_{}__{}",
+        sanitize_smt_ident(&imp.module),
+        sanitize_smt_ident(&imp.name)
+    )
+}
+
 fn lower_instr_list(
     instrs: &[Instr],
+    imports: &[ImportDecl],
+    uf_names: &BTreeMap<(String, String), String>,
     locals: &mut Vec<String>,
     stack: &mut Vec<String>,
     ctx: &mut SmtCtx,
@@ -119,7 +136,7 @@ fn lower_instr_list(
                     .ok_or_else(|| anyhow!("stack underflow at drop"))?;
             }
             Instr::Block { body, .. } => {
-                lower_instr_list(body, locals, stack, ctx)?;
+                lower_instr_list(body, imports, uf_names, locals, stack, ctx)?;
             }
             Instr::IfElse {
                 then_body,
@@ -132,11 +149,25 @@ fn lower_instr_list(
                 let cond_nz = ctx.fresh(format!("(not (= {cond} #x00000000))"));
                 let mut then_locals = locals.clone();
                 let mut then_stack = stack.clone();
-                lower_instr_list(then_body, &mut then_locals, &mut then_stack, ctx)?;
+                lower_instr_list(
+                    then_body,
+                    imports,
+                    uf_names,
+                    &mut then_locals,
+                    &mut then_stack,
+                    ctx,
+                )?;
 
                 let mut else_locals = locals.clone();
                 let mut else_stack = stack.clone();
-                lower_instr_list(else_body, &mut else_locals, &mut else_stack, ctx)?;
+                lower_instr_list(
+                    else_body,
+                    imports,
+                    uf_names,
+                    &mut else_locals,
+                    &mut else_stack,
+                    ctx,
+                )?;
 
                 ensure!(
                     then_stack.len() == else_stack.len(),
@@ -161,6 +192,32 @@ fn lower_instr_list(
                         *slot = t.clone();
                     }
                 }
+            }
+            Instr::CallImport { index } => {
+                let imp = imports
+                    .get(*index as usize)
+                    .ok_or_else(|| anyhow!("call_import index {index} out of bounds"))?;
+                let sym = uf_names
+                    .get(&(imp.module.clone(), imp.name.clone()))
+                    .ok_or_else(|| {
+                        anyhow!("missing UF symbol for `{}::{}`", imp.module, imp.name)
+                    })?;
+                let mut args = Vec::with_capacity(imp.sig.params.len());
+                for _ in 0..imp.sig.params.len() {
+                    args.push(
+                        stack
+                            .pop()
+                            .ok_or_else(|| anyhow!("stack underflow at call_import"))?,
+                    );
+                }
+                args.reverse();
+                let app = if args.is_empty() {
+                    sym.clone()
+                } else {
+                    format!("({sym} {})", args.join(" "))
+                };
+                let res = ctx.fresh(app);
+                stack.push(res);
             }
             Instr::Return => break,
             other => bail!("unsupported instruction in QF_BV lowering: {other:?}"),
@@ -187,6 +244,19 @@ fn emit_bin(
 
 /// Lower a single validated `i32` [`Module`] to a `(_ BitVec 32)` SMT-LIB2 term over `p0..p{k-1}`.
 pub fn module_to_bv32_term(module: &Module) -> Result<String> {
+    let mut uf_names = BTreeMap::new();
+    for imp in &module.imports {
+        uf_names
+            .entry((imp.module.clone(), imp.name.clone()))
+            .or_insert_with(|| uf_symbol_name(imp));
+    }
+    module_to_bv32_term_with_ufs(module, &uf_names)
+}
+
+fn module_to_bv32_term_with_ufs(
+    module: &Module,
+    uf_names: &BTreeMap<(String, String), String>,
+) -> Result<String> {
     validate_module(module)?;
     if !module.func.sig.params.iter().all(|t| *t == ValType::I32) {
         bail!("QF_BV lowering only supports i32 parameters");
@@ -196,6 +266,11 @@ pub fn module_to_bv32_term(module: &Module) -> Result<String> {
     }
     if !module.func.locals.iter().all(|t| *t == ValType::I32) {
         bail!("QF_BV lowering only supports i32 declared locals");
+    }
+    for imp in &module.imports {
+        if !imp.sig.params.iter().all(|t| *t == ValType::I32) || imp.sig.results != [ValType::I32] {
+            bail!("QF_UFBV lowering only supports i32 import signatures");
+        }
     }
 
     let n_params = module.func.sig.params.len();
@@ -207,7 +282,14 @@ pub fn module_to_bv32_term(module: &Module) -> Result<String> {
 
     let mut stack = Vec::new();
     let mut ctx = SmtCtx::default();
-    lower_instr_list(&module.func.body, &mut locals, &mut stack, &mut ctx)?;
+    lower_instr_list(
+        &module.func.body,
+        &module.imports,
+        uf_names,
+        &mut locals,
+        &mut stack,
+        &mut ctx,
+    )?;
     ensure!(
         stack.len() == 1,
         "expected final stack depth 1 in SMT lowering, got {}",
@@ -216,7 +298,7 @@ pub fn module_to_bv32_term(module: &Module) -> Result<String> {
     Ok(ctx.bind_term(stack[0].clone()))
 }
 
-/// Build an SMT-LIB2 (`QF_BV`) equivalence check script asking whether `spec != cand`.
+/// Build an SMT-LIB2 (`QF_BV` or `QF_UFBV`) equivalence check script asking whether `spec != cand`.
 pub fn equivalence_query_smtlib(spec: &Module, cand: &Module) -> Result<String> {
     validate_module(spec)?;
     validate_module(cand)?;
@@ -228,12 +310,50 @@ pub fn equivalence_query_smtlib(spec: &Module, cand: &Module) -> Result<String> 
         );
     }
 
+    // Collect deduplicated imports across both modules and verify signature agreement.
+    let mut uf_decls: BTreeMap<(String, String), (String, usize)> = BTreeMap::new();
+    let mut uf_names: BTreeMap<(String, String), String> = BTreeMap::new();
+    let mut collision_check: BTreeMap<String, (String, String)> = BTreeMap::new();
+
+    for imp in spec.imports.iter().chain(cand.imports.iter()) {
+        if !imp.sig.params.iter().all(|t| *t == ValType::I32) || imp.sig.results != [ValType::I32] {
+            bail!("QF_UFBV lowering only supports i32 import signatures");
+        }
+        let key = (imp.module.clone(), imp.name.clone());
+        if let Some((_, existing_arity)) = uf_decls.get(&key) {
+            ensure!(
+                *existing_arity == imp.sig.params.len(),
+                "import `{}::{}` arity mismatch between spec and candidate",
+                imp.module,
+                imp.name
+            );
+            continue;
+        }
+        let mut sym = uf_symbol_name(imp);
+        if let Some(prev) = collision_check.get(&sym) {
+            if *prev != key {
+                sym = format!("{sym}_{}", uf_decls.len());
+            }
+        }
+        collision_check.insert(sym.clone(), key.clone());
+        uf_decls.insert(key.clone(), (sym.clone(), imp.sig.params.len()));
+        uf_names.insert(key, sym);
+    }
+
     let n_params = spec.func.sig.params.len();
-    let spec_term = module_to_bv32_term(spec)?;
-    let cand_term = module_to_bv32_term(cand)?;
+    let spec_term = module_to_bv32_term_with_ufs(spec, &uf_names)?;
+    let cand_term = module_to_bv32_term_with_ufs(cand, &uf_names)?;
 
     let mut smt = String::new();
-    smt.push_str("(set-logic QF_BV)\n");
+    if uf_decls.is_empty() {
+        smt.push_str("(set-logic QF_BV)\n");
+    } else {
+        smt.push_str("(set-logic QF_UFBV)\n");
+        for (sym, arity) in uf_decls.values() {
+            let arg_sorts = vec!["(_ BitVec 32)"; *arity].join(" ");
+            let _ = writeln!(smt, "(declare-fun {sym} ({arg_sorts}) (_ BitVec 32))");
+        }
+    }
     for i in 0..n_params {
         let _ = writeln!(smt, "(declare-const p{i} (_ BitVec 32))");
     }

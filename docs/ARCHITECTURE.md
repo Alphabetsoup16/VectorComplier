@@ -11,19 +11,26 @@ VectorCompiler splits **learning/search** from **verification/execution** around
 ```mermaid
 flowchart BT
   CLI[vc-cli / vectorc]
+  LNK[vc-link]
   BR[vc-bridge]
   REF[vc-refine / egg]
-  SMT[vc-smt / QF_BV]
+  SMT[vc-smt / QF_BV + QF_UFBV]
   IR[vc-ir]
   LOW[vc-lower-wasm]
-  VER[vc-verify]
+  VER[vc-verify / HostRegistry]
 
+  CLI --> LNK
   CLI --> BR
   CLI --> IR
   CLI --> LOW
   CLI --> REF
   CLI --> SMT
   CLI --> VER
+  LNK --> BR
+  LNK --> IR
+  LNK --> LOW
+  LNK --> REF
+  LNK --> VER
   BR --> IR
   LOW --> IR
   REF --> IR
@@ -34,13 +41,14 @@ flowchart BT
 
 | Crate | Responsibility | Key Types / Entrypoints |
 |---|---|---|
-| **`vc-ir`** | Semantic contract: Program IR v2 AST, validator, lazy decompiler (`expr`/`rust`/`python`/`c`), `StackMaskState` | `Module`, `validate_module`, `decompile_module`, `tokens::StackMaskState` |
-| **`vc-lower-wasm`** | Deterministic, import-free lowering from validated `Module` to Wasm MVP bytes (`wasm-encoder`) | `lower_module` |
-| **`vc-verify`** | Sandboxed Wasmtime runtime: static `WasmPolicy`, fuel metering, cooperative epoch wall-clock watchdog | `CompiledModule`, `InvokeSession`, `WasmPolicy`, `Limits` |
+| **`vc-ir`** | Semantic contract: Program IR v2 AST (`imports`, `CallImport`), validator, lazy decompiler (`expr`/`rust`/`python`/`c`), `StackMaskState` & `DynamicStackMaskState` | `Module`, `ImportDecl`, `validate_module`, `decompile_module`, `tokens::DynamicStackMaskState` |
+| **`vc-lower-wasm`** | Deterministic lowering from validated `Module` to core Wasm bytes including typed `ImportSection` & `Call` (`wasm-encoder`) | `lower_module` |
+| **`vc-verify`** | Sandboxed Wasmtime runtime: `WasmPolicy` allowlists, `HostRegistry` (`std.*` + external `.wasm` libraries), fuel & `Condvar` watchdog | `CompiledModule`, `HostRegistry`, `WasmPolicy`, `Limits` |
 | **`vc-bridge`** | Latent trait, `.safetensors` parser, `SafetensorsSpecEncoder` (v1/v2), KV-cached greedy & SMC Transformer | `LatentDecoder`, `SafetensorsSpecEncoder`, `SafetensorsLatentDecoder` |
-| **`vc-refine`** | `egg` equality saturation (`egraph`, `canonicalize_module`, `canonicalize_tokens`) + heuristic random IR mutation (`vectorc synthesize`) | `canonicalize_module`, `ProgramRefiner`, `RandomIrRefiner`, `Spec` |
-| **`vc-smt`** | Zero-FFI `QF_BV` SMT-LIB2 lowering, Z3/Bitwuzla drivers, and exact `i32` differential fuzzer for equivalence & counterexamples | `check_equivalence`, `equivalence_query_smtlib`, `EquivReport`, `SolverBackend` |
-| **`vc-cli`** | Unified `vectorc` binary: `synth`, `decompile`, `decode-z`, `compile`, `optimize`, `equiv`, `eval`, `check`, `run`, `serve-oracle` | `synth::run_synth`, `oracle::run_serve_oracle` |
+| **`vc-refine`** | `egg` equality saturation (`egraph`, `canonicalize_module`, `canonicalize_tokens`, opaque `call_import` nodes) + heuristic IR refiner | `canonicalize_module`, `ProgramRefiner`, `RandomIrRefiner`, `Spec` |
+| **`vc-smt`** | Zero-FFI `QF_BV` & `QF_UFBV` SMT-LIB2 lowering, Z3/Bitwuzla drivers, and host-confirmed `i32` differential fuzzer | `check_equivalence`, `check_equivalence_with_host`, `EquivReport`, `SolverBackend` |
+| **`vc-link`** | Latent Dynamic Linking: project external `.wasm`/`.wit`/`std.*` capabilities to $\mathbb{R}^{256}$, retrieve symbols, synthesize linked glue & verify under `allow_only` | `LatentSymbolTable`, `index_wasm_library`, `search_behavioral`, `synthesize_linked` |
+| **`vc-cli`** | Unified `vectorc` binary: `synth`, `link`, `decompile`, `decode-z`, `compile`, `optimize`, `equiv`, `eval`, `check`, `run`, `serve-oracle` | `synth::run_synth`, `link::run_link`, `oracle::run_serve_oracle` |
 
 ---
 

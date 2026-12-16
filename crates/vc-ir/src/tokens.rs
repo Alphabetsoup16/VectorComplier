@@ -4,7 +4,7 @@
 //! Safetensors transformer (`vc-bridge`). Every token sequence emitted under
 //! [`StackMaskState`] is statically guaranteed to pass [`validate_module`].
 
-use crate::ast::{Func, FuncSig, Instr, Module, ValType, PROGRAM_IR_VERSION};
+use crate::ast::{Func, FuncSig, ImportDecl, Instr, Module, ValType, PROGRAM_IR_VERSION};
 use crate::validate::{validate_module, ValidationError};
 use thiserror::Error;
 
@@ -280,7 +280,10 @@ impl Token {
             | Instr::F64Div
             | Instr::LocalSet { .. }
             | Instr::Block { .. }
-            | Instr::IfElse { .. } => return Err(TokenError::UnsupportedInstr("non-i32-token-op")),
+            | Instr::IfElse { .. }
+            | Instr::CallImport { .. } => {
+                return Err(TokenError::UnsupportedInstr("non-i32-token-op"))
+            }
         })
     }
 }
@@ -301,6 +304,11 @@ pub fn encode_module(module: &Module) -> Result<Vec<usize>, TokenError> {
     }
     if !module.func.locals.is_empty() {
         return Err(TokenError::UnsupportedModule("locals must be empty"));
+    }
+    if !module.imports.is_empty() {
+        return Err(TokenError::UnsupportedModule(
+            "imports must be empty for fixed-vocab encode",
+        ));
     }
     validate_module(module)?;
 
@@ -349,6 +357,7 @@ pub fn decode_tokens(
     let module = Module {
         program_ir_version: PROGRAM_IR_VERSION,
         export_name: export_name.to_string(),
+        imports: vec![],
         func: Func {
             sig: FuncSig {
                 params: vec![ValType::I32; num_params],
@@ -464,6 +473,194 @@ impl StackMaskState {
     }
 }
 
+/// Finite-horizon stack automaton extended with typed `call_import` tokens (`id >= VOCAB_SIZE`).
+///
+/// Each entry `slot` in `imports` adds one discrete action at token ID `VOCAB_SIZE + slot`
+/// popping `imp.sig.params.len()` `i32` operands and pushing 1 `i32` result, preserving 100%
+/// static validity under [`validate_module`].
+#[derive(Clone, Debug)]
+pub struct DynamicStackMaskState {
+    num_params: usize,
+    max_body_tokens: usize,
+    imports: Vec<ImportDecl>,
+    stack_depth: usize,
+    steps_taken: usize,
+    finished: bool,
+}
+
+impl DynamicStackMaskState {
+    pub fn new(
+        num_params: usize,
+        max_body_tokens: usize,
+        imports: Vec<ImportDecl>,
+    ) -> Result<Self, TokenError> {
+        if num_params > MAX_TOKEN_PARAMS {
+            return Err(TokenError::TooManyParams(num_params));
+        }
+        for imp in &imports {
+            if !imp.sig.params.iter().all(|t| *t == ValType::I32)
+                || imp.sig.results != [ValType::I32]
+            {
+                return Err(TokenError::UnsupportedModule(
+                    "dynamic mask imports must be i32 -> i32",
+                ));
+            }
+        }
+        Ok(Self {
+            num_params,
+            max_body_tokens: max_body_tokens.max(2),
+            imports,
+            stack_depth: 0,
+            steps_taken: 0,
+            finished: false,
+        })
+    }
+
+    pub fn vocab_size(&self) -> usize {
+        VOCAB_SIZE + self.imports.len()
+    }
+
+    pub fn imports(&self) -> &[ImportDecl] {
+        &self.imports
+    }
+
+    pub fn stack_depth(&self) -> usize {
+        self.stack_depth
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.finished
+    }
+
+    pub fn valid_mask(&self) -> Vec<bool> {
+        let mut mask = vec![false; self.vocab_size()];
+        if self.finished {
+            return mask;
+        }
+        let rem_non_return = (self.max_body_tokens - 1).saturating_sub(self.steps_taken);
+        if self.stack_depth == 1 {
+            mask[RETURN_ID] = true;
+        }
+        if rem_non_return == 0 {
+            return mask;
+        }
+        let rem_after = rem_non_return - 1;
+        for (id, slot) in mask[..VOCAB_SIZE].iter_mut().enumerate().skip(3) {
+            let Some(tok) = Token::from_id(id) else {
+                continue;
+            };
+            if let Token::LocalGet(idx) = tok {
+                if (idx as usize) >= self.num_params {
+                    continue;
+                }
+            }
+            let Some((pops, pushes)) = tok.stack_effect() else {
+                continue;
+            };
+            if self.stack_depth < pops {
+                continue;
+            }
+            let next_depth = self.stack_depth - pops + pushes;
+            *slot = (next_depth >= 1 && next_depth - 1 <= rem_after)
+                || (next_depth == 0 && rem_after >= 1);
+        }
+        for (slot_idx, imp) in self.imports.iter().enumerate() {
+            let pops = imp.sig.params.len();
+            if self.stack_depth < pops {
+                continue;
+            }
+            let next_depth = self.stack_depth - pops + 1;
+            let reachable = next_depth >= 1 && next_depth - 1 <= rem_after;
+            mask[VOCAB_SIZE + slot_idx] = reachable;
+        }
+        mask
+    }
+
+    pub fn step(&mut self, id: usize) -> Result<bool, TokenError> {
+        let mask = self.valid_mask();
+        if id >= mask.len() {
+            return Err(TokenError::InvalidTokenId(id));
+        }
+        if !mask[id] {
+            if let Some(tok) = Token::from_id(id) {
+                return Err(TokenError::MaskedToken(tok.name()));
+            }
+            return Err(TokenError::MaskedToken("call_import"));
+        }
+        if id == RETURN_ID {
+            self.steps_taken += 1;
+            self.finished = true;
+            return Ok(true);
+        }
+        let (pops, pushes) = if id < VOCAB_SIZE {
+            let tok = Token::from_id(id).ok_or(TokenError::InvalidTokenId(id))?;
+            tok.stack_effect()
+                .ok_or(TokenError::UnexpectedSpecialToken(tok.name()))?
+        } else {
+            let imp = &self.imports[id - VOCAB_SIZE];
+            (imp.sig.params.len(), 1)
+        };
+        self.stack_depth = self.stack_depth - pops + pushes;
+        self.steps_taken += 1;
+        Ok(false)
+    }
+}
+
+/// Reconstruct and validate a Program IR v2 [`Module`] from extended token IDs (`id >= VOCAB_SIZE`
+/// maps to `Instr::CallImport { index: (id - VOCAB_SIZE) as u32 }`).
+pub fn decode_dynamic_tokens(
+    tokens: &[usize],
+    num_params: usize,
+    imports: Vec<ImportDecl>,
+    export_name: &str,
+) -> Result<Module, TokenError> {
+    if num_params > MAX_TOKEN_PARAMS {
+        return Err(TokenError::TooManyParams(num_params));
+    }
+    let slice = match tokens.first().copied() {
+        Some(BOS_ID) => &tokens[1..],
+        _ => tokens,
+    };
+    let mut body = Vec::with_capacity(slice.len());
+    let mut saw_return = false;
+    for &id in slice {
+        if id >= VOCAB_SIZE {
+            let slot = id - VOCAB_SIZE;
+            if slot >= imports.len() {
+                return Err(TokenError::InvalidTokenId(id));
+            }
+            body.push(Instr::CallImport { index: slot as u32 });
+            continue;
+        }
+        let tok = Token::from_id(id).ok_or(TokenError::InvalidTokenId(id))?;
+        let instr = tok.to_instr()?;
+        let is_ret = matches!(tok, Token::Return);
+        body.push(instr);
+        if is_ret {
+            saw_return = true;
+            break;
+        }
+    }
+    if !saw_return {
+        return Err(TokenError::MissingReturnToken);
+    }
+    let module = Module {
+        program_ir_version: PROGRAM_IR_VERSION,
+        export_name: export_name.to_string(),
+        imports,
+        func: Func {
+            sig: FuncSig {
+                params: vec![ValType::I32; num_params],
+                results: vec![ValType::I32],
+            },
+            locals: vec![],
+            body,
+        },
+    };
+    validate_module(&module)?;
+    Ok(module)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -473,6 +670,7 @@ mod tests {
         Module {
             program_ir_version: PROGRAM_IR_VERSION,
             export_name: "run".into(),
+            imports: vec![],
             func: Func {
                 sig: FuncSig {
                     params: vec![ValType::I32; params],
@@ -613,6 +811,55 @@ mod tests {
             prop_assert!(toks.len() <= max_body);
             let m = decode_tokens(&toks, num_params, "run").unwrap();
             validate_module(&m).unwrap();
+        }
+    }
+
+    #[test]
+    fn dynamic_mask_with_imports_always_validates() {
+        let imports = vec![
+            ImportDecl {
+                module: "std.bits".into(),
+                name: "popcnt".into(),
+                sig: FuncSig {
+                    params: vec![ValType::I32],
+                    results: vec![ValType::I32],
+                },
+            },
+            ImportDecl {
+                module: "std.math".into(),
+                name: "gcd".into(),
+                sig: FuncSig {
+                    params: vec![ValType::I32, ValType::I32],
+                    results: vec![ValType::I32],
+                },
+            },
+        ];
+        let mut seed: u64 = 0x517C_C1B7_2722_0A95;
+        let mut next_u64 = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for trial in 0..1_000 {
+            let num_params = trial % (MAX_TOKEN_PARAMS + 1);
+            let max_body = 2 + (trial % 18);
+            let mut st = DynamicStackMaskState::new(num_params, max_body, imports.clone()).unwrap();
+            let mut toks = Vec::new();
+            while !st.is_finished() {
+                let mask = st.valid_mask();
+                let choices: Vec<usize> = mask
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, ok)| ok.then_some(i))
+                    .collect();
+                assert!(!choices.is_empty());
+                let pick = choices[(next_u64() as usize) % choices.len()];
+                toks.push(pick);
+                st.step(pick).unwrap();
+            }
+            decode_dynamic_tokens(&toks, num_params, imports.clone(), "run")
+                .expect("dynamic decoded rollout must validate");
         }
     }
 }

@@ -12,10 +12,13 @@ use vc_bridge::{SafetensorsLatentDecoder, SafetensorsSpecEncoder, EMBEDDING_DIM}
 use vc_ir::decompile::{decompile_module, DecompileLang};
 use vc_ir::tokens::decode_tokens;
 use vc_ir::Module;
+use vc_link::{synthesize_linked, SynthLinkedConfig};
 use vc_refine::{canonicalize_module, EGraphConfig};
-use vc_smt::{check_equivalence, CompiledI32Ir, SolverBackend};
+use vc_smt::{check_equivalence_with_host, CompiledI32Ir, SolverBackend};
+use vc_verify::{CompiledModule, Limits, WasmPolicy};
 
-use crate::oracle::{evaluate_module, read_bounded, BenchCase};
+use crate::link::load_link_context;
+use crate::oracle::{evaluate_module, read_bounded, BenchCase, CheckSummary};
 use crate::{ensure_wasm_emit_size, load_check_cases, DecompileLangCli, SolverBackendCli};
 
 #[derive(Args)]
@@ -56,6 +59,12 @@ pub struct SynthArgs {
     /// Optional human-readable decompilation language (`expr`, `rust`, `python`, `c`).
     #[arg(long, value_enum)]
     pub decompile: Option<DecompileLangCli>,
+    /// Enable Latent Dynamic Linking against built-in capability packs (`std.math`, `std.bits`, `std.hash`, `std.signal`).
+    #[arg(long = "link-builtin")]
+    pub link_builtin: bool,
+    /// Enable Latent Dynamic Linking against an indexed `.vlst.json` latent symbol table.
+    #[arg(long = "link")]
+    pub link_table: Option<PathBuf>,
     /// Write synthesized canonical `.vcir` here.
     #[arg(short = 'o', long)]
     pub output: Option<PathBuf>,
@@ -326,6 +335,16 @@ pub fn run_synth(args: SynthArgs) -> Result<()> {
     } else {
         None
     };
+    let link_ctx = if args.link_builtin || args.link_table.is_some() {
+        Some(load_link_context(
+            args.link_table.as_deref(),
+            args.link_builtin,
+            spec_encoder.as_ref(),
+            fuel,
+        )?)
+    } else {
+        None
+    };
     let backend: SolverBackend = args.solver.into();
 
     let max_rounds = if ref_module.is_some() { 5 } else { 1 };
@@ -348,6 +367,7 @@ pub fn run_synth(args: SynthArgs) -> Result<()> {
     let mut formal_equiv: Option<bool> = None;
     let mut solver_used: Option<String> = None;
     let mut solved_cases = false;
+    let mut link_strategy: Option<String> = None;
 
     for rnd in 1..=max_rounds {
         cegis_rounds = rnd;
@@ -366,40 +386,105 @@ pub fn run_synth(args: SynthArgs) -> Result<()> {
                 _ => None,
             }
         };
-        let res = cem_search_rust(
-            &decoder,
-            num_params,
-            &cases,
-            round_init.as_deref(),
-            sigma,
-            args.pop_size,
-            args.max_iters,
-            args.smc_particles,
-            args.seed.wrapping_add((rnd as u64) * 31),
-        )?;
-        total_evals += res.evaluations;
-        cur_mu = Some(res.z.clone());
 
-        let decoded = decode_tokens(&res.tokens, num_params, &export_name)?;
-        let canon = canonicalize_module(
-            &decoded,
-            EGraphConfig {
-                token_vocab_only: true,
-                ..EGraphConfig::default()
-            },
-        )?
-        .module;
-        final_module = Some(canon.clone());
-        solved_cases = res.solved;
+        let mut solved_via_link = false;
+        if let Some((ref sym_table, ref host_reg)) = link_ctx {
+            // Fast 1-shot check: if pure latent decoding already solves all cases without imports, prefer self-contained IR.
+            let pure_1shot = round_init.as_deref().and_then(|mu| {
+                let toks = decoder.decode_tokens_with_params(mu, num_params).ok()?;
+                let sc = score_tokens(&toks, num_params, &cases);
+                (sc.0 >= 1.0).then_some(toks)
+            });
+            if let Some(toks) = pure_1shot {
+                total_evals += 1;
+                let decoded = decode_tokens(&toks, num_params, &export_name)?;
+                let canon = canonicalize_module(
+                    &decoded,
+                    EGraphConfig {
+                        token_vocab_only: true,
+                        ..EGraphConfig::default()
+                    },
+                )?
+                .module;
+                final_module = Some(canon.clone());
+                solved_cases = true;
+                link_strategy = None;
+                solved_via_link = true;
+            } else {
+                let case_pairs: Vec<(Vec<i32>, i32)> = cases
+                    .iter()
+                    .map(|c| (c.args.clone(), c.expect_i32))
+                    .collect();
+                let lcfg = SynthLinkedConfig {
+                    pop_size: args.pop_size.min(48),
+                    max_iters: args.max_iters.min(16),
+                    smc_particles: args.smc_particles,
+                    fuel,
+                    seed: args.seed.wrapping_add((rnd as u64) * 31),
+                    export_name: export_name.clone(),
+                    ..SynthLinkedConfig::default()
+                };
+                if let Ok(linked) = synthesize_linked(
+                    sym_table,
+                    host_reg,
+                    Some(&decoder),
+                    spec_encoder.as_ref(),
+                    &case_pairs,
+                    &lcfg,
+                ) {
+                    total_evals += linked.evaluations;
+                    final_module = Some(linked.module.clone());
+                    solved_cases = true;
+                    link_strategy = Some(linked.strategy);
+                    solved_via_link = true;
+                }
+            }
+        }
 
-        if !res.solved {
+        if !solved_via_link {
+            let res = cem_search_rust(
+                &decoder,
+                num_params,
+                &cases,
+                round_init.as_deref(),
+                sigma,
+                args.pop_size,
+                args.max_iters,
+                args.smc_particles,
+                args.seed.wrapping_add((rnd as u64) * 31),
+            )?;
+            total_evals += res.evaluations;
+            cur_mu = Some(res.z.clone());
+
+            let decoded = decode_tokens(&res.tokens, num_params, &export_name)?;
+            let canon = canonicalize_module(
+                &decoded,
+                EGraphConfig {
+                    token_vocab_only: true,
+                    ..EGraphConfig::default()
+                },
+            )?
+            .module;
+            final_module = Some(canon);
+            solved_cases = res.solved;
+            link_strategy = None;
+        }
+
+        if !solved_cases {
             break;
         }
         let Some(ref spec_mod) = ref_module else {
             break;
         };
+        let canon = final_module.as_ref().expect("final_module set");
 
-        let eq = check_equivalence(spec_mod, &canon, backend)?;
+        let eq = if let Some((_, ref host_reg)) = link_ctx {
+            let host_eval =
+                |m: &str, n: &str, call_args: &[i32]| host_reg.invoke_i32(m, n, call_args);
+            check_equivalence_with_host(spec_mod, canon, backend, Some(&host_eval))?
+        } else {
+            check_equivalence_with_host(spec_mod, canon, backend, None)?
+        };
         solver_used = Some(eq.solver.clone());
         formal_equiv = Some(eq.equivalent);
         if eq.equivalent {
@@ -425,7 +510,61 @@ pub fn run_synth(args: SynthArgs) -> Result<()> {
     let module = final_module.ok_or_else(|| anyhow::anyhow!("synth produced no candidate"))?;
     let wasm = vc_lower_wasm::lower_module(&module)?;
     ensure_wasm_emit_size(&wasm)?;
-    let wasm_summary = evaluate_module(&module, &export_name, fuel, None, &cases);
+    let wasm_summary = if module.imports.is_empty() {
+        evaluate_module(&module, &export_name, fuel, None, &cases)
+    } else {
+        let (_, host_reg) = link_ctx
+            .as_ref()
+            .expect("imported module requires link context");
+        let allow_keys: Vec<(String, String)> = module
+            .imports
+            .iter()
+            .map(|i| (i.module.clone(), i.name.clone()))
+            .collect();
+        let least_priv = host_reg.allow_only(&allow_keys)?;
+        let compiled = CompiledModule::new_with_host(
+            &wasm,
+            WasmPolicy {
+                allow_imports: true,
+                allow_memory: false,
+                allow_tables: false,
+            },
+            vc_verify::CompileLimits::default(),
+            &least_priv,
+        )?;
+        let mut sess = compiled.prepare_invoke_with_host(&export_name, &least_priv)?;
+        let mut passed = 0usize;
+        let mut errors = Vec::new();
+        for c in &cases {
+            match sess.invoke_i32_return(
+                &c.args,
+                Limits {
+                    fuel,
+                    max_wall_ms: None,
+                },
+            ) {
+                Ok(g) if g == c.expect_i32 => passed += 1,
+                Ok(g) => errors.push(format!(
+                    "args={:?}: expected {}, got {g}",
+                    c.args, c.expect_i32
+                )),
+                Err(e) => errors.push(format!("args={:?}: {e:#}", c.args)),
+            }
+        }
+        CheckSummary {
+            parse_ok: true,
+            validate_ok: true,
+            compile_ok: true,
+            run_ok: errors.is_empty(),
+            cases_passed: passed,
+            cases_total: cases.len(),
+            ok: passed == cases.len(),
+            validation_code: None,
+            failed_case_index: None,
+            failed_case: None,
+            errors,
+        }
+    };
 
     if let Some(out_path) = args.output.as_ref() {
         let encoded = serde_json::to_string_pretty(&module)?;
@@ -450,6 +589,7 @@ pub fn run_synth(args: SynthArgs) -> Result<()> {
         let report = serde_json::json!({
             "ok": all_ok,
             "solved_cases": solved_cases,
+            "link_strategy": link_strategy,
             "formal_equivalent": formal_equiv,
             "solver": solver_used,
             "cegis_rounds": cegis_rounds,
@@ -464,12 +604,16 @@ pub fn run_synth(args: SynthArgs) -> Result<()> {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
         println!(
-            "synth: ok={} cases={}/{} evals={} wasm={}B{}",
+            "synth: ok={} cases={}/{} evals={} wasm={}B{}{}",
             all_ok,
             wasm_summary.cases_passed,
             wasm_summary.cases_total,
             total_evals,
             wasm.len(),
+            link_strategy
+                .as_deref()
+                .map(|s| format!(" link={s}"))
+                .unwrap_or_default(),
             formal_equiv
                 .map(|eq| format!(" equiv={eq} ({})", solver_used.as_deref().unwrap_or("auto")))
                 .unwrap_or_default()

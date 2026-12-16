@@ -85,6 +85,10 @@ cargo run --locked -p vc-cli -- decode-z \
 # Render a lazy human-readable view (expr | rust | python | c) from any .vcir module
 cargo run --locked -p vc-cli -- decompile -i benchmarks/programs/clear_lsb_i32.vcir --lang rust --optimize
 
+# Latent Dynamic Linking: synthesize Hamming distance (std.bits::popcnt(a ^ b)) & run capability-gated Wasm
+cargo run --locked -p vc-cli -- synth --link-builtin --io "10,12->2; 15,0->4; 42,42->0; 255,15->4" --decompile rust --wasm-out /tmp/hamming.wasm
+cargo run --locked -p vc-cli -- run -i /tmp/hamming.wasm --link-builtin -a 15,240 --expect 8
+
 # Execute lowered Wasm under fuel metering
 cargo run --locked -p vc-cli -- run -i /tmp/decoded_add.wasm -e run -f 100000 -a 40,2 --expect 42
 ```
@@ -118,12 +122,13 @@ mlx/.venv/bin/python mlx/eval_mlx.py
 | Component | Path | Role |
 |---|---|---|
 | Semantic IR & Mask | [`crates/vc-ir`](crates/vc-ir/README.md) | Program IR v2 AST, stack validator, lazy human `decompile`, `VCIR_*` diagnostics, 31-token `StackMaskState` |
-| Wasm Lowering | [`crates/vc-lower-wasm`](crates/vc-lower-wasm/README.md) | Deterministic, import-free IR → Wasm MVP emitter (`wasm-encoder`) |
-| Wasmtime Sandbox | [`crates/vc-verify`](crates/vc-verify/README.md) | `WasmPolicy` preflight, fuel metering, epoch wall-clock preemption |
+| Wasm Lowering | [`crates/vc-lower-wasm`](crates/vc-lower-wasm/README.md) | Deterministic IR → Wasm MVP emitter supporting typed `ImportSection` + `Call` (`wasm-encoder`) |
+| Wasmtime Sandbox | [`crates/vc-verify`](crates/vc-verify/README.md) | `WasmPolicy` allowlist preflight, `HostRegistry` (`std.*` + external `.wasm` libraries), fuel & `Condvar` watchdog |
 | Neural Bridge | [`crates/vc-bridge`](crates/vc-bridge/README.md) | Zero-dependency `.safetensors` parser, `SafetensorsSpecEncoder` (v1/v2), KV-cached greedy & SMC decoder |
-| Search & E-Graph | [`crates/vc-refine`](crates/vc-refine/README.md) | `egg` equality saturation (`vectorc optimize`) + random IR mutation baseline (`vectorc synthesize`) |
-| SMT & Fuzz Oracle | `crates/vc-smt` | Zero-FFI `QF_BV` SMT-LIB2 lowering (Z3/Bitwuzla CLI) + deterministic bitvector fuzzer (`vectorc equiv`) |
-| Operator CLI | [`crates/vc-cli`](crates/vc-cli/README.md) | `vectorc`: `synth`, `decompile`, `decode-z`, `compile`, `optimize`, `equiv`, `eval`, `check`, `serve-oracle` |
+| Search & E-Graph | [`crates/vc-refine`](crates/vc-refine/README.md) | `egg` equality saturation (`vectorc optimize`, including opaque `call_import` nodes) + IR refiner |
+| SMT & Fuzz Oracle | `crates/vc-smt` | Zero-FFI `QF_BV` & `QF_UFBV` SMT-LIB2 lowering (Z3/Bitwuzla CLI) + host-aware fuzzer (`vectorc equiv`) |
+| Latent Linker | `crates/vc-link` | **Latent Dynamic Linking:** `.wasm`/`.wit`/`std.*` indexing (`z_behavior` + `z_semantic`), SHA-256 pinning, residual synthesis |
+| Operator CLI | [`crates/vc-cli`](crates/vc-cli/README.md) | `vectorc`: `synth`, `link`, `decompile`, `decode-z`, `compile`, `optimize`, `equiv`, `eval`, `check`, `run`, `serve-oracle` |
 | Apple MLX Stack | [`mlx/`](mlx/) | Set-Transformer `SpecEncoderV2`, `NeuralExecutionSurrogate`, SMC, Hybrid grad+CEM, Neural CEGIS, GRPO |
 | Trained Weights | [`models/`](models/) | Checked-in `decoder_v1.safetensors` (2.2 MiB), `spec_encoder_v1.safetensors` (5.3 MiB), `neural_executor_v1.safetensors` (2.0 MiB) |
 
@@ -134,6 +139,7 @@ mlx/.venv/bin/python mlx/eval_mlx.py
 | Guide | Contents |
 |---|---|
 | [Architecture](docs/ARCHITECTURE.md) | Dual-loop boundaries, `.safetensors` Transformer layout, `serve-oracle` NDJSON protocol |
+| [Latent Dynamic Linking](docs/LATENT_DYNAMIC_LINKING.md) | `.wasm`/`.wit`/`std.*` latent indexing, compositional residual linking, `QF_UFBV` proofs & allowlists |
 | [Program IR v2 & Token Masking](docs/PROGRAM_IR.md) | Complete IR v2 instruction set, 31-token vocabulary, `StackMaskState` invariant |
 | [MLX Training & Latent Search](docs/MLX_AND_LATENT_SEARCH.md) | Dataset generation, joint VAE + `SpecEncoder` training, CEM search, Rust parity |
 | [VectorBench & Results](docs/VECTORBENCH.md) | VectorBench v0 & v1 task suites, metrics (`execute_rate`), full experimental breakdown |

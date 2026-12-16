@@ -7,7 +7,7 @@ use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use vc_ir::Module;
 
-use crate::eval::CompiledI32Ir;
+use crate::eval::{CompiledI32Ir, HostEvalFn};
 use crate::smtlib::equivalence_query_smtlib;
 
 /// Backend strategy for [`check_equivalence`].
@@ -65,6 +65,17 @@ pub fn check_equivalence(
     cand: &Module,
     backend: SolverBackend,
 ) -> Result<EquivReport> {
+    check_equivalence_with_host(spec, cand, backend, None)
+}
+
+/// Check semantic equivalence between `spec` and `cand`, supplying an optional host evaluator
+/// for confirming `call_import` counterexamples or differential fuzzing.
+pub fn check_equivalence_with_host(
+    spec: &Module,
+    cand: &Module,
+    backend: SolverBackend,
+    host: Option<HostEvalFn<'_>>,
+) -> Result<EquivReport> {
     let spec_ir = CompiledI32Ir::new(spec)?;
     let cand_ir = CompiledI32Ir::new(cand)?;
     ensure!(
@@ -73,12 +84,21 @@ pub fn check_equivalence(
         spec_ir.num_params(),
         cand_ir.num_params()
     );
+    let has_imports = !spec.imports.is_empty() || !cand.imports.is_empty();
 
     match backend {
-        SolverBackend::Fuzz => check_fuzz(&spec_ir, &cand_ir),
+        SolverBackend::Fuzz => check_fuzz(&spec_ir, &cand_ir, host),
         SolverBackend::Z3 => {
             let smt = equivalence_query_smtlib(spec, cand)?;
-            run_external_solver("z3", &["-in", "-T:3"], &smt, &spec_ir, &cand_ir)
+            run_external_solver(
+                "z3",
+                &["-in", "-T:3"],
+                &smt,
+                &spec_ir,
+                &cand_ir,
+                host,
+                has_imports,
+            )
         }
         SolverBackend::Bitwuzla => {
             let smt = equivalence_query_smtlib(spec, cand)?;
@@ -88,6 +108,8 @@ pub fn check_equivalence(
                 &smt,
                 &spec_ir,
                 &cand_ir,
+                host,
+                has_imports,
             )
         }
         SolverBackend::Auto => {
@@ -96,12 +118,14 @@ pub fn check_equivalence(
                     ("z3", &["-in", "-T:3"][..]),
                     ("bitwuzla", &["--produce-models", "--smt2"][..]),
                 ] {
-                    if let Ok(rep) = run_external_solver(bin, args, &smt, &spec_ir, &cand_ir) {
+                    if let Ok(rep) =
+                        run_external_solver(bin, args, &smt, &spec_ir, &cand_ir, host, has_imports)
+                    {
                         return Ok(rep);
                     }
                 }
             }
-            check_fuzz(&spec_ir, &cand_ir)
+            check_fuzz(&spec_ir, &cand_ir, host)
         }
     }
 }
@@ -112,6 +136,8 @@ fn run_external_solver(
     smt: &str,
     spec_ir: &CompiledI32Ir<'_>,
     cand_ir: &CompiledI32Ir<'_>,
+    host: Option<HostEvalFn<'_>>,
+    has_imports: bool,
 ) -> Result<EquivReport> {
     let mut child = Command::new(bin)
         .args(args)
@@ -139,15 +165,30 @@ fn run_external_solver(
         }),
         "sat" => {
             let cx_args = parse_get_value_args(&stdout, spec_ir.num_params())?;
-            let spec_output = spec_ir.eval(&cx_args)?;
-            let candidate_output = cand_ir.eval(&cx_args)?;
-            ensure!(
-                spec_output != candidate_output,
-                "{bin} reported sat with args {cx_args:?}, but interpreter gave matching output {spec_output}"
-            );
+            if has_imports && host.is_none() {
+                return Ok(EquivReport {
+                    equivalent: false,
+                    proven_formal: true,
+                    solver: format!("{bin} (QF_UFBV abstract)"),
+                    counterexample: Some(Counterexample {
+                        args: cx_args,
+                        spec_output: 0,
+                        candidate_output: 0,
+                    }),
+                    cases_checked: None,
+                });
+            }
+            let spec_output = spec_ir.eval_with_host(&cx_args, host)?;
+            let candidate_output = cand_ir.eval_with_host(&cx_args, host)?;
+            if !has_imports {
+                ensure!(
+                    spec_output != candidate_output,
+                    "{bin} reported sat with args {cx_args:?}, but interpreter gave matching output {spec_output}"
+                );
+            }
             Ok(EquivReport {
                 equivalent: false,
-                proven_formal: true,
+                proven_formal: !has_imports || spec_output != candidate_output,
                 solver: bin.to_string(),
                 counterexample: Some(Counterexample {
                     args: cx_args,
@@ -240,7 +281,11 @@ fn parse_bv32_literal(s: &str) -> Option<i32> {
     None
 }
 
-fn check_fuzz(spec_ir: &CompiledI32Ir<'_>, cand_ir: &CompiledI32Ir<'_>) -> Result<EquivReport> {
+fn check_fuzz(
+    spec_ir: &CompiledI32Ir<'_>,
+    cand_ir: &CompiledI32Ir<'_>,
+    host: Option<HostEvalFn<'_>>,
+) -> Result<EquivReport> {
     let n_params = spec_ir.num_params();
     let edges: [i32; 19] = [
         0,
@@ -267,8 +312,8 @@ fn check_fuzz(spec_ir: &CompiledI32Ir<'_>, cand_ir: &CompiledI32Ir<'_>) -> Resul
     let mut checked = 0usize;
     let mut test_vec = |args: &[i32]| -> Result<Option<EquivReport>> {
         checked += 1;
-        let s = spec_ir.eval(args)?;
-        let c = cand_ir.eval(args)?;
+        let s = spec_ir.eval_with_host(args, host)?;
+        let c = cand_ir.eval_with_host(args, host)?;
         if s != c {
             return Ok(Some(EquivReport {
                 equivalent: false,

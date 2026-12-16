@@ -186,6 +186,7 @@ pub fn wrong_sub_add_signature() -> Module {
     Module {
         program_ir_version: PROGRAM_IR_VERSION,
         export_name: "run".into(),
+        imports: vec![],
         func: vc_ir::Func {
             sig: FuncSig {
                 params: vec![ValType::I32, ValType::I32],

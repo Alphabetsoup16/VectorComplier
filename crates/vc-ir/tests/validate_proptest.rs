@@ -86,6 +86,7 @@ fn arb_valid_module() -> impl Strategy<Value = Module> {
             arb_valid_body(n).prop_map(move |body| Module {
                 program_ir_version: PROGRAM_IR_VERSION,
                 export_name: export_name.clone(),
+                imports: vec![],
                 func: Func {
                     sig: FuncSig {
                         params: params.clone(),
@@ -109,6 +110,7 @@ proptest! {
         let m = Module {
             program_ir_version: version,
             export_name: "run".into(),
+            imports: vec![],
             func: Func {
                 sig: FuncSig {
                     params: vec![],
@@ -129,6 +131,7 @@ proptest! {
         let m = Module {
             program_ir_version: PROGRAM_IR_VERSION,
             export_name: ws,
+            imports: vec![],
             func: Func {
                 sig: FuncSig {
                     params: vec![],
@@ -150,6 +153,7 @@ fn return_inside_nested_control_rejected() {
     let m = Module {
         program_ir_version: PROGRAM_IR_VERSION,
         export_name: "run".into(),
+        imports: vec![],
         func: Func {
             sig: FuncSig {
                 params: vec![],

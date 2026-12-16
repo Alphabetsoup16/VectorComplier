@@ -5,7 +5,10 @@
 //! counterexample confirmation.
 
 use anyhow::{anyhow, bail, ensure, Result};
-use vc_ir::{validate_module, Instr, Module, ValType};
+use vc_ir::{validate_module, ImportDecl, Instr, Module, ValType};
+
+/// Optional callback invoked when [`CompiledI32Ir::eval_with_host`] executes `call_import`.
+pub type HostEvalFn<'a> = &'a dyn Fn(&str, &str, &[i32]) -> Result<i32>;
 
 /// Validated `i32` Program IR evaluator ready for high-throughput differential fuzzing.
 #[derive(Clone, Debug)]
@@ -28,6 +31,13 @@ impl<'a> CompiledI32Ir<'a> {
         if !module.func.locals.iter().all(|t| *t == ValType::I32) {
             bail!("i32 evaluator only supports i32 declared locals");
         }
+        for imp in &module.imports {
+            if !imp.sig.params.iter().all(|t| *t == ValType::I32)
+                || imp.sig.results != [ValType::I32]
+            {
+                bail!("i32 evaluator only supports i32 import signatures");
+            }
+        }
         check_supported_instrs(&module.func.body)?;
         Ok(Self {
             module,
@@ -42,6 +52,11 @@ impl<'a> CompiledI32Ir<'a> {
 
     /// Evaluate the function on `args` using exact Wasm `i32` semantics.
     pub fn eval(&self, args: &[i32]) -> Result<i32> {
+        self.eval_with_host(args, None)
+    }
+
+    /// Evaluate the function on `args`, resolving any `call_import` via `host`.
+    pub fn eval_with_host(&self, args: &[i32], host: Option<HostEvalFn<'_>>) -> Result<i32> {
         ensure!(
             args.len() == self.num_params,
             "argument count mismatch: expected {}, got {}",
@@ -51,7 +66,13 @@ impl<'a> CompiledI32Ir<'a> {
         let mut locals = vec![0i32; self.total_locals];
         locals[..self.num_params].copy_from_slice(args);
         let mut stack: Vec<i32> = Vec::with_capacity(32);
-        eval_instrs(&self.module.func.body, &mut locals, &mut stack)?;
+        eval_instrs(
+            &self.module.func.body,
+            &self.module.imports,
+            &mut locals,
+            &mut stack,
+            host,
+        )?;
         ensure!(
             stack.len() == 1,
             "expected final stack depth 1, got {}",
@@ -81,6 +102,7 @@ fn check_supported_instrs(instrs: &[Instr]) -> Result<()> {
             | Instr::Drop
             | Instr::LocalGet { .. }
             | Instr::LocalSet { .. }
+            | Instr::CallImport { .. }
             | Instr::Return => {}
             Instr::Block { body, .. } => check_supported_instrs(body)?,
             Instr::IfElse {
@@ -97,7 +119,13 @@ fn check_supported_instrs(instrs: &[Instr]) -> Result<()> {
     Ok(())
 }
 
-fn eval_instrs(instrs: &[Instr], locals: &mut [i32], stack: &mut Vec<i32>) -> Result<()> {
+fn eval_instrs(
+    instrs: &[Instr],
+    imports: &[ImportDecl],
+    locals: &mut [i32],
+    stack: &mut Vec<i32>,
+    host: Option<HostEvalFn<'_>>,
+) -> Result<()> {
     for instr in instrs {
         match instr {
             Instr::I32Const { value } => stack.push(*value),
@@ -153,7 +181,7 @@ fn eval_instrs(instrs: &[Instr], locals: &mut [i32], stack: &mut Vec<i32>) -> Re
                     .ok_or_else(|| anyhow!("stack underflow at drop"))?;
             }
             Instr::Block { body, .. } => {
-                eval_instrs(body, locals, stack)?;
+                eval_instrs(body, imports, locals, stack, host)?;
             }
             Instr::IfElse {
                 then_body,
@@ -164,10 +192,33 @@ fn eval_instrs(instrs: &[Instr], locals: &mut [i32], stack: &mut Vec<i32>) -> Re
                     .pop()
                     .ok_or_else(|| anyhow!("stack underflow at if_else cond"))?;
                 if cond != 0 {
-                    eval_instrs(then_body, locals, stack)?;
+                    eval_instrs(then_body, imports, locals, stack, host)?;
                 } else {
-                    eval_instrs(else_body, locals, stack)?;
+                    eval_instrs(else_body, imports, locals, stack, host)?;
                 }
+            }
+            Instr::CallImport { index } => {
+                let imp = imports
+                    .get(*index as usize)
+                    .ok_or_else(|| anyhow!("call_import index {index} out of bounds"))?;
+                let mut call_args = Vec::with_capacity(imp.sig.params.len());
+                for _ in 0..imp.sig.params.len() {
+                    call_args.push(
+                        stack
+                            .pop()
+                            .ok_or_else(|| anyhow!("stack underflow at call_import"))?,
+                    );
+                }
+                call_args.reverse();
+                let handler = host.ok_or_else(|| {
+                    anyhow!(
+                        "module calls import `{}::{}` but no host evaluator was supplied",
+                        imp.module,
+                        imp.name
+                    )
+                })?;
+                let res = handler(&imp.module, &imp.name, &call_args)?;
+                stack.push(res);
             }
             Instr::Return => break,
             other => bail!("unsupported instruction in i32 eval: {other:?}"),

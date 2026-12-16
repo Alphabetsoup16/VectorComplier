@@ -1,8 +1,10 @@
-use crate::ast::{FuncSig, Instr, Module, ValType, PROGRAM_IR_VERSION};
+use crate::ast::{FuncSig, ImportDecl, Instr, Module, ValType, PROGRAM_IR_VERSION};
 use crate::limits::{
-    MAX_BODY_INSTRS, MAX_CONTROL_DEPTH, MAX_DECLARED_LOCALS, MAX_EXPORT_NAME_LEN, MAX_PARAMS,
+    MAX_BODY_INSTRS, MAX_CONTROL_DEPTH, MAX_DECLARED_LOCALS, MAX_EXPORT_NAME_LEN, MAX_IMPORTS,
+    MAX_IMPORT_NAME_LEN, MAX_PARAMS,
 };
 use crate::metrics::instr_tree_node_count;
+use std::collections::HashSet;
 use thiserror::Error;
 
 #[derive(Debug, Error, PartialEq)]
@@ -23,6 +25,14 @@ pub enum ValidationError {
     BadResultArity,
     #[error("local index {index} out of range (locals {total})")]
     LocalOob { index: u32, total: u32 },
+    #[error("import count {count} exceeds maximum {max}")]
+    TooManyImports { count: usize, max: usize },
+    #[error("invalid import declaration at index {index}: {reason}")]
+    InvalidImport { index: usize, reason: String },
+    #[error("duplicate import `{module}::{name}`")]
+    DuplicateImport { module: String, name: String },
+    #[error("call_import index {index} out of range (imports {total})")]
+    ImportOob { index: u32, total: u32 },
     #[error("stack underflow before {instr:?}")]
     StackUnderflow { instr: Instr },
     #[error("stack has {depth} values before return, expected {expected}")]
@@ -94,12 +104,88 @@ pub fn validate_module(module: &Module) -> Result<(), ValidationError> {
         });
     }
 
-    validate_func(&module.func.sig, &module.func.locals, &module.func.body)?;
+    validate_imports(&module.imports)?;
+    validate_func_with_imports(
+        &module.imports,
+        &module.func.sig,
+        &module.func.locals,
+        &module.func.body,
+    )?;
 
     Ok(())
 }
 
+fn validate_imports(imports: &[ImportDecl]) -> Result<(), ValidationError> {
+    if imports.len() > MAX_IMPORTS {
+        return Err(ValidationError::TooManyImports {
+            count: imports.len(),
+            max: MAX_IMPORTS,
+        });
+    }
+    let mut seen: HashSet<(&str, &str)> = HashSet::with_capacity(imports.len());
+    for (index, imp) in imports.iter().enumerate() {
+        if imp.module.trim().is_empty() {
+            return Err(ValidationError::InvalidImport {
+                index,
+                reason: "module name must be non-empty".into(),
+            });
+        }
+        if imp.module.len() > MAX_IMPORT_NAME_LEN {
+            return Err(ValidationError::InvalidImport {
+                index,
+                reason: format!("module name exceeds {MAX_IMPORT_NAME_LEN} bytes"),
+            });
+        }
+        if imp.name.trim().is_empty() {
+            return Err(ValidationError::InvalidImport {
+                index,
+                reason: "symbol name must be non-empty".into(),
+            });
+        }
+        if imp.name.len() > MAX_IMPORT_NAME_LEN {
+            return Err(ValidationError::InvalidImport {
+                index,
+                reason: format!("symbol name exceeds {MAX_IMPORT_NAME_LEN} bytes"),
+            });
+        }
+        if imp.sig.params.len() > MAX_PARAMS {
+            return Err(ValidationError::InvalidImport {
+                index,
+                reason: format!(
+                    "param count {} exceeds maximum {MAX_PARAMS}",
+                    imp.sig.params.len()
+                ),
+            });
+        }
+        if imp.sig.results.len() != 1 {
+            return Err(ValidationError::InvalidImport {
+                index,
+                reason: format!(
+                    "expected exactly 1 result type, got {}",
+                    imp.sig.results.len()
+                ),
+            });
+        }
+        if !seen.insert((imp.module.as_str(), imp.name.as_str())) {
+            return Err(ValidationError::DuplicateImport {
+                module: imp.module.clone(),
+                name: imp.name.clone(),
+            });
+        }
+    }
+    Ok(())
+}
+
 pub fn validate_func(
+    sig: &FuncSig,
+    locals_decl: &[ValType],
+    body: &[Instr],
+) -> Result<(), ValidationError> {
+    validate_func_with_imports(&[], sig, locals_decl, body)
+}
+
+pub fn validate_func_with_imports(
+    imports: &[ImportDecl],
     sig: &FuncSig,
     locals_decl: &[ValType],
     body: &[Instr],
@@ -134,6 +220,7 @@ pub fn validate_func(
     validate_instr_list(
         &body[..body.len() - 1],
         &mut stack,
+        imports,
         sig,
         locals_decl,
         total_locals,
@@ -161,6 +248,7 @@ pub fn validate_func(
 fn validate_instr_list(
     instrs: &[Instr],
     stack: &mut Vec<ValType>,
+    imports: &[ImportDecl],
     sig: &FuncSig,
     locals_decl: &[ValType],
     total_locals: u32,
@@ -182,7 +270,15 @@ fn validate_instr_list(
                     });
                 }
                 let enter_len = stack.len();
-                validate_instr_list(body, stack, sig, locals_decl, total_locals, depth + 1)?;
+                validate_instr_list(
+                    body,
+                    stack,
+                    imports,
+                    sig,
+                    locals_decl,
+                    total_locals,
+                    depth + 1,
+                )?;
                 let leave_len = stack.len();
                 let expected_delta = usize::from(result.is_some());
                 if leave_len != enter_len + expected_delta {
@@ -226,6 +322,7 @@ fn validate_instr_list(
                 validate_instr_list(
                     then_body,
                     &mut then_stack,
+                    imports,
                     sig,
                     locals_decl,
                     total_locals,
@@ -235,6 +332,7 @@ fn validate_instr_list(
                 validate_instr_list(
                     else_body,
                     &mut else_stack,
+                    imports,
                     sig,
                     locals_decl,
                     total_locals,
@@ -350,6 +448,18 @@ fn validate_instr_list(
                 let ty = local_type(sig, locals_decl, *index)?;
                 stack_pop(stack, ty, instr)?;
             }
+            Instr::CallImport { index } => {
+                let imp = imports
+                    .get(*index as usize)
+                    .ok_or(ValidationError::ImportOob {
+                        index: *index,
+                        total: imports.len() as u32,
+                    })?;
+                for &param_ty in imp.sig.params.iter().rev() {
+                    stack_pop(stack, param_ty, instr)?;
+                }
+                stack.push(imp.sig.results[0]);
+            }
         }
     }
     Ok(())
@@ -384,6 +494,7 @@ mod tests {
         let module = Module {
             program_ir_version: 2,
             export_name: "run".into(),
+            imports: vec![],
             func: Func {
                 sig: FuncSig {
                     params: vec![ValType::I32, ValType::I32],
@@ -407,6 +518,7 @@ mod tests {
         let module = Module {
             program_ir_version: 2,
             export_name: "run".into(),
+            imports: vec![],
             func: Func {
                 sig: FuncSig {
                     params: vec![ValType::F32, ValType::F32],
@@ -434,6 +546,7 @@ mod tests {
         let module = Module {
             program_ir_version: 2,
             export_name: "run".into(),
+            imports: vec![],
             func: Func {
                 sig: FuncSig {
                     params: vec![ValType::I32],
@@ -458,6 +571,7 @@ mod tests {
         Module {
             program_ir_version: 2,
             export_name,
+            imports: vec![],
             func: Func { sig, locals, body },
         }
     }
@@ -569,5 +683,47 @@ mod tests {
             body,
         );
         validate_module(&module).unwrap();
+    }
+
+    #[test]
+    fn validates_and_checks_typed_imports() {
+        let module = Module {
+            program_ir_version: 2,
+            export_name: "run".into(),
+            imports: vec![ImportDecl {
+                module: "std.bits".into(),
+                name: "popcnt".into(),
+                sig: FuncSig {
+                    params: vec![ValType::I32],
+                    results: vec![ValType::I32],
+                },
+            }],
+            func: Func {
+                sig: FuncSig {
+                    params: vec![ValType::I32, ValType::I32],
+                    results: vec![ValType::I32],
+                },
+                locals: vec![],
+                body: vec![
+                    Instr::LocalGet { index: 0 },
+                    Instr::LocalGet { index: 1 },
+                    Instr::I32Xor,
+                    Instr::CallImport { index: 0 },
+                    Instr::Return,
+                ],
+            },
+        };
+        validate_module(&module).unwrap();
+
+        let mut oob = module.clone();
+        oob.func.body = vec![
+            Instr::LocalGet { index: 0 },
+            Instr::CallImport { index: 1 },
+            Instr::Return,
+        ];
+        assert!(matches!(
+            validate_module(&oob),
+            Err(ValidationError::ImportOob { index: 1, total: 1 })
+        ));
     }
 }

@@ -5,10 +5,11 @@ pub mod eval;
 pub mod smtlib;
 pub mod solver;
 
-pub use eval::{eval_i32_module, CompiledI32Ir};
+pub use eval::{eval_i32_module, CompiledI32Ir, HostEvalFn};
 pub use smtlib::{equivalence_query_smtlib, module_to_bv32_term};
 pub use solver::{
-    check_equivalence, parse_get_value_args, Counterexample, EquivReport, SolverBackend,
+    check_equivalence, check_equivalence_with_host, parse_get_value_args, Counterexample,
+    EquivReport, SolverBackend,
 };
 
 #[cfg(test)]
@@ -23,6 +24,7 @@ mod tests {
         Module {
             program_ir_version: PROGRAM_IR_VERSION,
             export_name: "run".into(),
+            imports: vec![],
             func: Func {
                 sig: FuncSig {
                     params: vec![ValType::I32; params],
@@ -138,5 +140,63 @@ mod tests {
                 assert_eq!(got_ir, got_wasm, "parity mismatch in {}", path.display());
             }
         }
+    }
+
+    #[test]
+    fn ufbv_proves_equivalence_over_opaque_host_imports() {
+        use vc_ir::ImportDecl;
+        use vc_verify::HostRegistry;
+
+        let imports = vec![ImportDecl {
+            module: "std.bits".into(),
+            name: "popcnt".into(),
+            sig: FuncSig {
+                params: vec![ValType::I32],
+                results: vec![ValType::I32],
+            },
+        }];
+
+        // spec: popcnt(a ^ b)
+        let mut spec = make_mod(
+            2,
+            vec![
+                Instr::LocalGet { index: 0 },
+                Instr::LocalGet { index: 1 },
+                Instr::I32Xor,
+                Instr::CallImport { index: 0 },
+                Instr::Return,
+            ],
+        );
+        spec.imports = imports.clone();
+
+        // cand: popcnt((b ^ 0) ^ (a + 0)) + 0
+        let mut cand = make_mod(
+            2,
+            vec![
+                Instr::LocalGet { index: 1 },
+                Instr::I32Const { value: 0 },
+                Instr::I32Xor,
+                Instr::LocalGet { index: 0 },
+                Instr::I32Const { value: 0 },
+                Instr::I32Add,
+                Instr::I32Xor,
+                Instr::CallImport { index: 0 },
+                Instr::I32Const { value: 0 },
+                Instr::I32Add,
+                Instr::Return,
+            ],
+        );
+        cand.imports = imports;
+
+        let smt = equivalence_query_smtlib(&spec, &cand).expect("ufbv script");
+        assert!(smt.contains("QF_UFBV"));
+        assert!(smt.contains("(declare-fun __imp_std_bits__popcnt"));
+
+        let reg = HostRegistry::builtin_std();
+        let host_eval = |m: &str, n: &str, args: &[i32]| reg.invoke_i32(m, n, args);
+        let rep = check_equivalence_with_host(&spec, &cand, SolverBackend::Auto, Some(&host_eval))
+            .expect("ufbv equiv check");
+        assert!(rep.equivalent);
+        assert!(rep.counterexample.is_none());
     }
 }

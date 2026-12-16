@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 /// **v2** adds `f32`/`f64`, structured control (`block`, `if_else`), and richer arithmetic.
 pub const PROGRAM_IR_VERSION: u32 = 2;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ValType {
     I32,
@@ -14,7 +14,7 @@ pub enum ValType {
     F64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct FuncSig {
     pub params: Vec<ValType>,
     pub results: Vec<ValType>,
@@ -95,11 +95,26 @@ pub enum Instr {
         then_body: Vec<Instr>,
         else_body: Vec<Instr>,
     },
+    /// Invoke a typed host or external-module import (`imports[index]`).
+    CallImport {
+        index: u32,
+    },
     /// Unconditional return (must leave exactly `results.len()` values on the stack).
     ///
     /// Allowed only as the **last** instruction of the function body, never inside `block` /
     /// `if_else`.
     Return,
+}
+
+/// Typed function import resolved via Latent Dynamic Linking (`call_import`).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ImportDecl {
+    /// Host or Wasm capability module namespace (e.g. `"std.bits"`, `"custom"`).
+    pub module: String,
+    /// Imported symbol name inside `module` (e.g. `"popcnt"`).
+    pub name: String,
+    /// Static WebAssembly type contract enforced by `validate_module` & `vc-verify`.
+    pub sig: FuncSig,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -116,6 +131,9 @@ pub struct Module {
     pub program_ir_version: u32,
     /// Exported Wasm function name (single export).
     pub export_name: String,
+    /// Optional typed capability/library imports bound by `vc-verify` / `vc-link`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub imports: Vec<ImportDecl>,
     pub func: Func,
 }
 

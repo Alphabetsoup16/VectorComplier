@@ -26,6 +26,10 @@ pub enum DiagnosticCode {
     VcirCtl003,
     VcirCtl004,
     VcirCtl005,
+    VcirImp001,
+    VcirImp002,
+    VcirImp003,
+    VcirImp004,
 }
 
 impl DiagnosticCode {
@@ -47,6 +51,10 @@ impl DiagnosticCode {
             Self::VcirCtl003 => "VCIR_CTL003",
             Self::VcirCtl004 => "VCIR_CTL004",
             Self::VcirCtl005 => "VCIR_CTL005",
+            Self::VcirImp001 => "VCIR_IMP001",
+            Self::VcirImp002 => "VCIR_IMP002",
+            Self::VcirImp003 => "VCIR_IMP003",
+            Self::VcirImp004 => "VCIR_IMP004",
         }
     }
 }
@@ -62,6 +70,10 @@ impl ValidationError {
             ValidationError::BodyTooLarge { .. } => DiagnosticCode::VcirLim003,
             ValidationError::BadResultArity => DiagnosticCode::VcirSig001,
             ValidationError::LocalOob { .. } => DiagnosticCode::VcirLoc001,
+            ValidationError::TooManyImports { .. } => DiagnosticCode::VcirImp001,
+            ValidationError::InvalidImport { .. } => DiagnosticCode::VcirImp002,
+            ValidationError::DuplicateImport { .. } => DiagnosticCode::VcirImp003,
+            ValidationError::ImportOob { .. } => DiagnosticCode::VcirImp004,
             ValidationError::StackUnderflow { .. } => DiagnosticCode::VcirStk001,
             ValidationError::BadReturnStack { .. } => DiagnosticCode::VcirStk002,
             ValidationError::StackTypeMismatch { .. } => DiagnosticCode::VcirStk003,
@@ -164,6 +176,10 @@ pub fn all_explain_entries() -> Vec<ExplainEntry> {
         DiagnosticCode::VcirCtl003,
         DiagnosticCode::VcirCtl004,
         DiagnosticCode::VcirCtl005,
+        DiagnosticCode::VcirImp001,
+        DiagnosticCode::VcirImp002,
+        DiagnosticCode::VcirImp003,
+        DiagnosticCode::VcirImp004,
     ]
     .into_iter()
     .map(|dc| ExplainEntry {
@@ -221,6 +237,10 @@ fn parse_code(s: &str) -> Option<DiagnosticCode> {
         "VCIR_CTL003" => DiagnosticCode::VcirCtl003,
         "VCIR_CTL004" => DiagnosticCode::VcirCtl004,
         "VCIR_CTL005" => DiagnosticCode::VcirCtl005,
+        "VCIR_IMP001" => DiagnosticCode::VcirImp001,
+        "VCIR_IMP002" => DiagnosticCode::VcirImp002,
+        "VCIR_IMP003" => DiagnosticCode::VcirImp003,
+        "VCIR_IMP004" => DiagnosticCode::VcirImp004,
         _ => return None,
     })
 }
@@ -307,6 +327,26 @@ fn repair_for_code(code: DiagnosticCode) -> RepairHint {
             safety: "safe",
             summary: "End func.body with a single return instruction at top level.",
         },
+        DiagnosticCode::VcirImp001 => RepairHint {
+            id: "reduce-imports",
+            safety: "heuristic",
+            summary: "Reduce module imports to stay within MAX_IMPORTS.",
+        },
+        DiagnosticCode::VcirImp002 => RepairHint {
+            id: "fix-import-decl",
+            safety: "safe",
+            summary: "Provide valid module/name identifiers and a single-result scalar signature.",
+        },
+        DiagnosticCode::VcirImp003 => RepairHint {
+            id: "deduplicate-imports",
+            safety: "safe",
+            summary: "Remove duplicate (module, name) import declarations.",
+        },
+        DiagnosticCode::VcirImp004 => RepairHint {
+            id: "fix-call-import-index",
+            safety: "safe",
+            summary: "Use call_import index in [0, imports.len()).",
+        },
     }
 }
 
@@ -385,6 +425,22 @@ fn field_hints(err: &ValidationError) -> (String, String, RepairHint) {
             "func.body ends with return".into(),
             "missing or misplaced return".into(),
         ),
+        ValidationError::TooManyImports { count, max } => (
+            format!("imports.len() <= {max}"),
+            format!("imports.len() == {count}"),
+        ),
+        ValidationError::InvalidImport { index, reason } => (
+            format!("valid import declaration at index {index}"),
+            reason.clone(),
+        ),
+        ValidationError::DuplicateImport { module, name } => (
+            "unique (module, name) per import".into(),
+            format!("duplicate `{module}::{name}`"),
+        ),
+        ValidationError::ImportOob { index, total } => (
+            format!("call_import index < {total}"),
+            format!("call_import index == {index}"),
+        ),
     };
     (expected, actual, repair)
 }
@@ -407,6 +463,10 @@ fn explain_title(code: DiagnosticCode) -> String {
         DiagnosticCode::VcirCtl003 => "if_else branch stack mismatch".into(),
         DiagnosticCode::VcirCtl004 => "block stack mismatch".into(),
         DiagnosticCode::VcirCtl005 => "Missing trailing return".into(),
+        DiagnosticCode::VcirImp001 => "Too many imports".into(),
+        DiagnosticCode::VcirImp002 => "Invalid import declaration".into(),
+        DiagnosticCode::VcirImp003 => "Duplicate import".into(),
+        DiagnosticCode::VcirImp004 => "Import index out of range".into(),
     }
 }
 
@@ -446,6 +506,16 @@ fn explain_detail(code: DiagnosticCode) -> String {
             "A block's body must leave the stack in the state promised by the block type."
         }
         DiagnosticCode::VcirCtl005 => "The function body must end with a top-level return.",
+        DiagnosticCode::VcirImp001 => "Tier-1 cap on declared imports per module.",
+        DiagnosticCode::VcirImp002 => {
+            "Each import needs non-empty bounded identifiers and a single scalar result."
+        }
+        DiagnosticCode::VcirImp003 => {
+            "Module import entries must have distinct (module, name) pairs."
+        }
+        DiagnosticCode::VcirImp004 => {
+            "call_import index must refer to a declared entry in module.imports."
+        }
     }
     .to_string()
 }
@@ -565,6 +635,7 @@ fn instr_kind_label(instr: &Instr) -> String {
         Instr::LocalSet { .. } => "local_set",
         Instr::Block { .. } => "block",
         Instr::IfElse { .. } => "if_else",
+        Instr::CallImport { .. } => "call_import",
         Instr::Return => "return",
     }
     .to_string()
@@ -590,6 +661,7 @@ mod tests {
         let module = Module {
             program_ir_version: PROGRAM_IR_VERSION,
             export_name: "run".into(),
+            imports: vec![],
             func: Func {
                 sig: FuncSig {
                     params: vec![ValType::I32, ValType::I32],

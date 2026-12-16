@@ -1,4 +1,5 @@
 mod agent;
+mod link;
 mod oracle;
 mod repair;
 mod synth;
@@ -21,7 +22,7 @@ use vc_ir::{
     PROGRAM_IR_VERSION,
 };
 use vc_refine::{canonicalize_module, EGraphConfig, ProgramRefiner, RandomIrRefiner, Spec};
-use vc_smt::{check_equivalence, equivalence_query_smtlib, SolverBackend};
+use vc_smt::{check_equivalence_with_host, equivalence_query_smtlib, SolverBackend};
 use vc_verify::MAX_WASM_BYTES;
 
 use oracle::{evaluate_vcir_path, BenchCase, CheckSummary};
@@ -201,6 +202,12 @@ enum Command {
         /// Wall-clock budget (milliseconds) for the isolated subprocess (Wasm compile + invoke).
         #[arg(long, default_value_t = 30_000)]
         isolate_timeout_ms: u64,
+        /// Enable Latent Dynamic Linking host capabilities (`std.*`) during execution.
+        #[arg(long = "link-builtin")]
+        link_builtin: bool,
+        /// Enable Latent Dynamic Linking from a `.vlst.json` symbol table during execution.
+        #[arg(long = "link")]
+        link_table: Option<PathBuf>,
         #[command(flatten)]
         guest_wall: GuestWallClockArgs,
     },
@@ -296,6 +303,12 @@ enum Command {
         /// Print generated SMT-LIB2 (`QF_BV`) script and exit 0 without running solver.
         #[arg(long)]
         emit_smt2: bool,
+        /// Supply built-in host capabilities (`std.*`) for QF_UFBV counterexample confirmation/fuzzing.
+        #[arg(long = "link-builtin")]
+        link_builtin: bool,
+        /// Supply indexed `.vlst.json` symbol table for QF_UFBV counterexample confirmation/fuzzing.
+        #[arg(long = "link")]
+        link_table: Option<PathBuf>,
         #[arg(long)]
         json: bool,
     },
@@ -313,6 +326,8 @@ enum Command {
     },
     /// Zero-Python pure-Rust latent program synthesis (`--io "1,2->3; 40,2->42"`).
     Synth(synth::SynthArgs),
+    /// Latent Dynamic Linking: index `.wasm`/`.wit`/built-in packs into latent space & search capabilities.
+    Link(link::LinkArgs),
 }
 
 #[derive(Clone, Copy, Debug, Default, ValueEnum)]
@@ -471,6 +486,7 @@ fn minimal_add_seed() -> Module {
     Module {
         program_ir_version: PROGRAM_IR_VERSION,
         export_name: "run".into(),
+        imports: vec![],
         func: Func {
             sig: FuncSig {
                 params: vec![ValType::I32, ValType::I32],
@@ -1041,6 +1057,7 @@ fn walk_op_histogram(instrs: &[Instr], counts: &mut BTreeMap<&'static str, usize
                 walk_op_histogram(else_body, counts);
                 "if_else"
             }
+            Instr::CallImport { .. } => "call_import",
             Instr::Return => "return",
         };
         *counts.entry(tag).or_insert(0) += 1;
@@ -1299,11 +1316,17 @@ fn main() -> Result<()> {
             expect,
             isolate,
             isolate_timeout_ms,
+            link_builtin,
+            link_table,
             guest_wall,
         } => {
             let args = resolve_run_args(args)?;
             let max_wall_ms = guest_wall.wall_ms;
             if isolate {
+                anyhow::ensure!(
+                    !link_builtin && link_table.is_none(),
+                    "--isolate cannot currently be combined with --link-builtin / --link"
+                );
                 run_isolated_subprocess(
                     &wasm,
                     &export,
@@ -1316,12 +1339,33 @@ fn main() -> Result<()> {
                 tracing::info!(export, fuel, isolate_timeout_ms, "isolated wasm finished");
             } else {
                 let bytes = read_bounded(&wasm)?;
-                let got = vc_verify::invoke_i32_return(
-                    &bytes,
-                    &export,
-                    &args,
-                    vc_verify::Limits { fuel, max_wall_ms },
-                )?;
+                let got = if link_builtin || link_table.is_some() {
+                    let (_table, registry) =
+                        link::load_link_context(link_table.as_deref(), link_builtin, None, fuel)?;
+                    let compiled = vc_verify::CompiledModule::new_with_host(
+                        &bytes,
+                        vc_verify::WasmPolicy {
+                            allow_imports: true,
+                            allow_memory: false,
+                            allow_tables: false,
+                        },
+                        vc_verify::CompileLimits::default(),
+                        &registry,
+                    )?;
+                    compiled.invoke_i32_return_with_host(
+                        &export,
+                        &args,
+                        vc_verify::Limits { fuel, max_wall_ms },
+                        &registry,
+                    )?
+                } else {
+                    vc_verify::invoke_i32_return(
+                        &bytes,
+                        &export,
+                        &args,
+                        vc_verify::Limits { fuel, max_wall_ms },
+                    )?
+                };
                 tracing::info!(got, export, fuel, "wasm finished");
                 if let Some(exp) = expect {
                     anyhow::ensure!(got == exp, "expected {exp}, got {got}");
@@ -1495,6 +1539,8 @@ fn main() -> Result<()> {
             cand_ir,
             solver,
             emit_smt2,
+            link_builtin,
+            link_table,
             json,
         } => {
             let spec_mod = vc_ir::Module::parse_json_slice(&read_bounded(&spec_ir)?)
@@ -1505,7 +1551,14 @@ fn main() -> Result<()> {
                 println!("{}", equivalence_query_smtlib(&spec_mod, &cand_mod)?);
                 return Ok(());
             }
-            let report = check_equivalence(&spec_mod, &cand_mod, solver.into())?;
+            let report = if link_builtin || link_table.is_some() {
+                let (_table, reg) =
+                    link::load_link_context(link_table.as_deref(), link_builtin, None, 50_000)?;
+                let host_eval = |m: &str, n: &str, args: &[i32]| reg.invoke_i32(m, n, args);
+                check_equivalence_with_host(&spec_mod, &cand_mod, solver.into(), Some(&host_eval))?
+            } else {
+                check_equivalence_with_host(&spec_mod, &cand_mod, solver.into(), None)?
+            };
             if json {
                 println!("{}", serde_json::to_string_pretty(&report)?);
             } else if report.equivalent {
@@ -1551,6 +1604,7 @@ fn main() -> Result<()> {
             }
         }
         Command::Synth(synth_args) => synth::run_synth(synth_args)?,
+        Command::Link(link_args) => link::run_link(link_args)?,
     }
 
     Ok(())

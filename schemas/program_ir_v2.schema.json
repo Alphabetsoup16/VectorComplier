@@ -18,6 +18,12 @@
       "maxLength": 128,
       "description": "Exported Wasm function name (single export)."
     },
+    "imports": {
+      "type": "array",
+      "maxItems": 32,
+      "items": { "$ref": "#/$defs/import_decl" },
+      "description": "Optional typed host/library imports bound by vc-verify / vc-link."
+    },
     "func": { "$ref": "#/$defs/func" }
   },
   "$defs": {
@@ -43,6 +49,16 @@
           "items": { "$ref": "#/$defs/val_type" },
           "description": "Exactly one scalar result."
         }
+      }
+    },
+    "import_decl": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["module", "name", "sig"],
+      "properties": {
+        "module": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sig": { "$ref": "#/$defs/func_sig" }
       }
     },
     "func": {
@@ -108,6 +124,7 @@
         { "$ref": "#/$defs/instr_local_set" },
         { "$ref": "#/$defs/instr_block" },
         { "$ref": "#/$defs/instr_if_else" },
+        { "$ref": "#/$defs/instr_call_import" },
         { "$ref": "#/$defs/instr_return" }
       ]
     },
@@ -334,6 +351,15 @@
         "result": { "$ref": "#/$defs/val_type" },
         "then_body": { "$ref": "#/$defs/instr_list" },
         "else_body": { "$ref": "#/$defs/instr_list" }
+      }
+    },
+    "instr_call_import": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "index"],
+      "properties": {
+        "op": { "const": "call_import" },
+        "index": { "type": "integer", "minimum": 0 }
       }
     },
     "instr_return": {

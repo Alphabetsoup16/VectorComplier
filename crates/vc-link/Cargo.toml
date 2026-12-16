@@ -1,0 +1,23 @@
+[package]
+name = "vc-link"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Latent Dynamic Linking: project external Wasm/WIT/host capabilities into latent space and link synthesized IR"
+
+[dependencies]
+anyhow = { workspace = true }
+hex = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+vc-bridge = { path = "../vc-bridge" }
+vc-ir = { path = "../vc-ir" }
+vc-lower-wasm = { path = "../vc-lower-wasm" }
+vc-refine = { path = "../vc-refine" }
+vc-verify = { path = "../vc-verify" }
+
+[dev-dependencies]
+vc-smt = { path = "../vc-smt" }
+wat = "=1.245.1"

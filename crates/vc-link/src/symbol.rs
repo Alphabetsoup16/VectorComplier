@@ -1,0 +1,251 @@
+//! Latent symbol table serialization and capability-safe provider reconstruction.
+
+use std::collections::{BTreeMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use anyhow::{bail, ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use vc_bridge::EMBEDDING_DIM;
+use vc_ir::{FuncSig, ImportDecl, ValType};
+use vc_verify::{HostFuncMeta, HostProviderKind, HostRegistry, HostValType};
+
+pub const SYMBOL_TABLE_VERSION: u32 = 1;
+
+/// Provenance of a symbol indexed inside [`LatentSymbolTable`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SymbolProvider {
+    Builtin,
+    WasmFile { path: String, sha256: String },
+    WitOnly { path: String },
+}
+
+/// One typed external function projected into VectorCompiler's latent space.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LatentSymbol {
+    pub module: String,
+    pub name: String,
+    pub sig: FuncSig,
+    pub doc: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    pub provider: SymbolProvider,
+    /// 256-dim L2-normalized behavioral embedding (via `SpecEncoderV2` over canonical I/O probes).
+    #[serde(default)]
+    pub z_behavior: Vec<f32>,
+    /// 256-dim L2-normalized semantic/signature embedding (name, docs, tags, types).
+    #[serde(default)]
+    pub z_semantic: Vec<f32>,
+    /// Cached outputs on canonical arity probes for fast runtime triage.
+    #[serde(default)]
+    pub probe_outputs: Vec<i32>,
+}
+
+impl LatentSymbol {
+    pub fn key(&self) -> (&str, &str) {
+        (self.module.as_str(), self.name.as_str())
+    }
+
+    pub fn to_import_decl(&self) -> ImportDecl {
+        ImportDecl {
+            module: self.module.clone(),
+            name: self.name.clone(),
+            sig: self.sig.clone(),
+        }
+    }
+
+    pub fn qualified_name(&self) -> String {
+        format!("{}::{}", self.module, self.name)
+    }
+}
+
+/// Persistent `.vlst.json` latent library index mapping external packages to typed latent symbols.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LatentSymbolTable {
+    pub schema_version: u32,
+    pub embedding_dim: usize,
+    pub symbols: Vec<LatentSymbol>,
+}
+
+impl Default for LatentSymbolTable {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl LatentSymbolTable {
+    pub fn new() -> Self {
+        Self {
+            schema_version: SYMBOL_TABLE_VERSION,
+            embedding_dim: EMBEDDING_DIM,
+            symbols: Vec::new(),
+        }
+    }
+
+    pub fn load_json(path: &Path) -> Result<Self> {
+        let bytes =
+            fs::read(path).with_context(|| format!("read symbol table {}", path.display()))?;
+        let table: Self = serde_json::from_slice(&bytes)
+            .with_context(|| format!("parse symbol table {}", path.display()))?;
+        ensure!(
+            table.schema_version == SYMBOL_TABLE_VERSION,
+            "unsupported symbol table schema_version {} (expected {SYMBOL_TABLE_VERSION})",
+            table.schema_version
+        );
+        ensure!(
+            table.embedding_dim == EMBEDDING_DIM,
+            "unsupported symbol table embedding_dim {} (expected {EMBEDDING_DIM})",
+            table.embedding_dim
+        );
+        Ok(table)
+    }
+
+    pub fn save_json(&self, path: &Path) -> Result<()> {
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            fs::create_dir_all(parent)?;
+        }
+        let body = serde_json::to_string_pretty(self)?;
+        fs::write(path, format!("{body}\n"))
+            .with_context(|| format!("write symbol table {}", path.display()))
+    }
+
+    pub fn upsert(&mut self, sym: LatentSymbol) {
+        if let Some(existing) = self
+            .symbols
+            .iter_mut()
+            .find(|s| s.module == sym.module && s.name == sym.name)
+        {
+            *existing = sym;
+        } else {
+            self.symbols.push(sym);
+        }
+    }
+
+    pub fn find(&self, module: &str, name: &str) -> Option<&LatentSymbol> {
+        self.symbols
+            .iter()
+            .find(|s| s.module == module && s.name == name)
+    }
+
+    /// Reconstruct a verified [`HostRegistry`] containing all executable providers in `self`.
+    ///
+    /// External `.wasm` libraries have their SHA-256 hash verified against the indexed digest
+    /// before loading into the sandbox.
+    pub fn build_host_registry(
+        &self,
+        base_dir: Option<&Path>,
+        fuel_per_call: u64,
+    ) -> Result<HostRegistry> {
+        let mut reg = HostRegistry::new();
+        let builtins = HostRegistry::builtin_std();
+        let mut seen_wasm: BTreeMap<(String, String), String> = BTreeMap::new();
+        let mut builtin_keys: Vec<(String, String)> = Vec::new();
+
+        for sym in &self.symbols {
+            match &sym.provider {
+                SymbolProvider::Builtin => {
+                    builtin_keys.push((sym.module.clone(), sym.name.clone()));
+                }
+                SymbolProvider::WasmFile { path, sha256 } => {
+                    seen_wasm.insert((path.clone(), sym.module.clone()), sha256.clone());
+                }
+                SymbolProvider::WitOnly { .. } => {}
+            }
+        }
+
+        if !builtin_keys.is_empty() {
+            let mut uniq: HashSet<(String, String)> = HashSet::new();
+            let filtered: Vec<(String, String)> = builtin_keys
+                .into_iter()
+                .filter(|k| uniq.insert(k.clone()))
+                .collect();
+            let allowed = builtins.allow_only(&filtered)?;
+            for (raw_meta, key) in allowed.list_meta().into_iter().zip(filtered.iter()) {
+                let _ = (raw_meta, key);
+            }
+            // Merge into reg via builtin invocation delegation.
+            for meta in allowed.list_meta() {
+                let builtins_ref = builtins.clone();
+                let m = meta.module.clone();
+                let n = meta.name.clone();
+                reg.register_scalar(
+                    meta,
+                    std::sync::Arc::new(move |args| builtins_ref.invoke(&m, &n, args)),
+                )?;
+            }
+        }
+
+        for ((raw_path, ns), expected_sha) in seen_wasm {
+            let resolved = resolve_provider_path(&raw_path, base_dir);
+            let bytes = fs::read(&resolved).with_context(|| {
+                format!(
+                    "read indexed Wasm provider `{}` for namespace `{ns}`",
+                    resolved.display()
+                )
+            })?;
+            let actual_sha = sha256_hex(&bytes);
+            ensure!(
+                actual_sha == expected_sha,
+                "SHA-256 mismatch for indexed Wasm provider `{}`: expected {expected_sha}, got {actual_sha}",
+                resolved.display()
+            );
+            reg.register_wasm_library(&ns, &bytes, fuel_per_call)?;
+        }
+
+        Ok(reg)
+    }
+}
+
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    let mut h = Sha256::new();
+    h.update(bytes);
+    hex::encode(h.finalize())
+}
+
+fn resolve_provider_path(raw: &str, base_dir: Option<&Path>) -> PathBuf {
+    let p = PathBuf::from(raw);
+    if p.is_absolute() || p.exists() {
+        return p;
+    }
+    if let Some(dir) = base_dir {
+        let joined = dir.join(&p);
+        if joined.exists() {
+            return joined;
+        }
+    }
+    p
+}
+
+pub fn sig_from_host_meta(meta: &HostFuncMeta) -> FuncSig {
+    FuncSig {
+        params: meta.params.iter().copied().map(valtype_from_host).collect(),
+        results: vec![valtype_from_host(meta.result)],
+    }
+}
+
+pub fn valtype_from_host(t: HostValType) -> ValType {
+    match t {
+        HostValType::I32 => ValType::I32,
+        HostValType::I64 => ValType::I64,
+        HostValType::F32 => ValType::F32,
+        HostValType::F64 => ValType::F64,
+    }
+}
+
+pub fn provider_from_host_kind(
+    kind: &HostProviderKind,
+    raw_path: Option<(&str, &str)>,
+) -> Result<SymbolProvider> {
+    match (kind, raw_path) {
+        (HostProviderKind::Builtin, _) => Ok(SymbolProvider::Builtin),
+        (HostProviderKind::WasmLibrary, Some((p, sha))) => Ok(SymbolProvider::WasmFile {
+            path: p.to_string(),
+            sha256: sha.to_string(),
+        }),
+        (HostProviderKind::WasmLibrary, None) => {
+            bail!("WasmLibrary symbol requires path and sha256")
+        }
+    }
+}

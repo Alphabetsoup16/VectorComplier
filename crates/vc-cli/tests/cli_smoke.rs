@@ -996,3 +996,129 @@ fn decompile_and_pure_rust_synth_with_cegis() {
     let expr = summary["decompiled"].as_str().unwrap_or("");
     assert!(!expr.is_empty());
 }
+
+#[test]
+fn latent_dynamic_linking_cli_roundtrip() {
+    let root = repo_root();
+    let dir = std::env::temp_dir().join(format!("vc_cli_link_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let table_path = dir.join("builtin.vlst.json");
+    let wasm_path = dir.join("hamming.wasm");
+
+    // 1. vectorc link index --builtin
+    let idx = Command::new(vectorc())
+        .args([
+            "link",
+            "index",
+            "--builtin",
+            "--out",
+            table_path.to_str().unwrap(),
+            "--json",
+        ])
+        .current_dir(&root)
+        .output()
+        .expect("spawn link index");
+    assert!(
+        idx.status.success(),
+        "link index failed: {}",
+        String::from_utf8_lossy(&idx.stderr)
+    );
+    let idx_json: serde_json::Value =
+        serde_json::from_str(String::from_utf8_lossy(&idx.stdout).trim()).unwrap();
+    assert_eq!(idx_json["ok"], true);
+    assert!(idx_json["total_symbols"].as_u64().unwrap() >= 24);
+
+    // 2. vectorc link search --query
+    let srch = Command::new(vectorc())
+        .args([
+            "link",
+            "search",
+            "--table",
+            table_path.to_str().unwrap(),
+            "--query",
+            "count set bits popcnt",
+            "--json",
+        ])
+        .current_dir(&root)
+        .output()
+        .expect("spawn link search");
+    assert!(srch.status.success());
+    let hits: Vec<serde_json::Value> =
+        serde_json::from_str(String::from_utf8_lossy(&srch.stdout).trim()).unwrap();
+    assert_eq!(hits[0]["name"], "popcnt");
+
+    // 3. vectorc link inspect
+    let insp = Command::new(vectorc())
+        .args(["link", "inspect", "--table", table_path.to_str().unwrap()])
+        .current_dir(&root)
+        .output()
+        .expect("spawn link inspect");
+    assert!(insp.status.success());
+    assert!(String::from_utf8_lossy(&insp.stdout).contains("std.bits::popcnt"));
+
+    // 4. vectorc synth --link-builtin synthesizing Hamming distance = std.bits::popcnt(a ^ b)
+    let syn = Command::new(vectorc())
+        .args([
+            "synth",
+            "--link-builtin",
+            "--io",
+            "10,12->2; 15,0->4; 42,42->0; 255,15->4",
+            "--decompile",
+            "rust",
+            "--wasm-out",
+            wasm_path.to_str().unwrap(),
+            "--json",
+        ])
+        .current_dir(&root)
+        .output()
+        .expect("spawn synth --link-builtin");
+    assert!(
+        syn.status.success(),
+        "synth --link-builtin failed: {}",
+        String::from_utf8_lossy(&syn.stderr)
+    );
+    let syn_json: serde_json::Value =
+        serde_json::from_str(String::from_utf8_lossy(&syn.stdout).trim()).unwrap();
+    assert_eq!(syn_json["ok"], true);
+    assert!(syn_json["link_strategy"]
+        .as_str()
+        .unwrap_or("")
+        .contains("popcnt"));
+    assert!(syn_json["decompiled"]
+        .as_str()
+        .unwrap_or("")
+        .contains("std_bits_popcnt"));
+
+    // 5. vectorc run --link-builtin passes; without --link-builtin fails closed.
+    let run_ok = Command::new(vectorc())
+        .args([
+            "run",
+            "-i",
+            wasm_path.to_str().unwrap(),
+            "--link-builtin",
+            "-a",
+            "15,240",
+            "--expect",
+            "8",
+        ])
+        .current_dir(&root)
+        .output()
+        .expect("spawn run --link-builtin");
+    assert!(
+        run_ok.status.success(),
+        "run --link-builtin failed: {}",
+        String::from_utf8_lossy(&run_ok.stderr)
+    );
+
+    let run_denied = Command::new(vectorc())
+        .args(["run", "-i", wasm_path.to_str().unwrap(), "-a", "15,240"])
+        .current_dir(&root)
+        .output()
+        .expect("spawn run without host link");
+    assert!(
+        !run_denied.status.success(),
+        "imported wasm must fail closed without --link / --link-builtin"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
