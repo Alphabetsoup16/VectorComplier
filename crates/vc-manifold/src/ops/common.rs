@@ -1,0 +1,405 @@
+//! Shared parsing, I/O, hex, linking, and verification helpers for `vc-manifold` and `vc-cli`.
+
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+use serde_json::{json, Value};
+use vc_bridge::SafetensorsSpecEncoder;
+use vc_ir::decompile::DecompileLang;
+use vc_ir::Module;
+use vc_link::{index_builtin_packs, LatentSymbolTable};
+use vc_smt::SolverBackend;
+use vc_verify::{CompileLimits, CompiledModule, HostRegistry, Limits, WasmPolicy, MAX_WASM_BYTES};
+
+use super::OpError;
+
+pub const MAX_READ_BYTES: u64 = 16 * 1024 * 1024;
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct IoCaseInput {
+    pub args: Vec<i32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CasePair {
+    pub args: Vec<i32>,
+    pub expect_i32: i32,
+}
+
+pub fn decode_hex_bytes(hex_str: &str) -> Result<Vec<u8>, OpError> {
+    let s = hex_str.trim().trim_start_matches("0x");
+    if !s.len().is_multiple_of(2) {
+        return Err(OpError::new(
+            "invalid `memory_hex` length (must be even number of hex digits)",
+            "Pass even-length hex bytes, e.g. `0a000000`.",
+        ));
+    }
+    let mut out = Vec::with_capacity(s.len() / 2);
+    for chunk in s.as_bytes().as_chunks::<2>().0 {
+        let pair = std::str::from_utf8(chunk).unwrap_or("");
+        let b = u8::from_str_radix(pair, 16).map_err(|_| {
+            OpError::new(
+                format!("invalid hex byte `{pair}` in `memory_hex`"),
+                "Use valid hex characters 0-9a-fA-F.",
+            )
+        })?;
+        out.push(b);
+    }
+    Ok(out)
+}
+
+pub fn encode_hex_bytes(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut s = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        s.push(HEX[(b >> 4) as usize] as char);
+        s.push(HEX[(b & 0xf) as usize] as char);
+    }
+    s
+}
+
+pub fn resolve_model_file(
+    explicit: Option<&Path>,
+    env_key: &str,
+    rel_default: &str,
+) -> Option<PathBuf> {
+    if let Some(p) = explicit {
+        return Some(p.to_path_buf());
+    }
+    if let Ok(env_val) = std::env::var(env_key) {
+        let p = PathBuf::from(env_val);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    let rel = PathBuf::from(rel_default);
+    if rel.is_file() {
+        return Some(rel);
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        for ancestor in exe.ancestors().skip(1) {
+            let cand = ancestor.join(rel_default);
+            if cand.is_file() {
+                return Some(cand);
+            }
+        }
+    }
+    let manifest_cand = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(rel_default);
+    if manifest_cand.is_file() {
+        return Some(manifest_cand);
+    }
+    None
+}
+
+pub fn read_bounded_bytes(path: &Path) -> Result<Vec<u8>, OpError> {
+    let f = fs::File::open(path).map_err(|e| {
+        OpError::new(
+            format!("cannot open `{}`: {e}", path.display()),
+            "Verify the file path exists and is readable.",
+        )
+    })?;
+    let mut buf = Vec::new();
+    f.take(MAX_READ_BYTES + 1)
+        .read_to_end(&mut buf)
+        .map_err(|e| {
+            OpError::new(
+                format!("failed reading `{}`: {e}", path.display()),
+                "Check permissions.",
+            )
+        })?;
+    if buf.len() > MAX_WASM_BYTES {
+        return Err(OpError::new(
+            format!(
+                "file `{}` exceeds {MAX_WASM_BYTES} byte limit",
+                path.display()
+            ),
+            "Use smaller Program IR or Wasm modules.",
+        ));
+    }
+    Ok(buf)
+}
+
+pub fn parse_module_value(val: &Value) -> Result<Module, OpError> {
+    let module: Module = serde_json::from_value(val.clone()).map_err(|e| {
+        OpError::new(
+            format!("invalid Program IR JSON: {e}"),
+            "Read resource `manifold://ir/schema` for the exact Program IR v2 JSON schema.",
+        )
+    })?;
+    vc_ir::validate_module(&module).map_err(ir_err)?;
+    Ok(module)
+}
+
+pub fn parse_module_path(raw: &str) -> Result<Module, OpError> {
+    let bytes = read_bounded_bytes(Path::new(raw))?;
+    let module = Module::parse_json_slice(&bytes).map_err(|e| {
+        OpError::new(
+            format!("invalid Program IR JSON in `{raw}`: {e}"),
+            "Read resource `manifold://ir/schema` for the exact Program IR v2 JSON schema.",
+        )
+    })?;
+    vc_ir::validate_module(&module).map_err(ir_err)?;
+    Ok(module)
+}
+
+pub fn load_single_module(
+    args: &serde_json::Map<String, Value>,
+    inline_key: &str,
+    path_key: &str,
+) -> Result<Module, OpError> {
+    match (args.get(inline_key), args.get(path_key).and_then(Value::as_str)) {
+        (Some(v), _) => parse_module_value(v),
+        (None, Some(p)) => parse_module_path(p),
+        (None, None) => Err(OpError::new(
+            format!("missing `{inline_key}` or `{path_key}`"),
+            format!(
+                "Provide either an inline `{inline_key}` Program IR v2 JSON object or `{path_key}` file path."
+            ),
+        )),
+    }
+}
+
+pub fn ir_err<E: std::fmt::Display>(err: E) -> OpError {
+    OpError::new(
+        format!("IR validation error: {err}"),
+        "Check resource `manifold://ir/schema` or `manifold://diagnostics/catalog` for VCIR_* repair steps.",
+    )
+}
+
+pub fn parse_opt_lang(raw: Option<&str>) -> Result<Option<DecompileLang>, OpError> {
+    match raw {
+        Some(s) => Ok(Some(parse_lang(s)?)),
+        None => Ok(None),
+    }
+}
+
+pub fn parse_lang(raw: &str) -> Result<DecompileLang, OpError> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "expr" => Ok(DecompileLang::Expr),
+        "rust" => Ok(DecompileLang::Rust),
+        "python" => Ok(DecompileLang::Python),
+        "c" => Ok(DecompileLang::C),
+        other => Err(OpError::new(
+            format!("unsupported decompile language `{other}`"),
+            "Use one of: `expr`, `rust`, `python`, `c`.",
+        )),
+    }
+}
+
+pub fn parse_solver(raw: Option<&str>) -> Result<SolverBackend, OpError> {
+    let s = raw.unwrap_or("auto");
+    SolverBackend::parse_name(s).ok_or_else(|| {
+        OpError::new(
+            format!("unsupported SMT solver `{s}`"),
+            "Use one of: `auto`, `z3`, `bitwuzla`, `fuzz`.",
+        )
+    })
+}
+
+/// Parse inline `--io "1,2->3; 40,2->42; -1,1->0"` or zero-arg `"->42"`.
+pub fn parse_inline_io(raw: &str) -> Result<Vec<CasePair>, OpError> {
+    let mut cases = Vec::new();
+    for entry in raw.split(';').map(str::trim).filter(|s| !s.is_empty()) {
+        let (lhs, rhs) = entry.split_once("->").ok_or_else(|| {
+            OpError::new(
+                format!("malformed `--io` entry `{entry}`"),
+                "Format entries as `a,b->out; ...` (or `->42` for 0-arg constants).",
+            )
+        })?;
+        let expect_i32 = rhs.trim().parse::<i32>().map_err(|_| {
+            OpError::new(
+                format!("invalid i32 expectation `{}` in `{entry}`", rhs.trim()),
+                "Output expectations must fit in signed 32-bit integers.",
+            )
+        })?;
+        let lhs_trim = lhs.trim();
+        let args = if lhs_trim.is_empty() || lhs_trim == "()" {
+            Vec::new()
+        } else {
+            lhs_trim
+                .split(',')
+                .map(|tok| {
+                    tok.trim().parse::<i32>().map_err(|_| {
+                        OpError::new(
+                            format!("invalid i32 argument `{tok}` in `{entry}`"),
+                            "Comma-separated input args must fit in i32.",
+                        )
+                    })
+                })
+                .collect::<Result<Vec<i32>, OpError>>()?
+        };
+        cases.push(CasePair { args, expect_i32 });
+    }
+    if cases.is_empty() {
+        return Err(OpError::new(
+            "`io` specification is empty",
+            "Provide at least one `args->expect_i32` example, e.g. \"1,2->3; 40,2->42\".",
+        ));
+    }
+    let arity = cases[0].args.len();
+    for (i, c) in cases.iter().enumerate() {
+        if c.args.len() != arity {
+            return Err(OpError::new(
+                format!(
+                    "inconsistent input arity at case {i}: got {}, expected {arity}",
+                    c.args.len()
+                ),
+                "Every I/O example must have the same number of input arguments.",
+            ));
+        }
+    }
+    Ok(cases)
+}
+
+pub fn parse_synth_cases(args: &serde_json::Map<String, Value>) -> Result<Vec<CasePair>, OpError> {
+    if let Some(io_raw) = args.get("io").and_then(Value::as_str) {
+        return parse_inline_io(io_raw);
+    }
+    if let Some(arr) = args.get("cases").and_then(Value::as_array) {
+        let mut out = Vec::with_capacity(arr.len());
+        for item in arr {
+            let args_val = item
+                .get("args")
+                .and_then(|v| serde_json::from_value::<IoCaseInput>(json!({ "args": v })).ok())
+                .ok_or_else(|| {
+                    OpError::new(
+                        "invalid `cases` item",
+                        "Each item needs `{args: [i32...], expect_i32: i32}`.",
+                    )
+                })?;
+            let exp = item
+                .get("expect_i32")
+                .and_then(Value::as_i64)
+                .and_then(|n| i32::try_from(n).ok())
+                .ok_or_else(|| {
+                    OpError::new(
+                        "missing/invalid `expect_i32` in case",
+                        "Each case requires signed 32-bit `expect_i32`.",
+                    )
+                })?;
+            out.push(CasePair {
+                args: args_val.args,
+                expect_i32: exp,
+            });
+        }
+        if out.is_empty() {
+            return Err(OpError::new(
+                "`cases` cannot be empty",
+                "Provide at least one I/O example.",
+            ));
+        }
+        let arity = out[0].args.len();
+        if !out.iter().all(|c| c.args.len() == arity) {
+            return Err(OpError::new(
+                "inconsistent arity across `cases`",
+                "Ensure every case has identical `args` length.",
+            ));
+        }
+        return Ok(out);
+    }
+    Err(OpError::new(
+        "missing behavioral specification (`io` or `cases`)",
+        "Pass `io: \"1,2->3; 40,2->42\"` or structured `cases: [{args: [1,2], expect_i32: 3}]`.",
+    ))
+}
+
+pub fn load_link_context(
+    table_path: Option<&Path>,
+    include_builtin: bool,
+    encoder: Option<&SafetensorsSpecEncoder>,
+    fuel_per_call: u64,
+) -> anyhow::Result<(LatentSymbolTable, HostRegistry)> {
+    load_link_context_cached(table_path, include_builtin, encoder, None, fuel_per_call)
+}
+
+pub fn load_link_context_cached(
+    table_path: Option<&Path>,
+    include_builtin: bool,
+    encoder: Option<&SafetensorsSpecEncoder>,
+    cached_builtins: Option<&LatentSymbolTable>,
+    fuel_per_call: u64,
+) -> anyhow::Result<(LatentSymbolTable, HostRegistry)> {
+    let mut table = match table_path {
+        Some(p) => LatentSymbolTable::load_json(p)?,
+        None => LatentSymbolTable::new(),
+    };
+    if include_builtin {
+        if let Some(cached) = cached_builtins {
+            table.symbols.extend(cached.symbols.iter().cloned());
+        } else {
+            index_builtin_packs(&mut table, encoder)?;
+        }
+    }
+    let base_dir = table_path.and_then(|p| p.parent());
+    let registry = table.build_host_registry(base_dir, fuel_per_call)?;
+    Ok((table, registry))
+}
+
+pub fn verify_wasm_cases(
+    module: &Module,
+    wasm: &[u8],
+    cases: &[CasePair],
+    fuel: u64,
+    host_reg: Option<&HostRegistry>,
+) -> Result<usize, OpError> {
+    let (compiled, allow_keys) = if module.imports.is_empty() {
+        (
+            CompiledModule::new(wasm)
+                .map_err(|e| OpError::new(e.to_string(), "Wasm compile failed"))?,
+            None,
+        )
+    } else {
+        let reg = host_reg.ok_or_else(|| {
+            OpError::new(
+                "imported module lacks host registry",
+                "Pass `link_builtin: true` or `link_table`.",
+            )
+        })?;
+        let keys: Vec<(String, String)> = module
+            .imports
+            .iter()
+            .map(|i| (i.module.clone(), i.name.clone()))
+            .collect();
+        let least_priv = reg
+            .allow_only(&keys)
+            .map_err(|e| OpError::new(e.to_string(), "Host capability missing."))?;
+        let c = CompiledModule::new_with_host(
+            wasm,
+            WasmPolicy {
+                allow_imports: true,
+                allow_memory: false,
+                allow_tables: false,
+            },
+            CompileLimits::default(),
+            &least_priv,
+        )
+        .map_err(|e| OpError::new(e.to_string(), "Wasm host compile failed"))?;
+        (c, Some(least_priv))
+    };
+
+    let mut sess = match &allow_keys {
+        Some(least_priv) => compiled.prepare_invoke_with_host(&module.export_name, least_priv),
+        None => compiled.prepare_invoke(&module.export_name),
+    }
+    .map_err(|e| OpError::new(e.to_string(), "Wasm instantiate failed"))?;
+
+    let mut passed = 0usize;
+    for c in cases {
+        if let Ok(got) = sess.invoke_i32_return(
+            &c.args,
+            Limits {
+                fuel,
+                max_wall_ms: None,
+            },
+        ) {
+            if got == c.expect_i32 {
+                passed += 1;
+            }
+        }
+    }
+    Ok(passed)
+}

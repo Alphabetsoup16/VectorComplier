@@ -185,7 +185,7 @@ fn run_external_solver(
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
 
-    let first_word = stdout.lines().next().map(str::trim).unwrap_or("");
+    let first_word = stdout.lines().next().map_or("", str::trim);
     match first_word {
         "unsat" => Ok(EquivReport {
             equivalent: true,
@@ -251,7 +251,7 @@ fn run_bv_smt_only(bin: &str, args: &[&str], smt: &str) -> Result<EquivReport> {
     let output = child.wait_with_output()?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    let first_word = stdout.lines().next().map(str::trim).unwrap_or("");
+    let first_word = stdout.lines().next().map_or("", str::trim);
     match first_word {
         "unsat" => Ok(EquivReport {
             equivalent: true,
@@ -320,7 +320,7 @@ fn parse_bv32_literal(s: &str) -> Option<i32> {
     if let Some(hex_part) = s.strip_prefix("#x") {
         let digits: String = hex_part
             .chars()
-            .take_while(|c| c.is_ascii_hexdigit())
+            .take_while(char::is_ascii_hexdigit)
             .collect();
         if digits.is_empty() {
             return None;
@@ -340,7 +340,7 @@ fn parse_bv32_literal(s: &str) -> Option<i32> {
         return Some(u as i32);
     }
     if let Some(bv_part) = s.strip_prefix("(_ bv") {
-        let digits: String = bv_part.chars().take_while(|c| c.is_ascii_digit()).collect();
+        let digits: String = bv_part.chars().take_while(char::is_ascii_digit).collect();
         if digits.is_empty() {
             return None;
         }

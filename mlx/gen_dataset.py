@@ -7,6 +7,7 @@ WebAssembly via ``vectorc serve-oracle``, deduplicates by behavioral I/O
 fingerprint (keeping the shortest program per behavior), and writes
 ``mlx/data/dataset_v1.json``.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -19,7 +20,6 @@ from pathlib import Path
 from oracle_client import OracleClient, repo_root
 from vocab import (
     I32_CONST_TABLE,
-    MAX_TOKEN_PARAMS,
     NAME_TO_ID,
     RETURN_ID,
     StackMaskState,
@@ -29,14 +29,40 @@ from vocab import (
 PROBE_INPUTS: dict[int, list[list[int]]] = {
     0: [[]],
     1: [
-        [-42], [-10], [-5], [-3], [-2], [-1], [0], [1],
-        [2], [3], [4], [5], [7], [8], [16], [42],
+        [-42],
+        [-10],
+        [-5],
+        [-3],
+        [-2],
+        [-1],
+        [0],
+        [1],
+        [2],
+        [3],
+        [4],
+        [5],
+        [7],
+        [8],
+        [16],
+        [42],
     ],
     2: [
-        [1, 2], [40, 2], [-1, 1], [5, 2],
-        [2, 5], [6, 7], [3, -4], [0, 99],
-        [-2, -5], [-5, -2], [7, 7], [0, 0],
-        [10, 3], [-3, 1], [8, 4], [42, 10],
+        [1, 2],
+        [40, 2],
+        [-1, 1],
+        [5, 2],
+        [2, 5],
+        [6, 7],
+        [3, -4],
+        [0, 99],
+        [-2, -5],
+        [-5, -2],
+        [7, 7],
+        [0, 0],
+        [10, 3],
+        [-3, 1],
+        [8, 4],
+        [42, 10],
     ],
 }
 
@@ -84,7 +110,9 @@ def generate_candidates(seed: int = 42, n_random: int = 18_000) -> dict[int, lis
     root = repo_root()
     for p in sorted((root / "benchmarks" / "programs").glob("*.vcir")):
         mod = json.loads(p.read_text(encoding="utf-8"))
-        if any(t != "i32" for t in mod["func"]["sig"]["params"]) or mod["func"]["sig"]["results"] != ["i32"]:
+        if any(t != "i32" for t in mod["func"]["sig"]["params"]) or mod["func"]["sig"][
+            "results"
+        ] != ["i32"]:
             continue
         np_ = len(mod["func"]["sig"]["params"])
         if np_ in by_params:
@@ -124,8 +152,16 @@ def generate_candidates(seed: int = 42, n_random: int = 18_000) -> dict[int, lis
                                 add(np_, [y, p, x, op1, op2])
         # Branchless select templates: select(v1, v2, cmp(a, b))
         for _ in range(2_500):
-            v1 = [rng.choice(params), rng.choice(leaves), rng.choice(ARITH_IDS)] if rng.random() < 0.35 else [rng.choice(leaves)]
-            v2 = [rng.choice(params), rng.choice(leaves), rng.choice(ARITH_IDS)] if rng.random() < 0.35 else [rng.choice(leaves)]
+            v1 = (
+                [rng.choice(params), rng.choice(leaves), rng.choice(ARITH_IDS)]
+                if rng.random() < 0.35
+                else [rng.choice(leaves)]
+            )
+            v2 = (
+                [rng.choice(params), rng.choice(leaves), rng.choice(ARITH_IDS)]
+                if rng.random() < 0.35
+                else [rng.choice(leaves)]
+            )
             c_left = rng.choice(params)
             c_right = rng.choice(leaves)
             cond = [c_left, c_right, rng.choice(CMP_IDS)]
@@ -168,27 +204,35 @@ def generate_candidates(seed: int = 42, n_random: int = 18_000) -> dict[int, lis
 
 
 def split_for_behavior(num_params: int, outputs: tuple[int, ...]) -> str:
-    key = f"{num_params}:{','.join(map(str, outputs))}".encode("utf-8")
+    key = f"{num_params}:{','.join(map(str, outputs))}".encode()
     h = int(hashlib.sha256(key).hexdigest()[:8], 16) % 20
     if h < 17:
         return "train"  # 85%
     if h == 17:
-        return "val"    # 5%
-    return "test"       # 10%
+        return "val"  # 5%
+    return "test"  # 10%
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--out", type=Path, default=Path(__file__).resolve().parent / "data" / "dataset_v1.json")
+    parser.add_argument(
+        "--out", type=Path, default=Path(__file__).resolve().parent / "data" / "dataset_v1.json"
+    )
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--random-rollouts", type=int, default=4_500)
-    parser.add_argument("--canonicalize", action="store_true", help="Canonicalize every program via Rust egg e-graphs.")
+    parser.add_argument(
+        "--canonicalize",
+        action="store_true",
+        help="Canonicalize every program via Rust egg e-graphs.",
+    )
     args = parser.parse_args()
 
     t0 = time.perf_counter()
     cands = generate_candidates(seed=args.seed, n_random=args.random_rollouts)
     total_cands = sum(len(v) for v in cands.values())
-    print(f"Generated {total_cands} unique syntactic candidates across 0/1/2 params in {time.perf_counter() - t0:.2f}s")
+    print(
+        f"Generated {total_cands} unique syntactic candidates across 0/1/2 params in {time.perf_counter() - t0:.2f}s"
+    )
 
     # Behavioral deduplication: keep shortest token sequence per (num_params, outputs).
     best_by_behavior: dict[tuple[int, tuple[int, ...]], list[int]] = {}
@@ -211,17 +255,18 @@ def main() -> None:
                     outs = tuple(int(v) for v in res["outputs"])
                     key = (np_, outs)
                     prev = best_by_behavior.get(key)
-                    if prev is None or len(seq) < len(prev) or (len(seq) == len(prev) and seq < prev):
+                    if (
+                        prev is None
+                        or len(seq) < len(prev)
+                        or (len(seq) == len(prev) and seq < prev)
+                    ):
                         best_by_behavior[key] = seq
 
         if args.canonicalize and best_by_behavior:
             keys = list(best_by_behavior.keys())
             for start in range(0, len(keys), batch_size):
                 sub_keys = keys[start : start + batch_size]
-                canon_req = [
-                    {"num_params": k[0], "tokens": best_by_behavior[k]}
-                    for k in sub_keys
-                ]
+                canon_req = [{"num_params": k[0], "tokens": best_by_behavior[k]} for k in sub_keys]
                 canon_res = oracle.canonicalize_tokens_batch(canon_req)
                 for k, cres in zip(sub_keys, canon_res):
                     if not cres.get("ok"):
@@ -236,7 +281,9 @@ def main() -> None:
     rows = []
     split_counts = {"train": 0, "val": 0, "test": 0}
     param_counts = {0: 0, 1: 0, 2: 0}
-    for (np_, outs), tokens in sorted(best_by_behavior.items(), key=lambda kv: (kv[0][0], len(kv[1]), kv[1])):
+    for (np_, outs), tokens in sorted(
+        best_by_behavior.items(), key=lambda kv: (kv[0][0], len(kv[1]), kv[1])
+    ):
         split = split_for_behavior(np_, outs)
         split_counts[split] += 1
         param_counts[np_] += 1
@@ -254,7 +301,11 @@ def main() -> None:
         "schema_version": 2 if args.canonicalize else 1,
         "probe_inputs": {str(k): v for k, v in PROBE_INPUTS.items()},
         "canonicalization": canon_stats,
-        "counts": {"total": len(rows), "splits": split_counts, "by_params": {str(k): v for k, v in param_counts.items()}},
+        "counts": {
+            "total": len(rows),
+            "splits": split_counts,
+            "by_params": {str(k): v for k, v in param_counts.items()},
+        },
         "rows": rows,
     }
     args.out.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")

@@ -16,3 +16,6 @@ thiserror = { workspace = true }
 [dev-dependencies]
 serde_json = { workspace = true }
 vc-verify = { path = "../vc-verify" }
+
+[lints]
+workspace = true

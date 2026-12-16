@@ -147,14 +147,14 @@ fn lower_instr_list(
             }
             IrInstr::I32Load { offset } => {
                 func.instruction(&WasmInstr::I32Load(MemArg {
-                    offset: *offset as u64,
+                    offset: u64::from(*offset),
                     align: 2,
                     memory_index: 0,
                 }));
             }
             IrInstr::I32Store { offset } => {
                 func.instruction(&WasmInstr::I32Store(MemArg {
-                    offset: *offset as u64,
+                    offset: u64::from(*offset),
                     align: 2,
                     memory_index: 0,
                 }));
@@ -279,8 +279,8 @@ pub fn lower_module(module: &IrModule) -> Result<Vec<u8>, LowerError> {
     if let Some(pages) = module.memory_pages {
         let mut memories = MemorySection::new();
         memories.memory(MemoryType {
-            minimum: pages as u64,
-            maximum: Some(pages as u64),
+            minimum: u64::from(pages),
+            maximum: Some(u64::from(pages)),
             memory64: false,
             shared: false,
             page_size_log2: None,

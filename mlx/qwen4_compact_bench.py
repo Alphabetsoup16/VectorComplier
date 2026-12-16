@@ -3,17 +3,15 @@
 
 Manages Splash + Hermes strictly inside try/finally so `qwen stop` ALWAYS runs.
 """
+
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import time
 import urllib.request
-from pathlib import Path
 from typing import Any
 
-from oracle_client import repo_root
 from qwen4_manifold_bench import (
     _flat_vcir_response_schema,
     _load_splash_settings,
@@ -75,7 +73,7 @@ def _tasks(mc: ManifoldClient) -> list[dict[str, Any]]:
             "compact_prompt": (
                 "Emit the stack-machine token sequence `tokens` for `run(p0: i32, p1: i32) -> i32` "
                 "computing `(p0 ^ p1) + (p0 & p1)` (hint: equivalent to bitwise OR `p0 | p1`), ending with `return`. "
-                "Example RPN add is [\"local_get_0\", \"local_get_1\", \"i32_add\", \"return\"]."
+                'Example RPN add is ["local_get_0", "local_get_1", "i32_add", "return"].'
             ),
             "run_cases": [([3, 5], 7), ([12, 10], 14), ([-1, 0], -1)],
             "typed_cases": [],
@@ -104,7 +102,12 @@ def _tasks(mc: ManifoldClient) -> list[dict[str, Any]]:
                 "Write a Program IR v2 function `run(p0: i32, p1: i32) -> i32` importing `std.bits` `popcnt` "
                 "at import index 0 computing Hamming distance `popcnt(p0 ^ p1)` and ending with `return`."
             ),
-            "compact_cfg": {"mode": "i32_core", "num_params": 2, "max_body_tokens": 10, "imports": imp_popcnt},
+            "compact_cfg": {
+                "mode": "i32_core",
+                "num_params": 2,
+                "max_body_tokens": 10,
+                "imports": imp_popcnt,
+            },
             "compact_prompt": (
                 "Emit the stack-machine token sequence `tokens` for Hamming distance `std.bits::popcnt(p0 ^ p1)` "
                 "over params `p0` (`local_get_0`), `p1` (`local_get_1`), using `i32_xor`, `call_import:std.bits::popcnt`, "
@@ -118,7 +121,13 @@ def _tasks(mc: ManifoldClient) -> list[dict[str, Any]]:
             "spec_ir": {
                 "program_ir_version": 2,
                 "export_name": "run",
-                "imports": [{"module": "std.bits", "name": "popcnt", "sig": {"params": ["i32"], "results": ["i32"]}}],
+                "imports": [
+                    {
+                        "module": "std.bits",
+                        "name": "popcnt",
+                        "sig": {"params": ["i32"], "results": ["i32"]},
+                    }
+                ],
                 "func": {
                     "sig": {"params": ["i32", "i32"], "results": ["i32"]},
                     "locals": [],
@@ -151,7 +160,12 @@ def _tasks(mc: ManifoldClient) -> list[dict[str, Any]]:
                 "`(p0 + p1) * p1`: `local_get_0`, `local_get_1`, `i64_add`, `local_get_1`, `i64_mul`, `return`."
             ),
             "run_cases": [],
-            "typed_cases": [([{"type": "i64", "value": 1_000_000_000_000}, {"type": "i64", "value": 3}], 3_000_000_000_009)],
+            "typed_cases": [
+                (
+                    [{"type": "i64", "value": 1_000_000_000_000}, {"type": "i64", "value": 3}],
+                    3_000_000_000_009,
+                )
+            ],
             "link_builtin": False,
             "prove_z3": True,
             "memory_hex": None,
@@ -177,7 +191,7 @@ def _tasks(mc: ManifoldClient) -> list[dict[str, Any]]:
             "verbose_schema": _memory_loop_response_schema(),
             "verbose_prompt": (
                 "Write a Program IR v2 function `run(n: i32) -> i32` (`n >= 1`) with `memory_pages: 1`, "
-                "locals `[\"i32\", \"i32\"]` (local 0 is param `n`, local 1 is loop idx `i=0`, local 2 is sum `acc=0`), "
+                'locals `["i32", "i32"]` (local 0 is param `n`, local 1 is loop idx `i=0`, local 2 is sum `acc=0`), '
                 "summing `n` 32-bit integers from byte address `i * 4` inside a single `loop` with `br_if` depth 0, "
                 "then returning `local_get 2`."
             ),
@@ -223,7 +237,9 @@ def _verify_ir(mc: ManifoldClient, t: dict[str, Any], ir_obj: dict[str, Any]) ->
 
     eq_ok = run_ok
     if t["spec_ir"] is not None and t["prove_z3"]:
-        eq = mc.prove_equiv(t["spec_ir"], sup["module"], solver="auto", link_builtin=t["link_builtin"])
+        eq = mc.prove_equiv(
+            t["spec_ir"], sup["module"], solver="auto", link_builtin=t["link_builtin"]
+        )
         eq_ok = bool(eq.get("equivalent"))
     return {
         "run_ok": run_ok,
@@ -257,7 +273,12 @@ def run_ab_benchmark() -> dict[str, Any]:
                         t["verbose_schema"],
                     )
                     v_ver = _verify_ir(mc, t, v_ir)
-                    row["verbose"] = {"ok": True, "completion_tokens": v_toks, "latency_sec": round(v_dt, 2), **v_ver}
+                    row["verbose"] = {
+                        "ok": True,
+                        "completion_tokens": v_toks,
+                        "latency_sec": round(v_dt, 2),
+                        **v_ver,
+                    }
                 except Exception as exc:
                     row["verbose"] = {"ok": False, "error": str(exc)}
 

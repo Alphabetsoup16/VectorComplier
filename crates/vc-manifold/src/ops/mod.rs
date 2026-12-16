@@ -1,0 +1,157 @@
+//! Single shared execution engine backing both the `manifold` CLI and MCP server.
+//!
+//! All domain operations produce concise summaries (for chat/CLI humans) paired
+//! with typed `serde_json::Value` payloads (`structuredContent` / `--json`), plus
+//! actionable error hints so coding agents can self-correct on first retry.
+
+pub mod common;
+mod link;
+pub mod mask;
+mod run;
+pub mod synth;
+
+use std::path::PathBuf;
+use std::sync::OnceLock;
+
+use serde_json::Value;
+use vc_bridge::{SafetensorsLatentDecoder, SafetensorsSpecEncoder};
+use vc_link::{index_builtin_packs, LatentSymbolTable};
+
+use common::resolve_model_file;
+pub use mask::run_mask_server_stdio;
+
+#[derive(Clone, Debug, Default)]
+pub struct ManifoldConfig {
+    pub weights_path: Option<PathBuf>,
+    pub encoder_path: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug)]
+pub struct OpOutcome {
+    pub summary: String,
+    pub structured: Value,
+}
+
+#[derive(Clone, Debug)]
+pub struct OpError {
+    pub message: String,
+    pub hint: String,
+}
+
+impl OpError {
+    pub fn new(message: impl Into<String>, hint: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            hint: hint.into(),
+        }
+    }
+
+    pub fn format_agent(&self) -> String {
+        format!("{}\nHint: {}", self.message, self.hint)
+    }
+}
+
+impl std::fmt::Display for OpError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.format_agent())
+    }
+}
+
+impl std::error::Error for OpError {}
+
+pub struct ManifoldEngine {
+    weights_path: Option<PathBuf>,
+    encoder_path: Option<PathBuf>,
+    decoder_cache: OnceLock<std::result::Result<SafetensorsLatentDecoder, OpError>>,
+    encoder_cache: OnceLock<Option<SafetensorsSpecEncoder>>,
+    builtin_table_cache: OnceLock<LatentSymbolTable>,
+}
+
+impl ManifoldEngine {
+    #[allow(clippy::needless_pass_by_value)]
+    pub fn new(cfg: ManifoldConfig) -> Self {
+        let weights_path = resolve_model_file(
+            cfg.weights_path.as_deref(),
+            "MANIFOLD_WEIGHTS",
+            "models/decoder_v1.safetensors",
+        );
+        let encoder_path = resolve_model_file(
+            cfg.encoder_path.as_deref(),
+            "MANIFOLD_ENCODER",
+            "models/spec_encoder_v1.safetensors",
+        );
+        Self {
+            weights_path,
+            encoder_cache: OnceLock::new(),
+            decoder_cache: OnceLock::new(),
+            encoder_path,
+            builtin_table_cache: OnceLock::new(),
+        }
+    }
+
+    /// Single shared dispatcher called by BOTH `manifold` CLI and MCP `tools/call`.
+    #[allow(clippy::needless_pass_by_value)]
+    pub fn execute(&self, tool_name: &str, args: Value) -> Result<OpOutcome, OpError> {
+        let obj = args.as_object().ok_or_else(|| {
+            OpError::new(
+                format!("tool `{tool_name}` arguments must be a JSON object"),
+                "Pass a JSON object matching the tool's inputSchema.",
+            )
+        })?;
+        match tool_name {
+            "manifold_synth" => self.op_synth(obj),
+            "manifold_optimize" => run::op_optimize(obj),
+            "manifold_prove_equiv" => run::op_prove_equiv(obj),
+            "manifold_decompile" => run::op_decompile(obj),
+            "manifold_run" => run::op_run(obj),
+            "manifold_link" => self.op_link(obj),
+            "manifold_superopt" => self.op_superopt(obj),
+            "manifold_mask" => mask::op_mask(obj),
+            other => Err(OpError::new(
+                format!("unknown manifold tool `{other}`"),
+                "Call tools/list (or `manifold tools`) for available tools: manifold_synth, manifold_optimize, manifold_prove_equiv, manifold_decompile, manifold_run, manifold_link, manifold_superopt, manifold_mask.",
+            )),
+        }
+    }
+
+    pub(crate) fn load_decoder(&self) -> Result<&SafetensorsLatentDecoder, OpError> {
+        self.decoder_cache
+            .get_or_init(|| {
+                let p = self.weights_path.as_ref().ok_or_else(|| {
+                    OpError::new(
+                        "decoder checkpoint `models/decoder_v1.safetensors` not found",
+                        "Pass `--weights <path>` or set `MANIFOLD_WEIGHTS=/path/to/decoder_v1.safetensors`.",
+                    )
+                })?;
+                SafetensorsLatentDecoder::from_file(p).map_err(|e| {
+                    OpError::new(
+                        format!("failed to load decoder weights `{}`: {e:#}", p.display()),
+                        "Verify `--weights` / `MANIFOLD_WEIGHTS` points to a valid Safetensors decoder checkpoint.",
+                    )
+                })
+            })
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
+    pub(crate) fn load_encoder(&self) -> Option<&SafetensorsSpecEncoder> {
+        self.encoder_cache
+            .get_or_init(|| {
+                self.encoder_path
+                    .as_ref()
+                    .and_then(|p| SafetensorsSpecEncoder::from_file(p).ok())
+            })
+            .as_ref()
+    }
+
+    pub(crate) fn cached_builtin_table(&self) -> Option<&LatentSymbolTable> {
+        if self.builtin_table_cache.get().is_some() {
+            return self.builtin_table_cache.get();
+        }
+        let mut table = LatentSymbolTable::new();
+        if index_builtin_packs(&mut table, self.load_encoder()).is_ok() {
+            let _ = self.builtin_table_cache.set(table);
+        }
+        self.builtin_table_cache.get()
+    }
+}

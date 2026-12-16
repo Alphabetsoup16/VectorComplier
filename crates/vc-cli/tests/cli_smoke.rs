@@ -994,7 +994,7 @@ fn decompile_and_pure_rust_synth_with_cegis() {
     assert_eq!(summary["solved_cases"], true);
     assert_eq!(summary["formal_equivalent"], true);
     let expr = summary["decompiled"].as_str().unwrap_or("");
-    assert!(!expr.is_empty());
+    assert_ne!(expr, "");
 }
 
 #[test]

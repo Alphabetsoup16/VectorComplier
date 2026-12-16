@@ -202,7 +202,7 @@ impl TransformerBlock {
     }
 }
 
-/// Tanh-approximation GELU matching `mlx.nn.gelu_approx` / PyTorch `approximate="tanh"`.
+/// Tanh-approximation GELU matching `mlx.nn.gelu_approx` / `PyTorch` `approximate="tanh"`.
 #[inline]
 pub(crate) fn gelu_tanh(x: f32) -> f32 {
     const SQRT_2_OVER_PI: f32 = 0.797_884_6;
@@ -458,6 +458,16 @@ impl SafetensorsLatentDecoder {
     ) -> Result<Vec<(Vec<usize>, f32)>> {
         use std::collections::BTreeMap;
 
+        #[derive(Clone)]
+        struct Particle {
+            k_cache: Vec<Vec<Vec<f32>>>,
+            v_cache: Vec<Vec<Vec<f32>>>,
+            mask_state: StackMaskState,
+            prev_tok: usize,
+            tokens: Vec<usize>,
+            log_w: f32,
+        }
+
         ensure!(
             z.len() == self.cfg.z_dim,
             "expected z.len() == {}, got {}",
@@ -473,18 +483,9 @@ impl SafetensorsLatentDecoder {
             "num_params ({num_params}) exceeds model max_params ({})",
             self.cfg.max_params
         );
+
         let n = num_particles.max(1);
         let temp = temperature.max(1e-3);
-
-        #[derive(Clone)]
-        struct Particle {
-            k_cache: Vec<Vec<Vec<f32>>>,
-            v_cache: Vec<Vec<Vec<f32>>>,
-            mask_state: StackMaskState,
-            prev_tok: usize,
-            tokens: Vec<usize>,
-            log_w: f32,
-        }
 
         let mut base_k = vec![Vec::new(); self.cfg.n_layers];
         let mut base_v = vec![Vec::new(); self.cfg.n_layers];
@@ -679,7 +680,7 @@ mod tests {
         let mut pseudo_rand = |len: usize, scale: f32| -> Vec<f32> {
             let mut v = Vec::with_capacity(len);
             for _ in 0..len {
-                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
                 let u = ((seed >> 8) as f32) / ((1u32 << 24) as f32);
                 v.push((u * 2.0 - 1.0) * scale);
             }

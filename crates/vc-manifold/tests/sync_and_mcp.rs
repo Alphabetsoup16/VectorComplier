@@ -5,6 +5,7 @@ use std::process::{ChildStdin, ChildStdout, Command, Stdio};
 use serde_json::{json, Value};
 use vc_manifold::{tool_catalog, CLI_SUBCOMMANDS};
 
+#[allow(clippy::expect_used, clippy::needless_pass_by_value)]
 fn send_rpc(stdin: &mut ChildStdin, stdout: &mut BufReader<ChildStdout>, req: Value) -> Value {
     writeln!(stdin, "{req}").expect("write req");
     stdin.flush().expect("flush");
@@ -33,7 +34,7 @@ fn cli_and_mcp_catalog_stay_in_strict_sync() {
             tool.name
         );
         assert_eq!(tool.cli_subcommand, CLI_SUBCOMMANDS[idx]);
-        assert!(!tool.description.trim().is_empty());
+        assert!(!tool.description.trim().is_empty(), "empty description");
         assert_eq!(tool.input_schema["type"], "object");
         assert_eq!(tool.input_schema["additionalProperties"], false);
         assert_eq!(tool.output_schema["type"], "object");
@@ -282,10 +283,13 @@ fn mcp_stdio_lifecycle_tools_resources_prompts_and_cli_parity() {
         }),
     );
     assert_eq!(run_tr["result"]["isError"], false);
-    assert!(!run_tr["result"]["structuredContent"]["trace"]
-        .as_array()
-        .unwrap()
-        .is_empty());
+    assert!(
+        !run_tr["result"]["structuredContent"]["trace"]
+            .as_array()
+            .unwrap()
+            .is_empty(),
+        "trace should be non-empty"
+    );
 
     // 7c. manifold_superopt on bloated Wasm + Z3 proof + CLI parity
     let bloated_wasm_path = std::env::temp_dir().join("manifold_sync_bloated.wasm");
@@ -415,10 +419,13 @@ fn mcp_stdio_lifecycle_tools_resources_prompts_and_cli_parity() {
         }),
     );
     assert_eq!(mine_mcp["result"]["isError"], false);
-    assert!(!mine_mcp["result"]["structuredContent"]["mined"]
-        .as_array()
-        .unwrap()
-        .is_empty());
+    assert!(
+        !mine_mcp["result"]["structuredContent"]["mined"]
+            .as_array()
+            .unwrap()
+            .is_empty(),
+        "mined should be non-empty"
+    );
 
     // 8. Reject unexpected parameter with actionable `isError: true` recovery message
     let bad = send_rpc(
@@ -507,7 +514,7 @@ fn manifold_mask_server_ndjson_valid_rollout() {
             break;
         }
         let valid = resp["valid_token_ids"].as_array().unwrap();
-        assert!(!valid.is_empty());
+        assert!(!valid.is_empty(), "valid_token_ids should be non-empty");
         prefix.push(valid[0].as_u64().unwrap() as usize);
     }
 
@@ -528,8 +535,11 @@ fn manifold_mask_server_ndjson_valid_rollout() {
     );
     assert_eq!(compact_i64["ok"], true);
     assert_eq!(compact_i64["finished"], true);
-    assert!(compact_i64["json_schema"]["json_schema"]["strict"] == true);
-    assert!(compact_i64["module"]["func"]["sig"]["results"] == json!(["i64"]));
+    assert_eq!(compact_i64["json_schema"]["json_schema"]["strict"], true);
+    assert_eq!(
+        compact_i64["module"]["func"]["sig"]["results"],
+        json!(["i64"])
+    );
 
     drop(stdin);
     let status = child.wait().expect("wait mask-server");

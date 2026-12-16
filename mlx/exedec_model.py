@@ -6,15 +6,12 @@ Predicts both:
    intermediate stack-top trace `s1` and target `y`, leveraging `target - s1` and `target ^ s1`
    trace features so composite programs compose cleanly as `[P1_body..., P_rest_body..., return]`.
 """
-from __future__ import annotations
 
-import math
-from typing import Any
+from __future__ import annotations
 
 import mlx.core as mx
 import mlx.nn as nn
 import numpy as np
-
 from model import TransformerBlock, _flatten_params, _scalar_features, gelu_tanh
 from vocab import (
     BOS_ID,
@@ -191,10 +188,10 @@ class TraceStateEncoder(nn.Module):
 
     def __call__(
         self,
-        trace_feats: mx.array,   # [B, K, TRACE_FEAT_DIM]
-        trace_mask: mx.array,    # [B, K]
-        num_params: mx.array,    # [B]
-        init_depth: mx.array,    # [B] in {0, 1}
+        trace_feats: mx.array,  # [B, K, TRACE_FEAT_DIM]
+        trace_mask: mx.array,  # [B, K]
+        num_params: mx.array,  # [B]
+        init_depth: mx.array,  # [B] in {0, 1}
     ) -> mx.array:
         h = gelu_tanh(self.pair_fc1(trace_feats))
         h = gelu_tanh(self.pair_fc2(h))
@@ -263,14 +260,14 @@ class ExeDecPolicy(nn.Module):
 
     def forward_from_z(
         self,
-        z: mx.array,            # [B, z_dim]
-        num_params: mx.array,   # [B]
-        init_depth: mx.array,   # [B]
-        input_tokens: mx.array, # [B, L]
+        z: mx.array,  # [B, z_dim]
+        num_params: mx.array,  # [B]
+        init_depth: mx.array,  # [B]
+        input_tokens: mx.array,  # [B, L]
     ) -> mx.array:
-        z_tok = self.z_ln(
-            self.z_proj(z) + self.param_emb(num_params) + self.depth_emb(init_depth)
-        )[:, None, :]
+        z_tok = self.z_ln(self.z_proj(z) + self.param_emb(num_params) + self.depth_emb(init_depth))[
+            :, None, :
+        ]
         tok_e = self.tok_emb(input_tokens)
         seq = mx.concatenate([z_tok, tok_e], axis=1)
         T = seq.shape[1]

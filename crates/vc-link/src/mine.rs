@@ -344,13 +344,11 @@ pub fn mine_verified_library(
         };
         let mut ok_exec = true;
         for args in &probes {
-            match compiled.invoke_i32_return(&name, args, lim) {
-                Ok(out) => probe_outputs.push(out),
-                Err(_) => {
-                    ok_exec = false;
-                    break;
-                }
-            }
+            let Ok(out) = compiled.invoke_i32_return(&name, args, lim) else {
+                ok_exec = false;
+                break;
+            };
+            probe_outputs.push(out);
         }
         if !ok_exec {
             continue;

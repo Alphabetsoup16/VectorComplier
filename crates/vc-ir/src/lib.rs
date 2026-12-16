@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-//! VectorCompiler intermediate representation (Program IR).
+//! `VectorCompiler` intermediate representation (Program IR).
 //!
 //! **v2:** single exported function, Wasm-aligned types including floats, structured control flow.
 

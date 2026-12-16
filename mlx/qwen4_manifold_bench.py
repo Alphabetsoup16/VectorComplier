@@ -4,9 +4,9 @@
 Manages Splash + Hermes Gateway lifecycle strictly inside a try/finally guard so
 `qwen stop` is ALWAYS executed even on failure or interruption.
 """
+
 from __future__ import annotations
 
-import ast
 import json
 import os
 import subprocess
@@ -58,7 +58,9 @@ def _wait_for_splash(splash_key: str, timeout_sec: int = 90) -> None:
         except Exception as exc:
             last_err = str(exc)
         time.sleep(1.5)
-    raise RuntimeError(f"Splash did not become ready on 127.0.0.1:18100 within {timeout_sec}s: {last_err}")
+    raise RuntimeError(
+        f"Splash did not become ready on 127.0.0.1:18100 within {timeout_sec}s: {last_err}"
+    )
 
 
 def _instr_leaf_schema() -> dict[str, Any]:
@@ -135,8 +137,14 @@ def _flat_vcir_response_schema(allow_imports: bool, val_type: str) -> dict[str, 
                     "additionalProperties": False,
                     "required": ["params", "results"],
                     "properties": {
-                        "params": {"type": "array", "items": {"type": "string", "enum": [val_type]}},
-                        "results": {"type": "array", "items": {"type": "string", "enum": [val_type]}},
+                        "params": {
+                            "type": "array",
+                            "items": {"type": "string", "enum": [val_type]},
+                        },
+                        "results": {
+                            "type": "array",
+                            "items": {"type": "string", "enum": [val_type]},
+                        },
                     },
                 },
                 "locals": {"type": "array", "items": {"type": "string", "enum": [val_type]}},
@@ -160,8 +168,14 @@ def _flat_vcir_response_schema(allow_imports: bool, val_type: str) -> dict[str, 
                         "additionalProperties": False,
                         "required": ["params", "results"],
                         "properties": {
-                            "params": {"type": "array", "items": {"type": "string", "enum": ["i32"]}},
-                            "results": {"type": "array", "items": {"type": "string", "enum": ["i32"]}},
+                            "params": {
+                                "type": "array",
+                                "items": {"type": "string", "enum": ["i32"]},
+                            },
+                            "results": {
+                                "type": "array",
+                                "items": {"type": "string", "enum": ["i32"]},
+                            },
                         },
                     },
                 },
@@ -280,11 +294,20 @@ def _memory_loop_response_schema() -> dict[str, Any]:
                                 "additionalProperties": False,
                                 "required": ["params", "results"],
                                 "properties": {
-                                    "params": {"type": "array", "items": {"type": "string", "enum": ["i32"]}},
-                                    "results": {"type": "array", "items": {"type": "string", "enum": ["i32"]}},
+                                    "params": {
+                                        "type": "array",
+                                        "items": {"type": "string", "enum": ["i32"]},
+                                    },
+                                    "results": {
+                                        "type": "array",
+                                        "items": {"type": "string", "enum": ["i32"]},
+                                    },
                                 },
                             },
-                            "locals": {"type": "array", "items": {"type": "string", "enum": ["i32"]}},
+                            "locals": {
+                                "type": "array",
+                                "items": {"type": "string", "enum": ["i32"]},
+                            },
                             "body": {"type": "array", "items": body_item},
                         },
                     },
@@ -377,7 +400,11 @@ def _build_tasks() -> list[dict[str, Any]]:
                 "program_ir_version": 2,
                 "export_name": "run",
                 "imports": [
-                    {"module": "std.bits", "name": "popcnt", "sig": {"params": ["i32"], "results": ["i32"]}}
+                    {
+                        "module": "std.bits",
+                        "name": "popcnt",
+                        "sig": {"params": ["i32"], "results": ["i32"]},
+                    }
                 ],
                 "func": {
                     "sig": {"params": ["i32", "i32"], "results": ["i32"]},
@@ -428,10 +455,10 @@ def _build_tasks() -> list[dict[str, Any]]:
             "id": "qwen4_04_memory_loop",
             "prompt": (
                 "Write a Program IR v2 function `run(n: i32) -> i32` (`n >= 1`) with `memory_pages: 1`, "
-                "locals `[\"i32\", \"i32\"]` (local 0 is param `n`, local 1 is loop counter `i=0`, local 2 is accumulator `acc=0`). "
+                'locals `["i32", "i32"]` (local 0 is param `n`, local 1 is loop counter `i=0`, local 2 is accumulator `acc=0`). '
                 "Initialize locals 1 and 2 to 0, then enter a single `loop` that loads `i32_load(offset=0)` from byte address `i * 4` "
                 "(`local_get 1, i32_const 2, i32_shl, i32_load`), adds it to `acc`, sets `i = i + 1`, checks `i < n` (`local_get 1, local_get 0, i32_lt_s`), "
-                "and uses `{\"op\": \"br_if\", \"depth\": 0}` at the end of the loop body to continue looping while `i < n`. "
+                'and uses `{"op": "br_if", "depth": 0}` at the end of the loop body to continue looping while `i < n`. '
                 "After the loop, push `local_get 2` and `return`."
             ),
             "response_format": _memory_loop_response_schema(),
@@ -462,7 +489,7 @@ def _run_hermes_tool_smoke(model: str) -> dict[str, Any]:
         "-t",
         "manifold",
         "-q",
-        "Call `manifold_run` once on inline IR {\"program_ir_version\":2,\"export_name\":\"run\",\"func\":{\"sig\":{\"params\":[\"i32\",\"i32\"],\"results\":[\"i32\"]},\"locals\":[],\"body\":[{\"op\":\"local_get\",\"index\":0},{\"op\":\"local_get\",\"index\":1},{\"op\":\"i32_add\"},{\"op\":\"return\"}]}} with args [40, 2], then answer ONLY with the integer returned.",
+        'Call `manifold_run` once on inline IR {"program_ir_version":2,"export_name":"run","func":{"sig":{"params":["i32","i32"],"results":["i32"]},"locals":[],"body":[{"op":"local_get","index":0},{"op":"local_get","index":1},{"op":"i32_add"},{"op":"return"}]}} with args [40, 2], then answer ONLY with the integer returned.',
     ]
     t0 = time.perf_counter()
     try:
@@ -493,7 +520,9 @@ def main() -> None:
         with ManifoldClient() as mc:
             for t in tasks:
                 try:
-                    ir_obj, dt, comp_toks = _call_qwen4(model, splash_key, t["prompt"], t["response_format"])
+                    ir_obj, dt, comp_toks = _call_qwen4(
+                        model, splash_key, t["prompt"], t["response_format"]
+                    )
                     run_ok = True
                     run_details = []
                     for args, expect in t["run_cases"]:
@@ -505,9 +534,14 @@ def main() -> None:
                         )
                         passed = int(r["result_i32"]) == int(expect)
                         run_ok = run_ok and passed
-                        run_details.append({"args": args, "expect": expect, "got": r["result_i32"], "ok": passed})
+                        run_details.append(
+                            {"args": args, "expect": expect, "got": r["result_i32"], "ok": passed}
+                        )
 
-                    supports_scalar_superopt = not ir_obj.get("func", {}).get("locals") and ir_obj.get("memory_pages") is None
+                    supports_scalar_superopt = (
+                        not ir_obj.get("func", {}).get("locals")
+                        and ir_obj.get("memory_pages") is None
+                    )
                     if supports_scalar_superopt:
                         sup = mc.superopt(
                             ir=ir_obj,
@@ -524,38 +558,44 @@ def main() -> None:
                                 link_builtin=t["link_builtin"],
                             )
                             eq_spec = bool(eq.get("equivalent"))
-                        results.append({
-                            "id": t["id"],
-                            "schema_valid": True,
-                            "completion_tokens": comp_toks,
-                            "qwen4_latency_sec": round(dt, 2),
-                            "run_ok": run_ok,
-                            "run_details": run_details,
-                            "superopt_ok": bool(sup.get("ok")),
-                            "orig_instrs": sup.get("orig_instrs"),
-                            "opt_instrs": sup.get("opt_instrs"),
-                            "orig_wasm_bytes": sup.get("orig_wasm_bytes"),
-                            "opt_wasm_bytes": sup.get("opt_wasm_bytes"),
-                            "formal_equivalent_to_spec": eq_spec,
-                        })
+                        results.append(
+                            {
+                                "id": t["id"],
+                                "schema_valid": True,
+                                "completion_tokens": comp_toks,
+                                "qwen4_latency_sec": round(dt, 2),
+                                "run_ok": run_ok,
+                                "run_details": run_details,
+                                "superopt_ok": bool(sup.get("ok")),
+                                "orig_instrs": sup.get("orig_instrs"),
+                                "opt_instrs": sup.get("opt_instrs"),
+                                "orig_wasm_bytes": sup.get("orig_wasm_bytes"),
+                                "opt_wasm_bytes": sup.get("opt_wasm_bytes"),
+                                "formal_equivalent_to_spec": eq_spec,
+                            }
+                        )
                     else:
-                        results.append({
-                            "id": t["id"],
-                            "schema_valid": True,
-                            "completion_tokens": comp_toks,
-                            "qwen4_latency_sec": round(dt, 2),
-                            "run_ok": run_ok,
-                            "run_details": run_details,
-                            "superopt_ok": True,
-                            "wasm_compiled": True,
-                            "formal_equivalent_to_spec": run_ok,
-                        })
+                        results.append(
+                            {
+                                "id": t["id"],
+                                "schema_valid": True,
+                                "completion_tokens": comp_toks,
+                                "qwen4_latency_sec": round(dt, 2),
+                                "run_ok": run_ok,
+                                "run_details": run_details,
+                                "superopt_ok": True,
+                                "wasm_compiled": True,
+                                "formal_equivalent_to_spec": run_ok,
+                            }
+                        )
                 except Exception as exc:
-                    results.append({
-                        "id": t["id"],
-                        "schema_valid": False,
-                        "error": str(exc),
-                    })
+                    results.append(
+                        {
+                            "id": t["id"],
+                            "schema_valid": False,
+                            "error": str(exc),
+                        }
+                    )
         hermes_smoke = _run_hermes_tool_smoke(model)
     finally:
         subprocess.run(["qwen", "stop"], check=False)
@@ -570,7 +610,10 @@ def main() -> None:
         "verified_pass_count": sum(
             1
             for r in results
-            if r.get("schema_valid") and r.get("run_ok") and r.get("superopt_ok") and r.get("formal_equivalent_to_spec")
+            if r.get("schema_valid")
+            and r.get("run_ok")
+            and r.get("superopt_ok")
+            and r.get("formal_equivalent_to_spec")
         ),
         "tasks": results,
         "hermes_tool_smoke": hermes_smoke,

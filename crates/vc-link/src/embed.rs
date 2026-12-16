@@ -155,14 +155,12 @@ fn fallback_behavioral_projection(arity: usize, probes: &[Vec<i32>], outputs: &[
     let mut z = vec![0.0f32; EMBEDDING_DIM];
     z[arity % 8] += 1.0;
     for (idx, (args, &y)) in probes.iter().zip(outputs.iter()).enumerate() {
-        let sign = if y > 0 {
-            1.0
-        } else if y < 0 {
-            -1.0
-        } else {
-            0.0
+        let sign = match y.cmp(&0) {
+            std::cmp::Ordering::Greater => 1.0,
+            std::cmp::Ordering::Less => -1.0,
+            std::cmp::Ordering::Equal => 0.0,
         };
-        let mag = (((y as i64).abs() as f64).ln_1p() / 22.0) as f32;
+        let mag = ((i64::from(y).abs() as f64).ln_1p() / 22.0) as f32;
         let base = (idx * 15) % (EMBEDDING_DIM - 16);
         z[base] += sign;
         z[base + 1] += mag;
@@ -185,7 +183,7 @@ fn fallback_behavioral_projection(arity: usize, probes: &[Vec<i32>], outputs: &[
 fn fnv1a_64(bytes: &[u8]) -> u64 {
     let mut h = 0xcbf2_9ce4_8422_2325u64;
     for &b in bytes {
-        h ^= b as u64;
+        h ^= u64::from(b);
         h = h.wrapping_mul(0x0000_0100_0000_01b3);
     }
     h

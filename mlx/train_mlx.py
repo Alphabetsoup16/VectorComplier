@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Train SpecEncoder + LatentProgramTransformer jointly on Apple Silicon MLX."""
+
 from __future__ import annotations
 
 import argparse
@@ -12,7 +13,6 @@ import mlx.core as mx
 import mlx.nn as nn
 import mlx.optimizers as optim
 import numpy as np
-
 from model import (
     MAX_SEQ_LEN,
     MAX_SPEC_PAIRS,
@@ -121,7 +121,9 @@ def export_benchmark_z_fixtures(encoder: SpecEncoder, root: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dataset", type=Path, default=Path(__file__).resolve().parent / "data" / "dataset_v1.json")
+    parser.add_argument(
+        "--dataset", type=Path, default=Path(__file__).resolve().parent / "data" / "dataset_v1.json"
+    )
     parser.add_argument("--epochs", type=int, default=90)
     parser.add_argument("--batch-size", type=int, default=128)
     parser.add_argument("--lr", type=float, default=2.5e-3)
@@ -136,14 +138,18 @@ def main() -> None:
     probe_inputs = raw["probe_inputs"]
     train_items = prepare_tensors([r for r in raw["rows"] if r["split"] == "train"], probe_inputs)
     val_items = prepare_tensors([r for r in raw["rows"] if r["split"] == "val"], probe_inputs)
-    print(f"Loaded dataset: train={len(train_items)}, val={len(val_items)}, device={mx.default_device()}")
+    print(
+        f"Loaded dataset: train={len(train_items)}, val={len(val_items)}, device={mx.default_device()}"
+    )
 
     encoder = SpecEncoder()
     ir_encoder = IREncoder()
     decoder = LatentProgramTransformer()
 
     class JointModel(nn.Module):
-        def __init__(self, enc: SpecEncoder, ir_enc: IREncoder, dec: LatentProgramTransformer) -> None:
+        def __init__(
+            self, enc: SpecEncoder, ir_enc: IREncoder, dec: LatentProgramTransformer
+        ) -> None:
             super().__init__()
             self.enc = enc
             self.ir_enc = ir_enc
@@ -151,7 +157,15 @@ def main() -> None:
 
     bundle = JointModel(encoder, ir_encoder, decoder)
 
-    def loss_fn(model_bundle: JointModel, pf: mx.array, pm: mx.array, nps: mx.array, inp: mx.array, tgt: mx.array, noise_std: float) -> mx.array:
+    def loss_fn(
+        model_bundle: JointModel,
+        pf: mx.array,
+        pm: mx.array,
+        nps: mx.array,
+        inp: mx.array,
+        tgt: mx.array,
+        noise_std: float,
+    ) -> mx.array:
         valid = (tgt != PAD_ID).astype(mx.float32)
         denom = mx.maximum(valid.sum(), 1.0)
 
@@ -165,7 +179,9 @@ def main() -> None:
         z_spec = model_bundle.enc(pf, pm, nps)
         z_spec_noisy = z_spec + (0.04 * mx.random.normal(z_spec.shape))
         logits_spec = model_bundle.dec.forward_logits(z_spec_noisy, nps, inp)
-        ce_spec = (nn.losses.cross_entropy(logits_spec, tgt, reduction="none") * valid).sum() / denom
+        ce_spec = (
+            nn.losses.cross_entropy(logits_spec, tgt, reduction="none") * valid
+        ).sum() / denom
         align = mx.mean((z_spec - mx.stop_gradient(z_prog)) ** 2)
 
         return ce_ae + 1.25 * ce_spec + 1.0 * align
@@ -226,7 +242,9 @@ def main() -> None:
     best_enc.load_weights(list(weights.items()))
     mx.eval(best_enc.parameters())
     export_benchmark_z_fixtures(best_enc, root)
-    print(f"Saved {dec_path} ({dec_path.stat().st_size / 1024:.1f} KiB) & {enc_path} (best val_seq_acc={best_val_acc:.3f})")
+    print(
+        f"Saved {dec_path} ({dec_path.stat().st_size / 1024:.1f} KiB) & {enc_path} (best val_seq_acc={best_val_acc:.3f})"
+    )
 
 
 if __name__ == "__main__":

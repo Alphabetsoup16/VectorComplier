@@ -7,6 +7,7 @@
 4. Rust `egg` Wasm superoptimization benchmark with formal Z3 equivalence proofs.
 5. Held-out unseen test-split evaluation on `dataset_v2.json`.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -18,7 +19,6 @@ from pathlib import Path
 
 import mlx.core as mx
 import numpy as np
-
 from cegis import neural_cegis
 from eval_mlx import evaluate_heldout_test_split, verify_mlx_rust_parity
 from latent_search import cem_latent_search, encode_initial_z
@@ -27,8 +27,29 @@ from oracle_client import OracleClient, find_vectorc_binary, repo_root
 from vocab import decode_tokens_to_names
 
 EDGE_I32_VALUES = [
-    0, 1, -1, 2, -2, 3, 4, 7, 8, 15, 16, 31, 32, 42, -42,
-    255, -256, 1024, -1024, (1 << 30), -(1 << 30), 2147483647, -2147483648,
+    0,
+    1,
+    -1,
+    2,
+    -2,
+    3,
+    4,
+    7,
+    8,
+    15,
+    16,
+    31,
+    32,
+    42,
+    -42,
+    255,
+    -256,
+    1024,
+    -1024,
+    (1 << 30),
+    -(1 << 30),
+    2147483647,
+    -2147483648,
 ]
 
 
@@ -72,11 +93,18 @@ def ensure_holdout_suite(root: Path, suite: dict, oracle: OracleClient, *, count
         ins = build_holdout_inputs(np_, count, seed=10_000 + idx * 17)
         res = oracle.eval_ir(spec_mod, inputs=ins, fuel=100_000)
         if not res.get("ok"):
-            raise RuntimeError(f"failed to evaluate canonical reference for {task['task_id']}: {res}")
+            raise RuntimeError(
+                f"failed to evaluate canonical reference for {task['task_id']}: {res}"
+            )
         out_tasks[task["task_id"]] = [
             {"args": a, "expect_i32": int(y)} for a, y in zip(ins, res["outputs"])
         ]
-    payload = {"schema_version": 1, "suite_id": suite["suite_id"], "cases_per_task": count, "tasks": out_tasks}
+    payload = {
+        "schema_version": 1,
+        "suite_id": suite["suite_id"],
+        "cases_per_task": count,
+        "tasks": out_tasks,
+    }
     holdout_path.parent.mkdir(parents=True, exist_ok=True)
     holdout_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     return payload
@@ -181,7 +209,11 @@ def benchmark_superopt(root: Path, oracle: OracleClient) -> list[dict]:
             mod = {
                 "program_ir_version": 2,
                 "export_name": "run",
-                "func": {"sig": {"params": ["i32"] * np_, "results": ["i32"]}, "locals": [], "body": body},
+                "func": {
+                    "sig": {"params": ["i32"] * np_, "results": ["i32"]},
+                    "locals": [],
+                    "body": body,
+                },
             }
             in_path = Path(td) / f"{name}_in.vcir"
             out_path = Path(td) / f"{name}_opt.vcir"
@@ -197,7 +229,15 @@ def benchmark_superopt(root: Path, oracle: OracleClient) -> list[dict]:
             opt_json = json.loads(opt_proc.stdout)
 
             eq_proc = subprocess.run(
-                [*vec_bin, "equiv", "--spec-ir", str(in_path), "--cand-ir", str(out_path), "--json"],
+                [
+                    *vec_bin,
+                    "equiv",
+                    "--spec-ir",
+                    str(in_path),
+                    "--cand-ir",
+                    str(out_path),
+                    "--json",
+                ],
                 cwd=root,
                 check=True,
                 capture_output=True,
@@ -221,7 +261,9 @@ def benchmark_superopt(root: Path, oracle: OracleClient) -> list[dict]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dataset", type=Path, default=Path(__file__).resolve().parent / "data" / "dataset_v2.json")
+    parser.add_argument(
+        "--dataset", type=Path, default=Path(__file__).resolve().parent / "data" / "dataset_v2.json"
+    )
     parser.add_argument("--out", type=Path, default=None)
     args = parser.parse_args()
 
@@ -232,7 +274,9 @@ def main() -> None:
     decoder = load_decoder_safetensors(str(root / "models" / "decoder_v1.safetensors"))
     encoder = load_encoder_safetensors(str(root / "models" / "spec_encoder_v1.safetensors"))
 
-    suite = json.loads((root / "benchmarks" / "vectorbench_v2" / "suite.json").read_text(encoding="utf-8"))
+    suite = json.loads(
+        (root / "benchmarks" / "vectorbench_v2" / "suite.json").read_text(encoding="utf-8")
+    )
 
     naive_tasks = []
     cegis_tasks = []
@@ -252,7 +296,9 @@ def main() -> None:
                 f"| equiv={row['equivalent']} ({row['solver']})"
             )
 
-        print("3/5 Comparing Naive CEM (public only) vs Neural CEGIS on VectorBench v2 (16 tasks)...")
+        print(
+            "3/5 Comparing Naive CEM (public only) vs Neural CEGIS on VectorBench v2 (16 tasks)..."
+        )
         fixture_map = {
             "add_i32": "z_add.json",
             "mul_i32": "z_mul.json",
@@ -284,7 +330,9 @@ def main() -> None:
                 seed=idx + 100,
             )
             naive_lat.append((time.perf_counter() - t0) * 1000.0)
-            n_hold = oracle.eval_tokens_batch([{"num_params": np_, "tokens": nsr.tokens, "cases": holdout_cases}])[0]
+            n_hold = oracle.eval_tokens_batch(
+                [{"num_params": np_, "tokens": nsr.tokens, "cases": holdout_cases}]
+            )[0]
             n_eq = oracle.check_equiv(np_, nsr.tokens, spec_mod, solver="auto")
             naive_tasks.append(
                 {
@@ -337,7 +385,10 @@ def main() -> None:
             if csr.equivalent and tid in fixture_map:
                 fix_path = root / "benchmarks" / "fixtures" / fixture_map[tid]
                 fix_path.write_text(
-                    json.dumps({"num_params": np_, "z": [round(float(x), 6) for x in csr.z]}, indent=2) + "\n",
+                    json.dumps(
+                        {"num_params": np_, "z": [round(float(x), 6) for x in csr.z]}, indent=2
+                    )
+                    + "\n",
                     encoding="utf-8",
                 )
 
@@ -365,7 +416,9 @@ def main() -> None:
             "naive_cem_public_only": {
                 "public_solved": sum(1 for t in naive_tasks if t["public_pass"]),
                 "holdout_solved": sum(1 for t in naive_tasks if t["holdout_pass"]),
-                "mean_holdout_rate": round(sum(t["holdout_rate"] for t in naive_tasks) / n_tasks, 4),
+                "mean_holdout_rate": round(
+                    sum(t["holdout_rate"] for t in naive_tasks) / n_tasks, 4
+                ),
                 "formal_equivalent": sum(1 for t in naive_tasks if t["equivalent"]),
                 "median_latency_ms": round(float(np.median(naive_lat)), 2),
                 "tasks": naive_tasks,
@@ -373,7 +426,9 @@ def main() -> None:
             "neural_cegis_egraph": {
                 "public_solved": sum(1 for t in cegis_tasks if t["public_pass"]),
                 "holdout_solved": sum(1 for t in cegis_tasks if t["holdout_pass"]),
-                "mean_holdout_rate": round(sum(t["holdout_rate"] for t in cegis_tasks) / n_tasks, 4),
+                "mean_holdout_rate": round(
+                    sum(t["holdout_rate"] for t in cegis_tasks) / n_tasks, 4
+                ),
                 "formal_equivalent": sum(1 for t in cegis_tasks if t["equivalent"]),
                 "median_latency_ms": round(float(np.median(cegis_lat)), 2),
                 "tasks": cegis_tasks,

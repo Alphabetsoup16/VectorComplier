@@ -875,7 +875,7 @@ mod tests {
                     .enumerate()
                     .filter_map(|(i, ok)| ok.then_some(i))
                     .collect();
-                assert!(!choices.is_empty());
+                assert_ne!(choices, [] as [usize; 0]);
                 let pick = choices[(next_u64() as usize) % choices.len()];
                 toks.push(pick);
                 st.step(pick).unwrap();

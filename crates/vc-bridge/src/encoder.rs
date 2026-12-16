@@ -1,4 +1,4 @@
-//! Pure-Rust specification encoder (`spec_encoder_v1` DeepSets & `spec_encoder_v2` Set-Transformer).
+//! Pure-Rust specification encoder (`spec_encoder_v1` `DeepSets` & `spec_encoder_v2` Set-Transformer).
 //!
 //! Mirrors `SpecEncoder` / `SpecEncoderV2` in `mlx/model.py` 1:1 so zero-Python
 //! `vectorc synth` starts latent search directly from the learned basin.
@@ -18,16 +18,14 @@ const HIDDEN: usize = 256;
 const V2_HEADS: usize = 4;
 
 fn scalar_features(v: i32) -> [f32; 11] {
-    let sign: f32 = if v > 0 {
-        1.0
-    } else if v < 0 {
-        -1.0
-    } else {
-        0.0
+    let sign: f32 = match v.cmp(&0) {
+        std::cmp::Ordering::Greater => 1.0,
+        std::cmp::Ordering::Less => -1.0,
+        std::cmp::Ordering::Equal => 0.0,
     };
-    let abs_f = (v as i64).abs() as f64;
-    let slog = (sign as f64 * abs_f.ln_1p() / 22.0) as f32;
-    let small = ((v as f64) / 50.0).clamp(-2.0, 2.0) as f32;
+    let abs_f = i64::from(v).abs() as f64;
+    let slog = (f64::from(sign) * abs_f.ln_1p() / 22.0) as f32;
+    let small = (f64::from(v) / 50.0).clamp(-2.0, 2.0) as f32;
     let mut out = [sign, slog, small, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
     for b in 0..8 {
         out[3 + b] = ((v >> b) & 1) as f32;
@@ -184,7 +182,7 @@ enum EncoderImpl {
     },
 }
 
-/// Zero-FFI `.safetensors` SpecEncoder mapping I/O examples -> `z in R^256`.
+/// Zero-FFI `.safetensors` `SpecEncoder` mapping I/O examples -> `z in R^256`.
 #[derive(Clone, Debug)]
 pub struct SafetensorsSpecEncoder {
     z_dim: usize,
@@ -199,10 +197,7 @@ impl SafetensorsSpecEncoder {
 
     pub fn from_safetensors(st: &SafeTensors) -> Result<Self> {
         let meta = st.metadata();
-        let arch = meta
-            .get("arch")
-            .map(String::as_str)
-            .unwrap_or("spec_encoder_v1");
+        let arch = meta.get("arch").map_or("spec_encoder_v1", String::as_str);
         let z_dim = meta
             .get("z_dim")
             .and_then(|s| s.parse::<usize>().ok())

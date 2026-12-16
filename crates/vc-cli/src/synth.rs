@@ -6,15 +6,17 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{bail, Context, Result};
 use clap::Args;
-use vc_bridge::{SafetensorsLatentDecoder, SafetensorsSpecEncoder, EMBEDDING_DIM};
+use vc_bridge::{SafetensorsLatentDecoder, SafetensorsSpecEncoder};
 use vc_ir::decompile::{decompile_module, DecompileLang};
 use vc_ir::tokens::decode_tokens;
 use vc_ir::Module;
 use vc_link::{synthesize_linked, SynthLinkedConfig};
+use vc_manifold::ops::common::{parse_inline_io as parse_manifold_io, CasePair};
+use vc_manifold::ops::synth::{cem_search, score_pure_tokens};
 use vc_refine::{canonicalize_module, EGraphConfig};
-use vc_smt::{check_equivalence_with_host, CompiledI32Ir, SolverBackend};
+use vc_smt::{check_equivalence_with_host, SolverBackend};
 use vc_verify::{CompiledModule, Limits, WasmPolicy};
 
 use crate::link::load_link_context;
@@ -35,7 +37,7 @@ pub struct SynthArgs {
     /// Safetensors decoder checkpoint path.
     #[arg(long, default_value = "models/decoder_v1.safetensors")]
     pub weights: PathBuf,
-    /// Optional Safetensors SpecEncoder checkpoint (auto-loaded if present for fast 1-shot prior).
+    /// Optional Safetensors `SpecEncoder` checkpoint (auto-loaded if present for fast 1-shot prior).
     #[arg(long, default_value = "models/spec_encoder_v1.safetensors")]
     pub encoder: PathBuf,
     /// Optional reference `.vcir` to enable formal CEGIS equivalence checking (`vc-smt`).
@@ -78,236 +80,27 @@ pub struct SynthArgs {
 
 /// Parse inline `--io "1,2->3; 40,2->42; -1,1->0"` or zero-arg `"->42"`.
 pub fn parse_inline_io(raw: &str) -> Result<Vec<BenchCase>> {
-    let mut cases = Vec::new();
-    for entry in raw.split(';').map(str::trim).filter(|s| !s.is_empty()) {
-        let (lhs, rhs) = entry
-            .split_once("->")
-            .with_context(|| format!("expected `<args>-><expect_i32>` in `--io` item `{entry}`"))?;
-        let expect_i32 = rhs
-            .trim()
-            .parse::<i32>()
-            .with_context(|| format!("invalid i32 expectation in `{entry}`"))?;
-        let lhs_trim = lhs.trim();
-        let args = if lhs_trim.is_empty() || lhs_trim == "()" {
-            Vec::new()
-        } else {
-            lhs_trim
-                .split(',')
-                .map(|tok| {
-                    tok.trim()
-                        .parse::<i32>()
-                        .with_context(|| format!("invalid i32 arg `{tok}` in `{entry}`"))
-                })
-                .collect::<Result<Vec<i32>>>()?
-        };
-        cases.push(BenchCase { args, expect_i32 });
-    }
-    ensure!(
-        !cases.is_empty(),
-        "--io must contain at least one `args->expect` case"
-    );
-    let arity = cases[0].args.len();
-    for (i, c) in cases.iter().enumerate() {
-        ensure!(
-            c.args.len() == arity,
-            "--io case {i} has {} args, expected {arity}",
-            c.args.len()
-        );
-    }
-    Ok(cases)
+    let pairs = parse_manifold_io(raw).map_err(|e| anyhow::anyhow!("{e}"))?;
+    Ok(pairs
+        .into_iter()
+        .map(|p| BenchCase {
+            args: p.args,
+            expect_i32: p.expect_i32,
+        })
+        .collect())
 }
 
-#[derive(Clone, Copy)]
-struct SplitMix64(u64);
-
-impl SplitMix64 {
-    fn next_u64(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-
-    fn next_normal_pair(&mut self) -> (f32, f32) {
-        let u1 = (((self.next_u64() >> 11) as f64 + 0.5) / ((1u64 << 53) as f64)).max(1e-12);
-        let u2 = ((self.next_u64() >> 11) as f64) / ((1u64 << 53) as f64);
-        let r = (-2.0 * u1.ln()).sqrt();
-        let theta = 2.0 * std::f64::consts::PI * u2;
-        ((r * theta.cos()) as f32, (r * theta.sin()) as f32)
-    }
+fn to_case_pairs(cases: &[BenchCase]) -> Vec<CasePair> {
+    cases
+        .iter()
+        .map(|c| CasePair {
+            args: c.args.clone(),
+            expect_i32: c.expect_i32,
+        })
+        .collect()
 }
 
-fn score_tokens(toks: &[usize], num_params: usize, cases: &[BenchCase]) -> (f64, f64, isize) {
-    let Ok(m) = decode_tokens(toks, num_params, "run") else {
-        return (0.0, -1e9, -(toks.len() as isize));
-    };
-    let Ok(ir) = CompiledI32Ir::new(&m) else {
-        return (0.0, -1e9, -(toks.len() as isize));
-    };
-    let mut passed = 0usize;
-    let mut err_sum = 0.0f64;
-    for case in cases {
-        match ir.eval(&case.args) {
-            Ok(got) => {
-                if got == case.expect_i32 {
-                    passed += 1;
-                }
-                let diff = (got as i64 - case.expect_i32 as i64).abs() as f64;
-                err_sum += (1.0 + diff).ln();
-            }
-            Err(_) => {
-                err_sum += 50.0;
-            }
-        }
-    }
-    let n = cases.len().max(1) as f64;
-    ((passed as f64) / n, -(err_sum / n), -(toks.len() as isize))
-}
-
-#[derive(Clone, Debug)]
-struct CemOutcome {
-    solved: bool,
-    tokens: Vec<usize>,
-    z: Vec<f32>,
-    evaluations: usize,
-}
-
-#[allow(clippy::too_many_arguments)]
-fn cem_search_rust(
-    decoder: &SafetensorsLatentDecoder,
-    num_params: usize,
-    cases: &[BenchCase],
-    init_mu: Option<&[f32]>,
-    init_sigma: f32,
-    pop_size: usize,
-    max_iters: usize,
-    smc_particles: usize,
-    seed: u64,
-) -> Result<CemOutcome> {
-    let pop_n = pop_size.max(8);
-    let elite_k = (pop_n / 5).max(3).min(pop_n);
-    let mut mu = match init_mu {
-        Some(v) => v.to_vec(),
-        None => vec![0.0f32; EMBEDDING_DIM],
-    };
-    let mut sigma = vec![init_sigma; EMBEDDING_DIM];
-    let mut rng = SplitMix64(seed ^ 0xA5A5_5A5A_1234_5678);
-
-    let mut seen: HashSet<Vec<usize>> = HashSet::new();
-    let mut best_score = (-1.0f64, -1e9f64, isize::MIN);
-    let mut best_tokens = Vec::new();
-    let mut best_z = mu.clone();
-    let mut evals = 0usize;
-
-    // Optional initial SMC burst around mu (eliminates naive greedy collapse).
-    if smc_particles > 0 {
-        if let Ok(particles) = decoder.decode_tokens_smc(&mu, num_params, smc_particles, 1.0, seed)
-        {
-            for (toks, _) in particles {
-                if seen.insert(toks.clone()) {
-                    evals += 1;
-                    let sc = score_tokens(&toks, num_params, cases);
-                    if sc > best_score {
-                        best_score = sc;
-                        best_tokens = toks;
-                        best_z = mu.clone();
-                    }
-                    if sc.0 >= 1.0 {
-                        return Ok(CemOutcome {
-                            solved: true,
-                            tokens: best_tokens,
-                            z: best_z,
-                            evaluations: evals,
-                        });
-                    }
-                }
-            }
-        }
-    }
-
-    for _it in 0..max_iters.max(1) {
-        let mut pop = Vec::with_capacity(pop_n);
-        pop.push(mu.clone());
-        while pop.len() < pop_n {
-            let mut z = Vec::with_capacity(EMBEDDING_DIM);
-            let mut d = 0usize;
-            while d < EMBEDDING_DIM {
-                let (n0, n1) = rng.next_normal_pair();
-                z.push((mu[d] + sigma[d] * n0).clamp(-4.0, 4.0));
-                if d + 1 < EMBEDDING_DIM {
-                    z.push((mu[d + 1] + sigma[d + 1] * n1).clamp(-4.0, 4.0));
-                }
-                d += 2;
-            }
-            pop.push(z);
-        }
-
-        let mut scored = Vec::with_capacity(pop_n);
-        for (idx, z) in pop.iter().enumerate() {
-            let toks = decoder.decode_tokens_with_params(z, num_params)?;
-            let is_new = seen.insert(toks.clone());
-            if is_new {
-                evals += 1;
-            }
-            let sc = score_tokens(&toks, num_params, cases);
-            if sc > best_score {
-                best_score = sc;
-                best_tokens = toks.clone();
-                best_z = z.clone();
-            }
-            scored.push((sc, idx));
-        }
-
-        if best_score.0 >= 1.0 {
-            return Ok(CemOutcome {
-                solved: true,
-                tokens: best_tokens,
-                z: best_z,
-                evaluations: evals,
-            });
-        }
-
-        scored.sort_by(|a, b| {
-            b.0 .0
-                .total_cmp(&a.0 .0)
-                .then_with(|| b.0 .1.total_cmp(&a.0 .1))
-                .then_with(|| b.0 .2.cmp(&a.0 .2))
-        });
-        let mut new_mu = vec![0.0f32; EMBEDDING_DIM];
-        for &(_, idx) in &scored[..elite_k] {
-            for d in 0..EMBEDDING_DIM {
-                new_mu[d] += pop[idx][d];
-            }
-        }
-        let inv_k = 1.0 / (elite_k as f32);
-        for m in &mut new_mu {
-            *m *= inv_k;
-        }
-
-        let mut new_var = vec![0.0f32; EMBEDDING_DIM];
-        for &(_, idx) in &scored[..elite_k] {
-            for d in 0..EMBEDDING_DIM {
-                let diff = pop[idx][d] - new_mu[d];
-                new_var[d] += diff * diff;
-            }
-        }
-        for d in 0..EMBEDDING_DIM {
-            mu[d] = 0.7 * new_mu[d] + 0.3 * mu[d];
-            let std_d = (new_var[d] * inv_k).sqrt() + 0.08;
-            sigma[d] = (0.7 * std_d + 0.3 * sigma[d]).clamp(0.08, 0.90);
-        }
-    }
-
-    Ok(CemOutcome {
-        solved: best_score.0 >= 1.0,
-        tokens: best_tokens,
-        z: best_z,
-        evaluations: evals,
-    })
-}
-
-pub fn run_synth(args: SynthArgs) -> Result<()> {
+pub fn run_synth(args: &SynthArgs) -> Result<()> {
     let (export_name, fuel, mut cases) = if let Some(io_raw) = args.io.as_deref() {
         ("run".to_string(), 100_000u64, parse_inline_io(io_raw)?)
     } else {
@@ -387,12 +180,13 @@ pub fn run_synth(args: SynthArgs) -> Result<()> {
             }
         };
 
+        let case_pairs_struct = to_case_pairs(&cases);
         let mut solved_via_link = false;
         if let Some((ref sym_table, ref host_reg)) = link_ctx {
             // Fast 1-shot check: if pure latent decoding already solves all cases without imports, prefer self-contained IR.
             let pure_1shot = round_init.as_deref().and_then(|mu| {
                 let toks = decoder.decode_tokens_with_params(mu, num_params).ok()?;
-                let sc = score_tokens(&toks, num_params, &cases);
+                let sc = score_pure_tokens(&toks, num_params, &case_pairs_struct);
                 (sc.0 >= 1.0).then_some(toks)
             });
             if let Some(toks) = pure_1shot {
@@ -442,10 +236,10 @@ pub fn run_synth(args: SynthArgs) -> Result<()> {
         }
 
         if !solved_via_link {
-            let res = cem_search_rust(
+            let res = cem_search(
                 &decoder,
                 num_params,
-                &cases,
+                &case_pairs_struct,
                 round_init.as_deref(),
                 sigma,
                 args.pop_size,
@@ -476,7 +270,9 @@ pub fn run_synth(args: SynthArgs) -> Result<()> {
         let Some(ref spec_mod) = ref_module else {
             break;
         };
-        let canon = final_module.as_ref().expect("final_module set");
+        let Some(canon) = final_module.as_ref() else {
+            break;
+        };
 
         let eq = if let Some((_, ref host_reg)) = link_ctx {
             let host_eval =
@@ -515,7 +311,7 @@ pub fn run_synth(args: SynthArgs) -> Result<()> {
     } else {
         let (_, host_reg) = link_ctx
             .as_ref()
-            .expect("imported module requires link context");
+            .context("imported module requires link context")?;
         let allow_keys: Vec<(String, String)> = module
             .imports
             .iter()

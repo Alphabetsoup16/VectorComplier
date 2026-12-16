@@ -9,25 +9,25 @@ Combines:
 Demonstrates how observing intermediate execution states lets the agent decompose composite
 multi-step programs (including 2x compositional depth tasks beyond direct 1-shot decoding depth).
 """
+
 from __future__ import annotations
 
 import json
 import time
-from pathlib import Path
 from typing import Any
 
 import mlx.core as mx
-import numpy as np
-
 from exedec_model import ExeDecPolicy, load_exedec_safetensors
 from hybrid_search import hybrid_latent_search
 from latent_search import encode_initial_z
 from model import load_decoder_safetensors, load_encoder_safetensors, load_surrogate_safetensors
 from oracle_client import OracleClient, repo_root
-from vocab import NAME_TO_ID, RETURN_ID, decode_tokens_to_names, encode_vcir_module
+from vocab import NAME_TO_ID, RETURN_ID, decode_tokens_to_names
 
 
-def _build_ir_module(num_params: int, body: list[dict[str, Any]], name: str = "run") -> dict[str, Any]:
+def _build_ir_module(
+    num_params: int, body: list[dict[str, Any]], name: str = "run"
+) -> dict[str, Any]:
     return {
         "program_ir_version": 2,
         "export_name": name,
@@ -55,7 +55,16 @@ EXEDEC_COMPOSITE_TASKS: list[dict[str, Any]] = [
         "id": "exedec_01_sum_xor_mask",
         "description": "((p0 ^ p1) + (p0 & p1)) * p2 -> composite 2x depth",
         "num_params": 3,
-        "inputs": [[-3, 5, 2], [7, 1, -2], [2, 6, 3], [0, 9, -1], [12, 10, 5], [4, 4, 3], [-1, -1, 4], [8, 3, -3]],
+        "inputs": [
+            [-3, 5, 2],
+            [7, 1, -2],
+            [2, 6, 3],
+            [0, 9, -1],
+            [12, 10, 5],
+            [4, 4, 3],
+            [-1, -1, 4],
+            [8, 3, -3],
+        ],
         "spec_body": [
             {"op": "local_get", "index": 0},
             {"op": "local_get", "index": 1},
@@ -73,14 +82,34 @@ EXEDEC_COMPOSITE_TASKS: list[dict[str, Any]] = [
         "id": "exedec_02_abs_diff_add",
         "description": "abs(p0 - p1) + p2 -> composite branching + arithmetic",
         "num_params": 3,
-        "inputs": [[10, 3, 5], [3, 10, 5], [-4, 2, 1], [8, 8, -3], [16, 4, 2], [0, 7, 9], [-5, -1, 3], [1, 9, -2]],
+        "inputs": [
+            [10, 3, 5],
+            [3, 10, 5],
+            [-4, 2, 1],
+            [8, 8, -3],
+            [16, 4, 2],
+            [0, 7, 9],
+            [-5, -1, 3],
+            [1, 9, -2],
+        ],
         "spec_body": [
             {"op": "local_get", "index": 0},
             {"op": "local_get", "index": 1},
             {"op": "i32_gt_s"},
-            {"op": "if_else", "result": "i32",
-             "then_body": [{"op": "local_get", "index": 0}, {"op": "local_get", "index": 1}, {"op": "i32_sub"}],
-             "else_body": [{"op": "local_get", "index": 1}, {"op": "local_get", "index": 0}, {"op": "i32_sub"}]},
+            {
+                "op": "if_else",
+                "result": "i32",
+                "then_body": [
+                    {"op": "local_get", "index": 0},
+                    {"op": "local_get", "index": 1},
+                    {"op": "i32_sub"},
+                ],
+                "else_body": [
+                    {"op": "local_get", "index": 1},
+                    {"op": "local_get", "index": 0},
+                    {"op": "i32_sub"},
+                ],
+            },
             {"op": "local_get", "index": 2},
             {"op": "i32_add"},
             {"op": "return"},
@@ -128,7 +157,16 @@ EXEDEC_COMPOSITE_TASKS: list[dict[str, Any]] = [
         "id": "exedec_05_select_scaled",
         "description": "(select(p0 + p1, p0 - p1, p2 > 0) << 1) - 1",
         "num_params": 3,
-        "inputs": [[5, 3, 1], [5, 3, 0], [-2, 6, 4], [9, 1, -1], [0, 4, 2], [7, 2, -5], [-4, -2, 3], [3, 8, -2]],
+        "inputs": [
+            [5, 3, 1],
+            [5, 3, 0],
+            [-2, 6, 4],
+            [9, 1, -1],
+            [0, 4, 2],
+            [7, 2, -5],
+            [-4, -2, 3],
+            [3, 8, -2],
+        ],
         "spec_body": [
             {"op": "local_get", "index": 0},
             {"op": "local_get", "index": 1},
@@ -278,8 +316,17 @@ def _solve_subgoal(
         return direct_n, "exedec_neural_direct"
 
     hyb = hybrid_latent_search(
-        encoder, decoder, surrogate, oracle, np_, cases,
-        grad_steps=20, smc_particles=32, cem_max_iters=14, cem_pop_size=48, seed=seed_base + 1,
+        encoder,
+        decoder,
+        surrogate,
+        oracle,
+        np_,
+        cases,
+        grad_steps=20,
+        smc_particles=32,
+        cem_max_iters=14,
+        cem_pop_size=48,
+        seed=seed_base + 1,
     )
     if hyb.execute_rate >= 1.0:
         return hyb.tokens, "hybrid_direct"
@@ -298,17 +345,35 @@ def _solve_subgoal(
             continue
         cp_cases = [{"args": a, "expect_i32": int(m)} for a, m in zip(inputs, cp)]
         s1_cand = _propose_direct_neural(
-            exedec_policy, oracle, np_, inputs, cp, cp_cases, num_samples=64, seed=seed_base + 50 + c_idx
+            exedec_policy,
+            oracle,
+            np_,
+            inputs,
+            cp,
+            cp_cases,
+            num_samples=64,
+            seed=seed_base + 50 + c_idx,
         )
         if s1_cand is None:
             sub_res = hybrid_latent_search(
-                encoder, decoder, surrogate, oracle, np_, cp_cases,
-                grad_steps=16, smc_particles=24, cem_max_iters=10, cem_pop_size=40, seed=seed_base + 100 + c_idx,
+                encoder,
+                decoder,
+                surrogate,
+                oracle,
+                np_,
+                cp_cases,
+                grad_steps=16,
+                smc_particles=24,
+                cem_max_iters=10,
+                cem_pop_size=40,
+                seed=seed_base + 100 + c_idx,
             )
             if sub_res.execute_rate >= 1.0:
                 s1_cand = sub_res.tokens
         if s1_cand is not None:
-            ev = oracle.eval_tokens_batch([{"num_params": np_, "tokens": s1_cand, "inputs": inputs}])[0]
+            ev = oracle.eval_tokens_batch(
+                [{"num_params": np_, "tokens": s1_cand, "inputs": inputs}]
+            )[0]
             outs = ev.get("outputs")
             if outs and len(outs) == len(inputs):
                 outs_i = [int(x) for x in outs]
@@ -370,14 +435,32 @@ def _solve_subgoal(
         if not pos_in or not neg_in:
             continue
         t_toks, _ = _solve_subgoal(
-            encoder, decoder, surrogate, oracle, np_, pos_in, pos_y, [],
-            depth=1, seed_base=seed_base + 1100 + s_idx * 29, exedec_policy=exedec_policy,
+            encoder,
+            decoder,
+            surrogate,
+            oracle,
+            np_,
+            pos_in,
+            pos_y,
+            [],
+            depth=1,
+            seed_base=seed_base + 1100 + s_idx * 29,
+            exedec_policy=exedec_policy,
         )
         if t_toks is None:
             continue
         f_toks, _ = _solve_subgoal(
-            encoder, decoder, surrogate, oracle, np_, neg_in, neg_y, [],
-            depth=1, seed_base=seed_base + 1300 + s_idx * 31, exedec_policy=exedec_policy,
+            encoder,
+            decoder,
+            surrogate,
+            oracle,
+            np_,
+            neg_in,
+            neg_y,
+            [],
+            depth=1,
+            seed_base=seed_base + 1300 + s_idx * 31,
+            exedec_policy=exedec_policy,
         )
         if f_toks is None:
             continue
@@ -389,7 +472,9 @@ def _solve_subgoal(
         )
         canon = oracle.canonicalize_tokens_batch([{"num_params": np_, "tokens": composed}])[0]
         final_toks = canon["tokens"] if canon.get("ok") else composed
-        ev_final = oracle.eval_tokens_batch([{"num_params": np_, "tokens": final_toks, "cases": cases}])[0]
+        ev_final = oracle.eval_tokens_batch(
+            [{"num_params": np_, "tokens": final_toks, "cases": cases}]
+        )[0]
         if float(ev_final.get("execute_rate", 0.0)) >= 1.0:
             return final_toks, "exedec_branch_select"
 
@@ -413,15 +498,30 @@ def _solve_subgoal(
             if not valid:
                 continue
             s2_toks, _ = _solve_subgoal(
-                encoder, decoder, surrogate, oracle, np_, inputs, res_list, checkpoints,
-                depth=depth - 1, seed_base=seed_base + 500 + s_idx * 17, exedec_policy=exedec_policy,
+                encoder,
+                decoder,
+                surrogate,
+                oracle,
+                np_,
+                inputs,
+                res_list,
+                checkpoints,
+                depth=depth - 1,
+                seed_base=seed_base + 500 + s_idx * 17,
+                exedec_policy=exedec_policy,
             )
             if s2_toks is None:
                 continue
-            composed = [t for t in s1_toks if t != RETURN_ID] + [t for t in s2_toks if t != RETURN_ID] + [_op_token(op_name), RETURN_ID]
+            composed = (
+                [t for t in s1_toks if t != RETURN_ID]
+                + [t for t in s2_toks if t != RETURN_ID]
+                + [_op_token(op_name), RETURN_ID]
+            )
             canon = oracle.canonicalize_tokens_batch([{"num_params": np_, "tokens": composed}])[0]
             final_toks = canon["tokens"] if canon.get("ok") else composed
-            ev_final = oracle.eval_tokens_batch([{"num_params": np_, "tokens": final_toks, "cases": cases}])[0]
+            ev_final = oracle.eval_tokens_batch(
+                [{"num_params": np_, "tokens": final_toks, "cases": cases}]
+            )[0]
             if float(ev_final.get("execute_rate", 0.0)) >= 1.0:
                 return final_toks, "exedec_trace_cegis"
     return None, "unsolved"
@@ -447,7 +547,9 @@ def solve_with_exedec(
     z0 = encode_initial_z(encoder, np_, cases)
     z0_mx = mx.array(z0[None, :])
     greedy_toks = decoder.decode_batch_masked(z0_mx, np_, temperature=0.0)[0]
-    g_res = oracle.eval_tokens_batch([{"num_params": np_, "tokens": greedy_toks, "cases": cases}])[0]
+    g_res = oracle.eval_tokens_batch([{"num_params": np_, "tokens": greedy_toks, "cases": cases}])[
+        0
+    ]
     if float(g_res["execute_rate"]) >= 1.0:
         eq = oracle.check_equiv(np_, greedy_toks, spec_mod, solver="auto")
         if eq.get("equivalent"):
@@ -504,8 +606,17 @@ def solve_with_exedec(
     cur_checkpoints = list(checkpoints)
     for cegis_round in range(3):
         cand_toks, strategy = _solve_subgoal(
-            encoder, decoder, surrogate, oracle, np_, cur_inputs, cur_targets, cur_checkpoints,
-            depth=2, seed_base=cegis_round * 1000, exedec_policy=exedec_policy,
+            encoder,
+            decoder,
+            surrogate,
+            oracle,
+            np_,
+            cur_inputs,
+            cur_targets,
+            cur_checkpoints,
+            depth=2,
+            seed_base=cegis_round * 1000,
+            exedec_policy=exedec_policy,
         )
         if cand_toks is None:
             break
@@ -535,7 +646,11 @@ def solve_with_exedec(
                 new_cps = []
                 n_steps = len(tr_new["traces"][0])
                 for step_idx in range(n_steps - 1):
-                    vals = [int(row[step_idx]["stack_top"]) for row in tr_new["traces"] if row[step_idx].get("stack_top") is not None]
+                    vals = [
+                        int(row[step_idx]["stack_top"])
+                        for row in tr_new["traces"]
+                        if row[step_idx].get("stack_top") is not None
+                    ]
                     if len(vals) == len(cur_inputs) and len(set(vals)) > 1 and vals != cur_targets:
                         new_cps.append(vals)
                 cur_checkpoints = new_cps

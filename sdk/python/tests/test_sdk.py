@@ -1,4 +1,5 @@
 """Integration & unit tests for the thin `vectorcompiler` Python SDK."""
+
 from __future__ import annotations
 
 import unittest

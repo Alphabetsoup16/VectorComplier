@@ -34,3 +34,6 @@ libc = { workspace = true }
 [dev-dependencies]
 serde_json = { workspace = true }
 vc-ir = { path = "../vc-ir" }
+
+[lints]
+workspace = true

@@ -1,4 +1,5 @@
 """Persistent stdio MCP client for the `manifold` Rust binary."""
+
 from __future__ import annotations
 
 import json
@@ -6,7 +7,7 @@ import os
 import shutil
 import subprocess
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 
 class ManifoldError(RuntimeError):
@@ -73,7 +74,7 @@ class ManifoldClient:
         self._next_id = 1
         self._server_info: dict[str, Any] = self._initialize()
 
-    def __enter__(self) -> "ManifoldClient":
+    def __enter__(self) -> ManifoldClient:
         return self
 
     def __exit__(self, *_exc: object) -> None:
@@ -128,7 +129,7 @@ class ManifoldClient:
         if "error" in resp and resp["error"] is not None:
             err = resp["error"]
             raise ManifoldError(f"MCP error {err.get('code')}: {err.get('message')}")
-        return resp["result"]
+        return cast(dict[str, Any], resp["result"])
 
     def _initialize(self) -> dict[str, Any]:
         res = self._rpc(
@@ -143,18 +144,18 @@ class ManifoldClient:
         return res
 
     def list_tools(self) -> list[dict[str, Any]]:
-        return self._rpc("tools/list")["tools"]
+        return cast(list[dict[str, Any]], self._rpc("tools/list")["tools"])
 
     def list_resources(self) -> list[dict[str, Any]]:
-        return self._rpc("resources/list")["resources"]
+        return cast(list[dict[str, Any]], self._rpc("resources/list")["resources"])
 
     def read_resource(self, uri: str) -> str:
         res = self._rpc("resources/read", {"uri": uri})
-        return res["contents"][0]["text"]
+        return cast(str, res["contents"][0]["text"])
 
     def vcir_json_schema(self) -> dict[str, Any]:
         """Fetch the authoritative Program IR v2 JSON Schema from MCP resources."""
-        return json.loads(self.read_resource("manifold://ir/schema"))
+        return cast(dict[str, Any], json.loads(self.read_resource("manifold://ir/schema")))
 
     def call_tool(self, name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
         res = self._rpc("tools/call", {"name": name, "arguments": arguments or {}})
@@ -165,7 +166,7 @@ class ManifoldClient:
         if isinstance(structured, dict):
             return structured
         text = res.get("content", [{}])[0].get("text", "{}")
-        return json.loads(text)
+        return cast(dict[str, Any], json.loads(text))
 
     def synth(
         self,
@@ -317,7 +318,7 @@ class ManifoldClient:
     def compact_token_schema(self, **mask_cfg: Any) -> dict[str, Any]:
         """Return an OpenAI/Splash strict JSON Schema restricting `tokens` to `manifold_mask` vocabulary."""
         res = self.mask(emit_json_schema=True, decode=False, **mask_cfg)
-        return res["json_schema"]
+        return cast(dict[str, Any], res["json_schema"])
 
     def decode_compact_tokens(self, token_names: list[str], **mask_cfg: Any) -> dict[str, Any]:
         """Validate & decode compact token names into a canonical Program IR v2 module."""
@@ -327,4 +328,4 @@ class ManifoldClient:
                 f"incomplete compact token sequence (stack_depth={res.get('stack_depth')}, "
                 f"valid_next={res.get('valid_token_names')})"
             )
-        return res["module"]
+        return cast(dict[str, Any], res["module"])

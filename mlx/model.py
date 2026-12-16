@@ -4,6 +4,7 @@ Tensor names, LayerNorm epsilon (1e-5), GELU approximation, and metadata keys in
 ``LatentProgramTransformer`` match ``crates/vc-bridge/src/transformer.rs`` 1:1 so
 exported ``.safetensors`` checkpoints decode identically in pure Rust and MLX.
 """
+
 from __future__ import annotations
 
 import math
@@ -12,8 +13,14 @@ from typing import Any
 import mlx.core as mx
 import mlx.nn as nn
 import numpy as np
-
-from vocab import BOS_ID, EMBEDDING_DIM, MAX_TOKEN_PARAMS, PAD_ID, RETURN_ID, VOCAB_SIZE, StackMaskState
+from vocab import (
+    BOS_ID,
+    EMBEDDING_DIM,
+    MAX_TOKEN_PARAMS,
+    PAD_ID,
+    VOCAB_SIZE,
+    StackMaskState,
+)
 
 MAX_SEQ_LEN = 16
 MAX_SPEC_PAIRS = 16
@@ -49,7 +56,9 @@ def encode_arg_feats(
     for idx, args in enumerate(args_list[:max_pairs]):
         a = int(args[0]) if len(args) >= 1 else 0
         b = int(args[1]) if len(args) >= 2 else 0
-        feats[idx] = np.asarray([*_scalar_features(a), *_scalar_features(b), has_p0, has_p1], dtype=np.float32)
+        feats[idx] = np.asarray(
+            [*_scalar_features(a), *_scalar_features(b), has_p0, has_p1], dtype=np.float32
+        )
         mask[idx] = 1.0
     return feats, mask
 
@@ -93,7 +102,14 @@ def encode_spec_pairs(
             float(a == b),
             float(yi < 0),
         ]
-        row = [*_scalar_features(a), *_scalar_features(b), *_scalar_features(yi), *rel, has_p0, has_p1]
+        row = [
+            *_scalar_features(a),
+            *_scalar_features(b),
+            *_scalar_features(yi),
+            *rel,
+            has_p0,
+            has_p1,
+        ]
         feats[idx] = np.asarray(row, dtype=np.float32)
         mask[idx] = 1.0
     return feats, mask
@@ -102,7 +118,9 @@ def encode_spec_pairs(
 class SpecEncoder(nn.Module):
     """Permutation-invariant DeepSets encoder mapping I/O examples -> z in R^256."""
 
-    def __init__(self, z_dim: int = EMBEDDING_DIM, hidden: int = 256, max_params: int = MAX_TOKEN_PARAMS) -> None:
+    def __init__(
+        self, z_dim: int = EMBEDDING_DIM, hidden: int = 256, max_params: int = MAX_TOKEN_PARAMS
+    ) -> None:
         super().__init__()
         self.z_dim = z_dim
         self.pair_fc1 = nn.Linear(PAIR_FEAT_DIM, 128)
@@ -117,7 +135,7 @@ class SpecEncoder(nn.Module):
     def __call__(
         self,
         pair_feats: mx.array,  # [B, K, PAIR_FEAT_DIM]
-        pair_mask: mx.array,   # [B, K]
+        pair_mask: mx.array,  # [B, K]
         num_params: mx.array,  # [B]
     ) -> mx.array:
         h = gelu_tanh(self.pair_fc1(pair_feats))
@@ -142,7 +160,9 @@ class SpecEncoder(nn.Module):
 class SpecEncoderV2(nn.Module):
     """Set-Transformer I/O encoder with cross-pair self-attention -> z in R^256."""
 
-    def __init__(self, z_dim: int = EMBEDDING_DIM, hidden: int = 256, max_params: int = MAX_TOKEN_PARAMS) -> None:
+    def __init__(
+        self, z_dim: int = EMBEDDING_DIM, hidden: int = 256, max_params: int = MAX_TOKEN_PARAMS
+    ) -> None:
         super().__init__()
         self.z_dim = z_dim
         self.pair_fc1 = nn.Linear(PAIR_FEAT_DIM, hidden)
@@ -159,7 +179,7 @@ class SpecEncoderV2(nn.Module):
     def __call__(
         self,
         pair_feats: mx.array,  # [B, K, PAIR_FEAT_DIM]
-        pair_mask: mx.array,   # [B, K]
+        pair_mask: mx.array,  # [B, K]
         num_params: mx.array,  # [B]
     ) -> mx.array:
         h = self.pair_ln(gelu_tanh(self.pair_fc1(pair_feats)))
@@ -193,7 +213,9 @@ class NeuralExecutionSurrogate(nn.Module):
     discrete StackMaskState decoding and Wasmtime oracle verification.
     """
 
-    def __init__(self, z_dim: int = EMBEDDING_DIM, hidden: int = 256, max_params: int = MAX_TOKEN_PARAMS) -> None:
+    def __init__(
+        self, z_dim: int = EMBEDDING_DIM, hidden: int = 256, max_params: int = MAX_TOKEN_PARAMS
+    ) -> None:
         super().__init__()
         self.z_dim = z_dim
         self.z_fc = nn.Linear(z_dim, hidden)
@@ -209,9 +231,9 @@ class NeuralExecutionSurrogate(nn.Module):
 
     def __call__(
         self,
-        z: mx.array,           # [B, z_dim]
+        z: mx.array,  # [B, z_dim]
         num_params: mx.array,  # [B]
-        arg_feats: mx.array,   # [B, K, ARG_FEAT_DIM]
+        arg_feats: mx.array,  # [B, K, ARG_FEAT_DIM]
     ) -> tuple[mx.array, mx.array]:
         K = arg_feats.shape[1]
         zh = gelu_tanh(self.z_fc(z) + self.param_emb(num_params))[:, None, :]
@@ -229,8 +251,8 @@ class NeuralExecutionSurrogate(nn.Module):
 def surrogate_loss(
     pred_slog: mx.array,  # [B, K]
     pred_bits: mx.array,  # [B, K, 10]
-    tgt_slog: mx.array,   # [B, K]
-    tgt_bits: mx.array,   # [B, K, 10]
+    tgt_slog: mx.array,  # [B, K]
+    tgt_bits: mx.array,  # [B, K, 10]
     pair_mask: mx.array,  # [B, K]
 ) -> mx.array:
     denom = mx.maximum(pair_mask.sum(), 1.0)
@@ -240,7 +262,9 @@ def surrogate_loss(
     loss_slog = (huber * pair_mask).sum() / denom
 
     # Numerically stable BCE with logits
-    bce = mx.maximum(pred_bits, 0.0) - pred_bits * tgt_bits + mx.log(1.0 + mx.exp(-mx.abs(pred_bits)))
+    bce = (
+        mx.maximum(pred_bits, 0.0) - pred_bits * tgt_bits + mx.log(1.0 + mx.exp(-mx.abs(pred_bits)))
+    )
     loss_bits = (bce.mean(axis=-1) * pair_mask).sum() / denom
     return 4.0 * loss_slog + 0.5 * loss_bits
 
@@ -269,10 +293,7 @@ class TransformerBlock(nn.Module):
 
         scale = 1.0 / math.sqrt(self.head_dim)
         scores = (q @ k.transpose(0, 1, 3, 2)) * scale
-        if causal_mask.ndim == 2:
-            scores = scores + causal_mask[:T, :T]
-        else:
-            scores = scores + causal_mask
+        scores = scores + (causal_mask[:T, :T] if causal_mask.ndim == 2 else causal_mask)
         attn = mx.softmax(scores, axis=-1)
         out = (attn @ v).transpose(0, 2, 1, 3).reshape(B, T, D)
         x = x + self.out_proj(out)
@@ -303,7 +324,7 @@ class IREncoder(nn.Module):
         self.ln = nn.LayerNorm(z_dim, eps=1e-5)
 
     def __call__(self, tgt_tokens: mx.array, num_params: mx.array) -> mx.array:
-        B, L = tgt_tokens.shape
+        _b, L = tgt_tokens.shape
         pos = self.pos_emb(mx.arange(L))[None, :, :]
         x = self.tok_emb(tgt_tokens) + pos + self.param_emb(num_params)[:, None, :]
         # Bidirectional mask over non-pad tokens
@@ -359,12 +380,11 @@ class LatentProgramTransformer(nn.Module):
 
     def forward_logits(
         self,
-        z: mx.array,           # [B, z_dim]
+        z: mx.array,  # [B, z_dim]
         num_params: mx.array,  # [B]
-        input_tokens: mx.array, # [B, L] (starts with BOS_ID)
+        input_tokens: mx.array,  # [B, L] (starts with BOS_ID)
     ) -> mx.array:
         """Return logits [B, L, vocab_size] aligned with target tokens."""
-        B, L = input_tokens.shape
         z_tok = self.z_ln(self.z_proj(z) + self.param_emb(num_params))[:, None, :]
         tok_e = self.tok_emb(input_tokens)
         seq = mx.concatenate([z_tok, tok_e], axis=1)  # [B, L+1, D]
@@ -380,7 +400,7 @@ class LatentProgramTransformer(nn.Module):
 
     def decode_batch_masked(
         self,
-        z: mx.array,          # [B, z_dim]
+        z: mx.array,  # [B, z_dim]
         num_params: int,
         *,
         temperature: float = 0.0,
@@ -524,7 +544,9 @@ class LatentProgramTransformer(nn.Module):
         for tr, wi in zip(trajs, w):
             k = tuple(tr)
             by_seq[k] = by_seq.get(k, 0.0) + float(wi)
-        return sorted(((list(k), v) for k, v in by_seq.items()), key=lambda pair: pair[1], reverse=True)
+        return sorted(
+            ((list(k), v) for k, v in by_seq.items()), key=lambda pair: pair[1], reverse=True
+        )
 
     def decode_naive_sampled(
         self,
@@ -593,7 +615,9 @@ def load_encoder_safetensors(path: str) -> SpecEncoder | SpecEncoderV2:
     weights, meta = mx.load(path, return_metadata=True)
     arch = meta.get("arch", "spec_encoder_v1")
     z_dim = int(meta["z_dim"])
-    enc: SpecEncoder | SpecEncoderV2 = SpecEncoderV2(z_dim=z_dim) if arch == "spec_encoder_v2" else SpecEncoder(z_dim=z_dim)
+    enc: SpecEncoder | SpecEncoderV2 = (
+        SpecEncoderV2(z_dim=z_dim) if arch == "spec_encoder_v2" else SpecEncoder(z_dim=z_dim)
+    )
     enc.load_weights(list(weights.items()))
     mx.eval(enc.parameters())
     return enc

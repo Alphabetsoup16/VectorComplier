@@ -213,7 +213,9 @@ fn module_to_expr(module: &Module) -> Result<Expr, DecompileError> {
     if stack.len() != 1 {
         return Err(DecompileError::BadFinalStack(stack.len()));
     }
-    Ok(stack.pop().unwrap())
+    stack
+        .pop()
+        .ok_or(DecompileError::StackUnderflow("final expression"))
 }
 
 fn push_bin(stack: &mut Vec<Expr>, op: BinOp) -> Result<(), DecompileError> {
@@ -644,12 +646,7 @@ impl ImpCtx {
         stack.pop().ok_or(DecompileError::StackUnderflow(what))
     }
 
-    fn bin_s(
-        &self,
-        stack: &mut Vec<String>,
-        op: &str,
-        what: &'static str,
-    ) -> Result<(), DecompileError> {
+    fn bin_s(stack: &mut Vec<String>, op: &str, what: &'static str) -> Result<(), DecompileError> {
         let b = Self::pop_s(stack, what)?;
         let a = Self::pop_s(stack, what)?;
         stack.push(format!("({a} {op} {b})"));
@@ -724,20 +721,20 @@ impl ImpCtx {
                     self.emit(indent, format!("{name} = {v}{semi}"));
                 }
                 Instr::I32Add | Instr::I64Add | Instr::F32Add | Instr::F64Add => {
-                    self.bin_s(stack, "+", "add")?
+                    Self::bin_s(stack, "+", "add")?;
                 }
                 Instr::I32Sub | Instr::I64Sub | Instr::F32Sub | Instr::F64Sub => {
-                    self.bin_s(stack, "-", "sub")?
+                    Self::bin_s(stack, "-", "sub")?;
                 }
                 Instr::I32Mul | Instr::I64Mul | Instr::F32Mul | Instr::F64Mul => {
-                    self.bin_s(stack, "*", "mul")?
+                    Self::bin_s(stack, "*", "mul")?;
                 }
-                Instr::F32Div | Instr::F64Div => self.bin_s(stack, "/", "div")?,
-                Instr::I32And | Instr::I64And => self.bin_s(stack, "&", "and")?,
-                Instr::I32Or | Instr::I64Or => self.bin_s(stack, "|", "or")?,
-                Instr::I32Xor | Instr::I64Xor => self.bin_s(stack, "^", "xor")?,
-                Instr::I32Shl => self.bin_s(stack, "<<", "shl")?,
-                Instr::I32ShrS => self.bin_s(stack, ">>", "shr_s")?,
+                Instr::F32Div | Instr::F64Div => Self::bin_s(stack, "/", "div")?,
+                Instr::I32And | Instr::I64And => Self::bin_s(stack, "&", "and")?,
+                Instr::I32Or | Instr::I64Or => Self::bin_s(stack, "|", "or")?,
+                Instr::I32Xor | Instr::I64Xor => Self::bin_s(stack, "^", "xor")?,
+                Instr::I32Shl => Self::bin_s(stack, "<<", "shl")?,
+                Instr::I32ShrS => Self::bin_s(stack, ">>", "shr_s")?,
                 Instr::I32Eq | Instr::I64Eq => {
                     let b = Self::pop_s(stack, "eq rhs")?;
                     let a = Self::pop_s(stack, "eq lhs")?;
@@ -972,42 +969,39 @@ impl ImpCtx {
                         is_loop: false,
                         depth_id: lid,
                     });
-                    match self.lang {
-                        DecompileLang::Python => {
-                            self.emit(indent, format!("if ({cond}) != 0:"));
-                            let mut ts = Vec::new();
-                            self.emit_instrs(then_body, &mut ts, indent + 1, false)?;
-                            if let (Some(ref var), Some(val)) = (&res_var, ts.pop()) {
+                    if self.lang == DecompileLang::Python {
+                        self.emit(indent, format!("if ({cond}) != 0:"));
+                        let mut ts = Vec::new();
+                        self.emit_instrs(then_body, &mut ts, indent + 1, false)?;
+                        if let (Some(ref var), Some(val)) = (&res_var, ts.pop()) {
+                            self.emit(indent + 1, format!("{var} = {val}"));
+                        } else if then_body.is_empty() {
+                            self.emit(indent + 1, "pass");
+                        }
+                        if !else_body.is_empty() {
+                            self.emit(indent, "else:");
+                            let mut es = Vec::new();
+                            self.emit_instrs(else_body, &mut es, indent + 1, false)?;
+                            if let (Some(ref var), Some(val)) = (&res_var, es.pop()) {
                                 self.emit(indent + 1, format!("{var} = {val}"));
-                            } else if then_body.is_empty() {
-                                self.emit(indent + 1, "pass");
-                            }
-                            if !else_body.is_empty() {
-                                self.emit(indent, "else:");
-                                let mut es = Vec::new();
-                                self.emit_instrs(else_body, &mut es, indent + 1, false)?;
-                                if let (Some(ref var), Some(val)) = (&res_var, es.pop()) {
-                                    self.emit(indent + 1, format!("{var} = {val}"));
-                                }
                             }
                         }
-                        _ => {
-                            self.emit(indent, format!("if ({cond}) != 0 {{"));
-                            let mut ts = Vec::new();
-                            self.emit_instrs(then_body, &mut ts, indent + 1, false)?;
-                            if let (Some(ref var), Some(val)) = (&res_var, ts.pop()) {
+                    } else {
+                        self.emit(indent, format!("if ({cond}) != 0 {{"));
+                        let mut ts = Vec::new();
+                        self.emit_instrs(then_body, &mut ts, indent + 1, false)?;
+                        if let (Some(ref var), Some(val)) = (&res_var, ts.pop()) {
+                            self.emit(indent + 1, format!("{var} = {val};"));
+                        }
+                        if !else_body.is_empty() {
+                            self.emit(indent, "} else {");
+                            let mut es = Vec::new();
+                            self.emit_instrs(else_body, &mut es, indent + 1, false)?;
+                            if let (Some(ref var), Some(val)) = (&res_var, es.pop()) {
                                 self.emit(indent + 1, format!("{var} = {val};"));
                             }
-                            if !else_body.is_empty() {
-                                self.emit(indent, "} else {");
-                                let mut es = Vec::new();
-                                self.emit_instrs(else_body, &mut es, indent + 1, false)?;
-                                if let (Some(ref var), Some(val)) = (&res_var, es.pop()) {
-                                    self.emit(indent + 1, format!("{var} = {val};"));
-                                }
-                            }
-                            self.emit(indent, "}");
                         }
+                        self.emit(indent, "}");
                     }
                     self.frames.pop();
                     if let Some(var) = res_var {
@@ -1079,7 +1073,7 @@ fn decompile_imperative(module: &Module, lang: DecompileLang) -> Result<String, 
                     }
                     DecompileLang::Python => ctx.emit(1, format!("{lname} = {init}")),
                     DecompileLang::C => {
-                        ctx.emit(1, format!("{} {lname} = {init};", imp_ty_name(*lty, lang)))
+                        ctx.emit(1, format!("{} {lname} = {init};", imp_ty_name(*lty, lang)));
                     }
                 }
             }

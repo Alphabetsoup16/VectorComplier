@@ -4,6 +4,7 @@ Allows Python/MLX loops (dataset generation, evaluation, and CEM latent search)
 to validate, lower to Wasm, and execute thousands of candidate programs per second
 in a single Rust process without subprocess spawn overhead.
 """
+
 from __future__ import annotations
 
 import json
@@ -51,7 +52,7 @@ class OracleClient:
             env=env,
         )
 
-    def __enter__(self) -> "OracleClient":
+    def __enter__(self) -> OracleClient:
         return self
 
     def __exit__(self, *_exc: object) -> None:

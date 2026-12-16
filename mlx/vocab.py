@@ -4,6 +4,7 @@ Exact 1:1 mirror of ``crates/vc-ir/src/tokens.rs``. Every sequence generated und
 ``StackMaskState`` is statically guaranteed to pass Rust ``vc_ir::validate_module``
 and lower to WebAssembly without traps or stack errors.
 """
+
 from __future__ import annotations
 
 VOCAB_SIZE = 31
@@ -107,7 +108,9 @@ class StackMaskState:
     def step(self, tok_id: int) -> bool:
         mask = self.valid_mask()
         if not (0 <= tok_id < VOCAB_SIZE) or not mask[tok_id]:
-            raise ValueError(f"token {tok_id} is masked out (depth={self.stack_depth}, steps={self.steps_taken})")
+            raise ValueError(
+                f"token {tok_id} is masked out (depth={self.stack_depth}, steps={self.steps_taken})"
+            )
         if tok_id == RETURN_ID:
             self.steps_taken += 1
             self.finished = True

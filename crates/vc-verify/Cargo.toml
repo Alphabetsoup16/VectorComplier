@@ -16,3 +16,6 @@ wasmtime = { workspace = true }
 [dev-dependencies]
 # Align with Wasmtime 43.x / wasm-tools 1.245.x Wasm encoding family.
 wat = "=1.245.1"
+
+[lints]
+workspace = true

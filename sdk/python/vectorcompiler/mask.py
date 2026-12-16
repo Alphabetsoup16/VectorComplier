@@ -1,11 +1,12 @@
 """Streaming NDJSON logit-masking oracle client (`manifold mask-server`)."""
+
 from __future__ import annotations
 
 import json
 import os
 import subprocess
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from .client import ManifoldError, find_manifold_binary
 
@@ -47,7 +48,7 @@ class MaskOracle:
             env=env,
         )
 
-    def __enter__(self) -> "MaskOracle":
+    def __enter__(self) -> MaskOracle:
         return self
 
     def __exit__(self, *_exc: object) -> None:
@@ -95,7 +96,7 @@ class MaskOracle:
         resp = json.loads(line)
         if not resp.get("ok", False):
             raise ManifoldError(resp.get("error", "mask-server request failed"))
-        return resp
+        return cast(dict[str, Any], resp)
 
     def step_logits(
         self,
@@ -126,10 +127,10 @@ def apply_mask_to_logits(logits: Any, mask: list[bool], fill_value: float = -1e9
     if mod.startswith("mlx"):
         import mlx.core as mx
 
-        m_arr = mx.array(mask)
-        return mx.where(m_arr, logits, mx.array(fill_value, dtype=logits.dtype))
+        mx_mask = mx.array(mask)
+        return mx.where(mx_mask, logits, mx.array(fill_value, dtype=logits.dtype))
     if mod.startswith("torch"):
-        import torch
+        import torch  # type: ignore[import-not-found]
 
         m_t = torch.tensor(mask, dtype=torch.bool, device=logits.device)
         return logits.masked_fill(~m_t, fill_value)

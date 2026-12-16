@@ -1,4 +1,5 @@
 """Neural CEGIS + Rust egg E-Graph Superoptimization loop over MLX + vc-smt."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -86,7 +87,9 @@ def neural_cegis(
         best_z = list(sr.z)
 
         if not sr.solved:
-            canon_res = oracle.canonicalize_tokens_batch([{"num_params": num_params, "tokens": best_tokens}])[0]
+            canon_res = oracle.canonicalize_tokens_batch(
+                [{"num_params": num_params, "tokens": best_tokens}]
+            )[0]
             best_canon = canon_res.get("tokens", best_tokens)
             return CegisResult(
                 solved=False,
@@ -101,7 +104,9 @@ def neural_cegis(
                 z=best_z,
             )
 
-        canon_res = oracle.canonicalize_tokens_batch([{"num_params": num_params, "tokens": best_tokens}])[0]
+        canon_res = oracle.canonicalize_tokens_batch(
+            [{"num_params": num_params, "tokens": best_tokens}]
+        )[0]
         best_canon = [int(t) for t in canon_res.get("tokens", best_tokens)]
 
         eq = oracle.check_equiv(num_params, best_canon, spec_module, solver=solver)

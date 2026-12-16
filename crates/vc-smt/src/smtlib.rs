@@ -238,10 +238,10 @@ fn lower_instr_list(
                 for (i, slot) in locals.iter_mut().enumerate() {
                     let t = &then_locals[i];
                     let e = &else_locals[i];
-                    if t != e {
-                        *slot = ctx.fresh(format!("(ite {cond_nz} {t} {e})"));
+                    if t == e {
+                        slot.clone_from(t);
                     } else {
-                        *slot = t.clone();
+                        *slot = ctx.fresh(format!("(ite {cond_nz} {t} {e})"));
                     }
                 }
             }
@@ -304,7 +304,10 @@ fn lower_instr_list(
                     h_stack.len() == 1,
                     "expected call_local result stack depth 1 in SMT lowering"
                 );
-                stack.push(h_stack.pop().unwrap());
+                let top = h_stack
+                    .pop()
+                    .ok_or_else(|| anyhow!("stack underflow popping call_local result"))?;
+                stack.push(top);
             }
             Instr::Return => break,
             other => bail!("unsupported instruction in QF_BV lowering: {other:?}"),

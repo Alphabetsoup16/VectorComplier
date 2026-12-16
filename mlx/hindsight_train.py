@@ -10,6 +10,7 @@
    Silicon MLX and promotes new ``.safetensors`` weights only if validation greedy
    execution accuracy improves over the existing checkpoint.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -22,7 +23,6 @@ import mlx.core as mx
 import mlx.nn as nn
 import mlx.optimizers as optim
 import numpy as np
-
 from gen_dataset import PROBE_INPUTS, split_for_behavior
 from latent_search import cem_latent_search, encode_initial_z
 from model import (
@@ -60,7 +60,11 @@ def harvest_soar_hindsight(
     sink: set[tuple[int, tuple[int, ...]]] = set()
     for idx, row in enumerate(pool):
         np_ = int(row["num_params"])
-        ins = PROBE_INPUTS[str(np_)] if isinstance(next(iter(PROBE_INPUTS.keys())), str) else PROBE_INPUTS[np_]
+        ins = (
+            PROBE_INPUTS[str(np_)]
+            if isinstance(next(iter(PROBE_INPUTS.keys())), str)
+            else PROBE_INPUTS[np_]
+        )
         cases = [{"args": a, "expect_i32": int(y)} for a, y in zip(ins, row["outputs"])]
         z0 = encode_initial_z(encoder, np_, cases)
         cem_latent_search(
@@ -107,7 +111,11 @@ def harvest_soar_hindsight(
             if key in existing_behaviors:
                 continue
             prev = replay_by_behavior.get(key)
-            if prev is None or len(c_toks) < len(prev) or (len(c_toks) == len(prev) and c_toks < prev):
+            if (
+                prev is None
+                or len(c_toks) < len(prev)
+                or (len(c_toks) == len(prev) and c_toks < prev)
+            ):
                 replay_by_behavior[key] = c_toks
 
     return [
@@ -145,7 +153,10 @@ def eval_val_greedy_exact(
         for i, r in enumerate(chunk):
             np_ = int(r["num_params"])
             toks = decoder.decode_batch_masked(z_arr[i : i + 1], np_, temperature=0.0)[0]
-            cases = [{"args": a, "expect_i32": int(y)} for a, y in zip(probe_inputs[str(np_)], r["outputs"])]
+            cases = [
+                {"args": a, "expect_i32": int(y)}
+                for a, y in zip(probe_inputs[str(np_)], r["outputs"])
+            ]
             eval_items.append({"num_params": np_, "tokens": toks, "cases": cases})
         res_list = oracle.eval_tokens_batch(eval_items)
         for res in res_list:
@@ -159,7 +170,9 @@ def eval_val_greedy_exact(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dataset", type=Path, default=Path(__file__).resolve().parent / "data" / "dataset_v2.json")
+    parser.add_argument(
+        "--dataset", type=Path, default=Path(__file__).resolve().parent / "data" / "dataset_v2.json"
+    )
     parser.add_argument("--hindsight-tasks", type=int, default=220)
     parser.add_argument("--epochs", type=int, default=95)
     parser.add_argument("--batch-size", type=int, default=128)
@@ -181,13 +194,17 @@ def main() -> None:
     base_dec = load_decoder_safetensors(str(dec_path))
     base_enc = load_encoder_safetensors(str(enc_path))
 
-    existing_behaviors = {(int(r["num_params"]), tuple(int(y) for y in r["outputs"])) for r in raw["rows"]}
+    existing_behaviors = {
+        (int(r["num_params"]), tuple(int(y) for y in r["outputs"])) for r in raw["rows"]
+    }
 
     with OracleClient(root) as oracle:
         base_val_rate, base_val_exact, n_val = eval_val_greedy_exact(
             base_enc, base_dec, oracle, val_rows, probe_inputs
         )
-        print(f"Baseline on val ({n_val}): greedy_exec={base_val_rate:.4f} exact={base_val_exact}/{n_val}")
+        print(
+            f"Baseline on val ({n_val}): greedy_exec={base_val_rate:.4f} exact={base_val_exact}/{n_val}"
+        )
 
         t_h0 = time.perf_counter()
         replay_rows = harvest_soar_hindsight(
@@ -213,7 +230,9 @@ def main() -> None:
     decoder = LatentProgramTransformer()
 
     class JointModel(nn.Module):
-        def __init__(self, enc: SpecEncoder, ir_enc: IREncoder, dec: LatentProgramTransformer) -> None:
+        def __init__(
+            self, enc: SpecEncoder, ir_enc: IREncoder, dec: LatentProgramTransformer
+        ) -> None:
             super().__init__()
             self.enc = enc
             self.ir_enc = ir_enc
@@ -241,7 +260,9 @@ def main() -> None:
         z_spec = model_bundle.enc(pf, pm, nps)
         z_spec_noisy = z_spec + 0.04 * mx.random.normal(z_spec.shape)
         logits_spec = model_bundle.dec.forward_logits(z_spec_noisy, nps, inp)
-        ce_spec = (nn.losses.cross_entropy(logits_spec, tgt, reduction="none") * valid).sum() / denom
+        ce_spec = (
+            nn.losses.cross_entropy(logits_spec, tgt, reduction="none") * valid
+        ).sum() / denom
         align = mx.mean((z_spec - mx.stop_gradient(z_prog)) ** 2)
         return ce_ae + 1.25 * ce_spec + 1.0 * align
 
@@ -307,7 +328,9 @@ def main() -> None:
         cand_dec_path.replace(dec_path)
         cand_enc_path.replace(enc_path)
         export_benchmark_z_fixtures(cand_enc, root)
-        print("Promoted Phase 1 checkpoint -> models/decoder_v1.safetensors & models/spec_encoder_v1.safetensors")
+        print(
+            "Promoted Phase 1 checkpoint -> models/decoder_v1.safetensors & models/spec_encoder_v1.safetensors"
+        )
     else:
         cand_dec_path.unlink(missing_ok=True)
         cand_enc_path.unlink(missing_ok=True)

@@ -33,7 +33,7 @@ impl RandomIrRefiner {
             return false;
         }
         let idx = rng.random_range(0..templates.len());
-        module.func.body = templates[idx].clone();
+        module.func.body.clone_from(&templates[idx]);
         true
     }
 
@@ -67,7 +67,7 @@ impl RandomIrRefiner {
         }
         let idx = candidates[rng.random_range(0..candidates.len())];
         let mut alts: Vec<Instr> = Vec::new();
-        for b in binops.iter() {
+        for b in &binops {
             if *b != body[idx] {
                 alts.push((*b).clone());
             }

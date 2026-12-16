@@ -22,7 +22,7 @@ pub enum SymbolProvider {
     WitOnly { path: String },
 }
 
-/// One typed external function projected into VectorCompiler's latent space.
+/// One typed external function projected into `VectorCompiler`'s latent space.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LatentSymbol {
     pub module: String,

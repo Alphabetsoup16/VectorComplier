@@ -1,0 +1,551 @@
+//! Latent Dynamic Linking (`manifold_link`) and full-pipeline Wasm superoptimization (`manifold_superopt`).
+
+use std::fs;
+use std::path::Path;
+
+use serde_json::{json, Value};
+use vc_ir::ValType;
+use vc_link::{
+    index_builtin_packs, index_wasm_library, index_wit_file, mine_verified_library,
+    search_behavioral, search_semantic, LatentSymbolTable,
+};
+use vc_lower_wasm::{lift_wasm_function, lower_module};
+use vc_refine::{canonicalize_module, EGraphConfig};
+use vc_smt::check_equivalence_with_host;
+use vc_verify::{CompileLimits, CompiledModule, Limits, WasmPolicy};
+
+use super::common::{
+    ir_err, load_link_context_cached, load_single_module, parse_inline_io, parse_module_path,
+    parse_solver, read_bounded_bytes,
+};
+use super::{ManifoldEngine, OpError, OpOutcome};
+
+impl ManifoldEngine {
+    pub(crate) fn op_link(
+        &self,
+        args: &serde_json::Map<String, Value>,
+    ) -> Result<OpOutcome, OpError> {
+        let action = args.get("action").and_then(Value::as_str).ok_or_else(|| {
+            OpError::new(
+                "missing required `action`",
+                "Use `action`: `list_builtin`, `search`, or `index`.",
+            )
+        })?;
+        let enc = self.load_encoder();
+
+        match action {
+            "list_builtin" => {
+                let table = if let Some(cached) = self.cached_builtin_table() {
+                    cached.clone()
+                } else {
+                    let mut t = LatentSymbolTable::new();
+                    index_builtin_packs(&mut t, None).map_err(|e| {
+                        OpError::new(e.to_string(), "Failed to inspect builtin registry.")
+                    })?;
+                    t
+                };
+                let n = table.symbols.len();
+                let compact: Vec<Value> = table
+                    .symbols
+                    .iter()
+                    .map(|s| {
+                        json!({
+                            "module": s.module,
+                            "name": s.name,
+                            "params": s.sig.params.len(),
+                            "doc": s.doc,
+                        })
+                    })
+                    .collect();
+                let summary_lines: Vec<String> = table
+                    .symbols
+                    .iter()
+                    .map(|s| format!("{}({}) — {}", s.qualified_name(), s.sig.params.len(), s.doc))
+                    .collect();
+                Ok(OpOutcome {
+                    summary: format!("Builtin capabilities ({n}):\n{}", summary_lines.join("\n")),
+                    structured: json!({
+                        "ok": true,
+                        "action": "list_builtin",
+                        "total_symbols": n,
+                        "out_path": Value::Null,
+                        "matches": Value::Null,
+                        "symbols": compact,
+                    }),
+                })
+            }
+            "search" => {
+                let top_k = args
+                    .get("top_k")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(5)
+                    .clamp(1, 50) as usize;
+                let table_path = args.get("table_path").and_then(Value::as_str);
+                let use_builtin = args
+                    .get("builtin")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(table_path.is_none());
+                let (table, _) = load_link_context_cached(
+                    table_path.map(Path::new),
+                    use_builtin,
+                    enc,
+                    self.cached_builtin_table(),
+                    50_000,
+                )
+                .map_err(|e| {
+                    OpError::new(
+                        format!("load symbol table failed: {e:#}"),
+                        "Pass a valid `table_path` or set `builtin: true`.",
+                    )
+                })?;
+
+                let matches = if let Some(q) = args.get("query").and_then(Value::as_str) {
+                    search_semantic(&table, q, top_k)
+                } else if let Some(io_raw) = args.get("io").and_then(Value::as_str) {
+                    let cases = parse_inline_io(io_raw)?;
+                    let arity = cases[0].args.len();
+                    let refs: Vec<(&[i32], i32)> = cases
+                        .iter()
+                        .map(|c| (c.args.as_slice(), c.expect_i32))
+                        .collect();
+                    search_behavioral(&table, arity, &refs, enc, top_k).map_err(|e| {
+                        OpError::new(
+                            e.to_string(),
+                            "Check `io` formatting like `48,18->6; 100,25->25`.",
+                        )
+                    })?
+                } else {
+                    return Err(OpError::new(
+                        "`action=search` requires `query` or `io`",
+                        "Pass `query: \"count bits\"` for semantic search or `io: \"48,18->6; 100,25->25\"` for behavioral search.",
+                    ));
+                };
+
+                let match_json: Vec<Value> = matches
+                    .iter()
+                    .map(|m| {
+                        json!({
+                            "module": m.symbol.module,
+                            "name": m.symbol.name,
+                            "score": m.score,
+                            "reason": m.reason,
+                            "params": m.symbol.sig.params.len(),
+                            "doc": m.symbol.doc,
+                        })
+                    })
+                    .collect();
+                let summary_lines: Vec<String> = matches
+                    .iter()
+                    .enumerate()
+                    .map(|(i, m)| {
+                        format!(
+                            "{}. {} ({:.3}, {}) — {}",
+                            i + 1,
+                            m.symbol.qualified_name(),
+                            m.score,
+                            m.reason,
+                            m.symbol.doc
+                        )
+                    })
+                    .collect();
+                Ok(OpOutcome {
+                    summary: summary_lines.join("\n"),
+                    structured: json!({
+                        "ok": true,
+                        "action": "search",
+                        "total_symbols": table.symbols.len(),
+                        "out_path": Value::Null,
+                        "matches": match_json,
+                        "symbols": Value::Null,
+                    }),
+                })
+            }
+            "index" => {
+                let out_path = args
+                    .get("out_path")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| {
+                        OpError::new(
+                            "`action=index` requires `out_path`",
+                            "Provide `out_path`, e.g. `/tmp/symbols.vlst.json`.",
+                        )
+                    })?;
+                let builtin = args
+                    .get("builtin")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let fuel = args
+                    .get("fuel")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(50_000)
+                    .max(1);
+                let wasms: Vec<&str> = args
+                    .get("wasms")
+                    .and_then(Value::as_array)
+                    .map(|arr| arr.iter().filter_map(Value::as_str).collect())
+                    .unwrap_or_default();
+                let wits: Vec<&str> = args
+                    .get("wits")
+                    .and_then(Value::as_array)
+                    .map(|arr| arr.iter().filter_map(Value::as_str).collect())
+                    .unwrap_or_default();
+
+                if !builtin && wasms.is_empty() && wits.is_empty() {
+                    return Err(OpError::new(
+                        "nothing to index",
+                        "Set `builtin: true` and/or provide `wasms` (`[\"ns=path.wasm\"]`) or `wits` (`[\"path.wit\"]`).",
+                    ));
+                }
+
+                let mut table = LatentSymbolTable::new();
+                if builtin {
+                    if let Some(cached) = self.cached_builtin_table() {
+                        table.symbols.extend(cached.symbols.iter().cloned());
+                    } else {
+                        index_builtin_packs(&mut table, enc).map_err(|e| {
+                            OpError::new(e.to_string(), "Failed indexing builtins.")
+                        })?;
+                    }
+                }
+                for spec in wasms {
+                    let (ns, raw_p) = spec.split_once('=').ok_or_else(|| {
+                        OpError::new(
+                            format!("invalid wasm spec `{spec}`"),
+                            "Use `NAMESPACE=PATH.wasm` format, e.g. `ext.dsp=./lib.wasm`.",
+                        )
+                    })?;
+                    index_wasm_library(&mut table, Path::new(raw_p.trim()), ns.trim(), enc, fuel)
+                        .map_err(|e| {
+                        OpError::new(
+                            format!("failed indexing `{spec}`: {e:#}"),
+                            "Ensure the `.wasm` file compiles under pure core Wasm policy.",
+                        )
+                    })?;
+                }
+                for wp in wits {
+                    index_wit_file(&mut table, Path::new(wp)).map_err(|e| {
+                        OpError::new(
+                            format!("failed indexing WIT `{wp}`: {e:#}"),
+                            "Check `.wit` file path and syntax.",
+                        )
+                    })?;
+                }
+                table.save_json(Path::new(out_path)).map_err(|e| {
+                    OpError::new(
+                        format!("save `{out_path}` failed: {e:#}"),
+                        "Check output directory permissions.",
+                    )
+                })?;
+
+                Ok(OpOutcome {
+                    summary: format!("Indexed {} symbols -> {out_path}", table.symbols.len()),
+                    structured: json!({
+                        "ok": true,
+                        "action": "index",
+                        "total_symbols": table.symbols.len(),
+                        "out_path": out_path,
+                        "matches": Value::Null,
+                        "symbols": Value::Null,
+                        "mined": Value::Null,
+                    }),
+                })
+            }
+            "mine" => {
+                let ir_paths: Vec<String> = args
+                    .get("ir_paths")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|v| v.as_str().map(str::to_string))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if ir_paths.is_empty() {
+                    return Err(OpError::new(
+                        "`action=mine` requires `ir_paths`",
+                        "Provide `ir_paths` array of `.vcir` Program IR file paths to mine repeated verified subroutines.",
+                    ));
+                }
+                let mut modules = Vec::with_capacity(ir_paths.len());
+                for p in &ir_paths {
+                    modules.push(parse_module_path(p)?);
+                }
+                let out_wasm_dir = args.get("out_wasm_dir").and_then(Value::as_str);
+                let out_path = args.get("out_path").and_then(Value::as_str);
+                let min_freq = args.get("min_freq").and_then(Value::as_u64).unwrap_or(2) as usize;
+                let max_extracts = args
+                    .get("max_extracts")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(5) as usize;
+
+                let report = mine_verified_library(
+                    &modules,
+                    out_wasm_dir.map(Path::new),
+                    enc,
+                    min_freq,
+                    max_extracts,
+                )
+                .map_err(|e| {
+                    OpError::new(format!("mine failed: {e:#}"), "Check `.vcir` inputs.")
+                })?;
+
+                if let Some(op) = out_path {
+                    report.symbol_table.save_json(Path::new(op)).map_err(|e| {
+                        OpError::new(
+                            format!("save `{op}` failed: {e:#}"),
+                            "Check output directory permissions.",
+                        )
+                    })?;
+                }
+
+                let compact_symbols: Vec<Value> = report
+                    .symbol_table
+                    .symbols
+                    .iter()
+                    .map(|s| {
+                        json!({
+                            "module": s.module,
+                            "name": s.name,
+                            "params": s.sig.params.len(),
+                            "doc": s.doc,
+                        })
+                    })
+                    .collect();
+
+                Ok(OpOutcome {
+                    summary: format!(
+                        "Mined {} verified subroutines from {} modules",
+                        report.mined.len(),
+                        report.corpus_size
+                    ),
+                    structured: json!({
+                        "ok": true,
+                        "action": "mine",
+                        "total_symbols": report.symbol_table.symbols.len(),
+                        "out_path": out_path,
+                        "matches": Value::Null,
+                        "symbols": compact_symbols,
+                        "mined": report.mined,
+                    }),
+                })
+            }
+            other => Err(OpError::new(
+                format!("unknown link action `{other}`"),
+                "Use `action`: `list_builtin`, `search`, `index`, or `mine`.",
+            )),
+        }
+    }
+
+    pub(crate) fn op_superopt(
+        &self,
+        args: &serde_json::Map<String, Value>,
+    ) -> Result<OpOutcome, OpError> {
+        let export_opt = args.get("export").and_then(Value::as_str);
+        let (lifted_from_wasm, orig_mod) = if let Some(wp) =
+            args.get("wasm_path").and_then(Value::as_str)
+        {
+            let bytes = read_bounded_bytes(Path::new(wp))?;
+            let m = lift_wasm_function(&bytes, export_opt).map_err(|e| {
+                OpError::new(
+                    format!("lift `.wasm` `{wp}` failed: {e:#}"),
+                    "Ensure the core Wasm export uses supported instructions (i32/i64/f32/f64/blocks/loops/memory).",
+                )
+            })?;
+            (true, m)
+        } else {
+            let m = load_single_module(args, "ir", "ir_path")?;
+            (false, m)
+        };
+
+        let rep = canonicalize_module(&orig_mod, EGraphConfig::default()).map_err(|e| {
+            OpError::new(
+                format!("e-graph superoptimization unsupported/failed: {e:#}"),
+                "Ensure the target module is a scalar IR kernel supported by equality saturation.",
+            )
+        })?;
+
+        let orig_wasm = lower_module(&orig_mod)
+            .map_err(|e| OpError::new(format!("lower orig failed: {e:#}"), "Check orig IR."))?;
+        let opt_wasm = lower_module(&rep.module)
+            .map_err(|e| OpError::new(format!("lower opt failed: {e:#}"), "Check opt IR."))?;
+
+        let link_builtin = args
+            .get("link_builtin")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+            || !orig_mod.imports.is_empty();
+        let link_table = args.get("link_table").and_then(Value::as_str);
+        let fuel = args
+            .get("fuel")
+            .and_then(Value::as_u64)
+            .unwrap_or(50_000)
+            .max(1);
+
+        let reg_opt = if !orig_mod.imports.is_empty() || link_builtin || link_table.is_some() {
+            let (_tbl, reg) = load_link_context_cached(
+                link_table.map(Path::new),
+                link_builtin,
+                self.load_encoder(),
+                self.cached_builtin_table(),
+                fuel,
+            )
+            .map_err(|e| {
+                OpError::new(format!("host link failed: {e:#}"), "Verify `link_table`.")
+            })?;
+            Some(reg)
+        } else {
+            None
+        };
+
+        let mut orig_fuel_used = None;
+        let mut opt_fuel_used = None;
+        if orig_mod.memory_pages.is_none()
+            && orig_mod.func.sig.params.iter().all(|t| *t == ValType::I32)
+            && orig_mod.func.sig.results == [ValType::I32]
+        {
+            let sample_args: Vec<i32> =
+                if let Some(arr) = args.get("args").and_then(Value::as_array) {
+                    arr.iter()
+                        .filter_map(|v| v.as_i64().and_then(|n| i32::try_from(n).ok()))
+                        .collect()
+                } else {
+                    vec![7i32; orig_mod.func.sig.params.len()]
+                };
+            if sample_args.len() == orig_mod.func.sig.params.len() {
+                let policy = WasmPolicy {
+                    allow_imports: !orig_mod.imports.is_empty(),
+                    allow_memory: false,
+                    allow_tables: false,
+                };
+                let lim = Limits {
+                    fuel,
+                    max_wall_ms: None,
+                };
+                let c_orig = if let Some(ref reg) = reg_opt {
+                    CompiledModule::new_with_host(&orig_wasm, policy, CompileLimits::default(), reg)
+                } else {
+                    CompiledModule::new_with_policy(&orig_wasm, policy, CompileLimits::default())
+                };
+                let c_opt = if let Some(ref reg) = reg_opt {
+                    CompiledModule::new_with_host(&opt_wasm, policy, CompileLimits::default(), reg)
+                } else {
+                    CompiledModule::new_with_policy(&opt_wasm, policy, CompileLimits::default())
+                };
+                if let (Ok(co), Ok(cp)) = (c_orig, c_opt) {
+                    if let (Ok((vo, fo)), Ok((vp, fp))) = (
+                        co.invoke_i32_return_with_fuel_used(
+                            &orig_mod.export_name,
+                            &sample_args,
+                            lim,
+                            reg_opt.as_ref(),
+                        ),
+                        cp.invoke_i32_return_with_fuel_used(
+                            &rep.module.export_name,
+                            &sample_args,
+                            lim,
+                            reg_opt.as_ref(),
+                        ),
+                    ) {
+                        if vo != vp {
+                            return Err(OpError::new(
+                                format!("superoptimized output {vp} disagreed with original {vo} on sample args {sample_args:?}"),
+                                "Report unsound rewrite rule.",
+                            ));
+                        }
+                        orig_fuel_used = Some(fo);
+                        opt_fuel_used = Some(fp);
+                    }
+                }
+            }
+        }
+
+        let want_prove = args.get("prove").and_then(Value::as_bool).unwrap_or(true);
+        let solver = parse_solver(args.get("solver").and_then(Value::as_str))?;
+        let mut formal_equivalent = None;
+        let mut proven_formal = None;
+        if want_prove {
+            let host_cb = |m: &str, n: &str, cargs: &[i32]| {
+                let Some(ref r) = reg_opt else {
+                    anyhow::bail!("missing host registry");
+                };
+                r.invoke_i32(m, n, cargs)
+            };
+            let eq = check_equivalence_with_host(
+                &orig_mod,
+                &rep.module,
+                solver,
+                reg_opt.as_ref().map(|_| &host_cb as _),
+            )
+            .map_err(|e| {
+                OpError::new(
+                    format!("formal proof check failed: {e:#}"),
+                    "Ensure `solver` binary (`z3` / `bitwuzla`) is available or pass `prove: false` / `solver: \"fuzz\"`.",
+                )
+            })?;
+            if !eq.equivalent {
+                return Err(OpError::new(
+                    format!(
+                        "formal proof rejected optimization: counterexample {:?}",
+                        eq.counterexample
+                    ),
+                    "Check rewrite soundness.",
+                ));
+            }
+            formal_equivalent = Some(eq.equivalent);
+            proven_formal = Some(eq.proven_formal);
+        }
+
+        if let Some(p) = args.get("output_vcir").and_then(Value::as_str) {
+            fs::write(p, serde_json::to_vec_pretty(&rep.module).map_err(ir_err)?).map_err(|e| {
+                OpError::new(format!("write `{p}` failed: {e}"), "Verify output path.")
+            })?;
+        }
+        if let Some(p) = args.get("output_wasm").and_then(Value::as_str) {
+            fs::write(p, &opt_wasm).map_err(|e| {
+                OpError::new(format!("write `{p}` failed: {e}"), "Verify output path.")
+            })?;
+        }
+
+        let mod_val = serde_json::to_value(&rep.module).map_err(ir_err)?;
+        Ok(OpOutcome {
+            summary: format!(
+                "Superopt{} instrs {} -> {}, wasm {}B -> {}{} | equiv={}",
+                if lifted_from_wasm {
+                    " (lifted .wasm)"
+                } else {
+                    ""
+                },
+                rep.orig_instrs,
+                rep.opt_instrs,
+                orig_wasm.len(),
+                opt_wasm.len(),
+                match (orig_fuel_used, opt_fuel_used) {
+                    (Some(a), Some(b)) => format!(", fuel {a} -> {b}"),
+                    _ => String::new(),
+                },
+                formal_equivalent.map_or_else(
+                    || "skipped".to_string(),
+                    |b| if proven_formal == Some(true) {
+                        format!("{b} (Z3/formal)")
+                    } else {
+                        format!("{b} (diff)")
+                    }
+                ),
+            ),
+            structured: json!({
+                "ok": true,
+                "lifted_from_wasm": lifted_from_wasm,
+                "orig_instrs": rep.orig_instrs,
+                "opt_instrs": rep.opt_instrs,
+                "orig_wasm_bytes": orig_wasm.len(),
+                "opt_wasm_bytes": opt_wasm.len(),
+                "orig_fuel_used": orig_fuel_used,
+                "opt_fuel_used": opt_fuel_used,
+                "formal_equivalent": formal_equivalent,
+                "proven_formal": proven_formal,
+                "changed": rep.changed,
+                "module": mod_val,
+            }),
+        })
+    }
+}

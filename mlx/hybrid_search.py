@@ -1,4 +1,5 @@
 """Hybrid LPN-style gradient search + SMC particle decoding + CEM in z in R^256."""
+
 from __future__ import annotations
 
 import math
@@ -6,7 +7,6 @@ from dataclasses import dataclass
 
 import mlx.core as mx
 import numpy as np
-
 from latent_search import _score_candidate, cem_latent_search, encode_initial_z
 from model import (
     MAX_SPEC_PAIRS,
@@ -16,7 +16,6 @@ from model import (
     SpecEncoderV2,
     encode_arg_feats,
     encode_target_outputs,
-    surrogate_loss,
 )
 from oracle_client import OracleClient
 from vocab import EMBEDDING_DIM
@@ -133,7 +132,9 @@ def hybrid_latent_search(
     seen: dict[tuple[int, ...], tuple[tuple[float, float, float], list[float]]] = {}
     total_evals = 0
 
-    def eval_candidates(cands: list[tuple[list[int], list[float]]]) -> tuple[list[int], list[float], tuple[float, float, float]] | None:
+    def eval_candidates(
+        cands: list[tuple[list[int], list[float]]],
+    ) -> tuple[list[int], list[float], tuple[float, float, float]] | None:
         nonlocal total_evals
         unique_items = []
         unique_pairs = []
@@ -141,7 +142,9 @@ def hybrid_latent_search(
             k = tuple(toks)
             if k not in seen:
                 seen[k] = ((-1.0, -1e9, -1e6), zv)
-                unique_items.append({"num_params": num_params, "tokens": toks, "cases": cases, "fuel": 50_000})
+                unique_items.append(
+                    {"num_params": num_params, "tokens": toks, "cases": cases, "fuel": 50_000}
+                )
                 unique_pairs.append((toks, zv))
         if not unique_items:
             return None
@@ -168,7 +171,11 @@ def hybrid_latent_search(
     for idx, t in enumerate(grad_toks):
         warm_cands.append((t, z_grads[idx].tolist()))
     smc_out = decoder.decode_smc_masked(
-        mx.array(z_grads[0][None, :]), num_params, num_particles=smc_particles, temperature=0.9, seed=seed
+        mx.array(z_grads[0][None, :]),
+        num_params,
+        num_particles=smc_particles,
+        temperature=0.9,
+        seed=seed,
     )
     for t, _w in smc_out:
         warm_cands.append((t, z_grads[0].tolist()))

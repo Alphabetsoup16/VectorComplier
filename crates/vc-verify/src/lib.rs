@@ -1,4 +1,4 @@
-//! Execute Wasm modules produced by VectorCompiler under deterministic limits.
+//! Execute Wasm modules produced by `VectorCompiler` under deterministic limits.
 //!
 //! Compile ([`CompiledModule::new`]) budgets Wasm bytes, runs [`check_wasm_policy`], and
 //! optionally enforces [`CompileLimits::max_wall_ms`] on Cranelift compile. [**Fuel**][`Limits::fuel`]
@@ -20,7 +20,7 @@ pub use host::{HostCallback, HostFuncMeta, HostProviderKind, HostRegistry, HostV
 use wasmparser::{Encoding, Import, Imports, Parser, Payload, TypeRef};
 use wasmtime::{Config, Engine, Instance, Module, Store, Trap, Val};
 
-/// Hard limit on Wasm module bytes accepted for compilation (DoS mitigation for `run`/`bench`).
+/// Hard limit on Wasm module bytes accepted for compilation (`DoS` mitigation for `run`/`bench`).
 pub const MAX_WASM_BYTES: usize = 16 * 1024 * 1024;
 
 /// Default wall-clock budget for Cranelift compile + `Module::from_binary` (milliseconds).
@@ -78,6 +78,7 @@ fn check_single_import_allowed(
 }
 
 /// Scan Wasm bytes under `policy` and optionally enforce a strict `(module, name)` function-import allowlist.
+#[allow(clippy::implicit_hasher)]
 pub fn check_wasm_policy_with_allowlist(
     wasm: &[u8],
     policy: WasmPolicy,
@@ -219,13 +220,12 @@ impl WasmScalar {
             Val::I64(x) => WasmScalar::I64(x),
             Val::F32(bits) => WasmScalar::F32(f32::from_bits(bits)),
             Val::F64(bits) => WasmScalar::F64(f64::from_bits(bits)),
-            other => anyhow::bail!("unsupported wasm value type: {:?}", other),
+            other => anyhow::bail!("unsupported wasm value type: {other:?}"),
         })
     }
 
-    fn zero_slot(ty: wasmtime::ValType) -> Val {
+    fn zero_slot(ty: &wasmtime::ValType) -> Val {
         match ty {
-            wasmtime::ValType::I32 => Val::I32(0),
             wasmtime::ValType::I64 => Val::I64(0),
             wasmtime::ValType::F32 => Val::F32(0),
             wasmtime::ValType::F64 => Val::F64(0),
@@ -523,7 +523,7 @@ impl InvokeSession {
         })?;
         match got {
             WasmScalar::I32(v) => Ok(v),
-            other => anyhow::bail!("expected i32 return, got {:?}", other),
+            other => anyhow::bail!("expected i32 return, got {other:?}"),
         }
     }
 
@@ -634,20 +634,28 @@ fn epoch_ticker(engine: &Engine) -> &'static EpochTickerState {
         });
         let bg = Arc::clone(&state);
         let eng = engine.clone();
-        thread::Builder::new()
+        if let Err(err) = thread::Builder::new()
             .name("vc-verify-epoch-ticker".into())
             .spawn(move || loop {
-                let mut active = bg.active.lock().unwrap_or_else(|e| e.into_inner());
+                let mut active = bg
+                    .active
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 while *active == 0 {
-                    active = bg.cvar.wait(active).unwrap_or_else(|e| e.into_inner());
+                    active = bg
+                        .cvar
+                        .wait(active)
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                 }
                 let (_guard, _) = bg
                     .cvar
                     .wait_timeout(active, Duration::from_millis(EPOCH_TICK_MS))
-                    .unwrap_or_else(|e| e.into_inner());
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 eng.increment_epoch();
             })
-            .expect("spawn vc-verify epoch ticker");
+        {
+            tracing::error!(?err, "failed to spawn vc-verify epoch ticker thread");
+        }
         state
     });
     st
@@ -657,7 +665,11 @@ struct WatchdogGuard(&'static EpochTickerState);
 
 impl Drop for WatchdogGuard {
     fn drop(&mut self) {
-        let mut active = self.0.active.lock().unwrap_or_else(|e| e.into_inner());
+        let mut active = self
+            .0
+            .active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         *active = active.saturating_sub(1);
     }
 }
@@ -669,7 +681,10 @@ fn with_wall_watchdog<T>(
 ) -> Result<T> {
     let _guard = wall_ms.map(|_| {
         let st = epoch_ticker(engine);
-        let mut active = st.active.lock().unwrap_or_else(|e| e.into_inner());
+        let mut active = st
+            .active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         *active += 1;
         st.cvar.notify_one();
         WatchdogGuard(st)
@@ -704,7 +719,7 @@ fn invoke_scalar_return_detailed(
 }
 
 fn same_simple_val_type(a: &wasmtime::ValType, b: &wasmtime::ValType) -> bool {
-    use wasmtime::ValType::*;
+    use wasmtime::ValType::{F32, F64, I32, I64};
     matches!((a, b), (I32, I32) | (I64, I64) | (F32, F32) | (F64, F64))
 }
 
@@ -767,9 +782,7 @@ fn invoke_scalar_on_func(
         let at = arg.val_type();
         ensure!(
             same_simple_val_type(pt, &at),
-            "param {i}: wasm expects {:?}, caller passed {:?}",
-            pt,
-            at
+            "param {i}: wasm expects {pt:?}, caller passed {at:?}"
         );
     }
 
@@ -782,12 +795,11 @@ fn invoke_scalar_on_func(
                 | wasmtime::ValType::F32
                 | wasmtime::ValType::F64
         ),
-        "unsupported wasm result type {:?}",
-        rt
+        "unsupported wasm result type {rt:?}"
     );
 
     let wasm_args: Vec<Val> = args.iter().map(WasmScalar::to_val).collect();
-    let mut wasm_results = vec![WasmScalar::zero_slot(rt)];
+    let mut wasm_results = vec![WasmScalar::zero_slot(&rt)];
 
     match func.call(store, &wasm_args, &mut wasm_results) {
         Ok(()) => WasmScalar::from_val(wasm_results.swap_remove(0)),
@@ -819,10 +831,7 @@ fn invoke_i32_return_inner(
     let sargs: Vec<WasmScalar> = args.iter().copied().map(WasmScalar::I32).collect();
     match invoke_scalar_inner(engine, module, export, &sargs, fuel, wall_ms)? {
         WasmScalar::I32(v) => Ok(v),
-        other => anyhow::bail!(
-            "expected i32 return from wasm export `{export}`, got {:?}",
-            other
-        ),
+        other => anyhow::bail!("expected i32 return from wasm export `{export}`, got {other:?}"),
     }
 }
 
@@ -876,7 +885,7 @@ mod host_tests {
     fn host_registry_executes_builtin_and_external_wasm_library() {
         let mut reg = HostRegistry::builtin_std();
         assert_eq!(
-            reg.invoke_i32("std.bits", "popcnt", &[0b101101]).unwrap(),
+            reg.invoke_i32("std.bits", "popcnt", &[0b10_1101]).unwrap(),
             4
         );
         assert_eq!(reg.invoke_i32("std.math", "gcd", &[48, 18]).unwrap(), 6);

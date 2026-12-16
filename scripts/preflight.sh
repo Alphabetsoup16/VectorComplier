@@ -77,4 +77,14 @@ else
   echo "==> skipping cargo fuzz (optional; needs nightly + cargo-fuzz)"
 fi
 
+# Optional Python SDK + Hypothesis + lint gate when mlx/.venv is present.
+if [ -x "$ROOT/mlx/.venv/bin/pytest" ]; then
+  echo "==> python lint + mypy + sdk pytest"
+  "$ROOT/mlx/.venv/bin/ruff" check sdk/python mlx
+  "$ROOT/mlx/.venv/bin/ruff" format --check sdk/python mlx
+  "$ROOT/mlx/.venv/bin/mypy" sdk/python/vectorcompiler
+  cargo build --locked -p vc-manifold
+  MANIFOLD_BIN="$ROOT/target/debug/manifold" PYTHONPATH="$ROOT/sdk/python" "$ROOT/mlx/.venv/bin/pytest" sdk/python/tests
+fi
+
 echo "preflight: OK"

@@ -9,6 +9,7 @@ Demonstrates Pillar 3 (Workstream 7a):
 3. Benchmark comparing unconstrained LLM-style logit sampling vs `manifold` constrained
    logit masking on 100% static IR validity & Wasmtime sandbox compilation rate.
 """
+
 from __future__ import annotations
 
 import json
@@ -57,7 +58,7 @@ class MaskOracleClient:
             env=env,
         )
 
-    def __enter__(self) -> "MaskOracleClient":
+    def __enter__(self) -> MaskOracleClient:
         return self
 
     def __exit__(self, *_exc: object) -> None:
@@ -85,16 +86,27 @@ class MaskOracleClient:
             raise RuntimeError(f"mask-server error: {resp.get('error')}")
         return resp
 
-    def vocab(self, *, mode: str = "i32_core", num_params: int = 2, num_locals: int = 0, allow_memory: bool = False, max_body_tokens: int = 16, max_control_depth: int = 2) -> dict[str, Any]:
-        return self._req({
-            "op": "vocab",
-            "mode": mode,
-            "num_params": num_params,
-            "num_locals": num_locals,
-            "allow_memory": allow_memory,
-            "max_body_tokens": max_body_tokens,
-            "max_control_depth": max_control_depth,
-        })
+    def vocab(
+        self,
+        *,
+        mode: str = "i32_core",
+        num_params: int = 2,
+        num_locals: int = 0,
+        allow_memory: bool = False,
+        max_body_tokens: int = 16,
+        max_control_depth: int = 2,
+    ) -> dict[str, Any]:
+        return self._req(
+            {
+                "op": "vocab",
+                "mode": mode,
+                "num_params": num_params,
+                "num_locals": num_locals,
+                "allow_memory": allow_memory,
+                "max_body_tokens": max_body_tokens,
+                "max_control_depth": max_control_depth,
+            }
+        )
 
     def mask_step(
         self,
@@ -201,7 +213,9 @@ def run_benchmark(trials_per_suite: int = 60, seed: int = 2026) -> dict[str, Any
 
         unc_valid_core = 0
         for _ in range(trials_per_suite):
-            raw_toks = sample_unconstrained_logits(rng, core_vocab_size, core_ret_id, max_body_tokens=12)
+            raw_toks = sample_unconstrained_logits(
+                rng, core_vocab_size, core_ret_id, max_body_tokens=12
+            )
             # Test via single vectorc token evaluator (only base tokens; any out-of-mask fails)
             if any(t >= int(v_core["vocab_size"]) for t in raw_toks):
                 continue
@@ -212,7 +226,7 @@ def run_benchmark(trials_per_suite: int = 60, seed: int = 2026) -> dict[str, Any
         con_valid_core = 0
         con_linked_used = 0
         for _ in range(trials_per_suite):
-            toks, mod = sample_constrained_logits(
+            _toks, mod = sample_constrained_logits(
                 mc,
                 rng,
                 mode="i32_core",
@@ -239,7 +253,9 @@ def run_benchmark(trials_per_suite: int = 60, seed: int = 2026) -> dict[str, Any
 
         unc_valid_typed = 0
         for _ in range(trials_per_suite):
-            raw_toks = sample_unconstrained_logits(rng, typed_vocab_size, typed_ret_id, max_body_tokens=14)
+            raw_toks = sample_unconstrained_logits(
+                rng, typed_vocab_size, typed_ret_id, max_body_tokens=14
+            )
             try:
                 st = mc.mask_step(
                     raw_toks,
@@ -268,10 +284,21 @@ def run_benchmark(trials_per_suite: int = 60, seed: int = 2026) -> dict[str, Any
             env={**os.environ, "RUST_LOG": "warn"},
         )
         assert manifold_proc.stdin is not None and manifold_proc.stdout is not None
-        manifold_proc.stdin.write(json.dumps({
-            "jsonrpc": "2.0", "id": 1, "method": "initialize",
-            "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "llm_constrained", "version": "0.1"}}
-        }) + "\n")
+        manifold_proc.stdin.write(
+            json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "initialize",
+                    "params": {
+                        "protocolVersion": "2025-06-18",
+                        "capabilities": {},
+                        "clientInfo": {"name": "llm_constrained", "version": "0.1"},
+                    },
+                }
+            )
+            + "\n"
+        )
         manifold_proc.stdin.flush()
         manifold_proc.stdout.readline()
 
@@ -280,7 +307,7 @@ def run_benchmark(trials_per_suite: int = 60, seed: int = 2026) -> dict[str, Any
         con_loop_or_mem = 0
         rpc_id = 2
         for _ in range(trials_per_suite):
-            toks, mod = sample_constrained_logits(
+            _toks, mod = sample_constrained_logits(
                 mc,
                 rng,
                 mode="typed_wasm",
@@ -301,12 +328,17 @@ def run_benchmark(trials_per_suite: int = 60, seed: int = 2026) -> dict[str, Any
                 }
                 if mod.get("memory_pages") is not None:
                     call_args["memory_hex"] = "00" * 64
-                manifold_proc.stdin.write(json.dumps({
-                    "jsonrpc": "2.0",
-                    "id": rpc_id,
-                    "method": "tools/call",
-                    "params": {"name": "manifold_run", "arguments": call_args},
-                }) + "\n")
+                manifold_proc.stdin.write(
+                    json.dumps(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": rpc_id,
+                            "method": "tools/call",
+                            "params": {"name": "manifold_run", "arguments": call_args},
+                        }
+                    )
+                    + "\n"
+                )
                 manifold_proc.stdin.flush()
                 rpc_id += 1
                 mresp = json.loads(manifold_proc.stdout.readline())
@@ -315,7 +347,11 @@ def run_benchmark(trials_per_suite: int = 60, seed: int = 2026) -> dict[str, Any
                 else:
                     # Runtime traps (fuel exhaustion, OOB memory load, float->int NaN) mean Wasmtime compilation + policy passed!
                     txt = mresp["result"]["content"][0]["text"]
-                    if "lower failed" not in txt and "Wasm compile/policy failed" not in txt and "parse" not in txt.lower():
+                    if (
+                        "lower failed" not in txt
+                        and "Wasm compile/policy failed" not in txt
+                        and "parse" not in txt.lower()
+                    ):
                         con_compile_typed += 1
 
         manifold_proc.stdin.close()

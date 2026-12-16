@@ -21,3 +21,6 @@ vc-verify = { path = "../vc-verify" }
 [dev-dependencies]
 vc-smt = { path = "../vc-smt" }
 wat = "=1.245.1"
+
+[lints]
+workspace = true

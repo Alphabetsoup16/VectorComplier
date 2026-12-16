@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Benchmark CEM vs separable CMA-ES vs MAP-Elites under equal evaluation budgets."""
+
 from __future__ import annotations
 
 import json
@@ -24,11 +25,13 @@ def _load_benchmarks(root) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         manifest = json.loads((root / t["manifest"]).read_text())
         cases = manifest["cases"]
         np_ = int(manifest.get("num_params", len(cases[0]["args"]) if cases else 0))
-        vb_tasks.append({
-            "id": t["task_id"],
-            "num_params": np_,
-            "cases": cases,
-        })
+        vb_tasks.append(
+            {
+                "id": t["task_id"],
+                "num_params": np_,
+                "cases": cases,
+            }
+        )
 
     ds = json.loads((root / "mlx" / "data" / "dataset_v2.json").read_text())
     probes = {int(k): v for k, v in ds["probe_inputs"].items()}
@@ -37,11 +40,15 @@ def _load_benchmarks(root) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     heldout = []
     for idx, row in enumerate(test_rows[::step][:30]):
         np_ = int(row["num_params"])
-        heldout.append({
-            "id": f"test_{idx:02d}",
-            "num_params": np_,
-            "cases": [{"args": a, "expect_i32": int(y)} for a, y in zip(probes[np_], row["outputs"])],
-        })
+        heldout.append(
+            {
+                "id": f"test_{idx:02d}",
+                "num_params": np_,
+                "cases": [
+                    {"args": a, "expect_i32": int(y)} for a, y in zip(probes[np_], row["outputs"])
+                ],
+            }
+        )
     return vb_tasks, heldout
 
 

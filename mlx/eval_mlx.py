@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Evaluate VectorCompiler MLX & pure-Rust Safetensors parity + VectorBench v1 metrics."""
+
 from __future__ import annotations
 
 import argparse
@@ -11,7 +12,6 @@ from pathlib import Path
 
 import mlx.core as mx
 import numpy as np
-
 from latent_search import cem_latent_search, encode_initial_z
 from model import (
     MAX_SPEC_PAIRS,
@@ -138,7 +138,9 @@ def evaluate_random_refine_baseline(root: Path, suite: dict) -> dict:
     }
 
 
-def evaluate_heldout_test_split(dataset_path: Path, encoder, decoder, oracle: OracleClient, limit: int = 200) -> dict:
+def evaluate_heldout_test_split(
+    dataset_path: Path, encoder, decoder, oracle: OracleClient, limit: int = 200
+) -> dict:
     raw = json.loads(dataset_path.read_text(encoding="utf-8"))
     probe_inputs = raw["probe_inputs"]
     test_rows = [r for r in raw["rows"] if r["split"] == "test"][:limit]
@@ -171,7 +173,10 @@ def evaluate_heldout_test_split(dataset_path: Path, encoder, decoder, oracle: Or
         for i, r in enumerate(chunk):
             np_ = int(r["num_params"])
             toks = decoder.decode_batch_masked(z_arr[i : i + 1], np_, temperature=0.0)[0]
-            cases = [{"args": a, "expect_i32": int(y)} for a, y in zip(probe_inputs[str(np_)], r["outputs"])]
+            cases = [
+                {"args": a, "expect_i32": int(y)}
+                for a, y in zip(probe_inputs[str(np_)], r["outputs"])
+            ]
             res = oracle.eval_tokens_batch([{"num_params": np_, "tokens": toks, "cases": cases}])[0]
             if res["validate_ok"]:
                 greedy_valid += 1
@@ -211,7 +216,9 @@ def evaluate_heldout_test_split(dataset_path: Path, encoder, decoder, oracle: Or
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dataset", type=Path, default=Path(__file__).resolve().parent / "data" / "dataset_v1.json")
+    parser.add_argument(
+        "--dataset", type=Path, default=Path(__file__).resolve().parent / "data" / "dataset_v1.json"
+    )
     parser.add_argument("--out", type=Path, default=None)
     args = parser.parse_args()
 
@@ -226,7 +233,9 @@ def main() -> None:
     parity = verify_mlx_rust_parity(root, decoder)
     print(f"    Parity OK across {parity['fixtures_checked']} fixtures!")
 
-    suite = json.loads((root / "benchmarks" / "vectorbench_v1" / "suite.json").read_text(encoding="utf-8"))
+    suite = json.loads(
+        (root / "benchmarks" / "vectorbench_v1" / "suite.json").read_text(encoding="utf-8")
+    )
 
     print("2/4 Running Random Mutation (vc-refine) baseline on VectorBench v1...")
     rand_summary = evaluate_random_refine_baseline(root, suite)
@@ -238,7 +247,9 @@ def main() -> None:
     cem_lat = []
 
     with OracleClient(root) as oracle:
-        print("3/4 Running MLX SpecEncoder -> Masked Transformer & CEM Latent Search on VectorBench v1...")
+        print(
+            "3/4 Running MLX SpecEncoder -> Masked Transformer & CEM Latent Search on VectorBench v1..."
+        )
         for idx, task in enumerate(suite["tasks"]):
             man = json.loads((root / task["manifest"]).read_text(encoding="utf-8"))
             cases = man["cases"]
@@ -247,7 +258,9 @@ def main() -> None:
             t0 = time.perf_counter()
             z0 = encode_initial_z(encoder, np_, cases)
             g_toks = decoder.decode_batch_masked(mx.array(z0[None, :]), np_, temperature=0.0)[0]
-            g_res = oracle.eval_tokens_batch([{"num_params": np_, "tokens": g_toks, "cases": cases}])[0]
+            g_res = oracle.eval_tokens_batch(
+                [{"num_params": np_, "tokens": g_toks, "cases": cases}]
+            )[0]
             greedy_lat.append((time.perf_counter() - t0) * 1000.0)
             greedy_tasks.append(
                 {
@@ -319,8 +332,12 @@ def main() -> None:
         "method": "SpecEncoder -> z -> Masked Transformer (Greedy)",
         "tasks_solved": sum(1 for t in greedy_tasks if t["ok"]),
         "tasks_total": len(greedy_tasks),
-        "validate_rate": round(sum(1 for t in greedy_tasks if t["validate_ok"]) / len(greedy_tasks), 4),
-        "compile_rate": round(sum(1 for t in greedy_tasks if t["compile_ok"]) / len(greedy_tasks), 4),
+        "validate_rate": round(
+            sum(1 for t in greedy_tasks if t["validate_ok"]) / len(greedy_tasks), 4
+        ),
+        "compile_rate": round(
+            sum(1 for t in greedy_tasks if t["compile_ok"]) / len(greedy_tasks), 4
+        ),
         "execute_rate": round(sum(t["execute_rate"] for t in greedy_tasks) / len(greedy_tasks), 4),
         "median_latency_ms": round(float(np.median(greedy_lat)), 2),
         "tasks": greedy_tasks,

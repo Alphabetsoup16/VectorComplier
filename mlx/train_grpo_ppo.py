@@ -12,9 +12,9 @@ Fixes the Phase-2 unclipped REINFORCE stability drop (`0.6259 -> 0.3675`) by:
 4. Evaluating both baseline & post-PPO validation accuracy (`split=="val"`) and only saving/promoting
    updated `decoder` weights if validation strictly holds or improves (`post_val >= pre_val`).
 """
+
 from __future__ import annotations
 
-import copy
 import json
 import time
 from pathlib import Path
@@ -24,7 +24,6 @@ import mlx.core as mx
 import mlx.nn as nn
 import mlx.optimizers as optim
 import numpy as np
-
 from model import (
     MAX_SEQ_LEN,
     MAX_SPEC_PAIRS,
@@ -37,7 +36,9 @@ from oracle_client import OracleClient, repo_root
 from vocab import BOS_ID, PAD_ID, VOCAB_SIZE, StackMaskState
 
 
-def evaluate_split_greedy(decoder, encoder, raw: dict, split_name: str, oracle: OracleClient) -> dict[str, Any]:
+def evaluate_split_greedy(
+    decoder, encoder, raw: dict, split_name: str, oracle: OracleClient
+) -> dict[str, Any]:
     probe_inputs = raw["probe_inputs"]
     rows = [r for r in raw["rows"] if r["split"] == split_name]
     exact = 0
@@ -62,7 +63,10 @@ def evaluate_split_greedy(decoder, encoder, raw: dict, split_name: str, oracle: 
         for i, r in enumerate(chunk):
             np_ = int(r["num_params"])
             toks = decoder.decode_batch_masked(z_arr[i : i + 1], np_, temperature=0.0)[0]
-            cases = [{"args": a, "expect_i32": int(y)} for a, y in zip(probe_inputs[str(np_)], r["outputs"])]
+            cases = [
+                {"args": a, "expect_i32": int(y)}
+                for a, y in zip(probe_inputs[str(np_)], r["outputs"])
+            ]
             eval_items.append({"num_params": np_, "tokens": toks, "cases": cases})
         for res in oracle.eval_tokens_batch(eval_items):
             if res["validate_ok"]:
@@ -116,12 +120,12 @@ def _clip_grad_norm(grads: Any, max_norm: float = 0.5) -> Any:
 
 def _compute_masked_token_logprobs(
     decoder,
-    z: mx.array,          # [N, z_dim]
-    num_params: mx.array, # [N]
-    inp_tokens: mx.array, # [N, L]
-    tgt_tokens: mx.array, # [N, L]
-    valid_mask: mx.array, # [N, L] float (1.0 on real tokens, 0.0 on PAD)
-    grammar_masks: mx.array, # [N, L, VOCAB_SIZE] float (0.0 allowed, -1e9 forbidden)
+    z: mx.array,  # [N, z_dim]
+    num_params: mx.array,  # [N]
+    inp_tokens: mx.array,  # [N, L]
+    tgt_tokens: mx.array,  # [N, L]
+    valid_mask: mx.array,  # [N, L] float (1.0 on real tokens, 0.0 on PAD)
+    grammar_masks: mx.array,  # [N, L, VOCAB_SIZE] float (0.0 allowed, -1e9 forbidden)
 ) -> mx.array:
     """Compute per-token log-probability log pi(a_t | s_t) under grammar constraints."""
     logits = decoder.forward_logits(z, num_params, inp_tokens) + grammar_masks
@@ -130,7 +134,9 @@ def _compute_masked_token_logprobs(
     return selected * valid_mask
 
 
-def _build_rollout_tensors(seqs: list[list[int]], num_params: int) -> tuple[mx.array, mx.array, mx.array, mx.array]:
+def _build_rollout_tensors(
+    seqs: list[list[int]], num_params: int
+) -> tuple[mx.array, mx.array, mx.array, mx.array]:
     """Build [N, L] inputs, targets, valid_mask, and [N, L, VOCAB_SIZE] exact grammar masks."""
     n = len(seqs)
     max_l = max(len(s) for s in seqs)
@@ -173,7 +179,7 @@ def run_ppo_grpo(
     raw = json.loads(ds_path.read_text(encoding="utf-8"))
     probe_inputs = raw["probe_inputs"]
     train_rows = [r for r in raw["rows"] if r["split"] == "train"]
-    val_rows = [r for r in raw["rows"] if r["split"] == "val"]
+    _val_rows = [r for r in raw["rows"] if r["split"] == "val"]
 
     decoder_path = root / "models" / "decoder_v1.safetensors"
     encoder_path = root / "models" / "spec_encoder_v1.safetensors"
@@ -248,7 +254,9 @@ def run_ppo_grpo(
             kl_tok = mx.exp(log_r_ref) - log_r_ref - 1.0
             kl_loss = mx.sum(kl_tok * vmask) / mx.maximum(mx.sum(vmask), 1.0)
             # Ground-truth supervised CE anchor preserves greedy mode while PPO improves sampling
-            sft_lp = _compute_masked_token_logprobs(dec, sft_z, sft_np, sft_inp, sft_tgt, sft_vmask, sft_gmask)
+            sft_lp = _compute_masked_token_logprobs(
+                dec, sft_z, sft_np, sft_inp, sft_tgt, sft_vmask, sft_gmask
+            )
             sft_ce = -mx.sum(sft_lp) / mx.maximum(mx.sum(sft_vmask), 1.0)
             return policy_loss + kl_beta * kl_loss + sft_anchor * sft_ce, (policy_loss, kl_loss)
 
@@ -322,8 +330,22 @@ def run_ppo_grpo(
             last_kl = 0.0
             for _ in range(ppo_epochs):
                 (loss_val, (_ploss, kl_val)), grads = loss_and_grad(
-                    decoder, z_arr, np_arr, inp, tgt, vmask, gmask, old_lp, ref_lp, adv_arr,
-                    sft_z, sft_np, sft_inp, sft_tgt, sft_vmask, sft_gmask,
+                    decoder,
+                    z_arr,
+                    np_arr,
+                    inp,
+                    tgt,
+                    vmask,
+                    gmask,
+                    old_lp,
+                    ref_lp,
+                    adv_arr,
+                    sft_z,
+                    sft_np,
+                    sft_inp,
+                    sft_tgt,
+                    sft_vmask,
+                    sft_gmask,
                 )
                 grads = _clip_grad_norm(grads, max_norm=0.5)
                 optimizer.update(decoder, grads)
@@ -332,13 +354,15 @@ def run_ppo_grpo(
                 last_kl = float(kl_val.item())
                 updates_applied += 1
 
-            history.append({
-                "iter": float(step),
-                "mean_reward": round(float(np.mean(batch_rewards)), 4),
-                "loss": round(last_loss, 5),
-                "kl": round(last_kl, 5),
-                "rollouts": float(len(all_seqs)),
-            })
+            history.append(
+                {
+                    "iter": float(step),
+                    "mean_reward": round(float(np.mean(batch_rewards)), 4),
+                    "loss": round(last_loss, 5),
+                    "kl": round(last_kl, 5),
+                    "rollouts": float(len(all_seqs)),
+                }
+            )
 
         post_val = evaluate_split_greedy(decoder, encoder, raw, "val", oracle)
         post_test = evaluate_split_greedy(decoder, encoder, raw, "test", oracle)

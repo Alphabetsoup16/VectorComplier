@@ -133,7 +133,7 @@ jobs:
           RUSTUP_TOOLCHAIN: stable
         run: cargo install cargo-audit --locked
 
-      # Advisories: workspace pins wasmtime 43.x; audit fails CI on new findings.
+      # Advisories: workspace pins wasmtime 51.x; audit fails CI on new findings.
       - name: cargo audit
         env:
           RUSTUP_TOOLCHAIN: stable
@@ -173,12 +173,55 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Install cargo-deny
-        # Pin to a release compatible with MSRV 1.91 (newer cargo-deny may require newer rustc).
+        # Pin to a release compatible with MSRV 1.97 (newer cargo-deny may require newer rustc).
         run: cargo install cargo-deny --locked --version 0.18.3
 
       # Licenses + duplicate crate bans (not RustSec advisories — use `cargo audit` job).
       - name: cargo deny check (licenses + bans)
         run: cargo deny check licenses bans
+
+  python-sdk:
+    name: Python SDK & Lint (ruff + mypy + hypothesis)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: "1.100.1"
+
+      - name: Cache cargo home
+        uses: Swatinem/rust-cache@v2
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python test & lint tooling
+        run: pip install ruff mypy pytest hypothesis
+
+      - name: Install Z3 SMT solver (Ubuntu)
+        run: sudo apt-get update && sudo apt-get install -y z3
+
+      - name: Build manifold binary
+        run: cargo build --locked -p vc-manifold
+
+      - name: Ruff lint & format check
+        run: |
+          ruff check sdk/python mlx
+          ruff format --check sdk/python mlx
+
+      - name: Mypy strict check (sdk/python)
+        run: mypy sdk/python/vectorcompiler
+
+      - name: Python SDK + Hypothesis property tests + manifold smoke
+        env:
+          MANIFOLD_BIN: ${{ github.workspace }}/target/debug/manifold
+          PYTHONPATH: ${{ github.workspace }}/sdk/python
+        run: |
+          pytest sdk/python/tests
+          "$MANIFOLD_BIN" tools --json | python3 -c "import sys,json; d=json.load(sys.stdin); assert len(d)>=8"
 
   fuzz-build:
     name: cargo fuzz build (vc_ir_parse_validate)

@@ -1,4 +1,5 @@
 mod agent;
+mod isolate;
 mod link;
 mod oracle;
 mod repair;
@@ -11,9 +12,6 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command as ProcessCommand, Stdio};
-use std::thread;
-use std::time::{Duration, Instant};
 use tracing_subscriber::EnvFilter;
 use vc_bridge::{GoldenLatentDecoder, LatentDecoder, StubLatentDecoder, EMBEDDING_DIM};
 use vc_ir::decompile::{decompile_module, DecompileLang};
@@ -218,7 +216,7 @@ enum Command {
         #[command(flatten)]
         guest_wall: GuestWallClockArgs,
     },
-    /// Score a `.vcir` against a VectorBench suite (training validation oracle).
+    /// Score a `.vcir` against a `VectorBench` suite (training validation oracle).
     Eval {
         #[arg(short = 'i', long)]
         input: PathBuf,
@@ -303,10 +301,10 @@ enum Command {
         /// Print generated SMT-LIB2 (`QF_BV`) script and exit 0 without running solver.
         #[arg(long)]
         emit_smt2: bool,
-        /// Supply built-in host capabilities (`std.*`) for QF_UFBV counterexample confirmation/fuzzing.
+        /// Supply built-in host capabilities (`std.*`) for `QF_UFBV` counterexample confirmation/fuzzing.
         #[arg(long = "link-builtin")]
         link_builtin: bool,
-        /// Supply indexed `.vlst.json` symbol table for QF_UFBV counterexample confirmation/fuzzing.
+        /// Supply indexed `.vlst.json` symbol table for `QF_UFBV` counterexample confirmation/fuzzing.
         #[arg(long = "link")]
         link_table: Option<PathBuf>,
         #[arg(long)]
@@ -333,7 +331,7 @@ enum Command {
         /// Optional path to Safetensors decoder weights (`models/decoder_v1.safetensors`).
         #[arg(long)]
         weights: Option<PathBuf>,
-        /// Optional path to Safetensors SpecEncoder weights (`models/spec_encoder_v1.safetensors`).
+        /// Optional path to Safetensors `SpecEncoder` weights (`models/spec_encoder_v1.safetensors`).
         #[arg(long)]
         encoder: Option<PathBuf>,
     },
@@ -455,7 +453,7 @@ fn parse_z_json(raw: &str) -> Result<Vec<f32>> {
     Ok(z)
 }
 
-fn run_decode_z(args: DecodeZArgs) -> Result<()> {
+fn run_decode_z(args: &DecodeZArgs) -> Result<()> {
     let raw = read_bounded_string(&args.z_json)?;
     let z = parse_z_json(&raw)?;
     let module = match args.decoder {
@@ -882,130 +880,7 @@ fn ensure_case_limits(cases: &[BenchCase]) -> Result<()> {
     Ok(())
 }
 
-/// Copy Wasm into a fresh temp file after bounded read in the parent, then spawn `vectorc run`
-/// without `--isolate` so compilation and invocation stay out-of-process.
-fn run_isolated_subprocess(
-    wasm: &Path,
-    export: &str,
-    fuel: u64,
-    args: &[i32],
-    expect: Option<i32>,
-    isolate_timeout_ms: u64,
-    max_wall_ms: Option<u64>,
-) -> Result<()> {
-    let bytes = read_bounded(wasm)?;
-    let tmp_path = std::env::temp_dir().join(format!(
-        "vectorc-isolate-{}-{}.wasm",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos()
-    ));
-    fs::write(&tmp_path, &bytes)
-        .with_context(|| format!("write isolated wasm {}", tmp_path.display()))?;
-
-    struct TmpFile(PathBuf);
-    impl Drop for TmpFile {
-        fn drop(&mut self) {
-            let _ = fs::remove_file(&self.0);
-        }
-    }
-    let _tmp = TmpFile(tmp_path.clone());
-
-    let exe = std::env::current_exe().context("resolve current executable for isolate")?;
-    let mut cmd = ProcessCommand::new(&exe);
-    cmd.arg("run");
-    cmd.arg("-i").arg(&tmp_path);
-    cmd.arg("-e").arg(export);
-    cmd.arg("-f").arg(fuel.to_string());
-    if !args.is_empty() {
-        cmd.arg("-a").arg(
-            args.iter()
-                .map(|a| a.to_string())
-                .collect::<Vec<_>>()
-                .join(","),
-        );
-    }
-    if let Some(e) = expect {
-        cmd.arg("--expect").arg(e.to_string());
-    }
-    if let Some(ms) = max_wall_ms {
-        cmd.arg("--wall-ms").arg(ms.to_string());
-    }
-    cmd.env_remove("VECTORC_RUN_ARGS_JSON");
-    cmd.stdin(Stdio::inherit());
-    cmd.stdout(Stdio::inherit());
-    cmd.stderr(Stdio::inherit());
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        unsafe {
-            cmd.pre_exec(|| {
-                if libc::setpgid(0, 0) != 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
-    }
-
-    let mut child = cmd
-        .spawn()
-        .with_context(|| format!("spawn `{}` run (isolate)", exe.display()))?;
-
-    wait_child_wall_clock(&mut child, Duration::from_millis(isolate_timeout_ms))
-}
-
-fn wait_child_wall_clock(child: &mut std::process::Child, timeout: Duration) -> Result<()> {
-    let start = Instant::now();
-    loop {
-        match child.try_wait().context("poll isolated subprocess")? {
-            Some(status) => {
-                if status.success() {
-                    return Ok(());
-                }
-                std::process::exit(status.code().unwrap_or(1));
-            }
-            None => {
-                if start.elapsed() >= timeout {
-                    terminate_isolated_child(child)?;
-                    anyhow::bail!(
-                        "isolated subprocess exceeded wall-clock timeout ({timeout:?}); child was terminated"
-                    );
-                }
-                thread::sleep(Duration::from_millis(10));
-            }
-        }
-    }
-}
-
-fn terminate_isolated_child(child: &mut std::process::Child) -> Result<()> {
-    let pid = child.id();
-    #[cfg(unix)]
-    {
-        unsafe {
-            let rc = libc::kill(-(pid as libc::pid_t), libc::SIGKILL);
-            if rc != 0 {
-                let err = std::io::Error::last_os_error();
-                tracing::warn!(%pid, %err, "kill(-pid, SIGKILL) failed; falling back to child.kill()");
-                child
-                    .kill()
-                    .context("kill isolated subprocess after timeout")?;
-            }
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        child
-            .kill()
-            .context("kill isolated subprocess after timeout")?;
-    }
-    let _ = child.wait();
-    Ok(())
-}
-
+/// SHA-256 hex digest helper.
 fn sha256_hex(bytes: &[u8]) -> String {
     let mut h = Sha256::new();
     h.update(bytes);
@@ -1239,7 +1114,7 @@ fn main() -> Result<()> {
 
     match cli.command {
         Command::DecodeZ { decode } => {
-            run_decode_z(decode)?;
+            run_decode_z(&decode)?;
         }
         Command::Compile {
             input,
@@ -1362,8 +1237,9 @@ fn main() -> Result<()> {
                     !link_builtin && link_table.is_none(),
                     "--isolate cannot currently be combined with --link-builtin / --link"
                 );
-                run_isolated_subprocess(
-                    &wasm,
+                let bytes = read_bounded(&wasm)?;
+                isolate::run_isolated_subprocess(
+                    &bytes,
                     &export,
                     fuel,
                     &args,
@@ -1528,9 +1404,7 @@ fn main() -> Result<()> {
             let bytes = read_bounded(&input)?;
             let module = vc_ir::Module::parse_json_slice(&bytes)
                 .with_context(|| format!("parse Program IR {}", input.display()))?;
-            let orig_wasm_bytes = vc_lower_wasm::lower_module(&module)
-                .map(|w| w.len())
-                .unwrap_or(0);
+            let orig_wasm_bytes = vc_lower_wasm::lower_module(&module).map_or(0, |w| w.len());
             let report = canonicalize_module(
                 &module,
                 EGraphConfig {
@@ -1629,7 +1503,7 @@ fn main() -> Result<()> {
                     "{}",
                     serde_json::to_string_pretty(&serde_json::json!({
                         "ok": true,
-                        "lang": format!("{:?}", lang).to_lowercase(),
+                        "lang": format!("{lang:?}").to_lowercase(),
                         "optimized": optimize,
                         "code": code,
                     }))?
@@ -1638,7 +1512,7 @@ fn main() -> Result<()> {
                 println!("{code}");
             }
         }
-        Command::Synth(synth_args) => synth::run_synth(synth_args)?,
+        Command::Synth(synth_args) => synth::run_synth(&synth_args)?,
         Command::Link(link_args) => link::run_link(link_args)?,
         Command::ServeMcp { weights, encoder } => {
             vc_manifold::run_mcp_stdio(vc_manifold::ManifoldConfig {

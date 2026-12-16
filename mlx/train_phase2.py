@@ -5,6 +5,7 @@ Stage 1: Joint supervised training on ``dataset_v2.json`` (Rust `egg` canonicali
          optimizing VAE + SpecEncoderV2 + LatentProgramTransformer + NeuralExecutionSurrogate.
 Stage 2: Execution-grounded GRPO/RLEF fine-tuning directly against ``vectorc serve-oracle``.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -18,7 +19,6 @@ import mlx.core as mx
 import mlx.nn as nn
 import mlx.optimizers as optim
 import numpy as np
-
 from hindsight_train import eval_val_greedy_exact
 from model import (
     ARG_FEAT_DIM,
@@ -45,7 +45,9 @@ from train_mlx import export_benchmark_z_fixtures
 from vocab import BOS_ID, PAD_ID
 
 
-def prepare_phase2_tensors(rows: list[dict], probe_inputs: dict[str, list[list[int]]]) -> list[dict]:
+def prepare_phase2_tensors(
+    rows: list[dict], probe_inputs: dict[str, list[list[int]]]
+) -> list[dict]:
     prepared = []
     for r in rows:
         np_ = int(r["num_params"])
@@ -192,9 +194,9 @@ def run_grpo_stage(
         z_a = pol.enc(anch_pf, anch_pm, anch_nps)
         logits_a = pol.dec.forward_logits(z_a, anch_nps, anch_inp)
         mask_a = (anch_tgt != PAD_ID).astype(mx.float32)
-        ce_a = (nn.losses.cross_entropy(logits_a, anch_tgt, reduction="none") * mask_a).sum() / mx.maximum(
-            mask_a.sum(), 1.0
-        )
+        ce_a = (
+            nn.losses.cross_entropy(logits_a, anch_tgt, reduction="none") * mask_a
+        ).sum() / mx.maximum(mask_a.sum(), 1.0)
         return pg_loss + 0.35 * ce_a
 
     val_and_grad = nn.value_and_grad(policy, grpo_loss)
@@ -224,7 +226,9 @@ def run_grpo_stage(
             z_rep = mx.broadcast_to(z_b[s_idx : s_idx + 1], (group_size, int(z_b.shape[-1])))
             seqs = policy.dec.decode_batch_masked(z_rep, np_, temperature=0.85)
             for seq in seqs:
-                oracle_items.append({"num_params": np_, "tokens": seq, "cases": cases, "fuel": 50_000})
+                oracle_items.append(
+                    {"num_params": np_, "tokens": seq, "cases": cases, "fuel": 50_000}
+                )
                 raw_rollouts.append((s_idx, it, seq))
 
         oracle_res = oracle.eval_tokens_batch(oracle_items)
@@ -241,7 +245,12 @@ def run_grpo_stage(
             for got, expect in zip(outs, it["outputs"]):
                 err += 25.0 if got is None else math.log1p(abs(int(got) - int(expect)))
             mean_err = err / max(1, len(it["outputs"]))
-            rew = 1.0 * float(bool(res.get("ok"))) + 0.6 * ex_rate - 0.08 * mean_err - 0.008 * len(seq)
+            rew = (
+                1.0 * float(bool(res.get("ok")))
+                + 0.6 * ex_rate
+                - 0.08 * mean_err
+                - 0.008 * len(seq)
+            )
             rewards_by_spec[s_idx].append(rew)
 
         all_rew = [r for grp in rewards_by_spec for r in grp]
@@ -267,7 +276,9 @@ def run_grpo_stage(
             roll_adv_list.append(adv)
 
         anch_idx = rng.sample(range(len(train_items)), min(64, len(train_items)))
-        a_pf, a_pm, _af, _ts, _tb, a_nps, a_inp, a_tgt = sample_p2_batch(train_items, anch_idx, rng, random_k=True)
+        a_pf, a_pm, _af, _ts, _tb, a_nps, a_inp, a_tgt = sample_p2_batch(
+            train_items, anch_idx, rng, random_k=True
+        )
 
         loss, grads = val_and_grad(
             policy,
@@ -287,7 +298,9 @@ def run_grpo_stage(
         mx.eval(policy, optimizer.state, loss)
 
         if step == 1 or step % 30 == 0 or step == steps:
-            vr, vx, nv = eval_val_greedy_exact(bundle.enc, bundle.dec, oracle, val_rows, probe_inputs)
+            vr, vx, nv = eval_val_greedy_exact(
+                bundle.enc, bundle.dec, oracle, val_rows, probe_inputs
+            )
             print(
                 f"  GRPO step {step:03d}/{steps} | rew={mean_rewards[-1]:.3f} "
                 f"| roll_exact={exact_fracs[-1]:.3f} | val_exec={vr:.4f} exact={vx}/{nv} | t={time.perf_counter() - t0:.1f}s"
@@ -302,7 +315,9 @@ def run_grpo_stage(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dataset", type=Path, default=Path(__file__).resolve().parent / "data" / "dataset_v2.json")
+    parser.add_argument(
+        "--dataset", type=Path, default=Path(__file__).resolve().parent / "data" / "dataset_v2.json"
+    )
     parser.add_argument("--epochs", type=int, default=90)
     parser.add_argument("--batch-size", type=int, default=128)
     parser.add_argument("--lr", type=float, default=1.0e-3)
@@ -320,7 +335,6 @@ def main() -> None:
     val_rows = [r for r in raw["rows"] if r["split"] == "val"]
 
     train_items = prepare_phase2_tensors(train_rows, probe_inputs)
-    val_items = prepare_phase2_tensors(val_rows, probe_inputs)
 
     dec_path = root / "models" / "decoder_v1.safetensors"
     enc_path = root / "models" / "spec_encoder_v1.safetensors"
@@ -329,11 +343,17 @@ def main() -> None:
     base_enc = load_encoder_safetensors(str(enc_path))
 
     with OracleClient(root) as oracle:
-        base_vr, base_vx, n_val = eval_val_greedy_exact(base_enc, base_dec, oracle, val_rows, probe_inputs)
+        base_vr, base_vx, n_val = eval_val_greedy_exact(
+            base_enc, base_dec, oracle, val_rows, probe_inputs
+        )
     print(f"Baseline v1 on val ({n_val}): greedy_exec={base_vr:.4f} exact={base_vx}/{n_val}")
-    print(f"Stage 1: Training SpecEncoderV2 + Surrogate + Transformer on {len(train_items)} canonical train rows...")
+    print(
+        f"Stage 1: Training SpecEncoderV2 + Surrogate + Transformer on {len(train_items)} canonical train rows..."
+    )
 
-    bundle = Phase2Bundle(SpecEncoderV2(), IREncoder(), LatentProgramTransformer(), NeuralExecutionSurrogate())
+    bundle = Phase2Bundle(
+        SpecEncoderV2(), IREncoder(), LatentProgramTransformer(), NeuralExecutionSurrogate()
+    )
 
     def s1_loss(
         b: Phase2Bundle,
@@ -370,7 +390,9 @@ def main() -> None:
     steps_per_ep = max(1, (len(train_items) + args.batch_size - 1) // args.batch_size)
     warmup_steps = min(5 * steps_per_ep, (args.epochs * steps_per_ep) // 10)
     warmup_sched = optim.linear_schedule(1e-5, args.lr, steps=max(1, warmup_steps))
-    decay_sched = optim.cosine_decay(args.lr, max(1, args.epochs * steps_per_ep - warmup_steps), end=args.lr * 0.05)
+    decay_sched = optim.cosine_decay(
+        args.lr, max(1, args.epochs * steps_per_ep - warmup_steps), end=args.lr * 0.05
+    )
     lr_sched = optim.join_schedules([warmup_sched, decay_sched], [warmup_steps])
     opt1 = optim.AdamW(learning_rate=lr_sched, weight_decay=1e-4)
     val_grad1 = nn.value_and_grad(bundle, s1_loss)
@@ -389,7 +411,9 @@ def main() -> None:
             nb = 0
             for start in range(0, len(order), args.batch_size):
                 bidx = order[start : start + args.batch_size]
-                pf, pm, af, tslog, tbits, nps, inp, tgt = sample_p2_batch(train_items, bidx, rng, random_k=True)
+                pf, pm, af, tslog, tbits, nps, inp, tgt = sample_p2_batch(
+                    train_items, bidx, rng, random_k=True
+                )
                 loss, grads = val_grad1(bundle, pf, pm, af, tslog, tbits, nps, inp, tgt)
                 grads, _ = optim.clip_grad_norm(grads, 1.0)
                 opt1.update(bundle, grads)
@@ -398,7 +422,9 @@ def main() -> None:
                 nb += 1
 
             if epoch == 1 or epoch % 15 == 0 or epoch == args.epochs:
-                vr, vx, _ = eval_val_greedy_exact(bundle.enc, bundle.dec, oracle, val_rows, probe_inputs)
+                vr, vx, _ = eval_val_greedy_exact(
+                    bundle.enc, bundle.dec, oracle, val_rows, probe_inputs
+                )
                 print(
                     f"  ep {epoch:02d}/{args.epochs} | loss={ep_loss / nb:.4f} "
                     f"| val_exec={vr:.4f} exact={vx}/{n_val} | t={time.perf_counter() - t0:.1f}s"
@@ -413,14 +439,24 @@ def main() -> None:
         # Restore best Stage-1 weights before GRPO fine-tuning
         bundle.dec = load_decoder_safetensors(str(cand_dec))
         bundle.enc = load_encoder_safetensors(str(cand_enc))
-        s1_vr, s1_vx, _ = eval_val_greedy_exact(bundle.enc, bundle.dec, oracle, val_rows, probe_inputs)
+        s1_vr, s1_vx, _ = eval_val_greedy_exact(
+            bundle.enc, bundle.dec, oracle, val_rows, probe_inputs
+        )
         print(f"Stage 1 best on val: greedy_exec={s1_vr:.4f} exact={s1_vx}/{n_val}")
 
         print(f"Stage 2: Execution-grounded GRPO ({args.grpo_steps} steps via serve-oracle)...")
         grpo_info = run_grpo_stage(
-            bundle, train_items, val_rows, probe_inputs, oracle, steps=args.grpo_steps, seed=args.seed + 50
+            bundle,
+            train_items,
+            val_rows,
+            probe_inputs,
+            oracle,
+            steps=args.grpo_steps,
+            seed=args.seed + 50,
         )
-        s2_vr, s2_vx, _ = eval_val_greedy_exact(bundle.enc, bundle.dec, oracle, val_rows, probe_inputs)
+        s2_vr, s2_vx, _ = eval_val_greedy_exact(
+            bundle.enc, bundle.dec, oracle, val_rows, probe_inputs
+        )
         print(f"Stage 2 (post-GRPO) on val: greedy_exec={s2_vr:.4f} exact={s2_vx}/{n_val}")
 
     # Pick stronger of Stage 1 and Stage 2 on validation, then gate against v1 baseline.
@@ -437,7 +473,9 @@ def main() -> None:
         cand_enc.replace(enc_path)
         best_enc = load_encoder_safetensors(str(enc_path))
         export_benchmark_z_fixtures(best_enc, root)
-        print(f"PROMOTED Phase 2 weights -> {dec_path} & {enc_path} (val {base_vx}->{final_vx}/{n_val})")
+        print(
+            f"PROMOTED Phase 2 weights -> {dec_path} & {enc_path} (val {base_vx}->{final_vx}/{n_val})"
+        )
     else:
         cand_dec.unlink(missing_ok=True)
         cand_enc.unlink(missing_ok=True)

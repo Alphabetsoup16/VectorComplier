@@ -51,7 +51,7 @@ mod tests {
     fn random_refiner_finds_add_from_sub() {
         let spec = add_spec();
         let initial = wrong_sub_add_signature();
-        let refiner = RandomIrRefiner::new(0xADD5EED);
+        let refiner = RandomIrRefiner::new(0x0ADD_5EED);
         let refined = refiner
             .refine(&initial, &spec, 50_000, 256)
             .expect("should find add program");

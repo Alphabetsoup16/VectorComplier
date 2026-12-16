@@ -8,7 +8,7 @@ use anyhow::{anyhow, bail, ensure, Result};
 use serde::{Deserialize, Serialize};
 use vc_ir::{validate_module, Func, ImportDecl, Instr, Module, ValType};
 
-/// Single step in an exact `i32` execution trace (used by ExeDec residual synthesis).
+/// Single step in an exact `i32` execution trace (used by `ExeDec` residual synthesis).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TraceStep {
     pub pc: usize,

@@ -319,8 +319,8 @@ impl HostRegistry {
 }
 
 fn gcd_i32(a: i32, b: i32) -> i32 {
-    let mut x = (a as i64).unsigned_abs();
-    let mut y = (b as i64).unsigned_abs();
+    let mut x = i64::from(a).unsigned_abs();
+    let mut y = i64::from(b).unsigned_abs();
     while y != 0 {
         let r = x % y;
         x = y;
@@ -347,12 +347,12 @@ fn register_builtin_math(reg: &mut HostRegistry) {
         &["math", "lcm", "multiple"],
         HostProviderKind::Builtin,
         |args| {
-            let x = (args[0] as i64).unsigned_abs();
-            let y = (args[1] as i64).unsigned_abs();
+            let x = i64::from(args[0]).unsigned_abs();
+            let y = i64::from(args[1]).unsigned_abs();
             if x == 0 || y == 0 {
                 return 0;
             }
-            let g = gcd_i32(args[0], args[1]) as u32 as u64;
+            let g = u64::from(gcd_i32(args[0], args[1]) as u32);
             x.checked_div(g)
                 .map_or(0, |q| (q.wrapping_mul(y) as u32) as i32)
         },
@@ -648,7 +648,7 @@ fn register_builtin_signal(reg: &mut HostRegistry) {
         &["signal", "finance", "bps", "fixed_point"],
         HostProviderKind::Builtin,
         |args| {
-            let prod = (args[0] as i64) * (args[1] as i64);
+            let prod = i64::from(args[0]) * i64::from(args[1]);
             (prod / 10_000) as i32
         },
     );
@@ -660,9 +660,9 @@ fn register_builtin_signal(reg: &mut HostRegistry) {
         &["signal", "lerp", "fixed_point", "dsp"],
         HostProviderKind::Builtin,
         |args| {
-            let a = args[0] as i64;
-            let b = args[1] as i64;
-            let t = (args[2] as i64).clamp(0, 65_536);
+            let a = i64::from(args[0]);
+            let b = i64::from(args[1]);
+            let t = i64::from(args[2]).clamp(0, 65_536);
             (a + (((b - a) * t) >> 16)) as i32
         },
     );

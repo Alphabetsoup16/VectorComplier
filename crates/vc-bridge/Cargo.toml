@@ -10,3 +10,6 @@ description = "Latent vector → Program IR bridge (pure-Rust Safetensors + stac
 anyhow = { workspace = true }
 serde_json = { workspace = true }
 vc-ir = { path = "../vc-ir" }
+
+[lints]
+workspace = true

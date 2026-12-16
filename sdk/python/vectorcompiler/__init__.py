@@ -1,4 +1,5 @@
 """Thin Python SDK for VectorCompiler (`manifold` MCP + constrained logit-mask oracle)."""
+
 from __future__ import annotations
 
 from .client import ManifoldClient, ManifoldError, find_manifold_binary

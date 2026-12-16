@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Measure release-mode Rust throughput after Phase A optimizations."""
+
 from __future__ import annotations
 
 import json

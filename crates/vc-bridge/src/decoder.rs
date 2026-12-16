@@ -119,7 +119,7 @@ mod tests {
         let err = StubLatentDecoder.decode_z(&[0.0; 4]).unwrap_err();
         assert!(
             err.to_string()
-                .contains(&format!("expected z.len() == {}", EMBEDDING_DIM)),
+                .contains(&format!("expected z.len() == {EMBEDDING_DIM}")),
             "{err}"
         );
     }

@@ -3,6 +3,7 @@
 Combines Apple Silicon MLX batched stack-masked decoding with in-process
 WebAssembly execution via ``vectorc serve-oracle``.
 """
+
 from __future__ import annotations
 
 import math
@@ -10,7 +11,6 @@ from dataclasses import dataclass
 
 import mlx.core as mx
 import numpy as np
-
 from model import MAX_SPEC_PAIRS, LatentProgramTransformer, SpecEncoder, encode_spec_pairs
 from oracle_client import OracleClient
 from vocab import EMBEDDING_DIM
@@ -257,14 +257,21 @@ def cmaes_latent_search(
         step = (mean - old_mean) / max(sigma, 1e-6)
         inv_sqrt_c = 1.0 / np.maximum(sqrt_c, 1e-4)
 
-        p_sigma = ((1.0 - c_sigma) * p_sigma + math.sqrt(c_sigma * (2.0 - c_sigma) * mu_eff) * (step * inv_sqrt_c)).astype(np.float32)
+        p_sigma = (
+            (1.0 - c_sigma) * p_sigma
+            + math.sqrt(c_sigma * (2.0 - c_sigma) * mu_eff) * (step * inv_sqrt_c)
+        ).astype(np.float32)
         p_c = ((1.0 - c_c) * p_c + math.sqrt(c_c * (2.0 - c_c) * mu_eff) * step).astype(np.float32)
 
         centered = (elite - old_mean[None, :]) / max(sigma, 1e-6)
         rank_mu = (weights[:, None] * (centered * centered)).sum(axis=0).astype(np.float32)
-        diag_c = np.clip((1.0 - c_cov) * diag_c + c_cov * (0.3 * (p_c * p_c) + 0.7 * rank_mu), 0.02, 2.5)
+        diag_c = np.clip(
+            (1.0 - c_cov) * diag_c + c_cov * (0.3 * (p_c * p_c) + 0.7 * rank_mu), 0.02, 2.5
+        )
         norm_p = float(np.linalg.norm(p_sigma))
-        sigma = float(np.clip(sigma * math.exp((c_sigma / d_sigma) * (norm_p / chi_n - 1.0)), 0.08, 1.5))
+        sigma = float(
+            np.clip(sigma * math.exp((c_sigma / d_sigma) * (norm_p / chi_n - 1.0)), 0.08, 1.5)
+        )
 
     return SearchResult(
         solved=False,
@@ -297,7 +304,9 @@ def map_elites_latent_search(
         else np.zeros((dim,), dtype=np.float32)
     )
 
-    archive: dict[tuple[int, int], tuple[tuple[float, float, float], np.ndarray, list[int], float]] = {}
+    archive: dict[
+        tuple[int, int], tuple[tuple[float, float, float], np.ndarray, list[int], float]
+    ] = {}
     best_score = (-1.0, -1e9, -1e6)
     best_tokens: list[int] = []
     best_z = base_mu.copy()
@@ -370,6 +379,8 @@ def map_elites_latent_search(
 def encode_initial_z(encoder: SpecEncoder, num_params: int, cases: list[dict]) -> np.ndarray:
     pairs = [(c["args"], int(c["expect_i32"])) for c in cases]
     f, m = encode_spec_pairs(num_params, pairs, MAX_SPEC_PAIRS)
-    z = encoder(mx.array(f[None, ...]), mx.array(m[None, ...]), mx.array([num_params], dtype=mx.int32))
+    z = encoder(
+        mx.array(f[None, ...]), mx.array(m[None, ...]), mx.array([num_params], dtype=mx.int32)
+    )
     mx.eval(z)
     return np.asarray(z[0].tolist(), dtype=np.float32)

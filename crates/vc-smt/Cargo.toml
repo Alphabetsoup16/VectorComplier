@@ -16,3 +16,6 @@ vc-ir = { path = "../vc-ir" }
 [dev-dependencies]
 vc-lower-wasm = { path = "../vc-lower-wasm" }
 vc-verify = { path = "../vc-verify" }
+
+[lints]
+workspace = true

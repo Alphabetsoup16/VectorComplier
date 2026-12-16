@@ -52,7 +52,7 @@ impl McpServer {
             Ok(r) => r,
             Err(e) => {
                 return Some(
-                    jsonrpc_err(Value::Null, -32700, format!("parse error: {e}")).to_string(),
+                    jsonrpc_err(&Value::Null, -32700, format!("parse error: {e}")).to_string(),
                 );
             }
         };
@@ -62,28 +62,27 @@ impl McpServer {
 
         if req.jsonrpc.as_deref() != Some("2.0") {
             return (!is_notification).then(|| {
-                jsonrpc_err(id, -32600, "invalid request: jsonrpc must be \"2.0\"").to_string()
+                jsonrpc_err(&id, -32600, "invalid request: jsonrpc must be \"2.0\"").to_string()
             });
         }
 
         let Some(method) = req.method.as_deref() else {
             return (!is_notification)
-                .then(|| jsonrpc_err(id, -32600, "invalid request: missing method").to_string());
+                .then(|| jsonrpc_err(&id, -32600, "invalid request: missing method").to_string());
         };
 
         if method.starts_with("notifications/") || is_notification {
             return None;
         }
 
-        let resp = self.dispatch_request(id, method, req.params);
+        let resp = self.dispatch_request(&id, method, req.params.as_ref());
         Some(resp.to_string())
     }
 
-    fn dispatch_request(&self, id: Value, method: &str, params: Option<Value>) -> Value {
+    fn dispatch_request(&self, id: &Value, method: &str, params: Option<&Value>) -> Value {
         match method {
             "initialize" => {
                 let requested = params
-                    .as_ref()
                     .and_then(|p| p.get("protocolVersion"))
                     .and_then(Value::as_str)
                     .unwrap_or(SUPPORTED_PROTOCOLS[0]);
@@ -94,7 +93,7 @@ impl McpServer {
                 };
                 jsonrpc_ok(
                     id,
-                    json!({
+                    &json!({
                         "protocolVersion": protocol,
                         "capabilities": {
                             "tools": { "listChanged": false },
@@ -110,7 +109,7 @@ impl McpServer {
                     }),
                 )
             }
-            "ping" => jsonrpc_ok(id, json!({})),
+            "ping" => jsonrpc_ok(id, &json!({})),
             "tools/list" => {
                 let tools: Vec<Value> = tool_catalog()
                     .into_iter()
@@ -125,22 +124,18 @@ impl McpServer {
                         })
                     })
                     .collect();
-                jsonrpc_ok(id, json!({ "tools": tools }))
+                jsonrpc_ok(id, &json!({ "tools": tools }))
             }
             "tools/call" => self.handle_tool_call(id, params),
-            "resources/list" => jsonrpc_ok(id, json!({ "resources": list_resources() })),
+            "resources/list" => jsonrpc_ok(id, &json!({ "resources": list_resources() })),
             "resources/read" => {
-                let Some(uri) = params
-                    .as_ref()
-                    .and_then(|p| p.get("uri"))
-                    .and_then(Value::as_str)
-                else {
+                let Some(uri) = params.and_then(|p| p.get("uri")).and_then(Value::as_str) else {
                     return jsonrpc_err(id, -32602, "resources/read requires params.uri");
                 };
                 match read_resource(uri) {
                     Ok((text, mime)) => jsonrpc_ok(
                         id,
-                        json!({
+                        &json!({
                             "contents": [{
                                 "uri": uri,
                                 "mimeType": mime,
@@ -151,21 +146,16 @@ impl McpServer {
                     Err(e) => jsonrpc_err(id, -32602, e.to_string()),
                 }
             }
-            "prompts/list" => jsonrpc_ok(id, json!({ "prompts": list_prompts() })),
+            "prompts/list" => jsonrpc_ok(id, &json!({ "prompts": list_prompts() })),
             "prompts/get" => {
-                let Some(name) = params
-                    .as_ref()
-                    .and_then(|p| p.get("name"))
-                    .and_then(Value::as_str)
-                else {
+                let Some(name) = params.and_then(|p| p.get("name")).and_then(Value::as_str) else {
                     return jsonrpc_err(id, -32602, "prompts/get requires params.name");
                 };
                 let args = params
-                    .as_ref()
                     .and_then(|p| p.get("arguments"))
                     .and_then(Value::as_object);
                 match get_prompt(name, args) {
-                    Ok(res) => jsonrpc_ok(id, res),
+                    Ok(res) => jsonrpc_ok(id, &res),
                     Err(e) => jsonrpc_err(id, -32602, e.to_string()),
                 }
             }
@@ -173,8 +163,8 @@ impl McpServer {
         }
     }
 
-    fn handle_tool_call(&self, id: Value, params: Option<Value>) -> Value {
-        let Some(pobj) = params.as_ref().and_then(Value::as_object) else {
+    fn handle_tool_call(&self, id: &Value, params: Option<&Value>) -> Value {
+        let Some(pobj) = params.and_then(Value::as_object) else {
             return jsonrpc_err(id, -32602, "tools/call requires JSON object params");
         };
         let Some(tool_name) = pobj.get("name").and_then(Value::as_str) else {
@@ -200,7 +190,7 @@ impl McpServer {
         if let Err(err) = validate_strict_keys(&raw_args, &def.input_schema) {
             return jsonrpc_ok(
                 id,
-                json!({
+                &json!({
                     "content": [{ "type": "text", "text": err.format_agent() }],
                     "isError": true
                 }),
@@ -210,7 +200,7 @@ impl McpServer {
         match self.engine.execute(tool_name, raw_args) {
             Ok(outcome) => jsonrpc_ok(
                 id,
-                json!({
+                &json!({
                     "content": [{ "type": "text", "text": outcome.summary }],
                     "structuredContent": outcome.structured,
                     "isError": false
@@ -218,7 +208,7 @@ impl McpServer {
             ),
             Err(err) => jsonrpc_ok(
                 id,
-                json!({
+                &json!({
                     "content": [{ "type": "text", "text": err.format_agent() }],
                     "isError": true
                 }),
@@ -261,7 +251,7 @@ fn validate_strict_keys(args: &Value, input_schema: &Value) -> Result<(), OpErro
     Ok(())
 }
 
-fn jsonrpc_ok(id: Value, result: Value) -> Value {
+fn jsonrpc_ok(id: &Value, result: &Value) -> Value {
     json!({
         "jsonrpc": "2.0",
         "id": id,
@@ -269,7 +259,7 @@ fn jsonrpc_ok(id: Value, result: Value) -> Value {
     })
 }
 
-fn jsonrpc_err(id: Value, code: i64, message: impl Into<String>) -> Value {
+fn jsonrpc_err(id: &Value, code: i64, message: impl Into<String>) -> Value {
     json!({
         "jsonrpc": "2.0",
         "id": id,

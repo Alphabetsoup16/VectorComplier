@@ -206,7 +206,7 @@ impl Analysis<IrLang> for IrConstFold {
             IrLang::F32FromI32([a]) => Some(ConstVal::F32Bits((c32(a)? as f32).to_bits())),
             IrLang::I32FromF32([a]) => {
                 let x = cf32(a)?;
-                (x.is_finite() && (-2147483648.0..2147483648.0).contains(&x))
+                (x.is_finite() && (-2_147_483_648.0..2_147_483_648.0).contains(&x))
                     .then_some(ConstVal::I32(x as i32))
             }
             IrLang::Select([v1, v2, cond]) => {
@@ -854,11 +854,11 @@ fn saturate_slice_expr(expr: &RecExpr<IrLang>, cfg: EGraphConfig) -> Vec<Instr> 
     body
 }
 
-fn slice_to_expr(pruned: RecExpr<IrLang>, cfg: EGraphConfig) -> RecExpr<IrLang> {
+fn slice_to_expr(pruned: &RecExpr<IrLang>, cfg: EGraphConfig) -> RecExpr<IrLang> {
     let runner = Runner::default()
         .with_node_limit(cfg.node_limit)
         .with_iter_limit(cfg.iter_limit)
-        .with_expr(&pruned)
+        .with_expr(pruned)
         .run(cached_ir_rewrite_rules());
     let r = runner.roots[0];
     let (_c, best) = if cfg.token_vocab_only {
@@ -1062,15 +1062,25 @@ fn optimize_instr_slice(instrs: &[Instr], cfg: EGraphConfig) -> Vec<Instr> {
                 }
             }
             Instr::Select => {
-                if stack.len() >= 3 {
-                    let c = stack.pop().unwrap();
-                    let v2 = stack.pop().unwrap();
-                    let v1 = stack.pop().unwrap();
-                    stack.push(expr.add(IrLang::Select([v1, v2, c])));
-                } else {
+                let Some(c) = stack.pop() else {
                     flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
                     out.push(instr.clone());
-                }
+                    continue;
+                };
+                let Some(v2) = stack.pop() else {
+                    stack.push(c);
+                    flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
+                    out.push(instr.clone());
+                    continue;
+                };
+                let Some(v1) = stack.pop() else {
+                    stack.push(v2);
+                    stack.push(c);
+                    flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
+                    out.push(instr.clone());
+                    continue;
+                };
+                stack.push(expr.add(IrLang::Select([v1, v2, c])));
             }
             Instr::Drop => {
                 if let Some(top) = stack.pop() {
@@ -1087,7 +1097,7 @@ fn optimize_instr_slice(instrs: &[Instr], cfg: EGraphConfig) -> Vec<Instr> {
                 if let Some(addr_id) = stack.pop() {
                     let pruned_addr = prune_to_root(&expr, addr_id);
                     flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
-                    let best_addr = slice_to_expr(pruned_addr, cfg);
+                    let best_addr = slice_to_expr(&pruned_addr, cfg);
                     let root = Id::from(best_addr.as_ref().len() - 1);
                     if let Some((base_id, k)) = split_const_offset(&best_addr, root) {
                         if let Some(new_off) = offset.checked_add(k) {
@@ -1178,12 +1188,9 @@ fn canonicalize_structured_module(module: &Module, cfg: EGraphConfig) -> Canonic
 /// Canonicalize and simplify a Program IR v2 [`Module`] using `egg` equality saturation.
 pub fn canonicalize_module(module: &Module, cfg: EGraphConfig) -> Result<CanonicalizeReport> {
     let orig_instrs = total_module_instrs(module);
-    let expr = match module_to_recexpr(module) {
-        Ok(e) => e,
-        Err(_) => {
-            validate_module(module)?;
-            return Ok(canonicalize_structured_module(module, cfg));
-        }
+    let Ok(expr) = module_to_recexpr(module) else {
+        validate_module(module)?;
+        return Ok(canonicalize_structured_module(module, cfg));
     };
     let runner = Runner::default()
         .with_node_limit(cfg.node_limit)

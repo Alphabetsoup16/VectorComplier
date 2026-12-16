@@ -40,7 +40,7 @@ impl ModuleSpecCache {
         let session = self
             .session
             .as_mut()
-            .expect("session present after cache refresh");
+            .context("wasm session missing after cache refresh")?;
         for (i, case) in spec.cases.iter().enumerate() {
             let got = session
                 .invoke_i32_return(&case.args, limits)

@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-//! `vc-manifold` — Single-source-of-truth CLI & Model Context Protocol (MCP) server for VectorCompiler.
+//! `vc-manifold` — Single-source-of-truth CLI & Model Context Protocol (MCP) server for `VectorCompiler`.
 
 pub mod cli;
 pub mod mcp;

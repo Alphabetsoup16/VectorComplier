@@ -68,7 +68,11 @@ impl SafeTensors {
             MAX_SAFETENSORS_FILE_BYTES
         );
 
-        let header_len_u64 = u64::from_le_bytes(bytes[0..8].try_into().unwrap());
+        let header_len_bytes: [u8; 8] = bytes
+            .get(0..8)
+            .and_then(|s| s.try_into().ok())
+            .context("safetensors buffer missing 8-byte header length")?;
+        let header_len_u64 = u64::from_le_bytes(header_len_bytes);
         let header_len = usize::try_from(header_len_u64)
             .context("safetensors header length does not fit usize")?;
         ensure!(

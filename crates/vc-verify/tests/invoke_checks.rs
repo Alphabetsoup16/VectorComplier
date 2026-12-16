@@ -11,6 +11,7 @@ fn limits(fuel: u64) -> Limits {
     }
 }
 
+#[allow(clippy::expect_used)]
 fn wasm_run_returns_i32() -> Vec<u8> {
     wat::parse_str(
         r#"
@@ -77,14 +78,14 @@ fn missing_export_errors() {
     let wasm = wat::parse_str("(module (func (export \"other\") (result i32) (i32.const 0)))")
         .expect("wat");
     let err = invoke_i32_return(&wasm, "run", &[], limits(10_000)).unwrap_err();
-    assert!(format!("{}", err).contains("missing export"), "{}", err);
+    assert!(format!("{err}").contains("missing export"), "{}", err);
 }
 
 #[test]
 fn arity_mismatch_errors() {
     let wasm = wasm_run_returns_i32();
     let err = invoke_i32_return(&wasm, "run", &[1], limits(10_000)).unwrap_err();
-    assert!(format!("{}", err).contains("arity"), "{}", err);
+    assert!(format!("{err}").contains("arity"), "{}", err);
 }
 
 #[test]
@@ -117,9 +118,8 @@ fn module_with_import_rejected() {
     )
     .expect("wat");
 
-    let err = match CompiledModule::new(&wasm) {
-        Err(e) => e,
-        Ok(_) => panic!("import module should be rejected"),
+    let Err(err) = CompiledModule::new(&wasm) else {
+        panic!("import module should be rejected");
     };
     assert!(
         format!("{err}").contains("imports not allowed"),
@@ -138,9 +138,8 @@ fn module_with_memory_rejected() {
     )
     .expect("wat");
 
-    let err = match CompiledModule::new(&wasm) {
-        Err(e) => e,
-        Ok(_) => panic!("memory module should be rejected"),
+    let Err(err) = CompiledModule::new(&wasm) else {
+        panic!("memory module should be rejected");
     };
     assert!(
         format!("{err}").contains("memories not allowed"),
@@ -159,9 +158,8 @@ fn module_with_table_rejected() {
     )
     .expect("wat");
 
-    let err = match CompiledModule::new(&wasm) {
-        Err(e) => e,
-        Ok(_) => panic!("table module should be rejected"),
+    let Err(err) = CompiledModule::new(&wasm) else {
+        panic!("table module should be rejected");
     };
     assert!(
         format!("{err}").contains("tables not allowed"),
@@ -181,9 +179,8 @@ fn module_with_start_rejected() {
     )
     .expect("wat");
 
-    let err = match CompiledModule::new(&wasm) {
-        Err(e) => e,
-        Ok(_) => panic!("start module should be rejected"),
+    let Err(err) = CompiledModule::new(&wasm) else {
+        panic!("start module should be rejected");
     };
     assert!(
         format!("{err}").contains("start function not allowed"),
@@ -203,9 +200,8 @@ fn module_with_global_rejected() {
     )
     .expect("wat");
 
-    let err = match CompiledModule::new(&wasm) {
-        Err(e) => e,
-        Ok(_) => panic!("global module should be rejected"),
+    let Err(err) = CompiledModule::new(&wasm) else {
+        panic!("global module should be rejected");
     };
     assert!(
         format!("{err}").contains("globals not allowed"),
@@ -225,16 +221,15 @@ fn module_with_element_segment_rejected() {
     )
     .expect("wat");
 
-    let err = match CompiledModule::new_with_policy(
+    let Err(err) = CompiledModule::new_with_policy(
         &wasm,
         WasmPolicy {
             allow_tables: true,
             ..WasmPolicy::default()
         },
         CompileLimits::default(),
-    ) {
-        Err(e) => e,
-        Ok(_) => panic!("element segment module should be rejected"),
+    ) else {
+        panic!("element segment module should be rejected");
     };
     assert!(
         format!("{err}").contains("element segments not allowed"),
@@ -254,9 +249,8 @@ fn module_with_data_segment_rejected() {
     )
     .expect("wat");
 
-    let err = match CompiledModule::new(&wasm) {
-        Err(e) => e,
-        Ok(_) => panic!("data segment module should be rejected"),
+    let Err(err) = CompiledModule::new(&wasm) else {
+        panic!("data segment module should be rejected");
     };
     assert!(
         format!("{err}").contains("data segments not allowed"),
@@ -271,9 +265,8 @@ fn wasm_component_encoding_rejected() {
         0x0d, 0x00, // component version
         0x01, 0x00, // component kind
     ];
-    let err = match CompiledModule::new(&wasm) {
-        Err(e) => e,
-        Ok(_) => panic!("component wasm should be rejected"),
+    let Err(err) = CompiledModule::new(&wasm) else {
+        panic!("component wasm should be rejected");
     };
     let msg = format!("{err}");
     assert!(

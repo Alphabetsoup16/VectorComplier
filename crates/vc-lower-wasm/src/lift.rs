@@ -50,8 +50,8 @@ enum LiftFrame {
 
 fn push_instr(frames: &mut [LiftFrame], root: &mut Vec<Instr>, instr: Instr) {
     match frames.last_mut() {
-        Some(LiftFrame::Block { body, .. }) | Some(LiftFrame::Loop { body, .. }) => {
-            body.push(instr)
+        Some(LiftFrame::Block { body, .. } | LiftFrame::Loop { body, .. }) => {
+            body.push(instr);
         }
         Some(LiftFrame::If {
             in_else,
@@ -169,7 +169,10 @@ pub fn lift_wasm_function(wasm: &[u8], export: Option<&str>) -> Result<Module> {
             .into_iter()
             .find(|(n, _)| n == name)
             .with_context(|| format!("exported function `{name}` not found in Wasm module"))?,
-        None => exports.into_iter().next().unwrap(),
+        None => exports
+            .into_iter()
+            .next()
+            .context("Wasm module has no exported functions")?,
     };
 
     let num_imports = imports.len() as u32;
@@ -252,10 +255,10 @@ fn lift_single_func(
         let op = ops_reader.read()?;
         match op {
             Operator::I32Const { value } => {
-                push_instr(&mut frames, &mut root, Instr::I32Const { value })
+                push_instr(&mut frames, &mut root, Instr::I32Const { value });
             }
             Operator::I64Const { value } => {
-                push_instr(&mut frames, &mut root, Instr::I64Const { value })
+                push_instr(&mut frames, &mut root, Instr::I64Const { value });
             }
             Operator::F32Const { value } => {
                 push_instr(

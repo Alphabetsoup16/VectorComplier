@@ -23,7 +23,7 @@ pub struct ManifoldCli {
     /// Path to Safetensors decoder checkpoint (auto-discovered if omitted).
     #[arg(long, global = true)]
     pub weights: Option<PathBuf>,
-    /// Path to Safetensors SpecEncoder checkpoint (auto-discovered if omitted).
+    /// Path to Safetensors `SpecEncoder` checkpoint (auto-discovered if omitted).
     #[arg(long, global = true)]
     pub encoder: Option<PathBuf>,
     /// Emit machine-readable JSON matching MCP `structuredContent`.

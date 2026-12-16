@@ -10,6 +10,7 @@ fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+#[allow(clippy::expect_used)]
 fn load_vcir(rel: &str) -> Module {
     let path = repo_root().join(rel);
     let bytes = std::fs::read(&path).expect("read vcir");

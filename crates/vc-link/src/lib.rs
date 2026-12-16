@@ -171,9 +171,9 @@ mod tests {
         let reg = loaded.build_host_registry(Some(&dir), 50_000).unwrap();
 
         let cases = vec![
-            (vec![10, 3], ((10 ^ 3) * 19) + 7),
+            (vec![10, 3], ((0xA ^ 0x3) * 19) + 7),
             (vec![0, 0], 7),
-            (vec![42, 17], ((42 ^ 17) * 19) + 7),
+            (vec![42, 17], ((0x2A ^ 0x11) * 19) + 7),
         ];
         let out = synthesize_linked(
             &loaded,
@@ -198,7 +198,7 @@ mod tests {
 
     #[test]
     fn parses_wit_interfaces_into_latent_table() {
-        let src = r#"
+        let src = r"
 package demo:dsp@0.1.0;
 
 interface filter {
@@ -206,7 +206,7 @@ interface filter {
     damp-gain: func(x: s32, k: s32) -> s32;
     norm-l1: func(x: f32, y: f32) -> f32;
 }
-"#;
+";
         let parsed = parse_wit_str(src, "demo");
         assert_eq!(parsed.len(), 2);
         assert_eq!(parsed[0].module, "filter");
@@ -275,11 +275,11 @@ interface filter {
         let _ = std::fs::remove_dir_all(&dir);
         let report = mine_verified_library(&[m1, m2, m3], Some(&dir), enc.as_ref(), 2, 3)
             .expect("mine library");
-        assert!(!report.mined.is_empty());
+        assert_ne!(report.mined, [] as [mine::MinedSubroutine; 0]);
         assert_eq!(report.mined[0].canonical_expr, "(add (xor p0 p1) 1)");
         assert_eq!(report.mined[0].occurrences, 3);
         assert_eq!(report.mined[0].module_support, 3);
-        assert!(!report.symbol_table.symbols.is_empty());
+        assert_ne!(report.symbol_table.symbols, [] as [symbol::LatentSymbol; 0]);
         assert_eq!(report.symbol_table.symbols[0].module, "mined.lib");
         let reg = report
             .symbol_table
@@ -288,7 +288,7 @@ interface filter {
         let got = reg
             .invoke_i32("mined.lib", &report.mined[0].name, &[10, 3])
             .expect("invoke mined fn");
-        assert_eq!(got, (10 ^ 3) + 1);
+        assert_eq!(got, (0xA ^ 0x3) + 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -11,20 +11,19 @@ Combines:
 Strictly filters out every held-out `EXEDEC_COMPOSITE_TASKS` program (both by token sequence and
 output behavior on benchmark inputs) to prevent train/test leakage.
 """
+
 from __future__ import annotations
 
 import argparse
 import json
 import random
 import time
-from pathlib import Path
 from typing import Any
 
 import mlx.core as mx
 import mlx.nn as nn
 import mlx.optimizers as optim
 import numpy as np
-
 from exedec_model import (
     EXEDEC_MAX_PAIRS,
     EXEDEC_MAX_SEQ_LEN,
@@ -34,7 +33,7 @@ from exedec_model import (
     save_exedec_safetensors,
 )
 from oracle_client import OracleClient, repo_root
-from vocab import BOS_ID, NAME_TO_ID, PAD_ID, RETURN_ID, STACK_EFFECTS, VOCAB_NAMES, VOCAB_SIZE
+from vocab import BOS_ID, NAME_TO_ID, PAD_ID, RETURN_ID, VOCAB_NAMES
 
 # Held-out benchmark task descriptions/outputs to exclude from training (anti-leakage guard).
 try:
@@ -48,7 +47,9 @@ def _i32(x: int) -> int:
     return x - 0x100000000 if x & 0x80000000 else x
 
 
-def _eval_tokens_with_trace(tokens: list[int], inputs: list[list[int]]) -> tuple[list[int], list[tuple[int, list[int]]]]:
+def _eval_tokens_with_trace(
+    tokens: list[int], inputs: list[list[int]]
+) -> tuple[list[int], list[tuple[int, list[int]]]]:
     """Fast exact Wasm stack evaluator over `VOCAB_NAMES` tokens, returning `(outputs, depth1_checkpoints)`.
 
     Each checkpoint is `(token_end_idx_exclusive, [s1_for_each_input])` after a non-return token
@@ -130,7 +131,18 @@ def _eval_tokens_with_trace(tokens: list[int], inputs: list[list[int]]) -> tuple
 
 def _verify_simulator_against_oracle(rng: random.Random) -> None:
     """Sanity check 40 random programs against real Rust `vectorc serve-oracle`."""
-    bin_ops = ["i32_add", "i32_sub", "i32_mul", "i32_xor", "i32_and", "i32_or", "i32_shl", "i32_shr_s", "i32_lt_s", "i32_gt_s"]
+    bin_ops = [
+        "i32_add",
+        "i32_sub",
+        "i32_mul",
+        "i32_xor",
+        "i32_and",
+        "i32_or",
+        "i32_shl",
+        "i32_shr_s",
+        "i32_lt_s",
+        "i32_gt_s",
+    ]
     samples: list[tuple[int, list[int], list[list[int]]]] = []
     for _ in range(40):
         np_ = rng.choice([1, 2, 3])
@@ -144,11 +156,10 @@ def _verify_simulator_against_oracle(rng: random.Random) -> None:
         samples.append((np_, toks, inputs))
 
     with OracleClient() as oracle:
-        res = oracle.eval_tokens_batch([
-            {"num_params": np_, "tokens": toks, "inputs": inp}
-            for np_, toks, inp in samples
-        ])
-    for (np_, toks, inp), got in zip(samples, res):
+        res = oracle.eval_tokens_batch(
+            [{"num_params": np_, "tokens": toks, "inputs": inp} for np_, toks, inp in samples]
+        )
+    for (_np, toks, inp), got in zip(samples, res):
         py_outs, _ = _eval_tokens_with_trace(toks, inp)
         rust_outs = [int(x) for x in got["outputs"]]
         assert py_outs == rust_outs, f"simulator mismatch on {toks}: py={py_outs} rust={rust_outs}"
@@ -186,7 +197,18 @@ def _sample_expr(rng: random.Random, num_params: int, depth: int) -> list[int]:
     else:
         right = _sample_expr(rng, num_params, depth - 1 if rng.random() < 0.7 else 0)
     bin_op = NAME_TO_ID[
-        rng.choice(["i32_add", "i32_sub", "i32_mul", "i32_xor", "i32_and", "i32_or", "i32_shl", "i32_shr_s"])
+        rng.choice(
+            [
+                "i32_add",
+                "i32_sub",
+                "i32_mul",
+                "i32_xor",
+                "i32_and",
+                "i32_or",
+                "i32_shl",
+                "i32_shr_s",
+            ]
+        )
     ]
     seq = [*left, *right, bin_op]
     if len(seq) > EXEDEC_MAX_SEQ_LEN - 2:
@@ -206,7 +228,11 @@ def _generate_training_tuples(seed: int = 42, synth_programs: int = 12000) -> li
                 mod = {
                     "program_ir_version": 2,
                     "export_name": "run",
-                    "func": {"sig": {"params": ["i32"] * t["num_params"], "results": ["i32"]}, "locals": [], "body": t["spec_body"]},
+                    "func": {
+                        "sig": {"params": ["i32"] * t["num_params"], "results": ["i32"]},
+                        "locals": [],
+                        "body": t["spec_body"],
+                    },
                 }
                 ev = oracle.eval_ir(mod, inputs=t["inputs"])
                 heldout_sigs.add((t["num_params"], tuple(int(v) for v in ev["outputs"])))
@@ -273,43 +299,53 @@ def _generate_training_tuples(seed: int = 42, synth_programs: int = 12000) -> li
             continue
 
         # Depth-0 full program target (if fits nicely)
-        tuples.append({
-            "num_params": np_,
-            "inputs": inputs,
-            "s1": None,
-            "targets": outputs,
-            "init_depth": 0,
-            "target_tokens": toks,
-        })
+        tuples.append(
+            {
+                "num_params": np_,
+                "inputs": inputs,
+                "s1": None,
+                "targets": outputs,
+                "init_depth": 0,
+                "target_tokens": toks,
+            }
+        )
 
         # Sample up to 3 intermediate depth-1 decomposition splits per program
         if checkpoints:
-            chosen_cps = checkpoints if len(checkpoints) <= 3 else [checkpoints[0], checkpoints[len(checkpoints) // 2], checkpoints[-1]]
+            chosen_cps = (
+                checkpoints
+                if len(checkpoints) <= 3
+                else [checkpoints[0], checkpoints[len(checkpoints) // 2], checkpoints[-1]]
+            )
             for end_pos, s1_vals in chosen_cps:
                 if len(set(s1_vals)) <= 1:
                     continue
                 suffix = toks[end_pos:]
                 if 2 <= len(suffix) <= EXEDEC_MAX_SEQ_LEN:
                     # Depth-1 continuation: from s1 on top of stack -> final output
-                    tuples.append({
-                        "num_params": np_,
-                        "inputs": inputs,
-                        "s1": s1_vals,
-                        "targets": outputs,
-                        "init_depth": 1,
-                        "target_tokens": suffix,
-                    })
+                    tuples.append(
+                        {
+                            "num_params": np_,
+                            "inputs": inputs,
+                            "s1": s1_vals,
+                            "targets": outputs,
+                            "init_depth": 1,
+                            "target_tokens": suffix,
+                        }
+                    )
                 prefix = [*toks[:end_pos], RETURN_ID]
                 if 2 <= len(prefix) <= EXEDEC_MAX_SEQ_LEN and end_pos >= 3:
                     # Depth-0 subgoal prediction
-                    tuples.append({
-                        "num_params": np_,
-                        "inputs": inputs,
-                        "s1": None,
-                        "targets": s1_vals,
-                        "init_depth": 0,
-                        "target_tokens": prefix,
-                    })
+                    tuples.append(
+                        {
+                            "num_params": np_,
+                            "inputs": inputs,
+                            "s1": None,
+                            "targets": s1_vals,
+                            "init_depth": 0,
+                            "target_tokens": prefix,
+                        }
+                    )
 
     rng.shuffle(tuples)
     return tuples
@@ -343,14 +379,24 @@ def _prepare_arrays(tuples: list[dict[str, Any]]) -> tuple[np.ndarray, ...]:
     return feats, masks, num_params, init_depth, in_toks, tgt_toks
 
 
-def _loss_fn(model: ExeDecPolicy, f: mx.array, m: mx.array, np_: mx.array, d: mx.array, inp: mx.array, tgt: mx.array) -> mx.array:
+def _loss_fn(
+    model: ExeDecPolicy,
+    f: mx.array,
+    m: mx.array,
+    np_: mx.array,
+    d: mx.array,
+    inp: mx.array,
+    tgt: mx.array,
+) -> mx.array:
     logits = model(f, m, np_, d, inp)  # [B, L, V]
     valid = (tgt != PAD_ID).astype(mx.float32)
     ce = nn.losses.cross_entropy(logits, tgt, reduction="none")
     return (ce * valid).sum() / mx.maximum(valid.sum(), 1.0)
 
 
-def _eval_split(model: ExeDecPolicy, arrays: tuple[np.ndarray, ...], batch_size: int = 256) -> dict[str, float]:
+def _eval_split(
+    model: ExeDecPolicy, arrays: tuple[np.ndarray, ...], batch_size: int = 256
+) -> dict[str, float]:
     feats, masks, num_params, init_depth, in_toks, tgt_toks = arrays
     n = feats.shape[0]
     total_toks = 0
@@ -369,7 +415,9 @@ def _eval_split(model: ExeDecPolicy, arrays: tuple[np.ndarray, ...], batch_size:
         logits = model(f, m, np_, d, inp)
         valid = tgt != PAD_ID
         ce = nn.losses.cross_entropy(logits, tgt, reduction="none")
-        loss = (ce * valid.astype(mx.float32)).sum() / mx.maximum(valid.astype(mx.float32).sum(), 1.0)
+        loss = (ce * valid.astype(mx.float32)).sum() / mx.maximum(
+            valid.astype(mx.float32).sum(), 1.0
+        )
         preds = mx.argmax(logits, axis=-1)
         mx.eval(loss, preds)
         total_loss += float(loss)
@@ -391,7 +439,9 @@ def _eval_split(model: ExeDecPolicy, arrays: tuple[np.ndarray, ...], batch_size:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Train ExeDecPolicy on execution trace transitions")
+    parser = argparse.ArgumentParser(
+        description="Train ExeDecPolicy on execution trace transitions"
+    )
     parser.add_argument("--synth-programs", type=int, default=12000)
     parser.add_argument("--epochs", type=int, default=24)
     args = parser.parse_args()

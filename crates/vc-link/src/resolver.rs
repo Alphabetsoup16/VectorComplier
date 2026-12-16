@@ -414,7 +414,7 @@ fn score_pure_tokens(toks: &[usize], num_params: usize, cases: &[(Vec<i32>, i32)
                 if got == *exp {
                     passed += 1;
                 }
-                err += (1.0 + (got as i64 - *exp as i64).abs() as f64).ln();
+                err += (1.0 + (i64::from(got) - i64::from(*exp)).abs() as f64).ln();
             }
             None => err += 50.0,
         }
@@ -817,13 +817,11 @@ pub fn synthesize_linked(
         let mut us = Vec::with_capacity(cases.len());
         let mut valid = true;
         for (args, _) in cases {
-            match registry.invoke_i32(&sym.module, &sym.name, args) {
-                Ok(u) => us.push(u),
-                Err(_) => {
-                    valid = false;
-                    break;
-                }
-            }
+            let Ok(u) = registry.invoke_i32(&sym.module, &sym.name, args) else {
+                valid = false;
+                break;
+            };
+            us.push(u);
         }
         if !valid {
             continue;
