@@ -1,0 +1,22 @@
+{
+  "program_ir_version": 2,
+  "export_name": "run",
+  "func": {
+    "sig": {
+      "params": ["i32"],
+      "results": ["i32"]
+    },
+    "locals": [],
+    "body": [
+      { "op": "i32_const", "value": 0 },
+      { "op": "local_get", "index": 0 },
+      { "op": "i32_sub" },
+      { "op": "local_get", "index": 0 },
+      { "op": "local_get", "index": 0 },
+      { "op": "i32_const", "value": 0 },
+      { "op": "i32_lt_s" },
+      { "op": "select" },
+      { "op": "return" }
+    ]
+  }
+}

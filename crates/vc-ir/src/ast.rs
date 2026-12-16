@@ -42,12 +42,26 @@ pub enum Instr {
     I32Add,
     I32Sub,
     I32Mul,
+    /// Bitwise AND on two i32 values.
+    I32And,
+    /// Bitwise OR on two i32 values.
+    I32Or,
     /// Bitwise XOR on two i32 values.
     I32Xor,
+    /// Shift left on i32 (`val, shift` → `val << (shift & 31)`).
+    I32Shl,
+    /// Arithmetic shift right on i32 (`val, shift` → `val >> (shift & 31)`).
+    I32ShrS,
     /// Equal (`i32,i32` → `i32`, Wasm `i32.eq`): result is 1 or 0.
     I32Eq,
     /// Equals zero (`i32` → `i32`, Wasm `i32.eqz`).
     I32Eqz,
+    /// Signed less-than (`i32,i32` → `i32`, Wasm `i32.lt_s`).
+    I32LtS,
+    /// Signed greater-than (`i32,i32` → `i32`, Wasm `i32.gt_s`).
+    I32GtS,
+    /// Select (`val1, val2, cond: i32` → `val1` if `cond != 0` else `val2`, Wasm `select`).
+    Select,
     I32TruncF32S,
     F32ConvertI32S,
     F32Add,

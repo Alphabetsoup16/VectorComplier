@@ -82,9 +82,16 @@
         { "$ref": "#/$defs/instr_i32_add" },
         { "$ref": "#/$defs/instr_i32_sub" },
         { "$ref": "#/$defs/instr_i32_mul" },
+        { "$ref": "#/$defs/instr_i32_and" },
+        { "$ref": "#/$defs/instr_i32_or" },
         { "$ref": "#/$defs/instr_i32_xor" },
+        { "$ref": "#/$defs/instr_i32_shl" },
+        { "$ref": "#/$defs/instr_i32_shr_s" },
         { "$ref": "#/$defs/instr_i32_eq" },
         { "$ref": "#/$defs/instr_i32_eqz" },
+        { "$ref": "#/$defs/instr_i32_lt_s" },
+        { "$ref": "#/$defs/instr_i32_gt_s" },
+        { "$ref": "#/$defs/instr_select" },
         { "$ref": "#/$defs/instr_i32_trunc_f32_s" },
         { "$ref": "#/$defs/instr_f32_convert_i32_s" },
         { "$ref": "#/$defs/instr_f32_add" },
@@ -158,11 +165,35 @@
       "required": ["op"],
       "properties": { "op": { "const": "i32_mul" } }
     },
+    "instr_i32_and": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": { "op": { "const": "i32_and" } }
+    },
+    "instr_i32_or": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": { "op": { "const": "i32_or" } }
+    },
     "instr_i32_xor": {
       "type": "object",
       "additionalProperties": false,
       "required": ["op"],
       "properties": { "op": { "const": "i32_xor" } }
+    },
+    "instr_i32_shl": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": { "op": { "const": "i32_shl" } }
+    },
+    "instr_i32_shr_s": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": { "op": { "const": "i32_shr_s" } }
     },
     "instr_i32_eq": {
       "type": "object",
@@ -175,6 +206,24 @@
       "additionalProperties": false,
       "required": ["op"],
       "properties": { "op": { "const": "i32_eqz" } }
+    },
+    "instr_i32_lt_s": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": { "op": { "const": "i32_lt_s" } }
+    },
+    "instr_i32_gt_s": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": { "op": { "const": "i32_gt_s" } }
+    },
+    "instr_select": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": { "op": { "const": "select" } }
     },
     "instr_i32_trunc_f32_s": {
       "type": "object",

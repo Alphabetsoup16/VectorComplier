@@ -266,10 +266,37 @@ fn validate_instr_list(
             Instr::I64Const { .. } => stack.push(ValType::I64),
             Instr::F32Const { .. } => stack.push(ValType::F32),
             Instr::F64Const { .. } => stack.push(ValType::F64),
-            Instr::I32Add | Instr::I32Sub | Instr::I32Mul | Instr::I32Xor | Instr::I32Eq => {
+            Instr::I32Add
+            | Instr::I32Sub
+            | Instr::I32Mul
+            | Instr::I32And
+            | Instr::I32Or
+            | Instr::I32Xor
+            | Instr::I32Shl
+            | Instr::I32ShrS
+            | Instr::I32Eq
+            | Instr::I32LtS
+            | Instr::I32GtS => {
                 stack_pop(stack, ValType::I32, instr)?;
                 stack_pop(stack, ValType::I32, instr)?;
                 stack.push(ValType::I32);
+            }
+            Instr::Select => {
+                stack_pop(stack, ValType::I32, instr)?;
+                let val2 = stack.pop().ok_or_else(|| ValidationError::StackUnderflow {
+                    instr: instr.clone(),
+                })?;
+                let val1 = stack.pop().ok_or_else(|| ValidationError::StackUnderflow {
+                    instr: instr.clone(),
+                })?;
+                if val1 != val2 {
+                    return Err(ValidationError::StackTypeMismatch {
+                        expected: val2,
+                        actual: val1,
+                        instr: instr.clone(),
+                    });
+                }
+                stack.push(val1);
             }
             Instr::I32Eqz => {
                 stack_pop(stack, ValType::I32, instr)?;

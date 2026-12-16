@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "suite_id": "vectorbench_v1",
+  "description": "Expanded 10-task i32 behavioral benchmark suite covering arithmetic, bitwise, comparison, and branchless conditional synthesis.",
+  "program_ir_version": 2,
+  "tasks": [
+    {
+      "task_id": "add_i32",
+      "manifest": "benchmarks/manifests/add.json",
+      "program_glob": "benchmarks/programs/add.vcir",
+      "notes": "Two-parameter i32 add (a + b)."
+    },
+    {
+      "task_id": "sub_i32",
+      "manifest": "benchmarks/manifests/sub.json",
+      "program_glob": "benchmarks/programs/sub.vcir",
+      "notes": "Two-parameter i32 subtract (a - b)."
+    },
+    {
+      "task_id": "mul_i32",
+      "manifest": "benchmarks/manifests/mul.json",
+      "program_glob": "benchmarks/programs/mul.vcir",
+      "notes": "Two-parameter i32 multiply (a * b)."
+    },
+    {
+      "task_id": "const42_i32",
+      "manifest": "benchmarks/manifests/const42.json",
+      "program_glob": "benchmarks/programs/const42.vcir",
+      "notes": "Nullary i32 constant 42."
+    },
+    {
+      "task_id": "max_i32",
+      "manifest": "benchmarks/manifests/max_i32.json",
+      "program_glob": "benchmarks/programs/max_i32.vcir",
+      "notes": "Two-parameter signed i32 maximum via i32_gt_s + select."
+    },
+    {
+      "task_id": "min_i32",
+      "manifest": "benchmarks/manifests/min_i32.json",
+      "program_glob": "benchmarks/programs/min_i32.vcir",
+      "notes": "Two-parameter signed i32 minimum via i32_lt_s + select."
+    },
+    {
+      "task_id": "abs_i32",
+      "manifest": "benchmarks/manifests/abs_i32.json",
+      "program_glob": "benchmarks/programs/abs_i32.vcir",
+      "notes": "Unary signed i32 absolute value."
+    },
+    {
+      "task_id": "relu_i32",
+      "manifest": "benchmarks/manifests/relu_i32.json",
+      "program_glob": "benchmarks/programs/relu_i32.vcir",
+      "notes": "Unary i32 ReLU: max(a, 0)."
+    },
+    {
+      "task_id": "diff_sq_i32",
+      "manifest": "benchmarks/manifests/diff_sq_i32.json",
+      "program_glob": "benchmarks/programs/diff_sq_i32.vcir",
+      "notes": "Two-parameter squared difference (a - b)^2."
+    },
+    {
+      "task_id": "is_even_i32",
+      "manifest": "benchmarks/manifests/is_even_i32.json",
+      "program_glob": "benchmarks/programs/is_even_i32.vcir",
+      "notes": "Unary parity predicate (a & 1) == 0."
+    }
+  ]
+}

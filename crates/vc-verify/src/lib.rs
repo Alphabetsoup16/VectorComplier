@@ -25,7 +25,7 @@ pub const DEFAULT_COMPILE_WALL_MS: u64 = 30_000;
 ///
 /// On timeout the caller returns immediately but the worker may still run until
 /// `Module::from_binary` finishes (bounded by [`MAX_WASM_BYTES`]).
-const MAX_ACTIVE_COMPILE_THREADS: usize = 8;
+const MAX_ACTIVE_COMPILE_THREADS: usize = 32;
 
 static ACTIVE_COMPILE_THREADS: AtomicUsize = AtomicUsize::new(0);
 

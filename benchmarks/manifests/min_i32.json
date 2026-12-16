@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "program_path": "programs/min_i32.vcir",
+  "export": "run",
+  "fuel": 100000,
+  "cases": [
+    { "args": [3, 7], "expect_i32": 3 },
+    { "args": [42, 10], "expect_i32": 10 },
+    { "args": [-5, -2], "expect_i32": -5 },
+    { "args": [0, 0], "expect_i32": 0 }
+  ]
+}

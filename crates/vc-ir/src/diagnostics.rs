@@ -441,9 +441,7 @@ fn explain_detail(code: DiagnosticCode) -> String {
             "Structured control uses block/if_else; return is only allowed at function end."
         }
         DiagnosticCode::VcirCtl002 => "block/if_else nesting exceeds MAX_CONTROL_DEPTH.",
-        DiagnosticCode::VcirCtl003 => {
-            "Both branches of if_else must leave the same stack shape."
-        }
+        DiagnosticCode::VcirCtl003 => "Both branches of if_else must leave the same stack shape.",
         DiagnosticCode::VcirCtl004 => {
             "A block's body must leave the stack in the state promised by the block type."
         }
@@ -473,9 +471,7 @@ fn fix_steps(err: &ValidationError) -> Vec<FixStep> {
             instr,
         } => steps.push(FixStep {
             action: "insert-conversion-or-op",
-            detail: format!(
-                "Need {expected:?} on stack before {instr:?}; found {actual:?}."
-            ),
+            detail: format!("Need {expected:?} on stack before {instr:?}; found {actual:?}."),
         }),
         ValidationError::ReturnInsideNestedControl => steps.push(FixStep {
             action: "restructure-control",
@@ -483,7 +479,7 @@ fn fix_steps(err: &ValidationError) -> Vec<FixStep> {
         }),
         ValidationError::MissingReturn => steps.push(FixStep {
             action: "append-return",
-            detail: "Add { \"return\": null } as the last element of func.body.".into(),
+            detail: "Add { \"op\": \"return\" } as the last element of func.body.".into(),
         }),
         _ => {}
     }
@@ -515,7 +511,13 @@ pub fn parse_summary(module: &crate::Module) -> ParseSummary {
     ParseSummary {
         export_name: module.export_name.clone(),
         program_ir_version: module.program_ir_version,
-        params: sig.params.iter().copied().map(valtype_label).map(str::to_string).collect(),
+        params: sig
+            .params
+            .iter()
+            .copied()
+            .map(valtype_label)
+            .map(str::to_string)
+            .collect(),
         results: sig
             .results
             .iter()
@@ -524,12 +526,7 @@ pub fn parse_summary(module: &crate::Module) -> ParseSummary {
             .map(str::to_string)
             .collect(),
         declared_locals: module.func.locals.len(),
-        top_level_body_kinds: module
-            .func
-            .body
-            .iter()
-            .map(instr_kind_label)
-            .collect(),
+        top_level_body_kinds: module.func.body.iter().map(instr_kind_label).collect(),
     }
 }
 
@@ -542,9 +539,16 @@ fn instr_kind_label(instr: &Instr) -> String {
         Instr::I32Add => "i32_add",
         Instr::I32Sub => "i32_sub",
         Instr::I32Mul => "i32_mul",
+        Instr::I32And => "i32_and",
+        Instr::I32Or => "i32_or",
         Instr::I32Xor => "i32_xor",
+        Instr::I32Shl => "i32_shl",
+        Instr::I32ShrS => "i32_shr_s",
         Instr::I32Eq => "i32_eq",
         Instr::I32Eqz => "i32_eqz",
+        Instr::I32LtS => "i32_lt_s",
+        Instr::I32GtS => "i32_gt_s",
+        Instr::Select => "select",
         Instr::I32TruncF32S => "i32_trunc_f32_s",
         Instr::F32ConvertI32S => "f32_convert_i32_s",
         Instr::F32Add => "f32_add",

@@ -74,14 +74,35 @@ fn lower_instr_list(instrs: &[IrInstr], func: &mut Function) -> Result<(), Lower
             IrInstr::I32Mul => {
                 func.instruction(&WasmInstr::I32Mul);
             }
+            IrInstr::I32And => {
+                func.instruction(&WasmInstr::I32And);
+            }
+            IrInstr::I32Or => {
+                func.instruction(&WasmInstr::I32Or);
+            }
             IrInstr::I32Xor => {
                 func.instruction(&WasmInstr::I32Xor);
+            }
+            IrInstr::I32Shl => {
+                func.instruction(&WasmInstr::I32Shl);
+            }
+            IrInstr::I32ShrS => {
+                func.instruction(&WasmInstr::I32ShrS);
             }
             IrInstr::I32Eq => {
                 func.instruction(&WasmInstr::I32Eq);
             }
             IrInstr::I32Eqz => {
                 func.instruction(&WasmInstr::I32Eqz);
+            }
+            IrInstr::I32LtS => {
+                func.instruction(&WasmInstr::I32LtS);
+            }
+            IrInstr::I32GtS => {
+                func.instruction(&WasmInstr::I32GtS);
+            }
+            IrInstr::Select => {
+                func.instruction(&WasmInstr::Select);
             }
             IrInstr::I32TruncF32S => {
                 func.instruction(&WasmInstr::I32TruncF32S);

@@ -271,6 +271,11 @@ enum Command {
         #[arg(short = 'o', long)]
         output: Option<PathBuf>,
     },
+    /// Persistent NDJSON oracle daemon for fast batch token/IR evaluation (stdin -> stdout).
+    ServeOracle {
+        #[command(flatten)]
+        guest_wall: GuestWallClockArgs,
+    },
 }
 
 #[derive(Subcommand)]
@@ -920,9 +925,16 @@ fn walk_op_histogram(instrs: &[Instr], counts: &mut BTreeMap<&'static str, usize
             Instr::I32Add => "i32_add",
             Instr::I32Sub => "i32_sub",
             Instr::I32Mul => "i32_mul",
+            Instr::I32And => "i32_and",
+            Instr::I32Or => "i32_or",
             Instr::I32Xor => "i32_xor",
+            Instr::I32Shl => "i32_shl",
+            Instr::I32ShrS => "i32_shr_s",
             Instr::I32Eq => "i32_eq",
             Instr::I32Eqz => "i32_eqz",
+            Instr::I32LtS => "i32_lt_s",
+            Instr::I32GtS => "i32_gt_s",
+            Instr::Select => "select",
             Instr::I32TruncF32S => "i32_trunc_f32_s",
             Instr::F32ConvertI32S => "f32_convert_i32_s",
             Instr::F32Add => "f32_add",
@@ -1170,7 +1182,8 @@ fn main() -> Result<()> {
             json,
             guest_wall,
         } => {
-            let (default_export, default_fuel, cases) = load_check_cases(spec.as_deref(), manifest.as_deref())?;
+            let (default_export, default_fuel, cases) =
+                load_check_cases(spec.as_deref(), manifest.as_deref())?;
             let export_name = export.as_deref().unwrap_or(&default_export);
             let fuel_budget = fuel.unwrap_or(default_fuel);
             let behavioral = if let Some(spec_path) = spec.as_deref() {
@@ -1282,13 +1295,8 @@ fn main() -> Result<()> {
 
             ensure_case_limits(&m.cases)?;
 
-            let summary = evaluate_vcir_path(
-                &prog_canon,
-                &m.export,
-                m.fuel,
-                guest_wall.wall_ms,
-                &m.cases,
-            );
+            let summary =
+                evaluate_vcir_path(&prog_canon, &m.export, m.fuel, guest_wall.wall_ms, &m.cases);
             anyhow::ensure!(
                 summary.ok,
                 "benchmark failed: {}",
@@ -1357,6 +1365,9 @@ fn main() -> Result<()> {
                 println!("{json}");
             }
             tracing::info!(cases = behavioral.cases.len(), steps, fuel, "synthesis OK");
+        }
+        Command::ServeOracle { guest_wall } => {
+            oracle::run_serve_oracle(guest_wall.wall_ms)?;
         }
     }
 

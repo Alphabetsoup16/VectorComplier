@@ -4,8 +4,8 @@ use anyhow::{Context, Result};
 use serde::Serialize;
 use std::path::Path;
 use vc_ir::{
-    explain_code, fix_plan, parse_summary, validate_module, validate_report, ExplainEntry,
-    FixPlan, Module, ParseSummary, ValidateReport,
+    explain_code, fix_plan, parse_summary, validate_module, validate_report, ExplainEntry, FixPlan,
+    Module, ParseSummary, ValidateReport,
 };
 
 const SKILL_LANGUAGE: &str = include_str!("../../../skills/language.md");
@@ -30,7 +30,9 @@ fn is_diagnostic_code_token(code: &str) -> bool {
     code.len() <= MAX_DIAGNOSTIC_CODE_LEN
         && code.starts_with("VCIR_")
         && code.len() >= 9
-        && code[5..].bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+        && code[5..]
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
 }
 
 fn skill_body(name: &str) -> Option<&'static str> {
@@ -237,7 +239,10 @@ pub fn run_fix_plan(path: &Path, bytes: &[u8], json: bool) -> Result<()> {
             }
         }
     } else {
-        println!("parse error: {}", report.parse_error.as_deref().unwrap_or("?"));
+        println!(
+            "parse error: {}",
+            report.parse_error.as_deref().unwrap_or("?")
+        );
     }
     if !report.ok {
         std::process::exit(1);
@@ -268,7 +273,10 @@ fn print_parse_human(s: &ParseSummary) {
     println!("params: {}", s.params.join(", "));
     println!("results: {}", s.results.join(", "));
     println!("declared_locals: {}", s.declared_locals);
-    println!("top_level_body_kinds: {}", s.top_level_body_kinds.join(", "));
+    println!(
+        "top_level_body_kinds: {}",
+        s.top_level_body_kinds.join(", ")
+    );
 }
 
 fn skill_summary(name: &str) -> String {

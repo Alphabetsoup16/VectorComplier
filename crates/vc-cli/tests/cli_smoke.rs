@@ -538,10 +538,7 @@ fn validate_invalid_fixture_json() {
         .output()
         .expect("spawn validate");
 
-    assert!(
-        !output.status.success(),
-        "invalid IR should fail validate"
-    );
+    assert!(!output.status.success(), "invalid IR should fail validate");
     let report: serde_json::Value =
         serde_json::from_str(String::from_utf8_lossy(&output.stdout).trim())
             .expect("parse validate JSON");
@@ -747,4 +744,86 @@ fn agent_repair_invalid_reports_validation_code() {
             .expect("parse agent-repair JSON");
     assert_eq!(report["ok"], false);
     assert_eq!(report["steps"][0]["validation_code"], "VCIR_CTL001");
+}
+
+#[test]
+fn eval_vectorbench_v1_selected_tasks() {
+    let root = repo_root();
+    let suite = root.join("benchmarks/vectorbench_v1/suite.json");
+    let cases = [
+        ("benchmarks/programs/max_i32.vcir", "max_i32"),
+        ("benchmarks/programs/min_i32.vcir", "min_i32"),
+        ("benchmarks/programs/abs_i32.vcir", "abs_i32"),
+        ("benchmarks/programs/relu_i32.vcir", "relu_i32"),
+        ("benchmarks/programs/is_even_i32.vcir", "is_even_i32"),
+    ];
+    for (prog, task) in cases {
+        let output = Command::new(vectorc())
+            .args([
+                "eval",
+                "-i",
+                root.join(prog).to_str().expect("utf-8 path"),
+                "--suite",
+                suite.to_str().expect("utf-8 path"),
+                "--task",
+                task,
+                "--json",
+            ])
+            .current_dir(&root)
+            .output()
+            .expect("spawn eval v1");
+        assert!(
+            output.status.success(),
+            "eval v1 {task} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let summary: serde_json::Value =
+            serde_json::from_str(String::from_utf8_lossy(&output.stdout).trim())
+                .expect("parse eval v1 JSON");
+        assert_eq!(summary["suite_id"], "vectorbench_v1");
+        assert_eq!(summary["metrics"]["execute_rate"], 1.0);
+    }
+}
+
+#[test]
+fn serve_oracle_vocab_and_batch_tokens() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let root = repo_root();
+    let mut child = Command::new(vectorc())
+        .arg("serve-oracle")
+        .current_dir(&root)
+        .env("RUST_LOG", "warn")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn serve-oracle");
+
+    {
+        let stdin = child.stdin.as_mut().expect("stdin");
+        writeln!(stdin, r#"{{"op":"vocab"}}"#).unwrap();
+        // [local_get_0=3, local_get_1=4, i32_add=17, return=2]
+        writeln!(
+            stdin,
+            r#"{{"op":"eval_tokens_batch","items":[{{"num_params":2,"tokens":[3,4,17,2],"cases":[{{"args":[40,2],"expect_i32":42}}]}}]}}"#
+        )
+        .unwrap();
+    }
+
+    let out = child.wait_with_output().expect("wait serve-oracle");
+    assert!(out.status.success(), "serve-oracle exited non-zero");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines.len(), 2, "expected 2 NDJSON lines, got:\n{stdout}");
+
+    let vocab_resp: serde_json::Value = serde_json::from_str(lines[0]).unwrap();
+    assert_eq!(vocab_resp["ok"], true);
+    assert_eq!(vocab_resp["vocab_size"], vc_ir::tokens::VOCAB_SIZE);
+
+    let batch_resp: serde_json::Value = serde_json::from_str(lines[1]).unwrap();
+    assert_eq!(batch_resp["ok"], true);
+    assert_eq!(batch_resp["results"][0]["ok"], true);
+    assert_eq!(batch_resp["results"][0]["execute_rate"], 1.0);
+    assert_eq!(batch_resp["results"][0]["outputs"][0], 42);
 }

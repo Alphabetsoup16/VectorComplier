@@ -67,13 +67,7 @@ pub fn run_agent_repair(
     let mut ok = false;
 
     for step_idx in 0..opts.max_steps {
-        let check = evaluate_vcir_path(
-            &working,
-            export,
-            opts.fuel,
-            opts.max_wall_ms,
-            cases,
-        );
+        let check = evaluate_vcir_path(&working, export, opts.fuel, opts.max_wall_ms, cases);
 
         if check.ok {
             ok = true;
@@ -114,8 +108,8 @@ pub fn run_agent_repair(
         {
             action = "synthesize".into();
             let seed_bytes = read_bounded(&working)?;
-            let initial = Module::parse_json_slice(&seed_bytes)
-                .context("parse seed for synthesize step")?;
+            let initial =
+                Module::parse_json_slice(&seed_bytes).context("parse seed for synthesize step")?;
             validate_module(&initial).context("seed IR invalid before synthesize")?;
             let refiner = RandomIrRefiner::new(opts.refiner_seed.wrapping_add(step_idx as u64));
             match refiner.refine(&initial, behavioral, opts.fuel, opts.synthesize_steps) {
