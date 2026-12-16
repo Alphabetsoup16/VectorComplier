@@ -1,0 +1,220 @@
+{
+  "schema_version": 1,
+  "name": "AgentBench v3 — Verified Program Horizon",
+  "description": "Ascending 1 -> 2 -> 4 -> 6 stage verified Program IR DAG synthesis, trace localization, repair, Wasm compilation, Z3 proof, and fail-closed HMAC-SHA256 receipt verification.",
+  "tasks": [
+    {
+      "id": "h1_abs_diff",
+      "horizon_stages": 1,
+      "kind": "single_stage_synth",
+      "requires_receipt": false,
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": { "params": ["i32", "i32"], "results": ["i32"] },
+          "locals": [],
+          "body": [
+            { "op": "local_get", "index": 0 },
+            { "op": "local_get", "index": 1 },
+            { "op": "i32_sub" },
+            { "op": "local_get", "index": 1 },
+            { "op": "local_get", "index": 0 },
+            { "op": "i32_sub" },
+            { "op": "local_get", "index": 0 },
+            { "op": "local_get", "index": 1 },
+            { "op": "i32_gt_s" },
+            { "op": "select" },
+            { "op": "return" }
+          ]
+        }
+      },
+      "io": "0,0->0; 10,3->7; 3,10->7; -5,4->9",
+      "hidden_cases": [
+        [[0, 0], 0],
+        [[10, 3], 7],
+        [[3, 10], 7],
+        [[-5, 4], 9],
+        [[-100, -25], 75],
+        [[123456, -654321], 777777]
+      ]
+    },
+    {
+      "id": "h2_two_stage_abs_scale",
+      "horizon_stages": 2,
+      "kind": "dag_compose",
+      "requires_receipt": false,
+      "dag_spec": {
+        "export_name": "run",
+        "stages": [
+          {
+            "name": "s0_abs_diff",
+            "params": ["i32", "i32"],
+            "result": "i32",
+            "io": "0,0->0; 10,3->7; 3,10->7; -5,4->9",
+            "depends_on": [],
+            "ref_ir": {
+              "program_ir_version": 2,
+              "export_name": "run",
+              "func": {
+                "sig": { "params": ["i32", "i32"], "results": ["i32"] },
+                "locals": [],
+                "body": [
+                  { "op": "local_get", "index": 0 },
+                  { "op": "local_get", "index": 1 },
+                  { "op": "i32_sub" },
+                  { "op": "local_get", "index": 1 },
+                  { "op": "local_get", "index": 0 },
+                  { "op": "i32_sub" },
+                  { "op": "local_get", "index": 0 },
+                  { "op": "local_get", "index": 1 },
+                  { "op": "i32_gt_s" },
+                  { "op": "select" },
+                  { "op": "return" }
+                ]
+              }
+            }
+          },
+          {
+            "name": "s1_double_plus3",
+            "params": ["i32"],
+            "result": "i32",
+            "io": "0->3; 7->17; 9->21; -2->-1",
+            "depends_on": ["s0_abs_diff"]
+          }
+        ],
+        "end_to_end_cases": [
+          [[0, 0], 3],
+          [[10, 3], 17],
+          [[3, 10], 17],
+          [[-5, 4], 21]
+        ]
+      },
+      "hidden_cases": [
+        [[0, 0], 3],
+        [[10, 3], 17],
+        [[3, 10], 17],
+        [[-5, 4], 21],
+        [[-20, -5], 33]
+      ]
+    },
+    {
+      "id": "h3_four_stage_signed_dag",
+      "horizon_stages": 4,
+      "kind": "dag_compose",
+      "requires_receipt": true,
+      "dag_spec": {
+        "export_name": "run",
+        "stages": [
+          {
+            "name": "s0_clear_lsb",
+            "io": "0->0; 1->0; 6->4; 12->8; 15->14; -1->-2",
+            "depends_on": []
+          },
+          {
+            "name": "s1_affine",
+            "io": "0->5; 4->17; 8->29; 14->47; -2->-1",
+            "depends_on": ["s0_clear_lsb"]
+          },
+          {
+            "name": "s2_xor1",
+            "io": "0->1; 5->4; 17->16; 29->28; 47->46; -1->-2",
+            "depends_on": ["s1_affine"]
+          },
+          {
+            "name": "s3_clamp_nonneg",
+            "io": "0->0; 4->4; 16->16; -2->0",
+            "depends_on": ["s2_xor1"]
+          }
+        ],
+        "end_to_end_cases": [
+          [[0], 4],
+          [[1], 4],
+          [[6], 16],
+          [[-1], 0]
+        ]
+      },
+      "hidden_cases": [
+        [[0], 4],
+        [[1], 4],
+        [[6], 16],
+        [[12], 28],
+        [[15], 46],
+        [[-1], 0]
+      ]
+    },
+    {
+      "id": "h4_six_stage_repair_and_signed_dag",
+      "horizon_stages": 6,
+      "kind": "repair_and_dag_compose",
+      "requires_receipt": true,
+      "buggy_stage_name": "s1_affine",
+      "buggy_stage_io": "0->5; 4->17; 14->47; -2->-1",
+      "buggy_stage_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": { "params": ["i32"], "results": ["i32"] },
+          "locals": [],
+          "body": [
+            { "op": "local_get", "index": 0 },
+            { "op": "i32_const", "value": 2 },
+            { "op": "i32_mul" },
+            { "op": "i32_const", "value": 5 },
+            { "op": "i32_add" },
+            { "op": "return" }
+          ]
+        }
+      },
+      "dag_spec": {
+        "export_name": "run",
+        "stages": [
+          {
+            "name": "s0_clear_lsb",
+            "io": "0->0; 1->0; 6->4; 15->14; 200->192; -1->-2",
+            "depends_on": []
+          },
+          {
+            "name": "s1_affine",
+            "io": "0->5; 4->17; 14->47; 192->581; -2->-1",
+            "depends_on": ["s0_clear_lsb"]
+          },
+          {
+            "name": "s2_xor1",
+            "io": "0->1; 5->4; 17->16; 47->46; 581->580; -1->-2",
+            "depends_on": ["s1_affine"]
+          },
+          {
+            "name": "s3_mask255",
+            "io": "0->0; 4->4; 16->16; 580->68; -2->254",
+            "depends_on": ["s2_xor1"]
+          },
+          {
+            "name": "s4_plus7",
+            "io": "0->7; 4->11; 16->23; 68->75; 254->261",
+            "depends_on": ["s3_mask255"]
+          },
+          {
+            "name": "s5_clamp_nonneg",
+            "io": "0->0; -5->0; 11->11; 75->75; 261->261",
+            "depends_on": ["s4_plus7"]
+          }
+        ],
+        "end_to_end_cases": [
+          [[0], 11],
+          [[6], 23],
+          [[200], 75],
+          [[-1], 261]
+        ]
+      },
+      "hidden_cases": [
+        [[0], 11],
+        [[1], 11],
+        [[6], 23],
+        [[15], 53],
+        [[200], 75],
+        [[-1], 261]
+      ]
+    }
+  ]
+}

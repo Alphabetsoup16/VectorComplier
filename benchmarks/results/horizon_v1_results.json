@@ -1,0 +1,90 @@
+{
+  "schema_version": 1,
+  "model": "local/qwen4-nvfp4",
+  "tasks_total": 4,
+  "passed": 4,
+  "z3_proven": 4,
+  "max_verified_horizon": 6,
+  "total_completion_tokens": 10598,
+  "mean_latency_sec": 15.66,
+  "tasks": [
+    {
+      "id": "h1_abs_diff",
+      "horizon_stages": 1,
+      "ok": true,
+      "z3_proven": true,
+      "stages_composed": 1,
+      "hidden_passed": 6,
+      "hidden_total": 6,
+      "receipt_check": null,
+      "tool_calls": [
+        "manifold_synth",
+        "manifold_run",
+        "manifold_synth",
+        "manifold_run",
+        "manifold_prove_equiv",
+        "manifold_synth"
+      ],
+      "completion_tokens": 3711,
+      "latency_sec": 23.32
+    },
+    {
+      "id": "h2_two_stage_abs_scale",
+      "horizon_stages": 2,
+      "ok": true,
+      "z3_proven": true,
+      "stages_composed": 2,
+      "hidden_passed": 5,
+      "hidden_total": 5,
+      "receipt_check": null,
+      "tool_calls": [
+        "manifold_link",
+        "manifold_run"
+      ],
+      "completion_tokens": 2139,
+      "latency_sec": 11.69
+    },
+    {
+      "id": "h3_four_stage_signed_dag",
+      "horizon_stages": 4,
+      "ok": true,
+      "z3_proven": true,
+      "stages_composed": 4,
+      "hidden_passed": 6,
+      "hidden_total": 6,
+      "receipt_check": {
+        "receipt_exists": true,
+        "wasm_exists": true,
+        "verify_ok": true,
+        "tamper_rejected": true
+      },
+      "tool_calls": [
+        "manifold_link"
+      ],
+      "completion_tokens": 2523,
+      "latency_sec": 14.46
+    },
+    {
+      "id": "h4_six_stage_repair_and_signed_dag",
+      "horizon_stages": 6,
+      "ok": true,
+      "z3_proven": true,
+      "stages_composed": 6,
+      "hidden_passed": 6,
+      "hidden_total": 6,
+      "receipt_check": {
+        "receipt_exists": true,
+        "wasm_exists": true,
+        "verify_ok": true,
+        "tamper_rejected": true
+      },
+      "tool_calls": [
+        "manifold_run",
+        "manifold_synth",
+        "manifold_link"
+      ],
+      "completion_tokens": 2225,
+      "latency_sec": 13.17
+    }
+  ]
+}
