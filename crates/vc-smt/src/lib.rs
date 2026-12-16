@@ -867,5 +867,16 @@ mod tests {
             .expect("z3 buggy f32 loop");
         assert!(!bad_f32.equivalent);
         assert!(bad_f32.proven_formal);
+
+        // 1-off buggy 3-trip vs 4-trip fir_4tap f32 memory loop now refuted instantly (<10ms)
+        let mut buggy_fir = fir_const4.clone();
+        if let Instr::Loop { body, .. } = &mut buggy_fir.func.body[4] {
+            let idx = body.len() - 3;
+            body[idx] = Instr::I32Const { value: 3 };
+        }
+        let bad_fir =
+            check_equivalence(&buggy_fir, &unrolled_fir, SolverBackend::Z3).expect("bad fir");
+        assert!(!bad_fir.equivalent);
+        assert!(bad_fir.proven_formal);
     }
 }

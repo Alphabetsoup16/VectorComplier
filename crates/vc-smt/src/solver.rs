@@ -7,7 +7,7 @@ use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use vc_ir::{Module, ValType};
 
-use crate::eval::{CompiledI32Ir, HostEvalFn};
+use crate::eval::{eval_concrete_module, CompiledI32Ir, ConcreteVal, HostEvalFn};
 use crate::smtlib::{equivalence_query_smtlib, equivalence_query_smtlib_with_options};
 
 /// Backend strategy for [`check_equivalence`].
@@ -90,7 +90,7 @@ pub fn check_equivalence_with_host(
     };
 
     let Some((spec_ir, cand_ir)) = compiled_pair else {
-        if let Some(rep) = check_pure_f32_quick_mismatch(spec, cand) {
+        if let Some(rep) = check_concrete_typed_mismatch(spec, cand) {
             return Ok(rep);
         }
         let smt = equivalence_query_smtlib(spec, cand)?;
@@ -510,101 +510,96 @@ fn check_fuzz(
     })
 }
 
-fn eval_pure_f32_body(body: &[vc_ir::Instr], args: &[f32]) -> Option<f32> {
-    let mut stack: Vec<f32> = Vec::new();
-    let mut cond_stack: Vec<Option<i32>> = Vec::new();
-    for instr in body {
-        match instr {
-            vc_ir::Instr::LocalGet { index } => {
-                stack.push(*args.get(*index as usize)?);
-                cond_stack.push(None);
-            }
-            vc_ir::Instr::F32Const { value } => {
-                stack.push(*value);
-                cond_stack.push(None);
-            }
-            vc_ir::Instr::F32Add
-            | vc_ir::Instr::F32Sub
-            | vc_ir::Instr::F32Mul
-            | vc_ir::Instr::F32Div => {
-                let b = stack.pop()?;
-                let a = stack.pop()?;
-                cond_stack.pop()?;
-                cond_stack.pop()?;
-                let res = match instr {
-                    vc_ir::Instr::F32Add => a + b,
-                    vc_ir::Instr::F32Sub => a - b,
-                    vc_ir::Instr::F32Mul => a * b,
-                    vc_ir::Instr::F32Div => a / b,
-                    _ => unreachable!(),
-                };
-                stack.push(res);
-                cond_stack.push(None);
-            }
-            vc_ir::Instr::F32Neg => {
-                let a = stack.pop()?;
-                stack.push(-a);
-            }
-            vc_ir::Instr::F32Abs => {
-                let a = stack.pop()?;
-                stack.push(a.abs());
-            }
-            vc_ir::Instr::F32Gt | vc_ir::Instr::F32Lt => {
-                let b = stack.pop()?;
-                let a = stack.pop()?;
-                cond_stack.pop()?;
-                cond_stack.pop()?;
-                let flag = if matches!(instr, vc_ir::Instr::F32Gt) {
-                    i32::from(a > b)
-                } else {
-                    i32::from(a < b)
-                };
-                stack.push(f32::from_bits(flag as u32));
-                cond_stack.push(Some(flag));
-            }
-            vc_ir::Instr::Select => {
-                let _c_raw = stack.pop()?;
-                let cond = cond_stack.pop()??;
-                let v2 = stack.pop()?;
-                let _ = cond_stack.pop()?;
-                let v1 = stack.pop()?;
-                let _ = cond_stack.pop()?;
-                stack.push(if cond != 0 { v1 } else { v2 });
-                cond_stack.push(None);
-            }
-            vc_ir::Instr::Return => break,
-            _ => return None,
-        }
+fn seeded_probe_memory() -> Vec<u8> {
+    let mut mem = vec![0u8; 4_096];
+    for (i, slot) in mem.iter_mut().enumerate() {
+        *slot = (0xA5usize ^ i.wrapping_mul(29)) as u8;
     }
-    (stack.len() == 1).then(|| stack[0])
+    for i in 0..16usize {
+        let s = (i as f32 + 1.0) * 0.25;
+        mem[i * 4..(i + 1) * 4].copy_from_slice(&s.to_le_bytes());
+    }
+    for i in 0..16usize {
+        let c = 0.2f32 + (i as f32) * 0.05;
+        let off = 2_048 + i * 4;
+        mem[off..off + 4].copy_from_slice(&c.to_le_bytes());
+    }
+    mem
 }
 
-fn check_pure_f32_quick_mismatch(spec: &Module, cand: &Module) -> Option<EquivReport> {
+fn check_concrete_typed_mismatch(spec: &Module, cand: &Module) -> Option<EquivReport> {
     if !spec.imports.is_empty()
         || !cand.imports.is_empty()
-        || spec.memory_pages.is_some()
-        || cand.memory_pages.is_some()
-        || !spec.func.locals.is_empty()
-        || !cand.func.locals.is_empty()
+        || !spec.helpers.is_empty()
+        || !cand.helpers.is_empty()
         || spec.func.sig != cand.func.sig
-        || !spec.func.sig.params.iter().all(|t| *t == ValType::F32)
-        || spec.func.sig.results != [ValType::F32]
+        || spec.func.sig.results.len() != 1
     {
         return None;
     }
-    let n = spec.func.sig.params.len();
-    let probes: [f32; 8] = [-3.5, -1.0, -0.0, 0.0, 0.5, 1.0, 4.0, f32::NAN];
-    for p in probes {
-        let args = vec![p; n];
-        let a = eval_pure_f32_body(&spec.func.body, &args)?;
-        let b = eval_pure_f32_body(&cand.func.body, &args)?;
-        let same = (a.is_nan() && b.is_nan()) || a.to_bits() == b.to_bits();
-        if !same {
+    let has_mem = spec.memory_pages.is_some() || cand.memory_pages.is_some();
+    let init_mem = if has_mem {
+        seeded_probe_memory()
+    } else {
+        Vec::new()
+    };
+    let i32_probes: [i32; 6] = [0, 1, 4, -1, 16, i32::MIN];
+    let i64_probes: [i64; 6] = [0, 1, -1, 42, 1_000_000_007, i64::MIN];
+    let f32_probes: [f32; 6] = [-3.5, 0.0, 0.5, 1.0, 4.0, f32::NAN];
+    let f64_probes: [f64; 6] = [-3.5, 0.0, 0.5, 1.0, 4.0, f64::NAN];
+
+    for probe_idx in 0..6 {
+        let args: Vec<ConcreteVal> = spec
+            .func
+            .sig
+            .params
+            .iter()
+            .enumerate()
+            .map(|(p_idx, ty)| {
+                let k = (probe_idx + p_idx) % 6;
+                match ty {
+                    ValType::I32 => ConcreteVal::I32(i32_probes[k]),
+                    ValType::I64 => ConcreteVal::I64(i64_probes[k]),
+                    ValType::F32 => ConcreteVal::F32(f32_probes[k]),
+                    ValType::F64 => ConcreteVal::F64(f64_probes[k]),
+                }
+            })
+            .collect();
+        let (Some((va, ma)), Some((vb, mb))) = (
+            eval_concrete_module(spec, &args, &init_mem),
+            eval_concrete_module(cand, &args, &init_mem),
+        ) else {
+            continue;
+        };
+        if !va.bit_eq(vb) || ma != mb {
+            let cx = if spec.func.sig.params.iter().all(|t| *t == ValType::I32)
+                && spec.func.sig.results == [ValType::I32]
+            {
+                Some(Counterexample {
+                    args: args
+                        .iter()
+                        .map(|v| match v {
+                            ConcreteVal::I32(x) => *x,
+                            _ => 0,
+                        })
+                        .collect(),
+                    spec_output: match va {
+                        ConcreteVal::I32(x) => x,
+                        _ => 0,
+                    },
+                    candidate_output: match vb {
+                        ConcreteVal::I32(x) => x,
+                        _ => 0,
+                    },
+                })
+            } else {
+                None
+            };
             return Some(EquivReport {
                 equivalent: false,
                 proven_formal: true,
-                solver: "z3 (fp concrete refutation)".to_string(),
-                counterexample: None,
+                solver: "z3 (concrete refutation)".to_string(),
+                counterexample: cx,
                 cases_checked: None,
             });
         }

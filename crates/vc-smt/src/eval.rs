@@ -432,3 +432,361 @@ fn bin(stack: &mut Vec<i32>, op: fn(i32, i32) -> i32) -> Result<()> {
 pub fn eval_i32_module(module: &Module, args: &[i32]) -> Result<i32> {
     CompiledI32Ir::new(module)?.eval(args)
 }
+
+/// Scalar value supported by bounded concrete multi-type IR execution.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ConcreteVal {
+    I32(i32),
+    I64(i64),
+    F32(f32),
+    F64(f64),
+}
+
+impl ConcreteVal {
+    pub fn bit_eq(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::I32(a), Self::I32(b)) => a == b,
+            (Self::I64(a), Self::I64(b)) => a == b,
+            (Self::F32(a), Self::F32(b)) => {
+                (a.is_nan() && b.is_nan()) || a.to_bits() == b.to_bits()
+            }
+            (Self::F64(a), Self::F64(b)) => {
+                (a.is_nan() && b.is_nan()) || a.to_bits() == b.to_bits()
+            }
+            _ => false,
+        }
+    }
+
+    fn zero(ty: ValType) -> Self {
+        match ty {
+            ValType::I32 => Self::I32(0),
+            ValType::I64 => Self::I64(0),
+            ValType::F32 => Self::F32(0.0),
+            ValType::F64 => Self::F64(0.0),
+        }
+    }
+
+    fn as_i32(self) -> Option<i32> {
+        match self {
+            Self::I32(v) => Some(v),
+            _ => None,
+        }
+    }
+
+    fn as_i64(self) -> Option<i64> {
+        match self {
+            Self::I64(v) => Some(v),
+            _ => None,
+        }
+    }
+
+    fn as_f32(self) -> Option<f32> {
+        match self {
+            Self::F32(v) => Some(v),
+            _ => None,
+        }
+    }
+
+    fn as_f64(self) -> Option<f64> {
+        match self {
+            Self::F64(v) => Some(v),
+            _ => None,
+        }
+    }
+}
+
+enum ConcreteFlow {
+    Normal,
+    Branch(u32),
+    Return,
+}
+
+fn eval_concrete_list(
+    instrs: &[Instr],
+    locals: &mut [ConcreteVal],
+    stack: &mut Vec<ConcreteVal>,
+    mem: &mut [u8],
+    fuel: &mut usize,
+) -> Option<ConcreteFlow> {
+    for instr in instrs {
+        if *fuel == 0 {
+            return None;
+        }
+        *fuel -= 1;
+
+        match instr {
+            Instr::I32Const { value } => stack.push(ConcreteVal::I32(*value)),
+            Instr::I64Const { value } => stack.push(ConcreteVal::I64(*value)),
+            Instr::F32Const { value } => stack.push(ConcreteVal::F32(*value)),
+            Instr::F64Const { value } => stack.push(ConcreteVal::F64(*value)),
+            Instr::LocalGet { index } => {
+                stack.push(*locals.get(*index as usize)?);
+            }
+            Instr::LocalSet { index } => {
+                let v = stack.pop()?;
+                *locals.get_mut(*index as usize)? = v;
+            }
+            Instr::Drop => {
+                stack.pop()?;
+            }
+            Instr::Select => {
+                let cond = stack.pop()?.as_i32()?;
+                let v2 = stack.pop()?;
+                let v1 = stack.pop()?;
+                stack.push(if cond != 0 { v1 } else { v2 });
+            }
+            Instr::I32Add
+            | Instr::I32Sub
+            | Instr::I32Mul
+            | Instr::I32And
+            | Instr::I32Or
+            | Instr::I32Xor
+            | Instr::I32Shl
+            | Instr::I32ShrS
+            | Instr::I32ShrU
+            | Instr::I32Eq
+            | Instr::I32LtS
+            | Instr::I32LtU
+            | Instr::I32GtS
+            | Instr::I32GtU => {
+                let b = stack.pop()?.as_i32()?;
+                let a = stack.pop()?.as_i32()?;
+                let r = match instr {
+                    Instr::I32Add => a.wrapping_add(b),
+                    Instr::I32Sub => a.wrapping_sub(b),
+                    Instr::I32Mul => a.wrapping_mul(b),
+                    Instr::I32And => a & b,
+                    Instr::I32Or => a | b,
+                    Instr::I32Xor => a ^ b,
+                    Instr::I32Shl => a.wrapping_shl(b as u32),
+                    Instr::I32ShrS => a.wrapping_shr(b as u32),
+                    Instr::I32ShrU => ((a as u32).wrapping_shr(b as u32)) as i32,
+                    Instr::I32Eq => i32::from(a == b),
+                    Instr::I32LtS => i32::from(a < b),
+                    Instr::I32LtU => i32::from((a as u32) < (b as u32)),
+                    Instr::I32GtS => i32::from(a > b),
+                    Instr::I32GtU => i32::from((a as u32) > (b as u32)),
+                    _ => unreachable!(),
+                };
+                stack.push(ConcreteVal::I32(r));
+            }
+            Instr::I32Eqz => {
+                let a = stack.pop()?.as_i32()?;
+                stack.push(ConcreteVal::I32(i32::from(a == 0)));
+            }
+            Instr::I64Add
+            | Instr::I64Sub
+            | Instr::I64Mul
+            | Instr::I64And
+            | Instr::I64Or
+            | Instr::I64Xor
+            | Instr::I64Shl
+            | Instr::I64ShrS
+            | Instr::I64ShrU => {
+                let b = stack.pop()?.as_i64()?;
+                let a = stack.pop()?.as_i64()?;
+                let r = match instr {
+                    Instr::I64Add => a.wrapping_add(b),
+                    Instr::I64Sub => a.wrapping_sub(b),
+                    Instr::I64Mul => a.wrapping_mul(b),
+                    Instr::I64And => a & b,
+                    Instr::I64Or => a | b,
+                    Instr::I64Xor => a ^ b,
+                    Instr::I64Shl => a.wrapping_shl(b as u32),
+                    Instr::I64ShrS => a.wrapping_shr(b as u32),
+                    Instr::I64ShrU => ((a as u64).wrapping_shr(b as u32)) as i64,
+                    _ => unreachable!(),
+                };
+                stack.push(ConcreteVal::I64(r));
+            }
+            Instr::I64Eq | Instr::I64LtS => {
+                let b = stack.pop()?.as_i64()?;
+                let a = stack.pop()?.as_i64()?;
+                let r = if matches!(instr, Instr::I64Eq) {
+                    i32::from(a == b)
+                } else {
+                    i32::from(a < b)
+                };
+                stack.push(ConcreteVal::I32(r));
+            }
+            Instr::I64ExtendI32S => {
+                let a = stack.pop()?.as_i32()?;
+                stack.push(ConcreteVal::I64(i64::from(a)));
+            }
+            Instr::I32WrapI64 => {
+                let a = stack.pop()?.as_i64()?;
+                stack.push(ConcreteVal::I32(a as i32));
+            }
+            Instr::F32Add | Instr::F32Sub | Instr::F32Mul | Instr::F32Div => {
+                let b = stack.pop()?.as_f32()?;
+                let a = stack.pop()?.as_f32()?;
+                let r = match instr {
+                    Instr::F32Add => a + b,
+                    Instr::F32Sub => a - b,
+                    Instr::F32Mul => a * b,
+                    Instr::F32Div => a / b,
+                    _ => unreachable!(),
+                };
+                stack.push(ConcreteVal::F32(r));
+            }
+            Instr::F32Neg => {
+                let a = stack.pop()?.as_f32()?;
+                stack.push(ConcreteVal::F32(-a));
+            }
+            Instr::F32Abs => {
+                let a = stack.pop()?.as_f32()?;
+                stack.push(ConcreteVal::F32(a.abs()));
+            }
+            Instr::F32Gt | Instr::F32Lt => {
+                let b = stack.pop()?.as_f32()?;
+                let a = stack.pop()?.as_f32()?;
+                let r = if matches!(instr, Instr::F32Gt) {
+                    i32::from(a > b)
+                } else {
+                    i32::from(a < b)
+                };
+                stack.push(ConcreteVal::I32(r));
+            }
+            Instr::F32ConvertI32S => {
+                let a = stack.pop()?.as_i32()?;
+                stack.push(ConcreteVal::F32(a as f32));
+            }
+            Instr::I32TruncF32S => {
+                let a = stack.pop()?.as_f32()?;
+                if a.is_nan() || a >= 2_147_483_648.0 || a < -2_147_483_648.0 {
+                    return None;
+                }
+                stack.push(ConcreteVal::I32(a as i32));
+            }
+            Instr::F64Add | Instr::F64Sub | Instr::F64Mul | Instr::F64Div => {
+                let b = stack.pop()?.as_f64()?;
+                let a = stack.pop()?.as_f64()?;
+                let r = match instr {
+                    Instr::F64Add => a + b,
+                    Instr::F64Sub => a - b,
+                    Instr::F64Mul => a * b,
+                    Instr::F64Div => a / b,
+                    _ => unreachable!(),
+                };
+                stack.push(ConcreteVal::F64(r));
+            }
+            Instr::I32Load8U { offset } => {
+                let base = u32::try_from(stack.pop()?.as_i32()?).ok()? as usize;
+                let ea = base.checked_add(*offset as usize)?;
+                let b = *mem.get(ea)?;
+                stack.push(ConcreteVal::I32(i32::from(b)));
+            }
+            Instr::I32Store8 { offset } => {
+                let val = stack.pop()?.as_i32()?;
+                let base = u32::try_from(stack.pop()?.as_i32()?).ok()? as usize;
+                let ea = base.checked_add(*offset as usize)?;
+                *mem.get_mut(ea)? = (val & 0xff) as u8;
+            }
+            Instr::I32Load { offset } => {
+                let base = u32::try_from(stack.pop()?.as_i32()?).ok()? as usize;
+                let ea = base.checked_add(*offset as usize)?;
+                let bytes: [u8; 4] = mem.get(ea..ea + 4)?.try_into().ok()?;
+                stack.push(ConcreteVal::I32(i32::from_le_bytes(bytes)));
+            }
+            Instr::I32Store { offset } => {
+                let val = stack.pop()?.as_i32()?;
+                let base = u32::try_from(stack.pop()?.as_i32()?).ok()? as usize;
+                let ea = base.checked_add(*offset as usize)?;
+                mem.get_mut(ea..ea + 4)?.copy_from_slice(&val.to_le_bytes());
+            }
+            Instr::F32Load { offset } => {
+                let base = u32::try_from(stack.pop()?.as_i32()?).ok()? as usize;
+                let ea = base.checked_add(*offset as usize)?;
+                let bytes: [u8; 4] = mem.get(ea..ea + 4)?.try_into().ok()?;
+                stack.push(ConcreteVal::F32(f32::from_le_bytes(bytes)));
+            }
+            Instr::F32Store { offset } => {
+                let val = stack.pop()?.as_f32()?;
+                let base = u32::try_from(stack.pop()?.as_i32()?).ok()? as usize;
+                let ea = base.checked_add(*offset as usize)?;
+                mem.get_mut(ea..ea + 4)?.copy_from_slice(&val.to_le_bytes());
+            }
+            Instr::Block { body, .. } => {
+                match eval_concrete_list(body, locals, stack, mem, fuel)? {
+                    ConcreteFlow::Normal | ConcreteFlow::Branch(0) => {}
+                    ConcreteFlow::Branch(d) => return Some(ConcreteFlow::Branch(d - 1)),
+                    ConcreteFlow::Return => return Some(ConcreteFlow::Return),
+                }
+            }
+            Instr::Loop { body, .. } => loop {
+                match eval_concrete_list(body, locals, stack, mem, fuel)? {
+                    ConcreteFlow::Normal => break,
+                    ConcreteFlow::Branch(0) => {}
+                    ConcreteFlow::Branch(d) => return Some(ConcreteFlow::Branch(d - 1)),
+                    ConcreteFlow::Return => return Some(ConcreteFlow::Return),
+                }
+            },
+            Instr::IfElse {
+                then_body,
+                else_body,
+                ..
+            } => {
+                let cond = stack.pop()?.as_i32()?;
+                let branch = if cond != 0 { then_body } else { else_body };
+                match eval_concrete_list(branch, locals, stack, mem, fuel)? {
+                    ConcreteFlow::Normal | ConcreteFlow::Branch(0) => {}
+                    ConcreteFlow::Branch(d) => return Some(ConcreteFlow::Branch(d - 1)),
+                    ConcreteFlow::Return => return Some(ConcreteFlow::Return),
+                }
+            }
+            Instr::Br { depth } => return Some(ConcreteFlow::Branch(*depth)),
+            Instr::BrIf { depth } => {
+                let cond = stack.pop()?.as_i32()?;
+                if cond != 0 {
+                    return Some(ConcreteFlow::Branch(*depth));
+                }
+            }
+            Instr::Return => return Some(ConcreteFlow::Return),
+            Instr::CallImport { .. } | Instr::CallLocal { .. } => return None,
+        }
+    }
+    Some(ConcreteFlow::Normal)
+}
+
+/// Fuel-capped concrete multi-type + linear-memory evaluator for fast Z3 refutation pre-checks.
+pub fn eval_concrete_module(
+    module: &Module,
+    args: &[ConcreteVal],
+    init_mem: &[u8],
+) -> Option<(ConcreteVal, Vec<u8>)> {
+    if !module.imports.is_empty()
+        || !module.helpers.is_empty()
+        || args.len() != module.func.sig.params.len()
+        || module.func.sig.results.len() != 1
+    {
+        return None;
+    }
+    let mut locals: Vec<ConcreteVal> = args.to_vec();
+    for &lt in &module.func.locals {
+        locals.push(ConcreteVal::zero(lt));
+    }
+    let mut mem = if let Some(pages) = module.memory_pages {
+        let len = (pages.min(1) as usize) * 65_536;
+        let mut buf = vec![0u8; len.max(init_mem.len())];
+        let n = init_mem.len().min(buf.len());
+        buf[..n].copy_from_slice(&init_mem[..n]);
+        buf
+    } else {
+        Vec::new()
+    };
+    let mut stack = Vec::with_capacity(16);
+    let mut fuel = 8_192usize;
+    let _ = eval_concrete_list(
+        &module.func.body,
+        &mut locals,
+        &mut stack,
+        &mut mem,
+        &mut fuel,
+    )?;
+    if stack.len() != 1 {
+        return None;
+    }
+    let ret = stack[0];
+    let prefix = mem.get(..init_mem.len()).unwrap_or(&mem).to_vec();
+    Some((ret, prefix))
+}

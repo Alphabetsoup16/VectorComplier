@@ -18,6 +18,7 @@ import os
 import re
 import subprocess
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -74,6 +75,7 @@ def _chat(
     tools: list[dict[str, Any]] | None = None,
     max_tokens: int = 1024,
     reasoning_effort: str = "medium",
+    tool_choice: str = "auto",
 ) -> dict[str, Any]:
     body: dict[str, Any] = {
         "model": model,
@@ -84,7 +86,7 @@ def _chat(
     }
     if tools:
         body["tools"] = tools
-        body["tool_choice"] = "auto"
+        body["tool_choice"] = tool_choice
     req = urllib.request.Request(
         "http://127.0.0.1:18100/v1/chat/completions",
         data=json.dumps(body).encode("utf-8"),
@@ -94,8 +96,24 @@ def _chat(
         },
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=120) as resp:
-        return dict(json.loads(resp.read().decode("utf-8")))
+    try:
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            return dict(json.loads(resp.read().decode("utf-8")))
+    except urllib.error.HTTPError as exc:
+        if tools and tool_choice != "auto" and exc.code == 400:
+            body["tool_choice"] = "auto"
+            fallback_req = urllib.request.Request(
+                "http://127.0.0.1:18100/v1/chat/completions",
+                data=json.dumps(body).encode("utf-8"),
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {splash_key}",
+                },
+                method="POST",
+            )
+            with urllib.request.urlopen(fallback_req, timeout=120) as resp:
+                return dict(json.loads(resp.read().decode("utf-8")))
+        raise
 
 
 def _i32(x: int) -> int:
@@ -778,6 +796,7 @@ def _eval_manifold_arm(
                 tools=tools,
                 max_tokens=2048,
                 reasoning_effort="low",
+                tool_choice="required" if _turn == 0 else "auto",
             )
             total_comp_toks += int(resp.get("usage", {}).get("completion_tokens", 0))
             msg = resp["choices"][0]["message"]
