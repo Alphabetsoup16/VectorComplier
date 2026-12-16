@@ -4,8 +4,10 @@
 mod check;
 pub mod const_opt;
 pub mod egraph;
+pub mod peephole;
 mod random;
 mod refiner;
+pub mod souper;
 mod spec;
 
 pub use egraph::{
@@ -14,6 +16,7 @@ pub use egraph::{
 };
 pub use random::{wrong_sub_add_signature, RandomIrRefiner};
 pub use refiner::ProgramRefiner;
+pub use souper::superoptimize_module;
 pub use spec::{Spec, SpecCase};
 
 #[cfg(test)]
@@ -101,5 +104,55 @@ mod tests {
             .refine(&initial, &spec, 50_000, 10)
             .expect("noop refine");
         assert_eq!(out, initial);
+    }
+
+    #[test]
+    fn superoptimize_forwards_byte_loads_and_proves_abv_equivalence() {
+        let m = Module {
+            program_ir_version: PROGRAM_IR_VERSION,
+            export_name: "run".into(),
+            imports: vec![],
+            memory_pages: Some(1),
+            helpers: vec![],
+            func: Func {
+                sig: FuncSig {
+                    params: vec![ValType::I32, ValType::I32],
+                    results: vec![ValType::I32],
+                },
+                locals: vec![],
+                body: vec![
+                    Instr::LocalGet { index: 0 },
+                    Instr::LocalGet { index: 1 },
+                    Instr::I32Const { value: 255 },
+                    Instr::I32And,
+                    Instr::I32Store8 { offset: 0 },
+                    Instr::LocalGet { index: 0 },
+                    Instr::LocalGet { index: 1 },
+                    Instr::I32Const { value: 8 },
+                    Instr::I32ShrU,
+                    Instr::I32Const { value: 255 },
+                    Instr::I32And,
+                    Instr::I32Store8 { offset: 4 },
+                    Instr::LocalGet { index: 0 },
+                    Instr::I32Load8U { offset: 0 },
+                    Instr::LocalGet { index: 0 },
+                    Instr::I32Load8U { offset: 4 },
+                    Instr::I32Xor,
+                    Instr::Return,
+                ],
+            },
+        };
+        let rep = superoptimize_module(&m, EGraphConfig::default()).expect("superoptimize mem");
+        assert!(rep.changed);
+        assert!(rep.opt_instrs <= rep.orig_instrs);
+        assert!(
+            !rep.module
+                .func
+                .body
+                .iter()
+                .any(|i| matches!(i, Instr::I32Load8U { .. })),
+            "expected byte loads forwarded out: {:?}",
+            rep.module.func.body
+        );
     }
 }

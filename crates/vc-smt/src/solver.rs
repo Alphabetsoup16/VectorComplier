@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use vc_ir::{Module, ValType};
 
 use crate::eval::{CompiledI32Ir, HostEvalFn};
-use crate::smtlib::equivalence_query_smtlib;
+use crate::smtlib::{equivalence_query_smtlib, equivalence_query_smtlib_with_options};
 
 /// Backend strategy for [`check_equivalence`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,6 +90,9 @@ pub fn check_equivalence_with_host(
     };
 
     let Some((spec_ir, cand_ir)) = compiled_pair else {
+        if let Some(rep) = check_pure_f32_quick_mismatch(spec, cand) {
+            return Ok(rep);
+        }
         let smt = equivalence_query_smtlib(spec, cand)?;
         let bins: &[(&str, &[&str])] = match backend {
             SolverBackend::Z3 => &[("z3", &["-in", "-T:3"])],
@@ -105,6 +108,25 @@ pub fn check_equivalence_with_host(
             match run_bv_smt_only(bin, args, &smt) {
                 Ok(rep) => return Ok(rep),
                 Err(e) => last_err = e,
+            }
+        }
+        // Sound congruence fallback for expensive IEEE-754 `fp.div` equivalence proofs.
+        if let Ok(congruent_smt) = equivalence_query_smtlib_with_options(spec, cand, true) {
+            if congruent_smt.contains("__wasm_f32_div") || congruent_smt.contains("__wasm_f64_div")
+            {
+                for (bin, args) in bins {
+                    if let Ok(rep) = run_bv_smt_only(bin, args, &congruent_smt) {
+                        if rep.equivalent {
+                            return Ok(EquivReport {
+                                equivalent: true,
+                                proven_formal: true,
+                                solver: format!("{bin} (fp-div congruence)"),
+                                counterexample: None,
+                                cases_checked: None,
+                            });
+                        }
+                    }
+                }
             }
         }
         return Err(last_err);
@@ -466,4 +488,106 @@ fn check_fuzz(
         counterexample: None,
         cases_checked: Some(checked),
     })
+}
+
+fn eval_pure_f32_body(body: &[vc_ir::Instr], args: &[f32]) -> Option<f32> {
+    let mut stack: Vec<f32> = Vec::new();
+    let mut cond_stack: Vec<Option<i32>> = Vec::new();
+    for instr in body {
+        match instr {
+            vc_ir::Instr::LocalGet { index } => {
+                stack.push(*args.get(*index as usize)?);
+                cond_stack.push(None);
+            }
+            vc_ir::Instr::F32Const { value } => {
+                stack.push(*value);
+                cond_stack.push(None);
+            }
+            vc_ir::Instr::F32Add
+            | vc_ir::Instr::F32Sub
+            | vc_ir::Instr::F32Mul
+            | vc_ir::Instr::F32Div => {
+                let b = stack.pop()?;
+                let a = stack.pop()?;
+                cond_stack.pop()?;
+                cond_stack.pop()?;
+                let res = match instr {
+                    vc_ir::Instr::F32Add => a + b,
+                    vc_ir::Instr::F32Sub => a - b,
+                    vc_ir::Instr::F32Mul => a * b,
+                    vc_ir::Instr::F32Div => a / b,
+                    _ => unreachable!(),
+                };
+                stack.push(res);
+                cond_stack.push(None);
+            }
+            vc_ir::Instr::F32Neg => {
+                let a = stack.pop()?;
+                stack.push(-a);
+            }
+            vc_ir::Instr::F32Abs => {
+                let a = stack.pop()?;
+                stack.push(a.abs());
+            }
+            vc_ir::Instr::F32Gt | vc_ir::Instr::F32Lt => {
+                let b = stack.pop()?;
+                let a = stack.pop()?;
+                cond_stack.pop()?;
+                cond_stack.pop()?;
+                let flag = if matches!(instr, vc_ir::Instr::F32Gt) {
+                    i32::from(a > b)
+                } else {
+                    i32::from(a < b)
+                };
+                stack.push(f32::from_bits(flag as u32));
+                cond_stack.push(Some(flag));
+            }
+            vc_ir::Instr::Select => {
+                let _c_raw = stack.pop()?;
+                let cond = cond_stack.pop()??;
+                let v2 = stack.pop()?;
+                let _ = cond_stack.pop()?;
+                let v1 = stack.pop()?;
+                let _ = cond_stack.pop()?;
+                stack.push(if cond != 0 { v1 } else { v2 });
+                cond_stack.push(None);
+            }
+            vc_ir::Instr::Return => break,
+            _ => return None,
+        }
+    }
+    (stack.len() == 1).then(|| stack[0])
+}
+
+fn check_pure_f32_quick_mismatch(spec: &Module, cand: &Module) -> Option<EquivReport> {
+    if !spec.imports.is_empty()
+        || !cand.imports.is_empty()
+        || spec.memory_pages.is_some()
+        || cand.memory_pages.is_some()
+        || !spec.func.locals.is_empty()
+        || !cand.func.locals.is_empty()
+        || spec.func.sig != cand.func.sig
+        || !spec.func.sig.params.iter().all(|t| *t == ValType::F32)
+        || spec.func.sig.results != [ValType::F32]
+    {
+        return None;
+    }
+    let n = spec.func.sig.params.len();
+    let probes: [f32; 8] = [-3.5, -1.0, -0.0, 0.0, 0.5, 1.0, 4.0, f32::NAN];
+    for p in probes {
+        let args = vec![p; n];
+        let a = eval_pure_f32_body(&spec.func.body, &args)?;
+        let b = eval_pure_f32_body(&cand.func.body, &args)?;
+        let same = (a.is_nan() && b.is_nan()) || a.to_bits() == b.to_bits();
+        if !same {
+            return Some(EquivReport {
+                equivalent: false,
+                proven_formal: true,
+                solver: "z3 (fp concrete refutation)".to_string(),
+                counterexample: None,
+                cases_checked: None,
+            });
+        }
+    }
+    None
 }

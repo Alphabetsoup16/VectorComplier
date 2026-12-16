@@ -79,3 +79,14 @@ pub extern "C" fn dsp_soft_clip_f32(x: f32) -> f32 {
     let ax = if x < 0.0 { -x } else { x };
     x / (1.0 + ax)
 }
+
+#[no_mangle]
+pub extern "C" fn masked_shift_mix_i32(x: i32, s: i32) -> i32 {
+    let sh = s & 31;
+    x.wrapping_shl(sh as u32) ^ x.wrapping_shr(sh as u32)
+}
+
+#[no_mangle]
+pub extern "C" fn redundant_mask_blend_i32(a: i32, b: i32, mask: i32) -> i32 {
+    ((a & mask) & mask) | ((b & !mask) & !mask)
+}

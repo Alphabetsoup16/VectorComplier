@@ -225,4 +225,154 @@ mod tests {
         assert_eq!(trace[4].op, "i32_mul");
         assert_eq!(trace[4].stack_top, Some(27));
     }
+
+    #[test]
+    fn qf_fpbv_proves_f32_soft_clip_equivalence_and_rejects_mismatch() {
+        let mk_f32 = |body: Vec<Instr>| Module {
+            program_ir_version: PROGRAM_IR_VERSION,
+            export_name: "run".into(),
+            imports: vec![],
+            memory_pages: None,
+            helpers: vec![],
+            func: Func {
+                sig: FuncSig {
+                    params: vec![ValType::F32],
+                    results: vec![ValType::F32],
+                },
+                locals: vec![],
+                body,
+            },
+        };
+
+        // Branching LLVM form: x / (select(-x, x, x < 0.0) + 1.0)
+        let branching = mk_f32(vec![
+            Instr::LocalGet { index: 0 },
+            Instr::LocalGet { index: 0 },
+            Instr::F32Neg,
+            Instr::LocalGet { index: 0 },
+            Instr::LocalGet { index: 0 },
+            Instr::F32Const { value: 0.0 },
+            Instr::F32Lt,
+            Instr::Select,
+            Instr::F32Const { value: 1.0 },
+            Instr::F32Add,
+            Instr::F32Div,
+            Instr::Return,
+        ]);
+
+        // Simplified form: x / (abs(x) + 1.0)
+        let abs_form = mk_f32(vec![
+            Instr::LocalGet { index: 0 },
+            Instr::LocalGet { index: 0 },
+            Instr::F32Abs,
+            Instr::F32Const { value: 1.0 },
+            Instr::F32Add,
+            Instr::F32Div,
+            Instr::Return,
+        ]);
+
+        let smt = equivalence_query_smtlib(&branching, &abs_form).expect("fp smt");
+        assert!(smt.contains("QF_FPBV"));
+        let rep = check_equivalence(&branching, &abs_form, SolverBackend::Z3).expect("z3 fp");
+        assert!(rep.equivalent);
+        assert!(rep.proven_formal);
+
+        // Distinct constant must be rejected cleanly by Z3
+        let wrong = mk_f32(vec![
+            Instr::LocalGet { index: 0 },
+            Instr::LocalGet { index: 0 },
+            Instr::F32Abs,
+            Instr::F32Const { value: 2.0 },
+            Instr::F32Add,
+            Instr::F32Div,
+            Instr::Return,
+        ]);
+        let bad = check_equivalence(&branching, &wrong, SolverBackend::Z3).expect("z3 fp bad");
+        assert!(!bad.equivalent);
+        assert!(bad.proven_formal);
+    }
+
+    #[test]
+    fn qf_abv_proves_memory_store_load_equivalence_and_rejects_mismatch() {
+        let mk_mem = |body: Vec<Instr>| Module {
+            program_ir_version: PROGRAM_IR_VERSION,
+            export_name: "run".into(),
+            imports: vec![],
+            memory_pages: Some(1),
+            helpers: vec![],
+            func: Func {
+                sig: FuncSig {
+                    params: vec![ValType::I32, ValType::I32],
+                    results: vec![ValType::I32],
+                },
+                locals: vec![],
+                body,
+            },
+        };
+
+        // Store val at [p0+0], val>>8 at [p0+4], then reload [p0+0] ^ [p0+4]
+        let with_loads = mk_mem(vec![
+            Instr::LocalGet { index: 0 },
+            Instr::LocalGet { index: 1 },
+            Instr::I32Store8 { offset: 0 },
+            Instr::LocalGet { index: 0 },
+            Instr::LocalGet { index: 1 },
+            Instr::I32Const { value: 8 },
+            Instr::I32ShrU,
+            Instr::I32Store8 { offset: 4 },
+            Instr::LocalGet { index: 0 },
+            Instr::I32Load8U { offset: 0 },
+            Instr::LocalGet { index: 0 },
+            Instr::I32Load8U { offset: 4 },
+            Instr::I32Xor,
+            Instr::Return,
+        ]);
+
+        // Store-to-load forwarded: keep identical stores, compute (val ^ (val >>u 8)) & 255
+        let forwarded = mk_mem(vec![
+            Instr::LocalGet { index: 0 },
+            Instr::LocalGet { index: 1 },
+            Instr::I32Store8 { offset: 0 },
+            Instr::LocalGet { index: 0 },
+            Instr::LocalGet { index: 1 },
+            Instr::I32Const { value: 8 },
+            Instr::I32ShrU,
+            Instr::I32Store8 { offset: 4 },
+            Instr::LocalGet { index: 1 },
+            Instr::LocalGet { index: 1 },
+            Instr::I32Const { value: 8 },
+            Instr::I32ShrU,
+            Instr::I32Xor,
+            Instr::I32Const { value: 255 },
+            Instr::I32And,
+            Instr::Return,
+        ]);
+
+        let smt = equivalence_query_smtlib(&with_loads, &forwarded).expect("abv smt");
+        assert!(smt.contains("QF_ABV"));
+        let rep = check_equivalence(&with_loads, &forwarded, SolverBackend::Z3).expect("z3 abv");
+        assert!(rep.equivalent);
+        assert!(rep.proven_formal);
+
+        // Wrong byte stored -> must be sat (not equivalent)
+        let wrong = mk_mem(vec![
+            Instr::LocalGet { index: 0 },
+            Instr::LocalGet { index: 1 },
+            Instr::I32Store8 { offset: 0 },
+            Instr::LocalGet { index: 0 },
+            Instr::I32Const { value: 0 },
+            Instr::I32Store8 { offset: 4 },
+            Instr::LocalGet { index: 1 },
+            Instr::LocalGet { index: 1 },
+            Instr::I32Const { value: 8 },
+            Instr::I32ShrU,
+            Instr::I32Xor,
+            Instr::I32Const { value: 255 },
+            Instr::I32And,
+            Instr::Return,
+        ]);
+        let bad = check_equivalence(&with_loads, &wrong, SolverBackend::Z3).expect("z3 abv bad");
+        assert!(!bad.equivalent);
+        assert!(bad.proven_formal);
+    }
 }

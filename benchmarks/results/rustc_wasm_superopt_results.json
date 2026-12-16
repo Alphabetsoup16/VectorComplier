@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
-  "rustc_cdylib_bytes": 754,
-  "kernels_total": 8,
-  "kernels_lifted_and_verified": 8,
-  "z3_proven_count": 6,
-  "mean_standalone_opt_wasm_bytes": 70.0,
+  "rustc_cdylib_bytes": 883,
+  "kernels_total": 10,
+  "kernels_lifted_and_verified": 10,
+  "z3_proven_count": 10,
+  "mean_standalone_opt_wasm_bytes": 68.4,
   "kernels": [
     {
       "export": "abs_diff_i32",
@@ -73,7 +73,7 @@
       "orig_instrs": 20,
       "opt_instrs": 20,
       "opt_wasm_bytes": 106,
-      "formal_equivalent": null,
+      "formal_equivalent": true,
       "wasmtime_verified": true
     },
     {
@@ -81,9 +81,29 @@
       "kind": "f32",
       "ok": true,
       "orig_instrs": 12,
-      "opt_instrs": 12,
-      "opt_wasm_bytes": 73,
-      "formal_equivalent": null,
+      "opt_instrs": 7,
+      "opt_wasm_bytes": 62,
+      "formal_equivalent": true,
+      "wasmtime_verified": true
+    },
+    {
+      "export": "masked_shift_mix_i32",
+      "kind": "i32",
+      "ok": true,
+      "orig_instrs": 8,
+      "opt_instrs": 8,
+      "opt_wasm_bytes": 65,
+      "formal_equivalent": true,
+      "wasmtime_verified": true
+    },
+    {
+      "export": "redundant_mask_blend_i32",
+      "kind": "i32",
+      "ok": true,
+      "orig_instrs": 8,
+      "opt_instrs": 8,
+      "opt_wasm_bytes": 70,
+      "formal_equivalent": true,
       "wasmtime_verified": true
     }
   ]

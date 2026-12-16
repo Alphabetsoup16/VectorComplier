@@ -28,8 +28,10 @@ def main() -> None:
         ("blend_mask_i32", True, "i32"),
         ("u32_hash_mix", True, "i32"),
         ("i64_bit_mix", True, "i64"),
-        ("byte_xor_checksum", False, "i32+mem"),
-        ("dsp_soft_clip_f32", False, "f32"),
+        ("byte_xor_checksum", True, "i32+mem"),
+        ("dsp_soft_clip_f32", True, "f32"),
+        ("masked_shift_mix_i32", True, "i32"),
+        ("redundant_mask_blend_i32", True, "i32"),
     ]
 
     with tempfile.TemporaryDirectory() as tmpd:

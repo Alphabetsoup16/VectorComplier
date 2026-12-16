@@ -10,7 +10,7 @@ use vc_link::{
     search_behavioral, search_semantic, LatentSymbolTable,
 };
 use vc_lower_wasm::{lift_wasm_function, lower_module};
-use vc_refine::{canonicalize_module, EGraphConfig};
+use vc_refine::{superoptimize_module, EGraphConfig};
 use vc_smt::check_equivalence_with_host;
 use vc_verify::{CompileLimits, CompiledModule, Limits, WasmPolicy};
 
@@ -357,7 +357,7 @@ impl ManifoldEngine {
             (false, m)
         };
 
-        let rep = canonicalize_module(&orig_mod, EGraphConfig::default()).map_err(|e| {
+        let rep = superoptimize_module(&orig_mod, EGraphConfig::default()).map_err(|e| {
             OpError::new(
                 format!("e-graph superoptimization unsupported/failed: {e:#}"),
                 "Ensure the target module is a scalar IR kernel supported by equality saturation.",

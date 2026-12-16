@@ -439,6 +439,25 @@ fn build_ir_rewrite_rules() -> Vec<Rewrite<IrLang, IrConstFold>> {
         rewrite!("fneg-fneg"; "(negf32 (negf32 ?a))" => "?a"),
         rewrite!("fabs-fabs"; "(absf32 (absf32 ?a))" => "(absf32 ?a)"),
         rewrite!("fabs-fneg"; "(absf32 (negf32 ?a))" => "(absf32 ?a)"),
+        // Wasm shift instructions implicitly mask shift amounts (& 31 for i32, & 63 for i64)
+        rewrite!("wasm-shl-mask31"; "(<< ?a (& ?b 31))" => "(<< ?a ?b)"),
+        rewrite!("wasm-shrs-mask31"; "(>> ?a (& ?b 31))" => "(>> ?a ?b)"),
+        rewrite!("wasm-shru-mask31"; "(>>u ?a (& ?b 31))" => "(>>u ?a ?b)"),
+        rewrite!("wasm-shl64-mask63"; "(<<64 ?a (&64 ?b 63L))" => "(<<64 ?a ?b)"),
+        rewrite!("wasm-shrs64-mask63"; "(>>s64 ?a (&64 ?b 63L))" => "(>>s64 ?a ?b)"),
+        rewrite!("wasm-shru64-mask63"; "(>>u64 ?a (&64 ?b 63L))" => "(>>u64 ?a ?b)"),
+        // Mask idempotence & branchless mask-blend collapsing
+        rewrite!("and-mask-idem"; "(& (& ?a ?m) ?m)" => "(& ?a ?m)"),
+        rewrite!("or-mask-idem"; "(| (| ?a ?m) ?m)" => "(| ?a ?m)"),
+        rewrite!("xor-and-distrib-r"; "(^ (& ?a ?m) (& ?b ?m))" => "(& (^ ?a ?b) ?m)"),
+        rewrite!("or-and-distrib-r"; "(| (& ?a ?m) (& ?b ?m))" => "(& (| ?a ?b) ?m)"),
+        rewrite!("and-dup-left"; "(& ?a (& ?a ?b))" => "(& ?a ?b)"),
+        rewrite!("or-dup-left"; "(| ?a (| ?a ?b))" => "(| ?a ?b)"),
+        rewrite!("blend-select-not"; "(| (& ?a (select -1 0 ?c)) (& ?b (^ (select -1 0 ?c) -1)))" => "(select ?a ?b ?c)"),
+        rewrite!("blend-select-dual"; "(| (& ?a (select -1 0 ?c)) (& ?b (select 0 -1 ?c)))" => "(select ?a ?b ?c)"),
+        // IEEE-754 f32 sound soft-clip rewrite (+1.0 absorbs -0.0 vs +0.0 sign bit)
+        rewrite!("fadd32-softclip-abs-l"; "(+f (select (negf32 ?x) ?x (<f32 ?x f32:0)) f32:1065353216)" => "(+f (absf32 ?x) f32:1065353216)"),
+        rewrite!("fadd32-softclip-abs-r"; "(+f f32:1065353216 (select (negf32 ?x) ?x (<f32 ?x f32:0)))" => "(+f f32:1065353216 (absf32 ?x))"),
     ];
     rules.extend(rewrite!("mul-2-add"; "(* ?a 2)" <=> "(+ ?a ?a)"));
     rules.extend(rewrite!("eq-zero-eqz"; "(== ?a 0)" <=> "(eqz ?a)"));
