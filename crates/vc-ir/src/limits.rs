@@ -15,3 +15,5 @@ pub const MAX_CONTROL_DEPTH: usize = 32;
 pub const MAX_IMPORTS: usize = 32;
 /// Maximum byte length of an import `module` or `name` identifier (UTF-8).
 pub const MAX_IMPORT_NAME_LEN: usize = 128;
+/// Maximum bounded Wasm linear memory pages (4 × 64 KiB = 256 KiB).
+pub const MAX_MEMORY_PAGES: u32 = 4;

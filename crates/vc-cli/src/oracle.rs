@@ -260,6 +260,10 @@ enum OracleRequest {
         #[serde(default)]
         fuel: Option<u64>,
     },
+    EvalTrace {
+        module: Module,
+        inputs: Vec<Vec<i32>>,
+    },
     CanonicalizeTokensBatch {
         items: Vec<CanonicalizeItem>,
     },
@@ -485,6 +489,35 @@ fn handle_oracle_line(line: &str, max_wall_ms: Option<u64>) -> serde_json::Value
                 |e| serde_json::json!({ "ok": false, "error": format!("serialize error: {e}") }),
             )
         }
+        OracleRequest::EvalTrace { module, inputs } => match vc_smt::CompiledI32Ir::new(&module) {
+            Ok(ir) => {
+                let mut outputs = Vec::with_capacity(inputs.len());
+                let mut traces = Vec::with_capacity(inputs.len());
+                for args in &inputs {
+                    match ir.eval_trace(args, None) {
+                        Ok((out, tr)) => {
+                            outputs.push(out);
+                            traces.push(tr);
+                        }
+                        Err(e) => {
+                            return serde_json::json!({
+                                "ok": false,
+                                "error": format!("eval_trace: {e}"),
+                            });
+                        }
+                    }
+                }
+                serde_json::json!({
+                    "ok": true,
+                    "outputs": outputs,
+                    "traces": traces,
+                })
+            }
+            Err(e) => serde_json::json!({
+                "ok": false,
+                "error": format!("compile trace ir: {e}"),
+            }),
+        },
         OracleRequest::CanonicalizeTokensBatch { items } => {
             let mut results = Vec::with_capacity(items.len());
             for item in items {

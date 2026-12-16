@@ -170,8 +170,11 @@ pub fn ir_rewrite_rules() -> Vec<Rewrite<IrLang, IrConstFold>> {
         rewrite!("double-neg"; "(- 0 (- 0 ?a))" => "?a"),
         rewrite!("add-sub-cancel"; "(+ (- ?a ?b) ?b)" => "?a"),
         rewrite!("sub-add-cancel"; "(- (+ ?a ?b) ?b)" => "?a"),
+        rewrite!("sub-add-left"; "(- (+ ?a ?b) ?a)" => "?b"),
         rewrite!("sub-neg"; "(- ?a (- 0 ?b))" => "(+ ?a ?b)"),
         rewrite!("add-neg"; "(+ ?a (- 0 ?b))" => "(- ?a ?b)"),
+        rewrite!("add-inv-zero"; "(+ ?a (- 0 ?a))" => "0"),
+        rewrite!("neg-sub-flip"; "(- 0 (- ?a ?b))" => "(- ?b ?a)"),
         // Multiplicative identities & strength reduction
         rewrite!("mul-zero"; "(* ?a 0)" => "0"),
         rewrite!("mul-one"; "(* ?a 1)" => "?a"),
@@ -191,6 +194,22 @@ pub fn ir_rewrite_rules() -> Vec<Rewrite<IrLang, IrConstFold>> {
         rewrite!("xor-cancel"; "(^ (^ ?a ?b) ?b)" => "?a"),
         rewrite!("and-or-absorb"; "(& ?a (| ?a ?b))" => "?a"),
         rewrite!("or-and-absorb"; "(| ?a (& ?a ?b))" => "?a"),
+        rewrite!("and-compl-zero"; "(& ?a (^ ?a -1))" => "0"),
+        rewrite!("or-compl-ones"; "(| ?a (^ ?a -1))" => "-1"),
+        rewrite!("xor-compl-ones"; "(^ ?a (^ ?a -1))" => "-1"),
+        rewrite!("or-and-compl"; "(| ?a (& (^ ?a -1) ?b))" => "(| ?a ?b)"),
+        rewrite!("and-or-compl"; "(& ?a (| (^ ?a -1) ?b))" => "(& ?a ?b)"),
+        // Hacker's Delight Ch. 2 sound 32-bit wrapping identities
+        rewrite!("hd-half-adder"; "(+ (^ ?a ?b) (<< (& ?a ?b) 1))" => "(+ ?a ?b)"),
+        rewrite!("hd-or-and-add"; "(+ (| ?a ?b) (& ?a ?b))" => "(+ ?a ?b)"),
+        rewrite!("hd-or-and-sub"; "(- (| ?a ?b) (& ?a ?b))" => "(^ ?a ?b)"),
+        rewrite!("hd-or-and-xor"; "(^ (| ?a ?b) (& ?a ?b))" => "(^ ?a ?b)"),
+        rewrite!("hd-mask-part-add"; "(+ (& ?a ?b) (& ?a (^ ?b -1)))" => "?a"),
+        rewrite!("hd-mask-part-or"; "(| (& ?a ?b) (& ?a (^ ?b -1)))" => "?a"),
+        rewrite!("hd-twos-compl-not"; "(+ (^ ?a -1) 1)" => "(- 0 ?a)"),
+        rewrite!("hd-neg-one-sub"; "(- -1 ?a)" => "(^ ?a -1)"),
+        rewrite!("hd-not-twos-compl"; "(^ (- 0 ?a) -1)" => "(- ?a 1)"),
+        rewrite!("hd-add-not-sub"; "(+ ?a (+ (^ ?b -1) 1))" => "(- ?a ?b)"),
         // Shifts (Wasm masks shift counts by 31)
         rewrite!("shl-zero"; "(<< ?a 0)" => "?a"),
         rewrite!("shr-zero"; "(>> ?a 0)" => "?a"),
@@ -201,6 +220,10 @@ pub fn ir_rewrite_rules() -> Vec<Rewrite<IrLang, IrConstFold>> {
         rewrite!("eq-self"; "(== ?a ?a)" => "1"),
         rewrite!("lt-self"; "(<s ?a ?a)" => "0"),
         rewrite!("gt-self"; "(>s ?a ?a)" => "0"),
+        rewrite!("eqz-triple"; "(eqz (eqz (eqz ?a)))" => "(eqz ?a)"),
+        rewrite!("eqz-dbl-eq"; "(eqz (eqz (== ?a ?b)))" => "(== ?a ?b)"),
+        rewrite!("eqz-dbl-lt"; "(eqz (eqz (<s ?a ?b)))" => "(<s ?a ?b)"),
+        rewrite!("eqz-dbl-gt"; "(eqz (eqz (>s ?a ?b)))" => "(>s ?a ?b)"),
         rewrite!("select-same"; "(select ?a ?a ?c)" => "?a"),
         rewrite!("select-zero"; "(select ?a ?b 0)" => "?b"),
         rewrite!("select-one"; "(select ?a ?b 1)" => "?a"),
@@ -478,6 +501,7 @@ pub fn canonicalize_module(module: &Module, cfg: EGraphConfig) -> Result<Canonic
         program_ir_version: PROGRAM_IR_VERSION,
         export_name: module.export_name.clone(),
         imports: module.imports.clone(),
+        memory_pages: module.memory_pages,
         func: Func {
             sig: module.func.sig.clone(),
             locals: vec![],
@@ -543,6 +567,7 @@ mod tests {
             program_ir_version: PROGRAM_IR_VERSION,
             export_name: "run".into(),
             imports: vec![],
+            memory_pages: None,
             func: Func {
                 sig: FuncSig {
                     params: vec![ValType::I32; params],
@@ -728,5 +753,54 @@ mod tests {
                 Instr::Return,
             ]
         );
+    }
+
+    #[test]
+    fn hackers_delight_rules_shrink_and_preserve_semantics() {
+        // Carryless add: (p0 ^ p1) + ((p0 & p1) << 1) -> p0 + p1
+        let half_adder = make_mod(
+            2,
+            vec![
+                Instr::LocalGet { index: 0 },
+                Instr::LocalGet { index: 1 },
+                Instr::I32Xor,
+                Instr::LocalGet { index: 0 },
+                Instr::LocalGet { index: 1 },
+                Instr::I32And,
+                Instr::I32Const { value: 1 },
+                Instr::I32Shl,
+                Instr::I32Add,
+                Instr::Return,
+            ],
+        );
+        let rep = canonicalize_module(&half_adder, EGraphConfig::default()).expect("half_adder");
+        assert!(rep.opt_instrs < rep.orig_instrs);
+        assert_eq!(
+            rep.module.func.body,
+            vec![
+                Instr::LocalGet { index: 0 },
+                Instr::LocalGet { index: 1 },
+                Instr::I32Add,
+                Instr::Return,
+            ]
+        );
+
+        // Two's complement: ~(p0) + 1 -> 0 - p0 (and (-1 - p0) + 1 -> 0 - p0)
+        let twos_compl = make_mod(
+            1,
+            vec![
+                Instr::LocalGet { index: 0 },
+                Instr::I32Const { value: -1 },
+                Instr::I32Xor,
+                Instr::I32Const { value: 1 },
+                Instr::I32Add,
+                Instr::Return,
+            ],
+        );
+        let rep2 = canonicalize_module(&twos_compl, EGraphConfig::default()).expect("twos_compl");
+        assert!(rep2.opt_instrs < rep2.orig_instrs);
+        for x in [-100i32, -1, 0, 1, 42, i32::MIN, i32::MAX] {
+            assert_eq!(eval_wasm(&twos_compl, &[x]), eval_wasm(&rep2.module, &[x]));
+        }
     }
 }

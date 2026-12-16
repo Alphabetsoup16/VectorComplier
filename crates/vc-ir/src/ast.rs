@@ -64,6 +64,22 @@ pub enum Instr {
     Select,
     I32TruncF32S,
     F32ConvertI32S,
+    I64ExtendI32S,
+    I32WrapI64,
+    I64Add,
+    I64Sub,
+    I64Mul,
+    I64And,
+    I64Or,
+    I64Xor,
+    I64Eq,
+    I64LtS,
+    I32Load {
+        offset: u32,
+    },
+    I32Store {
+        offset: u32,
+    },
     F32Add,
     F32Sub,
     F32Mul,
@@ -87,6 +103,20 @@ pub enum Instr {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         result: Option<ValType>,
         body: Vec<Instr>,
+    },
+    /// Structured loop (`loop … end`; branch target depth `0` jumps to loop start with label arity `0`).
+    Loop {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        result: Option<ValType>,
+        body: Vec<Instr>,
+    },
+    /// Unconditional structured branch to enclosing label `depth`.
+    Br {
+        depth: u32,
+    },
+    /// Conditional structured branch (pops `i32` cond; jumps if `cond != 0`).
+    BrIf {
+        depth: u32,
     },
     /// Conditional (`if … else … end`). Pops `i32` condition (0 = else branch).
     IfElse {
@@ -134,6 +164,9 @@ pub struct Module {
     /// Optional typed capability/library imports bound by `vc-verify` / `vc-link`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub imports: Vec<ImportDecl>,
+    /// Optional bounded linear memory size in 64 KiB Wasm pages (`<= MAX_MEMORY_PAGES`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_pages: Option<u32>,
     pub func: Func,
 }
 

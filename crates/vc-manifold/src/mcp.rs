@@ -13,11 +13,12 @@ pub const SUPPORTED_PROTOCOLS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11
 
 const SERVER_INSTRUCTIONS: &str = "\
 Manifold is VectorCompiler's verified latent synthesis, egg e-graph superoptimization, Z3 SMT prover, \
-and capability-gated Wasmtime execution server.\n\
+constrained logit-masking oracle, and capability-gated Wasmtime execution server.\n\
 - Use `manifold_synth` to synthesize guaranteed-valid Wasm from I/O examples (set `link_builtin: true` \
 for math/bits/hash/signal primitives like popcnt, gcd, isqrt, crc32, or Hamming distance).\n\
-- Use `manifold_link` to discover semantic/behavioral symbols before manual composition.\n\
-- Use `manifold_optimize` + `manifold_prove_equiv` to shrink IR and prove full 2^32 equivalence.\n\
+- Use `manifold_link` to discover semantic/behavioral symbols (`search`) or mine repeated verified subroutines (`mine`).\n\
+- Use `manifold_superopt` (or `manifold_optimize` + `manifold_prove_equiv`) to lift `.wasm` or IR, shrink it, and prove Z3 equivalence.\n\
+- Use `manifold_mask` (or `manifold mask-server`) for valid-by-construction next-token logit masks (`i32_core` and `typed_wasm`).\n\
 - Use `manifold_decompile` only on demand for human-readable Rust/Python/C/expr views.";
 
 #[derive(Debug, Deserialize)]

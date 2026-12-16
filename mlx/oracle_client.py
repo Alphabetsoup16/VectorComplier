@@ -133,3 +133,16 @@ class OracleClient:
                 "solver": solver,
             }
         )
+
+    def eval_trace(
+        self,
+        module: dict[str, Any],
+        inputs: list[list[int]],
+    ) -> dict[str, Any]:
+        return self._request(
+            {
+                "op": "eval_trace",
+                "module": module,
+                "inputs": inputs,
+            }
+        )

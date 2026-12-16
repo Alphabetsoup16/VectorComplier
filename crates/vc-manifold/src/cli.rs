@@ -10,7 +10,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use serde_json::{json, Map, Value};
 
 use crate::mcp::run_mcp_stdio;
-use crate::ops::{ManifoldConfig, ManifoldEngine};
+use crate::ops::{run_mask_server_stdio, ManifoldConfig, ManifoldEngine};
 use crate::schema::tool_catalog;
 
 #[derive(Parser)]
@@ -78,6 +78,7 @@ pub enum LinkActionArg {
     ListBuiltin,
     Search,
     Index,
+    Mine,
 }
 
 impl LinkActionArg {
@@ -86,6 +87,25 @@ impl LinkActionArg {
             Self::ListBuiltin => "list_builtin",
             Self::Search => "search",
             Self::Index => "index",
+            Self::Mine => "mine",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, ValueEnum)]
+pub enum MaskModeArg {
+    #[default]
+    #[value(name = "i32-core", alias = "i32_core")]
+    I32Core,
+    #[value(name = "typed-wasm", alias = "typed_wasm")]
+    TypedWasm,
+}
+
+impl MaskModeArg {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::I32Core => "i32_core",
+            Self::TypedWasm => "typed_wasm",
         }
     }
 }
@@ -172,8 +192,12 @@ pub enum ManifoldCommand {
         link_builtin: bool,
         #[arg(long = "link")]
         link_table: Option<PathBuf>,
+        #[arg(long)]
+        trace: bool,
+        #[arg(long = "memory-hex")]
+        memory_hex: Option<String>,
     },
-    /// Latent Dynamic Linking: list built-in capabilities, search in R^256, or index external `.wasm`/`.wit`.
+    /// Latent Dynamic Linking: list built-in capabilities, search in R^256, index `.wasm`/`.wit`, or mine subroutines.
     Link {
         #[arg(value_enum)]
         action: LinkActionArg,
@@ -191,11 +215,65 @@ pub enum ManifoldCommand {
         wasms: Vec<String>,
         #[arg(long = "wit")]
         wits: Vec<PathBuf>,
+        #[arg(long = "ir")]
+        ir_paths: Vec<PathBuf>,
+        #[arg(long = "out-wasm-dir")]
+        out_wasm_dir: Option<PathBuf>,
+        #[arg(long = "min-freq", default_value_t = 2)]
+        min_freq: usize,
+        #[arg(long = "max-extracts", default_value_t = 5)]
+        max_extracts: usize,
         #[arg(long, default_value_t = 50_000)]
         fuel: u64,
         #[arg(long = "top", default_value_t = 5)]
         top_k: usize,
     },
+    /// Lift a `.wasm` binary or load Program IR, superoptimize via `egg`, compare fuel/size, and prove Z3 equivalence.
+    Superopt {
+        #[arg(long = "wasm", conflicts_with = "ir_path")]
+        wasm_path: Option<PathBuf>,
+        #[arg(short = 'i', long = "ir", conflicts_with = "wasm_path")]
+        ir_path: Option<PathBuf>,
+        #[arg(short = 'e', long)]
+        export: Option<String>,
+        #[arg(short = 'a', long, value_delimiter = ',', allow_hyphen_values = true)]
+        args: Vec<i32>,
+        #[arg(short = 'f', long, default_value_t = 50_000)]
+        fuel: u64,
+        #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
+        prove: bool,
+        #[arg(long, value_enum, default_value_t = SolverArg::Auto)]
+        solver: SolverArg,
+        #[arg(long = "link-builtin")]
+        link_builtin: bool,
+        #[arg(long = "link")]
+        link_table: Option<PathBuf>,
+        #[arg(long = "output-vcir")]
+        output_vcir: Option<PathBuf>,
+        #[arg(long = "output-wasm")]
+        output_wasm: Option<PathBuf>,
+    },
+    /// Query constrained next-token logit masks over `vc-ir` (`i32_core` or `typed_wasm`).
+    Mask {
+        #[arg(long, value_enum, default_value_t = MaskModeArg::I32Core)]
+        mode: MaskModeArg,
+        #[arg(long = "num-params", default_value_t = 2)]
+        num_params: usize,
+        #[arg(long = "num-locals", default_value_t = 0)]
+        num_locals: usize,
+        #[arg(long = "allow-memory")]
+        allow_memory: bool,
+        #[arg(long = "max-body-tokens", default_value_t = 16)]
+        max_body_tokens: usize,
+        #[arg(long = "max-control-depth", default_value_t = 2)]
+        max_control_depth: usize,
+        #[arg(long = "prefix", value_delimiter = ',')]
+        prefix_tokens: Vec<usize>,
+        #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
+        decode: bool,
+    },
+    /// Run a persistent NDJSON constrained logit-mask oracle over stdio (`stdin` -> `stdout`).
+    MaskServer,
     /// Run the Model Context Protocol (MCP) stdio JSON-RPC 2.0 server (`stdin` -> `stdout`).
     Mcp,
     /// Print the synchronized CLI/MCP tool catalog and JSON schemas.
@@ -214,6 +292,7 @@ pub fn run_cli_with(cli: ManifoldCli) -> Result<()> {
 
     match cli.command {
         ManifoldCommand::Mcp => return run_mcp_stdio(cfg),
+        ManifoldCommand::MaskServer => return run_mask_server_stdio(),
         ManifoldCommand::Tools => {
             let catalog = tool_catalog();
             if cli.json {
@@ -333,6 +412,8 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> (&'static str, Value) {
             expect,
             link_builtin,
             link_table,
+            trace,
+            memory_hex,
         } => {
             if let Some(p) = ir_path {
                 m.insert("ir_path".into(), Value::String(path_str(&p)));
@@ -353,6 +434,12 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> (&'static str, Value) {
             if let Some(p) = link_table {
                 m.insert("link_table".into(), Value::String(path_str(&p)));
             }
+            if trace {
+                m.insert("trace".into(), Value::Bool(true));
+            }
+            if let Some(mh) = memory_hex {
+                m.insert("memory_hex".into(), Value::String(mh));
+            }
             ("manifold_run", Value::Object(m))
         }
         ManifoldCommand::Link {
@@ -364,6 +451,10 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> (&'static str, Value) {
             builtin,
             wasms,
             wits,
+            ir_paths,
+            out_wasm_dir,
+            min_freq,
+            max_extracts,
             fuel,
             top_k,
         } => {
@@ -392,10 +483,83 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> (&'static str, Value) {
                 let strs: Vec<String> = wits.iter().map(|p| path_str(p)).collect();
                 m.insert("wits".into(), json!(strs));
             }
+            if !ir_paths.is_empty() {
+                let strs: Vec<String> = ir_paths.iter().map(|p| path_str(p)).collect();
+                m.insert("ir_paths".into(), json!(strs));
+            }
+            if let Some(dir) = out_wasm_dir {
+                m.insert("out_wasm_dir".into(), Value::String(path_str(&dir)));
+            }
+            if matches!(action, LinkActionArg::Mine) {
+                m.insert("min_freq".into(), json!(min_freq));
+                m.insert("max_extracts".into(), json!(max_extracts));
+            }
             m.insert("fuel".into(), json!(fuel));
             m.insert("top_k".into(), json!(top_k));
             ("manifold_link", Value::Object(m))
         }
-        ManifoldCommand::Mcp | ManifoldCommand::Tools => unreachable!(),
+        ManifoldCommand::Superopt {
+            wasm_path,
+            ir_path,
+            export,
+            args,
+            fuel,
+            prove,
+            solver,
+            link_builtin,
+            link_table,
+            output_vcir,
+            output_wasm,
+        } => {
+            if let Some(p) = wasm_path {
+                m.insert("wasm_path".into(), Value::String(path_str(&p)));
+            }
+            if let Some(p) = ir_path {
+                m.insert("ir_path".into(), Value::String(path_str(&p)));
+            }
+            if let Some(e) = export {
+                m.insert("export".into(), Value::String(e));
+            }
+            if !args.is_empty() {
+                m.insert("args".into(), json!(args));
+            }
+            m.insert("fuel".into(), json!(fuel));
+            m.insert("prove".into(), Value::Bool(prove));
+            m.insert("solver".into(), Value::String(solver.as_str().into()));
+            m.insert("link_builtin".into(), Value::Bool(link_builtin));
+            if let Some(p) = link_table {
+                m.insert("link_table".into(), Value::String(path_str(&p)));
+            }
+            if let Some(p) = output_vcir {
+                m.insert("output_vcir".into(), Value::String(path_str(&p)));
+            }
+            if let Some(p) = output_wasm {
+                m.insert("output_wasm".into(), Value::String(path_str(&p)));
+            }
+            ("manifold_superopt", Value::Object(m))
+        }
+        ManifoldCommand::Mask {
+            mode,
+            num_params,
+            num_locals,
+            allow_memory,
+            max_body_tokens,
+            max_control_depth,
+            prefix_tokens,
+            decode,
+        } => {
+            m.insert("mode".into(), Value::String(mode.as_str().into()));
+            m.insert("num_params".into(), json!(num_params));
+            m.insert("num_locals".into(), json!(num_locals));
+            m.insert("allow_memory".into(), Value::Bool(allow_memory));
+            m.insert("max_body_tokens".into(), json!(max_body_tokens));
+            m.insert("max_control_depth".into(), json!(max_control_depth));
+            m.insert("prefix_tokens".into(), json!(prefix_tokens));
+            m.insert("decode".into(), Value::Bool(decode));
+            ("manifold_mask", Value::Object(m))
+        }
+        ManifoldCommand::MaskServer | ManifoldCommand::Mcp | ManifoldCommand::Tools => {
+            unreachable!()
+        }
     }
 }

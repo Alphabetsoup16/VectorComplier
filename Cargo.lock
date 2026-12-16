@@ -1587,11 +1587,13 @@ dependencies = [
 name = "vc-lower-wasm"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "serde_json",
  "thiserror 2.0.21",
  "vc-ir",
  "vc-verify",
  "wasm-encoder 0.244.0",
+ "wasmparser 0.245.1",
 ]
 
 [[package]]
@@ -1624,6 +1626,7 @@ dependencies = [
  "serde_json",
  "vc-ir",
  "vc-lower-wasm",
+ "vc-smt",
  "vc-verify",
 ]
 

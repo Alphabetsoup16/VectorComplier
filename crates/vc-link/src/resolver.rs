@@ -345,6 +345,7 @@ fn build_imported_module(
         program_ir_version: PROGRAM_IR_VERSION,
         export_name: export_name.to_string(),
         imports: vec![sym.to_import_decl()],
+        memory_pages: None,
         func: Func {
             sig: FuncSig {
                 params: vec![ValType::I32; num_params],

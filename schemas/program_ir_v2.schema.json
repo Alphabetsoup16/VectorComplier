@@ -24,6 +24,12 @@
       "items": { "$ref": "#/$defs/import_decl" },
       "description": "Optional typed host/library imports bound by vc-verify / vc-link."
     },
+    "memory_pages": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4,
+      "description": "Optional bounded Wasm linear memory pages (64 KiB per page)."
+    },
     "func": { "$ref": "#/$defs/func" }
   },
   "$defs": {
@@ -110,6 +116,18 @@
         { "$ref": "#/$defs/instr_select" },
         { "$ref": "#/$defs/instr_i32_trunc_f32_s" },
         { "$ref": "#/$defs/instr_f32_convert_i32_s" },
+        { "$ref": "#/$defs/instr_i64_extend_i32_s" },
+        { "$ref": "#/$defs/instr_i32_wrap_i64" },
+        { "$ref": "#/$defs/instr_i64_add" },
+        { "$ref": "#/$defs/instr_i64_sub" },
+        { "$ref": "#/$defs/instr_i64_mul" },
+        { "$ref": "#/$defs/instr_i64_and" },
+        { "$ref": "#/$defs/instr_i64_or" },
+        { "$ref": "#/$defs/instr_i64_xor" },
+        { "$ref": "#/$defs/instr_i64_eq" },
+        { "$ref": "#/$defs/instr_i64_lt_s" },
+        { "$ref": "#/$defs/instr_i32_load" },
+        { "$ref": "#/$defs/instr_i32_store" },
         { "$ref": "#/$defs/instr_f32_add" },
         { "$ref": "#/$defs/instr_f32_sub" },
         { "$ref": "#/$defs/instr_f32_mul" },
@@ -123,6 +141,9 @@
         { "$ref": "#/$defs/instr_local_get" },
         { "$ref": "#/$defs/instr_local_set" },
         { "$ref": "#/$defs/instr_block" },
+        { "$ref": "#/$defs/instr_loop" },
+        { "$ref": "#/$defs/instr_br" },
+        { "$ref": "#/$defs/instr_br_if" },
         { "$ref": "#/$defs/instr_if_else" },
         { "$ref": "#/$defs/instr_call_import" },
         { "$ref": "#/$defs/instr_return" }
@@ -253,6 +274,112 @@
       "additionalProperties": false,
       "required": ["op"],
       "properties": { "op": { "const": "f32_convert_i32_s" } }
+    },
+    "instr_i64_extend_i32_s": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": { "op": { "const": "i64_extend_i32_s" } }
+    },
+    "instr_i32_wrap_i64": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": { "op": { "const": "i32_wrap_i64" } }
+    },
+    "instr_i64_add": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": { "op": { "const": "i64_add" } }
+    },
+    "instr_i64_sub": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": { "op": { "const": "i64_sub" } }
+    },
+    "instr_i64_mul": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": { "op": { "const": "i64_mul" } }
+    },
+    "instr_i64_and": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": { "op": { "const": "i64_and" } }
+    },
+    "instr_i64_or": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": { "op": { "const": "i64_or" } }
+    },
+    "instr_i64_xor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": { "op": { "const": "i64_xor" } }
+    },
+    "instr_i64_eq": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": { "op": { "const": "i64_eq" } }
+    },
+    "instr_i64_lt_s": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": { "op": { "const": "i64_lt_s" } }
+    },
+    "instr_i32_load": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "offset"],
+      "properties": {
+        "op": { "const": "i32_load" },
+        "offset": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "instr_i32_store": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "offset"],
+      "properties": {
+        "op": { "const": "i32_store" },
+        "offset": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "instr_loop": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "body"],
+      "properties": {
+        "op": { "const": "loop" },
+        "result": { "$ref": "#/$defs/val_type" },
+        "body": { "$ref": "#/$defs/instr_list" }
+      }
+    },
+    "instr_br": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "depth"],
+      "properties": {
+        "op": { "const": "br" },
+        "depth": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "instr_br_if": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "depth"],
+      "properties": {
+        "op": { "const": "br_if" },
+        "depth": { "type": "integer", "minimum": 0 }
+      }
     },
     "instr_f32_add": {
       "type": "object",

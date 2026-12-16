@@ -30,6 +30,9 @@ pub enum DiagnosticCode {
     VcirImp002,
     VcirImp003,
     VcirImp004,
+    VcirMem001,
+    VcirMem002,
+    VcirCtl006,
 }
 
 impl DiagnosticCode {
@@ -55,6 +58,9 @@ impl DiagnosticCode {
             Self::VcirImp002 => "VCIR_IMP002",
             Self::VcirImp003 => "VCIR_IMP003",
             Self::VcirImp004 => "VCIR_IMP004",
+            Self::VcirMem001 => "VCIR_MEM001",
+            Self::VcirMem002 => "VCIR_MEM002",
+            Self::VcirCtl006 => "VCIR_CTL006",
         }
     }
 }
@@ -74,6 +80,9 @@ impl ValidationError {
             ValidationError::InvalidImport { .. } => DiagnosticCode::VcirImp002,
             ValidationError::DuplicateImport { .. } => DiagnosticCode::VcirImp003,
             ValidationError::ImportOob { .. } => DiagnosticCode::VcirImp004,
+            ValidationError::MemoryTooLarge { .. } => DiagnosticCode::VcirMem001,
+            ValidationError::MemoryRequired => DiagnosticCode::VcirMem002,
+            ValidationError::BranchDepthOob { .. } => DiagnosticCode::VcirCtl006,
             ValidationError::StackUnderflow { .. } => DiagnosticCode::VcirStk001,
             ValidationError::BadReturnStack { .. } => DiagnosticCode::VcirStk002,
             ValidationError::StackTypeMismatch { .. } => DiagnosticCode::VcirStk003,
@@ -180,6 +189,9 @@ pub fn all_explain_entries() -> Vec<ExplainEntry> {
         DiagnosticCode::VcirImp002,
         DiagnosticCode::VcirImp003,
         DiagnosticCode::VcirImp004,
+        DiagnosticCode::VcirMem001,
+        DiagnosticCode::VcirMem002,
+        DiagnosticCode::VcirCtl006,
     ]
     .into_iter()
     .map(|dc| ExplainEntry {
@@ -241,6 +253,9 @@ fn parse_code(s: &str) -> Option<DiagnosticCode> {
         "VCIR_IMP002" => DiagnosticCode::VcirImp002,
         "VCIR_IMP003" => DiagnosticCode::VcirImp003,
         "VCIR_IMP004" => DiagnosticCode::VcirImp004,
+        "VCIR_MEM001" => DiagnosticCode::VcirMem001,
+        "VCIR_MEM002" => DiagnosticCode::VcirMem002,
+        "VCIR_CTL006" => DiagnosticCode::VcirCtl006,
         _ => return None,
     })
 }
@@ -347,6 +362,21 @@ fn repair_for_code(code: DiagnosticCode) -> RepairHint {
             safety: "safe",
             summary: "Use call_import index in [0, imports.len()).",
         },
+        DiagnosticCode::VcirMem001 => RepairHint {
+            id: "bound-memory-pages",
+            safety: "safe",
+            summary: "Set module.memory_pages within 1..=MAX_MEMORY_PAGES.",
+        },
+        DiagnosticCode::VcirMem002 => RepairHint {
+            id: "declare-memory-pages",
+            safety: "safe",
+            summary: "Declare memory_pages: 1 on module before emitting i32_load/i32_store.",
+        },
+        DiagnosticCode::VcirCtl006 => RepairHint {
+            id: "fix-branch-depth",
+            safety: "safe",
+            summary: "Keep br/br_if depth strictly less than current control-frame depth.",
+        },
     }
 }
 
@@ -441,6 +471,18 @@ fn field_hints(err: &ValidationError) -> (String, String, RepairHint) {
             format!("call_import index < {total}"),
             format!("call_import index == {index}"),
         ),
+        ValidationError::MemoryTooLarge { pages, max } => (
+            format!("memory_pages in 1..={max}"),
+            format!("memory_pages == {pages}"),
+        ),
+        ValidationError::MemoryRequired => (
+            "module.memory_pages declared".into(),
+            "memory_pages missing".into(),
+        ),
+        ValidationError::BranchDepthOob { depth, max } => (
+            format!("branch depth < {max}"),
+            format!("branch depth == {depth}"),
+        ),
     };
     (expected, actual, repair)
 }
@@ -467,6 +509,9 @@ fn explain_title(code: DiagnosticCode) -> String {
         DiagnosticCode::VcirImp002 => "Invalid import declaration".into(),
         DiagnosticCode::VcirImp003 => "Duplicate import".into(),
         DiagnosticCode::VcirImp004 => "Import index out of range".into(),
+        DiagnosticCode::VcirMem001 => "Invalid memory_pages".into(),
+        DiagnosticCode::VcirMem002 => "Memory operation without memory_pages".into(),
+        DiagnosticCode::VcirCtl006 => "Branch depth out of range".into(),
     }
 }
 
@@ -515,6 +560,13 @@ fn explain_detail(code: DiagnosticCode) -> String {
         }
         DiagnosticCode::VcirImp004 => {
             "call_import index must refer to a declared entry in module.imports."
+        }
+        DiagnosticCode::VcirMem001 => "memory_pages must be between 1 and MAX_MEMORY_PAGES.",
+        DiagnosticCode::VcirMem002 => {
+            "i32_load and i32_store require module.memory_pages to be declared."
+        }
+        DiagnosticCode::VcirCtl006 => {
+            "br/br_if label depth must reference an active enclosing block/loop/if frame."
         }
     }
     .to_string()
@@ -621,6 +673,18 @@ fn instr_kind_label(instr: &Instr) -> String {
         Instr::Select => "select",
         Instr::I32TruncF32S => "i32_trunc_f32_s",
         Instr::F32ConvertI32S => "f32_convert_i32_s",
+        Instr::I64ExtendI32S => "i64_extend_i32_s",
+        Instr::I32WrapI64 => "i32_wrap_i64",
+        Instr::I64Add => "i64_add",
+        Instr::I64Sub => "i64_sub",
+        Instr::I64Mul => "i64_mul",
+        Instr::I64And => "i64_and",
+        Instr::I64Or => "i64_or",
+        Instr::I64Xor => "i64_xor",
+        Instr::I64Eq => "i64_eq",
+        Instr::I64LtS => "i64_lt_s",
+        Instr::I32Load { .. } => "i32_load",
+        Instr::I32Store { .. } => "i32_store",
         Instr::F32Add => "f32_add",
         Instr::F32Sub => "f32_sub",
         Instr::F32Mul => "f32_mul",
@@ -634,6 +698,9 @@ fn instr_kind_label(instr: &Instr) -> String {
         Instr::LocalGet { .. } => "local_get",
         Instr::LocalSet { .. } => "local_set",
         Instr::Block { .. } => "block",
+        Instr::Loop { .. } => "loop",
+        Instr::Br { .. } => "br",
+        Instr::BrIf { .. } => "br_if",
         Instr::IfElse { .. } => "if_else",
         Instr::CallImport { .. } => "call_import",
         Instr::Return => "return",
@@ -662,6 +729,7 @@ mod tests {
             program_ir_version: PROGRAM_IR_VERSION,
             export_name: "run".into(),
             imports: vec![],
+            memory_pages: None,
             func: Func {
                 sig: FuncSig {
                     params: vec![ValType::I32, ValType::I32],

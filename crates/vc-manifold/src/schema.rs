@@ -8,13 +8,15 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 /// Subcommands corresponding 1:1 with [`tool_catalog()`] (verified by integration tests).
-pub const CLI_SUBCOMMANDS: [&str; 6] = [
+pub const CLI_SUBCOMMANDS: [&str; 8] = [
     "synth",
     "optimize",
     "prove-equiv",
     "decompile",
     "run",
     "link",
+    "superopt",
+    "mask",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -238,7 +240,9 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "wall_ms": { "type": "integer", "minimum": 1, "description": "Optional guest wall-clock timeout in ms." },
                     "expect": { "type": "integer", "description": "Optional expected i32 return value assertion." },
                     "link_builtin": { "type": "boolean", "default": false, "description": "Bind std.* host capabilities when running imported Wasm." },
-                    "link_table": { "type": "string", "description": "Optional `.vlst.json` symbol table when running linked `.wasm`." }
+                    "link_table": { "type": "string", "description": "Optional `.vlst.json` symbol table when running linked `.wasm`." },
+                    "trace": { "type": "boolean", "default": false, "description": "Record exact intermediate i32 execution trace steps (`CompiledI32Ir::eval_trace`)." },
+                    "memory_hex": { "type": "string", "description": "Optional hex-encoded initial linear memory bytes for bounded memory modules." }
                 }
             }),
             output_schema: json!({
@@ -248,7 +252,10 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "ok": { "type": "boolean" },
                     "result_i32": { "type": "integer" },
                     "matched_expect": { "type": ["boolean", "null"] },
-                    "wasm_bytes": { "type": "integer" }
+                    "wasm_bytes": { "type": "integer" },
+                    "fuel_used": { "type": ["integer", "null"] },
+                    "trace": { "type": ["array", "null"] },
+                    "memory_out_hex": { "type": ["string", "null"] }
                 }
             }),
             annotations: ToolAnnotations {
@@ -271,16 +278,20 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["list_builtin", "search", "index"],
-                        "description": "`list_builtin` lists compact docs/sigs; `search` retrieves top-k symbols by `query` or `io`; `index` builds a `.vlst.json` file."
+                        "enum": ["list_builtin", "search", "index", "mine"],
+                        "description": "`list_builtin` lists compact docs/sigs; `search` retrieves top-k symbols by `query` or `io`; `index` builds a `.vlst.json` file; `mine` extracts frequent verified subroutines across `.vcir` modules (LILO/Stitch)."
                     },
                     "query": { "type": "string", "description": "Natural-language intent query for `action=search`." },
                     "io": { "type": "string", "description": "Behavioral I/O spec (`48,18->6; 100,25->25`) for `action=search`." },
                     "table_path": { "type": "string", "description": "Optional `.vlst.json` path (defaults to built-in std.* packs when omitted in search)." },
-                    "out_path": { "type": "string", "description": "Output `.vlst.json` path required for `action=index`." },
+                    "out_path": { "type": "string", "description": "Output `.vlst.json` path required for `action=index` (optional for `action=mine`)." },
                     "builtin": { "type": "boolean", "default": true, "description": "Include std.* built-in packs." },
                     "wasms": { "type": "array", "items": { "type": "string" }, "description": "External Wasm specs formatted `NAMESPACE=PATH.wasm` for `action=index`." },
                     "wits": { "type": "array", "items": { "type": "string" }, "description": "Paths to `.wit` files for `action=index`." },
+                    "ir_paths": { "type": "array", "items": { "type": "string" }, "description": "Paths to `.vcir` files for `action=mine` (LILO/Stitch subroutine mining)." },
+                    "out_wasm_dir": { "type": "string", "description": "Optional directory to save mined `.wasm` files and `mined_library.vlst.json`." },
+                    "min_freq": { "type": "integer", "minimum": 2, "default": 2, "description": "Minimum occurrence count for `action=mine`." },
+                    "max_extracts": { "type": "integer", "minimum": 1, "maximum": 32, "default": 5, "description": "Maximum mined subroutines to extract." },
                     "fuel": { "type": "integer", "minimum": 1, "default": 50000 },
                     "top_k": { "type": "integer", "minimum": 1, "maximum": 50, "default": 5 }
                 }
@@ -294,11 +305,129 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "total_symbols": { "type": ["integer", "null"] },
                     "out_path": { "type": ["string", "null"] },
                     "matches": { "type": ["array", "null"] },
-                    "symbols": { "type": ["array", "null"] }
+                    "symbols": { "type": ["array", "null"] },
+                    "mined": { "type": ["array", "null"] }
                 }
             }),
             annotations: ToolAnnotations {
                 read_only_hint: false,
+                destructive_hint: false,
+                idempotent_hint: true,
+                open_world_hint: false,
+            },
+        },
+        ToolDef {
+            name: "manifold_superopt",
+            cli_subcommand: "superopt",
+            title: "Lift Wasm and Formally Superoptimize with Z3 Proof",
+            description: "Lift a core `.wasm` binary (or load Program IR), run equality-saturation superoptimization \
+                          via `egg`, compare instruction counts, `.wasm` byte sizes, and Wasmtime fuel consumed, and \
+                          formally prove equivalence via Z3 (`QF_BV` / `QF_UFBV`).",
+            input_schema: json!({
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "wasm_path": { "type": "string", "description": "Path to core `.wasm` file to lift into Program IR v2 and superoptimize." },
+                    "ir": { "type": "object", "description": "Inline Program IR v2 JSON object." },
+                    "ir_path": { "type": "string", "description": "Path to `.vcir` JSON file." },
+                    "export": { "type": "string", "description": "Exported Wasm function name to lift/run (defaults to first export or `run`)." },
+                    "args": { "type": "array", "items": { "type": "integer" }, "description": "Optional sample i32 args to measure orig vs opt Wasmtime fuel." },
+                    "fuel": { "type": "integer", "minimum": 1, "default": 50000 },
+                    "prove": { "type": "boolean", "default": true, "description": "Prove full-domain equivalence between original and superoptimized IR." },
+                    "solver": { "type": "string", "enum": ["auto", "z3", "bitwuzla", "fuzz"], "default": "auto" },
+                    "link_builtin": { "type": "boolean", "default": false },
+                    "link_table": { "type": "string" },
+                    "output_vcir": { "type": "string" },
+                    "output_wasm": { "type": "string" }
+                }
+            }),
+            output_schema: json!({
+                "type": "object",
+                "required": ["ok", "lifted_from_wasm", "orig_instrs", "opt_instrs", "orig_wasm_bytes", "opt_wasm_bytes", "changed", "module"],
+                "properties": {
+                    "ok": { "type": "boolean" },
+                    "lifted_from_wasm": { "type": "boolean" },
+                    "orig_instrs": { "type": "integer" },
+                    "opt_instrs": { "type": "integer" },
+                    "orig_wasm_bytes": { "type": "integer" },
+                    "opt_wasm_bytes": { "type": "integer" },
+                    "orig_fuel_used": { "type": ["integer", "null"] },
+                    "opt_fuel_used": { "type": ["integer", "null"] },
+                    "formal_equivalent": { "type": ["boolean", "null"] },
+                    "proven_formal": { "type": ["boolean", "null"] },
+                    "changed": { "type": "boolean" },
+                    "module": { "type": "object" }
+                }
+            }),
+            annotations: ToolAnnotations {
+                read_only_hint: false,
+                destructive_hint: false,
+                idempotent_hint: true,
+                open_world_hint: false,
+            },
+        },
+        ToolDef {
+            name: "manifold_mask",
+            cli_subcommand: "mask",
+            title: "Constrained Logit-Mask Oracle for Latent & LLM Decoding",
+            description: "Query exact valid next-token grammar/stack/type/branch masks over `vc-ir` (`i32_core` \
+                          with imports or `typed_wasm` with loops, `i64`, and linear memory) and optionally decode \
+                          finished prefixes into validated Program IR v2.",
+            input_schema: json!({
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "mode": {
+                        "type": "string",
+                        "enum": ["i32_core", "typed_wasm"],
+                        "default": "i32_core",
+                        "description": "`i32_core` uses DynamicStackMaskState; `typed_wasm` uses TypedStackMaskState (loops, i64, bounded memory)."
+                    },
+                    "num_params": { "type": "integer", "minimum": 0, "maximum": 4, "default": 2 },
+                    "num_locals": { "type": "integer", "minimum": 0, "maximum": 4, "default": 0 },
+                    "allow_memory": { "type": "boolean", "default": false },
+                    "max_body_tokens": { "type": "integer", "minimum": 4, "maximum": 64, "default": 16 },
+                    "max_control_depth": { "type": "integer", "minimum": 0, "maximum": 4, "default": 2 },
+                    "imports": {
+                        "type": "array",
+                        "description": "Optional host imports for extended vocabulary slots.",
+                        "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": ["module", "name", "params"],
+                            "properties": {
+                                "module": { "type": "string" },
+                                "name": { "type": "string" },
+                                "params": { "type": "integer", "minimum": 0, "maximum": 4 },
+                                "result": { "type": "string", "enum": ["i32", "i64"], "default": "i32" }
+                            }
+                        }
+                    },
+                    "prefix_tokens": {
+                        "type": "array",
+                        "items": { "type": "integer", "minimum": 0 },
+                        "default": []
+                    },
+                    "decode": { "type": "boolean", "default": true }
+                }
+            }),
+            output_schema: json!({
+                "type": "object",
+                "required": ["ok", "mode", "vocab_size", "finished", "stack_depth", "valid_token_ids", "valid_token_names", "mask"],
+                "properties": {
+                    "ok": { "type": "boolean" },
+                    "mode": { "type": "string" },
+                    "vocab_size": { "type": "integer" },
+                    "finished": { "type": "boolean" },
+                    "stack_depth": { "type": "integer" },
+                    "valid_token_ids": { "type": "array", "items": { "type": "integer" } },
+                    "valid_token_names": { "type": "array", "items": { "type": "string" } },
+                    "mask": { "type": "array", "items": { "type": "boolean" } },
+                    "module": { "type": ["object", "null"] }
+                }
+            }),
+            annotations: ToolAnnotations {
+                read_only_hint: true,
                 destructive_hint: false,
                 idempotent_hint: true,
                 open_world_hint: false,

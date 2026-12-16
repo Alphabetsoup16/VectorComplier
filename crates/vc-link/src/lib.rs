@@ -4,6 +4,7 @@
 //! synthesize compositional Wasm glue, and link under least-privilege `WasmPolicy`.
 
 pub mod embed;
+pub mod mine;
 pub mod resolver;
 pub mod symbol;
 pub mod wit;
@@ -12,6 +13,7 @@ pub use embed::{
     compute_behavioral_embedding, compute_semantic_embedding, cosine_sim, encode_io_latent,
     encode_query_semantic, probe_inputs_for_arity,
 };
+pub use mine::{mine_verified_library, MineReport, MinedSubroutine};
 pub use resolver::{
     index_builtin_packs, index_wasm_library, index_wit_file, search_behavioral, search_semantic,
     synthesize_linked, SymbolMatch, SynthLinkedConfig, SynthLinkedOutcome,
@@ -210,5 +212,82 @@ interface filter {
         assert_eq!(parsed[0].module, "filter");
         assert_eq!(parsed[0].name, "damp-gain");
         assert!(parsed[0].doc.contains("damped gain"));
+    }
+
+    #[test]
+    fn mines_and_verifies_repeated_subroutines_into_latent_table() {
+        use vc_ir::{Func, FuncSig, Instr, Module, ValType, PROGRAM_IR_VERSION};
+        let make_m = |params: usize, body: Vec<Instr>| Module {
+            program_ir_version: PROGRAM_IR_VERSION,
+            export_name: "run".into(),
+            imports: vec![],
+            memory_pages: None,
+            func: Func {
+                sig: FuncSig {
+                    params: vec![ValType::I32; params],
+                    results: vec![ValType::I32],
+                },
+                locals: vec![],
+                body,
+            },
+        };
+        // Three modules sharing the repeated non-trivial subtree (x ^ y) + 1
+        let m1 = make_m(
+            2,
+            vec![
+                Instr::LocalGet { index: 0 },
+                Instr::LocalGet { index: 1 },
+                Instr::I32Xor,
+                Instr::I32Const { value: 1 },
+                Instr::I32Add,
+                Instr::I32Const { value: 2 },
+                Instr::I32Mul,
+                Instr::Return,
+            ],
+        );
+        let m2 = make_m(
+            3,
+            vec![
+                Instr::LocalGet { index: 1 },
+                Instr::LocalGet { index: 2 },
+                Instr::I32Xor,
+                Instr::I32Const { value: 1 },
+                Instr::I32Add,
+                Instr::LocalGet { index: 0 },
+                Instr::I32Sub,
+                Instr::Return,
+            ],
+        );
+        let m3 = make_m(
+            2,
+            vec![
+                Instr::LocalGet { index: 0 },
+                Instr::LocalGet { index: 1 },
+                Instr::I32Xor,
+                Instr::I32Const { value: 1 },
+                Instr::I32Add,
+                Instr::Return,
+            ],
+        );
+        let (_dec, enc) = repo_models();
+        let dir = std::env::temp_dir().join("vc_link_mine_unit_test");
+        let _ = std::fs::remove_dir_all(&dir);
+        let report = mine_verified_library(&[m1, m2, m3], Some(&dir), enc.as_ref(), 2, 3)
+            .expect("mine library");
+        assert!(!report.mined.is_empty());
+        assert_eq!(report.mined[0].canonical_expr, "(add (xor p0 p1) 1)");
+        assert_eq!(report.mined[0].occurrences, 3);
+        assert_eq!(report.mined[0].module_support, 3);
+        assert!(!report.symbol_table.symbols.is_empty());
+        assert_eq!(report.symbol_table.symbols[0].module, "mined.lib");
+        let reg = report
+            .symbol_table
+            .build_host_registry(None, 50_000)
+            .expect("verify mined wasm registry");
+        let got = reg
+            .invoke_i32("mined.lib", &report.mined[0].name, &[10, 3])
+            .expect("invoke mined fn");
+        assert_eq!(got, (10 ^ 3) + 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

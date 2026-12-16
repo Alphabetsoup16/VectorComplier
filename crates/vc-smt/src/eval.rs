@@ -5,7 +5,17 @@
 //! counterexample confirmation.
 
 use anyhow::{anyhow, bail, ensure, Result};
+use serde::{Deserialize, Serialize};
 use vc_ir::{validate_module, ImportDecl, Instr, Module, ValType};
+
+/// Single step in an exact `i32` execution trace (used by ExeDec residual synthesis).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TraceStep {
+    pub pc: usize,
+    pub op: String,
+    pub stack_top: Option<i32>,
+    pub stack_depth: usize,
+}
 
 /// Optional callback invoked when [`CompiledI32Ir::eval_with_host`] executes `call_import`.
 pub type HostEvalFn<'a> = &'a dyn Fn(&str, &str, &[i32]) -> Result<i32>;
@@ -57,6 +67,25 @@ impl<'a> CompiledI32Ir<'a> {
 
     /// Evaluate the function on `args`, resolving any `call_import` via `host`.
     pub fn eval_with_host(&self, args: &[i32], host: Option<HostEvalFn<'_>>) -> Result<i32> {
+        let (out, _) = self.eval_inner(args, host, false)?;
+        Ok(out)
+    }
+
+    /// Evaluate the function on `args` and return `(result, trace)` capturing every executed instruction.
+    pub fn eval_trace(
+        &self,
+        args: &[i32],
+        host: Option<HostEvalFn<'_>>,
+    ) -> Result<(i32, Vec<TraceStep>)> {
+        self.eval_inner(args, host, true)
+    }
+
+    fn eval_inner(
+        &self,
+        args: &[i32],
+        host: Option<HostEvalFn<'_>>,
+        record_trace: bool,
+    ) -> Result<(i32, Vec<TraceStep>)> {
         ensure!(
             args.len() == self.num_params,
             "argument count mismatch: expected {}, got {}",
@@ -66,19 +95,23 @@ impl<'a> CompiledI32Ir<'a> {
         let mut locals = vec![0i32; self.total_locals];
         locals[..self.num_params].copy_from_slice(args);
         let mut stack: Vec<i32> = Vec::with_capacity(32);
+        let mut trace = Vec::new();
+        let mut pc = 0usize;
         eval_instrs(
             &self.module.func.body,
             &self.module.imports,
             &mut locals,
             &mut stack,
             host,
+            record_trace.then_some(&mut trace),
+            &mut pc,
         )?;
         ensure!(
             stack.len() == 1,
             "expected final stack depth 1, got {}",
             stack.len()
         );
-        Ok(stack[0])
+        Ok((stack[0], trace))
     }
 }
 
@@ -119,14 +152,46 @@ fn check_supported_instrs(instrs: &[Instr]) -> Result<()> {
     Ok(())
 }
 
+fn instr_op_name(instr: &Instr) -> &'static str {
+    match instr {
+        Instr::I32Const { .. } => "i32_const",
+        Instr::LocalGet { .. } => "local_get",
+        Instr::LocalSet { .. } => "local_set",
+        Instr::I32Add => "i32_add",
+        Instr::I32Sub => "i32_sub",
+        Instr::I32Mul => "i32_mul",
+        Instr::I32And => "i32_and",
+        Instr::I32Or => "i32_or",
+        Instr::I32Xor => "i32_xor",
+        Instr::I32Shl => "i32_shl",
+        Instr::I32ShrS => "i32_shr_s",
+        Instr::I32Eq => "i32_eq",
+        Instr::I32LtS => "i32_lt_s",
+        Instr::I32GtS => "i32_gt_s",
+        Instr::I32Eqz => "i32_eqz",
+        Instr::Select => "select",
+        Instr::Drop => "drop",
+        Instr::Block { .. } => "block",
+        Instr::IfElse { .. } => "if_else",
+        Instr::CallImport { .. } => "call_import",
+        Instr::Return => "return",
+        _ => "other",
+    }
+}
+
 fn eval_instrs(
     instrs: &[Instr],
     imports: &[ImportDecl],
     locals: &mut [i32],
     stack: &mut Vec<i32>,
     host: Option<HostEvalFn<'_>>,
+    mut trace: Option<&mut Vec<TraceStep>>,
+    pc: &mut usize,
 ) -> Result<()> {
     for instr in instrs {
+        let step_pc = *pc;
+        *pc += 1;
+        let op_name = instr_op_name(instr);
         match instr {
             Instr::I32Const { value } => stack.push(*value),
             Instr::LocalGet { index } => {
@@ -181,7 +246,7 @@ fn eval_instrs(
                     .ok_or_else(|| anyhow!("stack underflow at drop"))?;
             }
             Instr::Block { body, .. } => {
-                eval_instrs(body, imports, locals, stack, host)?;
+                eval_instrs(body, imports, locals, stack, host, trace.as_deref_mut(), pc)?;
             }
             Instr::IfElse {
                 then_body,
@@ -192,9 +257,25 @@ fn eval_instrs(
                     .pop()
                     .ok_or_else(|| anyhow!("stack underflow at if_else cond"))?;
                 if cond != 0 {
-                    eval_instrs(then_body, imports, locals, stack, host)?;
+                    eval_instrs(
+                        then_body,
+                        imports,
+                        locals,
+                        stack,
+                        host,
+                        trace.as_deref_mut(),
+                        pc,
+                    )?;
                 } else {
-                    eval_instrs(else_body, imports, locals, stack, host)?;
+                    eval_instrs(
+                        else_body,
+                        imports,
+                        locals,
+                        stack,
+                        host,
+                        trace.as_deref_mut(),
+                        pc,
+                    )?;
                 }
             }
             Instr::CallImport { index } => {
@@ -220,8 +301,26 @@ fn eval_instrs(
                 let res = handler(&imp.module, &imp.name, &call_args)?;
                 stack.push(res);
             }
-            Instr::Return => break,
+            Instr::Return => {
+                if let Some(ref mut tr) = trace {
+                    tr.push(TraceStep {
+                        pc: step_pc,
+                        op: op_name.to_string(),
+                        stack_top: stack.last().copied(),
+                        stack_depth: stack.len(),
+                    });
+                }
+                break;
+            }
             other => bail!("unsupported instruction in i32 eval: {other:?}"),
+        }
+        if let Some(ref mut tr) = trace {
+            tr.push(TraceStep {
+                pc: step_pc,
+                op: op_name.to_string(),
+                stack_top: stack.last().copied(),
+                stack_depth: stack.len(),
+            });
         }
     }
     Ok(())

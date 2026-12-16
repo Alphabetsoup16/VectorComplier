@@ -7,7 +7,7 @@ pub fn instr_tree_node_count(instrs: &[Instr]) -> usize {
     instrs.iter().fold(0usize, |acc, i| {
         acc + 1
             + match i {
-                Instr::Block { body, .. } => instr_tree_node_count(body),
+                Instr::Block { body, .. } | Instr::Loop { body, .. } => instr_tree_node_count(body),
                 Instr::IfElse {
                     then_body,
                     else_body,
@@ -18,12 +18,14 @@ pub fn instr_tree_node_count(instrs: &[Instr]) -> usize {
     })
 }
 
-/// Deepest nested `block` / `if_else` depth in `instrs` (0 if no structured control).
+/// Deepest nested `block` / `loop` / `if_else` depth in `instrs` (0 if no structured control).
 pub fn max_control_nesting_depth(instrs: &[Instr]) -> usize {
     instrs
         .iter()
         .map(|i| match i {
-            Instr::Block { body, .. } => 1 + max_control_nesting_depth(body),
+            Instr::Block { body, .. } | Instr::Loop { body, .. } => {
+                1 + max_control_nesting_depth(body)
+            }
             Instr::IfElse {
                 then_body,
                 else_body,

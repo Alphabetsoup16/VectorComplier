@@ -4,7 +4,7 @@
 
 ```mermaid
 flowchart TB
-  CLI["manifold CLI<br/>synth · optimize · prove-equiv · decompile · run · link"] --> DISPATCH["vc-manifold::ManifoldEngine::execute(tool_name, json)"]
+  CLI["manifold CLI<br/>synth · optimize · superopt · prove-equiv · decompile · run · link · mask"] --> DISPATCH["vc-manifold::ManifoldEngine::execute(tool_name, json)"]
   MCP["MCP Client (Claude Code / Desktop / Cursor / Antigravity)<br/>stdio JSON-RPC 2.0: manifold mcp | vectorc serve-mcp"] --> DISPATCH
   CATALOG["Single Schema Catalog<br/>crates/vc-manifold/src/schema.rs"] -. "1:1 sync (inputSchema + outputSchema + annotations)" .-> CLI
   CATALOG -. "tools/list + runtime key guard" .-> MCP
@@ -58,8 +58,10 @@ Every MCP tool maps 1:1 to a `manifold <subcommand>` and enforces strict JSON Sc
 | `manifold_optimize` | `manifold optimize` | Run sound 32-bit `egg` equality saturation on Program IR v2 (including `call_import` nodes) | `readOnly`, `idempotent` |
 | `manifold_prove_equiv` | `manifold prove-equiv` | Formally prove full-domain `QF_BV` / `QF_UFBV` equivalence via Z3/Bitwuzla or fuzzer | `readOnly`, `idempotent` |
 | `manifold_decompile` | `manifold decompile` | Render validated Program IR v2 lazily to `expr`, `rust`, `python`, or `c` | `readOnly`, `idempotent` |
-| `manifold_run` | `manifold run` | Run `.vcir` / inline IR / `.wasm` inside Wasmtime under hard fuel, wall-clock, & `allow_only` caps | `readOnly`, `idempotent` |
-| `manifold_link` | `manifold link` | List `std.*` packs, search `.wasm`/`.wit`/`std.*` semantically or behaviorally in $\mathbb{R}^{256}$, or index `.vlst.json` | `idempotent` |
+| `manifold_run` | `manifold run` | Run `.vcir` / inline IR / `.wasm` inside Wasmtime under hard fuel, wall-clock, bounded linear memory (`--memory-hex`), exact `eval_trace` (`--trace`), & `allow_only` caps | `readOnly`, `idempotent` |
+| `manifold_link` | `manifold link` | List `std.*` packs, search `.wasm`/`.wit`/`std.*` in $\mathbb{R}^{256}$, index `.vlst.json`, or `mine` frequent verified subroutines (LILO/Stitch) | `idempotent` |
+| `manifold_superopt` | `manifold superopt` | Lift core `.wasm` (or load IR), superoptimize via `egg` + Hacker's Delight rules, compare byte size & Wasmtime fuel, and formally prove Z3 equivalence | `idempotent` |
+| `manifold_mask` | `manifold mask` | Query valid next-token stack/type/branch/memory logit masks over `vc-ir` (`i32_core` or `typed_wasm`) or run persistent `manifold mask-server` | `readOnly`, `idempotent` |
 
 ### MCP Resources & Prompts
 
@@ -90,8 +92,11 @@ Every MCP tool maps 1:1 to a `manifold <subcommand>` and enforces strict JSON Sc
 ./target/release/manifold link search --query "count set bits popcnt"
 ./target/release/manifold link search --io "48,18->6; 100,25->25; 17,13->1"
 
-# 4. Optimize, prove equivalence, and run in sandbox
+# 4. Optimize, lift/superoptimize, prove equivalence, and run in sandbox (including traces & memory)
 ./target/release/manifold optimize -i benchmarks/programs/add.vcir --decompile expr
+./target/release/manifold superopt --wasm /tmp/bloated.wasm --args 11,31 --json
 ./target/release/manifold prove-equiv --spec-ir benchmarks/programs/add.vcir --cand-ir benchmarks/programs/add.vcir
-./target/release/manifold run --ir benchmarks/programs/add.vcir -a 40,2 --expect 42
+./target/release/manifold run --ir benchmarks/programs/add.vcir -a 40,2 --expect 42 --trace
+./target/release/manifold mask --mode typed-wasm --num-params 2 --allow-memory --json
+./target/release/manifold mask-server   # Persistent NDJSON logit-mask oracle for LLMs
 ```

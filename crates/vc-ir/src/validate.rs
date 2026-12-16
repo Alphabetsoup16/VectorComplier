@@ -1,7 +1,7 @@
 use crate::ast::{FuncSig, ImportDecl, Instr, Module, ValType, PROGRAM_IR_VERSION};
 use crate::limits::{
     MAX_BODY_INSTRS, MAX_CONTROL_DEPTH, MAX_DECLARED_LOCALS, MAX_EXPORT_NAME_LEN, MAX_IMPORTS,
-    MAX_IMPORT_NAME_LEN, MAX_PARAMS,
+    MAX_IMPORT_NAME_LEN, MAX_MEMORY_PAGES, MAX_PARAMS,
 };
 use crate::metrics::instr_tree_node_count;
 use std::collections::HashSet;
@@ -33,6 +33,12 @@ pub enum ValidationError {
     DuplicateImport { module: String, name: String },
     #[error("call_import index {index} out of range (imports {total})")]
     ImportOob { index: u32, total: u32 },
+    #[error("memory_pages {pages} invalid (must be 1..={max})")]
+    MemoryTooLarge { pages: u32, max: u32 },
+    #[error("instruction requires declared module memory_pages")]
+    MemoryRequired,
+    #[error("branch depth {depth} exceeds enclosing control frame depth ({max})")]
+    BranchDepthOob { depth: u32, max: usize },
     #[error("stack underflow before {instr:?}")]
     StackUnderflow { instr: Instr },
     #[error("stack has {depth} values before return, expected {expected}")]
@@ -104,15 +110,31 @@ pub fn validate_module(module: &Module) -> Result<(), ValidationError> {
         });
     }
 
+    if let Some(pages) = module.memory_pages {
+        if pages == 0 || pages > MAX_MEMORY_PAGES {
+            return Err(ValidationError::MemoryTooLarge {
+                pages,
+                max: MAX_MEMORY_PAGES,
+            });
+        }
+    }
+
     validate_imports(&module.imports)?;
-    validate_func_with_imports(
+    validate_func_with_ctx(
         &module.imports,
+        module.memory_pages.is_some(),
         &module.func.sig,
         &module.func.locals,
         &module.func.body,
     )?;
 
     Ok(())
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ControlFrame {
+    base_len: usize,
+    label_ty: Option<ValType>,
 }
 
 fn validate_imports(imports: &[ImportDecl]) -> Result<(), ValidationError> {
@@ -190,6 +212,16 @@ pub fn validate_func_with_imports(
     locals_decl: &[ValType],
     body: &[Instr],
 ) -> Result<(), ValidationError> {
+    validate_func_with_ctx(imports, false, sig, locals_decl, body)
+}
+
+fn validate_func_with_ctx(
+    imports: &[ImportDecl],
+    has_memory: bool,
+    sig: &FuncSig,
+    locals_decl: &[ValType],
+    body: &[Instr],
+) -> Result<(), ValidationError> {
     if sig.params.len() > MAX_PARAMS {
         return Err(ValidationError::TooManyParams {
             count: sig.params.len(),
@@ -217,10 +249,13 @@ pub fn validate_func_with_imports(
     }
 
     let mut stack: Vec<ValType> = Vec::new();
+    let mut frames: Vec<ControlFrame> = Vec::new();
     validate_instr_list(
         &body[..body.len() - 1],
         &mut stack,
+        &mut frames,
         imports,
+        has_memory,
         sig,
         locals_decl,
         total_locals,
@@ -248,7 +283,9 @@ pub fn validate_func_with_imports(
 fn validate_instr_list(
     instrs: &[Instr],
     stack: &mut Vec<ValType>,
+    frames: &mut Vec<ControlFrame>,
     imports: &[ImportDecl],
+    has_memory: bool,
     sig: &FuncSig,
     locals_decl: &[ValType],
     total_locals: u32,
@@ -270,15 +307,23 @@ fn validate_instr_list(
                     });
                 }
                 let enter_len = stack.len();
-                validate_instr_list(
+                frames.push(ControlFrame {
+                    base_len: enter_len,
+                    label_ty: *result,
+                });
+                let res = validate_instr_list(
                     body,
                     stack,
+                    frames,
                     imports,
+                    has_memory,
                     sig,
                     locals_decl,
                     total_locals,
                     depth + 1,
-                )?;
+                );
+                frames.pop();
+                res?;
                 let leave_len = stack.len();
                 let expected_delta = usize::from(result.is_some());
                 if leave_len != enter_len + expected_delta {
@@ -306,6 +351,115 @@ fn validate_instr_list(
                     }
                 }
             }
+            Instr::Loop { result, body } => {
+                if depth >= MAX_CONTROL_DEPTH {
+                    return Err(ValidationError::ControlNestingTooDeep {
+                        max: MAX_CONTROL_DEPTH,
+                    });
+                }
+                let enter_len = stack.len();
+                // Loop branch target always jumps to loop start with label arity 0.
+                frames.push(ControlFrame {
+                    base_len: enter_len,
+                    label_ty: None,
+                });
+                let res = validate_instr_list(
+                    body,
+                    stack,
+                    frames,
+                    imports,
+                    has_memory,
+                    sig,
+                    locals_decl,
+                    total_locals,
+                    depth + 1,
+                );
+                frames.pop();
+                res?;
+                let leave_len = stack.len();
+                let expected_delta = usize::from(result.is_some());
+                if leave_len != enter_len + expected_delta {
+                    return Err(ValidationError::InvalidBlockStack {
+                        enter_len,
+                        leave_len,
+                        expected_delta,
+                    });
+                }
+                if let Some(t) = result {
+                    match stack.last() {
+                        Some(top) if top == t => {}
+                        Some(actual) => {
+                            return Err(ValidationError::StackTypeMismatch {
+                                expected: *t,
+                                actual: *actual,
+                                instr: instr.clone(),
+                            });
+                        }
+                        None => {
+                            return Err(ValidationError::StackUnderflow {
+                                instr: instr.clone(),
+                            });
+                        }
+                    }
+                }
+            }
+            Instr::Br { depth: br_depth } => {
+                let Some(idx) = frames.len().checked_sub(1 + (*br_depth as usize)) else {
+                    return Err(ValidationError::BranchDepthOob {
+                        depth: *br_depth,
+                        max: frames.len(),
+                    });
+                };
+                let target = frames[idx];
+                if let Some(t) = target.label_ty {
+                    match stack.last() {
+                        Some(top) if *top == t => {}
+                        Some(actual) => {
+                            return Err(ValidationError::StackTypeMismatch {
+                                expected: t,
+                                actual: *actual,
+                                instr: instr.clone(),
+                            });
+                        }
+                        None => {
+                            return Err(ValidationError::StackUnderflow {
+                                instr: instr.clone(),
+                            });
+                        }
+                    }
+                } else if stack.len() < target.base_len {
+                    return Err(ValidationError::StackUnderflow {
+                        instr: instr.clone(),
+                    });
+                }
+            }
+            Instr::BrIf { depth: br_depth } => {
+                stack_pop(stack, ValType::I32, instr)?;
+                let Some(idx) = frames.len().checked_sub(1 + (*br_depth as usize)) else {
+                    return Err(ValidationError::BranchDepthOob {
+                        depth: *br_depth,
+                        max: frames.len(),
+                    });
+                };
+                let target = frames[idx];
+                if let Some(t) = target.label_ty {
+                    match stack.last() {
+                        Some(top) if *top == t => {}
+                        Some(actual) => {
+                            return Err(ValidationError::StackTypeMismatch {
+                                expected: t,
+                                actual: *actual,
+                                instr: instr.clone(),
+                            });
+                        }
+                        None => {
+                            return Err(ValidationError::StackUnderflow {
+                                instr: instr.clone(),
+                            });
+                        }
+                    }
+                }
+            }
             Instr::IfElse {
                 result,
                 then_body,
@@ -318,26 +472,38 @@ fn validate_instr_list(
                 }
                 stack_pop(stack, ValType::I32, instr)?;
                 let base_len = stack.len();
+                frames.push(ControlFrame {
+                    base_len,
+                    label_ty: *result,
+                });
                 let mut then_stack = stack.clone();
-                validate_instr_list(
+                let then_res = validate_instr_list(
                     then_body,
                     &mut then_stack,
+                    frames,
                     imports,
+                    has_memory,
                     sig,
                     locals_decl,
                     total_locals,
                     depth + 1,
-                )?;
+                );
                 let mut else_stack = stack.clone();
-                validate_instr_list(
-                    else_body,
-                    &mut else_stack,
-                    imports,
-                    sig,
-                    locals_decl,
-                    total_locals,
-                    depth + 1,
-                )?;
+                let else_res = then_res.and_then(|()| {
+                    validate_instr_list(
+                        else_body,
+                        &mut else_stack,
+                        frames,
+                        imports,
+                        has_memory,
+                        sig,
+                        locals_decl,
+                        total_locals,
+                        depth + 1,
+                    )
+                });
+                frames.pop();
+                else_res?;
                 if then_stack != else_stack {
                     return Err(ValidationError::BranchStackMismatch);
                 }
@@ -407,6 +573,43 @@ fn validate_instr_list(
             Instr::F32ConvertI32S => {
                 stack_pop(stack, ValType::I32, instr)?;
                 stack.push(ValType::F32);
+            }
+            Instr::I64ExtendI32S => {
+                stack_pop(stack, ValType::I32, instr)?;
+                stack.push(ValType::I64);
+            }
+            Instr::I32WrapI64 => {
+                stack_pop(stack, ValType::I64, instr)?;
+                stack.push(ValType::I32);
+            }
+            Instr::I64Add
+            | Instr::I64Sub
+            | Instr::I64Mul
+            | Instr::I64And
+            | Instr::I64Or
+            | Instr::I64Xor => {
+                stack_pop(stack, ValType::I64, instr)?;
+                stack_pop(stack, ValType::I64, instr)?;
+                stack.push(ValType::I64);
+            }
+            Instr::I64Eq | Instr::I64LtS => {
+                stack_pop(stack, ValType::I64, instr)?;
+                stack_pop(stack, ValType::I64, instr)?;
+                stack.push(ValType::I32);
+            }
+            Instr::I32Load { .. } => {
+                if !has_memory {
+                    return Err(ValidationError::MemoryRequired);
+                }
+                stack_pop(stack, ValType::I32, instr)?;
+                stack.push(ValType::I32);
+            }
+            Instr::I32Store { .. } => {
+                if !has_memory {
+                    return Err(ValidationError::MemoryRequired);
+                }
+                stack_pop(stack, ValType::I32, instr)?;
+                stack_pop(stack, ValType::I32, instr)?;
             }
             Instr::F32Add | Instr::F32Sub | Instr::F32Mul | Instr::F32Div => {
                 stack_pop(stack, ValType::F32, instr)?;
@@ -495,6 +698,7 @@ mod tests {
             program_ir_version: 2,
             export_name: "run".into(),
             imports: vec![],
+            memory_pages: None,
             func: Func {
                 sig: FuncSig {
                     params: vec![ValType::I32, ValType::I32],
@@ -519,6 +723,7 @@ mod tests {
             program_ir_version: 2,
             export_name: "run".into(),
             imports: vec![],
+            memory_pages: None,
             func: Func {
                 sig: FuncSig {
                     params: vec![ValType::F32, ValType::F32],
@@ -547,6 +752,7 @@ mod tests {
             program_ir_version: 2,
             export_name: "run".into(),
             imports: vec![],
+            memory_pages: None,
             func: Func {
                 sig: FuncSig {
                     params: vec![ValType::I32],
@@ -572,6 +778,7 @@ mod tests {
             program_ir_version: 2,
             export_name,
             imports: vec![],
+            memory_pages: None,
             func: Func { sig, locals, body },
         }
     }
@@ -698,6 +905,7 @@ mod tests {
                     results: vec![ValType::I32],
                 },
             }],
+            memory_pages: None,
             func: Func {
                 sig: FuncSig {
                     params: vec![ValType::I32, ValType::I32],

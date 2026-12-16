@@ -496,6 +496,7 @@ fn minimal_add_seed() -> Module {
         program_ir_version: PROGRAM_IR_VERSION,
         export_name: "run".into(),
         imports: vec![],
+        memory_pages: None,
         func: Func {
             sig: FuncSig {
                 params: vec![ValType::I32, ValType::I32],
@@ -1038,6 +1039,18 @@ fn walk_op_histogram(instrs: &[Instr], counts: &mut BTreeMap<&'static str, usize
             Instr::I32Eqz => "i32_eqz",
             Instr::I32LtS => "i32_lt_s",
             Instr::I32GtS => "i32_gt_s",
+            Instr::I64ExtendI32S => "i64_extend_i32_s",
+            Instr::I32WrapI64 => "i32_wrap_i64",
+            Instr::I64Add => "i64_add",
+            Instr::I64Sub => "i64_sub",
+            Instr::I64Mul => "i64_mul",
+            Instr::I64And => "i64_and",
+            Instr::I64Or => "i64_or",
+            Instr::I64Xor => "i64_xor",
+            Instr::I64Eq => "i64_eq",
+            Instr::I64LtS => "i64_lt_s",
+            Instr::I32Load { .. } => "i32_load",
+            Instr::I32Store { .. } => "i32_store",
             Instr::Select => "select",
             Instr::I32TruncF32S => "i32_trunc_f32_s",
             Instr::F32ConvertI32S => "f32_convert_i32_s",
@@ -1057,6 +1070,12 @@ fn walk_op_histogram(instrs: &[Instr], counts: &mut BTreeMap<&'static str, usize
                 walk_op_histogram(body, counts);
                 "block"
             }
+            Instr::Loop { body, .. } => {
+                walk_op_histogram(body, counts);
+                "loop"
+            }
+            Instr::Br { .. } => "br",
+            Instr::BrIf { .. } => "br_if",
             Instr::IfElse {
                 then_body,
                 else_body,

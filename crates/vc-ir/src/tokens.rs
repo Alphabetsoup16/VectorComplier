@@ -280,7 +280,22 @@ impl Token {
             | Instr::F64Div
             | Instr::LocalSet { .. }
             | Instr::Block { .. }
+            | Instr::Loop { .. }
+            | Instr::Br { .. }
+            | Instr::BrIf { .. }
             | Instr::IfElse { .. }
+            | Instr::I64ExtendI32S
+            | Instr::I32WrapI64
+            | Instr::I64Add
+            | Instr::I64Sub
+            | Instr::I64Mul
+            | Instr::I64And
+            | Instr::I64Or
+            | Instr::I64Xor
+            | Instr::I64Eq
+            | Instr::I64LtS
+            | Instr::I32Load { .. }
+            | Instr::I32Store { .. }
             | Instr::CallImport { .. } => {
                 return Err(TokenError::UnsupportedInstr("non-i32-token-op"))
             }
@@ -358,6 +373,7 @@ pub fn decode_tokens(
         program_ir_version: PROGRAM_IR_VERSION,
         export_name: export_name.to_string(),
         imports: vec![],
+        memory_pages: None,
         func: Func {
             sig: FuncSig {
                 params: vec![ValType::I32; num_params],
@@ -648,6 +664,7 @@ pub fn decode_dynamic_tokens(
         program_ir_version: PROGRAM_IR_VERSION,
         export_name: export_name.to_string(),
         imports,
+        memory_pages: None,
         func: Func {
             sig: FuncSig {
                 params: vec![ValType::I32; num_params],
@@ -671,6 +688,7 @@ mod tests {
             program_ir_version: PROGRAM_IR_VERSION,
             export_name: "run".into(),
             imports: vec![],
+            memory_pages: None,
             func: Func {
                 sig: FuncSig {
                     params: vec![ValType::I32; params],

@@ -2,8 +2,8 @@ use thiserror::Error;
 use vc_ir::{Instr as IrInstr, Module as IrModule, ValType};
 use wasm_encoder::{
     BlockType, CodeSection, EntityType, ExportKind, ExportSection, Function, FunctionSection,
-    ImportSection, Instruction as WasmInstr, Module as WasmModule, TypeSection,
-    ValType as WasmValType,
+    ImportSection, Instruction as WasmInstr, MemArg, MemorySection, MemoryType,
+    Module as WasmModule, TypeSection, ValType as WasmValType,
 };
 
 #[derive(Debug, Error)]
@@ -111,6 +111,50 @@ fn lower_instr_list(instrs: &[IrInstr], func: &mut Function) -> Result<(), Lower
             IrInstr::F32ConvertI32S => {
                 func.instruction(&WasmInstr::F32ConvertI32S);
             }
+            IrInstr::I64ExtendI32S => {
+                func.instruction(&WasmInstr::I64ExtendI32S);
+            }
+            IrInstr::I32WrapI64 => {
+                func.instruction(&WasmInstr::I32WrapI64);
+            }
+            IrInstr::I64Add => {
+                func.instruction(&WasmInstr::I64Add);
+            }
+            IrInstr::I64Sub => {
+                func.instruction(&WasmInstr::I64Sub);
+            }
+            IrInstr::I64Mul => {
+                func.instruction(&WasmInstr::I64Mul);
+            }
+            IrInstr::I64And => {
+                func.instruction(&WasmInstr::I64And);
+            }
+            IrInstr::I64Or => {
+                func.instruction(&WasmInstr::I64Or);
+            }
+            IrInstr::I64Xor => {
+                func.instruction(&WasmInstr::I64Xor);
+            }
+            IrInstr::I64Eq => {
+                func.instruction(&WasmInstr::I64Eq);
+            }
+            IrInstr::I64LtS => {
+                func.instruction(&WasmInstr::I64LtS);
+            }
+            IrInstr::I32Load { offset } => {
+                func.instruction(&WasmInstr::I32Load(MemArg {
+                    offset: *offset as u64,
+                    align: 2,
+                    memory_index: 0,
+                }));
+            }
+            IrInstr::I32Store { offset } => {
+                func.instruction(&WasmInstr::I32Store(MemArg {
+                    offset: *offset as u64,
+                    align: 2,
+                    memory_index: 0,
+                }));
+            }
             IrInstr::F32Add => {
                 func.instruction(&WasmInstr::F32Add);
             }
@@ -151,6 +195,17 @@ fn lower_instr_list(instrs: &[IrInstr], func: &mut Function) -> Result<(), Lower
                 func.instruction(&WasmInstr::Block(map_block_type(*result)));
                 lower_instr_list(body, func)?;
                 func.instruction(&WasmInstr::End);
+            }
+            IrInstr::Loop { result, body } => {
+                func.instruction(&WasmInstr::Loop(map_block_type(*result)));
+                lower_instr_list(body, func)?;
+                func.instruction(&WasmInstr::End);
+            }
+            IrInstr::Br { depth } => {
+                func.instruction(&WasmInstr::Br(*depth));
+            }
+            IrInstr::BrIf { depth } => {
+                func.instruction(&WasmInstr::BrIf(*depth));
             }
             IrInstr::IfElse {
                 result,
@@ -205,8 +260,23 @@ pub fn lower_module(module: &IrModule) -> Result<Vec<u8>, LowerError> {
     funcs.function(num_imports);
     wasm_mod.section(&funcs);
 
+    if let Some(pages) = module.memory_pages {
+        let mut memories = MemorySection::new();
+        memories.memory(MemoryType {
+            minimum: pages as u64,
+            maximum: Some(pages as u64),
+            memory64: false,
+            shared: false,
+            page_size_log2: None,
+        });
+        wasm_mod.section(&memories);
+    }
+
     let mut exports = ExportSection::new();
     exports.export(module.export_name.as_str(), ExportKind::Func, num_imports);
+    if module.memory_pages.is_some() {
+        exports.export("memory", ExportKind::Memory, 0);
+    }
     wasm_mod.section(&exports);
 
     let mut codes = CodeSection::new();

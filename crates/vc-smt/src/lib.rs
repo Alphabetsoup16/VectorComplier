@@ -5,7 +5,7 @@ pub mod eval;
 pub mod smtlib;
 pub mod solver;
 
-pub use eval::{eval_i32_module, CompiledI32Ir, HostEvalFn};
+pub use eval::{eval_i32_module, CompiledI32Ir, HostEvalFn, TraceStep};
 pub use smtlib::{equivalence_query_smtlib, module_to_bv32_term};
 pub use solver::{
     check_equivalence, check_equivalence_with_host, parse_get_value_args, Counterexample,
@@ -25,6 +25,7 @@ mod tests {
             program_ir_version: PROGRAM_IR_VERSION,
             export_name: "run".into(),
             imports: vec![],
+            memory_pages: None,
             func: Func {
                 sig: FuncSig {
                     params: vec![ValType::I32; params],
@@ -198,5 +199,29 @@ mod tests {
             .expect("ufbv equiv check");
         assert!(rep.equivalent);
         assert!(rep.counterexample.is_none());
+    }
+
+    #[test]
+    fn eval_trace_records_intermediate_stack_values() {
+        // (p0 + p1) * 3
+        let m = make_mod(
+            2,
+            vec![
+                Instr::LocalGet { index: 0 },
+                Instr::LocalGet { index: 1 },
+                Instr::I32Add,
+                Instr::I32Const { value: 3 },
+                Instr::I32Mul,
+                Instr::Return,
+            ],
+        );
+        let ir = CompiledI32Ir::new(&m).expect("compile ir");
+        let (out, trace) = ir.eval_trace(&[4, 5], None).expect("eval_trace");
+        assert_eq!(out, 27);
+        assert_eq!(trace.len(), 6);
+        assert_eq!(trace[2].op, "i32_add");
+        assert_eq!(trace[2].stack_top, Some(9));
+        assert_eq!(trace[4].op, "i32_mul");
+        assert_eq!(trace[4].stack_top, Some(27));
     }
 }

@@ -7,8 +7,10 @@ rust-version.workspace = true
 description = "Lower vc Program IR (v2) to a Wasm MVP module"
 
 [dependencies]
+anyhow = { workspace = true }
 vc-ir = { path = "../vc-ir" }
 wasm-encoder = { workspace = true }
+wasmparser = "0.245.1"
 thiserror = { workspace = true }
 
 [dev-dependencies]

@@ -50,14 +50,14 @@ flowchart BT
 
 | Crate | Responsibility | Key Types / Entrypoints |
 |---|---|---|
-| **`vc-ir`** | Semantic contract: Program IR v2 AST (`imports`, `CallImport`), validator, lazy decompiler (`expr`/`rust`/`python`/`c`), `StackMaskState` & `DynamicStackMaskState` | `Module`, `ImportDecl`, `validate_module`, `decompile_module`, `tokens::DynamicStackMaskState` |
-| **`vc-lower-wasm`** | Deterministic lowering from validated `Module` to core Wasm bytes including typed `ImportSection` & `Call` (`wasm-encoder`) | `lower_module` |
-| **`vc-verify`** | Sandboxed Wasmtime runtime: `WasmPolicy` allowlists, `HostRegistry` (`std.*` + external `.wasm` libraries), fuel & `Condvar` watchdog | `CompiledModule`, `HostRegistry`, `WasmPolicy`, `Limits` |
+| **`vc-ir`** | Semantic contract: Program IR v2 AST (`imports`, `loop`/`br`/`br_if`, `i64`, `i32_load`/`i32_store`), validator, lazy decompiler (`expr`/`rust`/`python`/`c`), `StackMaskState`, `DynamicStackMaskState` & `TypedStackMaskState` | `Module`, `ImportDecl`, `validate_module`, `decompile_module`, `DynamicStackMaskState`, `TypedStackMaskState` |
+| **`vc-lower-wasm`** | Bidirectional deterministic compiler + `.wasm` binary lifter (`wasm-encoder` + `wasmparser`) supporting imports, loops, `i64`, & linear memory | `lower_module`, `lift_wasm_function` |
+| **`vc-verify`** | Sandboxed Wasmtime runtime: `WasmPolicy` allowlists (imports + bounded linear memory), `HostRegistry`, fuel-used metering, & `Condvar` watchdog | `CompiledModule`, `HostRegistry`, `WasmPolicy`, `Limits` |
 | **`vc-bridge`** | Latent trait, `.safetensors` parser, `SafetensorsSpecEncoder` (v1/v2), KV-cached greedy & SMC Transformer | `LatentDecoder`, `SafetensorsSpecEncoder`, `SafetensorsLatentDecoder` |
-| **`vc-refine`** | `egg` equality saturation (`egraph`, `canonicalize_module`, `canonicalize_tokens`, opaque `call_import` nodes) + heuristic IR refiner | `canonicalize_module`, `ProgramRefiner`, `RandomIrRefiner`, `Spec` |
-| **`vc-smt`** | Zero-FFI `QF_BV` & `QF_UFBV` SMT-LIB2 lowering, Z3/Bitwuzla drivers, and host-confirmed `i32` differential fuzzer | `check_equivalence`, `check_equivalence_with_host`, `EquivReport`, `SolverBackend` |
-| **`vc-link`** | Latent Dynamic Linking: project external `.wasm`/`.wit`/`std.*` capabilities to $\mathbb{R}^{256}$, retrieve symbols, synthesize linked glue & verify under `allow_only` | `LatentSymbolTable`, `index_wasm_library`, `search_behavioral`, `synthesize_linked` |
-| **`vc-manifold`** | Single-source-of-truth **`manifold` CLI + MCP stdio server** exposing all verified synthesis, optimize, SMT proof, decompile, sandbox run, & linking tools | `ManifoldEngine`, `tool_catalog`, `McpServer`, `run_mcp_stdio` |
+| **`vc-refine`** | `egg` equality saturation (`egraph`, Hacker's Delight identities, opaque `call_import` nodes) + `superopt_25` benchmark + heuristic IR refiner | `canonicalize_module`, `ProgramRefiner`, `RandomIrRefiner`, `Spec` |
+| **`vc-smt`** | Zero-FFI `QF_BV` & `QF_UFBV` SMT-LIB2 lowering, Z3/Bitwuzla drivers, exact `eval_trace` interpreter (`TraceStep`), & host-confirmed fuzzer | `check_equivalence_with_host`, `CompiledI32Ir::eval_trace`, `TraceStep` |
+| **`vc-link`** | Latent Dynamic Linking: `.wasm`/`.wit`/`std.*` indexing, LILO/Stitch `mine_verified_library`, residual synthesis, & SHA-256 verification | `LatentSymbolTable`, `mine_verified_library`, `search_behavioral`, `synthesize_linked` |
+| **`vc-manifold`** | Single-source-of-truth **`manifold` CLI + MCP stdio server + `mask-server` oracle** unifying all 8 tools across strict synced schemas | `ManifoldEngine`, `tool_catalog`, `McpServer`, `run_mask_server_stdio` |
 | **`vc-cli`** | Unified `vectorc` binary: `synth`, `link`, `decompile`, `serve-mcp`, `decode-z`, `compile`, `optimize`, `equiv`, `eval`, `check`, `run`, `serve-oracle` | `synth::run_synth`, `link::run_link`, `oracle::run_serve_oracle` |
 
 ---
@@ -93,6 +93,7 @@ To avoid subprocess spawn overhead during dataset generation and CEM latent sear
 | `vocab` | `{"op":"vocab"}` | `vocab_size`, `tokens`, `embedding_dim` |
 | `eval_tokens_batch` | `{"op":"eval_tokens_batch","items":[{"num_params":2,"tokens":[...],"cases":[...],"fuel":50000}]}` | Per-item `{ok, validate_ok, compile_ok, cases_passed, cases_total, execute_rate, outputs, error}` |
 | `eval_ir` | `{"op":"eval_ir","module":{...},"inputs":[[40,2]]}` | Same summary + raw `i32` outputs |
+| `eval_trace` | `{"op":"eval_trace","module":{...},"inputs":[[40,2]]}` | Intermediate `TraceStep` stack states (`pc`, `op`, `stack_top`, `stack_depth`) for ExeDec |
 | `canonicalize_tokens_batch` | `{"op":"canonicalize_tokens_batch","items":[{"num_params":2,"tokens":[...]}]}` | Rust `egg` canonicalized `{tokens, orig_len, opt_len, changed}` |
 | `check_equiv` | `{"op":"check_equiv","num_params":2,"cand_tokens":[...],"spec_module":{...},"solver":"auto"}` | `{equivalent, proven_formal, solver, counterexample}` |
 

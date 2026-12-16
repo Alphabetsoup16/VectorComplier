@@ -381,6 +381,83 @@ impl CompiledModule {
         )
     }
 
+    /// Invoke `export(...) -> i32` and return `(result, fuel_consumed)`.
+    pub fn invoke_i32_return_with_fuel_used(
+        &self,
+        export: &str,
+        args: &[i32],
+        limits: Limits,
+        registry: Option<&HostRegistry>,
+    ) -> Result<(i32, u64)> {
+        let mut store = Store::new(&self.engine, ());
+        store.epoch_deadline_trap();
+        store.set_epoch_deadline(EPOCH_DEADLINE_FAR_TICKS);
+        let instance = match registry {
+            Some(reg) => {
+                let linker = reg.build_linker(&self.engine)?;
+                linker.instantiate(&mut store, &self.module)?
+            }
+            None => Instance::new(&mut store, &self.module, &[])?,
+        };
+        let func = instance
+            .get_func(&mut store, export)
+            .with_context(|| format!("missing export `{export}`"))?;
+        let sargs: Vec<WasmScalar> = args.iter().copied().map(WasmScalar::I32).collect();
+        let val = with_wall_watchdog(&self.engine, limits.max_wall_ms, || {
+            invoke_scalar_on_func(&mut store, &func, &sargs, limits.fuel, limits.max_wall_ms)
+        })?;
+        let rem = store.get_fuel().unwrap_or(0);
+        let used = limits.fuel.saturating_sub(rem);
+        match val {
+            WasmScalar::I32(v) => Ok((v, used)),
+            other => anyhow::bail!("expected i32 return, got {other:?}"),
+        }
+    }
+
+    /// Invoke `export(...) -> i32` with bounded initial linear memory (`memory` export) and return
+    /// `(result, updated_memory_slice)`.
+    pub fn invoke_i32_with_memory(
+        &self,
+        export: &str,
+        args: &[i32],
+        initial_mem: &[u8],
+        limits: Limits,
+        registry: Option<&HostRegistry>,
+    ) -> Result<(i32, Vec<u8>)> {
+        let mut store = Store::new(&self.engine, ());
+        store.epoch_deadline_trap();
+        store.set_epoch_deadline(EPOCH_DEADLINE_FAR_TICKS);
+        let instance = match registry {
+            Some(reg) => {
+                let linker = reg.build_linker(&self.engine)?;
+                linker.instantiate(&mut store, &self.module)?
+            }
+            None => Instance::new(&mut store, &self.module, &[])?,
+        };
+        let mem = instance
+            .get_memory(&mut store, "memory")
+            .context("module does not export linear memory `memory`")?;
+        ensure!(
+            initial_mem.len() <= mem.data_size(&store),
+            "initial memory ({} bytes) exceeds allocated linear memory ({} bytes)",
+            initial_mem.len(),
+            mem.data_size(&store)
+        );
+        mem.data_mut(&mut store)[..initial_mem.len()].copy_from_slice(initial_mem);
+        let func = instance
+            .get_func(&mut store, export)
+            .with_context(|| format!("missing export `{export}`"))?;
+        let sargs: Vec<WasmScalar> = args.iter().copied().map(WasmScalar::I32).collect();
+        let val = with_wall_watchdog(&self.engine, limits.max_wall_ms, || {
+            invoke_scalar_on_func(&mut store, &func, &sargs, limits.fuel, limits.max_wall_ms)
+        })?;
+        let out_slice = mem.data(&store)[..initial_mem.len()].to_vec();
+        match val {
+            WasmScalar::I32(v) => Ok((v, out_slice)),
+            other => anyhow::bail!("expected i32 return, got {other:?}"),
+        }
+    }
+
     /// Instantiate fresh store linked with `registry`, invoke `export(...) -> i32` under [`Limits`].
     pub fn invoke_i32_return_with_host(
         &self,
@@ -835,5 +912,47 @@ mod host_tests {
             &empty
         )
         .is_err());
+    }
+
+    #[test]
+    fn executes_looping_wasm_over_bounded_linear_memory() {
+        let wasm = wat::parse_str(
+            r#"(module
+                (memory (export "memory") 1 1)
+                (func (export "sum") (param $ptr i32) (param $len i32) (result i32)
+                    (local $i i32)
+                    (local $acc i32)
+                    (loop $lp
+                        (if (i32.lt_s (local.get $i) (local.get $len))
+                            (then
+                                (local.set $acc
+                                    (i32.add (local.get $acc)
+                                        (i32.load (i32.add (local.get $ptr) (i32.mul (local.get $i) (i32.const 4))))))
+                                (local.set $i (i32.add (local.get $i) (i32.const 1)))
+                                (br $lp)
+                            )
+                        )
+                    )
+                    (local.get $acc)))"#,
+        )
+        .unwrap();
+        let compiled = CompiledModule::new_with_policy(
+            &wasm,
+            WasmPolicy {
+                allow_imports: false,
+                allow_memory: true,
+                allow_tables: false,
+            },
+            CompileLimits::default(),
+        )
+        .unwrap();
+        let mut init_mem = Vec::new();
+        for v in [10i32, 20, -3, 15] {
+            init_mem.extend_from_slice(&v.to_le_bytes());
+        }
+        let (sum, _) = compiled
+            .invoke_i32_with_memory("sum", &[0, 4], &init_mem, Limits::default(), None)
+            .unwrap();
+        assert_eq!(sum, 42);
     }
 }

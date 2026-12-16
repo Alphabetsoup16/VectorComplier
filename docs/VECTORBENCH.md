@@ -86,6 +86,17 @@ Highlights where CEGIS defeated public spec gaming and discovered canonical Wasm
 
 ---
 
+## Phase 3 Extensions (`superopt_25` & [`phase3_results.json`](../benchmarks/results/phase3_results.json))
+
+- **Hacker's Delight & Wasm Peephole Superoptimizer (`benchmarks/superopt_25.json`):** **25 / 25** bloated kernels (including `call_import` glue around `std.bits::popcnt`) strictly shrunk via expanded 32-bit `egg` rewrite rules, ran with `opt_fuel <= orig_fuel` in Wasmtime, and passed full-domain Z3 `QF_BV` / `QF_UFBV` equivalence.
+- **Constrained LLM Logit Masking (`mlx/llm_constrained.py` + `manifold mask-server`, 60 trials/suite):**
+  - `i32_core` + linked `std.bits::popcnt` import (`vocab_size=32`): unconstrained `3.33%` (`0.0333`) → constrained **`100.0%` valid** (`18` rollouts using `call_import`).
+  - `typed_wasm` (`Loop`, `Br`, `BrIf`, `i64`, bounded linear memory `i32_load`/`i32_store`, `vocab_size=63`): unconstrained `0.0%` → constrained **`100.0%` valid AND `100.0%` Wasmtime compilation** via `manifold mcp` (`28` rollouts exercising loops/`i64`/memory).
+- **ExeDec Execution-Trace Subgoal Decomposition (`mlx/exedec_refine.py` + `eval_trace`):** solves composite depth task `exedec_03_shift_xor_mask4` (`((p0 << 2) ^ p1) + (p0 & 3)`) via 2-subgoal `eval_trace` decomposition + `egg` + Z3 formal equivalence (`1 / 6` solved vs `0 / 6` greedy baseline on the 2× depth challenge suite).
+- **PPO-Clipped GRPO + Frozen `SpecEncoderV2` (`mlx/train_grpo_ppo.py`):** freezing `SpecEncoderV2` + `ref_decoder`, PPO clip `[0.9, 1.1]`, K3 KL penalty (`kl_beta=0.35`), and supervised CE anchor (`0.25`) held KL bounded (`0.0075–0.0265`) with `post_val = 0.6116` (`post_test = 0.6213`) vs Stage-1 `pre_val = 0.6259` (`promoted=false`, preventing the prior unclipped `0.3675` collapse).
+
+---
+
 ## CLI Usage
 
 ```bash

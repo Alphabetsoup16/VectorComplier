@@ -5,9 +5,12 @@ use vc_manifold::{run_cli_with, ManifoldCli, ManifoldCommand};
 
 fn main() -> Result<()> {
     let cli = ManifoldCli::parse();
-    // In MCP stdio mode, stdout MUST remain reserved exclusively for JSON-RPC 2.0 lines;
-    // suppress noisy info logs and keep all diagnostics on stderr.
-    let default_level = if matches!(cli.command, ManifoldCommand::Mcp) {
+    // In MCP and mask-server stdio modes, stdout MUST remain reserved exclusively for JSON-RPC 2.0
+    // / NDJSON lines; suppress noisy info logs and keep all diagnostics on stderr.
+    let default_level = if matches!(
+        cli.command,
+        ManifoldCommand::Mcp | ManifoldCommand::MaskServer
+    ) {
         "warn"
     } else {
         "info"

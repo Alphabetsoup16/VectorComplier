@@ -1,0 +1,819 @@
+//! WebAssembly single-pass typed value + control-frame stack automaton (`TypedStackMaskState`).
+//!
+//! Upgrades scalar depth masking (`StackMaskState`) to typed `i32` / `i64` / `f32` value stacks,
+//! structured `block` / `loop` / `if` / `else` / `end` control frames, `br_if`, declared locals,
+//! bounded linear memory (`i32_load` / `i32_store`), and typed `call_import`s—preserving `100.0%`
+//! `validate_module` & Wasm compile validity by construction via exact finite-horizon reachability.
+
+use crate::ast::{Func, FuncSig, ImportDecl, Instr, Module, ValType, PROGRAM_IR_VERSION};
+use crate::tokens::TokenError;
+use crate::validate::validate_module;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TypedValConfig {
+    pub params: Vec<ValType>,
+    pub result: ValType,
+    pub locals: Vec<ValType>,
+    pub memory_pages: Option<u32>,
+    pub imports: Vec<ImportDecl>,
+    pub max_tokens: usize,
+    pub max_control_depth: usize,
+}
+
+impl TypedValConfig {
+    pub fn total_locals(&self) -> usize {
+        self.params.len() + self.locals.len()
+    }
+
+    pub fn local_type(&self, idx: u32) -> Option<ValType> {
+        let i = idx as usize;
+        if i < self.params.len() {
+            Some(self.params[i])
+        } else {
+            self.locals.get(i - self.params.len()).copied()
+        }
+    }
+}
+
+impl Default for TypedValConfig {
+    fn default() -> Self {
+        Self {
+            params: vec![ValType::I32, ValType::I32],
+            result: ValType::I32,
+            locals: vec![ValType::I32],
+            memory_pages: None,
+            imports: vec![],
+            max_tokens: 48,
+            max_control_depth: 3,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TypedControlKind {
+    Block,
+    Loop,
+    If,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TypedToken {
+    Return,
+    End,
+    Else,
+    Block(Option<ValType>),
+    Loop,
+    If(Option<ValType>),
+    BrIf(u32),
+    LocalGet(u32),
+    LocalSet(u32),
+    I32Const(i32),
+    I64Const(i64),
+    F32Const(f32),
+    I32Add,
+    I32Sub,
+    I32Mul,
+    I32And,
+    I32Or,
+    I32Xor,
+    I32Shl,
+    I32ShrS,
+    I32Eq,
+    I32Eqz,
+    I32LtS,
+    I32GtS,
+    I64Add,
+    I64Sub,
+    I64Mul,
+    I64And,
+    I64Or,
+    I64Xor,
+    I64Eq,
+    I64LtS,
+    I64ExtendI32S,
+    I32WrapI64,
+    F32ConvertI32S,
+    I32TruncF32S,
+    F32Add,
+    F32Sub,
+    F32Mul,
+    F32Div,
+    F32Gt,
+    I32Load(u32),
+    I32Store(u32),
+    Select,
+    Drop,
+    CallImport(u32),
+}
+
+impl TypedToken {
+    pub fn name(&self) -> String {
+        match self {
+            Self::Return => "return".into(),
+            Self::End => "end".into(),
+            Self::Else => "else".into(),
+            Self::Block(None) => "block_void".into(),
+            Self::Block(Some(ValType::I32)) => "block_i32".into(),
+            Self::Block(Some(ValType::I64)) => "block_i64".into(),
+            Self::Block(Some(ValType::F32)) => "block_f32".into(),
+            Self::Block(Some(ValType::F64)) => "block_f64".into(),
+            Self::Loop => "loop_void".into(),
+            Self::If(None) => "if_void".into(),
+            Self::If(Some(ValType::I32)) => "if_i32".into(),
+            Self::If(Some(ValType::I64)) => "if_i64".into(),
+            Self::If(Some(ValType::F32)) => "if_f32".into(),
+            Self::If(Some(ValType::F64)) => "if_f64".into(),
+            Self::BrIf(d) => format!("br_if_{d}"),
+            Self::LocalGet(i) => format!("local_get_{i}"),
+            Self::LocalSet(i) => format!("local_set_{i}"),
+            Self::I32Const(v) => format!("i32_const_{v}"),
+            Self::I64Const(v) => format!("i64_const_{v}"),
+            Self::F32Const(v) => format!("f32_const_{v}"),
+            Self::I32Add => "i32_add".into(),
+            Self::I32Sub => "i32_sub".into(),
+            Self::I32Mul => "i32_mul".into(),
+            Self::I32And => "i32_and".into(),
+            Self::I32Or => "i32_or".into(),
+            Self::I32Xor => "i32_xor".into(),
+            Self::I32Shl => "i32_shl".into(),
+            Self::I32ShrS => "i32_shr_s".into(),
+            Self::I32Eq => "i32_eq".into(),
+            Self::I32Eqz => "i32_eqz".into(),
+            Self::I32LtS => "i32_lt_s".into(),
+            Self::I32GtS => "i32_gt_s".into(),
+            Self::I64Add => "i64_add".into(),
+            Self::I64Sub => "i64_sub".into(),
+            Self::I64Mul => "i64_mul".into(),
+            Self::I64And => "i64_and".into(),
+            Self::I64Or => "i64_or".into(),
+            Self::I64Xor => "i64_xor".into(),
+            Self::I64Eq => "i64_eq".into(),
+            Self::I64LtS => "i64_lt_s".into(),
+            Self::I64ExtendI32S => "i64_extend_i32_s".into(),
+            Self::I32WrapI64 => "i32_wrap_i64".into(),
+            Self::F32ConvertI32S => "f32_convert_i32_s".into(),
+            Self::I32TruncF32S => "i32_trunc_f32_s".into(),
+            Self::F32Add => "f32_add".into(),
+            Self::F32Sub => "f32_sub".into(),
+            Self::F32Mul => "f32_mul".into(),
+            Self::F32Div => "f32_div".into(),
+            Self::F32Gt => "f32_gt".into(),
+            Self::I32Load(off) => format!("i32_load_{off}"),
+            Self::I32Store(off) => format!("i32_store_{off}"),
+            Self::Select => "select".into(),
+            Self::Drop => "drop".into(),
+            Self::CallImport(i) => format!("call_import_{i}"),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct OpenFrame {
+    kind: TypedControlKind,
+    base_len: usize,
+    result: Option<ValType>,
+    in_else: bool,
+    then_body: Vec<Instr>,
+    body: Vec<Instr>,
+}
+
+/// Finite-horizon WebAssembly typed stack + control-frame automaton.
+#[derive(Clone, Debug)]
+pub struct TypedStackMaskState {
+    cfg: TypedValConfig,
+    vocab: Vec<TypedToken>,
+    stack: Vec<ValType>,
+    frames: Vec<OpenFrame>,
+    root_body: Vec<Instr>,
+    steps_taken: usize,
+    finished: bool,
+}
+
+impl TypedStackMaskState {
+    pub fn new(cfg: TypedValConfig) -> Result<Self, TokenError> {
+        let mut vocab = vec![
+            TypedToken::Return,
+            TypedToken::End,
+            TypedToken::Else,
+            TypedToken::Block(None),
+            TypedToken::Block(Some(ValType::I32)),
+            TypedToken::Block(Some(ValType::I64)),
+            TypedToken::Block(Some(ValType::F32)),
+            TypedToken::Loop,
+            TypedToken::If(None),
+            TypedToken::If(Some(ValType::I32)),
+            TypedToken::If(Some(ValType::I64)),
+            TypedToken::If(Some(ValType::F32)),
+            TypedToken::I32Const(0),
+            TypedToken::I32Const(1),
+            TypedToken::I32Const(4),
+            TypedToken::I32Const(-1),
+            TypedToken::I64Const(0),
+            TypedToken::I64Const(1),
+            TypedToken::F32Const(0.0),
+            TypedToken::F32Const(1.0),
+            TypedToken::I32Add,
+            TypedToken::I32Sub,
+            TypedToken::I32Mul,
+            TypedToken::I32And,
+            TypedToken::I32Or,
+            TypedToken::I32Xor,
+            TypedToken::I32Shl,
+            TypedToken::I32ShrS,
+            TypedToken::I32Eq,
+            TypedToken::I32Eqz,
+            TypedToken::I32LtS,
+            TypedToken::I32GtS,
+            TypedToken::I64Add,
+            TypedToken::I64Sub,
+            TypedToken::I64Mul,
+            TypedToken::I64And,
+            TypedToken::I64Or,
+            TypedToken::I64Xor,
+            TypedToken::I64Eq,
+            TypedToken::I64LtS,
+            TypedToken::I64ExtendI32S,
+            TypedToken::I32WrapI64,
+            TypedToken::F32ConvertI32S,
+            TypedToken::I32TruncF32S,
+            TypedToken::F32Add,
+            TypedToken::F32Sub,
+            TypedToken::F32Mul,
+            TypedToken::F32Div,
+            TypedToken::F32Gt,
+            TypedToken::Select,
+            TypedToken::Drop,
+        ];
+        for i in 0..cfg.total_locals() {
+            vocab.push(TypedToken::LocalGet(i as u32));
+            vocab.push(TypedToken::LocalSet(i as u32));
+        }
+        for d in 0..cfg.max_control_depth.min(3) {
+            vocab.push(TypedToken::BrIf(d as u32));
+        }
+        if cfg.memory_pages.is_some() {
+            vocab.push(TypedToken::I32Load(0));
+            vocab.push(TypedToken::I32Load(4));
+            vocab.push(TypedToken::I32Store(0));
+            vocab.push(TypedToken::I32Store(4));
+        }
+        for i in 0..cfg.imports.len() {
+            vocab.push(TypedToken::CallImport(i as u32));
+        }
+
+        let mut cfg = cfg;
+        cfg.max_tokens = cfg.max_tokens.max(4);
+        Ok(Self {
+            cfg,
+            vocab,
+            stack: Vec::new(),
+            frames: Vec::new(),
+            root_body: Vec::new(),
+            steps_taken: 0,
+            finished: false,
+        })
+    }
+
+    pub fn vocab(&self) -> &[TypedToken] {
+        &self.vocab
+    }
+
+    pub fn vocab_size(&self) -> usize {
+        self.vocab.len()
+    }
+
+    pub fn stack(&self) -> &[ValType] {
+        &self.stack
+    }
+
+    pub fn control_depth(&self) -> usize {
+        self.frames.len()
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.finished
+    }
+
+    pub fn steps_taken(&self) -> usize {
+        self.steps_taken
+    }
+
+    pub fn valid_mask(&self) -> Vec<bool> {
+        let mut mask = vec![false; self.vocab.len()];
+        if self.finished {
+            return mask;
+        }
+        let rem = self.cfg.max_tokens.saturating_sub(self.steps_taken);
+        if rem == 0 {
+            return mask;
+        }
+        let rem_after = rem - 1;
+        for (id, tok) in self.vocab.iter().enumerate() {
+            if let Some((next_stack, next_frames, finished)) = self.try_transition(tok) {
+                if finished {
+                    mask[id] = true;
+                } else {
+                    let min_need = simulate_min_close(&next_stack, &next_frames, self.cfg.result);
+                    mask[id] = min_need <= rem_after;
+                }
+            }
+        }
+        mask
+    }
+
+    pub fn step(&mut self, id: usize) -> Result<bool, TokenError> {
+        let mask = self.valid_mask();
+        let tok = self
+            .vocab
+            .get(id)
+            .ok_or(TokenError::InvalidTokenId(id))?
+            .clone();
+        if !mask[id] {
+            return Err(TokenError::MaskedToken("typed_token"));
+        }
+        self.apply_token(tok)
+    }
+
+    fn current_base(&self) -> usize {
+        self.frames.last().map_or(0, |f| f.base_len)
+    }
+
+    fn try_transition(&self, tok: &TypedToken) -> Option<(Vec<ValType>, Vec<OpenFrame>, bool)> {
+        let base = self.current_base();
+        let mut st = self.stack.clone();
+        let mut fr = self.frames.clone();
+
+        match tok {
+            TypedToken::Return => {
+                if fr.is_empty() && st == [self.cfg.result] {
+                    return Some((st, fr, true));
+                }
+                return None;
+            }
+            TypedToken::Else => {
+                let top = fr.last_mut()?;
+                if top.kind != TypedControlKind::If || top.in_else {
+                    return None;
+                }
+                if !excess_matches(&st[top.base_len..], top.result) {
+                    return None;
+                }
+                st.truncate(top.base_len);
+                top.in_else = true;
+                return Some((st, fr, false));
+            }
+            TypedToken::End => {
+                let top = fr.pop()?;
+                if top.kind == TypedControlKind::If && !top.in_else {
+                    return None;
+                }
+                if !excess_matches(&st[top.base_len..], top.result) {
+                    return None;
+                }
+                return Some((st, fr, false));
+            }
+            TypedToken::Block(res) => {
+                if fr.len() >= self.cfg.max_control_depth {
+                    return None;
+                }
+                fr.push(OpenFrame {
+                    kind: TypedControlKind::Block,
+                    base_len: st.len(),
+                    result: *res,
+                    in_else: false,
+                    then_body: Vec::new(),
+                    body: Vec::new(),
+                });
+                return Some((st, fr, false));
+            }
+            TypedToken::Loop => {
+                if fr.len() >= self.cfg.max_control_depth {
+                    return None;
+                }
+                fr.push(OpenFrame {
+                    kind: TypedControlKind::Loop,
+                    base_len: st.len(),
+                    result: None,
+                    in_else: false,
+                    then_body: Vec::new(),
+                    body: Vec::new(),
+                });
+                return Some((st, fr, false));
+            }
+            TypedToken::If(res) => {
+                if fr.len() >= self.cfg.max_control_depth {
+                    return None;
+                }
+                if st.len() <= base || *st.last()? != ValType::I32 {
+                    return None;
+                }
+                st.pop();
+                fr.push(OpenFrame {
+                    kind: TypedControlKind::If,
+                    base_len: st.len(),
+                    result: *res,
+                    in_else: false,
+                    then_body: Vec::new(),
+                    body: Vec::new(),
+                });
+                return Some((st, fr, false));
+            }
+            TypedToken::BrIf(depth) => {
+                let d = *depth as usize;
+                let target_idx = fr.len().checked_sub(1 + d)?;
+                if st.len() <= base || *st.last()? != ValType::I32 {
+                    return None;
+                }
+                st.pop();
+                let label_ty = match fr[target_idx].kind {
+                    TypedControlKind::Loop => None,
+                    TypedControlKind::Block | TypedControlKind::If => fr[target_idx].result,
+                };
+                if let Some(t) = label_ty {
+                    if st.len() <= base || *st.last()? != t {
+                        return None;
+                    }
+                }
+                return Some((st, fr, false));
+            }
+            TypedToken::LocalGet(idx) => {
+                let ty = self.cfg.local_type(*idx)?;
+                st.push(ty);
+            }
+            TypedToken::LocalSet(idx) => {
+                let want = self.cfg.local_type(*idx)?;
+                pop_typed(&mut st, base, want)?;
+            }
+            TypedToken::I32Const(_) => st.push(ValType::I32),
+            TypedToken::I64Const(_) => st.push(ValType::I64),
+            TypedToken::F32Const(_) => st.push(ValType::F32),
+            TypedToken::I32Add
+            | TypedToken::I32Sub
+            | TypedToken::I32Mul
+            | TypedToken::I32And
+            | TypedToken::I32Or
+            | TypedToken::I32Xor
+            | TypedToken::I32Shl
+            | TypedToken::I32ShrS
+            | TypedToken::I32Eq
+            | TypedToken::I32LtS
+            | TypedToken::I32GtS => {
+                pop_typed(&mut st, base, ValType::I32)?;
+                pop_typed(&mut st, base, ValType::I32)?;
+                st.push(ValType::I32);
+            }
+            TypedToken::I32Eqz => {
+                pop_typed(&mut st, base, ValType::I32)?;
+                st.push(ValType::I32);
+            }
+            TypedToken::I64Add
+            | TypedToken::I64Sub
+            | TypedToken::I64Mul
+            | TypedToken::I64And
+            | TypedToken::I64Or
+            | TypedToken::I64Xor => {
+                pop_typed(&mut st, base, ValType::I64)?;
+                pop_typed(&mut st, base, ValType::I64)?;
+                st.push(ValType::I64);
+            }
+            TypedToken::I64Eq | TypedToken::I64LtS => {
+                pop_typed(&mut st, base, ValType::I64)?;
+                pop_typed(&mut st, base, ValType::I64)?;
+                st.push(ValType::I32);
+            }
+            TypedToken::I64ExtendI32S => {
+                pop_typed(&mut st, base, ValType::I32)?;
+                st.push(ValType::I64);
+            }
+            TypedToken::I32WrapI64 => {
+                pop_typed(&mut st, base, ValType::I64)?;
+                st.push(ValType::I32);
+            }
+            TypedToken::F32ConvertI32S => {
+                pop_typed(&mut st, base, ValType::I32)?;
+                st.push(ValType::F32);
+            }
+            TypedToken::I32TruncF32S => {
+                pop_typed(&mut st, base, ValType::F32)?;
+                st.push(ValType::I32);
+            }
+            TypedToken::F32Add | TypedToken::F32Sub | TypedToken::F32Mul | TypedToken::F32Div => {
+                pop_typed(&mut st, base, ValType::F32)?;
+                pop_typed(&mut st, base, ValType::F32)?;
+                st.push(ValType::F32);
+            }
+            TypedToken::F32Gt => {
+                pop_typed(&mut st, base, ValType::F32)?;
+                pop_typed(&mut st, base, ValType::F32)?;
+                st.push(ValType::I32);
+            }
+            TypedToken::I32Load(_) => {
+                self.cfg.memory_pages?;
+                pop_typed(&mut st, base, ValType::I32)?;
+                st.push(ValType::I32);
+            }
+            TypedToken::I32Store(_) => {
+                self.cfg.memory_pages?;
+                pop_typed(&mut st, base, ValType::I32)?;
+                pop_typed(&mut st, base, ValType::I32)?;
+            }
+            TypedToken::Select => {
+                pop_typed(&mut st, base, ValType::I32)?;
+                if st.len() < base + 2 {
+                    return None;
+                }
+                let v2 = st.pop()?;
+                let v1 = st.pop()?;
+                if v1 != v2 {
+                    return None;
+                }
+                st.push(v1);
+            }
+            TypedToken::Drop => {
+                if st.len() <= base {
+                    return None;
+                }
+                st.pop()?;
+            }
+            TypedToken::CallImport(idx) => {
+                let imp = self.cfg.imports.get(*idx as usize)?;
+                for &pty in imp.sig.params.iter().rev() {
+                    pop_typed(&mut st, base, pty)?;
+                }
+                st.push(imp.sig.results[0]);
+            }
+        }
+        Some((st, fr, false))
+    }
+
+    fn apply_token(&mut self, tok: TypedToken) -> Result<bool, TokenError> {
+        let Some((next_st, mut next_fr, finished)) = self.try_transition(&tok) else {
+            return Err(TokenError::MaskedToken("typed_token"));
+        };
+        match tok {
+            TypedToken::Return => {
+                self.root_body.push(Instr::Return);
+                self.stack = next_st;
+                self.frames = next_fr;
+                self.steps_taken += 1;
+                self.finished = true;
+                return Ok(true);
+            }
+            TypedToken::Block(_) | TypedToken::Loop | TypedToken::If(_) => {
+                self.stack = next_st;
+                self.frames = next_fr;
+            }
+            TypedToken::Else => {
+                if let Some(top) = next_fr.last_mut() {
+                    top.then_body = std::mem::take(&mut top.body);
+                }
+                self.stack = next_st;
+                self.frames = next_fr;
+            }
+            TypedToken::End => {
+                let closed = self.frames.pop().ok_or(TokenError::MaskedToken("end"))?;
+                let instr = match closed.kind {
+                    TypedControlKind::Block => Instr::Block {
+                        result: closed.result,
+                        body: closed.body,
+                    },
+                    TypedControlKind::Loop => Instr::Loop {
+                        result: closed.result,
+                        body: closed.body,
+                    },
+                    TypedControlKind::If => Instr::IfElse {
+                        result: closed.result,
+                        then_body: closed.then_body,
+                        else_body: closed.body,
+                    },
+                };
+                if let Some(parent) = self.frames.last_mut() {
+                    parent.body.push(instr);
+                } else {
+                    self.root_body.push(instr);
+                }
+                self.stack = next_st;
+            }
+            other => {
+                let instr = typed_token_to_instr(&other)?;
+                if let Some(top) = self.frames.last_mut() {
+                    top.body.push(instr);
+                } else {
+                    self.root_body.push(instr);
+                }
+                self.stack = next_st;
+            }
+        }
+        self.steps_taken += 1;
+        Ok(finished)
+    }
+
+    pub fn into_module(self, export_name: &str) -> Result<Module, TokenError> {
+        if !self.finished {
+            return Err(TokenError::MissingReturnToken);
+        }
+        let m = Module {
+            program_ir_version: PROGRAM_IR_VERSION,
+            export_name: export_name.to_string(),
+            imports: self.cfg.imports,
+            memory_pages: self.cfg.memory_pages,
+            func: Func {
+                sig: FuncSig {
+                    params: self.cfg.params,
+                    results: vec![self.cfg.result],
+                },
+                locals: self.cfg.locals,
+                body: self.root_body,
+            },
+        };
+        validate_module(&m)?;
+        Ok(m)
+    }
+}
+
+pub fn decode_typed_tokens(
+    cfg: TypedValConfig,
+    tokens: &[usize],
+    export_name: &str,
+) -> Result<Module, TokenError> {
+    let mut st = TypedStackMaskState::new(cfg)?;
+    for &id in tokens {
+        if st.step(id)? {
+            return st.into_module(export_name);
+        }
+    }
+    Err(TokenError::MissingReturnToken)
+}
+
+fn pop_typed(stack: &mut Vec<ValType>, base: usize, want: ValType) -> Option<()> {
+    if stack.len() <= base {
+        return None;
+    }
+    let got = stack.pop()?;
+    (got == want).then_some(())
+}
+
+fn excess_matches(excess: &[ValType], res: Option<ValType>) -> bool {
+    match res {
+        None => excess.is_empty(),
+        Some(t) => excess == [t],
+    }
+}
+
+fn min_steps_to_balance(excess: &[ValType], target: Option<ValType>) -> usize {
+    match target {
+        None => excess.len(),
+        Some(t) => {
+            if excess == [t] {
+                0
+            } else if excess.first() == Some(&t) {
+                excess.len() - 1
+            } else {
+                excess.len() + 1
+            }
+        }
+    }
+}
+
+fn simulate_min_close(
+    init_stack: &[ValType],
+    frames: &[OpenFrame],
+    final_result: ValType,
+) -> usize {
+    let mut st = init_stack.to_vec();
+    let mut cost = 0usize;
+    for f in frames.iter().rev() {
+        cost += min_steps_to_balance(&st[f.base_len..], f.result);
+        st.truncate(f.base_len);
+        if let Some(t) = f.result {
+            st.push(t);
+        }
+        if f.kind == TypedControlKind::If && !f.in_else {
+            cost += 1 + usize::from(f.result.is_some());
+        }
+        cost += 1;
+    }
+    cost += min_steps_to_balance(&st, Some(final_result));
+    cost + 1
+}
+
+fn typed_token_to_instr(tok: &TypedToken) -> Result<Instr, TokenError> {
+    Ok(match tok {
+        TypedToken::BrIf(depth) => Instr::BrIf { depth: *depth },
+        TypedToken::LocalGet(index) => Instr::LocalGet { index: *index },
+        TypedToken::LocalSet(index) => Instr::LocalSet { index: *index },
+        TypedToken::I32Const(value) => Instr::I32Const { value: *value },
+        TypedToken::I64Const(value) => Instr::I64Const { value: *value },
+        TypedToken::F32Const(value) => Instr::F32Const { value: *value },
+        TypedToken::I32Add => Instr::I32Add,
+        TypedToken::I32Sub => Instr::I32Sub,
+        TypedToken::I32Mul => Instr::I32Mul,
+        TypedToken::I32And => Instr::I32And,
+        TypedToken::I32Or => Instr::I32Or,
+        TypedToken::I32Xor => Instr::I32Xor,
+        TypedToken::I32Shl => Instr::I32Shl,
+        TypedToken::I32ShrS => Instr::I32ShrS,
+        TypedToken::I32Eq => Instr::I32Eq,
+        TypedToken::I32Eqz => Instr::I32Eqz,
+        TypedToken::I32LtS => Instr::I32LtS,
+        TypedToken::I32GtS => Instr::I32GtS,
+        TypedToken::I64Add => Instr::I64Add,
+        TypedToken::I64Sub => Instr::I64Sub,
+        TypedToken::I64Mul => Instr::I64Mul,
+        TypedToken::I64And => Instr::I64And,
+        TypedToken::I64Or => Instr::I64Or,
+        TypedToken::I64Xor => Instr::I64Xor,
+        TypedToken::I64Eq => Instr::I64Eq,
+        TypedToken::I64LtS => Instr::I64LtS,
+        TypedToken::I64ExtendI32S => Instr::I64ExtendI32S,
+        TypedToken::I32WrapI64 => Instr::I32WrapI64,
+        TypedToken::F32ConvertI32S => Instr::F32ConvertI32S,
+        TypedToken::I32TruncF32S => Instr::I32TruncF32S,
+        TypedToken::F32Add => Instr::F32Add,
+        TypedToken::F32Sub => Instr::F32Sub,
+        TypedToken::F32Mul => Instr::F32Mul,
+        TypedToken::F32Div => Instr::F32Div,
+        TypedToken::F32Gt => Instr::F32Gt,
+        TypedToken::I32Load(offset) => Instr::I32Load { offset: *offset },
+        TypedToken::I32Store(offset) => Instr::I32Store { offset: *offset },
+        TypedToken::Select => Instr::Select,
+        TypedToken::Drop => Instr::Drop,
+        TypedToken::CallImport(index) => Instr::CallImport { index: *index },
+        TypedToken::Return
+        | TypedToken::End
+        | TypedToken::Else
+        | TypedToken::Block(_)
+        | TypedToken::Loop
+        | TypedToken::If(_) => return Err(TokenError::UnsupportedInstr("control-frame-marker")),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_control_flow_and_memory_rollouts_always_validate() {
+        let mut seed: u64 = 0x71DE_FA11_CAFE_1234;
+        let mut next_u64 = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let configs = [
+            TypedValConfig {
+                params: vec![ValType::I32, ValType::I64],
+                result: ValType::I32,
+                locals: vec![ValType::I32, ValType::F32],
+                memory_pages: Some(1),
+                imports: vec![ImportDecl {
+                    module: "std.bits".into(),
+                    name: "popcnt".into(),
+                    sig: FuncSig {
+                        params: vec![ValType::I32],
+                        results: vec![ValType::I32],
+                    },
+                }],
+                max_tokens: 28,
+                max_control_depth: 3,
+            },
+            TypedValConfig {
+                params: vec![ValType::F32, ValType::F32],
+                result: ValType::F32,
+                locals: vec![ValType::I32],
+                memory_pages: None,
+                imports: vec![],
+                max_tokens: 24,
+                max_control_depth: 2,
+            },
+        ];
+
+        for trial in 0..2_000 {
+            let cfg = configs[trial % configs.len()].clone();
+            let mut st = TypedStackMaskState::new(cfg.clone()).unwrap();
+            let mut toks = Vec::new();
+            while !st.is_finished() {
+                let mask = st.valid_mask();
+                let allowed: Vec<usize> = mask
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, ok)| ok.then_some(i))
+                    .collect();
+                assert!(
+                    !allowed.is_empty(),
+                    "empty mask on trial {trial} step {} stack {:?} depth {}",
+                    st.steps_taken(),
+                    st.stack(),
+                    st.control_depth()
+                );
+                let pick = allowed[(next_u64() as usize) % allowed.len()];
+                toks.push(pick);
+                st.step(pick).unwrap();
+            }
+            assert!(toks.len() <= cfg.max_tokens);
+            let m = decode_typed_tokens(cfg, &toks, "run").expect("typed decode validates");
+            validate_module(&m).unwrap();
+        }
+    }
+}

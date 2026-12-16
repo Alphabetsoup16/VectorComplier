@@ -1,0 +1,171 @@
+{
+  "pillar3_llm_constrained": {
+    "trials_per_suite": 60,
+    "i32_core_with_imports": {
+      "vocab_size_with_imports": 32,
+      "unconstrained_valid_rate": 0.0333,
+      "constrained_valid_rate": 1.0,
+      "rollouts_using_call_import": 18
+    },
+    "typed_wasm_loops_i64_memory": {
+      "vocab_size": 63,
+      "unconstrained_valid_rate": 0.0,
+      "constrained_valid_rate": 1.0,
+      "constrained_wasm_compile_rate": 1.0,
+      "rollouts_with_loop_i64_or_mem": 28
+    },
+    "elapsed_sec": 0.102
+  },
+  "pillar4_exedec": {
+    "total_tasks": 6,
+    "greedy_direct_solved": 0,
+    "exedec_solved": 1,
+    "tasks": [
+      {
+        "id": "exedec_01_sum_xor_mask",
+        "greedy_solved": false,
+        "exedec_solved": false,
+        "strategy": "unsolved",
+        "subgoals_used": 0,
+        "formal_equivalent": false
+      },
+      {
+        "id": "exedec_02_abs_diff_add",
+        "greedy_solved": false,
+        "exedec_solved": false,
+        "strategy": "unsolved",
+        "subgoals_used": 0,
+        "formal_equivalent": false
+      },
+      {
+        "id": "exedec_03_shift_xor_mask4",
+        "greedy_solved": false,
+        "exedec_solved": true,
+        "strategy": "exedec_trace_cegis",
+        "subgoals_used": 2,
+        "cegis_rounds": 1,
+        "composed_len": 10,
+        "formal_equivalent": true,
+        "decoded_names": [
+          "local_get_0",
+          "i32_const_4",
+          "i32_mul",
+          "local_get_1",
+          "i32_xor",
+          "local_get_0",
+          "i32_const_3",
+          "i32_and",
+          "i32_add",
+          "return"
+        ]
+      },
+      {
+        "id": "exedec_04_bilinear_mix",
+        "greedy_solved": false,
+        "exedec_solved": false,
+        "strategy": "unsolved",
+        "subgoals_used": 0,
+        "formal_equivalent": false
+      },
+      {
+        "id": "exedec_05_select_scaled",
+        "greedy_solved": false,
+        "exedec_solved": false,
+        "strategy": "unsolved",
+        "subgoals_used": 0,
+        "formal_equivalent": false
+      },
+      {
+        "id": "exedec_06_poly_chain",
+        "greedy_solved": false,
+        "exedec_solved": false,
+        "strategy": "unsolved",
+        "subgoals_used": 0,
+        "formal_equivalent": false
+      }
+    ],
+    "elapsed_sec": 11.982
+  },
+  "pillar4_grpo_ppo": {
+    "encoder_frozen": true,
+    "ppo_clip_range": [
+      0.9,
+      1.1
+    ],
+    "kl_beta": 0.35,
+    "lr": 1.5e-05,
+    "grad_clip_norm": 0.5,
+    "updates_applied": 13,
+    "pre_val": {
+      "split": "val",
+      "programs": 659,
+      "validate_rate": 1.0,
+      "avg_execute_rate": 0.6259,
+      "exact_programs": 146,
+      "exact_match_rate": 0.2215
+    },
+    "post_val": {
+      "split": "val",
+      "programs": 659,
+      "validate_rate": 1.0,
+      "avg_execute_rate": 0.6116,
+      "exact_programs": 140,
+      "exact_match_rate": 0.2124
+    },
+    "pre_test": {
+      "split": "test",
+      "programs": 1260,
+      "validate_rate": 1.0,
+      "avg_execute_rate": 0.6263,
+      "exact_programs": 256,
+      "exact_match_rate": 0.2032
+    },
+    "post_test": {
+      "split": "test",
+      "programs": 1260,
+      "validate_rate": 1.0,
+      "avg_execute_rate": 0.6213,
+      "exact_programs": 251,
+      "exact_match_rate": 0.1992
+    },
+    "promoted": false,
+    "history_tail": [
+      {
+        "iter": 13.0,
+        "mean_reward": 1.0993,
+        "loss": 0.04703,
+        "kl": 0.00747,
+        "rollouts": 20.0
+      },
+      {
+        "iter": 14.0,
+        "mean_reward": 1.3724,
+        "loss": 0.02785,
+        "kl": 0.00891,
+        "rollouts": 8.0
+      },
+      {
+        "iter": 16.0,
+        "mean_reward": 1.3759,
+        "loss": 0.11448,
+        "kl": 0.01255,
+        "rollouts": 8.0
+      },
+      {
+        "iter": 17.0,
+        "mean_reward": 1.0694,
+        "loss": 0.06881,
+        "kl": 0.01635,
+        "rollouts": 24.0
+      },
+      {
+        "iter": 19.0,
+        "mean_reward": 1.387,
+        "loss": 0.02061,
+        "kl": 0.02653,
+        "rollouts": 4.0
+      }
+    ],
+    "elapsed_sec": 18.995
+  }
+}

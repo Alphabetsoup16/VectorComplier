@@ -24,6 +24,7 @@ fn repo_root() -> PathBuf {
 #[test]
 fn cli_and_mcp_catalog_stay_in_strict_sync() {
     let tools = tool_catalog();
+    assert_eq!(tools.len(), 8);
     assert_eq!(tools.len(), CLI_SUBCOMMANDS.len());
     for (idx, tool) in tools.iter().enumerate() {
         assert!(
@@ -112,7 +113,7 @@ fn mcp_stdio_lifecycle_tools_resources_prompts_and_cli_parity() {
         &mut stdout,
         json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/list" }),
     );
-    assert_eq!(tlist["result"]["tools"].as_array().unwrap().len(), 6);
+    assert_eq!(tlist["result"]["tools"].as_array().unwrap().len(), 8);
 
     // 4. resources/list & resources/read
     let rlist = send_rpc(
@@ -261,6 +262,163 @@ fn mcp_stdio_lifecycle_tools_resources_prompts_and_cli_parity() {
     assert_eq!(run["result"]["isError"], false);
     assert_eq!(run["result"]["structuredContent"]["result_i32"], 8);
 
+    // 7b. manifold_run with trace + memory/superopt/mask/link mine checks
+    let run_tr = send_rpc(
+        &mut stdin,
+        &mut stdout,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 110,
+            "method": "tools/call",
+            "params": {
+                "name": "manifold_run",
+                "arguments": {
+                    "ir": mcp_sc["module"].clone(),
+                    "args": [15, 240],
+                    "link_builtin": true,
+                    "trace": true
+                }
+            }
+        }),
+    );
+    assert_eq!(run_tr["result"]["isError"], false);
+    assert!(!run_tr["result"]["structuredContent"]["trace"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+
+    // 7c. manifold_superopt on bloated Wasm + Z3 proof + CLI parity
+    let bloated_wasm_path = std::env::temp_dir().join("manifold_sync_bloated.wasm");
+    let bloated_mod = vc_ir::Module {
+        program_ir_version: vc_ir::PROGRAM_IR_VERSION,
+        export_name: "run".into(),
+        imports: vec![],
+        memory_pages: None,
+        func: vc_ir::Func {
+            sig: vc_ir::FuncSig {
+                params: vec![vc_ir::ValType::I32, vc_ir::ValType::I32],
+                results: vec![vc_ir::ValType::I32],
+            },
+            locals: vec![],
+            body: vec![
+                vc_ir::Instr::LocalGet { index: 0 },
+                vc_ir::Instr::LocalGet { index: 1 },
+                vc_ir::Instr::I32Or,
+                vc_ir::Instr::LocalGet { index: 0 },
+                vc_ir::Instr::LocalGet { index: 1 },
+                vc_ir::Instr::I32And,
+                vc_ir::Instr::I32Add,
+                vc_ir::Instr::Return,
+            ],
+        },
+    };
+    let bloated_wasm = vc_lower_wasm::lower_module(&bloated_mod).expect("lower bloated wasm");
+    std::fs::write(&bloated_wasm_path, &bloated_wasm).expect("write temp wasm");
+
+    let sup_mcp = send_rpc(
+        &mut stdin,
+        &mut stdout,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 111,
+            "method": "tools/call",
+            "params": {
+                "name": "manifold_superopt",
+                "arguments": {
+                    "wasm_path": bloated_wasm_path.to_string_lossy(),
+                    "args": [11, 31],
+                    "prove": true
+                }
+            }
+        }),
+    );
+    assert_eq!(sup_mcp["result"]["isError"], false);
+    let sup_sc = &sup_mcp["result"]["structuredContent"];
+    assert_eq!(sup_sc["lifted_from_wasm"], true);
+    assert!(sup_sc["opt_instrs"].as_u64().unwrap() < sup_sc["orig_instrs"].as_u64().unwrap());
+    assert_eq!(sup_sc["formal_equivalent"], true);
+
+    let sup_cli_out = Command::new(manifold_bin())
+        .args([
+            "--json",
+            "superopt",
+            "--wasm",
+            &bloated_wasm_path.to_string_lossy(),
+            "--args",
+            "11,31",
+        ])
+        .current_dir(&root)
+        .output()
+        .expect("run manifold superopt");
+    assert!(sup_cli_out.status.success());
+    let sup_cli_sc: Value =
+        serde_json::from_slice(&sup_cli_out.stdout).expect("parse superopt cli");
+    assert_eq!(&sup_cli_sc, sup_sc);
+    let _ = std::fs::remove_file(&bloated_wasm_path);
+
+    // 7d. manifold_mask parity (typed_wasm + i32_core)
+    let mask_mcp = send_rpc(
+        &mut stdin,
+        &mut stdout,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 112,
+            "method": "tools/call",
+            "params": {
+                "name": "manifold_mask",
+                "arguments": {
+                    "mode": "typed_wasm",
+                    "num_params": 2,
+                    "allow_memory": true,
+                    "prefix_tokens": []
+                }
+            }
+        }),
+    );
+    assert_eq!(mask_mcp["result"]["isError"], false);
+    let mask_cli_out = Command::new(manifold_bin())
+        .args([
+            "--json",
+            "mask",
+            "--mode",
+            "typed-wasm",
+            "--num-params",
+            "2",
+            "--allow-memory",
+        ])
+        .current_dir(&root)
+        .output()
+        .expect("run manifold mask");
+    assert!(mask_cli_out.status.success());
+    let mask_cli_sc: Value = serde_json::from_slice(&mask_cli_out.stdout).expect("parse mask cli");
+    assert_eq!(mask_cli_sc, mask_mcp["result"]["structuredContent"]);
+
+    // 7e. manifold_link action=mine across two shared add fixtures
+    let mine_mcp = send_rpc(
+        &mut stdin,
+        &mut stdout,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 113,
+            "method": "tools/call",
+            "params": {
+                "name": "manifold_link",
+                "arguments": {
+                    "action": "mine",
+                    "ir_paths": [
+                        "benchmarks/programs/add.vcir",
+                        "benchmarks/programs/add.vcir"
+                    ]
+                }
+            }
+        }),
+    );
+    assert_eq!(mine_mcp["result"]["isError"], false);
+    assert!(!mine_mcp["result"]["structuredContent"]["mined"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+
     // 8. Reject unexpected parameter with actionable `isError: true` recovery message
     let bad = send_rpc(
         &mut stdin,
@@ -282,5 +440,58 @@ fn mcp_stdio_lifecycle_tools_resources_prompts_and_cli_parity() {
 
     drop(stdin);
     let status = child.wait().expect("wait manifold mcp");
+    assert!(status.success());
+}
+
+#[test]
+fn manifold_mask_server_ndjson_valid_rollout() {
+    let root = repo_root();
+    let mut child = Command::new(manifold_bin())
+        .arg("mask-server")
+        .current_dir(&root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn manifold mask-server");
+
+    let mut stdin = child.stdin.take().expect("stdin");
+    let mut stdout = BufReader::new(child.stdout.take().expect("stdout"));
+
+    let vocab = send_rpc(
+        &mut stdin,
+        &mut stdout,
+        json!({ "op": "vocab", "mode": "i32_core", "num_params": 2 }),
+    );
+    assert_eq!(vocab["ok"], true);
+    assert_eq!(vocab["vocab_size"], vc_ir::tokens::VOCAB_SIZE);
+
+    // Deterministic rollout picking the first allowed token step by step until Return
+    let mut prefix: Vec<usize> = Vec::new();
+    for _ in 0..16 {
+        let resp = send_rpc(
+            &mut stdin,
+            &mut stdout,
+            json!({
+                "op": "mask",
+                "mode": "i32_core",
+                "num_params": 2,
+                "max_body_tokens": 8,
+                "prefix_tokens": prefix,
+                "decode": true
+            }),
+        );
+        assert_eq!(resp["ok"], true);
+        if resp["finished"] == true {
+            assert!(resp["module"].is_object());
+            break;
+        }
+        let valid = resp["valid_token_ids"].as_array().unwrap();
+        assert!(!valid.is_empty());
+        prefix.push(valid[0].as_u64().unwrap() as usize);
+    }
+
+    drop(stdin);
+    let status = child.wait().expect("wait mask-server");
     assert!(status.success());
 }

@@ -78,6 +78,7 @@ mod tests {
             program_ir_version: PROGRAM_IR_VERSION,
             export_name: "run".into(),
             imports: vec![],
+            memory_pages: None,
             func: Func {
                 sig: FuncSig {
                     params: vec![ValType::I32, ValType::I32],

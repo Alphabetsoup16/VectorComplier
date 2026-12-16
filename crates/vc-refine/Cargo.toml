@@ -18,3 +18,4 @@ vc-verify = { path = "../vc-verify" }
 
 [dev-dependencies]
 serde_json = { workspace = true }
+vc-smt = { path = "../vc-smt" }

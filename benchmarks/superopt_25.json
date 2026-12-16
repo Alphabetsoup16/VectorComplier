@@ -1,0 +1,581 @@
+{
+  "benchmark": "superopt_25",
+  "description": "25 bloated Hacker's Delight & Wasm peephole optimization tasks (including CallImport glue) verified by Z3 QF_BV/QF_UFBV equivalence.",
+  "problems": [
+    {
+      "id": "hd_01_half_adder",
+      "description": "(a ^ b) + ((a & b) << 1) -> a + b",
+      "module": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": { "params": ["i32", "i32"], "results": ["i32"] },
+          "locals": [],
+          "body": [
+            { "op": "local_get", "index": 0 },
+            { "op": "local_get", "index": 1 },
+            { "op": "i32_xor" },
+            { "op": "local_get", "index": 0 },
+            { "op": "local_get", "index": 1 },
+            { "op": "i32_and" },
+            { "op": "i32_const", "value": 1 },
+            { "op": "i32_shl" },
+            { "op": "i32_add" },
+            { "op": "return" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "hd_02_or_and_add",
+      "description": "(a | b) + (a & b) -> a + b",
+      "module": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": { "params": ["i32", "i32"], "results": ["i32"] },
+          "locals": [],
+          "body": [
+            { "op": "local_get", "index": 0 },
+            { "op": "local_get", "index": 1 },
+            { "op": "i32_or" },
+            { "op": "local_get", "index": 0 },
+            { "op": "local_get", "index": 1 },
+            { "op": "i32_and" },
+            { "op": "i32_add" },
+            { "op": "return" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "hd_03_or_and_sub_xor",
+      "description": "(a | b) - (a & b) -> a ^ b",
+      "module": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": { "params": ["i32", "i32"], "results": ["i32"] },
+          "locals": [],
+          "body": [
+            { "op": "local_get", "index": 0 },
+            { "op": "local_get", "index": 1 },
+            { "op": "i32_or" },
+            { "op": "local_get", "index": 0 },
+            { "op": "local_get", "index": 1 },
+            { "op": "i32_and" },
+            { "op": "i32_sub" },
+            { "op": "return" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "hd_04_or_and_xor_equiv",
+      "description": "(a | b) ^ (a & b) -> a ^ b",
+      "module": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": { "params": ["i32", "i32"], "results": ["i32"] },
+          "locals": [],
+          "body": [
+            { "op": "local_get", "index": 0 },
+            { "op": "local_get", "index": 1 },
+            { "op": "i32_or" },
+            { "op": "local_get", "index": 0 },
+            { "op": "local_get", "index": 1 },
+            { "op": "i32_and" },
+            { "op": "i32_xor" },
+            { "op": "return" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "hd_05_mask_partition_add",
+      "description": "(a & b) + (a & ~b) -> a",
+      "module": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": { "params": ["i32", "i32"], "results": ["i32"] },
+          "locals": [],
+          "body": [
+            { "op": "local_get", "index": 0 },
+            { "op": "local_get", "index": 1 },
+            { "op": "i32_and" },
+            { "op": "local_get", "index": 0 },
+            { "op": "local_get", "index": 1 },
+            { "op": "i32_const", "value": -1 },
+            { "op": "i32_xor" },
+            { "op": "i32_and" },
+            { "op": "i32_add" },
+            { "op": "return" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "hd_06_mask_partition_or",
+      "description": "(a & b) | (a & ~b) -> a",
+      "module": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": { "params": ["i32", "i32"], "results": ["i32"] },
+          "locals": [],
+          "body": [
+            { "op": "local_get", "index": 0 },
+            { "op": "local_get", "index": 1 },
+            { "op": "i32_and" },
+            { "op": "local_get", "index": 0 },
+            { "op": "local_get", "index": 1 },
+            { "op": "i32_const", "value": -1 },
+            { "op": "i32_xor" },
+            { "op": "i32_and" },
+            { "op": "i32_or" },
+            { "op": "return" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "hd_07_twos_complement_not_add",
+      "description": "(~a) + 1 -> 0 - a",
+      "module": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": { "params": ["i32"], "results": ["i32"] },
+          "locals": [],
+          "body": [
+            { "op": "local_get", "index": 0 },
+            { "op": "i32_const", "value": -1 },
+            { "op": "i32_xor" },
+            { "op": "i32_const", "value": 1 },
+            { "op": "i32_add" },
+            { "op": "return" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "hd_08_add_not_sub",
+      "description": "a + (~b + 1) -> a - b",
+      "module": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": { "params": ["i32", "i32"], "results": ["i32"] },
+          "locals": [],
+          "body": [
+            { "op": "local_get", "index": 0 },
+            { "op": "local_get", "index": 1 },
+            { "op": "i32_const", "value": -1 },
+            { "op": "i32_xor" },
+            { "op": "i32_const", "value": 1 },
+            { "op": "i32_add" },
+            { "op": "i32_add" },
+            { "op": "return" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "hd_09_not_twos_compl_dec",
+      "description": "~(0 - a) -> a - 1",
+      "module": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": { "params": ["i32"], "results": ["i32"] },
+          "locals": [],
+          "body": [
+            { "op": "i32_const", "value": 0 },
+            { "op": "local_get", "index": 0 },
+            { "op": "i32_sub" },
+            { "op": "i32_const", "value": -1 },
+            { "op": "i32_xor" },
+            { "op": "return" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "hd_10_or_and_compl_absorb",
+      "description": "a | (~a & b) -> a | b",
+      "module": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": { "params": ["i32", "i32"], "results": ["i32"] },
+          "locals": [],
+          "body": [
+            { "op": "local_get", "index": 0 },
+            { "op": "local_get", "index": 0 },
+            { "op": "i32_const", "value": -1 },
+            { "op": "i32_xor" },
+            { "op": "local_get", "index": 1 },
+            { "op": "i32_and" },
+            { "op": "i32_or" },
+            { "op": "return" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "hd_11_and_or_compl_absorb",
+      "description": "a & (~a | b) -> a & b",
+      "module": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": { "params": ["i32", "i32"], "results": ["i32"] },
+          "locals": [],
+          "body": [
+            { "op": "local_get", "index": 0 },
+            { "op": "local_get", "index": 0 },
+            { "op": "i32_const", "value": -1 },
+            { "op": "i32_xor" },
+            { "op": "local_get", "index": 1 },
+            { "op": "i32_or" },
+            { "op": "i32_and" },
+            { "op": "return" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "hd_12_and_compl_zero",
+      "description": "a & ~a + b -> b",
+      "module": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": { "params": ["i32", "i32"], "results": ["i32"] },
+          "locals": [],
+          "body": [
+            { "op": "local_get", "index": 0 },
+            { "op": "local_get", "index": 0 },
+            { "op": "i32_const", "value": -1 },
+            { "op": "i32_xor" },
+            { "op": "i32_and" },
+            { "op": "local_get", "index": 1 },
+            { "op": "i32_add" },
+            { "op": "return" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "hd_13_or_compl_ones",
+      "description": "(a | ~a) & b -> b",
+      "module": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": { "params": ["i32", "i32"], "results": ["i32"] },
+          "locals": [],
+          "body": [
+            { "op": "local_get", "index": 0 },
+            { "op": "local_get", "index": 0 },
+            { "op": "i32_const", "value": -1 },
+            { "op": "i32_xor" },
+            { "op": "i32_or" },
+            { "op": "local_get", "index": 1 },
+            { "op": "i32_and" },
+            { "op": "return" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "hd_14_neg_sub_flip",
+      "description": "0 - (a - b) -> b - a",
+      "module": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": { "params": ["i32", "i32"], "results": ["i32"] },
+          "locals": [],
+          "body": [
+            { "op": "i32_const", "value": 0 },
+            { "op": "local_get", "index": 0 },
+            { "op": "local_get", "index": 1 },
+            { "op": "i32_sub" },
+            { "op": "i32_sub" },
+            { "op": "return" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "hd_15_double_neg_cancel",
+      "description": "0 - (0 - a) -> a",
+      "module": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": { "params": ["i32"], "results": ["i32"] },
+          "locals": [],
+          "body": [
+            { "op": "i32_const", "value": 0 },
+            { "op": "i32_const", "value": 0 },
+            { "op": "local_get", "index": 0 },
+            { "op": "i32_sub" },
+            { "op": "i32_sub" },
+            { "op": "return" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "hd_16_xor_cancel",
+      "description": "(a ^ b) ^ b -> a",
+      "module": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": { "params": ["i32", "i32"], "results": ["i32"] },
+          "locals": [],
+          "body": [
+            { "op": "local_get", "index": 0 },
+            { "op": "local_get", "index": 1 },
+            { "op": "i32_xor" },
+            { "op": "local_get", "index": 1 },
+            { "op": "i32_xor" },
+            { "op": "return" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "hd_17_sub_add_cancel",
+      "description": "((a + b) - b) + (c & (c | a)) -> a + c",
+      "module": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": { "params": ["i32", "i32", "i32"], "results": ["i32"] },
+          "locals": [],
+          "body": [
+            { "op": "local_get", "index": 0 },
+            { "op": "local_get", "index": 1 },
+            { "op": "i32_add" },
+            { "op": "local_get", "index": 1 },
+            { "op": "i32_sub" },
+            { "op": "local_get", "index": 2 },
+            { "op": "local_get", "index": 2 },
+            { "op": "local_get", "index": 0 },
+            { "op": "i32_or" },
+            { "op": "i32_and" },
+            { "op": "i32_add" },
+            { "op": "return" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "hd_18_add_inv_zero",
+      "description": "b + (a + (0 - a)) -> b",
+      "module": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": { "params": ["i32", "i32"], "results": ["i32"] },
+          "locals": [],
+          "body": [
+            { "op": "local_get", "index": 1 },
+            { "op": "local_get", "index": 0 },
+            { "op": "i32_const", "value": 0 },
+            { "op": "local_get", "index": 0 },
+            { "op": "i32_sub" },
+            { "op": "i32_add" },
+            { "op": "i32_add" },
+            { "op": "return" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "hd_19_mul_strength_red",
+      "description": "(a * 8) * 1 + (b * 0) -> a << 3",
+      "module": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": { "params": ["i32", "i32"], "results": ["i32"] },
+          "locals": [],
+          "body": [
+            { "op": "local_get", "index": 0 },
+            { "op": "i32_const", "value": 8 },
+            { "op": "i32_mul" },
+            { "op": "i32_const", "value": 1 },
+            { "op": "i32_mul" },
+            { "op": "local_get", "index": 1 },
+            { "op": "i32_const", "value": 0 },
+            { "op": "i32_mul" },
+            { "op": "i32_add" },
+            { "op": "return" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "hd_20_mul_neg_one",
+      "description": "a + (b * -1) -> a - b",
+      "module": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": { "params": ["i32", "i32"], "results": ["i32"] },
+          "locals": [],
+          "body": [
+            { "op": "local_get", "index": 0 },
+            { "op": "local_get", "index": 1 },
+            { "op": "i32_const", "value": -1 },
+            { "op": "i32_mul" },
+            { "op": "i32_add" },
+            { "op": "return" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "hd_21_eqz_dbl_lt",
+      "description": "eqz(eqz(a < b)) -> a < b",
+      "module": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": { "params": ["i32", "i32"], "results": ["i32"] },
+          "locals": [],
+          "body": [
+            { "op": "local_get", "index": 0 },
+            { "op": "local_get", "index": 1 },
+            { "op": "i32_lt_s" },
+            { "op": "i32_eqz" },
+            { "op": "i32_eqz" },
+            { "op": "return" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "hd_22_select_eqz_flip",
+      "description": "select(a, b, eqz(c)) + (a ^ a) -> select(b, a, c)",
+      "module": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": { "params": ["i32", "i32", "i32"], "results": ["i32"] },
+          "locals": [],
+          "body": [
+            { "op": "local_get", "index": 0 },
+            { "op": "local_get", "index": 1 },
+            { "op": "local_get", "index": 2 },
+            { "op": "i32_eqz" },
+            { "op": "select" },
+            { "op": "local_get", "index": 0 },
+            { "op": "local_get", "index": 0 },
+            { "op": "i32_xor" },
+            { "op": "i32_add" },
+            { "op": "return" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "hd_23_select_same",
+      "description": "select(a, a, (b < c)) | (a & a) -> a",
+      "module": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": { "params": ["i32", "i32", "i32"], "results": ["i32"] },
+          "locals": [],
+          "body": [
+            { "op": "local_get", "index": 0 },
+            { "op": "local_get", "index": 0 },
+            { "op": "local_get", "index": 1 },
+            { "op": "local_get", "index": 2 },
+            { "op": "i32_lt_s" },
+            { "op": "select" },
+            { "op": "local_get", "index": 0 },
+            { "op": "local_get", "index": 0 },
+            { "op": "i32_and" },
+            { "op": "i32_or" },
+            { "op": "return" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "hd_24_dead_drop_and_shift",
+      "description": "Dead dropped expression + ((a << 0) >> 0) + (0 << b) -> a",
+      "module": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": { "params": ["i32", "i32"], "results": ["i32"] },
+          "locals": [],
+          "body": [
+            { "op": "local_get", "index": 1 },
+            { "op": "i32_const", "value": 7 },
+            { "op": "i32_add" },
+            { "op": "drop" },
+            { "op": "local_get", "index": 0 },
+            { "op": "i32_const", "value": 0 },
+            { "op": "i32_shl" },
+            { "op": "i32_const", "value": 0 },
+            { "op": "i32_shr_s" },
+            { "op": "i32_const", "value": 0 },
+            { "op": "local_get", "index": 1 },
+            { "op": "i32_shl" },
+            { "op": "i32_add" },
+            { "op": "return" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "hd_25_import_glue_popcnt",
+      "description": "popcnt((p0 & p1) | (p0 & ~p1)) ^ (popcnt(p0) - popcnt(p0)) -> popcnt(p0)",
+      "module": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [
+          {
+            "module": "std.bits",
+            "name": "popcnt",
+            "sig": { "params": ["i32"], "results": ["i32"] }
+          }
+        ],
+        "func": {
+          "sig": { "params": ["i32", "i32"], "results": ["i32"] },
+          "locals": [],
+          "body": [
+            { "op": "local_get", "index": 0 },
+            { "op": "local_get", "index": 1 },
+            { "op": "i32_and" },
+            { "op": "local_get", "index": 0 },
+            { "op": "local_get", "index": 1 },
+            { "op": "i32_const", "value": -1 },
+            { "op": "i32_xor" },
+            { "op": "i32_and" },
+            { "op": "i32_or" },
+            { "op": "call_import", "index": 0 },
+            { "op": "local_get", "index": 0 },
+            { "op": "call_import", "index": 0 },
+            { "op": "local_get", "index": 0 },
+            { "op": "call_import", "index": 0 },
+            { "op": "i32_sub" },
+            { "op": "i32_xor" },
+            { "op": "return" }
+          ]
+        }
+      }
+    }
+  ]
+}
