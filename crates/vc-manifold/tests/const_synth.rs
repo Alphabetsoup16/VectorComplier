@@ -99,3 +99,45 @@ fn v2_checkpoints_load_and_decode_valid_modules() {
         vc_ir::validate_module(&m).expect("smc particle validates");
     }
 }
+
+#[test]
+fn manifold_latent_refine_optimizes_z_and_proves_equivalence() {
+    let eng = ManifoldEngine::new(ManifoldConfig::default());
+    let ref_mod = json!({
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+            "sig": {"params": ["i32", "i32"], "results": ["i32"]},
+            "locals": [],
+            "body": [
+                {"op": "local_get", "index": 0},
+                {"op": "local_get", "index": 1},
+                {"op": "i32_add"},
+                {"op": "return"}
+            ]
+        }
+    });
+    let res = eng
+        .execute(
+            "manifold_latent_refine",
+            json!({
+                "io": "1,2->3; 40,2->42; -5,5->0; -7,12->5",
+                "reference_module": ref_mod,
+                "solver": "auto",
+                "pop_size": 32,
+                "max_iters": 15,
+                "smc_particles": 16
+            }),
+        )
+        .expect("latent_refine add");
+    assert_eq!(res.structured["ok"], true);
+    assert_eq!(res.structured["solved"], true);
+    assert_eq!(res.structured["formal_equivalent"], true);
+    assert_eq!(
+        res.structured["z_best"]
+            .as_array()
+            .expect("z_best array")
+            .len(),
+        256
+    );
+}

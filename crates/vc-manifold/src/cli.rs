@@ -272,6 +272,29 @@ pub enum ManifoldCommand {
         #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
         decode: bool,
     },
+    /// Optimize directly in continuous latent vector space z in R^256 (CEM + `SpecEncoderV2`).
+    LatentRefine {
+        #[arg(long, allow_hyphen_values = true)]
+        io: String,
+        #[arg(long = "init-z", value_delimiter = ',')]
+        init_z: Option<Vec<f32>>,
+        #[arg(long, default_value_t = 0.75)]
+        sigma: f32,
+        #[arg(long, default_value_t = 48)]
+        pop_size: usize,
+        #[arg(long, default_value_t = 25)]
+        max_iters: usize,
+        #[arg(long, default_value_t = 16)]
+        smc_particles: usize,
+        #[arg(long, default_value_t = 0)]
+        seed: u64,
+        #[arg(long = "ref-ir")]
+        ref_ir: Option<PathBuf>,
+        #[arg(long, value_enum, default_value_t = SolverArg::Auto)]
+        solver: SolverArg,
+        #[arg(long, value_enum)]
+        decompile: Option<LangArg>,
+    },
     /// Run a persistent NDJSON constrained logit-mask oracle over stdio (`stdin` -> `stdout`).
     MaskServer,
     /// Run the Model Context Protocol (MCP) stdio JSON-RPC 2.0 server (`stdin` -> `stdout`).
@@ -557,6 +580,36 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> (&'static str, Value) {
             m.insert("prefix_tokens".into(), json!(prefix_tokens));
             m.insert("decode".into(), Value::Bool(decode));
             ("manifold_mask", Value::Object(m))
+        }
+        ManifoldCommand::LatentRefine {
+            io,
+            init_z,
+            sigma,
+            pop_size,
+            max_iters,
+            smc_particles,
+            seed,
+            ref_ir,
+            solver,
+            decompile,
+        } => {
+            m.insert("io".into(), Value::String(io));
+            if let Some(z) = init_z {
+                m.insert("init_z".into(), json!(z));
+            }
+            m.insert("sigma".into(), json!(sigma));
+            m.insert("pop_size".into(), json!(pop_size));
+            m.insert("max_iters".into(), json!(max_iters));
+            m.insert("smc_particles".into(), json!(smc_particles));
+            m.insert("seed".into(), json!(seed));
+            if let Some(p) = ref_ir {
+                m.insert("ref_ir_path".into(), Value::String(path_str(&p)));
+            }
+            m.insert("solver".into(), Value::String(solver.as_str().into()));
+            if let Some(l) = decompile {
+                m.insert("decompile".into(), Value::String(l.as_str().into()));
+            }
+            ("manifold_latent_refine", Value::Object(m))
         }
         ManifoldCommand::MaskServer | ManifoldCommand::Mcp | ManifoldCommand::Tools => {
             unreachable!()

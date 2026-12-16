@@ -25,7 +25,7 @@ fn repo_root() -> PathBuf {
 #[test]
 fn cli_and_mcp_catalog_stay_in_strict_sync() {
     let tools = tool_catalog();
-    assert_eq!(tools.len(), 8);
+    assert_eq!(tools.len(), 9);
     assert_eq!(tools.len(), CLI_SUBCOMMANDS.len());
     for (idx, tool) in tools.iter().enumerate() {
         assert!(
@@ -114,7 +114,7 @@ fn mcp_stdio_lifecycle_tools_resources_prompts_and_cli_parity() {
         &mut stdout,
         json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/list" }),
     );
-    assert_eq!(tlist["result"]["tools"].as_array().unwrap().len(), 8);
+    assert_eq!(tlist["result"]["tools"].as_array().unwrap().len(), 9);
 
     // 4. resources/list & resources/read
     let rlist = send_rpc(

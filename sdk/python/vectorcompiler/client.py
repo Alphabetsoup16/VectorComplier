@@ -329,3 +329,40 @@ class ManifoldClient:
                 f"valid_next={res.get('valid_token_names')})"
             )
         return cast(dict[str, Any], res["module"])
+
+    def latent_refine(
+        self,
+        io_or_cases: str | list[dict[str, Any]],
+        *,
+        init_z: list[float] | None = None,
+        sigma: float = 0.75,
+        pop_size: int = 48,
+        max_iters: int = 25,
+        smc_particles: int = 16,
+        seed: int = 0,
+        reference_module: dict[str, Any] | None = None,
+        solver: str = "auto",
+        decompile: str | None = None,
+        **extra: Any,
+    ) -> dict[str, Any]:
+        """Optimize directly in continuous R^256 latent space using CMA/CEM + StackMask + egg."""
+        args: dict[str, Any] = {
+            "sigma": sigma,
+            "pop_size": pop_size,
+            "max_iters": max_iters,
+            "smc_particles": smc_particles,
+            "seed": seed,
+            "solver": solver,
+            **extra,
+        }
+        if isinstance(io_or_cases, str):
+            args["io"] = io_or_cases
+        else:
+            args["cases"] = io_or_cases
+        if init_z is not None:
+            args["init_z"] = init_z
+        if reference_module is not None:
+            args["reference_module"] = reference_module
+        if decompile is not None:
+            args["decompile"] = decompile
+        return self.call_tool("manifold_latent_refine", args)

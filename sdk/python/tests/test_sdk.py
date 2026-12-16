@@ -11,7 +11,7 @@ class VectorCompilerSdkTest(unittest.TestCase):
     def test_mcp_synth_optimize_prove_decompile_and_schema(self) -> None:
         with ManifoldClient() as mc:
             tools = {t["name"] for t in mc.list_tools()}
-            self.assertEqual(len(tools), 8)
+            self.assertEqual(len(tools), 9)
             schema = mc.vcir_json_schema()
             self.assertEqual(schema["title"], "Program IR v2")
 
@@ -57,6 +57,10 @@ class VectorCompilerSdkTest(unittest.TestCase):
             )
             self.assertEqual(res64["result_scalar"]["type"], "i64")
             self.assertEqual(res64["result_scalar"]["value"], 999_999_999_958)
+
+            lr = mc.latent_refine("1,2->3; 40,2->42; -5,5->0", pop_size=24, max_iters=10)
+            self.assertTrue(lr["ok"])
+            self.assertEqual(len(lr["z_best"]), 256)
 
     def test_mask_oracle_typed_wasm_and_logit_helper(self) -> None:
         with MaskOracle(mode="typed_wasm", num_params=2, max_body_tokens=16) as oracle:

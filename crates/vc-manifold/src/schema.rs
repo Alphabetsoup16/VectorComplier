@@ -8,7 +8,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 /// Subcommands corresponding 1:1 with [`tool_catalog()`] (verified by integration tests).
-pub const CLI_SUBCOMMANDS: [&str; 8] = [
+pub const CLI_SUBCOMMANDS: [&str; 9] = [
     "synth",
     "optimize",
     "prove-equiv",
@@ -17,6 +17,7 @@ pub const CLI_SUBCOMMANDS: [&str; 8] = [
     "link",
     "superopt",
     "mask",
+    "latent-refine",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -460,6 +461,78 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "mask": { "type": "array", "items": { "type": "boolean" } },
                     "json_schema": { "type": ["object", "null"] },
                     "module": { "type": ["object", "null"] }
+                }
+            }),
+            annotations: ToolAnnotations {
+                read_only_hint: true,
+                destructive_hint: false,
+                idempotent_hint: true,
+                open_world_hint: false,
+            },
+        },
+        ToolDef {
+            name: "manifold_latent_refine",
+            cli_subcommand: "latent-refine",
+            title: "Continuous Latent-Space Refinement",
+            description: "Refine directly in continuous latent vector space z in R^256 (CMA/CEM evolutionary search \
+                          around SpecEncoderV2(io) or explicit `init_z`), decode through StackMaskState, canonicalize \
+                          with egg, verify in Wasmtime, and optionally prove equivalence via Z3.",
+            input_schema: json!({
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "io": {
+                        "type": "string",
+                        "description": "Inline I/O examples, e.g. \"1,2->3; 40,2->42\". Provide `io` or `cases`."
+                    },
+                    "cases": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": ["args", "expect_i32"],
+                            "properties": {
+                                "args": { "type": "array", "items": { "type": "integer" } },
+                                "expect_i32": { "type": "integer" }
+                            }
+                        }
+                    },
+                    "init_z": {
+                        "type": "array",
+                        "items": { "type": "number" },
+                        "minItems": 256,
+                        "maxItems": 256,
+                        "description": "Optional starting 256-d latent vector (defaults to SpecEncoderV2 encoding)."
+                    },
+                    "sigma": { "type": "number", "minimum": 0.05, "maximum": 2.5, "default": 0.75 },
+                    "pop_size": { "type": "integer", "minimum": 8, "maximum": 256, "default": 48 },
+                    "max_iters": { "type": "integer", "minimum": 1, "maximum": 100, "default": 25 },
+                    "smc_particles": { "type": "integer", "minimum": 0, "maximum": 128, "default": 16 },
+                    "seed": { "type": "integer", "minimum": 0, "default": 0 },
+                    "reference_module": { "type": "object", "description": "Optional reference Program IR v2 module for SMT equivalence proof." },
+                    "ref_ir": { "type": "object" },
+                    "ref_ir_path": { "type": "string" },
+                    "solver": { "type": "string", "enum": ["auto", "z3", "bitwuzla", "fuzz"], "default": "auto" },
+                    "decompile": { "type": "string", "enum": ["expr", "rust", "python", "c"] }
+                }
+            }),
+            output_schema: json!({
+                "type": "object",
+                "required": ["ok", "solved", "z_init_norm", "z_best", "z_delta_l2", "cases_passed", "cases_total", "evaluations", "wasm_bytes", "module"],
+                "properties": {
+                    "ok": { "type": "boolean" },
+                    "solved": { "type": "boolean" },
+                    "z_init_norm": { "type": "number" },
+                    "z_best": { "type": "array", "items": { "type": "number" } },
+                    "z_delta_l2": { "type": "number" },
+                    "cases_passed": { "type": "integer" },
+                    "cases_total": { "type": "integer" },
+                    "evaluations": { "type": "integer" },
+                    "wasm_bytes": { "type": "integer" },
+                    "formal_equivalent": { "type": ["boolean", "null"] },
+                    "solver": { "type": ["string", "null"] },
+                    "decompiled": { "type": ["string", "null"] },
+                    "module": { "type": "object" }
                 }
             }),
             annotations: ToolAnnotations {

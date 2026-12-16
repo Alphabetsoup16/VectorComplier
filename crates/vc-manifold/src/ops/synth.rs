@@ -555,4 +555,181 @@ impl ManifoldEngine {
             structured,
         })
     }
+
+    pub(crate) fn op_latent_refine(
+        &self,
+        args: &serde_json::Map<String, Value>,
+    ) -> Result<OpOutcome, OpError> {
+        let cases = parse_synth_cases(args)?;
+        let num_params = cases[0].args.len();
+        let decoder = self.load_decoder()?;
+        let spec_encoder = self.load_encoder();
+
+        let z_init: Vec<f32> = if let Some(arr) = args.get("init_z").and_then(Value::as_array) {
+            if arr.len() != EMBEDDING_DIM {
+                return Err(OpError::new(
+                    format!(
+                        "`init_z` length {} != EMBEDDING_DIM ({EMBEDDING_DIM})",
+                        arr.len()
+                    ),
+                    "Omit `init_z` to auto-encode with SpecEncoderV2, or pass a 256-float vector.",
+                ));
+            }
+            let mut out = Vec::with_capacity(EMBEDDING_DIM);
+            for (i, v) in arr.iter().enumerate() {
+                let f = v.as_f64().ok_or_else(|| {
+                    OpError::new(
+                        format!("`init_z[{i}]` must be a number"),
+                        "Pass finite floating-point numbers in `init_z`.",
+                    )
+                })?;
+                if !f.is_finite() {
+                    return Err(OpError::new(
+                        format!("`init_z[{i}]` is non-finite"),
+                        "All `init_z` coordinates must be finite.",
+                    ));
+                }
+                out.push(f as f32);
+            }
+            out
+        } else if let Some(enc) = spec_encoder {
+            let pairs: Vec<(&[i32], i32)> = cases
+                .iter()
+                .map(|c| (c.args.as_slice(), c.expect_i32))
+                .collect();
+            enc.encode_cases(num_params, &pairs)
+                .unwrap_or_else(|_| vec![0.0f32; EMBEDDING_DIM])
+        } else {
+            vec![0.0f32; EMBEDDING_DIM]
+        };
+
+        let sigma = args
+            .get("sigma")
+            .and_then(Value::as_f64)
+            .map_or(0.75f32, |s| (s as f32).clamp(0.05, 2.5));
+        let pop_size = args
+            .get("pop_size")
+            .and_then(Value::as_u64)
+            .unwrap_or(48)
+            .clamp(8, 256) as usize;
+        let max_iters = args
+            .get("max_iters")
+            .and_then(Value::as_u64)
+            .unwrap_or(25)
+            .clamp(1, 100) as usize;
+        let smc_particles = args
+            .get("smc_particles")
+            .and_then(Value::as_u64)
+            .unwrap_or(16)
+            .clamp(0, 128) as usize;
+        let seed = args.get("seed").and_then(Value::as_u64).unwrap_or(0);
+        let solver = parse_solver(args.get("solver").and_then(Value::as_str))?;
+        let decompile_lang = parse_opt_lang(args.get("decompile").and_then(Value::as_str))?;
+        let ref_mod = match (
+            args.get("reference_module").or_else(|| args.get("ref_ir")),
+            args.get("ref_ir_path").and_then(Value::as_str),
+        ) {
+            (Some(v), _) => Some(parse_module_value(v)?),
+            (None, Some(p)) => Some(parse_module_path(p)?),
+            (None, None) => None,
+        };
+
+        let search = cem_search(
+            decoder,
+            num_params,
+            &cases,
+            Some(&z_init),
+            sigma,
+            pop_size,
+            max_iters,
+            smc_particles,
+            seed,
+        )
+        .map_err(|e| OpError::new(format!("latent CEM search failed: {e:#}"), "Check inputs."))?;
+
+        let decoded = decode_tokens(&search.tokens, num_params, "run").map_err(ir_err)?;
+        let module =
+            canonicalize_module(&decoded, EGraphConfig::default()).map_or(decoded, |r| r.module);
+        let wasm = lower_module(&module).map_err(|e| {
+            OpError::new(
+                format!("Wasm lowering failed: {e:#}"),
+                "Inspect synthesized Program IR.",
+            )
+        })?;
+        let passed = verify_wasm_cases(&module, &wasm, &cases, 100_000, None)?;
+
+        let mut formal_equiv: Option<bool> = None;
+        let mut solver_used: Option<String> = None;
+        if let Some(ref spec_m) = ref_mod {
+            let eq = check_equivalence_with_host(spec_m, &module, solver, None).map_err(|e| {
+                OpError::new(
+                    format!("formal proof check failed: {e:#}"),
+                    "Ensure solver (`z3` / `bitwuzla`) is installed or pass `solver: \"fuzz\"`.",
+                )
+            })?;
+            formal_equiv = Some(eq.equivalent);
+            solver_used = Some(eq.solver);
+        }
+
+        let z_init_norm = z_init
+            .iter()
+            .map(|&v| f64::from(v) * f64::from(v))
+            .sum::<f64>()
+            .sqrt();
+        let z_delta_l2 = z_init
+            .iter()
+            .zip(search.z.iter())
+            .map(|(&a, &b)| {
+                let d = f64::from(b) - f64::from(a);
+                d * d
+            })
+            .sum::<f64>()
+            .sqrt();
+
+        let decompiled = match decompile_lang {
+            Some(lang) => Some(decompile_module(&module, lang).map_err(|e| {
+                OpError::new(
+                    format!("decompile failed: {e}"),
+                    "Synthesized IR outside decompiler subset.",
+                )
+            })?),
+            None => None,
+        };
+
+        let all_ok = search.solved && passed == cases.len() && formal_equiv.unwrap_or(true);
+        let z_best: Vec<f64> = search
+            .z
+            .iter()
+            .map(|&v| (f64::from(v) * 1e6).round() / 1e6)
+            .collect();
+        let structured = json!({
+            "ok": all_ok,
+            "solved": search.solved && passed == cases.len(),
+            "z_init_norm": (z_init_norm * 1e6).round() / 1e6,
+            "z_best": z_best,
+            "z_delta_l2": (z_delta_l2 * 1e6).round() / 1e6,
+            "cases_passed": passed,
+            "cases_total": cases.len(),
+            "evaluations": search.evaluations,
+            "wasm_bytes": wasm.len(),
+            "formal_equivalent": formal_equiv,
+            "solver": solver_used,
+            "decompiled": decompiled,
+            "module": module,
+        });
+
+        let summary = format!(
+            "latent-refine: ok={all_ok} cases={passed}/{} evals={} z_delta_l2={z_delta_l2:.4} wasm={}B{}",
+            cases.len(),
+            search.evaluations,
+            wasm.len(),
+            formal_equiv
+                .map(|eq| format!(" equiv={eq}"))
+                .unwrap_or_default()
+        );
+        Ok(OpOutcome {
+            summary,
+            structured,
+        })
+    }
 }

@@ -115,9 +115,10 @@ impl ManifoldEngine {
             "manifold_link" => self.op_link(obj),
             "manifold_superopt" => self.op_superopt(obj),
             "manifold_mask" => mask::op_mask(obj),
+            "manifold_latent_refine" => self.op_latent_refine(obj),
             other => Err(OpError::new(
                 format!("unknown manifold tool `{other}`"),
-                "Call tools/list (or `manifold tools`) for available tools: manifold_synth, manifold_optimize, manifold_prove_equiv, manifold_decompile, manifold_run, manifold_link, manifold_superopt, manifold_mask.",
+                "Call tools/list (or `manifold tools`) for available tools: manifold_synth, manifold_optimize, manifold_prove_equiv, manifold_decompile, manifold_run, manifold_link, manifold_superopt, manifold_mask, manifold_latent_refine.",
             )),
         }
     }
