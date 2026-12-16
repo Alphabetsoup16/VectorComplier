@@ -1,0 +1,30 @@
+{
+  "by_arity": {
+    "0": 550,
+    "1": 38322,
+    "2": 143161,
+    "3": 67967
+  },
+  "by_category": {
+    "i32_const_ext": 79995,
+    "i32_core": 93217,
+    "loop_i32": 194,
+    "memory_i32": 1318,
+    "typed_f32": 37811,
+    "typed_i64": 37465
+  },
+  "elapsed_secs": 3.729,
+  "schema_version": 1,
+  "seed": 42,
+  "shards": [
+    "shard_00.jsonl",
+    "shard_01.jsonl",
+    "shard_02.jsonl",
+    "shard_03.jsonl",
+    "shard_04.jsonl"
+  ],
+  "target_requested": 250000,
+  "total_unique_programs": 250000,
+  "unique_programs_per_sec": 67049.6,
+  "workers": 8
+}

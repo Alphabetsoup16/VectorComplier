@@ -1,4 +1,5 @@
 mod agent;
+mod gen_corpus;
 mod isolate;
 mod link;
 mod oracle;
@@ -326,6 +327,8 @@ enum Command {
     Synth(synth::SynthArgs),
     /// Latent Dynamic Linking: index `.wasm`/`.wit`/built-in packs into latent space & search capabilities.
     Link(link::LinkArgs),
+    /// Generate a behaviorally deduplicated Program IR v2 training corpus in pure Rust.
+    GenCorpus(gen_corpus::GenCorpusArgs),
     /// Run the `manifold` Model Context Protocol (MCP) stdio JSON-RPC 2.0 server (`stdin` -> `stdout`).
     ServeMcp {
         /// Optional path to Safetensors decoder weights (`models/decoder_v1.safetensors`).
@@ -1514,6 +1517,7 @@ fn main() -> Result<()> {
         }
         Command::Synth(synth_args) => synth::run_synth(&synth_args)?,
         Command::Link(link_args) => link::run_link(link_args)?,
+        Command::GenCorpus(gen_args) => gen_corpus::run_gen_corpus(&gen_args)?,
         Command::ServeMcp { weights, encoder } => {
             vc_manifold::run_mcp_stdio(vc_manifold::ManifoldConfig {
                 weights_path: weights,

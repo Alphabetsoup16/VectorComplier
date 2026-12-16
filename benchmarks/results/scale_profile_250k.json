@@ -1,0 +1,110 @@
+{
+  "schema_version": 1,
+  "corpus": {
+    "by_arity": {
+      "0": 550,
+      "1": 38322,
+      "2": 143161,
+      "3": 67967
+    },
+    "by_category": {
+      "i32_const_ext": 79995,
+      "i32_core": 93217,
+      "loop_i32": 194,
+      "memory_i32": 1318,
+      "typed_f32": 37811,
+      "typed_i64": 37465
+    },
+    "elapsed_secs": 3.729,
+    "schema_version": 1,
+    "seed": 42,
+    "shards": [
+      "shard_00.jsonl",
+      "shard_01.jsonl",
+      "shard_02.jsonl",
+      "shard_03.jsonl",
+      "shard_04.jsonl"
+    ],
+    "target_requested": 250000,
+    "total_unique_programs": 250000,
+    "unique_programs_per_sec": 67049.6,
+    "workers": 8
+  },
+  "mlx_training_scale": {
+    "token_rows_available": 61244,
+    "train_rows": 59244,
+    "val_rows": 2000,
+    "steps": 1200,
+    "batch_size": 128,
+    "decoder_config": {
+      "d_model": 256,
+      "n_heads": 4,
+      "n_layers": 4,
+      "d_ff": 512
+    },
+    "initial_loss": 3.5999,
+    "final_loss": 2.7765,
+    "val_loss": 2.769,
+    "train_secs": 21.272,
+    "examples_per_sec": 7220.9,
+    "vectorbench_v1_1shot": {
+      "exact_1shot": 0,
+      "total": 10,
+      "mean_exec_rate": 0.19
+    }
+  },
+  "rust_cpu_decode_latency_profile": [
+    {
+      "d_ff": 256,
+      "d_model": 128,
+      "decodes_per_sec": 905.2,
+      "iters": 64,
+      "mean_ms": 1.105,
+      "n_heads": 4,
+      "n_layers": 4,
+      "p50_ms": 0.968,
+      "p95_ms": 2.036,
+      "path": "/Users/spencerwolf/.gemini/antigravity/scratch/VectorComplier/models/decoder_v1.safetensors",
+      "tokens_per_sec": 6619.4
+    },
+    {
+      "d_ff": 256,
+      "d_model": 128,
+      "decodes_per_sec": 1395.0,
+      "iters": 64,
+      "mean_ms": 0.717,
+      "n_heads": 4,
+      "n_layers": 2,
+      "p50_ms": 0.988,
+      "p95_ms": 1.137,
+      "path": "/var/folders/hd/l2ql9f5s2z1drq29mshczfj40000gn/T/tmpx0a6zpgd/dec_d128_l2.safetensors",
+      "tokens_per_sec": 13863.1
+    },
+    {
+      "d_ff": 512,
+      "d_model": 256,
+      "decodes_per_sec": 121.8,
+      "iters": 64,
+      "mean_ms": 8.211,
+      "n_heads": 4,
+      "n_layers": 4,
+      "p50_ms": 8.587,
+      "p95_ms": 9.06,
+      "path": "/var/folders/hd/l2ql9f5s2z1drq29mshczfj40000gn/T/tmpx0a6zpgd/dec_d256_l4.safetensors",
+      "tokens_per_sec": 1853.4
+    },
+    {
+      "d_ff": 768,
+      "d_model": 384,
+      "decodes_per_sec": 41.9,
+      "iters": 64,
+      "mean_ms": 23.851,
+      "n_heads": 6,
+      "n_layers": 6,
+      "p50_ms": 26.925,
+      "p95_ms": 28.114,
+      "path": "/var/folders/hd/l2ql9f5s2z1drq29mshczfj40000gn/T/tmpx0a6zpgd/dec_d384_l6.safetensors",
+      "tokens_per_sec": 582.4
+    }
+  ]
+}

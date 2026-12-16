@@ -24,6 +24,7 @@ __pycache__/
 /tmp/
 checkpoints/
 exports/
+models/*_250k.safetensors
 
 # Secrets & local env
 .env
