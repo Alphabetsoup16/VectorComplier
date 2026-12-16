@@ -17,6 +17,52 @@ pub struct TraceStep {
     pub stack_depth: usize,
 }
 
+/// First point where an actual trace diverges from a predicted stack-top expectation sequence.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TraceDivergence {
+    pub step_index: usize,
+    pub pc: usize,
+    pub op: String,
+    pub expected_stack_top: Option<i32>,
+    pub actual_stack_top: Option<i32>,
+    pub actual_depth: usize,
+    pub reason: String,
+}
+
+/// Compare an actual [`TraceStep`] execution trace against predicted per-step stack tops (`None` skips step).
+pub fn diff_trace_against_predicted(
+    actual: &[TraceStep],
+    predicted_tops: &[Option<i32>],
+) -> Option<TraceDivergence> {
+    for (idx, &expected) in predicted_tops.iter().enumerate() {
+        let Some(step) = actual.get(idx) else {
+            return Some(TraceDivergence {
+                step_index: idx,
+                pc: actual.last().map_or(0, |s| s.pc + 1),
+                op: "<eof>".to_string(),
+                expected_stack_top: expected,
+                actual_stack_top: None,
+                actual_depth: 0,
+                reason: "trace_ended_early".to_string(),
+            });
+        };
+        if let Some(exp) = expected {
+            if step.stack_top != Some(exp) {
+                return Some(TraceDivergence {
+                    step_index: idx,
+                    pc: step.pc,
+                    op: step.op.clone(),
+                    expected_stack_top: Some(exp),
+                    actual_stack_top: step.stack_top,
+                    actual_depth: step.stack_depth,
+                    reason: "stack_top_mismatch".to_string(),
+                });
+            }
+        }
+    }
+    None
+}
+
 /// Optional callback invoked when [`CompiledI32Ir::eval_with_host`] executes `call_import`.
 pub type HostEvalFn<'a> = &'a dyn Fn(&str, &str, &[i32]) -> Result<i32>;
 

@@ -17,7 +17,7 @@ use vc_smt::{check_equivalence_with_host, CompiledI32Ir};
 
 use super::common::{
     ir_err, load_link_context_cached, parse_module_path, parse_module_value, parse_opt_lang,
-    parse_solver, parse_synth_cases, verify_wasm_cases, CasePair,
+    parse_solver, parse_synth_cases, verify_wasm_cases, write_verification_receipt, CasePair,
 };
 use super::{ManifoldEngine, OpError, OpOutcome};
 
@@ -533,6 +533,17 @@ impl ManifoldEngine {
         };
 
         let all_ok = (passed == cases.len()) && formal_equiv.unwrap_or(true);
+        let receipt_digest = write_verification_receipt(
+            args.get("receipt_out").and_then(Value::as_str),
+            &wasm,
+            &module,
+            ref_mod.as_ref(),
+            formal_equiv,
+            solver_used.as_deref(),
+            passed,
+            cases.len(),
+            fuel,
+        )?;
         let structured = json!({
             "ok": all_ok,
             "solved_cases": solved_cases,
@@ -545,6 +556,7 @@ impl ManifoldEngine {
             "cases_passed": passed,
             "cases_total": cases.len(),
             "wasm_bytes": wasm.len(),
+            "receipt_digest": receipt_digest,
             "decompiled": decompiled,
             "module": module,
         });

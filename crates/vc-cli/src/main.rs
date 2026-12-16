@@ -22,7 +22,7 @@ use vc_ir::{
 };
 use vc_refine::{canonicalize_module, EGraphConfig, ProgramRefiner, RandomIrRefiner, Spec};
 use vc_smt::{check_equivalence_with_host, equivalence_query_smtlib, SolverBackend};
-use vc_verify::MAX_WASM_BYTES;
+use vc_verify::{resolve_receipt_key, VerificationReceipt, MAX_WASM_BYTES};
 
 use oracle::{evaluate_vcir_path, BenchCase, CheckSummary};
 
@@ -337,6 +337,17 @@ enum Command {
         /// Optional path to Safetensors `SpecEncoder` weights (`models/spec_encoder_v1.safetensors`).
         #[arg(long)]
         encoder: Option<PathBuf>,
+    },
+    /// Verify a detached HMAC-SHA256 `.vcreceipt.json` against an external key and optional `.wasm`.
+    VerifyReceipt {
+        #[arg(short = 'r', long = "receipt")]
+        receipt: PathBuf,
+        #[arg(short = 'w', long = "wasm")]
+        wasm: Option<PathBuf>,
+        #[arg(long = "key-file")]
+        key_file: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -1536,6 +1547,41 @@ fn main() -> Result<()> {
                 weights_path: weights,
                 encoder_path: encoder,
             })?;
+        }
+        Command::VerifyReceipt {
+            receipt,
+            wasm,
+            key_file,
+            json,
+        } => {
+            let rec = VerificationReceipt::load_json(&receipt)?;
+            let key = resolve_receipt_key(key_file.as_deref(), false)?;
+            let wasm_bytes = match wasm {
+                Some(ref p) => Some(read_bounded(p)?),
+                None => None,
+            };
+            rec.verify(&key, wasm_bytes.as_deref())?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "ok": true,
+                        "schema_version": rec.schema_version,
+                        "wasm_sha256": rec.wasm_sha256,
+                        "ir_sha256": rec.ir_sha256,
+                        "formal_equivalent": rec.formal_equivalent,
+                        "solver": rec.solver,
+                        "hmac_sha256": rec.hmac_sha256,
+                    }))?
+                );
+            } else {
+                println!(
+                    "VERIFIED receipt={} wasm={} equiv={:?}",
+                    receipt.display(),
+                    &rec.wasm_sha256[..12.min(rec.wasm_sha256.len())],
+                    rec.formal_equivalent
+                );
+            }
         }
     }
 

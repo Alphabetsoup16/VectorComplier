@@ -317,3 +317,74 @@ fn manifold_run_batch_cases_reports_pass_and_fail_counts() {
         15
     );
 }
+
+#[test]
+fn manifold_run_predict_trace_reports_compact_first_divergence() {
+    let eng = ManifoldEngine::new(ManifoldConfig::default());
+    let ir = json!({
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+            "sig": {"params": ["i32", "i32"], "results": ["i32"]},
+            "locals": [],
+            "body": [
+                {"op": "local_get", "index": 0},
+                {"op": "local_get", "index": 1},
+                {"op": "i32_mul"},
+                {"op": "return"}
+            ]
+        }
+    });
+
+    // Expected 13 after step 2 (`i32_mul`), actual is 42 (`6 * 7`). `trace` omitted when `trace` is false.
+    let res = eng
+        .execute(
+            "manifold_run",
+            json!({
+                "ir": ir,
+                "args": [6, 7],
+                "predict_trace": [6, null, 13]
+            }),
+        )
+        .expect("predict_trace diff");
+    assert!(res.structured["trace"].is_null());
+    assert_eq!(res.structured["first_divergence"]["step_index"], 2);
+    assert_eq!(res.structured["first_divergence"]["op"], "i32_mul");
+    assert_eq!(res.structured["first_divergence"]["expected_stack_top"], 13);
+    assert_eq!(res.structured["first_divergence"]["actual_stack_top"], 42);
+}
+
+#[test]
+fn manifold_synth_writes_signed_verification_receipt() {
+    let eng = ManifoldEngine::new(ManifoldConfig::default());
+    let tmp = std::env::temp_dir().join(format!("vc-manifold-receipt-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).expect("mkdir");
+    let key_path = tmp.join("receipt.key");
+    std::fs::write(&key_path, "fedcba98765432100123456789abcdef\n").expect("write key");
+    let rec_path = tmp.join("kernel.vcreceipt.json");
+    let wasm_path = tmp.join("kernel.wasm");
+
+    // Scope env mutation to a dedicated key file created inside temp dir.
+    std::env::set_var("VECTORC_RECEIPT_KEY_FILE", &key_path);
+    let res = eng
+        .execute(
+            "manifold_synth",
+            json!({
+                "io": "0->13; 1->20; -3->-8; 10->83",
+                "output_wasm": wasm_path.to_str().unwrap(),
+                "receipt_out": rec_path.to_str().unwrap()
+            }),
+        )
+        .expect("synth with receipt_out");
+    std::env::remove_var("VECTORC_RECEIPT_KEY_FILE");
+
+    assert_eq!(res.structured["ok"], true);
+    assert!(res.structured["receipt_digest"].is_string());
+    let rec = vc_verify::VerificationReceipt::load_json(&rec_path).expect("load receipt");
+    let wasm = std::fs::read(&wasm_path).expect("read wasm");
+    let key = vc_verify::resolve_receipt_key(Some(&key_path), false).expect("read key");
+    rec.verify(&key, Some(&wasm)).expect("verify receipt");
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}

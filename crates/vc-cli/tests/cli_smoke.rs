@@ -1122,3 +1122,97 @@ fn latent_dynamic_linking_cli_roundtrip() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn verify_receipt_accepts_authentic_and_rejects_tampered_wasm() {
+    let root = repo_root();
+    let dir = std::env::temp_dir().join(format!("vc-cli-receipt-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let key_path = dir.join("receipt.key");
+    std::fs::write(&key_path, "00112233445566778899aabbccddeeff\n").expect("write key");
+    let wasm_path = dir.join("add.wasm");
+    let rec_path = dir.join("add.vcreceipt.json");
+    let add_vcir = root.join("benchmarks/programs/add.vcir");
+
+    let comp = Command::new(vectorc())
+        .args([
+            "compile",
+            "-i",
+            add_vcir.to_str().unwrap(),
+            "-o",
+            wasm_path.to_str().unwrap(),
+        ])
+        .current_dir(&root)
+        .status()
+        .expect("compile add");
+    assert!(comp.success());
+
+    let wasm = std::fs::read(&wasm_path).expect("read wasm");
+    let ir_bytes = std::fs::read(&add_vcir).expect("read ir");
+    let mut rec = vc_verify::VerificationReceipt {
+        schema_version: vc_verify::RECEIPT_SCHEMA_VERSION,
+        tool_version: env!("CARGO_PKG_VERSION").to_string(),
+        timestamp_unix: 1_734_300_000,
+        wasm_sha256: vc_verify::sha256_hex(&wasm),
+        ir_sha256: vc_verify::sha256_hex(&ir_bytes),
+        spec_ir_sha256: None,
+        smt2_sha256: None,
+        formal_equivalent: Some(true),
+        solver: Some("z3".to_string()),
+        cases_passed: 3,
+        cases_total: 3,
+        wasm_policy: vc_verify::ReceiptPolicy {
+            allow_imports: false,
+            allow_memory: false,
+            fuel: 50_000,
+        },
+        hmac_sha256: None,
+    };
+    let key = vc_verify::resolve_receipt_key(Some(&key_path), false).expect("read key");
+    rec.sign(&key).expect("sign");
+    rec.save_json(&rec_path).expect("save receipt");
+
+    let ok_out = Command::new(vectorc())
+        .args([
+            "verify-receipt",
+            "--receipt",
+            rec_path.to_str().unwrap(),
+            "--wasm",
+            wasm_path.to_str().unwrap(),
+            "--key-file",
+            key_path.to_str().unwrap(),
+            "--json",
+        ])
+        .current_dir(&root)
+        .output()
+        .expect("verify-receipt");
+    assert!(
+        ok_out.status.success(),
+        "verify-receipt failed: {}",
+        String::from_utf8_lossy(&ok_out.stderr)
+    );
+
+    // Corrupt 1 byte in Wasm and ensure verify-receipt fails closed.
+    let mut tampered_wasm = wasm;
+    if let Some(last) = tampered_wasm.last_mut() {
+        *last ^= 0x01;
+    }
+    std::fs::write(&wasm_path, &tampered_wasm).expect("write tampered");
+    let bad_out = Command::new(vectorc())
+        .args([
+            "verify-receipt",
+            "--receipt",
+            rec_path.to_str().unwrap(),
+            "--wasm",
+            wasm_path.to_str().unwrap(),
+            "--key-file",
+            key_path.to_str().unwrap(),
+        ])
+        .current_dir(&root)
+        .output()
+        .expect("verify tampered receipt");
+    assert!(!bad_out.status.success());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 
 pub mod host;
+pub mod receipt;
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -17,6 +18,10 @@ use std::time::Duration;
 
 use anyhow::{ensure, Context, Result};
 pub use host::{HostCallback, HostFuncMeta, HostProviderKind, HostRegistry, HostValType};
+pub use receipt::{
+    ct_eq, default_receipt_key_path, hmac_sha256, resolve_receipt_key, sha256_hex, ReceiptPolicy,
+    VerificationReceipt, RECEIPT_SCHEMA_VERSION,
+};
 use wasmparser::{Encoding, Import, Imports, Parser, Payload, TypeRef};
 use wasmtime::{Config, Engine, Instance, Module, Store, Trap, Val};
 

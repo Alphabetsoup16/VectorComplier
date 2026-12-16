@@ -81,6 +81,7 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "decompile": { "type": "string", "enum": ["expr", "rust", "python", "c"], "description": "Optional lazy human-readable rendering language." },
                     "output_vcir": { "type": "string", "description": "Optional file path to write canonical Program IR JSON." },
                     "output_wasm": { "type": "string", "description": "Optional file path to write compiled `.wasm` bytes." },
+                    "receipt_out": { "type": "string", "description": "Optional file path to write a detached HMAC-SHA256 signed `.vcreceipt.json`." },
                     "pop_size": { "type": "integer", "minimum": 8, "maximum": 256, "default": 48 },
                     "max_iters": { "type": "integer", "minimum": 1, "maximum": 100, "default": 25 },
                     "smc_particles": { "type": "integer", "minimum": 0, "maximum": 128, "default": 16 },
@@ -101,6 +102,7 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "cases_passed": { "type": "integer" },
                     "cases_total": { "type": "integer" },
                     "wasm_bytes": { "type": "integer" },
+                    "receipt_digest": { "type": ["string", "null"] },
                     "decompiled": { "type": ["string", "null"] },
                     "module": { "type": "object" }
                 }
@@ -167,7 +169,8 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "solver": { "type": "string", "enum": ["auto", "z3", "bitwuzla", "fuzz"], "default": "auto" },
                     "emit_smt2": { "type": "boolean", "default": false, "description": "If true, return the SMT-LIB2 query string without running the solver." },
                     "link_builtin": { "type": "boolean", "default": false, "description": "Supply std.* host implementations for QF_UFBV counterexample confirmation/fuzzing." },
-                    "link_table": { "type": "string", "description": "Optional `.vlst.json` symbol table for QF_UFBV host confirmation." }
+                    "link_table": { "type": "string", "description": "Optional `.vlst.json` symbol table for QF_UFBV host confirmation." },
+                    "receipt_out": { "type": "string", "description": "Optional file path to write a detached HMAC-SHA256 signed `.vcreceipt.json`." }
                 }
             }),
             output_schema: json!({
@@ -179,7 +182,8 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "solver": { "type": "string" },
                     "counterexample": { "type": ["object", "null"] },
                     "cases_checked": { "type": ["integer", "null"] },
-                    "smt2": { "type": ["string", "null"] }
+                    "smt2": { "type": ["string", "null"] },
+                    "receipt_digest": { "type": ["string", "null"] }
                 }
             }),
             annotations: ToolAnnotations {
@@ -256,6 +260,11 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "link_builtin": { "type": "boolean", "default": false, "description": "Bind std.* host capabilities when running imported Wasm." },
                     "link_table": { "type": "string", "description": "Optional `.vlst.json` symbol table when running linked `.wasm`." },
                     "trace": { "type": "boolean", "default": false, "description": "Record exact intermediate i32 execution trace steps (`CompiledI32Ir::eval_trace`)." },
+                    "predict_trace": {
+                        "type": "array",
+                        "description": "Optional predicted stack-top values (`null` skips step) to return only the compact `first_divergence` without dumping the full trace.",
+                        "items": { "type": ["integer", "null"] }
+                    },
                     "memory_hex": { "type": "string", "description": "Optional hex-encoded initial linear memory bytes for bounded memory modules." },
                     "cases": {
                         "type": "array",
@@ -295,6 +304,7 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "wasm_bytes": { "type": "integer" },
                     "fuel_used": { "type": ["integer", "null"] },
                     "trace": { "type": ["array", "null"] },
+                    "first_divergence": { "type": ["object", "null"] },
                     "memory_out_hex": { "type": ["string", "null"] },
                     "batch_results": { "type": ["array", "null"] },
                     "cases_passed": { "type": ["integer", "null"] },
@@ -381,7 +391,8 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "link_builtin": { "type": "boolean", "default": false },
                     "link_table": { "type": "string" },
                     "output_vcir": { "type": "string" },
-                    "output_wasm": { "type": "string" }
+                    "output_wasm": { "type": "string" },
+                    "receipt_out": { "type": "string", "description": "Optional file path to write a detached HMAC-SHA256 signed `.vcreceipt.json`." }
                 }
             }),
             output_schema: json!({
@@ -399,6 +410,7 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "formal_equivalent": { "type": ["boolean", "null"] },
                     "proven_formal": { "type": ["boolean", "null"] },
                     "changed": { "type": "boolean" },
+                    "receipt_digest": { "type": ["string", "null"] },
                     "module": { "type": "object" }
                 }
             }),

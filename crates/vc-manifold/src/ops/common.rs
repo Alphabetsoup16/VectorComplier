@@ -10,8 +10,11 @@ use vc_bridge::SafetensorsSpecEncoder;
 use vc_ir::decompile::DecompileLang;
 use vc_ir::Module;
 use vc_link::{index_builtin_packs, LatentSymbolTable};
-use vc_smt::SolverBackend;
-use vc_verify::{CompileLimits, CompiledModule, HostRegistry, Limits, WasmPolicy, MAX_WASM_BYTES};
+use vc_smt::{equivalence_query_smtlib, SolverBackend};
+use vc_verify::{
+    resolve_receipt_key, sha256_hex, CompileLimits, CompiledModule, HostRegistry, Limits,
+    ReceiptPolicy, VerificationReceipt, WasmPolicy, MAX_WASM_BYTES, RECEIPT_SCHEMA_VERSION,
+};
 
 use super::OpError;
 
@@ -402,4 +405,73 @@ pub fn verify_wasm_cases(
         }
     }
     Ok(passed)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn write_verification_receipt(
+    receipt_out: Option<&str>,
+    wasm: &[u8],
+    module: &Module,
+    spec_mod: Option<&Module>,
+    formal_equivalent: Option<bool>,
+    solver: Option<&str>,
+    cases_passed: usize,
+    cases_total: usize,
+    fuel: u64,
+) -> Result<Option<String>, OpError> {
+    let Some(path_str) = receipt_out else {
+        return Ok(None);
+    };
+    let ir_bytes = serde_json::to_vec(module)
+        .map_err(|e| OpError::new(format!("serialize receipt IR failed: {e}"), "Check IR."))?;
+    let spec_bytes =
+        match spec_mod {
+            Some(s) => Some(serde_json::to_vec(s).map_err(|e| {
+                OpError::new(format!("serialize spec IR failed: {e}"), "Check spec.")
+            })?),
+            None => None,
+        };
+    let smt2_sha = match spec_mod {
+        Some(s) => equivalence_query_smtlib(s, module)
+            .ok()
+            .map(|q| sha256_hex(q.as_bytes())),
+        None => None,
+    };
+
+    let mut receipt = VerificationReceipt {
+        schema_version: RECEIPT_SCHEMA_VERSION,
+        tool_version: env!("CARGO_PKG_VERSION").to_string(),
+        timestamp_unix: VerificationReceipt::now_unix(),
+        wasm_sha256: sha256_hex(wasm),
+        ir_sha256: sha256_hex(&ir_bytes),
+        spec_ir_sha256: spec_bytes.as_deref().map(sha256_hex),
+        smt2_sha256: smt2_sha,
+        formal_equivalent,
+        solver: solver.map(ToString::to_string),
+        cases_passed,
+        cases_total,
+        wasm_policy: ReceiptPolicy {
+            allow_imports: !module.imports.is_empty(),
+            allow_memory: module.memory_pages.is_some(),
+            fuel,
+        },
+        hmac_sha256: None,
+    };
+
+    let key = resolve_receipt_key(None, true).map_err(|e| {
+        OpError::new(
+            format!("resolve receipt signing key failed: {e:#}"),
+            "Set `VECTORC_RECEIPT_KEY_FILE` or ensure `~/.config/vectorcompiler/receipt.key` is writable.",
+        )
+    })?;
+    let tag = receipt
+        .sign(&key)
+        .map_err(|e| OpError::new(format!("sign receipt failed: {e:#}"), "Check signing key."))?;
+    receipt.save_json(Path::new(path_str)).map_err(|e| {
+        OpError::new(
+            format!("write receipt `{path_str}` failed: {e:#}"),
+            "Verify `receipt_out` parent directory permissions.",
+        )
+    })?;
+    Ok(Some(tag))
 }

@@ -1653,7 +1653,10 @@ name = "vc-verify"
 version = "0.4.0"
 dependencies = [
  "anyhow",
+ "hex",
  "serde",
+ "serde_json",
+ "sha2",
  "tracing",
  "vc-ir",
  "vc-lower-wasm",

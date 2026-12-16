@@ -132,6 +132,8 @@ pub enum ManifoldCommand {
         output_vcir: Option<PathBuf>,
         #[arg(long = "wasm-out")]
         output_wasm: Option<PathBuf>,
+        #[arg(long = "receipt-out")]
+        receipt_out: Option<PathBuf>,
         #[arg(long, default_value_t = 48)]
         pop_size: usize,
         #[arg(long, default_value_t = 25)]
@@ -164,6 +166,8 @@ pub enum ManifoldCommand {
         link_builtin: bool,
         #[arg(long = "link")]
         link_table: Option<PathBuf>,
+        #[arg(long = "receipt-out")]
+        receipt_out: Option<PathBuf>,
     },
     /// Lazily decompile Program IR v2 into human-readable expressions, Rust, Python, or C99.
     Decompile {
@@ -196,6 +200,8 @@ pub enum ManifoldCommand {
         link_table: Option<PathBuf>,
         #[arg(long)]
         trace: bool,
+        #[arg(long = "predict-trace-json")]
+        predict_trace_json: Option<String>,
         #[arg(long = "memory-hex")]
         memory_hex: Option<String>,
         #[arg(long = "cases-json", conflicts_with = "args")]
@@ -256,6 +262,8 @@ pub enum ManifoldCommand {
         output_vcir: Option<PathBuf>,
         #[arg(long = "output-wasm")]
         output_wasm: Option<PathBuf>,
+        #[arg(long = "receipt-out")]
+        receipt_out: Option<PathBuf>,
     },
     /// Query constrained next-token logit masks over `vc-ir` (`i32_core` or `typed_wasm`).
     Mask {
@@ -361,6 +369,7 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             decompile,
             output_vcir,
             output_wasm,
+            receipt_out,
             pop_size,
             max_iters,
             smc_particles,
@@ -391,6 +400,9 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             if let Some(p) = output_wasm {
                 m.insert("output_wasm".into(), Value::String(path_str(&p)));
             }
+            if let Some(p) = receipt_out {
+                m.insert("receipt_out".into(), Value::String(path_str(&p)));
+            }
             m.insert("pop_size".into(), json!(pop_size));
             m.insert("max_iters".into(), json!(max_iters));
             m.insert("smc_particles".into(), json!(smc_particles));
@@ -416,6 +428,7 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             emit_smt2,
             link_builtin,
             link_table,
+            receipt_out,
         } => {
             m.insert("spec_ir_path".into(), Value::String(path_str(&spec_ir)));
             m.insert("cand_ir_path".into(), Value::String(path_str(&cand_ir)));
@@ -424,6 +437,9 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             m.insert("link_builtin".into(), Value::Bool(link_builtin));
             if let Some(p) = link_table {
                 m.insert("link_table".into(), Value::String(path_str(&p)));
+            }
+            if let Some(p) = receipt_out {
+                m.insert("receipt_out".into(), Value::String(path_str(&p)));
             }
             ("manifold_prove_equiv", Value::Object(m))
         }
@@ -448,6 +464,7 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             link_builtin,
             link_table,
             trace,
+            predict_trace_json,
             memory_hex,
             cases_json,
         } => {
@@ -478,6 +495,11 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             }
             if trace {
                 m.insert("trace".into(), Value::Bool(true));
+            }
+            if let Some(raw_pred) = predict_trace_json {
+                let parsed: Value = serde_json::from_str(&raw_pred)
+                    .map_err(|e| anyhow::anyhow!("invalid `--predict-trace-json`: {e}"))?;
+                m.insert("predict_trace".into(), parsed);
             }
             if let Some(mh) = memory_hex {
                 m.insert("memory_hex".into(), Value::String(mh));
@@ -552,6 +574,7 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             link_table,
             output_vcir,
             output_wasm,
+            receipt_out,
         } => {
             if let Some(p) = wasm_path {
                 m.insert("wasm_path".into(), Value::String(path_str(&p)));
@@ -577,6 +600,9 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             }
             if let Some(p) = output_wasm {
                 m.insert("output_wasm".into(), Value::String(path_str(&p)));
+            }
+            if let Some(p) = receipt_out {
+                m.insert("receipt_out".into(), Value::String(path_str(&p)));
             }
             ("manifold_superopt", Value::Object(m))
         }

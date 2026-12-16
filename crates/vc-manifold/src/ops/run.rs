@@ -6,12 +6,16 @@ use serde_json::{json, Value};
 use vc_ir::decompile::decompile_module;
 use vc_lower_wasm::lower_module;
 use vc_refine::{canonicalize_module, EGraphConfig};
-use vc_smt::{check_equivalence_with_host, equivalence_query_smtlib, CompiledI32Ir};
+use vc_smt::{
+    check_equivalence_with_host, diff_trace_against_predicted, equivalence_query_smtlib,
+    CompiledI32Ir,
+};
 use vc_verify::{CompileLimits, CompiledModule, HostRegistry, Limits, WasmPolicy, WasmScalar};
 
 use super::common::{
     decode_hex_bytes, encode_hex_bytes, load_link_context, load_single_module, parse_lang,
     parse_module_path, parse_module_value, parse_opt_lang, parse_solver, read_bounded_bytes,
+    write_verification_receipt,
 };
 use super::{OpError, OpOutcome};
 
@@ -104,6 +108,7 @@ pub(crate) fn op_prove_equiv(args: &serde_json::Map<String, Value>) -> Result<Op
                 "counterexample": Value::Null,
                 "cases_checked": Value::Null,
                 "smt2": smt,
+                "receipt_digest": Value::Null,
             }),
         });
     }
@@ -141,6 +146,30 @@ pub(crate) fn op_prove_equiv(args: &serde_json::Map<String, Value>) -> Result<Op
     } else {
         format!("NOT EQUIVALENT (solver={})", report.solver)
     };
+    let receipt_digest = if let Some(out_path) = args.get("receipt_out").and_then(Value::as_str) {
+        let wasm = lower_module(&cand_mod).map_err(|e| {
+            OpError::new(
+                format!("lower candidate IR for receipt failed: {e:#}"),
+                "Ensure candidate IR lowers to Wasm.",
+            )
+        })?;
+        let total = report.cases_checked.unwrap_or(1);
+        let passed = if report.equivalent { total } else { 0 };
+        write_verification_receipt(
+            Some(out_path),
+            &wasm,
+            &cand_mod,
+            Some(&spec_mod),
+            Some(report.equivalent),
+            Some(&report.solver),
+            passed,
+            total,
+            50_000,
+        )?
+    } else {
+        None
+    };
+
     let structured = json!({
         "equivalent": report.equivalent,
         "proven_formal": report.proven_formal,
@@ -148,6 +177,7 @@ pub(crate) fn op_prove_equiv(args: &serde_json::Map<String, Value>) -> Result<Op
         "counterexample": report.counterexample,
         "cases_checked": report.cases_checked,
         "smt2": Value::Null,
+        "receipt_digest": receipt_digest,
     });
     Ok(OpOutcome {
         summary,
@@ -421,6 +451,35 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
         .unwrap_or(false);
     let link_table = args.get("link_table").and_then(Value::as_str);
     let want_trace = args.get("trace").and_then(Value::as_bool).unwrap_or(false);
+    let predict_trace: Option<Vec<Option<i32>>> = match args.get("predict_trace") {
+        Some(v) => {
+            let arr = v.as_array().ok_or_else(|| {
+                OpError::new(
+                    "`predict_trace` must be an array",
+                    "Pass integers or `null` wildcards, e.g. `[6, null, 13]`.",
+                )
+            })?;
+            let mut out = Vec::with_capacity(arr.len());
+            for item in arr {
+                if item.is_null() {
+                    out.push(None);
+                } else {
+                    let n = item
+                        .as_i64()
+                        .and_then(|x| i32::try_from(x).ok())
+                        .ok_or_else(|| {
+                            OpError::new(
+                                format!("invalid `predict_trace` entry `{item}`"),
+                                "Entries must be 32-bit signed integers or `null`.",
+                            )
+                        })?;
+                    out.push(Some(n));
+                }
+            }
+            Some(out)
+        }
+        None => None,
+    };
     let memory_hex = args.get("memory_hex").and_then(Value::as_str);
     let init_mem = match memory_hex {
         Some(h) => Some(decode_hex_bytes(h)?),
@@ -505,11 +564,11 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
         }
     };
 
-    let trace_val = if want_trace {
+    let (trace_val, first_divergence) = if want_trace || predict_trace.is_some() {
         let mod_ref = parsed_module.as_ref().ok_or_else(|| {
             OpError::new(
-                "`trace: true` requires `ir` or `ir_path`",
-                "Pass Program IR (`ir` or `ir_path`), or omit `trace: true` for raw `.wasm` execution.",
+                "`trace` / `predict_trace` requires `ir` or `ir_path`",
+                "Pass Program IR (`ir` or `ir_path`), or omit trace options for raw `.wasm` execution.",
             )
         })?;
         let ir = CompiledI32Ir::new(mod_ref).map_err(|e| {
@@ -527,9 +586,18 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
         let (_, steps) = ir
             .eval_trace(trace_args, reg_opt.as_ref().map(|_| &host_cb as _))
             .map_err(|e| OpError::new(format!("eval_trace failed: {e:#}"), "Check inputs."))?;
-        Some(serde_json::to_value(steps).unwrap_or(Value::Null))
+        let div = predict_trace
+            .as_deref()
+            .and_then(|pred| diff_trace_against_predicted(&steps, pred))
+            .map(|d| serde_json::to_value(d).unwrap_or(Value::Null));
+        let tr = if want_trace {
+            Some(serde_json::to_value(steps).unwrap_or(Value::Null))
+        } else {
+            None
+        };
+        (tr, div)
     } else {
-        None
+        (None, None)
     };
 
     if let Some(specs) = batch_cases {
@@ -598,6 +666,7 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
                 "wasm_bytes": wasm_bytes.len(),
                 "fuel_used": first_fuel,
                 "trace": trace_val,
+                "first_divergence": first_divergence,
                 "memory_out_hex": first_mem_hex,
                 "batch_results": batch_results,
                 "cases_passed": passed,
@@ -650,6 +719,7 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
             "wasm_bytes": wasm_bytes.len(),
             "fuel_used": fuel_used,
             "trace": trace_val,
+            "first_divergence": first_divergence,
             "memory_out_hex": memory_out_hex,
             "batch_results": Value::Null,
             "cases_passed": Value::Null,

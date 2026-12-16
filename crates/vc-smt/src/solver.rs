@@ -239,15 +239,29 @@ fn run_external_solver(
                     "{bin} reported sat with args {cx_args:?}, but interpreter gave matching output {spec_output}"
                 );
             }
+            let cx = if spec_output == candidate_output {
+                Counterexample {
+                    args: cx_args,
+                    spec_output,
+                    candidate_output,
+                }
+            } else {
+                shrink_counterexample(
+                    spec_ir,
+                    cand_ir,
+                    Counterexample {
+                        args: cx_args,
+                        spec_output,
+                        candidate_output,
+                    },
+                    host,
+                )
+            };
             Ok(EquivReport {
                 equivalent: false,
                 proven_formal: !has_imports || spec_output != candidate_output,
                 solver: bin.to_string(),
-                counterexample: Some(Counterexample {
-                    args: cx_args,
-                    spec_output,
-                    candidate_output,
-                }),
+                counterexample: Some(cx),
                 cases_checked: None,
             })
         }
@@ -406,15 +420,21 @@ fn check_fuzz(
         let s = spec_ir.eval_with_host(args, host)?;
         let c = cand_ir.eval_with_host(args, host)?;
         if s != c {
+            let shrunk = shrink_counterexample(
+                spec_ir,
+                cand_ir,
+                Counterexample {
+                    args: args.to_vec(),
+                    spec_output: s,
+                    candidate_output: c,
+                },
+                host,
+            );
             return Ok(Some(EquivReport {
                 equivalent: false,
                 proven_formal: false,
                 solver: "fuzz".to_string(),
-                counterexample: Some(Counterexample {
-                    args: args.to_vec(),
-                    spec_output: s,
-                    candidate_output: c,
-                }),
+                counterexample: Some(shrunk),
                 cases_checked: Some(checked),
             }));
         }
@@ -590,4 +610,106 @@ fn check_pure_f32_quick_mismatch(spec: &Module, cand: &Module) -> Option<EquivRe
         }
     }
     None
+}
+
+fn arg_rank(args: &[i32]) -> (u128, u32) {
+    let l1: u128 = args.iter().map(|&x| u128::from(x.unsigned_abs())).sum();
+    let negs: u32 = args.iter().map(|&x| u32::from(x < 0)).sum();
+    (l1, negs)
+}
+
+/// Shrink a concrete counterexample toward smaller, cleaner values while preserving divergence.
+pub fn shrink_counterexample(
+    spec_ir: &CompiledI32Ir<'_>,
+    cand_ir: &CompiledI32Ir<'_>,
+    raw: Counterexample,
+    host: Option<HostEvalFn<'_>>,
+) -> Counterexample {
+    let mut best = raw;
+    let try_args = |cand_args: &[i32]| -> Option<Counterexample> {
+        let s = spec_ir.eval_with_host(cand_args, host).ok()?;
+        let c = cand_ir.eval_with_host(cand_args, host).ok()?;
+        (s != c).then(|| Counterexample {
+            args: cand_args.to_vec(),
+            spec_output: s,
+            candidate_output: c,
+        })
+    };
+
+    let anchors: [i32; 17] = [
+        0, 1, -1, 2, -2, 3, 4, -4, 7, 8, -8, 16, 31, 32, 255, 256, -256,
+    ];
+    let n = best.args.len();
+    for _pass in 0..2 {
+        let mut improved = false;
+        // 1. Uniform all-coordinate small anchors
+        for &a in &anchors {
+            let probe = vec![a; n];
+            if arg_rank(&probe) < arg_rank(&best.args) {
+                if let Some(cx) = try_args(&probe) {
+                    best = cx;
+                    improved = true;
+                    break;
+                }
+            }
+        }
+        // 2. Coordinate-wise anchor substitution & binary shrinking toward 0
+        for i in 0..n {
+            for &a in &anchors {
+                if a == best.args[i] {
+                    continue;
+                }
+                let mut probe = best.args.clone();
+                probe[i] = a;
+                if arg_rank(&probe) < arg_rank(&best.args) {
+                    if let Some(cx) = try_args(&probe) {
+                        best = cx;
+                        improved = true;
+                    }
+                }
+            }
+            // Prefer positive sign if equal magnitude works
+            if best.args[i] < 0 {
+                if let Some(pos) = best.args[i].checked_neg() {
+                    let mut probe = best.args.clone();
+                    probe[i] = pos;
+                    if let Some(cx) = try_args(&probe) {
+                        best = cx;
+                        improved = true;
+                    }
+                }
+            }
+            // Halve toward 0 while preserving divergence
+            let mut cur = best.args[i];
+            while cur != 0 {
+                let half = cur / 2;
+                let mut probe = best.args.clone();
+                probe[i] = half;
+                if let Some(cx) = try_args(&probe) {
+                    best = cx;
+                    cur = half;
+                    improved = true;
+                } else {
+                    break;
+                }
+            }
+            // Try clearing high bits down to low bit masks
+            for bits in 0..31 {
+                let masked = (best.args[i] as u32 & ((1u32 << bits) - 1)) as i32;
+                let mut probe = best.args.clone();
+                probe[i] = masked;
+                if arg_rank(&probe) < arg_rank(&best.args) {
+                    if let Some(cx) = try_args(&probe) {
+                        best = cx;
+                        improved = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if !improved {
+            break;
+        }
+    }
+    best
 }

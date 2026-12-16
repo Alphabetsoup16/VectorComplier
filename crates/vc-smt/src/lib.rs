@@ -5,11 +5,14 @@ pub mod eval;
 pub mod smtlib;
 pub mod solver;
 
-pub use eval::{eval_i32_module, CompiledI32Ir, HostEvalFn, TraceStep};
+pub use eval::{
+    diff_trace_against_predicted, eval_i32_module, CompiledI32Ir, HostEvalFn, TraceDivergence,
+    TraceStep,
+};
 pub use smtlib::{equivalence_query_smtlib, module_to_bv32_term};
 pub use solver::{
-    check_equivalence, check_equivalence_with_host, parse_get_value_args, Counterexample,
-    EquivReport, SolverBackend,
+    check_equivalence, check_equivalence_with_host, parse_get_value_args, shrink_counterexample,
+    Counterexample, EquivReport, SolverBackend,
 };
 
 #[cfg(test)]
@@ -374,5 +377,85 @@ mod tests {
         let bad = check_equivalence(&with_loads, &wrong, SolverBackend::Z3).expect("z3 abv bad");
         assert!(!bad.equivalent);
         assert!(bad.proven_formal);
+    }
+
+    #[test]
+    fn shrinks_counterexamples_to_small_readable_inputs() {
+        let true_add = make_mod(
+            2,
+            vec![
+                Instr::LocalGet { index: 0 },
+                Instr::LocalGet { index: 1 },
+                Instr::I32Add,
+                Instr::Return,
+            ],
+        );
+        let cheat_add = make_mod(
+            2,
+            vec![
+                Instr::LocalGet { index: 0 },
+                Instr::LocalGet { index: 1 },
+                Instr::I32Const { value: 3 },
+                Instr::I32And,
+                Instr::I32Add,
+                Instr::Return,
+            ],
+        );
+        let rep = check_equivalence(&true_add, &cheat_add, SolverBackend::Auto).expect("equiv");
+        assert!(!rep.equivalent);
+        let cx = rep.counterexample.expect("shrunk counterexample");
+        assert!(
+            cx.args.iter().all(|a| a.unsigned_abs() <= 4),
+            "expected small shrunk args, got {:?}",
+            cx.args
+        );
+
+        let gt_zero = make_mod(
+            1,
+            vec![
+                Instr::LocalGet { index: 0 },
+                Instr::I32Const { value: 0 },
+                Instr::I32GtS,
+                Instr::Return,
+            ],
+        );
+        let ge_zero = make_mod(
+            1,
+            vec![
+                Instr::LocalGet { index: 0 },
+                Instr::I32Const { value: 0 },
+                Instr::I32LtS,
+                Instr::I32Eqz,
+                Instr::Return,
+            ],
+        );
+        let rep_ge =
+            check_equivalence(&gt_zero, &ge_zero, SolverBackend::Auto).expect("equiv gt/ge");
+        assert!(!rep_ge.equivalent);
+        assert_eq!(rep_ge.counterexample.expect("cx").args, vec![0]);
+    }
+
+    #[test]
+    fn diff_trace_reports_first_divergence_and_wildcards() {
+        let mul_bad = make_mod(
+            2,
+            vec![
+                Instr::LocalGet { index: 0 },
+                Instr::LocalGet { index: 1 },
+                Instr::I32Mul,
+                Instr::Return,
+            ],
+        );
+        let ir = CompiledI32Ir::new(&mul_bad).expect("compile");
+        let (_, steps) = ir.eval_trace(&[6, 7], None).expect("trace");
+        assert!(diff_trace_against_predicted(&steps, &[Some(6), None, Some(42)]).is_none());
+
+        let div = diff_trace_against_predicted(&steps, &[Some(6), Some(7), Some(13)])
+            .expect("detects step 2 divergence");
+        assert_eq!(div.step_index, 2);
+        assert_eq!(div.op, "i32_mul");
+        assert_eq!(div.expected_stack_top, Some(13));
+        assert_eq!(div.actual_stack_top, Some(42));
+        assert_eq!(div.reason, "stack_top_mismatch");
     }
 }

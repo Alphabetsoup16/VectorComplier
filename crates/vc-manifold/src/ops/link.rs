@@ -16,7 +16,7 @@ use vc_verify::{CompileLimits, CompiledModule, Limits, WasmPolicy};
 
 use super::common::{
     ir_err, load_link_context_cached, load_single_module, parse_inline_io, parse_module_path,
-    parse_solver, read_bounded_bytes,
+    parse_solver, read_bounded_bytes, write_verification_receipt,
 };
 use super::{ManifoldEngine, OpError, OpOutcome};
 
@@ -506,6 +506,17 @@ impl ManifoldEngine {
             })?;
         }
 
+        let receipt_digest = write_verification_receipt(
+            args.get("receipt_out").and_then(Value::as_str),
+            &opt_wasm,
+            &rep.module,
+            Some(&orig_mod),
+            formal_equivalent,
+            args.get("solver").and_then(Value::as_str),
+            usize::from(opt_fuel_used.is_some()),
+            usize::from(opt_fuel_used.is_some()),
+            fuel,
+        )?;
         let mod_val = serde_json::to_value(&rep.module).map_err(ir_err)?;
         Ok(OpOutcome {
             summary: format!(
@@ -544,6 +555,7 @@ impl ManifoldEngine {
                 "formal_equivalent": formal_equivalent,
                 "proven_formal": proven_formal,
                 "changed": rep.changed,
+                "receipt_digest": receipt_digest,
                 "module": mod_val,
             }),
         })

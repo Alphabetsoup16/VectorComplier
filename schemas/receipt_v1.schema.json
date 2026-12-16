@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vectorcompiler.dev/schemas/receipt_v1.schema.json",
+  "title": "VectorCompiler Verification Receipt v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "tool_version",
+    "timestamp_unix",
+    "wasm_sha256",
+    "ir_sha256",
+    "cases_passed",
+    "cases_total",
+    "wasm_policy",
+    "hmac_sha256"
+  ],
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "tool_version": { "type": "string", "minLength": 1 },
+    "timestamp_unix": { "type": "integer", "minimum": 0 },
+    "wasm_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "ir_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "spec_ir_sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+    "smt2_sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+    "formal_equivalent": { "type": ["boolean", "null"] },
+    "solver": { "type": ["string", "null"] },
+    "cases_passed": { "type": "integer", "minimum": 0 },
+    "cases_total": { "type": "integer", "minimum": 0 },
+    "wasm_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["allow_imports", "allow_memory", "fuel"],
+      "properties": {
+        "allow_imports": { "type": "boolean" },
+        "allow_memory": { "type": "boolean" },
+        "fuel": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "hmac_sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" }
+  }
+}

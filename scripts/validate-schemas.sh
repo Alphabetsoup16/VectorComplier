@@ -54,4 +54,9 @@ if [[ -f benchmarks/datasets/training_slice_v0/manifest.json ]]; then
     --schemafile schemas/training_manifest_index_v1.schema.json -
 fi
 
+echo "==> Verification receipt v1 schema (example receipt)"
+check-jsonschema \
+  --schemafile schemas/receipt_v1.schema.json \
+  benchmarks/examples/receipt.example.json
+
 echo "Schema validation OK."
