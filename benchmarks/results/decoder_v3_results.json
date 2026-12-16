@@ -1,0 +1,417 @@
+{
+  "schema_version": 1,
+  "dataset": {
+    "raw_corpus_candidates": 49076,
+    "canonical_corpus_unique": 49076,
+    "mask_rejected": 0,
+    "excluded_heldout": 1254,
+    "corpus_train": 47322,
+    "dataset_v2_train_added": 9698,
+    "total_train": 57020,
+    "corpus_val": 500,
+    "dataset_v2_val": 659,
+    "dataset_v2_test": 1260
+  },
+  "architecture": {
+    "encoder": "SpecEncoderV2",
+    "decoder": "LatentProgramTransformer",
+    "max_seq_len": 24,
+    "d_model": 128,
+    "n_heads": 4,
+    "n_layers": 4,
+    "d_ff": 256,
+    "decoder_bytes": 2305705,
+    "encoder_bytes": 5588153
+  },
+  "stage1_curriculum_sft": {
+    "total_steps": 0,
+    "batch_size": 256,
+    "elapsed_secs": 0.0,
+    "history": []
+  },
+  "stage2_z3_rlvr": {
+    "steps": 160,
+    "updates_applied": 160,
+    "elapsed_secs": 69.95,
+    "promoted_over_sft": true,
+    "pre_val": {
+      "corpus_val": {
+        "programs": 500,
+        "greedy_exact": 82,
+        "greedy_exact_rate": 0.164,
+        "greedy_z3_exact": 70,
+        "greedy_z3_rate": 0.14,
+        "mean_execute_rate": 0.4464,
+        "smc_top8_exact": 133,
+        "smc_top8_rate": 0.266,
+        "smc_top8_z3_exact": 104,
+        "smc_top8_z3_rate": 0.208
+      },
+      "ds_val": {
+        "programs": 500,
+        "greedy_exact": 148,
+        "greedy_exact_rate": 0.296,
+        "greedy_z3_exact": 142,
+        "greedy_z3_rate": 0.284,
+        "mean_execute_rate": 0.6819,
+        "smc_top8_exact": 278,
+        "smc_top8_rate": 0.556,
+        "smc_top8_z3_exact": 264,
+        "smc_top8_z3_rate": 0.528
+      }
+    },
+    "post_val": {
+      "corpus_val": {
+        "programs": 500,
+        "greedy_exact": 88,
+        "greedy_exact_rate": 0.176,
+        "greedy_z3_exact": 75,
+        "greedy_z3_rate": 0.15,
+        "mean_execute_rate": 0.4601,
+        "smc_top8_exact": 131,
+        "smc_top8_rate": 0.262,
+        "smc_top8_z3_exact": 103,
+        "smc_top8_z3_rate": 0.206
+      },
+      "ds_val": {
+        "programs": 500,
+        "greedy_exact": 147,
+        "greedy_exact_rate": 0.294,
+        "greedy_z3_exact": 139,
+        "greedy_z3_rate": 0.278,
+        "mean_execute_rate": 0.6954,
+        "smc_top8_exact": 285,
+        "smc_top8_rate": 0.57,
+        "smc_top8_z3_exact": 266,
+        "smc_top8_z3_rate": 0.532
+      }
+    },
+    "history": [
+      {
+        "step": 1.0,
+        "mean_reward": 0.1537,
+        "loss": 0.6028,
+        "kl": 0.0
+      },
+      {
+        "step": 25.0,
+        "mean_reward": 0.1202,
+        "loss": 0.5038,
+        "kl": 0.0364
+      },
+      {
+        "step": 50.0,
+        "mean_reward": 0.2093,
+        "loss": 0.5675,
+        "kl": 0.0444
+      },
+      {
+        "step": 75.0,
+        "mean_reward": 0.1371,
+        "loss": 0.6584,
+        "kl": 0.0505
+      },
+      {
+        "step": 100.0,
+        "mean_reward": 0.3115,
+        "loss": 0.2176,
+        "kl": 0.0575
+      },
+      {
+        "step": 125.0,
+        "mean_reward": 0.2229,
+        "loss": 0.5764,
+        "kl": 0.0712
+      },
+      {
+        "step": 150.0,
+        "mean_reward": 0.0818,
+        "loss": 0.568,
+        "kl": 0.0723
+      }
+    ]
+  },
+  "eval_comparison": {
+    "v1_corpus_val": {
+      "programs": 500,
+      "greedy_exact": 52,
+      "greedy_exact_rate": 0.104,
+      "greedy_z3_exact": 38,
+      "greedy_z3_rate": 0.076,
+      "mean_execute_rate": 0.3448,
+      "smc_top8_exact": 74,
+      "smc_top8_rate": 0.148,
+      "smc_top8_z3_exact": 51,
+      "smc_top8_z3_rate": 0.102
+    },
+    "v2_corpus_val": {
+      "programs": 500,
+      "greedy_exact": 82,
+      "greedy_exact_rate": 0.164,
+      "greedy_z3_exact": 70,
+      "greedy_z3_rate": 0.14,
+      "mean_execute_rate": 0.4464,
+      "smc_top8_exact": 133,
+      "smc_top8_rate": 0.266,
+      "smc_top8_z3_exact": 104,
+      "smc_top8_z3_rate": 0.208
+    },
+    "v3_corpus_val": {
+      "programs": 500,
+      "greedy_exact": 88,
+      "greedy_exact_rate": 0.176,
+      "greedy_z3_exact": 75,
+      "greedy_z3_rate": 0.15,
+      "mean_execute_rate": 0.4601,
+      "smc_top8_exact": 131,
+      "smc_top8_rate": 0.262,
+      "smc_top8_z3_exact": 103,
+      "smc_top8_z3_rate": 0.206
+    },
+    "v1_dataset_v2_test": {
+      "programs": 500,
+      "greedy_exact": 119,
+      "greedy_exact_rate": 0.238,
+      "greedy_z3_exact": 117,
+      "greedy_z3_rate": 0.234,
+      "mean_execute_rate": 0.6384,
+      "smc_top8_exact": 221,
+      "smc_top8_rate": 0.442,
+      "smc_top8_z3_exact": 215,
+      "smc_top8_z3_rate": 0.43
+    },
+    "v2_dataset_v2_test": {
+      "programs": 500,
+      "greedy_exact": 131,
+      "greedy_exact_rate": 0.262,
+      "greedy_z3_exact": 126,
+      "greedy_z3_rate": 0.252,
+      "mean_execute_rate": 0.6295,
+      "smc_top8_exact": 249,
+      "smc_top8_rate": 0.498,
+      "smc_top8_z3_exact": 233,
+      "smc_top8_z3_rate": 0.466
+    },
+    "v3_dataset_v2_test": {
+      "programs": 500,
+      "greedy_exact": 134,
+      "greedy_exact_rate": 0.268,
+      "greedy_z3_exact": 127,
+      "greedy_z3_rate": 0.254,
+      "mean_execute_rate": 0.6471,
+      "smc_top8_exact": 251,
+      "smc_top8_rate": 0.502,
+      "smc_top8_z3_exact": 237,
+      "smc_top8_z3_rate": 0.474
+    },
+    "v1_vectorbench_v1": {
+      "tasks_total": 10,
+      "greedy_exact": 3,
+      "greedy_z3_exact": 2,
+      "mean_greedy_rate": 0.6433,
+      "smc_top8_exact": 4,
+      "smc_top8_z3_exact": 2
+    },
+    "v2_vectorbench_v1": {
+      "tasks_total": 10,
+      "greedy_exact": 5,
+      "greedy_z3_exact": 4,
+      "mean_greedy_rate": 0.655,
+      "smc_top8_exact": 6,
+      "smc_top8_z3_exact": 5
+    },
+    "v3_vectorbench_v1": {
+      "tasks_total": 10,
+      "greedy_exact": 5,
+      "greedy_z3_exact": 3,
+      "mean_greedy_rate": 0.62,
+      "smc_top8_exact": 6,
+      "smc_top8_z3_exact": 4,
+      "per_task": [
+        {
+          "task_id": "add_i32",
+          "greedy_ok": true,
+          "greedy_z3_ok": false,
+          "greedy_rate": 1.0,
+          "smc_top8_ok": true,
+          "smc_top8_z3_ok": false,
+          "greedy_tokens": [
+            "local_get_0",
+            "local_get_1",
+            "i32_add",
+            "i32_const_0",
+            "local_get_0",
+            "i32_const_42",
+            "i32_lt_s",
+            "select",
+            "return"
+          ]
+        },
+        {
+          "task_id": "sub_i32",
+          "greedy_ok": false,
+          "greedy_z3_ok": false,
+          "greedy_rate": 0.25,
+          "smc_top8_ok": false,
+          "smc_top8_z3_ok": false,
+          "greedy_tokens": [
+            "local_get_0",
+            "local_get_1",
+            "i32_sub",
+            "i32_const_4",
+            "i32_shr_s",
+            "return"
+          ]
+        },
+        {
+          "task_id": "mul_i32",
+          "greedy_ok": false,
+          "greedy_z3_ok": false,
+          "greedy_rate": 0.25,
+          "smc_top8_ok": false,
+          "smc_top8_z3_ok": false,
+          "greedy_tokens": [
+            "local_get_1",
+            "local_get_1",
+            "i32_mul",
+            "i32_const_10",
+            "i32_const_1",
+            "local_get_0",
+            "i32_lt_s",
+            "select",
+            "return"
+          ]
+        },
+        {
+          "task_id": "const42_i32",
+          "greedy_ok": true,
+          "greedy_z3_ok": true,
+          "greedy_rate": 1.0,
+          "smc_top8_ok": true,
+          "smc_top8_z3_ok": true,
+          "greedy_tokens": [
+            "i32_const_42",
+            "return"
+          ]
+        },
+        {
+          "task_id": "max_i32",
+          "greedy_ok": true,
+          "greedy_z3_ok": true,
+          "greedy_rate": 1.0,
+          "smc_top8_ok": true,
+          "smc_top8_z3_ok": true,
+          "greedy_tokens": [
+            "local_get_0",
+            "local_get_1",
+            "local_get_1",
+            "local_get_0",
+            "i32_lt_s",
+            "select",
+            "return"
+          ]
+        },
+        {
+          "task_id": "min_i32",
+          "greedy_ok": true,
+          "greedy_z3_ok": false,
+          "greedy_rate": 1.0,
+          "smc_top8_ok": true,
+          "smc_top8_z3_ok": false,
+          "greedy_tokens": [
+            "local_get_0",
+            "local_get_1",
+            "local_get_0",
+            "i32_const_8",
+            "i32_lt_s",
+            "select",
+            "return"
+          ]
+        },
+        {
+          "task_id": "abs_i32",
+          "greedy_ok": false,
+          "greedy_z3_ok": false,
+          "greedy_rate": 0.25,
+          "smc_top8_ok": false,
+          "smc_top8_z3_ok": false,
+          "greedy_tokens": [
+            "local_get_0",
+            "i32_const_0",
+            "local_get_0",
+            "i32_sub",
+            "i32_and",
+            "return"
+          ]
+        },
+        {
+          "task_id": "relu_i32",
+          "greedy_ok": true,
+          "greedy_z3_ok": true,
+          "greedy_rate": 1.0,
+          "smc_top8_ok": true,
+          "smc_top8_z3_ok": true,
+          "greedy_tokens": [
+            "local_get_0",
+            "i32_const_0",
+            "local_get_0",
+            "i32_lt_s",
+            "i32_mul",
+            "return"
+          ]
+        },
+        {
+          "task_id": "diff_sq_i32",
+          "greedy_ok": false,
+          "greedy_z3_ok": false,
+          "greedy_rate": 0.25,
+          "smc_top8_ok": false,
+          "smc_top8_z3_ok": false,
+          "greedy_tokens": [
+            "local_get_1",
+            "i32_const_1",
+            "i32_add",
+            "local_get_1",
+            "local_get_0",
+            "i32_xor",
+            "i32_and",
+            "return"
+          ]
+        },
+        {
+          "task_id": "is_even_i32",
+          "greedy_ok": false,
+          "greedy_z3_ok": false,
+          "greedy_rate": 0.2,
+          "smc_top8_ok": true,
+          "smc_top8_z3_ok": true,
+          "greedy_tokens": [
+            "local_get_0",
+            "local_get_0",
+            "i32_mul",
+            "i32_const_16",
+            "i32_lt_s",
+            "return"
+          ]
+        }
+      ]
+    }
+  },
+  "rust_parity": {
+    "rust_verify_ok": true,
+    "rust_synth_ok": true,
+    "rust_synth_strategy": null,
+    "mlx_add_greedy_tokens": [
+      "local_get_0",
+      "local_get_1",
+      "i32_add",
+      "i32_const_0",
+      "local_get_0",
+      "i32_const_42",
+      "i32_lt_s",
+      "select",
+      "return"
+    ],
+    "z_dim": 256
+  }
+}
