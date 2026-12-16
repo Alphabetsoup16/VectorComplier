@@ -221,6 +221,7 @@ pub struct SafetensorsLatentDecoder {
     blocks: Vec<TransformerBlock>,
     ln_f: LayerNorm,
     lm_head: Linear,
+    adv_embed: Option<Vec<f32>>, // optional [2 * z_dim] advantage conditioning
 }
 
 impl SafetensorsLatentDecoder {
@@ -253,6 +254,11 @@ impl SafetensorsLatentDecoder {
 
         let ln_f = LayerNorm::load(st, "ln_f", d)?;
         let lm_head = Linear::load(st, "lm_head", cfg.vocab_size, d)?;
+        let adv_embed = if st.contains("adv_embed.weight") {
+            Some(st.tensor_f32("adv_embed.weight", &[2, cfg.z_dim])?)
+        } else {
+            None
+        };
 
         Ok(Self {
             cfg,
@@ -264,7 +270,24 @@ impl SafetensorsLatentDecoder {
             blocks,
             ln_f,
             lm_head,
+            adv_embed,
         })
+    }
+
+    pub fn has_advantage_conditioning(&self) -> bool {
+        self.adv_embed.is_some()
+    }
+
+    fn apply_advantage(&self, z: &[f32], high_advantage: bool) -> Vec<f32> {
+        let Some(ref tab) = self.adv_embed else {
+            return z.to_vec();
+        };
+        let d = self.cfg.z_dim;
+        let off = if high_advantage { d } else { 0 };
+        z.iter()
+            .zip(&tab[off..off + d])
+            .map(|(&a, &b)| a + b)
+            .collect()
     }
 
     pub fn config(&self) -> &TransformerConfig {
@@ -381,6 +404,16 @@ impl SafetensorsLatentDecoder {
 
     /// Greedily decode a latent vector `z` into discrete body token IDs under [`StackMaskState`].
     pub fn decode_tokens_with_params(&self, z: &[f32], num_params: usize) -> Result<Vec<usize>> {
+        self.decode_tokens_with_advantage(z, num_params, self.adv_embed.is_some())
+    }
+
+    /// Greedily decode `z` with explicit low (`false`) or high (`true`) advantage conditioning.
+    pub fn decode_tokens_with_advantage(
+        &self,
+        z: &[f32],
+        num_params: usize,
+        high_advantage: bool,
+    ) -> Result<Vec<usize>> {
         ensure!(
             z.len() == self.cfg.z_dim,
             "expected z.len() == {}, got {}",
@@ -400,8 +433,9 @@ impl SafetensorsLatentDecoder {
         let mut k_cache = vec![Vec::new(); self.cfg.n_layers];
         let mut v_cache = vec![Vec::new(); self.cfg.n_layers];
 
+        let z_eff = self.apply_advantage(z, high_advantage);
         // Position 0: latent condition token (updates KV cache only).
-        let z_emb = self.z_prefix_embedding(z, num_params);
+        let z_emb = self.z_prefix_embedding(&z_eff, num_params);
         let _ = self.step_logits(z_emb, &mut k_cache, &mut v_cache);
 
         let mut mask_state = StackMaskState::new(num_params, self.cfg.max_seq_len)
@@ -487,9 +521,10 @@ impl SafetensorsLatentDecoder {
         let n = num_particles.max(1);
         let temp = temperature.max(1e-3);
 
+        let z_eff = self.apply_advantage(z, self.adv_embed.is_some());
         let mut base_k = vec![Vec::new(); self.cfg.n_layers];
         let mut base_v = vec![Vec::new(); self.cfg.n_layers];
-        let z_emb = self.z_prefix_embedding(z, num_params);
+        let z_emb = self.z_prefix_embedding(&z_eff, num_params);
         let _ = self.step_logits(z_emb, &mut base_k, &mut base_v);
 
         let base_mask = StackMaskState::new(num_params, self.cfg.max_seq_len)

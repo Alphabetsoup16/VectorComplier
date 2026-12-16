@@ -14,7 +14,9 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use serde_json::Value;
-use vc_bridge::{SafetensorsLatentDecoder, SafetensorsSpecEncoder};
+use vc_bridge::{
+    SafetensorsLatentDecoder, SafetensorsLatentFlow, SafetensorsSpecEncoder, SafetensorsValueExpert,
+};
 use vc_link::{index_builtin_packs, LatentSymbolTable};
 
 use common::resolve_model_file;
@@ -62,8 +64,12 @@ impl std::error::Error for OpError {}
 pub struct ManifoldEngine {
     weights_path: Option<PathBuf>,
     encoder_path: Option<PathBuf>,
+    flow_path: Option<PathBuf>,
+    value_path: Option<PathBuf>,
     decoder_cache: OnceLock<std::result::Result<SafetensorsLatentDecoder, OpError>>,
     encoder_cache: OnceLock<Option<SafetensorsSpecEncoder>>,
+    flow_cache: OnceLock<Option<SafetensorsLatentFlow>>,
+    value_cache: OnceLock<Option<SafetensorsValueExpert>>,
     builtin_table_cache: OnceLock<LatentSymbolTable>,
 }
 
@@ -96,10 +102,18 @@ impl ManifoldEngine {
                 "models/spec_encoder_v1.safetensors",
             )
         });
+        let flow_path =
+            resolve_model_file(None, "MANIFOLD_FLOW", "models/latent_flow_v1.safetensors");
+        let value_path =
+            resolve_model_file(None, "MANIFOLD_VALUE", "models/value_expert_v1.safetensors");
         Self {
             weights_path,
             encoder_cache: OnceLock::new(),
             decoder_cache: OnceLock::new(),
+            flow_path,
+            value_path,
+            flow_cache: OnceLock::new(),
+            value_cache: OnceLock::new(),
             encoder_path,
             builtin_table_cache: OnceLock::new(),
         }
@@ -157,6 +171,26 @@ impl ManifoldEngine {
                 self.encoder_path
                     .as_ref()
                     .and_then(|p| SafetensorsSpecEncoder::from_file(p).ok())
+            })
+            .as_ref()
+    }
+
+    pub(crate) fn load_flow(&self) -> Option<&SafetensorsLatentFlow> {
+        self.flow_cache
+            .get_or_init(|| {
+                self.flow_path
+                    .as_ref()
+                    .and_then(|p| SafetensorsLatentFlow::load_file(p).ok())
+            })
+            .as_ref()
+    }
+
+    pub(crate) fn load_value_expert(&self) -> Option<&SafetensorsValueExpert> {
+        self.value_cache
+            .get_or_init(|| {
+                self.value_path
+                    .as_ref()
+                    .and_then(|p| SafetensorsValueExpert::load_file(p).ok())
             })
             .as_ref()
     }

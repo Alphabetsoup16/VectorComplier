@@ -8,10 +8,14 @@
 
 mod decoder;
 pub mod encoder;
+pub mod flow;
 pub mod safetensors;
 pub mod transformer;
+pub mod value;
 
 pub use decoder::{GoldenLatentDecoder, LatentDecoder, StubLatentDecoder, EMBEDDING_DIM};
 pub use encoder::SafetensorsSpecEncoder;
+pub use flow::{FlowConfig, SafetensorsLatentFlow};
 pub use safetensors::SafeTensors;
 pub use transformer::{SafetensorsLatentDecoder, TransformerConfig};
+pub use value::{SafetensorsValueExpert, ValueExpertConfig, VALUE_BINS, VALUE_BIN_WEIGHTS};

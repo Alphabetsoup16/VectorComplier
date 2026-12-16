@@ -408,58 +408,104 @@ impl ManifoldEngine {
             }
 
             if !solved_via_link {
-                let cem_out = cem_search(
-                    decoder,
-                    num_params,
-                    &cases,
-                    round_init.as_deref(),
-                    sigma,
-                    pop_size,
-                    max_iters,
-                    smc_particles,
-                    seed.wrapping_add((rnd as u64) * 31),
-                )
-                .map_err(|e| {
-                    OpError::new(
-                        e.to_string(),
-                        "Try increasing pop_size/max_iters or adding clarifying I/O examples.",
-                    )
-                })?;
-                total_evals += cem_out.evaluations;
-                cur_mu = Some(cem_out.z);
-                let decoded =
-                    decode_tokens(&cem_out.tokens, num_params, &export_name).map_err(ir_err)?;
-                let canon = canonicalize_module(
-                    &decoded,
-                    EGraphConfig {
-                        token_vocab_only: true,
-                        ..EGraphConfig::default()
-                    },
-                )
-                .map_err(|e| OpError::new(e.to_string(), "e-graph optimization failed"))?
-                .module;
-                if cem_out.solved {
-                    final_module = Some(canon);
-                    solved_cases = true;
-                    link_strategy = None;
-                } else {
-                    let case_refs: Vec<(&[i32], i32)> = cases
-                        .iter()
-                        .map(|c| (c.args.as_slice(), c.expect_i32))
-                        .collect();
-                    if let Some(flex) = synthesize_with_flexible_constants(
+                // π1 Flow+Value screen: sample 8 conditional rectified-flow latents, re-rank with
+                // the distributional value expert, and test top-4 greedily before full CEM.
+                if let (Some(zc), Some(flow), Some(critic)) =
+                    (&z_public, self.load_flow(), self.load_value_expert())
+                {
+                    if let Ok(props) =
+                        flow.sample_latents(zc, 8, 8, seed.wrapping_add((rnd as u64) * 97))
+                    {
+                        if let Ok(ranked) = critic.rank_latents(&props, zc) {
+                            for &(p_idx, _) in ranked.iter().take(4) {
+                                if let Ok(toks) =
+                                    decoder.decode_tokens_with_params(&props[p_idx], num_params)
+                                {
+                                    total_evals += 1;
+                                    let sc = score_pure_tokens(&toks, num_params, &cases);
+                                    if sc.0 >= 1.0 {
+                                        let decoded =
+                                            decode_tokens(&toks, num_params, &export_name)
+                                                .map_err(ir_err)?;
+                                        let canon = canonicalize_module(
+                                            &decoded,
+                                            EGraphConfig {
+                                                token_vocab_only: true,
+                                                ..EGraphConfig::default()
+                                            },
+                                        )
+                                        .map_err(|e| {
+                                            OpError::new(
+                                                e.to_string(),
+                                                "e-graph optimization failed",
+                                            )
+                                        })?
+                                        .module;
+                                        cur_mu = Some(props[p_idx].clone());
+                                        final_module = Some(canon);
+                                        solved_cases = true;
+                                        link_strategy = Some("flow_value".to_string());
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if !solved_cases {
+                    let cem_out = cem_search(
+                        decoder,
                         num_params,
-                        std::slice::from_ref(&canon),
-                        &case_refs,
-                        &export_name,
-                    ) {
-                        final_module = Some(flex);
-                        solved_cases = true;
-                        link_strategy = Some("const_opt".to_string());
-                    } else {
+                        &cases,
+                        round_init.as_deref(),
+                        sigma,
+                        pop_size,
+                        max_iters,
+                        smc_particles,
+                        seed.wrapping_add((rnd as u64) * 31),
+                    )
+                    .map_err(|e| {
+                        OpError::new(
+                            e.to_string(),
+                            "Try increasing pop_size/max_iters or adding clarifying I/O examples.",
+                        )
+                    })?;
+                    total_evals += cem_out.evaluations;
+                    cur_mu = Some(cem_out.z);
+                    let decoded =
+                        decode_tokens(&cem_out.tokens, num_params, &export_name).map_err(ir_err)?;
+                    let canon = canonicalize_module(
+                        &decoded,
+                        EGraphConfig {
+                            token_vocab_only: true,
+                            ..EGraphConfig::default()
+                        },
+                    )
+                    .map_err(|e| OpError::new(e.to_string(), "e-graph optimization failed"))?
+                    .module;
+                    if cem_out.solved {
                         final_module = Some(canon);
-                        solved_cases = false;
+                        solved_cases = true;
                         link_strategy = None;
+                    } else {
+                        let case_refs: Vec<(&[i32], i32)> = cases
+                            .iter()
+                            .map(|c| (c.args.as_slice(), c.expect_i32))
+                            .collect();
+                        if let Some(flex) = synthesize_with_flexible_constants(
+                            num_params,
+                            std::slice::from_ref(&canon),
+                            &case_refs,
+                            &export_name,
+                        ) {
+                            final_module = Some(flex);
+                            solved_cases = true;
+                            link_strategy = Some("const_opt".to_string());
+                        } else {
+                            final_module = Some(canon);
+                            solved_cases = false;
+                            link_strategy = None;
+                        }
                     }
                 }
             }

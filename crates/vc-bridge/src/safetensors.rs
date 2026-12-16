@@ -185,6 +185,10 @@ impl SafeTensors {
         &self.metadata
     }
 
+    pub fn contains(&self, name: &str) -> bool {
+        self.tensors.contains_key(name)
+    }
+
     /// Extract a contiguous `F32` tensor and validate its exact shape and finiteness.
     pub fn tensor_f32(&self, name: &str, expected_shape: &[usize]) -> Result<Vec<f32>> {
         let entry = self
