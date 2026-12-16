@@ -134,6 +134,8 @@
         { "$ref": "#/$defs/instr_i64_lt_s" },
         { "$ref": "#/$defs/instr_i32_load" },
         { "$ref": "#/$defs/instr_i32_store" },
+        { "$ref": "#/$defs/instr_f32_load" },
+        { "$ref": "#/$defs/instr_f32_store" },
         { "$ref": "#/$defs/instr_f32_add" },
         { "$ref": "#/$defs/instr_f32_sub" },
         { "$ref": "#/$defs/instr_f32_mul" },
@@ -357,6 +359,24 @@
       "required": ["op", "offset"],
       "properties": {
         "op": { "const": "i32_store" },
+        "offset": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "instr_f32_load": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "offset"],
+      "properties": {
+        "op": { "const": "f32_load" },
+        "offset": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "instr_f32_store": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "offset"],
+      "properties": {
+        "op": { "const": "f32_store" },
         "offset": { "type": "integer", "minimum": 0 }
       }
     },

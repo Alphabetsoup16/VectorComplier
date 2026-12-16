@@ -338,13 +338,22 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
         )
     })?;
 
-    let (got_scalar, fuel_used, memory_out_hex) = if let Some(ref sargs) = typed_args {
-        if init_mem.is_some() {
-            return Err(OpError::new(
-                "`typed_args` cannot be combined with `memory_hex` yet",
-                "Use `args` with `memory_hex`.",
-            ));
-        }
+    let (got_scalar, fuel_used, memory_out_hex) = if let Some(ref mem_in) = init_mem {
+        let sargs: Vec<WasmScalar> = match typed_args {
+            Some(ref v) => v.clone(),
+            None => arg_vals.iter().copied().map(WasmScalar::I32).collect(),
+        };
+        let (val, mem_out) = compiled
+            .invoke_scalar_with_memory(export, &sargs, mem_in, limits, reg_opt.as_ref())
+            .map_err(|e| {
+                OpError::new(
+                    format!("Wasm memory execution failed: {e:#}"),
+                    "Check memory bounds, `export` name, or increase `fuel`.",
+                )
+            })?;
+        let out_len = mem_in.len().max(64).min(mem_out.len());
+        (val, None, Some(encode_hex_bytes(&mem_out[..out_len])))
+    } else if let Some(ref sargs) = typed_args {
         let val = if let Some(ref reg) = reg_opt {
             compiled.invoke_scalar_return_with_host(export, sargs, limits, reg)
         } else {
@@ -357,21 +366,6 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
             )
         })?;
         (val, None, None)
-    } else if let Some(ref mem_in) = init_mem {
-        let (val, mem_out) = compiled
-            .invoke_i32_with_memory(export, &arg_vals, mem_in, limits, reg_opt.as_ref())
-            .map_err(|e| {
-                OpError::new(
-                    format!("Wasm memory execution failed: {e:#}"),
-                    "Check memory bounds, `export` name, or increase `fuel`.",
-                )
-            })?;
-        let out_len = mem_in.len().max(64).min(mem_out.len());
-        (
-            WasmScalar::I32(val),
-            None,
-            Some(encode_hex_bytes(&mem_out[..out_len])),
-        )
     } else {
         let (val, used) = compiled
             .invoke_i32_return_with_fuel_used(export, &arg_vals, limits, reg_opt.as_ref())

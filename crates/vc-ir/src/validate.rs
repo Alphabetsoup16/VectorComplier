@@ -647,6 +647,20 @@ fn validate_instr_list(
                 stack_pop(stack, ValType::I32, instr)?;
                 stack_pop(stack, ValType::I32, instr)?;
             }
+            Instr::F32Load { .. } => {
+                if !has_memory {
+                    return Err(ValidationError::MemoryRequired);
+                }
+                stack_pop(stack, ValType::I32, instr)?;
+                stack.push(ValType::F32);
+            }
+            Instr::F32Store { .. } => {
+                if !has_memory {
+                    return Err(ValidationError::MemoryRequired);
+                }
+                stack_pop(stack, ValType::F32, instr)?;
+                stack_pop(stack, ValType::I32, instr)?;
+            }
             Instr::F32Add | Instr::F32Sub | Instr::F32Mul | Instr::F32Div => {
                 stack_pop(stack, ValType::F32, instr)?;
                 stack_pop(stack, ValType::F32, instr)?;

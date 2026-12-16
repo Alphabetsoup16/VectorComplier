@@ -296,6 +296,8 @@ impl Token {
             | Instr::I64LtS
             | Instr::I32Load { .. }
             | Instr::I32Store { .. }
+            | Instr::F32Load { .. }
+            | Instr::F32Store { .. }
             | Instr::CallImport { .. }
             | Instr::CallLocal { .. } => {
                 return Err(TokenError::UnsupportedInstr("non-i32-token-op"))

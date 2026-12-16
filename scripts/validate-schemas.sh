@@ -19,7 +19,8 @@ echo "==> Program IR v2 schema (.vcir fixtures)"
 shopt -s nullglob
 check-jsonschema \
   --schemafile schemas/program_ir_v2.schema.json \
-  benchmarks/programs/*.vcir
+  benchmarks/programs/*.vcir \
+  benchmarks/dsp/*.vcir
 
 echo "==> Bench spec v1 schema ({ cases } slice from each manifest)"
 shopt -s nullglob

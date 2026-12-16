@@ -1,0 +1,33 @@
+{
+  "program_ir_version": 2,
+  "export_name": "run",
+  "imports": [],
+  "helpers": [],
+  "func": {
+    "sig": {
+      "params": ["f32"],
+      "results": ["f32"]
+    },
+    "locals": [],
+    "body": [
+      {"op": "local_get", "index": 0},
+      {"op": "f32_const", "value": 1.0},
+      {"op": "local_get", "index": 0},
+      {"op": "f32_const", "value": 0.0},
+      {"op": "f32_gt"},
+      {
+        "op": "if_else",
+        "result": "f32",
+        "then_body": [{"op": "local_get", "index": 0}],
+        "else_body": [
+          {"op": "f32_const", "value": 0.0},
+          {"op": "local_get", "index": 0},
+          {"op": "f32_sub"}
+        ]
+      },
+      {"op": "f32_add"},
+      {"op": "f32_div"},
+      {"op": "return"}
+    ]
+  }
+}

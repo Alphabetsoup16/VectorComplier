@@ -1093,7 +1093,15 @@ fn optimize_instr_slice(instrs: &[Instr], cfg: EGraphConfig) -> Vec<Instr> {
                     out.push(Instr::Drop);
                 }
             }
-            Instr::I32Load { offset } => {
+            Instr::I32Load { offset } | Instr::F32Load { offset } => {
+                let is_f32 = matches!(instr, Instr::F32Load { .. });
+                let mk_load = |off| {
+                    if is_f32 {
+                        Instr::F32Load { offset: off }
+                    } else {
+                        Instr::I32Load { offset: off }
+                    }
+                };
                 if let Some(addr_id) = stack.pop() {
                     let pruned_addr = prune_to_root(&expr, addr_id);
                     flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
@@ -1107,7 +1115,7 @@ fn optimize_instr_slice(instrs: &[Instr], cfg: EGraphConfig) -> Vec<Instr> {
                                 base_instrs.pop();
                             }
                             out.extend(base_instrs);
-                            out.push(Instr::I32Load { offset: new_off });
+                            out.push(mk_load(new_off));
                             continue;
                         }
                     }
@@ -1116,7 +1124,7 @@ fn optimize_instr_slice(instrs: &[Instr], cfg: EGraphConfig) -> Vec<Instr> {
                         addr_instrs.pop();
                     }
                     out.extend(addr_instrs);
-                    out.push(Instr::I32Load { offset: *offset });
+                    out.push(mk_load(*offset));
                 } else {
                     flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
                     out.push(instr.clone());

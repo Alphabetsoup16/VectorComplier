@@ -1,0 +1,37 @@
+{
+  "program_ir_version": 2,
+  "export_name": "run",
+  "imports": [],
+  "helpers": [],
+  "func": {
+    "sig": {
+      "params": ["i32", "i32"],
+      "results": ["i32"]
+    },
+    "locals": ["i32"],
+    "body": [
+      {"op": "local_get", "index": 0},
+      {"op": "local_get", "index": 1},
+      {"op": "i32_mul"},
+      {"op": "i32_const", "value": 16384},
+      {"op": "i32_add"},
+      {"op": "i32_const", "value": 15},
+      {"op": "i32_shr_s"},
+      {"op": "local_set", "index": 2},
+      {"op": "i32_const", "value": 32767},
+      {"op": "local_get", "index": 2},
+      {"op": "local_get", "index": 2},
+      {"op": "i32_const", "value": 32767},
+      {"op": "i32_gt_s"},
+      {"op": "select"},
+      {"op": "local_set", "index": 2},
+      {"op": "i32_const", "value": -32768},
+      {"op": "local_get", "index": 2},
+      {"op": "local_get", "index": 2},
+      {"op": "i32_const", "value": -32768},
+      {"op": "i32_lt_s"},
+      {"op": "select"},
+      {"op": "return"}
+    ]
+  }
+}

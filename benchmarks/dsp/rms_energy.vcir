@@ -1,0 +1,49 @@
+{
+  "program_ir_version": 2,
+  "export_name": "run",
+  "imports": [],
+  "memory_pages": 1,
+  "helpers": [],
+  "func": {
+    "sig": {
+      "params": ["i32"],
+      "results": ["f32"]
+    },
+    "locals": ["i32", "f32", "f32"],
+    "body": [
+      {"op": "i32_const", "value": 0},
+      {"op": "local_set", "index": 1},
+      {"op": "f32_const", "value": 0.0},
+      {"op": "local_set", "index": 2},
+      {
+        "op": "loop",
+        "body": [
+          {"op": "local_get", "index": 1},
+          {"op": "i32_const", "value": 2},
+          {"op": "i32_shl"},
+          {"op": "f32_load", "offset": 0},
+          {"op": "local_set", "index": 3},
+          {"op": "local_get", "index": 2},
+          {"op": "local_get", "index": 3},
+          {"op": "local_get", "index": 3},
+          {"op": "f32_mul"},
+          {"op": "f32_add"},
+          {"op": "local_set", "index": 2},
+          {"op": "local_get", "index": 1},
+          {"op": "i32_const", "value": 1},
+          {"op": "i32_add"},
+          {"op": "local_set", "index": 1},
+          {"op": "local_get", "index": 1},
+          {"op": "local_get", "index": 0},
+          {"op": "i32_lt_s"},
+          {"op": "br_if", "depth": 0}
+        ]
+      },
+      {"op": "local_get", "index": 2},
+      {"op": "local_get", "index": 0},
+      {"op": "f32_convert_i32_s"},
+      {"op": "f32_div"},
+      {"op": "return"}
+    ]
+  }
+}

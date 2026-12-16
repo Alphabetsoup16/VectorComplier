@@ -159,6 +159,20 @@ fn lower_instr_list(
                     memory_index: 0,
                 }));
             }
+            IrInstr::F32Load { offset } => {
+                func.instruction(&WasmInstr::F32Load(MemArg {
+                    offset: u64::from(*offset),
+                    align: 2,
+                    memory_index: 0,
+                }));
+            }
+            IrInstr::F32Store { offset } => {
+                func.instruction(&WasmInstr::F32Store(MemArg {
+                    offset: u64::from(*offset),
+                    align: 2,
+                    memory_index: 0,
+                }));
+            }
             IrInstr::F32Add => {
                 func.instruction(&WasmInstr::F32Add);
             }

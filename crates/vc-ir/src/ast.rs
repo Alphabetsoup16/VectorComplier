@@ -80,6 +80,12 @@ pub enum Instr {
     I32Store {
         offset: u32,
     },
+    F32Load {
+        offset: u32,
+    },
+    F32Store {
+        offset: u32,
+    },
     F32Add,
     F32Sub,
     F32Mul,

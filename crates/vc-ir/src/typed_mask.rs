@@ -101,6 +101,8 @@ pub enum TypedToken {
     F32Gt,
     I32Load(u32),
     I32Store(u32),
+    F32Load(u32),
+    F32Store(u32),
     Select,
     Drop,
     CallImport(u32),
@@ -160,6 +162,8 @@ impl TypedToken {
             Self::F32Gt => "f32_gt".into(),
             Self::I32Load(off) => format!("i32_load_{off}"),
             Self::I32Store(off) => format!("i32_store_{off}"),
+            Self::F32Load(off) => format!("f32_load_{off}"),
+            Self::F32Store(off) => format!("f32_store_{off}"),
             Self::Select => "select".into(),
             Self::Drop => "drop".into(),
             Self::CallImport(i) => format!("call_import_{i}"),
@@ -256,6 +260,10 @@ impl TypedStackMaskState {
             vocab.push(TypedToken::I32Load(4));
             vocab.push(TypedToken::I32Store(0));
             vocab.push(TypedToken::I32Store(4));
+            vocab.push(TypedToken::F32Load(0));
+            vocab.push(TypedToken::F32Load(4));
+            vocab.push(TypedToken::F32Store(0));
+            vocab.push(TypedToken::F32Store(4));
         }
         for i in 0..cfg.imports.len() {
             vocab.push(TypedToken::CallImport(i as u32));
@@ -517,6 +525,16 @@ impl TypedStackMaskState {
                 pop_typed(&mut st, base, ValType::I32)?;
                 pop_typed(&mut st, base, ValType::I32)?;
             }
+            TypedToken::F32Load(_) => {
+                self.cfg.memory_pages?;
+                pop_typed(&mut st, base, ValType::I32)?;
+                st.push(ValType::F32);
+            }
+            TypedToken::F32Store(_) => {
+                self.cfg.memory_pages?;
+                pop_typed(&mut st, base, ValType::F32)?;
+                pop_typed(&mut st, base, ValType::I32)?;
+            }
             TypedToken::Select => {
                 pop_typed(&mut st, base, ValType::I32)?;
                 if st.len() < base + 2 {
@@ -737,6 +755,8 @@ fn typed_token_to_instr(tok: &TypedToken) -> Result<Instr, TokenError> {
         TypedToken::F32Gt => Instr::F32Gt,
         TypedToken::I32Load(offset) => Instr::I32Load { offset: *offset },
         TypedToken::I32Store(offset) => Instr::I32Store { offset: *offset },
+        TypedToken::F32Load(offset) => Instr::F32Load { offset: *offset },
+        TypedToken::F32Store(offset) => Instr::F32Store { offset: *offset },
         TypedToken::Select => Instr::Select,
         TypedToken::Drop => Instr::Drop,
         TypedToken::CallImport(index) => Instr::CallImport { index: *index },

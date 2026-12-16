@@ -458,6 +458,46 @@ impl CompiledModule {
         }
     }
 
+    /// Instantiate a module with `allow_memory`, copy `initial_mem` into memory offset 0, invoke
+    /// `export` with typed [`WasmScalar`] arguments, and return `(result_scalar, memory_prefix)`.
+    pub fn invoke_scalar_with_memory(
+        &self,
+        export: &str,
+        args: &[WasmScalar],
+        initial_mem: &[u8],
+        limits: Limits,
+        registry: Option<&HostRegistry>,
+    ) -> Result<(WasmScalar, Vec<u8>)> {
+        let mut store = Store::new(&self.engine, ());
+        store.epoch_deadline_trap();
+        store.set_epoch_deadline(EPOCH_DEADLINE_FAR_TICKS);
+        let instance = match registry {
+            Some(reg) => {
+                let linker = reg.build_linker(&self.engine)?;
+                linker.instantiate(&mut store, &self.module)?
+            }
+            None => Instance::new(&mut store, &self.module, &[])?,
+        };
+        let mem = instance
+            .get_memory(&mut store, "memory")
+            .context("module does not export linear memory `memory`")?;
+        ensure!(
+            initial_mem.len() <= mem.data_size(&store),
+            "initial memory ({} bytes) exceeds allocated linear memory ({} bytes)",
+            initial_mem.len(),
+            mem.data_size(&store)
+        );
+        mem.data_mut(&mut store)[..initial_mem.len()].copy_from_slice(initial_mem);
+        let func = instance
+            .get_func(&mut store, export)
+            .with_context(|| format!("missing export `{export}`"))?;
+        let val = with_wall_watchdog(&self.engine, limits.max_wall_ms, || {
+            invoke_scalar_on_func(&mut store, &func, args, limits.fuel, limits.max_wall_ms)
+        })?;
+        let out_slice = mem.data(&store)[..initial_mem.len()].to_vec();
+        Ok((val, out_slice))
+    }
+
     /// Instantiate fresh store linked with `registry`, invoke `export(...) -> i32` under [`Limits`].
     pub fn invoke_i32_return_with_host(
         &self,

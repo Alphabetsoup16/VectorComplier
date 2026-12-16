@@ -930,6 +930,8 @@ fn walk_op_histogram(instrs: &[Instr], counts: &mut BTreeMap<&'static str, usize
             Instr::I64LtS => "i64_lt_s",
             Instr::I32Load { .. } => "i32_load",
             Instr::I32Store { .. } => "i32_store",
+            Instr::F32Load { .. } => "f32_load",
+            Instr::F32Store { .. } => "f32_store",
             Instr::Select => "select",
             Instr::I32TruncF32S => "i32_trunc_f32_s",
             Instr::F32ConvertI32S => "f32_convert_i32_s",

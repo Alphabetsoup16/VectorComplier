@@ -842,6 +842,28 @@ impl ImpCtx {
                         format!("mem_store_i32(&mut mem, {full_addr}, {val}){semi}"),
                     );
                 }
+                Instr::F32Load { offset } => {
+                    let addr = Self::pop_s(stack, "f32_load")?;
+                    let full_addr = if *offset == 0 {
+                        addr
+                    } else {
+                        format!("({addr} + {offset})")
+                    };
+                    stack.push(format!("mem_load_f32(&mem, {full_addr})"));
+                }
+                Instr::F32Store { offset } => {
+                    let val = Self::pop_s(stack, "f32_store val")?;
+                    let addr = Self::pop_s(stack, "f32_store addr")?;
+                    let full_addr = if *offset == 0 {
+                        addr
+                    } else {
+                        format!("({addr} + {offset})")
+                    };
+                    self.emit(
+                        indent,
+                        format!("mem_store_f32(&mut mem, {full_addr}, {val}){semi}"),
+                    );
+                }
                 Instr::CallImport { index } => {
                     let imp = self.module.imports.get(*index as usize).ok_or(
                         DecompileError::Unsupported("call_import index out of range"),

@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "one_pole_lpf": {
+    "synthesized_alpha": 0.292827,
+    "target_wc_rad": 0.35,
+    "max_freq_mag_error": 0.0
+  },
+  "fir_4tap": {
+    "synthesized_taps": [
+      0.294105,
+      0.486081,
+      0.23165,
+      -0.011837
+    ],
+    "impulse_max_abs_error": 0.0
+  },
+  "soft_clip": {
+    "abs_error_at_3": 0.0
+  },
+  "rms_energy": {
+    "mean_square_abs_error": 0.0
+  },
+  "q15_gain_sat": {
+    "saturated_output": 32767,
+    "formal_equivalent": true,
+    "solver": "z3"
+  }
+}

@@ -313,6 +313,16 @@ fn lift_single_func(
                     .context("i32.store memory offset exceeds u32::MAX")?;
                 push_instr(&mut frames, &mut root, Instr::I32Store { offset });
             }
+            Operator::F32Load { memarg } => {
+                let offset = u32::try_from(memarg.offset)
+                    .context("f32.load memory offset exceeds u32::MAX")?;
+                push_instr(&mut frames, &mut root, Instr::F32Load { offset });
+            }
+            Operator::F32Store { memarg } => {
+                let offset = u32::try_from(memarg.offset)
+                    .context("f32.store memory offset exceeds u32::MAX")?;
+                push_instr(&mut frames, &mut root, Instr::F32Store { offset });
+            }
             Operator::F32Add => push_instr(&mut frames, &mut root, Instr::F32Add),
             Operator::F32Sub => push_instr(&mut frames, &mut root, Instr::F32Sub),
             Operator::F32Mul => push_instr(&mut frames, &mut root, Instr::F32Mul),

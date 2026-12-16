@@ -719,6 +719,8 @@ fn instr_kind_label(instr: &Instr) -> String {
         Instr::I64LtS => "i64_lt_s",
         Instr::I32Load { .. } => "i32_load",
         Instr::I32Store { .. } => "i32_store",
+        Instr::F32Load { .. } => "f32_load",
+        Instr::F32Store { .. } => "f32_store",
         Instr::F32Add => "f32_add",
         Instr::F32Sub => "f32_sub",
         Instr::F32Mul => "f32_mul",
