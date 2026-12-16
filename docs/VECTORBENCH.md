@@ -1,0 +1,71 @@
+# VectorBench & Measured Results
+
+**VectorBench** measures whether decoded or synthesized programs actually **validate, lower to Wasm, and pass behavioral I/O specs** under fuel metering—rather than measuring JSON byte perplexity.
+
+---
+
+## Suites
+
+- **VectorBench v0** ([`benchmarks/vectorbench_v0/suite.json`](../benchmarks/vectorbench_v0/suite.json)): Original 3 baseline tasks (`add_i32`, `mul_i32`, `const42_i32`).
+- **VectorBench v1** ([`benchmarks/vectorbench_v1/suite.json`](../benchmarks/vectorbench_v1/suite.json)): Expanded **10-task `i32` suite** covering arithmetic, bitwise operations, signed comparisons, and branchless `select` conditionals:
+
+| `task_id` | Params | Reference Behavior | Manifest |
+|---|---:|---|---|
+| `add_i32` | 2 | `a + b` | [`add.json`](../benchmarks/manifests/add.json) |
+| `sub_i32` | 2 | `a - b` | [`sub.json`](../benchmarks/manifests/sub.json) |
+| `mul_i32` | 2 | `a * b` | [`mul.json`](../benchmarks/manifests/mul.json) |
+| `const42_i32` | 0 | `42` | [`const42.json`](../benchmarks/manifests/const42.json) |
+| `max_i32` | 2 | `a > b ? a : b` | [`max_i32.json`](../benchmarks/manifests/max_i32.json) |
+| `min_i32` | 2 | `a < b ? a : b` | [`min_i32.json`](../benchmarks/manifests/min_i32.json) |
+| `abs_i32` | 1 | `a < 0 ? -a : a` | [`abs_i32.json`](../benchmarks/manifests/abs_i32.json) |
+| `relu_i32` | 1 | `a > 0 ? a : 0` | [`relu_i32.json`](../benchmarks/manifests/relu_i32.json) |
+| `diff_sq_i32` | 2 | `(a - b) * (a - b)` | [`diff_sq_i32.json`](../benchmarks/manifests/diff_sq_i32.json) |
+| `is_even_i32` | 1 | `(a & 1) == 0` | [`is_even_i32.json`](../benchmarks/manifests/is_even_i32.json) |
+
+---
+
+## Measured Results (`vectorbench_v1_results.json`)
+
+![Benchmark Results](assets/benchmark-results.svg)
+
+### Per-Task CEM Latent Search Breakdown
+
+From [`benchmarks/results/vectorbench_v1_results.json`](../benchmarks/results/vectorbench_v1_results.json):
+
+| Task | Greedy `execute_rate` | CEM `execute_rate` | CEM Iters | Unique Programs Evaluated |
+|---|---:|---:|---:|---:|
+| `add_i32` | 0.67 | **1.00** | 2 | 148 |
+| `sub_i32` | 0.00 | **1.00** | 3 | 198 |
+| `mul_i32` | 0.25 | **1.00** | 1 | 80 |
+| `const42_i32` | 0.00 | **1.00** | 1 | 80 |
+| `max_i32` | 0.50 | **1.00** | 2 | 141 |
+| `min_i32` | 0.25 | **1.00** | 1 | 80 |
+| `abs_i32` | 0.50 | 0.75 | 35 | 358 |
+| `relu_i32` | **1.00** | **1.00** | 1 | 80 |
+| `diff_sq_i32` | 0.00 | 0.50 | 35 | 853 |
+| `is_even_i32` | 0.20 | **1.00** | 1 | 80 |
+| **Overall** | **0.337** (1/10) | **0.925** (8/10) | — | — |
+
+### Held-Out Unseen Functions (150 Tasks)
+
+On 150 behavioral functions completely held out from training (`split == "test"`):
+
+- **Greedy `SpecEncoder → Decoder`:** `validate_rate = 1.000`, `execute_rate = 0.3137` (**6 / 150** exact)
+- **CEM Latent Search:** `validate_rate = 1.000`, `execute_rate = 0.7550` (**62 / 150** exact unseen programs)
+
+---
+
+## CLI Usage
+
+```bash
+# Score a single .vcir against one VectorBench v1 task
+cargo run --locked -p vc-cli --quiet -- eval \
+  -i benchmarks/programs/max_i32.vcir \
+  --suite benchmarks/vectorbench_v1/suite.json \
+  --task max_i32 --json
+
+# Run decode-z -> compile -> run scoreboard with trained Safetensors weights
+DECODER=safetensors WEIGHTS=models/decoder_v1.safetensors \
+  Z_JSON=benchmarks/fixtures/z_add.json PARAMS=2 \
+  bash scripts/eval-decode-scoreboard.sh benchmarks/manifests/add.json
+```

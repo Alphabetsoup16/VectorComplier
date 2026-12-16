@@ -1,242 +1,134 @@
-# VectorCompiler
+<div align="center">
+
+![VectorCompiler Hero Banner](docs/assets/hero-banner.svg)
 
 [![CI](https://github.com/Alphabetsoup16/VectorComplier/actions/workflows/ci.yml/badge.svg)](https://github.com/Alphabetsoup16/VectorComplier/actions/workflows/ci.yml)
-[![MSRV](https://img.shields.io/badge/MSRV-1.91-orange)](rust-toolchain.toml)
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![Rust](https://img.shields.io/badge/Rust-1.91%2B-orange?logo=rust)](rust-toolchain.toml)
+[![Apple MLX](https://img.shields.io/badge/Apple%20Silicon-MLX%20%2B%20Safetensors-blue?logo=apple)](mlx/)
+[![License](https://img.shields.io/badge/license-Apache--2.0-green.svg)](LICENSE)
 
-## Why this matters
+**A stack-masked latent program synthesis compiler & sandboxed WebAssembly oracle.**  
+Train and search in continuous latent space on Apple Silicon (**MLX**), then decode and execute deterministically in **zero-FFI pure Rust** (**`.safetensors` → Program IR v2 → Wasmtime**).
 
-Modern ML systems—agents, multimodal models, retrieval stacks—do most of their reasoning in **high-dimensional latent space**. That representation is powerful for similarity, planning, and composition, but it is **not executable**. Today we often bridge the gap by asking a model to **write English or Python**, then hoping a separate compiler or runtime accepts the result. That path is lossy, hard to verify, and difficult to bound when code runs on real hardware.
-
-**VectorCompiler** asks a different question: *what if the only mandatory bridge from latent thought to the machine is a **narrow, typed, checkable program artifact**?*
-
-We treat **Program IR** as the semantic waist: a small, Wasm-aligned stack language you can diff, validate, and reason about before any bytes run. A learned **decoder** maps a fixed latent vector `z` into that IR; a deterministic **lowerer** emits import-free WebAssembly; a **sandboxed executor** (Wasmtime + fuel + policy) answers whether the program actually behaves as specified. Training is scored on **execution-grounded metrics**—validate, compile, execute—not on how plausible the JSON looks.
-
-That design matters for three reasons:
-
-1. **Trust** — Invalid programs fail closed at validation; runnable modules are capped by explicit host policy instead of ad-hoc FFI.
-2. **Portability** — Wasm is the portable object file; the same artifact can be audited, benchmarked, and shipped across hosts without re-deriving native codegen for every model revision.
-3. **Research honesty** — The thesis is testable: a latent→IR head must beat baselines on **behavior** under VectorBench, not on token perplexity alone.
-
-Natural language and source text remain useful for humans and for ecosystems that want diffs—but they are **optional layers**, not the only path from representation to execution. VectorCompiler is the infrastructure for the path that is **verifiable by construction**.
-
-```mermaid
-flowchart LR
-  Z["Latent z"] --> D["Decoder"]
-  D --> IR["Program IR v2\n(validated)"]
-  IR --> W["Wasm"]
-  W --> E["Fuel-bounded\nexecution"]
-  E --> M["Behavioral metrics"]
-```
+</div>
 
 ---
 
-## What this repository is
+## Why VectorCompiler?
 
-**VectorCompiler** is a Rust workspace that implements the full **latent → IR → Wasm → verify** pipeline:
+Neural models reason naturally in continuous latent space ($z \in \mathbb{R}^{256}$), but raw text or JSON generation is brittle: a single misplaced character breaks parsing or typechecking, and executing arbitrary generated code requires heavy container sandboxes.
 
-| Stage | Crate | Role |
-|-------|-------|------|
-| Semantic contract | `vc-ir` | Program IR v2, JSON parse, static validation |
-| Lowering | `vc-lower-wasm` | Validated IR → Wasm MVP (`wasm-encoder`) |
-| Execution | `vc-verify` | Wasmtime sandbox, fuel, Wasm policy |
-| Search (baseline) | `vc-refine` | Spec-driven IR mutation (`vectorc synthesize`) |
-| Latent bridge | `vc-bridge` | `LatentDecoder` — stub, golden, optional ONNX |
-| CLI | `vc-cli` | `vectorc` — decode, compile, eval, run, bench |
+VectorCompiler resolves both bottlenecks with a **two-part narrow waist**:
 
-**Today:** frozen `z` contract, ONNX fixtures, VectorBench v0 oracle (`vectorc eval`), training shard v0, and CI/preflight parity.
+1. **Guaranteed-Valid Decoding (`vc_ir::tokens::StackMaskState`)** — Instead of emitting fragile raw JSON bytes, a causal Transformer predicts discrete Program IR tokens (`VOCAB_SIZE = 31`). At every autoregressive step, a finite-horizon stack automaton masks out underflows, out-of-bounds parameter reads, and unreachable stack depths—guaranteeing **`100.0%` static validity and Wasm compilation by construction**.
+2. **Zero-FFI Safetensors + Fuel-Metered Wasmtime** — `vc-bridge` loads `.safetensors` weights directly in `#![forbid(unsafe_code)]` Rust (zero ONNX Runtime, zero Python at deploy time), lowers validated IR into import-free Wasm MVP, and executes in `vc-verify` under hard **fuel**, **epoch wall-clock**, and **capability** bounds at **~5,000+ compiles/sec** via `vectorc serve-oracle`.
 
-**Next:** trained decoder weights and dataset-scale eval in a **separate Python training repo**; this repository stays the **ground-truth compiler and oracle** ([LATENT_FIRST_TRAINING_PLAN.md](docs/LATENT_FIRST_TRAINING_PLAN.md)).
-
-📖 **Documentation:** [docs/](docs/) · **Contributing:** [CONTRIBUTING.md](CONTRIBUTING.md)
+![Dual-Loop Architecture](docs/assets/architecture-pipeline.svg)
 
 ---
 
-## Pipeline
+## Stack-State Masking by Construction
 
-```mermaid
-flowchart LR
-  Z[Latent vector z] --> D[LatentDecoder]
-  D --> IR[Program IR v2]
-  IR --> V[validate_module]
-  V --> L[lower_module]
-  L --> W[Wasm bytes]
-  W --> E[Wasmtime + fuel]
-  E --> R[i32 result]
-```
+![Stack-State Masking](docs/assets/stack-masking.svg)
+
+Every discrete token sequence emitted under [`StackMaskState`](crates/vc-ir/src/tokens.rs) maintains the finite-horizon reachability invariant `depth - 1 <= remaining_steps` (and `depth == 1` at `return`). Verified across 5,000+ `proptest` rollouts and every MLX/Rust decode run: **zero parse failures, zero stack errors**.
 
 ---
 
-## Repository layout
+## Measured Benchmark Results
 
-| Crate | Role | README |
-|-------|------|--------|
-| `vc-ir` | Program IR AST, JSON parse, static validation | [crates/vc-ir/README.md](crates/vc-ir/README.md) |
-| `vc-lower-wasm` | IR → Wasm (`wasm-encoder`) | [crates/vc-lower-wasm/README.md](crates/vc-lower-wasm/README.md) |
-| `vc-verify` | Sandboxed Wasmtime invoke (fuel + policy) | [crates/vc-verify/README.md](crates/vc-verify/README.md) |
-| `vc-refine` | Verifier-driven IR search (`RandomIrRefiner`) | [crates/vc-refine/README.md](crates/vc-refine/README.md) |
-| `vc-bridge` | `LatentDecoder`; golden; optional ONNX | [crates/vc-bridge/README.md](crates/vc-bridge/README.md) |
-| `vc-cli` | `vectorc` — decode-z, compile, eval, run, … | [crates/vc-cli/README.md](crates/vc-cli/README.md) |
+Evaluated on **VectorBench v1** (10 tasks spanning arithmetic, bitwise masks, comparisons, and branchless `select` conditionals) and **150 held-out unseen functions** from [`benchmarks/results/vectorbench_v1_results.json`](benchmarks/results/vectorbench_v1_results.json) on Apple Silicon (`Device(gpu, 0)`):
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for boundaries and extension points.
+![Benchmark Results](docs/assets/benchmark-results.svg)
+
+| Method | VectorBench v1 Solved | `validate_rate` | `compile_rate` | `execute_rate` | Median Latency |
+|---|---:|---:|---:|---:|---:|
+| `SpecEncoder → Masked Transformer` (1-shot greedy) | 1 / 10 | **100.0%** | **100.0%** | 33.7% | **5.07 ms** |
+| `Random Mutation` (`vc-refine`, 400 steps) | 4 / 10 | **100.0%** | **100.0%** | 40.0% | 27.75 ms |
+| **`SpecEncoder → CEM Latent Search`** (MLX + `serve-oracle`) | **8 / 10** | **100.0%** | **100.0%** | **92.5%** | 59.26 ms |
+
+- **Held-out unseen functions (150 tasks):** Greedy masked decode hits **31.4%** (`6/150` exact); CEM search in $z \in \mathbb{R}^{256}$ reaches **75.5%** `execute_rate` (**62 / 150** exact unseen programs solved).
+- **MLX ↔ Pure-Rust parity:** **100% exact** token-for-token agreement across all 6 checked-in latent fixtures (`z_add.json`, `z_mul.json`, `z_const42.json`, `z_max_i32.json`, `z_relu_i32.json`, `z_abs_i32.json`).
 
 ---
 
-## Requirements
+## Quickstart (5 Minutes)
 
-- **Rust toolchain:** `1.91.0` (see [`rust-toolchain.toml`](rust-toolchain.toml)) — install via [rustup](https://rustup.rs/)
-- **Optional for full preflight:** `jq`, `pip install check-jsonschema`, `cargo-audit`, `cargo-deny`
+### 1. Pure-Rust Latent Decode → Wasm → Execute
 
-**First-time setup:**
+Requires Rust `1.91+` (pinned via [`rust-toolchain.toml`](rust-toolchain.toml)). Runs with the checked-in trained checkpoint [`models/decoder_v1.safetensors`](models/decoder_v1.safetensors):
 
 ```bash
-bash scripts/bootstrap-dev.sh   # verify toolchain
-make preflight-lite             # or: bash scripts/preflight-lite.sh
+# Decode a latent vector z ∈ R^256 into validated Program IR + Wasm (pure Rust, zero FFI)
+cargo run --locked -p vc-cli -- decode-z \
+  -z benchmarks/fixtures/z_add.json \
+  -o /tmp/decoded_add.vcir \
+  --wasm-out /tmp/decoded_add.wasm \
+  --decoder safetensors \
+  --weights models/decoder_v1.safetensors \
+  --params 2
+
+# Execute the lowered Wasm under fuel metering
+cargo run --locked -p vc-cli -- run -i /tmp/decoded_add.wasm -e run -f 100000 -a 40,2 --expect 42
+
+# Score against VectorBench v1
+cargo run --locked -p vc-cli -- eval \
+  -i /tmp/decoded_add.vcir \
+  --suite benchmarks/vectorbench_v1/suite.json \
+  --task add_i32 --json
 ```
 
-See [docs/QUICKSTART.md](docs/QUICKSTART.md) for a 5-minute demo (oracle, agent diagnostics, decode pipeline).
+### 2. Apple Silicon MLX Training & CEM Latent Search
 
-**Disk hygiene:** debug builds are large (~1 GiB `target/` is normal). Use `./scripts/target-size.sh` and `./scripts/clean.sh` — see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
-
-**Before decoder training or large evals:**
+Requires Apple Silicon macOS and Python 3.10–3.14 (Python 3.13 recommended):
 
 ```bash
-bash scripts/preflight.sh       # full gate; RUN_ONNX=0 to skip ONNX
+# Build release vectorc for fast NDJSON serve-oracle throughput
+cargo build --release -p vc-cli --locked
+
+# Set up MLX environment
+python3.13 -m venv mlx/.venv
+mlx/.venv/bin/pip install -r mlx/requirements.txt
+
+# 1) Generate semantically deduplicated dataset via Wasmtime (~12s for 12.7k programs)
+mlx/.venv/bin/python mlx/gen_dataset.py
+
+# 2) Train SpecEncoder + IREncoder VAE + LatentProgramTransformer on Metal GPU (~2 min)
+mlx/.venv/bin/python mlx/train_mlx.py --epochs 90 --batch-size 128
+
+# 3) Verify MLX <-> Rust parity & benchmark VectorBench v1 + held-out test split
+mlx/.venv/bin/python mlx/eval_mlx.py
 ```
 
 ---
 
-## Quickstart
+## Workspace Map
 
-From the repository root:
-
-### Latent vector → Program IR (optional Wasm)
-
-`decode-z` reads JSON as `[f32, …]` or `{"z":[…]}`. Length must match [`EMBEDDING_DIM`](crates/vc-bridge/src/decoder.rs) (**256**).
-
-- **`--decoder stub`** (default): fails until a learned decoder is wired.
-- **`--decoder golden`**: deterministic add-two-i32 IR for pipeline tests.
-- **`--features onnx`**: **`--decoder onnx`** + **`--onnx-model`** (frozen `z` + `program_ir_json` contract).
-
-```bash
-cargo run -p vc-cli -- decode-z \
-  -z benchmarks/fixtures/z_zeros.json \
-  -o /tmp/from_z.vcir \
-  --wasm-out /tmp/from_z.wasm \
-  --decoder golden
-
-cargo run -p vc-cli -- run -i /tmp/from_z.wasm -e run -f 100000 -a 40,2 --expect 42
-```
-
-### Compile Program IR → Wasm
-
-```bash
-cargo run -p vc-cli -- compile \
-  -i benchmarks/programs/add.vcir \
-  -o /tmp/add.wasm \
-  --print-digest
-```
-
-### Run, bench, synthesize
-
-```bash
-cargo run -p vc-cli -- run -i /tmp/add.wasm -e run -f 100000 -a 40,2 --expect 42
-cargo run -p vc-cli -- bench -m benchmarks/manifests/add.json
-cargo run -p vc-cli -- synthesize --spec benchmarks/manifests/add.json --steps 500 -o /tmp/synth.vcir
-```
-
-### Training oracle
-
-```bash
-cargo run -p vc-cli -- eval \
-  -i benchmarks/programs/add.vcir \
-  --suite benchmarks/vectorbench_v0/suite.json \
-  --task add_i32 \
-  --json
-```
-
-See [docs/VECTORBENCH_V0.md](docs/VECTORBENCH_V0.md) and [docs/TRAINING_ON_MAC.md](docs/TRAINING_ON_MAC.md).
+| Component | Path | Role |
+|---|---|---|
+| Semantic IR & Mask | [`crates/vc-ir`](crates/vc-ir/README.md) | Program IR v2 AST, stack validator, `VCIR_*` diagnostics, 31-token `StackMaskState` |
+| Wasm Lowering | [`crates/vc-lower-wasm`](crates/vc-lower-wasm/README.md) | Deterministic, import-free IR → Wasm MVP emitter (`wasm-encoder`) |
+| Wasmtime Sandbox | [`crates/vc-verify`](crates/vc-verify/README.md) | `WasmPolicy` preflight, fuel metering, epoch wall-clock preemption |
+| Neural Bridge | [`crates/vc-bridge`](crates/vc-bridge/README.md) | Zero-dependency `.safetensors` parser & KV-cached `SafetensorsLatentDecoder` |
+| Search Baseline | [`crates/vc-refine`](crates/vc-refine/README.md) | Spec-driven random IR mutation baseline (`vectorc synthesize`) |
+| Operator CLI | [`crates/vc-cli`](crates/vc-cli/README.md) | `vectorc`: `decode-z`, `compile`, `eval`, `check`, `agent-repair`, `serve-oracle` |
+| Apple MLX Stack | [`mlx/`](mlx/) | Dataset generator, DeepSets `SpecEncoder`, `IREncoder` VAE, Transformer, CEM search |
+| Trained Weights | [`models/`](models/) | Checked-in `decoder_v1.safetensors` (2.2 MiB) & `spec_encoder_v1.safetensors` |
 
 ---
 
-## Architecture
+## Documentation
 
-```mermaid
-flowchart TB
-  subgraph toolchain["Tooling & CLI"]
-    CLI[vc-cli / vectorc]
-  end
-  subgraph compile["Compile path"]
-    IR[vc-ir: parse + validate]
-    LOW[vc-lower-wasm: wasm-encoder]
-    IR --> LOW
-  end
-  subgraph latent["Latent path"]
-    BR[vc-bridge: LatentDecoder / ONNX]
-  end
-  subgraph run["Execution"]
-    VER[vc-verify: Wasmtime + fuel]
-  end
-  CLI --> IR
-  BR -.-> IR
-  LOW --> W[(Wasm module)]
-  CLI --> VER
-  VER --> W
-```
-
----
-
-## Security
-
-Executing Wasm is a trust and resource-boundary problem. VectorCompiler defaults to **minimal host surface** (no WASI, no imports in emitted modules). See [docs/SECURITY.md](docs/SECURITY.md) and [.github/SECURITY.md](.github/SECURITY.md).
-
----
-
-## Agent compiler interface
-
-Machine-readable validation, behavioral oracle, and repair hints (zerolang-style contracts on Program IR):
-
-```bash
-vectorc validate -i program.vcir --json
-vectorc check -i program.vcir -m benchmarks/manifests/add.json --json
-vectorc agent-repair -i program.vcir -m benchmarks/manifests/add.json --max-steps 3 --json
-vectorc explain VCIR_CTL001 --json
-vectorc fix -i program.vcir --plan --json
-vectorc skills get language
-```
-
-Training hooks: `python3 scripts/rl_reward_execute_rate.py`, `gen_training_rows.py --auto-split`, [`scripts/README.md`](scripts/README.md).
-
-See [docs/AGENT_COMPILER_INTERFACE.md](docs/AGENT_COMPILER_INTERFACE.md).
-
----
-
-## Documentation index
-
-| Document | Contents |
-|----------|----------|
-| [docs/QUICKSTART.md](docs/QUICKSTART.md) | 5-minute demo: oracle, failures, decode pipeline |
-| [docs/CODEBASE_AUDIT_2026-05.md](docs/CODEBASE_AUDIT_2026-05.md) | Latest audit summary + backlog |
-| [docs/AGENT_COMPILER_INTERFACE.md](docs/AGENT_COMPILER_INTERFACE.md) | `validate` / `check` / `agent-repair` / `skills` JSON contracts |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Crates, boundaries, extension points |
-| [docs/ARCHITECTURAL_AUDIT.md](docs/ARCHITECTURAL_AUDIT.md) | Design review, invariants, evolution |
-| [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | Scripts, disk hygiene, schema validation |
-| [docs/TRAINING_DATA.md](docs/TRAINING_DATA.md) | Training shard layout and regeneration |
-| [docs/DEBUGGING_DECODE.md](docs/DEBUGGING_DECODE.md) | Decode/eval failure dumps |
-| [docs/Z_BUILD.md](docs/Z_BUILD.md) | Deterministic `z` from `program_id` |
-| [docs/ADVERSARIAL_AUDIT.md](docs/ADVERSARIAL_AUDIT.md) | Threat model review (agent CLI, repair) |
-| [scripts/README.md](scripts/README.md) | Script index and bootstrap |
-| [docs/SECURITY.md](docs/SECURITY.md) | Threat model, fuel, supply chain |
-| [docs/DECODER_ROADMAP.md](docs/DECODER_ROADMAP.md) | Latent → IR / ONNX contract |
-| [docs/Z_CONTRACT.md](docs/Z_CONTRACT.md) | Frozen `z` layout |
-| [docs/VECTORBENCH_V0.md](docs/VECTORBENCH_V0.md) | Benchmark suite + `vectorc eval` |
-| [docs/PREFLIGHT_BEFORE_TRAINING.md](docs/PREFLIGHT_BEFORE_TRAINING.md) | Gate before decoder training |
-| [docs/LATENT_FIRST_TRAINING_PLAN.md](docs/LATENT_FIRST_TRAINING_PLAN.md) | End-to-end training roadmap |
-| [docs/TRAINING_ON_MAC.md](docs/TRAINING_ON_MAC.md) | Economical training on Apple Silicon |
-| [docs/RESEARCH_IMPLEMENTATION_PLAN.md](docs/RESEARCH_IMPLEMENTATION_PLAN.md) | Research → engineering phases (RL, CEGIS, agent CLI) |
-| [docs/TRAINING_REWARD_CONTRACT.md](docs/TRAINING_REWARD_CONTRACT.md) | `execute_rate` reward for external training |
-| [docs/RESEARCH_READING_LIST.md](docs/RESEARCH_READING_LIST.md) | Curated paper pointers |
-| [schemas/](schemas/) | JSON Schema for IR, benches, datasets |
+| Guide | Contents |
+|---|---|
+| [Architecture](docs/ARCHITECTURE.md) | Dual-loop boundaries, `.safetensors` Transformer layout, `serve-oracle` NDJSON protocol |
+| [Program IR v2 & Token Masking](docs/PROGRAM_IR.md) | Complete IR v2 instruction set, 31-token vocabulary, `StackMaskState` invariant |
+| [MLX Training & Latent Search](docs/MLX_AND_LATENT_SEARCH.md) | Dataset generation, joint VAE + `SpecEncoder` training, CEM search, Rust parity |
+| [VectorBench & Results](docs/VECTORBENCH.md) | VectorBench v0 & v1 task suites, metrics (`execute_rate`), full experimental breakdown |
+| [Agent Compiler Interface](docs/AGENT_INTERFACE.md) | Machine-readable JSON contracts (`validate`, `explain`, `fix --plan`, `agent-repair`) |
+| [Security & Sandboxing](docs/SECURITY.md) | Threat model, `WasmPolicy`, fuel/epoch limits, fail-closed Safetensors parsing |
+| [Development & CI](docs/DEVELOPMENT.md) | Local setup (Rust 1.91 + Python 3.13 MLX), scripts, schema validation, CI jobs |
+| [Vision & Scope](docs/VISION.md) | Why narrow verifiable waists matter and honest limits of latent program synthesis |
 
 ---
 

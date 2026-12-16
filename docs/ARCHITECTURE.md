@@ -1,126 +1,75 @@
 # Architecture
 
-This document describes how VectorCompiler is split into crates, where responsibility stops, and why WebAssembly sits at the center of the execution story.
+VectorCompiler splits **learning/search** from **verification/execution** around a single typed narrow waist (**Program IR v2**) and two clean, zero-FFI interchange contracts (`.safetensors` weights and the NDJSON `serve-oracle` protocol).
+
+![Dual-Loop Architecture](assets/architecture-pipeline.svg)
 
 ---
 
-## Crate map
-
-| Crate | Responsibility |
-|-------|----------------|
-| **`vc-ir`** | **Program IR v2:** serde-friendly AST (`Module`, `Func`, `Instr`), JSON parsing, and a **stack validator** that enforces Wasm-like typing and structured control (`block` / `if_else`) before any bytes are emitted. |
-| **`vc-lower-wasm`** | **Lowering only:** translates a validated `vc_ir::Module` into a Wasm binary via `wasm-encoder` (types, single function, export, code). No runtime, no I/O. |
-| **`vc-verify`** | **Execution sandbox (host-side):** Wasmtime with **fuel** + **epoch interruption**, **`WasmPolicy`** scan (deny imports/memory/tables/start by default), **`&[]` imports**, single exported **`(i32…)→i32`** call. |
-| **`vc-refine`** | **Verifier-guided IR search:** behavioral **`Spec`** over I/O cases; **`RandomIrRefiner`** mutates IR and checks candidates via **`vc-verify`** (used by **`vectorc synthesize`**). |
-| **`vc-bridge`** | **Latent → IR:** `LatentDecoder::decode_z`; **`StubLatentDecoder`**, **`GoldenLatentDecoder`**; optional **`onnx`** → **`OrtLatentDecoder`** (`z` + **`program_ir_json`** → validated `Module`). |
-| **`vc-cli`** | **Operator UX:** **`decode-z`**, **`compile`** / **`digest`** / **`inspect`**, agent surface (**`validate`**, **`parse`**, **`explain`**, **`fix`**, **`skills`**), **`check`** / **`eval`** (in-process oracle in `oracle.rs`), **`agent-repair`** (`repair.rs`), **`run`**, **`bench`**, **`synthesize`**. Binary name **`vectorc`**. |
-
----
-
-## Boundaries (what depends on what)
+## Workspace Crate Graph
 
 ```mermaid
 flowchart BT
-  CLI[vc-cli]
-  REF[vc-refine]
+  CLI[vc-cli / vectorc]
   BR[vc-bridge]
+  REF[vc-refine]
   IR[vc-ir]
   LOW[vc-lower-wasm]
   VER[vc-verify]
 
+  CLI --> BR
   CLI --> IR
   CLI --> LOW
-  CLI --> VER
   CLI --> REF
-  CLI --> BR
+  CLI --> VER
+  BR --> IR
   LOW --> IR
   REF --> IR
   REF --> LOW
   REF --> VER
-  BR --> IR
 ```
 
-- **`vc-ir` has no Wasm dependency.** It is the semantic contract: if it validates, lowering assumes a well-typed stack program.
-- **`vc-lower-wasm` depends only on `vc-ir` and `wasm-encoder`.** It never executes code.
-- **`vc-verify` depends on Wasmtime** but knows nothing about Program IR—only Wasm bytes and numeric limits.
-- **`vc-bridge` depends on `vc-ir`** so decoders emit the same `Module` type the rest of the pipeline accepts. **`vectorc decode-z`** is the CLI integration point (stub / golden / ONNX). Per-crate detail: [`crates/vc-bridge/README.md`](../crates/vc-bridge/README.md); export/training contracts: **`docs/DECODER_ROADMAP.md`**.
+| Crate | Responsibility | Key Types / Entrypoints |
+|---|---|---|
+| **`vc-ir`** | Semantic contract: Program IR v2 AST, JSON parser, stack validator, `VCIR_*` diagnostics, discrete token codec & `StackMaskState` | `Module`, `validate_module`, `tokens::StackMaskState` |
+| **`vc-lower-wasm`** | Deterministic, import-free lowering from validated `Module` to Wasm MVP bytes (`wasm-encoder`) | `lower_module` |
+| **`vc-verify`** | Sandboxed Wasmtime runtime: static `WasmPolicy`, fuel metering, cooperative epoch wall-clock watchdog | `CompiledModule`, `InvokeSession`, `WasmPolicy`, `Limits` |
+| **`vc-bridge`** | Latent decoder trait + zero-dependency `.safetensors` parser + KV-cached stack-masked Transformer (`#![forbid(unsafe_code)]`) | `LatentDecoder`, `SafeTensors`, `SafetensorsLatentDecoder` |
+| **`vc-refine`** | Heuristic random IR mutation search baseline (`vectorc synthesize`) | `ProgramRefiner`, `RandomIrRefiner`, `Spec` |
+| **`vc-cli`** | Unified `vectorc` binary: `decode-z`, `compile`, `eval`, `check`, `validate`, `fix`, `agent-repair`, `run`, `serve-oracle` | `oracle::run_serve_oracle`, `repair::run_agent_repair` |
 
 ---
 
-## Extension points: Decoder, Lowerer, Executor
+## Architectural Invariants
 
-The codebase uses **clear phases** that map cleanly to pluggable implementations—even where today some phases are functions rather than traits.
-
-### Decoder (`LatentDecoder`)
-
-Defined in `vc-bridge`:
-
-- **`LatentDecoder`** — `fn decode_z(&self, z: &[f32]) -> Result<Module>`
-- **`StubLatentDecoder`** — enforces `z.len() == EMBEDDING_DIM` (256) then errors with a message pointing to training / ONNX.
-
-This is the **insertion point** for learned models, ONNX sessions, or hand-written encoders: anything that can emit a `vc_ir::Module` can participate without touching the lowerer.
-
-### Lowerer (`lower_module`)
-
-`vc-lower-wasm::lower_module` is the **Lowering** step: IR that passes `validate_module` becomes a self-contained Wasm module with a named export. The implementation is intentionally boring (explicit instruction mapping, no optimizer) to keep semantics auditable.
-
-*Pattern:* if you add alternate back ends (e.g., LLVM, another Wasm dialect), mirror this boundary: **validated IR in, executable artifact out**, with validation reused or duplicated under a shared trait as the workspace grows.
-
-### Executor (`invoke_i32_return`)
-
-`vc-verify::invoke_i32_return` is the **Execution** step: Wasmtime engine (**fuel** + **epoch interruption**), **`WasmPolicy`** preflight on Wasm bytes, arity and type checks for `i32` params and a single `i32` result, then **`func.call`**. Optional **`Limits::max_wall_ms`** maps to cooperative epoch preemption (watchdog **`increment_epoch`**); traps **`Interrupt`** are surfaced as **`wall-clock timeout exceeded`** when applicable.
-
-*Pattern:* swapping engines means preserving **`Limits`** semantics (fuel + optional wall-clock) and keeping the host ABI narrow.
+1. **Validated IR before Wasm** — `lower_module` invokes `validate_module` on every path; invalid IR fails closed before any Wasm bytes are emitted.
+2. **Valid by construction in neural decoding** — `SafetensorsLatentDecoder` enforces `vc_ir::tokens::StackMaskState` at every token step, guaranteeing `validate_module` passes for any finite latent vector $z \in \mathbb{R}^{256}$.
+3. **Execution ignorance of IR** — `vc-verify` sees only raw Wasm bytes, `WasmPolicy`, and `Limits` (fuel + optional `max_wall_ms`).
+4. **Exact MLX ↔ Rust parity** — Both [`mlx/model.py`](../mlx/model.py) and [`crates/vc-bridge/src/transformer.rs`](../crates/vc-bridge/src/transformer.rs) implement identical LayerNorm ($\epsilon = 10^{-5}$), tanh-approximation GELU, positional indexing, and `StackMaskState` rules.
+5. **Single behavioral oracle** — `check`, `eval`, `agent-repair`, and `serve-oracle` all share [`crates/vc-cli/src/oracle.rs`](../crates/vc-cli/src/oracle.rs).
 
 ---
 
-## Wasm-first rationale
+## Pure-Rust `.safetensors` Transformer (`vc-bridge`)
 
-### Portability
+[`crates/vc-bridge/src/safetensors.rs`](../crates/vc-bridge/src/safetensors.rs) parses Hugging Face `.safetensors` archives in ~200 lines of safe Rust (`serde_json` + little-endian `f32` decoding, capped at 64 MiB total file size and 4 MiB header, rejecting non-finite weights).
 
-Wasm is the **portable object file** for VectorCompiler: the same lowered module can be shipped to macOS arm64, Intel macOS, Linux RISC-V, browsers (with a different embedding), or serverless Wasm hosts—without re-deriving native codegen for each latent model revision.
+[`SafetensorsLatentDecoder`](../crates/vc-bridge/src/transformer.rs) reads `arch = "latent_program_transformer_v1"` metadata and executes an incremental KV-cached causal Transformer:
 
-### Auditability and containment
-
-Program IR v2 is small enough to **diff** in code review. Wasm emitted today is import-free and single-export, which sharply reduces “host escape” compared to arbitrary native shared libraries.
-
-### Determinism (as configured here)
-
-Wasmtime is configured with **fuel metering** (`consume_fuel`, `set_fuel`). That is not a full reproducibility proof, but it gives a **hard cap** on abstract execution steps for benchmarking and untrusted inputs (see [SECURITY.md](SECURITY.md)).
-
-### Alignment with future decoders
-
-A decoder that outputs **only** what `vc_ir` accepts cannot request syscalls the lowerer does not encode—the remaining risk shifts to **host execution policy** (fuel, memory, future WASI decisions), not to ad-hoc FFI sprawl inside the IR.
+- **Position `0`:** `LayerNorm(Linear(z) + param_emb[num_params]) + pos_emb[0]`
+- **Position `1`:** `tok_emb[BOS] + pos_emb[1]` → predicts body token `0`
+- **Position `t + 1`:** `tok_emb[tok_{t-1}] + pos_emb[t + 1]` → masks logits with `StackMaskState`, picks `argmax`, stops at `return`
 
 ---
 
-## Program IR v2 snapshot
+## Persistent Oracle Daemon (`vectorc serve-oracle`)
 
-- One exported function (`export_name`), Wasm-style locals after parameters.
-- Parameters, locals, and single return: **`i32`**, **`i64`**, **`f32`**, **`f64`** (Wasm scalar subset).
-- Instructions: integer/float constants and binops, **`i32_eq`**, **`i32_eqz`**, **`i32_trunc_f32_s`**, **`f32_convert_i32_s`**, **`f32_gt`**, `drop`, `local_get` / `local_set`, structured **`block`** / **`if_else`**, and a single trailing **`return`** (never nested inside control).
-- Validator checks structured stack discipline (including matching branch stacks), instruction tree size / nesting depth, `program_ir_version == 2`, and non-empty export name.
+To avoid subprocess spawn overhead during dataset generation and CEM latent search, `vectorc serve-oracle` runs a persistent line-buffered NDJSON loop over `stdin`/`stdout`:
 
-JSON Schema: [`schemas/program_ir_v2.schema.json`](../schemas/program_ir_v2.schema.json). Authoritative Rust types: `vc_ir::ast` and `validate_module`.
+| Request `op` | Payload | Response |
+|---|---|---|
+| `vocab` | `{"op":"vocab"}` | `vocab_size`, `tokens`, `embedding_dim` |
+| `eval_tokens_batch` | `{"op":"eval_tokens_batch","items":[{"num_params":2,"tokens":[...],"cases":[...],"fuel":50000}]}` | Per-item `{ok, validate_ok, compile_ok, cases_passed, cases_total, execute_rate, outputs, error}` |
+| `eval_ir` | `{"op":"eval_ir","module":{...},"inputs":[[40,2]]}` | Same summary + raw `i32` outputs |
 
----
-
-## Testing seams
-
-- **`vc-ir`:** unit tests on the validator (e.g., accept/reject control flow).
-- **`vc-lower-wasm`:** end-to-end tests load `.vcir` fixtures (including float / `if_else`), lower, invoke via `vc-verify`.
-- **`vc-cli`:** exercised manually via `cargo run -p vc-cli -- …` and integration tests in `crates/vc-cli/tests/`.
-
-This layering keeps **IR correctness**, **binary shape**, and **runtime policy** independently testable.
-
----
-
-## Architectural invariants
-
-Independent audit: [ARCHITECTURAL_AUDIT.md](ARCHITECTURAL_AUDIT.md). Rules that should hold across refactors:
-
-1. **Validated IR before Wasm** — `validate_module` on every execution path (directly or inside `lower_module`).
-2. **Single behavioral oracle** — `check`, `eval`, and `bench` share `vc-cli`’s `oracle::evaluate_vcir_path` (parse → validate → lower → invoke).
-3. **Execution ignorance of IR** — `vc-verify` only sees Wasm bytes + policy + limits.
-4. **Decoder fail-closed** — `LatentDecoder` implementations must not emit unvalidated `Module`s (ONNX path validates after decode).
-5. **Agent plans are not edits** — `fix --plan` and repair reports are hints; file mutation is explicit (`synthesize`, `agent-repair -o`, or external tools).
+In local benchmarks, `serve-oracle` processes **~5,000 full Wasm compiles and 75,000+ Wasm invocations per second** (78,348 candidates evaluated across 16 inputs in 16.6s).

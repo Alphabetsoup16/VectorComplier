@@ -11,25 +11,34 @@ VectorCompiler’s executable waist is **Program IR v2** (`.vcir` JSON). Authori
   "func": {
     "sig": { "params": ["i32", "i32"], "results": ["i32"] },
     "locals": [],
-    "body": [ /* instructions */ ]
+    "body": [
+      { "op": "local_get", "index": 0 },
+      { "op": "local_get", "index": 1 },
+      { "op": "i32_add" },
+      { "op": "return" }
+    ]
   }
 }
 ```
 
 - **One** exported function; **one** scalar result in `sig.results`.
-- `body` must end with a top-level **`return`** (not nested inside `block` / `if_else`).
+- `body` must end with a top-level **`return`** (never nested inside `block` / `if_else`).
 - Types: `i32`, `i64`, `f32`, `f64` (Wasm scalars).
 
 ## Common instructions
 
 | Kind | JSON | Stack effect (summary) |
-|------|------|------------------------|
-| `local_get` | `{"local_get":{"index":0}}` | → value |
-| `local_set` | `{"local_set":{"index":0}}` | value → |
-| `i32_add` | `"i32_add"` | i32 i32 → i32 |
-| `return` | `"return"` | (ends function) |
-| `block` | `{"block":{"body":[...]}}` | structured control |
-| `if_else` | `{"if_else":{"then_body":[],"else_body":[]}}` | branches must match stacks |
+|---|---|---|
+| `local_get` | `{"op":"local_get","index":0}` | `→ value` |
+| `local_set` | `{"op":"local_set","index":0}` | `value →` |
+| `i32_const` | `{"op":"i32_const","value":42}` | `→ i32` |
+| `i32_add` / `sub` / `mul` / `and` / `or` / `xor` / `shl` / `shr_s` | `{"op":"i32_add"}` | `i32, i32 → i32` |
+| `i32_eq` / `lt_s` / `gt_s` | `{"op":"i32_lt_s"}` | `i32, i32 → i32` |
+| `i32_eqz` | `{"op":"i32_eqz"}` | `i32 → i32` |
+| `select` | `{"op":"select"}` | `T, T, i32 → T` |
+| `return` | `{"op":"return"}` | (ends function) |
+| `block` | `{"op":"block","body":[...]}` | structured control |
+| `if_else` | `{"op":"if_else","then_body":[...],"else_body":[...]}` | branches must match stacks |
 
 ## Agent workflow
 
@@ -37,5 +46,4 @@ VectorCompiler’s executable waist is **Program IR v2** (`.vcir` JSON). Authori
 2. `vectorc validate -i prog.vcir --json` — structured diagnostics (`VCIR_*` codes).
 3. `vectorc explain VCIR_STK001 --json` / `vectorc fix --plan -i prog.vcir --json`.
 4. `vectorc compile` → Wasm; `vectorc check` / `vectorc eval` for behavioral oracle.
-
-Latent path: fixed `z` (len **256** f32) → `vectorc decode-z` → same validation boundary.
+5. Latent path: `z` (`f32[256]`) → `vectorc decode-z --decoder safetensors --weights models/decoder_v1.safetensors` → 100%-valid Program IR via `StackMaskState`.

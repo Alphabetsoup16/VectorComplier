@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-label="VectorCompiler — Stack-Masked Latent Program Synthesis to Verified WebAssembly">
+  <defs>
+    <linearGradient id="bg-grad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#070B14"/>
+      <stop offset="55%" stop-color="#0D1526"/>
+      <stop offset="100%" stop-color="#111C35"/>
+    </linearGradient>
+    <linearGradient id="accent-grad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="50%" stop-color="#818CF8"/>
+      <stop offset="100%" stop-color="#34D399"/>
+    </linearGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#1E293B" stroke-width="0.7" opacity="0.5"/>
+    </pattern>
+  </defs>
+
+  <rect width="1200" height="320" rx="18" fill="url(#bg-grad)"/>
+  <rect width="1200" height="320" rx="18" fill="url(#grid)"/>
+  <rect x="1" y="1" width="1198" height="318" rx="17" fill="none" stroke="#1E293B" stroke-width="2"/>
+
+  <!-- Subtle radial glow -->
+  <circle cx="980" cy="80" r="180" fill="#38BDF8" opacity="0.06"/>
+  <circle cx="240" cy="250" r="160" fill="#34D399" opacity="0.05"/>
+
+  <!-- Top badge -->
+  <rect x="64" y="42" width="330" height="28" rx="14" fill="#0F172A" stroke="#334155" stroke-width="1"/>
+  <circle cx="82" cy="56" r="4.5" fill="#34D399"/>
+  <text x="96" y="60" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" fill="#94A3B8" letter-spacing="0.5">APPLE MLX + PURE RUST + WASMTIME SANDBOX</text>
+
+  <!-- Title & subtitle -->
+  <text x="64" y="118" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="48" font-weight="800" fill="#F8FAFC" letter-spacing="-1">VectorCompiler</text>
+  <text x="64" y="152" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="19" fill="#CBD5E1">Stack-Masked Latent Program Synthesis &#8594; Verified WebAssembly</text>
+
+  <!-- Bottom 4-stage pipeline pills -->
+  <!-- Stage 1 -->
+  <rect x="64" y="196" width="236" height="82" rx="12" fill="#0F172A" stroke="#38BDF8" stroke-opacity="0.55" stroke-width="1.5"/>
+  <text x="84" y="222" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700" fill="#38BDF8">1. CONTINUOUS LATENT</text>
+  <text x="84" y="246" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="17" font-weight="700" fill="#F1F5F9">z &#8712; &#8477;&#178;&#8309;&#8310;</text>
+  <text x="84" y="266" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" fill="#94A3B8">SpecEncoder &amp; CEM search</text>
+
+  <!-- Arrow 1->2 -->
+  <path d="M 308 237 L 334 237" stroke="url(#accent-grad)" stroke-width="2.5" stroke-linecap="round"/>
+  <polygon points="334,232 344,237 334,242" fill="#818CF8"/>
+
+  <!-- Stage 2 -->
+  <rect x="350" y="196" width="256" height="82" rx="12" fill="#0F172A" stroke="#818CF8" stroke-opacity="0.55" stroke-width="1.5"/>
+  <text x="370" y="222" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700" fill="#818CF8">2. ZERO-FFI DECODER</text>
+  <text x="370" y="246" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="17" font-weight="700" fill="#F1F5F9">Safetensors + Stack Mask</text>
+  <text x="370" y="266" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" fill="#94A3B8">100% legal ops by construction</text>
+
+  <!-- Arrow 2->3 -->
+  <path d="M 614 237 L 640 237" stroke="url(#accent-grad)" stroke-width="2.5" stroke-linecap="round"/>
+  <polygon points="640,232 650,237 640,242" fill="#60A5FA"/>
+
+  <!-- Stage 3 -->
+  <rect x="656" y="196" width="224" height="82" rx="12" fill="#0F172A" stroke="#60A5FA" stroke-opacity="0.55" stroke-width="1.5"/>
+  <text x="676" y="222" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700" fill="#60A5FA">3. SEMANTIC WAIST</text>
+  <text x="676" y="246" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="17" font-weight="700" fill="#F1F5F9">Program IR v2</text>
+  <text x="676" y="266" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" fill="#94A3B8">Typed stack AST &#8594; Wasm</text>
+
+  <!-- Arrow 3->4 -->
+  <path d="M 888 237 L 914 237" stroke="url(#accent-grad)" stroke-width="2.5" stroke-linecap="round"/>
+  <polygon points="914,232 924,237 914,242" fill="#34D399"/>
+
+  <!-- Stage 4 -->
+  <rect x="930" y="196" width="206" height="82" rx="12" fill="#0F172A" stroke="#34D399" stroke-opacity="0.55" stroke-width="1.5"/>
+  <text x="950" y="222" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700" fill="#34D399">4. EXECUTION ORACLE</text>
+  <text x="950" y="246" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="17" font-weight="700" fill="#F1F5F9">Wasmtime Sandbox</text>
+  <text x="950" y="266" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" fill="#94A3B8">Fuel + Epoch + Zero I/O</text>
+
+  <!-- Top-right quick stats pill -->
+  <rect x="820" y="42" width="316" height="92" rx="12" fill="#0F172A" fill-opacity="0.85" stroke="#1E293B" stroke-width="1.5"/>
+  <text x="842" y="68" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700" fill="#94A3B8">VECTORBENCH V1 (CEM SEARCH)</text>
+  <text x="842" y="102" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="28" font-weight="800" fill="#34D399">92.5%</text>
+  <text x="938" y="96" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="600" fill="#E2E8F0">execute_rate</text>
+  <text x="938" y="114" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" fill="#94A3B8">8 / 10 tasks &#183; 100% valid</text>
+</svg>

@@ -1,0 +1,82 @@
+# Program IR v2 & Stack-Masked Tokenization
+
+**Program IR v2** (`.vcir` JSON) is the semantic waist of VectorCompiler. Its schema is defined in [`schemas/program_ir_v2.schema.json`](../schemas/program_ir_v2.schema.json) and enforced authoritatively by `vc_ir::validate_module` in [`crates/vc-ir/src/validate.rs`](../crates/vc-ir/src/validate.rs).
+
+---
+
+## Module Structure
+
+A Program IR v2 module defines a single exported function (`export_name`) with scalar Wasm-aligned parameters/locals and exactly one scalar return value:
+
+```json
+{
+  "program_ir_version": 2,
+  "export_name": "run",
+  "func": {
+    "sig": { "params": ["i32", "i32"], "results": ["i32"] },
+    "locals": [],
+    "body": [
+      { "op": "local_get", "index": 0 },
+      { "op": "local_get", "index": 1 },
+      { "op": "local_get", "index": 0 },
+      { "op": "local_get", "index": 1 },
+      { "op": "i32_gt_s" },
+      { "op": "select" },
+      { "op": "return" }
+    ]
+  }
+}
+```
+
+### Supported Instruction Set (`vc_ir::Instr`)
+
+| Category | Instructions | Stack Effect |
+|---|---|---|
+| **Constants** | `i32_const`, `i64_const`, `f32_const`, `f64_const` | `→ T` |
+| **i32 Arithmetic & Bitwise** | `i32_add`, `i32_sub`, `i32_mul`, `i32_and`, `i32_or`, `i32_xor`, `i32_shl`, `i32_shr_s` | `i32, i32 → i32` |
+| **i32 Predicates** | `i32_eq`, `i32_lt_s`, `i32_gt_s` (`i32, i32 → i32`) · `i32_eqz` (`i32 → i32`) | `→ i32 (0 or 1)` |
+| **Float & Conversions** | `f32_add/sub/mul/div`, `f32_gt`, `f64_add/sub/mul/div`, `i32_trunc_f32_s`, `f32_convert_i32_s` | Wasm scalar rules |
+| **Branchless Conditional** | `select` (returns `val1` if `cond != 0` else `val2`) | `T, T, i32 → T` |
+| **Locals & Stack** | `local_get`, `local_set`, `drop` | Wasm local/stack rules |
+| **Structured Control** | `block`, `if_else`, trailing top-level `return` | Balanced branch stacks |
+
+### Tier-1 Static Caps (`crates/vc-ir/src/limits.rs`)
+
+| Cap | Value | Diagnostic Code |
+|---|---:|---|
+| `MAX_PARAMS` | 16 | `VCIR_LIM001` |
+| `MAX_DECLARED_LOCALS` | 64 | `VCIR_LIM002` |
+| `MAX_BODY_INSTRS` (AST tree nodes) | 4096 | `VCIR_LIM003` |
+| `MAX_CONTROL_DEPTH` | 32 | `VCIR_CTL002` |
+| `MAX_EXPORT_NAME_LEN` (UTF-8 bytes) | 128 | `VCIR_EXP002` |
+
+---
+
+## Discrete Token Vocabulary (`vc_ir::tokens`)
+
+For neural decoding (`vc-bridge` and `mlx/vocab.py`), the `i32` scalar subset maps 1:1 to a canonical **31-token vocabulary** (`VOCAB_SIZE = 31`):
+
+| IDs | Tokens | Notes |
+|---|---|---|
+| `0..=2` | `<pad>`, `<bos>`, `return` | Special / termination (`return` acts as EOS) |
+| `3..=6` | `local_get_0` .. `local_get_3` | Parameter reads (`i < num_params`) |
+| `7..=16` | `i32_const_{0,1,2,-1,3,4,8,10,16,42}` | Inline integer constants |
+| `17..=28` | `i32_add`, `i32_sub`, `i32_mul`, `i32_xor`, `i32_and`, `i32_or`, `i32_shl`, `i32_shr_s`, `i32_eq`, `i32_eqz`, `i32_lt_s`, `i32_gt_s` | Binary / unary `i32` operations |
+| `29..=30` | `select`, `drop` | Branchless conditional & stack pop |
+
+---
+
+## Stack-State Masking (`StackMaskState`)
+
+![Stack-State Masking](assets/stack-masking.svg)
+
+Given parameter count `num_params` and remaining non-return token budget `rem_after`, [`StackMaskState::valid_mask`](../crates/vc-ir/src/tokens.rs) permits a token with stack effect `(pops, pushes)` iff:
+
+1. `stack_depth >= pops` (no stack underflow),
+2. `idx < num_params` for `local_get_{idx}`, and
+3. `next_depth = stack_depth - pops + pushes` satisfies the **reachability invariant**:
+   ```text
+   (next_depth >= 1 && next_depth - 1 <= rem_after) || (next_depth == 0 && rem_after >= 1)
+   ```
+
+**Why this guarantees termination:** Since every legal binary/ternary instruction reduces stack depth by at least 1, maintaining `depth - 1 <= rem_non_return` guarantees that when `rem_non_return == 0`, `stack_depth` **must equal `1`**, making `return` always legal and valid.
