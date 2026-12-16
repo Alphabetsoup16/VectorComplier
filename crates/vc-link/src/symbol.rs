@@ -1,6 +1,6 @@
 //! Latent symbol table serialization and capability-safe provider reconstruction.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -22,6 +22,112 @@ pub enum SymbolProvider {
     WitOnly { path: String },
 }
 
+/// Side-effect capability class declared by a linked symbol contract.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SideEffectClass {
+    #[default]
+    Pure,
+    MemRead,
+    MemWrite,
+}
+
+/// Optional O(1) verification summary attached to a [`LatentSymbol`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoutineContract {
+    #[serde(default)]
+    pub side_effect: SideEffectClass,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_range: Option<(i32, i32)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub callees: Vec<String>,
+}
+
+/// Verified contract summaries for built-in pure deterministic `std.*` host symbols.
+pub fn default_builtin_contract(module: &str, name: &str) -> Option<RoutineContract> {
+    let range = match (module, name) {
+        ("std.bits", "popcnt" | "clz" | "ctz") => Some((0, 32)),
+        ("std.math", "sign") => Some((-1, 1)),
+        ("std.math", "isqrt") => Some((0, 46_340)),
+        _ => None,
+    };
+    if module.starts_with("std.") {
+        Some(RoutineContract {
+            side_effect: SideEffectClass::Pure,
+            result_range: range,
+            callees: Vec::new(),
+        })
+    } else {
+        None
+    }
+}
+
+/// Verify all contract side-effect classes lie in `allowed_effects` and the `callees` graph is acyclic
+/// (Kahn's topological sort).
+pub fn verify_contract_graph(
+    table: &LatentSymbolTable,
+    allowed_effects: &[SideEffectClass],
+) -> Result<()> {
+    let mut nodes: HashSet<String> = HashSet::new();
+    let mut adj: HashMap<String, Vec<String>> = HashMap::new();
+    let mut indeg: HashMap<String, usize> = HashMap::new();
+
+    for sym in &table.symbols {
+        let q = sym.qualified_name();
+        nodes.insert(q.clone());
+        indeg.entry(q).or_insert(0);
+    }
+
+    for sym in &table.symbols {
+        let Some(ref contract) = sym.contract else {
+            continue;
+        };
+        ensure!(
+            allowed_effects.contains(&contract.side_effect),
+            "capability-denied: symbol `{}` declares `{:?}`, allowed={allowed_effects:?}",
+            sym.qualified_name(),
+            contract.side_effect
+        );
+        let caller = sym.qualified_name();
+        for callee in &contract.callees {
+            ensure!(
+                callee != &caller,
+                "call-cycle: symbol `{caller}` calls itself recursively"
+            );
+            if nodes.contains(callee) {
+                adj.entry(caller.clone()).or_default().push(callee.clone());
+                *indeg.entry(callee.clone()).or_insert(0) += 1;
+            }
+        }
+    }
+
+    let mut q: VecDeque<String> = indeg
+        .iter()
+        .filter(|&(_, &deg)| deg == 0)
+        .map(|(k, _)| k.clone())
+        .collect();
+    let mut visited = 0usize;
+    while let Some(u) = q.pop_front() {
+        visited += 1;
+        if let Some(nbrs) = adj.get(&u) {
+            for v in nbrs {
+                if let Some(d) = indeg.get_mut(v) {
+                    *d -= 1;
+                    if *d == 0 {
+                        q.push_back(v.clone());
+                    }
+                }
+            }
+        }
+    }
+    ensure!(
+        visited == nodes.len(),
+        "call-cycle detected across symbol contract graph (visited {visited}/{} symbols)",
+        nodes.len()
+    );
+    Ok(())
+}
+
 /// One typed external function projected into `VectorCompiler`'s latent space.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LatentSymbol {
@@ -32,6 +138,9 @@ pub struct LatentSymbol {
     #[serde(default)]
     pub tags: Vec<String>,
     pub provider: SymbolProvider,
+    /// Optional capability & interval summary for O(1) verification and SMT range axioms.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contract: Option<RoutineContract>,
     /// 256-dim L2-normalized behavioral embedding (via `SpecEncoderV2` over canonical I/O probes).
     #[serde(default)]
     pub z_behavior: Vec<f32>,

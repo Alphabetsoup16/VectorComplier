@@ -8,6 +8,7 @@ pub mod decompile;
 pub mod diagnostics;
 mod limits;
 pub mod metrics;
+pub mod patch;
 pub mod tokens;
 pub mod typed_mask;
 mod validate;
@@ -23,6 +24,7 @@ pub use limits::{
     MAX_IMPORT_NAME_LEN, MAX_MEMORY_PAGES, MAX_PARAMS,
 };
 pub use metrics::{instr_tree_node_count, max_control_nesting_depth};
+pub use patch::{apply_cas_patch, IrPatch, PatchError, PatchOutcome, PatchTarget};
 pub use serde_json;
 pub use typed_mask::{
     decode_typed_tokens, TypedControlKind, TypedStackMaskState, TypedToken, TypedValConfig,

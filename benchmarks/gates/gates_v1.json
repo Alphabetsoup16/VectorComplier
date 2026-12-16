@@ -1,0 +1,346 @@
+{
+  "schema_version": 1,
+  "name": "VectorCompiler Preregistered 4-Gate AgentBench v2 (v0.5.0)",
+  "seed": 42,
+  "thresholds": {
+    "gate1_min_z3_proven": 12,
+    "gate2_cas_min_passed": 3,
+    "gate2_invalid_rejected": 2,
+    "gate3_trace_repair_min_passed": 3,
+    "gate4_contract_receipt_min_passed": 3,
+    "max_hidden_wrong_answers": 0
+  },
+  "gate2_cas_tasks": [
+    {
+      "id": "cas_01_fix_sub_to_add",
+      "description": "Patch offset 2 from i32_sub to i32_add on Main",
+      "ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": { "params": ["i32", "i32"], "results": ["i32"] },
+          "locals": [],
+          "body": [
+            { "op": "local_get", "index": 0 },
+            { "op": "local_get", "index": 1 },
+            { "op": "i32_sub" },
+            { "op": "return" }
+          ]
+        }
+      },
+      "patch": {
+        "target": { "kind": "main" },
+        "offset": 2,
+        "expected": [{ "op": "i32_sub" }],
+        "replacement": [{ "op": "i32_add" }]
+      },
+      "hidden_cases": [[[1, 2], 3], [[40, 2], 42], [[-7, 12], 5]],
+      "prove_against_original": false
+    },
+    {
+      "id": "cas_02_commutative_swap",
+      "description": "Swap operand order (a, b -> b, a) preserving a+b with Z3 proof",
+      "ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": { "params": ["i32", "i32"], "results": ["i32"] },
+          "locals": [],
+          "body": [
+            { "op": "local_get", "index": 0 },
+            { "op": "local_get", "index": 1 },
+            { "op": "i32_add" },
+            { "op": "return" }
+          ]
+        }
+      },
+      "patch": {
+        "target": { "kind": "main" },
+        "offset": 0,
+        "expected": [{ "op": "local_get", "index": 0 }, { "op": "local_get", "index": 1 }],
+        "replacement": [{ "op": "local_get", "index": 1 }, { "op": "local_get", "index": 0 }]
+      },
+      "hidden_cases": [[[10, 32], 42], [[-5, 9], 4]],
+      "prove_against_original": true
+    },
+    {
+      "id": "cas_03_helper_zero_isolation",
+      "description": "Patch helper[0] leaving helper[1] and main untouched",
+      "ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "helpers": [
+          {
+            "sig": { "params": ["i32"], "results": ["i32"] },
+            "locals": [],
+            "body": [
+              { "op": "local_get", "index": 0 },
+              { "op": "i32_const", "value": 1 },
+              { "op": "i32_add" },
+              { "op": "return" }
+            ]
+          },
+          {
+            "sig": { "params": ["i32"], "results": ["i32"] },
+            "locals": [],
+            "body": [
+              { "op": "local_get", "index": 0 },
+              { "op": "i32_const", "value": 10 },
+              { "op": "i32_add" },
+              { "op": "return" }
+            ]
+          }
+        ],
+        "func": {
+          "sig": { "params": ["i32"], "results": ["i32"] },
+          "locals": [],
+          "body": [
+            { "op": "local_get", "index": 0 },
+            { "op": "call_local", "index": 0 },
+            { "op": "call_local", "index": 1 },
+            { "op": "return" }
+          ]
+        }
+      },
+      "patch": {
+        "target": { "kind": "helper", "index": 0 },
+        "offset": 1,
+        "expected": [{ "op": "i32_const", "value": 1 }],
+        "replacement": [{ "op": "i32_const", "value": 2 }]
+      },
+      "hidden_cases": [[[0], 12], [[5], 17], [[-4], 8]],
+      "prove_against_original": false
+    }
+  ],
+  "gate2_invalid_patches": [
+    {
+      "id": "cas_bad_01_expected_mismatch",
+      "patch": {
+        "target": { "kind": "main" },
+        "offset": 2,
+        "expected": [{ "op": "i32_mul" }],
+        "replacement": [{ "op": "i32_add" }]
+      }
+    },
+    {
+      "id": "cas_bad_02_stack_underflow",
+      "patch": {
+        "target": { "kind": "main" },
+        "offset": 1,
+        "expected": [{ "op": "local_get", "index": 1 }],
+        "replacement": []
+      }
+    }
+  ],
+  "gate3_trace_repair_tasks": [
+    {
+      "id": "rep_01_mul_instead_of_add",
+      "io": "6,7->13; 1,2->3; 0,9->9",
+      "probe_args": [6, 7],
+      "predict_trace": [6, null, 13],
+      "buggy_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": { "params": ["i32", "i32"], "results": ["i32"] },
+          "locals": [],
+          "body": [
+            { "op": "local_get", "index": 0 },
+            { "op": "local_get", "index": 1 },
+            { "op": "i32_mul" },
+            { "op": "return" }
+          ]
+        }
+      },
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": { "params": ["i32", "i32"], "results": ["i32"] },
+          "locals": [],
+          "body": [
+            { "op": "local_get", "index": 0 },
+            { "op": "local_get", "index": 1 },
+            { "op": "i32_add" },
+            { "op": "return" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "rep_02_wrong_affine_constants",
+      "io": "0->13; 1->20; -3->-8; 10->83",
+      "probe_args": [1],
+      "predict_trace": [1, 7, 7, 13, 20],
+      "buggy_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": { "params": ["i32"], "results": ["i32"] },
+          "locals": [],
+          "body": [
+            { "op": "local_get", "index": 0 },
+            { "op": "i32_const", "value": 2 },
+            { "op": "i32_mul" },
+            { "op": "i32_const", "value": 5 },
+            { "op": "i32_add" },
+            { "op": "return" }
+          ]
+        }
+      },
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": { "params": ["i32"], "results": ["i32"] },
+          "locals": [],
+          "body": [
+            { "op": "local_get", "index": 0 },
+            { "op": "i32_const", "value": 7 },
+            { "op": "i32_mul" },
+            { "op": "i32_const", "value": 13 },
+            { "op": "i32_add" },
+            { "op": "return" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "rep_03_cheat_mask_shrunk_cx",
+      "io": "1,2->3; 40,2->42; -1,1->0",
+      "probe_args": [0, 4],
+      "predict_trace": [0, 4, null, 3, 0, 4],
+      "buggy_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": { "params": ["i32", "i32"], "results": ["i32"] },
+          "locals": [],
+          "body": [
+            { "op": "local_get", "index": 0 },
+            { "op": "local_get", "index": 1 },
+            { "op": "i32_const", "value": 3 },
+            { "op": "i32_and" },
+            { "op": "i32_add" },
+            { "op": "return" }
+          ]
+        }
+      },
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": { "params": ["i32", "i32"], "results": ["i32"] },
+          "locals": [],
+          "body": [
+            { "op": "local_get", "index": 0 },
+            { "op": "local_get", "index": 1 },
+            { "op": "i32_add" },
+            { "op": "return" }
+          ]
+        }
+      }
+    }
+  ],
+  "gate4_contract_tasks": [
+    {
+      "id": "con_01_popcnt_range_mask",
+      "spec_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [{ "module": "std.bits", "name": "popcnt", "sig": { "params": ["i32"], "results": ["i32"] } }],
+        "func": {
+          "sig": { "params": ["i32"], "results": ["i32"] },
+          "locals": [],
+          "body": [
+            { "op": "local_get", "index": 0 },
+            { "op": "call_import", "index": 0 },
+            { "op": "i32_const", "value": 63 },
+            { "op": "i32_and" },
+            { "op": "return" }
+          ]
+        }
+      },
+      "cand_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [{ "module": "std.bits", "name": "popcnt", "sig": { "params": ["i32"], "results": ["i32"] } }],
+        "func": {
+          "sig": { "params": ["i32"], "results": ["i32"] },
+          "locals": [],
+          "body": [
+            { "op": "local_get", "index": 0 },
+            { "op": "call_import", "index": 0 },
+            { "op": "return" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "con_02_clz_range_mask",
+      "spec_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [{ "module": "std.bits", "name": "clz", "sig": { "params": ["i32"], "results": ["i32"] } }],
+        "func": {
+          "sig": { "params": ["i32"], "results": ["i32"] },
+          "locals": [],
+          "body": [
+            { "op": "local_get", "index": 0 },
+            { "op": "call_import", "index": 0 },
+            { "op": "i32_const", "value": 63 },
+            { "op": "i32_and" },
+            { "op": "return" }
+          ]
+        }
+      },
+      "cand_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [{ "module": "std.bits", "name": "clz", "sig": { "params": ["i32"], "results": ["i32"] } }],
+        "func": {
+          "sig": { "params": ["i32"], "results": ["i32"] },
+          "locals": [],
+          "body": [
+            { "op": "local_get", "index": 0 },
+            { "op": "call_import", "index": 0 },
+            { "op": "return" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "con_03_isqrt_nonneg_receipt",
+      "spec_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [{ "module": "std.math", "name": "isqrt", "sig": { "params": ["i32"], "results": ["i32"] } }],
+        "func": {
+          "sig": { "params": ["i32"], "results": ["i32"] },
+          "locals": [],
+          "body": [
+            { "op": "local_get", "index": 0 },
+            { "op": "call_import", "index": 0 },
+            { "op": "i32_const", "value": 65535 },
+            { "op": "i32_and" },
+            { "op": "return" }
+          ]
+        }
+      },
+      "cand_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [{ "module": "std.math", "name": "isqrt", "sig": { "params": ["i32"], "results": ["i32"] } }],
+        "func": {
+          "sig": { "params": ["i32"], "results": ["i32"] },
+          "locals": [],
+          "body": [
+            { "op": "local_get", "index": 0 },
+            { "op": "call_import", "index": 0 },
+            { "op": "return" }
+          ]
+        }
+      }
+    }
+  ]
+}

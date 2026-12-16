@@ -78,6 +78,37 @@ class VectorCompilerSdkTest(unittest.TestCase):
             self.assertTrue(cand_synth["ok"])
             self.assertEqual(cand_synth["link_strategy"], "candidate_ir")
 
+            # Trace divergence diffing + CAS patch in SDK
+            mul_ir = {
+                "program_ir_version": 2,
+                "export_name": "run",
+                "func": {
+                    "sig": {"params": ["i32", "i32"], "results": ["i32"]},
+                    "locals": [],
+                    "body": [
+                        {"op": "local_get", "index": 0},
+                        {"op": "local_get", "index": 1},
+                        {"op": "i32_mul"},
+                        {"op": "return"},
+                    ],
+                },
+            }
+            div_run = mc.run([6, 7], ir=mul_ir, predict_trace=[6, None, 13])
+            self.assertEqual(div_run["first_divergence"]["step_index"], 2)
+            self.assertEqual(div_run["first_divergence"]["actual_stack_top"], 42)
+            patched = mc.superopt(
+                ir=mul_ir,
+                prove=False,
+                patch={
+                    "target": {"kind": "main"},
+                    "offset": 2,
+                    "expected": [{"op": "i32_mul"}],
+                    "replacement": [{"op": "i32_add"}],
+                },
+            )
+            self.assertTrue(patched["patch_applied"])
+            self.assertEqual(mc.run([6, 7], ir=patched["module"])["result_i32"], 13)
+
             # Compact token-stream JSON Schema + prefix_names decode + typed i64 execution
             rf = mc.compact_token_schema(
                 mode="typed_wasm",

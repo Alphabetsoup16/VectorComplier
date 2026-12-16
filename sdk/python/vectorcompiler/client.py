@@ -286,6 +286,8 @@ class ManifoldClient:
         cases: list[dict[str, Any]] | None = None,
         ref_ir: dict[str, Any] | None = None,
         candidate_ir: dict[str, Any] | None = None,
+        patch: dict[str, Any] | None = None,
+        receipt_out: str | None = None,
         solver: str = "auto",
         link_builtin: bool = False,
         decompile: str | None = None,
@@ -300,6 +302,10 @@ class ManifoldClient:
             args["ref_ir"] = ref_ir
         if candidate_ir is not None:
             args["candidate_ir"] = candidate_ir
+        if patch is not None:
+            args["patch"] = patch
+        if receipt_out is not None:
+            args["receipt_out"] = receipt_out
         if decompile is not None:
             args["decompile"] = decompile
         return self.call_tool("manifold_synth", args)
@@ -324,17 +330,18 @@ class ManifoldClient:
         solver: str = "auto",
         emit_smt2: bool = False,
         link_builtin: bool = False,
+        receipt_out: str | None = None,
     ) -> dict[str, Any]:
-        return self.call_tool(
-            "manifold_prove_equiv",
-            {
-                "spec_ir": spec_ir,
-                "cand_ir": cand_ir,
-                "solver": solver,
-                "emit_smt2": emit_smt2,
-                "link_builtin": link_builtin,
-            },
-        )
+        payload: dict[str, Any] = {
+            "spec_ir": spec_ir,
+            "cand_ir": cand_ir,
+            "solver": solver,
+            "emit_smt2": emit_smt2,
+            "link_builtin": link_builtin,
+        }
+        if receipt_out is not None:
+            payload["receipt_out"] = receipt_out
+        return self.call_tool("manifold_prove_equiv", payload)
 
     def decompile(
         self,
@@ -356,6 +363,7 @@ class ManifoldClient:
         fuel: int = 50_000,
         link_builtin: bool = False,
         trace: bool = False,
+        predict_trace: list[int | None] | None = None,
         memory_hex: str | None = None,
         **extra: Any,
     ) -> dict[str, Any]:
@@ -377,6 +385,8 @@ class ManifoldClient:
             payload["ir"] = ir
         if wasm_path is not None:
             payload["wasm_path"] = wasm_path
+        if predict_trace is not None:
+            payload["predict_trace"] = predict_trace
         if memory_hex is not None:
             payload["memory_hex"] = memory_hex
         return self.call_tool("manifold_run", payload)
@@ -390,6 +400,8 @@ class ManifoldClient:
         ir: dict[str, Any] | None = None,
         wasm_path: str | None = None,
         args: list[int] | None = None,
+        patch: dict[str, Any] | None = None,
+        receipt_out: str | None = None,
         prove: bool = True,
         solver: str = "auto",
         link_builtin: bool = False,
@@ -407,6 +419,10 @@ class ManifoldClient:
             payload["wasm_path"] = wasm_path
         if args is not None:
             payload["args"] = args
+        if patch is not None:
+            payload["patch"] = patch
+        if receipt_out is not None:
+            payload["receipt_out"] = receipt_out
         return self.call_tool("manifold_superopt", payload)
 
     def mask(

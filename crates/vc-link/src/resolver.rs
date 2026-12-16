@@ -21,8 +21,8 @@ use crate::embed::{
     encode_query_semantic, tokenize_identifier_or_text,
 };
 use crate::symbol::{
-    provider_from_host_kind, sha256_hex, sig_from_host_meta, LatentSymbol, LatentSymbolTable,
-    SymbolProvider,
+    default_builtin_contract, provider_from_host_kind, sha256_hex, sig_from_host_meta,
+    LatentSymbol, LatentSymbolTable, RoutineContract, SideEffectClass, SymbolProvider,
 };
 use crate::wit::parse_wit_str;
 
@@ -84,6 +84,7 @@ pub fn index_builtin_packs(
             compute_behavioral_embedding(&reg, &meta.module, &meta.name, &sig, encoder)?;
         let z_semantic =
             compute_semantic_embedding(&meta.module, &meta.name, &sig, &meta.doc, &meta.tags);
+        let contract = default_builtin_contract(&meta.module, &meta.name);
         let sym = LatentSymbol {
             module: meta.module,
             name: meta.name,
@@ -91,6 +92,7 @@ pub fn index_builtin_packs(
             doc: meta.doc,
             tags: meta.tags,
             provider: provider_from_host_kind(&meta.provider_kind, None)?,
+            contract,
             z_behavior,
             z_semantic,
             probe_outputs,
@@ -136,6 +138,11 @@ pub fn index_wasm_library(
                 path: path_str.clone(),
                 sha256: sha.clone(),
             },
+            contract: Some(RoutineContract {
+                side_effect: SideEffectClass::Pure,
+                result_range: None,
+                callees: Vec::new(),
+            }),
             z_behavior,
             z_semantic,
             probe_outputs,
@@ -168,6 +175,7 @@ pub fn index_wit_file(table: &mut LatentSymbolTable, wit_path: &Path) -> Result<
             provider: SymbolProvider::WitOnly {
                 path: path_str.clone(),
             },
+            contract: None,
             z_behavior: Vec::new(),
             z_semantic,
             probe_outputs: Vec::new(),

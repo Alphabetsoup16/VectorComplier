@@ -4,7 +4,7 @@ use std::fs;
 use std::path::Path;
 
 use serde_json::{json, Value};
-use vc_ir::ValType;
+use vc_ir::{apply_cas_patch, IrPatch, ValType};
 use vc_link::{
     index_builtin_packs, index_wasm_library, index_wit_file, mine_verified_library,
     search_behavioral, search_semantic, LatentSymbolTable,
@@ -357,14 +357,32 @@ impl ManifoldEngine {
             (false, m)
         };
 
-        let rep = superoptimize_module(&orig_mod, EGraphConfig::default()).map_err(|e| {
+        let (patched_mod, patch_applied) = if let Some(patch_v) = args.get("patch") {
+            let patch: IrPatch = serde_json::from_value(patch_v.clone()).map_err(|e| {
+                OpError::new(
+                    format!("invalid `patch` object: {e}"),
+                    "Provide `{target:{kind:\"main\"}, offset, expected, replacement}`.",
+                )
+            })?;
+            let outcome = apply_cas_patch(&orig_mod, &patch).map_err(|e| {
+                OpError::new(
+                    format!("CAS patch failed: {e}"),
+                    "Verify `offset`, `expected` instruction slice, and static validity.",
+                )
+            })?;
+            (outcome.module, true)
+        } else {
+            (orig_mod.clone(), false)
+        };
+
+        let rep = superoptimize_module(&patched_mod, EGraphConfig::default()).map_err(|e| {
             OpError::new(
                 format!("e-graph superoptimization unsupported/failed: {e:#}"),
                 "Ensure the target module is a scalar IR kernel supported by equality saturation.",
             )
         })?;
 
-        let orig_wasm = lower_module(&orig_mod)
+        let orig_wasm = lower_module(&patched_mod)
             .map_err(|e| OpError::new(format!("lower orig failed: {e:#}"), "Check orig IR."))?;
         let opt_wasm = lower_module(&rep.module)
             .map_err(|e| OpError::new(format!("lower opt failed: {e:#}"), "Check opt IR."))?;
@@ -471,7 +489,7 @@ impl ManifoldEngine {
                 r.invoke_i32(m, n, cargs)
             };
             let eq = check_equivalence_with_host(
-                &orig_mod,
+                &patched_mod,
                 &rep.module,
                 solver,
                 reg_opt.as_ref().map(|_| &host_cb as _),
@@ -510,7 +528,7 @@ impl ManifoldEngine {
             args.get("receipt_out").and_then(Value::as_str),
             &opt_wasm,
             &rep.module,
-            Some(&orig_mod),
+            Some(&patched_mod),
             formal_equivalent,
             args.get("solver").and_then(Value::as_str),
             usize::from(opt_fuel_used.is_some()),
@@ -555,6 +573,7 @@ impl ManifoldEngine {
                 "formal_equivalent": formal_equivalent,
                 "proven_formal": proven_formal,
                 "changed": rep.changed,
+                "patch_applied": patch_applied,
                 "receipt_digest": receipt_digest,
                 "module": mod_val,
             }),

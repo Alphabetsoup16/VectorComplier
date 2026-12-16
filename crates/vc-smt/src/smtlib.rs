@@ -10,8 +10,48 @@ use std::fmt::Write;
 use anyhow::{anyhow, bail, ensure, Result};
 use vc_ir::{validate_module, Func, ImportDecl, Instr, Module, ValType};
 
+/// Verified quantifier-free SMT interval summary for a scalar host import.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImportContract {
+    pub module: String,
+    pub name: String,
+    pub result_range: Option<(i32, i32)>,
+}
+
+/// Verified range contracts for pure deterministic built-in `std.*` host symbols.
+pub fn default_builtin_import_contracts() -> Vec<ImportContract> {
+    vec![
+        ImportContract {
+            module: "std.bits".into(),
+            name: "popcnt".into(),
+            result_range: Some((0, 32)),
+        },
+        ImportContract {
+            module: "std.bits".into(),
+            name: "clz".into(),
+            result_range: Some((0, 32)),
+        },
+        ImportContract {
+            module: "std.bits".into(),
+            name: "ctz".into(),
+            result_range: Some((0, 32)),
+        },
+        ImportContract {
+            module: "std.math".into(),
+            name: "sign".into(),
+            result_range: Some((-1, 1)),
+        },
+        ImportContract {
+            module: "std.math".into(),
+            name: "isqrt".into(),
+            result_range: Some((0, 46_340)),
+        },
+    ]
+}
+
 struct SmtCtx {
     bindings: Vec<(String, String)>,
+    import_assertions: Vec<String>,
     next_id: usize,
     mem: String,
     uses_fp: bool,
@@ -25,6 +65,7 @@ impl Default for SmtCtx {
     fn default() -> Self {
         Self {
             bindings: Vec::new(),
+            import_assertions: Vec::new(),
             next_id: 0,
             mem: "mem0".to_string(),
             uses_fp: false,
@@ -515,6 +556,18 @@ fn lower_instr_list(
                     format!("({sym} {})", args.join(" "))
                 };
                 let res = ctx.fresh(app);
+                if let Some((lo, hi)) = default_builtin_import_contracts()
+                    .iter()
+                    .find(|c| c.module == imp.module && c.name == imp.name)
+                    .and_then(|c| c.result_range)
+                {
+                    let pred = ctx.bind_term(format!(
+                        "(and (bvsge {res} {}) (bvsle {res} {}))",
+                        bv32_hex(lo),
+                        bv32_hex(hi)
+                    ));
+                    ctx.import_assertions.push(pred);
+                }
                 stack.push(res);
             }
             Instr::CallLocal { index } => {
@@ -584,6 +637,7 @@ fn emit_bin(
 struct LoweredSmt {
     ret_term: String,
     mem_term: String,
+    import_assertions: Vec<String>,
     uses_fp: bool,
     uses_mem: bool,
     uses_uf_f32_div: bool,
@@ -640,6 +694,7 @@ fn module_to_smt_terms_with_ufs(
     Ok(LoweredSmt {
         ret_term: ctx.bind_term(stack[0].clone()),
         mem_term: ctx.bind_term(ctx.mem.clone()),
+        import_assertions: ctx.import_assertions,
         uses_fp: ctx.uses_fp,
         uses_mem: ctx.uses_mem,
         uses_uf_f32_div: ctx.uses_uf_f32_div,
@@ -774,6 +829,19 @@ pub fn equivalence_query_smtlib_with_options(
             format!("(= {a} {b})")
         }
     };
+
+    if n_params > 0 {
+        let mut seen_preds = std::collections::BTreeSet::new();
+        for pred in spec_smt
+            .import_assertions
+            .iter()
+            .chain(cand_smt.import_assertions.iter())
+        {
+            if seen_preds.insert(pred.as_str()) {
+                let _ = writeln!(smt, "(assert {pred})");
+            }
+        }
+    }
 
     if uses_mem {
         let _ = writeln!(

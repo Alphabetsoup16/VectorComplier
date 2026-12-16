@@ -18,7 +18,10 @@ pub use resolver::{
     index_builtin_packs, index_wasm_library, index_wit_file, search_behavioral, search_semantic,
     synthesize_linked, SymbolMatch, SynthLinkedConfig, SynthLinkedOutcome,
 };
-pub use symbol::{LatentSymbol, LatentSymbolTable, SymbolProvider, SYMBOL_TABLE_VERSION};
+pub use symbol::{
+    default_builtin_contract, verify_contract_graph, LatentSymbol, LatentSymbolTable,
+    RoutineContract, SideEffectClass, SymbolProvider, SYMBOL_TABLE_VERSION,
+};
 pub use wit::{parse_wit_str, WitFuncDecl};
 
 #[cfg(test)]
@@ -290,5 +293,57 @@ interface filter {
             .expect("invoke mined fn");
         assert_eq!(got, (0xA ^ 0x3) + 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn verify_contract_graph_rejects_cycles_and_disallowed_side_effects() {
+        let mut table = LatentSymbolTable::new();
+        index_builtin_packs(&mut table, None).expect("builtins");
+        verify_contract_graph(&table, &[SideEffectClass::Pure])
+            .expect("builtins are pure & acyclic");
+        let popcnt = table.find("std.bits", "popcnt").expect("popcnt");
+        assert_eq!(
+            popcnt.contract.as_ref().and_then(|c| c.result_range),
+            Some((0, 32))
+        );
+
+        let mk_sym = |name: &str, side_effect: SideEffectClass, callees: Vec<&str>| LatentSymbol {
+            module: "ext.test".into(),
+            name: name.into(),
+            sig: vc_ir::FuncSig {
+                params: vec![vc_ir::ValType::I32],
+                results: vec![vc_ir::ValType::I32],
+            },
+            doc: String::new(),
+            tags: Vec::new(),
+            provider: SymbolProvider::WitOnly {
+                path: "in-memory".into(),
+            },
+            contract: Some(RoutineContract {
+                side_effect,
+                result_range: None,
+                callees: callees.into_iter().map(ToString::to_string).collect(),
+            }),
+            z_behavior: Vec::new(),
+            z_semantic: Vec::new(),
+            probe_outputs: Vec::new(),
+        };
+
+        // Side-effect capability refusal
+        let mut eff_table = LatentSymbolTable::new();
+        eff_table.upsert(mk_sym("write_buf", SideEffectClass::MemWrite, vec![]));
+        let eff_err = verify_contract_graph(&eff_table, &[SideEffectClass::Pure])
+            .expect_err("MemWrite rejected under Pure allowlist")
+            .to_string();
+        assert!(eff_err.contains("capability-denied"));
+
+        // Mutual call cycle refusal
+        let mut cyc_table = LatentSymbolTable::new();
+        cyc_table.upsert(mk_sym("a", SideEffectClass::Pure, vec!["ext.test::b"]));
+        cyc_table.upsert(mk_sym("b", SideEffectClass::Pure, vec!["ext.test::a"]));
+        let cyc_err = verify_contract_graph(&cyc_table, &[SideEffectClass::Pure])
+            .expect_err("mutual cycle rejected")
+            .to_string();
+        assert!(cyc_err.contains("call-cycle"));
     }
 }

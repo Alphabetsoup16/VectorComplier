@@ -29,6 +29,29 @@ pub struct ToolAnnotations {
     pub open_world_hint: bool,
 }
 
+fn cas_patch_schema() -> Value {
+    json!({
+        "type": "object",
+        "description": "Transactional Compare-and-Swap (CAS) instruction-span patch applied before optimization/verification.",
+        "additionalProperties": false,
+        "required": ["target", "offset", "expected", "replacement"],
+        "properties": {
+            "target": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind"],
+                "properties": {
+                    "kind": { "type": "string", "enum": ["main", "helper"] },
+                    "index": { "type": "integer", "minimum": 0 }
+                }
+            },
+            "offset": { "type": "integer", "minimum": 0 },
+            "expected": { "type": "array", "items": { "type": "object" } },
+            "replacement": { "type": "array", "items": { "type": "object" } }
+        }
+    })
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ToolDef {
     pub name: &'static str,
@@ -75,6 +98,7 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "ref_ir": { "type": "object", "description": "Optional reference Program IR v2 JSON object to enforce formal CEGIS equivalence." },
                     "ref_ir_path": { "type": "string", "description": "Optional path to reference `.vcir` JSON file for formal CEGIS equivalence." },
                     "candidate_ir": { "type": "object", "description": "Optional candidate Program IR v2 JSON sketch to validate, repair constants if needed, e-graph simplify, and Z3-prove via CEGIS (falls back to CEM + constant solver if sketch cannot fit all cases)." },
+                    "patch": cas_patch_schema(),
                     "solver": { "type": "string", "enum": ["auto", "z3", "bitwuzla", "fuzz"], "default": "auto" },
                     "link_builtin": { "type": "boolean", "default": false, "description": "Allow Latent Dynamic Linking to std.math/std.bits/std.hash/std.signal host packs." },
                     "link_table": { "type": "string", "description": "Optional path to an indexed `.vlst.json` latent symbol table." },
@@ -392,7 +416,8 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "link_table": { "type": "string" },
                     "output_vcir": { "type": "string" },
                     "output_wasm": { "type": "string" },
-                    "receipt_out": { "type": "string", "description": "Optional file path to write a detached HMAC-SHA256 signed `.vcreceipt.json`." }
+                    "receipt_out": { "type": "string", "description": "Optional file path to write a detached HMAC-SHA256 signed `.vcreceipt.json`." },
+                    "patch": cas_patch_schema()
                 }
             }),
             output_schema: json!({
@@ -410,6 +435,7 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "formal_equivalent": { "type": ["boolean", "null"] },
                     "proven_formal": { "type": ["boolean", "null"] },
                     "changed": { "type": "boolean" },
+                    "patch_applied": { "type": "boolean" },
                     "receipt_digest": { "type": ["string", "null"] },
                     "module": { "type": "object" }
                 }

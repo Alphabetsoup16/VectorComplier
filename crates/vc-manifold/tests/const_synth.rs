@@ -388,3 +388,94 @@ fn manifold_synth_writes_signed_verification_receipt() {
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn manifold_superopt_and_synth_support_cas_patch() {
+    let eng = ManifoldEngine::new(ManifoldConfig::default());
+    let buggy = json!({
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+            "sig": {"params": ["i32", "i32"], "results": ["i32"]},
+            "locals": [],
+            "body": [
+                {"op": "local_get", "index": 0},
+                {"op": "local_get", "index": 1},
+                {"op": "i32_sub"},
+                {"op": "return"}
+            ]
+        }
+    });
+    let fixed_ref = json!({
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+            "sig": {"params": ["i32", "i32"], "results": ["i32"]},
+            "locals": [],
+            "body": [
+                {"op": "local_get", "index": 0},
+                {"op": "local_get", "index": 1},
+                {"op": "i32_add"},
+                {"op": "return"}
+            ]
+        }
+    });
+
+    // Valid CAS patch repairs `buggy` into `a + b` and Z3-proves against `fixed_ref`.
+    let repaired = eng
+        .execute(
+            "manifold_synth",
+            json!({
+                "io": "1,2->3; 40,2->42; -5,5->0",
+                "candidate_ir": buggy,
+                "patch": {
+                    "target": {"kind": "main"},
+                    "offset": 2,
+                    "expected": [{"op": "i32_sub"}],
+                    "replacement": [{"op": "i32_add"}]
+                },
+                "ref_ir": fixed_ref,
+                "solver": "z3"
+            }),
+        )
+        .expect("cas patch + z3");
+    assert_eq!(repaired.structured["ok"], true);
+    assert_eq!(repaired.structured["formal_equivalent"], true);
+
+    // Mismatched `expected` slice fails closed in manifold_superopt.
+    let err = eng
+        .execute(
+            "manifold_superopt",
+            json!({
+                "ir": fixed_ref,
+                "prove": false,
+                "patch": {
+                    "target": {"kind": "main"},
+                    "offset": 2,
+                    "expected": [{"op": "i32_mul"}],
+                    "replacement": [{"op": "i32_sub"}]
+                }
+            }),
+        )
+        .expect_err("mismatched expected must fail closed");
+    assert!(err.message.contains("CAS patch failed"));
+
+    // Valid semantics-preserving CAS patch on manifold_superopt (`prove: true` passes).
+    let sup = eng
+        .execute(
+            "manifold_superopt",
+            json!({
+                "ir": fixed_ref,
+                "prove": true,
+                "patch": {
+                    "target": {"kind": "main"},
+                    "offset": 0,
+                    "expected": [{"op": "local_get", "index": 0}, {"op": "local_get", "index": 1}],
+                    "replacement": [{"op": "local_get", "index": 1}, {"op": "local_get", "index": 0}]
+                }
+            }),
+        )
+        .expect("commutative cas patch");
+    assert_eq!(sup.structured["patch_applied"], true);
+    assert_eq!(sup.structured["formal_equivalent"], true);
+}

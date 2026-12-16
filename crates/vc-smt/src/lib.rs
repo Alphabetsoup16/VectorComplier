@@ -9,7 +9,9 @@ pub use eval::{
     diff_trace_against_predicted, eval_i32_module, CompiledI32Ir, HostEvalFn, TraceDivergence,
     TraceStep,
 };
-pub use smtlib::{equivalence_query_smtlib, module_to_bv32_term};
+pub use smtlib::{
+    default_builtin_import_contracts, equivalence_query_smtlib, module_to_bv32_term, ImportContract,
+};
 pub use solver::{
     check_equivalence, check_equivalence_with_host, parse_get_value_args, shrink_counterexample,
     Counterexample, EquivReport, SolverBackend,
@@ -457,5 +459,59 @@ mod tests {
         assert_eq!(div.expected_stack_top, Some(13));
         assert_eq!(div.actual_stack_top, Some(42));
         assert_eq!(div.reason, "stack_top_mismatch");
+    }
+
+    #[test]
+    fn qf_ufbv_proves_popcnt_range_contract_and_clz_nonneg() {
+        let pop_imp = vc_ir::ImportDecl {
+            module: "std.bits".into(),
+            name: "popcnt".into(),
+            sig: FuncSig {
+                params: vec![ValType::I32],
+                results: vec![ValType::I32],
+            },
+        };
+        let mk_imp_mod = |body: Vec<Instr>| Module {
+            program_ir_version: PROGRAM_IR_VERSION,
+            export_name: "run".into(),
+            imports: vec![pop_imp.clone()],
+            memory_pages: None,
+            helpers: vec![],
+            func: Func {
+                sig: FuncSig {
+                    params: vec![ValType::I32],
+                    results: vec![ValType::I32],
+                },
+                locals: vec![],
+                body,
+            },
+        };
+        // popcnt(p0) & 63 == popcnt(p0), provable ONLY because popcnt ∈ [0, 32]!
+        let masked = mk_imp_mod(vec![
+            Instr::LocalGet { index: 0 },
+            Instr::CallImport { index: 0 },
+            Instr::I32Const { value: 63 },
+            Instr::I32And,
+            Instr::Return,
+        ]);
+        let direct = mk_imp_mod(vec![
+            Instr::LocalGet { index: 0 },
+            Instr::CallImport { index: 0 },
+            Instr::Return,
+        ]);
+        let rep = check_equivalence(&masked, &direct, SolverBackend::Z3).expect("z3 contract");
+        assert!(rep.equivalent);
+        assert!(rep.proven_formal);
+
+        // popcnt(p0) & 15 == popcnt(p0) is FALSE (e.g. when popcnt == 16..=32) -> must NOT prove!
+        let bad_mask = mk_imp_mod(vec![
+            Instr::LocalGet { index: 0 },
+            Instr::CallImport { index: 0 },
+            Instr::I32Const { value: 15 },
+            Instr::I32And,
+            Instr::Return,
+        ]);
+        let bad = check_equivalence(&bad_mask, &direct, SolverBackend::Z3).expect("z3 bad mask");
+        assert!(!bad.equivalent);
     }
 }

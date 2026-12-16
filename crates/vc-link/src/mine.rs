@@ -397,6 +397,7 @@ pub fn mine_verified_library(
                     path: format!("in-memory://{name}.wasm"),
                 },
             },
+            contract: Some(crate::symbol::RoutineContract::default()),
             z_behavior,
             z_semantic,
             probe_outputs,

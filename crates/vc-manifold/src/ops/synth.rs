@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use vc_bridge::{SafetensorsLatentDecoder, EMBEDDING_DIM};
 use vc_ir::decompile::decompile_module;
 use vc_ir::tokens::decode_tokens;
-use vc_ir::Module;
+use vc_ir::{apply_cas_patch, IrPatch, Module};
 use vc_link::{synthesize_linked, SynthLinkedConfig};
 use vc_lower_wasm::lower_module;
 use vc_refine::const_opt::{repair_candidate_constants, synthesize_with_flexible_constants};
@@ -227,6 +227,30 @@ impl ManifoldEngine {
         let candidate_mod = match args.get("candidate_ir") {
             Some(v) => Some(parse_module_value(v)?),
             None => None,
+        };
+        let candidate_mod = match (candidate_mod, args.get("patch")) {
+            (Some(cand_m), Some(patch_v)) => {
+                let patch: IrPatch = serde_json::from_value(patch_v.clone()).map_err(|e| {
+                    OpError::new(
+                        format!("invalid `patch` object: {e}"),
+                        "Provide `{target:{kind:\"main\"}, offset, expected, replacement}`.",
+                    )
+                })?;
+                let outcome = apply_cas_patch(&cand_m, &patch).map_err(|e| {
+                    OpError::new(
+                        format!("CAS patch failed: {e}"),
+                        "Verify `offset`, `expected` instruction slice, and resulting stack validity.",
+                    )
+                })?;
+                Some(outcome.module)
+            }
+            (None, Some(_)) => {
+                return Err(OpError::new(
+                    "`patch` requires `candidate_ir`",
+                    "Provide `candidate_ir` alongside `patch` in `manifold_synth`.",
+                ));
+            }
+            (cand_opt, None) => cand_opt,
         };
         let solver = parse_solver(args.get("solver").and_then(Value::as_str))?;
         let link_builtin = args
