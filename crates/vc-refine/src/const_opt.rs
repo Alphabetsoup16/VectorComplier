@@ -741,8 +741,8 @@ fn synthesize_bittwiddle_dag(
     export_name: &str,
 ) -> Option<Module> {
     use std::collections::HashMap;
-    const K: usize = 8;
-    const MAX_D2_NODES: usize = 3_500;
+    const K: usize = 12;
+    const MAX_D2_NODES: usize = 6_000;
 
     let k = cases.len().min(K);
     if k == 0 {
@@ -955,11 +955,9 @@ fn synthesize_bittwiddle_dag(
         }
     }
 
-    // Depth 2: combine D1 with D<=1 (capped to keep search sub-10ms)
-    'd2: for i in d0_end..d1_end {
-        if nodes.len() >= MAX_D2_NODES {
-            break 'd2;
-        }
+    // Depth 2 Pass 2A: combine D1 with D0 (+ unary Eqz(D1)) first so idioms like `x & (x - 1)`
+    // are guaranteed to be generated before any D1 x D1 combinations consume the node budget.
+    for i in d0_end..d1_end {
         let mut ez = [0i32; K];
         for idx in 0..k {
             ez[idx] = i32::from(vals[i][idx] == 0);
@@ -979,13 +977,59 @@ fn synthesize_bittwiddle_dag(
                 return Some(m);
             }
         }
-        for j in 0..d1_end {
+        for j in 0..d0_end {
+            for op in &sym_ops {
+                let v = eval_bin(op, &vals[i], &vals[j]);
+                let id = push_node(
+                    DagNode::Binary {
+                        op: op.clone(),
+                        lhs: i,
+                        rhs: j,
+                    },
+                    v,
+                    &mut nodes,
+                    &mut vals,
+                    &mut seen,
+                );
+                if v == target {
+                    if let Some(m) = finish_node(&nodes, id) {
+                        return Some(m);
+                    }
+                }
+            }
+            for op in &asym_ops {
+                for (lhs, rhs) in [(i, j), (j, i)] {
+                    let v = eval_bin(op, &vals[lhs], &vals[rhs]);
+                    let id = push_node(
+                        DagNode::Binary {
+                            op: op.clone(),
+                            lhs,
+                            rhs,
+                        },
+                        v,
+                        &mut nodes,
+                        &mut vals,
+                        &mut seen,
+                    );
+                    if v == target {
+                        if let Some(m) = finish_node(&nodes, id) {
+                            return Some(m);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Depth 2 Pass 2B: combine D1 with D1 within remaining node budget.
+    'd2: for i in d0_end..d1_end {
+        if nodes.len() >= MAX_D2_NODES {
+            break 'd2;
+        }
+        for j in i..d1_end {
             for op in &sym_ops {
                 if nodes.len() >= MAX_D2_NODES {
                     break 'd2;
-                }
-                if j >= d0_end && j < i {
-                    continue;
                 }
                 let v = eval_bin(op, &vals[i], &vals[j]);
                 let id = push_node(
@@ -1277,5 +1321,40 @@ mod tests {
         let target_1d: Vec<(&[i32], i32)> = vec![(&[0], 13), (&[1], 20), (&[-3], -8), (&[5], 48)];
         let repaired = repair_candidate_constants(&sketch, &target_1d).expect("repair candidate");
         assert!(confirm_wasm(&repaired, &[(&[10], 83)]));
+
+        // AgentBench bit_01_clear_lsb & bit_02_is_pow2_or_zero (with INT_MIN and 9 cases)
+        let clear_lsb_cases: Vec<(&[i32], i32)> = vec![
+            (&[0], 0),
+            (&[1], 0),
+            (&[6], 4),
+            (&[12], 8),
+            (&[15], 14),
+            (&[i32::MIN], 0),
+        ];
+        let m_clr = synthesize_with_flexible_constants(1, &[], &clear_lsb_cases, "run")
+            .expect("synth bit_01_clear_lsb");
+        assert!(confirm_wasm(
+            &m_clr,
+            &[(&[i32::MAX], i32::MAX - 1), (&[-1], -2)]
+        ));
+
+        let pow2_or_zero_cases: Vec<(&[i32], i32)> = vec![
+            (&[0], 1),
+            (&[1], 1),
+            (&[2], 1),
+            (&[3], 0),
+            (&[4], 1),
+            (&[5], 0),
+            (&[6], 0),
+            (&[8], 1),
+            (&[12], 0),
+            (&[i32::MIN], 1),
+        ];
+        let m_p2z = synthesize_with_flexible_constants(1, &[], &pow2_or_zero_cases, "run")
+            .expect("synth bit_02_is_pow2_or_zero");
+        assert!(confirm_wasm(
+            &m_p2z,
+            &[(&[16], 1), (&[10], 0), (&[i32::MAX], 0), (&[-4], 0)]
+        ));
     }
 }

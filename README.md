@@ -67,17 +67,21 @@ Evaluated on **VectorBench v1** (10 tasks spanning arithmetic, bitwise masks, co
   - **Formal Z3 `QF_FPBV`/`QF_ABV` & Real `rustc` `wasm32-unknown-unknown` Superoptimization ([`rustc_wasm_superopt_results.json`](benchmarks/results/rustc_wasm_superopt_results.json)):** Lifts and Wasmtime-verifies **`10 / 10`** real `#![no_std]` `rustc` kernels (`opt-level=1` & `opt-level=2`; supporting `QF_FPBV` IEEE-754 `f32`, `QF_ABV` byte linear memory + store-to-load forwarding, shift-mask elimination, and `cdylib` stripping), proving **`10 / 10` formally equivalent via Z3** (including `byte_xor_checksum` and `dsp_soft_clip_f32`), shrinking an `883 B` `cdylib` to **`68.4 B` mean** standalone Wasm (`dsp_soft_clip_f32`: `12 → 7` instrs, `62 B`).
   - **Continuous Latent Refinement & Live Qwen4 `AgentBench` ([`agent_bench_results.json`](benchmarks/results/agent_bench_results.json)):** Head-to-head 16-task evaluation on live `local/qwen4-nvfp4` shows `raw_qwen4` passes `15/16` (`0/16` Z3 proofs, `4,075` tokens, `1.82 s`) while `qwen4_plus_manifold` (`v0.4.0`) improves to **`12/16` passed (`12/16` formally Z3-proven**, including `bit_03_sign_mask`, `bit_04_abs_diff`, `4/4` superopt, and `dsp_01..03` including IEEE-754 `QF_FPBV` `dsp_03_soft_clip_f32`) with `14.6%` fewer tokens (`21,934 → 18,739`) and `7.57 s` mean latency.
   - **Shrunk Counterexamples, Trace-Diff Repair, Proof-Carrying Receipts, `QF_UFBV` Contracts, & CAS `IrPatch` (`v0.5.0`, [`gates_v1_results.json`](benchmarks/results/gates_v1_results.json)):** Adds Z3 counterexample coordinate-shrinking, `manifold_run(..., predict_trace=...)` `first_divergence` diffs, fail-closed HMAC-SHA256 `.vcreceipt.json` (`vectorc verify-receipt`), topological `RoutineContract` DAGs + quantifier-free `QF_UFBV` range axioms (`std.bits::{popcnt,clz,ctz}`, `std.math::{sign,isqrt}`), and transactional Compare-and-Swap `IrPatch` AST edits. Live 4-Gate `AgentBench v2` (`local/qwen4-nvfp4`) clears **4 / 4 gates** (`0` hidden wrong answers): Gate 1 **`14 / 16` Z3-proven**, Gate 2 **`3 / 3` CAS edits + `2 / 2` invalid rejected**, Gate 3 **`3 / 3` trace-diff live Z3 repair**, and Gate 4 **`3 / 3` `QF_UFBV` contract Z3 proofs + receipt-verified + `1 / 1` tamper rejected** (`188.33 s`).
-  - **Hardened Verification Stack (`proptest` + `hypothesis` + `libFuzzer` + strict lints):** Workspace `clippy::pedantic`, `deny(unwrap_used, expect_used, unsafe_code)`, differential `proptest` across `lower ↔ lift`, `egg` ↔ Wasmtime/Z3, and `.safetensors`/JSON-RPC fuzzing (4 `libFuzzer` targets + Python `ruff` + `mypy` + `hypothesis` CI).
+  - **Bounded Loop Z3 Unrolling, 4-Decoder Oracle, & `15 / 16` Z3-Proven `AgentBench` (`v0.6.0`, [`loops.rs`](crates/vc-ir/src/loops.rs), [`third_decoder_oracle.rs`](crates/vc-lower-wasm/tests/third_decoder_oracle.rs)):** Adds 5-condition static bounded loop analysis (`DoWhile` + `PreTestWhile`, `MAX_UNROLL_TRIPS = 64`) with symbolic SSA unrolling in `vc-smt` proving looped `byte_xor_checksum`, pointer-walk sums, and `f32` `fir_4tap` formally equivalent in Z3 (and rejecting 1-off buggy loops); cross-verifies `wasm-encoder ↔ wasmparser ↔ wasmprinter/wat ↔ lift_wasm_function ↔ Wasmtime` bit-exact across 4 decoders (+ 5th libFuzzer target); and fixes Depth-2 `d1 × d0` priority in `vc-refine::const_opt`, lifting live `local/qwen4-nvfp4` `qwen4_plus_manifold` parity with `raw_qwen4` at **`15 / 16` (`93.75%`) passed & `15 / 16` formally Z3-proven** (including `bit_01_clear_lsb`, `bit_02_is_pow2_or_zero`, and `dsp_04_q15_gain_sat`; **4 / 4 gates cleared**, `0` hidden wrong answers).
+  - **Hardened Verification Stack (`proptest` + `hypothesis` + `libFuzzer` + strict lints):** Workspace `clippy::pedantic`, `deny(unwrap_used, expect_used, unsafe_code)`, differential `proptest` across `lower ↔ lift`, `egg` ↔ Wasmtime/Z3, and `.safetensors`/JSON-RPC/Wasm-text fuzzing (5 `libFuzzer` targets + Python `ruff` + `mypy` + `hypothesis` CI).
 - **MLX ↔ Pure-Rust parity:** **100% exact** token-for-token agreement across all 6 checked-in latent fixtures (`z_add.json`, `z_mul.json`, `z_const42.json`, `z_max_i32.json`, `z_relu_i32.json`, `z_abs_i32.json`) and `< 1e-3` Set-Transformer encoder parity (`SafetensorsSpecEncoder`).
 
 ---
 
 ## Quickstart (5 Minutes)
 
-### 0. Install in 10 Seconds (`Homebrew` or `Python SDK`)
+### 0. Install in 10 Seconds (`curl`, `Homebrew`, or `Python SDK`)
 
 ```bash
-# macOS (arm64) & Linux (x86_64) via Homebrew tap
+# Direct SHA-256-verified installer (macOS arm64 & Linux x86_64)
+curl -fsSL https://raw.githubusercontent.com/Alphabetsoup16/VectorComplier/main/scripts/install.sh | sh
+
+# Or install via Homebrew tap
 brew install Alphabetsoup16/tap/manifold
 
 # Synthesize + Z3-prove + candidate_ir repair + batch Wasmtime run + superoptimize real rustc .wasm

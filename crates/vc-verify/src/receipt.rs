@@ -299,7 +299,7 @@ mod tests {
         let wasm = b"\x00asm\x01\x00\x00\x00";
         let mut rec = VerificationReceipt {
             schema_version: RECEIPT_SCHEMA_VERSION,
-            tool_version: "0.5.0".to_string(),
+            tool_version: "0.6.0".to_string(),
             timestamp_unix: 1_700_000_000,
             wasm_sha256: sha256_hex(wasm),
             ir_sha256: sha256_hex(b"{}"),

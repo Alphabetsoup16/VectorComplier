@@ -754,7 +754,11 @@ def _eval_manifold_arm(
     messages: list[dict[str, Any]] = [
         {
             "role": "system",
-            "content": "You are a compiler agent with live VectorCompiler Manifold tools. Always invoke the requested tool(s).",
+            "content": (
+                "You are a compiler agent with live VectorCompiler Manifold tools. "
+                "Call the appropriate Manifold tool directly on turn 1 rather than manually "
+                "deriving formulas or hand-tracing IR."
+            ),
         },
         {"role": "user", "content": _manifold_prompt(task)},
     ]
@@ -767,7 +771,14 @@ def _eval_manifold_arm(
 
     try:
         for _turn in range(4):
-            resp = _chat(model, splash_key, messages, tools=tools, max_tokens=1536)
+            resp = _chat(
+                model,
+                splash_key,
+                messages,
+                tools=tools,
+                max_tokens=2048,
+                reasoning_effort="low",
+            )
             total_comp_toks += int(resp.get("usage", {}).get("completion_tokens", 0))
             msg = resp["choices"][0]["message"]
             tcalls = msg.get("tool_calls") or []
