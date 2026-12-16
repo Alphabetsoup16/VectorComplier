@@ -15,6 +15,7 @@ use vc_ir::Module;
 use vc_link::{synthesize_linked, SynthLinkedConfig};
 use vc_manifold::ops::common::{parse_inline_io as parse_manifold_io, CasePair};
 use vc_manifold::ops::synth::{cem_search, score_pure_tokens};
+use vc_refine::const_opt::synthesize_with_flexible_constants;
 use vc_refine::{canonicalize_module, EGraphConfig};
 use vc_smt::{check_equivalence_with_host, SolverBackend};
 use vc_verify::{CompiledModule, Limits, WasmPolicy};
@@ -259,9 +260,30 @@ pub fn run_synth(args: &SynthArgs) -> Result<()> {
                 },
             )?
             .module;
-            final_module = Some(canon);
-            solved_cases = res.solved;
-            link_strategy = None;
+            if res.solved {
+                final_module = Some(canon);
+                solved_cases = true;
+                link_strategy = None;
+            } else {
+                let case_refs: Vec<(&[i32], i32)> = cases
+                    .iter()
+                    .map(|c| (c.args.as_slice(), c.expect_i32))
+                    .collect();
+                if let Some(flex) = synthesize_with_flexible_constants(
+                    num_params,
+                    std::slice::from_ref(&canon),
+                    &case_refs,
+                    &export_name,
+                ) {
+                    final_module = Some(flex);
+                    solved_cases = true;
+                    link_strategy = Some("const_opt".to_string());
+                } else {
+                    final_module = Some(canon);
+                    solved_cases = false;
+                    link_strategy = None;
+                }
+            }
         }
 
         if !solved_cases {

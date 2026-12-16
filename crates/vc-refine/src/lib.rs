@@ -2,6 +2,7 @@
 //! Verifier-driven refinement over Program IR (random search in v0).
 
 mod check;
+pub mod const_opt;
 pub mod egraph;
 mod random;
 mod refiner;

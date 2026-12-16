@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "suite_id": "vectorbench_const_v1",
+  "description": "Arbitrary non-table 32-bit constant synthesis benchmark (values outside I32_CONST_TABLE)",
+  "tasks": [
+    {
+      "task_id": "const_1337",
+      "num_params": 0,
+      "io": "->1337",
+      "cases": [{"args": [], "expect_i32": 1337}]
+    },
+    {
+      "task_id": "add_255",
+      "num_params": 1,
+      "io": "0->255; 1->256; -10->245; 42->297",
+      "cases": [{"args": [0], "expect_i32": 255}, {"args": [1], "expect_i32": 256}, {"args": [-10], "expect_i32": 245}, {"args": [42], "expect_i32": 297}]
+    },
+    {
+      "task_id": "xor_55aa",
+      "num_params": 1,
+      "io": "0->21930; 21930->0; 255->21845; -1->-21931",
+      "cases": [{"args": [0], "expect_i32": 21930}, {"args": [21930], "expect_i32": 0}, {"args": [255], "expect_i32": 21845}, {"args": [-1], "expect_i32": -21931}]
+    },
+    {
+      "task_id": "affine_7x_13",
+      "num_params": 1,
+      "io": "0->13; 1->20; -2->-1; 10->83; -5->-22",
+      "cases": [{"args": [0], "expect_i32": 13}, {"args": [1], "expect_i32": 20}, {"args": [-2], "expect_i32": -1}, {"args": [10], "expect_i32": 83}, {"args": [-5], "expect_i32": -22}]
+    },
+    {
+      "task_id": "mask_low_byte_plus_100",
+      "num_params": 1,
+      "io": "0->100; 255->355; 256->100; 300->144; -1->355",
+      "cases": [{"args": [0], "expect_i32": 100}, {"args": [255], "expect_i32": 355}, {"args": [256], "expect_i32": 100}, {"args": [300], "expect_i32": 144}, {"args": [-1], "expect_i32": 355}]
+    },
+    {
+      "task_id": "fixed_scale_25_pct",
+      "num_params": 1,
+      "io": "0->0; 1024->256; 4096->1024; 256->64; -512->-128",
+      "cases": [{"args": [0], "expect_i32": 0}, {"args": [1024], "expect_i32": 256}, {"args": [4096], "expect_i32": 1024}, {"args": [256], "expect_i32": 64}, {"args": [-512], "expect_i32": -128}]
+    },
+    {
+      "task_id": "affine_2d_3x_5y_11",
+      "num_params": 2,
+      "io": "0,0->11; 1,0->14; 0,1->16; 4,-3->8; -7,2->0",
+      "cases": [{"args": [0,0], "expect_i32": 11}, {"args": [1,0], "expect_i32": 14}, {"args": [0,1], "expect_i32": 16}, {"args": [4,-3], "expect_i32": 8}, {"args": [-7,2], "expect_i32": 0}]
+    },
+    {
+      "task_id": "sub_from_1000",
+      "num_params": 1,
+      "io": "0->1000; 1->999; 1000->0; -50->1050; 250->750",
+      "cases": [{"args": [0], "expect_i32": 1000}, {"args": [1], "expect_i32": 999}, {"args": [1000], "expect_i32": 0}, {"args": [-50], "expect_i32": 1050}, {"args": [250], "expect_i32": 750}]
+    }
+  ]
+}

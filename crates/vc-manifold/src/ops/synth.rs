@@ -11,6 +11,7 @@ use vc_ir::tokens::decode_tokens;
 use vc_ir::Module;
 use vc_link::{synthesize_linked, SynthLinkedConfig};
 use vc_lower_wasm::lower_module;
+use vc_refine::const_opt::synthesize_with_flexible_constants;
 use vc_refine::{canonicalize_module, EGraphConfig};
 use vc_smt::{check_equivalence_with_host, CompiledI32Ir};
 
@@ -388,9 +389,30 @@ impl ManifoldEngine {
                 )
                 .map_err(|e| OpError::new(e.to_string(), "e-graph optimization failed"))?
                 .module;
-                final_module = Some(canon);
-                solved_cases = cem_out.solved;
-                link_strategy = None;
+                if cem_out.solved {
+                    final_module = Some(canon);
+                    solved_cases = true;
+                    link_strategy = None;
+                } else {
+                    let case_refs: Vec<(&[i32], i32)> = cases
+                        .iter()
+                        .map(|c| (c.args.as_slice(), c.expect_i32))
+                        .collect();
+                    if let Some(flex) = synthesize_with_flexible_constants(
+                        num_params,
+                        std::slice::from_ref(&canon),
+                        &case_refs,
+                        &export_name,
+                    ) {
+                        final_module = Some(flex);
+                        solved_cases = true;
+                        link_strategy = Some("const_opt".to_string());
+                    } else {
+                        final_module = Some(canon);
+                        solved_cases = false;
+                        link_strategy = None;
+                    }
+                }
             }
 
             if !solved_cases {

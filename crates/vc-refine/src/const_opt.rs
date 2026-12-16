@@ -1,0 +1,680 @@
+//! Flexible arbitrary-constant synthesis beyond fixed token-table immediates.
+//!
+//! Preserves 100% compatibility with the 31-token `vc-ir` vocabulary while solving for
+//! arbitrary 32-bit integer constants (`I32Const`) and floating-point coefficients (`F32Const`)
+//! via I/O residual inversion, exact integer linear regression, bitmask/shift deduction, and
+//! multi-slot coordinate search over latent/CEM skeleton programs.
+
+use std::collections::BTreeSet;
+
+use vc_ir::{validate_module, Func, FuncSig, Instr, Module, ValType, PROGRAM_IR_VERSION};
+use vc_lower_wasm::lower_module;
+use vc_verify::{CompiledModule, Limits};
+
+use crate::{canonicalize_module, EGraphConfig};
+
+const MAX_CANDIDATE_CONSTS: usize = 96;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct StackEvalError;
+
+/// Fast stack-machine evaluator for pure scalar `i32` IR bodies (no allocation when small).
+fn eval_i32_body_fast(body: &[Instr], args: &[i32]) -> Result<i32, StackEvalError> {
+    let mut stack: [i32; 64] = [0; 64];
+    let mut sp = 0usize;
+    let mut locals: [i32; 16] = [0; 16];
+    let n_copy = args.len().min(locals.len());
+    locals[..n_copy].copy_from_slice(&args[..n_copy]);
+
+    for instr in body {
+        match instr {
+            Instr::I32Const { value } => {
+                if sp >= stack.len() {
+                    return Err(StackEvalError);
+                }
+                stack[sp] = *value;
+                sp += 1;
+            }
+            Instr::LocalGet { index } => {
+                let idx = *index as usize;
+                if idx >= locals.len() || sp >= stack.len() {
+                    return Err(StackEvalError);
+                }
+                stack[sp] = locals[idx];
+                sp += 1;
+            }
+            Instr::LocalSet { index } => {
+                let idx = *index as usize;
+                if sp == 0 || idx >= locals.len() {
+                    return Err(StackEvalError);
+                }
+                sp -= 1;
+                locals[idx] = stack[sp];
+            }
+            Instr::I32Add
+            | Instr::I32Sub
+            | Instr::I32Mul
+            | Instr::I32And
+            | Instr::I32Or
+            | Instr::I32Xor
+            | Instr::I32Shl
+            | Instr::I32ShrS
+            | Instr::I32Eq
+            | Instr::I32LtS
+            | Instr::I32GtS => {
+                if sp < 2 {
+                    return Err(StackEvalError);
+                }
+                let b = stack[sp - 1];
+                let a = stack[sp - 2];
+                let res = match instr {
+                    Instr::I32Add => a.wrapping_add(b),
+                    Instr::I32Sub => a.wrapping_sub(b),
+                    Instr::I32Mul => a.wrapping_mul(b),
+                    Instr::I32And => a & b,
+                    Instr::I32Or => a | b,
+                    Instr::I32Xor => a ^ b,
+                    Instr::I32Shl => a.wrapping_shl(b as u32),
+                    Instr::I32ShrS => a.wrapping_shr(b as u32),
+                    Instr::I32Eq => i32::from(a == b),
+                    Instr::I32LtS => i32::from(a < b),
+                    Instr::I32GtS => i32::from(a > b),
+                    _ => unreachable!(),
+                };
+                stack[sp - 2] = res;
+                sp -= 1;
+            }
+            Instr::I32Eqz => {
+                if sp == 0 {
+                    return Err(StackEvalError);
+                }
+                stack[sp - 1] = i32::from(stack[sp - 1] == 0);
+            }
+            Instr::Select => {
+                if sp < 3 {
+                    return Err(StackEvalError);
+                }
+                let c = stack[sp - 1];
+                let v2 = stack[sp - 2];
+                let v1 = stack[sp - 3];
+                stack[sp - 3] = if c != 0 { v1 } else { v2 };
+                sp -= 2;
+            }
+            Instr::Drop => {
+                if sp == 0 {
+                    return Err(StackEvalError);
+                }
+                sp -= 1;
+            }
+            Instr::Return => break,
+            _ => return Err(StackEvalError),
+        }
+    }
+    if sp == 1 {
+        Ok(stack[0])
+    } else {
+        Err(StackEvalError)
+    }
+}
+
+fn body_matches_all(body: &[Instr], cases: &[(&[i32], i32)]) -> bool {
+    cases
+        .iter()
+        .all(|(args, expect)| eval_i32_body_fast(body, args) == Ok(*expect))
+}
+
+/// Extract informative candidate 32-bit constants directly from I/O observations.
+pub fn extract_candidate_i32_constants(cases: &[(&[i32], i32)]) -> Vec<i32> {
+    let mut primary = BTreeSet::new();
+    let mut secondary = BTreeSet::new();
+    // Standard anchors + small shifts + common byte/word masks
+    for c in [
+        0, 1, 2, -1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 16, 24, 31, 32, 42, 64, 99, 100, 127,
+        128, 255, 256, 1000, 1024, 0xFFFF,
+    ] {
+        primary.insert(c);
+    }
+
+    // Finite-difference affine inference on 1-arg or 2-arg cases first
+    if let Some((a0, y0)) = cases.first() {
+        let arity = a0.len();
+        if arity == 1 {
+            for (aj, yj) in cases.iter().skip(1) {
+                let dx = i64::from(aj[0]) - i64::from(a0[0]);
+                let dy = i64::from(*yj) - i64::from(*y0);
+                if dx != 0 && dy % dx == 0 {
+                    if let Ok(slope) = i32::try_from(dy / dx) {
+                        primary.insert(slope);
+                        let b = i64::from(*y0) - i64::from(slope) * i64::from(a0[0]);
+                        if let Ok(b32) = i32::try_from(b) {
+                            primary.insert(b32);
+                        }
+                    }
+                }
+            }
+        } else if arity == 2 {
+            // Try solving any triples of points for `c0*x + c1*y + c2`
+            if let Some((c0, c1, c2)) = solve_2d_affine_i32(cases) {
+                primary.insert(c0);
+                primary.insert(c1);
+                primary.insert(c2);
+            }
+        }
+    }
+
+    for (args, y) in cases {
+        primary.insert(*y);
+        primary.insert(y.wrapping_neg());
+        for &a in *args {
+            primary.insert(y.wrapping_sub(a));
+            primary.insert(a.wrapping_sub(*y));
+            primary.insert(y.wrapping_add(a));
+            primary.insert(*y ^ a);
+            if a != 0 && a != -1 && y.wrapping_rem(a) == 0 {
+                primary.insert(y.wrapping_div(a));
+            }
+            // Fixed-point `(a * mul) >> s` candidates belong in secondary tier so they
+            // never evict exact differences/XORs from the candidate cap.
+            for s in [4u32, 6, 8, 10, 12, 16] {
+                if a > 0 {
+                    let scaled = i64::from(*y) << s;
+                    let q = scaled / i64::from(a);
+                    if let Ok(q32) = i32::try_from(q) {
+                        for d in [-1i32, 0, 1] {
+                            secondary.insert(q32.wrapping_add(d));
+                        }
+                    }
+                }
+            }
+        }
+        secondary.insert(y.wrapping_add(1));
+        secondary.insert(y.wrapping_sub(1));
+    }
+
+    let mut out: Vec<i32> = primary.iter().copied().collect();
+    out.sort_by_key(|&v| (i64::from(v).abs(), v));
+    for v in secondary {
+        if out.len() >= MAX_CANDIDATE_CONSTS {
+            break;
+        }
+        if !primary.contains(&v) {
+            out.push(v);
+        }
+    }
+    out.truncate(MAX_CANDIDATE_CONSTS);
+    out
+}
+
+/// Exact integer Gaussian solver for `y = c0*x0 + c1*x1 + c2`.
+fn solve_2d_affine_i32(cases: &[(&[i32], i32)]) -> Option<(i32, i32, i32)> {
+    if cases.len() < 3 {
+        return None;
+    }
+    let n = cases.len().min(8);
+    for i in 0..n {
+        for j in (i + 1)..n {
+            for k in (j + 1)..n {
+                let (p0, y0) = (cases[i].0, i128::from(cases[i].1));
+                let (p1, y1) = (cases[j].0, i128::from(cases[j].1));
+                let (p2, y2) = (cases[k].0, i128::from(cases[k].1));
+                if p0.len() != 2 || p1.len() != 2 || p2.len() != 2 {
+                    continue;
+                }
+                let (x0, u0) = (i128::from(p0[0]), i128::from(p0[1]));
+                let (x1, u1) = (i128::from(p1[0]), i128::from(p1[1]));
+                let (x2, u2) = (i128::from(p2[0]), i128::from(p2[1]));
+
+                let dx1 = x1 - x0;
+                let du1 = u1 - u0;
+                let dy1 = y1 - y0;
+                let dx2 = x2 - x0;
+                let du2 = u2 - u0;
+                let dy2 = y2 - y0;
+
+                let det = dx1 * du2 - dx2 * du1;
+                if det == 0 {
+                    continue;
+                }
+                let num_a = dy1 * du2 - dy2 * du1;
+                let num_b = dx1 * dy2 - dx2 * dy1;
+                if num_a % det != 0 || num_b % det != 0 {
+                    continue;
+                }
+                let a = i32::try_from(num_a / det).ok()?;
+                let b = i32::try_from(num_b / det).ok()?;
+                let c = i32::try_from(y0 - i128::from(a) * x0 - i128::from(b) * u0).ok()?;
+                let ok_all = cases.iter().all(|(args, expect)| {
+                    args.len() == 2
+                        && a.wrapping_mul(args[0])
+                            .wrapping_add(b.wrapping_mul(args[1]))
+                            .wrapping_add(c)
+                            == *expect
+                });
+                if ok_all {
+                    return Some((a, b, c));
+                }
+            }
+        }
+    }
+    None
+}
+
+fn direct_template_skeletons(num_params: usize) -> Vec<Vec<Instr>> {
+    let mut skels = Vec::new();
+    match num_params {
+        0 => {
+            skels.push(vec![Instr::I32Const { value: 0 }, Instr::Return]);
+        }
+        1 => {
+            // 1-const templates: x + c, c - x, x ^ c, x & c, x * c
+            for op in [
+                Instr::I32Add,
+                Instr::I32Xor,
+                Instr::I32And,
+                Instr::I32Or,
+                Instr::I32Mul,
+            ] {
+                skels.push(vec![
+                    Instr::LocalGet { index: 0 },
+                    Instr::I32Const { value: 0 },
+                    op,
+                    Instr::Return,
+                ]);
+            }
+            skels.push(vec![
+                Instr::I32Const { value: 0 },
+                Instr::LocalGet { index: 0 },
+                Instr::I32Sub,
+                Instr::Return,
+            ]);
+            // 2-const templates: a*x + b, (x * a) >> s, (x & mask) + bias, (x ^ c1) + c2
+            skels.push(vec![
+                Instr::LocalGet { index: 0 },
+                Instr::I32Const { value: 1 },
+                Instr::I32Mul,
+                Instr::I32Const { value: 0 },
+                Instr::I32Add,
+                Instr::Return,
+            ]);
+            skels.push(vec![
+                Instr::LocalGet { index: 0 },
+                Instr::I32Const { value: 1 },
+                Instr::I32Mul,
+                Instr::I32Const { value: 0 },
+                Instr::I32ShrS,
+                Instr::Return,
+            ]);
+            skels.push(vec![
+                Instr::LocalGet { index: 0 },
+                Instr::I32Const { value: 0 },
+                Instr::I32And,
+                Instr::I32Const { value: 0 },
+                Instr::I32Add,
+                Instr::Return,
+            ]);
+            skels.push(vec![
+                Instr::LocalGet { index: 0 },
+                Instr::I32Const { value: 0 },
+                Instr::I32Xor,
+                Instr::I32Const { value: 0 },
+                Instr::I32Add,
+                Instr::Return,
+            ]);
+            // 3-const fixed-point affine: ((x * a) + b) >> s
+            skels.push(vec![
+                Instr::LocalGet { index: 0 },
+                Instr::I32Const { value: 1 },
+                Instr::I32Mul,
+                Instr::I32Const { value: 0 },
+                Instr::I32Add,
+                Instr::I32Const { value: 0 },
+                Instr::I32ShrS,
+                Instr::Return,
+            ]);
+        }
+        2 => {
+            // 2-arg linear combination: a*x + b*y + c
+            skels.push(vec![
+                Instr::LocalGet { index: 0 },
+                Instr::I32Const { value: 1 },
+                Instr::I32Mul,
+                Instr::LocalGet { index: 1 },
+                Instr::I32Const { value: 1 },
+                Instr::I32Mul,
+                Instr::I32Add,
+                Instr::I32Const { value: 0 },
+                Instr::I32Add,
+                Instr::Return,
+            ]);
+            // (x op y) + c, (x op y) ^ c
+            for op1 in [Instr::I32Add, Instr::I32Sub, Instr::I32Mul, Instr::I32Xor] {
+                for op2 in [Instr::I32Add, Instr::I32Xor] {
+                    skels.push(vec![
+                        Instr::LocalGet { index: 0 },
+                        Instr::LocalGet { index: 1 },
+                        op1.clone(),
+                        Instr::I32Const { value: 0 },
+                        op2,
+                        Instr::Return,
+                    ]);
+                }
+            }
+        }
+        _ => {}
+    }
+    skels
+}
+
+fn solve_const_slots_in_body(
+    template: &[Instr],
+    cases: &[(&[i32], i32)],
+    candidates: &[i32],
+) -> Option<Vec<Instr>> {
+    let slot_indices: Vec<usize> = template
+        .iter()
+        .enumerate()
+        .filter_map(|(i, ins)| matches!(ins, Instr::I32Const { .. }).then_some(i))
+        .collect();
+
+    if slot_indices.is_empty() {
+        return body_matches_all(template, cases).then(|| template.to_vec());
+    }
+
+    let mut body = template.to_vec();
+    if body_matches_all(&body, cases) {
+        return Some(body);
+    }
+
+    if slot_indices.len() == 1 {
+        let s0 = slot_indices[0];
+        for &c in candidates {
+            body[s0] = Instr::I32Const { value: c };
+            if body_matches_all(&body, cases) {
+                return Some(body);
+            }
+        }
+        return None;
+    }
+
+    if slot_indices.len() == 2 {
+        let (s0, s1) = (slot_indices[0], slot_indices[1]);
+        // Prioritize algebraic 2-slot shortcuts when last op before Return is `I32Add` / `I32Sub` / `I32Xor`.
+        let tail_op = template.len().checked_sub(2).map(|i| &template[i]);
+        let search_limit = candidates.len().min(64);
+        let focus = &candidates[..search_limit];
+        for &c0 in focus {
+            body[s0] = Instr::I32Const { value: c0 };
+            // Fast 1-pass residual deduction when `s1` feeds directly into the final binary op!
+            if s1 == template.len().saturating_sub(3) {
+                if let Some(op) = tail_op {
+                    // Evaluate prefix up to s1 on case 0 to recover c1 directly when invertible.
+                    let mut prefix_only = body[..s1].to_vec();
+                    prefix_only.push(Instr::Return);
+                    if let Ok(base0) = eval_i32_body_fast(&prefix_only, cases[0].0) {
+                        let y0 = cases[0].1;
+                        let inferred = match op {
+                            Instr::I32Add => Some(y0.wrapping_sub(base0)),
+                            Instr::I32Sub => Some(base0.wrapping_sub(y0)),
+                            Instr::I32Xor => Some(y0 ^ base0),
+                            _ => None,
+                        };
+                        if let Some(c1) = inferred {
+                            body[s1] = Instr::I32Const { value: c1 };
+                            if body_matches_all(&body, cases) {
+                                return Some(body);
+                            }
+                        }
+                    }
+                }
+            }
+            for &c1 in focus {
+                body[s1] = Instr::I32Const { value: c1 };
+                if body_matches_all(&body, cases) {
+                    return Some(body);
+                }
+            }
+        }
+        return None;
+    }
+
+    // 3+ constant slots (e.g. `(x * mul + add) >> shift` or `a*x + b*y + c`):
+    let small_focus = &candidates[..candidates.len().min(28)];
+    let s_last = slot_indices[slot_indices.len() - 1];
+    // For 3 slots: iterate first two over focused set + deduce/try 3rd.
+    if slot_indices.len() == 3 {
+        let (s0, s1, s2) = (slot_indices[0], slot_indices[1], slot_indices[2]);
+        let small3 = &candidates[..candidates.len().min(18)];
+        for &c0 in small_focus {
+            body[s0] = Instr::I32Const { value: c0 };
+            for &c1 in small3 {
+                body[s1] = Instr::I32Const { value: c1 };
+                for &c2 in small3 {
+                    body[s2] = Instr::I32Const { value: c2 };
+                    if body_matches_all(&body, cases) {
+                        return Some(body);
+                    }
+                }
+            }
+        }
+    } else {
+        for &cl in small_focus {
+            body[s_last] = Instr::I32Const { value: cl };
+            if body_matches_all(&body, cases) {
+                return Some(body);
+            }
+        }
+    }
+
+    None
+}
+
+fn build_module(num_params: usize, body: Vec<Instr>, export_name: &str) -> Module {
+    Module {
+        program_ir_version: PROGRAM_IR_VERSION,
+        export_name: export_name.to_string(),
+        imports: vec![],
+        memory_pages: None,
+        helpers: vec![],
+        func: Func {
+            sig: FuncSig {
+                params: vec![ValType::I32; num_params],
+                results: vec![ValType::I32],
+            },
+            locals: vec![],
+            body,
+        },
+    }
+}
+
+fn confirm_wasm(module: &Module, cases: &[(&[i32], i32)]) -> bool {
+    if validate_module(module).is_err() {
+        return false;
+    }
+    let Ok(wasm) = lower_module(module) else {
+        return false;
+    };
+    let Ok(compiled) = CompiledModule::new(&wasm) else {
+        return false;
+    };
+    let Ok(mut sess) = compiled.prepare_invoke(&module.export_name) else {
+        return false;
+    };
+    let lim = Limits {
+        fuel: 50_000,
+        max_wall_ms: None,
+    };
+    cases
+        .iter()
+        .all(|(args, expect)| sess.invoke_i32_return(args, lim).ok() == Some(*expect))
+}
+
+/// Synthesize a canonical Program IR v2 [`Module`] allowing arbitrary 32-bit `I32Const` values.
+///
+/// Tries exact 1-D / 2-D affine closed-form deduction first, then constant-slot solving over
+/// both caller-provided CEM `skeletons` and compact algebraic templates, verifying every
+/// candidate end-to-end through Wasmtime and canonicalizing with `token_vocab_only: false`.
+pub fn synthesize_with_flexible_constants(
+    num_params: usize,
+    skeletons: &[Module],
+    cases: &[(&[i32], i32)],
+    export_name: &str,
+) -> Option<Module> {
+    if cases.is_empty() {
+        return None;
+    }
+
+    // Fast path: 2-arg exact integer affine `(c0*x + c1*y + c2)`
+    if num_params == 2 {
+        if let Some((c0, c1, c2)) = solve_2d_affine_i32(cases) {
+            let body = vec![
+                Instr::LocalGet { index: 0 },
+                Instr::I32Const { value: c0 },
+                Instr::I32Mul,
+                Instr::LocalGet { index: 1 },
+                Instr::I32Const { value: c1 },
+                Instr::I32Mul,
+                Instr::I32Add,
+                Instr::I32Const { value: c2 },
+                Instr::I32Add,
+                Instr::Return,
+            ];
+            let cand = build_module(2, body, export_name);
+            let canon = canonicalize_module(
+                &cand,
+                EGraphConfig {
+                    token_vocab_only: false,
+                    ..EGraphConfig::default()
+                },
+            )
+            .map_or(cand, |r| r.module);
+            if confirm_wasm(&canon, cases) {
+                return Some(canon);
+            }
+        }
+    }
+
+    let candidates = extract_candidate_i32_constants(cases);
+
+    // Search caller skeletons (CEM top-k), then structural algebraic skeletons.
+    let mut all_bodies: Vec<Vec<Instr>> = skeletons
+        .iter()
+        .filter(|m| m.imports.is_empty() && m.helpers.is_empty() && m.func.locals.is_empty())
+        .map(|m| m.func.body.clone())
+        .collect();
+    all_bodies.extend(direct_template_skeletons(num_params));
+
+    for skel in &all_bodies {
+        if let Some(body) = solve_const_slots_in_body(skel, cases, &candidates) {
+            let cand = build_module(num_params, body, export_name);
+            let canon = canonicalize_module(
+                &cand,
+                EGraphConfig {
+                    token_vocab_only: false,
+                    ..EGraphConfig::default()
+                },
+            )
+            .map_or(cand, |r| r.module);
+            if confirm_wasm(&canon, cases) {
+                return Some(canon);
+            }
+        }
+    }
+
+    None
+}
+
+/// Ordinary least squares solver for small `f32` linear/DSP parameter vectors (`X * w = y`).
+pub fn fit_f32_linear_constants(features: &[Vec<f32>], targets: &[f32]) -> Option<Vec<f32>> {
+    if features.is_empty() || features.len() != targets.len() {
+        return None;
+    }
+    let m = features[0].len();
+    if m == 0 || m > 8 || features.iter().any(|r| r.len() != m) {
+        return None;
+    }
+
+    // Normal equations: (X^T X + 1e-9 I) w = X^T y in f64 precision
+    let mut a = vec![vec![0.0f64; m + 1]; m];
+    for (i, row) in a.iter_mut().enumerate().take(m) {
+        row[i] = 1e-9;
+    }
+    for (row, &y) in features.iter().zip(targets.iter()) {
+        let yd = f64::from(y);
+        for i in 0..m {
+            let xi = f64::from(row[i]);
+            a[i][m] += xi * yd;
+            for j in 0..m {
+                a[i][j] += xi * f64::from(row[j]);
+            }
+        }
+    }
+
+    for col in 0..m {
+        let mut piv = col;
+        for row in (col + 1)..m {
+            if a[row][col].abs() > a[piv][col].abs() {
+                piv = row;
+            }
+        }
+        if a[piv][col].abs() < 1e-12 {
+            return None;
+        }
+        a.swap(col, piv);
+        let div = a[col][col];
+        for cell in &mut a[col][col..=m] {
+            *cell /= div;
+        }
+        for row in 0..m {
+            if row == col {
+                continue;
+            }
+            let factor = a[row][col];
+            for j in col..=m {
+                a[row][j] -= factor * a[col][j];
+            }
+        }
+    }
+
+    Some((0..m).map(|i| a[i][m] as f32).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn synthesizes_non_table_1d_and_2d_constants() {
+        // 7*x + 13
+        let cases_1d: Vec<(&[i32], i32)> = vec![
+            (&[0], 13),
+            (&[1], 20),
+            (&[-2], -1),
+            (&[10], 83),
+            (&[-5], -22),
+        ];
+        let m1 =
+            synthesize_with_flexible_constants(1, &[], &cases_1d, "run").expect("synth 7*x + 13");
+        assert!(confirm_wasm(&m1, &cases_1d));
+
+        // 3*x + 5*y + 11
+        let cases_2d: Vec<(&[i32], i32)> = vec![
+            (&[0, 0], 11),
+            (&[1, 0], 14),
+            (&[0, 1], 16),
+            (&[4, -3], 8),
+            (&[-7, 2], 0),
+        ];
+        let m2 = synthesize_with_flexible_constants(2, &[], &cases_2d, "run")
+            .expect("synth 3*x + 5*y + 11");
+        assert!(confirm_wasm(&m2, &cases_2d));
+    }
+
+    #[test]
+    fn fits_f32_linear_constants_cleanly() {
+        let feats = vec![vec![1.0, 0.0], vec![0.0, 1.0], vec![2.0, -3.0]];
+        let targets = vec![0.25, 0.75, 2.0 * 0.25 - 3.0 * 0.75];
+        let w = fit_f32_linear_constants(&feats, &targets).expect("ols");
+        assert!((w[0] - 0.25).abs() < 1e-5);
+        assert!((w[1] - 0.75).abs() < 1e-5);
+    }
+}
