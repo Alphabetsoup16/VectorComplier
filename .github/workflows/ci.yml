@@ -27,6 +27,14 @@ jobs:
       - name: Cache cargo home
         uses: Swatinem/rust-cache@v2
 
+      - name: Install Z3 SMT solver (Ubuntu)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y z3
+
+      - name: Install Z3 SMT solver (macOS)
+        if: runner.os == 'macOS'
+        run: brew install z3
+
       - name: cargo fmt
         run: cargo fmt --all --check
 
