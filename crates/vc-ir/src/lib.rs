@@ -3,6 +3,7 @@
 //! **v2:** single exported function, Wasm-aligned types including floats, structured control flow.
 
 mod ast;
+pub mod decompile;
 pub mod diagnostics;
 mod limits;
 mod metrics;
@@ -10,6 +11,7 @@ pub mod tokens;
 mod validate;
 
 pub use ast::{Func, FuncSig, Instr, Module, ValType, PROGRAM_IR_VERSION};
+pub use decompile::{decompile_module, DecompileLang};
 pub use diagnostics::{
     all_explain_entries, explain_code, fix_plan, parse_summary, validate_report, Diagnostic,
     DiagnosticCode, ExplainEntry, FixPlan, ParseSummary, RepairHint, ValidateReport,

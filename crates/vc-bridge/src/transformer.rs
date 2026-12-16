@@ -95,15 +95,15 @@ impl TransformerConfig {
 }
 
 #[derive(Clone, Debug)]
-struct Linear {
-    out_features: usize,
-    in_features: usize,
-    weight: Vec<f32>, // [out_features, in_features]
-    bias: Vec<f32>,   // [out_features]
+pub(crate) struct Linear {
+    pub(crate) out_features: usize,
+    pub(crate) in_features: usize,
+    pub(crate) weight: Vec<f32>, // [out_features, in_features]
+    pub(crate) bias: Vec<f32>,   // [out_features]
 }
 
 impl Linear {
-    fn load(
+    pub(crate) fn load(
         st: &SafeTensors,
         prefix: &str,
         out_features: usize,
@@ -119,7 +119,7 @@ impl Linear {
         })
     }
 
-    fn forward(&self, x: &[f32]) -> Vec<f32> {
+    pub(crate) fn forward(&self, x: &[f32]) -> Vec<f32> {
         debug_assert_eq!(x.len(), self.in_features);
         let mut out = Vec::with_capacity(self.out_features);
         for (row, &b) in self
@@ -138,20 +138,20 @@ impl Linear {
 }
 
 #[derive(Clone, Debug)]
-struct LayerNorm {
-    dim: usize,
-    weight: Vec<f32>,
-    bias: Vec<f32>,
+pub(crate) struct LayerNorm {
+    pub(crate) dim: usize,
+    pub(crate) weight: Vec<f32>,
+    pub(crate) bias: Vec<f32>,
 }
 
 impl LayerNorm {
-    fn load(st: &SafeTensors, prefix: &str, dim: usize) -> Result<Self> {
+    pub(crate) fn load(st: &SafeTensors, prefix: &str, dim: usize) -> Result<Self> {
         let weight = st.tensor_f32(&format!("{prefix}.weight"), &[dim])?;
         let bias = st.tensor_f32(&format!("{prefix}.bias"), &[dim])?;
         Ok(Self { dim, weight, bias })
     }
 
-    fn forward(&self, x: &[f32]) -> Vec<f32> {
+    pub(crate) fn forward(&self, x: &[f32]) -> Vec<f32> {
         debug_assert_eq!(x.len(), self.dim);
         let n = self.dim as f32;
         let mean = x.iter().sum::<f32>() / n;
@@ -191,7 +191,7 @@ impl TransformerBlock {
 
 /// Tanh-approximation GELU matching `mlx.nn.gelu_approx` / PyTorch `approximate="tanh"`.
 #[inline]
-fn gelu_tanh(x: f32) -> f32 {
+pub(crate) fn gelu_tanh(x: f32) -> f32 {
     const SQRT_2_OVER_PI: f32 = 0.797_884_6;
     0.5 * x * (1.0 + (SQRT_2_OVER_PI * (x + 0.044_715 * x * x * x)).tanh())
 }
@@ -427,6 +427,203 @@ impl SafetensorsLatentDecoder {
         );
         Ok(body_tokens)
     }
+
+    /// Sequential Monte Carlo (SMC) particle decoding under [`StackMaskState`].
+    ///
+    /// Maintains `num_particles` trajectories with KV caches, reweighting by the exact
+    /// unmasked vs. proposal log-probability ratio `log p_model(tok) - log q_temp(tok)`
+    /// (reducing to `log Z_t` when `temperature == 1.0`) and systematically resampling
+    /// whenever `ESS < num_particles / 2`. Returns deduplicated `(tokens, weight)` pairs
+    /// sorted by posterior weight descending.
+    pub fn decode_tokens_smc(
+        &self,
+        z: &[f32],
+        num_params: usize,
+        num_particles: usize,
+        temperature: f32,
+        seed: u64,
+    ) -> Result<Vec<(Vec<usize>, f32)>> {
+        use std::collections::BTreeMap;
+
+        ensure!(
+            z.len() == self.cfg.z_dim,
+            "expected z.len() == {}, got {}",
+            self.cfg.z_dim,
+            z.len()
+        );
+        ensure!(
+            z.iter().all(|v| v.is_finite()),
+            "latent vector z contains non-finite values"
+        );
+        ensure!(
+            num_params <= self.cfg.max_params,
+            "num_params ({num_params}) exceeds model max_params ({})",
+            self.cfg.max_params
+        );
+        let n = num_particles.max(1);
+        let temp = temperature.max(1e-3);
+
+        #[derive(Clone)]
+        struct Particle {
+            k_cache: Vec<Vec<Vec<f32>>>,
+            v_cache: Vec<Vec<Vec<f32>>>,
+            mask_state: StackMaskState,
+            prev_tok: usize,
+            tokens: Vec<usize>,
+            log_w: f32,
+        }
+
+        let mut base_k = vec![Vec::new(); self.cfg.n_layers];
+        let mut base_v = vec![Vec::new(); self.cfg.n_layers];
+        let z_emb = self.z_prefix_embedding(z, num_params);
+        let _ = self.step_logits(z_emb, &mut base_k, &mut base_v);
+
+        let base_mask = StackMaskState::new(num_params, self.cfg.max_seq_len)
+            .context("initialize StackMaskState")?;
+        let mut particles = vec![
+            Particle {
+                k_cache: base_k,
+                v_cache: base_v,
+                mask_state: base_mask,
+                prev_tok: BOS_ID,
+                tokens: Vec::with_capacity(self.cfg.max_seq_len),
+                log_w: 0.0,
+            };
+            n
+        ];
+
+        let mut rng_state = seed ^ 0x9E37_79B9_7F4A_7C15;
+        let mut next_unit = || -> f32 {
+            rng_state = rng_state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut x = rng_state;
+            x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            x ^= x >> 31;
+            ((x >> 40) as f32) / ((1u32 << 24) as f32)
+        };
+
+        for step in 0..self.cfg.max_seq_len {
+            if particles.iter().all(|p| p.mask_state.is_finished()) {
+                break;
+            }
+            let pos = step + 1;
+
+            for p in &mut particles {
+                if p.mask_state.is_finished() {
+                    continue;
+                }
+                let x = self.token_embedding(p.prev_tok, pos);
+                let logits = self.step_logits(x, &mut p.k_cache, &mut p.v_cache);
+                let mask = p.mask_state.valid_mask();
+
+                let model_lp = log_softmax(&logits);
+                let mut valid_ids = Vec::new();
+                let mut scaled_logits = Vec::new();
+                for (id, (&logit, &ok)) in logits.iter().zip(mask.iter()).enumerate() {
+                    if ok {
+                        valid_ids.push(id);
+                        scaled_logits.push(logit / temp);
+                    }
+                }
+                ensure!(
+                    !valid_ids.is_empty(),
+                    "StackMaskState produced no valid token at step {step}"
+                );
+                let prop_lp = log_softmax(&scaled_logits);
+
+                // Sample from proposal q_temp over valid tokens.
+                let u = next_unit();
+                let mut cdf = 0.0f32;
+                let mut chosen_pos = valid_ids.len() - 1;
+                for (i, &lp) in prop_lp.iter().enumerate() {
+                    cdf += lp.exp();
+                    if u <= cdf {
+                        chosen_pos = i;
+                        break;
+                    }
+                }
+                let chosen = valid_ids[chosen_pos];
+                p.log_w += model_lp[chosen] - prop_lp[chosen_pos];
+                p.tokens.push(chosen);
+                p.mask_state.step(chosen)?;
+                p.prev_tok = chosen;
+            }
+
+            // Systematic resampling when Effective Sample Size (ESS) drops below N / 2.
+            if n > 1 && !particles.iter().all(|p| p.mask_state.is_finished()) {
+                let norm = normalize_log_weights(particles.iter().map(|p| p.log_w));
+                let ess = 1.0 / norm.iter().map(|&w| w * w).sum::<f32>().max(1e-12);
+                if ess < (n as f32) * 0.5 {
+                    let u0 = next_unit() / (n as f32);
+                    let mut resampled = Vec::with_capacity(n);
+                    let mut cdf = norm[0];
+                    let mut idx = 0usize;
+                    for k in 0..n {
+                        let target = u0 + (k as f32) / (n as f32);
+                        while idx + 1 < n && target > cdf {
+                            idx += 1;
+                            cdf += norm[idx];
+                        }
+                        let mut cloned = particles[idx].clone();
+                        cloned.log_w = 0.0;
+                        resampled.push(cloned);
+                    }
+                    particles = resampled;
+                }
+            }
+        }
+
+        let norm = normalize_log_weights(particles.iter().map(|p| p.log_w));
+        let mut by_seq: BTreeMap<Vec<usize>, f32> = BTreeMap::new();
+        for (p, w) in particles.into_iter().zip(norm) {
+            ensure!(
+                p.tokens.last().copied() == Some(RETURN_ID),
+                "SMC particle failed to terminate with `return`"
+            );
+            *by_seq.entry(p.tokens).or_insert(0.0) += w;
+        }
+        let mut out: Vec<(Vec<usize>, f32)> = by_seq.into_iter().collect();
+        out.sort_by(|a, b| b.1.total_cmp(&a.1));
+        Ok(out)
+    }
+
+    /// SMC particle decoding returning validated [`Module`]s and normalized weights.
+    pub fn decode_z_smc(
+        &self,
+        z: &[f32],
+        num_params: usize,
+        num_particles: usize,
+        temperature: f32,
+        seed: u64,
+    ) -> Result<Vec<(Module, f32)>> {
+        let weighted = self.decode_tokens_smc(z, num_params, num_particles, temperature, seed)?;
+        let mut modules = Vec::with_capacity(weighted.len());
+        for (toks, w) in weighted {
+            modules.push((decode_tokens(&toks, num_params, "run")?, w));
+        }
+        Ok(modules)
+    }
+}
+
+fn log_softmax(logits: &[f32]) -> Vec<f32> {
+    let max_l = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    let mut sum_exp = 0.0f32;
+    for &l in logits {
+        sum_exp += (l - max_l).exp();
+    }
+    let lse = max_l + sum_exp.ln();
+    logits.iter().map(|&l| l - lse).collect()
+}
+
+fn normalize_log_weights(log_ws: impl Iterator<Item = f32>) -> Vec<f32> {
+    let vals: Vec<f32> = log_ws.collect();
+    let max_lw = vals.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    let mut weights: Vec<f32> = vals.iter().map(|&lw| (lw - max_lw).exp()).collect();
+    let sum: f32 = weights.iter().sum::<f32>().max(1e-12);
+    for w in &mut weights {
+        *w /= sum;
+    }
+    weights
 }
 
 impl LatentDecoder for SafetensorsLatentDecoder {
@@ -610,5 +807,26 @@ mod tests {
         assert!(dec
             .decode_z_with_params(&vec![0.0; EMBEDDING_DIM], MAX_TOKEN_PARAMS + 1)
             .is_err());
+    }
+
+    #[test]
+    fn smc_particle_decoding_yields_valid_diverse_modules() {
+        let bytes = build_synthetic_model_bytes(16, 2, 2, 32, 16);
+        let dec = SafetensorsLatentDecoder::from_bytes(&bytes).unwrap();
+        let z: Vec<f32> = (0..EMBEDDING_DIM)
+            .map(|j| ((j % 19) as f32 - 9.0) * 0.1)
+            .collect();
+
+        let out_a = dec.decode_tokens_smc(&z, 2, 24, 1.0, 42).unwrap();
+        let out_b = dec.decode_tokens_smc(&z, 2, 24, 1.0, 42).unwrap();
+        assert_eq!(out_a, out_b, "fixed seed must be deterministic");
+        assert!(out_a.len() >= 2, "expected multiple distinct particles");
+        let w_sum: f32 = out_a.iter().map(|(_, w)| *w).sum();
+        assert!((w_sum - 1.0).abs() < 1e-4, "weights sum to 1 (got {w_sum})");
+
+        let mods = dec.decode_z_smc(&z, 2, 16, 1.0, 7).unwrap();
+        for (m, _) in mods {
+            vc_ir::validate_module(&m).expect("every SMC particle validates");
+        }
     }
 }

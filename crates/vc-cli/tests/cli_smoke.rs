@@ -934,3 +934,65 @@ fn decode_z_safetensors_trained_model() {
         let _ = std::fs::remove_file(&out_wasm);
     }
 }
+
+#[test]
+fn decompile_and_pure_rust_synth_with_cegis() {
+    let root = repo_root();
+    let weights = root.join("models/decoder_v1.safetensors");
+    let add_vcir = root.join("benchmarks/programs/add.vcir");
+
+    // Lazy decompilation view
+    let dec = Command::new(vectorc())
+        .args([
+            "decompile",
+            "-i",
+            add_vcir.to_str().expect("utf-8 path"),
+            "--lang",
+            "rust",
+            "--optimize",
+        ])
+        .current_dir(&root)
+        .output()
+        .expect("spawn decompile");
+    assert!(dec.status.success());
+    let stdout = String::from_utf8_lossy(&dec.stdout);
+    assert!(stdout.contains("pub fn run(a: i32, b: i32) -> i32"));
+    assert!(stdout.contains("wrapping_add"));
+
+    // Zero-Python pure-Rust synth with inline --io + --ref-ir CEGIS + --decompile
+    let relu_vcir = root.join("benchmarks/programs/relu_i32.vcir");
+    let synth = Command::new(vectorc())
+        .args([
+            "synth",
+            "--io",
+            "-5->0; 0->0; 7->7; 42->42",
+            "--weights",
+            weights.to_str().expect("utf-8 path"),
+            "--ref-ir",
+            relu_vcir.to_str().expect("utf-8 path"),
+            "--decompile",
+            "expr",
+            "--pop-size",
+            "16",
+            "--max-iters",
+            "10",
+            "--smc-particles",
+            "8",
+            "--json",
+        ])
+        .current_dir(&root)
+        .output()
+        .expect("spawn synth");
+    assert!(
+        synth.status.success(),
+        "synth failed: {}",
+        String::from_utf8_lossy(&synth.stderr)
+    );
+    let summary: serde_json::Value =
+        serde_json::from_str(String::from_utf8_lossy(&synth.stdout).trim()).expect("synth json");
+    assert_eq!(summary["ok"], true);
+    assert_eq!(summary["solved_cases"], true);
+    assert_eq!(summary["formal_equivalent"], true);
+    let expr = summary["decompiled"].as_str().unwrap_or("");
+    assert!(!expr.is_empty());
+}

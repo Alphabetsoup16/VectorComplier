@@ -7,9 +7,11 @@
 #![forbid(unsafe_code)]
 
 mod decoder;
+pub mod encoder;
 pub mod safetensors;
 pub mod transformer;
 
 pub use decoder::{GoldenLatentDecoder, LatentDecoder, StubLatentDecoder, EMBEDDING_DIM};
+pub use encoder::SafetensorsSpecEncoder;
 pub use safetensors::SafeTensors;
 pub use transformer::{SafetensorsLatentDecoder, TransformerConfig};

@@ -1,6 +1,7 @@
 mod agent;
 mod oracle;
 mod repair;
+mod synth;
 
 use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand, ValueEnum};
@@ -14,6 +15,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 use tracing_subscriber::EnvFilter;
 use vc_bridge::{GoldenLatentDecoder, LatentDecoder, StubLatentDecoder, EMBEDDING_DIM};
+use vc_ir::decompile::{decompile_module, DecompileLang};
 use vc_ir::{
     instr_tree_node_count, max_control_nesting_depth, Func, FuncSig, Instr, Module, ValType,
     PROGRAM_IR_VERSION,
@@ -297,10 +299,44 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Lazy human-readable decompilation view of Program IR (`expr`, `rust`, `python`, `c`).
+    Decompile {
+        #[arg(short = 'i', long)]
+        input: PathBuf,
+        #[arg(long, value_enum, default_value_t = DecompileLangCli::Expr)]
+        lang: DecompileLangCli,
+        /// Canonicalize via Rust `egg` e-graphs before decompiling.
+        #[arg(long)]
+        optimize: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Zero-Python pure-Rust latent program synthesis (`--io "1,2->3; 40,2->42"`).
+    Synth(synth::SynthArgs),
 }
 
 #[derive(Clone, Copy, Debug, Default, ValueEnum)]
-enum SolverBackendCli {
+pub(crate) enum DecompileLangCli {
+    #[default]
+    Expr,
+    Rust,
+    Python,
+    C,
+}
+
+impl From<DecompileLangCli> for DecompileLang {
+    fn from(value: DecompileLangCli) -> Self {
+        match value {
+            DecompileLangCli::Expr => DecompileLang::Expr,
+            DecompileLangCli::Rust => DecompileLang::Rust,
+            DecompileLangCli::Python => DecompileLang::Python,
+            DecompileLangCli::C => DecompileLang::C,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, ValueEnum)]
+pub(crate) enum SolverBackendCli {
     #[default]
     Auto,
     Z3,
@@ -507,7 +543,7 @@ struct EvalSummary {
     ok: bool,
 }
 
-fn ensure_wasm_emit_size(wasm: &[u8]) -> Result<()> {
+pub(crate) fn ensure_wasm_emit_size(wasm: &[u8]) -> Result<()> {
     anyhow::ensure!(
         wasm.len() <= MAX_WASM_BYTES,
         "lowered Wasm exceeds limit ({} bytes, max {})",
@@ -529,7 +565,7 @@ fn load_bench_manifest(path: &Path) -> Result<BenchManifest> {
     Ok(m)
 }
 
-fn load_check_cases(
+pub(crate) fn load_check_cases(
     spec: Option<&Path>,
     manifest: Option<&Path>,
 ) -> Result<(String, u64, Vec<BenchCase>)> {
@@ -1487,6 +1523,34 @@ fn main() -> Result<()> {
                 std::process::exit(1);
             }
         }
+        Command::Decompile {
+            input,
+            lang,
+            optimize,
+            json,
+        } => {
+            let bytes = read_bounded(&input)?;
+            let mut module = vc_ir::Module::parse_json_slice(&bytes)
+                .with_context(|| format!("parse Program IR {}", input.display()))?;
+            if optimize {
+                module = canonicalize_module(&module, EGraphConfig::default())?.module;
+            }
+            let code = decompile_module(&module, lang.into())?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "ok": true,
+                        "lang": format!("{:?}", lang).to_lowercase(),
+                        "optimized": optimize,
+                        "code": code,
+                    }))?
+                );
+            } else {
+                println!("{code}");
+            }
+        }
+        Command::Synth(synth_args) => synth::run_synth(synth_args)?,
     }
 
     Ok(())
