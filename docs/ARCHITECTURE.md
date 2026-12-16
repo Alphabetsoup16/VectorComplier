@@ -11,6 +11,7 @@ VectorCompiler splits **learning/search** from **verification/execution** around
 ```mermaid
 flowchart BT
   CLI[vc-cli / vectorc]
+  MCP[vc-manifold / manifold CLI+MCP]
   LNK[vc-link]
   BR[vc-bridge]
   REF[vc-refine / egg]
@@ -20,12 +21,20 @@ flowchart BT
   VER[vc-verify / HostRegistry]
 
   CLI --> LNK
+  CLI --> MCP
   CLI --> BR
   CLI --> IR
   CLI --> LOW
   CLI --> REF
   CLI --> SMT
   CLI --> VER
+  MCP --> LNK
+  MCP --> BR
+  MCP --> IR
+  MCP --> LOW
+  MCP --> REF
+  MCP --> SMT
+  MCP --> VER
   LNK --> BR
   LNK --> IR
   LNK --> LOW
@@ -48,7 +57,8 @@ flowchart BT
 | **`vc-refine`** | `egg` equality saturation (`egraph`, `canonicalize_module`, `canonicalize_tokens`, opaque `call_import` nodes) + heuristic IR refiner | `canonicalize_module`, `ProgramRefiner`, `RandomIrRefiner`, `Spec` |
 | **`vc-smt`** | Zero-FFI `QF_BV` & `QF_UFBV` SMT-LIB2 lowering, Z3/Bitwuzla drivers, and host-confirmed `i32` differential fuzzer | `check_equivalence`, `check_equivalence_with_host`, `EquivReport`, `SolverBackend` |
 | **`vc-link`** | Latent Dynamic Linking: project external `.wasm`/`.wit`/`std.*` capabilities to $\mathbb{R}^{256}$, retrieve symbols, synthesize linked glue & verify under `allow_only` | `LatentSymbolTable`, `index_wasm_library`, `search_behavioral`, `synthesize_linked` |
-| **`vc-cli`** | Unified `vectorc` binary: `synth`, `link`, `decompile`, `decode-z`, `compile`, `optimize`, `equiv`, `eval`, `check`, `run`, `serve-oracle` | `synth::run_synth`, `link::run_link`, `oracle::run_serve_oracle` |
+| **`vc-manifold`** | Single-source-of-truth **`manifold` CLI + MCP stdio server** exposing all verified synthesis, optimize, SMT proof, decompile, sandbox run, & linking tools | `ManifoldEngine`, `tool_catalog`, `McpServer`, `run_mcp_stdio` |
+| **`vc-cli`** | Unified `vectorc` binary: `synth`, `link`, `decompile`, `serve-mcp`, `decode-z`, `compile`, `optimize`, `equiv`, `eval`, `check`, `run`, `serve-oracle` | `synth::run_synth`, `link::run_link`, `oracle::run_serve_oracle` |
 
 ---
 

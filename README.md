@@ -91,6 +91,10 @@ cargo run --locked -p vc-cli -- run -i /tmp/hamming.wasm --link-builtin -a 15,24
 
 # Execute lowered Wasm under fuel metering
 cargo run --locked -p vc-cli -- run -i /tmp/decoded_add.wasm -e run -f 100000 -a 40,2 --expect 42
+
+# Standalone `manifold` CLI & Model Context Protocol (MCP) stdio server (shared engine)
+cargo run --locked -p vc-manifold -- synth --link-builtin --io "10,12->2; 15,0->4; 42,42->0; 255,15->4" --decompile rust
+cargo run --locked -p vc-manifold -- mcp   # or: vectorc serve-mcp
 ```
 
 ### 2. Apple Silicon MLX Training & CEM Latent Search
@@ -128,7 +132,8 @@ mlx/.venv/bin/python mlx/eval_mlx.py
 | Search & E-Graph | [`crates/vc-refine`](crates/vc-refine/README.md) | `egg` equality saturation (`vectorc optimize`, including opaque `call_import` nodes) + IR refiner |
 | SMT & Fuzz Oracle | `crates/vc-smt` | Zero-FFI `QF_BV` & `QF_UFBV` SMT-LIB2 lowering (Z3/Bitwuzla CLI) + host-aware fuzzer (`vectorc equiv`) |
 | Latent Linker | `crates/vc-link` | **Latent Dynamic Linking:** `.wasm`/`.wit`/`std.*` indexing (`z_behavior` + `z_semantic`), SHA-256 pinning, residual synthesis |
-| Operator CLI | [`crates/vc-cli`](crates/vc-cli/README.md) | `vectorc`: `synth`, `link`, `decompile`, `decode-z`, `compile`, `optimize`, `equiv`, `eval`, `check`, `run`, `serve-oracle` |
+| CLI & MCP Server | `crates/vc-manifold` | **`manifold` CLI + MCP stdio server (`manifold mcp`):** single-source-of-truth engine, strict schemas, resources, prompts |
+| Operator CLI | [`crates/vc-cli`](crates/vc-cli/README.md) | `vectorc`: `synth`, `link`, `decompile`, `serve-mcp`, `decode-z`, `compile`, `optimize`, `equiv`, `eval`, `check`, `run`, `serve-oracle` |
 | Apple MLX Stack | [`mlx/`](mlx/) | Set-Transformer `SpecEncoderV2`, `NeuralExecutionSurrogate`, SMC, Hybrid grad+CEM, Neural CEGIS, GRPO |
 | Trained Weights | [`models/`](models/) | Checked-in `decoder_v1.safetensors` (2.2 MiB), `spec_encoder_v1.safetensors` (5.3 MiB), `neural_executor_v1.safetensors` (2.0 MiB) |
 
@@ -140,6 +145,7 @@ mlx/.venv/bin/python mlx/eval_mlx.py
 |---|---|
 | [Architecture](docs/ARCHITECTURE.md) | Dual-loop boundaries, `.safetensors` Transformer layout, `serve-oracle` NDJSON protocol |
 | [Latent Dynamic Linking](docs/LATENT_DYNAMIC_LINKING.md) | `.wasm`/`.wit`/`std.*` latent indexing, compositional residual linking, `QF_UFBV` proofs & allowlists |
+| [`manifold` CLI & MCP Server](docs/MANIFOLD_MCP.md) | Single-source-of-truth `manifold` CLI + stdio MCP server config, schemas, resources & prompts |
 | [Program IR v2 & Token Masking](docs/PROGRAM_IR.md) | Complete IR v2 instruction set, 31-token vocabulary, `StackMaskState` invariant |
 | [MLX Training & Latent Search](docs/MLX_AND_LATENT_SEARCH.md) | Dataset generation, joint VAE + `SpecEncoder` training, CEM search, Rust parity |
 | [VectorBench & Results](docs/VECTORBENCH.md) | VectorBench v0 & v1 task suites, metrics (`execute_rate`), full experimental breakdown |

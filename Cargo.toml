@@ -8,6 +8,7 @@ members = [
     "crates/vc-smt",
     "crates/vc-bridge",
     "crates/vc-link",
+    "crates/vc-manifold",
     "crates/vc-cli",
 ]
 

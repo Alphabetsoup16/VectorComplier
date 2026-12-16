@@ -1549,6 +1549,7 @@ dependencies = [
  "vc-ir",
  "vc-link",
  "vc-lower-wasm",
+ "vc-manifold",
  "vc-refine",
  "vc-smt",
  "vc-verify",
@@ -1591,6 +1592,25 @@ dependencies = [
  "vc-ir",
  "vc-verify",
  "wasm-encoder 0.244.0",
+]
+
+[[package]]
+name = "vc-manifold"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "serde",
+ "serde_json",
+ "tracing",
+ "tracing-subscriber",
+ "vc-bridge",
+ "vc-ir",
+ "vc-link",
+ "vc-lower-wasm",
+ "vc-refine",
+ "vc-smt",
+ "vc-verify",
 ]
 
 [[package]]

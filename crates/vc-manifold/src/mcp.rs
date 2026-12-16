@@ -1,0 +1,296 @@
+//! Spec-compliant zero-dependency MCP stdio JSON-RPC 2.0 transport (`manifold mcp`).
+
+use std::io::{self, BufRead, BufWriter, Write};
+
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use crate::ops::{ManifoldConfig, ManifoldEngine, OpError};
+use crate::resources::{get_prompt, list_prompts, list_resources, read_resource};
+use crate::schema::tool_catalog;
+
+pub const SUPPORTED_PROTOCOLS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
+
+const SERVER_INSTRUCTIONS: &str = "\
+Manifold is VectorCompiler's verified latent synthesis, egg e-graph superoptimization, Z3 SMT prover, \
+and capability-gated Wasmtime execution server.\n\
+- Use `manifold_synth` to synthesize guaranteed-valid Wasm from I/O examples (set `link_builtin: true` \
+for math/bits/hash/signal primitives like popcnt, gcd, isqrt, crc32, or Hamming distance).\n\
+- Use `manifold_link` to discover semantic/behavioral symbols before manual composition.\n\
+- Use `manifold_optimize` + `manifold_prove_equiv` to shrink IR and prove full 2^32 equivalence.\n\
+- Use `manifold_decompile` only on demand for human-readable Rust/Python/C/expr views.";
+
+#[derive(Debug, Deserialize)]
+struct JsonRpcReq {
+    jsonrpc: Option<String>,
+    #[serde(default)]
+    id: Option<Value>,
+    method: Option<String>,
+    #[serde(default)]
+    params: Option<Value>,
+}
+
+pub struct McpServer {
+    engine: ManifoldEngine,
+}
+
+impl McpServer {
+    pub fn new(cfg: ManifoldConfig) -> Self {
+        Self {
+            engine: ManifoldEngine::new(cfg),
+        }
+    }
+
+    /// Process one trimmed JSON-RPC line. Returns `None` for notifications (no response permitted).
+    pub fn handle_line(&self, raw_line: &str) -> Option<String> {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let req: JsonRpcReq = match serde_json::from_str(trimmed) {
+            Ok(r) => r,
+            Err(e) => {
+                return Some(
+                    jsonrpc_err(Value::Null, -32700, format!("parse error: {e}")).to_string(),
+                );
+            }
+        };
+
+        let is_notification = req.id.is_none();
+        let id = req.id.clone().unwrap_or(Value::Null);
+
+        if req.jsonrpc.as_deref() != Some("2.0") {
+            return (!is_notification).then(|| {
+                jsonrpc_err(id, -32600, "invalid request: jsonrpc must be \"2.0\"").to_string()
+            });
+        }
+
+        let Some(method) = req.method.as_deref() else {
+            return (!is_notification)
+                .then(|| jsonrpc_err(id, -32600, "invalid request: missing method").to_string());
+        };
+
+        if method.starts_with("notifications/") || is_notification {
+            return None;
+        }
+
+        let resp = self.dispatch_request(id, method, req.params);
+        Some(resp.to_string())
+    }
+
+    fn dispatch_request(&self, id: Value, method: &str, params: Option<Value>) -> Value {
+        match method {
+            "initialize" => {
+                let requested = params
+                    .as_ref()
+                    .and_then(|p| p.get("protocolVersion"))
+                    .and_then(Value::as_str)
+                    .unwrap_or(SUPPORTED_PROTOCOLS[0]);
+                let protocol = if SUPPORTED_PROTOCOLS.contains(&requested) {
+                    requested
+                } else {
+                    SUPPORTED_PROTOCOLS[0]
+                };
+                jsonrpc_ok(
+                    id,
+                    json!({
+                        "protocolVersion": protocol,
+                        "capabilities": {
+                            "tools": { "listChanged": false },
+                            "resources": { "subscribe": false, "listChanged": false },
+                            "prompts": { "listChanged": false }
+                        },
+                        "serverInfo": {
+                            "name": "manifold",
+                            "title": "Manifold — VectorCompiler Verified Compute & Latent Linker",
+                            "version": env!("CARGO_PKG_VERSION")
+                        },
+                        "instructions": SERVER_INSTRUCTIONS
+                    }),
+                )
+            }
+            "ping" => jsonrpc_ok(id, json!({})),
+            "tools/list" => {
+                let tools: Vec<Value> = tool_catalog()
+                    .into_iter()
+                    .map(|t| {
+                        json!({
+                            "name": t.name,
+                            "title": t.title,
+                            "description": t.description,
+                            "inputSchema": t.input_schema,
+                            "outputSchema": t.output_schema,
+                            "annotations": t.annotations,
+                        })
+                    })
+                    .collect();
+                jsonrpc_ok(id, json!({ "tools": tools }))
+            }
+            "tools/call" => self.handle_tool_call(id, params),
+            "resources/list" => jsonrpc_ok(id, json!({ "resources": list_resources() })),
+            "resources/read" => {
+                let Some(uri) = params
+                    .as_ref()
+                    .and_then(|p| p.get("uri"))
+                    .and_then(Value::as_str)
+                else {
+                    return jsonrpc_err(id, -32602, "resources/read requires params.uri");
+                };
+                match read_resource(uri) {
+                    Ok((text, mime)) => jsonrpc_ok(
+                        id,
+                        json!({
+                            "contents": [{
+                                "uri": uri,
+                                "mimeType": mime,
+                                "text": text,
+                            }]
+                        }),
+                    ),
+                    Err(e) => jsonrpc_err(id, -32602, e.to_string()),
+                }
+            }
+            "prompts/list" => jsonrpc_ok(id, json!({ "prompts": list_prompts() })),
+            "prompts/get" => {
+                let Some(name) = params
+                    .as_ref()
+                    .and_then(|p| p.get("name"))
+                    .and_then(Value::as_str)
+                else {
+                    return jsonrpc_err(id, -32602, "prompts/get requires params.name");
+                };
+                let args = params
+                    .as_ref()
+                    .and_then(|p| p.get("arguments"))
+                    .and_then(Value::as_object);
+                match get_prompt(name, args) {
+                    Ok(res) => jsonrpc_ok(id, res),
+                    Err(e) => jsonrpc_err(id, -32602, e.to_string()),
+                }
+            }
+            other => jsonrpc_err(id, -32601, format!("method `{other}` not found")),
+        }
+    }
+
+    fn handle_tool_call(&self, id: Value, params: Option<Value>) -> Value {
+        let Some(pobj) = params.as_ref().and_then(Value::as_object) else {
+            return jsonrpc_err(id, -32602, "tools/call requires JSON object params");
+        };
+        let Some(tool_name) = pobj.get("name").and_then(Value::as_str) else {
+            return jsonrpc_err(id, -32602, "tools/call requires params.name");
+        };
+        let catalog = tool_catalog();
+        let Some(def) = catalog.iter().find(|t| t.name == tool_name) else {
+            return jsonrpc_err(
+                id,
+                -32602,
+                format!(
+                    "unknown tool `{tool_name}`; available: {}",
+                    catalog
+                        .iter()
+                        .map(|t| t.name)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            );
+        };
+        let raw_args = pobj.get("arguments").cloned().unwrap_or_else(|| json!({}));
+
+        if let Err(err) = validate_strict_keys(&raw_args, &def.input_schema) {
+            return jsonrpc_ok(
+                id,
+                json!({
+                    "content": [{ "type": "text", "text": err.format_agent() }],
+                    "isError": true
+                }),
+            );
+        }
+
+        match self.engine.execute(tool_name, raw_args) {
+            Ok(outcome) => jsonrpc_ok(
+                id,
+                json!({
+                    "content": [{ "type": "text", "text": outcome.summary }],
+                    "structuredContent": outcome.structured,
+                    "isError": false
+                }),
+            ),
+            Err(err) => jsonrpc_ok(
+                id,
+                json!({
+                    "content": [{ "type": "text", "text": err.format_agent() }],
+                    "isError": true
+                }),
+            ),
+        }
+    }
+}
+
+fn validate_strict_keys(args: &Value, input_schema: &Value) -> Result<(), OpError> {
+    let obj = args.as_object().ok_or_else(|| {
+        OpError::new(
+            "tool arguments must be a JSON object",
+            "Pass a JSON object matching the tool inputSchema.",
+        )
+    })?;
+    let allowed: Vec<&str> = input_schema
+        .get("properties")
+        .and_then(Value::as_object)
+        .map(|m| m.keys().map(String::as_str).collect())
+        .unwrap_or_default();
+
+    for key in obj.keys() {
+        if !allowed.contains(&key.as_str()) {
+            return Err(OpError::new(
+                format!("unexpected parameter `{key}`"),
+                format!("Allowed parameters: {}.", allowed.join(", ")),
+            ));
+        }
+    }
+    if let Some(reqs) = input_schema.get("required").and_then(Value::as_array) {
+        for r in reqs.iter().filter_map(Value::as_str) {
+            if !obj.contains_key(r) {
+                return Err(OpError::new(
+                    format!("missing required parameter `{r}`"),
+                    format!("Provide `{r}`. Allowed parameters: {}.", allowed.join(", ")),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn jsonrpc_ok(id: Value, result: Value) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "result": result,
+    })
+}
+
+fn jsonrpc_err(id: Value, code: i64, message: impl Into<String>) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": {
+            "code": code,
+            "message": message.into(),
+        }
+    })
+}
+
+/// Run the line-delimited JSON-RPC 2.0 MCP server on `stdin`/`stdout` until EOF.
+pub fn run_mcp_stdio(cfg: ManifoldConfig) -> anyhow::Result<()> {
+    let server = McpServer::new(cfg);
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    let mut out = BufWriter::new(stdout.lock());
+    for line in stdin.lock().lines() {
+        let line = line?;
+        if let Some(resp) = server.handle_line(&line) {
+            writeln!(out, "{resp}")?;
+            out.flush()?;
+        }
+    }
+    Ok(())
+}

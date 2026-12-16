@@ -328,6 +328,15 @@ enum Command {
     Synth(synth::SynthArgs),
     /// Latent Dynamic Linking: index `.wasm`/`.wit`/built-in packs into latent space & search capabilities.
     Link(link::LinkArgs),
+    /// Run the `manifold` Model Context Protocol (MCP) stdio JSON-RPC 2.0 server (`stdin` -> `stdout`).
+    ServeMcp {
+        /// Optional path to Safetensors decoder weights (`models/decoder_v1.safetensors`).
+        #[arg(long)]
+        weights: Option<PathBuf>,
+        /// Optional path to Safetensors SpecEncoder weights (`models/spec_encoder_v1.safetensors`).
+        #[arg(long)]
+        encoder: Option<PathBuf>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Default, ValueEnum)]
@@ -1194,14 +1203,19 @@ fn ensure_spec_limits(spec: &Spec) -> Result<()> {
 }
 
 fn main() -> Result<()> {
+    let cli = Cli::parse();
+    let default_log = if matches!(cli.command, Command::ServeMcp { .. }) {
+        "warn"
+    } else {
+        "info"
+    };
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default_log)),
         )
         .init();
 
-    let cli = Cli::parse();
     match cli.command {
         Command::DecodeZ { decode } => {
             run_decode_z(decode)?;
@@ -1605,6 +1619,12 @@ fn main() -> Result<()> {
         }
         Command::Synth(synth_args) => synth::run_synth(synth_args)?,
         Command::Link(link_args) => link::run_link(link_args)?,
+        Command::ServeMcp { weights, encoder } => {
+            vc_manifold::run_mcp_stdio(vc_manifold::ManifoldConfig {
+                weights_path: weights,
+                encoder_path: encoder,
+            })?;
+        }
     }
 
     Ok(())
