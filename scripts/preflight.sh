@@ -6,7 +6,6 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 # shellcheck source=vectorc-prefix.sh
 source "$ROOT/scripts/vectorc-prefix.sh"
-RUN_ONNX="${RUN_ONNX:-1}"
 
 echo "==> cargo fmt --check"
 cargo fmt --all --check
@@ -43,16 +42,14 @@ $VECTORC check -i benchmarks/programs/add.vcir -m benchmarks/manifests/add.json 
 echo "==> eval decode scoreboard (golden)"
 VECTORC="$VECTORC" bash scripts/eval-decode-scoreboard.sh benchmarks/manifests/add.json
 
-if [ "$RUN_ONNX" = "1" ]; then
-  echo "==> vc-bridge onnx + scoreboard"
-  cargo test -p vc-bridge --features onnx --locked
-  cargo test -p vc-cli --features onnx --locked --test onnx_fixture_decode
-  DECODER=onnx \
-    ONNX_MODEL=benchmarks/fixtures/decoder_identity_z.onnx \
-    VECTORC='cargo run --locked -p vc-cli --features onnx --quiet --' \
+if [ -f models/decoder_v1.safetensors ] && [ -f benchmarks/fixtures/z_add.json ]; then
+  echo "==> eval decode scoreboard (safetensors)"
+  DECODER=safetensors \
+    WEIGHTS=models/decoder_v1.safetensors \
+    Z_JSON=benchmarks/fixtures/z_add.json \
+    PARAMS=2 \
+    VECTORC="$VECTORC" \
     bash scripts/eval-decode-scoreboard.sh benchmarks/manifests/add.json
-else
-  echo "==> skipping ONNX (RUN_ONNX=0)"
 fi
 
 echo "==> cargo audit"

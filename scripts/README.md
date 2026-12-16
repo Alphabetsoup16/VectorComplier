@@ -7,7 +7,7 @@ Operator and training helpers for VectorCompiler. Most training scripts use **st
 ```bash
 bash scripts/bootstrap-dev.sh    # check toolchain + optional tools
 bash scripts/preflight-lite.sh   # fast gate (~fmt/clippy/test/smokes)
-bash scripts/preflight.sh        # full gate before training (audit, ONNX optional)
+bash scripts/preflight.sh        # full gate (scoreboards, audit, deny)
 ```
 
 Set **`VECTORC`** (exported by `vectorc-prefix.sh`) or **`VECTORCOMPILER_ROOT`** for Python helpers.
@@ -18,7 +18,7 @@ Set **`VECTORC`** (exported by `vectorc-prefix.sh`) or **`VECTORCOMPILER_ROOT`**
 |--------|---------|------|
 | [`bootstrap-dev.sh`](bootstrap-dev.sh) | Check rustup channel, jq, python, optional audit tools | bash |
 | [`preflight-lite.sh`](preflight-lite.sh) | Fast CI-like gate for PRs | Rust, optional jq + check-jsonschema |
-| [`preflight.sh`](preflight.sh) | Full local gate (scoreboards, audit, deny, ONNX default on) | + cargo-audit, cargo-deny |
+| [`preflight.sh`](preflight.sh) | Full local gate (scoreboards, audit, deny, safetensors) | + cargo-audit, cargo-deny |
 | [`vectorc-prefix.sh`](vectorc-prefix.sh) | Sets `VECTORC` to `rustup run <channel> cargo run -p vc-cli --` | rustup |
 | [`vectorc_invoke.py`](vectorc_invoke.py) | Python `vectorc_argv()` / `run_vectorc()` | stdlib |
 | [`gen_training_rows.py`](gen_training_rows.py) | Build/verify training shard + `z` rows | stdlib; eval uses `vectorc` |
@@ -32,4 +32,4 @@ Set **`VECTORC`** (exported by `vectorc-prefix.sh`) or **`VECTORCOMPILER_ROOT`**
 | [`verify-dataset-manifest.sh`](verify-dataset-manifest.sh) | Artifact checksums vs manifest | bash |
 | [`target-size.sh`](target-size.sh) / [`clean.sh`](clean.sh) | Disk hygiene | bash |
 
-Fixture generators (`gen_decoder_*_onnx.py`, `generate_program_ir_fixtures.py`) need optional `pip install onnx numpy` — maintainer-only.
+Fixture generator (`generate_program_ir_fixtures.py`) uses stdlib Python only. See [`mlx/`](../mlx/) for Apple Silicon MLX training and CEM latent search.

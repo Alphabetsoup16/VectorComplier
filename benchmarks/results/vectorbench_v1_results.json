@@ -1,0 +1,475 @@
+{
+  "suite_id": "vectorbench_v1",
+  "device": "Device(gpu, 0)",
+  "parity": {
+    "fixtures_checked": 6,
+    "all_exact": true,
+    "details": [
+      {
+        "fixture": "z_abs_i32.json",
+        "num_params": 1,
+        "tokens": [
+          "local_get_0",
+          "local_get_0",
+          "i32_const_8",
+          "i32_add",
+          "i32_and",
+          "return"
+        ],
+        "parity": "exact"
+      },
+      {
+        "fixture": "z_add.json",
+        "num_params": 2,
+        "tokens": [
+          "local_get_0",
+          "local_get_1",
+          "i32_add",
+          "local_get_0",
+          "local_get_0",
+          "local_get_0",
+          "i32_eq",
+          "select",
+          "return"
+        ],
+        "parity": "exact"
+      },
+      {
+        "fixture": "z_const42.json",
+        "num_params": 0,
+        "tokens": [
+          "i32_const_1",
+          "i32_const_42",
+          "i32_mul",
+          "return"
+        ],
+        "parity": "exact"
+      },
+      {
+        "fixture": "z_max_i32.json",
+        "num_params": 2,
+        "tokens": [
+          "local_get_0",
+          "local_get_1",
+          "i32_const_-1",
+          "i32_and",
+          "local_get_0",
+          "i32_const_3",
+          "i32_gt_s",
+          "select",
+          "return"
+        ],
+        "parity": "exact"
+      },
+      {
+        "fixture": "z_mul.json",
+        "num_params": 2,
+        "tokens": [
+          "local_get_0",
+          "local_get_1",
+          "local_get_1",
+          "i32_or",
+          "i32_mul",
+          "return"
+        ],
+        "parity": "exact"
+      },
+      {
+        "fixture": "z_relu_i32.json",
+        "num_params": 1,
+        "tokens": [
+          "local_get_0",
+          "local_get_0",
+          "i32_const_2",
+          "i32_gt_s",
+          "i32_mul",
+          "return"
+        ],
+        "parity": "exact"
+      }
+    ]
+  },
+  "vectorbench_v1": {
+    "random_refine": {
+      "method": "Random Mutation (vc-refine, 400 steps)",
+      "tasks_solved": 4,
+      "tasks_total": 10,
+      "validate_rate": 1.0,
+      "compile_rate": 1.0,
+      "execute_rate": 0.4,
+      "median_latency_ms": 27.75
+    },
+    "greedy_decoder": {
+      "method": "SpecEncoder -> z -> Masked Transformer (Greedy)",
+      "tasks_solved": 1,
+      "tasks_total": 10,
+      "validate_rate": 1.0,
+      "compile_rate": 1.0,
+      "execute_rate": 0.3367,
+      "median_latency_ms": 5.17,
+      "tasks": [
+        {
+          "task_id": "add_i32",
+          "ok": false,
+          "validate_ok": true,
+          "compile_ok": true,
+          "execute_rate": 0.6666666666666666,
+          "tokens": [
+            "local_get_0",
+            "local_get_1",
+            "i32_or",
+            "local_get_0",
+            "i32_const_42",
+            "i32_and",
+            "local_get_1",
+            "i32_const_1",
+            "i32_gt_s",
+            "select",
+            "return"
+          ]
+        },
+        {
+          "task_id": "sub_i32",
+          "ok": false,
+          "validate_ok": true,
+          "compile_ok": true,
+          "execute_rate": 0.0,
+          "tokens": [
+            "local_get_0",
+            "local_get_1",
+            "i32_sub",
+            "i32_const_2",
+            "i32_xor",
+            "return"
+          ]
+        },
+        {
+          "task_id": "mul_i32",
+          "ok": false,
+          "validate_ok": true,
+          "compile_ok": true,
+          "execute_rate": 0.25,
+          "tokens": [
+            "local_get_1",
+            "local_get_1",
+            "i32_mul",
+            "local_get_0",
+            "i32_const_8",
+            "i32_and",
+            "local_get_1",
+            "local_get_0",
+            "i32_eq",
+            "select",
+            "return"
+          ]
+        },
+        {
+          "task_id": "const42_i32",
+          "ok": false,
+          "validate_ok": true,
+          "compile_ok": true,
+          "execute_rate": 0.0,
+          "tokens": [
+            "i32_const_2",
+            "i32_const_16",
+            "i32_shl",
+            "return"
+          ]
+        },
+        {
+          "task_id": "max_i32",
+          "ok": false,
+          "validate_ok": true,
+          "compile_ok": true,
+          "execute_rate": 0.5,
+          "tokens": [
+            "local_get_0",
+            "local_get_1",
+            "local_get_1",
+            "i32_const_3",
+            "i32_lt_s",
+            "select",
+            "return"
+          ]
+        },
+        {
+          "task_id": "min_i32",
+          "ok": false,
+          "validate_ok": true,
+          "compile_ok": true,
+          "execute_rate": 0.25,
+          "tokens": [
+            "local_get_0",
+            "local_get_1",
+            "i32_or",
+            "local_get_1",
+            "local_get_0",
+            "local_get_0",
+            "i32_eq",
+            "select",
+            "return"
+          ]
+        },
+        {
+          "task_id": "abs_i32",
+          "ok": false,
+          "validate_ok": true,
+          "compile_ok": true,
+          "execute_rate": 0.5,
+          "tokens": [
+            "local_get_0",
+            "local_get_0",
+            "i32_const_8",
+            "i32_add",
+            "i32_and",
+            "return"
+          ]
+        },
+        {
+          "task_id": "relu_i32",
+          "ok": true,
+          "validate_ok": true,
+          "compile_ok": true,
+          "execute_rate": 1.0,
+          "tokens": [
+            "local_get_0",
+            "local_get_0",
+            "i32_const_2",
+            "i32_gt_s",
+            "i32_mul",
+            "return"
+          ]
+        },
+        {
+          "task_id": "diff_sq_i32",
+          "ok": false,
+          "validate_ok": true,
+          "compile_ok": true,
+          "execute_rate": 0.0,
+          "tokens": [
+            "local_get_0",
+            "local_get_1",
+            "i32_and",
+            "i32_const_8",
+            "i32_xor",
+            "return"
+          ]
+        },
+        {
+          "task_id": "is_even_i32",
+          "ok": false,
+          "validate_ok": true,
+          "compile_ok": true,
+          "execute_rate": 0.2,
+          "tokens": [
+            "local_get_0",
+            "local_get_0",
+            "i32_mul",
+            "i32_const_16",
+            "i32_lt_s",
+            "return"
+          ]
+        }
+      ]
+    },
+    "cem_latent_search": {
+      "method": "SpecEncoder -> z -> CEM Latent Search (MLX + serve-oracle)",
+      "tasks_solved": 8,
+      "tasks_total": 10,
+      "validate_rate": 1.0,
+      "compile_rate": 1.0,
+      "execute_rate": 0.925,
+      "median_latency_ms": 44.49,
+      "tasks": [
+        {
+          "task_id": "add_i32",
+          "ok": true,
+          "validate_ok": true,
+          "compile_ok": true,
+          "execute_rate": 1.0,
+          "iterations": 2,
+          "evaluations": 148,
+          "tokens": [
+            "local_get_0",
+            "local_get_1",
+            "i32_add",
+            "local_get_0",
+            "local_get_0",
+            "local_get_0",
+            "i32_eq",
+            "select",
+            "return"
+          ]
+        },
+        {
+          "task_id": "sub_i32",
+          "ok": true,
+          "validate_ok": true,
+          "compile_ok": true,
+          "execute_rate": 1.0,
+          "iterations": 3,
+          "evaluations": 198,
+          "tokens": [
+            "local_get_0",
+            "local_get_1",
+            "local_get_1",
+            "i32_or",
+            "i32_sub",
+            "return"
+          ]
+        },
+        {
+          "task_id": "mul_i32",
+          "ok": true,
+          "validate_ok": true,
+          "compile_ok": true,
+          "execute_rate": 1.0,
+          "iterations": 1,
+          "evaluations": 80,
+          "tokens": [
+            "local_get_0",
+            "local_get_1",
+            "local_get_1",
+            "i32_or",
+            "i32_mul",
+            "return"
+          ]
+        },
+        {
+          "task_id": "const42_i32",
+          "ok": true,
+          "validate_ok": true,
+          "compile_ok": true,
+          "execute_rate": 1.0,
+          "iterations": 1,
+          "evaluations": 80,
+          "tokens": [
+            "i32_const_1",
+            "i32_const_42",
+            "i32_mul",
+            "return"
+          ]
+        },
+        {
+          "task_id": "max_i32",
+          "ok": true,
+          "validate_ok": true,
+          "compile_ok": true,
+          "execute_rate": 1.0,
+          "iterations": 2,
+          "evaluations": 141,
+          "tokens": [
+            "local_get_0",
+            "local_get_1",
+            "i32_const_-1",
+            "i32_and",
+            "local_get_0",
+            "i32_const_3",
+            "i32_gt_s",
+            "select",
+            "return"
+          ]
+        },
+        {
+          "task_id": "min_i32",
+          "ok": true,
+          "validate_ok": true,
+          "compile_ok": true,
+          "execute_rate": 1.0,
+          "iterations": 1,
+          "evaluations": 80,
+          "tokens": [
+            "local_get_0",
+            "i32_const_10",
+            "local_get_0",
+            "i32_const_4",
+            "i32_lt_s",
+            "select",
+            "return"
+          ]
+        },
+        {
+          "task_id": "abs_i32",
+          "ok": false,
+          "validate_ok": true,
+          "compile_ok": true,
+          "execute_rate": 0.75,
+          "iterations": 35,
+          "evaluations": 358,
+          "tokens": [
+            "local_get_0",
+            "local_get_0",
+            "i32_add",
+            "local_get_0",
+            "i32_const_-1",
+            "i32_mul",
+            "local_get_0",
+            "i32_const_1",
+            "i32_eq",
+            "select",
+            "return"
+          ]
+        },
+        {
+          "task_id": "relu_i32",
+          "ok": true,
+          "validate_ok": true,
+          "compile_ok": true,
+          "execute_rate": 1.0,
+          "iterations": 1,
+          "evaluations": 80,
+          "tokens": [
+            "local_get_0",
+            "local_get_0",
+            "i32_const_2",
+            "i32_gt_s",
+            "i32_mul",
+            "return"
+          ]
+        },
+        {
+          "task_id": "diff_sq_i32",
+          "ok": false,
+          "validate_ok": true,
+          "compile_ok": true,
+          "execute_rate": 0.5,
+          "iterations": 35,
+          "evaluations": 853,
+          "tokens": [
+            "local_get_0",
+            "local_get_1",
+            "i32_xor",
+            "i32_const_2",
+            "i32_add",
+            "return"
+          ]
+        },
+        {
+          "task_id": "is_even_i32",
+          "ok": true,
+          "validate_ok": true,
+          "compile_ok": true,
+          "execute_rate": 1.0,
+          "iterations": 1,
+          "evaluations": 80,
+          "tokens": [
+            "local_get_0",
+            "i32_const_1",
+            "i32_and",
+            "i32_eqz",
+            "return"
+          ]
+        }
+      ]
+    }
+  },
+  "heldout_test": {
+    "heldout_programs": 150,
+    "greedy_validate_rate": 1.0,
+    "greedy_execute_rate": 0.3137,
+    "greedy_exact_programs": 6,
+    "cem_validate_rate": 1.0,
+    "cem_execute_rate": 0.755,
+    "cem_exact_programs": 62
+  }
+}

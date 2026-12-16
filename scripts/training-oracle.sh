@@ -11,17 +11,17 @@
 #   DECODER=golden bash scripts/training-oracle.sh \
 #     --z benchmarks/fixtures/z_zeros.json --vcir /tmp/out.vcir
 #
-#   DECODER=onnx ONNX_MODEL=benchmarks/fixtures/decoder_identity_z.onnx \
-#     VECTORC='cargo run --locked -p vc-cli --features onnx --quiet --' \
-#     bash scripts/training-oracle.sh --z benchmarks/fixtures/z_zeros.json --vcir /tmp/out.vcir
+#   DECODER=safetensors WEIGHTS=models/decoder_v1.safetensors \
+#     bash scripts/training-oracle.sh --z benchmarks/fixtures/z_add.json --vcir /tmp/out.vcir
 #
 # Environment:
 #   VECTORC_ROOT   path to this repo (default: parent of scripts/)
 #   VECTORC        vectorc prefix (default: cargo run -p vc-cli --quiet --)
-#   SUITE          suite JSON (default: benchmarks/vectorbench_v0/suite.json)
+#   SUITE          suite JSON (default: benchmarks/vectorbench_v1/suite.json)
 #   TASK           vectorbench task_id (default: add_i32)
-#   DECODER        stub | golden | onnx (for --z decode path)
-#   ONNX_MODEL     required when DECODER=onnx
+#   DECODER        stub | golden | safetensors (for --z decode path)
+#   WEIGHTS        required when DECODER=safetensors (default: models/decoder_v1.safetensors)
+#   PARAMS         i32 param count for safetensors decode (default: 2)
 set -euo pipefail
 
 ROOT="${VECTORC_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
@@ -31,9 +31,10 @@ source "$ROOT/scripts/vectorc-prefix.sh"
 
 export RUST_LOG="${RUST_LOG:-warn}"
 
-SUITE="${SUITE:-$ROOT/benchmarks/vectorbench_v0/suite.json}"
+SUITE="${SUITE:-$ROOT/benchmarks/vectorbench_v1/suite.json}"
 TASK="${TASK:-add_i32}"
 DECODER="${DECODER:-golden}"
+PARAMS="${PARAMS:-2}"
 
 VCIR=""
 Z_JSON=""
@@ -76,9 +77,9 @@ if [[ "$DO_DECODE" -eq 1 ]]; then
     exit 2
   fi
   decode_args=(decode-z -z "$Z_JSON" -o "$VCIR" --decoder "$DECODER")
-  if [[ "$DECODER" == "onnx" ]]; then
-    ONNX_MODEL="${ONNX_MODEL:-$ROOT/benchmarks/fixtures/decoder_identity_z.onnx}"
-    decode_args+=(--onnx-model "$ONNX_MODEL")
+  if [[ "$DECODER" == "safetensors" ]]; then
+    WEIGHTS="${WEIGHTS:-$ROOT/models/decoder_v1.safetensors}"
+    decode_args+=(--weights "$WEIGHTS" --params "$PARAMS")
   fi
   $VECTORC "${decode_args[@]}" >/dev/null
 fi

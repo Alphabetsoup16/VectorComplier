@@ -53,7 +53,7 @@ jobs:
             -m benchmarks/manifests/add.json \
             --json
 
-      - name: vectorc eval (VectorBench v0)
+      - name: vectorc eval (VectorBench v0 + v1)
         run: |
           cargo run --locked -p vc-cli --quiet -- eval \
             -i benchmarks/programs/add.vcir \
@@ -63,6 +63,18 @@ jobs:
             -i benchmarks/programs/mul.vcir \
             --suite benchmarks/vectorbench_v0/suite.json \
             --task mul_i32 --json
+          cargo run --locked -p vc-cli --quiet -- eval \
+            -i benchmarks/programs/max_i32.vcir \
+            --suite benchmarks/vectorbench_v1/suite.json \
+            --task max_i32 --json
+          cargo run --locked -p vc-cli --quiet -- eval \
+            -i benchmarks/programs/abs_i32.vcir \
+            --suite benchmarks/vectorbench_v1/suite.json \
+            --task abs_i32 --json
+          cargo run --locked -p vc-cli --quiet -- eval \
+            -i benchmarks/programs/relu_i32.vcir \
+            --suite benchmarks/vectorbench_v1/suite.json \
+            --task relu_i32 --json
 
       - name: training slice v0 (Z_BUILD verify + batch eval)
         run: |
@@ -74,10 +86,22 @@ jobs:
             benchmarks/datasets/training_slice_v0 \
             --out /tmp/training-shard-eval.json
 
-      - name: eval decode scoreboard (golden, add manifest)
+      - name: eval decode scoreboard (golden + safetensors)
         run: |
           VECTORC='cargo run --locked -p vc-cli --quiet --' \
             bash scripts/eval-decode-scoreboard.sh benchmarks/manifests/add.json
+          DECODER=safetensors \
+            WEIGHTS=models/decoder_v1.safetensors \
+            Z_JSON=benchmarks/fixtures/z_add.json \
+            PARAMS=2 \
+            VECTORC='cargo run --locked -p vc-cli --quiet --' \
+            bash scripts/eval-decode-scoreboard.sh benchmarks/manifests/add.json
+          DECODER=safetensors \
+            WEIGHTS=models/decoder_v1.safetensors \
+            Z_JSON=benchmarks/fixtures/z_mul.json \
+            PARAMS=2 \
+            VECTORC='cargo run --locked -p vc-cli --quiet --' \
+            bash scripts/eval-decode-scoreboard.sh benchmarks/manifests/mul.json
 
   audit:
     name: cargo audit

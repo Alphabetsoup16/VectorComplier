@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fast PR gate: fmt, clippy, tests, schemas, training shard verify. No audit/deny/ONNX/scoreboards.
+# Fast PR gate: fmt, clippy, tests, schemas, training shard verify. No audit/deny/scoreboards.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

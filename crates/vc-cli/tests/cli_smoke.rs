@@ -827,3 +827,89 @@ fn serve_oracle_vocab_and_batch_tokens() {
     assert_eq!(batch_resp["results"][0]["execute_rate"], 1.0);
     assert_eq!(batch_resp["results"][0]["outputs"][0], 42);
 }
+
+#[test]
+fn decode_z_safetensors_trained_model() {
+    let root = repo_root();
+    let weights = root.join("models/decoder_v1.safetensors");
+    let suite = root.join("benchmarks/vectorbench_v1/suite.json");
+    assert!(
+        weights.is_file(),
+        "missing trained model {}",
+        weights.display()
+    );
+
+    let cases = [
+        ("benchmarks/fixtures/z_add.json", "2", "add_i32"),
+        ("benchmarks/fixtures/z_mul.json", "2", "mul_i32"),
+        ("benchmarks/fixtures/z_max_i32.json", "2", "max_i32"),
+        ("benchmarks/fixtures/z_relu_i32.json", "1", "relu_i32"),
+        ("benchmarks/fixtures/z_const42.json", "0", "const42_i32"),
+    ];
+
+    for (z_rel, params, task_id) in cases {
+        let z_path = root.join(z_rel);
+        let out_vcir = std::env::temp_dir().join(format!(
+            "vectorc-st-{}-{}.vcir",
+            task_id,
+            std::process::id()
+        ));
+        let out_wasm = std::env::temp_dir().join(format!(
+            "vectorc-st-{}-{}.wasm",
+            task_id,
+            std::process::id()
+        ));
+
+        let dec = Command::new(vectorc())
+            .args([
+                "decode-z",
+                "-z",
+                z_path.to_str().expect("utf-8 path"),
+                "-o",
+                out_vcir.to_str().expect("utf-8 path"),
+                "--wasm-out",
+                out_wasm.to_str().expect("utf-8 path"),
+                "--decoder",
+                "safetensors",
+                "--weights",
+                weights.to_str().expect("utf-8 path"),
+                "--params",
+                params,
+            ])
+            .current_dir(&root)
+            .output()
+            .expect("spawn decode-z safetensors");
+        assert!(
+            dec.status.success(),
+            "decode-z safetensors {task_id} failed: {}",
+            String::from_utf8_lossy(&dec.stderr)
+        );
+
+        let eval = Command::new(vectorc())
+            .args([
+                "eval",
+                "-i",
+                out_vcir.to_str().expect("utf-8 path"),
+                "--suite",
+                suite.to_str().expect("utf-8 path"),
+                "--task",
+                task_id,
+                "--json",
+            ])
+            .current_dir(&root)
+            .output()
+            .expect("spawn eval");
+        assert!(
+            eval.status.success(),
+            "eval {task_id} failed: {}",
+            String::from_utf8_lossy(&eval.stderr)
+        );
+        let summary: serde_json::Value =
+            serde_json::from_str(String::from_utf8_lossy(&eval.stdout).trim()).unwrap();
+        assert_eq!(summary["ok"], true);
+        assert_eq!(summary["metrics"]["execute_rate"], 1.0);
+
+        let _ = std::fs::remove_file(&out_vcir);
+        let _ = std::fs::remove_file(&out_wasm);
+    }
+}

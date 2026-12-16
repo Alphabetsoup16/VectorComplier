@@ -5,18 +5,15 @@
 #   bash scripts/eval-decode-scoreboard.sh
 #   bash scripts/eval-decode-scoreboard.sh benchmarks/manifests/add.json
 #   DECODER=golden VECTORC='cargo run --locked -p vc-cli --quiet --' bash scripts/eval-decode-scoreboard.sh
-#   DECODER=onnx ONNX_MODEL=benchmarks/fixtures/decoder_identity_z.onnx \
-#     VECTORC='cargo run --locked -p vc-cli --features onnx --quiet --' \
-#     bash scripts/eval-decode-scoreboard.sh
-#   DECODER=onnx ONNX_MODEL=benchmarks/fixtures/decoder_z_switch.onnx \
-#     Z_JSON=benchmarks/fixtures/z_neg_z0.json \
-#     VECTORC='cargo run --locked -p vc-cli --features onnx --quiet --' \
-#     bash scripts/eval-decode-scoreboard.sh benchmarks/manifests/mul.json
+#   DECODER=safetensors WEIGHTS=models/decoder_v1.safetensors \
+#     Z_JSON=benchmarks/fixtures/z_add.json PARAMS=2 \
+#     bash scripts/eval-decode-scoreboard.sh benchmarks/manifests/add.json
 #
 # Environment:
-#   DECODER       golden | onnx (default: golden)
-#   ONNX_MODEL    path when DECODER=onnx (default: benchmarks/fixtures/decoder_identity_z.onnx)
-#   VECTORC       vectorc invocation prefix (default depends on DECODER)
+#   DECODER       golden | safetensors (default: golden)
+#   WEIGHTS       path when DECODER=safetensors (default: models/decoder_v1.safetensors)
+#   PARAMS        number of i32 params for safetensors decode (default: 2)
+#   VECTORC       vectorc invocation prefix
 #   Z_JSON        latent input (default: benchmarks/fixtures/z_zeros.json)
 #   USE_EXISTING_VCIR=1  skip decode-z; compile/run benchmarks/<program_path> from manifest
 #
@@ -33,23 +30,22 @@ Z_JSON="${Z_JSON:-$ROOT/benchmarks/fixtures/z_zeros.json}"
 USE_EXISTING_VCIR="${USE_EXISTING_VCIR:-0}"
 
 case "$DECODER" in
-  golden|onnx) ;;
+  golden|safetensors) ;;
   *)
-    echo "DECODER must be golden or onnx (got: $DECODER)" >&2
+    echo "DECODER must be golden or safetensors (got: $DECODER)" >&2
     exit 2
     ;;
 esac
 
-if [[ "$DECODER" == "onnx" ]]; then
-  ONNX_MODEL="${ONNX_MODEL:-$ROOT/benchmarks/fixtures/decoder_identity_z.onnx}"
-  if [[ ! -f "$ONNX_MODEL" ]]; then
-    echo "ONNX_MODEL not found: $ONNX_MODEL" >&2
+PARAMS="${PARAMS:-2}"
+if [[ "$DECODER" == "safetensors" ]]; then
+  WEIGHTS="${WEIGHTS:-$ROOT/models/decoder_v1.safetensors}"
+  if [[ ! -f "$WEIGHTS" ]]; then
+    echo "WEIGHTS not found: $WEIGHTS" >&2
     exit 2
   fi
-  VECTORC=${VECTORC:-cargo run --locked -p vc-cli --features onnx --quiet --}
-else
-  VECTORC=${VECTORC:-cargo run --locked -p vc-cli --quiet --}
 fi
+VECTORC=${VECTORC:-cargo run --locked -p vc-cli --quiet --}
 
 if ! command -v jq >/dev/null 2>&1; then
   echo "jq is required" >&2
@@ -161,8 +157,8 @@ for manifest in "${manifests[@]}"; do
     fi
   else
     decode_args=(decode-z -z "$Z_JSON" -o "$vcir" --decoder "$DECODER")
-    if [[ "$DECODER" == "onnx" ]]; then
-      decode_args+=(--onnx-model "$ONNX_MODEL")
+    if [[ "$DECODER" == "safetensors" ]]; then
+      decode_args+=(--weights "$WEIGHTS" --params "$PARAMS")
     fi
     decode_err="$TMPDIR/$STEM-$slug-decode.err"
     if vectorc "${decode_args[@]}" 2>"$decode_err"; then
