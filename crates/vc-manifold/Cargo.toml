@@ -29,5 +29,8 @@ vc-refine = { path = "../vc-refine" }
 vc-smt = { path = "../vc-smt" }
 vc-verify = { path = "../vc-verify" }
 
+[dev-dependencies]
+proptest = { workspace = true }
+
 [lints]
 workspace = true

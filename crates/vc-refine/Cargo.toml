@@ -17,6 +17,7 @@ vc-lower-wasm = { path = "../vc-lower-wasm" }
 vc-verify = { path = "../vc-verify" }
 
 [dev-dependencies]
+proptest = { workspace = true }
 serde_json = { workspace = true }
 vc-smt = { path = "../vc-smt" }
 

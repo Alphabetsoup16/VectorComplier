@@ -10,11 +10,36 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
+vc-bridge = { path = "../crates/vc-bridge" }
 vc-ir = { path = "../crates/vc-ir" }
+vc-lower-wasm = { path = "../crates/vc-lower-wasm" }
+vc-manifold = { path = "../crates/vc-manifold" }
+vc-verify = { path = "../crates/vc-verify" }
 
 [[bin]]
 name = "vc_ir_parse_validate"
 path = "fuzz_targets/vc_ir_parse_validate.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "wasm_lift_verify"
+path = "fuzz_targets/wasm_lift_verify.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "safetensors_parse"
+path = "fuzz_targets/safetensors_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "manifold_mcp_rpc"
+path = "fuzz_targets/manifold_mcp_rpc.rs"
 test = false
 doc = false
 bench = false

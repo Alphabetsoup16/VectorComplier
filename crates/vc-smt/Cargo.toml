@@ -14,6 +14,7 @@ thiserror = { workspace = true }
 vc-ir = { path = "../vc-ir" }
 
 [dev-dependencies]
+proptest = { workspace = true }
 vc-lower-wasm = { path = "../vc-lower-wasm" }
 vc-verify = { path = "../vc-verify" }
 
