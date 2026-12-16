@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "program_path": "programs/is_pow2_or_zero_i32.vcir",
+  "export": "run",
+  "fuel": 100000,
+  "cases": [
+    { "args": [0], "expect_i32": 1 },
+    { "args": [1], "expect_i32": 1 },
+    { "args": [2], "expect_i32": 1 },
+    { "args": [3], "expect_i32": 0 },
+    { "args": [8], "expect_i32": 1 },
+    { "args": [10], "expect_i32": 0 },
+    { "args": [-2], "expect_i32": 0 }
+  ]
+}

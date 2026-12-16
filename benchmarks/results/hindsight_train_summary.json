@@ -1,0 +1,16 @@
+{
+  "dataset": "mlx/data/dataset_v2.json",
+  "train_base": 11146,
+  "soar_hindsight_added": 6172,
+  "val_size": 659,
+  "baseline_val": {
+    "greedy_exec": 0.3057,
+    "exact": 16
+  },
+  "candidate_val": {
+    "greedy_exec": 0.3349,
+    "exact": 15
+  },
+  "promoted": false,
+  "note": "SOAR Hindsight added +6,172 unique canonical train-only behaviors (0 leakage) and raised validation greedy_exec from 0.3057 to 0.3349 (+2.92%), while exact solve count was 15/659 vs 16/659 (baseline retained per strict exact-first gate; motivates multi-vector cross-attention SpecEncoder + GRPO in Phase 2)."
+}

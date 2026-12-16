@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "program_path": "programs/clear_lsb_i32.vcir",
+  "export": "run",
+  "fuel": 100000,
+  "cases": [
+    { "args": [0], "expect_i32": 0 },
+    { "args": [1], "expect_i32": 0 },
+    { "args": [6], "expect_i32": 4 },
+    { "args": [12], "expect_i32": 8 },
+    { "args": [-1], "expect_i32": -2 }
+  ]
+}

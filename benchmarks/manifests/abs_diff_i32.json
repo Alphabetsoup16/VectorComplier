@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "program_path": "programs/abs_diff_i32.vcir",
+  "export": "run",
+  "fuel": 100000,
+  "cases": [
+    { "args": [10, 3], "expect_i32": 7 },
+    { "args": [3, 10], "expect_i32": 7 },
+    { "args": [-2, 5], "expect_i32": 7 },
+    { "args": [7, 7], "expect_i32": 0 },
+    { "args": [-10, -3], "expect_i32": 7 }
+  ]
+}

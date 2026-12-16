@@ -109,3 +109,27 @@ class OracleClient:
         if not resp_line:
             raise RuntimeError("vectorc serve-oracle closed unexpectedly")
         return json.loads(resp_line)
+
+    def canonicalize_tokens_batch(self, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        if not items:
+            return []
+        resp = self._request({"op": "canonicalize_tokens_batch", "items": items})
+        return resp["results"]
+
+    def check_equiv(
+        self,
+        num_params: int,
+        cand_tokens: list[int],
+        spec_module: dict[str, Any],
+        *,
+        solver: str = "auto",
+    ) -> dict[str, Any]:
+        return self._request(
+            {
+                "op": "check_equiv",
+                "num_params": num_params,
+                "cand_tokens": cand_tokens,
+                "spec_module": spec_module,
+                "solver": solver,
+            }
+        )

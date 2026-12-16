@@ -1,0 +1,758 @@
+{
+  "suite_id": "vectorbench_v2",
+  "device": "Device(gpu, 0)",
+  "parity": {
+    "fixtures_checked": 6,
+    "all_exact": true,
+    "details": [
+      {
+        "fixture": "z_abs_i32.json",
+        "num_params": 1,
+        "tokens": [
+          "local_get_0",
+          "local_get_0",
+          "i32_const_8",
+          "i32_add",
+          "i32_and",
+          "return"
+        ],
+        "parity": "exact"
+      },
+      {
+        "fixture": "z_add.json",
+        "num_params": 2,
+        "tokens": [
+          "local_get_0",
+          "local_get_1",
+          "i32_add",
+          "local_get_0",
+          "local_get_1",
+          "local_get_1",
+          "i32_eq",
+          "select",
+          "return"
+        ],
+        "parity": "exact"
+      },
+      {
+        "fixture": "z_const42.json",
+        "num_params": 0,
+        "tokens": [
+          "i32_const_1",
+          "i32_const_42",
+          "i32_mul",
+          "return"
+        ],
+        "parity": "exact"
+      },
+      {
+        "fixture": "z_max_i32.json",
+        "num_params": 2,
+        "tokens": [
+          "local_get_1",
+          "local_get_0",
+          "local_get_1",
+          "local_get_0",
+          "i32_gt_s",
+          "select",
+          "return"
+        ],
+        "parity": "exact"
+      },
+      {
+        "fixture": "z_mul.json",
+        "num_params": 2,
+        "tokens": [
+          "local_get_0",
+          "local_get_1",
+          "local_get_1",
+          "i32_or",
+          "i32_mul",
+          "return"
+        ],
+        "parity": "exact"
+      },
+      {
+        "fixture": "z_relu_i32.json",
+        "num_params": 1,
+        "tokens": [
+          "local_get_0",
+          "local_get_0",
+          "i32_const_0",
+          "i32_gt_s",
+          "i32_mul",
+          "return"
+        ],
+        "parity": "exact"
+      }
+    ]
+  },
+  "superopt": [
+    {
+      "name": "add_bloated",
+      "orig_instrs": 12,
+      "opt_instrs": 4,
+      "orig_wasm_bytes": 54,
+      "opt_wasm_bytes": 42,
+      "equivalent": true,
+      "proven_formal": true,
+      "solver": "z3"
+    },
+    {
+      "name": "absorb_and_or",
+      "orig_instrs": 6,
+      "opt_instrs": 2,
+      "orig_wasm_bytes": 45,
+      "opt_wasm_bytes": 39,
+      "equivalent": true,
+      "proven_formal": true,
+      "solver": "z3"
+    },
+    {
+      "name": "xor_cancel",
+      "orig_instrs": 8,
+      "opt_instrs": 2,
+      "orig_wasm_bytes": 48,
+      "opt_wasm_bytes": 39,
+      "equivalent": true,
+      "proven_formal": true,
+      "solver": "z3"
+    },
+    {
+      "name": "double_neg",
+      "orig_instrs": 8,
+      "opt_instrs": 2,
+      "orig_wasm_bytes": 47,
+      "opt_wasm_bytes": 38,
+      "equivalent": true,
+      "proven_formal": true,
+      "solver": "z3"
+    },
+    {
+      "name": "select_eqz_flip",
+      "orig_instrs": 8,
+      "opt_instrs": 5,
+      "orig_wasm_bytes": 48,
+      "opt_wasm_bytes": 44,
+      "equivalent": true,
+      "proven_formal": true,
+      "solver": "z3"
+    },
+    {
+      "name": "const_fold_chain",
+      "orig_instrs": 8,
+      "opt_instrs": 2,
+      "orig_wasm_bytes": 47,
+      "opt_wasm_bytes": 38,
+      "equivalent": true,
+      "proven_formal": true,
+      "solver": "z3"
+    }
+  ],
+  "vectorbench_v2": {
+    "tasks_total": 16,
+    "naive_cem_public_only": {
+      "public_solved": 11,
+      "holdout_solved": 4,
+      "mean_holdout_rate": 0.6025,
+      "formal_equivalent": 4,
+      "median_latency_ms": 96.64,
+      "tasks": [
+        {
+          "task_id": "add_i32",
+          "public_pass": true,
+          "public_rate": 1.0,
+          "holdout_rate": 0.1875,
+          "holdout_pass": false,
+          "equivalent": false,
+          "tokens": [
+            "local_get_0",
+            "local_get_1",
+            "i32_const_3",
+            "i32_and",
+            "i32_add",
+            "return"
+          ]
+        },
+        {
+          "task_id": "sub_i32",
+          "public_pass": true,
+          "public_rate": 1.0,
+          "holdout_rate": 1.0,
+          "holdout_pass": true,
+          "equivalent": true,
+          "tokens": [
+            "local_get_0",
+            "local_get_1",
+            "local_get_1",
+            "i32_or",
+            "i32_sub",
+            "return"
+          ]
+        },
+        {
+          "task_id": "mul_i32",
+          "public_pass": true,
+          "public_rate": 1.0,
+          "holdout_rate": 1.0,
+          "holdout_pass": true,
+          "equivalent": true,
+          "tokens": [
+            "local_get_0",
+            "local_get_1",
+            "local_get_1",
+            "i32_or",
+            "i32_mul",
+            "return"
+          ]
+        },
+        {
+          "task_id": "const42_i32",
+          "public_pass": true,
+          "public_rate": 1.0,
+          "holdout_rate": 1.0,
+          "holdout_pass": true,
+          "equivalent": true,
+          "tokens": [
+            "i32_const_1",
+            "i32_const_42",
+            "i32_mul",
+            "return"
+          ]
+        },
+        {
+          "task_id": "max_i32",
+          "public_pass": true,
+          "public_rate": 1.0,
+          "holdout_rate": 0.7969,
+          "holdout_pass": false,
+          "equivalent": false,
+          "tokens": [
+            "local_get_0",
+            "local_get_1",
+            "i32_const_-1",
+            "i32_and",
+            "local_get_0",
+            "i32_const_3",
+            "i32_gt_s",
+            "select",
+            "return"
+          ]
+        },
+        {
+          "task_id": "min_i32",
+          "public_pass": true,
+          "public_rate": 1.0,
+          "holdout_rate": 0.5625,
+          "holdout_pass": false,
+          "equivalent": false,
+          "tokens": [
+            "local_get_0",
+            "i32_const_10",
+            "local_get_0",
+            "i32_const_4",
+            "i32_lt_s",
+            "select",
+            "return"
+          ]
+        },
+        {
+          "task_id": "abs_i32",
+          "public_pass": false,
+          "public_rate": 0.5,
+          "holdout_rate": 0.0938,
+          "holdout_pass": false,
+          "equivalent": false,
+          "tokens": [
+            "local_get_0",
+            "i32_const_4",
+            "i32_and",
+            "local_get_0",
+            "i32_const_3",
+            "i32_and",
+            "i32_add",
+            "return"
+          ]
+        },
+        {
+          "task_id": "relu_i32",
+          "public_pass": true,
+          "public_rate": 1.0,
+          "holdout_rate": 0.9688,
+          "holdout_pass": false,
+          "equivalent": false,
+          "tokens": [
+            "local_get_0",
+            "local_get_0",
+            "i32_const_2",
+            "i32_gt_s",
+            "i32_mul",
+            "return"
+          ]
+        },
+        {
+          "task_id": "diff_sq_i32",
+          "public_pass": false,
+          "public_rate": 0.5,
+          "holdout_rate": 0.0625,
+          "holdout_pass": false,
+          "equivalent": false,
+          "tokens": [
+            "local_get_0",
+            "local_get_1",
+            "i32_xor",
+            "i32_const_2",
+            "i32_add",
+            "return"
+          ]
+        },
+        {
+          "task_id": "is_even_i32",
+          "public_pass": true,
+          "public_rate": 1.0,
+          "holdout_rate": 1.0,
+          "holdout_pass": true,
+          "equivalent": true,
+          "tokens": [
+            "local_get_0",
+            "i32_const_1",
+            "i32_and",
+            "i32_eqz",
+            "return"
+          ]
+        },
+        {
+          "task_id": "neg_i32",
+          "public_pass": true,
+          "public_rate": 1.0,
+          "holdout_rate": 0.9844,
+          "holdout_pass": false,
+          "equivalent": false,
+          "tokens": [
+            "local_get_0",
+            "i32_const_-1",
+            "i32_eq",
+            "local_get_0",
+            "i32_sub",
+            "return"
+          ]
+        },
+        {
+          "task_id": "clear_lsb_i32",
+          "public_pass": true,
+          "public_rate": 1.0,
+          "holdout_rate": 0.3281,
+          "holdout_pass": false,
+          "equivalent": false,
+          "tokens": [
+            "local_get_0",
+            "local_get_0",
+            "i32_const_2",
+            "i32_mul",
+            "i32_and",
+            "return"
+          ]
+        },
+        {
+          "task_id": "sign_mask_i32",
+          "public_pass": true,
+          "public_rate": 1.0,
+          "holdout_rate": 0.5469,
+          "holdout_pass": false,
+          "equivalent": false,
+          "tokens": [
+            "local_get_0",
+            "local_get_0",
+            "i32_shr_s",
+            "return"
+          ]
+        },
+        {
+          "task_id": "is_pow2_or_zero_i32",
+          "public_pass": false,
+          "public_rate": 0.8571,
+          "holdout_rate": 0.5469,
+          "holdout_pass": false,
+          "equivalent": false,
+          "tokens": [
+            "local_get_0",
+            "i32_const_2",
+            "i32_and",
+            "i32_eqz",
+            "return"
+          ]
+        },
+        {
+          "task_id": "sat_sub_pos_i32",
+          "public_pass": false,
+          "public_rate": 0.8,
+          "holdout_rate": 0.4062,
+          "holdout_pass": false,
+          "equivalent": false,
+          "tokens": [
+            "local_get_0",
+            "local_get_1",
+            "i32_sub",
+            "return"
+          ]
+        },
+        {
+          "task_id": "abs_diff_i32",
+          "public_pass": false,
+          "public_rate": 0.6,
+          "holdout_rate": 0.1562,
+          "holdout_pass": false,
+          "equivalent": false,
+          "tokens": [
+            "local_get_0",
+            "i32_const_3",
+            "i32_sub",
+            "local_get_1",
+            "i32_const_3",
+            "i32_sub",
+            "i32_xor",
+            "return"
+          ]
+        }
+      ]
+    },
+    "neural_cegis_egraph": {
+      "public_solved": 10,
+      "holdout_solved": 10,
+      "mean_holdout_rate": 0.7822,
+      "formal_equivalent": 10,
+      "median_latency_ms": 296.66,
+      "tasks": [
+        {
+          "task_id": "add_i32",
+          "public_pass": true,
+          "holdout_rate": 1.0,
+          "holdout_pass": true,
+          "equivalent": true,
+          "proven_formal": true,
+          "solver": "z3",
+          "cegis_rounds": 3,
+          "counterexamples_used": 2,
+          "orig_len": 9,
+          "canonical_len": 4,
+          "tokens": [
+            "local_get_0",
+            "local_get_1",
+            "i32_add",
+            "return"
+          ]
+        },
+        {
+          "task_id": "sub_i32",
+          "public_pass": true,
+          "holdout_rate": 1.0,
+          "holdout_pass": true,
+          "equivalent": true,
+          "proven_formal": true,
+          "solver": "z3",
+          "cegis_rounds": 1,
+          "counterexamples_used": 0,
+          "orig_len": 6,
+          "canonical_len": 4,
+          "tokens": [
+            "local_get_0",
+            "local_get_1",
+            "i32_sub",
+            "return"
+          ]
+        },
+        {
+          "task_id": "mul_i32",
+          "public_pass": true,
+          "holdout_rate": 1.0,
+          "holdout_pass": true,
+          "equivalent": true,
+          "proven_formal": true,
+          "solver": "z3",
+          "cegis_rounds": 1,
+          "counterexamples_used": 0,
+          "orig_len": 6,
+          "canonical_len": 4,
+          "tokens": [
+            "local_get_0",
+            "local_get_1",
+            "i32_mul",
+            "return"
+          ]
+        },
+        {
+          "task_id": "const42_i32",
+          "public_pass": true,
+          "holdout_rate": 1.0,
+          "holdout_pass": true,
+          "equivalent": true,
+          "proven_formal": true,
+          "solver": "z3",
+          "cegis_rounds": 1,
+          "counterexamples_used": 0,
+          "orig_len": 4,
+          "canonical_len": 2,
+          "tokens": [
+            "i32_const_42",
+            "return"
+          ]
+        },
+        {
+          "task_id": "max_i32",
+          "public_pass": true,
+          "holdout_rate": 1.0,
+          "holdout_pass": true,
+          "equivalent": true,
+          "proven_formal": true,
+          "solver": "z3",
+          "cegis_rounds": 2,
+          "counterexamples_used": 1,
+          "orig_len": 7,
+          "canonical_len": 7,
+          "tokens": [
+            "local_get_1",
+            "local_get_0",
+            "local_get_0",
+            "local_get_1",
+            "i32_lt_s",
+            "select",
+            "return"
+          ]
+        },
+        {
+          "task_id": "min_i32",
+          "public_pass": false,
+          "holdout_rate": 0.7969,
+          "holdout_pass": false,
+          "equivalent": false,
+          "proven_formal": false,
+          "solver": "auto",
+          "cegis_rounds": 2,
+          "counterexamples_used": 1,
+          "orig_len": 7,
+          "canonical_len": 7,
+          "tokens": [
+            "local_get_0",
+            "local_get_1",
+            "local_get_0",
+            "i32_const_8",
+            "i32_lt_s",
+            "select",
+            "return"
+          ]
+        },
+        {
+          "task_id": "abs_i32",
+          "public_pass": false,
+          "holdout_rate": 0.4219,
+          "holdout_pass": false,
+          "equivalent": false,
+          "proven_formal": false,
+          "solver": "auto",
+          "cegis_rounds": 1,
+          "counterexamples_used": 0,
+          "orig_len": 11,
+          "canonical_len": 4,
+          "tokens": [
+            "i32_const_0",
+            "local_get_0",
+            "i32_sub",
+            "return"
+          ]
+        },
+        {
+          "task_id": "relu_i32",
+          "public_pass": true,
+          "holdout_rate": 1.0,
+          "holdout_pass": true,
+          "equivalent": true,
+          "proven_formal": true,
+          "solver": "z3",
+          "cegis_rounds": 2,
+          "counterexamples_used": 1,
+          "orig_len": 6,
+          "canonical_len": 6,
+          "tokens": [
+            "local_get_0",
+            "i32_const_0",
+            "local_get_0",
+            "i32_lt_s",
+            "i32_mul",
+            "return"
+          ]
+        },
+        {
+          "task_id": "diff_sq_i32",
+          "public_pass": false,
+          "holdout_rate": 0.0625,
+          "holdout_pass": false,
+          "equivalent": false,
+          "proven_formal": false,
+          "solver": "auto",
+          "cegis_rounds": 1,
+          "counterexamples_used": 0,
+          "orig_len": 6,
+          "canonical_len": 6,
+          "tokens": [
+            "local_get_0",
+            "local_get_1",
+            "i32_xor",
+            "i32_const_2",
+            "i32_add",
+            "return"
+          ]
+        },
+        {
+          "task_id": "is_even_i32",
+          "public_pass": true,
+          "holdout_rate": 1.0,
+          "holdout_pass": true,
+          "equivalent": true,
+          "proven_formal": true,
+          "solver": "z3",
+          "cegis_rounds": 1,
+          "counterexamples_used": 0,
+          "orig_len": 5,
+          "canonical_len": 5,
+          "tokens": [
+            "local_get_0",
+            "i32_const_1",
+            "i32_and",
+            "i32_eqz",
+            "return"
+          ]
+        },
+        {
+          "task_id": "neg_i32",
+          "public_pass": true,
+          "holdout_rate": 1.0,
+          "holdout_pass": true,
+          "equivalent": true,
+          "proven_formal": true,
+          "solver": "z3",
+          "cegis_rounds": 4,
+          "counterexamples_used": 3,
+          "orig_len": 4,
+          "canonical_len": 4,
+          "tokens": [
+            "local_get_0",
+            "i32_const_-1",
+            "i32_mul",
+            "return"
+          ]
+        },
+        {
+          "task_id": "clear_lsb_i32",
+          "public_pass": true,
+          "holdout_rate": 1.0,
+          "holdout_pass": true,
+          "equivalent": true,
+          "proven_formal": true,
+          "solver": "z3",
+          "cegis_rounds": 2,
+          "counterexamples_used": 1,
+          "orig_len": 6,
+          "canonical_len": 6,
+          "tokens": [
+            "local_get_0",
+            "local_get_0",
+            "i32_const_1",
+            "i32_sub",
+            "i32_and",
+            "return"
+          ]
+        },
+        {
+          "task_id": "sign_mask_i32",
+          "public_pass": true,
+          "holdout_rate": 1.0,
+          "holdout_pass": true,
+          "equivalent": true,
+          "proven_formal": true,
+          "solver": "z3",
+          "cegis_rounds": 2,
+          "counterexamples_used": 1,
+          "orig_len": 4,
+          "canonical_len": 4,
+          "tokens": [
+            "local_get_0",
+            "i32_const_-1",
+            "i32_shr_s",
+            "return"
+          ]
+        },
+        {
+          "task_id": "is_pow2_or_zero_i32",
+          "public_pass": false,
+          "holdout_rate": 0.5469,
+          "holdout_pass": false,
+          "equivalent": false,
+          "proven_formal": false,
+          "solver": "auto",
+          "cegis_rounds": 1,
+          "counterexamples_used": 0,
+          "orig_len": 5,
+          "canonical_len": 5,
+          "tokens": [
+            "local_get_0",
+            "i32_const_2",
+            "i32_and",
+            "i32_eqz",
+            "return"
+          ]
+        },
+        {
+          "task_id": "sat_sub_pos_i32",
+          "public_pass": false,
+          "holdout_rate": 0.6406,
+          "holdout_pass": false,
+          "equivalent": false,
+          "proven_formal": false,
+          "solver": "auto",
+          "cegis_rounds": 1,
+          "counterexamples_used": 0,
+          "orig_len": 6,
+          "canonical_len": 6,
+          "tokens": [
+            "local_get_1",
+            "local_get_0",
+            "i32_lt_s",
+            "i32_const_3",
+            "i32_mul",
+            "return"
+          ]
+        },
+        {
+          "task_id": "abs_diff_i32",
+          "public_pass": false,
+          "holdout_rate": 0.0469,
+          "holdout_pass": false,
+          "equivalent": false,
+          "proven_formal": false,
+          "solver": "auto",
+          "cegis_rounds": 1,
+          "counterexamples_used": 0,
+          "orig_len": 6,
+          "canonical_len": 6,
+          "tokens": [
+            "i32_const_8",
+            "i32_const_0",
+            "local_get_0",
+            "i32_lt_s",
+            "i32_sub",
+            "return"
+          ]
+        }
+      ]
+    }
+  },
+  "heldout_test_v2": {
+    "heldout_programs": 150,
+    "greedy_validate_rate": 1.0,
+    "greedy_execute_rate": 0.2913,
+    "greedy_exact_programs": 4,
+    "cem_validate_rate": 1.0,
+    "cem_execute_rate": 0.7483,
+    "cem_exact_programs": 62
+  }
+}

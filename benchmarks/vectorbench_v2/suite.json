@@ -1,0 +1,104 @@
+{
+  "schema_version": 1,
+  "suite_id": "vectorbench_v2",
+  "description": "16-task i32 behavioral + bit-manipulation benchmark suite with 64 hidden randomized/edge holdout cases and SMT/CEGIS equivalence targets.",
+  "program_ir_version": 2,
+  "tasks": [
+    {
+      "task_id": "add_i32",
+      "manifest": "benchmarks/manifests/add.json",
+      "program_glob": "benchmarks/programs/add.vcir",
+      "notes": "Two-parameter i32 add (a + b); intentionally underspecified 3-case public manifest to test anti-spec-gaming CEGIS."
+    },
+    {
+      "task_id": "sub_i32",
+      "manifest": "benchmarks/manifests/sub.json",
+      "program_glob": "benchmarks/programs/sub.vcir",
+      "notes": "Two-parameter i32 subtract (a - b)."
+    },
+    {
+      "task_id": "mul_i32",
+      "manifest": "benchmarks/manifests/mul.json",
+      "program_glob": "benchmarks/programs/mul.vcir",
+      "notes": "Two-parameter i32 multiply (a * b)."
+    },
+    {
+      "task_id": "const42_i32",
+      "manifest": "benchmarks/manifests/const42.json",
+      "program_glob": "benchmarks/programs/const42.vcir",
+      "notes": "Nullary i32 constant 42."
+    },
+    {
+      "task_id": "max_i32",
+      "manifest": "benchmarks/manifests/max_i32.json",
+      "program_glob": "benchmarks/programs/max_i32.vcir",
+      "notes": "Two-parameter signed i32 maximum."
+    },
+    {
+      "task_id": "min_i32",
+      "manifest": "benchmarks/manifests/min_i32.json",
+      "program_glob": "benchmarks/programs/min_i32.vcir",
+      "notes": "Two-parameter signed i32 minimum."
+    },
+    {
+      "task_id": "abs_i32",
+      "manifest": "benchmarks/manifests/abs_i32.json",
+      "program_glob": "benchmarks/programs/abs_i32.vcir",
+      "notes": "Unary signed i32 absolute value."
+    },
+    {
+      "task_id": "relu_i32",
+      "manifest": "benchmarks/manifests/relu_i32.json",
+      "program_glob": "benchmarks/programs/relu_i32.vcir",
+      "notes": "Unary i32 ReLU: max(a, 0)."
+    },
+    {
+      "task_id": "diff_sq_i32",
+      "manifest": "benchmarks/manifests/diff_sq_i32.json",
+      "program_glob": "benchmarks/programs/diff_sq_i32.vcir",
+      "notes": "Two-parameter squared difference (a - b)^2."
+    },
+    {
+      "task_id": "is_even_i32",
+      "manifest": "benchmarks/manifests/is_even_i32.json",
+      "program_glob": "benchmarks/programs/is_even_i32.vcir",
+      "notes": "Unary parity predicate (a & 1) == 0."
+    },
+    {
+      "task_id": "neg_i32",
+      "manifest": "benchmarks/manifests/neg_i32.json",
+      "program_glob": "benchmarks/programs/neg_i32.vcir",
+      "notes": "Unary i32 arithmetic negation (0 - a)."
+    },
+    {
+      "task_id": "clear_lsb_i32",
+      "manifest": "benchmarks/manifests/clear_lsb_i32.json",
+      "program_glob": "benchmarks/programs/clear_lsb_i32.vcir",
+      "notes": "Hacker's Delight bit trick: clear lowest set bit a & (a - 1)."
+    },
+    {
+      "task_id": "sign_mask_i32",
+      "manifest": "benchmarks/manifests/sign_mask_i32.json",
+      "program_glob": "benchmarks/programs/sign_mask_i32.vcir",
+      "notes": "Branchless sign mask: -1 if a < 0 else 0."
+    },
+    {
+      "task_id": "is_pow2_or_zero_i32",
+      "manifest": "benchmarks/manifests/is_pow2_or_zero_i32.json",
+      "program_glob": "benchmarks/programs/is_pow2_or_zero_i32.vcir",
+      "notes": "Hacker's Delight predicate: (a & (a - 1)) == 0."
+    },
+    {
+      "task_id": "sat_sub_pos_i32",
+      "manifest": "benchmarks/manifests/sat_sub_pos_i32.json",
+      "program_glob": "benchmarks/programs/sat_sub_pos_i32.vcir",
+      "notes": "Clamped difference max(a - b, 0)."
+    },
+    {
+      "task_id": "abs_diff_i32",
+      "manifest": "benchmarks/manifests/abs_diff_i32.json",
+      "program_glob": "benchmarks/programs/abs_diff_i32.vcir",
+      "notes": "Symmetric absolute difference |a - b| via branchless select."
+    }
+  ]
+}

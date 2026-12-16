@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "program_path": "programs/neg_i32.vcir",
+  "export": "run",
+  "fuel": 100000,
+  "cases": [
+    { "args": [0], "expect_i32": 0 },
+    { "args": [1], "expect_i32": -1 },
+    { "args": [-5], "expect_i32": 5 },
+    { "args": [42], "expect_i32": -42 }
+  ]
+}

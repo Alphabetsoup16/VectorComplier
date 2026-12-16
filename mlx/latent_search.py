@@ -26,11 +26,11 @@ class SearchResult:
     evaluations: int
 
 
-def _score_candidate(res: dict, cases: list[dict]) -> tuple[float, float]:
+def _score_candidate(res: dict, cases: list[dict], token_len: int) -> tuple[float, float, float]:
     ex_rate = float(res.get("execute_rate", 0.0))
     outs = res.get("outputs", [])
     if not res.get("compile_ok") or len(outs) != len(cases):
-        return (ex_rate, -1e6)
+        return (ex_rate, -1e6, -float(token_len))
     err_sum = 0.0
     for got, case in zip(outs, cases):
         if got is None:
@@ -38,7 +38,7 @@ def _score_candidate(res: dict, cases: list[dict]) -> tuple[float, float]:
         else:
             err_sum += math.log1p(abs(int(got) - int(case["expect_i32"])))
     mean_err = err_sum / max(1, len(cases))
-    return (ex_rate, -mean_err)
+    return (ex_rate, -mean_err, -float(token_len))
 
 
 def cem_latent_search(
@@ -53,6 +53,7 @@ def cem_latent_search(
     max_iters: int = 35,
     init_sigma: float = 0.85,
     seed: int = 0,
+    hindsight_sink: set[tuple[int, tuple[int, ...]]] | None = None,
 ) -> SearchResult:
     rng = np.random.default_rng(seed)
     mu = (
@@ -62,7 +63,7 @@ def cem_latent_search(
     )
     sigma = np.full((EMBEDDING_DIM,), init_sigma, dtype=np.float32)
 
-    best_score = (-1.0, -1e9)
+    best_score = (-1.0, -1e9, -1e6)
     best_tokens: list[int] = []
     best_z = mu.copy()
     best_ex_rate = 0.0
@@ -94,13 +95,16 @@ def cem_latent_search(
             eval_out = oracle.eval_tokens_batch(uncached_items)
             total_evals += len(uncached_items)
             for idx, res in zip(uncached_idx, eval_out):
-                seen_programs[tuple(decoded[idx])] = res
+                tkey = tuple(decoded[idx])
+                seen_programs[tkey] = res
                 results[idx] = res
+                if hindsight_sink is not None and res.get("compile_ok"):
+                    hindsight_sink.add((num_params, tkey))
 
-        scored: list[tuple[tuple[float, float], int]] = []
+        scored: list[tuple[tuple[float, float, float], int]] = []
         for idx, res in enumerate(results):
             assert res is not None
-            sc = _score_candidate(res, cases)
+            sc = _score_candidate(res, cases, len(decoded[idx]))
             scored.append((sc, idx))
             if sc > best_score:
                 best_score = sc

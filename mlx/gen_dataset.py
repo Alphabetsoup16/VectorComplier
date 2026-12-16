@@ -182,6 +182,7 @@ def main() -> None:
     parser.add_argument("--out", type=Path, default=Path(__file__).resolve().parent / "data" / "dataset_v1.json")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--random-rollouts", type=int, default=4_500)
+    parser.add_argument("--canonicalize", action="store_true", help="Canonicalize every program via Rust egg e-graphs.")
     args = parser.parse_args()
 
     t0 = time.perf_counter()
@@ -193,6 +194,7 @@ def main() -> None:
     best_by_behavior: dict[tuple[int, tuple[int, ...]], list[int]] = {}
     batch_size = 512
 
+    canon_stats = {"enabled": bool(args.canonicalize), "compressed_programs": 0, "tokens_saved": 0}
     with OracleClient() as oracle:
         for np_, seqs in cands.items():
             inputs = PROBE_INPUTS[np_]
@@ -212,6 +214,25 @@ def main() -> None:
                     if prev is None or len(seq) < len(prev) or (len(seq) == len(prev) and seq < prev):
                         best_by_behavior[key] = seq
 
+        if args.canonicalize and best_by_behavior:
+            keys = list(best_by_behavior.keys())
+            for start in range(0, len(keys), batch_size):
+                sub_keys = keys[start : start + batch_size]
+                canon_req = [
+                    {"num_params": k[0], "tokens": best_by_behavior[k]}
+                    for k in sub_keys
+                ]
+                canon_res = oracle.canonicalize_tokens_batch(canon_req)
+                for k, cres in zip(sub_keys, canon_res):
+                    if not cres.get("ok"):
+                        continue
+                    opt_toks = [int(t) for t in cres["tokens"]]
+                    old_toks = best_by_behavior[k]
+                    if len(opt_toks) <= len(old_toks) and opt_toks != old_toks:
+                        canon_stats["compressed_programs"] += 1
+                        canon_stats["tokens_saved"] += max(0, len(old_toks) - len(opt_toks))
+                        best_by_behavior[k] = opt_toks
+
     rows = []
     split_counts = {"train": 0, "val": 0, "test": 0}
     param_counts = {0: 0, 1: 0, 2: 0}
@@ -230,8 +251,9 @@ def main() -> None:
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
     payload = {
-        "schema_version": 1,
+        "schema_version": 2 if args.canonicalize else 1,
         "probe_inputs": {str(k): v for k, v in PROBE_INPUTS.items()},
+        "canonicalization": canon_stats,
         "counts": {"total": len(rows), "splits": split_counts, "by_params": {str(k): v for k, v in param_counts.items()}},
         "rows": rows,
     }
