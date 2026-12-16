@@ -10,44 +10,36 @@ permissions:
   contents: write
 
 jobs:
-  build:
-    name: Build (${{ matrix.target }})
-    runs-on: ${{ matrix.os }}
+  build-linux:
+    name: Build (x86_64-unknown-linux-gnu)
+    runs-on: ubuntu-latest
     timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: macos-14
-            target: aarch64-apple-darwin
-          - os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: x86_64-unknown-linux-gnu
       - uses: Swatinem/rust-cache@v2
       - name: Build release binaries (`manifold` + `vectorc`)
-        run: cargo build --release --locked --target ${{ matrix.target }} -p vc-manifold -p vc-cli
+        run: cargo build --release --locked --target x86_64-unknown-linux-gnu -p vc-manifold -p vc-cli
       - name: Package tarball + SHA-256
         shell: bash
         run: |
           set -euo pipefail
-          TAG="${GITHUB_REF_NAME:-v0.1.0}"
-          STAGE="manifold-${TAG}-${{ matrix.target }}"
+          TAG="${GITHUB_REF_NAME:-v0.2.0}"
+          STAGE="manifold-${TAG}-x86_64-unknown-linux-gnu"
           mkdir -p "dist/${STAGE}"
-          cp "target/${{ matrix.target }}/release/manifold" "dist/${STAGE}/"
-          cp "target/${{ matrix.target }}/release/vectorc" "dist/${STAGE}/"
+          cp "target/x86_64-unknown-linux-gnu/release/manifold" "dist/${STAGE}/"
+          cp "target/x86_64-unknown-linux-gnu/release/vectorc" "dist/${STAGE}/"
           tar -C dist -czf "dist/${STAGE}.tar.gz" "${STAGE}"
           (cd dist && shasum -a 256 "${STAGE}.tar.gz" > "${STAGE}.tar.gz.sha256")
       - uses: actions/upload-artifact@v4
         with:
-          name: dist-${{ matrix.target }}
+          name: dist-x86_64-unknown-linux-gnu
           path: dist/*.tar.gz*
 
   release:
-    needs: build
+    needs: build-linux
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
@@ -61,3 +53,36 @@ jobs:
             artifacts/*/*.tar.gz
             artifacts/*/*.sha256
           generate_release_notes: true
+
+  build-macos:
+    name: Build (aarch64-apple-darwin)
+    needs: release
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: macos-14
+    timeout-minutes: 25
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - name: Build release binaries (`manifold` + `vectorc`)
+        run: cargo build --release --locked --target aarch64-apple-darwin -p vc-manifold -p vc-cli
+      - name: Package tarball + SHA-256
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME:-v0.2.0}"
+          STAGE="manifold-${TAG}-aarch64-apple-darwin"
+          mkdir -p "dist/${STAGE}"
+          cp "target/aarch64-apple-darwin/release/manifold" "dist/${STAGE}/"
+          cp "target/aarch64-apple-darwin/release/vectorc" "dist/${STAGE}/"
+          tar -C dist -czf "dist/${STAGE}.tar.gz" "${STAGE}"
+          (cd dist && shasum -a 256 "${STAGE}.tar.gz" > "${STAGE}.tar.gz.sha256")
+      - name: Attach macOS assets to GitHub Release
+        uses: softprops/action-github-release@v2
+        with:
+          files: |
+            dist/*.tar.gz
+            dist/*.sha256

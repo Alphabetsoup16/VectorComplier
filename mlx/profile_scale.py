@@ -213,9 +213,10 @@ def main() -> None:
         check=True,
     )
 
-    rust_profiles: list[dict[str, Any]] = [
-        profile_rust_decoder(root, root / "models" / "decoder_v1.safetensors", iters=64)
-    ]
+    rust_profiles: list[dict[str, Any]] = []
+    v1_res = profile_rust_decoder(root, root / "models" / "decoder_v1.safetensors", iters=64)
+    v1_res["path"] = "models/decoder_v1.safetensors"
+    rust_profiles.append(v1_res)
     scale_configs = [
         (128, 4, 2, 256),
         (256, 4, 4, 512),
@@ -231,6 +232,7 @@ def main() -> None:
             w_path = tmp_dir / f"dec_d{d_model}_l{n_layers}.safetensors"
             save_decoder_safetensors(probe_dec, str(w_path))
             res = profile_rust_decoder(root, w_path, iters=64)
+            res["path"] = f"synthetic/dec_d{d_model}_l{n_layers}.safetensors"
             rust_profiles.append(res)
 
     corpus_stats = json.loads(

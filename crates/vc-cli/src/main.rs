@@ -1108,7 +1108,7 @@ fn main() -> Result<()> {
     let default_log = if matches!(cli.command, Command::ServeMcp { .. }) {
         "warn"
     } else {
-        "info"
+        "info,egg=warn"
     };
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)

@@ -137,7 +137,7 @@ class ManifoldClient:
             {
                 "protocolVersion": self.PROTOCOL_VERSION,
                 "capabilities": {},
-                "clientInfo": {"name": "vectorcompiler-python-sdk", "version": "0.1.0"},
+                "clientInfo": {"name": "vectorcompiler-python-sdk", "version": "0.2.0"},
             },
         )
         self._send_notification("notifications/initialized")

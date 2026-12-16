@@ -64,7 +64,7 @@
       "n_layers": 4,
       "p50_ms": 0.968,
       "p95_ms": 2.036,
-      "path": "/Users/spencerwolf/.gemini/antigravity/scratch/VectorComplier/models/decoder_v1.safetensors",
+      "path": "models/decoder_v1.safetensors",
       "tokens_per_sec": 6619.4
     },
     {
@@ -77,7 +77,7 @@
       "n_layers": 2,
       "p50_ms": 0.988,
       "p95_ms": 1.137,
-      "path": "/var/folders/hd/l2ql9f5s2z1drq29mshczfj40000gn/T/tmpx0a6zpgd/dec_d128_l2.safetensors",
+      "path": "synthetic/dec_d128_l2.safetensors",
       "tokens_per_sec": 13863.1
     },
     {
@@ -90,7 +90,7 @@
       "n_layers": 4,
       "p50_ms": 8.587,
       "p95_ms": 9.06,
-      "path": "/var/folders/hd/l2ql9f5s2z1drq29mshczfj40000gn/T/tmpx0a6zpgd/dec_d256_l4.safetensors",
+      "path": "synthetic/dec_d256_l4.safetensors",
       "tokens_per_sec": 1853.4
     },
     {
@@ -103,7 +103,7 @@
       "n_layers": 6,
       "p50_ms": 26.925,
       "p95_ms": 28.114,
-      "path": "/var/folders/hd/l2ql9f5s2z1drq29mshczfj40000gn/T/tmpx0a6zpgd/dec_d384_l6.safetensors",
+      "path": "synthetic/dec_d384_l6.safetensors",
       "tokens_per_sec": 582.4
     }
   ]
