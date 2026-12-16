@@ -86,10 +86,13 @@ egg::define_language! {
         "^" = Xor([Id; 2]),
         "<<" = Shl([Id; 2]),
         ">>" = ShrS([Id; 2]),
+        ">>u" = ShrU([Id; 2]),
         "==" = Eq([Id; 2]),
         "eqz" = Eqz([Id; 1]),
         "<s" = LtS([Id; 2]),
+        "<u" = LtU([Id; 2]),
         ">s" = GtS([Id; 2]),
+        ">u" = GtU([Id; 2]),
         // 64-bit integer operations
         "+64" = Add64([Id; 2]),
         "-64" = Sub64([Id; 2]),
@@ -99,6 +102,9 @@ egg::define_language! {
         "^64" = Xor64([Id; 2]),
         "==64" = Eq64([Id; 2]),
         "<s64" = LtS64([Id; 2]),
+        "<<64" = Shl64([Id; 2]),
+        ">>s64" = ShrS64([Id; 2]),
+        ">>u64" = ShrU64([Id; 2]),
         "ext32s" = ExtendI32S([Id; 1]),
         "wrap64" = WrapI64([Id; 1]),
         // 32-bit float operations
@@ -106,7 +112,10 @@ egg::define_language! {
         "-f" = FSub([Id; 2]),
         "*f" = FMul([Id; 2]),
         "/f" = FDiv([Id; 2]),
+        "negf32" = FNeg([Id; 1]),
+        "absf32" = FAbs([Id; 1]),
         ">f" = FGt([Id; 2]),
+        "<f32" = FLt([Id; 2]),
         "i2f" = F32FromI32([Id; 1]),
         "f2i" = I32FromF32([Id; 1]),
         // Argument order matches Wasm stack order: [val_true, val_false, cond].
@@ -172,10 +181,19 @@ impl Analysis<IrLang> for IrConstFold {
             IrLang::Xor([a, b]) => Some(ConstVal::I32(c32(a)? ^ c32(b)?)),
             IrLang::Shl([a, b]) => Some(ConstVal::I32(c32(a)?.wrapping_shl(c32(b)? as u32))),
             IrLang::ShrS([a, b]) => Some(ConstVal::I32(c32(a)?.wrapping_shr(c32(b)? as u32))),
+            IrLang::ShrU([a, b]) => Some(ConstVal::I32(
+                (c32(a)? as u32).wrapping_shr(c32(b)? as u32) as i32,
+            )),
             IrLang::Eq([a, b]) => Some(ConstVal::I32(i32::from(c32(a)? == c32(b)?))),
             IrLang::Eqz([a]) => Some(ConstVal::I32(i32::from(c32(a)? == 0))),
             IrLang::LtS([a, b]) => Some(ConstVal::I32(i32::from(c32(a)? < c32(b)?))),
+            IrLang::LtU([a, b]) => Some(ConstVal::I32(i32::from(
+                (c32(a)? as u32) < (c32(b)? as u32),
+            ))),
             IrLang::GtS([a, b]) => Some(ConstVal::I32(i32::from(c32(a)? > c32(b)?))),
+            IrLang::GtU([a, b]) => Some(ConstVal::I32(i32::from(
+                (c32(a)? as u32) > (c32(b)? as u32),
+            ))),
             IrLang::Add64([a, b]) => Some(ConstVal::I64(c64(a)?.wrapping_add(c64(b)?))),
             IrLang::Sub64([a, b]) => Some(ConstVal::I64(c64(a)?.wrapping_sub(c64(b)?))),
             IrLang::Mul64([a, b]) => Some(ConstVal::I64(c64(a)?.wrapping_mul(c64(b)?))),
@@ -184,6 +202,11 @@ impl Analysis<IrLang> for IrConstFold {
             IrLang::Xor64([a, b]) => Some(ConstVal::I64(c64(a)? ^ c64(b)?)),
             IrLang::Eq64([a, b]) => Some(ConstVal::I32(i32::from(c64(a)? == c64(b)?))),
             IrLang::LtS64([a, b]) => Some(ConstVal::I32(i32::from(c64(a)? < c64(b)?))),
+            IrLang::Shl64([a, b]) => Some(ConstVal::I64(c64(a)?.wrapping_shl(c64(b)? as u32))),
+            IrLang::ShrS64([a, b]) => Some(ConstVal::I64(c64(a)?.wrapping_shr(c64(b)? as u32))),
+            IrLang::ShrU64([a, b]) => Some(ConstVal::I64(
+                (c64(a)? as u64).wrapping_shr(c64(b)? as u32) as i64,
+            )),
             IrLang::ExtendI32S([a]) => Some(ConstVal::I64(i64::from(c32(a)?))),
             IrLang::WrapI64([a]) => Some(ConstVal::I32(c64(a)? as i32)),
             IrLang::FAdd([a, b]) => {
@@ -202,7 +225,16 @@ impl Analysis<IrLang> for IrConstFold {
                 let res = cf32(a)? / cf32(b)?;
                 (!res.is_nan()).then(|| ConstVal::F32Bits(res.to_bits()))
             }
+            IrLang::FNeg([a]) => {
+                let res = -cf32(a)?;
+                (!res.is_nan()).then(|| ConstVal::F32Bits(res.to_bits()))
+            }
+            IrLang::FAbs([a]) => {
+                let res = cf32(a)?.abs();
+                (!res.is_nan()).then(|| ConstVal::F32Bits(res.to_bits()))
+            }
             IrLang::FGt([a, b]) => Some(ConstVal::I32(i32::from(cf32(a)? > cf32(b)?))),
+            IrLang::FLt([a, b]) => Some(ConstVal::I32(i32::from(cf32(a)? < cf32(b)?))),
             IrLang::F32FromI32([a]) => Some(ConstVal::F32Bits((c32(a)? as f32).to_bits())),
             IrLang::I32FromF32([a]) => {
                 let x = cf32(a)?;
@@ -392,10 +424,26 @@ fn build_ir_rewrite_rules() -> Vec<Rewrite<IrLang, IrConstFold>> {
         rewrite!("wrap64-ext32s"; "(wrap64 (ext32s ?a))" => "?a"),
         rewrite!("eq64-self"; "(==64 ?a ?a)" => "1"),
         rewrite!("lt64-self"; "(<s64 ?a ?a)" => "0"),
+        rewrite!("shru-zero"; "(>>u ?a 0)" => "?a"),
+        rewrite!("zero-shru"; "(>>u 0 ?a)" => "0"),
+        rewrite!("ltu-self"; "(<u ?a ?a)" => "0"),
+        rewrite!("gtu-self"; "(>u ?a ?a)" => "0"),
+        rewrite!("eqz-dbl-ltu"; "(eqz (eqz (<u ?a ?b)))" => "(<u ?a ?b)"),
+        rewrite!("eqz-dbl-gtu"; "(eqz (eqz (>u ?a ?b)))" => "(>u ?a ?b)"),
+        rewrite!("shl64-zero"; "(<<64 ?a 0L)" => "?a"),
+        rewrite!("shrs64-zero"; "(>>s64 ?a 0L)" => "?a"),
+        rewrite!("shru64-zero"; "(>>u64 ?a 0L)" => "?a"),
+        rewrite!("zero-shl64"; "(<<64 0L ?a)" => "0L"),
+        rewrite!("zero-shrs64"; "(>>s64 0L ?a)" => "0L"),
+        rewrite!("zero-shru64"; "(>>u64 0L ?a)" => "0L"),
+        rewrite!("fneg-fneg"; "(negf32 (negf32 ?a))" => "?a"),
+        rewrite!("fabs-fabs"; "(absf32 (absf32 ?a))" => "(absf32 ?a)"),
+        rewrite!("fabs-fneg"; "(absf32 (negf32 ?a))" => "(absf32 ?a)"),
     ];
     rules.extend(rewrite!("mul-2-add"; "(* ?a 2)" <=> "(+ ?a ?a)"));
     rules.extend(rewrite!("eq-zero-eqz"; "(== ?a 0)" <=> "(eqz ?a)"));
     rules.extend(rewrite!("lt-gt-flip"; "(<s ?a ?b)" <=> "(>s ?b ?a)"));
+    rules.extend(rewrite!("ltu-gtu-flip"; "(<u ?a ?b)" <=> "(>u ?b ?a)"));
     rules
 }
 
@@ -502,9 +550,12 @@ fn lower_func_body(
             Instr::I32Xor => push_bin(expr, &mut stack, IrLang::Xor)?,
             Instr::I32Shl => push_bin(expr, &mut stack, IrLang::Shl)?,
             Instr::I32ShrS => push_bin(expr, &mut stack, IrLang::ShrS)?,
+            Instr::I32ShrU => push_bin(expr, &mut stack, IrLang::ShrU)?,
             Instr::I32Eq => push_bin(expr, &mut stack, IrLang::Eq)?,
             Instr::I32LtS => push_bin(expr, &mut stack, IrLang::LtS)?,
+            Instr::I32LtU => push_bin(expr, &mut stack, IrLang::LtU)?,
             Instr::I32GtS => push_bin(expr, &mut stack, IrLang::GtS)?,
+            Instr::I32GtU => push_bin(expr, &mut stack, IrLang::GtU)?,
             Instr::I32Eqz => {
                 let a = stack
                     .pop()
@@ -519,6 +570,9 @@ fn lower_func_body(
             Instr::I64Xor => push_bin(expr, &mut stack, IrLang::Xor64)?,
             Instr::I64Eq => push_bin(expr, &mut stack, IrLang::Eq64)?,
             Instr::I64LtS => push_bin(expr, &mut stack, IrLang::LtS64)?,
+            Instr::I64Shl => push_bin(expr, &mut stack, IrLang::Shl64)?,
+            Instr::I64ShrS => push_bin(expr, &mut stack, IrLang::ShrS64)?,
+            Instr::I64ShrU => push_bin(expr, &mut stack, IrLang::ShrU64)?,
             Instr::I64ExtendI32S => {
                 let a = stack
                     .pop()
@@ -535,7 +589,20 @@ fn lower_func_body(
             Instr::F32Sub => push_bin(expr, &mut stack, IrLang::FSub)?,
             Instr::F32Mul => push_bin(expr, &mut stack, IrLang::FMul)?,
             Instr::F32Div => push_bin(expr, &mut stack, IrLang::FDiv)?,
+            Instr::F32Neg => {
+                let a = stack
+                    .pop()
+                    .ok_or_else(|| anyhow!("stack underflow at f32_neg"))?;
+                stack.push(expr.add(IrLang::FNeg([a])));
+            }
+            Instr::F32Abs => {
+                let a = stack
+                    .pop()
+                    .ok_or_else(|| anyhow!("stack underflow at f32_abs"))?;
+                stack.push(expr.add(IrLang::FAbs([a])));
+            }
             Instr::F32Gt => push_bin(expr, &mut stack, IrLang::FGt)?,
+            Instr::F32Lt => push_bin(expr, &mut stack, IrLang::FLt)?,
             Instr::F32ConvertI32S => {
                 let a = stack
                     .pop()
@@ -699,6 +766,11 @@ pub fn recexpr_to_body(expr: &RecExpr<IrLang>) -> Vec<Instr> {
                 emit(expr, *b, out);
                 out.push(Instr::I32ShrS);
             }
+            IrLang::ShrU([a, b]) => {
+                emit(expr, *a, out);
+                emit(expr, *b, out);
+                out.push(Instr::I32ShrU);
+            }
             IrLang::Eq([a, b]) => {
                 emit(expr, *a, out);
                 emit(expr, *b, out);
@@ -713,10 +785,20 @@ pub fn recexpr_to_body(expr: &RecExpr<IrLang>) -> Vec<Instr> {
                 emit(expr, *b, out);
                 out.push(Instr::I32LtS);
             }
+            IrLang::LtU([a, b]) => {
+                emit(expr, *a, out);
+                emit(expr, *b, out);
+                out.push(Instr::I32LtU);
+            }
             IrLang::GtS([a, b]) => {
                 emit(expr, *a, out);
                 emit(expr, *b, out);
                 out.push(Instr::I32GtS);
+            }
+            IrLang::GtU([a, b]) => {
+                emit(expr, *a, out);
+                emit(expr, *b, out);
+                out.push(Instr::I32GtU);
             }
             IrLang::Add64([a, b]) => {
                 emit(expr, *a, out);
@@ -758,6 +840,21 @@ pub fn recexpr_to_body(expr: &RecExpr<IrLang>) -> Vec<Instr> {
                 emit(expr, *b, out);
                 out.push(Instr::I64LtS);
             }
+            IrLang::Shl64([a, b]) => {
+                emit(expr, *a, out);
+                emit(expr, *b, out);
+                out.push(Instr::I64Shl);
+            }
+            IrLang::ShrS64([a, b]) => {
+                emit(expr, *a, out);
+                emit(expr, *b, out);
+                out.push(Instr::I64ShrS);
+            }
+            IrLang::ShrU64([a, b]) => {
+                emit(expr, *a, out);
+                emit(expr, *b, out);
+                out.push(Instr::I64ShrU);
+            }
             IrLang::ExtendI32S([a]) => {
                 emit(expr, *a, out);
                 out.push(Instr::I64ExtendI32S);
@@ -786,10 +883,23 @@ pub fn recexpr_to_body(expr: &RecExpr<IrLang>) -> Vec<Instr> {
                 emit(expr, *b, out);
                 out.push(Instr::F32Div);
             }
+            IrLang::FNeg([a]) => {
+                emit(expr, *a, out);
+                out.push(Instr::F32Neg);
+            }
+            IrLang::FAbs([a]) => {
+                emit(expr, *a, out);
+                out.push(Instr::F32Abs);
+            }
             IrLang::FGt([a, b]) => {
                 emit(expr, *a, out);
                 emit(expr, *b, out);
                 out.push(Instr::F32Gt);
+            }
+            IrLang::FLt([a, b]) => {
+                emit(expr, *a, out);
+                emit(expr, *b, out);
+                out.push(Instr::F32Lt);
             }
             IrLang::F32FromI32([a]) => {
                 emit(expr, *a, out);
@@ -974,6 +1084,12 @@ fn optimize_instr_slice(instrs: &[Instr], cfg: EGraphConfig) -> Vec<Instr> {
                     out.push(instr.clone());
                 }
             }
+            Instr::I32ShrU => {
+                if push_bin(&mut expr, &mut stack, IrLang::ShrU).is_err() {
+                    flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
+                    out.push(instr.clone());
+                }
+            }
             Instr::I32Eq => {
                 if push_bin(&mut expr, &mut stack, IrLang::Eq).is_err() {
                     flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
@@ -986,8 +1102,20 @@ fn optimize_instr_slice(instrs: &[Instr], cfg: EGraphConfig) -> Vec<Instr> {
                     out.push(instr.clone());
                 }
             }
+            Instr::I32LtU => {
+                if push_bin(&mut expr, &mut stack, IrLang::LtU).is_err() {
+                    flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
+                    out.push(instr.clone());
+                }
+            }
             Instr::I32GtS => {
                 if push_bin(&mut expr, &mut stack, IrLang::GtS).is_err() {
+                    flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
+                    out.push(instr.clone());
+                }
+            }
+            Instr::I32GtU => {
+                if push_bin(&mut expr, &mut stack, IrLang::GtU).is_err() {
                     flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
                     out.push(instr.clone());
                 }
@@ -1047,6 +1175,88 @@ fn optimize_instr_slice(instrs: &[Instr], cfg: EGraphConfig) -> Vec<Instr> {
                     out.push(instr.clone());
                 }
             }
+            Instr::I64Shl => {
+                if push_bin(&mut expr, &mut stack, IrLang::Shl64).is_err() {
+                    flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
+                    out.push(instr.clone());
+                }
+            }
+            Instr::I64ShrS => {
+                if push_bin(&mut expr, &mut stack, IrLang::ShrS64).is_err() {
+                    flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
+                    out.push(instr.clone());
+                }
+            }
+            Instr::I64ShrU => {
+                if push_bin(&mut expr, &mut stack, IrLang::ShrU64).is_err() {
+                    flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
+                    out.push(instr.clone());
+                }
+            }
+            Instr::F32Add => {
+                if push_bin(&mut expr, &mut stack, IrLang::FAdd).is_err() {
+                    flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
+                    out.push(instr.clone());
+                }
+            }
+            Instr::F32Sub => {
+                if push_bin(&mut expr, &mut stack, IrLang::FSub).is_err() {
+                    flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
+                    out.push(instr.clone());
+                }
+            }
+            Instr::F32Mul => {
+                if push_bin(&mut expr, &mut stack, IrLang::FMul).is_err() {
+                    flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
+                    out.push(instr.clone());
+                }
+            }
+            Instr::F32Div => {
+                if push_bin(&mut expr, &mut stack, IrLang::FDiv).is_err() {
+                    flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
+                    out.push(instr.clone());
+                }
+            }
+            Instr::F32Gt => {
+                if push_bin(&mut expr, &mut stack, IrLang::FGt).is_err() {
+                    flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
+                    out.push(instr.clone());
+                }
+            }
+            Instr::F32Lt => {
+                if push_bin(&mut expr, &mut stack, IrLang::FLt).is_err() {
+                    flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
+                    out.push(instr.clone());
+                }
+            }
+            Instr::F32Neg => {
+                if let Some(a) = stack.pop() {
+                    stack.push(expr.add(IrLang::FNeg([a])));
+                } else {
+                    out.push(instr.clone());
+                }
+            }
+            Instr::F32Abs => {
+                if let Some(a) = stack.pop() {
+                    stack.push(expr.add(IrLang::FAbs([a])));
+                } else {
+                    out.push(instr.clone());
+                }
+            }
+            Instr::F32ConvertI32S => {
+                if let Some(a) = stack.pop() {
+                    stack.push(expr.add(IrLang::F32FromI32([a])));
+                } else {
+                    out.push(instr.clone());
+                }
+            }
+            Instr::I32TruncF32S => {
+                if let Some(a) = stack.pop() {
+                    stack.push(expr.add(IrLang::I32FromF32([a])));
+                } else {
+                    out.push(instr.clone());
+                }
+            }
             Instr::I64ExtendI32S => {
                 if let Some(a) = stack.pop() {
                     stack.push(expr.add(IrLang::ExtendI32S([a])));
@@ -1093,11 +1303,14 @@ fn optimize_instr_slice(instrs: &[Instr], cfg: EGraphConfig) -> Vec<Instr> {
                     out.push(Instr::Drop);
                 }
             }
-            Instr::I32Load { offset } | Instr::F32Load { offset } => {
+            Instr::I32Load { offset } | Instr::F32Load { offset } | Instr::I32Load8U { offset } => {
                 let is_f32 = matches!(instr, Instr::F32Load { .. });
+                let is_u8 = matches!(instr, Instr::I32Load8U { .. });
                 let mk_load = |off| {
                     if is_f32 {
                         Instr::F32Load { offset: off }
+                    } else if is_u8 {
+                        Instr::I32Load8U { offset: off }
                     } else {
                         Instr::I32Load { offset: off }
                     }

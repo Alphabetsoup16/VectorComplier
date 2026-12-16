@@ -21,6 +21,7 @@ jobs:
         with:
           toolchain: "1.100.1"
           components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
 
       - name: Cache cargo home
         uses: Swatinem/rust-cache@v2

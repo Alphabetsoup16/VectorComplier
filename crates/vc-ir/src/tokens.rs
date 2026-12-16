@@ -273,7 +273,16 @@ impl Token {
             | Instr::F32Sub
             | Instr::F32Mul
             | Instr::F32Div
+            | Instr::F32Neg
+            | Instr::F32Abs
             | Instr::F32Gt
+            | Instr::F32Lt
+            | Instr::I32ShrU
+            | Instr::I32LtU
+            | Instr::I32GtU
+            | Instr::I64Shl
+            | Instr::I64ShrS
+            | Instr::I64ShrU
             | Instr::F64Add
             | Instr::F64Sub
             | Instr::F64Mul
@@ -296,6 +305,8 @@ impl Token {
             | Instr::I64LtS
             | Instr::I32Load { .. }
             | Instr::I32Store { .. }
+            | Instr::I32Load8U { .. }
+            | Instr::I32Store8 { .. }
             | Instr::F32Load { .. }
             | Instr::F32Store { .. }
             | Instr::CallImport { .. }

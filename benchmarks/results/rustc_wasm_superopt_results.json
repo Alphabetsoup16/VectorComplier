@@ -1,0 +1,90 @@
+{
+  "schema_version": 1,
+  "rustc_cdylib_bytes": 754,
+  "kernels_total": 8,
+  "kernels_lifted_and_verified": 8,
+  "z3_proven_count": 6,
+  "mean_standalone_opt_wasm_bytes": 70.0,
+  "kernels": [
+    {
+      "export": "abs_diff_i32",
+      "kind": "i32",
+      "ok": true,
+      "orig_instrs": 11,
+      "opt_instrs": 11,
+      "opt_wasm_bytes": 62,
+      "formal_equivalent": true,
+      "wasmtime_verified": true
+    },
+    {
+      "export": "clamp_u8",
+      "kind": "i32",
+      "ok": true,
+      "orig_instrs": 14,
+      "opt_instrs": 14,
+      "opt_wasm_bytes": 65,
+      "formal_equivalent": true,
+      "wasmtime_verified": true
+    },
+    {
+      "export": "branchless_min_i32",
+      "kind": "i32",
+      "ok": true,
+      "orig_instrs": 7,
+      "opt_instrs": 7,
+      "opt_wasm_bytes": 62,
+      "formal_equivalent": true,
+      "wasmtime_verified": true
+    },
+    {
+      "export": "blend_mask_i32",
+      "kind": "i32",
+      "ok": true,
+      "orig_instrs": 5,
+      "opt_instrs": 5,
+      "opt_wasm_bytes": 56,
+      "formal_equivalent": true,
+      "wasmtime_verified": true
+    },
+    {
+      "export": "u32_hash_mix",
+      "kind": "i32",
+      "ok": true,
+      "orig_instrs": 14,
+      "opt_instrs": 14,
+      "opt_wasm_bytes": 70,
+      "formal_equivalent": true,
+      "wasmtime_verified": true
+    },
+    {
+      "export": "i64_bit_mix",
+      "kind": "i64",
+      "ok": true,
+      "orig_instrs": 12,
+      "opt_instrs": 12,
+      "opt_wasm_bytes": 66,
+      "formal_equivalent": true,
+      "wasmtime_verified": true
+    },
+    {
+      "export": "byte_xor_checksum",
+      "kind": "i32+mem",
+      "ok": true,
+      "orig_instrs": 20,
+      "opt_instrs": 20,
+      "opt_wasm_bytes": 106,
+      "formal_equivalent": null,
+      "wasmtime_verified": true
+    },
+    {
+      "export": "dsp_soft_clip_f32",
+      "kind": "f32",
+      "ok": true,
+      "orig_instrs": 12,
+      "opt_instrs": 12,
+      "opt_wasm_bytes": 73,
+      "formal_equivalent": null,
+      "wasmtime_verified": true
+    }
+  ]
+}

@@ -180,6 +180,62 @@ fn arb_rich_module() -> impl Strategy<Value = Module> {
                 ],
             },
         }),
+        // 5. Unsigned i32 shift/compare + Z3 equivalence
+        any::<i32>().prop_map(|k| Module {
+            program_ir_version: PROGRAM_IR_VERSION,
+            export_name: "run".into(),
+            imports: vec![],
+            memory_pages: None,
+            helpers: vec![],
+            func: Func {
+                sig: FuncSig {
+                    params: vec![ValType::I32, ValType::I32],
+                    results: vec![ValType::I32],
+                },
+                locals: vec![],
+                body: vec![
+                    Instr::LocalGet { index: 0 },
+                    Instr::I32Const { value: 0 },
+                    Instr::I32ShrU,
+                    Instr::LocalGet { index: 1 },
+                    Instr::I32LtU,
+                    Instr::I32Eqz,
+                    Instr::I32Eqz,
+                    Instr::I32Const { value: k },
+                    Instr::I32Const { value: k },
+                    Instr::I32GtU,
+                    Instr::I32Or,
+                    Instr::Return,
+                ],
+            },
+        }),
+        // 6. i64 shifts & f32 neg/abs/lt identities
+        (-100.0f32..100.0f32).prop_map(|bias| Module {
+            program_ir_version: PROGRAM_IR_VERSION,
+            export_name: "run".into(),
+            imports: vec![],
+            memory_pages: None,
+            helpers: vec![],
+            func: Func {
+                sig: FuncSig {
+                    params: vec![ValType::F32, ValType::F32],
+                    results: vec![ValType::I32],
+                },
+                locals: vec![],
+                body: vec![
+                    Instr::LocalGet { index: 0 },
+                    Instr::F32Neg,
+                    Instr::F32Neg,
+                    Instr::F32Abs,
+                    Instr::F32Abs,
+                    Instr::LocalGet { index: 1 },
+                    Instr::F32Const { value: bias },
+                    Instr::F32Add,
+                    Instr::F32Lt,
+                    Instr::Return,
+                ],
+            },
+        }),
     ]
 }
 

@@ -574,9 +574,12 @@ fn validate_instr_list(
             | Instr::I32Xor
             | Instr::I32Shl
             | Instr::I32ShrS
+            | Instr::I32ShrU
             | Instr::I32Eq
             | Instr::I32LtS
-            | Instr::I32GtS => {
+            | Instr::I32LtU
+            | Instr::I32GtS
+            | Instr::I32GtU => {
                 stack_pop(stack, ValType::I32, instr)?;
                 stack_pop(stack, ValType::I32, instr)?;
                 stack.push(ValType::I32);
@@ -623,7 +626,10 @@ fn validate_instr_list(
             | Instr::I64Mul
             | Instr::I64And
             | Instr::I64Or
-            | Instr::I64Xor => {
+            | Instr::I64Xor
+            | Instr::I64Shl
+            | Instr::I64ShrS
+            | Instr::I64ShrU => {
                 stack_pop(stack, ValType::I64, instr)?;
                 stack_pop(stack, ValType::I64, instr)?;
                 stack.push(ValType::I64);
@@ -633,14 +639,14 @@ fn validate_instr_list(
                 stack_pop(stack, ValType::I64, instr)?;
                 stack.push(ValType::I32);
             }
-            Instr::I32Load { .. } => {
+            Instr::I32Load { .. } | Instr::I32Load8U { .. } => {
                 if !has_memory {
                     return Err(ValidationError::MemoryRequired);
                 }
                 stack_pop(stack, ValType::I32, instr)?;
                 stack.push(ValType::I32);
             }
-            Instr::I32Store { .. } => {
+            Instr::I32Store { .. } | Instr::I32Store8 { .. } => {
                 if !has_memory {
                     return Err(ValidationError::MemoryRequired);
                 }
@@ -666,7 +672,11 @@ fn validate_instr_list(
                 stack_pop(stack, ValType::F32, instr)?;
                 stack.push(ValType::F32);
             }
-            Instr::F32Gt => {
+            Instr::F32Neg | Instr::F32Abs => {
+                stack_pop(stack, ValType::F32, instr)?;
+                stack.push(ValType::F32);
+            }
+            Instr::F32Gt | Instr::F32Lt => {
                 stack_pop(stack, ValType::F32, instr)?;
                 stack_pop(stack, ValType::F32, instr)?;
                 stack.push(ValType::I32);

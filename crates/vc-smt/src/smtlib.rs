@@ -125,14 +125,23 @@ fn lower_instr_list(
             Instr::I32ShrS => emit_bin(stack, ctx, |a, b| {
                 format!("(bvashr {a} (bvand {b} #x0000001f))")
             })?,
+            Instr::I32ShrU => emit_bin(stack, ctx, |a, b| {
+                format!("(bvlshr {a} (bvand {b} #x0000001f))")
+            })?,
             Instr::I32Eq => emit_bin(stack, ctx, |a, b| {
                 format!("(ite (= {a} {b}) #x00000001 #x00000000)")
             })?,
             Instr::I32LtS => emit_bin(stack, ctx, |a, b| {
                 format!("(ite (bvslt {a} {b}) #x00000001 #x00000000)")
             })?,
+            Instr::I32LtU => emit_bin(stack, ctx, |a, b| {
+                format!("(ite (bvult {a} {b}) #x00000001 #x00000000)")
+            })?,
             Instr::I32GtS => emit_bin(stack, ctx, |a, b| {
                 format!("(ite (bvsgt {a} {b}) #x00000001 #x00000000)")
+            })?,
+            Instr::I32GtU => emit_bin(stack, ctx, |a, b| {
+                format!("(ite (bvugt {a} {b}) #x00000001 #x00000000)")
             })?,
             Instr::I32Eqz => {
                 let a = stack
@@ -147,6 +156,15 @@ fn lower_instr_list(
             Instr::I64And => emit_bin(stack, ctx, |a, b| format!("(bvand {a} {b})"))?,
             Instr::I64Or => emit_bin(stack, ctx, |a, b| format!("(bvor {a} {b})"))?,
             Instr::I64Xor => emit_bin(stack, ctx, |a, b| format!("(bvxor {a} {b})"))?,
+            Instr::I64Shl => emit_bin(stack, ctx, |a, b| {
+                format!("(bvshl {a} (bvand {b} #x000000000000003f))")
+            })?,
+            Instr::I64ShrS => emit_bin(stack, ctx, |a, b| {
+                format!("(bvashr {a} (bvand {b} #x000000000000003f))")
+            })?,
+            Instr::I64ShrU => emit_bin(stack, ctx, |a, b| {
+                format!("(bvlshr {a} (bvand {b} #x000000000000003f))")
+            })?,
             Instr::I64Eq => emit_bin(stack, ctx, |a, b| {
                 format!("(ite (= {a} {b}) #x00000001 #x00000000)")
             })?,

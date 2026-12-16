@@ -12,6 +12,24 @@ use wasmparser::{
     TypeRef, ValType as WValType,
 };
 
+fn instrs_use_memory(instrs: &[Instr]) -> bool {
+    instrs.iter().any(|ins| match ins {
+        Instr::I32Load { .. }
+        | Instr::I32Store { .. }
+        | Instr::I32Load8U { .. }
+        | Instr::I32Store8 { .. }
+        | Instr::F32Load { .. }
+        | Instr::F32Store { .. } => true,
+        Instr::Block { body, .. } | Instr::Loop { body, .. } => instrs_use_memory(body),
+        Instr::IfElse {
+            then_body,
+            else_body,
+            ..
+        } => instrs_use_memory(then_body) || instrs_use_memory(else_body),
+        _ => false,
+    })
+}
+
 fn map_val(t: WValType) -> Result<ValType> {
     match t {
         WValType::I32 => Ok(ValType::I32),
@@ -196,11 +214,13 @@ pub fn lift_wasm_function(wasm: &[u8], export: Option<&str>) -> Result<Module> {
         &mut visiting,
     )?;
 
+    let uses_mem =
+        instrs_use_memory(&main_func.body) || helpers.iter().any(|h| instrs_use_memory(&h.body));
     let module = Module {
         program_ir_version: PROGRAM_IR_VERSION,
         export_name,
         imports,
-        memory_pages,
+        memory_pages: uses_mem.then_some(memory_pages).flatten(),
         helpers,
         func: main_func,
     };
@@ -286,10 +306,33 @@ fn lift_single_func(
             Operator::I32Xor => push_instr(&mut frames, &mut root, Instr::I32Xor),
             Operator::I32Shl => push_instr(&mut frames, &mut root, Instr::I32Shl),
             Operator::I32ShrS => push_instr(&mut frames, &mut root, Instr::I32ShrS),
+            Operator::I32ShrU => push_instr(&mut frames, &mut root, Instr::I32ShrU),
             Operator::I32Eq => push_instr(&mut frames, &mut root, Instr::I32Eq),
+            Operator::I32Ne => {
+                push_instr(&mut frames, &mut root, Instr::I32Eq);
+                push_instr(&mut frames, &mut root, Instr::I32Eqz);
+            }
             Operator::I32Eqz => push_instr(&mut frames, &mut root, Instr::I32Eqz),
             Operator::I32LtS => push_instr(&mut frames, &mut root, Instr::I32LtS),
+            Operator::I32LtU => push_instr(&mut frames, &mut root, Instr::I32LtU),
             Operator::I32GtS => push_instr(&mut frames, &mut root, Instr::I32GtS),
+            Operator::I32GtU => push_instr(&mut frames, &mut root, Instr::I32GtU),
+            Operator::I32LeS => {
+                push_instr(&mut frames, &mut root, Instr::I32GtS);
+                push_instr(&mut frames, &mut root, Instr::I32Eqz);
+            }
+            Operator::I32GeS => {
+                push_instr(&mut frames, &mut root, Instr::I32LtS);
+                push_instr(&mut frames, &mut root, Instr::I32Eqz);
+            }
+            Operator::I32LeU => {
+                push_instr(&mut frames, &mut root, Instr::I32GtU);
+                push_instr(&mut frames, &mut root, Instr::I32Eqz);
+            }
+            Operator::I32GeU => {
+                push_instr(&mut frames, &mut root, Instr::I32LtU);
+                push_instr(&mut frames, &mut root, Instr::I32Eqz);
+            }
             Operator::Select => push_instr(&mut frames, &mut root, Instr::Select),
             Operator::I32TruncF32S => push_instr(&mut frames, &mut root, Instr::I32TruncF32S),
             Operator::F32ConvertI32S => push_instr(&mut frames, &mut root, Instr::F32ConvertI32S),
@@ -302,7 +345,18 @@ fn lift_single_func(
             Operator::I64Or => push_instr(&mut frames, &mut root, Instr::I64Or),
             Operator::I64Xor => push_instr(&mut frames, &mut root, Instr::I64Xor),
             Operator::I64Eq => push_instr(&mut frames, &mut root, Instr::I64Eq),
+            Operator::I64Ne => {
+                push_instr(&mut frames, &mut root, Instr::I64Eq);
+                push_instr(&mut frames, &mut root, Instr::I32Eqz);
+            }
             Operator::I64LtS => push_instr(&mut frames, &mut root, Instr::I64LtS),
+            Operator::I64GeS => {
+                push_instr(&mut frames, &mut root, Instr::I64LtS);
+                push_instr(&mut frames, &mut root, Instr::I32Eqz);
+            }
+            Operator::I64Shl => push_instr(&mut frames, &mut root, Instr::I64Shl),
+            Operator::I64ShrS => push_instr(&mut frames, &mut root, Instr::I64ShrS),
+            Operator::I64ShrU => push_instr(&mut frames, &mut root, Instr::I64ShrU),
             Operator::I32Load { memarg } => {
                 let offset = u32::try_from(memarg.offset)
                     .context("i32.load memory offset exceeds u32::MAX")?;
@@ -312,6 +366,16 @@ fn lift_single_func(
                 let offset = u32::try_from(memarg.offset)
                     .context("i32.store memory offset exceeds u32::MAX")?;
                 push_instr(&mut frames, &mut root, Instr::I32Store { offset });
+            }
+            Operator::I32Load8U { memarg } => {
+                let offset = u32::try_from(memarg.offset)
+                    .context("i32.load8_u memory offset exceeds u32::MAX")?;
+                push_instr(&mut frames, &mut root, Instr::I32Load8U { offset });
+            }
+            Operator::I32Store8 { memarg } => {
+                let offset = u32::try_from(memarg.offset)
+                    .context("i32.store8 memory offset exceeds u32::MAX")?;
+                push_instr(&mut frames, &mut root, Instr::I32Store8 { offset });
             }
             Operator::F32Load { memarg } => {
                 let offset = u32::try_from(memarg.offset)
@@ -327,7 +391,10 @@ fn lift_single_func(
             Operator::F32Sub => push_instr(&mut frames, &mut root, Instr::F32Sub),
             Operator::F32Mul => push_instr(&mut frames, &mut root, Instr::F32Mul),
             Operator::F32Div => push_instr(&mut frames, &mut root, Instr::F32Div),
+            Operator::F32Neg => push_instr(&mut frames, &mut root, Instr::F32Neg),
+            Operator::F32Abs => push_instr(&mut frames, &mut root, Instr::F32Abs),
             Operator::F32Gt => push_instr(&mut frames, &mut root, Instr::F32Gt),
+            Operator::F32Lt => push_instr(&mut frames, &mut root, Instr::F32Lt),
             Operator::F64Add => push_instr(&mut frames, &mut root, Instr::F64Add),
             Operator::F64Sub => push_instr(&mut frames, &mut root, Instr::F64Sub),
             Operator::F64Mul => push_instr(&mut frames, &mut root, Instr::F64Mul),
@@ -345,6 +412,18 @@ fn lift_single_func(
                     &mut frames,
                     &mut root,
                     Instr::LocalSet { index: local_index },
+                );
+            }
+            Operator::LocalTee { local_index } => {
+                push_instr(
+                    &mut frames,
+                    &mut root,
+                    Instr::LocalSet { index: local_index },
+                );
+                push_instr(
+                    &mut frames,
+                    &mut root,
+                    Instr::LocalGet { index: local_index },
                 );
             }
             Operator::Call { function_index } => {

@@ -139,10 +139,13 @@ fn check_supported_instrs(instrs: &[Instr]) -> Result<()> {
             | Instr::I32Xor
             | Instr::I32Shl
             | Instr::I32ShrS
+            | Instr::I32ShrU
             | Instr::I32Eq
             | Instr::I32Eqz
             | Instr::I32LtS
+            | Instr::I32LtU
             | Instr::I32GtS
+            | Instr::I32GtU
             | Instr::Select
             | Instr::Drop
             | Instr::LocalGet { .. }
@@ -178,9 +181,12 @@ fn instr_op_name(instr: &Instr) -> &'static str {
         Instr::I32Xor => "i32_xor",
         Instr::I32Shl => "i32_shl",
         Instr::I32ShrS => "i32_shr_s",
+        Instr::I32ShrU => "i32_shr_u",
         Instr::I32Eq => "i32_eq",
         Instr::I32LtS => "i32_lt_s",
+        Instr::I32LtU => "i32_lt_u",
         Instr::I32GtS => "i32_gt_s",
+        Instr::I32GtU => "i32_gt_u",
         Instr::I32Eqz => "i32_eqz",
         Instr::Select => "select",
         Instr::Drop => "drop",
@@ -239,9 +245,12 @@ fn eval_instrs(
             Instr::I32Xor => bin(stack, |a, b| a ^ b)?,
             Instr::I32Shl => bin(stack, |a, b| a.wrapping_shl(b as u32))?,
             Instr::I32ShrS => bin(stack, |a, b| a.wrapping_shr(b as u32))?,
+            Instr::I32ShrU => bin(stack, |a, b| (a as u32).wrapping_shr(b as u32) as i32)?,
             Instr::I32Eq => bin(stack, |a, b| i32::from(a == b))?,
             Instr::I32LtS => bin(stack, |a, b| i32::from(a < b))?,
+            Instr::I32LtU => bin(stack, |a, b| i32::from((a as u32) < (b as u32)))?,
             Instr::I32GtS => bin(stack, |a, b| i32::from(a > b))?,
+            Instr::I32GtU => bin(stack, |a, b| i32::from((a as u32) > (b as u32)))?,
             Instr::I32Eqz => {
                 let a = stack
                     .pop()

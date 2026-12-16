@@ -115,10 +115,13 @@
         { "$ref": "#/$defs/instr_i32_xor" },
         { "$ref": "#/$defs/instr_i32_shl" },
         { "$ref": "#/$defs/instr_i32_shr_s" },
+        { "$ref": "#/$defs/instr_i32_shr_u" },
         { "$ref": "#/$defs/instr_i32_eq" },
         { "$ref": "#/$defs/instr_i32_eqz" },
         { "$ref": "#/$defs/instr_i32_lt_s" },
+        { "$ref": "#/$defs/instr_i32_lt_u" },
         { "$ref": "#/$defs/instr_i32_gt_s" },
+        { "$ref": "#/$defs/instr_i32_gt_u" },
         { "$ref": "#/$defs/instr_select" },
         { "$ref": "#/$defs/instr_i32_trunc_f32_s" },
         { "$ref": "#/$defs/instr_f32_convert_i32_s" },
@@ -132,15 +135,23 @@
         { "$ref": "#/$defs/instr_i64_xor" },
         { "$ref": "#/$defs/instr_i64_eq" },
         { "$ref": "#/$defs/instr_i64_lt_s" },
+        { "$ref": "#/$defs/instr_i64_shl" },
+        { "$ref": "#/$defs/instr_i64_shr_s" },
+        { "$ref": "#/$defs/instr_i64_shr_u" },
         { "$ref": "#/$defs/instr_i32_load" },
         { "$ref": "#/$defs/instr_i32_store" },
+        { "$ref": "#/$defs/instr_i32_load8_u" },
+        { "$ref": "#/$defs/instr_i32_store8" },
         { "$ref": "#/$defs/instr_f32_load" },
         { "$ref": "#/$defs/instr_f32_store" },
         { "$ref": "#/$defs/instr_f32_add" },
         { "$ref": "#/$defs/instr_f32_sub" },
         { "$ref": "#/$defs/instr_f32_mul" },
         { "$ref": "#/$defs/instr_f32_div" },
+        { "$ref": "#/$defs/instr_f32_neg" },
+        { "$ref": "#/$defs/instr_f32_abs" },
         { "$ref": "#/$defs/instr_f32_gt" },
+        { "$ref": "#/$defs/instr_f32_lt" },
         { "$ref": "#/$defs/instr_f64_add" },
         { "$ref": "#/$defs/instr_f64_sub" },
         { "$ref": "#/$defs/instr_f64_mul" },
@@ -242,6 +253,12 @@
       "required": ["op"],
       "properties": { "op": { "const": "i32_shr_s" } }
     },
+    "instr_i32_shr_u": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": { "op": { "const": "i32_shr_u" } }
+    },
     "instr_i32_eq": {
       "type": "object",
       "additionalProperties": false,
@@ -260,11 +277,23 @@
       "required": ["op"],
       "properties": { "op": { "const": "i32_lt_s" } }
     },
+    "instr_i32_lt_u": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": { "op": { "const": "i32_lt_u" } }
+    },
     "instr_i32_gt_s": {
       "type": "object",
       "additionalProperties": false,
       "required": ["op"],
       "properties": { "op": { "const": "i32_gt_s" } }
+    },
+    "instr_i32_gt_u": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": { "op": { "const": "i32_gt_u" } }
     },
     "instr_select": {
       "type": "object",
@@ -344,6 +373,24 @@
       "required": ["op"],
       "properties": { "op": { "const": "i64_lt_s" } }
     },
+    "instr_i64_shl": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": { "op": { "const": "i64_shl" } }
+    },
+    "instr_i64_shr_s": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": { "op": { "const": "i64_shr_s" } }
+    },
+    "instr_i64_shr_u": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": { "op": { "const": "i64_shr_u" } }
+    },
     "instr_i32_load": {
       "type": "object",
       "additionalProperties": false,
@@ -359,6 +406,24 @@
       "required": ["op", "offset"],
       "properties": {
         "op": { "const": "i32_store" },
+        "offset": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "instr_i32_load8_u": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "offset"],
+      "properties": {
+        "op": { "const": "i32_load8_u" },
+        "offset": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "instr_i32_store8": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "offset"],
+      "properties": {
+        "op": { "const": "i32_store8" },
         "offset": { "type": "integer", "minimum": 0 }
       }
     },
@@ -432,11 +497,29 @@
       "required": ["op"],
       "properties": { "op": { "const": "f32_div" } }
     },
+    "instr_f32_neg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": { "op": { "const": "f32_neg" } }
+    },
+    "instr_f32_abs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": { "op": { "const": "f32_abs" } }
+    },
     "instr_f32_gt": {
       "type": "object",
       "additionalProperties": false,
       "required": ["op"],
       "properties": { "op": { "const": "f32_gt" } }
+    },
+    "instr_f32_lt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": { "op": { "const": "f32_lt" } }
     },
     "instr_f64_add": {
       "type": "object",

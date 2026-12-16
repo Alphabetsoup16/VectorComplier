@@ -94,6 +94,9 @@ fn lower_instr_list(
             IrInstr::I32ShrS => {
                 func.instruction(&WasmInstr::I32ShrS);
             }
+            IrInstr::I32ShrU => {
+                func.instruction(&WasmInstr::I32ShrU);
+            }
             IrInstr::I32Eq => {
                 func.instruction(&WasmInstr::I32Eq);
             }
@@ -103,8 +106,14 @@ fn lower_instr_list(
             IrInstr::I32LtS => {
                 func.instruction(&WasmInstr::I32LtS);
             }
+            IrInstr::I32LtU => {
+                func.instruction(&WasmInstr::I32LtU);
+            }
             IrInstr::I32GtS => {
                 func.instruction(&WasmInstr::I32GtS);
+            }
+            IrInstr::I32GtU => {
+                func.instruction(&WasmInstr::I32GtU);
             }
             IrInstr::Select => {
                 func.instruction(&WasmInstr::Select);
@@ -145,6 +154,15 @@ fn lower_instr_list(
             IrInstr::I64LtS => {
                 func.instruction(&WasmInstr::I64LtS);
             }
+            IrInstr::I64Shl => {
+                func.instruction(&WasmInstr::I64Shl);
+            }
+            IrInstr::I64ShrS => {
+                func.instruction(&WasmInstr::I64ShrS);
+            }
+            IrInstr::I64ShrU => {
+                func.instruction(&WasmInstr::I64ShrU);
+            }
             IrInstr::I32Load { offset } => {
                 func.instruction(&WasmInstr::I32Load(MemArg {
                     offset: u64::from(*offset),
@@ -156,6 +174,20 @@ fn lower_instr_list(
                 func.instruction(&WasmInstr::I32Store(MemArg {
                     offset: u64::from(*offset),
                     align: 2,
+                    memory_index: 0,
+                }));
+            }
+            IrInstr::I32Load8U { offset } => {
+                func.instruction(&WasmInstr::I32Load8U(MemArg {
+                    offset: u64::from(*offset),
+                    align: 0,
+                    memory_index: 0,
+                }));
+            }
+            IrInstr::I32Store8 { offset } => {
+                func.instruction(&WasmInstr::I32Store8(MemArg {
+                    offset: u64::from(*offset),
+                    align: 0,
                     memory_index: 0,
                 }));
             }
@@ -185,8 +217,17 @@ fn lower_instr_list(
             IrInstr::F32Div => {
                 func.instruction(&WasmInstr::F32Div);
             }
+            IrInstr::F32Neg => {
+                func.instruction(&WasmInstr::F32Neg);
+            }
+            IrInstr::F32Abs => {
+                func.instruction(&WasmInstr::F32Abs);
+            }
             IrInstr::F32Gt => {
                 func.instruction(&WasmInstr::F32Gt);
+            }
+            IrInstr::F32Lt => {
+                func.instruction(&WasmInstr::F32Lt);
             }
             IrInstr::F64Add => {
                 func.instruction(&WasmInstr::F64Add);

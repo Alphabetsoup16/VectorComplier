@@ -41,9 +41,12 @@ enum BinOp {
     Xor,
     Shl,
     ShrS,
+    ShrU,
     Eq,
     LtS,
+    LtU,
     GtS,
+    GtU,
 }
 
 #[derive(Clone, Debug)]
@@ -125,9 +128,12 @@ fn module_to_expr(module: &Module) -> Result<Expr, DecompileError> {
             Instr::I32Xor => push_bin(&mut stack, BinOp::Xor)?,
             Instr::I32Shl => push_bin(&mut stack, BinOp::Shl)?,
             Instr::I32ShrS => push_bin(&mut stack, BinOp::ShrS)?,
+            Instr::I32ShrU => push_bin(&mut stack, BinOp::ShrU)?,
             Instr::I32Eq => push_bin(&mut stack, BinOp::Eq)?,
             Instr::I32LtS => push_bin(&mut stack, BinOp::LtS)?,
+            Instr::I32LtU => push_bin(&mut stack, BinOp::LtU)?,
             Instr::I32GtS => push_bin(&mut stack, BinOp::GtS)?,
+            Instr::I32GtU => push_bin(&mut stack, BinOp::GtU)?,
             Instr::I32Eqz => {
                 let a = stack
                     .pop()
@@ -237,7 +243,12 @@ fn call_symbol_ident(module: &str, name: &str) -> String {
 fn is_bool_expr(expr: &Expr) -> bool {
     matches!(
         expr,
-        Expr::Eqz(_) | Expr::Bin(BinOp::Eq | BinOp::LtS | BinOp::GtS, _, _)
+        Expr::Eqz(_)
+            | Expr::Bin(
+                BinOp::Eq | BinOp::LtS | BinOp::LtU | BinOp::GtS | BinOp::GtU,
+                _,
+                _
+            )
     )
 }
 
@@ -250,6 +261,12 @@ fn render_c_expr(expr: &Expr, is_root: bool) -> String {
         Expr::Bin(op, a, b) => {
             let ls = render_c_expr(a, false);
             let rs = render_c_expr(b, false);
+            match op {
+                BinOp::ShrU => return wrap(format!("(uint32_t){ls} >> ({rs} & 31)")),
+                BinOp::LtU => return wrap(format!("(uint32_t){ls} < (uint32_t){rs}")),
+                BinOp::GtU => return wrap(format!("(uint32_t){ls} > (uint32_t){rs}")),
+                _ => {}
+            }
             let sym = match op {
                 BinOp::Add => "+",
                 BinOp::Sub => "-",
@@ -262,6 +279,7 @@ fn render_c_expr(expr: &Expr, is_root: bool) -> String {
                 BinOp::Eq => "==",
                 BinOp::LtS => "<",
                 BinOp::GtS => ">",
+                BinOp::ShrU | BinOp::LtU | BinOp::GtU => unreachable!(),
             };
             wrap(format!("{ls} {sym} {rs}"))
         }
@@ -276,10 +294,10 @@ fn render_c_expr(expr: &Expr, is_root: bool) -> String {
                     Expr::Bin(BinOp::Eq, x, y) => {
                         format!("{} == {}", render_c_expr(x, false), render_c_expr(y, false))
                     }
-                    Expr::Bin(BinOp::LtS, x, y) => {
+                    Expr::Bin(BinOp::LtS | BinOp::LtU, x, y) => {
                         format!("{} < {}", render_c_expr(x, false), render_c_expr(y, false))
                     }
-                    Expr::Bin(BinOp::GtS, x, y) => {
+                    Expr::Bin(BinOp::GtS | BinOp::GtU, x, y) => {
                         format!("{} > {}", render_c_expr(x, false), render_c_expr(y, false))
                     }
                     _ => unreachable!(),
@@ -326,6 +344,16 @@ fn render_rust_cond(expr: &Expr) -> String {
             render_rust_expr(a, false),
             render_rust_expr(b, false)
         ),
+        Expr::Bin(BinOp::LtU, a, b) => format!(
+            "({} as u32) < ({} as u32)",
+            render_rust_expr(a, false),
+            render_rust_expr(b, false)
+        ),
+        Expr::Bin(BinOp::GtU, a, b) => format!(
+            "({} as u32) > ({} as u32)",
+            render_rust_expr(a, false),
+            render_rust_expr(b, false)
+        ),
         _ => format!("{} != 0", render_rust_expr(expr, false)),
     }
 }
@@ -345,12 +373,15 @@ fn render_rust_expr(expr: &Expr, is_root: bool) -> String {
                 BinOp::Mul => format!("{ls}.wrapping_mul({rs})"),
                 BinOp::Shl => format!("{ls}.wrapping_shl(({rs}) as u32)"),
                 BinOp::ShrS => format!("{ls}.wrapping_shr(({rs}) as u32)"),
+                BinOp::ShrU => format!("(({ls} as u32).wrapping_shr(({rs}) as u32) as i32)"),
                 BinOp::And => wrap(format!("{ls} & {rs}")),
                 BinOp::Or => wrap(format!("{ls} | {rs}")),
                 BinOp::Xor => wrap(format!("{ls} ^ {rs}")),
                 BinOp::Eq => format!("i32::from({ls} == {rs})"),
                 BinOp::LtS => format!("i32::from({ls} < {rs})"),
+                BinOp::LtU => format!("i32::from(({ls} as u32) < ({rs} as u32))"),
                 BinOp::GtS => format!("i32::from({ls} > {rs})"),
+                BinOp::GtU => format!("i32::from(({ls} as u32) > ({rs} as u32))"),
             }
         }
         Expr::Select {
@@ -392,9 +423,12 @@ fn render_python_expr(expr: &Expr, is_root: bool) -> String {
                 BinOp::Xor => wrap(format!("{ls} ^ {rs}")),
                 BinOp::Shl => wrap(format!("{ls} << ({rs} & 31)")),
                 BinOp::ShrS => wrap(format!("{ls} >> ({rs} & 31)")),
+                BinOp::ShrU => wrap(format!("({ls} & 0xffffffff) >> ({rs} & 31)")),
                 BinOp::Eq => format!("int({ls} == {rs})"),
                 BinOp::LtS => format!("int({ls} < {rs})"),
+                BinOp::LtU => format!("int(({ls} & 0xffffffff) < ({rs} & 0xffffffff))"),
                 BinOp::GtS => format!("int({ls} > {rs})"),
+                BinOp::GtU => format!("int(({ls} & 0xffffffff) > ({rs} & 0xffffffff))"),
             }
         }
         Expr::Select {
@@ -465,10 +499,10 @@ fn render_c_fn_expr(expr: &Expr, is_root: bool) -> String {
                 BinOp::Or => "|",
                 BinOp::Xor => "^",
                 BinOp::Shl => "<<",
-                BinOp::ShrS => ">>",
+                BinOp::ShrS | BinOp::ShrU => ">>",
                 BinOp::Eq => "==",
-                BinOp::LtS => "<",
-                BinOp::GtS => ">",
+                BinOp::LtS | BinOp::LtU => "<",
+                BinOp::GtS | BinOp::GtU => ">",
             };
             wrap(format!("{ls} {sym} {rs}"))
         }
@@ -488,14 +522,14 @@ fn render_c_fn_expr(expr: &Expr, is_root: bool) -> String {
                             render_c_fn_expr(y, false)
                         )
                     }
-                    Expr::Bin(BinOp::LtS, x, y) => {
+                    Expr::Bin(BinOp::LtS | BinOp::LtU, x, y) => {
                         format!(
                             "{} < {}",
                             render_c_fn_expr(x, false),
                             render_c_fn_expr(y, false)
                         )
                     }
-                    Expr::Bin(BinOp::GtS, x, y) => {
+                    Expr::Bin(BinOp::GtS | BinOp::GtU, x, y) => {
                         format!(
                             "{} > {}",
                             render_c_fn_expr(x, false),
@@ -733,8 +767,17 @@ impl ImpCtx {
                 Instr::I32And | Instr::I64And => Self::bin_s(stack, "&", "and")?,
                 Instr::I32Or | Instr::I64Or => Self::bin_s(stack, "|", "or")?,
                 Instr::I32Xor | Instr::I64Xor => Self::bin_s(stack, "^", "xor")?,
-                Instr::I32Shl => Self::bin_s(stack, "<<", "shl")?,
-                Instr::I32ShrS => Self::bin_s(stack, ">>", "shr_s")?,
+                Instr::I32Shl | Instr::I64Shl => Self::bin_s(stack, "<<", "shl")?,
+                Instr::I32ShrS | Instr::I64ShrS => Self::bin_s(stack, ">>", "shr_s")?,
+                Instr::I32ShrU | Instr::I64ShrU => Self::bin_s(stack, ">>", "shr_u")?,
+                Instr::F32Neg => {
+                    let a = Self::pop_s(stack, "f32_neg")?;
+                    stack.push(format!("(-{a})"));
+                }
+                Instr::F32Abs => {
+                    let a = Self::pop_s(stack, "f32_abs")?;
+                    stack.push(format!("abs({a})"));
+                }
                 Instr::I32Eq | Instr::I64Eq => {
                     let b = Self::pop_s(stack, "eq rhs")?;
                     let a = Self::pop_s(stack, "eq lhs")?;
@@ -752,7 +795,7 @@ impl ImpCtx {
                         _ => format!("({a} == 0 ? 1 : 0)"),
                     });
                 }
-                Instr::I32LtS | Instr::I64LtS => {
+                Instr::I32LtS | Instr::I32LtU | Instr::I64LtS | Instr::F32Lt => {
                     let b = Self::pop_s(stack, "lt rhs")?;
                     let a = Self::pop_s(stack, "lt lhs")?;
                     stack.push(match self.lang {
@@ -761,7 +804,7 @@ impl ImpCtx {
                         _ => format!("({a} < {b} ? 1 : 0)"),
                     });
                 }
-                Instr::I32GtS | Instr::F32Gt => {
+                Instr::I32GtS | Instr::I32GtU | Instr::F32Gt => {
                     let b = Self::pop_s(stack, "gt rhs")?;
                     let a = Self::pop_s(stack, "gt lhs")?;
                     stack.push(match self.lang {
@@ -862,6 +905,28 @@ impl ImpCtx {
                     self.emit(
                         indent,
                         format!("mem_store_f32(&mut mem, {full_addr}, {val}){semi}"),
+                    );
+                }
+                Instr::I32Load8U { offset } => {
+                    let addr = Self::pop_s(stack, "i32_load8_u")?;
+                    let full_addr = if *offset == 0 {
+                        addr
+                    } else {
+                        format!("({addr} + {offset})")
+                    };
+                    stack.push(format!("mem_load_u8(&mem, {full_addr})"));
+                }
+                Instr::I32Store8 { offset } => {
+                    let val = Self::pop_s(stack, "i32_store8 val")?;
+                    let addr = Self::pop_s(stack, "i32_store8 addr")?;
+                    let full_addr = if *offset == 0 {
+                        addr
+                    } else {
+                        format!("({addr} + {offset})")
+                    };
+                    self.emit(
+                        indent,
+                        format!("mem_store_u8(&mut mem, {full_addr}, {val}){semi}"),
                     );
                 }
                 Instr::CallImport { index } => {

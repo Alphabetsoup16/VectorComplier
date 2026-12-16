@@ -52,14 +52,20 @@ pub enum Instr {
     I32Shl,
     /// Arithmetic shift right on i32 (`val, shift` → `val >> (shift & 31)`).
     I32ShrS,
+    /// Logical (unsigned) shift right on i32 (`val, shift` → `(val as u32) >> (shift & 31)`).
+    I32ShrU,
     /// Equal (`i32,i32` → `i32`, Wasm `i32.eq`): result is 1 or 0.
     I32Eq,
     /// Equals zero (`i32` → `i32`, Wasm `i32.eqz`).
     I32Eqz,
     /// Signed less-than (`i32,i32` → `i32`, Wasm `i32.lt_s`).
     I32LtS,
+    /// Unsigned less-than (`i32,i32` → `i32`, Wasm `i32.lt_u`).
+    I32LtU,
     /// Signed greater-than (`i32,i32` → `i32`, Wasm `i32.gt_s`).
     I32GtS,
+    /// Unsigned greater-than (`i32,i32` → `i32`, Wasm `i32.gt_u`).
+    I32GtU,
     /// Select (`val1, val2, cond: i32` → `val1` if `cond != 0` else `val2`, Wasm `select`).
     Select,
     I32TruncF32S,
@@ -74,10 +80,19 @@ pub enum Instr {
     I64Xor,
     I64Eq,
     I64LtS,
+    I64Shl,
+    I64ShrS,
+    I64ShrU,
     I32Load {
         offset: u32,
     },
     I32Store {
+        offset: u32,
+    },
+    I32Load8U {
+        offset: u32,
+    },
+    I32Store8 {
         offset: u32,
     },
     F32Load {
@@ -90,8 +105,12 @@ pub enum Instr {
     F32Sub,
     F32Mul,
     F32Div,
+    F32Neg,
+    F32Abs,
     /// Float greater-than (`f32`,`f32` → `i32`, Wasm `f32.gt`).
     F32Gt,
+    /// Float less-than (`f32`,`f32` → `i32`, Wasm `f32.lt`).
+    F32Lt,
     F64Add,
     F64Sub,
     F64Mul,
