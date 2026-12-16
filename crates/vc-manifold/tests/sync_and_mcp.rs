@@ -466,6 +466,25 @@ fn manifold_mask_server_ndjson_valid_rollout() {
     assert_eq!(vocab["ok"], true);
     assert_eq!(vocab["vocab_size"], vc_ir::tokens::VOCAB_SIZE);
 
+    let vocab_imp = send_rpc(
+        &mut stdin,
+        &mut stdout,
+        json!({
+            "op": "vocab",
+            "mode": "i32_core",
+            "num_params": 2,
+            "imports": [{ "module": "std.bits", "name": "popcnt", "params": 1 }]
+        }),
+    );
+    assert_eq!(vocab_imp["ok"], true);
+    assert_eq!(vocab_imp["vocab_size"], vc_ir::tokens::VOCAB_SIZE + 1);
+    let imp_names = vocab_imp["vocab"].as_array().unwrap();
+    assert_eq!(imp_names.len(), vc_ir::tokens::VOCAB_SIZE + 1);
+    assert_eq!(
+        imp_names[vc_ir::tokens::VOCAB_SIZE],
+        "call_import:std.bits::popcnt"
+    );
+
     // Deterministic rollout picking the first allowed token step by step until Return
     let mut prefix: Vec<usize> = Vec::new();
     for _ in 0..16 {

@@ -1237,24 +1237,29 @@ impl ManifoldEngine {
                 };
                 r.invoke_i32(m, n, cargs)
             };
-            if let Ok(eq) = check_equivalence_with_host(
+            let eq = check_equivalence_with_host(
                 &orig_mod,
                 &rep.module,
                 solver,
                 reg_opt.as_ref().map(|_| &host_cb as _),
-            ) {
-                if !eq.equivalent {
-                    return Err(OpError::new(
-                        format!(
-                            "formal proof rejected optimization: counterexample {:?}",
-                            eq.counterexample
-                        ),
-                        "Check rewrite soundness.",
-                    ));
-                }
-                formal_equivalent = Some(eq.equivalent);
-                proven_formal = Some(eq.proven_formal);
+            )
+            .map_err(|e| {
+                OpError::new(
+                    format!("formal proof check failed: {e:#}"),
+                    "Ensure `solver` binary (`z3` / `bitwuzla`) is available or pass `prove: false` / `solver: \"fuzz\"`.",
+                )
+            })?;
+            if !eq.equivalent {
+                return Err(OpError::new(
+                    format!(
+                        "formal proof rejected optimization: counterexample {:?}",
+                        eq.counterexample
+                    ),
+                    "Check rewrite soundness.",
+                ));
             }
+            formal_equivalent = Some(eq.equivalent);
+            proven_formal = Some(eq.proven_formal);
         }
 
         if let Some(p) = args.get("output_vcir").and_then(Value::as_str) {
@@ -1375,6 +1380,35 @@ fn default_i32_str() -> String {
     "i32".to_string()
 }
 
+fn parse_mask_imports(args: &serde_json::Map<String, Value>) -> Result<Vec<ImportDecl>, OpError> {
+    match args.get("imports") {
+        Some(v) => {
+            let parsed: Vec<MaskImportInput> = serde_json::from_value(v.clone()).map_err(|e| {
+                OpError::new(
+                    format!("invalid `imports`: {e}"),
+                    "Pass imports as `[{\"module\":\"std.bits\",\"name\":\"popcnt\",\"params\":1}]`.",
+                )
+            })?;
+            Ok(parsed
+                .into_iter()
+                .map(|i| ImportDecl {
+                    module: i.module,
+                    name: i.name,
+                    sig: FuncSig {
+                        params: vec![ValType::I32; i.params],
+                        results: vec![if i.result == "i64" {
+                            ValType::I64
+                        } else {
+                            ValType::I32
+                        }],
+                    },
+                })
+                .collect())
+        }
+        None => Ok(Vec::new()),
+    }
+}
+
 fn evaluate_mask_request(args: &serde_json::Map<String, Value>) -> Result<Value, OpError> {
     let mode = args
         .get("mode")
@@ -1405,32 +1439,7 @@ fn evaluate_mask_request(args: &serde_json::Map<String, Value>) -> Result<Value,
         })
         .unwrap_or_default();
 
-    let imports_val: Vec<ImportDecl> = match args.get("imports") {
-        Some(v) => {
-            let parsed: Vec<MaskImportInput> = serde_json::from_value(v.clone()).map_err(|e| {
-                OpError::new(
-                    format!("invalid `imports`: {e}"),
-                    "Pass imports as `[{\"module\":\"std.bits\",\"name\":\"popcnt\",\"params\":1}]`.",
-                )
-            })?;
-            parsed
-                .into_iter()
-                .map(|i| ImportDecl {
-                    module: i.module,
-                    name: i.name,
-                    sig: FuncSig {
-                        params: vec![ValType::I32; i.params],
-                        results: vec![if i.result == "i64" {
-                            ValType::I64
-                        } else {
-                            ValType::I32
-                        }],
-                    },
-                })
-                .collect()
-        }
-        None => Vec::new(),
-    };
+    let imports_val = parse_mask_imports(args)?;
 
     match mode {
         "i32_core" => {
@@ -1575,6 +1584,15 @@ pub fn run_mask_server_stdio() -> anyhow::Result<()> {
                             .and_then(Value::as_str)
                             .unwrap_or("i32_core")
                             .to_string();
+                        let imports_val = match parse_mask_imports(&obj) {
+                            Ok(v) => v,
+                            Err(e) => {
+                                let err_resp = json!({ "ok": false, "error": e.format_agent() });
+                                writeln!(out, "{err_resp}")?;
+                                out.flush()?;
+                                continue;
+                            }
+                        };
                         match evaluate_mask_request(&obj) {
                             Ok(res) => {
                                 let names: Vec<String> = if mode == "typed_wasm" {
@@ -1599,7 +1617,7 @@ pub fn run_mask_server_stdio() -> anyhow::Result<()> {
                                             .and_then(Value::as_bool)
                                             .unwrap_or(false)
                                             .then_some(1),
-                                        imports: Vec::new(),
+                                        imports: imports_val,
                                         max_tokens: obj
                                             .get("max_body_tokens")
                                             .and_then(Value::as_u64)
@@ -1615,7 +1633,15 @@ pub fn run_mask_server_stdio() -> anyhow::Result<()> {
                                         .map(|s| s.vocab().iter().map(|t| t.name()).collect())
                                         .unwrap_or_default()
                                 } else {
-                                    VOCAB_NAMES.iter().map(|s| (*s).to_string()).collect()
+                                    let mut names: Vec<String> =
+                                        VOCAB_NAMES.iter().map(|s| (*s).to_string()).collect();
+                                    for imp in &imports_val {
+                                        names.push(format!(
+                                            "call_import:{}::{}",
+                                            imp.module, imp.name
+                                        ));
+                                    }
+                                    names
                                 };
                                 json!({
                                     "ok": true,

@@ -161,8 +161,7 @@ pub fn get_prompt(name: &str, args: Option<&serde_json::Map<String, Value>>) -> 
             let ir_json = get_str("ir_json");
             let text = format!(
                 "Optimize and formally prove equivalence for:\n{ir_json}\n\
-                 1. Call `manifold_optimize` with the IR (`decompile=\"rust\"`).\n\
-                 2. Call `manifold_prove_equiv` comparing the original IR (`spec_ir`) against the optimized IR (`cand_ir`) with `solver=\"auto\"`."
+                 1. Call `manifold_superopt` (supports `.wasm`, `ir_path`, or inline `ir`) — or `manifold_optimize` + `manifold_prove_equiv` (`solver=\"auto\"`)."
             );
             Ok(json!({
                 "description": "E-graph superoptimization + formal SMT equivalence proof",

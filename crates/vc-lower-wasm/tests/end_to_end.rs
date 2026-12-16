@@ -237,3 +237,47 @@ fn lift_scalar_branchy_wasm_roundtrip() {
         );
     }
 }
+
+#[test]
+fn lift_ignores_dead_instructions_after_top_level_return() {
+    use wasm_encoder::{
+        CodeSection, ExportKind, ExportSection, Function, FunctionSection, Instruction, Module,
+        TypeSection, ValType,
+    };
+    let mut wasm = Module::new();
+    let mut types = TypeSection::new();
+    types.ty().function([], [ValType::I32]);
+    wasm.section(&types);
+    let mut funcs = FunctionSection::new();
+    funcs.function(0);
+    wasm.section(&funcs);
+    let mut exports = ExportSection::new();
+    exports.export("run", ExportKind::Func, 0);
+    wasm.section(&exports);
+    let mut code = CodeSection::new();
+    let mut f = Function::new([]);
+    f.instruction(&Instruction::I32Const(42));
+    f.instruction(&Instruction::Return);
+    f.instruction(&Instruction::I32Const(99));
+    f.instruction(&Instruction::Drop);
+    f.instruction(&Instruction::End);
+    code.function(&f);
+    wasm.section(&code);
+
+    let bytes = wasm.finish();
+    let lifted = vc_lower_wasm::lift_wasm_function(&bytes, Some("run"))
+        .expect("lift wasm with dead trailing instrs");
+    vc_ir::validate_module(&lifted).expect("lifted module validates");
+    let relowered = vc_lower_wasm::lower_module(&lifted).expect("re-lower");
+    let got = vc_verify::invoke_i32_return(
+        &relowered,
+        "run",
+        &[],
+        vc_verify::Limits {
+            fuel: 10_000,
+            max_wall_ms: None,
+        },
+    )
+    .expect("invoke");
+    assert_eq!(got, 42);
+}

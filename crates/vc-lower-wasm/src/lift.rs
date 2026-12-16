@@ -256,22 +256,14 @@ pub fn lift_wasm_function(wasm: &[u8], export: Option<&str>) -> Result<Module> {
             Operator::I64Eq => push_instr(&mut frames, &mut root, Instr::I64Eq),
             Operator::I64LtS => push_instr(&mut frames, &mut root, Instr::I64LtS),
             Operator::I32Load { memarg } => {
-                push_instr(
-                    &mut frames,
-                    &mut root,
-                    Instr::I32Load {
-                        offset: memarg.offset as u32,
-                    },
-                );
+                let offset = u32::try_from(memarg.offset)
+                    .context("i32.load memory offset exceeds u32::MAX")?;
+                push_instr(&mut frames, &mut root, Instr::I32Load { offset });
             }
             Operator::I32Store { memarg } => {
-                push_instr(
-                    &mut frames,
-                    &mut root,
-                    Instr::I32Store {
-                        offset: memarg.offset as u32,
-                    },
-                );
+                let offset = u32::try_from(memarg.offset)
+                    .context("i32.store memory offset exceeds u32::MAX")?;
+                push_instr(&mut frames, &mut root, Instr::I32Store { offset });
             }
             Operator::F32Add => push_instr(&mut frames, &mut root, Instr::F32Add),
             Operator::F32Sub => push_instr(&mut frames, &mut root, Instr::F32Sub),
@@ -360,7 +352,8 @@ pub fn lift_wasm_function(wasm: &[u8], export: Option<&str>) -> Result<Module> {
                     frames.is_empty(),
                     "`return` inside nested Wasm control frame"
                 );
-                // Handled uniformly at function end; stop duplicate trailing return if followed immediately by End.
+                push_instr(&mut frames, &mut root, Instr::Return);
+                break;
             }
             Operator::End => {
                 if let Some(frame) = frames.pop() {
