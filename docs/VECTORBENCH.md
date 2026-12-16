@@ -49,21 +49,34 @@ From [`benchmarks/results/vectorbench_v1_results.json`](../benchmarks/results/ve
 
 ### Held-Out Unseen Functions (150 Tasks)
 
-On 150 behavioral functions completely held out from training (`split == "test"`):
+On 150 behavioral functions completely held out from training (`split == "test"`, Phase 2 `SpecEncoderV2` + `decoder_v1`):
 
-- **Greedy `SpecEncoder → Decoder`:** `validate_rate = 1.000`, `execute_rate = 0.3137` (**6 / 150** exact)
-- **CEM Latent Search:** `validate_rate = 1.000`, `execute_rate = 0.7550` (**62 / 150** exact unseen programs)
+- **Greedy `SpecEncoderV2 → Decoder`:** `validate_rate = 1.000`, `execute_rate = 0.6842` (**50 / 150** exact; up from `6 / 150` in v1)
+- **CEM Latent Search:** `validate_rate = 1.000`, `execute_rate = 0.9858` (**140 / 150** exact unseen programs; up from `62 / 150` in v1)
 
 ---
 
-## VectorBench v2 & Anti-Spec-Gaming Results (`phase1_results.json`)
+## VectorBench v2 & Phase 2 Ablations (`phase1_results.json`, `phase2_results.json`)
 
-From [`benchmarks/results/phase1_results.json`](../benchmarks/results/phase1_results.json) (16 tasks, 64 hidden holdout cases per task, Z3 5.5.0 formal prover):
+From [`benchmarks/results/phase1_results.json`](../benchmarks/results/phase1_results.json) (16 tasks, 64 hidden holdout cases per task, Z3 5.5.0 formal prover) and [`benchmarks/results/phase2_results.json`](../benchmarks/results/phase2_results.json):
 
 | Method | Public Solved | 64-Case Holdout Solved | Mean Holdout Rate | Formally Equivalent (Z3) | Median Latency |
 |---|---:|---:|---:|---:|---:|
-| Naive CEM (public cases only) | 11 / 16 | 4 / 16 | 60.25% | 4 / 16 | 96.6 ms |
-| **Neural CEGIS + Rust `egg` E-Graph** | 10 / 16 | **10 / 16** | **78.22%** | **10 / 16** | 296.7 ms |
+| Naive CEM (public cases only) | 13 / 16 | 6 / 16 | 70.70% | 6 / 16 | 34.5 ms |
+| **Neural CEGIS + Rust `egg` E-Graph** | 11 / 16 | **11 / 16** | **85.55%** | **11 / 16** | 135.0 ms |
+
+### Phase 2 Ablations (150 Held-Out Unseen Functions)
+
+| Decoding / Search Strategy | `execute_rate` | Exact Solved | Mean Oracle Evals |
+|---|---:|---:|---:|
+| Baseline v1 (`SpecEncoder` DeepSets, Greedy) | 31.37% | 6 / 150 | 1 |
+| **Phase 2 `SpecEncoderV2` Set-Transformer (Greedy)** | **68.42%** | **50 / 150** | 1 |
+| Naive Masked Sampling (`N=32`, no CEM) | 89.58% | 108 / 150 | <= 32 |
+| **SMC Particle Decoding (`N=32`, no CEM)** | **89.50%** | **109 / 150** | <= 32 |
+| **Hybrid LPN Gradient Warm-Start ($E_\phi$) + SMC + CEM** | **96.13%** | **132 / 150** | **47.8** |
+| **`SpecEncoderV2 → CEM` Latent Search** | **98.58%** | **140 / 150** | 81.4 |
+
+Zero-Python pure-Rust `vectorc synth --ref-ir ... --decompile rust` solved and Z3-proved **5 / 5** core benchmarks (`add_i32` 996.9 ms, `sub_i32` 478.7 ms, `mul_i32` 233.8 ms, `neg_i32` 265.0 ms, `relu_i32` 250.6 ms).
 
 Highlights where CEGIS defeated public spec gaming and discovered canonical Wasm:
 - `add_i32`: Naive CEM gamed 3 public cases with `a + (b & 3)` (**18.75%** holdout); CEGIS resolved 2 Z3 counterexamples + `egg` compressed `9 → 4` tokens (`a + b`, **100% holdout, Z3-proven**).

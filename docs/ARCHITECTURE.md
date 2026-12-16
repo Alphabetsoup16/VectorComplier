@@ -34,13 +34,13 @@ flowchart BT
 
 | Crate | Responsibility | Key Types / Entrypoints |
 |---|---|---|
-| **`vc-ir`** | Semantic contract: Program IR v2 AST, JSON parser, stack validator, `VCIR_*` diagnostics, discrete token codec & `StackMaskState` | `Module`, `validate_module`, `tokens::StackMaskState` |
+| **`vc-ir`** | Semantic contract: Program IR v2 AST, validator, lazy decompiler (`expr`/`rust`/`python`/`c`), `StackMaskState` | `Module`, `validate_module`, `decompile_module`, `tokens::StackMaskState` |
 | **`vc-lower-wasm`** | Deterministic, import-free lowering from validated `Module` to Wasm MVP bytes (`wasm-encoder`) | `lower_module` |
 | **`vc-verify`** | Sandboxed Wasmtime runtime: static `WasmPolicy`, fuel metering, cooperative epoch wall-clock watchdog | `CompiledModule`, `InvokeSession`, `WasmPolicy`, `Limits` |
-| **`vc-bridge`** | Latent decoder trait + zero-dependency `.safetensors` parser + KV-cached stack-masked Transformer (`#![forbid(unsafe_code)]`) | `LatentDecoder`, `SafeTensors`, `SafetensorsLatentDecoder` |
+| **`vc-bridge`** | Latent trait, `.safetensors` parser, `SafetensorsSpecEncoder` (v1/v2), KV-cached greedy & SMC Transformer | `LatentDecoder`, `SafetensorsSpecEncoder`, `SafetensorsLatentDecoder` |
 | **`vc-refine`** | `egg` equality saturation (`egraph`, `canonicalize_module`, `canonicalize_tokens`) + heuristic random IR mutation (`vectorc synthesize`) | `canonicalize_module`, `ProgramRefiner`, `RandomIrRefiner`, `Spec` |
 | **`vc-smt`** | Zero-FFI `QF_BV` SMT-LIB2 lowering, Z3/Bitwuzla drivers, and exact `i32` differential fuzzer for equivalence & counterexamples | `check_equivalence`, `equivalence_query_smtlib`, `EquivReport`, `SolverBackend` |
-| **`vc-cli`** | Unified `vectorc` binary: `decode-z`, `compile`, `optimize`, `equiv`, `eval`, `check`, `validate`, `fix`, `agent-repair`, `run`, `serve-oracle` | `oracle::run_serve_oracle`, `repair::run_agent_repair` |
+| **`vc-cli`** | Unified `vectorc` binary: `synth`, `decompile`, `decode-z`, `compile`, `optimize`, `equiv`, `eval`, `check`, `run`, `serve-oracle` | `synth::run_synth`, `oracle::run_serve_oracle` |
 
 ---
 
