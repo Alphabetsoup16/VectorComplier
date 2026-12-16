@@ -1,0 +1,231 @@
+{
+  "rust_perf": {
+    "serve_oracle": {
+      "compiles": 2000,
+      "invokes": 32000,
+      "elapsed_sec": 0.363,
+      "compiles_per_sec": 5506.9,
+      "invokes_per_sec": 88110.8
+    },
+    "egraph_batch": {
+      "programs": 200,
+      "elapsed_sec": 0.204,
+      "programs_per_sec": 980.5
+    },
+    "manifold_mcp": {
+      "cached_synth_median_ms": 20.91,
+      "run_median_ms": 0.24,
+      "loop_superopt_orig_instrs": 22,
+      "loop_superopt_opt_instrs": 22,
+      "loop_decompile_has_loop": true
+    },
+    "mask_server": {
+      "queries": 400,
+      "elapsed_sec": 0.01,
+      "queries_per_sec": 38977.5
+    }
+  },
+  "qwen4_compact_vs_verbose": {
+    "model": "local/qwen4-nvfp4",
+    "tasks": [
+      {
+        "id": "ab_01_i32_bitwise",
+        "verbose": {
+          "ok": true,
+          "completion_tokens": 911,
+          "latency_sec": 4.68,
+          "run_ok": true,
+          "superopt_ok": true,
+          "orig_instrs": 8,
+          "opt_instrs": 8,
+          "decompile_ok": true,
+          "formal_or_runtime_equiv": true
+        },
+        "compact": {
+          "ok": true,
+          "ir_token_count": 8,
+          "completion_tokens": 297,
+          "latency_sec": 2.01,
+          "run_ok": true,
+          "superopt_ok": true,
+          "orig_instrs": 8,
+          "opt_instrs": 8,
+          "decompile_ok": true,
+          "formal_or_runtime_equiv": true
+        },
+        "token_reduction_ratio": 3.07
+      },
+      {
+        "id": "ab_02_imported_popcnt",
+        "verbose": {
+          "ok": true,
+          "completion_tokens": 831,
+          "latency_sec": 4.33,
+          "run_ok": true,
+          "superopt_ok": true,
+          "orig_instrs": 5,
+          "opt_instrs": 5,
+          "decompile_ok": true,
+          "formal_or_runtime_equiv": true
+        },
+        "compact": {
+          "ok": true,
+          "ir_token_count": 5,
+          "completion_tokens": 154,
+          "latency_sec": 0.93,
+          "run_ok": true,
+          "superopt_ok": true,
+          "orig_instrs": 5,
+          "opt_instrs": 5,
+          "decompile_ok": true,
+          "formal_or_runtime_equiv": true
+        },
+        "token_reduction_ratio": 5.4
+      },
+      {
+        "id": "ab_03_i64_wrap_mul",
+        "verbose": {
+          "ok": true,
+          "completion_tokens": 503,
+          "latency_sec": 2.65,
+          "run_ok": true,
+          "superopt_ok": true,
+          "orig_instrs": 6,
+          "opt_instrs": 6,
+          "decompile_ok": true,
+          "formal_or_runtime_equiv": true
+        },
+        "compact": {
+          "ok": true,
+          "ir_token_count": 6,
+          "completion_tokens": 63,
+          "latency_sec": 0.42,
+          "run_ok": true,
+          "superopt_ok": true,
+          "orig_instrs": 6,
+          "opt_instrs": 6,
+          "decompile_ok": true,
+          "formal_or_runtime_equiv": true
+        },
+        "token_reduction_ratio": 7.98
+      },
+      {
+        "id": "ab_04_memory_loop",
+        "verbose": {
+          "ok": false,
+          "error": "the JSON object must be str, bytes or bytearray, not NoneType"
+        },
+        "compact": {
+          "ok": true,
+          "ir_token_count": 23,
+          "completion_tokens": 593,
+          "latency_sec": 2.91,
+          "run_ok": true,
+          "superopt_ok": true,
+          "orig_instrs": 22,
+          "opt_instrs": 22,
+          "decompile_ok": true,
+          "formal_or_runtime_equiv": true
+        }
+      }
+    ],
+    "qwen_stopped_cleanly": true,
+    "elapsed_sec": 33.82
+  },
+  "exedec_v2": {
+    "total_tasks": 6,
+    "greedy_direct_solved": 0,
+    "exedec_solved": 3,
+    "tasks": [
+      {
+        "id": "exedec_01_sum_xor_mask",
+        "greedy_solved": false,
+        "exedec_solved": true,
+        "strategy": "exedec_neural_continuation",
+        "subgoals_used": 2,
+        "cegis_rounds": 1,
+        "composed_len": 6,
+        "formal_equivalent": true,
+        "decoded_names": [
+          "local_get_1",
+          "local_get_0",
+          "i32_or",
+          "local_get_2",
+          "i32_mul",
+          "return"
+        ]
+      },
+      {
+        "id": "exedec_02_abs_diff_add",
+        "greedy_solved": false,
+        "exedec_solved": false,
+        "strategy": "unsolved",
+        "subgoals_used": 0,
+        "formal_equivalent": false
+      },
+      {
+        "id": "exedec_03_shift_xor_mask4",
+        "greedy_solved": false,
+        "exedec_solved": true,
+        "strategy": "exedec_trace_cegis",
+        "subgoals_used": 2,
+        "cegis_rounds": 1,
+        "composed_len": 10,
+        "formal_equivalent": true,
+        "decoded_names": [
+          "local_get_0",
+          "i32_const_4",
+          "i32_mul",
+          "local_get_1",
+          "i32_xor",
+          "local_get_0",
+          "i32_const_3",
+          "i32_and",
+          "i32_add",
+          "return"
+        ]
+      },
+      {
+        "id": "exedec_04_bilinear_mix",
+        "greedy_solved": false,
+        "exedec_solved": false,
+        "strategy": "unsolved",
+        "subgoals_used": 0,
+        "formal_equivalent": false
+      },
+      {
+        "id": "exedec_05_select_scaled",
+        "greedy_solved": false,
+        "exedec_solved": false,
+        "strategy": "unsolved",
+        "subgoals_used": 0,
+        "formal_equivalent": false
+      },
+      {
+        "id": "exedec_06_poly_chain",
+        "greedy_solved": false,
+        "exedec_solved": true,
+        "strategy": "exedec_trace_cegis",
+        "subgoals_used": 2,
+        "cegis_rounds": 1,
+        "composed_len": 12,
+        "formal_equivalent": true,
+        "decoded_names": [
+          "local_get_1",
+          "local_get_1",
+          "i32_mul",
+          "local_get_1",
+          "i32_sub",
+          "local_get_0",
+          "local_get_0",
+          "i32_const_-1",
+          "i32_xor",
+          "i32_mul",
+          "i32_sub",
+          "return"
+        ]
+      }
+    ],
+    "elapsed_sec": 22.063
+  }
+}

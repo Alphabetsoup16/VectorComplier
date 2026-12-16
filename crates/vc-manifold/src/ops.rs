@@ -8,6 +8,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -24,7 +25,9 @@ use vc_link::{
 use vc_lower_wasm::{lift_wasm_function, lower_module};
 use vc_refine::{canonicalize_module, EGraphConfig};
 use vc_smt::{check_equivalence_with_host, equivalence_query_smtlib, CompiledI32Ir, SolverBackend};
-use vc_verify::{CompileLimits, CompiledModule, HostRegistry, Limits, WasmPolicy, MAX_WASM_BYTES};
+use vc_verify::{
+    CompileLimits, CompiledModule, HostRegistry, Limits, WasmPolicy, WasmScalar, MAX_WASM_BYTES,
+};
 
 const MAX_READ_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -81,6 +84,9 @@ struct CasePair {
 pub struct ManifoldEngine {
     weights_path: Option<PathBuf>,
     encoder_path: Option<PathBuf>,
+    decoder_cache: OnceLock<std::result::Result<SafetensorsLatentDecoder, OpError>>,
+    encoder_cache: OnceLock<Option<SafetensorsSpecEncoder>>,
+    builtin_table_cache: OnceLock<LatentSymbolTable>,
 }
 
 impl ManifoldEngine {
@@ -98,6 +104,9 @@ impl ManifoldEngine {
         Self {
             weights_path,
             encoder_path,
+            decoder_cache: OnceLock::new(),
+            encoder_cache: OnceLock::new(),
+            builtin_table_cache: OnceLock::new(),
         }
     }
 
@@ -125,25 +134,45 @@ impl ManifoldEngine {
         }
     }
 
-    fn load_decoder(&self) -> Result<SafetensorsLatentDecoder, OpError> {
-        let p = self.weights_path.as_ref().ok_or_else(|| {
-            OpError::new(
-                "decoder checkpoint `models/decoder_v1.safetensors` not found",
-                "Pass `--weights <path>` or set `MANIFOLD_WEIGHTS=/path/to/decoder_v1.safetensors`.",
-            )
-        })?;
-        SafetensorsLatentDecoder::from_file(p).map_err(|e| {
-            OpError::new(
-                format!("failed to load decoder weights `{}`: {e:#}", p.display()),
-                "Verify `--weights` / `MANIFOLD_WEIGHTS` points to a valid Safetensors decoder checkpoint.",
-            )
-        })
+    fn load_decoder(&self) -> Result<&SafetensorsLatentDecoder, OpError> {
+        self.decoder_cache
+            .get_or_init(|| {
+                let p = self.weights_path.as_ref().ok_or_else(|| {
+                    OpError::new(
+                        "decoder checkpoint `models/decoder_v1.safetensors` not found",
+                        "Pass `--weights <path>` or set `MANIFOLD_WEIGHTS=/path/to/decoder_v1.safetensors`.",
+                    )
+                })?;
+                SafetensorsLatentDecoder::from_file(p).map_err(|e| {
+                    OpError::new(
+                        format!("failed to load decoder weights `{}`: {e:#}", p.display()),
+                        "Verify `--weights` / `MANIFOLD_WEIGHTS` points to a valid Safetensors decoder checkpoint.",
+                    )
+                })
+            })
+            .as_ref()
+            .map_err(Clone::clone)
     }
 
-    fn load_encoder(&self) -> Option<SafetensorsSpecEncoder> {
-        self.encoder_path
+    fn load_encoder(&self) -> Option<&SafetensorsSpecEncoder> {
+        self.encoder_cache
+            .get_or_init(|| {
+                self.encoder_path
+                    .as_ref()
+                    .and_then(|p| SafetensorsSpecEncoder::from_file(p).ok())
+            })
             .as_ref()
-            .and_then(|p| SafetensorsSpecEncoder::from_file(p).ok())
+    }
+
+    fn cached_builtin_table(&self) -> Option<&LatentSymbolTable> {
+        if self.builtin_table_cache.get().is_some() {
+            return self.builtin_table_cache.get();
+        }
+        let mut table = LatentSymbolTable::new();
+        if index_builtin_packs(&mut table, self.load_encoder()).is_ok() {
+            let _ = self.builtin_table_cache.set(table);
+        }
+        self.builtin_table_cache.get()
     }
 
     fn op_synth(&self, args: &serde_json::Map<String, Value>) -> Result<OpOutcome, OpError> {
@@ -187,8 +216,14 @@ impl ManifoldEngine {
         let spec_encoder = self.load_encoder();
         let link_ctx = if link_builtin || link_table.is_some() {
             Some(
-                load_link_context(link_table.map(Path::new), link_builtin, spec_encoder.as_ref(), fuel)
-                    .map_err(|e| OpError::new(format!("failed to load link context: {e:#}"), "Verify `link_table` points to a valid `.vlst.json` symbol table or use `link_builtin: true`."))?,
+                load_link_context_cached(
+                    link_table.map(Path::new),
+                    link_builtin,
+                    spec_encoder,
+                    self.cached_builtin_table(),
+                    fuel,
+                )
+                .map_err(|e| OpError::new(format!("failed to load link context: {e:#}"), "Verify `link_table` points to a valid `.vlst.json` symbol table or use `link_builtin: true`."))?,
             )
         } else {
             None
@@ -199,7 +234,7 @@ impl ManifoldEngine {
         let mut cegis_rounds = 0usize;
         let mut counterexamples = Vec::new();
         let mut seen_args: HashSet<Vec<i32>> = cases.iter().map(|c| c.args.clone()).collect();
-        let z_public = spec_encoder.as_ref().and_then(|enc| {
+        let z_public = spec_encoder.and_then(|enc| {
             let pairs: Vec<(&[i32], i32)> = cases
                 .iter()
                 .map(|c| (c.args.as_slice(), c.expect_i32))
@@ -271,8 +306,8 @@ impl ManifoldEngine {
                     if let Ok(linked) = synthesize_linked(
                         sym_table,
                         host_reg,
-                        Some(&decoder),
-                        spec_encoder.as_ref(),
+                        Some(decoder),
+                        spec_encoder,
                         &case_pairs,
                         &lcfg,
                     ) {
@@ -287,7 +322,7 @@ impl ManifoldEngine {
 
             if !solved_via_link {
                 let (toks, best_z, used, solved) = cem_search(
-                    &decoder,
+                    decoder,
                     num_params,
                     &cases,
                     round_init.as_deref(),
@@ -623,17 +658,66 @@ impl ManifoldEngine {
     }
 
     fn op_run(&self, args: &serde_json::Map<String, Value>) -> Result<OpOutcome, OpError> {
-        let arg_vals: Vec<i32> = args
-            .get("args")
-            .and_then(Value::as_array)
-            .ok_or_else(|| OpError::new("missing required `args` array", "Provide `args` as an array of i32 integers matching the function arity, e.g. `[40, 2]`."))?
-            .iter()
-            .map(|v| {
-                v.as_i64()
-                    .and_then(|n| i32::try_from(n).ok())
-                    .ok_or_else(|| OpError::new(format!("invalid i32 argument `{v}`"), "All entries in `args` must fit in signed 32-bit integer range."))
-            })
-            .collect::<Result<Vec<i32>, OpError>>()?;
+        let typed_args: Option<Vec<WasmScalar>> = match args.get("typed_args") {
+            Some(v) => {
+                let arr = v.as_array().ok_or_else(|| {
+                    OpError::new(
+                        "`typed_args` must be an array",
+                        "Pass `[{\"type\":\"i64\",\"value\":123}]`.",
+                    )
+                })?;
+                let mut out = Vec::with_capacity(arr.len());
+                for item in arr {
+                    let ty = item.get("type").and_then(Value::as_str).unwrap_or("i32");
+                    let val = item.get("value").ok_or_else(|| {
+                        OpError::new("`typed_args` element missing `value`", "Include `value`.")
+                    })?;
+                    let scalar =
+                        match ty {
+                            "i32" => WasmScalar::I32(
+                                val.as_i64()
+                                    .and_then(|n| i32::try_from(n).ok())
+                                    .ok_or_else(|| {
+                                        OpError::new("invalid i32 typed arg", "Use i32.")
+                                    })?,
+                            ),
+                            "i64" => WasmScalar::I64(val.as_i64().ok_or_else(|| {
+                                OpError::new("invalid i64 typed arg", "Use i64.")
+                            })?),
+                            "f32" => WasmScalar::F32(val.as_f64().map(|f| f as f32).ok_or_else(
+                                || OpError::new("invalid f32 typed arg", "Use number."),
+                            )?),
+                            "f64" => WasmScalar::F64(val.as_f64().ok_or_else(|| {
+                                OpError::new("invalid f64 typed arg", "Use number.")
+                            })?),
+                            other => {
+                                return Err(OpError::new(
+                                    format!("unsupported scalar type `{other}`"),
+                                    "Use `i32`, `i64`, `f32`, or `f64`.",
+                                ));
+                            }
+                        };
+                    out.push(scalar);
+                }
+                Some(out)
+            }
+            None => None,
+        };
+
+        let arg_vals: Vec<i32> = if typed_args.is_some() {
+            Vec::new()
+        } else {
+            args.get("args")
+                .and_then(Value::as_array)
+                .ok_or_else(|| OpError::new("missing required `args` (or `typed_args`) array", "Provide `args` as an array of i32 integers matching the function arity, e.g. `[40, 2]`."))?
+                .iter()
+                .map(|v| {
+                    v.as_i64()
+                        .and_then(|n| i32::try_from(n).ok())
+                        .ok_or_else(|| OpError::new(format!("invalid i32 argument `{v}`"), "All entries in `args` must fit in signed 32-bit integer range."))
+                })
+                .collect::<Result<Vec<i32>, OpError>>()?
+        };
 
         let export = args.get("export").and_then(Value::as_str).unwrap_or("run");
         let fuel = args
@@ -728,7 +812,26 @@ impl ManifoldEngine {
             )
         })?;
 
-        let (got, fuel_used, memory_out_hex) = if let Some(ref mem_in) = init_mem {
+        let (got_scalar, fuel_used, memory_out_hex) = if let Some(ref sargs) = typed_args {
+            if init_mem.is_some() {
+                return Err(OpError::new(
+                    "`typed_args` cannot be combined with `memory_hex` yet",
+                    "Use `args` with `memory_hex`.",
+                ));
+            }
+            let val = if let Some(ref reg) = reg_opt {
+                compiled.invoke_scalar_return_with_host(export, sargs, limits, reg)
+            } else {
+                compiled.invoke_scalar_return(export, sargs, limits)
+            }
+            .map_err(|e| {
+                OpError::new(
+                    format!("typed Wasm execution failed: {e:#}"),
+                    "Check `typed_args` types matching function signature.",
+                )
+            })?;
+            (val, None, None)
+        } else if let Some(ref mem_in) = init_mem {
             let (val, mem_out) = compiled
                 .invoke_i32_with_memory(export, &arg_vals, mem_in, limits, reg_opt.as_ref())
                 .map_err(|e| {
@@ -738,7 +841,11 @@ impl ManifoldEngine {
                     )
                 })?;
             let out_len = mem_in.len().max(64).min(mem_out.len());
-            (val, None, Some(encode_hex_bytes(&mem_out[..out_len])))
+            (
+                WasmScalar::I32(val),
+                None,
+                Some(encode_hex_bytes(&mem_out[..out_len])),
+            )
         } else {
             let (val, used) = compiled
                 .invoke_i32_return_with_fuel_used(export, &arg_vals, limits, reg_opt.as_ref())
@@ -748,7 +855,7 @@ impl ManifoldEngine {
                         "Check `export` name, `args` arity, or increase `fuel`.",
                     )
                 })?;
-            (val, Some(used), None)
+            (WasmScalar::I32(val), Some(used), None)
         };
 
         let trace_val = if want_trace {
@@ -778,24 +885,42 @@ impl ManifoldEngine {
             None
         };
 
-        let matched_expect = expect.map(|e| got == e);
+        let got_i32 = match got_scalar {
+            WasmScalar::I32(v) => Some(v),
+            _ => None,
+        };
+        let scalar_json = match got_scalar {
+            WasmScalar::I32(v) => json!({"type": "i32", "value": v}),
+            WasmScalar::I64(v) => json!({"type": "i64", "value": v}),
+            WasmScalar::F32(v) => json!({"type": "f32", "value": v}),
+            WasmScalar::F64(v) => json!({"type": "f64", "value": v}),
+        };
+        let scalar_display = match got_scalar {
+            WasmScalar::I32(v) => v.to_string(),
+            WasmScalar::I64(v) => format!("{v}i64"),
+            WasmScalar::F32(v) => format!("{v}"),
+            WasmScalar::F64(v) => format!("{v}"),
+        };
+
+        let matched_expect = expect.and_then(|e| got_i32.map(|g| g == e));
         if matched_expect == Some(false) {
             return Err(OpError::new(
-                format!("execution returned {got}, expected {}", expect.unwrap()),
+                format!("execution returned {scalar_display}, expected {}", expect.unwrap()),
                 "Inspect inputs or use `manifold_prove_equiv` / `manifold_synth` to diagnose mismatch.",
             ));
         }
 
         Ok(OpOutcome {
             summary: format!(
-                "{got}{}",
+                "{scalar_display}{}",
                 fuel_used
                     .map(|u| format!(" (fuel={u})"))
                     .unwrap_or_default()
             ),
             structured: json!({
                 "ok": true,
-                "result_i32": got,
+                "result_i32": got_i32,
+                "result_scalar": scalar_json,
                 "matched_expect": matched_expect,
                 "wasm_bytes": wasm_bytes.len(),
                 "fuel_used": fuel_used,
@@ -816,10 +941,16 @@ impl ManifoldEngine {
 
         match action {
             "list_builtin" => {
-                let mut table = LatentSymbolTable::new();
-                let n = index_builtin_packs(&mut table, None).map_err(|e| {
-                    OpError::new(e.to_string(), "Failed to inspect builtin registry.")
-                })?;
+                let table = if let Some(cached) = self.cached_builtin_table() {
+                    cached.clone()
+                } else {
+                    let mut t = LatentSymbolTable::new();
+                    index_builtin_packs(&mut t, None).map_err(|e| {
+                        OpError::new(e.to_string(), "Failed to inspect builtin registry.")
+                    })?;
+                    t
+                };
+                let n = table.symbols.len();
                 let compact: Vec<Value> = table
                     .symbols
                     .iter()
@@ -860,14 +991,19 @@ impl ManifoldEngine {
                     .get("builtin")
                     .and_then(Value::as_bool)
                     .unwrap_or(table_path.is_none());
-                let (table, _) =
-                    load_link_context(table_path.map(Path::new), use_builtin, enc.as_ref(), 50_000)
-                        .map_err(|e| {
-                            OpError::new(
-                                format!("load symbol table failed: {e:#}"),
-                                "Pass a valid `table_path` or set `builtin: true`.",
-                            )
-                        })?;
+                let (table, _) = load_link_context_cached(
+                    table_path.map(Path::new),
+                    use_builtin,
+                    enc,
+                    self.cached_builtin_table(),
+                    50_000,
+                )
+                .map_err(|e| {
+                    OpError::new(
+                        format!("load symbol table failed: {e:#}"),
+                        "Pass a valid `table_path` or set `builtin: true`.",
+                    )
+                })?;
 
                 let matches = if let Some(q) = args.get("query").and_then(Value::as_str) {
                     search_semantic(&table, q, top_k)
@@ -878,7 +1014,7 @@ impl ManifoldEngine {
                         .iter()
                         .map(|c| (c.args.as_slice(), c.expect_i32))
                         .collect();
-                    search_behavioral(&table, arity, &refs, enc.as_ref(), top_k).map_err(|e| {
+                    search_behavioral(&table, arity, &refs, enc, top_k).map_err(|e| {
                         OpError::new(
                             e.to_string(),
                             "Check `io` formatting like `48,18->6; 100,25->25`.",
@@ -969,8 +1105,13 @@ impl ManifoldEngine {
 
                 let mut table = LatentSymbolTable::new();
                 if builtin {
-                    index_builtin_packs(&mut table, enc.as_ref())
-                        .map_err(|e| OpError::new(e.to_string(), "Failed indexing builtins."))?;
+                    if let Some(cached) = self.cached_builtin_table() {
+                        table.symbols.extend(cached.symbols.iter().cloned());
+                    } else {
+                        index_builtin_packs(&mut table, enc).map_err(|e| {
+                            OpError::new(e.to_string(), "Failed indexing builtins.")
+                        })?;
+                    }
                 }
                 for spec in wasms {
                     let (ns, raw_p) = spec.split_once('=').ok_or_else(|| {
@@ -979,14 +1120,8 @@ impl ManifoldEngine {
                             "Use `NAMESPACE=PATH.wasm` format, e.g. `ext.dsp=./lib.wasm`.",
                         )
                     })?;
-                    index_wasm_library(
-                        &mut table,
-                        Path::new(raw_p.trim()),
-                        ns.trim(),
-                        enc.as_ref(),
-                        fuel,
-                    )
-                    .map_err(|e| {
+                    index_wasm_library(&mut table, Path::new(raw_p.trim()), ns.trim(), enc, fuel)
+                        .map_err(|e| {
                         OpError::new(
                             format!("failed indexing `{spec}`: {e:#}"),
                             "Ensure the `.wasm` file compiles under pure core Wasm policy.",
@@ -1052,7 +1187,7 @@ impl ManifoldEngine {
                 let report = mine_verified_library(
                     &modules,
                     out_wasm_dir.map(Path::new),
-                    enc.as_ref(),
+                    enc,
                     min_freq,
                     max_extracts,
                 )
@@ -1150,10 +1285,11 @@ impl ManifoldEngine {
             .max(1);
 
         let reg_opt = if !orig_mod.imports.is_empty() || link_builtin || link_table.is_some() {
-            let (_tbl, reg) = load_link_context(
+            let (_tbl, reg) = load_link_context_cached(
                 link_table.map(Path::new),
                 link_builtin,
-                self.load_encoder().as_ref(),
+                self.load_encoder(),
+                self.cached_builtin_table(),
                 fuel,
             )
             .map_err(|e| {
@@ -1409,6 +1545,44 @@ fn parse_mask_imports(args: &serde_json::Map<String, Value>) -> Result<Vec<Impor
     }
 }
 
+fn parse_val_type_str(s: &str) -> Result<ValType, OpError> {
+    match s {
+        "i32" => Ok(ValType::I32),
+        "i64" => Ok(ValType::I64),
+        "f32" => Ok(ValType::F32),
+        other => Err(OpError::new(
+            format!("unsupported scalar type `{other}`"),
+            "Use `i32`, `i64`, or `f32`.",
+        )),
+    }
+}
+
+fn compact_tokens_json_schema(enum_names: &[String], max_body: usize) -> Value {
+    json!({
+        "type": "json_schema",
+        "json_schema": {
+            "name": "vcir_compact_tokens",
+            "strict": true,
+            "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["tokens"],
+                "properties": {
+                    "tokens": {
+                        "type": "array",
+                        "minItems": 2,
+                        "maxItems": max_body,
+                        "items": {
+                            "type": "string",
+                            "enum": enum_names
+                        }
+                    }
+                }
+            }
+        }
+    })
+}
+
 fn evaluate_mask_request(args: &serde_json::Map<String, Value>) -> Result<Value, OpError> {
     let mode = args
         .get("mode")
@@ -1429,12 +1603,25 @@ fn evaluate_mask_request(args: &serde_json::Map<String, Value>) -> Result<Value,
         .and_then(Value::as_u64)
         .unwrap_or(2) as usize;
     let want_decode = args.get("decode").and_then(Value::as_bool).unwrap_or(true);
-    let prefix: Vec<usize> = args
+    let emit_json_schema = args
+        .get("emit_json_schema")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let mut prefix: Vec<usize> = args
         .get("prefix_tokens")
         .and_then(Value::as_array)
         .map(|arr| {
             arr.iter()
                 .filter_map(|v| v.as_u64().map(|n| n as usize))
+                .collect()
+        })
+        .unwrap_or_default();
+    let prefix_names: Vec<String> = args
+        .get("prefix_names")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(ToString::to_string))
                 .collect()
         })
         .unwrap_or_default();
@@ -1450,6 +1637,33 @@ fn evaluate_mask_request(args: &serde_json::Map<String, Value>) -> Result<Value,
                         "Check `num_params` (0..=4).",
                     )
                 })?;
+            let mut vocab_names: Vec<String> =
+                VOCAB_NAMES.iter().map(|s| (*s).to_string()).collect();
+            for imp in st.imports() {
+                vocab_names.push(format!("call_import:{}::{}", imp.module, imp.name));
+            }
+            if !prefix_names.is_empty() {
+                prefix.clear();
+                for name in &prefix_names {
+                    let id = if let Some(pos) = vocab_names.iter().position(|n| n == name) {
+                        pos
+                    } else if let Some(raw_idx) = name.strip_prefix("call_import_") {
+                        let imp_idx: usize = raw_idx.parse().map_err(|_| {
+                            OpError::new(
+                                format!("invalid token name `{name}`"),
+                                "Use names from `vocab_names`.",
+                            )
+                        })?;
+                        VOCAB_SIZE + imp_idx
+                    } else {
+                        return Err(OpError::new(
+                            format!("unknown i32_core token name `{name}`"),
+                            "Use names from `vocab_names` (e.g. `local_get_0`, `i32_add`, `return`).",
+                        ));
+                    };
+                    prefix.push(id);
+                }
+            }
             for &id in &prefix {
                 st.step(id).map_err(|e| {
                     OpError::new(
@@ -1464,13 +1678,22 @@ fn evaluate_mask_request(args: &serde_json::Map<String, Value>) -> Result<Value,
             for (idx, ok) in mask.iter().copied().enumerate() {
                 if ok {
                     valid_ids.push(idx);
-                    if idx < VOCAB_SIZE {
-                        valid_names.push(VOCAB_NAMES[idx].to_string());
-                    } else if let Some(imp) = st.imports().get(idx - VOCAB_SIZE) {
-                        valid_names.push(format!("call_import:{}::{}", imp.module, imp.name));
-                    }
+                    valid_names.push(vocab_names[idx].clone());
                 }
             }
+            let schema_obj = emit_json_schema.then(|| {
+                let mut enum_names: Vec<String> = Vec::new();
+                for (idx, name) in vocab_names.iter().enumerate() {
+                    if idx == 0 || idx == 1 {
+                        continue;
+                    }
+                    if (3..=6).contains(&idx) && (idx - 3) >= num_params {
+                        continue;
+                    }
+                    enum_names.push(name.clone());
+                }
+                compact_tokens_json_schema(&enum_names, max_body)
+            });
             let finished = st.is_finished();
             let mod_val = if finished && want_decode {
                 if imports_val.is_empty() {
@@ -1488,18 +1711,38 @@ fn evaluate_mask_request(args: &serde_json::Map<String, Value>) -> Result<Value,
                 "ok": true,
                 "mode": "i32_core",
                 "vocab_size": st.vocab_size(),
+                "vocab_names": vocab_names,
                 "finished": finished,
                 "stack_depth": st.stack_depth(),
                 "valid_token_ids": valid_ids,
                 "valid_token_names": valid_names,
                 "mask": mask,
+                "json_schema": schema_obj,
                 "module": mod_val,
             }))
         }
         "typed_wasm" => {
+            let params = match args.get("param_types").and_then(Value::as_array) {
+                Some(arr) => arr
+                    .iter()
+                    .map(|v| parse_val_type_str(v.as_str().unwrap_or("")))
+                    .collect::<Result<Vec<_>, _>>()?,
+                None => vec![ValType::I32; num_params],
+            };
+            let result = match args.get("result_type").and_then(Value::as_str) {
+                Some(r) => parse_val_type_str(r)?,
+                None => ValType::I32,
+            };
+            let has_i64 = params.contains(&ValType::I64)
+                || result == ValType::I64
+                || imports_val
+                    .iter()
+                    .any(|i| i.sig.results.contains(&ValType::I64));
+            let has_f32 = params.contains(&ValType::F32) || result == ValType::F32;
+
             let cfg = TypedValConfig {
-                params: vec![ValType::I32; num_params],
-                result: ValType::I32,
+                params,
+                result,
                 locals: vec![ValType::I32; num_locals],
                 memory_pages: allow_memory.then_some(1),
                 imports: imports_val,
@@ -1512,6 +1755,19 @@ fn evaluate_mask_request(args: &serde_json::Map<String, Value>) -> Result<Value,
                     "Check `num_params` (0..=4) and `num_locals` (0..=4).",
                 )
             })?;
+            let vocab_names: Vec<String> = st.vocab().iter().map(|t| t.name()).collect();
+            if !prefix_names.is_empty() {
+                prefix.clear();
+                for name in &prefix_names {
+                    let id = vocab_names.iter().position(|n| n == name).ok_or_else(|| {
+                        OpError::new(
+                            format!("unknown typed_wasm token name `{name}`"),
+                            "Use names from `vocab_names` (e.g. `local_get_0`, `i64_add`, `loop_void`, `return`).",
+                        )
+                    })?;
+                    prefix.push(id);
+                }
+            }
             for &id in &prefix {
                 st.step(id).map_err(|e| {
                     OpError::new(
@@ -1526,9 +1782,46 @@ fn evaluate_mask_request(args: &serde_json::Map<String, Value>) -> Result<Value,
             for (idx, ok) in mask.iter().copied().enumerate() {
                 if ok {
                     valid_ids.push(idx);
-                    valid_names.push(st.vocab()[idx].name());
+                    valid_names.push(vocab_names[idx].clone());
                 }
             }
+            let schema_obj = emit_json_schema.then(|| {
+                let enum_names: Vec<String> = vocab_names
+                    .iter()
+                    .filter(|n| {
+                        let s = n.as_str();
+                        if !has_i64
+                            && (s.starts_with("i64_")
+                                || s == "block_i64"
+                                || s == "if_i64"
+                                || s == "i32_wrap_i64")
+                        {
+                            return false;
+                        }
+                        if !has_f32
+                            && (s.starts_with("f32_")
+                                || s == "block_f32"
+                                || s == "if_f32"
+                                || s == "i32_trunc_f32_s")
+                        {
+                            return false;
+                        }
+                        if max_ctrl == 0
+                            && (s.starts_with("block_")
+                                || s.starts_with("if_")
+                                || s == "loop_void"
+                                || s == "else"
+                                || s == "end"
+                                || s.starts_with("br_if_"))
+                        {
+                            return false;
+                        }
+                        true
+                    })
+                    .cloned()
+                    .collect();
+                compact_tokens_json_schema(&enum_names, max_body)
+            });
             let finished = st.is_finished();
             let vocab_size = st.vocab_size();
             let stack_depth = st.stack().len();
@@ -1542,11 +1835,13 @@ fn evaluate_mask_request(args: &serde_json::Map<String, Value>) -> Result<Value,
                 "ok": true,
                 "mode": "typed_wasm",
                 "vocab_size": vocab_size,
+                "vocab_names": vocab_names,
                 "finished": finished,
                 "stack_depth": stack_depth,
                 "valid_token_ids": valid_ids,
                 "valid_token_names": valid_names,
                 "mask": mask,
+                "json_schema": schema_obj,
                 "module": mod_val,
             }))
         }
@@ -1923,12 +2218,26 @@ fn load_link_context(
     encoder: Option<&SafetensorsSpecEncoder>,
     fuel_per_call: u64,
 ) -> anyhow::Result<(LatentSymbolTable, HostRegistry)> {
+    load_link_context_cached(table_path, include_builtin, encoder, None, fuel_per_call)
+}
+
+fn load_link_context_cached(
+    table_path: Option<&Path>,
+    include_builtin: bool,
+    encoder: Option<&SafetensorsSpecEncoder>,
+    cached_builtins: Option<&LatentSymbolTable>,
+    fuel_per_call: u64,
+) -> anyhow::Result<(LatentSymbolTable, HostRegistry)> {
     let mut table = match table_path {
         Some(p) => LatentSymbolTable::load_json(p)?,
         None => LatentSymbolTable::new(),
     };
     if include_builtin {
-        index_builtin_packs(&mut table, encoder)?;
+        if let Some(cached) = cached_builtins {
+            table.symbols.extend(cached.symbols.iter().cloned());
+        } else {
+            index_builtin_packs(&mut table, encoder)?;
+        }
     }
     let base_dir = table_path.and_then(|p| p.parent());
     let registry = table.build_host_registry(base_dir, fuel_per_call)?;

@@ -94,10 +94,12 @@ Every MCP tool maps 1:1 to a `manifold <subcommand>` and enforces strict JSON Sc
 
 ## Python SDK, Homebrew Packaging, & Hermes Integration
 
-- **Thin Python SDK ([`sdk/python/`](../sdk/python/README.md)):** Pure-Python `ManifoldClient` (persistent `manifold mcp` JSON-RPC 2.0) and `MaskOracle` (persistent `manifold mask-server` NDJSON + `apply_mask_to_logits` for NumPy/MLX/PyTorch/lists):
+- **Thin Python SDK ([`sdk/python/`](../sdk/python/README.md)):** Pure-Python `ManifoldClient` (persistent `manifold mcp` JSON-RPC 2.0, including `compact_token_schema`, `decode_compact_tokens`, and `typed_args` for `i64`/`f32`/`f64`) and `MaskOracle` (`manifold mask-server` + `step_logits` / `apply_mask_to_logits`):
   ```bash
   pip install -e sdk/python
   python -m unittest discover -s sdk/python/tests -v
   ```
+- **Compact LLM Token-Stream Schema (`manifold_mask` `emit_json_schema` + `prefix_names`):** Emits a strict Splash/`llguidance` or OpenAI `response_format` JSON Schema over discrete IR token names and decodes `prefix_names` into validated Program IR v2 — cutting live `local/qwen4-nvfp4` output tokens **3.07×–7.98×** vs raw IR JSON (`4/4` verified including looping linear memory).
+- **Imperative Decompiler & Loop/Memory Superoptimization:** `manifold_optimize`, `manifold_superopt`, and `manifold_decompile` now support structured `loop`/`br_if`/`if_else`/`i32_load`/`i32_store`, `i64`/`f32`, and multi-function `helpers` DAGs (`0.24 ms` median MCP `run` roundtrip).
 - **Release Packaging:** Homebrew formula at [`packaging/homebrew/manifold.rb`](../packaging/homebrew/manifold.rb) and multi-arch release workflow at [`.github/workflows/release.yml`](../.github/workflows/release.yml) (`aarch64-apple-darwin` & `x86_64-unknown-linux-gnu`).
-- **Hermes / Splash (`local/qwen4-nvfp4`):** Registered as a schema-strict, read-only/compute-only 6-tool `manifold` plugin in Hermes (`additionalProperties: false`, zero host file-write args, 16 KiB output cap), verified live in [`mlx/qwen4_manifold_bench.py`](../mlx/qwen4_manifold_bench.py).
+- **Hermes / Splash (`local/qwen4-nvfp4`):** Registered as a schema-strict, read-only/compute-only 6-tool `manifold` plugin in Hermes (`additionalProperties: false`, zero host file-write args, 16 KiB output cap), verified live in [`mlx/qwen4_manifold_bench.py`](../mlx/qwen4_manifold_bench.py) and [`mlx/qwen4_compact_bench.py`](../mlx/qwen4_compact_bench.py).

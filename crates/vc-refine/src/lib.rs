@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Verifier-driven refinement over Program IR (random search in v0).
 
 mod check;

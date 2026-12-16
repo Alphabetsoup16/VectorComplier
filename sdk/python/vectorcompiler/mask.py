@@ -97,6 +97,18 @@ class MaskOracle:
             raise ManifoldError(resp.get("error", "mask-server request failed"))
         return resp
 
+    def step_logits(
+        self,
+        prefix_tokens: list[int],
+        logits: Any,
+        *,
+        fill_value: float = -1e9,
+        decode: bool = False,
+    ) -> tuple[dict[str, Any], Any]:
+        """Query the exact valid mask for `prefix_tokens` and mask `logits` in one call."""
+        resp = self.query(prefix_tokens, decode=decode)
+        return resp, apply_mask_to_logits(logits, resp["mask"], fill_value=fill_value)
+
 
 def apply_mask_to_logits(logits: Any, mask: list[bool], fill_value: float = -1e9) -> Any:
     """Apply a boolean mask `[vocab_size]` to logits (supports Python lists, NumPy, MLX, PyTorch)."""

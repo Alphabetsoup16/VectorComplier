@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Wasm lowering and core `.wasm` binary lifting for Program IR v2.
 
 pub mod lift;

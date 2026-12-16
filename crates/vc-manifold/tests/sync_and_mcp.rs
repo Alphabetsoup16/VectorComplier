@@ -511,6 +511,26 @@ fn manifold_mask_server_ndjson_valid_rollout() {
         prefix.push(valid[0].as_u64().unwrap() as usize);
     }
 
+    // Compact named token stream + Splash llguidance JSON Schema + typed i64 decode
+    let compact_i64 = send_rpc(
+        &mut stdin,
+        &mut stdout,
+        json!({
+            "op": "mask",
+            "mode": "typed_wasm",
+            "param_types": ["i64", "i64"],
+            "result_type": "i64",
+            "max_control_depth": 0,
+            "emit_json_schema": true,
+            "prefix_names": ["local_get_0", "local_get_1", "i64_add", "return"],
+            "decode": true
+        }),
+    );
+    assert_eq!(compact_i64["ok"], true);
+    assert_eq!(compact_i64["finished"], true);
+    assert!(compact_i64["json_schema"]["json_schema"]["strict"] == true);
+    assert!(compact_i64["module"]["func"]["sig"]["results"] == json!(["i64"]));
+
     drop(stdin);
     let status = child.wait().expect("wait mask-server");
     assert!(status.success());

@@ -32,6 +32,31 @@ class VectorCompilerSdkTest(unittest.TestCase):
             self.assertEqual(run_res["result_i32"], 42)
             self.assertTrue(run_res["trace"])
 
+            # Compact token-stream JSON Schema + prefix_names decode + typed i64 execution
+            rf = mc.compact_token_schema(
+                mode="typed_wasm",
+                param_types=["i64", "i64"],
+                result_type="i64",
+                max_control_depth=0,
+            )
+            self.assertEqual(rf["type"], "json_schema")
+            mod64 = mc.decode_compact_tokens(
+                ["local_get_0", "local_get_1", "i64_add", "return"],
+                mode="typed_wasm",
+                param_types=["i64", "i64"],
+                result_type="i64",
+                max_control_depth=0,
+            )
+            res64 = mc.run(
+                ir=mod64,
+                typed_args=[
+                    {"type": "i64", "value": 1_000_000_000_000},
+                    {"type": "i64", "value": -42},
+                ],
+            )
+            self.assertEqual(res64["result_scalar"]["type"], "i64")
+            self.assertEqual(res64["result_scalar"]["value"], 999_999_999_958)
+
     def test_mask_oracle_typed_wasm_and_logit_helper(self) -> None:
         with MaskOracle(mode="typed_wasm", num_params=2, max_body_tokens=16) as oracle:
             q0 = oracle.query([])

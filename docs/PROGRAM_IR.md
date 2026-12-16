@@ -84,4 +84,6 @@ Given parameter count `num_params` and remaining non-return token budget `rem_af
 
 **Why this guarantees termination:** Since every legal binary/ternary instruction reduces stack depth by at least 1, maintaining `depth - 1 <= rem_non_return` guarantees that when `rem_non_return == 0`, `stack_depth` **must equal `1`**, making `return` always legal and valid.
 
-In addition, [`TypedStackMaskState`](../crates/vc-ir/src/typed_mask.rs) generalizes finite-horizon reachability across **multi-type value stacks (`i32`, `i64`, `f32`)**, **nested `block`/`loop`/`if_else`/`else`/`end` control labels**, **`br_if` targets**, **bounded linear memory (`i32_load`/`i32_store`)**, and **host imports**—exposed to external LLMs and RL policies via `manifold_mask` / `manifold mask-server`.
+In addition, [`TypedStackMaskState`](../crates/vc-ir/src/typed_mask.rs) generalizes finite-horizon reachability across **multi-type value stacks (`i32`, `i64`, `f32`)**, **nested `block`/`loop`/`if_else`/`else`/`end` control labels**, **`br_if` targets**, **bounded linear memory (`i32_load`/`i32_store`)**, and **host imports**—exposed to external LLMs and RL policies via `manifold_mask` (supporting both numeric `prefix_tokens`, compact `prefix_names`, and strict `emit_json_schema` for Splash/`llguidance`) and `manifold mask-server` (`38,977.5` queries/sec).
+
+Both `vc-ir::decompile` and `vc-refine::egraph` handle pure scalar DAGs **and** structured imperative modules (`locals`, `loop`/`br_if`/`if_else`, `i32_load`/`i32_store` with constant offset folding, `i64`/`f32`, and `helpers` DAGs).

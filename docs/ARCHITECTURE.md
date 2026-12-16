@@ -65,10 +65,11 @@ flowchart BT
 ## Architectural Invariants
 
 1. **Validated IR before Wasm** — `lower_module` invokes `validate_module` on every path; invalid IR fails closed before any Wasm bytes are emitted.
-2. **Valid by construction in neural decoding** — `SafetensorsLatentDecoder` enforces `vc_ir::tokens::StackMaskState` at every token step, guaranteeing `validate_module` passes for any finite latent vector $z \in \mathbb{R}^{256}$.
-3. **Execution ignorance of IR** — `vc-verify` sees only raw Wasm bytes, `WasmPolicy`, and `Limits` (fuel + optional `max_wall_ms`).
-4. **Exact MLX ↔ Rust parity** — Both [`mlx/model.py`](../mlx/model.py) and [`crates/vc-bridge/src/transformer.rs`](../crates/vc-bridge/src/transformer.rs) implement identical LayerNorm ($\epsilon = 10^{-5}$), tanh-approximation GELU, positional indexing, and `StackMaskState` rules.
-5. **Single behavioral oracle** — `check`, `eval`, `agent-repair`, and `serve-oracle` all share [`crates/vc-cli/src/oracle.rs`](../crates/vc-cli/src/oracle.rs).
+2. **All 9 workspace crates `#![forbid(unsafe_code)]`** — zero `unsafe` blocks anywhere in IR, lowering, Wasmtime sandboxing, `.safetensors` inference, e-graphs, or MCP dispatch.
+3. **Valid by construction in neural decoding** — `SafetensorsLatentDecoder` enforces `vc_ir::tokens::StackMaskState` at every token step, guaranteeing `validate_module` passes for any finite latent vector $z \in \mathbb{R}^{256}$.
+4. **Execution ignorance & pooled runtime** — `vc-verify` shares a process-wide `wasmtime::Engine` (`OnceLock`) with a 0%-idle singleton epoch ticker thread (`Condvar`), enforcing `WasmPolicy` and `Limits` (fuel + optional `max_wall_ms`).
+5. **Exact MLX ↔ Rust parity** — Both [`mlx/model.py`](../mlx/model.py) and [`crates/vc-bridge/src/transformer.rs`](../crates/vc-bridge/src/transformer.rs) implement identical LayerNorm ($\epsilon = 10^{-5}$), tanh-approximation GELU, positional indexing, and `StackMaskState` rules.
+6. **Single cached engine (`manifold`)** — `ManifoldEngine` caches loaded `.safetensors` models, built-in `LatentSymbolTable` packs, and `egg` rewrite rules in `OnceLock` (`0.24 ms` median MCP `run`, `20.91 ms` cached `synth`, `38,977.5` `mask-server` queries/sec).
 
 ---
 

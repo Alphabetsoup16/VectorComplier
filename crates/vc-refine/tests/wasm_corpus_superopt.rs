@@ -214,6 +214,92 @@ fn lifts_and_superoptimizes_multi_function_and_i64_and_f32_wasm_corpus() {
         WasmScalar::F32(v) => assert!((v - 10.0).abs() < 1e-5),
         other => panic!("expected f32, got {other:?}"),
     }
+
+    // 4. Structured looping linear-memory kernel with redundant address + offset ops
+    let mem_loop = Module {
+        program_ir_version: PROGRAM_IR_VERSION,
+        export_name: "sum_mem".into(),
+        imports: vec![],
+        memory_pages: Some(1),
+        helpers: vec![],
+        func: Func {
+            sig: FuncSig {
+                params: vec![ValType::I32],
+                results: vec![ValType::I32],
+            },
+            locals: vec![ValType::I32, ValType::I32],
+            body: vec![
+                Instr::I32Const { value: 0 },
+                Instr::I32Const { value: 0 },
+                Instr::I32Add,
+                Instr::LocalSet { index: 1 },
+                Instr::I32Const { value: 0 },
+                Instr::LocalSet { index: 2 },
+                Instr::Loop {
+                    result: None,
+                    body: vec![
+                        Instr::LocalGet { index: 2 },
+                        Instr::LocalGet { index: 1 },
+                        Instr::I32Const { value: 4 },
+                        Instr::I32Mul, // strength-reduces to (<< i 2) + folds offset 8
+                        Instr::I32Const { value: 8 },
+                        Instr::I32Add,
+                        Instr::I32Load { offset: 0 },
+                        Instr::I32Add,
+                        Instr::LocalSet { index: 2 },
+                        Instr::LocalGet { index: 1 },
+                        Instr::I32Const { value: 1 },
+                        Instr::I32Add,
+                        Instr::I32Const { value: 0 },
+                        Instr::I32Or,
+                        Instr::LocalSet { index: 1 },
+                        Instr::LocalGet { index: 1 },
+                        Instr::LocalGet { index: 0 },
+                        Instr::I32LtS,
+                        Instr::BrIf { depth: 0 },
+                    ],
+                },
+                Instr::LocalGet { index: 2 },
+                Instr::Return,
+            ],
+        },
+    };
+    let rep_mem =
+        canonicalize_module(&mem_loop, EGraphConfig::default()).expect("superopt loop mem");
+    assert!(rep_mem.changed && rep_mem.opt_instrs < rep_mem.orig_instrs);
+    let mem_wasm_opt = lower_module(&rep_mem.module).expect("lower opt mem loop");
+    let mem_wasm_orig = lower_module(&mem_loop).expect("lower orig mem loop");
+    assert!(mem_wasm_opt.len() < mem_wasm_orig.len());
+    let mut mem_bytes = vec![0u8; 64];
+    for (idx, val) in [10i32, 20, 30, 5].into_iter().enumerate() {
+        let off = 8 + idx * 4;
+        mem_bytes[off..off + 4].copy_from_slice(&val.to_le_bytes());
+    }
+    let policy_mem = vc_verify::WasmPolicy {
+        allow_imports: false,
+        allow_memory: true,
+        allow_tables: false,
+    };
+    let orig_c = vc_verify::CompiledModule::new_with_policy(
+        &mem_wasm_orig,
+        policy_mem,
+        vc_verify::CompileLimits::default(),
+    )
+    .unwrap();
+    let opt_c = vc_verify::CompiledModule::new_with_policy(
+        &mem_wasm_opt,
+        policy_mem,
+        vc_verify::CompileLimits::default(),
+    )
+    .unwrap();
+    let (v_orig, _) = orig_c
+        .invoke_i32_with_memory("sum_mem", &[4], &mem_bytes, lim, None)
+        .unwrap();
+    let (v_opt, _) = opt_c
+        .invoke_i32_with_memory("sum_mem", &[4], &mem_bytes, lim, None)
+        .unwrap();
+    assert_eq!(v_orig, 65);
+    assert_eq!(v_opt, 65);
 }
 
 trait ShrunkExt {

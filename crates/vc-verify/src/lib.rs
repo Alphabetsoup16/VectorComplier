@@ -11,7 +11,7 @@ pub mod host;
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc, Condvar, Mutex};
+use std::sync::{mpsc, Arc, Condvar, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 
@@ -566,11 +566,21 @@ fn release_compile_worker_slot() {
     ACTIVE_COMPILE_THREADS.fetch_sub(1, Ordering::AcqRel);
 }
 
+const EPOCH_TICK_MS: u64 = 5;
+
+fn shared_engine() -> Result<&'static Engine> {
+    static ENGINE: OnceLock<std::result::Result<Engine, String>> = OnceLock::new();
+    let res = ENGINE.get_or_init(|| {
+        let mut config = Config::new();
+        config.consume_fuel(true);
+        config.epoch_interruption(true);
+        Engine::new(&config).map_err(|e| format!("{e:#}"))
+    });
+    res.as_ref().map_err(|msg| anyhow::anyhow!("{msg}"))
+}
+
 fn build_engine_module(wasm: &[u8]) -> Result<(Engine, Module)> {
-    let mut config = Config::new();
-    config.consume_fuel(true);
-    config.epoch_interruption(true);
-    let engine = Engine::new(&config)?;
+    let engine = shared_engine()?.clone();
     let module = Module::from_binary(&engine, wasm)?;
     Ok((engine, module))
 }
@@ -607,52 +617,64 @@ fn compile_engine_module(wasm: &[u8], compile: CompileLimits) -> Result<(Engine,
     }
 }
 
-/// Enough headroom vs the engine epoch counter for normal runs (epochs move only via
-/// `increment_epoch()`, not autonomously). Avoids coupling to Wasmtime epoch APIs.
+/// Enough headroom vs the engine epoch counter for normal runs (5ms ticks).
 const EPOCH_DEADLINE_FAR_TICKS: u64 = u64::MAX >> 2;
+
+struct EpochTickerState {
+    active: Mutex<usize>,
+    cvar: Condvar,
+}
+
+fn epoch_ticker(engine: &Engine) -> &'static EpochTickerState {
+    static STATE: OnceLock<Arc<EpochTickerState>> = OnceLock::new();
+    let st = STATE.get_or_init(|| {
+        let state = Arc::new(EpochTickerState {
+            active: Mutex::new(0),
+            cvar: Condvar::new(),
+        });
+        let bg = Arc::clone(&state);
+        let eng = engine.clone();
+        thread::Builder::new()
+            .name("vc-verify-epoch-ticker".into())
+            .spawn(move || loop {
+                let mut active = bg.active.lock().unwrap_or_else(|e| e.into_inner());
+                while *active == 0 {
+                    active = bg.cvar.wait(active).unwrap_or_else(|e| e.into_inner());
+                }
+                let (_guard, _) = bg
+                    .cvar
+                    .wait_timeout(active, Duration::from_millis(EPOCH_TICK_MS))
+                    .unwrap_or_else(|e| e.into_inner());
+                eng.increment_epoch();
+            })
+            .expect("spawn vc-verify epoch ticker");
+        state
+    });
+    st
+}
+
+struct WatchdogGuard(&'static EpochTickerState);
+
+impl Drop for WatchdogGuard {
+    fn drop(&mut self) {
+        let mut active = self.0.active.lock().unwrap_or_else(|e| e.into_inner());
+        *active = active.saturating_sub(1);
+    }
+}
 
 fn with_wall_watchdog<T>(
     engine: &Engine,
     wall_ms: Option<u64>,
     f: impl FnOnce() -> Result<T>,
 ) -> Result<T> {
-    let mut join_watchdog: Option<thread::JoinHandle<()>> = None;
-    let state = Arc::new((Mutex::new(false), Condvar::new()));
-
-    if let Some(ms) = wall_ms {
-        let st = Arc::clone(&state);
-        let eng = engine.clone();
-        let budget = Duration::from_millis(ms);
-        join_watchdog = Some(thread::spawn(move || {
-            let (lock, cvar) = &*st;
-            let mut done = lock.lock().unwrap_or_else(|e| e.into_inner());
-            while !*done {
-                let (guard, timeout) = cvar
-                    .wait_timeout(done, budget)
-                    .unwrap_or_else(|e| e.into_inner());
-                done = guard;
-                if timeout.timed_out() && !*done {
-                    eng.increment_epoch();
-                    break;
-                }
-            }
-        }));
-    }
-
-    let result = f();
-
-    {
-        let (lock, cvar) = &*state;
-        let mut done = lock.lock().unwrap_or_else(|e| e.into_inner());
-        *done = true;
-        cvar.notify_one();
-    }
-
-    if let Some(h) = join_watchdog {
-        let _ = h.join();
-    }
-
-    result
+    let _guard = wall_ms.map(|_| {
+        let st = epoch_ticker(engine);
+        let mut active = st.active.lock().unwrap_or_else(|e| e.into_inner());
+        *active += 1;
+        st.cvar.notify_one();
+        WatchdogGuard(st)
+    });
+    f()
 }
 
 fn invoke_i32_return_detailed(
@@ -694,7 +716,7 @@ fn configure_store_for_invoke(
     store.epoch_deadline_trap();
     match wall_ms {
         None => store.set_epoch_deadline(EPOCH_DEADLINE_FAR_TICKS),
-        Some(_) => store.set_epoch_deadline(1),
+        Some(ms) => store.set_epoch_deadline(ms.div_ceil(EPOCH_TICK_MS).max(1)),
     }
     store.set_fuel(fuel)?;
     Ok(())

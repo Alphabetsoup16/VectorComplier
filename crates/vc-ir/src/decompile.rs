@@ -512,53 +512,590 @@ fn render_c_fn_expr(expr: &Expr, is_root: bool) -> String {
     }
 }
 
-/// Decompile a validated `i32` Program IR [`Module`] into a clean human-readable view.
+/// Decompile a validated Program IR [`Module`] (scalar expressions or structured/looping/memory IR) into a clean human-readable view.
 pub fn decompile_module(module: &Module, lang: DecompileLang) -> Result<String, DecompileError> {
-    let expr = module_to_expr(module)?;
-    let n_params = module.func.sig.params.len();
+    match module_to_expr(module) {
+        Ok(expr) => {
+            let n_params = module.func.sig.params.len();
+            match lang {
+                DecompileLang::Expr => Ok(render_c_expr(&expr, true)),
+                DecompileLang::Rust => {
+                    let params: String = (0..n_params)
+                        .map(|i| format!("{}: i32", param_name(i as u32)))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let body = render_rust_expr(&expr, true);
+                    let mut out = String::new();
+                    let _ = writeln!(out, "pub fn {}({params}) -> i32 {{", module.export_name);
+                    let _ = writeln!(out, "    {body}");
+                    out.push('}');
+                    Ok(out)
+                }
+                DecompileLang::Python => {
+                    let params: String = (0..n_params)
+                        .map(|i| format!("{}: int", param_name(i as u32)))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let body = render_python_expr(&expr, true);
+                    let mut out = String::new();
+                    let _ = writeln!(out, "def {}({params}) -> int:", module.export_name);
+                    let _ = write!(out, "    return {body}");
+                    Ok(out)
+                }
+                DecompileLang::C => {
+                    let params = if n_params == 0 {
+                        "void".to_string()
+                    } else {
+                        (0..n_params)
+                            .map(|i| format!("int32_t {}", param_name(i as u32)))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    };
+                    let body = render_c_fn_expr(&expr, true);
+                    let mut out = String::new();
+                    let _ = writeln!(out, "int32_t {}({params}) {{", module.export_name);
+                    let _ = writeln!(out, "    return {body};");
+                    out.push('}');
+                    Ok(out)
+                }
+            }
+        }
+        Err(DecompileError::Unsupported(_)) => decompile_imperative(module, lang),
+        Err(e) => Err(e),
+    }
+}
 
+fn local_var_name(idx: u32, n_params: usize) -> String {
+    if (idx as usize) < n_params {
+        param_name(idx)
+    } else {
+        format!("l{}", (idx as usize) - n_params)
+    }
+}
+
+fn imp_ty_name(ty: ValType, lang: DecompileLang) -> &'static str {
     match lang {
-        DecompileLang::Expr => Ok(render_c_expr(&expr, true)),
-        DecompileLang::Rust => {
-            let params: String = (0..n_params)
-                .map(|i| format!("{}: i32", param_name(i as u32)))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let body = render_rust_expr(&expr, true);
-            let mut out = String::new();
-            let _ = writeln!(out, "pub fn {}({params}) -> i32 {{", module.export_name);
-            let _ = writeln!(out, "    {body}");
-            out.push('}');
-            Ok(out)
-        }
-        DecompileLang::Python => {
-            let params: String = (0..n_params)
-                .map(|i| format!("{}: int", param_name(i as u32)))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let body = render_python_expr(&expr, true);
-            let mut out = String::new();
-            let _ = writeln!(out, "def {}({params}) -> int:", module.export_name);
-            let _ = write!(out, "    return {body}");
-            Ok(out)
-        }
-        DecompileLang::C => {
-            let params = if n_params == 0 {
-                "void".to_string()
-            } else {
-                (0..n_params)
-                    .map(|i| format!("int32_t {}", param_name(i as u32)))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            };
-            let body = render_c_fn_expr(&expr, true);
-            let mut out = String::new();
-            let _ = writeln!(out, "int32_t {}({params}) {{", module.export_name);
-            let _ = writeln!(out, "    return {body};");
-            out.push('}');
-            Ok(out)
+        DecompileLang::Rust | DecompileLang::Expr => match ty {
+            ValType::I32 => "i32",
+            ValType::I64 => "i64",
+            ValType::F32 => "f32",
+            ValType::F64 => "f64",
+        },
+        DecompileLang::Python => match ty {
+            ValType::I32 | ValType::I64 => "int",
+            ValType::F32 | ValType::F64 => "float",
+        },
+        DecompileLang::C => match ty {
+            ValType::I32 => "int32_t",
+            ValType::I64 => "int64_t",
+            ValType::F32 => "float",
+            ValType::F64 => "double",
+        },
+    }
+}
+
+fn format_param_sig(params: &[ValType], lang: DecompileLang) -> String {
+    if matches!(lang, DecompileLang::C) && params.is_empty() {
+        return "void".to_string();
+    }
+    params
+        .iter()
+        .enumerate()
+        .map(|(i, ty)| match lang {
+            DecompileLang::Rust | DecompileLang::Expr | DecompileLang::Python => {
+                format!("{}: {}", param_name(i as u32), imp_ty_name(*ty, lang))
+            }
+            DecompileLang::C => format!("{} {}", imp_ty_name(*ty, lang), param_name(i as u32)),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+#[derive(Clone, Copy)]
+struct ImpFrame {
+    is_loop: bool,
+    depth_id: usize,
+}
+
+struct ImpCtx {
+    module: Module,
+    n_params: usize,
+    lang: DecompileLang,
+    lines: Vec<String>,
+    frames: Vec<ImpFrame>,
+    next_tmp: usize,
+    next_label: usize,
+}
+
+impl ImpCtx {
+    fn semi(&self) -> &'static str {
+        match self.lang {
+            DecompileLang::Python => "",
+            _ => ";",
         }
     }
+
+    fn emit(&mut self, indent: usize, line: impl AsRef<str>) {
+        let pad = "    ".repeat(indent);
+        self.lines.push(format!("{pad}{}", line.as_ref()));
+    }
+
+    fn pop_s(stack: &mut Vec<String>, what: &'static str) -> Result<String, DecompileError> {
+        stack.pop().ok_or(DecompileError::StackUnderflow(what))
+    }
+
+    fn bin_s(
+        &self,
+        stack: &mut Vec<String>,
+        op: &str,
+        what: &'static str,
+    ) -> Result<(), DecompileError> {
+        let b = Self::pop_s(stack, what)?;
+        let a = Self::pop_s(stack, what)?;
+        stack.push(format!("({a} {op} {b})"));
+        Ok(())
+    }
+
+    fn emit_jump(&mut self, indent: usize, depth: u32, cond: Option<&str>) {
+        let idx = self
+            .frames
+            .len()
+            .checked_sub(1 + depth as usize)
+            .map(|i| self.frames[i]);
+        let stmt = match (idx, self.lang) {
+            (Some(f), DecompileLang::Rust) => {
+                if f.is_loop {
+                    format!("continue 'blk{};", f.depth_id)
+                } else {
+                    format!("break 'blk{};", f.depth_id)
+                }
+            }
+            (Some(f), _) => {
+                let s = self.semi();
+                if f.is_loop && depth == 0 {
+                    format!("continue{s}")
+                } else if !f.is_loop && depth == 0 {
+                    format!("break{s}")
+                } else if f.is_loop {
+                    format!("/* continue depth {depth} */{s}")
+                } else {
+                    format!("/* break depth {depth} */{s}")
+                }
+            }
+            (None, _) => format!("return{}", self.semi()),
+        };
+        match (cond, self.lang) {
+            (None, _) => self.emit(indent, stmt),
+            (Some(c), DecompileLang::Python) => {
+                self.emit(indent, format!("if ({c}) != 0:"));
+                self.emit(indent + 1, stmt);
+            }
+            (Some(c), _) => {
+                self.emit(indent, format!("if ({c}) != 0 {{ {stmt} }}"));
+            }
+        }
+    }
+
+    fn emit_instrs(
+        &mut self,
+        instrs: &[Instr],
+        stack: &mut Vec<String>,
+        indent: usize,
+        is_fn_body: bool,
+    ) -> Result<(), DecompileError> {
+        let semi = self.semi();
+        for instr in instrs {
+            match instr {
+                Instr::I32Const { value } => stack.push(value.to_string()),
+                Instr::I64Const { value } => {
+                    let s = match self.lang {
+                        DecompileLang::Rust => format!("{value}i64"),
+                        DecompileLang::C => format!("INT64_C({value})"),
+                        _ => value.to_string(),
+                    };
+                    stack.push(s);
+                }
+                Instr::F32Const { value } => stack.push(format!("{value:?}")),
+                Instr::F64Const { value } => stack.push(format!("{value:?}")),
+                Instr::LocalGet { index } => stack.push(local_var_name(*index, self.n_params)),
+                Instr::LocalSet { index } => {
+                    let v = Self::pop_s(stack, "local_set")?;
+                    let name = local_var_name(*index, self.n_params);
+                    self.emit(indent, format!("{name} = {v}{semi}"));
+                }
+                Instr::I32Add | Instr::I64Add | Instr::F32Add | Instr::F64Add => {
+                    self.bin_s(stack, "+", "add")?
+                }
+                Instr::I32Sub | Instr::I64Sub | Instr::F32Sub | Instr::F64Sub => {
+                    self.bin_s(stack, "-", "sub")?
+                }
+                Instr::I32Mul | Instr::I64Mul | Instr::F32Mul | Instr::F64Mul => {
+                    self.bin_s(stack, "*", "mul")?
+                }
+                Instr::F32Div | Instr::F64Div => self.bin_s(stack, "/", "div")?,
+                Instr::I32And | Instr::I64And => self.bin_s(stack, "&", "and")?,
+                Instr::I32Or | Instr::I64Or => self.bin_s(stack, "|", "or")?,
+                Instr::I32Xor | Instr::I64Xor => self.bin_s(stack, "^", "xor")?,
+                Instr::I32Shl => self.bin_s(stack, "<<", "shl")?,
+                Instr::I32ShrS => self.bin_s(stack, ">>", "shr_s")?,
+                Instr::I32Eq | Instr::I64Eq => {
+                    let b = Self::pop_s(stack, "eq rhs")?;
+                    let a = Self::pop_s(stack, "eq lhs")?;
+                    stack.push(match self.lang {
+                        DecompileLang::Python => format!("int({a} == {b})"),
+                        DecompileLang::Rust => format!("i32::from({a} == {b})"),
+                        _ => format!("({a} == {b} ? 1 : 0)"),
+                    });
+                }
+                Instr::I32Eqz => {
+                    let a = Self::pop_s(stack, "eqz")?;
+                    stack.push(match self.lang {
+                        DecompileLang::Python => format!("int({a} == 0)"),
+                        DecompileLang::Rust => format!("i32::from({a} == 0)"),
+                        _ => format!("({a} == 0 ? 1 : 0)"),
+                    });
+                }
+                Instr::I32LtS | Instr::I64LtS => {
+                    let b = Self::pop_s(stack, "lt rhs")?;
+                    let a = Self::pop_s(stack, "lt lhs")?;
+                    stack.push(match self.lang {
+                        DecompileLang::Python => format!("int({a} < {b})"),
+                        DecompileLang::Rust => format!("i32::from({a} < {b})"),
+                        _ => format!("({a} < {b} ? 1 : 0)"),
+                    });
+                }
+                Instr::I32GtS | Instr::F32Gt => {
+                    let b = Self::pop_s(stack, "gt rhs")?;
+                    let a = Self::pop_s(stack, "gt lhs")?;
+                    stack.push(match self.lang {
+                        DecompileLang::Python => format!("int({a} > {b})"),
+                        DecompileLang::Rust => format!("i32::from({a} > {b})"),
+                        _ => format!("({a} > {b} ? 1 : 0)"),
+                    });
+                }
+                Instr::I64ExtendI32S => {
+                    let a = Self::pop_s(stack, "i64_extend_i32_s")?;
+                    stack.push(match self.lang {
+                        DecompileLang::Rust => format!("i64::from({a})"),
+                        DecompileLang::C => format!("((int64_t)({a}))"),
+                        DecompileLang::Python => format!("int({a})"),
+                        DecompileLang::Expr => format!("i64({a})"),
+                    });
+                }
+                Instr::I32WrapI64 => {
+                    let a = Self::pop_s(stack, "i32_wrap_i64")?;
+                    stack.push(match self.lang {
+                        DecompileLang::Rust => format!("({a} as i32)"),
+                        DecompileLang::C => format!("((int32_t)({a}))"),
+                        DecompileLang::Python => format!("(({a}) & 0xffffffff)"),
+                        DecompileLang::Expr => format!("i32({a})"),
+                    });
+                }
+                Instr::F32ConvertI32S => {
+                    let a = Self::pop_s(stack, "f32_convert_i32_s")?;
+                    stack.push(match self.lang {
+                        DecompileLang::Rust => format!("({a} as f32)"),
+                        DecompileLang::C => format!("((float)({a}))"),
+                        _ => format!("float({a})"),
+                    });
+                }
+                Instr::I32TruncF32S => {
+                    let a = Self::pop_s(stack, "i32_trunc_f32_s")?;
+                    stack.push(match self.lang {
+                        DecompileLang::Rust => format!("({a} as i32)"),
+                        DecompileLang::C => format!("((int32_t)({a}))"),
+                        _ => format!("int({a})"),
+                    });
+                }
+                Instr::Select => {
+                    let cond = Self::pop_s(stack, "select cond")?;
+                    let f = Self::pop_s(stack, "select false")?;
+                    let t = Self::pop_s(stack, "select true")?;
+                    stack.push(match self.lang {
+                        DecompileLang::Python => format!("({t} if ({cond}) != 0 else {f})"),
+                        DecompileLang::Rust => {
+                            format!("(if ({cond}) != 0 {{ {t} }} else {{ {f} }})")
+                        }
+                        _ => format!("(({cond}) != 0 ? {t} : {f})"),
+                    });
+                }
+                Instr::Drop => {
+                    let v = Self::pop_s(stack, "drop")?;
+                    self.emit(indent, format!("/* drop {v} */{semi}"));
+                }
+                Instr::I32Load { offset } => {
+                    let addr = Self::pop_s(stack, "i32_load")?;
+                    let full_addr = if *offset == 0 {
+                        addr
+                    } else {
+                        format!("({addr} + {offset})")
+                    };
+                    stack.push(format!("mem_load_i32(&mem, {full_addr})"));
+                }
+                Instr::I32Store { offset } => {
+                    let val = Self::pop_s(stack, "i32_store val")?;
+                    let addr = Self::pop_s(stack, "i32_store addr")?;
+                    let full_addr = if *offset == 0 {
+                        addr
+                    } else {
+                        format!("({addr} + {offset})")
+                    };
+                    self.emit(
+                        indent,
+                        format!("mem_store_i32(&mut mem, {full_addr}, {val}){semi}"),
+                    );
+                }
+                Instr::CallImport { index } => {
+                    let imp = self.module.imports.get(*index as usize).ok_or(
+                        DecompileError::Unsupported("call_import index out of range"),
+                    )?;
+                    let np = imp.sig.params.len();
+                    let mut cargs = Vec::with_capacity(np);
+                    for _ in 0..np {
+                        cargs.push(Self::pop_s(stack, "call_import")?);
+                    }
+                    cargs.reverse();
+                    let sym = match self.lang {
+                        DecompileLang::Expr => format!("{}::{}", imp.module, imp.name),
+                        _ => call_symbol_ident(&imp.module, &imp.name),
+                    };
+                    stack.push(format!("{sym}({})", cargs.join(", ")));
+                }
+                Instr::CallLocal { index } => {
+                    let h = self
+                        .module
+                        .helpers
+                        .get(*index as usize)
+                        .ok_or(DecompileError::Unsupported("call_local index out of range"))?;
+                    let np = h.sig.params.len();
+                    let mut cargs = Vec::with_capacity(np);
+                    for _ in 0..np {
+                        cargs.push(Self::pop_s(stack, "call_local")?);
+                    }
+                    cargs.reverse();
+                    stack.push(format!("helper_{index}({})", cargs.join(", ")));
+                }
+                Instr::Block { result, body } => {
+                    let lid = self.next_label;
+                    self.next_label += 1;
+                    self.frames.push(ImpFrame {
+                        is_loop: false,
+                        depth_id: lid,
+                    });
+                    if result.is_some() {
+                        let tmp = format!("v{}", self.next_tmp);
+                        self.next_tmp += 1;
+                        if matches!(self.lang, DecompileLang::Rust) {
+                            self.emit(indent, format!("let {tmp} = 'blk{lid}: {{"));
+                            let mut inner = Vec::new();
+                            self.emit_instrs(body, &mut inner, indent + 1, false)?;
+                            if let Some(res) = inner.pop() {
+                                self.emit(indent + 1, res);
+                            }
+                            self.emit(indent, "};");
+                        } else {
+                            let mut inner = Vec::new();
+                            self.emit_instrs(body, &mut inner, indent, false)?;
+                            let res = inner.pop().unwrap_or_else(|| "0".into());
+                            self.emit(indent, format!("{tmp} = {res}{semi}"));
+                        }
+                        stack.push(tmp);
+                    } else {
+                        match self.lang {
+                            DecompileLang::Rust | DecompileLang::Expr => {
+                                self.emit(indent, format!("'blk{lid}: {{ loop {{"));
+                                self.emit_instrs(body, stack, indent + 1, false)?;
+                                self.emit(indent, "break; } }");
+                            }
+                            DecompileLang::C => {
+                                self.emit(indent, "{");
+                                self.emit_instrs(body, stack, indent + 1, false)?;
+                                self.emit(indent, "}");
+                            }
+                            DecompileLang::Python => {
+                                self.emit_instrs(body, stack, indent, false)?;
+                            }
+                        }
+                    }
+                    self.frames.pop();
+                }
+                Instr::Loop { result: _, body } => {
+                    let lid = self.next_label;
+                    self.next_label += 1;
+                    self.frames.push(ImpFrame {
+                        is_loop: true,
+                        depth_id: lid,
+                    });
+                    match self.lang {
+                        DecompileLang::Rust | DecompileLang::Expr => {
+                            self.emit(indent, format!("'blk{lid}: loop {{"));
+                            self.emit_instrs(body, stack, indent + 1, false)?;
+                            self.emit(indent + 1, format!("break 'blk{lid};"));
+                            self.emit(indent, "}");
+                        }
+                        DecompileLang::C => {
+                            self.emit(indent, "while (1) {");
+                            self.emit_instrs(body, stack, indent + 1, false)?;
+                            self.emit(indent + 1, "break;");
+                            self.emit(indent, "}");
+                        }
+                        DecompileLang::Python => {
+                            self.emit(indent, "while True:");
+                            self.emit_instrs(body, stack, indent + 1, false)?;
+                            self.emit(indent + 1, "break");
+                        }
+                    }
+                    self.frames.pop();
+                }
+                Instr::IfElse {
+                    result,
+                    then_body,
+                    else_body,
+                } => {
+                    let cond = Self::pop_s(stack, "if_else cond")?;
+                    let res_var = result.map(|ty| {
+                        let tmp = format!("v{}", self.next_tmp);
+                        self.next_tmp += 1;
+                        if matches!(self.lang, DecompileLang::Rust) {
+                            self.emit(
+                                indent,
+                                format!("let mut {tmp}: {};", imp_ty_name(ty, self.lang)),
+                            );
+                        } else if matches!(self.lang, DecompileLang::C) {
+                            self.emit(indent, format!("{} {tmp};", imp_ty_name(ty, self.lang)));
+                        }
+                        tmp
+                    });
+                    let lid = self.next_label;
+                    self.next_label += 1;
+                    self.frames.push(ImpFrame {
+                        is_loop: false,
+                        depth_id: lid,
+                    });
+                    match self.lang {
+                        DecompileLang::Python => {
+                            self.emit(indent, format!("if ({cond}) != 0:"));
+                            let mut ts = Vec::new();
+                            self.emit_instrs(then_body, &mut ts, indent + 1, false)?;
+                            if let (Some(ref var), Some(val)) = (&res_var, ts.pop()) {
+                                self.emit(indent + 1, format!("{var} = {val}"));
+                            } else if then_body.is_empty() {
+                                self.emit(indent + 1, "pass");
+                            }
+                            if !else_body.is_empty() {
+                                self.emit(indent, "else:");
+                                let mut es = Vec::new();
+                                self.emit_instrs(else_body, &mut es, indent + 1, false)?;
+                                if let (Some(ref var), Some(val)) = (&res_var, es.pop()) {
+                                    self.emit(indent + 1, format!("{var} = {val}"));
+                                }
+                            }
+                        }
+                        _ => {
+                            self.emit(indent, format!("if ({cond}) != 0 {{"));
+                            let mut ts = Vec::new();
+                            self.emit_instrs(then_body, &mut ts, indent + 1, false)?;
+                            if let (Some(ref var), Some(val)) = (&res_var, ts.pop()) {
+                                self.emit(indent + 1, format!("{var} = {val};"));
+                            }
+                            if !else_body.is_empty() {
+                                self.emit(indent, "} else {");
+                                let mut es = Vec::new();
+                                self.emit_instrs(else_body, &mut es, indent + 1, false)?;
+                                if let (Some(ref var), Some(val)) = (&res_var, es.pop()) {
+                                    self.emit(indent + 1, format!("{var} = {val};"));
+                                }
+                            }
+                            self.emit(indent, "}");
+                        }
+                    }
+                    self.frames.pop();
+                    if let Some(var) = res_var {
+                        stack.push(var);
+                    }
+                }
+                Instr::Br { depth } => {
+                    self.emit_jump(indent, *depth, None);
+                }
+                Instr::BrIf { depth } => {
+                    let cond = Self::pop_s(stack, "br_if cond")?;
+                    self.emit_jump(indent, *depth, Some(&cond));
+                }
+                Instr::Return => {
+                    if is_fn_body {
+                        if let Some(v) = stack.pop() {
+                            self.emit(indent, format!("return {v}{semi}"));
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn decompile_imperative(module: &Module, lang: DecompileLang) -> Result<String, DecompileError> {
+    let mut ctx = ImpCtx {
+        module: module.clone(),
+        n_params: module.func.sig.params.len(),
+        lang,
+        lines: Vec::new(),
+        frames: Vec::new(),
+        next_tmp: 0,
+        next_label: 0,
+    };
+    let render_fn =
+        |ctx: &mut ImpCtx, name: &str, func: &crate::ast::Func| -> Result<(), DecompileError> {
+            ctx.n_params = func.sig.params.len();
+            let params = format_param_sig(&func.sig.params, lang);
+            let ret_ty = imp_ty_name(
+                func.sig.results.first().copied().unwrap_or(ValType::I32),
+                lang,
+            );
+            match lang {
+                DecompileLang::Rust | DecompileLang::Expr => {
+                    ctx.emit(0, format!("pub fn {name}({params}) -> {ret_ty} {{"));
+                }
+                DecompileLang::Python => {
+                    ctx.emit(0, format!("def {name}({params}) -> {ret_ty}:"));
+                }
+                DecompileLang::C => {
+                    ctx.emit(0, format!("{ret_ty} {name}({params}) {{"));
+                }
+            }
+            for (i, lty) in func.locals.iter().enumerate() {
+                let lname = format!("l{i}");
+                let init = match lty {
+                    ValType::F32 | ValType::F64 => "0.0",
+                    _ => "0",
+                };
+                match lang {
+                    DecompileLang::Rust | DecompileLang::Expr => {
+                        ctx.emit(
+                            1,
+                            format!("let mut {lname}: {} = {init};", imp_ty_name(*lty, lang)),
+                        );
+                    }
+                    DecompileLang::Python => ctx.emit(1, format!("{lname} = {init}")),
+                    DecompileLang::C => {
+                        ctx.emit(1, format!("{} {lname} = {init};", imp_ty_name(*lty, lang)))
+                    }
+                }
+            }
+            let mut stack = Vec::new();
+            ctx.emit_instrs(&func.body, &mut stack, 1, true)?;
+            if !matches!(lang, DecompileLang::Python) {
+                ctx.emit(0, "}");
+            }
+            Ok(())
+        };
+
+    for (i, h) in module.helpers.iter().enumerate() {
+        render_fn(&mut ctx, &format!("helper_{i}"), h)?;
+    }
+    render_fn(&mut ctx, &module.export_name, &module.func)?;
+    Ok(ctx.lines.join("\n"))
 }
 
 #[cfg(test)]
@@ -655,5 +1192,80 @@ mod tests {
         assert!(decompile_module(&linked, DecompileLang::Rust)
             .unwrap()
             .contains("std_bits_popcnt(a ^ b)"));
+    }
+
+    #[test]
+    fn decompiles_structured_loop_memory_and_i64_modules() {
+        let sum_mem = Module {
+            program_ir_version: PROGRAM_IR_VERSION,
+            export_name: "sum_mem".into(),
+            imports: vec![],
+            memory_pages: Some(1),
+            helpers: vec![],
+            func: Func {
+                sig: FuncSig {
+                    params: vec![ValType::I32],
+                    results: vec![ValType::I32],
+                },
+                locals: vec![ValType::I32, ValType::I32],
+                body: vec![
+                    Instr::I32Const { value: 0 },
+                    Instr::LocalSet { index: 1 },
+                    Instr::I32Const { value: 0 },
+                    Instr::LocalSet { index: 2 },
+                    Instr::Loop {
+                        result: None,
+                        body: vec![
+                            Instr::LocalGet { index: 2 },
+                            Instr::LocalGet { index: 1 },
+                            Instr::I32Const { value: 2 },
+                            Instr::I32Shl,
+                            Instr::I32Load { offset: 0 },
+                            Instr::I32Add,
+                            Instr::LocalSet { index: 2 },
+                            Instr::LocalGet { index: 1 },
+                            Instr::I32Const { value: 1 },
+                            Instr::I32Add,
+                            Instr::LocalSet { index: 1 },
+                            Instr::LocalGet { index: 1 },
+                            Instr::LocalGet { index: 0 },
+                            Instr::I32LtS,
+                            Instr::BrIf { depth: 0 },
+                        ],
+                    },
+                    Instr::LocalGet { index: 2 },
+                    Instr::Return,
+                ],
+            },
+        };
+        let rust_code = decompile_module(&sum_mem, DecompileLang::Rust).unwrap();
+        assert!(rust_code.contains("loop {"));
+        assert!(rust_code.contains("mem_load_i32"));
+        assert!(rust_code.contains("continue 'blk"));
+        let py_code = decompile_module(&sum_mem, DecompileLang::Python).unwrap();
+        assert!(py_code.contains("while True:"));
+
+        let i64_mod = Module {
+            program_ir_version: PROGRAM_IR_VERSION,
+            export_name: "mul64".into(),
+            imports: vec![],
+            memory_pages: None,
+            helpers: vec![],
+            func: Func {
+                sig: FuncSig {
+                    params: vec![ValType::I64, ValType::I64],
+                    results: vec![ValType::I64],
+                },
+                locals: vec![],
+                body: vec![
+                    Instr::LocalGet { index: 0 },
+                    Instr::LocalGet { index: 1 },
+                    Instr::I64Add,
+                    Instr::Return,
+                ],
+            },
+        };
+        let c_code = decompile_module(&i64_mod, DecompileLang::C).unwrap();
+        assert!(c_code.contains("int64_t mul64(int64_t a, int64_t b)"));
     }
 }

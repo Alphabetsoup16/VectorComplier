@@ -266,8 +266,18 @@ impl CostFunction<IrLang> for TokenVocabCost {
     }
 }
 
+pub fn cached_ir_rewrite_rules() -> &'static [Rewrite<IrLang, IrConstFold>] {
+    static RULES: std::sync::OnceLock<Vec<Rewrite<IrLang, IrConstFold>>> =
+        std::sync::OnceLock::new();
+    RULES.get_or_init(build_ir_rewrite_rules)
+}
+
 /// Sound 32-bit wrapping arithmetic, bitwise, and `select` rewrite rules for Wasm `i32`.
 pub fn ir_rewrite_rules() -> Vec<Rewrite<IrLang, IrConstFold>> {
+    cached_ir_rewrite_rules().to_vec()
+}
+
+fn build_ir_rewrite_rules() -> Vec<Rewrite<IrLang, IrConstFold>> {
     let mut rules = vec![
         // Commutativity
         rewrite!("add-comm"; "(+ ?a ?b)" => "(+ ?b ?a)"),
@@ -816,16 +826,370 @@ pub fn recexpr_to_body(expr: &RecExpr<IrLang>) -> Vec<Instr> {
     out
 }
 
+fn total_module_instrs(module: &Module) -> usize {
+    vc_ir::instr_tree_node_count(&module.func.body)
+        + module
+            .helpers
+            .iter()
+            .map(|h| vc_ir::instr_tree_node_count(&h.body))
+            .sum::<usize>()
+}
+
+fn saturate_slice_expr(expr: &RecExpr<IrLang>, cfg: EGraphConfig) -> Vec<Instr> {
+    let runner = Runner::default()
+        .with_node_limit(cfg.node_limit)
+        .with_iter_limit(cfg.iter_limit)
+        .with_expr(expr)
+        .run(cached_ir_rewrite_rules());
+    let root = runner.roots[0];
+    let (_cost, best) = if cfg.token_vocab_only {
+        Extractor::new(&runner.egraph, TokenVocabCost).find_best(root)
+    } else {
+        Extractor::new(&runner.egraph, IrAstCost).find_best(root)
+    };
+    let mut body = recexpr_to_body(&best);
+    if matches!(body.last(), Some(Instr::Return)) {
+        body.pop();
+    }
+    body
+}
+
+fn slice_to_expr(pruned: RecExpr<IrLang>, cfg: EGraphConfig) -> RecExpr<IrLang> {
+    let runner = Runner::default()
+        .with_node_limit(cfg.node_limit)
+        .with_iter_limit(cfg.iter_limit)
+        .with_expr(&pruned)
+        .run(cached_ir_rewrite_rules());
+    let r = runner.roots[0];
+    let (_c, best) = if cfg.token_vocab_only {
+        Extractor::new(&runner.egraph, TokenVocabCost).find_best(r)
+    } else {
+        Extractor::new(&runner.egraph, IrAstCost).find_best(r)
+    };
+    best
+}
+
+fn expr_contains_call(expr: &RecExpr<IrLang>) -> bool {
+    expr.as_ref()
+        .iter()
+        .any(|n| matches!(n, IrLang::Call(_, _)))
+}
+
+fn flush_pure_stack(
+    expr: &mut RecExpr<IrLang>,
+    eval_stack: &mut Vec<Id>,
+    out: &mut Vec<Instr>,
+    cfg: EGraphConfig,
+) {
+    for root in eval_stack.drain(..) {
+        let pruned = prune_to_root(expr, root);
+        out.extend(saturate_slice_expr(&pruned, cfg));
+    }
+    *expr = RecExpr::default();
+}
+
+fn split_const_offset(expr: &RecExpr<IrLang>, id: Id) -> Option<(Id, u32)> {
+    match &expr[id] {
+        IrLang::Add([a, b]) => {
+            if let IrLang::Num(k) = expr[*b] {
+                if let Ok(off) = u32::try_from(k) {
+                    return Some((*a, off));
+                }
+            }
+            if let IrLang::Num(k) = expr[*a] {
+                if let Ok(off) = u32::try_from(k) {
+                    return Some((*b, off));
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn optimize_instr_slice(instrs: &[Instr], cfg: EGraphConfig) -> Vec<Instr> {
+    let mut out = Vec::with_capacity(instrs.len());
+    let mut expr = RecExpr::default();
+    let mut stack: Vec<Id> = Vec::new();
+
+    for instr in instrs {
+        match instr {
+            Instr::I32Const { value } => {
+                stack.push(expr.add(IrLang::Num(*value)));
+            }
+            Instr::I64Const { value } => {
+                stack.push(expr.add(IrLang::Num64(I64Lit(*value))));
+            }
+            Instr::F32Const { value } => {
+                stack.push(expr.add(IrLang::NumF32(F32BitsLit(value.to_bits()))));
+            }
+            Instr::LocalGet { index } => {
+                stack.push(expr.add(IrLang::Var(LocalVar(*index))));
+            }
+            Instr::I32Add => {
+                if push_bin(&mut expr, &mut stack, IrLang::Add).is_err() {
+                    flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
+                    out.push(instr.clone());
+                }
+            }
+            Instr::I32Sub => {
+                if push_bin(&mut expr, &mut stack, IrLang::Sub).is_err() {
+                    flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
+                    out.push(instr.clone());
+                }
+            }
+            Instr::I32Mul => {
+                if push_bin(&mut expr, &mut stack, IrLang::Mul).is_err() {
+                    flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
+                    out.push(instr.clone());
+                }
+            }
+            Instr::I32And => {
+                if push_bin(&mut expr, &mut stack, IrLang::And).is_err() {
+                    flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
+                    out.push(instr.clone());
+                }
+            }
+            Instr::I32Or => {
+                if push_bin(&mut expr, &mut stack, IrLang::Or).is_err() {
+                    flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
+                    out.push(instr.clone());
+                }
+            }
+            Instr::I32Xor => {
+                if push_bin(&mut expr, &mut stack, IrLang::Xor).is_err() {
+                    flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
+                    out.push(instr.clone());
+                }
+            }
+            Instr::I32Shl => {
+                if push_bin(&mut expr, &mut stack, IrLang::Shl).is_err() {
+                    flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
+                    out.push(instr.clone());
+                }
+            }
+            Instr::I32ShrS => {
+                if push_bin(&mut expr, &mut stack, IrLang::ShrS).is_err() {
+                    flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
+                    out.push(instr.clone());
+                }
+            }
+            Instr::I32Eq => {
+                if push_bin(&mut expr, &mut stack, IrLang::Eq).is_err() {
+                    flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
+                    out.push(instr.clone());
+                }
+            }
+            Instr::I32LtS => {
+                if push_bin(&mut expr, &mut stack, IrLang::LtS).is_err() {
+                    flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
+                    out.push(instr.clone());
+                }
+            }
+            Instr::I32GtS => {
+                if push_bin(&mut expr, &mut stack, IrLang::GtS).is_err() {
+                    flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
+                    out.push(instr.clone());
+                }
+            }
+            Instr::I32Eqz => {
+                if let Some(a) = stack.pop() {
+                    stack.push(expr.add(IrLang::Eqz([a])));
+                } else {
+                    out.push(instr.clone());
+                }
+            }
+            Instr::I64Add => {
+                if push_bin(&mut expr, &mut stack, IrLang::Add64).is_err() {
+                    flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
+                    out.push(instr.clone());
+                }
+            }
+            Instr::I64Sub => {
+                if push_bin(&mut expr, &mut stack, IrLang::Sub64).is_err() {
+                    flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
+                    out.push(instr.clone());
+                }
+            }
+            Instr::I64Mul => {
+                if push_bin(&mut expr, &mut stack, IrLang::Mul64).is_err() {
+                    flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
+                    out.push(instr.clone());
+                }
+            }
+            Instr::I64And => {
+                if push_bin(&mut expr, &mut stack, IrLang::And64).is_err() {
+                    flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
+                    out.push(instr.clone());
+                }
+            }
+            Instr::I64Or => {
+                if push_bin(&mut expr, &mut stack, IrLang::Or64).is_err() {
+                    flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
+                    out.push(instr.clone());
+                }
+            }
+            Instr::I64Xor => {
+                if push_bin(&mut expr, &mut stack, IrLang::Xor64).is_err() {
+                    flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
+                    out.push(instr.clone());
+                }
+            }
+            Instr::I64Eq => {
+                if push_bin(&mut expr, &mut stack, IrLang::Eq64).is_err() {
+                    flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
+                    out.push(instr.clone());
+                }
+            }
+            Instr::I64LtS => {
+                if push_bin(&mut expr, &mut stack, IrLang::LtS64).is_err() {
+                    flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
+                    out.push(instr.clone());
+                }
+            }
+            Instr::I64ExtendI32S => {
+                if let Some(a) = stack.pop() {
+                    stack.push(expr.add(IrLang::ExtendI32S([a])));
+                } else {
+                    out.push(instr.clone());
+                }
+            }
+            Instr::I32WrapI64 => {
+                if let Some(a) = stack.pop() {
+                    stack.push(expr.add(IrLang::WrapI64([a])));
+                } else {
+                    out.push(instr.clone());
+                }
+            }
+            Instr::Select => {
+                if stack.len() >= 3 {
+                    let c = stack.pop().unwrap();
+                    let v2 = stack.pop().unwrap();
+                    let v1 = stack.pop().unwrap();
+                    stack.push(expr.add(IrLang::Select([v1, v2, c])));
+                } else {
+                    flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
+                    out.push(instr.clone());
+                }
+            }
+            Instr::Drop => {
+                if let Some(top) = stack.pop() {
+                    let pruned = prune_to_root(&expr, top);
+                    if expr_contains_call(&pruned) {
+                        out.extend(saturate_slice_expr(&pruned, cfg));
+                        out.push(Instr::Drop);
+                    }
+                } else {
+                    out.push(Instr::Drop);
+                }
+            }
+            Instr::I32Load { offset } => {
+                if let Some(addr_id) = stack.pop() {
+                    let pruned_addr = prune_to_root(&expr, addr_id);
+                    flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
+                    let best_addr = slice_to_expr(pruned_addr, cfg);
+                    let root = Id::from(best_addr.as_ref().len() - 1);
+                    if let Some((base_id, k)) = split_const_offset(&best_addr, root) {
+                        if let Some(new_off) = offset.checked_add(k) {
+                            let base_expr = prune_to_root(&best_addr, base_id);
+                            let mut base_instrs = recexpr_to_body(&base_expr);
+                            if matches!(base_instrs.last(), Some(Instr::Return)) {
+                                base_instrs.pop();
+                            }
+                            out.extend(base_instrs);
+                            out.push(Instr::I32Load { offset: new_off });
+                            continue;
+                        }
+                    }
+                    let mut addr_instrs = recexpr_to_body(&best_addr);
+                    if matches!(addr_instrs.last(), Some(Instr::Return)) {
+                        addr_instrs.pop();
+                    }
+                    out.extend(addr_instrs);
+                    out.push(Instr::I32Load { offset: *offset });
+                } else {
+                    flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
+                    out.push(instr.clone());
+                }
+            }
+            Instr::Block { result, body } => {
+                flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
+                out.push(Instr::Block {
+                    result: *result,
+                    body: optimize_instr_slice(body, cfg),
+                });
+            }
+            Instr::Loop { result, body } => {
+                flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
+                out.push(Instr::Loop {
+                    result: *result,
+                    body: optimize_instr_slice(body, cfg),
+                });
+            }
+            Instr::IfElse {
+                result,
+                then_body,
+                else_body,
+            } => {
+                flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
+                out.push(Instr::IfElse {
+                    result: *result,
+                    then_body: optimize_instr_slice(then_body, cfg),
+                    else_body: optimize_instr_slice(else_body, cfg),
+                });
+            }
+            _ => {
+                flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
+                out.push(instr.clone());
+            }
+        }
+    }
+
+    flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
+    out
+}
+
+fn canonicalize_structured_module(module: &Module, cfg: EGraphConfig) -> CanonicalizeReport {
+    let orig_instrs = total_module_instrs(module);
+    let mut candidate = module.clone();
+    for h in &mut candidate.helpers {
+        h.body = optimize_instr_slice(&h.body, cfg);
+    }
+    candidate.func.body = optimize_instr_slice(&candidate.func.body, cfg);
+    let opt_instrs = total_module_instrs(&candidate);
+
+    if validate_module(&candidate).is_ok() && opt_instrs <= orig_instrs {
+        CanonicalizeReport {
+            changed: candidate != *module,
+            module: candidate,
+            orig_instrs,
+            opt_instrs,
+        }
+    } else {
+        CanonicalizeReport {
+            module: module.clone(),
+            orig_instrs,
+            opt_instrs: orig_instrs,
+            changed: false,
+        }
+    }
+}
+
 /// Canonicalize and simplify a Program IR v2 [`Module`] using `egg` equality saturation.
 pub fn canonicalize_module(module: &Module, cfg: EGraphConfig) -> Result<CanonicalizeReport> {
-    let orig_instrs =
-        module.func.body.len() + module.helpers.iter().map(|h| h.body.len()).sum::<usize>();
-    let expr = module_to_recexpr(module)?;
+    let orig_instrs = total_module_instrs(module);
+    let expr = match module_to_recexpr(module) {
+        Ok(e) => e,
+        Err(_) => {
+            validate_module(module)?;
+            return Ok(canonicalize_structured_module(module, cfg));
+        }
+    };
     let runner = Runner::default()
         .with_node_limit(cfg.node_limit)
         .with_iter_limit(cfg.iter_limit)
         .with_expr(&expr)
-        .run(&ir_rewrite_rules());
+        .run(cached_ir_rewrite_rules());
 
     let root = runner.roots[0];
     let (_cost, best) = if cfg.token_vocab_only {

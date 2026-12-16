@@ -13,6 +13,7 @@ output behavior on benchmark inputs) to prevent train/test leakage.
 """
 from __future__ import annotations
 
+import argparse
 import json
 import random
 import time
@@ -193,7 +194,7 @@ def _sample_expr(rng: random.Random, num_params: int, depth: int) -> list[int]:
     return seq
 
 
-def _generate_training_tuples(seed: int = 42) -> list[dict[str, Any]]:
+def _generate_training_tuples(seed: int = 42, synth_programs: int = 12000) -> list[dict[str, Any]]:
     rng = random.Random(seed)
     root = repo_root()
 
@@ -236,9 +237,9 @@ def _generate_training_tuples(seed: int = 42) -> list[dict[str, Any]]:
     for np_, toks, _ in programs:
         seen_toks.add((np_, tuple(toks)))
 
-    target_total = len(programs) + 5500
+    target_total = len(programs) + synth_programs
     attempts = 0
-    while len(programs) < target_total and attempts < 45000:
+    while len(programs) < target_total and attempts < synth_programs * 10:
         attempts += 1
         np_ = rng.choices([1, 2, 3], weights=[0.15, 0.40, 0.45])[0]
         max_d = rng.choices([1, 2, 3], weights=[0.20, 0.50, 0.30])[0]
@@ -390,11 +391,16 @@ def _eval_split(model: ExeDecPolicy, arrays: tuple[np.ndarray, ...], batch_size:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Train ExeDecPolicy on execution trace transitions")
+    parser.add_argument("--synth-programs", type=int, default=12000)
+    parser.add_argument("--epochs", type=int, default=24)
+    args = parser.parse_args()
+
     t0 = time.perf_counter()
     rng = random.Random(42)
     _verify_simulator_against_oracle(rng)
 
-    tuples = _generate_training_tuples(seed=42)
+    tuples = _generate_training_tuples(seed=42, synth_programs=args.synth_programs)
     split_idx = int(len(tuples) * 0.9)
     train_tuples = tuples[:split_idx]
     val_tuples = tuples[split_idx:]
@@ -405,7 +411,7 @@ def main() -> None:
     val_arr = _prepare_arrays(val_tuples)
 
     model = ExeDecPolicy()
-    epochs = 24
+    epochs = args.epochs
     optimizer = optim.AdamW(learning_rate=2.2e-3, weight_decay=1e-4)
     loss_and_grad = nn.value_and_grad(model, _loss_fn)
 

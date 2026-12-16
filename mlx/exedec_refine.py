@@ -359,7 +359,41 @@ def _solve_subgoal(
             if neural_cand is not None:
                 return neural_cand, "exedec_neural_continuation"
 
-    # 4. Fallback inverse-op residual decomposition
+    # 4. Conditional Branch Partitioning (`select(then_expr, else_expr, cond)` using binary `{0, 1}` checkpoints)
+    for s_idx, (cond_toks, cond_outs) in enumerate(solved_subs):
+        if not cond_outs or not all(v in (0, 1) for v in cond_outs):
+            continue
+        pos_in = [x for x, c in zip(inputs, cond_outs) if c != 0]
+        pos_y = [y for y, c in zip(vals, cond_outs) if c != 0]
+        neg_in = [x for x, c in zip(inputs, cond_outs) if c == 0]
+        neg_y = [y for y, c in zip(vals, cond_outs) if c == 0]
+        if not pos_in or not neg_in:
+            continue
+        t_toks, _ = _solve_subgoal(
+            encoder, decoder, surrogate, oracle, np_, pos_in, pos_y, [],
+            depth=1, seed_base=seed_base + 1100 + s_idx * 29, exedec_policy=exedec_policy,
+        )
+        if t_toks is None:
+            continue
+        f_toks, _ = _solve_subgoal(
+            encoder, decoder, surrogate, oracle, np_, neg_in, neg_y, [],
+            depth=1, seed_base=seed_base + 1300 + s_idx * 31, exedec_policy=exedec_policy,
+        )
+        if f_toks is None:
+            continue
+        composed = (
+            [t for t in t_toks if t != RETURN_ID]
+            + [t for t in f_toks if t != RETURN_ID]
+            + [t for t in cond_toks if t != RETURN_ID]
+            + [_op_token("select"), RETURN_ID]
+        )
+        canon = oracle.canonicalize_tokens_batch([{"num_params": np_, "tokens": composed}])[0]
+        final_toks = canon["tokens"] if canon.get("ok") else composed
+        ev_final = oracle.eval_tokens_batch([{"num_params": np_, "tokens": final_toks, "cases": cases}])[0]
+        if float(ev_final.get("execute_rate", 0.0)) >= 1.0:
+            return final_toks, "exedec_branch_select"
+
+    # 5. Fallback inverse-op residual decomposition
     bin_ops: list[tuple[str, Any]] = [
         ("i32_add", lambda y, s: _i32(y - s)),
         ("i32_sub", lambda y, s: _i32(s - y)),

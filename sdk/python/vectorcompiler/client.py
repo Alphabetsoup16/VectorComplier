@@ -232,8 +232,9 @@ class ManifoldClient:
 
     def run(
         self,
-        args: list[int],
+        args: list[int] | None = None,
         *,
+        typed_args: list[dict[str, Any]] | None = None,
         ir: dict[str, Any] | None = None,
         wasm_path: str | None = None,
         fuel: int = 50_000,
@@ -243,12 +244,17 @@ class ManifoldClient:
         **extra: Any,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
-            "args": args,
             "fuel": fuel,
             "link_builtin": link_builtin,
             "trace": trace,
             **extra,
         }
+        if typed_args is not None:
+            payload["typed_args"] = typed_args
+        elif args is not None:
+            payload["args"] = args
+        else:
+            payload["args"] = []
         if ir is not None:
             payload["ir"] = ir
         if wasm_path is not None:
@@ -291,16 +297,34 @@ class ManifoldClient:
         mode: str = "i32_core",
         num_params: int = 2,
         prefix_tokens: list[int] | None = None,
+        prefix_names: list[str] | None = None,
+        emit_json_schema: bool = False,
         decode: bool = True,
         **extra: Any,
     ) -> dict[str, Any]:
-        return self.call_tool(
-            "manifold_mask",
-            {
-                "mode": mode,
-                "num_params": num_params,
-                "prefix_tokens": list(prefix_tokens or []),
-                "decode": decode,
-                **extra,
-            },
-        )
+        payload: dict[str, Any] = {
+            "mode": mode,
+            "num_params": num_params,
+            "prefix_tokens": list(prefix_tokens or []),
+            "emit_json_schema": emit_json_schema,
+            "decode": decode,
+            **extra,
+        }
+        if prefix_names is not None:
+            payload["prefix_names"] = list(prefix_names)
+        return self.call_tool("manifold_mask", payload)
+
+    def compact_token_schema(self, **mask_cfg: Any) -> dict[str, Any]:
+        """Return an OpenAI/Splash strict JSON Schema restricting `tokens` to `manifold_mask` vocabulary."""
+        res = self.mask(emit_json_schema=True, decode=False, **mask_cfg)
+        return res["json_schema"]
+
+    def decode_compact_tokens(self, token_names: list[str], **mask_cfg: Any) -> dict[str, Any]:
+        """Validate & decode compact token names into a canonical Program IR v2 module."""
+        res = self.mask(prefix_names=token_names, decode=True, **mask_cfg)
+        if not res.get("finished") or res.get("module") is None:
+            raise ManifoldError(
+                f"incomplete compact token sequence (stack_depth={res.get('stack_depth')}, "
+                f"valid_next={res.get('valid_token_names')})"
+            )
+        return res["module"]

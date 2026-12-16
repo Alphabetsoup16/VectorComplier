@@ -229,13 +229,25 @@ pub fn tool_catalog() -> Vec<ToolDef> {
             input_schema: json!({
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["args"],
                 "properties": {
                     "ir": { "type": "object", "description": "Inline Program IR v2 JSON object (supply `ir`, `ir_path`, or `wasm_path`)." },
                     "ir_path": { "type": "string", "description": "Path to `.vcir` JSON file." },
                     "wasm_path": { "type": "string", "description": "Path to compiled `.wasm` file." },
                     "export": { "type": "string", "default": "run" },
-                    "args": { "type": "array", "items": { "type": "integer" }, "description": "i32 arguments matching function arity." },
+                    "args": { "type": "array", "items": { "type": "integer" }, "description": "i32 arguments matching function arity (supply `args` or `typed_args`)." },
+                    "typed_args": {
+                        "type": "array",
+                        "description": "Typed scalar arguments (`i32`, `i64`, `f32`, `f64`) for non-i32 functions.",
+                        "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": ["type", "value"],
+                            "properties": {
+                                "type": { "type": "string", "enum": ["i32", "i64", "f32", "f64"] },
+                                "value": { "type": "number" }
+                            }
+                        }
+                    },
                     "fuel": { "type": "integer", "minimum": 1, "default": 50000 },
                     "wall_ms": { "type": "integer", "minimum": 1, "description": "Optional guest wall-clock timeout in ms." },
                     "expect": { "type": "integer", "description": "Optional expected i32 return value assertion." },
@@ -247,10 +259,11 @@ pub fn tool_catalog() -> Vec<ToolDef> {
             }),
             output_schema: json!({
                 "type": "object",
-                "required": ["ok", "result_i32", "wasm_bytes"],
+                "required": ["ok", "result_scalar", "wasm_bytes"],
                 "properties": {
                     "ok": { "type": "boolean" },
-                    "result_i32": { "type": "integer" },
+                    "result_i32": { "type": ["integer", "null"] },
+                    "result_scalar": { "type": "object" },
                     "matched_expect": { "type": ["boolean", "null"] },
                     "wasm_bytes": { "type": "integer" },
                     "fuel_used": { "type": ["integer", "null"] },
@@ -385,6 +398,17 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     },
                     "num_params": { "type": "integer", "minimum": 0, "maximum": 4, "default": 2 },
                     "num_locals": { "type": "integer", "minimum": 0, "maximum": 4, "default": 0 },
+                    "param_types": {
+                        "type": "array",
+                        "items": { "type": "string", "enum": ["i32", "i64", "f32"] },
+                        "description": "Optional explicit parameter types for `typed_wasm` mode."
+                    },
+                    "result_type": {
+                        "type": "string",
+                        "enum": ["i32", "i64", "f32"],
+                        "default": "i32",
+                        "description": "Result type for `typed_wasm` mode."
+                    },
                     "allow_memory": { "type": "boolean", "default": false },
                     "max_body_tokens": { "type": "integer", "minimum": 4, "maximum": 64, "default": 16 },
                     "max_control_depth": { "type": "integer", "minimum": 0, "maximum": 4, "default": 2 },
@@ -408,6 +432,16 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                         "items": { "type": "integer", "minimum": 0 },
                         "default": []
                     },
+                    "prefix_names": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Optional compact token names (alternative to numeric `prefix_tokens`), e.g. [\"local_get_0\", \"local_get_1\", \"i32_add\", \"return\"]."
+                    },
+                    "emit_json_schema": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "When true, include a strict `response_format` JSON Schema restricting `tokens` to the active vocabulary."
+                    },
                     "decode": { "type": "boolean", "default": true }
                 }
             }),
@@ -422,7 +456,9 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "stack_depth": { "type": "integer" },
                     "valid_token_ids": { "type": "array", "items": { "type": "integer" } },
                     "valid_token_names": { "type": "array", "items": { "type": "string" } },
+                    "vocab_names": { "type": "array", "items": { "type": "string" } },
                     "mask": { "type": "array", "items": { "type": "boolean" } },
+                    "json_schema": { "type": ["object", "null"] },
                     "module": { "type": ["object", "null"] }
                 }
             }),

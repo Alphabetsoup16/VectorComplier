@@ -127,8 +127,21 @@ impl Linear {
             .chunks_exact(self.in_features)
             .zip(self.bias.iter())
         {
-            let mut acc = b;
-            for (&w, &xi) in row.iter().zip(x.iter()) {
+            // 4-way independent accumulators encourage LLVM SIMD auto-vectorization.
+            let mut s0 = 0.0f32;
+            let mut s1 = 0.0f32;
+            let mut s2 = 0.0f32;
+            let mut s3 = 0.0f32;
+            let (r_chunks, r_rem) = row.as_chunks::<4>();
+            let (x_chunks, x_rem) = x.as_chunks::<4>();
+            for (rc, xc) in r_chunks.iter().zip(x_chunks.iter()) {
+                s0 += rc[0] * xc[0];
+                s1 += rc[1] * xc[1];
+                s2 += rc[2] * xc[2];
+                s3 += rc[3] * xc[3];
+            }
+            let mut acc = b + (s0 + s1) + (s2 + s3);
+            for (&w, &xi) in r_rem.iter().zip(x_rem.iter()) {
                 acc += w * xi;
             }
             out.push(acc);

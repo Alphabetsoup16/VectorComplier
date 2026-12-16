@@ -108,6 +108,23 @@ Highlights where CEGIS defeated public spec gaming and discovered canonical Wasm
 
 ---
 
+## Phase 5 Upgrades (`sep-CMA-ES`, Compact Token Schema A/B, & Release Perf [`phase5_results.json`](../benchmarks/results/phase5_results.json))
+
+- **Latent Search Algorithms (`mlx/bench_search_algorithms.py`, equal budget `pop_size=64, max_iters=25`):**
+  - **VectorBench v1 (10 tasks):** CEM (`9/10`, `24.29 ms`, `114.6` evals), **`sep-CMA-ES`** (`9/10`, **`22.63 ms`**, **`108.2` evals**), MAP-Elites (`9/10`, `23.13 ms`, `140.5` evals).
+  - **Held-out 30 unseen functions (`split == "test"`):** CEM (`26/30`, `0.9542` mean execute rate, `177.5` evals), **`sep-CMA-ES`** (**`27/30`**, **`0.9812` mean execute rate**, **`156.3` evals**), MAP-Elites (`23/30`, `0.9708` mean execute rate).
+- **Live Qwen4 Compact Token Stream vs Verbose JSON A/B (`mlx/qwen4_compact_bench.py`, `local/qwen4-nvfp4`):**
+  - **`ab_01_i32_bitwise`:** Verbose `911` tok (`4.68s`) → Compact **`297` tok (`2.01s`, `3.07×` fewer tokens)**, Z3-proven.
+  - **`ab_02_imported_popcnt`:** Verbose `831` tok (`4.33s`) → Compact **`154` tok (`0.93s`, `5.40×` fewer tokens)**, `QF_UFBV` Z3-proven.
+  - **`ab_03_i64_wrap_mul`:** Verbose `503` tok (`2.65s`) → Compact **`63` tok (`0.42s`, `7.98×` fewer tokens)**, executed via typed `i64` `manifold_run` & 64-bit `QF_BV` Z3-proven.
+  - **`ab_04_memory_loop`:** Verbose failed (`content: None`) → Compact **`593` tok (`2.91s`)**, decoded 23 `typed_wasm` tokens, passed Wasmtime `[4]->65, [2]->30`, structured regional `egg` superopt (`22` instrs), and imperative `manifold_decompile`.
+- **Release Rust Throughput (`mlx/bench_rust_perf.py`, shared Wasmtime `Engine`, cached `OnceLock` rules & weights):**
+  - `serve-oracle`: **`5,506.9` Wasm compiles/sec** (`88,110.8` invokes/sec; `2,000` compiles / `32,000` invokes in `0.363s`).
+  - `mask-server`: **`38,977.5` NDJSON mask queries/sec** (`400` queries in `0.010s`).
+  - Persistent `manifold mcp`: **`0.24 ms`** median `manifold_run` RPC roundtrip, **`20.91 ms`** median cached `manifold_synth`, **`980.5`** `egg` canonicalizations/sec.
+
+---
+
 ## CLI Usage
 
 ```bash
