@@ -7,6 +7,7 @@ mod ast;
 pub mod decompile;
 pub mod diagnostics;
 mod limits;
+pub mod loops;
 pub mod metrics;
 pub mod patch;
 pub mod tokens;
@@ -22,6 +23,9 @@ pub use diagnostics::{
 pub use limits::{
     MAX_BODY_INSTRS, MAX_CONTROL_DEPTH, MAX_DECLARED_LOCALS, MAX_EXPORT_NAME_LEN, MAX_IMPORTS,
     MAX_IMPORT_NAME_LEN, MAX_MEMORY_PAGES, MAX_PARAMS,
+};
+pub use loops::{
+    analyze_bounded_block_loop, analyze_bounded_loop, BoundedLoopInfo, LoopKind, MAX_UNROLL_TRIPS,
 };
 pub use metrics::{instr_tree_node_count, max_control_nesting_depth};
 pub use patch::{apply_cas_patch, IrPatch, PatchError, PatchOutcome, PatchTarget};

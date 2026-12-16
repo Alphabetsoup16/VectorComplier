@@ -1598,6 +1598,8 @@ dependencies = [
  "vc-verify",
  "wasm-encoder 0.244.0",
  "wasmparser 0.245.1",
+ "wasmprinter",
+ "wat",
 ]
 
 [[package]]

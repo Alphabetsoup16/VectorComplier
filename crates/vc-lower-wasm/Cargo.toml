@@ -17,6 +17,8 @@ thiserror = { workspace = true }
 proptest = { workspace = true }
 serde_json = { workspace = true }
 vc-verify = { path = "../vc-verify" }
+wasmprinter = "0.263.0"
+wat = "1.245.1"
 
 [lints]
 workspace = true

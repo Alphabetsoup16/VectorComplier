@@ -604,4 +604,268 @@ mod tests {
         assert!(rep64.equivalent);
         assert!(rep64.proven_formal);
     }
+
+    #[test]
+    fn z3_unrolls_and_proves_bounded_byte_xor_and_pointer_walk_and_fir_loops() {
+        let mk_mem_fn =
+            |params: Vec<ValType>, res: ValType, locals: Vec<ValType>, body: Vec<Instr>| Module {
+                program_ir_version: PROGRAM_IR_VERSION,
+                export_name: "run".into(),
+                imports: vec![],
+                memory_pages: Some(1),
+                helpers: vec![],
+                func: Func {
+                    sig: FuncSig {
+                        params,
+                        results: vec![res],
+                    },
+                    locals,
+                    body,
+                },
+            };
+
+        // 1. Looped byte_xor_checksum over [p0 + 0..4] == unrolled b0 ^ b1 ^ b2 ^ b3 (QF_ABV)
+        // params: p0 (base); locals: p1 (i), p2 (acc)
+        let looped_xor = mk_mem_fn(
+            vec![ValType::I32],
+            ValType::I32,
+            vec![ValType::I32, ValType::I32],
+            vec![
+                Instr::Loop {
+                    result: None,
+                    body: vec![
+                        Instr::LocalGet { index: 2 },
+                        Instr::LocalGet { index: 0 },
+                        Instr::LocalGet { index: 1 },
+                        Instr::I32Add,
+                        Instr::I32Load8U { offset: 0 },
+                        Instr::I32Xor,
+                        Instr::LocalSet { index: 2 },
+                        Instr::LocalGet { index: 1 },
+                        Instr::I32Const { value: 1 },
+                        Instr::I32Add,
+                        Instr::LocalSet { index: 1 },
+                        Instr::LocalGet { index: 1 },
+                        Instr::I32Const { value: 4 },
+                        Instr::I32LtS,
+                        Instr::BrIf { depth: 0 },
+                    ],
+                },
+                Instr::LocalGet { index: 2 },
+                Instr::Return,
+            ],
+        );
+        let unrolled_xor = mk_mem_fn(
+            vec![ValType::I32],
+            ValType::I32,
+            vec![],
+            vec![
+                Instr::LocalGet { index: 0 },
+                Instr::I32Load8U { offset: 0 },
+                Instr::LocalGet { index: 0 },
+                Instr::I32Load8U { offset: 1 },
+                Instr::I32Xor,
+                Instr::LocalGet { index: 0 },
+                Instr::I32Load8U { offset: 2 },
+                Instr::I32Xor,
+                Instr::LocalGet { index: 0 },
+                Instr::I32Load8U { offset: 3 },
+                Instr::I32Xor,
+                Instr::Return,
+            ],
+        );
+        let rep_xor = check_equivalence(&looped_xor, &unrolled_xor, SolverBackend::Z3)
+            .expect("z3 looped xor");
+        assert!(rep_xor.equivalent);
+        assert!(rep_xor.proven_formal);
+
+        // 1-off buggy loop (only 3 bytes) must be rejected by Z3
+        let mut buggy_xor_body = looped_xor.func.body.clone();
+        if let Instr::Loop { body, .. } = &mut buggy_xor_body[0] {
+            body[12] = Instr::I32Const { value: 3 };
+        }
+        let buggy_xor = mk_mem_fn(
+            vec![ValType::I32],
+            ValType::I32,
+            vec![ValType::I32, ValType::I32],
+            buggy_xor_body,
+        );
+        let bad_xor =
+            check_equivalence(&buggy_xor, &unrolled_xor, SolverBackend::Z3).expect("z3 buggy xor");
+        assert!(!bad_xor.equivalent);
+        assert!(bad_xor.proven_formal);
+
+        // 2. PreTestWhile + pointer-walk sum of 4 u32 words [p0+0, p0+4, p0+8, p0+12]
+        // params: p0; locals: p1 (off), p2 (acc)
+        let pre_ptr_loop = mk_mem_fn(
+            vec![ValType::I32],
+            ValType::I32,
+            vec![ValType::I32, ValType::I32],
+            vec![
+                Instr::Block {
+                    result: None,
+                    body: vec![Instr::Loop {
+                        result: None,
+                        body: vec![
+                            Instr::LocalGet { index: 1 },
+                            Instr::I32Const { value: 16 },
+                            Instr::I32LtU,
+                            Instr::I32Eqz,
+                            Instr::BrIf { depth: 1 },
+                            Instr::LocalGet { index: 2 },
+                            Instr::LocalGet { index: 0 },
+                            Instr::LocalGet { index: 1 },
+                            Instr::I32Add,
+                            Instr::I32Load { offset: 0 },
+                            Instr::I32Add,
+                            Instr::LocalSet { index: 2 },
+                            Instr::LocalGet { index: 1 },
+                            Instr::I32Const { value: 4 },
+                            Instr::I32Add,
+                            Instr::LocalSet { index: 1 },
+                            Instr::Br { depth: 0 },
+                        ],
+                    }],
+                },
+                Instr::LocalGet { index: 2 },
+                Instr::Return,
+            ],
+        );
+        let unrolled_sum = mk_mem_fn(
+            vec![ValType::I32],
+            ValType::I32,
+            vec![],
+            vec![
+                Instr::LocalGet { index: 0 },
+                Instr::I32Load { offset: 0 },
+                Instr::LocalGet { index: 0 },
+                Instr::I32Load { offset: 4 },
+                Instr::I32Add,
+                Instr::LocalGet { index: 0 },
+                Instr::I32Load { offset: 8 },
+                Instr::I32Add,
+                Instr::LocalGet { index: 0 },
+                Instr::I32Load { offset: 12 },
+                Instr::I32Add,
+                Instr::Return,
+            ],
+        );
+        let rep_ptr =
+            check_equivalence(&pre_ptr_loop, &unrolled_sum, SolverBackend::Z3).expect("z3 pre_ptr");
+        assert!(rep_ptr.equivalent);
+        assert!(rep_ptr.proven_formal);
+
+        // 1-off buggy PreTestWhile (12 bytes = 3 trips vs 4 trips) must be rejected by Z3
+        let mut buggy_ptr = pre_ptr_loop.clone();
+        if let Instr::Block { body: blk, .. } = &mut buggy_ptr.func.body[0] {
+            if let Instr::Loop { body: lb, .. } = &mut blk[0] {
+                lb[1] = Instr::I32Const { value: 12 };
+            }
+        }
+        let bad_ptr =
+            check_equivalence(&buggy_ptr, &unrolled_sum, SolverBackend::Z3).expect("z3 buggy ptr");
+        assert!(!bad_ptr.equivalent);
+        assert!(bad_ptr.proven_formal);
+
+        // 3. Looped f32 fir_4tap (4 constant trips on fir_4tap kernel body) == manually unrolled f32 taps
+        let fir_src: Module =
+            serde_json::from_str(include_str!("../../../benchmarks/dsp/fir_4tap.vcir"))
+                .expect("parse fir_4tap");
+        let mut fir_4_body = fir_src.func.body.clone();
+        if let Instr::Loop { body, .. } = &mut fir_4_body[4] {
+            // Replace symbolic `local_get 0` bound with constant `4`
+            let idx = body.len() - 3;
+            body[idx] = Instr::I32Const { value: 4 };
+        }
+        let fir_const4 = Module {
+            func: Func {
+                sig: FuncSig {
+                    params: vec![ValType::I32],
+                    results: vec![ValType::F32],
+                },
+                locals: fir_src.func.locals.clone(),
+                body: fir_4_body,
+            },
+            ..fir_src
+        };
+        let mut unrolled_fir_body = Vec::new();
+        for i in 0..4i32 {
+            let off = (i * 4) as u32;
+            unrolled_fir_body.extend([
+                Instr::I32Const { value: 0 },
+                Instr::F32Load { offset: 16 + off },
+                Instr::I32Const { value: 2048 },
+                Instr::F32Load { offset: 0 },
+                Instr::F32Mul,
+                Instr::I32Const { value: 0 },
+                Instr::F32Load { offset: 12 + off },
+                Instr::I32Const { value: 2052 },
+                Instr::F32Load { offset: 0 },
+                Instr::F32Mul,
+                Instr::F32Add,
+                Instr::I32Const { value: 0 },
+                Instr::F32Load { offset: 8 + off },
+                Instr::I32Const { value: 2056 },
+                Instr::F32Load { offset: 0 },
+                Instr::F32Mul,
+                Instr::F32Add,
+                Instr::I32Const { value: 0 },
+                Instr::F32Load { offset: 4 + off },
+                Instr::I32Const { value: 2060 },
+                Instr::F32Load { offset: 0 },
+                Instr::F32Mul,
+                Instr::F32Add,
+                Instr::LocalSet { index: 1 },
+                Instr::I32Const { value: 0 },
+                Instr::LocalGet { index: 1 },
+                Instr::F32Store { offset: 1024 + off },
+            ]);
+        }
+        unrolled_fir_body.extend([Instr::LocalGet { index: 1 }, Instr::Return]);
+        let unrolled_fir = mk_mem_fn(
+            vec![ValType::I32],
+            ValType::F32,
+            vec![ValType::F32],
+            unrolled_fir_body,
+        );
+        let rep_fir =
+            check_equivalence(&fir_const4, &unrolled_fir, SolverBackend::Z3).expect("z3 fir_4tap");
+        assert!(rep_fir.equivalent);
+        assert!(rep_fir.proven_formal);
+
+        // 1-off buggy f32 loop (1 trip vs 2 trips, scaling f32[p0] vs f32[p0] + f32[p0]) rejected in Z3
+        let mk_f32_loop = |bound: i32| {
+            mk_mem_fn(
+                vec![ValType::I32],
+                ValType::F32,
+                vec![ValType::I32, ValType::F32],
+                vec![
+                    Instr::Loop {
+                        result: None,
+                        body: vec![
+                            Instr::LocalGet { index: 2 },
+                            Instr::LocalGet { index: 0 },
+                            Instr::F32Load { offset: 0 },
+                            Instr::F32Add,
+                            Instr::LocalSet { index: 2 },
+                            Instr::LocalGet { index: 1 },
+                            Instr::I32Const { value: 1 },
+                            Instr::I32Add,
+                            Instr::LocalSet { index: 1 },
+                            Instr::LocalGet { index: 1 },
+                            Instr::I32Const { value: bound },
+                            Instr::I32LtS,
+                            Instr::BrIf { depth: 0 },
+                        ],
+                    },
+                    Instr::LocalGet { index: 2 },
+                    Instr::Return,
+                ],
+            )
+        };
+        let bad_f32 = check_equivalence(&mk_f32_loop(2), &mk_f32_loop(1), SolverBackend::Z3)
+            .expect("z3 buggy f32 loop");
+        assert!(!bad_f32.equivalent);
+        assert!(bad_f32.proven_formal);
+    }
 }

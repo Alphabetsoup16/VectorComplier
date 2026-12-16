@@ -240,7 +240,7 @@ jobs:
           "$MANIFOLD_BIN" tools --json | python3 -c "import sys,json; d=json.load(sys.stdin); assert len(d)>=8"
 
   fuzz-build:
-    name: cargo fuzz build (all 4 targets)
+    name: cargo fuzz build (all 5 targets)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -268,3 +268,4 @@ jobs:
           cargo fuzz build wasm_lift_verify
           cargo fuzz build safetensors_parse
           cargo fuzz build manifold_mcp_rpc
+          cargo fuzz build wasm_third_decoder_roundtrip

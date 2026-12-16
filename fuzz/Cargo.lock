@@ -1302,6 +1302,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e6e4313cd5fcd3dad5cafa179702e2b244f760991f45397d14d4ebf38247da75"
 
 [[package]]
+name = "unicode-width"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
+
+[[package]]
 name = "utf8parse"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1315,7 +1321,7 @@ checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
 
 [[package]]
 name = "vc-bridge"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "serde_json",
@@ -1324,16 +1330,18 @@ dependencies = [
 
 [[package]]
 name = "vc-ir"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
+ "hex",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror 2.0.18",
 ]
 
 [[package]]
 name = "vc-link"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "hex",
@@ -1349,7 +1357,7 @@ dependencies = [
 
 [[package]]
 name = "vc-lower-wasm"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "thiserror 2.0.18",
@@ -1360,7 +1368,7 @@ dependencies = [
 
 [[package]]
 name = "vc-manifold"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1379,7 +1387,7 @@ dependencies = [
 
 [[package]]
 name = "vc-refine"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "egg",
@@ -1388,12 +1396,13 @@ dependencies = [
  "serde_json",
  "vc-ir",
  "vc-lower-wasm",
+ "vc-smt",
  "vc-verify",
 ]
 
 [[package]]
 name = "vc-smt"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -1404,10 +1413,13 @@ dependencies = [
 
 [[package]]
 name = "vc-verify"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
+ "hex",
  "serde",
+ "serde_json",
+ "sha2",
  "tracing",
  "wasmparser 0.245.1",
  "wasmtime",
@@ -1418,11 +1430,15 @@ name = "vectorcompiler-fuzz"
 version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
+ "serde_json",
  "vc-bridge",
  "vc-ir",
  "vc-lower-wasm",
  "vc-manifold",
  "vc-verify",
+ "wasmparser 0.245.1",
+ "wasmprinter",
+ "wat",
 ]
 
 [[package]]
@@ -1511,6 +1527,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "wasm-encoder"
+version = "0.264.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "574848c680febb315739f766586b322da8ef271572c495ff5504c780d5de40ad"
+dependencies = [
+ "leb128fmt",
+ "wasmparser 0.264.0",
+]
+
+[[package]]
 name = "wasmparser"
 version = "0.244.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1545,6 +1571,17 @@ dependencies = [
  "indexmap",
  "semver",
  "serde",
+]
+
+[[package]]
+name = "wasmparser"
+version = "0.264.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fef67d509e777f18cd3854c71b8ed194dec928860e306f620077d9b7c9b32224"
+dependencies = [
+ "bitflags",
+ "indexmap",
+ "semver",
 ]
 
 [[package]]
@@ -1725,6 +1762,28 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "wast"
+version = "264.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "398d8ec24feb170a7225c6111ed41b3a25ed592c1fdd12671669036570352ef5"
+dependencies = [
+ "bumpalo",
+ "leb128fmt",
+ "memchr",
+ "unicode-width",
+ "wasm-encoder 0.264.0",
+]
+
+[[package]]
+name = "wat"
+version = "1.264.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "503b6b35edf5f4dd672a2a3104a377744f340d65d10d4214546fe6892f956f93"
+dependencies = [
+ "wast",
 ]
 
 [[package]]

@@ -8,7 +8,12 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 
 use anyhow::{anyhow, bail, ensure, Result};
-use vc_ir::{validate_module, Func, ImportDecl, Instr, Module, ValType};
+use vc_ir::{
+    analyze_bounded_block_loop, analyze_bounded_loop, validate_module, Func, ImportDecl, Instr,
+    Module, ValType,
+};
+
+const MAX_UNROLLED_INSTRS: usize = 4_096;
 
 /// Verified quantifier-free SMT interval summary for a scalar host import.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,6 +64,7 @@ struct SmtCtx {
     abstract_fp_div: bool,
     uses_uf_f32_div: bool,
     uses_uf_f64_div: bool,
+    remaining_unroll_budget: usize,
 }
 
 impl Default for SmtCtx {
@@ -73,6 +79,7 @@ impl Default for SmtCtx {
             abstract_fp_div: false,
             uses_uf_f32_div: false,
             uses_uf_f64_div: false,
+            remaining_unroll_budget: MAX_UNROLLED_INSTRS,
         }
     }
 }
@@ -190,16 +197,26 @@ fn uf_symbol_name(imp: &ImportDecl) -> String {
     )
 }
 
+struct SmtEnv<'a> {
+    imports: &'a [ImportDecl],
+    helpers: &'a [Func],
+    uf_names: &'a BTreeMap<(String, String), String>,
+}
+
 fn lower_instr_list(
     instrs: &[Instr],
-    imports: &[ImportDecl],
-    helpers: &[Func],
-    uf_names: &BTreeMap<(String, String), String>,
+    env: &SmtEnv<'_>,
     locals: &mut Vec<String>,
+    const_locals: &mut BTreeMap<u32, i32>,
     stack: &mut Vec<String>,
     ctx: &mut SmtCtx,
 ) -> Result<()> {
+    let mut prev_i32_const: Option<i32> = None;
     for instr in instrs {
+        let next_prev_const = match instr {
+            Instr::I32Const { value } => Some(*value),
+            _ => None,
+        };
         match instr {
             Instr::I32Const { value } => {
                 stack.push(bv32_hex(*value));
@@ -232,6 +249,11 @@ fn lower_instr_list(
                     .get_mut(idx)
                     .ok_or_else(|| anyhow!("local_set index {idx} out of bounds"))?;
                 *slot = val;
+                if let Some(c) = prev_i32_const {
+                    const_locals.insert(*index, c);
+                } else {
+                    const_locals.remove(index);
+                }
             }
             Instr::I32Add => emit_bin(stack, ctx, |a, b| format!("(bvadd {a} {b})"))?,
             Instr::I32Sub => emit_bin(stack, ctx, |a, b| format!("(bvsub {a} {b})"))?,
@@ -463,8 +485,43 @@ fn lower_instr_list(
                     .pop()
                     .ok_or_else(|| anyhow!("stack underflow at drop"))?;
             }
-            Instr::Block { body, .. } => {
-                lower_instr_list(body, imports, helpers, uf_names, locals, stack, ctx)?;
+            Instr::Block { result, body } => {
+                if let Some(info) = analyze_bounded_block_loop(*result, body, const_locals) {
+                    let Instr::Loop { body: lbody, .. } = &body[0] else {
+                        bail!("expected inner loop in bounded block");
+                    };
+                    let slice = &lbody[info.body_range.clone()];
+                    let work = info.trip_count.saturating_mul(slice.len());
+                    ensure!(
+                        work <= ctx.remaining_unroll_budget,
+                        "loop unroll budget exceeded ({work} > {})",
+                        ctx.remaining_unroll_budget
+                    );
+                    ctx.remaining_unroll_budget -= work;
+                    for _ in 0..info.trip_count {
+                        lower_instr_list(slice, env, locals, const_locals, stack, ctx)?;
+                    }
+                    const_locals.insert(info.induction_local, info.final_value);
+                } else {
+                    lower_instr_list(body, env, locals, const_locals, stack, ctx)?;
+                }
+            }
+            Instr::Loop { result, body } => {
+                let info = analyze_bounded_loop(*result, body, const_locals).ok_or_else(|| {
+                    anyhow!("unbounded or non-canonical loop is unsupported in SMT lowering")
+                })?;
+                let slice = &body[info.body_range.clone()];
+                let work = info.trip_count.saturating_mul(slice.len());
+                ensure!(
+                    work <= ctx.remaining_unroll_budget,
+                    "loop unroll budget exceeded ({work} > {})",
+                    ctx.remaining_unroll_budget
+                );
+                ctx.remaining_unroll_budget -= work;
+                for _ in 0..info.trip_count {
+                    lower_instr_list(slice, env, locals, const_locals, stack, ctx)?;
+                }
+                const_locals.insert(info.induction_local, info.final_value);
             }
             Instr::IfElse {
                 then_body,
@@ -476,14 +533,15 @@ fn lower_instr_list(
                     .ok_or_else(|| anyhow!("stack underflow at if_else cond"))?;
                 let cond_nz = ctx.fresh(format!("(not (= {cond} #x00000000))"));
                 let pre_mem = ctx.mem.clone();
+                let pre_locals = locals.clone();
                 let mut then_locals = locals.clone();
+                let mut then_consts = const_locals.clone();
                 let mut then_stack = stack.clone();
                 lower_instr_list(
                     then_body,
-                    imports,
-                    helpers,
-                    uf_names,
+                    env,
                     &mut then_locals,
+                    &mut then_consts,
                     &mut then_stack,
                     ctx,
                 )?;
@@ -491,13 +549,13 @@ fn lower_instr_list(
 
                 ctx.mem = pre_mem;
                 let mut else_locals = locals.clone();
+                let mut else_consts = const_locals.clone();
                 let mut else_stack = stack.clone();
                 lower_instr_list(
                     else_body,
-                    imports,
-                    helpers,
-                    uf_names,
+                    env,
                     &mut else_locals,
+                    &mut else_consts,
                     &mut else_stack,
                     ctx,
                 )?;
@@ -525,6 +583,9 @@ fn lower_instr_list(
                 for (i, slot) in locals.iter_mut().enumerate() {
                     let t = &then_locals[i];
                     let e = &else_locals[i];
+                    if *t != pre_locals[i] || *e != pre_locals[i] {
+                        const_locals.remove(&(i as u32));
+                    }
                     if t == e {
                         slot.clone_from(t);
                     } else {
@@ -533,10 +594,12 @@ fn lower_instr_list(
                 }
             }
             Instr::CallImport { index } => {
-                let imp = imports
+                let imp = env
+                    .imports
                     .get(*index as usize)
                     .ok_or_else(|| anyhow!("call_import index {index} out of bounds"))?;
-                let sym = uf_names
+                let sym = env
+                    .uf_names
                     .get(&(imp.module.clone(), imp.name.clone()))
                     .ok_or_else(|| {
                         anyhow!("missing UF symbol for `{}::{}`", imp.module, imp.name)
@@ -573,7 +636,8 @@ fn lower_instr_list(
                 stack.push(res);
             }
             Instr::CallLocal { index } => {
-                let h = helpers
+                let h = env
+                    .helpers
                     .get(*index as usize)
                     .ok_or_else(|| anyhow!("call_local index {index} out of bounds"))?;
                 let np = h.sig.params.len();
@@ -588,19 +652,27 @@ fn lower_instr_list(
                 }
                 h_args.reverse();
                 h_locals.extend(h_args);
-                for &lt in &h.locals {
+                let mut h_const_locals = BTreeMap::new();
+                for (li, &lt) in h.locals.iter().enumerate() {
                     if is_fp_type(lt) {
                         ctx.uses_fp = true;
+                    }
+                    if lt == ValType::I32 {
+                        h_const_locals.insert((np + li) as u32, 0);
                     }
                     h_locals.push(smt_zero(lt).to_string());
                 }
                 let mut h_stack = Vec::new();
+                let sub_env = SmtEnv {
+                    imports: env.imports,
+                    helpers: &env.helpers[..*index as usize],
+                    uf_names: env.uf_names,
+                };
                 lower_instr_list(
                     &h.body,
-                    imports,
-                    &helpers[..*index as usize],
-                    uf_names,
+                    &sub_env,
                     &mut h_locals,
+                    &mut h_const_locals,
                     &mut h_stack,
                     ctx,
                 )?;
@@ -616,6 +688,7 @@ fn lower_instr_list(
             Instr::Return => break,
             other => bail!("unsupported instruction in SMT lowering: {other:?}"),
         }
+        prev_i32_const = next_prev_const;
     }
     Ok(())
 }
@@ -671,20 +744,28 @@ fn module_to_smt_terms_with_ufs(
     if is_fp_type(module.func.sig.results[0]) {
         ctx.uses_fp = true;
     }
-    for &lt in &module.func.locals {
+    let mut const_locals = BTreeMap::new();
+    for (li, &lt) in module.func.locals.iter().enumerate() {
         if is_fp_type(lt) {
             ctx.uses_fp = true;
+        }
+        if lt == ValType::I32 {
+            const_locals.insert((n_params + li) as u32, 0);
         }
         locals.push(smt_zero(lt).to_string());
     }
 
     let mut stack = Vec::new();
+    let env = SmtEnv {
+        imports: &module.imports,
+        helpers: &module.helpers,
+        uf_names,
+    };
     lower_instr_list(
         &module.func.body,
-        &module.imports,
-        &module.helpers,
-        uf_names,
+        &env,
         &mut locals,
+        &mut const_locals,
         &mut stack,
         &mut ctx,
     )?;
