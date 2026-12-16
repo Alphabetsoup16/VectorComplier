@@ -73,13 +73,21 @@ impl ManifoldEngine {
         let weights_path = resolve_model_file(
             cfg.weights_path.as_deref(),
             "MANIFOLD_WEIGHTS",
-            "models/decoder_v1.safetensors",
-        );
+            "models/decoder_v2.safetensors",
+        )
+        .or_else(|| resolve_model_file(None, "MANIFOLD_WEIGHTS", "models/decoder_v1.safetensors"));
         let encoder_path = resolve_model_file(
             cfg.encoder_path.as_deref(),
             "MANIFOLD_ENCODER",
-            "models/spec_encoder_v1.safetensors",
-        );
+            "models/spec_encoder_v2.safetensors",
+        )
+        .or_else(|| {
+            resolve_model_file(
+                None,
+                "MANIFOLD_ENCODER",
+                "models/spec_encoder_v1.safetensors",
+            )
+        });
         Self {
             weights_path,
             encoder_cache: OnceLock::new(),
