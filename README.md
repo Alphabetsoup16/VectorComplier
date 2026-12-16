@@ -63,12 +63,32 @@ Evaluated on **VectorBench v1** (10 tasks spanning arithmetic, bitwise masks, co
   - **Flexible Constant Synthesis (`vc-refine::const_opt`, [`benchmarks/vectorbench_const/`](benchmarks/vectorbench_const/suite.json)):** Solves arbitrary 32-bit `I32Const` and continuous `F32Const` parameters beyond the 10-entry `I32_CONST_TABLE` (`8 / 8` tasks on `vectorbench_const` with **Z3 formal equivalence**).
   - **250k+ Corpus & Rust Decode Scaling (`vectorc gen-corpus`, [`scale_profile_250k.json`](benchmarks/results/scale_profile_250k.json)):** Pure-Rust parallel corpus generator synthesizes & behaviorally deduplicates **`250,000`** unique IR v2 programs across `0–3` params / arbitrary constants / `i64` / `f32` / loops / memory in **`3.73 s`** (`67,050 unique/sec`), MLX scales at **`7,221 examples/sec`**, and `vc-bridge` CPU decode runs **`0.72 ms`** (`d=128/2L`) → **`1.11 ms`** (`d=128/4L`) → **`8.21 ms`** (`d=256/4L`) → **`23.85 ms`** (`d=384/6L`).
   - **Verified DSP & Audio Kernels (`benchmarks/dsp/`, [`dsp_kernels_results.json`](benchmarks/results/dsp_kernels_results.json)):** `f32_load`/`f32_store` linear-memory ops power 6 Wasmtime-verified kernels (`one_pole_lpf`, `biquad_df1`, `fir_4tap`, `soft_clip`, `rms_energy`, `q15_gain_sat`), matching analytical Butterworth/1-pole transfer functions within `< 1e-4` magnitude error (0.0 error on impulse/step/steady-state LS) + Z3-proven `q15_gain_sat`.
+  - **RLVR `decoder_v2` + `spec_encoder_v2` on 250k Corpus ([`decoder_v2_results.json`](benchmarks/results/decoder_v2_results.json)):** Curriculum SFT (`egg`-canonicalized `corpus_250k` + multi-probe random I/O augmentation) + stabilized PPO-GRPO pushes held-out `corpus_250k` val from **`16.8%` → `18.0%`** greedy / **`23.6%` → `35.0%`** SMC-8 (`1.48×`), held-out `dataset_v2` test from **`23.8%` → `26.2%`** / **`44.2%` → `49.8%`**, and held-out `VectorBench v1` from **`3/10` → `5/10`** greedy (`6/10` SMC-8).
+  - **Real `rustc` `wasm32-unknown-unknown` Superoptimization ([`rustc_wasm_superopt_results.json`](benchmarks/results/rustc_wasm_superopt_results.json)):** Lifts and Wasmtime-verifies **`8 / 8`** real `#![no_std]` `rustc -C opt-level=1` `cdylib` kernels (supporting unsigned `i32`, `i32_load8_u`/`i32_store8`, `i64` shifts, `f32` `neg`/`abs`/`lt`, and LLVM `LocalTee`/comparison desugaring), proving **`6 / 6` integer kernels formally equivalent via Z3** and shrinking a `754 B` `cdylib` down to **`56–106 B`** standalone verified Wasm (`70.0 B` mean).
+  - **`manifold_latent_refine` & Live Qwen4 `AgentBench` ([`agent_bench_results.json`](benchmarks/results/agent_bench_results.json)):** Continuous $z \in \mathbb{R}^{256}$ CEM refinement exposed as a synchronized CLI/MCP/SDK/Hermes tool (`9` tools total); head-to-head 16-task evaluation on live `local/qwen4-nvfp4` shows `raw_qwen4` passes `15/16` (`0/16` Z3 proofs, `4,644` tokens, `2.05 s`) while `qwen4_plus_manifold` passes `11/16` (**`10/16` formally Z3-proven**, including **`8/8`** on superopt + typed/DSP tasks, `9.75 s` — showing unguided sparse-I/O bit-twiddling synthesis still trails LLM Python codegen, while pairing an LLM with `manifold_superopt`/`prove_equiv`/`run` yields full-domain bitvector proofs).
   - **Hardened Verification Stack (`proptest` + `hypothesis` + `libFuzzer` + strict lints):** Workspace `clippy::pedantic`, `deny(unwrap_used, expect_used, unsafe_code)`, differential `proptest` across `lower ↔ lift`, `egg` ↔ Wasmtime/Z3, and `.safetensors`/JSON-RPC fuzzing (4 `libFuzzer` targets + Python `ruff` + `mypy` + `hypothesis` CI).
 - **MLX ↔ Pure-Rust parity:** **100% exact** token-for-token agreement across all 6 checked-in latent fixtures (`z_add.json`, `z_mul.json`, `z_const42.json`, `z_max_i32.json`, `z_relu_i32.json`, `z_abs_i32.json`) and `< 1e-3` Set-Transformer encoder parity (`SafetensorsSpecEncoder`).
 
 ---
 
 ## Quickstart (5 Minutes)
+
+### 0. Install in 10 Seconds (`Homebrew` or `Python SDK`)
+
+```bash
+# macOS (arm64) & Linux (x86_64) via Homebrew tap
+brew install Alphabetsoup16/tap/manifold
+
+# Synthesize + Z3-prove + continuous latent refine + superoptimize real rustc .wasm
+manifold synth --io "0->13; 1->20; -2->-1; 10->83" --decompile rust
+manifold latent-refine --io "1,2->3; 40,2->42; -5,5->0"
+manifold superopt --wasm target/wasm32-unknown-unknown/release/kernels.wasm --export u32_hash_mix --json
+```
+
+```bash
+# Python SDK (set MANIFOLD_AUTO_DOWNLOAD=1 to fetch the verified GitHub Release binary automatically)
+pip install -e sdk/python
+```
 
 ### 1. Zero-Python Single-Binary Latent Synthesis (`vectorc synth` & `decompile`)
 
@@ -140,11 +160,11 @@ mlx/.venv/bin/python mlx/eval_mlx.py
 | Search & E-Graph | [`crates/vc-refine`](crates/vc-refine/README.md) | `egg` equality saturation (`superopt_25`), `const_opt` flexible arbitrary-constant synthesis, `call_import` nodes, & IR refiner |
 | SMT & Fuzz Oracle | `crates/vc-smt` | Zero-FFI `QF_BV` & `QF_UFBV` SMT-LIB2 lowering (Z3/Bitwuzla), `eval_trace` (`TraceStep`), & host-aware fuzzer |
 | Latent Linker | `crates/vc-link` | **Latent Dynamic Linking:** `.wasm`/`.wit`/`std.*` indexing, LILO/Stitch `mine_verified_library`, residual synthesis, & SHA-256 pinning |
-| CLI & MCP Server | `crates/vc-manifold` | **`manifold` CLI + MCP stdio server + `mask-server`:** modular 8-tool engine, strict schemas, resources & prompts |
+| CLI & MCP Server | `crates/vc-manifold` | **`manifold` CLI + MCP stdio server + `mask-server`:** modular 9-tool engine (incl. `manifold_latent_refine`), strict schemas, resources & prompts |
 | Operator CLI | [`crates/vc-cli`](crates/vc-cli/README.md) | `vectorc`: `synth`, `gen-corpus`, `link`, `decompile`, `serve-mcp`, `decode-z`, `compile`, `optimize`, `equiv`, `eval`, `check`, `run`, `serve-oracle` |
-| Python SDK & Releases | [`sdk/python/`](sdk/python/README.md) | Pure-Python `vectorcompiler` (`ManifoldClient`, `MaskOracle`, `apply_mask_to_logits`), `hypothesis` property suite + [`v0.1.0` Release](https://github.com/Alphabetsoup16/VectorComplier/releases/tag/v0.1.0) & [`manifold.rb`](packaging/homebrew/manifold.rb) |
-| Apple MLX Stack | [`mlx/`](mlx/) | `SpecEncoderV2`, `NeuralExecutionSurrogate`, `ExeDecPolicy`, `profile_scale`, `bench_dsp_kernels`, CEGIS, `llm_constrained`, `qwen4_manifold_bench` |
-| Trained Weights | [`models/`](models/) | Checked-in `decoder_v1.safetensors` (2.2 MiB), `spec_encoder_v1.safetensors` (5.3 MiB), `neural_executor_v1.safetensors` (2.0 MiB), `exedec_v1.safetensors` (3.9 MiB) |
+| Python SDK & Releases | [`sdk/python/`](sdk/python/README.md) | Pure-Python `vectorcompiler` (`ManifoldClient`, `MaskOracle`, `ensure_manifold_binary`, `apply_mask_to_logits`), `hypothesis` suite + [`v0.3.0` Release](https://github.com/Alphabetsoup16/VectorComplier/releases/tag/v0.3.0) & [`Alphabetsoup16/homebrew-tap`](https://github.com/Alphabetsoup16/homebrew-tap) |
+| Apple MLX Stack | [`mlx/`](mlx/) | `SpecEncoderV2`, `NeuralExecutionSurrogate`, `ExeDecPolicy`, `train_v2_rlvr`, `bench_rustc_wasm`, `agent_bench_manifold`, `profile_scale`, `bench_dsp_kernels`, CEGIS, `llm_constrained` |
+| Trained Weights | [`models/`](models/) | Checked-in **`decoder_v2.safetensors` & `spec_encoder_v2.safetensors`** (RLVR on 250k corpus, auto-discovered by `manifold`), plus `v1`, `neural_executor_v1`, & `exedec_v1` |
 
 ---
 

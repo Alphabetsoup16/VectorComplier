@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .client import ManifoldClient, ManifoldError, find_manifold_binary
+from .client import ManifoldClient, ManifoldError, ensure_manifold_binary, find_manifold_binary
 from .mask import MaskOracle, apply_mask_to_logits
 
 __all__ = [
@@ -10,7 +10,8 @@ __all__ = [
     "ManifoldError",
     "MaskOracle",
     "apply_mask_to_logits",
+    "ensure_manifold_binary",
     "find_manifold_binary",
 ]
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"

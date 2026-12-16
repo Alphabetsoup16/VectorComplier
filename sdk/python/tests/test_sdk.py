@@ -2,9 +2,21 @@
 
 from __future__ import annotations
 
+import hashlib
+import os
+import tarfile
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
-from vectorcompiler import ManifoldClient, MaskOracle, apply_mask_to_logits
+from vectorcompiler import (
+    ManifoldClient,
+    ManifoldError,
+    MaskOracle,
+    apply_mask_to_logits,
+    ensure_manifold_binary,
+)
 
 
 class VectorCompilerSdkTest(unittest.TestCase):
@@ -80,6 +92,74 @@ class VectorCompilerSdkTest(unittest.TestCase):
                     self.assertIsNotNone(q["module"])
                     break
                 prefix.append(int(q["valid_token_ids"][0]))
+
+    def test_ensure_manifold_binary_verifies_sha256_offline(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpd:
+            tmp = Path(tmpd)
+            stage = tmp / "manifold-v0.3.0-test"
+            stage.mkdir()
+            fake_bin = stage / "manifold"
+            fake_bin.write_bytes(b"#!/bin/sh\necho ok\n")
+            tar_path = tmp / "archive.tar.gz"
+            with tarfile.open(tar_path, "w:gz") as tf:
+                tf.add(fake_bin, arcname="manifold-v0.3.0-test/manifold")
+            tar_bytes = tar_path.read_bytes()
+            good_sha = hashlib.sha256(tar_bytes).hexdigest()
+
+            class _Resp:
+                def __init__(self, data: bytes) -> None:
+                    self._data = data
+
+                def __enter__(self) -> _Resp:
+                    return self
+
+                def __exit__(self, *_a: object) -> None:
+                    return None
+
+                def read(self) -> bytes:
+                    return self._data
+
+            def fake_urlopen(url: str, timeout: int = 30) -> _Resp:
+                if url.endswith(".sha256"):
+                    return _Resp(f"{good_sha}  manifold.tar.gz\n".encode())
+                return _Resp(tar_bytes)
+
+            cache_dir = tmp / "cache"
+            with (
+                mock.patch("vectorcompiler.client._platform_target", return_value="test-target"),
+                mock.patch(
+                    "vectorcompiler.client.urllib.request.urlopen", side_effect=fake_urlopen
+                ),
+            ):
+                installed = ensure_manifold_binary(
+                    version="0.3.0",
+                    cache_dir=cache_dir,
+                    download=True,
+                    force_download=True,
+                )
+            self.assertTrue(installed.is_file())
+            self.assertEqual(installed.read_bytes(), b"#!/bin/sh\necho ok\n")
+            self.assertTrue(os.access(installed, os.X_OK))
+
+            # Fail closed on SHA-256 mismatch
+            bad_sha = "0" * 64
+
+            def bad_urlopen(url: str, timeout: int = 30) -> _Resp:
+                if url.endswith(".sha256"):
+                    return _Resp(f"{bad_sha}  manifold.tar.gz\n".encode())
+                return _Resp(tar_bytes)
+
+            with (
+                mock.patch("vectorcompiler.client._platform_target", return_value="test-target"),
+                mock.patch("vectorcompiler.client.urllib.request.urlopen", side_effect=bad_urlopen),
+                self.assertRaises(ManifoldError),
+            ):
+                ensure_manifold_binary(
+                    version="0.3.0",
+                    cache_dir=tmp / "cache2",
+                    download=True,
+                    force_download=True,
+                )
 
 
 if __name__ == "__main__":

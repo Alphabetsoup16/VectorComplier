@@ -2,20 +2,124 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import platform
 import shutil
 import subprocess
+import tarfile
+import tempfile
+import urllib.request
 from pathlib import Path
 from typing import Any, cast
+
+DEFAULT_RELEASE_BASE_URL = "https://github.com/Alphabetsoup16/VectorComplier/releases"
+SDK_VERSION = "0.3.0"
 
 
 class ManifoldError(RuntimeError):
     """Raised when `manifold` returns a JSON-RPC or tool execution error."""
 
 
+def _platform_target() -> str:
+    sys_name = platform.system().lower()
+    mach = platform.machine().lower()
+    if sys_name == "darwin" and mach in ("arm64", "aarch64"):
+        return "aarch64-apple-darwin"
+    if sys_name == "linux" and mach in ("x86_64", "amd64"):
+        return "x86_64-unknown-linux-gnu"
+    raise ManifoldError(
+        f"no prebuilt manifold binary for platform ({sys_name}/{mach}); build via `cargo build --release -p vc-manifold`"
+    )
+
+
+def ensure_manifold_binary(
+    version: str = SDK_VERSION,
+    *,
+    cache_dir: str | Path | None = None,
+    base_url: str = DEFAULT_RELEASE_BASE_URL,
+    download: bool = False,
+    force_download: bool = False,
+) -> Path:
+    """Locate `manifold` locally, or optionally download & SHA-256-verify the GitHub Release binary."""
+    if not force_download:
+        env_bin = os.environ.get("MANIFOLD_BIN")
+        if env_bin and Path(env_bin).is_file():
+            return Path(env_bin)
+
+        local_bin = Path.home() / ".local" / "bin" / "manifold"
+        if local_bin.is_file():
+            return local_bin
+
+        repo = Path(__file__).resolve().parents[3]
+        for profile in ("release", "debug"):
+            cand = repo / "target" / profile / "manifold"
+            if cand.is_file():
+                return cand
+
+        which_bin = shutil.which("manifold")
+        if which_bin:
+            return Path(which_bin)
+
+    base_cache = (
+        Path(cache_dir) if cache_dir is not None else Path.home() / ".cache" / "vectorcompiler"
+    )
+    install_dir = base_cache / "bin" / f"v{version}"
+    cached_bin = install_dir / "manifold"
+    if cached_bin.is_file() and not force_download:
+        return cached_bin
+
+    if not download and os.environ.get("MANIFOLD_AUTO_DOWNLOAD") != "1":
+        raise ManifoldError(
+            "manifold binary not found locally; pass download=True, set MANIFOLD_AUTO_DOWNLOAD=1, or install via Homebrew/Cargo"
+        )
+
+    target = _platform_target()
+    stage = f"manifold-v{version}-{target}"
+    tar_url = f"{base_url.rstrip('/')}/download/v{version}/{stage}.tar.gz"
+    sha_url = f"{tar_url}.sha256"
+
+    with tempfile.TemporaryDirectory() as tmpd:
+        tmp = Path(tmpd)
+        tar_path = tmp / f"{stage}.tar.gz"
+        with urllib.request.urlopen(sha_url, timeout=30) as resp:
+            sha_text = resp.read().decode("utf-8").strip()
+        expected_sha = sha_text.split()[0].lower() if sha_text else ""
+        if len(expected_sha) != 64:
+            raise ManifoldError(f"invalid .sha256 payload from {sha_url}")
+
+        with urllib.request.urlopen(tar_url, timeout=120) as resp:
+            tar_bytes = resp.read()
+        actual_sha = hashlib.sha256(tar_bytes).hexdigest().lower()
+        if actual_sha != expected_sha:
+            raise ManifoldError(
+                f"SHA-256 mismatch for {stage}.tar.gz: expected {expected_sha}, got {actual_sha}"
+            )
+        tar_path.write_bytes(tar_bytes)
+
+        install_dir.mkdir(parents=True, exist_ok=True)
+        with tarfile.open(tar_path, "r:gz") as tf:
+            for member in tf.getmembers():
+                if not member.isfile():
+                    continue
+                name = Path(member.name).name
+                if name not in ("manifold", "vectorc") or ".." in Path(member.name).parts:
+                    continue
+                extracted = tf.extractfile(member)
+                if extracted is None:
+                    continue
+                dest = install_dir / name
+                dest.write_bytes(extracted.read())
+                dest.chmod(0o755)
+
+    if not cached_bin.is_file():
+        raise ManifoldError(f"downloaded archive {stage}.tar.gz did not contain `manifold` binary")
+    return cached_bin
+
+
 def find_manifold_binary(explicit: str | Path | None = None) -> list[str]:
-    """Locate the `manifold` executable via explicit path, `MANIFOLD_BIN`, local bin, cargo target, or PATH."""
+    """Locate the `manifold` executable via explicit path, `MANIFOLD_BIN`, local bin, cache, cargo target, or PATH."""
     if explicit is not None:
         return [str(explicit)]
     env_bin = os.environ.get("MANIFOLD_BIN")
@@ -36,6 +140,13 @@ def find_manifold_binary(explicit: str | Path | None = None) -> list[str]:
     which_bin = shutil.which("manifold")
     if which_bin:
         return [which_bin]
+
+    if os.environ.get("MANIFOLD_AUTO_DOWNLOAD") == "1":
+        return [str(ensure_manifold_binary(download=True))]
+
+    cached_bin = Path.home() / ".cache" / "vectorcompiler" / "bin" / f"v{SDK_VERSION}" / "manifold"
+    if cached_bin.is_file():
+        return [str(cached_bin)]
 
     return ["cargo", "run", "--locked", "-p", "vc-manifold", "--quiet", "--"]
 
@@ -137,7 +248,7 @@ class ManifoldClient:
             {
                 "protocolVersion": self.PROTOCOL_VERSION,
                 "capabilities": {},
-                "clientInfo": {"name": "vectorcompiler-python-sdk", "version": "0.2.0"},
+                "clientInfo": {"name": "vectorcompiler-python-sdk", "version": "0.3.0"},
             },
         )
         self._send_notification("notifications/initialized")
