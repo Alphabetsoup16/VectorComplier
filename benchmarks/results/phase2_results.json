@@ -1,0 +1,161 @@
+{
+  "device": "Device(gpu, 0)",
+  "parity": {
+    "fixtures_checked": 6,
+    "all_exact": true,
+    "details": [
+      {
+        "fixture": "z_abs_i32.json",
+        "num_params": 1,
+        "tokens": [
+          "i32_const_0",
+          "local_get_0",
+          "i32_sub",
+          "local_get_0",
+          "local_get_0",
+          "i32_const_0",
+          "i32_lt_s",
+          "select",
+          "return"
+        ],
+        "parity": "exact"
+      },
+      {
+        "fixture": "z_add.json",
+        "num_params": 2,
+        "tokens": [
+          "local_get_1",
+          "local_get_0",
+          "i32_add",
+          "return"
+        ],
+        "parity": "exact"
+      },
+      {
+        "fixture": "z_const42.json",
+        "num_params": 0,
+        "tokens": [
+          "i32_const_42",
+          "return"
+        ],
+        "parity": "exact"
+      },
+      {
+        "fixture": "z_max_i32.json",
+        "num_params": 2,
+        "tokens": [
+          "local_get_0",
+          "i32_const_42",
+          "i32_and",
+          "local_get_1",
+          "i32_or",
+          "return"
+        ],
+        "parity": "exact"
+      },
+      {
+        "fixture": "z_mul.json",
+        "num_params": 2,
+        "tokens": [
+          "local_get_0",
+          "local_get_1",
+          "i32_mul",
+          "return"
+        ],
+        "parity": "exact"
+      },
+      {
+        "fixture": "z_relu_i32.json",
+        "num_params": 1,
+        "tokens": [
+          "i32_const_0",
+          "local_get_0",
+          "local_get_0",
+          "i32_const_0",
+          "i32_lt_s",
+          "select",
+          "return"
+        ],
+        "parity": "exact"
+      }
+    ]
+  },
+  "heldout_150_ablations": {
+    "heldout_programs": 150,
+    "greedy": {
+      "execute_rate": 0.6842,
+      "exact_solved": 50
+    },
+    "naive_sampled_32": {
+      "execute_rate": 0.8958,
+      "exact_solved": 108
+    },
+    "smc_particles_32": {
+      "execute_rate": 0.895,
+      "exact_solved": 109
+    },
+    "cem_search": {
+      "execute_rate": 0.9858,
+      "exact_solved": 140,
+      "mean_evals": 81.4
+    },
+    "hybrid_grad_smc_cem": {
+      "execute_rate": 0.9613,
+      "exact_solved": 132,
+      "mean_evals": 47.8,
+      "stage_breakdown": {
+        "greedy": 50,
+        "grad_smc": 44,
+        "cem": 38,
+        "unsolved": 18
+      }
+    }
+  },
+  "pure_rust_synth": [
+    {
+      "task": "add_i32",
+      "ok": true,
+      "formal_equivalent": true,
+      "solver": "z3",
+      "evaluations": 597,
+      "latency_ms": 996.93,
+      "decompiled_rust": "pub fn run(a: i32, b: i32) -> i32 {\n    b.wrapping_add(a)\n}"
+    },
+    {
+      "task": "sub_i32",
+      "ok": true,
+      "formal_equivalent": true,
+      "solver": "z3",
+      "evaluations": 203,
+      "latency_ms": 478.7,
+      "decompiled_rust": "pub fn run(a: i32, b: i32) -> i32 {\n    a.wrapping_sub(b)\n}"
+    },
+    {
+      "task": "mul_i32",
+      "ok": true,
+      "formal_equivalent": true,
+      "solver": "z3",
+      "evaluations": 2,
+      "latency_ms": 233.84,
+      "decompiled_rust": "pub fn run(a: i32, b: i32) -> i32 {\n    a.wrapping_mul(b)\n}"
+    },
+    {
+      "task": "neg_i32",
+      "ok": true,
+      "formal_equivalent": true,
+      "solver": "z3",
+      "evaluations": 4,
+      "latency_ms": 264.98,
+      "decompiled_rust": "pub fn run(a: i32) -> i32 {\n    a.wrapping_mul(-1i32)\n}"
+    },
+    {
+      "task": "relu_i32",
+      "ok": true,
+      "formal_equivalent": true,
+      "solver": "z3",
+      "evaluations": 2,
+      "latency_ms": 250.62,
+      "decompiled_rust": "pub fn run(a: i32) -> i32 {\n    a.wrapping_mul(i32::from(0i32 < a))\n}"
+    }
+  ]
+}

@@ -20,6 +20,10 @@ MAX_SPEC_PAIRS = 16
 PAIR_FEAT_DIM = 41
 
 
+ARG_FEAT_DIM = 24
+SURROGATE_BITS = 10
+
+
 def gelu_tanh(x: mx.array) -> mx.array:
     return 0.5 * x * (1.0 + mx.tanh(0.7978845608 * (x + 0.044715 * x * x * x)))
 
@@ -30,6 +34,40 @@ def _scalar_features(v: int) -> list[float]:
     small = max(-2.0, min(2.0, v / 50.0))
     bits = [float((v >> b) & 1) for b in range(8)]
     return [sign, slog, small, *bits]
+
+
+def encode_arg_feats(
+    num_params: int,
+    args_list: list[list[int]],
+    max_pairs: int = MAX_SPEC_PAIRS,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Featurize up to `max_pairs` input tuples for `NeuralExecutionSurrogate`."""
+    feats = np.zeros((max_pairs, ARG_FEAT_DIM), dtype=np.float32)
+    mask = np.zeros((max_pairs,), dtype=np.float32)
+    has_p0 = 1.0 if num_params >= 1 else 0.0
+    has_p1 = 1.0 if num_params >= 2 else 0.0
+    for idx, args in enumerate(args_list[:max_pairs]):
+        a = int(args[0]) if len(args) >= 1 else 0
+        b = int(args[1]) if len(args) >= 2 else 0
+        feats[idx] = np.asarray([*_scalar_features(a), *_scalar_features(b), has_p0, has_p1], dtype=np.float32)
+        mask[idx] = 1.0
+    return feats, mask
+
+
+def encode_target_outputs(
+    outputs: list[int],
+    max_pairs: int = MAX_SPEC_PAIRS,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Encode target `i32` values into normalized signed-log scalars and 10 bit targets."""
+    slog = np.zeros((max_pairs,), dtype=np.float32)
+    bits = np.zeros((max_pairs, SURROGATE_BITS), dtype=np.float32)
+    for idx, y in enumerate(outputs[:max_pairs]):
+        yi = int(y)
+        sign = 1.0 if yi > 0 else (-1.0 if yi < 0 else 0.0)
+        slog[idx] = sign * math.log1p(abs(yi)) / 22.0
+        b = [float((yi >> k) & 1) for k in range(8)]
+        bits[idx] = np.asarray([*b, float(yi < 0), float(yi == 0)], dtype=np.float32)
+    return slog, bits
 
 
 def encode_spec_pairs(
@@ -101,6 +139,112 @@ class SpecEncoder(nn.Module):
         return z
 
 
+class SpecEncoderV2(nn.Module):
+    """Set-Transformer I/O encoder with cross-pair self-attention -> z in R^256."""
+
+    def __init__(self, z_dim: int = EMBEDDING_DIM, hidden: int = 256, max_params: int = MAX_TOKEN_PARAMS) -> None:
+        super().__init__()
+        self.z_dim = z_dim
+        self.pair_fc1 = nn.Linear(PAIR_FEAT_DIM, hidden)
+        self.pair_ln = nn.LayerNorm(hidden, eps=1e-5)
+        self.attn1 = TransformerBlock(hidden, 4, hidden * 2)
+        self.attn2 = TransformerBlock(hidden, 4, hidden * 2)
+        self.attn_pool = nn.Linear(hidden, 1)
+        self.param_emb = nn.Embedding(max_params + 1, hidden)
+        self.out_fc1 = nn.Linear(hidden * 4, hidden)
+        self.out_ln1 = nn.LayerNorm(hidden, eps=1e-5)
+        self.out_fc2 = nn.Linear(hidden, z_dim)
+        self.out_ln2 = nn.LayerNorm(z_dim, eps=1e-5)
+
+    def __call__(
+        self,
+        pair_feats: mx.array,  # [B, K, PAIR_FEAT_DIM]
+        pair_mask: mx.array,   # [B, K]
+        num_params: mx.array,  # [B]
+    ) -> mx.array:
+        h = self.pair_ln(gelu_tanh(self.pair_fc1(pair_feats)))
+        # Mask padded K positions in attention keys: [B, 1, 1, K]
+        key_mask = (1.0 - pair_mask)[:, None, None, :] * -1e9
+        h = self.attn1(h, key_mask)
+        h = self.attn2(h, key_mask)
+
+        m = pair_mask[..., None]
+        denom = mx.maximum(m.sum(axis=1), 1.0)
+        mean_pool = (h * m).sum(axis=1) / denom
+
+        very_neg = mx.full(h.shape, -1e9, dtype=h.dtype)
+        max_pool = mx.where(m > 0.5, h, very_neg).max(axis=1)
+
+        gate_logits = self.attn_pool(h) + (1.0 - m) * -1e9
+        attn_w = mx.softmax(gate_logits, axis=1)
+        attn_pool = (h * attn_w).sum(axis=1)
+
+        p_emb = self.param_emb(num_params)
+        cat = mx.concatenate([attn_pool, mean_pool, max_pool, p_emb], axis=-1)
+        z = self.out_ln1(gelu_tanh(self.out_fc1(cat)))
+        z = self.out_ln2(self.out_fc2(z))
+        return z
+
+
+class NeuralExecutionSurrogate(nn.Module):
+    """Differentiable execution surrogate E_phi(z, args) -> (signed_log_y, bit_logits).
+
+    Enables fast LPN-style gradient steps in z in R^256 on Apple Silicon GPU before
+    discrete StackMaskState decoding and Wasmtime oracle verification.
+    """
+
+    def __init__(self, z_dim: int = EMBEDDING_DIM, hidden: int = 256, max_params: int = MAX_TOKEN_PARAMS) -> None:
+        super().__init__()
+        self.z_dim = z_dim
+        self.z_fc = nn.Linear(z_dim, hidden)
+        self.param_emb = nn.Embedding(max_params + 1, hidden)
+        self.arg_fc = nn.Linear(ARG_FEAT_DIM, hidden)
+        self.joint_fc = nn.Linear(hidden * 3, hidden)
+        self.ln1 = nn.LayerNorm(hidden, eps=1e-5)
+        self.res_fc1 = nn.Linear(hidden, hidden * 2)
+        self.res_fc2 = nn.Linear(hidden * 2, hidden)
+        self.ln2 = nn.LayerNorm(hidden, eps=1e-5)
+        self.slog_head = nn.Linear(hidden, 1)
+        self.bits_head = nn.Linear(hidden, SURROGATE_BITS)
+
+    def __call__(
+        self,
+        z: mx.array,           # [B, z_dim]
+        num_params: mx.array,  # [B]
+        arg_feats: mx.array,   # [B, K, ARG_FEAT_DIM]
+    ) -> tuple[mx.array, mx.array]:
+        K = arg_feats.shape[1]
+        zh = gelu_tanh(self.z_fc(z) + self.param_emb(num_params))[:, None, :]
+        zh_b = mx.broadcast_to(zh, (arg_feats.shape[0], K, zh.shape[-1]))
+        ah = gelu_tanh(self.arg_fc(arg_feats))
+        h = gelu_tanh(self.joint_fc(mx.concatenate([zh_b, ah, zh_b * ah], axis=-1)))
+        h_norm = self.ln1(h)
+        h = h + self.res_fc2(gelu_tanh(self.res_fc1(h_norm)))
+        h = self.ln2(h)
+        pred_slog = self.slog_head(h).squeeze(-1)
+        pred_bits = self.bits_head(h)
+        return pred_slog, pred_bits
+
+
+def surrogate_loss(
+    pred_slog: mx.array,  # [B, K]
+    pred_bits: mx.array,  # [B, K, 10]
+    tgt_slog: mx.array,   # [B, K]
+    tgt_bits: mx.array,   # [B, K, 10]
+    pair_mask: mx.array,  # [B, K]
+) -> mx.array:
+    denom = mx.maximum(pair_mask.sum(), 1.0)
+    diff = pred_slog - tgt_slog
+    abs_d = mx.abs(diff)
+    huber = mx.where(abs_d < 0.05, 0.5 * diff * diff / 0.05, abs_d - 0.025)
+    loss_slog = (huber * pair_mask).sum() / denom
+
+    # Numerically stable BCE with logits
+    bce = mx.maximum(pred_bits, 0.0) - pred_bits * tgt_bits + mx.log(1.0 + mx.exp(-mx.abs(pred_bits)))
+    loss_bits = (bce.mean(axis=-1) * pair_mask).sum() / denom
+    return 4.0 * loss_slog + 0.5 * loss_bits
+
+
 class TransformerBlock(nn.Module):
     def __init__(self, d_model: int, n_heads: int, d_ff: int) -> None:
         super().__init__()
@@ -125,7 +269,10 @@ class TransformerBlock(nn.Module):
 
         scale = 1.0 / math.sqrt(self.head_dim)
         scores = (q @ k.transpose(0, 1, 3, 2)) * scale
-        scores = scores + causal_mask[:T, :T]
+        if causal_mask.ndim == 2:
+            scores = scores + causal_mask[:T, :T]
+        else:
+            scores = scores + causal_mask
         attn = mx.softmax(scores, axis=-1)
         out = (attn @ v).transpose(0, 2, 1, 3).reshape(B, T, D)
         x = x + self.out_proj(out)
@@ -282,6 +429,118 @@ class LatentProgramTransformer(nn.Module):
 
         return out_tokens
 
+    def decode_smc_masked(
+        self,
+        z: mx.array,  # [1, z_dim] or [z_dim]
+        num_params: int,
+        *,
+        num_particles: int = 32,
+        temperature: float = 1.0,
+        seed: int = 0,
+    ) -> list[tuple[list[int], float]]:
+        """Sequential Monte Carlo (SMC) particle decoding on MLX under StackMaskState.
+
+        Maintains N weighted trajectories, updates importance weights by exact
+        log p_model(tok) - log q_temp(tok) (reducing to normalizing mass log Z_t
+        at temperature=1.0), and systematically resamples when ESS < N / 2.
+        """
+        rng = np.random.default_rng(seed)
+        z_1d = z[0] if z.ndim == 2 else z
+        N = max(1, num_particles)
+        temp = max(1e-3, float(temperature))
+        max_len = int(self.cfg["max_seq_len"])
+
+        z_rep = mx.broadcast_to(z_1d[None, :], (N, int(z_1d.shape[0])))
+        p_arr = mx.full((N,), num_params, dtype=mx.int32)
+        states = [StackMaskState(num_params, max_len) for _ in range(N)]
+        seq = np.full((N, 1), BOS_ID, dtype=np.int32)
+        trajs: list[list[int]] = [[] for _ in range(N)]
+        log_w = np.zeros((N,), dtype=np.float64)
+
+        for _step in range(max_len):
+            if all(st.is_finished() for st in states):
+                break
+            logits = self.forward_logits(z_rep, p_arr, mx.array(seq))[:, -1, :]
+            mx.eval(logits)
+            logits_np = np.asarray(logits.tolist(), dtype=np.float64)
+
+            next_col = np.full((N,), PAD_ID, dtype=np.int32)
+            for i, st in enumerate(states):
+                if st.is_finished():
+                    continue
+                row = logits_np[i]
+                row_lse = row - np.max(row)
+                model_lp = row_lse - np.log(np.sum(np.exp(row_lse)))
+
+                vm = st.valid_mask()
+                valid_ids = [idx for idx, ok in enumerate(vm) if ok]
+                scaled = row[valid_ids] / temp
+                scaled -= np.max(scaled)
+                probs = np.exp(scaled)
+                probs /= np.sum(probs)
+                pos = int(rng.choice(len(valid_ids), p=probs))
+                chosen = valid_ids[pos]
+
+                log_w[i] += float(model_lp[chosen] - math.log(max(float(probs[pos]), 1e-12)))
+                trajs[i].append(chosen)
+                st.step(chosen)
+                next_col[i] = chosen
+
+            # Systematic resampling if ESS < N / 2
+            if N > 1 and not all(st.is_finished() for st in states):
+                lw = log_w - np.max(log_w)
+                w = np.exp(lw)
+                w /= np.sum(w)
+                ess = 1.0 / float(np.sum(w * w))
+                if ess < 0.5 * N:
+                    u0 = float(rng.random()) / N
+                    cdf = np.cumsum(w)
+                    ancestors = []
+                    idx = 0
+                    for k in range(N):
+                        target = u0 + k / N
+                        while idx + 1 < N and target > cdf[idx]:
+                            idx += 1
+                        ancestors.append(idx)
+                    seq = seq[ancestors]
+                    next_col = next_col[ancestors]
+                    trajs = [list(trajs[a]) for a in ancestors]
+                    new_states = []
+                    for a in ancestors:
+                        clone = StackMaskState(num_params, max_len)
+                        clone.stack_depth = states[a].stack_depth
+                        clone.steps_taken = states[a].steps_taken
+                        clone.finished = states[a].finished
+                        new_states.append(clone)
+                    states = new_states
+                    log_w.fill(0.0)
+
+            seq = np.concatenate([seq, next_col[:, None]], axis=1)
+
+        lw = log_w - np.max(log_w)
+        w = np.exp(lw)
+        w /= np.sum(w)
+        by_seq: dict[tuple[int, ...], float] = {}
+        for tr, wi in zip(trajs, w):
+            k = tuple(tr)
+            by_seq[k] = by_seq.get(k, 0.0) + float(wi)
+        return sorted(((list(k), v) for k, v in by_seq.items()), key=lambda pair: pair[1], reverse=True)
+
+    def decode_naive_sampled(
+        self,
+        z: mx.array,
+        num_params: int,
+        *,
+        num_samples: int = 32,
+        temperature: float = 1.0,
+        seed: int = 0,
+    ) -> list[list[int]]:
+        """Independent masked temperature sampling (baseline without SMC resampling)."""
+        mx.random.seed(seed)
+        z_1d = z[0] if z.ndim == 2 else z
+        z_rep = mx.broadcast_to(z_1d[None, :], (max(1, num_samples), int(z_1d.shape[0])))
+        return self.decode_batch_masked(z_rep, num_params, temperature=temperature)
+
 
 def _flatten_params(tree: Any, prefix: str = "") -> dict[str, mx.array]:
     flat: dict[str, mx.array] = {}
@@ -322,16 +581,34 @@ def load_decoder_safetensors(path: str) -> LatentProgramTransformer:
     return model
 
 
-def save_encoder_safetensors(encoder: SpecEncoder, path: str) -> None:
+def save_encoder_safetensors(encoder: SpecEncoder | SpecEncoderV2, path: str) -> None:
     flat = _flatten_params(encoder.parameters())
     mx.eval(*flat.values())
-    meta = {"arch": "spec_encoder_v1", "z_dim": str(encoder.z_dim)}
+    arch = "spec_encoder_v2" if isinstance(encoder, SpecEncoderV2) else "spec_encoder_v1"
+    meta = {"arch": arch, "z_dim": str(encoder.z_dim)}
     mx.save_safetensors(path, flat, metadata=meta)
 
 
-def load_encoder_safetensors(path: str) -> SpecEncoder:
+def load_encoder_safetensors(path: str) -> SpecEncoder | SpecEncoderV2:
     weights, meta = mx.load(path, return_metadata=True)
-    enc = SpecEncoder(z_dim=int(meta["z_dim"]))
+    arch = meta.get("arch", "spec_encoder_v1")
+    z_dim = int(meta["z_dim"])
+    enc: SpecEncoder | SpecEncoderV2 = SpecEncoderV2(z_dim=z_dim) if arch == "spec_encoder_v2" else SpecEncoder(z_dim=z_dim)
     enc.load_weights(list(weights.items()))
     mx.eval(enc.parameters())
     return enc
+
+
+def save_surrogate_safetensors(surrogate: NeuralExecutionSurrogate, path: str) -> None:
+    flat = _flatten_params(surrogate.parameters())
+    mx.eval(*flat.values())
+    meta = {"arch": "neural_execution_surrogate_v1", "z_dim": str(surrogate.z_dim)}
+    mx.save_safetensors(path, flat, metadata=meta)
+
+
+def load_surrogate_safetensors(path: str) -> NeuralExecutionSurrogate:
+    weights, meta = mx.load(path, return_metadata=True)
+    surr = NeuralExecutionSurrogate(z_dim=int(meta["z_dim"]))
+    surr.load_weights(list(weights.items()))
+    mx.eval(surr.parameters())
+    return surr

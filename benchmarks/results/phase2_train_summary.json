@@ -1,0 +1,21 @@
+{
+  "val_size": 659,
+  "baseline_v1_val": {
+    "greedy_exec": 0.3057,
+    "exact": 16
+  },
+  "stage1_set_transformer_val": {
+    "greedy_exec": 0.6259,
+    "exact": 146
+  },
+  "stage2_grpo_val": {
+    "greedy_exec": 0.3675,
+    "exact": 16
+  },
+  "grpo": {
+    "steps": 80,
+    "initial_mean_reward": 1.1777,
+    "final_mean_reward": -0.0188
+  },
+  "promoted": true
+}

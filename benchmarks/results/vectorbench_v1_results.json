@@ -9,11 +9,14 @@
         "fixture": "z_abs_i32.json",
         "num_params": 1,
         "tokens": [
+          "i32_const_0",
+          "local_get_0",
+          "i32_sub",
           "local_get_0",
           "local_get_0",
-          "i32_const_8",
-          "i32_add",
-          "i32_and",
+          "i32_const_0",
+          "i32_lt_s",
+          "select",
           "return"
         ],
         "parity": "exact"
@@ -23,13 +26,12 @@
         "num_params": 2,
         "tokens": [
           "local_get_0",
+          "i32_const_2",
+          "i32_or",
+          "local_get_0",
           "local_get_1",
           "i32_add",
-          "local_get_0",
-          "local_get_0",
-          "local_get_0",
-          "i32_eq",
-          "select",
+          "i32_and",
           "return"
         ],
         "parity": "exact"
@@ -38,9 +40,7 @@
         "fixture": "z_const42.json",
         "num_params": 0,
         "tokens": [
-          "i32_const_1",
           "i32_const_42",
-          "i32_mul",
           "return"
         ],
         "parity": "exact"
@@ -50,13 +50,10 @@
         "num_params": 2,
         "tokens": [
           "local_get_0",
-          "local_get_1",
-          "i32_const_-1",
+          "i32_const_42",
           "i32_and",
-          "local_get_0",
-          "i32_const_3",
-          "i32_gt_s",
-          "select",
+          "local_get_1",
+          "i32_or",
           "return"
         ],
         "parity": "exact"
@@ -67,8 +64,6 @@
         "tokens": [
           "local_get_0",
           "local_get_1",
-          "local_get_1",
-          "i32_or",
           "i32_mul",
           "return"
         ],
@@ -79,9 +74,9 @@
         "num_params": 1,
         "tokens": [
           "local_get_0",
+          "i32_const_1",
           "local_get_0",
-          "i32_const_2",
-          "i32_gt_s",
+          "i32_lt_s",
           "i32_mul",
           "return"
         ],
@@ -97,33 +92,33 @@
       "validate_rate": 1.0,
       "compile_rate": 1.0,
       "execute_rate": 0.4,
-      "median_latency_ms": 27.75
+      "median_latency_ms": 28.93
     },
     "greedy_decoder": {
       "method": "SpecEncoder -> z -> Masked Transformer (Greedy)",
-      "tasks_solved": 1,
+      "tasks_solved": 3,
       "tasks_total": 10,
       "validate_rate": 1.0,
       "compile_rate": 1.0,
-      "execute_rate": 0.3367,
-      "median_latency_ms": 5.17,
+      "execute_rate": 0.6433,
+      "median_latency_ms": 6.11,
       "tasks": [
         {
           "task_id": "add_i32",
           "ok": false,
           "validate_ok": true,
           "compile_ok": true,
-          "execute_rate": 0.6666666666666666,
+          "execute_rate": 0.3333333333333333,
           "tokens": [
             "local_get_0",
             "local_get_1",
-            "i32_or",
-            "local_get_0",
-            "i32_const_42",
-            "i32_and",
+            "i32_xor",
             "local_get_1",
-            "i32_const_1",
-            "i32_gt_s",
+            "i32_const_3",
+            "i32_add",
+            "local_get_1",
+            "local_get_0",
+            "i32_lt_s",
             "select",
             "return"
           ]
@@ -133,13 +128,13 @@
           "ok": false,
           "validate_ok": true,
           "compile_ok": true,
-          "execute_rate": 0.0,
+          "execute_rate": 0.25,
           "tokens": [
             "local_get_0",
+            "i32_const_3",
+            "i32_and",
             "local_get_1",
             "i32_sub",
-            "i32_const_2",
-            "i32_xor",
             "return"
           ]
         },
@@ -148,31 +143,24 @@
           "ok": false,
           "validate_ok": true,
           "compile_ok": true,
-          "execute_rate": 0.25,
+          "execute_rate": 0.75,
           "tokens": [
-            "local_get_1",
+            "local_get_0",
             "local_get_1",
             "i32_mul",
-            "local_get_0",
-            "i32_const_8",
+            "i32_const_42",
             "i32_and",
-            "local_get_1",
-            "local_get_0",
-            "i32_eq",
-            "select",
             "return"
           ]
         },
         {
           "task_id": "const42_i32",
-          "ok": false,
+          "ok": true,
           "validate_ok": true,
           "compile_ok": true,
-          "execute_rate": 0.0,
+          "execute_rate": 1.0,
           "tokens": [
-            "i32_const_2",
-            "i32_const_16",
-            "i32_shl",
+            "i32_const_42",
             "return"
           ]
         },
@@ -181,13 +169,15 @@
           "ok": false,
           "validate_ok": true,
           "compile_ok": true,
-          "execute_rate": 0.5,
+          "execute_rate": 0.75,
           "tokens": [
             "local_get_0",
             "local_get_1",
+            "i32_or",
             "local_get_1",
-            "i32_const_3",
-            "i32_lt_s",
+            "local_get_1",
+            "i32_const_2",
+            "i32_eq",
             "select",
             "return"
           ]
@@ -197,31 +187,32 @@
           "ok": false,
           "validate_ok": true,
           "compile_ok": true,
-          "execute_rate": 0.25,
+          "execute_rate": 0.5,
           "tokens": [
             "local_get_0",
             "local_get_1",
-            "i32_or",
-            "local_get_1",
+            "i32_const_1",
             "local_get_0",
-            "local_get_0",
-            "i32_eq",
+            "i32_lt_s",
             "select",
             "return"
           ]
         },
         {
           "task_id": "abs_i32",
-          "ok": false,
+          "ok": true,
           "validate_ok": true,
           "compile_ok": true,
-          "execute_rate": 0.5,
+          "execute_rate": 1.0,
           "tokens": [
+            "i32_const_0",
+            "local_get_0",
+            "i32_sub",
             "local_get_0",
             "local_get_0",
-            "i32_const_8",
-            "i32_add",
-            "i32_and",
+            "i32_const_0",
+            "i32_lt_s",
+            "select",
             "return"
           ]
         },
@@ -233,9 +224,9 @@
           "execute_rate": 1.0,
           "tokens": [
             "local_get_0",
+            "i32_const_1",
             "local_get_0",
-            "i32_const_2",
-            "i32_gt_s",
+            "i32_lt_s",
             "i32_mul",
             "return"
           ]
@@ -245,13 +236,15 @@
           "ok": false,
           "validate_ok": true,
           "compile_ok": true,
-          "execute_rate": 0.0,
+          "execute_rate": 0.25,
           "tokens": [
-            "local_get_0",
             "local_get_1",
-            "i32_and",
-            "i32_const_8",
+            "local_get_0",
+            "i32_sub",
+            "local_get_0",
+            "i32_const_16",
             "i32_xor",
+            "i32_and",
             "return"
           ]
         },
@@ -260,12 +253,12 @@
           "ok": false,
           "validate_ok": true,
           "compile_ok": true,
-          "execute_rate": 0.2,
+          "execute_rate": 0.6,
           "tokens": [
             "local_get_0",
             "local_get_0",
-            "i32_mul",
-            "i32_const_16",
+            "i32_const_3",
+            "i32_or",
             "i32_lt_s",
             "return"
           ]
@@ -274,12 +267,12 @@
     },
     "cem_latent_search": {
       "method": "SpecEncoder -> z -> CEM Latent Search (MLX + serve-oracle)",
-      "tasks_solved": 8,
+      "tasks_solved": 9,
       "tasks_total": 10,
       "validate_rate": 1.0,
       "compile_rate": 1.0,
-      "execute_rate": 0.925,
-      "median_latency_ms": 44.49,
+      "execute_rate": 0.95,
+      "median_latency_ms": 40.73,
       "tasks": [
         {
           "task_id": "add_i32",
@@ -287,17 +280,16 @@
           "validate_ok": true,
           "compile_ok": true,
           "execute_rate": 1.0,
-          "iterations": 2,
-          "evaluations": 148,
+          "iterations": 1,
+          "evaluations": 80,
           "tokens": [
+            "local_get_0",
+            "i32_const_2",
+            "i32_or",
             "local_get_0",
             "local_get_1",
             "i32_add",
-            "local_get_0",
-            "local_get_0",
-            "local_get_0",
-            "i32_eq",
-            "select",
+            "i32_and",
             "return"
           ]
         },
@@ -307,13 +299,11 @@
           "validate_ok": true,
           "compile_ok": true,
           "execute_rate": 1.0,
-          "iterations": 3,
-          "evaluations": 198,
+          "iterations": 1,
+          "evaluations": 80,
           "tokens": [
             "local_get_0",
             "local_get_1",
-            "local_get_1",
-            "i32_or",
             "i32_sub",
             "return"
           ]
@@ -329,8 +319,6 @@
           "tokens": [
             "local_get_0",
             "local_get_1",
-            "local_get_1",
-            "i32_or",
             "i32_mul",
             "return"
           ]
@@ -344,9 +332,7 @@
           "iterations": 1,
           "evaluations": 80,
           "tokens": [
-            "i32_const_1",
             "i32_const_42",
-            "i32_mul",
             "return"
           ]
         },
@@ -356,17 +342,14 @@
           "validate_ok": true,
           "compile_ok": true,
           "execute_rate": 1.0,
-          "iterations": 2,
-          "evaluations": 141,
+          "iterations": 1,
+          "evaluations": 80,
           "tokens": [
             "local_get_0",
-            "local_get_1",
-            "i32_const_-1",
+            "i32_const_42",
             "i32_and",
-            "local_get_0",
-            "i32_const_3",
-            "i32_gt_s",
-            "select",
+            "local_get_1",
+            "i32_or",
             "return"
           ]
         },
@@ -376,8 +359,8 @@
           "validate_ok": true,
           "compile_ok": true,
           "execute_rate": 1.0,
-          "iterations": 1,
-          "evaluations": 80,
+          "iterations": 2,
+          "evaluations": 145,
           "tokens": [
             "local_get_0",
             "i32_const_10",
@@ -390,22 +373,20 @@
         },
         {
           "task_id": "abs_i32",
-          "ok": false,
+          "ok": true,
           "validate_ok": true,
           "compile_ok": true,
-          "execute_rate": 0.75,
-          "iterations": 35,
-          "evaluations": 358,
+          "execute_rate": 1.0,
+          "iterations": 1,
+          "evaluations": 80,
           "tokens": [
+            "i32_const_0",
+            "local_get_0",
+            "i32_sub",
             "local_get_0",
             "local_get_0",
-            "i32_add",
-            "local_get_0",
-            "i32_const_-1",
-            "i32_mul",
-            "local_get_0",
-            "i32_const_1",
-            "i32_eq",
+            "i32_const_0",
+            "i32_lt_s",
             "select",
             "return"
           ]
@@ -420,9 +401,9 @@
           "evaluations": 80,
           "tokens": [
             "local_get_0",
+            "i32_const_1",
             "local_get_0",
-            "i32_const_2",
-            "i32_gt_s",
+            "i32_lt_s",
             "i32_mul",
             "return"
           ]
@@ -434,13 +415,13 @@
           "compile_ok": true,
           "execute_rate": 0.5,
           "iterations": 35,
-          "evaluations": 853,
+          "evaluations": 737,
           "tokens": [
+            "i32_const_16",
             "local_get_0",
             "local_get_1",
-            "i32_xor",
-            "i32_const_2",
             "i32_add",
+            "i32_sub",
             "return"
           ]
         },
@@ -450,8 +431,8 @@
           "validate_ok": true,
           "compile_ok": true,
           "execute_rate": 1.0,
-          "iterations": 1,
-          "evaluations": 80,
+          "iterations": 2,
+          "evaluations": 145,
           "tokens": [
             "local_get_0",
             "i32_const_1",
@@ -466,10 +447,10 @@
   "heldout_test": {
     "heldout_programs": 150,
     "greedy_validate_rate": 1.0,
-    "greedy_execute_rate": 0.3137,
-    "greedy_exact_programs": 6,
+    "greedy_execute_rate": 0.6842,
+    "greedy_exact_programs": 50,
     "cem_validate_rate": 1.0,
-    "cem_execute_rate": 0.755,
-    "cem_exact_programs": 62
+    "cem_execute_rate": 0.9833,
+    "cem_exact_programs": 141
   }
 }
