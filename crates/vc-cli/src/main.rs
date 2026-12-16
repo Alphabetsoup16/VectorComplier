@@ -41,9 +41,8 @@ enum DecodeBackendCli {
     Stub,
     /// Deterministic add IR for pipeline tests (`GoldenLatentDecoder`).
     Golden,
-    #[cfg(feature = "onnx")]
-    /// ONNX Runtime (`ort`); `program_ir_json` → validated Program IR.
-    Onnx,
+    /// Pure-Rust stack-masked Transformer loading `.safetensors` weights (`SafetensorsLatentDecoder`).
+    Safetensors,
 }
 
 #[derive(Args)]
@@ -59,14 +58,12 @@ struct DecodeZArgs {
     wasm_out: Option<PathBuf>,
     #[arg(long, value_enum, default_value_t = DecodeBackendCli::Stub)]
     decoder: DecodeBackendCli,
-}
-
-#[cfg(feature = "onnx")]
-#[derive(Args)]
-struct DecodeZOnnxArgs {
-    /// Required when `--decoder onnx`.
+    /// Path to `.safetensors` weights (required when `--decoder safetensors`).
     #[arg(long)]
-    onnx_model: Option<PathBuf>,
+    weights: Option<PathBuf>,
+    /// Number of `i32` parameters for `--decoder safetensors` (0..=4).
+    #[arg(long, default_value_t = 2)]
+    params: usize,
 }
 
 #[derive(Parser)]
@@ -86,9 +83,6 @@ enum Command {
     DecodeZ {
         #[command(flatten)]
         decode: DecodeZArgs,
-        #[cfg(feature = "onnx")]
-        #[command(flatten)]
-        onnx: DecodeZOnnxArgs,
     },
     /// Validate Program IR JSON and emit a Wasm module.
     Compile {
@@ -354,19 +348,19 @@ fn parse_z_json(raw: &str) -> Result<Vec<f32>> {
     Ok(z)
 }
 
-fn run_decode_z(
-    args: DecodeZArgs,
-    #[allow(unused_variables)] onnx_model: Option<PathBuf>,
-) -> Result<()> {
+fn run_decode_z(args: DecodeZArgs) -> Result<()> {
     let raw = read_bounded_string(&args.z_json)?;
     let z = parse_z_json(&raw)?;
     let module = match args.decoder {
         DecodeBackendCli::Stub => StubLatentDecoder.decode_z(&z),
         DecodeBackendCli::Golden => GoldenLatentDecoder.decode_z(&z),
-        #[cfg(feature = "onnx")]
-        DecodeBackendCli::Onnx => {
-            let path = onnx_model.context("--onnx-model is required when --decoder onnx")?;
-            vc_bridge::OrtLatentDecoder::with_model_path(path).decode_z(&z)
+        DecodeBackendCli::Safetensors => {
+            let path = args
+                .weights
+                .as_ref()
+                .context("--weights is required when --decoder safetensors")?;
+            vc_bridge::SafetensorsLatentDecoder::from_file(path)?
+                .decode_z_with_params(&z, args.params)
         }
     }
     .context("latent decode_z")?;
@@ -1107,16 +1101,8 @@ fn main() -> Result<()> {
 
     let cli = Cli::parse();
     match cli.command {
-        Command::DecodeZ {
-            decode,
-            #[cfg(feature = "onnx")]
-            onnx,
-        } => {
-            #[cfg(feature = "onnx")]
-            let onnx_model = onnx.onnx_model;
-            #[cfg(not(feature = "onnx"))]
-            let onnx_model: Option<PathBuf> = None;
-            run_decode_z(decode, onnx_model)?;
+        Command::DecodeZ { decode } => {
+            run_decode_z(decode)?;
         }
         Command::Compile {
             input,

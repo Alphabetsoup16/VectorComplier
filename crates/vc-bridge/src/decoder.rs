@@ -27,10 +27,15 @@ pub trait LatentDecoder: Send + Sync {
     /// Expected number of `f32` elements in `z` for [`decode_z`](LatentDecoder::decode_z).
     ///
     /// Defaults to [`EMBEDDING_DIM`]; override only when the exported decoder uses a different
-    /// latent width (keep docs and ONNX metadata in sync).
+    /// latent width (keep docs and model metadata in sync).
     const EXPECTED_Z_LEN: usize = EMBEDDING_DIM;
 
     fn decode_z(&self, z: &[f32]) -> Result<Module>;
+
+    /// Decode `z` conditioned on `num_params` `i32` parameters (defaults to [`decode_z`](Self::decode_z)).
+    fn decode_z_with_params(&self, z: &[f32], _num_params: usize) -> Result<Module> {
+        self.decode_z(z)
+    }
 }
 
 /// Always fails; used until a trained decoder or ONNX session is wired.
@@ -45,7 +50,7 @@ impl LatentDecoder for StubLatentDecoder {
                 z.len()
             );
         }
-        bail!("StubLatentDecoder: no learned decoder wired (enable `onnx` when ORT is available)")
+        bail!("StubLatentDecoder: no learned decoder wired (pass `--decoder safetensors --weights <path>`)")
     }
 }
 

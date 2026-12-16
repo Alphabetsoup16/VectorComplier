@@ -117,39 +117,6 @@ jobs:
       - name: Verify dataset manifest checksums (fixture slice v0)
         run: bash scripts/verify-dataset-manifest.sh benchmarks benchmarks/datasets/fixture_slice_v0/manifest.json
 
-  vc-bridge-onnx:
-    name: vc-bridge (features onnx)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@v1
-
-      - name: Cache cargo home
-        uses: Swatinem/rust-cache@v2
-
-      - name: cargo test vc-bridge onnx
-        run: cargo test -p vc-bridge --features onnx --locked
-
-      - name: cargo test vc-cli onnx fixture
-        run: cargo test -p vc-cli --features onnx --locked --test onnx_fixture_decode
-
-      - name: eval decode scoreboard (onnx, add manifest)
-        run: |
-          DECODER=onnx \
-            ONNX_MODEL=benchmarks/fixtures/decoder_identity_z.onnx \
-            VECTORC='cargo run --locked -p vc-cli --features onnx --quiet --' \
-            bash scripts/eval-decode-scoreboard.sh benchmarks/manifests/add.json
-
-      - name: eval decode scoreboard (onnx, mul manifest, z_switch)
-        run: |
-          DECODER=onnx \
-            ONNX_MODEL=benchmarks/fixtures/decoder_z_switch.onnx \
-            Z_JSON=benchmarks/fixtures/z_neg_z0.json \
-            VECTORC='cargo run --locked -p vc-cli --features onnx --quiet --' \
-            bash scripts/eval-decode-scoreboard.sh benchmarks/manifests/mul.json
-
   deny:
     name: cargo deny
     runs-on: ubuntu-latest
