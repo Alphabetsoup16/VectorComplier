@@ -394,6 +394,30 @@ class ManifoldClient:
     def link(self, action: str, **kwargs: Any) -> dict[str, Any]:
         return self.call_tool("manifold_link", {"action": action, **kwargs})
 
+    def compose_dag(
+        self,
+        dag: dict[str, Any],
+        *,
+        solver: str = "auto",
+        fuel: int = 100_000,
+        output_vcir: str | None = None,
+        output_wasm: str | None = None,
+        receipt_out: str | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "action": "compose",
+            "dag": dag,
+            "solver": solver,
+            "fuel": fuel,
+        }
+        if output_vcir is not None:
+            payload["output_vcir"] = output_vcir
+        if output_wasm is not None:
+            payload["output_wasm"] = output_wasm
+        if receipt_out is not None:
+            payload["receipt_out"] = receipt_out
+        return self.call_tool("manifold_link", payload)
+
     def superopt(
         self,
         *,

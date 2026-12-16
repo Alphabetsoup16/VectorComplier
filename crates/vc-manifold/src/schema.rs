@@ -345,9 +345,9 @@ pub fn tool_catalog() -> Vec<ToolDef> {
         ToolDef {
             name: "manifold_link",
             cli_subcommand: "link",
-            title: "Latent Dynamic Linking Search & Index",
-            description: "Discover, search semantically or behaviorally in R^256 latent space, or index external \
-                          `.wasm` libraries, `.wit` interfaces, and built-in `std.*` host capabilities into a `.vlst.json` table.",
+            title: "Latent Dynamic Linking Search, Index, Mine & Compose",
+            description: "Discover, search semantically or behaviorally in R^256 latent space, index external \
+                          `.wasm`/`.wit` libraries, mine subroutines, or compose a verified multi-function DAG (`action=compose`).",
             input_schema: json!({
                 "type": "object",
                 "additionalProperties": false,
@@ -355,8 +355,8 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["list_builtin", "search", "index", "mine"],
-                        "description": "`list_builtin` lists compact docs/sigs; `search` retrieves top-k symbols by `query` or `io`; `index` builds a `.vlst.json` file; `mine` extracts frequent verified subroutines across `.vcir` modules (LILO/Stitch)."
+                        "enum": ["list_builtin", "search", "index", "mine", "compose"],
+                        "description": "`list_builtin` lists compact docs/sigs; `search` retrieves top-k symbols; `index` builds `.vlst.json`; `mine` extracts repeated subroutines; `compose` synthesizes, Z3-verifies, and links a multi-stage DAG into one `.wasm`."
                     },
                     "query": { "type": "string", "description": "Natural-language intent query for `action=search`." },
                     "io": { "type": "string", "description": "Behavioral I/O spec (`48,18->6; 100,25->25`) for `action=search`." },
@@ -369,6 +369,12 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "out_wasm_dir": { "type": "string", "description": "Optional directory to save mined `.wasm` files and `mined_library.vlst.json`." },
                     "min_freq": { "type": "integer", "minimum": 2, "default": 2, "description": "Minimum occurrence count for `action=mine`." },
                     "max_extracts": { "type": "integer", "minimum": 1, "maximum": 32, "default": 5, "description": "Maximum mined subroutines to extract." },
+                    "dag": { "type": "object", "description": "Multi-stage `DagComposeSpec` JSON object for `action=compose`." },
+                    "dag_path": { "type": "string", "description": "Path to JSON `DagComposeSpec` file for `action=compose`." },
+                    "solver": { "type": "string", "enum": ["auto", "z3", "bitwuzla", "fuzz"], "default": "auto" },
+                    "output_vcir": { "type": "string", "description": "Optional file path to write composed multi-function `.vcir`." },
+                    "output_wasm": { "type": "string", "description": "Optional file path to write composed `.wasm`." },
+                    "receipt_out": { "type": "string", "description": "Optional file path to write a detached HMAC-SHA256 `.vcreceipt.json` for `action=compose`." },
                     "fuel": { "type": "integer", "minimum": 1, "default": 50000 },
                     "top_k": { "type": "integer", "minimum": 1, "maximum": 50, "default": 5 }
                 }
@@ -383,7 +389,15 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "out_path": { "type": ["string", "null"] },
                     "matches": { "type": ["array", "null"] },
                     "symbols": { "type": ["array", "null"] },
-                    "mined": { "type": ["array", "null"] }
+                    "mined": { "type": ["array", "null"] },
+                    "topo_order": { "type": ["array", "null"] },
+                    "stage_reports": { "type": ["array", "null"] },
+                    "e2e_passed": { "type": ["integer", "null"] },
+                    "e2e_total": { "type": ["integer", "null"] },
+                    "all_stages_z3_proven": { "type": ["boolean", "null"] },
+                    "wasm_bytes": { "type": ["integer", "null"] },
+                    "receipt_digest": { "type": ["string", "null"] },
+                    "module": { "type": ["object", "null"] }
                 }
             }),
             annotations: ToolAnnotations {

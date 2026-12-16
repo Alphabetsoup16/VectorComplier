@@ -16,10 +16,10 @@ vc-bridge = { path = "../vc-bridge" }
 vc-ir = { path = "../vc-ir" }
 vc-lower-wasm = { path = "../vc-lower-wasm" }
 vc-refine = { path = "../vc-refine" }
+vc-smt = { path = "../vc-smt" }
 vc-verify = { path = "../vc-verify" }
 
 [dev-dependencies]
-vc-smt = { path = "../vc-smt" }
 wat = "=1.245.1"
 
 [lints]

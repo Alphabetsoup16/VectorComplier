@@ -6,8 +6,9 @@ use std::path::Path;
 use serde_json::{json, Value};
 use vc_ir::{apply_cas_patch, IrPatch, ValType};
 use vc_link::{
-    index_builtin_packs, index_wasm_library, index_wit_file, mine_verified_library,
-    search_behavioral, search_semantic, LatentSymbolTable,
+    compose_verified_dag, index_builtin_packs, index_wasm_library, index_wit_file,
+    mine_verified_library, search_behavioral, search_semantic, DagComposeSpec, LatentSymbolTable,
+    SideEffectClass,
 };
 use vc_lower_wasm::{lift_wasm_function, lower_module};
 use vc_refine::{superoptimize_module, EGraphConfig};
@@ -329,9 +330,105 @@ impl ManifoldEngine {
                     }),
                 })
             }
+            "compose" => {
+                let dag_val = if let Some(v) = args.get("dag") {
+                    v.clone()
+                } else if let Some(p) = args.get("dag_path").and_then(Value::as_str) {
+                    let bytes = read_bounded_bytes(Path::new(p))?;
+                    serde_json::from_slice(&bytes).map_err(|e| {
+                        OpError::new(
+                            format!("parse `--dag` file `{p}` failed: {e}"),
+                            "Provide a valid JSON `DagComposeSpec`.",
+                        )
+                    })?
+                } else {
+                    return Err(OpError::new(
+                        "`action=compose` requires `dag` JSON object (or `dag_path`)",
+                        "Pass `dag: { stages: [...], end_to_end_cases: [...] }`.",
+                    ));
+                };
+                let spec: DagComposeSpec = serde_json::from_value(dag_val).map_err(|e| {
+                    OpError::new(
+                        format!("invalid `dag` specification: {e}"),
+                        "Check stage `name`, `io`/`ir`, `depends_on`, and `end_to_end_cases`.",
+                    )
+                })?;
+                let fuel = args
+                    .get("fuel")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(100_000)
+                    .max(1);
+                let solver = parse_solver(args.get("solver").and_then(Value::as_str))?;
+                let outcome = compose_verified_dag(&spec, solver, &[SideEffectClass::Pure], fuel)
+                    .map_err(|e| {
+                    OpError::new(
+                        format!("DAG compose failed: {e:#}"),
+                        "Verify stage acyclicity, I/O specs, `ref_ir` equivalence, and e2e cases.",
+                    )
+                })?;
+
+                if let Some(vcir_out) = args.get("output_vcir").and_then(Value::as_str) {
+                    let txt = serde_json::to_string_pretty(&outcome.module)
+                        .map_err(|e| OpError::new(e.to_string(), "Failed serializing IR"))?;
+                    fs::write(vcir_out, format!("{txt}\n")).map_err(|e| {
+                        OpError::new(
+                            format!("write `{vcir_out}` failed: {e}"),
+                            "Check output directory permissions.",
+                        )
+                    })?;
+                }
+                if let Some(wasm_out) = args.get("output_wasm").and_then(Value::as_str) {
+                    fs::write(wasm_out, &outcome.wasm).map_err(|e| {
+                        OpError::new(
+                            format!("write `{wasm_out}` failed: {e}"),
+                            "Check output directory permissions.",
+                        )
+                    })?;
+                }
+                let receipt_digest = write_verification_receipt(
+                    args.get("receipt_out").and_then(Value::as_str),
+                    &outcome.wasm,
+                    &outcome.module,
+                    None,
+                    Some(outcome.all_stages_z3_proven),
+                    Some("z3"),
+                    outcome.e2e_passed,
+                    outcome.e2e_total,
+                    fuel,
+                )?;
+
+                Ok(OpOutcome {
+                    summary: format!(
+                        "Composed {} stages ({} helpers), e2e {}/{}, wasm={}B, all_z3={}",
+                        outcome.stage_reports.len(),
+                        outcome.module.helpers.len(),
+                        outcome.e2e_passed,
+                        outcome.e2e_total,
+                        outcome.wasm.len(),
+                        outcome.all_stages_z3_proven
+                    ),
+                    structured: json!({
+                        "ok": true,
+                        "action": "compose",
+                        "topo_order": outcome.topo_order,
+                        "stage_reports": outcome.stage_reports,
+                        "e2e_passed": outcome.e2e_passed,
+                        "e2e_total": outcome.e2e_total,
+                        "all_stages_z3_proven": outcome.all_stages_z3_proven,
+                        "wasm_bytes": outcome.wasm.len(),
+                        "receipt_digest": receipt_digest,
+                        "module": outcome.module,
+                        "total_symbols": Value::Null,
+                        "out_path": Value::Null,
+                        "matches": Value::Null,
+                        "symbols": Value::Null,
+                        "mined": Value::Null,
+                    }),
+                })
+            }
             other => Err(OpError::new(
                 format!("unknown link action `{other}`"),
-                "Use `action`: `list_builtin`, `search`, `index`, or `mine`.",
+                "Use `action`: `list_builtin`, `search`, `index`, `mine`, or `compose`.",
             )),
         }
     }

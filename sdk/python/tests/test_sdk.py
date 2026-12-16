@@ -109,6 +109,26 @@ class VectorCompilerSdkTest(unittest.TestCase):
             self.assertTrue(patched["patch_applied"])
             self.assertEqual(mc.run([6, 7], ir=patched["module"])["result_i32"], 13)
 
+            comp = mc.compose_dag(
+                {
+                    "export_name": "run",
+                    "stages": [
+                        {"name": "s0_inc", "io": "0->1; 5->6; -2->-1", "depends_on": []},
+                        {
+                            "name": "s1_double",
+                            "io": "1->2; 6->12; -1->-2",
+                            "depends_on": ["s0_inc"],
+                        },
+                    ],
+                    "end_to_end_cases": [[[0], 2], [[5], 12], [[-2], -2]],
+                },
+                solver="z3",
+            )
+            self.assertTrue(comp["ok"])
+            self.assertEqual(comp["e2e_passed"], comp["e2e_total"])
+            self.assertTrue(comp["all_stages_z3_proven"])
+            self.assertEqual(len(comp["module"]["helpers"]), 2)
+
             # Compact token-stream JSON Schema + prefix_names decode + typed i64 execution
             rf = mc.compact_token_schema(
                 mode="typed_wasm",

@@ -3,12 +3,17 @@
 //! `VectorCompiler`'s latent space, retrieve matching symbols semantically or behaviorally,
 //! synthesize compositional Wasm glue, and link under least-privilege `WasmPolicy`.
 
+pub mod compose;
 pub mod embed;
 pub mod mine;
 pub mod resolver;
 pub mod symbol;
 pub mod wit;
 
+pub use compose::{
+    compose_verified_dag, topological_stage_order, ComposeOutcome, DagComposeSpec, DagStageSpec,
+    StageReport,
+};
 pub use embed::{
     compute_behavioral_embedding, compute_semantic_embedding, cosine_sim, encode_io_latent,
     encode_query_semantic, probe_inputs_for_arity,

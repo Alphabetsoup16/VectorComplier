@@ -646,3 +646,185 @@ fn failed_synth_never_emits_signed_receipt() {
         "fail-closed policy: failed synthesis must NOT write `.vcreceipt.json`"
     );
 }
+
+#[test]
+fn cli_and_mcp_link_compose_builds_verified_multi_function_wasm_and_receipt() {
+    let root = repo_root();
+    let tmp = std::env::temp_dir().join(format!("vc-compose-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).expect("create temp dir");
+
+    let dag_path = tmp.join("dag.json");
+    let wasm_path = tmp.join("composed.wasm");
+    let receipt_path = tmp.join("composed.vcreceipt.json");
+    let key_path = tmp.join("receipt.key");
+    let key_hex = "0123456789abcdef0123456789abcdef";
+    std::fs::write(&key_path, format!("{key_hex}\n")).expect("write key");
+
+    let dag = json!({
+        "export_name": "run",
+        "stages": [
+            {
+                "name": "s0_double",
+                "io": "0->0; 1->2; -3->-6; 10->20",
+                "depends_on": []
+            },
+            {
+                "name": "s1_add5",
+                "io": "0->5; 2->7; -6->-1; 20->25",
+                "depends_on": ["s0_double"]
+            },
+            {
+                "name": "s2_xor3",
+                "io": "5->6; 7->4; -1->-4; 25->26",
+                "depends_on": ["s1_add5"]
+            },
+            {
+                "name": "s3_clamp_nonneg",
+                "io": "0->0; 6->6; -4->0; 26->26",
+                "depends_on": ["s2_xor3"]
+            }
+        ],
+        "end_to_end_cases": [
+            [[0], 6],
+            [[1], 4],
+            [[-3], 0],
+            [[10], 26]
+        ]
+    });
+    std::fs::write(&dag_path, serde_json::to_vec_pretty(&dag).unwrap()).expect("write dag.json");
+
+    // 1. CLI `manifold --json link compose`
+    let cli_out = Command::new(manifold_bin())
+        .current_dir(&root)
+        .env("VECTORC_RECEIPT_KEY_FILE", &key_path)
+        .args([
+            "--json",
+            "link",
+            "compose",
+            "--dag",
+            dag_path.to_str().unwrap(),
+            "--output-wasm",
+            wasm_path.to_str().unwrap(),
+            "--receipt-out",
+            receipt_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run manifold link compose");
+    assert!(
+        cli_out.status.success(),
+        "cli link compose failed: stderr={}",
+        String::from_utf8_lossy(&cli_out.stderr)
+    );
+    let cli_json: Value = serde_json::from_slice(&cli_out.stdout).expect("parse compose cli json");
+    assert_eq!(cli_json["ok"], true);
+    assert_eq!(cli_json["action"], "compose");
+    assert_eq!(
+        cli_json["topo_order"],
+        json!(["s0_double", "s1_add5", "s2_xor3", "s3_clamp_nonneg"])
+    );
+    assert_eq!(cli_json["e2e_passed"], 4);
+    assert_eq!(cli_json["e2e_total"], 4);
+    assert_eq!(cli_json["all_stages_z3_proven"], true);
+    assert_eq!(
+        cli_json["module"]["helpers"]
+            .as_array()
+            .expect("helpers array")
+            .len(),
+        4
+    );
+
+    // Verify signed receipt against Wasm and ensure 1-byte tamper fails closed.
+    let mut wasm_bytes = std::fs::read(&wasm_path).expect("read composed wasm");
+    assert!(wasm_bytes.starts_with(b"\0asm"));
+    let receipt =
+        vc_verify::VerificationReceipt::load_json(&receipt_path).expect("load receipt json");
+    receipt
+        .verify(key_hex.as_bytes(), Some(&wasm_bytes))
+        .expect("receipt verifies composed wasm");
+    if let Some(last) = wasm_bytes.last_mut() {
+        *last ^= 0x01;
+    }
+    assert!(
+        receipt
+            .verify(key_hex.as_bytes(), Some(&wasm_bytes))
+            .is_err(),
+        "tampered wasm must fail receipt verification"
+    );
+
+    // 2. MCP `manifold_link` (`action="compose"`) + cycle rejection
+    let mut child = Command::new(manifold_bin())
+        .arg("mcp")
+        .current_dir(&root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn manifold mcp");
+    let mut stdin = child.stdin.take().expect("mcp stdin");
+    let mut stdout = BufReader::new(child.stdout.take().expect("mcp stdout"));
+    let init = send_rpc(
+        &mut stdin,
+        &mut stdout,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-11-25",
+                "capabilities": {},
+                "clientInfo": { "name": "compose-test", "version": "0.1.0" }
+            }
+        }),
+    );
+    assert!(init.get("result").is_some(), "init={init}");
+
+    let mcp_ok = send_rpc(
+        &mut stdin,
+        &mut stdout,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": "manifold_link",
+                "arguments": { "action": "compose", "dag": dag }
+            }
+        }),
+    );
+    assert_eq!(mcp_ok["result"]["isError"], false);
+    assert_eq!(
+        mcp_ok["result"]["structuredContent"]["topo_order"],
+        cli_json["topo_order"]
+    );
+    assert_eq!(
+        mcp_ok["result"]["structuredContent"]["e2e_passed"],
+        cli_json["e2e_passed"]
+    );
+
+    let mcp_cycle = send_rpc(
+        &mut stdin,
+        &mut stdout,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+                "name": "manifold_link",
+                "arguments": {
+                    "action": "compose",
+                    "dag": {
+                        "stages": [
+                            {"name": "a", "io": "0->0", "depends_on": ["b"]},
+                            {"name": "b", "io": "0->0", "depends_on": ["a"]}
+                        ]
+                    }
+                }
+            }
+        }),
+    );
+    assert_eq!(mcp_cycle["result"]["isError"], true);
+
+    drop(stdin);
+    assert!(child.wait().expect("wait mcp").success());
+    let _ = std::fs::remove_dir_all(&tmp);
+}

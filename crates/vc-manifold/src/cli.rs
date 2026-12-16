@@ -79,6 +79,7 @@ pub enum LinkActionArg {
     Search,
     Index,
     Mine,
+    Compose,
 }
 
 impl LinkActionArg {
@@ -88,6 +89,7 @@ impl LinkActionArg {
             Self::Search => "search",
             Self::Index => "index",
             Self::Mine => "mine",
+            Self::Compose => "compose",
         }
     }
 }
@@ -233,6 +235,16 @@ pub enum ManifoldCommand {
         min_freq: usize,
         #[arg(long = "max-extracts", default_value_t = 5)]
         max_extracts: usize,
+        #[arg(long = "dag")]
+        dag_path: Option<PathBuf>,
+        #[arg(long, value_enum, default_value_t = SolverArg::Auto)]
+        solver: SolverArg,
+        #[arg(long = "output-vcir")]
+        output_vcir: Option<PathBuf>,
+        #[arg(long = "output-wasm")]
+        output_wasm: Option<PathBuf>,
+        #[arg(long = "receipt-out")]
+        receipt_out: Option<PathBuf>,
         #[arg(long, default_value_t = 50_000)]
         fuel: u64,
         #[arg(long = "top", default_value_t = 5)]
@@ -519,6 +531,11 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             out_wasm_dir,
             min_freq,
             max_extracts,
+            dag_path,
+            solver,
+            output_vcir,
+            output_wasm,
+            receipt_out,
             fuel,
             top_k,
         } => {
@@ -557,6 +574,21 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             if matches!(action, LinkActionArg::Mine) {
                 m.insert("min_freq".into(), json!(min_freq));
                 m.insert("max_extracts".into(), json!(max_extracts));
+            }
+            if let Some(dp) = dag_path {
+                m.insert("dag_path".into(), Value::String(path_str(&dp)));
+            }
+            if matches!(action, LinkActionArg::Compose) {
+                m.insert("solver".into(), Value::String(solver.as_str().into()));
+            }
+            if let Some(p) = output_vcir {
+                m.insert("output_vcir".into(), Value::String(path_str(&p)));
+            }
+            if let Some(p) = output_wasm {
+                m.insert("output_wasm".into(), Value::String(path_str(&p)));
+            }
+            if let Some(p) = receipt_out {
+                m.insert("receipt_out".into(), Value::String(path_str(&p)));
             }
             m.insert("fuel".into(), json!(fuel));
             m.insert("top_k".into(), json!(top_k));
