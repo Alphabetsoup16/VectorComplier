@@ -527,6 +527,17 @@ impl ManifoldEngine {
             link_ctx.as_ref().map(|(_, r)| r),
         )?;
 
+        let all_ok = (passed == cases.len()) && formal_equiv.unwrap_or(true);
+        if !all_ok {
+            return Err(OpError::new(
+                format!(
+                    "synthesis failed to satisfy all constraints ({passed}/{} passed, formal_equiv={formal_equiv:?})",
+                    cases.len()
+                ),
+                "Try `link_builtin: true`, add 1-2 boundary I/O examples, or increase `pop_size`/`max_iters`. Note: `vc-ir` synthesis currently targets scalar `i32` functions.",
+            ));
+        }
+
         if let Some(vcir_out) = args.get("output_vcir").and_then(Value::as_str) {
             let txt = serde_json::to_string_pretty(&module)
                 .map_err(|e| OpError::new(e.to_string(), "Failed to serialize IR"))?;
@@ -556,7 +567,6 @@ impl ManifoldEngine {
             None => None,
         };
 
-        let all_ok = (passed == cases.len()) && formal_equiv.unwrap_or(true);
         let receipt_digest = write_verification_receipt(
             args.get("receipt_out").and_then(Value::as_str),
             &wasm,
@@ -602,15 +612,6 @@ impl ManifoldEngine {
             summary.push_str(code);
         }
 
-        if !all_ok {
-            return Err(OpError::new(
-                format!(
-                    "synthesis failed to satisfy all constraints ({passed}/{} passed, formal_equiv={formal_equiv:?})",
-                    cases.len()
-                ),
-                "Try `link_builtin: true`, add 1-2 boundary I/O examples, or increase `pop_size`/`max_iters`. Note: `vc-ir` synthesis currently targets scalar `i32` functions.",
-            ));
-        }
         Ok(OpOutcome {
             summary,
             structured,

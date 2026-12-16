@@ -514,4 +514,94 @@ mod tests {
         let bad = check_equivalence(&bad_mask, &direct, SolverBackend::Z3).expect("z3 bad mask");
         assert!(!bad.equivalent);
     }
+
+    #[test]
+    fn qf_ufbv_zero_arg_import_and_i64_sort_guard() {
+        let pop_i32 = vc_ir::ImportDecl {
+            module: "std.bits".into(),
+            name: "popcnt".into(),
+            sig: FuncSig {
+                params: vec![ValType::I32],
+                results: vec![ValType::I32],
+            },
+        };
+        let zero_arg_masked = Module {
+            program_ir_version: PROGRAM_IR_VERSION,
+            export_name: "run".into(),
+            imports: vec![pop_i32.clone()],
+            memory_pages: None,
+            helpers: vec![],
+            func: Func {
+                sig: FuncSig {
+                    params: vec![],
+                    results: vec![ValType::I32],
+                },
+                locals: vec![],
+                body: vec![
+                    Instr::I32Const { value: 42 },
+                    Instr::CallImport { index: 0 },
+                    Instr::I32Const { value: 63 },
+                    Instr::I32And,
+                    Instr::Return,
+                ],
+            },
+        };
+        let zero_arg_direct = Module {
+            program_ir_version: PROGRAM_IR_VERSION,
+            export_name: "run".into(),
+            imports: vec![pop_i32],
+            memory_pages: None,
+            helpers: vec![],
+            func: Func {
+                sig: FuncSig {
+                    params: vec![],
+                    results: vec![ValType::I32],
+                },
+                locals: vec![],
+                body: vec![
+                    Instr::I32Const { value: 42 },
+                    Instr::CallImport { index: 0 },
+                    Instr::Return,
+                ],
+            },
+        };
+        let rep0 = check_equivalence(&zero_arg_masked, &zero_arg_direct, SolverBackend::Z3)
+            .expect("z3 0-arg contract");
+        assert!(rep0.equivalent);
+        assert!(rep0.proven_formal);
+
+        // Colliding import name returning i64 must NOT emit 32-bit bvsge/bvsle sort assertions.
+        let pop_i64 = vc_ir::ImportDecl {
+            module: "std.bits".into(),
+            name: "popcnt".into(),
+            sig: FuncSig {
+                params: vec![ValType::I64],
+                results: vec![ValType::I64],
+            },
+        };
+        let m64 = Module {
+            program_ir_version: PROGRAM_IR_VERSION,
+            export_name: "run".into(),
+            imports: vec![pop_i64],
+            memory_pages: None,
+            helpers: vec![],
+            func: Func {
+                sig: FuncSig {
+                    params: vec![ValType::I64],
+                    results: vec![ValType::I64],
+                },
+                locals: vec![],
+                body: vec![
+                    Instr::LocalGet { index: 0 },
+                    Instr::CallImport { index: 0 },
+                    Instr::Return,
+                ],
+            },
+        };
+        let smt = equivalence_query_smtlib(&m64, &m64).expect("i64 colliding import smt");
+        assert!(!smt.contains("bvsge"));
+        let rep64 = check_equivalence(&m64, &m64, SolverBackend::Z3).expect("z3 i64 collision");
+        assert!(rep64.equivalent);
+        assert!(rep64.proven_formal);
+    }
 }

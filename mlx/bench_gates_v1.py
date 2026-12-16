@@ -69,7 +69,14 @@ def _run_gate2_cas(
         mod: dict[str, Any] | None = None
         patch_applied = False
         for _ in range(3):
-            resp = _chat(model, splash_key, messages, tools=tools, max_tokens=1024)
+            resp = _chat(
+                model,
+                splash_key,
+                messages,
+                tools=tools,
+                max_tokens=1536,
+                reasoning_effort="low",
+            )
             msg = resp["choices"][0]["message"]
             tcalls = msg.get("tool_calls") or []
             if not tcalls:
@@ -165,14 +172,25 @@ def _run_gate3_trace_repair(
         messages: list[dict[str, Any]] = [
             {
                 "role": "system",
-                "content": "Call `manifold_synth` to repair and formally Z3-prove the buggy kernel.",
+                "content": (
+                    "You are a compiler repair agent. Call `manifold_synth` immediately on turn 1 "
+                    "to repair and formally Z3-prove the buggy kernel."
+                ),
             },
             {"role": "user", "content": prompt},
         ]
         mod: dict[str, Any] | None = None
         z3_ok = False
+        tool_calls_made: list[str] = []
         for _ in range(3):
-            resp = _chat(model, splash_key, messages, tools=tools, max_tokens=1024)
+            resp = _chat(
+                model,
+                splash_key,
+                messages,
+                tools=tools,
+                max_tokens=1536,
+                reasoning_effort="low",
+            )
             msg = resp["choices"][0]["message"]
             tcalls = msg.get("tool_calls") or []
             if not tcalls:
@@ -180,6 +198,7 @@ def _run_gate3_trace_repair(
             messages.append(msg)
             for tc in tcalls:
                 fn = tc["function"]["name"]
+                tool_calls_made.append(fn)
                 fargs = json.loads(tc["function"]["arguments"] or "{}")
                 try:
                     if fn == "manifold_synth":
@@ -207,6 +226,7 @@ def _run_gate3_trace_repair(
                 "id": task["id"],
                 "ok": bool(mod is not None and z3_ok),
                 "z3_proven": z3_ok,
+                "tool_calls": tool_calls_made,
                 "first_divergence": div,
                 "shrunk_counterexample": cx,
                 "latency_sec": round(time.perf_counter() - t0, 2),

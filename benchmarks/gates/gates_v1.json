@@ -209,7 +209,7 @@
       "id": "rep_03_cheat_mask_shrunk_cx",
       "io": "1,2->3; 40,2->42; -1,1->0",
       "probe_args": [0, 4],
-      "predict_trace": [0, 4, null, 3, 0, 4],
+      "predict_trace": [0, 4, null, 4, 4, 4],
       "buggy_ir": {
         "program_ir_version": 2,
         "export_name": "run",

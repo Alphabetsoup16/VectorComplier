@@ -613,3 +613,36 @@ fn cli_batch_cases_and_candidate_ir_parity() {
     assert_eq!(synth_json["link_strategy"], "candidate_ir");
     assert_eq!(synth_json["formal_equivalent"], true);
 }
+
+#[test]
+fn failed_synth_never_emits_signed_receipt() {
+    let tmp = std::env::temp_dir().join(format!("vc-fail-closed-receipt-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp).expect("create temp dir");
+    let receipt_path = tmp.join("should_not_exist.vcreceipt.json");
+    let key_path = tmp.join("receipt.key");
+    std::fs::write(&key_path, "0123456789abcdef0123456789abcdef\n").expect("write key");
+
+    // Deliberately contradictory I/O constraints (0 -> 1 AND 0 -> 2) cannot succeed.
+    let out = Command::new(manifold_bin())
+        .env("VECTORC_RECEIPT_KEY_FILE", &key_path)
+        .args([
+            "synth",
+            "--io",
+            "0->1; 0->2",
+            "--max-iters",
+            "2",
+            "--pop-size",
+            "16",
+            "--receipt-out",
+            receipt_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run failing manifold synth");
+    let existed = receipt_path.exists();
+    let _ = std::fs::remove_dir_all(&tmp);
+    assert!(!out.status.success(), "contradictory synth must fail");
+    assert!(
+        !existed,
+        "fail-closed policy: failed synthesis must NOT write `.vcreceipt.json`"
+    );
+}

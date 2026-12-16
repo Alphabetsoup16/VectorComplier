@@ -73,11 +73,12 @@ def _chat(
     *,
     tools: list[dict[str, Any]] | None = None,
     max_tokens: int = 1024,
+    reasoning_effort: str = "medium",
 ) -> dict[str, Any]:
     body: dict[str, Any] = {
         "model": model,
         "temperature": 0,
-        "reasoning_effort": "medium",
+        "reasoning_effort": reasoning_effort,
         "max_tokens": max_tokens,
         "messages": messages,
     }

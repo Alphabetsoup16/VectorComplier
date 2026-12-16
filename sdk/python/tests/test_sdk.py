@@ -160,13 +160,13 @@ class VectorCompilerSdkTest(unittest.TestCase):
     def test_ensure_manifold_binary_verifies_sha256_offline(self) -> None:
         with tempfile.TemporaryDirectory() as tmpd:
             tmp = Path(tmpd)
-            stage = tmp / "manifold-v0.4.0-test"
+            stage = tmp / "manifold-v0.5.0-test"
             stage.mkdir()
             fake_bin = stage / "manifold"
             fake_bin.write_bytes(b"#!/bin/sh\necho ok\n")
             tar_path = tmp / "archive.tar.gz"
             with tarfile.open(tar_path, "w:gz") as tf:
-                tf.add(fake_bin, arcname="manifold-v0.4.0-test/manifold")
+                tf.add(fake_bin, arcname="manifold-v0.5.0-test/manifold")
             tar_bytes = tar_path.read_bytes()
             good_sha = hashlib.sha256(tar_bytes).hexdigest()
 
@@ -196,7 +196,7 @@ class VectorCompilerSdkTest(unittest.TestCase):
                 ),
             ):
                 installed = ensure_manifold_binary(
-                    version="0.4.0",
+                    version="0.5.0",
                     cache_dir=cache_dir,
                     download=True,
                     force_download=True,
@@ -219,7 +219,7 @@ class VectorCompilerSdkTest(unittest.TestCase):
                 self.assertRaises(ManifoldError),
             ):
                 ensure_manifold_binary(
-                    version="0.4.0",
+                    version="0.5.0",
                     cache_dir=tmp / "cache2",
                     download=True,
                     force_download=True,

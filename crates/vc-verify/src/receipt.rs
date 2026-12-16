@@ -239,14 +239,27 @@ pub fn resolve_receipt_key(
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent)?;
     }
-    let mut seed = Sha256::new();
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0u128, |d| d.as_nanos());
-    seed.update(nanos.to_le_bytes());
-    seed.update(std::process::id().to_le_bytes());
-    seed.update(path.to_string_lossy().as_bytes());
-    let key_hex = hex::encode(seed.finalize());
+    #[cfg(unix)]
+    let key_hex = {
+        use std::io::Read;
+        let mut rng = fs::File::open("/dev/urandom")
+            .context("open /dev/urandom for receipt key generation")?;
+        let mut bytes = [0u8; 32];
+        rng.read_exact(&mut bytes)
+            .context("read 32 random bytes from /dev/urandom")?;
+        hex::encode(bytes)
+    };
+    #[cfg(not(unix))]
+    let key_hex = {
+        let mut seed = Sha256::new();
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0u128, |d| d.as_nanos());
+        seed.update(nanos.to_le_bytes());
+        seed.update(std::process::id().to_le_bytes());
+        seed.update(path.to_string_lossy().as_bytes());
+        hex::encode(seed.finalize())
+    };
     #[cfg(unix)]
     {
         use std::io::Write;
@@ -286,7 +299,7 @@ mod tests {
         let wasm = b"\x00asm\x01\x00\x00\x00";
         let mut rec = VerificationReceipt {
             schema_version: RECEIPT_SCHEMA_VERSION,
-            tool_version: "0.4.0".to_string(),
+            tool_version: "0.5.0".to_string(),
             timestamp_unix: 1_700_000_000,
             wasm_sha256: sha256_hex(wasm),
             ir_sha256: sha256_hex(b"{}"),
@@ -319,5 +332,27 @@ mod tests {
         let mut tampered = rec.clone();
         tampered.cases_passed = 999;
         assert!(tampered.verify(key, Some(wasm)).is_err());
+    }
+
+    #[test]
+    fn resolve_receipt_key_generates_unique_256bit_hex_keys() {
+        let base = std::env::temp_dir().join(format!(
+            "vc-receipt-key-test-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0u128, |d| d.as_nanos())
+        ));
+        let p1 = base.join("k1.key");
+        let p2 = base.join("k2.key");
+        let k1 = resolve_receipt_key(Some(&p1), true).expect("create k1");
+        let k2 = resolve_receipt_key(Some(&p2), true).expect("create k2");
+        assert_eq!(k1.len(), 64);
+        assert_eq!(k2.len(), 64);
+        assert!(k1.iter().all(u8::is_ascii_hexdigit));
+        assert_ne!(k1, k2);
+        let k1_reload = resolve_receipt_key(Some(&p1), false).expect("reload k1");
+        assert_eq!(k1, k1_reload);
+        let _ = fs::remove_dir_all(&base);
     }
 }

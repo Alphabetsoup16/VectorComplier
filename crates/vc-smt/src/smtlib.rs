@@ -556,17 +556,19 @@ fn lower_instr_list(
                     format!("({sym} {})", args.join(" "))
                 };
                 let res = ctx.fresh(app);
-                if let Some((lo, hi)) = default_builtin_import_contracts()
-                    .iter()
-                    .find(|c| c.module == imp.module && c.name == imp.name)
-                    .and_then(|c| c.result_range)
-                {
-                    let pred = ctx.bind_term(format!(
-                        "(and (bvsge {res} {}) (bvsle {res} {}))",
-                        bv32_hex(lo),
-                        bv32_hex(hi)
-                    ));
-                    ctx.import_assertions.push(pred);
+                if imp.sig.results == [ValType::I32] {
+                    if let Some((lo, hi)) = default_builtin_import_contracts()
+                        .iter()
+                        .find(|c| c.module == imp.module && c.name == imp.name)
+                        .and_then(|c| c.result_range)
+                    {
+                        let pred = ctx.bind_term(format!(
+                            "(and (bvsge {res} {}) (bvsle {res} {}))",
+                            bv32_hex(lo),
+                            bv32_hex(hi)
+                        ));
+                        ctx.import_assertions.push(pred);
+                    }
                 }
                 stack.push(res);
             }
@@ -830,16 +832,14 @@ pub fn equivalence_query_smtlib_with_options(
         }
     };
 
-    if n_params > 0 {
-        let mut seen_preds = std::collections::BTreeSet::new();
-        for pred in spec_smt
-            .import_assertions
-            .iter()
-            .chain(cand_smt.import_assertions.iter())
-        {
-            if seen_preds.insert(pred.as_str()) {
-                let _ = writeln!(smt, "(assert {pred})");
-            }
+    let mut seen_preds = std::collections::BTreeSet::new();
+    for pred in spec_smt
+        .import_assertions
+        .iter()
+        .chain(cand_smt.import_assertions.iter())
+    {
+        if seen_preds.insert(pred.as_str()) {
+            let _ = writeln!(smt, "(assert {pred})");
         }
     }
 
