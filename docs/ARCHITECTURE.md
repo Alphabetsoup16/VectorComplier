@@ -12,7 +12,8 @@ VectorCompiler splits **learning/search** from **verification/execution** around
 flowchart BT
   CLI[vc-cli / vectorc]
   BR[vc-bridge]
-  REF[vc-refine]
+  REF[vc-refine / egg]
+  SMT[vc-smt / QF_BV]
   IR[vc-ir]
   LOW[vc-lower-wasm]
   VER[vc-verify]
@@ -21,12 +22,14 @@ flowchart BT
   CLI --> IR
   CLI --> LOW
   CLI --> REF
+  CLI --> SMT
   CLI --> VER
   BR --> IR
   LOW --> IR
   REF --> IR
   REF --> LOW
   REF --> VER
+  SMT --> IR
 ```
 
 | Crate | Responsibility | Key Types / Entrypoints |
@@ -35,8 +38,9 @@ flowchart BT
 | **`vc-lower-wasm`** | Deterministic, import-free lowering from validated `Module` to Wasm MVP bytes (`wasm-encoder`) | `lower_module` |
 | **`vc-verify`** | Sandboxed Wasmtime runtime: static `WasmPolicy`, fuel metering, cooperative epoch wall-clock watchdog | `CompiledModule`, `InvokeSession`, `WasmPolicy`, `Limits` |
 | **`vc-bridge`** | Latent decoder trait + zero-dependency `.safetensors` parser + KV-cached stack-masked Transformer (`#![forbid(unsafe_code)]`) | `LatentDecoder`, `SafeTensors`, `SafetensorsLatentDecoder` |
-| **`vc-refine`** | Heuristic random IR mutation search baseline (`vectorc synthesize`) | `ProgramRefiner`, `RandomIrRefiner`, `Spec` |
-| **`vc-cli`** | Unified `vectorc` binary: `decode-z`, `compile`, `eval`, `check`, `validate`, `fix`, `agent-repair`, `run`, `serve-oracle` | `oracle::run_serve_oracle`, `repair::run_agent_repair` |
+| **`vc-refine`** | `egg` equality saturation (`egraph`, `canonicalize_module`, `canonicalize_tokens`) + heuristic random IR mutation (`vectorc synthesize`) | `canonicalize_module`, `ProgramRefiner`, `RandomIrRefiner`, `Spec` |
+| **`vc-smt`** | Zero-FFI `QF_BV` SMT-LIB2 lowering, Z3/Bitwuzla drivers, and exact `i32` differential fuzzer for equivalence & counterexamples | `check_equivalence`, `equivalence_query_smtlib`, `EquivReport`, `SolverBackend` |
+| **`vc-cli`** | Unified `vectorc` binary: `decode-z`, `compile`, `optimize`, `equiv`, `eval`, `check`, `validate`, `fix`, `agent-repair`, `run`, `serve-oracle` | `oracle::run_serve_oracle`, `repair::run_agent_repair` |
 
 ---
 
@@ -71,5 +75,7 @@ To avoid subprocess spawn overhead during dataset generation and CEM latent sear
 | `vocab` | `{"op":"vocab"}` | `vocab_size`, `tokens`, `embedding_dim` |
 | `eval_tokens_batch` | `{"op":"eval_tokens_batch","items":[{"num_params":2,"tokens":[...],"cases":[...],"fuel":50000}]}` | Per-item `{ok, validate_ok, compile_ok, cases_passed, cases_total, execute_rate, outputs, error}` |
 | `eval_ir` | `{"op":"eval_ir","module":{...},"inputs":[[40,2]]}` | Same summary + raw `i32` outputs |
+| `canonicalize_tokens_batch` | `{"op":"canonicalize_tokens_batch","items":[{"num_params":2,"tokens":[...]}]}` | Rust `egg` canonicalized `{tokens, orig_len, opt_len, changed}` |
+| `check_equiv` | `{"op":"check_equiv","num_params":2,"cand_tokens":[...],"spec_module":{...},"solver":"auto"}` | `{equivalent, proven_formal, solver, counterexample}` |
 
 In local benchmarks, `serve-oracle` processes **~5,000 full Wasm compiles and 75,000+ Wasm invocations per second** (78,348 candidates evaluated across 16 inputs in 16.6s).

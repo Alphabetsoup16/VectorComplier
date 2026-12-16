@@ -7,7 +7,8 @@
 ## Suites
 
 - **VectorBench v0** ([`benchmarks/vectorbench_v0/suite.json`](../benchmarks/vectorbench_v0/suite.json)): Original 3 baseline tasks (`add_i32`, `mul_i32`, `const42_i32`).
-- **VectorBench v1** ([`benchmarks/vectorbench_v1/suite.json`](../benchmarks/vectorbench_v1/suite.json)): Expanded **10-task `i32` suite** covering arithmetic, bitwise operations, signed comparisons, and branchless `select` conditionals:
+- **VectorBench v1** ([`benchmarks/vectorbench_v1/suite.json`](../benchmarks/vectorbench_v1/suite.json)): Expanded **10-task `i32` suite** covering arithmetic, bitwise operations, signed comparisons, and branchless `select` conditionals.
+- **VectorBench v2** ([`benchmarks/vectorbench_v2/suite.json`](../benchmarks/vectorbench_v2/suite.json)): **16-task anti-spec-gaming + Hacker's Delight bit-manipulation suite** (the 10 v1 tasks plus `neg_i32`, `clear_lsb_i32`, `sign_mask_i32`, `is_pow2_or_zero_i32`, `sat_sub_pos_i32`, and `abs_diff_i32`) evaluated against **64 hidden edge + random holdout cases per task** ([`holdout_cases.json`](../benchmarks/vectorbench_v2/holdout_cases.json)) and formal `vc-smt` (Z3) equivalence.
 
 | `task_id` | Params | Reference Behavior | Manifest |
 |---|---:|---|---|
@@ -52,6 +53,23 @@ On 150 behavioral functions completely held out from training (`split == "test"`
 
 - **Greedy `SpecEncoder → Decoder`:** `validate_rate = 1.000`, `execute_rate = 0.3137` (**6 / 150** exact)
 - **CEM Latent Search:** `validate_rate = 1.000`, `execute_rate = 0.7550` (**62 / 150** exact unseen programs)
+
+---
+
+## VectorBench v2 & Anti-Spec-Gaming Results (`phase1_results.json`)
+
+From [`benchmarks/results/phase1_results.json`](../benchmarks/results/phase1_results.json) (16 tasks, 64 hidden holdout cases per task, Z3 5.5.0 formal prover):
+
+| Method | Public Solved | 64-Case Holdout Solved | Mean Holdout Rate | Formally Equivalent (Z3) | Median Latency |
+|---|---:|---:|---:|---:|---:|
+| Naive CEM (public cases only) | 11 / 16 | 4 / 16 | 60.25% | 4 / 16 | 96.6 ms |
+| **Neural CEGIS + Rust `egg` E-Graph** | 10 / 16 | **10 / 16** | **78.22%** | **10 / 16** | 296.7 ms |
+
+Highlights where CEGIS defeated public spec gaming and discovered canonical Wasm:
+- `add_i32`: Naive CEM gamed 3 public cases with `a + (b & 3)` (**18.75%** holdout); CEGIS resolved 2 Z3 counterexamples + `egg` compressed `9 → 4` tokens (`a + b`, **100% holdout, Z3-proven**).
+- `sign_mask_i32`: CEGIS synthesized and Z3-proved `a >> -1` (**4 tokens**, tighter than the 6-token `0 - (a < 0)` reference).
+- `relu_i32`, `max_i32`, `neg_i32`, `clear_lsb_i32`: All repaired from spec-gaming shortcuts to **100% holdout + Z3 formal equivalence**.
+- **Wasm Superoptimization (`vectorc optimize` + `vectorc equiv`):** **6 / 6** bloated test modules simplified (up to `12 → 4` instructions, `54B → 39–42B` Wasm) and formally verified equivalent by Z3.
 
 ---
 

@@ -48,6 +48,10 @@ Evaluated on **VectorBench v1** (10 tasks spanning arithmetic, bitwise masks, co
 | **`SpecEncoder → CEM Latent Search`** (MLX + `serve-oracle`) | **8 / 10** | **100.0%** | **100.0%** | **92.5%** | 59.26 ms |
 
 - **Held-out unseen functions (150 tasks):** Greedy masked decode hits **31.4%** (`6/150` exact); CEM search in $z \in \mathbb{R}^{256}$ reaches **75.5%** `execute_rate` (**62 / 150** exact unseen programs solved).
+- **Phase 1 — Anti-Spec-Gaming (`VectorBench v2`, 16 tasks + 64 hidden holdout cases) & E-Graph Superoptimization** ([`benchmarks/results/phase1_results.json`](benchmarks/results/phase1_results.json)):
+  - **Naive CEM (public cases only):** passes **11 / 16** public specs, but only **4 / 16** generalize to 64 hidden holdouts (`0.6025` mean holdout) or pass formal equivalence (e.g., `add_i32` cheats with `a + (b & 3)`).
+  - **Neural CEGIS + Rust `egg` E-Graph (`mlx/cegis.py` + `vc-smt`):** Z3 counterexamples eliminate spec gaming—**10 / 16** pass **100% of 64 hidden holdouts AND are formally proven equivalent by Z3** across all $2^{32}/2^{64}$ inputs (`add_i32` `0.19 → 1.00`, `max_i32` `0.80 → 1.00`, `relu_i32` `0.97 → 1.00`, `neg_i32` `0.98 → 1.00`, `clear_lsb_i32` `0.33 → 1.00`, `sign_mask_i32` `0.55 → 1.00` discovering tighter `a >> -1`).
+  - **`egg` E-Graph Wasm Superoptimization:** 6 / 6 bloated IR benchmarks shrunk (**12→4**, **8→2** instructions) with **100% Z3 formal equivalence proofs** (`vectorc optimize` + `vectorc equiv`); offline canonicalization compressed **4,196** programs in `dataset_v2.json` (**1,870** tokens saved).
 - **MLX ↔ Pure-Rust parity:** **100% exact** token-for-token agreement across all 6 checked-in latent fixtures (`z_add.json`, `z_mul.json`, `z_const42.json`, `z_max_i32.json`, `z_relu_i32.json`, `z_abs_i32.json`).
 
 ---
@@ -110,9 +114,10 @@ mlx/.venv/bin/python mlx/eval_mlx.py
 | Wasm Lowering | [`crates/vc-lower-wasm`](crates/vc-lower-wasm/README.md) | Deterministic, import-free IR → Wasm MVP emitter (`wasm-encoder`) |
 | Wasmtime Sandbox | [`crates/vc-verify`](crates/vc-verify/README.md) | `WasmPolicy` preflight, fuel metering, epoch wall-clock preemption |
 | Neural Bridge | [`crates/vc-bridge`](crates/vc-bridge/README.md) | Zero-dependency `.safetensors` parser & KV-cached `SafetensorsLatentDecoder` |
-| Search Baseline | [`crates/vc-refine`](crates/vc-refine/README.md) | Spec-driven random IR mutation baseline (`vectorc synthesize`) |
-| Operator CLI | [`crates/vc-cli`](crates/vc-cli/README.md) | `vectorc`: `decode-z`, `compile`, `eval`, `check`, `agent-repair`, `serve-oracle` |
-| Apple MLX Stack | [`mlx/`](mlx/) | Dataset generator, DeepSets `SpecEncoder`, `IREncoder` VAE, Transformer, CEM search |
+| Search & E-Graph | [`crates/vc-refine`](crates/vc-refine/README.md) | `egg` equality saturation (`vectorc optimize`) + random IR mutation baseline (`vectorc synthesize`) |
+| SMT & Fuzz Oracle | `crates/vc-smt` | Zero-FFI `QF_BV` SMT-LIB2 lowering (Z3/Bitwuzla CLI) + deterministic bitvector fuzzer (`vectorc equiv`) |
+| Operator CLI | [`crates/vc-cli`](crates/vc-cli/README.md) | `vectorc`: `decode-z`, `compile`, `optimize`, `equiv`, `eval`, `check`, `agent-repair`, `serve-oracle` |
+| Apple MLX Stack | [`mlx/`](mlx/) | Canonicalized dataset gen, DeepSets `SpecEncoder`, VAE, CEM, Neural CEGIS (`cegis.py`), SOAR Hindsight replay |
 | Trained Weights | [`models/`](models/) | Checked-in `decoder_v1.safetensors` (2.2 MiB) & `spec_encoder_v1.safetensors` |
 
 ---

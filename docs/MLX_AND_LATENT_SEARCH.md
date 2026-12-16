@@ -59,10 +59,17 @@ Given an I/O spec `cases` at inference time:
 
 ---
 
-## 4. Verifying MLX ↔ Rust Parity (`mlx/eval_mlx.py`)
+## 4. Neural CEGIS, E-Graph Canonicalization & SOAR Hindsight Replay
 
-`eval_mlx.py` decodes every fixture under `benchmarks/fixtures/z_*.json` in both MLX and `vectorc decode-z --decoder safetensors` and asserts **100% exact token-by-token parity**, then benchmarks VectorBench v1 and 150 held-out unseen test functions:
+- **Canonicalized Dataset v2 (`--canonicalize`):** `gen_dataset.py --canonicalize --random-rollouts 8000` batches deduplicated programs through `canonicalize_tokens_batch` (Rust `egg` e-graphs), yielding **13,065** behavioral programs and compressing **4,196** programs (**1,870** tokens saved).
+- **Neural CEGIS (`mlx/cegis.py`):** Optimizes $z$ on `active_cases` via CEM, canonicalizes winning tokens via `egg`, and queries `check_equiv` (`vc-smt` with Z3/Bitwuzla or differential fuzzing). Any counterexample is appended to `active_cases` for the next round, blending the prior near-miss $z$ with the public spec prior to prevent extreme 32-bit Z3 counterexamples from knocking `SpecEncoder` out-of-distribution.
+- **SOAR Hindsight Replay (`mlx/hindsight_train.py`):** Harvests valid candidates discovered during search, canonicalizes via `egg`, relabels by observed Wasm execution on `PROBE_INPUTS` (strictly filtering to `split == "train"` for zero test/val leakage — **+6,172** new behaviors harvested in **27.41s**), and evaluates candidates against validation exact-solve gates.
+
+## 5. Verifying Parity & Benchmarks (`mlx/eval_mlx.py`, `mlx/eval_phase1.py`)
+
+`eval_mlx.py` and `eval_phase1.py` verify **100% exact MLX ↔ Rust token-by-token parity** across all `benchmarks/fixtures/z_*.json` and benchmark VectorBench v1/v2, Wasm superoptimization, and held-out unseen test splits:
 
 ```bash
 mlx/.venv/bin/python mlx/eval_mlx.py
+mlx/.venv/bin/python mlx/eval_phase1.py --dataset mlx/data/dataset_v2.json
 ```
