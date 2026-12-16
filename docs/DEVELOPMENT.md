@@ -2,7 +2,7 @@
 
 ## Toolchains
 
-1. **Rust `1.91.0`** (pinned in [`rust-toolchain.toml`](../rust-toolchain.toml) with `rustfmt` and `clippy`):
+1. **Rust `1.100.1` (`1.97+` MSRV)** (pinned in [`rust-toolchain.toml`](../rust-toolchain.toml) with `rustfmt` and `clippy`):
    ```bash
    bash scripts/bootstrap-dev.sh
    ```

@@ -3,7 +3,7 @@
 ![VectorCompiler Hero Banner](docs/assets/hero-banner.svg)
 
 [![CI](https://github.com/Alphabetsoup16/VectorComplier/actions/workflows/ci.yml/badge.svg)](https://github.com/Alphabetsoup16/VectorComplier/actions/workflows/ci.yml)
-[![Rust](https://img.shields.io/badge/Rust-1.91%2B-orange?logo=rust)](rust-toolchain.toml)
+[![Rust](https://img.shields.io/badge/Rust-1.97%2B-orange?logo=rust)](rust-toolchain.toml)
 [![Apple MLX](https://img.shields.io/badge/Apple%20Silicon-MLX%20%2B%20Safetensors-blue?logo=apple)](mlx/)
 [![License](https://img.shields.io/badge/license-Apache--2.0-green.svg)](LICENSE)
 
@@ -56,7 +56,7 @@ Evaluated on **VectorBench v1** (10 tasks spanning arithmetic, bitwise masks, co
 
 ### 1. Pure-Rust Latent Decode → Wasm → Execute
 
-Requires Rust `1.91+` (pinned via [`rust-toolchain.toml`](rust-toolchain.toml)). Runs with the checked-in trained checkpoint [`models/decoder_v1.safetensors`](models/decoder_v1.safetensors):
+Requires Rust `1.97+` (pinned via [`rust-toolchain.toml`](rust-toolchain.toml)). Runs with the checked-in trained checkpoint [`models/decoder_v1.safetensors`](models/decoder_v1.safetensors):
 
 ```bash
 # Decode a latent vector z ∈ R^256 into validated Program IR + Wasm (pure Rust, zero FFI)

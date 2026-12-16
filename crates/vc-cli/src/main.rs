@@ -563,7 +563,9 @@ fn load_vectorbench_suite(path: &Path) -> Result<VectorbenchSuite> {
 }
 
 fn resolve_suite_manifest(suite_path: &Path, manifest: &Path) -> Result<PathBuf> {
-    let suite_dir = suite_path
+    let suite_canon = fs::canonicalize(suite_path)
+        .with_context(|| format!("canonicalize suite path {}", suite_path.display()))?;
+    let suite_dir = suite_canon
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .context("suite path must live in a directory")?;

@@ -783,6 +783,27 @@ fn eval_vectorbench_v1_selected_tasks() {
         assert_eq!(summary["suite_id"], "vectorbench_v1");
         assert_eq!(summary["metrics"]["execute_rate"], 1.0);
     }
+
+    // Regression: relative --suite path must resolve cleanly against repository root.
+    let rel_out = Command::new(vectorc())
+        .args([
+            "eval",
+            "-i",
+            "benchmarks/programs/max_i32.vcir",
+            "--suite",
+            "benchmarks/vectorbench_v1/suite.json",
+            "--task",
+            "max_i32",
+            "--json",
+        ])
+        .current_dir(&root)
+        .output()
+        .expect("spawn eval relative suite");
+    assert!(
+        rel_out.status.success(),
+        "relative eval failed: {}",
+        String::from_utf8_lossy(&rel_out.stderr)
+    );
 }
 
 #[test]
