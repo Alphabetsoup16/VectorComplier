@@ -379,7 +379,8 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "receipt_out": { "type": "string", "description": "Optional file path to write a detached HMAC-SHA256 `.vcreceipt.json` for `action=compose`." },
                     "compact": { "type": "boolean", "default": false, "description": "When true, omit verbose `module` IR JSON in `action=compose` response (sets `module: null` and returns `ir_sha256`)." },
                     "fuel": { "type": "integer", "minimum": 1, "default": 50000 },
-                    "top_k": { "type": "integer", "minimum": 1, "maximum": 50, "default": 5 }
+                    "top_k": { "type": "integer", "minimum": 1, "maximum": 50, "default": 5 },
+                    "complementary": { "type": "boolean", "default": false, "description": "When true with `action=search` and `query`, select complementary symbols covering distinct query clauses (CAFT++)." }
                 }
             }),
             output_schema: json!({

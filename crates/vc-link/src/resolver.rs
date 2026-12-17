@@ -17,8 +17,10 @@ use vc_verify::{
 };
 
 use crate::embed::{
-    compute_behavioral_embedding, compute_semantic_embedding, cosine_sim, encode_io_latent,
-    encode_query_semantic, tokenize_identifier_or_text,
+    caft_attn_pool_similarity, compute_behavioral_embedding, compute_behavioral_part_embeddings,
+    compute_semantic_embedding, compute_semantic_part_embeddings, cosine_sim, encode_io_latent,
+    encode_query_semantic, l2_normalize, probe_inputs_for_arity, split_semantic_clauses,
+    tokenize_identifier_or_text, DEFAULT_CAFT_ALPHA,
 };
 use crate::symbol::{
     default_builtin_contract, provider_from_host_kind, sha256_hex, sig_from_host_meta,
@@ -82,9 +84,23 @@ pub fn index_builtin_packs(
         let sig = sig_from_host_meta(&meta);
         let (probe_outputs, z_behavior) =
             compute_behavioral_embedding(&reg, &meta.module, &meta.name, &sig, encoder)?;
+        let z_behavior_parts = if probe_outputs.is_empty() {
+            Vec::new()
+        } else {
+            let probes = probe_inputs_for_arity(sig.params.len());
+            compute_behavioral_part_embeddings(sig.params.len(), &probes, &probe_outputs, encoder)?
+        };
         let z_semantic =
             compute_semantic_embedding(&meta.module, &meta.name, &sig, &meta.doc, &meta.tags);
         let contract = default_builtin_contract(&meta.module, &meta.name);
+        let z_semantic_parts = compute_semantic_part_embeddings(
+            &meta.module,
+            &meta.name,
+            &sig,
+            &meta.doc,
+            &meta.tags,
+            contract.as_ref(),
+        );
         let sym = LatentSymbol {
             module: meta.module,
             name: meta.name,
@@ -96,6 +112,8 @@ pub fn index_builtin_packs(
             z_behavior,
             z_semantic,
             probe_outputs,
+            z_semantic_parts,
+            z_behavior_parts,
         };
         table.upsert(sym);
     }
@@ -126,8 +144,27 @@ pub fn index_wasm_library(
         let sig = sig_from_host_meta(meta);
         let (probe_outputs, z_behavior) =
             compute_behavioral_embedding(&reg, &meta.module, &meta.name, &sig, encoder)?;
+        let z_behavior_parts = if probe_outputs.is_empty() {
+            Vec::new()
+        } else {
+            let probes = probe_inputs_for_arity(sig.params.len());
+            compute_behavioral_part_embeddings(sig.params.len(), &probes, &probe_outputs, encoder)?
+        };
         let z_semantic =
             compute_semantic_embedding(&meta.module, &meta.name, &sig, &meta.doc, &meta.tags);
+        let contract = Some(RoutineContract {
+            side_effect: SideEffectClass::Pure,
+            result_range: None,
+            callees: Vec::new(),
+        });
+        let z_semantic_parts = compute_semantic_part_embeddings(
+            &meta.module,
+            &meta.name,
+            &sig,
+            &meta.doc,
+            &meta.tags,
+            contract.as_ref(),
+        );
         let sym = LatentSymbol {
             module: meta.module.clone(),
             name: meta.name.clone(),
@@ -138,14 +175,12 @@ pub fn index_wasm_library(
                 path: path_str.clone(),
                 sha256: sha.clone(),
             },
-            contract: Some(RoutineContract {
-                side_effect: SideEffectClass::Pure,
-                result_range: None,
-                callees: Vec::new(),
-            }),
+            contract,
             z_behavior,
             z_semantic,
             probe_outputs,
+            z_semantic_parts,
+            z_behavior_parts,
         };
         table.upsert(sym);
     }
@@ -166,6 +201,8 @@ pub fn index_wit_file(table: &mut LatentSymbolTable, wit_path: &Path) -> Result<
     for d in decls {
         let tags = vec!["wit".into(), d.module.clone()];
         let z_semantic = compute_semantic_embedding(&d.module, &d.name, &d.sig, &d.doc, &tags);
+        let z_semantic_parts =
+            compute_semantic_part_embeddings(&d.module, &d.name, &d.sig, &d.doc, &tags, None);
         table.upsert(LatentSymbol {
             module: d.module,
             name: d.name,
@@ -179,37 +216,58 @@ pub fn index_wit_file(table: &mut LatentSymbolTable, wit_path: &Path) -> Result<
             z_behavior: Vec::new(),
             z_semantic,
             probe_outputs: Vec::new(),
+            z_semantic_parts,
+            z_behavior_parts: Vec::new(),
         });
     }
     Ok(n)
 }
 
-/// Retrieve symbols matching a natural-language capability description via `z_semantic`.
+fn exact_semantic_bonus(q_tokens: &[String], sym: &LatentSymbol) -> f32 {
+    let sym_name_l = sym.name.to_ascii_lowercase();
+    let sym_mod_l = sym.module.to_ascii_lowercase();
+    if q_tokens.contains(&sym_name_l) {
+        0.35
+    } else if q_tokens
+        .iter()
+        .any(|t| sym_name_l.contains(t) || sym_mod_l.contains(t))
+    {
+        0.15
+    } else {
+        0.0
+    }
+}
+
+/// Retrieve symbols matching a natural-language capability description via CAFT++ hybrid
+/// whole + part-level `z_semantic` similarity.
 pub fn search_semantic(table: &LatentSymbolTable, query: &str, top_k: usize) -> Vec<SymbolMatch> {
     let q_vec = encode_query_semantic(query);
     let q_tokens: Vec<String> = tokenize_identifier_or_text(query);
+    let q_parts: Vec<Vec<f32>> = split_semantic_clauses(query)
+        .into_iter()
+        .map(|c| encode_query_semantic(&c))
+        .collect();
     let mut ranked: Vec<SymbolMatch> = table
         .symbols
         .iter()
         .map(|sym| {
-            let cos = cosine_sim(&q_vec, &sym.z_semantic);
-            let sym_name_l = sym.name.to_ascii_lowercase();
-            let sym_mod_l = sym.module.to_ascii_lowercase();
-            let exact_bonus = if q_tokens.contains(&sym_name_l) {
-                0.35
-            } else if q_tokens
-                .iter()
-                .any(|t| sym_name_l.contains(t) || sym_mod_l.contains(t))
-            {
-                0.15
+            let cos_whole = cosine_sim(&q_vec, &sym.z_semantic);
+            let (part_sim, _) = if sym.z_semantic_parts.is_empty() {
+                (cos_whole, Vec::new())
             } else {
-                0.0
+                caft_attn_pool_similarity(&q_parts, &sym.z_semantic_parts, 6.0)
             };
-            let score = cos + exact_bonus;
+            let hybrid = if sym.z_semantic_parts.is_empty() {
+                cos_whole
+            } else {
+                (1.0 - DEFAULT_CAFT_ALPHA) * cos_whole + DEFAULT_CAFT_ALPHA * part_sim
+            };
+            let exact_bonus = exact_semantic_bonus(&q_tokens, sym);
+            let score = hybrid + exact_bonus;
             SymbolMatch {
                 symbol: sym.clone(),
                 score,
-                reason: format!("cos_sem={cos:.3}"),
+                reason: format!("cos_sem={cos_whole:.3} part_sem={part_sim:.3}"),
             }
         })
         .collect();
@@ -218,8 +276,120 @@ pub fn search_semantic(table: &LatentSymbolTable, query: &str, top_k: usize) -> 
     ranked
 }
 
+/// Greedy submodular CAFT++ retrieval selecting `top_k` complementary symbols covering distinct
+/// clauses ("trees") of a composite query.
+pub fn search_complementary_semantic(
+    table: &LatentSymbolTable,
+    query: &str,
+    top_k: usize,
+) -> Vec<SymbolMatch> {
+    let k_want = top_k.max(1);
+    let clauses = split_semantic_clauses(query);
+    if clauses.len() <= 1 || table.symbols.is_empty() {
+        return search_semantic(table, query, k_want);
+    }
+
+    let clause_vecs: Vec<Vec<f32>> = clauses.iter().map(|c| encode_query_semantic(c)).collect();
+    let clause_toks: Vec<Vec<String>> = clauses
+        .iter()
+        .map(|c| tokenize_identifier_or_text(c))
+        .collect();
+    let n_syms = table.symbols.len();
+    let n_clauses = clauses.len();
+
+    let mut scores = vec![vec![0.0f32; n_clauses]; n_syms];
+    for (i, sym) in table.symbols.iter().enumerate() {
+        for c in 0..n_clauses {
+            let cos_w = cosine_sim(&clause_vecs[c], &sym.z_semantic);
+            let part_s = if sym.z_semantic_parts.is_empty() {
+                cos_w
+            } else {
+                caft_attn_pool_similarity(
+                    std::slice::from_ref(&clause_vecs[c]),
+                    &sym.z_semantic_parts,
+                    6.0,
+                )
+                .0
+            };
+            let bonus = exact_semantic_bonus(&clause_toks[c], sym);
+            scores[i][c] =
+                ((1.0 - DEFAULT_CAFT_ALPHA) * cos_w + DEFAULT_CAFT_ALPHA * part_s + bonus).max(0.0);
+        }
+    }
+
+    let mut used = vec![false; n_syms];
+    let mut best_cov = vec![0.0f32; n_clauses];
+    let mut picked = Vec::with_capacity(k_want.min(n_syms));
+
+    for _ in 0..k_want.min(n_syms) {
+        let mut best_idx = None;
+        let mut best_gain = -1.0f32;
+        let mut best_clause = 0usize;
+        let mut best_clause_score = 0.0f32;
+
+        for (i, row) in scores.iter().enumerate() {
+            if used[i] {
+                continue;
+            }
+            let mut gain = 0.0f32;
+            let mut top_c = 0usize;
+            let mut top_cg = -1.0f32;
+            for (c, &s) in row.iter().enumerate() {
+                let g = (s - best_cov[c]).max(0.0);
+                gain += g;
+                if g > top_cg {
+                    top_cg = g;
+                    top_c = c;
+                }
+            }
+            if gain > best_gain {
+                best_gain = gain;
+                best_idx = Some(i);
+                best_clause = top_c;
+                best_clause_score = row[top_c];
+            }
+        }
+
+        let Some(idx) = best_idx else {
+            break;
+        };
+        if best_gain <= 1e-5 {
+            break;
+        }
+        used[idx] = true;
+        for (c, &s) in scores[idx].iter().enumerate() {
+            if s > best_cov[c] {
+                best_cov[c] = s;
+            }
+        }
+        picked.push(SymbolMatch {
+            symbol: table.symbols[idx].clone(),
+            score: best_clause_score,
+            reason: format!(
+                "caft_cover[clause=\"{}\"] gain={best_gain:.3}",
+                clauses[best_clause]
+            ),
+        });
+    }
+
+    if picked.len() < k_want {
+        for m in search_semantic(table, query, n_syms) {
+            if picked.len() >= k_want {
+                break;
+            }
+            if !picked
+                .iter()
+                .any(|p| p.symbol.module == m.symbol.module && p.symbol.name == m.symbol.name)
+            {
+                picked.push(m);
+            }
+        }
+    }
+    picked
+}
+
 /// Rank executable symbols in `table` for an `i32` behavioral `(args, expect_i32)` spec
-/// using `SpecEncoderV2` latent similarity + arity compatibility.
+/// using CAFT++ whole + per-case `SpecEncoder` latent similarity + arity compatibility.
 pub fn search_behavioral(
     table: &LatentSymbolTable,
     num_params: usize,
@@ -227,7 +397,20 @@ pub fn search_behavioral(
     encoder: Option<&SafetensorsSpecEncoder>,
     top_k: usize,
 ) -> Result<Vec<SymbolMatch>> {
-    let z_spec = encode_io_latent(num_params, cases, encoder)?;
+    let (z_spec, q_parts) = if let Some(enc) = encoder.filter(|_| num_params <= MAX_TOKEN_PARAMS) {
+        let mut out = enc.encode_cases_with_parts(num_params, cases)?;
+        l2_normalize(&mut out.z_whole);
+        for p in &mut out.parts {
+            l2_normalize(p);
+        }
+        (out.z_whole, out.parts)
+    } else {
+        let z_whole = encode_io_latent(num_params, cases, None)?;
+        let probes: Vec<Vec<i32>> = cases.iter().map(|(a, _)| a.to_vec()).collect();
+        let outputs: Vec<i32> = cases.iter().map(|(_, y)| *y).collect();
+        let parts = compute_behavioral_part_embeddings(num_params, &probes, &outputs, None)?;
+        (z_whole, parts)
+    };
     let mut ranked = Vec::new();
     for sym in &table.symbols {
         if matches!(sym.provider, SymbolProvider::WitOnly { .. }) {
@@ -236,7 +419,17 @@ pub fn search_behavioral(
         if !sym.sig.params.iter().all(|t| *t == ValType::I32) || sym.sig.results != [ValType::I32] {
             continue;
         }
-        let cos = cosine_sim(&z_spec, &sym.z_behavior);
+        let cos_whole = cosine_sim(&z_spec, &sym.z_behavior);
+        let part_sim = if !q_parts.is_empty() && !sym.z_behavior_parts.is_empty() {
+            caft_attn_pool_similarity(&q_parts, &sym.z_behavior_parts, 6.0).0
+        } else {
+            cos_whole
+        };
+        let hybrid = if !q_parts.is_empty() && !sym.z_behavior_parts.is_empty() {
+            (1.0 - DEFAULT_CAFT_ALPHA) * cos_whole + DEFAULT_CAFT_ALPHA * part_sim
+        } else {
+            cos_whole
+        };
         let arity_bonus = if sym.sig.params.len() == num_params {
             0.25
         } else if sym.sig.params.len() == 1 && num_params >= 1 {
@@ -244,11 +437,14 @@ pub fn search_behavioral(
         } else {
             0.0
         };
-        let score = cos + arity_bonus;
+        let score = hybrid + arity_bonus;
         ranked.push(SymbolMatch {
             symbol: sym.clone(),
             score,
-            reason: format!("cos_behav={cos:.3} arity={}", sym.sig.params.len()),
+            reason: format!(
+                "cos_behav={cos_whole:.3} part_behav={part_sim:.3} arity={}",
+                sym.sig.params.len()
+            ),
         });
     }
     ranked.sort_by(|a, b| b.score.total_cmp(&a.score));

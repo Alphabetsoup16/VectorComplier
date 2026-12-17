@@ -7,8 +7,8 @@ use serde_json::{json, Value};
 use vc_ir::{apply_cas_patch, IrPatch, ValType};
 use vc_link::{
     compose_verified_dag, index_builtin_packs, index_wasm_library, index_wit_file,
-    mine_verified_library, search_behavioral, search_semantic, DagComposeSpec, LatentSymbolTable,
-    SideEffectClass,
+    mine_verified_library, search_behavioral, search_complementary_semantic, search_semantic,
+    DagComposeSpec, LatentSymbolTable, SideEffectClass,
 };
 use vc_lower_wasm::{lift_wasm_function, lower_module};
 use vc_refine::{superoptimize_module, EGraphConfig};
@@ -100,8 +100,16 @@ impl ManifoldEngine {
                     )
                 })?;
 
+                let complementary = args
+                    .get("complementary")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
                 let matches = if let Some(q) = args.get("query").and_then(Value::as_str) {
-                    search_semantic(&table, q, top_k)
+                    if complementary {
+                        search_complementary_semantic(&table, q, top_k)
+                    } else {
+                        search_semantic(&table, q, top_k)
+                    }
                 } else if let Some(io_raw) = args.get("io").and_then(Value::as_str) {
                     let cases = parse_inline_io(io_raw)?;
                     let arity = cases[0].args.len();

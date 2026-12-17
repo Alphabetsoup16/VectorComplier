@@ -17,7 +17,9 @@ use vc_refine::{canonicalize_module, EGraphConfig};
 use vc_smt::{check_equivalence, CompiledI32Ir, SolverBackend};
 use vc_verify::{CompileLimits, CompiledModule, Limits, WasmPolicy};
 
+use crate::embed::{caft_attn_pool_similarity, encode_io_latent};
 use crate::symbol::SideEffectClass;
+use vc_bridge::SafetensorsSpecEncoder;
 
 /// Specification for one stage inside a [`DagComposeSpec`].
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -69,6 +71,112 @@ pub struct DagComposeSpec {
 
 fn default_export_name() -> String {
     "run".to_string()
+}
+
+/// CAFT-style zero-supervision grounding verdict for one stage inside a failing DAG trace.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StageGrounding {
+    pub stage_id: String,
+    pub grounding_sim: f32,
+    pub suspect_score: f32,
+    pub inactive: bool,
+}
+
+/// Rank stages inside a DAG by CAFT part-level grounding disagreement on a failing input.
+///
+/// Stages whose local I/O transition matches their contract / reference semantics stay
+/// `inactive = true` (`suspect_score ~ 0.0`), while divergent stages surface first.
+pub fn localize_dag_stage_caft(
+    spec: &DagComposeSpec,
+    stage_modules: &[(String, Module)],
+    failing_args: &[i32],
+    expected: i32,
+    encoder: Option<&SafetensorsSpecEncoder>,
+) -> Result<Vec<StageGrounding>> {
+    let order = topological_stage_order(&spec.stages)?;
+    let mod_map: HashMap<&str, &Module> = stage_modules
+        .iter()
+        .map(|(name, m)| (name.as_str(), m))
+        .collect();
+    let mut stage_outputs: HashMap<String, i32> = HashMap::new();
+    let mut reports = Vec::with_capacity(order.len());
+    let n_stages = order.len();
+
+    for (pos, &idx) in order.iter().enumerate() {
+        let st = &spec.stages[idx];
+        let cand_mod = mod_map
+            .get(st.name.as_str())
+            .copied()
+            .or(st.ir.as_ref())
+            .with_context(|| format!("missing module for DAG stage `{}`", st.name))?;
+
+        let stage_in: Vec<i32> = if st.depends_on.is_empty() {
+            failing_args.to_vec()
+        } else {
+            let mut v = Vec::with_capacity(st.depends_on.len());
+            for dep in &st.depends_on {
+                let d_out = stage_outputs
+                    .get(dep)
+                    .copied()
+                    .or_else(|| failing_args.first().copied())
+                    .unwrap_or(0);
+                v.push(d_out);
+            }
+            v
+        };
+        let arity = cand_mod.func.sig.params.len().max(1);
+        let ir = CompiledI32Ir::new(cand_mod)
+            .with_context(|| format!("compile stage `{}` for CAFT localization", st.name))?;
+        let actual_out = ir.eval(&stage_in).unwrap_or(0);
+        stage_outputs.insert(st.name.clone(), actual_out);
+
+        let actual_vec = encode_io_latent(arity, &[(&stage_in, actual_out)], encoder)?;
+        let expected_stage_out = if let Some(ref ref_m) = st.ref_ir {
+            CompiledI32Ir::new(ref_m)
+                .ok()
+                .and_then(|r| r.eval(&stage_in).ok())
+        } else if let Ok(cases) = resolve_stage_cases(st) {
+            cases
+                .iter()
+                .find(|(a, _)| a == &stage_in)
+                .map(|(_, y)| *y)
+                .or_else(|| {
+                    if pos + 1 == n_stages && expected != actual_out {
+                        Some(expected)
+                    } else {
+                        None
+                    }
+                })
+        } else if pos + 1 == n_stages && expected != actual_out {
+            Some(expected)
+        } else {
+            None
+        };
+
+        let (grounding_sim, suspect_score, inactive) = match expected_stage_out {
+            Some(exp_y) if exp_y != actual_out => {
+                let exp_vec = encode_io_latent(arity, &[(&stage_in, exp_y)], encoder)?;
+                let (sim, _) = caft_attn_pool_similarity(&[exp_vec], &[actual_vec], 6.0);
+                let suspect = (1.0 - sim).max(0.0) + 0.5;
+                (sim, suspect, false)
+            }
+            Some(_) | None => (1.0, 0.0, true),
+        };
+
+        reports.push(StageGrounding {
+            stage_id: st.name.clone(),
+            grounding_sim,
+            suspect_score,
+            inactive,
+        });
+    }
+
+    reports.sort_by(|a, b| {
+        b.suspect_score
+            .total_cmp(&a.suspect_score)
+            .then_with(|| a.stage_id.cmp(&b.stage_id))
+    });
+    Ok(reports)
 }
 
 /// Per-stage verification telemetry emitted by [`compose_verified_dag`].

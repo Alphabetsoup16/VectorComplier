@@ -168,6 +168,16 @@ class VectorCompilerSdkTest(unittest.TestCase):
             self.assertTrue(lr["ok"])
             self.assertEqual(len(lr["z_best"]), 256)
 
+            comp_res = mc.link_search(
+                query="count set bits popcnt and compute integer square root isqrt",
+                top_k=2,
+                complementary=True,
+            )
+            self.assertTrue(comp_res["ok"])
+            comp_names = {m["name"] for m in comp_res["matches"]}
+            self.assertIn("popcnt", comp_names)
+            self.assertIn("isqrt", comp_names)
+
             helper_sigs = [{"params": ["i32", "i32"], "results": ["i32"]}]
             with MaskOracle(
                 mode="typed_wasm", num_params=2, max_body_tokens=8, helpers=helper_sigs

@@ -156,30 +156,129 @@ impl EncoderAttnBlock {
     }
 }
 
+/// Hierarchical spec encoding containing both the global latent `z_whole ∈ R^256` and
+/// per-case sub-spec embeddings `parts` (`[K_active][256]`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SpecEncodingWithParts {
+    pub z_whole: Vec<f32>,
+    pub parts: Vec<Vec<f32>>,
+}
+
+#[derive(Clone, Debug)]
+struct CaftPartAdapter {
+    sub_fc: Linear,
+    sub_ln: LayerNorm,
+    adapter_fc1: Linear,
+    adapter_fc2: Linear,
+    adapter_ln: LayerNorm,
+}
+
+#[derive(Clone, Debug)]
+struct WholeTransformerHead {
+    attn1: EncoderAttnBlock,
+    attn2: EncoderAttnBlock,
+    attn_pool: Linear,
+    param_emb: Vec<f32>,
+    out_fc1: Linear,
+    out_ln1: LayerNorm,
+    out_fc2: Linear,
+    out_ln2: LayerNorm,
+}
+
+#[derive(Clone, Debug)]
+struct EncoderV1Head {
+    pair_fc1: Linear,
+    pair_fc2: Linear,
+    pair_fc3: Linear,
+    param_emb: Vec<f32>,
+    out_fc1: Linear,
+    out_ln1: LayerNorm,
+    out_fc2: Linear,
+    out_ln2: LayerNorm,
+}
+
 #[derive(Clone, Debug)]
 enum EncoderImpl {
-    V1 {
-        pair_fc1: Linear,
-        pair_fc2: Linear,
-        pair_fc3: Linear,
-        param_emb: Vec<f32>,
-        out_fc1: Linear,
-        out_ln1: LayerNorm,
-        out_fc2: Linear,
-        out_ln2: LayerNorm,
-    },
+    V1(Box<EncoderV1Head>),
     V2 {
         pair_fc1: Linear,
         pair_ln: LayerNorm,
-        attn1: Box<EncoderAttnBlock>,
-        attn2: Box<EncoderAttnBlock>,
-        attn_pool: Linear,
-        param_emb: Vec<f32>,
-        out_fc1: Linear,
-        out_ln1: LayerNorm,
-        out_fc2: Linear,
-        out_ln2: LayerNorm,
+        whole: Box<WholeTransformerHead>,
     },
+    CaftV1 {
+        pair_fc1: Linear,
+        pair_ln: LayerNorm,
+        adapter: Box<CaftPartAdapter>,
+        whole: Box<WholeTransformerHead>,
+    },
+}
+
+fn pool_transformer_to_latent(
+    seq0: &[[f32; HIDDEN]],
+    mask: &[bool],
+    num_params: usize,
+    z_dim: usize,
+    head: &WholeTransformerHead,
+) -> Result<(Vec<f32>, Vec<[f32; HIDDEN]>)> {
+    let active_count = mask.iter().filter(|&&m| m).count().max(1) as f32;
+    let seq = head.attn1.forward(seq0, mask);
+    let seq = head.attn2.forward(&seq, mask);
+
+    let mut mean_pool = [0.0f32; HIDDEN];
+    let mut max_pool = [f32::NEG_INFINITY; HIDDEN];
+    let mut gate_scores = Vec::with_capacity(MAX_SPEC_PAIRS);
+    let mut max_g = f32::NEG_INFINITY;
+    for (tok, &ok) in seq.iter().zip(mask.iter()) {
+        let g = head.attn_pool.forward(tok)[0] + if ok { 0.0 } else { -1e9 };
+        if g > max_g {
+            max_g = g;
+        }
+        gate_scores.push(g);
+        if ok {
+            for d in 0..HIDDEN {
+                mean_pool[d] += tok[d];
+                if tok[d] > max_pool[d] {
+                    max_pool[d] = tok[d];
+                }
+            }
+        }
+    }
+    for m in &mut mean_pool {
+        *m /= active_count;
+    }
+    if !mask.iter().any(|&ok| ok) {
+        max_pool = [0.0f32; HIDDEN];
+    }
+    let mut sum_e = 0.0f32;
+    for g in &mut gate_scores {
+        *g = (*g - max_g).exp();
+        sum_e += *g;
+    }
+    let inv_sum = if sum_e > 0.0 { 1.0 / sum_e } else { 1.0 };
+    let mut attn_pooled = [0.0f32; HIDDEN];
+    for (tok, g) in seq.iter().zip(gate_scores.iter()) {
+        let w = *g * inv_sum;
+        for d in 0..HIDDEN {
+            attn_pooled[d] += w * tok[d];
+        }
+    }
+
+    let p_off = num_params * HIDDEN;
+    let mut cat = Vec::with_capacity(HIDDEN * 4);
+    cat.extend_from_slice(&attn_pooled);
+    cat.extend_from_slice(&mean_pool);
+    cat.extend_from_slice(&max_pool);
+    cat.extend_from_slice(&head.param_emb[p_off..p_off + HIDDEN]);
+
+    let mut z = head.out_fc1.forward(&cat);
+    for v in &mut z {
+        *v = gelu_tanh(*v);
+    }
+    let z = head.out_ln1.forward(&z);
+    let z = head.out_fc2.forward(&z);
+    let out = head.out_ln2.forward(&z);
+    ensure!(out.len() == z_dim);
+    Ok((out, seq))
 }
 
 /// Zero-FFI `.safetensors` `SpecEncoder` mapping I/O examples -> `z in R^256`.
@@ -209,7 +308,7 @@ impl SafetensorsSpecEncoder {
         let param_emb = st.tensor_f32("param_emb.weight", &[MAX_TOKEN_PARAMS + 1, HIDDEN])?;
 
         let inner = match arch {
-            "spec_encoder_v1" => EncoderImpl::V1 {
+            "spec_encoder_v1" => EncoderImpl::V1(Box::new(EncoderV1Head {
                 pair_fc1: Linear::load(st, "pair_fc1", 128, PAIR_FEAT_DIM)?,
                 pair_fc2: Linear::load(st, "pair_fc2", HIDDEN, 128)?,
                 pair_fc3: Linear::load(st, "pair_fc3", HIDDEN, HIDDEN)?,
@@ -218,18 +317,41 @@ impl SafetensorsSpecEncoder {
                 out_ln1: LayerNorm::load(st, "out_ln1", HIDDEN)?,
                 out_fc2: Linear::load(st, "out_fc2", z_dim, HIDDEN)?,
                 out_ln2: LayerNorm::load(st, "out_ln2", z_dim)?,
-            },
+            })),
             "spec_encoder_v2" => EncoderImpl::V2 {
                 pair_fc1: Linear::load(st, "pair_fc1", HIDDEN, PAIR_FEAT_DIM)?,
                 pair_ln: LayerNorm::load(st, "pair_ln", HIDDEN)?,
-                attn1: Box::new(EncoderAttnBlock::load(st, "attn1")?),
-                attn2: Box::new(EncoderAttnBlock::load(st, "attn2")?),
-                attn_pool: Linear::load(st, "attn_pool", 1, HIDDEN)?,
-                param_emb,
-                out_fc1: Linear::load(st, "out_fc1", HIDDEN, HIDDEN * 4)?,
-                out_ln1: LayerNorm::load(st, "out_ln1", HIDDEN)?,
-                out_fc2: Linear::load(st, "out_fc2", z_dim, HIDDEN)?,
-                out_ln2: LayerNorm::load(st, "out_ln2", z_dim)?,
+                whole: Box::new(WholeTransformerHead {
+                    attn1: EncoderAttnBlock::load(st, "attn1")?,
+                    attn2: EncoderAttnBlock::load(st, "attn2")?,
+                    attn_pool: Linear::load(st, "attn_pool", 1, HIDDEN)?,
+                    param_emb,
+                    out_fc1: Linear::load(st, "out_fc1", HIDDEN, HIDDEN * 4)?,
+                    out_ln1: LayerNorm::load(st, "out_ln1", HIDDEN)?,
+                    out_fc2: Linear::load(st, "out_fc2", z_dim, HIDDEN)?,
+                    out_ln2: LayerNorm::load(st, "out_ln2", z_dim)?,
+                }),
+            },
+            "spec_encoder_caft_v1" => EncoderImpl::CaftV1 {
+                pair_fc1: Linear::load(st, "pair_fc1", HIDDEN, PAIR_FEAT_DIM)?,
+                pair_ln: LayerNorm::load(st, "pair_ln", HIDDEN)?,
+                adapter: Box::new(CaftPartAdapter {
+                    sub_fc: Linear::load(st, "sub_fc", HIDDEN, HIDDEN)?,
+                    sub_ln: LayerNorm::load(st, "sub_ln", HIDDEN)?,
+                    adapter_fc1: Linear::load(st, "adapter_fc1", HIDDEN, HIDDEN)?,
+                    adapter_fc2: Linear::load(st, "adapter_fc2", HIDDEN, HIDDEN)?,
+                    adapter_ln: LayerNorm::load(st, "adapter_ln", HIDDEN)?,
+                }),
+                whole: Box::new(WholeTransformerHead {
+                    attn1: EncoderAttnBlock::load(st, "attn1")?,
+                    attn2: EncoderAttnBlock::load(st, "attn2")?,
+                    attn_pool: Linear::load(st, "attn_pool", 1, HIDDEN)?,
+                    param_emb,
+                    out_fc1: Linear::load(st, "out_fc1", HIDDEN, HIDDEN * 4)?,
+                    out_ln1: LayerNorm::load(st, "out_ln1", HIDDEN)?,
+                    out_fc2: Linear::load(st, "out_fc2", z_dim, HIDDEN)?,
+                    out_ln2: LayerNorm::load(st, "out_ln2", z_dim)?,
+                }),
             },
             other => bail!("unsupported spec encoder arch `{other}`"),
         };
@@ -238,6 +360,15 @@ impl SafetensorsSpecEncoder {
     }
 
     pub fn encode_cases(&self, num_params: usize, cases: &[(&[i32], i32)]) -> Result<Vec<f32>> {
+        Ok(self.encode_cases_with_parts(num_params, cases)?.z_whole)
+    }
+
+    /// Encode `cases` into both a global latent `z_whole` and active per-case embeddings `parts`.
+    pub fn encode_cases_with_parts(
+        &self,
+        num_params: usize,
+        cases: &[(&[i32], i32)],
+    ) -> Result<SpecEncodingWithParts> {
         ensure!(
             num_params <= MAX_TOKEN_PARAMS,
             "num_params ({num_params}) exceeds MAX_TOKEN_PARAMS ({MAX_TOKEN_PARAMS})"
@@ -246,28 +377,20 @@ impl SafetensorsSpecEncoder {
         let active_count = mask.iter().filter(|&&m| m).count().max(1) as f32;
 
         match &self.inner {
-            EncoderImpl::V1 {
-                pair_fc1,
-                pair_fc2,
-                pair_fc3,
-                param_emb,
-                out_fc1,
-                out_ln1,
-                out_fc2,
-                out_ln2,
-            } => {
+            EncoderImpl::V1(v1) => {
                 let mut mean_pool = [0.0f32; HIDDEN];
                 let mut max_pool = [f32::NEG_INFINITY; HIDDEN];
+                let mut parts = Vec::new();
                 for (row, &ok) in feats.iter().zip(mask.iter()) {
-                    let mut h = pair_fc1.forward(row);
+                    let mut h = v1.pair_fc1.forward(row);
                     for v in &mut h {
                         *v = gelu_tanh(*v);
                     }
-                    let mut h2 = pair_fc2.forward(&h);
+                    let mut h2 = v1.pair_fc2.forward(&h);
                     for v in &mut h2 {
                         *v = gelu_tanh(*v);
                     }
-                    let h3 = pair_fc3.forward(&h2);
+                    let h3 = v1.pair_fc3.forward(&h2);
                     if ok {
                         for d in 0..HIDDEN {
                             mean_pool[d] += h3[d];
@@ -275,35 +398,35 @@ impl SafetensorsSpecEncoder {
                                 max_pool[d] = h3[d];
                             }
                         }
+                        parts.push(h3);
                     }
                 }
                 for m in &mut mean_pool {
                     *m /= active_count;
                 }
+                if parts.is_empty() {
+                    max_pool = [0.0f32; HIDDEN];
+                }
                 let p_off = num_params * HIDDEN;
                 let mut cat = Vec::with_capacity(HIDDEN * 3);
                 cat.extend_from_slice(&mean_pool);
                 cat.extend_from_slice(&max_pool);
-                cat.extend_from_slice(&param_emb[p_off..p_off + HIDDEN]);
-                let mut z = out_fc1.forward(&cat);
+                cat.extend_from_slice(&v1.param_emb[p_off..p_off + HIDDEN]);
+                let mut z = v1.out_fc1.forward(&cat);
                 for v in &mut z {
                     *v = gelu_tanh(*v);
                 }
-                let z = out_ln1.forward(&z);
-                let z = out_fc2.forward(&z);
-                Ok(out_ln2.forward(&z))
+                let z = v1.out_ln1.forward(&z);
+                let z = v1.out_fc2.forward(&z);
+                Ok(SpecEncodingWithParts {
+                    z_whole: v1.out_ln2.forward(&z),
+                    parts,
+                })
             }
             EncoderImpl::V2 {
                 pair_fc1,
                 pair_ln,
-                attn1,
-                attn2,
-                attn_pool,
-                param_emb,
-                out_fc1,
-                out_ln1,
-                out_fc2,
-                out_ln2,
+                whole,
             } => {
                 let mut seq = Vec::with_capacity(MAX_SPEC_PAIRS);
                 for row in &feats {
@@ -316,60 +439,55 @@ impl SafetensorsSpecEncoder {
                     arr.copy_from_slice(&ln);
                     seq.push(arr);
                 }
-                let seq = attn1.forward(&seq, &mask);
-                let seq = attn2.forward(&seq, &mask);
-
-                let mut mean_pool = [0.0f32; HIDDEN];
-                let mut max_pool = [f32::NEG_INFINITY; HIDDEN];
-                let mut gate_scores = Vec::with_capacity(MAX_SPEC_PAIRS);
-                let mut max_g = f32::NEG_INFINITY;
-                for (tok, &ok) in seq.iter().zip(mask.iter()) {
-                    let g = attn_pool.forward(tok)[0] + if ok { 0.0 } else { -1e9 };
-                    if g > max_g {
-                        max_g = g;
-                    }
-                    gate_scores.push(g);
+                let (z_whole, post_seq) =
+                    pool_transformer_to_latent(&seq, &mask, num_params, self.z_dim, whole)?;
+                let mut parts = Vec::new();
+                for (tok, &ok) in post_seq.iter().zip(mask.iter()) {
                     if ok {
-                        for d in 0..HIDDEN {
-                            mean_pool[d] += tok[d];
-                            if tok[d] > max_pool[d] {
-                                max_pool[d] = tok[d];
-                            }
-                        }
+                        parts.push(tok.to_vec());
                     }
                 }
-                for m in &mut mean_pool {
-                    *m /= active_count;
-                }
-                let mut sum_e = 0.0f32;
-                for g in &mut gate_scores {
-                    *g = (*g - max_g).exp();
-                    sum_e += *g;
-                }
-                let mut attn_pooled = [0.0f32; HIDDEN];
-                for (tok, g) in seq.iter().zip(gate_scores.iter()) {
-                    let w = *g / sum_e;
+                Ok(SpecEncodingWithParts { z_whole, parts })
+            }
+            EncoderImpl::CaftV1 {
+                pair_fc1,
+                pair_ln,
+                adapter,
+                whole,
+            } => {
+                let mut s_tilde_seq = Vec::with_capacity(MAX_SPEC_PAIRS);
+                let mut parts = Vec::new();
+                for (row, &ok) in feats.iter().zip(mask.iter()) {
+                    let mut h0 = pair_fc1.forward(row);
+                    for v in &mut h0 {
+                        *v = gelu_tanh(*v);
+                    }
+                    let h0 = pair_ln.forward(&h0);
+                    let mut s_sub = adapter.sub_fc.forward(&h0);
+                    for v in &mut s_sub {
+                        *v = gelu_tanh(*v);
+                    }
+                    let s_sub = adapter.sub_ln.forward(&s_sub);
+                    if ok {
+                        parts.push(s_sub.clone());
+                    }
+                    let mut ad1 = adapter.adapter_fc1.forward(&s_sub);
+                    for v in &mut ad1 {
+                        *v = gelu_tanh(*v);
+                    }
+                    let ad2 = adapter.adapter_fc2.forward(&ad1);
+                    let mut sum = vec![0.0f32; HIDDEN];
                     for d in 0..HIDDEN {
-                        attn_pooled[d] += w * tok[d];
+                        sum[d] = s_sub[d] + ad2[d];
                     }
+                    let ln = adapter.adapter_ln.forward(&sum);
+                    let mut arr = [0.0f32; HIDDEN];
+                    arr.copy_from_slice(&ln);
+                    s_tilde_seq.push(arr);
                 }
-
-                let p_off = num_params * HIDDEN;
-                let mut cat = Vec::with_capacity(HIDDEN * 4);
-                cat.extend_from_slice(&attn_pooled);
-                cat.extend_from_slice(&mean_pool);
-                cat.extend_from_slice(&max_pool);
-                cat.extend_from_slice(&param_emb[p_off..p_off + HIDDEN]);
-
-                let mut z = out_fc1.forward(&cat);
-                for v in &mut z {
-                    *v = gelu_tanh(*v);
-                }
-                let z = out_ln1.forward(&z);
-                let z = out_fc2.forward(&z);
-                let out = out_ln2.forward(&z);
-                ensure!(out.len() == self.z_dim);
-                Ok(out)
+                let (z_whole, _) =
+                    pool_transformer_to_latent(&s_tilde_seq, &mask, num_params, self.z_dim, whole)?;
+                Ok(SpecEncodingWithParts { z_whole, parts })
             }
         }
     }
@@ -402,5 +520,122 @@ mod tests {
                 "z[{i}] mismatch: rust={got} vs mlx={want}"
             );
         }
+    }
+
+    #[test]
+    fn synthetic_caft_v1_encoder_returns_whole_and_active_parts() {
+        let h = HIDDEN;
+        let z_dim = EMBEDDING_DIM;
+        let mut tensors: Vec<(String, Vec<usize>, Vec<f32>)> = vec![
+            (
+                "pair_fc1.weight".into(),
+                vec![h, PAIR_FEAT_DIM],
+                vec![0.01; h * PAIR_FEAT_DIM],
+            ),
+            ("pair_fc1.bias".into(), vec![h], vec![0.0; h]),
+            ("pair_ln.weight".into(), vec![h], vec![1.0; h]),
+            ("pair_ln.bias".into(), vec![h], vec![0.0; h]),
+            ("sub_fc.weight".into(), vec![h, h], vec![0.005; h * h]),
+            ("sub_fc.bias".into(), vec![h], vec![0.0; h]),
+            ("sub_ln.weight".into(), vec![h], vec![1.0; h]),
+            ("sub_ln.bias".into(), vec![h], vec![0.0; h]),
+            ("adapter_fc1.weight".into(), vec![h, h], vec![0.002; h * h]),
+            ("adapter_fc1.bias".into(), vec![h], vec![0.0; h]),
+            ("adapter_fc2.weight".into(), vec![h, h], vec![0.002; h * h]),
+            ("adapter_fc2.bias".into(), vec![h], vec![0.0; h]),
+            ("adapter_ln.weight".into(), vec![h], vec![1.0; h]),
+            ("adapter_ln.bias".into(), vec![h], vec![0.0; h]),
+            ("attn_pool.weight".into(), vec![1, h], vec![0.01; h]),
+            ("attn_pool.bias".into(), vec![1], vec![0.0]),
+            (
+                "param_emb.weight".into(),
+                vec![MAX_TOKEN_PARAMS + 1, h],
+                vec![0.02; (MAX_TOKEN_PARAMS + 1) * h],
+            ),
+            (
+                "out_fc1.weight".into(),
+                vec![h, h * 4],
+                vec![0.002; h * h * 4],
+            ),
+            ("out_fc1.bias".into(), vec![h], vec![0.0; h]),
+            ("out_ln1.weight".into(), vec![h], vec![1.0; h]),
+            ("out_ln1.bias".into(), vec![h], vec![0.0; h]),
+            (
+                "out_fc2.weight".into(),
+                vec![z_dim, h],
+                vec![0.005; z_dim * h],
+            ),
+            ("out_fc2.bias".into(), vec![z_dim], vec![0.0; z_dim]),
+            ("out_ln2.weight".into(), vec![z_dim], vec![1.0; z_dim]),
+            ("out_ln2.bias".into(), vec![z_dim], vec![0.0; z_dim]),
+        ];
+        for p in ["attn1", "attn2"] {
+            tensors.push((format!("{p}.ln1.weight"), vec![h], vec![1.0; h]));
+            tensors.push((format!("{p}.ln1.bias"), vec![h], vec![0.0; h]));
+            tensors.push((
+                format!("{p}.qkv.weight"),
+                vec![3 * h, h],
+                vec![0.001; 3 * h * h],
+            ));
+            tensors.push((format!("{p}.qkv.bias"), vec![3 * h], vec![0.0; 3 * h]));
+            tensors.push((
+                format!("{p}.out_proj.weight"),
+                vec![h, h],
+                vec![0.001; h * h],
+            ));
+            tensors.push((format!("{p}.out_proj.bias"), vec![h], vec![0.0; h]));
+            tensors.push((format!("{p}.ln2.weight"), vec![h], vec![1.0; h]));
+            tensors.push((format!("{p}.ln2.bias"), vec![h], vec![0.0; h]));
+            tensors.push((
+                format!("{p}.fc1.weight"),
+                vec![2 * h, h],
+                vec![0.001; 2 * h * h],
+            ));
+            tensors.push((format!("{p}.fc1.bias"), vec![2 * h], vec![0.0; 2 * h]));
+            tensors.push((
+                format!("{p}.fc2.weight"),
+                vec![h, 2 * h],
+                vec![0.001; h * 2 * h],
+            ));
+            tensors.push((format!("{p}.fc2.bias"), vec![h], vec![0.0; h]));
+        }
+        let mut header_map = serde_json::Map::new();
+        header_map.insert(
+            "__metadata__".into(),
+            serde_json::json!({ "arch": "spec_encoder_caft_v1", "z_dim": z_dim.to_string() }),
+        );
+        let mut data = Vec::new();
+        for (name, shape, vals) in tensors {
+            let start = data.len();
+            for v in vals {
+                data.extend_from_slice(&v.to_le_bytes());
+            }
+            let end = data.len();
+            header_map.insert(
+                name,
+                serde_json::json!({ "dtype": "F32", "shape": shape, "data_offsets": [start, end] }),
+            );
+        }
+        let header_bytes = serde_json::to_vec(&header_map).expect("json");
+        let mut blob = Vec::with_capacity(8 + header_bytes.len() + data.len());
+        blob.extend_from_slice(&(header_bytes.len() as u64).to_le_bytes());
+        blob.extend_from_slice(&header_bytes);
+        blob.extend_from_slice(&data);
+        let st = SafeTensors::from_bytes(&blob).expect("parse");
+        let enc = SafetensorsSpecEncoder::from_safetensors(&st).expect("load caft encoder");
+        let c1 = [1, 2];
+        let c2 = [-5, 3];
+        let cases: [(&[i32], i32); 2] = [(&c1, 3), (&c2, -2)];
+        let out = enc
+            .encode_cases_with_parts(2, &cases)
+            .expect("encode_with_parts");
+        assert_eq!(out.z_whole.len(), EMBEDDING_DIM);
+        assert_eq!(out.parts.len(), 2);
+        assert_eq!(out.parts[0].len(), EMBEDDING_DIM);
+        assert!(out.z_whole.iter().all(|v| v.is_finite()));
+        assert_eq!(
+            out.z_whole,
+            enc.encode_cases(2, &cases).expect("encode_cases")
+        );
     }
 }

@@ -301,13 +301,14 @@ impl ManifoldEngine {
         let mut cegis_rounds = 0usize;
         let mut counterexamples = Vec::new();
         let mut seen_args: HashSet<Vec<i32>> = cases.iter().map(|c| c.args.clone()).collect();
-        let z_public = spec_encoder.and_then(|enc| {
+        let z_enc_with_parts = spec_encoder.and_then(|enc| {
             let pairs: Vec<(&[i32], i32)> = cases
                 .iter()
                 .map(|c| (c.args.as_slice(), c.expect_i32))
                 .collect();
-            enc.encode_cases(num_params, &pairs).ok()
+            enc.encode_cases_with_parts(num_params, &pairs).ok()
         });
+        let z_public = z_enc_with_parts.as_ref().map(|e| e.z_whole.clone());
         let mut cur_mu = z_public.clone();
         let mut final_module: Option<Module> = None;
         let mut formal_equiv: Option<bool> = None;
@@ -410,14 +411,21 @@ impl ManifoldEngine {
 
             if !solved_via_link {
                 // π1 Flow+Value screen: sample 8 conditional rectified-flow latents, re-rank with
-                // the distributional value expert, and test top-4 greedily before full CEM.
-                if let (Some(zc), Some(flow), Some(critic)) =
-                    (&z_public, self.load_flow(), self.load_value_expert())
-                {
-                    if let Ok(props) =
-                        flow.sample_latents(zc, 8, 8, seed.wrapping_add((rnd as u64) * 97))
-                    {
-                        if let Ok(ranked) = critic.rank_latents(&props, zc) {
+                // the CAFT-enabled distributional value expert, and test top-4 greedily before CEM.
+                if let (Some(enc_out), Some(flow), Some(critic)) = (
+                    &z_enc_with_parts,
+                    self.load_flow(),
+                    self.load_value_expert(),
+                ) {
+                    if let Ok(props) = flow.sample_latents(
+                        &enc_out.z_whole,
+                        8,
+                        8,
+                        seed.wrapping_add((rnd as u64) * 97),
+                    ) {
+                        if let Ok(ranked) =
+                            critic.rank_latents_with_parts(&props, &enc_out.z_whole, &enc_out.parts)
+                        {
                             for &(p_idx, _) in ranked.iter().take(4) {
                                 if let Ok(toks) =
                                     decoder.decode_tokens_with_params(&props[p_idx], num_params)

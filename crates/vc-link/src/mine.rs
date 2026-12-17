@@ -16,7 +16,10 @@ use vc_ir::{validate_module, Func, FuncSig, Instr, Module, ValType, PROGRAM_IR_V
 use vc_lower_wasm::lower_module;
 use vc_verify::{CompileLimits, CompiledModule, Limits, WasmPolicy};
 
-use crate::embed::{compute_semantic_embedding, encode_io_latent, probe_inputs_for_arity};
+use crate::embed::{
+    compute_behavioral_part_embeddings, compute_semantic_embedding,
+    compute_semantic_part_embeddings, encode_io_latent, probe_inputs_for_arity,
+};
 use crate::symbol::{LatentSymbol, LatentSymbolTable, SymbolProvider};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -382,6 +385,18 @@ pub fn mine_verified_library(
         let z_behavior = encode_io_latent(entry.arity, &probe_refs, encoder)?;
         let z_semantic = compute_semantic_embedding("mined.lib", &name, &sig, &doc, &tags);
 
+        let contract = crate::symbol::RoutineContract::default();
+        let z_semantic_parts = compute_semantic_part_embeddings(
+            "mined.lib",
+            &name,
+            &sig,
+            &doc,
+            &tags,
+            Some(&contract),
+        );
+        let z_behavior_parts =
+            compute_behavioral_part_embeddings(entry.arity, &probes, &probe_outputs, encoder)?;
+
         symbol_table.upsert(LatentSymbol {
             module: "mined.lib".to_string(),
             name: name.clone(),
@@ -397,10 +412,12 @@ pub fn mine_verified_library(
                     path: format!("in-memory://{name}.wasm"),
                 },
             },
-            contract: Some(crate::symbol::RoutineContract::default()),
+            contract: Some(contract),
             z_behavior,
             z_semantic,
             probe_outputs,
+            z_semantic_parts,
+            z_behavior_parts,
         });
 
         mined.push(MinedSubroutine {

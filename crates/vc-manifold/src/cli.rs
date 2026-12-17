@@ -253,6 +253,8 @@ pub enum ManifoldCommand {
         fuel: u64,
         #[arg(long = "top", default_value_t = 5)]
         top_k: usize,
+        #[arg(long)]
+        complementary: bool,
     },
     /// Lift a `.wasm` binary or load Program IR, superoptimize via `egg`, compare fuel/size, and prove Z3 equivalence.
     Superopt {
@@ -551,6 +553,7 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             compact,
             fuel,
             top_k,
+            complementary,
         } => {
             m.insert("action".into(), Value::String(action.as_str().into()));
             if let Some(q) = query {
@@ -608,6 +611,9 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             }
             m.insert("fuel".into(), json!(fuel));
             m.insert("top_k".into(), json!(top_k));
+            if complementary {
+                m.insert("complementary".into(), Value::Bool(true));
+            }
             ("manifold_link", Value::Object(m))
         }
         ManifoldCommand::Superopt {

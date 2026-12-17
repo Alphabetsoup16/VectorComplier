@@ -1,0 +1,87 @@
+{
+  "schema_version": 1,
+  "dataset": {
+    "trajectories": 18789,
+    "bin_counts": {
+      "0": 6724,
+      "1": 2274,
+      "2": 4742,
+      "3": 809,
+      "4": 4240
+    },
+    "heldout_test_programs": 500
+  },
+  "models": {
+    "spec_encoder_caft_v1": "models/spec_encoder_caft_v1.safetensors",
+    "value_expert_caft_v1": "models/value_expert_caft_v1.safetensors",
+    "parity_fixture": "benchmarks/fixtures/caft_v1_parity.json"
+  },
+  "validation_critic_comparison": {
+    "val_size": 2815,
+    "val_bin_counts": {
+      "0": 1015,
+      "1": 341,
+      "2": 684,
+      "3": 120,
+      "4": 655
+    },
+    "value_expert_v2": {
+      "val_auc_z3_vs_rest": 0.8008,
+      "val_auc_z3_vs_spec_gaming": 0.7376,
+      "val_spearman_quality": 0.5333
+    },
+    "value_expert_caft_v1": {
+      "val_auc_z3_vs_rest": 0.8046,
+      "val_auc_z3_vs_spec_gaming": 0.7171,
+      "val_spearman_quality": 0.5715,
+      "mean_min_part_sim_z3": 0.0724,
+      "mean_min_part_sim_fail_or_sg": -0.0076,
+      "grounding_inactivation_gap": 0.08
+    }
+  },
+  "heldout_test_500": {
+    "spec_encoder_v3_with_dec3": {
+      "programs": 500,
+      "greedy_exact": 133,
+      "greedy_exact_rate": 0.266,
+      "greedy_z3_exact": 126,
+      "greedy_z3_rate": 0.252,
+      "smc_top8_exact": 239,
+      "smc_top8_rate": 0.478,
+      "smc_top8_z3_exact": 226,
+      "smc_top8_z3_rate": 0.452
+    },
+    "spec_encoder_caft_v1_with_dec3": {
+      "programs": 500,
+      "greedy_exact": 125,
+      "greedy_exact_rate": 0.25,
+      "greedy_z3_exact": 120,
+      "greedy_z3_rate": 0.24,
+      "smc_top8_exact": 241,
+      "smc_top8_rate": 0.482,
+      "smc_top8_z3_exact": 231,
+      "smc_top8_z3_rate": 0.462
+    },
+    "flow16_v1_value_v2_dec3": {
+      "programs": 500,
+      "oracle_budget_per_task": 4,
+      "exact_pass": 178,
+      "exact_rate": 0.356,
+      "z3_exact": 169,
+      "z3_rate": 0.338
+    },
+    "flow16_v1_value_caft_v1_dec3": {
+      "programs": 500,
+      "oracle_budget_per_task": 4,
+      "exact_pass": 175,
+      "exact_rate": 0.35,
+      "z3_exact": 166,
+      "z3_rate": 0.332
+    }
+  },
+  "promotion": {
+    "promote_spec_encoder_caft_v1": false,
+    "promote_value_caft_v1": false
+  },
+  "elapsed_sec": 100.29
+}

@@ -11,17 +11,19 @@ pub mod symbol;
 pub mod wit;
 
 pub use compose::{
-    compose_verified_dag, topological_stage_order, ComposeOutcome, DagComposeSpec, DagStageSpec,
-    StageReport,
+    compose_verified_dag, localize_dag_stage_caft, topological_stage_order, ComposeOutcome,
+    DagComposeSpec, DagStageSpec, StageGrounding, StageReport,
 };
 pub use embed::{
-    compute_behavioral_embedding, compute_semantic_embedding, cosine_sim, encode_io_latent,
-    encode_query_semantic, probe_inputs_for_arity,
+    caft_attn_pool_similarity, compute_behavioral_embedding, compute_behavioral_part_embeddings,
+    compute_semantic_embedding, compute_semantic_part_embeddings, cosine_sim, encode_io_latent,
+    encode_query_semantic, probe_inputs_for_arity, split_semantic_clauses, DEFAULT_CAFT_ALPHA,
 };
 pub use mine::{mine_verified_library, MineReport, MinedSubroutine};
 pub use resolver::{
-    index_builtin_packs, index_wasm_library, index_wit_file, search_behavioral, search_semantic,
-    synthesize_linked, SymbolMatch, SynthLinkedConfig, SynthLinkedOutcome,
+    index_builtin_packs, index_wasm_library, index_wit_file, search_behavioral,
+    search_complementary_semantic, search_semantic, synthesize_linked, SymbolMatch,
+    SynthLinkedConfig, SynthLinkedOutcome,
 };
 pub use symbol::{
     default_builtin_contract, verify_contract_graph, LatentSymbol, LatentSymbolTable,
@@ -332,6 +334,8 @@ interface filter {
             z_behavior: Vec::new(),
             z_semantic: Vec::new(),
             probe_outputs: Vec::new(),
+            z_semantic_parts: Vec::new(),
+            z_behavior_parts: Vec::new(),
         };
 
         // Side-effect capability refusal
@@ -350,5 +354,116 @@ interface filter {
             .expect_err("mutual cycle rejected")
             .to_string();
         assert!(cyc_err.contains("call-cycle"));
+    }
+
+    #[test]
+    fn caft_complementary_search_and_dag_stage_localization() {
+        let mut table = LatentSymbolTable::new();
+        index_builtin_packs(&mut table, None).expect("builtins");
+
+        let hits = search_complementary_semantic(
+            &table,
+            "count set bits popcnt and compute integer square root isqrt",
+            2,
+        );
+        assert_eq!(hits.len(), 2);
+        let names: Vec<&str> = hits.iter().map(|h| h.symbol.name.as_str()).collect();
+        assert!(names.contains(&"popcnt"), "missing popcnt in {names:?}");
+        assert!(names.contains(&"isqrt"), "missing isqrt in {names:?}");
+
+        let mk_mod = |body: Vec<vc_ir::Instr>| vc_ir::Module {
+            program_ir_version: vc_ir::PROGRAM_IR_VERSION,
+            export_name: "run".into(),
+            imports: vec![],
+            helpers: vec![],
+            memory_pages: None,
+            func: vc_ir::Func {
+                sig: vc_ir::FuncSig {
+                    params: vec![vc_ir::ValType::I32],
+                    results: vec![vc_ir::ValType::I32],
+                },
+                locals: vec![],
+                body,
+            },
+        };
+        let add1_good = mk_mod(vec![
+            vc_ir::Instr::LocalGet { index: 0 },
+            vc_ir::Instr::I32Const { value: 1 },
+            vc_ir::Instr::I32Add,
+            vc_ir::Instr::Return,
+        ]);
+        let mul2_ref = mk_mod(vec![
+            vc_ir::Instr::LocalGet { index: 0 },
+            vc_ir::Instr::I32Const { value: 2 },
+            vc_ir::Instr::I32Mul,
+            vc_ir::Instr::Return,
+        ]);
+        let mul2_buggy = mk_mod(vec![
+            vc_ir::Instr::LocalGet { index: 0 },
+            vc_ir::Instr::I32Const { value: 3 },
+            vc_ir::Instr::I32Mul,
+            vc_ir::Instr::Return,
+        ]);
+        let sub5_good = mk_mod(vec![
+            vc_ir::Instr::LocalGet { index: 0 },
+            vc_ir::Instr::I32Const { value: 5 },
+            vc_ir::Instr::I32Sub,
+            vc_ir::Instr::Return,
+        ]);
+
+        let spec = DagComposeSpec {
+            export_name: "run".into(),
+            memory_pages: None,
+            stages: vec![
+                DagStageSpec {
+                    name: "s0_add1".into(),
+                    params: vec![vc_ir::ValType::I32],
+                    result: vc_ir::ValType::I32,
+                    io: None,
+                    cases: None,
+                    ir: Some(add1_good.clone()),
+                    ref_ir: Some(add1_good.clone()),
+                    depends_on: vec![],
+                    effect: SideEffectClass::Pure,
+                },
+                DagStageSpec {
+                    name: "s1_mul2".into(),
+                    params: vec![vc_ir::ValType::I32],
+                    result: vc_ir::ValType::I32,
+                    io: None,
+                    cases: None,
+                    ir: Some(mul2_buggy.clone()),
+                    ref_ir: Some(mul2_ref),
+                    depends_on: vec!["s0_add1".into()],
+                    effect: SideEffectClass::Pure,
+                },
+                DagStageSpec {
+                    name: "s2_sub5".into(),
+                    params: vec![vc_ir::ValType::I32],
+                    result: vc_ir::ValType::I32,
+                    io: None,
+                    cases: None,
+                    ir: Some(sub5_good.clone()),
+                    ref_ir: Some(sub5_good.clone()),
+                    depends_on: vec!["s1_mul2".into()],
+                    effect: SideEffectClass::Pure,
+                },
+            ],
+            root_body: None,
+            root_params: None,
+            root_result: None,
+            end_to_end_cases: vec![(vec![4], 5)],
+        };
+        let stage_mods = vec![
+            ("s0_add1".to_string(), add1_good),
+            ("s1_mul2".to_string(), mul2_buggy),
+            ("s2_sub5".to_string(), sub5_good),
+        ];
+        let grounding =
+            localize_dag_stage_caft(&spec, &stage_mods, &[4], 5, None).expect("localize");
+        assert_eq!(grounding[0].stage_id, "s1_mul2");
+        assert!(!grounding[0].inactive);
+        assert!(grounding[0].suspect_score > 0.5);
+        assert!(grounding[1].inactive && grounding[2].inactive);
     }
 }

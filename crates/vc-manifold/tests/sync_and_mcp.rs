@@ -867,6 +867,33 @@ fn cli_and_mcp_link_compose_builds_verified_multi_function_wasm_and_receipt() {
         4
     );
 
+    // 4. CAFT++ complementary search via CLI & MCP parity
+    let comp_cli = Command::new(manifold_bin())
+        .args([
+            "link",
+            "search",
+            "--query",
+            "count set bits popcnt and compute integer square root isqrt",
+            "--top",
+            "2",
+            "--complementary",
+            "--json",
+        ])
+        .current_dir(&root)
+        .output()
+        .expect("run complementary link search");
+    assert!(comp_cli.status.success());
+    let comp_json: Value = serde_json::from_slice(&comp_cli.stdout).unwrap();
+    let names: Vec<&str> = comp_json["matches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|m| m["name"].as_str())
+        .collect();
+    assert_eq!(names.len(), 2);
+    assert!(names.contains(&"popcnt"), "missing popcnt in {names:?}");
+    assert!(names.contains(&"isqrt"), "missing isqrt in {names:?}");
+
     drop(stdin);
     assert!(child.wait().expect("wait mcp").success());
     let _ = std::fs::remove_dir_all(&tmp);

@@ -150,6 +150,12 @@ pub struct LatentSymbol {
     /// Cached outputs on canonical arity probes for fast runtime triage.
     #[serde(default)]
     pub probe_outputs: Vec<i32>,
+    /// Part-level semantic embeddings (identifier/module, tags, doc clauses, contract).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub z_semantic_parts: Vec<Vec<f32>>,
+    /// Part-level behavioral embeddings across input regimes / spec-encoder parts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub z_behavior_parts: Vec<Vec<f32>>,
 }
 
 impl LatentSymbol {

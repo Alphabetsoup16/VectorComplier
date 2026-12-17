@@ -400,6 +400,31 @@ class ManifoldClient:
     def link(self, action: str, **kwargs: Any) -> dict[str, Any]:
         return self.call_tool("manifold_link", {"action": action, **kwargs})
 
+    def link_search(
+        self,
+        *,
+        query: str | None = None,
+        io: str | None = None,
+        table_path: str | None = None,
+        builtin: bool = True,
+        top_k: int = 5,
+        complementary: bool = False,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "action": "search",
+            "builtin": builtin,
+            "top_k": top_k,
+        }
+        if query is not None:
+            payload["query"] = query
+        if io is not None:
+            payload["io"] = io
+        if table_path is not None:
+            payload["table_path"] = table_path
+        if complementary:
+            payload["complementary"] = True
+        return self.call_tool("manifold_link", payload)
+
     def compose_dag(
         self,
         dag: dict[str, Any],
