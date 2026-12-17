@@ -202,11 +202,11 @@ lto = true
 panic = "abort"
 
 [dependencies]
-subtle = {{ path = "{reg_root / CRATE_TARGETS['subtle']}", default-features = false }}
-fnv = {{ path = "{reg_root / CRATE_TARGETS['fnv']}", default-features = false }}
-adler2 = {{ path = "{reg_root / CRATE_TARGETS['adler2']}", default-features = false }}
-crc32fast = {{ path = "{reg_root / CRATE_TARGETS['crc32fast']}", default-features = false }}
-libm = {{ path = "{reg_root / CRATE_TARGETS['libm']}", default-features = false }}
+subtle = {{ path = "{reg_root / CRATE_TARGETS["subtle"]}", default-features = false }}
+fnv = {{ path = "{reg_root / CRATE_TARGETS["fnv"]}", default-features = false }}
+adler2 = {{ path = "{reg_root / CRATE_TARGETS["adler2"]}", default-features = false }}
+crc32fast = {{ path = "{reg_root / CRATE_TARGETS["crc32fast"]}", default-features = false }}
+libm = {{ path = "{reg_root / CRATE_TARGETS["libm"]}", default-features = false }}
 
 [patch.crates-io]
 cfg-if = {{ path = "{cfg_if_dir}" }}
@@ -226,11 +226,7 @@ cfg-if = {{ path = "{cfg_if_dir}" }}
             raise RuntimeError(f"wasm32 build failed:\n{build.stderr}")
 
         wasm_path = (
-            work
-            / "target"
-            / "wasm32-unknown-unknown"
-            / "release"
-            / "vc_oss_crates_bench.wasm"
+            work / "target" / "wasm32-unknown-unknown" / "release" / "vc_oss_crates_bench.wasm"
         )
         if not wasm_path.is_file():
             raise FileNotFoundError(f"Missing built Wasm binary: {wasm_path}")

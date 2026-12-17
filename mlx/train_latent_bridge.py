@@ -196,9 +196,7 @@ def load_bridge_model(path: Path) -> PromptLatentBridgeMLX:
     return model
 
 
-def _symbolic_expr(
-    tok_names: list[str], param_types: list[str]
-) -> tuple[str, list[str]]:
+def _symbolic_expr(tok_names: list[str], param_types: list[str]) -> tuple[str, list[str]]:
     """Lightweight symbolic stack evaluator to extract human-readable expression summaries."""
     pnames = ["x", "y", "z", "w"]
     stack: list[str] = []
@@ -375,7 +373,9 @@ def verbalize_program(
             elif op_t == "i64_mul":
                 english_hints.append(f"Multiply 64-bit integer x by {cv} returning i64.")
             elif op_t == "i64_and":
-                english_hints.append(f"Mask 64-bit integer x with bitwise AND {cv} returning x & {cv}.")
+                english_hints.append(
+                    f"Mask 64-bit integer x with bitwise AND {cv} returning x & {cv}."
+                )
         elif c_tok.startswith("f32_const_"):
             cv = f"{c_tok.rsplit('_', 1)[1]}.0"
             if op_t == "f32_add":
@@ -413,37 +413,49 @@ def verbalize_program(
 
     if cat == "i32_core":
         if expr == "(x * x)":
-            return rng.choice([
-                "Compute the square x * x of signed 32-bit integer x.",
-                "Square 32-bit input x and return i32.",
-                "Multiply x by itself returning x * x as i32.",
-            ])
+            return rng.choice(
+                [
+                    "Compute the square x * x of signed 32-bit integer x.",
+                    "Square 32-bit input x and return i32.",
+                    "Multiply x by itself returning x * x as i32.",
+                ]
+            )
         if expr == "(x + x)":
-            return rng.choice([
-                "Double x (x + x) as a signed 32-bit integer.",
-                "Compute x + x for 32-bit integer x returning i32.",
-                "Add i32 integer x to itself.",
-            ])
+            return rng.choice(
+                [
+                    "Double x (x + x) as a signed 32-bit integer.",
+                    "Compute x + x for 32-bit integer x returning i32.",
+                    "Add i32 integer x to itself.",
+                ]
+            )
         if " & 1)" in expr:
-            return rng.choice([
-                f"Return the low parity bit {expr} of 32-bit integer x.",
-                f"Bitwise parity mask {expr} for i32 input x.",
-            ])
+            return rng.choice(
+                [
+                    f"Return the low parity bit {expr} of 32-bit integer x.",
+                    f"Bitwise parity mask {expr} for i32 input x.",
+                ]
+            )
         if " & " in expr:
-            return rng.choice([
-                f"Compute bitwise AND mask {expr} on signed 32-bit integer x.",
-                f"Mask i32 input bits using {expr}.",
-            ])
+            return rng.choice(
+                [
+                    f"Compute bitwise AND mask {expr} on signed 32-bit integer x.",
+                    f"Mask i32 input bits using {expr}.",
+                ]
+            )
         if " << " in expr:
-            return rng.choice([
-                f"Shift 32-bit integer x left: {expr} as i32.",
-                f"Bitwise left shift {expr} returning i32.",
-            ])
+            return rng.choice(
+                [
+                    f"Shift 32-bit integer x left: {expr} as i32.",
+                    f"Bitwise left shift {expr} returning i32.",
+                ]
+            )
         if "if (" in expr and "> 0)" in expr:
-            return rng.choice([
-                f"Compute ReLU or clamp {expr} returning {result_type}.",
-                f"Branchless select {expr} as i32.",
-            ])
+            return rng.choice(
+                [
+                    f"Compute ReLU or clamp {expr} returning {result_type}.",
+                    f"Branchless select {expr} as i32.",
+                ]
+            )
         templates = [
             f"Add or compute {expr} for 32-bit signed integers {args_str} and return i32.",
             f"Signed 32-bit arithmetic formula {expr} ({sig_str}).",
@@ -568,20 +580,108 @@ def _generate_compositional_curriculum(rng: random.Random) -> list[dict[str, Any
     i32_consts = [0, 1, 2, 4, 8, 16, -1]
     for c in i32_consts:
         ctok = f"i32_const_{c}"
-        add_item("i32_core", ["i32"], "i32", [], False, ["local_get_0", ctok, "i32_add", "return"], lambda x, k=c: int(x) + k)
-        add_item("i32_core", ["i32"], "i32", [], False, ["local_get_0", ctok, "i32_sub", "return"], lambda x, k=c: int(x) - k)
-        add_item("i32_core", ["i32"], "i32", [], False, ["local_get_0", ctok, "i32_mul", "return"], lambda x, k=c: int(x) * k)
-        add_item("i32_core", ["i32"], "i32", [], False, ["local_get_0", ctok, "i32_and", "return"], lambda x, k=c: int(x) & k)
-        add_item("i32_core", ["i32"], "i32", [], False, ["local_get_0", ctok, "i32_or", "return"], lambda x, k=c: int(x) | k)
-        add_item("i32_core", ["i32"], "i32", [], False, ["local_get_0", ctok, "i32_xor", "return"], lambda x, k=c: int(x) ^ k)
+        add_item(
+            "i32_core",
+            ["i32"],
+            "i32",
+            [],
+            False,
+            ["local_get_0", ctok, "i32_add", "return"],
+            lambda x, k=c: int(x) + k,
+        )
+        add_item(
+            "i32_core",
+            ["i32"],
+            "i32",
+            [],
+            False,
+            ["local_get_0", ctok, "i32_sub", "return"],
+            lambda x, k=c: int(x) - k,
+        )
+        add_item(
+            "i32_core",
+            ["i32"],
+            "i32",
+            [],
+            False,
+            ["local_get_0", ctok, "i32_mul", "return"],
+            lambda x, k=c: int(x) * k,
+        )
+        add_item(
+            "i32_core",
+            ["i32"],
+            "i32",
+            [],
+            False,
+            ["local_get_0", ctok, "i32_and", "return"],
+            lambda x, k=c: int(x) & k,
+        )
+        add_item(
+            "i32_core",
+            ["i32"],
+            "i32",
+            [],
+            False,
+            ["local_get_0", ctok, "i32_or", "return"],
+            lambda x, k=c: int(x) | k,
+        )
+        add_item(
+            "i32_core",
+            ["i32"],
+            "i32",
+            [],
+            False,
+            ["local_get_0", ctok, "i32_xor", "return"],
+            lambda x, k=c: int(x) ^ k,
+        )
         if 0 <= c < 16:
-            add_item("i32_core", ["i32"], "i32", [], False, ["local_get_0", ctok, "i32_shl", "return"], lambda x, k=c: int(x) << k)
+            add_item(
+                "i32_core",
+                ["i32"],
+                "i32",
+                [],
+                False,
+                ["local_get_0", ctok, "i32_shl", "return"],
+                lambda x, k=c: int(x) << k,
+            )
 
     # Unary & binary core + select + widen + f32
     add_item("i32_core", ["i32"], "i32", [], False, ["local_get_0", "return"], lambda x: int(x))
-    add_item("i32_core", ["i32"], "i32", [], False, ["local_get_0", "local_get_0", "i32_add", "return"], lambda x: int(x) + int(x))
-    add_item("i32_core", ["i32"], "i32", [], False, ["local_get_0", "local_get_0", "i32_mul", "return"], lambda x: int(x) * int(x))
-    add_item("i32_core", ["i32"], "i32", [], False, ["local_get_0", "i32_const_0", "local_get_0", "i32_const_0", "i32_gt_s", "select", "return"], lambda x: int(x) if x > 0 else 0)
+    add_item(
+        "i32_core",
+        ["i32"],
+        "i32",
+        [],
+        False,
+        ["local_get_0", "local_get_0", "i32_add", "return"],
+        lambda x: int(x) + int(x),
+    )
+    add_item(
+        "i32_core",
+        ["i32"],
+        "i32",
+        [],
+        False,
+        ["local_get_0", "local_get_0", "i32_mul", "return"],
+        lambda x: int(x) * int(x),
+    )
+    add_item(
+        "i32_core",
+        ["i32"],
+        "i32",
+        [],
+        False,
+        [
+            "local_get_0",
+            "i32_const_0",
+            "local_get_0",
+            "i32_const_0",
+            "i32_gt_s",
+            "select",
+            "return",
+        ],
+        lambda x: int(x) if x > 0 else 0,
+    )
     for op_name, fn in [
         ("i32_add", lambda x, y: x + y),
         ("i32_sub", lambda x, y: x - y),
@@ -590,7 +690,15 @@ def _generate_compositional_curriculum(rng: random.Random) -> list[dict[str, Any
         ("i32_or", lambda x, y: x | y),
         ("i32_xor", lambda x, y: x ^ y),
     ]:
-        add_item("i32_core", ["i32", "i32"], "i32", [], False, ["local_get_0", "local_get_1", op_name, "return"], fn)
+        add_item(
+            "i32_core",
+            ["i32", "i32"],
+            "i32",
+            [],
+            False,
+            ["local_get_0", "local_get_1", op_name, "return"],
+            fn,
+        )
 
     for op_name, fn in [
         ("i64_add", lambda x, y: x + y),
@@ -600,42 +708,185 @@ def _generate_compositional_curriculum(rng: random.Random) -> list[dict[str, Any
         ("i64_or", lambda x, y: x | y),
         ("i64_xor", lambda x, y: x ^ y),
     ]:
-        add_item("typed_i64", ["i64", "i64"], "i64", [], False, ["local_get_0", "local_get_1", op_name, "return"], fn)
+        add_item(
+            "typed_i64",
+            ["i64", "i64"],
+            "i64",
+            [],
+            False,
+            ["local_get_0", "local_get_1", op_name, "return"],
+            fn,
+        )
         add_item(
             "typed_i64",
             ["i32", "i32"],
             "i64",
             [],
             False,
-            ["local_get_0", "i64_extend_i32_s", "local_get_1", "i64_extend_i32_s", op_name, "return"],
+            [
+                "local_get_0",
+                "i64_extend_i32_s",
+                "local_get_1",
+                "i64_extend_i32_s",
+                op_name,
+                "return",
+            ],
             fn,
         )
     for c in (0, 1):
-        add_item("typed_i64", ["i64"], "i64", [], False, ["local_get_0", f"i64_const_{c}", "i64_add", "return"], lambda x, k=c: int(x) + k)
-        add_item("typed_i64", ["i64"], "i64", [], False, ["local_get_0", f"i64_const_{c}", "i64_and", "return"], lambda x, k=c: int(x) & k)
-    add_item("typed_i64", ["i64"], "i64", [], False, ["local_get_0", "local_get_0", "i64_add", "return"], lambda x: int(x) * 2)
-    add_item("typed_i64", ["i64"], "i64", [], False, ["local_get_0", "local_get_0", "i64_mul", "return"], lambda x: int(x) * int(x))
+        add_item(
+            "typed_i64",
+            ["i64"],
+            "i64",
+            [],
+            False,
+            ["local_get_0", f"i64_const_{c}", "i64_add", "return"],
+            lambda x, k=c: int(x) + k,
+        )
+        add_item(
+            "typed_i64",
+            ["i64"],
+            "i64",
+            [],
+            False,
+            ["local_get_0", f"i64_const_{c}", "i64_and", "return"],
+            lambda x, k=c: int(x) & k,
+        )
+    add_item(
+        "typed_i64",
+        ["i64"],
+        "i64",
+        [],
+        False,
+        ["local_get_0", "local_get_0", "i64_add", "return"],
+        lambda x: int(x) * 2,
+    )
+    add_item(
+        "typed_i64",
+        ["i64"],
+        "i64",
+        [],
+        False,
+        ["local_get_0", "local_get_0", "i64_mul", "return"],
+        lambda x: int(x) * int(x),
+    )
 
-    add_item("typed_f32", ["f32"], "f32", [], False, ["local_get_0", "f32_abs", "return"], lambda x: abs(float(x)))
-    add_item("typed_f32", ["f32"], "f32", [], False, ["local_get_0", "f32_neg", "return"], lambda x: -float(x))
-    add_item("typed_f32", ["f32"], "f32", [], False, ["local_get_0", "f32_const_1", "f32_add", "return"], lambda x: float(x) + 1.0)
-    add_item("typed_f32", ["f32"], "f32", [], False, ["local_get_0", "f32_const_1", "f32_sub", "return"], lambda x: float(x) - 1.0)
-    add_item("typed_f32", ["f32"], "f32", [], False, ["local_get_0", "local_get_0", "f32_add", "return"], lambda x: float(x) * 2.0)
-    add_item("typed_f32", ["f32"], "f32", [], False, ["local_get_0", "local_get_0", "f32_mul", "return"], lambda x: float(x) * float(x))
+    add_item(
+        "typed_f32",
+        ["f32"],
+        "f32",
+        [],
+        False,
+        ["local_get_0", "f32_abs", "return"],
+        lambda x: abs(float(x)),
+    )
+    add_item(
+        "typed_f32",
+        ["f32"],
+        "f32",
+        [],
+        False,
+        ["local_get_0", "f32_neg", "return"],
+        lambda x: -float(x),
+    )
+    add_item(
+        "typed_f32",
+        ["f32"],
+        "f32",
+        [],
+        False,
+        ["local_get_0", "f32_const_1", "f32_add", "return"],
+        lambda x: float(x) + 1.0,
+    )
+    add_item(
+        "typed_f32",
+        ["f32"],
+        "f32",
+        [],
+        False,
+        ["local_get_0", "f32_const_1", "f32_sub", "return"],
+        lambda x: float(x) - 1.0,
+    )
+    add_item(
+        "typed_f32",
+        ["f32"],
+        "f32",
+        [],
+        False,
+        ["local_get_0", "local_get_0", "f32_add", "return"],
+        lambda x: float(x) * 2.0,
+    )
+    add_item(
+        "typed_f32",
+        ["f32"],
+        "f32",
+        [],
+        False,
+        ["local_get_0", "local_get_0", "f32_mul", "return"],
+        lambda x: float(x) * float(x),
+    )
     for op_name, fn in [
         ("f32_add", lambda x, y: float(x) + float(y)),
         ("f32_sub", lambda x, y: float(x) - float(y)),
         ("f32_mul", lambda x, y: float(x) * float(y)),
     ]:
-        add_item("typed_f32", ["f32", "f32"], "f32", [], False, ["local_get_0", "local_get_1", op_name, "return"], fn)
+        add_item(
+            "typed_f32",
+            ["f32", "f32"],
+            "f32",
+            [],
+            False,
+            ["local_get_0", "local_get_1", op_name, "return"],
+            fn,
+        )
 
     # Clean memory_i32 and loop_i32 curriculum
     mem_words = [10, 20, 30, 40, 50, 60]
-    add_item("memory_i32", ["i32"], "i32", [], True, ["local_get_0", "i32_load_4", "return"], lambda a: mem_words[(a // 4) + 1])
-    add_item("memory_i32", ["i32"], "i32", [], True, ["local_get_0", "i32_load_12", "return"], lambda a: mem_words[(a // 4) + 3])
-    add_item("memory_i32", ["i32"], "i32", [], True, ["local_get_0", "i32_load_0", "i32_const_2", "i32_add", "return"], lambda a: mem_words[a // 4] + 2)
-    add_item("memory_i32", ["i32"], "i32", [], True, ["local_get_0", "i32_load_0", "local_get_0", "i32_load_8", "i32_add", "return"], lambda a: mem_words[a // 4] + mem_words[(a // 4) + 2])
-    add_item("memory_i32", ["i32", "i32"], "i32", [], True, ["local_get_0", "i32_load_4", "local_get_1", "i32_add", "return"], lambda a, b: mem_words[(a // 4) + 1] + int(b))
+    add_item(
+        "memory_i32",
+        ["i32"],
+        "i32",
+        [],
+        True,
+        ["local_get_0", "i32_load_4", "return"],
+        lambda a: mem_words[(a // 4) + 1],
+    )
+    add_item(
+        "memory_i32",
+        ["i32"],
+        "i32",
+        [],
+        True,
+        ["local_get_0", "i32_load_12", "return"],
+        lambda a: mem_words[(a // 4) + 3],
+    )
+    add_item(
+        "memory_i32",
+        ["i32"],
+        "i32",
+        [],
+        True,
+        ["local_get_0", "i32_load_0", "i32_const_2", "i32_add", "return"],
+        lambda a: mem_words[a // 4] + 2,
+    )
+    add_item(
+        "memory_i32",
+        ["i32"],
+        "i32",
+        [],
+        True,
+        ["local_get_0", "i32_load_0", "local_get_0", "i32_load_8", "i32_add", "return"],
+        lambda a: mem_words[a // 4] + mem_words[(a // 4) + 2],
+    )
+    add_item(
+        "memory_i32",
+        ["i32", "i32"],
+        "i32",
+        [],
+        True,
+        ["local_get_0", "i32_load_4", "local_get_1", "i32_add", "return"],
+        lambda a, b: mem_words[(a // 4) + 1] + int(b),
+    )
     for steps in (1, 2, 4, 8):
         for delta in (1, 2, 4, 8):
             add_item(
@@ -645,11 +896,24 @@ def _generate_compositional_curriculum(rng: random.Random) -> list[dict[str, Any
                 ["i32"],
                 False,
                 [
-                    f"i32_const_{steps}", "local_set_1", "loop_void",
-                    "local_get_0", f"i32_const_{delta}", "i32_add", "local_set_0",
-                    "local_get_1", "i32_const_1", "i32_sub", "local_set_1",
-                    "local_get_1", "i32_const_0", "i32_gt_s", "br_if_0", "end",
-                    "local_get_0", "return",
+                    f"i32_const_{steps}",
+                    "local_set_1",
+                    "loop_void",
+                    "local_get_0",
+                    f"i32_const_{delta}",
+                    "i32_add",
+                    "local_set_0",
+                    "local_get_1",
+                    "i32_const_1",
+                    "i32_sub",
+                    "local_set_1",
+                    "local_get_1",
+                    "i32_const_0",
+                    "i32_gt_s",
+                    "br_if_0",
+                    "end",
+                    "local_get_0",
+                    "return",
                 ],
                 lambda x, s=steps, d=delta: int(x) + s * d,
             )
@@ -789,11 +1053,21 @@ def _load_training_rows(
             has_mem = bool(k.get("has_memory"))
             has_locs = bool(mod["func"].get("locals")) or bool(k.get("has_locals"))
             feats, mask = encode_typed_pairs_v2_np(
-                len(k["param_types"]), k["result_type"], cases_k, has_memory=has_mem, has_locals=has_locs
+                len(k["param_types"]),
+                k["result_type"],
+                cases_k,
+                has_memory=has_mem,
+                has_locals=has_locs,
             )
             for _ in range(4):
                 pr = verbalize_program(
-                    cat, toks_k, list(k["param_types"]), str(k["result_type"]), has_mem, rng, hint_name=name
+                    cat,
+                    toks_k,
+                    list(k["param_types"]),
+                    str(k["result_type"]),
+                    has_mem,
+                    rng,
+                    hint_name=name,
                 )
                 by_cat[cat].append(
                     {
@@ -824,9 +1098,15 @@ def _load_training_rows(
             continue
         has_mem = cur["memory_pages"] is not None
         feats, mask = encode_typed_pairs_v2_np(
-            len(cur["param_types"]), cur["result_type"], cur["cases"], has_memory=has_mem, has_locals=bool(cur["locals"])
+            len(cur["param_types"]),
+            cur["result_type"],
+            cur["cases"],
+            has_memory=has_mem,
+            has_locals=bool(cur["locals"]),
         )
-        pr = verbalize_program(cat, cur["tok_names"], cur["param_types"], cur["result_type"], has_mem, rng)
+        pr = verbalize_program(
+            cat, cur["tok_names"], cur["param_types"], cur["result_type"], has_mem, rng
+        )
         if pr.strip().lower() in excl_prompts:
             continue
         by_cat[cat].append(
@@ -873,22 +1153,21 @@ def emit_parity_fixture(bridge: PromptLatentBridgeMLX, out_path: Path) -> None:
                     "predicted_sig_id": pred_sid,
                     "sig_logits": sl,
                     "z_whole": [round(float(v), 7) for v in z_whole[0].tolist()],
-                    "parts": [
-                        [round(float(v), 7) for v in row] for row in parts[0].tolist()
-                    ],
+                    "parts": [[round(float(v), 7) for v in row] for row in parts[0].tolist()],
                 }
             )
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(
-        json.dumps({"schema_version": 1, "arch": BRIDGE_ARCH, "samples": samples}, indent=2)
-        + "\n",
+        json.dumps({"schema_version": 1, "arch": BRIDGE_ARCH, "samples": samples}, indent=2) + "\n",
         encoding="utf-8",
     )
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Train nl_latent_bridge_v1 on MLX.")
-    parser.add_argument("--corpus-dir", type=Path, default=ROOT / "mlx" / "data" / "typed_corpus_v5")
+    parser.add_argument(
+        "--corpus-dir", type=Path, default=ROOT / "mlx" / "data" / "typed_corpus_v5"
+    )
     parser.add_argument(
         "--enc", type=Path, default=ROOT / "models" / "typed_spec_encoder_v1.safetensors"
     )
@@ -982,7 +1261,9 @@ def main() -> None:
         # 4. Teacher-forced frozen TypedProgramTransformer CE (guarantees decoded tokens match)
         b_cur = byte_arr.shape[0]
         pmask = part_mask_fixed[:b_cur]
-        parts_pad = mx.concatenate([parts_nl, mx.zeros((b_cur, 8 - BRIDGE_NUM_PARTS, Z_DIM))], axis=1)
+        parts_pad = mx.concatenate(
+            [parts_nl, mx.zeros((b_cur, 8 - BRIDGE_NUM_PARTS, Z_DIM))], axis=1
+        )
         logits = dec.forward_logits(z_nl, sig_ids, inp_toks, parts=parts_pad, part_mask=pmask)
         valid = (tgt_toks != TYPED_PAD_ID).astype(mx.float32)
         ce = nn.losses.cross_entropy(

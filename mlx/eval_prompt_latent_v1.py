@@ -26,9 +26,7 @@ def main() -> None:
     parser.add_argument(
         "--suite", type=Path, default=ROOT / "benchmarks" / "prompt_latent_bench_v1" / "suite.json"
     )
-    parser.add_argument(
-        "--binary", type=Path, default=ROOT / "target" / "release" / "manifold"
-    )
+    parser.add_argument("--binary", type=Path, default=ROOT / "target" / "release" / "manifold")
     parser.add_argument(
         "--out",
         type=Path,
@@ -64,7 +62,9 @@ def main() -> None:
                 if valid_wasm and isinstance(mod, dict):
                     hidden_ok = _check_hidden_cases(client, mod, t["hidden_cases"])
                     got_ops = [str(i.get("op", "")) for i in mod.get("func", {}).get("body", [])]
-                    ref_ops = [str(i.get("op", "")) for i in t["ref_ir"].get("func", {}).get("body", [])]
+                    ref_ops = [
+                        str(i.get("op", "")) for i in t["ref_ir"].get("func", {}).get("body", [])
+                    ]
                     gset = set(got_ops)
                     rset = set(ref_ops)
                     op_jaccard = len(gset & rset) / max(len(gset | rset), 1)
@@ -191,16 +191,16 @@ def main() -> None:
     args.out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(
         f"PromptLatentBench v1 Zero-Shot (n={len(zs_outcomes)}): "
-        f"valid_wasm={zs_valid}/{len(zs_outcomes)} ({zs_valid/n_zs:.1%}), "
-        f"hidden_pass={zs_hidden}/{len(zs_outcomes)} ({zs_hidden/n_zs:.1%}), "
+        f"valid_wasm={zs_valid}/{len(zs_outcomes)} ({zs_valid / n_zs:.1%}), "
+        f"hidden_pass={zs_hidden}/{len(zs_outcomes)} ({zs_hidden / n_zs:.1%}), "
         f"op_jaccard={mean_jaccard}, exact_ir={zs_exact}/{len(zs_outcomes)}, "
         f"median_ms={report['zero_shot']['median_latency_ms']}"
     )
     print(f"  per_category={per_cat}")
     print(
         f"Ambiguous-IO Disambiguation (n={len(disambig_outcomes)}): "
-        f"IO-only={io_only_hits}/{len(disambig_outcomes)} ({io_only_hits/n_dis:.1%}) -> "
-        f"Prompt+IO={hyb_hits}/{len(disambig_outcomes)} ({hyb_hits/n_dis:.1%})"
+        f"IO-only={io_only_hits}/{len(disambig_outcomes)} ({io_only_hits / n_dis:.1%}) -> "
+        f"Prompt+IO={hyb_hits}/{len(disambig_outcomes)} ({hyb_hits / n_dis:.1%})"
     )
 
 

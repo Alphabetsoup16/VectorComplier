@@ -272,9 +272,7 @@ def encode_typed_pairs_v2_np(
         words = _memory_words_from_hex(str(mem_hex))
         for w, wb in enumerate(words):
             xi = struct.unpack("<i", wb)[0]
-            feats[idx, 48 + w] = (
-                math.copysign(math.log1p(abs(xi)), xi) / 25.0 if xi != 0 else 0.0
-            )
+            feats[idx, 48 + w] = math.copysign(math.log1p(abs(xi)), xi) / 25.0 if xi != 0 else 0.0
             ff = struct.unpack("<f", wb)[0]
             feats[idx, 52 + w] = (
                 math.copysign(math.log1p(abs(ff)), ff) / 25.0
@@ -521,12 +519,13 @@ class TypedProgramTransformerCaftV2(nn.Module):
             parts = mx.zeros((b, p_max, z.shape[1]), dtype=mx.float32)
         if part_mask is None:
             part_mask = mx.zeros((b, p_max), dtype=mx.float32)
-        p_tok = self.part_ln(self.part_proj(parts)) + self.pos_emb(mx.arange(1, 1 + p_max))[
-            None, :, :
-        ]
-        t_tok = self.tok_emb(input_tokens) + self.pos_emb(
-            mx.arange(1 + p_max, 1 + p_max + t_len)
-        )[None, :, :]
+        p_tok = (
+            self.part_ln(self.part_proj(parts)) + self.pos_emb(mx.arange(1, 1 + p_max))[None, :, :]
+        )
+        t_tok = (
+            self.tok_emb(input_tokens)
+            + self.pos_emb(mx.arange(1 + p_max, 1 + p_max + t_len))[None, :, :]
+        )
         x = mx.concatenate([z_tok, p_tok, t_tok], axis=1)
         total_len = 1 + p_max + t_len
         causal = mx.triu(mx.full((total_len, total_len), -1e9, dtype=mx.float32), k=1)[
@@ -1049,14 +1048,19 @@ def _collect_rlvr_winners(
 
 def load_typed_models(
     enc_path: Path, dec_path: Path
-) -> tuple[TypedSpecEncoder | TypedSpecEncoderCaftV2, TypedProgramTransformerV2 | TypedProgramTransformerCaftV2]:
+) -> tuple[
+    TypedSpecEncoder | TypedSpecEncoderCaftV2,
+    TypedProgramTransformerV2 | TypedProgramTransformerCaftV2,
+]:
     enc_w = mx.load(str(enc_path))
     dec_w = mx.load(str(dec_path))
     enc: TypedSpecEncoder | TypedSpecEncoderCaftV2 = (
         TypedSpecEncoderCaftV2() if "sub_fc.weight" in enc_w else TypedSpecEncoder()
     )
     dec: TypedProgramTransformerV2 | TypedProgramTransformerCaftV2 = (
-        TypedProgramTransformerCaftV2() if "part_proj.weight" in dec_w else TypedProgramTransformerV2()
+        TypedProgramTransformerCaftV2()
+        if "part_proj.weight" in dec_w
+        else TypedProgramTransformerV2()
     )
     enc.load_weights([(k, v.astype(mx.float32)) for k, v in enc_w.items()])
     dec.load_weights([(k, v.astype(mx.float32)) for k, v in dec_w.items()])
@@ -1073,7 +1077,11 @@ def emit_parity_fixture(
     is_caft = isinstance(enc, TypedSpecEncoderCaftV2) and isinstance(
         dec, TypedProgramTransformerCaftV2
     )
-    feat_fn = encode_typed_pairs_v2_np if isinstance(enc, TypedSpecEncoderCaftV2) else encode_typed_pairs_np
+    feat_fn = (
+        encode_typed_pairs_v2_np
+        if isinstance(enc, TypedSpecEncoderCaftV2)
+        else encode_typed_pairs_np
+    )
     prev_dev = mx.default_device()
     mx.set_default_device(mx.cpu)
     try:
@@ -1195,8 +1203,7 @@ def emit_parity_fixture(
                 mx.eval(z_vec, parts_all, lg)
                 n_act = min(len(cases), MAX_TYPED_PREFIX_PARTS)
                 parts_out = [
-                    [round(float(v), 7) for v in row]
-                    for row in parts_all[0, :n_act].tolist()
+                    [round(float(v), 7) for v in row] for row in parts_all[0, :n_act].tolist()
                 ]
             else:
                 z_vec = enc(
@@ -1458,7 +1465,9 @@ def main() -> None:
                     )
                 else:
                     z_ref = mx.stop_gradient(ref_compiler.encoder(fb, mb, sb))
-                    ref_logits = mx.stop_gradient(ref_compiler.decoder.forward_logits(z_ref, sb, ib))
+                    ref_logits = mx.stop_gradient(
+                        ref_compiler.decoder.forward_logits(z_ref, sb, ib)
+                    )
                 log_p_ref = ref_logits - mx.logsumexp(ref_logits, axis=-1, keepdims=True)
                 p_ref = mx.exp(log_p_ref)
                 kl_tok = mx.sum(p_ref * (log_p_ref - log_p_new), axis=-1)

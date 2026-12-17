@@ -275,7 +275,10 @@ def build_suite(
 
 def load_typed_pair(
     enc_path: Path, dec_path: Path
-) -> tuple[TypedSpecEncoder | TypedSpecEncoderCaftV2, TypedProgramTransformerV2 | TypedProgramTransformerCaftV2]:
+) -> tuple[
+    TypedSpecEncoder | TypedSpecEncoderCaftV2,
+    TypedProgramTransformerV2 | TypedProgramTransformerCaftV2,
+]:
     return load_typed_models(enc_path, dec_path)
 
 
@@ -293,7 +296,9 @@ def eval_teacher_forced_tokens(
         dec, TypedProgramTransformerCaftV2
     )
     feat_fn = (
-        encode_typed_pairs_v2_np if isinstance(enc, TypedSpecEncoderCaftV2) else encode_typed_pairs_np
+        encode_typed_pairs_v2_np
+        if isinstance(enc, TypedSpecEncoderCaftV2)
+        else encode_typed_pairs_np
     )
     feats_list = []
     masks_list = []

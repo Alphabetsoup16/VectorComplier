@@ -44,7 +44,9 @@ def _extract_python_code(text: str) -> str | None:
 def _eval_raw_arm(task: dict[str, Any], model: str, splash_key: str) -> dict[str, Any]:
     mem_note = ""
     if task.get("memory_pages"):
-        mem_note = " Signature: `def solve(addr: int, mem: bytes) -> int` reading little-endian i32."
+        mem_note = (
+            " Signature: `def solve(addr: int, mem: bytes) -> int` reading little-endian i32."
+        )
     else:
         sig_desc = "positional arguments from public/hidden cases"
         mem_note = f" Signature: `def solve(...)` taking {sig_desc}."
@@ -359,8 +361,8 @@ def main() -> None:
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(serialized, encoding="utf-8")
     print(
-        f"AgentBench v5: raw={raw_ok}/{len(outcomes)} ({raw_ok/n:.1%}), "
-        f"manifold={man_ok}/{len(outcomes)} ({man_ok/n:.1%}), z3_proven={man_z3}"
+        f"AgentBench v5: raw={raw_ok}/{len(outcomes)} ({raw_ok / n:.1%}), "
+        f"manifold={man_ok}/{len(outcomes)} ({man_ok / n:.1%}), z3_proven={man_z3}"
     )
 
 
