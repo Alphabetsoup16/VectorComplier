@@ -78,24 +78,33 @@ fn manifold_synth_proves_z3_equivalence_with_non_table_constants() {
 }
 
 #[test]
-fn v2_checkpoints_load_and_decode_valid_modules() {
-    let dec_path = repo_root().join("models/decoder_v2.safetensors");
-    let enc_path = repo_root().join("models/spec_encoder_v2.safetensors");
+fn v1_active_f16_checkpoints_load_and_decode_valid_modules() {
+    let dec_path = repo_root().join("models/decoder_v6_caft.safetensors");
+    let enc_path = repo_root().join("models/spec_encoder_caft_v2.safetensors");
     assert!(dec_path.is_file(), "missing {}", dec_path.display());
     assert!(enc_path.is_file(), "missing {}", enc_path.display());
 
-    let enc = vc_bridge::SafetensorsSpecEncoder::from_file(&enc_path).expect("load encoder v2");
-    let dec = vc_bridge::SafetensorsLatentDecoder::from_file(&dec_path).expect("load decoder v2");
+    let enc =
+        vc_bridge::SafetensorsSpecEncoder::from_file(&enc_path).expect("load spec_encoder_caft_v2");
+    let dec =
+        vc_bridge::SafetensorsLatentDecoder::from_file(&dec_path).expect("load decoder_v6_caft");
+    assert_eq!(dec.config().max_seq_len, 24);
     let cases: &[(&[i32], i32)] = &[(&[1, 2], 3), (&[40, 2], 42), (&[-1, 1], 0)];
-    let z = enc.encode_cases(2, cases).expect("encode cases");
-    let module = vc_bridge::LatentDecoder::decode_z(&dec, &z).expect("decode valid module");
-    vc_ir::validate_module(&module).expect("v2 decoded module validates");
+    let enc_parts = enc
+        .encode_cases_with_parts(2, cases)
+        .expect("encode cases with parts");
+    let part_slices: Vec<&[f32]> = enc_parts.parts.iter().map(Vec::as_slice).collect();
+    let toks = dec
+        .decode_tokens_with_parts(&enc_parts.z_whole, &part_slices, 2)
+        .expect("decode tokens with parts");
+    let module = vc_ir::tokens::decode_tokens(&toks, 2, "run").expect("decode valid module");
+    vc_ir::validate_module(&module).expect("v6_caft decoded module validates");
     let particles = dec
-        .decode_tokens_smc(&z, 2, 4, 0.8, 42)
+        .decode_tokens_smc(&enc_parts.z_whole, 2, 4, 0.8, 42)
         .expect("smc decode particles");
     assert_ne!(particles.len(), 0);
-    for (toks, _) in &particles {
-        let m = vc_ir::tokens::decode_tokens(toks, 2, "run").expect("decode smc particle");
+    for (ptoks, _) in &particles {
+        let m = vc_ir::tokens::decode_tokens(ptoks, 2, "run").expect("decode smc particle");
         vc_ir::validate_module(&m).expect("smc particle validates");
     }
 }
@@ -141,30 +150,6 @@ fn manifold_synth_init_z_optimizes_z_and_proves_equivalence() {
             .len(),
         256
     );
-}
-
-#[test]
-fn v3_checkpoints_load_and_decode_valid_modules() {
-    let dec_path = repo_root().join("models/decoder_v3.safetensors");
-    let enc_path = repo_root().join("models/spec_encoder_v3.safetensors");
-    assert!(dec_path.is_file(), "missing {}", dec_path.display());
-    assert!(enc_path.is_file(), "missing {}", enc_path.display());
-
-    let enc = vc_bridge::SafetensorsSpecEncoder::from_file(&enc_path).expect("load encoder v3");
-    let dec = vc_bridge::SafetensorsLatentDecoder::from_file(&dec_path).expect("load decoder v3");
-    assert_eq!(dec.config().max_seq_len, 24);
-    let cases: &[(&[i32], i32)] = &[(&[1, 2], 3), (&[40, 2], 42), (&[-1, 1], 0)];
-    let z = enc.encode_cases(2, cases).expect("encode cases");
-    let module = vc_bridge::LatentDecoder::decode_z(&dec, &z).expect("decode valid module");
-    vc_ir::validate_module(&module).expect("v3 decoded module validates");
-    let particles = dec
-        .decode_tokens_smc(&z, 2, 4, 0.8, 42)
-        .expect("smc decode particles");
-    assert_ne!(particles.len(), 0);
-    for (toks, _) in &particles {
-        let m = vc_ir::tokens::decode_tokens(toks, 2, "run").expect("decode smc particle");
-        vc_ir::validate_module(&m).expect("smc particle validates");
-    }
 }
 
 #[test]

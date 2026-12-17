@@ -798,10 +798,13 @@ pub fn parse_token_shorthand(s: &str, num_params: usize) -> Result<Module, Token
             "i32_or" | "or" | "|" => Instr::I32Or,
             "i32_shl" | "shl" | "<<" => Instr::I32Shl,
             "i32_shr_s" | "shr_s" | "shr" | ">>" => Instr::I32ShrS,
+            "i32_shr_u" | "shr_u" | ">>>" => Instr::I32ShrU,
             "i32_eq" | "eq" | "==" => Instr::I32Eq,
             "i32_eqz" | "eqz" | "!" => Instr::I32Eqz,
             "i32_lt_s" | "lt_s" | "lt" | "<" => Instr::I32LtS,
+            "i32_lt_u" | "lt_u" => Instr::I32LtU,
             "i32_gt_s" | "gt_s" | "gt" | ">" => Instr::I32GtS,
+            "i32_gt_u" | "gt_u" => Instr::I32GtU,
             "select" | "sel" => Instr::Select,
             "drop" => Instr::Drop,
             _ => {
@@ -1165,5 +1168,16 @@ mod tests {
             parse_token_shorthand("arg0 nope ret", 1),
             Err(TokenError::UnknownShorthandToken(_))
         ));
+
+        let rotl = parse_token_shorthand("arg0 arg1 shl arg0 0 arg1 sub shr_u or ret", 2)
+            .expect("rotl32 shorthand");
+        assert!(rotl.func.body.contains(&Instr::I32ShrU));
+
+        let ucmp = parse_token_shorthand("arg0 arg1 lt_u arg0 arg1 gt_u i32_add ret", 2)
+            .expect("unsigned cmp shorthand");
+        assert!(ucmp.func.body.contains(&Instr::I32LtU));
+        assert!(ucmp.func.body.contains(&Instr::I32GtU));
+        let ucmp_sym = parse_token_shorthand("arg0 arg1 >>> ret", 2).expect("shift right unsigned");
+        assert!(ucmp_sym.func.body.contains(&Instr::I32ShrU));
     }
 }

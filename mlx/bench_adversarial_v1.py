@@ -98,8 +98,27 @@ def _eval_raw_task(task: dict[str, Any], model: str, splash_key: str) -> dict[st
                 },
                 {"role": "user", "content": task["raw_prompt"]},
             ],
-            max_tokens=1536,
+            max_tokens=2048,
+            reasoning_effort="low",
+            presence_penalty=0.4,
         )
+        if resp["choices"][0].get("finish_reason") == "length" and not (
+            resp["choices"][0]["message"].get("content") or ""
+        ):
+            resp = _chat(
+                model,
+                splash_key,
+                [
+                    {
+                        "role": "system",
+                        "content": "You are a systems engineer. Output ONLY a valid Python function `solve`, no prose.",
+                    },
+                    {"role": "user", "content": task["raw_prompt"]},
+                ],
+                max_tokens=2048,
+                reasoning_effort="low",
+                presence_penalty=0.8,
+            )
         dt = time.perf_counter() - t0
         toks = int(resp.get("usage", {}).get("completion_tokens", 0))
         content = str(resp["choices"][0]["message"]["content"] or "")
@@ -154,10 +173,13 @@ _OP_TO_SHORTHAND = {
     "i32_or": "or",
     "i32_shl": "shl",
     "i32_shr_s": "shr_s",
+    "i32_shr_u": "shr_u",
     "i32_eq": "eq",
     "i32_eqz": "eqz",
     "i32_lt_s": "lt_s",
+    "i32_lt_u": "lt_u",
     "i32_gt_s": "gt_s",
+    "i32_gt_u": "gt_u",
     "select": "select",
     "drop": "drop",
     "return": "ret",
@@ -346,15 +368,45 @@ def _eval_manifold_task(
     z3_proven = False
     compact_used = False
     error_msg: str | None = None
+    last_tool_err: str | None = None
 
     for turn in range(6):
         tc = "required" if turn == 0 else "auto"
         try:
-            resp = _chat(model, splash_key, messages, tools=tools, tool_choice=tc, max_tokens=1536)
+            resp = _chat(
+                model,
+                splash_key,
+                messages,
+                tools=tools,
+                tool_choice=tc,
+                max_tokens=2048,
+                reasoning_effort="low",
+                presence_penalty=0.4,
+            )
+            if resp["choices"][0].get("finish_reason") == "length" and not resp["choices"][0][
+                "message"
+            ].get("tool_calls"):
+                resp = _chat(
+                    model,
+                    splash_key,
+                    messages,
+                    tools=tools,
+                    tool_choice=tc,
+                    max_tokens=2048,
+                    reasoning_effort="low",
+                    presence_penalty=0.8,
+                )
         except Exception as exc:
             if tc == "required" and "400" in str(exc):
                 resp = _chat(
-                    model, splash_key, messages, tools=tools, tool_choice="auto", max_tokens=1536
+                    model,
+                    splash_key,
+                    messages,
+                    tools=tools,
+                    tool_choice="auto",
+                    max_tokens=2048,
+                    reasoning_effort="low",
+                    presence_penalty=0.4,
                 )
             else:
                 error_msg = str(exc)
@@ -387,13 +439,15 @@ def _eval_manifold_task(
                     compact_used = True
                 if res.get("formal_equivalent") is True or res.get("all_stages_z3_proven") is True:
                     z3_proven = True
+            elif res.get("error"):
+                last_tool_err = str(res["error"])
             messages.append(
                 {"role": "tool", "tool_call_id": call["id"], "content": json.dumps(res)}
             )
 
     wasm_ok, rcpt_ok, verr = _verify_wasm_and_receipt(task, mc, wasm_path, receipt_path, key_path)
     if verr is not None and error_msg is None:
-        error_msg = verr
+        error_msg = f"{verr} (last tool error: {last_tool_err})" if last_tool_err else verr
     dt = time.perf_counter() - t0
     passed = error_msg is None and wasm_ok and z3_proven and rcpt_ok
     out: dict[str, Any] = {
@@ -417,7 +471,12 @@ def main() -> None:
     parser.add_argument(
         "--shorthand",
         action="store_true",
-        help="Use compact token shorthand IR (`candidate_tokens`/`ir_tokens`) and write adversarial_v2_results.json",
+        help="Use compact token shorthand IR (`candidate_tokens`/`ir_tokens`)",
+    )
+    parser.add_argument(
+        "--out",
+        default=None,
+        help="Optional explicit output JSON path (defaults to adversarial_v2/v1_results.json)",
     )
     args_cli = parser.parse_args()
     shorthand = bool(args_cli.shorthand)
@@ -425,8 +484,13 @@ def main() -> None:
     suite = json.loads(
         (ROOT / "benchmarks" / "adversarial" / "adversarial_v1.json").read_text(encoding="utf-8")
     )
-    out_name = "adversarial_v2_results.json" if shorthand else "adversarial_v1_results.json"
-    out_path = ROOT / "benchmarks" / "results" / out_name
+    if args_cli.out:
+        out_path = Path(args_cli.out)
+        if not out_path.is_absolute():
+            out_path = ROOT / out_path
+    else:
+        out_name = "adversarial_v2_results.json" if shorthand else "adversarial_v1_results.json"
+        out_path = ROOT / "benchmarks" / "results" / out_name
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     print(

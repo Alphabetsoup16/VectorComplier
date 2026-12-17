@@ -76,6 +76,7 @@ def _chat(
     max_tokens: int = 1024,
     reasoning_effort: str = "medium",
     tool_choice: str = "auto",
+    presence_penalty: float | None = None,
 ) -> dict[str, Any]:
     body: dict[str, Any] = {
         "model": model,
@@ -84,6 +85,8 @@ def _chat(
         "max_tokens": max_tokens,
         "messages": messages,
     }
+    if presence_penalty is not None:
+        body["presence_penalty"] = presence_penalty
     if tools:
         body["tools"] = tools
         body["tool_choice"] = tool_choice

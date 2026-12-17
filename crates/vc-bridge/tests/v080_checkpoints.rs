@@ -36,9 +36,9 @@ fn loads_and_evaluates_v080_recap_checkpoints() {
     let ev = critic.expected_value(&z, &z_cond).expect("expected_value");
     assert!(ev.is_finite() && (0.0..=1.0).contains(&ev), "ev = {ev}");
 
-    let flow_path = root.join("models/latent_flow_v2.safetensors");
+    let flow_path = root.join("models/latent_flow_v1.safetensors");
     let flow =
-        SafetensorsLatentFlow::load_file(&flow_path).expect("load latent_flow_v2.safetensors");
+        SafetensorsLatentFlow::load_file(&flow_path).expect("load latent_flow_v1.safetensors");
     let proposals = flow
         .sample_latents(&z_cond, 4, 4, 42)
         .expect("sample_latents");
@@ -48,17 +48,18 @@ fn loads_and_evaluates_v080_recap_checkpoints() {
         assert!(p.iter().all(|v| v.is_finite()));
     }
 
-    let dec_path = root.join("models/decoder_v5.safetensors");
-    let dec = SafetensorsLatentDecoder::from_file(&dec_path).expect("load decoder_v5.safetensors");
+    let dec_path = root.join("models/decoder_v6_caft.safetensors");
+    let dec =
+        SafetensorsLatentDecoder::from_file(&dec_path).expect("load decoder_v6_caft.safetensors");
     let module = dec
         .decode_z_with_params(&z, 2)
         .expect("decode_z_with_params");
-    vc_ir::validate_module(&module).expect("decoded v5 module validates");
+    vc_ir::validate_module(&module).expect("decoded v6_caft module validates");
 
     let smc = dec.decode_z_smc(&z, 2, 4, 1.0, 7).expect("decode_z_smc");
     assert_ne!(smc.len(), 0);
     for (m, w) in smc {
         assert!(w.is_finite() && w > 0.0);
-        vc_ir::validate_module(&m).expect("every v5 SMC particle validates");
+        vc_ir::validate_module(&m).expect("every v6_caft SMC particle validates");
     }
 }

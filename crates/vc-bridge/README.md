@@ -25,7 +25,7 @@ cargo run --locked -p vc-cli -- decode-z \
   -z benchmarks/fixtures/z_add.json \
   -o /tmp/out.vcir \
   --decoder safetensors \
-  --weights models/decoder_v1.safetensors \
+  --weights models/decoder_v6_caft.safetensors \
   --params 2
 ```
 

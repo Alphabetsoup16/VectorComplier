@@ -775,4 +775,93 @@ mod tests {
         assert_eq!(out.e2e_passed, 3);
         assert!(out.all_stages_z3_proven);
     }
+
+    #[test]
+    fn composes_four_stage_wrapping_dag_without_spurious_fixed_point() {
+        let stages = vec![
+            DagStageSpec {
+                name: "s0_clear_lsb".into(),
+                params: vec![ValType::I32],
+                result: ValType::I32,
+                io: Some("0->0; 1->0; 6->4; 12->8; -2147483648->0".into()),
+                cases: None,
+                ir: None,
+                ref_ir: None,
+                depends_on: vec![],
+                effect: SideEffectClass::Pure,
+            },
+            DagStageSpec {
+                name: "s1_affine7_m13".into(),
+                params: vec![ValType::I32],
+                result: ValType::I32,
+                io: Some("0->-13; 4->15; 8->43; -2->-27".into()),
+                cases: None,
+                ir: None,
+                ref_ir: None,
+                depends_on: vec!["s0_clear_lsb".into()],
+                effect: SideEffectClass::Pure,
+            },
+            DagStageSpec {
+                name: "s2_bitnot".into(),
+                params: vec![ValType::I32],
+                result: ValType::I32,
+                io: Some("-13->12; 15->-16; 43->-44; -27->26".into()),
+                cases: None,
+                ir: None,
+                ref_ir: None,
+                depends_on: vec!["s1_affine7_m13".into()],
+                effect: SideEffectClass::Pure,
+            },
+            DagStageSpec {
+                name: "s3_inc1".into(),
+                params: vec![ValType::I32],
+                result: ValType::I32,
+                io: Some("12->13; -16->-15; -44->-43; 2147483647->-2147483648".into()),
+                cases: None,
+                ir: None,
+                ref_ir: None,
+                depends_on: vec!["s2_bitnot".into()],
+                effect: SideEffectClass::Pure,
+            },
+        ];
+        let spec = DagComposeSpec {
+            export_name: "run".into(),
+            memory_pages: None,
+            stages,
+            root_body: None,
+            root_params: None,
+            root_result: None,
+            end_to_end_cases: vec![
+                (vec![0], 13),
+                (vec![6], -15),
+                (vec![12], -43),
+                (vec![i32::MIN], 13),
+            ],
+        };
+        let out = compose_verified_dag(
+            &spec,
+            SolverBackend::Auto,
+            &[SideEffectClass::Pure],
+            100_000,
+        )
+        .expect("compose 4-stage wrapping dag");
+        assert_eq!(out.e2e_passed, 4);
+        let compiled = CompiledModule::new_with_policy(
+            &out.wasm,
+            WasmPolicy::default(),
+            CompileLimits::default(),
+        )
+        .expect("compile composed wasm");
+        let got_max = compiled
+            .invoke_i32_return(
+                "run",
+                &[i32::MAX],
+                Limits {
+                    fuel: 100_000,
+                    max_wall_ms: None,
+                },
+            )
+            .expect("invoke i32::MAX");
+        assert_eq!(got_max, -2_147_483_621);
+    }
 }

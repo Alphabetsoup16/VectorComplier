@@ -21,24 +21,11 @@ from .models import (
 )
 
 DEFAULT_MODEL_ROLES: dict[str, str] = {
-    "decoder_v1.safetensors": "legacy",
-    "decoder_v2.safetensors": "legacy",
-    "decoder_v3.safetensors": "default",
-    "decoder_v4.safetensors": "experimental",
-    "decoder_v5.safetensors": "experimental",
-    "decoder_v6_caft.safetensors": "experimental",
-    "exedec_v1.safetensors": "experimental",
+    "decoder_v6_caft.safetensors": "default",
     "latent_flow_v1.safetensors": "default",
-    "latent_flow_v2.safetensors": "experimental",
-    "neural_executor_v1.safetensors": "experimental",
-    "spec_encoder_caft_v1.safetensors": "experimental",
-    "spec_encoder_caft_v2.safetensors": "experimental",
-    "spec_encoder_v1.safetensors": "legacy",
-    "spec_encoder_v2.safetensors": "legacy",
-    "spec_encoder_v3.safetensors": "default",
-    "typed_decoder_v1.safetensors": "experimental",
-    "value_expert_caft_v1.safetensors": "experimental",
-    "value_expert_v1.safetensors": "legacy",
+    "spec_encoder_caft_v2.safetensors": "default",
+    "typed_decoder_v2.safetensors": "default",
+    "typed_spec_encoder_v1.safetensors": "default",
     "value_expert_v2.safetensors": "default",
 }
 

@@ -1,0 +1,216 @@
+{
+  "schema_version": 1,
+  "shorthand": true,
+  "model": "local/qwen4-nvfp4",
+  "tasks_total": 8,
+  "summary": {
+    "raw_qwen4": {
+      "passed": 4,
+      "pass_rate": 0.5,
+      "z3_proven": 0,
+      "total_completion_tokens": 1844,
+      "mean_latency_sec": 6.23
+    },
+    "qwen4_plus_manifold": {
+      "passed": 8,
+      "pass_rate": 1.0,
+      "z3_proven": 8,
+      "total_completion_tokens": 9287,
+      "mean_latency_sec": 8.1
+    }
+  },
+  "tasks": [
+    {
+      "id": "adv_01_i32_min_abs_diff",
+      "category": "i32_wrap",
+      "raw_qwen4": {
+        "ok": true,
+        "z3_proven": false,
+        "completion_tokens": 303,
+        "latency_sec": 1.69
+      },
+      "qwen4_plus_manifold": {
+        "id": "adv_01_i32_min_abs_diff",
+        "category": "i32_wrap",
+        "ok": true,
+        "z3_proven": true,
+        "compact_used": true,
+        "receipt_verified": null,
+        "tool_calls": [
+          "manifold_synth"
+        ],
+        "completion_tokens": 599,
+        "latency_sec": 5.18
+      }
+    },
+    {
+      "id": "adv_02_i32_avg_no_overflow",
+      "category": "i32_wrap",
+      "raw_qwen4": {
+        "ok": false,
+        "z3_proven": false,
+        "completion_tokens": 0,
+        "latency_sec": 24.75,
+        "error": "missing `solve` function"
+      },
+      "qwen4_plus_manifold": {
+        "id": "adv_02_i32_avg_no_overflow",
+        "category": "i32_wrap",
+        "ok": true,
+        "z3_proven": true,
+        "compact_used": true,
+        "receipt_verified": null,
+        "tool_calls": [
+          "manifold_synth"
+        ],
+        "completion_tokens": 575,
+        "latency_sec": 4.29
+      }
+    },
+    {
+      "id": "adv_03_i32_neg_min_wrap",
+      "category": "i32_wrap",
+      "raw_qwen4": {
+        "ok": true,
+        "z3_proven": false,
+        "completion_tokens": 205,
+        "latency_sec": 1.1
+      },
+      "qwen4_plus_manifold": {
+        "id": "adv_03_i32_neg_min_wrap",
+        "category": "i32_wrap",
+        "ok": true,
+        "z3_proven": true,
+        "compact_used": true,
+        "receipt_verified": null,
+        "tool_calls": [
+          "manifold_synth"
+        ],
+        "completion_tokens": 373,
+        "latency_sec": 2.85
+      }
+    },
+    {
+      "id": "adv_04_rotl32_masked",
+      "category": "i32_wrap",
+      "raw_qwen4": {
+        "ok": true,
+        "z3_proven": false,
+        "completion_tokens": 629,
+        "latency_sec": 3.32
+      },
+      "qwen4_plus_manifold": {
+        "id": "adv_04_rotl32_masked",
+        "category": "i32_wrap",
+        "ok": true,
+        "z3_proven": true,
+        "compact_used": true,
+        "receipt_verified": null,
+        "tool_calls": [
+          "manifold_synth"
+        ],
+        "completion_tokens": 1366,
+        "latency_sec": 8.67
+      }
+    },
+    {
+      "id": "adv_05_f64_soft_clip_ieee",
+      "category": "ieee754_f64",
+      "raw_qwen4": {
+        "ok": false,
+        "z3_proven": false,
+        "completion_tokens": 0,
+        "latency_sec": 7.97,
+        "error": "__import__ not found"
+      },
+      "qwen4_plus_manifold": {
+        "id": "adv_05_f64_soft_clip_ieee",
+        "category": "ieee754_f64",
+        "ok": true,
+        "z3_proven": true,
+        "compact_used": true,
+        "receipt_verified": null,
+        "tool_calls": [
+          "manifold_superopt"
+        ],
+        "completion_tokens": 1134,
+        "latency_sec": 10.81
+      }
+    },
+    {
+      "id": "adv_06_i64_wrap_mul_mix",
+      "category": "i64_wrap",
+      "raw_qwen4": {
+        "ok": true,
+        "z3_proven": false,
+        "completion_tokens": 707,
+        "latency_sec": 3.83
+      },
+      "qwen4_plus_manifold": {
+        "id": "adv_06_i64_wrap_mul_mix",
+        "category": "i64_wrap",
+        "ok": true,
+        "z3_proven": true,
+        "compact_used": true,
+        "receipt_verified": null,
+        "tool_calls": [
+          "manifold_superopt"
+        ],
+        "completion_tokens": 1343,
+        "latency_sec": 8.59
+      }
+    },
+    {
+      "id": "adv_07_four_stage_wrapping_dag",
+      "category": "horizon_wrap_dag",
+      "raw_qwen4": {
+        "ok": false,
+        "z3_proven": false,
+        "completion_tokens": 0,
+        "latency_sec": 3.7,
+        "error": "name '_w' is not defined"
+      },
+      "qwen4_plus_manifold": {
+        "id": "adv_07_four_stage_wrapping_dag",
+        "category": "horizon_wrap_dag",
+        "ok": true,
+        "z3_proven": true,
+        "compact_used": true,
+        "receipt_verified": true,
+        "tool_calls": [
+          "manifold_link"
+        ],
+        "completion_tokens": 2098,
+        "latency_sec": 12.29
+      }
+    },
+    {
+      "id": "adv_08_six_stage_bug_repair_dag",
+      "category": "horizon_repair_dag",
+      "raw_qwen4": {
+        "ok": false,
+        "z3_proven": false,
+        "completion_tokens": 0,
+        "latency_sec": 3.49,
+        "error": "name '_wrap32' is not defined"
+      },
+      "qwen4_plus_manifold": {
+        "id": "adv_08_six_stage_bug_repair_dag",
+        "category": "horizon_repair_dag",
+        "ok": true,
+        "z3_proven": true,
+        "compact_used": true,
+        "receipt_verified": true,
+        "tool_calls": [
+          "manifold_run",
+          "manifold_synth",
+          "manifold_link"
+        ],
+        "completion_tokens": 1799,
+        "latency_sec": 12.11
+      }
+    }
+  ],
+  "baseline_v1_completion_tokens": 11628,
+  "token_reduction_pct_vs_v1": 20.13
+}

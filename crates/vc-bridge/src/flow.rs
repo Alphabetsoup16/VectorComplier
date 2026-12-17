@@ -281,16 +281,16 @@ mod tests {
     fn trained_v4_flow_value_and_adv_decoder_checkpoints_load_and_decode() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let flow_p = root.join("models/latent_flow_v1.safetensors");
-        let val_p = root.join("models/value_expert_v1.safetensors");
-        let dec4_p = root.join("models/decoder_v4.safetensors");
-        if !flow_p.is_file() || !val_p.is_file() || !dec4_p.is_file() {
+        let val_p = root.join("models/value_expert_v2.safetensors");
+        let dec6_p = root.join("models/decoder_v6_caft.safetensors");
+        if !flow_p.is_file() || !val_p.is_file() || !dec6_p.is_file() {
             return;
         }
         let flow = SafetensorsLatentFlow::load_file(&flow_p).expect("load latent_flow_v1");
         let critic =
-            crate::SafetensorsValueExpert::load_file(&val_p).expect("load value_expert_v1");
-        let dec4 = crate::SafetensorsLatentDecoder::from_file(&dec4_p).expect("load decoder_v4");
-        assert!(dec4.has_advantage_conditioning());
+            crate::SafetensorsValueExpert::load_file(&val_p).expect("load value_expert_v2");
+        let dec6 =
+            crate::SafetensorsLatentDecoder::from_file(&dec6_p).expect("load decoder_v6_caft");
 
         let z_cond = vec![0.05f32; EMBEDDING_DIM];
         let props = flow
@@ -301,15 +301,8 @@ mod tests {
         assert!(ranked[0].1 >= ranked[7].1);
 
         let top_z = &props[ranked[0].0];
-        let toks_hi = dec4
-            .decode_tokens_with_advantage(top_z, 2, true)
-            .expect("decode adv=high");
-        let toks_lo = dec4
-            .decode_tokens_with_advantage(top_z, 2, false)
-            .expect("decode adv=low");
-        let m_hi = vc_ir::tokens::decode_tokens(&toks_hi, 2, "run").expect("valid IR hi");
-        let m_lo = vc_ir::tokens::decode_tokens(&toks_lo, 2, "run").expect("valid IR lo");
-        vc_ir::validate_module(&m_hi).expect("m_hi valid");
-        vc_ir::validate_module(&m_lo).expect("m_lo valid");
+        let m = crate::decoder::LatentDecoder::decode_z_with_params(&dec6, top_z, 2)
+            .expect("decode top_z");
+        vc_ir::validate_module(&m).expect("decoded IR valid");
     }
 }

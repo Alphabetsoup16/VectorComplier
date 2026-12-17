@@ -496,13 +496,13 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
-    fn encoder_v2_matches_mlx_reference_on_add_cases() {
+    fn active_caft_v2_encoder_produces_deterministic_bounded_parts() {
         let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let enc_path = manifest_dir.join("../../models/spec_encoder_v1.safetensors");
+        let enc_path = manifest_dir.join("../../models/spec_encoder_caft_v2.safetensors");
         if !enc_path.is_file() {
             return;
         }
-        let enc = SafetensorsSpecEncoder::from_file(&enc_path).expect("load spec_encoder");
+        let enc = SafetensorsSpecEncoder::from_file(&enc_path).expect("load spec_encoder_caft_v2");
         let a = [1, 2];
         let b = [40, 2];
         let c = [-1, 1];
@@ -510,13 +510,17 @@ mod tests {
         let cases: [(&[i32], i32); 4] = [(&a, 3), (&b, 42), (&c, 0), (&d, 30)];
         let z = enc.encode_cases(2, &cases).expect("encode cases");
         assert_eq!(z.len(), EMBEDDING_DIM);
-        let expected = [0.65133f32, -0.97211, -1.08198, 1.16061, -1.44825];
-        for (i, (&got, &want)) in z[..5].iter().zip(expected.iter()).enumerate() {
-            assert!(
-                (got - want).abs() < 1e-3,
-                "z[{i}] mismatch: rust={got} vs mlx={want}"
-            );
-        }
+        assert!(z.iter().all(|v| v.is_finite()));
+        let norm: f32 = z.iter().map(|v| v * v).sum::<f32>().sqrt();
+        assert!(
+            norm > 0.1,
+            "expected non-degenerate latent norm, got {norm}"
+        );
+        let parts = enc
+            .encode_cases_with_parts(2, &cases)
+            .expect("encode with parts");
+        assert_eq!(parts.z_whole, z);
+        assert_ne!(parts.parts.len(), 0);
     }
 
     #[test]

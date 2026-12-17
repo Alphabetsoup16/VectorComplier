@@ -287,48 +287,13 @@ fn direct_template_skeletons(num_params: usize) -> Vec<Vec<Instr>> {
                 Instr::I32Sub,
                 Instr::Return,
             ]);
-            // 2-const templates: a*x + b, (x * a) >> s, (x & mask) + bias, (x ^ c1) + c2
+            // Exact 1-arg affine: a*x + b
             skels.push(vec![
                 Instr::LocalGet { index: 0 },
                 Instr::I32Const { value: 1 },
                 Instr::I32Mul,
                 Instr::I32Const { value: 0 },
                 Instr::I32Add,
-                Instr::Return,
-            ]);
-            skels.push(vec![
-                Instr::LocalGet { index: 0 },
-                Instr::I32Const { value: 1 },
-                Instr::I32Mul,
-                Instr::I32Const { value: 0 },
-                Instr::I32ShrS,
-                Instr::Return,
-            ]);
-            skels.push(vec![
-                Instr::LocalGet { index: 0 },
-                Instr::I32Const { value: 0 },
-                Instr::I32And,
-                Instr::I32Const { value: 0 },
-                Instr::I32Add,
-                Instr::Return,
-            ]);
-            skels.push(vec![
-                Instr::LocalGet { index: 0 },
-                Instr::I32Const { value: 0 },
-                Instr::I32Xor,
-                Instr::I32Const { value: 0 },
-                Instr::I32Add,
-                Instr::Return,
-            ]);
-            // 3-const fixed-point affine: ((x * a) + b) >> s
-            skels.push(vec![
-                Instr::LocalGet { index: 0 },
-                Instr::I32Const { value: 1 },
-                Instr::I32Mul,
-                Instr::I32Const { value: 0 },
-                Instr::I32Add,
-                Instr::I32Const { value: 0 },
-                Instr::I32ShrS,
                 Instr::Return,
             ]);
         }
@@ -363,6 +328,54 @@ fn direct_template_skeletons(num_params: usize) -> Vec<Vec<Instr>> {
         _ => {}
     }
     skels
+}
+
+/// Multi-constant non-linear shift/mask templates tried only after parameter-free bit-twiddle DAGs,
+/// preventing spurious fixed-point overfitting (`((x * a) + b) >> s`) on under-constrained bit-twiddles.
+fn nonlinear_multi_const_skeletons(num_params: usize) -> Vec<Vec<Instr>> {
+    if num_params != 1 {
+        return Vec::new();
+    }
+    vec![
+        // (x * a) >> s
+        vec![
+            Instr::LocalGet { index: 0 },
+            Instr::I32Const { value: 1 },
+            Instr::I32Mul,
+            Instr::I32Const { value: 0 },
+            Instr::I32ShrS,
+            Instr::Return,
+        ],
+        // (x & mask) + bias
+        vec![
+            Instr::LocalGet { index: 0 },
+            Instr::I32Const { value: 0 },
+            Instr::I32And,
+            Instr::I32Const { value: 0 },
+            Instr::I32Add,
+            Instr::Return,
+        ],
+        // (x ^ c1) + c2
+        vec![
+            Instr::LocalGet { index: 0 },
+            Instr::I32Const { value: 0 },
+            Instr::I32Xor,
+            Instr::I32Const { value: 0 },
+            Instr::I32Add,
+            Instr::Return,
+        ],
+        // 3-const fixed-point affine: ((x * a) + b) >> s
+        vec![
+            Instr::LocalGet { index: 0 },
+            Instr::I32Const { value: 1 },
+            Instr::I32Mul,
+            Instr::I32Const { value: 0 },
+            Instr::I32Add,
+            Instr::I32Const { value: 0 },
+            Instr::I32ShrS,
+            Instr::Return,
+        ],
+    ]
 }
 
 fn solve_const_slots_in_body(
@@ -582,6 +595,16 @@ pub fn synthesize_with_flexible_constants(
     if (1..=3).contains(&num_params) {
         if let Some(mod_dag) = synthesize_bittwiddle_dag(num_params, cases, export_name) {
             return Some(mod_dag);
+        }
+    }
+
+    for skel in nonlinear_multi_const_skeletons(num_params) {
+        if let Some(body) = solve_const_slots_in_body(&skel, cases, &candidates) {
+            let cand = build_module(num_params, body, export_name);
+            let canon = canonicalize_or_self(&cand);
+            if confirm_wasm(&canon, cases) {
+                return Some(canon);
+            }
         }
     }
 
