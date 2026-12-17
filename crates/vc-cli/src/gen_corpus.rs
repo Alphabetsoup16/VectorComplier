@@ -669,7 +669,35 @@ fn concrete_digest(vals: &[ConcreteVal]) -> u64 {
     h
 }
 
-fn typed_probes_for_bucket(bucket: usize) -> Vec<Vec<ConcreteVal>> {
+fn sig_dedup_tag(sig: &FuncSig, has_memory: bool, has_locals: bool) -> u64 {
+    let mut h: u64 = 0x9E37_79B9_7F4A_7C15;
+    h ^= (sig.params.len() as u64) << 8;
+    for (i, &p) in sig.params.iter().enumerate() {
+        let code = match p {
+            ValType::I32 => 1u64,
+            ValType::I64 => 2,
+            ValType::F32 => 3,
+            ValType::F64 => 4,
+        };
+        h ^= code << ((i * 3) % 48);
+    }
+    let rcode = match sig.results.first().copied().unwrap_or(ValType::I32) {
+        ValType::I32 => 1u64,
+        ValType::I64 => 2,
+        ValType::F32 => 3,
+        ValType::F64 => 4,
+    };
+    h ^= rcode << 50;
+    if has_memory {
+        h ^= 1 << 56;
+    }
+    if has_locals {
+        h ^= 1 << 57;
+    }
+    h
+}
+
+fn typed_probes_for_sig(params: &[ValType], has_memory: bool) -> Vec<Vec<ConcreteVal>> {
     const F32_VALS: [f32; 16] = [
         -12.5, -4.0, -2.5, -1.0, -0.5, -0.25, 0.0, 0.25, 0.5, 1.0, 1.5, 2.0, 3.5, 6.0, 10.0, 24.0,
     ];
@@ -691,32 +719,30 @@ fn typed_probes_for_bucket(bucket: usize) -> Vec<Vec<ConcreteVal>> {
         1_000_000_000,
         10_000_000_000,
     ];
-    match bucket {
-        1 => (0..16)
-            .map(|i| {
-                vec![
-                    ConcreteVal::I64(I64_VALS[i]),
-                    ConcreteVal::I64(I64_VALS[(i * 7 + 3) % 16]),
-                ]
-            })
-            .collect(),
-        2 => (0..16)
-            .map(|i| {
-                vec![
-                    ConcreteVal::F32(F32_VALS[i]),
-                    ConcreteVal::F32(F32_VALS[(i * 5 + 3) % 16]),
-                ]
-            })
-            .collect(),
-        _ => (0..16)
-            .map(|i| {
-                vec![
-                    ConcreteVal::I32(PROBE_VALS[i]),
-                    ConcreteVal::I32(PROBE_VALS[(i * 7 + 3) % 16]),
-                ]
-            })
-            .collect(),
-    }
+    (0..16)
+        .map(|i| {
+            params
+                .iter()
+                .enumerate()
+                .map(|(slot_i, &vt)| {
+                    let idx = (i + slot_i * 5) % 16;
+                    match vt {
+                        ValType::I32 => {
+                            let v = if has_memory && slot_i == 0 {
+                                0
+                            } else {
+                                PROBE_VALS[idx]
+                            };
+                            ConcreteVal::I32(v)
+                        }
+                        ValType::I64 => ConcreteVal::I64(I64_VALS[idx]),
+                        ValType::F32 => ConcreteVal::F32(F32_VALS[idx]),
+                        ValType::F64 => ConcreteVal::F64(f64::from(F32_VALS[idx])),
+                    }
+                })
+                .collect()
+        })
+        .collect()
 }
 
 fn rollout_typed_tokens(
@@ -758,121 +784,126 @@ fn rollout_typed_tokens(
     }
     let module = st.into_module("run").ok()?;
     validate_module(&module).ok()?;
-    lower_module(&module).ok()?;
     Some((names, module))
 }
 
 fn build_vocab_aligned_typed_memory(rng: &mut SplitMix64) -> Option<(Vec<String>, Module)> {
-    const MEM_CONSTS: [i32; 5] = [1, 2, 4, 8, 16];
+    const MEM_CONSTS: [i32; 7] = [0, 1, 2, 4, 8, 16, -1];
     const OFFSETS: [u32; 4] = [0, 4, 8, 12];
+    const OPS: [&str; 8] = [
+        "i32_add",
+        "i32_sub",
+        "i32_mul",
+        "i32_xor",
+        "i32_and",
+        "i32_or",
+        "i32_shl",
+        "i32_shr_u",
+    ];
+    if rng.next_usize(3) == 0 {
+        return build_vocab_aligned_f32_memory(rng);
+    }
+    let np = if rng.next_usize(3) == 0 { 3 } else { 2 };
     let k1 = MEM_CONSTS[rng.next_usize(MEM_CONSTS.len())];
     let k2 = MEM_CONSTS[rng.next_usize(MEM_CONSTS.len())];
-    let off = OFFSETS[rng.next_usize(OFFSETS.len())];
-    let op1 = match rng.next_usize(3) {
-        0 => "i32_add",
-        1 => "i32_xor",
-        _ => "i32_mul",
-    };
-    let op2 = match rng.next_usize(3) {
-        0 => "i32_add",
-        1 => "i32_sub",
-        _ => "i32_xor",
-    };
+    let off_w = OFFSETS[rng.next_usize(OFFSETS.len())];
+    let off_r2 = OFFSETS[rng.next_usize(OFFSETS.len())];
+    let op1 = OPS[rng.next_usize(OPS.len())];
+    let op2 = OPS[rng.next_usize(OPS.len())];
+    let use_two_lanes = rng.next_usize(2) == 0;
     let cfg = TypedValConfig {
-        params: vec![ValType::I32, ValType::I32],
+        params: vec![ValType::I32; np],
         result: ValType::I32,
         locals: vec![],
         memory_pages: Some(1),
         imports: vec![],
         helpers: vec![],
-        max_tokens: 24,
+        max_tokens: 28,
         max_control_depth: 1,
     };
     let mut runner = TypedStackMaskState::new(cfg).ok()?;
     let idx_of = |v: &[TypedToken], name: &str| v.iter().position(|t| t.name() == name);
-    let seq_names = vec![
+    let mut seq_names = vec![
         "i32_const_0".to_string(),
-        "local_get_0".to_string(),
+        if np == 3 {
+            "local_get_2".to_string()
+        } else {
+            "local_get_1".to_string()
+        },
         format!("i32_const_{k1}"),
         op1.to_string(),
-        format!("i32_store_{off}"),
+        format!("i32_store_{off_w}"),
         "i32_const_0".to_string(),
-        format!("i32_load_{off}"),
-        if rng.next_usize(2) == 0 {
-            "local_get_1".to_string()
-        } else {
-            format!("i32_const_{k2}")
-        },
-        op2.to_string(),
-        "return".to_string(),
+        format!("i32_load_{off_w}"),
     ];
+    if use_two_lanes {
+        seq_names.push("i32_const_0".to_string());
+        seq_names.push(format!("i32_load_{off_r2}"));
+        seq_names.push(op2.to_string());
+    }
+    if rng.next_usize(2) == 0 {
+        seq_names.push(if np == 3 && rng.next_usize(2) == 0 {
+            "local_get_2".to_string()
+        } else {
+            "local_get_1".to_string()
+        });
+    } else {
+        seq_names.push(format!("i32_const_{k2}"));
+    }
+    seq_names.push(OPS[rng.next_usize(OPS.len())].to_string());
+    seq_names.push("return".to_string());
     for name in &seq_names {
         let id = idx_of(runner.vocab(), name)?;
         runner.step(id).ok()?;
     }
     let m = runner.into_module("run").ok()?;
     validate_module(&m).ok()?;
-    lower_module(&m).ok()?;
     Some((seq_names, m))
 }
 
-fn build_vocab_aligned_typed_loop(rng: &mut SplitMix64) -> Option<(Vec<String>, Module)> {
-    const BOUNDS: [i32; 5] = [1, 2, 4, 8, 16];
-    const STEPS: [i32; 5] = [1, 2, 4, 8, 16];
-    let bound = BOUNDS[rng.next_usize(BOUNDS.len())];
-    let step_c = STEPS[rng.next_usize(STEPS.len())];
-    let step_op = match rng.next_usize(5) {
-        0 => "i32_add",
-        1 => "i32_sub",
-        2 => "i32_xor",
-        3 => "i32_mul",
-        _ => "i32_or",
-    };
-    let tail_op = match rng.next_usize(3) {
-        0 => None,
-        1 => Some("i32_add"),
-        _ => Some("i32_xor"),
-    };
-    let tail_c = STEPS[rng.next_usize(STEPS.len())];
+fn build_vocab_aligned_f32_memory(rng: &mut SplitMix64) -> Option<(Vec<String>, Module)> {
+    const OFFSETS: [u32; 2] = [0, 4];
+    const F32_OPS: [&str; 4] = ["f32_add", "f32_sub", "f32_mul", "f32_div"];
+    let off_w = OFFSETS[rng.next_usize(OFFSETS.len())];
+    let off_r = OFFSETS[rng.next_usize(OFFSETS.len())];
+    let op1 = F32_OPS[rng.next_usize(F32_OPS.len())];
+    let op2 = F32_OPS[rng.next_usize(F32_OPS.len())];
+    let use_abs = rng.next_usize(3) == 0;
+    let use_neg = rng.next_usize(4) == 0;
     let cfg = TypedValConfig {
-        params: vec![ValType::I32, ValType::I32],
-        result: ValType::I32,
-        locals: vec![ValType::I32],
-        memory_pages: None,
+        params: vec![ValType::I32, ValType::F32, ValType::F32],
+        result: ValType::F32,
+        locals: vec![],
+        memory_pages: Some(1),
         imports: vec![],
         helpers: vec![],
-        max_tokens: 32,
-        max_control_depth: 2,
+        max_tokens: 28,
+        max_control_depth: 1,
     };
     let mut runner = TypedStackMaskState::new(cfg).ok()?;
     let idx_of = |v: &[TypedToken], name: &str| v.iter().position(|t| t.name() == name);
-    let use_p1_step = rng.next_usize(2) == 0;
     let mut seq_names = vec![
-        format!("i32_const_{bound}"),
-        "local_set_2".to_string(),
-        "loop_void".to_string(),
-        "local_get_0".to_string(),
-        if use_p1_step {
-            "local_get_1".to_string()
-        } else {
-            format!("i32_const_{step_c}")
-        },
-        step_op.to_string(),
-        "local_set_0".to_string(),
-        "local_get_2".to_string(),
-        "i32_const_1".to_string(),
-        "i32_sub".to_string(),
-        "local_set_2".to_string(),
-        "local_get_2".to_string(),
         "i32_const_0".to_string(),
-        "i32_gt_s".to_string(),
-        "br_if_0".to_string(),
-        "end".to_string(),
-        "local_get_0".to_string(),
+        "local_get_1".to_string(),
+        if rng.next_usize(2) == 0 {
+            "local_get_2".to_string()
+        } else {
+            "f32_const_1".to_string()
+        },
+        op1.to_string(),
+        format!("f32_store_{off_w}"),
+        "i32_const_0".to_string(),
+        format!("f32_load_{off_r}"),
     ];
-    if let Some(top) = tail_op {
-        seq_names.push(format!("i32_const_{tail_c}"));
-        seq_names.push(top.to_string());
+    if use_abs {
+        seq_names.push("f32_abs".to_string());
+    }
+    if rng.next_usize(2) == 0 {
+        seq_names.push("local_get_2".to_string());
+        seq_names.push(op2.to_string());
+    }
+    if use_neg {
+        seq_names.push("f32_neg".to_string());
     }
     seq_names.push("return".to_string());
     for name in &seq_names {
@@ -881,36 +912,259 @@ fn build_vocab_aligned_typed_loop(rng: &mut SplitMix64) -> Option<(Vec<String>, 
     }
     let m = runner.into_module("run").ok()?;
     validate_module(&m).ok()?;
-    lower_module(&m).ok()?;
     Some((seq_names, m))
+}
+
+fn build_vocab_aligned_typed_loop(rng: &mut SplitMix64) -> Option<(Vec<String>, Module)> {
+    const BOUNDS: [i32; 7] = [1, 2, 4, 8, 16, 0, -1];
+    const STEPS: [i32; 7] = [1, 2, 4, 8, 16, 0, -1];
+    const STEP_OPS: [&str; 6] = [
+        "i32_add", "i32_sub", "i32_xor", "i32_mul", "i32_or", "i32_shl",
+    ];
+    const TAIL_OPS: [&str; 4] = ["i32_add", "i32_sub", "i32_xor", "i32_and"];
+    let bound = BOUNDS[rng.next_usize(BOUNDS.len())];
+    let step_c = STEPS[rng.next_usize(STEPS.len())];
+    let step_op = STEP_OPS[rng.next_usize(STEP_OPS.len())];
+    let has_tail = rng.next_usize(3) != 0;
+    let tail_op = TAIL_OPS[rng.next_usize(TAIL_OPS.len())];
+    let tail_c = STEPS[rng.next_usize(STEPS.len())];
+    let unary_only = rng.next_usize(4) == 0;
+    let params = if unary_only {
+        vec![ValType::I32]
+    } else {
+        vec![ValType::I32, ValType::I32]
+    };
+    let cnt_slot = params.len() as u32;
+    let use_p1_step = !unary_only && rng.next_usize(2) == 0;
+    let dec_step = if rng.next_usize(4) == 0 { 2 } else { 1 };
+    let mut cfg = TypedValConfig {
+        params,
+        result: ValType::I32,
+        locals: vec![ValType::I32],
+        memory_pages: None,
+        imports: vec![],
+        helpers: vec![],
+        max_tokens: 34,
+        max_control_depth: 2,
+    };
+    if unary_only && cnt_slot >= 3 {
+        cfg.locals.clear();
+    }
+    let mut runner = TypedStackMaskState::new(cfg).ok()?;
+    let idx_of = |v: &[TypedToken], name: &str| v.iter().position(|t| t.name() == name);
+    let mut seq_names = vec![
+        if !unary_only && !use_p1_step && rng.next_usize(2) == 0 {
+            "local_get_1".to_string()
+        } else {
+            format!("i32_const_{bound}")
+        },
+        format!("local_set_{cnt_slot}"),
+        "loop_void".to_string(),
+        "local_get_0".to_string(),
+        if use_p1_step {
+            "local_get_1".to_string()
+        } else if rng.next_usize(3) == 0 {
+            format!("local_get_{cnt_slot}")
+        } else {
+            format!("i32_const_{step_c}")
+        },
+        step_op.to_string(),
+        "local_set_0".to_string(),
+        format!("local_get_{cnt_slot}"),
+        format!("i32_const_{dec_step}"),
+        "i32_sub".to_string(),
+        format!("local_set_{cnt_slot}"),
+        format!("local_get_{cnt_slot}"),
+        "i32_const_0".to_string(),
+        "i32_gt_s".to_string(),
+        "br_if_0".to_string(),
+        "end".to_string(),
+        "local_get_0".to_string(),
+    ];
+    if has_tail {
+        if !unary_only && rng.next_usize(3) == 0 {
+            seq_names.push("local_get_1".to_string());
+        } else {
+            seq_names.push(format!("i32_const_{tail_c}"));
+        }
+        seq_names.push(tail_op.to_string());
+    }
+    seq_names.push("return".to_string());
+    for name in &seq_names {
+        let id = idx_of(runner.vocab(), name)?;
+        runner.step(id).ok()?;
+    }
+    let m = runner.into_module("run").ok()?;
+    validate_module(&m).ok()?;
+    Some((seq_names, m))
+}
+
+fn typed_initial_memory(has_memory: bool, is_float: bool) -> (Vec<u8>, Option<String>, f32) {
+    if !has_memory {
+        return (Vec::new(), None, 0.0);
+    }
+    let mut mem = vec![0u8; 64];
+    if is_float {
+        let vals = [1.5f32, -0.5f32, 2.0f32, 0.25f32];
+        for (i, &v) in vals.iter().enumerate() {
+            mem[i * 4..(i + 1) * 4].copy_from_slice(&v.to_le_bytes());
+        }
+    } else {
+        let vals = [2i32, 3i32, 5i32, 7i32];
+        for (i, &v) in vals.iter().enumerate() {
+            mem[i * 4..(i + 1) * 4].copy_from_slice(&v.to_le_bytes());
+        }
+    }
+    let nz = mem.iter().filter(|&&b| b != 0).count() as f32 / (mem.len() as f32);
+    let hex_str = hex::encode(&mem[..16]);
+    (mem, Some(hex_str), nz)
 }
 
 fn eval_typed_cases_for_module(
     module: &Module,
     probes: &[Vec<ConcreteVal>],
+    mem_init: &[u8],
+    mem_hex: Option<&str>,
+    mem_nz: f32,
 ) -> Option<(Vec<ConcreteVal>, Vec<Value>)> {
     let mut outs = Vec::with_capacity(probes.len());
-    let mut cases = Vec::with_capacity(probes.len());
-    let mem_init = if module.memory_pages.is_some() {
-        vec![0u8; 64]
-    } else {
-        Vec::new()
-    };
-    for p in probes {
-        let (ret, _) = eval_concrete_module(module, p, &mem_init)?;
+    let mut cases = Vec::with_capacity(10);
+    for (idx, p) in probes.iter().enumerate() {
+        let (ret, _) = eval_concrete_module(module, p, mem_init)?;
         if let ConcreteVal::F32(f) = ret {
             if !f.is_finite() {
                 return None;
             }
         }
         outs.push(ret);
-        let args_json: Vec<Value> = p.iter().copied().map(concrete_to_json).collect();
-        cases.push(json!({
-            "args": args_json,
-            "expect": concrete_to_json(ret),
-        }));
+        if idx < 10 {
+            let args_json: Vec<Value> = p.iter().copied().map(concrete_to_json).collect();
+            let mut row = json!({
+                "args": args_json,
+                "expect": concrete_to_json(ret),
+            });
+            if let Some(mh) = mem_hex {
+                if let Some(obj) = row.as_object_mut() {
+                    obj.insert("memory_hex".into(), json!(mh));
+                    obj.insert("mem_in_nonzero_frac".into(), json!(mem_nz));
+                }
+            }
+            cases.push(row);
+        }
     }
     Some((outs, cases))
+}
+
+fn build_typed_candidate(
+    bucket: usize,
+    rng: &mut SplitMix64,
+) -> Option<(&'static str, bool, bool, Vec<String>, Module)> {
+    match bucket {
+        0 => {
+            let np = match rng.next_usize(10) {
+                0..=2 => 1,
+                3..=8 => 2,
+                _ => 3,
+            };
+            let min_stop = 3 + rng.next_usize(8);
+            let max_stop = 20;
+            let (toks, m) = rollout_typed_tokens(
+                TypedValConfig {
+                    params: vec![ValType::I32; np],
+                    result: ValType::I32,
+                    locals: vec![],
+                    memory_pages: None,
+                    imports: vec![],
+                    helpers: vec![],
+                    max_tokens: max_stop,
+                    max_control_depth: if rng.next_usize(5) == 0 { 2 } else { 1 },
+                },
+                rng,
+                min_stop,
+                max_stop,
+            )?;
+            Some(("i32_core", false, false, toks, m))
+        }
+        1 => {
+            let (params, res) = match rng.next_usize(10) {
+                0..=1 => (vec![ValType::I64], ValType::I64),
+                2..=7 => (vec![ValType::I64, ValType::I64], ValType::I64),
+                8 => (vec![ValType::I32, ValType::I32], ValType::I64),
+                _ => (vec![ValType::I64], ValType::I32),
+            };
+            let min_stop = 3 + rng.next_usize(8);
+            let max_stop = 20;
+            let (toks, m) = rollout_typed_tokens(
+                TypedValConfig {
+                    params,
+                    result: res,
+                    locals: vec![],
+                    memory_pages: None,
+                    imports: vec![],
+                    helpers: vec![],
+                    max_tokens: max_stop,
+                    max_control_depth: if rng.next_usize(5) == 0 { 2 } else { 1 },
+                },
+                rng,
+                min_stop,
+                max_stop,
+            )?;
+            Some(("typed_i64", false, false, toks, m))
+        }
+        2 => {
+            let (params, res) = match rng.next_usize(10) {
+                0..=2 => (vec![ValType::F32], ValType::F32),
+                3..=7 => (vec![ValType::F32, ValType::F32], ValType::F32),
+                8 => (vec![ValType::I32], ValType::F32),
+                _ => (vec![ValType::F32], ValType::I32),
+            };
+            let min_stop = 3 + rng.next_usize(8);
+            let max_stop = 20;
+            let (toks, m) = rollout_typed_tokens(
+                TypedValConfig {
+                    params,
+                    result: res,
+                    locals: vec![],
+                    memory_pages: None,
+                    imports: vec![],
+                    helpers: vec![],
+                    max_tokens: max_stop,
+                    max_control_depth: if rng.next_usize(5) == 0 { 2 } else { 1 },
+                },
+                rng,
+                min_stop,
+                max_stop,
+            )?;
+            Some(("typed_f32", false, false, toks, m))
+        }
+        3 => {
+            let (toks, m) = if rng.next_usize(3) == 0 {
+                let min_stop = 5 + rng.next_usize(8);
+                rollout_typed_tokens(
+                    TypedValConfig {
+                        params: vec![ValType::I32, ValType::I32],
+                        result: ValType::I32,
+                        locals: vec![],
+                        memory_pages: Some(1),
+                        imports: vec![],
+                        helpers: vec![],
+                        max_tokens: 24,
+                        max_control_depth: 1,
+                    },
+                    rng,
+                    min_stop,
+                    24,
+                )?
+            } else {
+                build_vocab_aligned_typed_memory(rng)?
+            };
+            Some(("memory_i32", true, false, toks, m))
+        }
+        _ => {
+            let (toks, m) = build_vocab_aligned_typed_loop(rng)?;
+            Some(("loop_i32", false, true, toks, m))
+        }
+    }
 }
 
 fn run_gen_typed_corpus(args: &GenCorpusArgs) -> Result<()> {
@@ -919,114 +1173,59 @@ fn run_gen_typed_corpus(args: &GenCorpusArgs) -> Result<()> {
         .with_context(|| format!("create typed corpus directory {}", args.out.display()))?;
 
     let target = args.target.max(100);
-    let probes_by_bucket: Vec<Vec<Vec<ConcreteVal>>> =
-        (0..=4).map(typed_probes_for_bucket).collect();
     let n_workers = std::thread::available_parallelism().map_or(4, |n| n.get().clamp(2, 8));
-    let per_worker_goal = (target * 2) / n_workers + 1;
+    let per_worker_goal = (target * 3) / (n_workers * 2) + 1;
 
-    let worker_maps: Vec<HashMap<(u8, u64), (usize, TypedCorpusRow)>> =
+    let worker_maps: Vec<HashMap<(u64, u64), (usize, TypedCorpusRow)>> =
         std::thread::scope(|scope| {
             let handles: Vec<_> = (0..n_workers)
                 .map(|wid| {
-                    let probes_ref = &probes_by_bucket;
                     let base_seed =
                         args.seed ^ ((wid as u64 + 17).wrapping_mul(0x9E37_79B9_7F4A_7C15));
                     scope.spawn(move || {
                         let mut rng = SplitMix64(base_seed);
-                        let mut map: HashMap<(u8, u64), (usize, TypedCorpusRow)> =
+                        let mut map: HashMap<(u64, u64), (usize, TypedCorpusRow)> =
                             HashMap::with_capacity(per_worker_goal);
                         let max_attempts = per_worker_goal.saturating_mul(64);
                         for _ in 0..max_attempts {
                             if map.len() >= per_worker_goal {
                                 break;
                             }
-                            let bucket = rng.next_usize(5);
-                            let (cat_name, has_mem, has_locals, built) = match bucket {
-                                0 => (
-                                    "i32_core",
-                                    false,
-                                    false,
-                                    rollout_typed_tokens(
-                                        TypedValConfig {
-                                            params: vec![ValType::I32, ValType::I32],
-                                            result: ValType::I32,
-                                            locals: vec![],
-                                            memory_pages: None,
-                                            imports: vec![],
-                                            helpers: vec![],
-                                            max_tokens: 20,
-                                            max_control_depth: 1,
-                                        },
-                                        &mut rng,
-                                        4,
-                                        20,
-                                    ),
-                                ),
-                                1 => (
-                                    "typed_i64",
-                                    false,
-                                    false,
-                                    rollout_typed_tokens(
-                                        TypedValConfig {
-                                            params: vec![ValType::I64, ValType::I64],
-                                            result: ValType::I64,
-                                            locals: vec![],
-                                            memory_pages: None,
-                                            imports: vec![],
-                                            helpers: vec![],
-                                            max_tokens: 20,
-                                            max_control_depth: 1,
-                                        },
-                                        &mut rng,
-                                        4,
-                                        20,
-                                    ),
-                                ),
-                                2 => (
-                                    "typed_f32",
-                                    false,
-                                    false,
-                                    rollout_typed_tokens(
-                                        TypedValConfig {
-                                            params: vec![ValType::F32, ValType::F32],
-                                            result: ValType::F32,
-                                            locals: vec![],
-                                            memory_pages: None,
-                                            imports: vec![],
-                                            helpers: vec![],
-                                            max_tokens: 20,
-                                            max_control_depth: 1,
-                                        },
-                                        &mut rng,
-                                        4,
-                                        20,
-                                    ),
-                                ),
-                                3 => (
-                                    "memory_i32",
-                                    true,
-                                    false,
-                                    build_vocab_aligned_typed_memory(&mut rng),
-                                ),
-                                _ => (
-                                    "loop_i32",
-                                    false,
-                                    true,
-                                    build_vocab_aligned_typed_loop(&mut rng),
-                                ),
+                            let draw = rng.next_usize(100);
+                            let bucket = match draw {
+                                0..=27 => 0,  // 28% i32_core
+                                28..=55 => 1, // 28% typed_i64
+                                56..=79 => 2, // 24% typed_f32
+                                80..=91 => 3, // 12% memory (i32 + f32)
+                                _ => 4,       // 8% loop_i32
                             };
-                            let Some((tok_names, module)) = built else {
-                                continue;
-                            };
-                            let Some((outs, cases)) =
-                                eval_typed_cases_for_module(&module, &probes_ref[bucket])
+                            let Some((cat_name, has_mem, has_locals, tok_names, module)) =
+                                build_typed_candidate(bucket, &mut rng)
                             else {
                                 continue;
                             };
-                            let key = (bucket as u8, concrete_digest(&outs));
+                            let probes = typed_probes_for_sig(&module.func.sig.params, has_mem);
+                            let is_float = module.func.sig.results.contains(&ValType::F32)
+                                || module.func.sig.params.contains(&ValType::F32);
+                            let (mem_init, mem_hex, mem_nz) =
+                                typed_initial_memory(has_mem, is_float);
+                            let Some((outs, cases)) = eval_typed_cases_for_module(
+                                &module,
+                                &probes,
+                                &mem_init,
+                                mem_hex.as_deref(),
+                                mem_nz,
+                            ) else {
+                                continue;
+                            };
+                            let dedup_sig = sig_dedup_tag(&module.func.sig, has_mem, has_locals);
+                            let key = (dedup_sig, concrete_digest(&outs));
                             let cost = tok_names.len();
                             let replace = map.get(&key).is_none_or(|prev| cost < prev.0);
                             if replace {
+                                if lower_module(&module).is_err() {
+                                    continue;
+                                }
                                 let param_types = module
                                     .func
                                     .sig
@@ -1058,7 +1257,7 @@ fn run_gen_typed_corpus(args: &GenCorpusArgs) -> Result<()> {
             handles.into_iter().filter_map(|h| h.join().ok()).collect()
         });
 
-    let mut global: HashMap<(u8, u64), (usize, TypedCorpusRow)> = HashMap::with_capacity(target);
+    let mut global: HashMap<(u64, u64), (usize, TypedCorpusRow)> = HashMap::with_capacity(target);
     for shard in worker_maps {
         for (k, v) in shard {
             let replace = global.get(&k).is_none_or(|prev| v.0 < prev.0);
@@ -1081,7 +1280,7 @@ fn run_gen_typed_corpus(args: &GenCorpusArgs) -> Result<()> {
     }
 
     let mut shard_files = Vec::new();
-    for (idx, chunk) in rows.chunks(50_000).enumerate() {
+    for (idx, chunk) in rows.chunks(25_000).enumerate() {
         let name = format!("typed_shard_{idx:02}.jsonl");
         let path = args.out.join(&name);
         let f = File::create(&path).with_context(|| format!("create {}", path.display()))?;

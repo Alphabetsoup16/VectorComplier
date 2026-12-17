@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import struct
 import subprocess
 import sys
 import tempfile
@@ -19,30 +20,76 @@ sys.path.insert(0, str(ROOT / "sdk" / "python"))
 from vectorcompiler import ManifoldClient  # noqa: E402
 
 KERNEL_NAMES: list[tuple[str, str]] = [
+    # i32_core (18)
     ("clear_lowest_set_bit", "i32_core"),
     ("isolate_lowest_set_bit", "i32_core"),
+    ("set_lowest_zero_bit", "i32_core"),
+    ("isolate_lowest_zero_bit", "i32_core"),
+    ("is_pow2_nonzero", "i32_core"),
     ("parity_xor_fold_4", "i32_core"),
     ("saturated_clamp_0_16", "i32_core"),
     ("wrapping_abs_i32", "i32_core"),
+    ("signum_i32", "i32_core"),
     ("branchless_min_i32", "i32_core"),
     ("branchless_max_i32", "i32_core"),
+    ("abs_diff_i32", "i32_core"),
     ("overflow_free_avg_i32", "i32_core"),
+    ("overflow_free_ceil_avg_i32", "i32_core"),
     ("byte_mask_low", "i32_core"),
+    ("masked_blend_i32", "i32_core"),
+    ("min_max_span_i32", "i32_core"),
+    ("unsigned_saturating_sub_i32", "i32_core"),
+    # typed_i64 (15)
     ("mix_add_xor_i64", "typed_i64"),
     ("wrapping_diff_sq_i64", "typed_i64"),
+    ("clear_lsb_i64", "typed_i64"),
+    ("isolate_lsb_i64", "typed_i64"),
+    ("abs_i64", "typed_i64"),
     ("min_i64", "typed_i64"),
+    ("max_i64", "typed_i64"),
+    ("avg_no_overflow_i64", "typed_i64"),
+    ("clamp_nonneg_i64", "typed_i64"),
+    ("xor_shift_mix_i64", "typed_i64"),
+    ("select_positive_sum_i64", "typed_i64"),
     ("widen_sum_i32_to_i64", "typed_i64"),
+    ("widen_mul_i32_to_i64", "typed_i64"),
     ("high_low_xor_wrap", "typed_i64"),
+    ("fold_i64_to_i32_sign", "typed_i64"),
+    # typed_f32 (15)
     ("f32_relu", "typed_f32"),
     ("f32_abs_val", "typed_f32"),
+    ("f32_neg_abs", "typed_f32"),
     ("f32_clamp_unit", "typed_f32"),
+    ("f32_clamp_sym", "typed_f32"),
     ("f32_soft_clip_abs", "typed_f32"),
     ("f32_diff_sq", "typed_f32"),
     ("f32_blend_half_bias", "typed_f32"),
+    ("f32_min_val", "typed_f32"),
+    ("f32_max_val", "typed_f32"),
+    ("f32_abs_diff", "typed_f32"),
+    ("f32_norm_ratio", "typed_f32"),
+    ("f32_sum_sq", "typed_f32"),
+    ("f32_from_i32_bias", "typed_f32"),
+    ("f32_trunc_to_i32", "typed_f32"),
+    # loop_i32 (6)
     ("loop_count_sum_i32", "loop_i32"),
     ("loop_tri_sum_i32", "loop_i32"),
+    ("loop_xor_stride_i32", "loop_i32"),
+    ("loop_shift_accum_i32", "loop_i32"),
+    ("loop_double_add_i32", "loop_i32"),
+    ("loop_sub_decay_i32", "loop_i32"),
+    # memory (11: i32 + f32)
     ("mem_swap_sum_2", "memory_i32"),
     ("mem_dot2_i32", "memory_i32"),
+    ("mem_load_add_store", "memory_i32"),
+    ("mem_xor_acc_2", "memory_i32"),
+    ("mem_prefix2_i32", "memory_i32"),
+    ("mem_select_lane_i32", "memory_i32"),
+    ("mem_f32_load_add", "memory_i32"),
+    ("mem_f32_bias_store", "memory_i32"),
+    ("mem_f32_dot2", "memory_i32"),
+    ("mem_f32_abs_diff", "memory_i32"),
+    ("mem_f32_scale_accum", "memory_i32"),
 ]
 
 PROBE_I32 = [-13, -1, 0, 1, 2, 4, 8, 16, 42, 137]
@@ -65,6 +112,17 @@ def _build_probe_inputs(param_types: list[str], has_memory: bool) -> list[list[d
                 row.append({"type": "f32", "value": PROBE_F32[idx]})
         cases.append(row)
     return cases
+
+
+def _initial_mem_hex(param_types: list[str], result_ty: str) -> tuple[str, float]:
+    is_f32 = result_ty == "f32" or "f32" in param_types
+    if is_f32:
+        head = b"".join(struct.pack("<f", v) for v in (1.5, -0.5, 2.0, 0.25))
+    else:
+        head = b"".join(struct.pack("<i", v) for v in (2, 3, 5, 7))
+    full = head + b"\x00" * 48
+    nz_frac = sum(1 for b in full if b != 0) / float(len(full))
+    return full.hex(), nz_frac
 
 
 def main() -> None:
@@ -107,12 +165,15 @@ def main() -> None:
                 has_mem = mod.get("memory_pages") is not None
                 probe_args_list = _build_probe_inputs(params, has_mem)
                 if category == "loop_i32":
-                    # Bound loop iteration argument cleanly to avoid fuel blowup.
                     for args in probe_args_list:
                         args[-1]["value"] = max(0, min(8, abs(int(args[-1]["value"]))))
 
                 cases: list[dict[str, Any]] = []
-                mem_hex = "0200000003000000" + "00" * 56 if has_mem else None
+                mem_hex: str | None = None
+                mem_nz = 0.0
+                if has_mem:
+                    mem_hex, mem_nz = _initial_mem_hex(params, result_ty)
+
                 for targs in probe_args_list:
                     try:
                         run_res = mc.run(
@@ -122,7 +183,11 @@ def main() -> None:
                             export=name,
                         )
                         sc = run_res["result_scalar"]
-                        cases.append({"args": targs, "expect": sc})
+                        row_case: dict[str, Any] = {"args": targs, "expect": sc}
+                        if mem_hex is not None:
+                            row_case["memory_hex"] = mem_hex
+                            row_case["mem_in_nonzero_frac"] = mem_nz
+                        cases.append(row_case)
                     except Exception:
                         continue
 
@@ -145,7 +210,7 @@ def main() -> None:
                     }
                 )
                 print(
-                    f"lifted {name:24s} ({category:10s}) instrs={sup['orig_instrs']}->{sup['opt_instrs']} cases={len(cases)}"
+                    f"lifted {name:28s} ({category:10s}) instrs={sup['orig_instrs']}->{sup['opt_instrs']} cases={len(cases)}"
                 )
 
     payload = {

@@ -1242,3 +1242,55 @@ fn manifold_synth_supports_typed_i64_f32_and_memory_i32() {
     assert_eq!(res_mem.structured["ok"], true);
     assert_eq!(res_mem.structured["cases_passed"], 2);
 }
+
+#[test]
+fn manifold_synth_typed_multiop_cross_type_widening_pure_neural() {
+    let eng = vc_manifold::ManifoldEngine::new(vc_manifold::ManifoldConfig::default());
+    // Cross-type `(i32, i32) -> i64` widening sum (`(a as i64) + (b as i64)`):
+    // Tier-0 cannot synthesize `i64_extend_i32_s`, so this exercises pure neural `typed_wasm`
+    // decoding + Wasmtime verification + 64-bit overflow-free execution on large inputs.
+    let res = eng
+        .execute(
+            "manifold_synth",
+            json!({
+                "typed_cases": [
+                    {"args": [{"type": "i32", "value": -13}, {"type": "i32", "value": 1}], "expect": {"type": "i64", "value": -12}},
+                    {"args": [{"type": "i32", "value": -1}, {"type": "i32", "value": 2}], "expect": {"type": "i64", "value": 1}},
+                    {"args": [{"type": "i32", "value": 0}, {"type": "i32", "value": 4}], "expect": {"type": "i64", "value": 4}},
+                    {"args": [{"type": "i32", "value": 2_000_000_000}, {"type": "i32", "value": 1_000_000_000}], "expect": {"type": "i64", "value": 3_000_000_000i64}},
+                    {"args": [{"type": "i32", "value": 2}, {"type": "i32", "value": 16}], "expect": {"type": "i64", "value": 18}},
+                    {"args": [{"type": "i32", "value": 4}, {"type": "i32", "value": 42}], "expect": {"type": "i64", "value": 46}}
+                ],
+                "param_types": ["i32", "i32"],
+                "result_type": "i64",
+                "solver": "z3",
+                "smc_particles": 24,
+                "pop_size": 32,
+                "max_iters": 10,
+                "seed": 42
+            }),
+        )
+        .expect("cross-type widening synth");
+    assert_eq!(res.structured["ok"], true);
+    assert_eq!(res.structured["link_strategy"], "typed_wasm");
+    assert_eq!(res.structured["cases_passed"], 6);
+
+    let mod_ir = res.structured["module"].clone();
+    let run_res = eng
+        .execute(
+            "manifold_run",
+            json!({
+                "ir": mod_ir,
+                "typed_args": [
+                    {"type": "i32", "value": 2_000_000_000},
+                    {"type": "i32", "value": 2_000_000_000}
+                ]
+            }),
+        )
+        .expect("run synthesized i64 module on overflowing i32 sum");
+    assert_eq!(run_res.structured["ok"], true);
+    assert_eq!(
+        run_res.structured["result_scalar"],
+        json!({"type": "i64", "value": 4_000_000_000i64})
+    );
+}

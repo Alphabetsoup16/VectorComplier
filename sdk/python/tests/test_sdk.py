@@ -264,13 +264,13 @@ class VectorCompilerSdkTest(unittest.TestCase):
     def test_ensure_manifold_binary_verifies_sha256_offline(self) -> None:
         with tempfile.TemporaryDirectory() as tmpd:
             tmp = Path(tmpd)
-            stage = tmp / "manifold-v1.0.0-test"
+            stage = tmp / "manifold-v1.1.0-test"
             stage.mkdir()
             fake_bin = stage / "manifold"
             fake_bin.write_bytes(b"#!/bin/sh\necho ok\n")
             tar_path = tmp / "archive.tar.gz"
             with tarfile.open(tar_path, "w:gz") as tf:
-                tf.add(fake_bin, arcname="manifold-v1.0.0-test/manifold")
+                tf.add(fake_bin, arcname="manifold-v1.1.0-test/manifold")
             tar_bytes = tar_path.read_bytes()
             good_sha = hashlib.sha256(tar_bytes).hexdigest()
 
@@ -300,7 +300,7 @@ class VectorCompilerSdkTest(unittest.TestCase):
                 ),
             ):
                 installed = ensure_manifold_binary(
-                    version="1.0.0",
+                    version="1.1.0",
                     cache_dir=cache_dir,
                     download=True,
                     force_download=True,
@@ -323,11 +323,45 @@ class VectorCompilerSdkTest(unittest.TestCase):
                 self.assertRaises(ManifoldError),
             ):
                 ensure_manifold_binary(
-                    version="1.0.0",
+                    version="1.1.0",
                     cache_dir=tmp / "cache2",
                     download=True,
                     force_download=True,
                 )
+
+    def test_client_accepts_typed_checkpoint_overrides(self) -> None:
+        repo_root = Path(__file__).resolve().parents[3]
+        enc = repo_root / "models" / "typed_spec_encoder_v1.safetensors"
+        dec = repo_root / "models" / "typed_decoder_v2.safetensors"
+        with ManifoldClient(typed_weights=dec, typed_encoder=enc) as client:
+            res = client.synth(
+                typed_cases=[
+                    {
+                        "args": [{"type": "i32", "value": -13}, {"type": "i32", "value": 1}],
+                        "expect": {"type": "i64", "value": -12},
+                    },
+                    {
+                        "args": [{"type": "i32", "value": -1}, {"type": "i32", "value": 2}],
+                        "expect": {"type": "i64", "value": 1},
+                    },
+                    {
+                        "args": [{"type": "i32", "value": 0}, {"type": "i32", "value": 4}],
+                        "expect": {"type": "i64", "value": 4},
+                    },
+                    {
+                        "args": [{"type": "i32", "value": 4}, {"type": "i32", "value": 42}],
+                        "expect": {"type": "i64", "value": 46},
+                    },
+                ],
+                param_types=["i32", "i32"],
+                result_type="i64",
+                smc_particles=24,
+                pop_size=32,
+                max_iters=10,
+                seed=42,
+            )
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["link_strategy"], "typed_wasm")
 
 
 if __name__ == "__main__":

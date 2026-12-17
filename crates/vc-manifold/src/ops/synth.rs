@@ -324,11 +324,11 @@ impl ManifoldEngine {
             .get("max_iters")
             .and_then(Value::as_u64)
             .unwrap_or(25)
-            .clamp(1, 100) as usize;
+            .clamp(0, 100) as usize;
         let smc_particles = args
             .get("smc_particles")
             .and_then(Value::as_u64)
-            .unwrap_or(16)
+            .unwrap_or(24)
             .clamp(0, 128) as usize;
         let seed = args.get("seed").and_then(Value::as_u64).unwrap_or(0);
         let init_z_opt: Option<Vec<f32>> = match args.get("init_z") {
@@ -925,11 +925,11 @@ impl ManifoldEngine {
             .get("max_iters")
             .and_then(Value::as_u64)
             .unwrap_or(25)
-            .clamp(1, 100) as usize;
+            .clamp(0, 100) as usize;
         let smc_particles = args
             .get("smc_particles")
             .and_then(Value::as_u64)
-            .unwrap_or(16)
+            .unwrap_or(24)
             .clamp(0, 128) as usize;
         let seed = args.get("seed").and_then(Value::as_u64).unwrap_or(0);
         let init_z_opt = parse_opt_init_z(args.get("init_z"))?;
@@ -1014,13 +1014,13 @@ impl ManifoldEngine {
             }
         }
 
-        if best_score.0 < 1.0 {
+        if best_score.0 < 1.0 && smc_particles > 0 {
             if let Ok(cands) = typed_dec.decode_typed_module_candidates(
                 &z_init,
                 sig_id,
                 typed_cfg.clone(),
                 &export_name,
-                smc_particles.max(24),
+                smc_particles,
                 seed,
             ) {
                 for (toks, mod_cand) in cands {
@@ -1038,7 +1038,7 @@ impl ManifoldEngine {
             }
         }
 
-        if best_score.0 < 1.0 {
+        if best_score.0 < 1.0 && max_iters > 0 {
             let pop_n = pop_size.max(8);
             let elite_k = (pop_n / 5).max(3).min(pop_n);
             let mut mu = z_init.clone();

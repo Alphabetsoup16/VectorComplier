@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, cast
 
 DEFAULT_RELEASE_BASE_URL = "https://github.com/Alphabetsoup16/VectorComplier/releases"
-SDK_VERSION = "1.0.0"
+SDK_VERSION = "1.1.0"
 
 
 class ManifoldError(RuntimeError):
@@ -162,6 +162,8 @@ class ManifoldClient:
         *,
         weights: str | Path | None = None,
         encoder: str | Path | None = None,
+        typed_weights: str | Path | None = None,
+        typed_encoder: str | Path | None = None,
         cwd: str | Path | None = None,
     ) -> None:
         cmd = [*find_manifold_binary(binary)]
@@ -172,6 +174,10 @@ class ManifoldClient:
         cmd.append("mcp")
 
         env = {**os.environ, "RUST_LOG": os.environ.get("RUST_LOG", "warn")}
+        if typed_weights is not None:
+            env["MANIFOLD_TYPED_WEIGHTS"] = str(typed_weights)
+        if typed_encoder is not None:
+            env["MANIFOLD_TYPED_ENCODER"] = str(typed_encoder)
         self._proc = subprocess.Popen(
             cmd,
             cwd=str(cwd) if cwd is not None else None,

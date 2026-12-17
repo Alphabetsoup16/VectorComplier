@@ -1,0 +1,771 @@
+{
+  "schema_version": 1,
+  "suite": "TypedBench_v1",
+  "suite_tasks": 60,
+  "encoder_path": "models/typed_spec_encoder_v1.safetensors",
+  "decoder_path": "models/typed_decoder_v2.safetensors",
+  "suite_token_accuracy": 0.4603,
+  "suite_per_category_token_accuracy": {
+    "i32_core": 0.3264,
+    "typed_i64": 0.2692,
+    "typed_f32": 0.28,
+    "memory_i32": 0.4755,
+    "loop_i32": 0.8767
+  },
+  "heldout_val_token_accuracy": 0.6551,
+  "heldout_val_per_category_token_accuracy": {
+    "i32_core": 0.3311,
+    "typed_i64": 0.3369,
+    "typed_f32": 0.3171,
+    "memory_i32": 0.6771,
+    "loop_i32": 0.9196
+  },
+  "fast_smc16": {
+    "tasks": 60,
+    "solved": 28,
+    "solve_rate": 0.4667,
+    "neural_only_solve_rate": 0.4333,
+    "tier0_count": 2,
+    "hidden_pass_count": 17,
+    "hidden_pass_rate": 0.2833,
+    "rust_kernel_solved": 6,
+    "rust_kernel_total": 16,
+    "formal_equiv_checked": 0,
+    "formal_equiv_passed": 0,
+    "formal_equiv_rate": null,
+    "median_evals_solved": 3,
+    "mean_latency_ms": 106.12,
+    "per_category": {
+      "i32_core": {
+        "count": 12,
+        "solve_rate": 0.5,
+        "hidden_pass_rate": 0.3333
+      },
+      "typed_i64": {
+        "count": 12,
+        "solve_rate": 0.5,
+        "hidden_pass_rate": 0.25
+      },
+      "typed_f32": {
+        "count": 12,
+        "solve_rate": 0.4167,
+        "hidden_pass_rate": 0.1667
+      },
+      "memory_i32": {
+        "count": 12,
+        "solve_rate": 0.25,
+        "hidden_pass_rate": 0.1667
+      },
+      "loop_i32": {
+        "count": 12,
+        "solve_rate": 0.6667,
+        "hidden_pass_rate": 0.5
+      }
+    }
+  },
+  "full_neural_cem": {
+    "tasks": 60,
+    "solved": 45,
+    "solve_rate": 0.75,
+    "neural_only_solve_rate": 0.7167,
+    "tier0_count": 2,
+    "hidden_pass_count": 29,
+    "hidden_pass_rate": 0.4833,
+    "rust_kernel_solved": 9,
+    "rust_kernel_total": 16,
+    "formal_equiv_checked": 24,
+    "formal_equiv_passed": 12,
+    "formal_equiv_rate": 0.5,
+    "median_evals_solved": 7,
+    "mean_latency_ms": 292.17,
+    "per_category": {
+      "i32_core": {
+        "count": 12,
+        "solve_rate": 0.6667,
+        "hidden_pass_rate": 0.5
+      },
+      "typed_i64": {
+        "count": 12,
+        "solve_rate": 0.75,
+        "hidden_pass_rate": 0.4167
+      },
+      "typed_f32": {
+        "count": 12,
+        "solve_rate": 0.75,
+        "hidden_pass_rate": 0.5
+      },
+      "memory_i32": {
+        "count": 12,
+        "solve_rate": 0.6667,
+        "hidden_pass_rate": 0.3333
+      },
+      "loop_i32": {
+        "count": 12,
+        "solve_rate": 0.9167,
+        "hidden_pass_rate": 0.6667
+      }
+    }
+  },
+  "full_outcomes": [
+    {
+      "id": "rust_isolate_lowest_zero_bit",
+      "category": "i32_core",
+      "source": "rust_kernel",
+      "solved": false,
+      "link_strategy": "failed",
+      "hidden_ok": false,
+      "formal_ok": null,
+      "evaluations": 0,
+      "latency_ms": 487.49
+    },
+    {
+      "id": "rust_branchless_max_i32",
+      "category": "i32_core",
+      "source": "rust_kernel",
+      "solved": true,
+      "link_strategy": "typed_wasm",
+      "hidden_ok": false,
+      "formal_ok": false,
+      "evaluations": 2,
+      "latency_ms": 178.72
+    },
+    {
+      "id": "rust_overflow_free_avg_i32",
+      "category": "i32_core",
+      "source": "rust_kernel",
+      "solved": false,
+      "link_strategy": "failed",
+      "hidden_ok": false,
+      "formal_ok": null,
+      "evaluations": 0,
+      "latency_ms": 299.33
+    },
+    {
+      "id": "rust_unsigned_saturating_sub_i32",
+      "category": "i32_core",
+      "source": "rust_kernel",
+      "solved": false,
+      "link_strategy": "failed",
+      "hidden_ok": false,
+      "formal_ok": null,
+      "evaluations": 0,
+      "latency_ms": 488.63
+    },
+    {
+      "id": "eval_i32_core_00a2c6e092",
+      "category": "i32_core",
+      "source": "eval_raw",
+      "solved": true,
+      "link_strategy": "typed_wasm",
+      "hidden_ok": true,
+      "formal_ok": false,
+      "evaluations": 50,
+      "latency_ms": 157.23
+    },
+    {
+      "id": "eval_i32_core_2430470f06",
+      "category": "i32_core",
+      "source": "eval_raw",
+      "solved": false,
+      "link_strategy": "failed",
+      "hidden_ok": false,
+      "formal_ok": null,
+      "evaluations": 0,
+      "latency_ms": 471.35
+    },
+    {
+      "id": "eval_i32_core_48d5356280",
+      "category": "i32_core",
+      "source": "eval_raw",
+      "solved": true,
+      "link_strategy": "typed_wasm",
+      "hidden_ok": false,
+      "formal_ok": false,
+      "evaluations": 1,
+      "latency_ms": 154.51
+    },
+    {
+      "id": "eval_i32_core_683c5eedfe",
+      "category": "i32_core",
+      "source": "eval_raw",
+      "solved": true,
+      "link_strategy": "typed_wasm",
+      "hidden_ok": true,
+      "formal_ok": true,
+      "evaluations": 1,
+      "latency_ms": 163.21
+    },
+    {
+      "id": "eval_i32_core_7ef0879f20",
+      "category": "i32_core",
+      "source": "eval_raw",
+      "solved": true,
+      "link_strategy": "typed_wasm",
+      "hidden_ok": true,
+      "formal_ok": true,
+      "evaluations": 2,
+      "latency_ms": 187.15
+    },
+    {
+      "id": "eval_i32_core_a41a64b7cc",
+      "category": "i32_core",
+      "source": "eval_raw",
+      "solved": true,
+      "link_strategy": "typed_wasm",
+      "hidden_ok": true,
+      "formal_ok": true,
+      "evaluations": 1,
+      "latency_ms": 150.57
+    },
+    {
+      "id": "eval_i32_core_c6a8a77351",
+      "category": "i32_core",
+      "source": "eval_raw",
+      "solved": true,
+      "link_strategy": "typed_wasm",
+      "hidden_ok": true,
+      "formal_ok": true,
+      "evaluations": 12,
+      "latency_ms": 173.59
+    },
+    {
+      "id": "eval_i32_core_e2df8644b9",
+      "category": "i32_core",
+      "source": "eval_raw",
+      "solved": true,
+      "link_strategy": "typed_wasm",
+      "hidden_ok": true,
+      "formal_ok": false,
+      "evaluations": 4,
+      "latency_ms": 151.06
+    },
+    {
+      "id": "rust_max_i64",
+      "category": "typed_i64",
+      "source": "rust_kernel",
+      "solved": true,
+      "link_strategy": "typed_wasm",
+      "hidden_ok": false,
+      "formal_ok": false,
+      "evaluations": 18,
+      "latency_ms": 174.99
+    },
+    {
+      "id": "rust_widen_sum_i32_to_i64",
+      "category": "typed_i64",
+      "source": "rust_kernel",
+      "solved": true,
+      "link_strategy": "typed_wasm",
+      "hidden_ok": true,
+      "formal_ok": false,
+      "evaluations": 15,
+      "latency_ms": 162.95
+    },
+    {
+      "id": "rust_high_low_xor_wrap",
+      "category": "typed_i64",
+      "source": "rust_kernel",
+      "solved": false,
+      "link_strategy": "failed",
+      "hidden_ok": false,
+      "formal_ok": null,
+      "evaluations": 0,
+      "latency_ms": 702.73
+    },
+    {
+      "id": "eval_typed_i64_02642b1ea7",
+      "category": "typed_i64",
+      "source": "eval_raw",
+      "solved": true,
+      "link_strategy": "typed_wasm",
+      "hidden_ok": true,
+      "formal_ok": true,
+      "evaluations": 89,
+      "latency_ms": 302.64
+    },
+    {
+      "id": "eval_typed_i64_1d771a2c2a",
+      "category": "typed_i64",
+      "source": "eval_raw",
+      "solved": true,
+      "link_strategy": "typed_wasm",
+      "hidden_ok": false,
+      "formal_ok": null,
+      "evaluations": 1,
+      "latency_ms": 213.15
+    },
+    {
+      "id": "eval_typed_i64_3cefd78e41",
+      "category": "typed_i64",
+      "source": "eval_raw",
+      "solved": true,
+      "link_strategy": "typed_wasm",
+      "hidden_ok": false,
+      "formal_ok": false,
+      "evaluations": 8,
+      "latency_ms": 204.72
+    },
+    {
+      "id": "eval_typed_i64_58cc637236",
+      "category": "typed_i64",
+      "source": "eval_raw",
+      "solved": false,
+      "link_strategy": "failed",
+      "hidden_ok": false,
+      "formal_ok": null,
+      "evaluations": 0,
+      "latency_ms": 578.57
+    },
+    {
+      "id": "eval_typed_i64_72cdfb7d1d",
+      "category": "typed_i64",
+      "source": "eval_raw",
+      "solved": true,
+      "link_strategy": "typed_wasm",
+      "hidden_ok": true,
+      "formal_ok": true,
+      "evaluations": 14,
+      "latency_ms": 188.2
+    },
+    {
+      "id": "eval_typed_i64_8948c40b92",
+      "category": "typed_i64",
+      "source": "eval_raw",
+      "solved": true,
+      "link_strategy": "typed_wasm",
+      "hidden_ok": false,
+      "formal_ok": false,
+      "evaluations": 3,
+      "latency_ms": 176.17
+    },
+    {
+      "id": "eval_typed_i64_a5ebcea6e6",
+      "category": "typed_i64",
+      "source": "eval_raw",
+      "solved": false,
+      "link_strategy": "failed",
+      "hidden_ok": false,
+      "formal_ok": null,
+      "evaluations": 0,
+      "latency_ms": 585.17
+    },
+    {
+      "id": "eval_typed_i64_c40f4f6696",
+      "category": "typed_i64",
+      "source": "eval_raw",
+      "solved": true,
+      "link_strategy": "typed_wasm",
+      "hidden_ok": true,
+      "formal_ok": true,
+      "evaluations": 10,
+      "latency_ms": 200.98
+    },
+    {
+      "id": "eval_typed_i64_e86e13cd61",
+      "category": "typed_i64",
+      "source": "eval_raw",
+      "solved": true,
+      "link_strategy": "typed_wasm",
+      "hidden_ok": true,
+      "formal_ok": true,
+      "evaluations": 4,
+      "latency_ms": 161.22
+    },
+    {
+      "id": "rust_f32_soft_clip_abs",
+      "category": "typed_f32",
+      "source": "rust_kernel",
+      "solved": false,
+      "link_strategy": "failed",
+      "hidden_ok": false,
+      "formal_ok": null,
+      "evaluations": 0,
+      "latency_ms": 680.76
+    },
+    {
+      "id": "rust_f32_min_val",
+      "category": "typed_f32",
+      "source": "rust_kernel",
+      "solved": true,
+      "link_strategy": "typed_wasm",
+      "hidden_ok": false,
+      "formal_ok": false,
+      "evaluations": 2,
+      "latency_ms": 232.85
+    },
+    {
+      "id": "rust_f32_abs_diff",
+      "category": "typed_f32",
+      "source": "rust_kernel",
+      "solved": true,
+      "link_strategy": "typed_tier0",
+      "hidden_ok": false,
+      "formal_ok": false,
+      "evaluations": 6,
+      "latency_ms": 5.23
+    },
+    {
+      "id": "eval_typed_f32_019a9a5fd4",
+      "category": "typed_f32",
+      "source": "eval_raw",
+      "solved": false,
+      "link_strategy": "failed",
+      "hidden_ok": false,
+      "formal_ok": null,
+      "evaluations": 0,
+      "latency_ms": 900.16
+    },
+    {
+      "id": "eval_typed_f32_1c86bf82ad",
+      "category": "typed_f32",
+      "source": "eval_raw",
+      "solved": true,
+      "link_strategy": "typed_wasm",
+      "hidden_ok": true,
+      "formal_ok": false,
+      "evaluations": 23,
+      "latency_ms": 245.95
+    },
+    {
+      "id": "eval_typed_f32_39547f6589",
+      "category": "typed_f32",
+      "source": "eval_raw",
+      "solved": true,
+      "link_strategy": "typed_wasm",
+      "hidden_ok": true,
+      "formal_ok": true,
+      "evaluations": 80,
+      "latency_ms": 288.81
+    },
+    {
+      "id": "eval_typed_f32_4da7abe40e",
+      "category": "typed_f32",
+      "source": "eval_raw",
+      "solved": false,
+      "link_strategy": "failed",
+      "hidden_ok": false,
+      "formal_ok": null,
+      "evaluations": 0,
+      "latency_ms": 738.84
+    },
+    {
+      "id": "eval_typed_f32_6524df88a5",
+      "category": "typed_f32",
+      "source": "eval_raw",
+      "solved": true,
+      "link_strategy": "typed_wasm",
+      "hidden_ok": true,
+      "formal_ok": true,
+      "evaluations": 55,
+      "latency_ms": 254.6
+    },
+    {
+      "id": "eval_typed_f32_80c053ff16",
+      "category": "typed_f32",
+      "source": "eval_raw",
+      "solved": true,
+      "link_strategy": "typed_wasm",
+      "hidden_ok": false,
+      "formal_ok": false,
+      "evaluations": 1,
+      "latency_ms": 346.6
+    },
+    {
+      "id": "eval_typed_f32_a62daa2b9d",
+      "category": "typed_f32",
+      "source": "eval_raw",
+      "solved": true,
+      "link_strategy": "typed_wasm",
+      "hidden_ok": true,
+      "formal_ok": true,
+      "evaluations": 18,
+      "latency_ms": 260.72
+    },
+    {
+      "id": "eval_typed_f32_bef0eb3e54",
+      "category": "typed_f32",
+      "source": "eval_raw",
+      "solved": true,
+      "link_strategy": "typed_wasm",
+      "hidden_ok": true,
+      "formal_ok": null,
+      "evaluations": 16,
+      "latency_ms": 204.66
+    },
+    {
+      "id": "eval_typed_f32_d86b697d13",
+      "category": "typed_f32",
+      "source": "eval_raw",
+      "solved": true,
+      "link_strategy": "typed_wasm",
+      "hidden_ok": true,
+      "formal_ok": true,
+      "evaluations": 13,
+      "latency_ms": 244.53
+    },
+    {
+      "id": "rust_mem_swap_sum_2",
+      "category": "memory_i32",
+      "source": "rust_kernel",
+      "solved": true,
+      "link_strategy": "typed_wasm",
+      "hidden_ok": false,
+      "formal_ok": null,
+      "evaluations": 55,
+      "latency_ms": 182.05
+    },
+    {
+      "id": "rust_mem_load_add_store",
+      "category": "memory_i32",
+      "source": "rust_kernel",
+      "solved": true,
+      "link_strategy": "typed_wasm",
+      "hidden_ok": false,
+      "formal_ok": null,
+      "evaluations": 55,
+      "latency_ms": 181.72
+    },
+    {
+      "id": "rust_mem_select_lane_i32",
+      "category": "memory_i32",
+      "source": "rust_kernel",
+      "solved": true,
+      "link_strategy": "typed_wasm",
+      "hidden_ok": false,
+      "formal_ok": null,
+      "evaluations": 1,
+      "latency_ms": 180.88
+    },
+    {
+      "id": "rust_mem_f32_load_add",
+      "category": "memory_i32",
+      "source": "rust_kernel",
+      "solved": false,
+      "link_strategy": "failed",
+      "hidden_ok": false,
+      "formal_ok": null,
+      "evaluations": 0,
+      "latency_ms": 625.79
+    },
+    {
+      "id": "rust_mem_f32_bias_store",
+      "category": "memory_i32",
+      "source": "rust_kernel",
+      "solved": false,
+      "link_strategy": "failed",
+      "hidden_ok": false,
+      "formal_ok": null,
+      "evaluations": 0,
+      "latency_ms": 935.51
+    },
+    {
+      "id": "eval_memory_i32_078f20ffbe",
+      "category": "memory_i32",
+      "source": "eval_raw",
+      "solved": true,
+      "link_strategy": "typed_wasm",
+      "hidden_ok": true,
+      "formal_ok": null,
+      "evaluations": 7,
+      "latency_ms": 85.19
+    },
+    {
+      "id": "eval_memory_i32_71ada2de24",
+      "category": "memory_i32",
+      "source": "eval_raw",
+      "solved": false,
+      "link_strategy": "failed",
+      "hidden_ok": false,
+      "formal_ok": null,
+      "evaluations": 0,
+      "latency_ms": 460.84
+    },
+    {
+      "id": "eval_memory_i32_00033c951d",
+      "category": "memory_i32",
+      "source": "eval_raw",
+      "solved": true,
+      "link_strategy": "typed_wasm",
+      "hidden_ok": true,
+      "formal_ok": null,
+      "evaluations": 98,
+      "latency_ms": 223.22
+    },
+    {
+      "id": "eval_memory_i32_2bd581ff81",
+      "category": "memory_i32",
+      "source": "eval_raw",
+      "solved": false,
+      "link_strategy": "failed",
+      "hidden_ok": false,
+      "formal_ok": null,
+      "evaluations": 0,
+      "latency_ms": 455.62
+    },
+    {
+      "id": "eval_memory_i32_6620aaf4f3",
+      "category": "memory_i32",
+      "source": "eval_raw",
+      "solved": true,
+      "link_strategy": "typed_wasm",
+      "hidden_ok": false,
+      "formal_ok": null,
+      "evaluations": 21,
+      "latency_ms": 165.24
+    },
+    {
+      "id": "eval_memory_i32_95f3a2cd76",
+      "category": "memory_i32",
+      "source": "eval_raw",
+      "solved": true,
+      "link_strategy": "typed_wasm",
+      "hidden_ok": true,
+      "formal_ok": null,
+      "evaluations": 4,
+      "latency_ms": 176.31
+    },
+    {
+      "id": "eval_memory_i32_cb88024c1e",
+      "category": "memory_i32",
+      "source": "eval_raw",
+      "solved": true,
+      "link_strategy": "typed_wasm",
+      "hidden_ok": true,
+      "formal_ok": null,
+      "evaluations": 7,
+      "latency_ms": 153.76
+    },
+    {
+      "id": "rust_loop_count_sum_i32",
+      "category": "loop_i32",
+      "source": "rust_kernel",
+      "solved": true,
+      "link_strategy": "typed_tier0",
+      "hidden_ok": true,
+      "formal_ok": null,
+      "evaluations": 3,
+      "latency_ms": 67.29
+    },
+    {
+      "id": "eval_loop_i32_00f4e0f3b4",
+      "category": "loop_i32",
+      "source": "eval_raw",
+      "solved": true,
+      "link_strategy": "typed_wasm",
+      "hidden_ok": true,
+      "formal_ok": null,
+      "evaluations": 6,
+      "latency_ms": 199.44
+    },
+    {
+      "id": "eval_loop_i32_1988172c17",
+      "category": "loop_i32",
+      "source": "eval_raw",
+      "solved": true,
+      "link_strategy": "typed_wasm",
+      "hidden_ok": true,
+      "formal_ok": null,
+      "evaluations": 4,
+      "latency_ms": 191.98
+    },
+    {
+      "id": "eval_loop_i32_30f49f6d9d",
+      "category": "loop_i32",
+      "source": "eval_raw",
+      "solved": true,
+      "link_strategy": "typed_wasm",
+      "hidden_ok": false,
+      "formal_ok": null,
+      "evaluations": 5,
+      "latency_ms": 194.01
+    },
+    {
+      "id": "eval_loop_i32_423ef9f82e",
+      "category": "loop_i32",
+      "source": "eval_raw",
+      "solved": true,
+      "link_strategy": "typed_wasm",
+      "hidden_ok": false,
+      "formal_ok": null,
+      "evaluations": 1,
+      "latency_ms": 196.86
+    },
+    {
+      "id": "eval_loop_i32_586a977351",
+      "category": "loop_i32",
+      "source": "eval_raw",
+      "solved": true,
+      "link_strategy": "typed_wasm",
+      "hidden_ok": true,
+      "formal_ok": null,
+      "evaluations": 4,
+      "latency_ms": 185.85
+    },
+    {
+      "id": "eval_loop_i32_73a5f2574c",
+      "category": "loop_i32",
+      "source": "eval_raw",
+      "solved": true,
+      "link_strategy": "typed_wasm",
+      "hidden_ok": true,
+      "formal_ok": null,
+      "evaluations": 77,
+      "latency_ms": 304.5
+    },
+    {
+      "id": "eval_loop_i32_895f54a7f9",
+      "category": "loop_i32",
+      "source": "eval_raw",
+      "solved": true,
+      "link_strategy": "typed_wasm",
+      "hidden_ok": false,
+      "formal_ok": null,
+      "evaluations": 48,
+      "latency_ms": 232.87
+    },
+    {
+      "id": "eval_loop_i32_9f3dbd7b02",
+      "category": "loop_i32",
+      "source": "eval_raw",
+      "solved": true,
+      "link_strategy": "typed_wasm",
+      "hidden_ok": true,
+      "formal_ok": null,
+      "evaluations": 7,
+      "latency_ms": 159.17
+    },
+    {
+      "id": "eval_loop_i32_bc502b4ed7",
+      "category": "loop_i32",
+      "source": "eval_raw",
+      "solved": true,
+      "link_strategy": "typed_wasm",
+      "hidden_ok": true,
+      "formal_ok": null,
+      "evaluations": 1,
+      "latency_ms": 184.27
+    },
+    {
+      "id": "eval_loop_i32_cfacbba176",
+      "category": "loop_i32",
+      "source": "eval_raw",
+      "solved": false,
+      "link_strategy": "failed",
+      "hidden_ok": false,
+      "formal_ok": null,
+      "evaluations": 0,
+      "latency_ms": 480.56
+    },
+    {
+      "id": "eval_loop_i32_ee0815df6d",
+      "category": "loop_i32",
+      "source": "eval_raw",
+      "solved": true,
+      "link_strategy": "typed_wasm",
+      "hidden_ok": true,
+      "formal_ok": null,
+      "evaluations": 1,
+      "latency_ms": 188.98
+    }
+  ]
+}

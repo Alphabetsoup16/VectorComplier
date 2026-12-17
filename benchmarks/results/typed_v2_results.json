@@ -1,21 +1,25 @@
 {
   "schema_version": 2,
-  "train_examples": 8898,
-  "test_examples": 1016,
+  "train_examples": 69742,
+  "test_examples": 1653,
   "vocab_size": 85,
   "max_seq_len": 48,
-  "epochs": 16,
-  "final_train_loss": 1.9822,
-  "held_out_token_accuracy": 0.328,
+  "epochs": 24,
+  "rlvr_epochs": 5,
+  "final_train_loss": 1.0259,
+  "held_out_token_accuracy": 0.6551,
   "per_category_token_accuracy": {
-    "i32_core": 0.2796,
-    "typed_i64": 0.3001,
-    "typed_f32": 0.3088,
-    "memory_i32": 0.6778,
-    "loop_i32": 0.8532
+    "i32_core": 0.3315,
+    "typed_i64": 0.3369,
+    "typed_f32": 0.3176,
+    "memory_i32": 0.6771,
+    "loop_i32": 0.9197
   },
+  "typed_bench_v1_fast_smc16_solve_rate": 0.4667,
+  "typed_bench_v1_full_cem_solve_rate": 0.75,
+  "typed_bench_v1_full_hidden_pass_rate": 0.4833,
   "mask_wasm_valid_rate": 1.0,
-  "elapsed_sec": 30.5,
+  "elapsed_sec": 277.6,
   "encoder_path": "models/typed_spec_encoder_v1.safetensors",
   "decoder_path": "models/typed_decoder_v2.safetensors"
 }

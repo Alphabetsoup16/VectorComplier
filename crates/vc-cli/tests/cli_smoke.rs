@@ -548,3 +548,53 @@ fn serve_oracle_vocab_and_batch_tokens() {
     assert_eq!(batch_resp["results"][0]["execute_rate"], 1.0);
     assert_eq!(batch_resp["results"][0]["outputs"][0], 42);
 }
+
+#[test]
+fn gen_corpus_typed_mode_produces_five_balanced_categories() {
+    let root = repo_root();
+    let out_dir = std::env::temp_dir().join(format!("vc-typed-smoke-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&out_dir);
+    let out = Command::new(vectorc())
+        .args([
+            "gen-corpus",
+            "--mode",
+            "typed",
+            "--target",
+            "200",
+            "--seed",
+            "77",
+            "-o",
+            out_dir.to_str().expect("utf-8 path"),
+        ])
+        .current_dir(&root)
+        .output()
+        .expect("spawn gen-corpus typed");
+    assert!(
+        out.status.success(),
+        "gen-corpus --mode typed failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let man: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(out_dir.join("manifest.json")).expect("read manifest"),
+    )
+    .expect("parse manifest");
+    assert_eq!(man["mode"], "typed");
+    assert!(man["total_unique_programs"].as_u64().unwrap_or(0) >= 150);
+    let cats = man["by_category"].as_object().expect("by_category object");
+    for cat in [
+        "i32_core",
+        "typed_i64",
+        "typed_f32",
+        "memory_i32",
+        "loop_i32",
+    ] {
+        assert!(
+            cats.get(cat)
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0)
+                > 0,
+            "missing category `{cat}` in typed smoke corpus: {cats:?}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&out_dir);
+}
