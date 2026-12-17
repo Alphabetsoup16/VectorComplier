@@ -1347,4 +1347,54 @@ mod tests {
         assert_eq!(cx_args2.len(), 2);
         assert!(!sv2.bit_eq(cv2));
     }
+
+    #[test]
+    fn large_identical_and_mutated_module_smt_equivalence() {
+        // Build a >1000-node validated module to exercise the adaptive -T:10 threshold and
+        // confirm identical modules pass formally while 1-op mutations remain refuted.
+        let mut body = vec![Instr::LocalGet { index: 0 }];
+        for step in 1..=350i32 {
+            body.push(Instr::I32Const { value: step });
+            body.push(Instr::I32Xor);
+            body.push(Instr::I32Const { value: 1 });
+            body.push(Instr::I32Add);
+        }
+        body.push(Instr::Return);
+        assert!(vc_ir::instr_tree_node_count(&body) > 1000);
+
+        let large_spec = Module {
+            program_ir_version: PROGRAM_IR_VERSION,
+            export_name: "run".into(),
+            imports: vec![],
+            memory_pages: None,
+            helpers: vec![],
+            func: Func {
+                sig: FuncSig {
+                    params: vec![ValType::I32],
+                    results: vec![ValType::I32],
+                },
+                locals: vec![],
+                body: body.clone(),
+            },
+        };
+        let rep_eq = check_equivalence(&large_spec, &large_spec, SolverBackend::Z3)
+            .expect("z3 large identical");
+        assert!(rep_eq.equivalent);
+        assert!(rep_eq.proven_formal);
+
+        let mut bad_body = body;
+        if let Some(Instr::I32Const { value }) = bad_body.get_mut(1) {
+            *value += 1;
+        }
+        let mutated = Module {
+            func: Func {
+                body: bad_body,
+                ..large_spec.func.clone()
+            },
+            ..large_spec.clone()
+        };
+        let rep_neq =
+            check_equivalence(&large_spec, &mutated, SolverBackend::Z3).expect("z3 large mutated");
+        assert!(!rep_neq.equivalent);
+    }
 }

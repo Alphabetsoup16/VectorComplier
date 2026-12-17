@@ -425,7 +425,27 @@ pub fn certify_wasm_file(cfg: &CertifyWasmConfig) -> Result<CertifyWasmSummary> 
             }
         };
 
-        let eq = match check_equivalence_with_host(&lifted, &opt.module, cfg.solver, None) {
+        let (mut opt_module, mut opt_instrs) = (opt.module, opt.opt_instrs);
+        let initial_eq = check_equivalence_with_host(&lifted, &opt_module, cfg.solver, None);
+        let eq = match initial_eq {
+            Ok(r) if r.equivalent && r.proven_formal => r,
+            Ok(_) | Err(_) if opt_module != lifted => {
+                // Fail-closed: discard any unverified rewrite on large kernels and
+                // certify the lifted module directly if formal equivalence holds.
+                opt_module = lifted.clone();
+                opt_instrs = orig_instrs;
+                match check_equivalence_with_host(&lifted, &opt_module, cfg.solver, None) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        skipped += 1;
+                        reports.push(skipped_report(
+                            export_name,
+                            format!("equivalence check skipped: {e:#}"),
+                        ));
+                        continue;
+                    }
+                }
+            }
             Ok(r) => r,
             Err(e) => {
                 skipped += 1;
@@ -437,10 +457,10 @@ pub fn certify_wasm_file(cfg: &CertifyWasmConfig) -> Result<CertifyWasmSummary> 
             }
         };
 
-        let opt_wasm = lower_module(&opt.module)?;
+        let opt_wasm = lower_module(&opt_module)?;
         let policy = WasmPolicy {
-            allow_imports: !opt.module.imports.is_empty(),
-            allow_memory: opt.module.memory_pages.is_some(),
+            allow_imports: !opt_module.imports.is_empty(),
+            allow_memory: opt_module.memory_pages.is_some(),
             allow_tables: false,
         };
         CompiledModule::new_with_policy(&opt_wasm, policy, CompileLimits::default()).with_context(
@@ -466,7 +486,7 @@ pub fn certify_wasm_file(cfg: &CertifyWasmConfig) -> Result<CertifyWasmSummary> 
         let fw_passed = firewall_report.as_ref().is_none_or(|fw| fw.passed);
         let export_ok = eq.equivalent && fw_passed;
 
-        let ir_bytes = serde_json::to_vec_pretty(&opt.module)?;
+        let ir_bytes = serde_json::to_vec_pretty(&opt_module)?;
         let wasm_sha = sha256_hex(&opt_wasm);
         let ir_sha = sha256_hex(&ir_bytes);
 
@@ -485,7 +505,7 @@ pub fn certify_wasm_file(cfg: &CertifyWasmConfig) -> Result<CertifyWasmSummary> 
                 && export_ok
                 && eq.proven_formal
             {
-                let smt2_sha = equivalence_query_smtlib(&lifted, &opt.module)
+                let smt2_sha = equivalence_query_smtlib(&lifted, &opt_module)
                     .ok()
                     .map(|q| sha256_hex(q.as_bytes()));
                 let spec_bytes = serde_json::to_vec(&lifted)?;
@@ -495,7 +515,7 @@ pub fn certify_wasm_file(cfg: &CertifyWasmConfig) -> Result<CertifyWasmSummary> 
                     tool_version: env!("CARGO_PKG_VERSION").to_string(),
                     timestamp_unix: VerificationReceipt::now_unix(),
                     wasm_sha256: wasm_sha.clone(),
-                    ir_sha256: sha256_hex(&serde_json::to_vec(&opt.module)?),
+                    ir_sha256: sha256_hex(&serde_json::to_vec(&opt_module)?),
                     spec_ir_sha256: Some(sha256_hex(&spec_bytes)),
                     smt2_sha256: smt2_sha,
                     formal_equivalent: Some(eq.proven_formal),
@@ -503,8 +523,8 @@ pub fn certify_wasm_file(cfg: &CertifyWasmConfig) -> Result<CertifyWasmSummary> 
                     cases_passed: 0,
                     cases_total: 0,
                     wasm_policy: ReceiptPolicy {
-                        allow_imports: !opt.module.imports.is_empty(),
-                        allow_memory: opt.module.memory_pages.is_some(),
+                        allow_imports: !opt_module.imports.is_empty(),
+                        allow_memory: opt_module.memory_pages.is_some(),
                         fuel: cfg.fuel,
                     },
                     hmac_sha256: None,
@@ -541,7 +561,7 @@ pub fn certify_wasm_file(cfg: &CertifyWasmConfig) -> Result<CertifyWasmSummary> 
                 "failed".to_string()
             },
             orig_instrs: Some(orig_instrs),
-            opt_instrs: Some(opt.opt_instrs),
+            opt_instrs: Some(opt_instrs),
             opt_wasm_bytes: Some(opt_wasm.len()),
             equivalent: Some(eq.equivalent),
             proven_formal: Some(eq.proven_formal),

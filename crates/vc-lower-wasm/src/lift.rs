@@ -712,6 +712,124 @@ fn lift_single_func(
                     .context("f64.store memory offset exceeds u32::MAX")?;
                 push_instr(&mut frames, &mut root, Instr::F64Store { offset });
             }
+            Operator::MemoryFill { mem } => {
+                ensure!(
+                    mem == 0,
+                    "multi-memory memory.fill (mem={mem}) not supported"
+                );
+                let s_len = (sig.params.len() + declared_locals.len()) as u32;
+                let s_val = s_len + 1;
+                let s_dst = s_len + 2;
+                declared_locals.extend([ValType::I32, ValType::I32, ValType::I32]);
+                push_instr(&mut frames, &mut root, Instr::LocalSet { index: s_len });
+                push_instr(&mut frames, &mut root, Instr::LocalSet { index: s_val });
+                push_instr(&mut frames, &mut root, Instr::LocalSet { index: s_dst });
+                let fill_block = Instr::Block {
+                    result: None,
+                    body: vec![Instr::Loop {
+                        result: None,
+                        body: vec![
+                            Instr::LocalGet { index: s_len },
+                            Instr::I32Eqz,
+                            Instr::BrIf { depth: 1 },
+                            Instr::LocalGet { index: s_dst },
+                            Instr::LocalGet { index: s_val },
+                            Instr::I32Store8 { offset: 0 },
+                            Instr::LocalGet { index: s_dst },
+                            Instr::I32Const { value: 1 },
+                            Instr::I32Add,
+                            Instr::LocalSet { index: s_dst },
+                            Instr::LocalGet { index: s_len },
+                            Instr::I32Const { value: 1 },
+                            Instr::I32Sub,
+                            Instr::LocalSet { index: s_len },
+                            Instr::Br { depth: 0 },
+                        ],
+                    }],
+                };
+                push_instr(&mut frames, &mut root, fill_block);
+            }
+            Operator::MemoryCopy { dst_mem, src_mem } => {
+                ensure!(
+                    dst_mem == 0 && src_mem == 0,
+                    "multi-memory memory.copy ({dst_mem}, {src_mem}) not supported"
+                );
+                let s_len = (sig.params.len() + declared_locals.len()) as u32;
+                let s_src = s_len + 1;
+                let s_dst = s_len + 2;
+                declared_locals.extend([ValType::I32, ValType::I32, ValType::I32]);
+                push_instr(&mut frames, &mut root, Instr::LocalSet { index: s_len });
+                push_instr(&mut frames, &mut root, Instr::LocalSet { index: s_src });
+                push_instr(&mut frames, &mut root, Instr::LocalSet { index: s_dst });
+                let backward_block = Instr::Block {
+                    result: None,
+                    body: vec![Instr::Loop {
+                        result: None,
+                        body: vec![
+                            Instr::LocalGet { index: s_len },
+                            Instr::I32Eqz,
+                            Instr::BrIf { depth: 1 },
+                            Instr::LocalGet { index: s_dst },
+                            Instr::LocalGet { index: s_len },
+                            Instr::I32Add,
+                            Instr::I32Const { value: 1 },
+                            Instr::I32Sub,
+                            Instr::LocalGet { index: s_src },
+                            Instr::LocalGet { index: s_len },
+                            Instr::I32Add,
+                            Instr::I32Const { value: 1 },
+                            Instr::I32Sub,
+                            Instr::I32Load8U { offset: 0 },
+                            Instr::I32Store8 { offset: 0 },
+                            Instr::LocalGet { index: s_len },
+                            Instr::I32Const { value: 1 },
+                            Instr::I32Sub,
+                            Instr::LocalSet { index: s_len },
+                            Instr::Br { depth: 0 },
+                        ],
+                    }],
+                };
+                let forward_block = Instr::Block {
+                    result: None,
+                    body: vec![Instr::Loop {
+                        result: None,
+                        body: vec![
+                            Instr::LocalGet { index: s_len },
+                            Instr::I32Eqz,
+                            Instr::BrIf { depth: 1 },
+                            Instr::LocalGet { index: s_dst },
+                            Instr::LocalGet { index: s_src },
+                            Instr::I32Load8U { offset: 0 },
+                            Instr::I32Store8 { offset: 0 },
+                            Instr::LocalGet { index: s_dst },
+                            Instr::I32Const { value: 1 },
+                            Instr::I32Add,
+                            Instr::LocalSet { index: s_dst },
+                            Instr::LocalGet { index: s_src },
+                            Instr::I32Const { value: 1 },
+                            Instr::I32Add,
+                            Instr::LocalSet { index: s_src },
+                            Instr::LocalGet { index: s_len },
+                            Instr::I32Const { value: 1 },
+                            Instr::I32Sub,
+                            Instr::LocalSet { index: s_len },
+                            Instr::Br { depth: 0 },
+                        ],
+                    }],
+                };
+                push_instr(&mut frames, &mut root, Instr::LocalGet { index: s_dst });
+                push_instr(&mut frames, &mut root, Instr::LocalGet { index: s_src });
+                push_instr(&mut frames, &mut root, Instr::I32GtU);
+                push_instr(
+                    &mut frames,
+                    &mut root,
+                    Instr::IfElse {
+                        result: None,
+                        then_body: vec![backward_block],
+                        else_body: vec![forward_block],
+                    },
+                );
+            }
             Operator::F32Add => push_instr(&mut frames, &mut root, Instr::F32Add),
             Operator::F32Sub => push_instr(&mut frames, &mut root, Instr::F32Sub),
             Operator::F32Mul => push_instr(&mut frames, &mut root, Instr::F32Mul),

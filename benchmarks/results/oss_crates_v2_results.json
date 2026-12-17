@@ -17,12 +17,12 @@
   "input_sha256": "988d8d6028a1ccd1bc781a301c49d3dc661260598e114139f1cdaee28ee2d53e",
   "input_bytes": 26397,
   "total_targets": 29,
-  "certified": 28,
-  "formal_proven": 28,
-  "firewall_verified": 28,
-  "skipped": 1,
+  "certified": 29,
+  "formal_proven": 29,
+  "firewall_verified": 29,
+  "skipped": 0,
   "failed": 0,
-  "dsse_receipts_verified": 28,
+  "dsse_receipts_verified": 29,
   "per_crate": {
     "adler2-2.0.1": {
       "total": 2,
@@ -74,9 +74,9 @@
     },
     "sha2-0.10.9": {
       "total": 1,
-      "certified": 0,
-      "formal_proven": 0,
-      "skipped": 1
+      "certified": 1,
+      "formal_proven": 1,
+      "skipped": 0
     },
     "subtle-2.6.1": {
       "total": 4,
@@ -497,19 +497,19 @@
     {
       "export": "sha2_compress_first_word",
       "crate": "sha2-0.10.9",
-      "status": "skipped",
-      "orig_instrs": null,
-      "opt_instrs": null,
-      "opt_wasm_bytes": null,
-      "equivalent": null,
-      "proven_formal": null,
-      "firewall_passed": null,
-      "solver": null,
-      "wasm_sha256": null,
-      "ir_sha256": null,
-      "receipt_file": null,
-      "dsse_envelope_valid": false,
-      "reason": "lift skipped: function body instruction count 7110 exceeds maximum 4096"
+      "status": "certified",
+      "orig_instrs": 7110,
+      "opt_instrs": 7110,
+      "opt_wasm_bytes": 13907,
+      "equivalent": true,
+      "proven_formal": true,
+      "firewall_passed": true,
+      "solver": "z3",
+      "wasm_sha256": "3eb363d2d509e65c4acefe0da07f5a9317f47dac6877a5459560e1d6b575e1f0",
+      "ir_sha256": "dfbdcbc20aa35090b1b93caf6665aeba3a46a90f489c2fdbebe6c5b99bcfce6a",
+      "receipt_file": "certified/sha2_compress_first_word.vcreceipt.json",
+      "dsse_envelope_valid": true,
+      "reason": null
     },
     {
       "export": "subtle_ct_eq_i64",

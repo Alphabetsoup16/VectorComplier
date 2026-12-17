@@ -872,7 +872,7 @@ pub fn eval_concrete_module(
         Vec::new()
     };
     let mut stack = Vec::with_capacity(16);
-    let mut fuel = 8_192usize;
+    let mut fuel = 32_768usize;
     let _ = eval_concrete_list(
         &module.func.body,
         &mut locals,

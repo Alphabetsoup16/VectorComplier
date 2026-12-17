@@ -13,7 +13,7 @@ use vc_ir::{
     Module, ValType,
 };
 
-const MAX_UNROLLED_INSTRS: usize = 4_096;
+const MAX_UNROLLED_INSTRS: usize = 16_384;
 
 /// Verified quantifier-free SMT interval summary for a scalar host import.
 #[derive(Clone, Debug, PartialEq, Eq)]

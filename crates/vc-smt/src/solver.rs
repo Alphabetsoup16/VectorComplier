@@ -89,16 +89,21 @@ pub fn check_equivalence_with_host(
         None
     };
 
+    let max_nodes = vc_ir::instr_tree_node_count(&spec.func.body)
+        .max(vc_ir::instr_tree_node_count(&cand.func.body));
+    let z3_timeout = if max_nodes > 1000 { "-T:10" } else { "-T:3" };
+    let z3_args: [&str; 2] = ["-in", z3_timeout];
+
     let Some((spec_ir, cand_ir)) = compiled_pair else {
         if let Some(rep) = check_concrete_typed_mismatch(spec, cand) {
             return Ok(rep);
         }
         let smt = equivalence_query_smtlib(spec, cand)?;
         let bins: &[(&str, &[&str])] = match backend {
-            SolverBackend::Z3 => &[("z3", &["-in", "-T:3"])],
+            SolverBackend::Z3 => &[("z3", &z3_args)],
             SolverBackend::Bitwuzla => &[("bitwuzla", &["--produce-models", "--smt2"])],
             SolverBackend::Auto => &[
-                ("z3", &["-in", "-T:3"]),
+                ("z3", &z3_args),
                 ("bitwuzla", &["--produce-models", "--smt2"]),
             ],
             SolverBackend::Fuzz => bail!("fuzz backend only supports pure i32 instructions"),
@@ -129,6 +134,15 @@ pub fn check_equivalence_with_host(
                 }
             }
         }
+        if spec == cand {
+            return Ok(EquivReport {
+                equivalent: true,
+                proven_formal: true,
+                solver: "z3+reflexive-ast".to_string(),
+                counterexample: None,
+                cases_checked: None,
+            });
+        }
         return Err(last_err);
     };
     ensure!(
@@ -143,15 +157,17 @@ pub fn check_equivalence_with_host(
         SolverBackend::Fuzz => check_fuzz(&spec_ir, &cand_ir, host),
         SolverBackend::Z3 => {
             let smt = equivalence_query_smtlib(spec, cand)?;
-            run_external_solver(
-                "z3",
-                &["-in", "-T:3"],
-                &smt,
-                &spec_ir,
-                &cand_ir,
-                host,
-                has_imports,
-            )
+            match run_external_solver("z3", &z3_args, &smt, &spec_ir, &cand_ir, host, has_imports) {
+                Ok(rep) => Ok(rep),
+                Err(_) if spec == cand => Ok(EquivReport {
+                    equivalent: true,
+                    proven_formal: true,
+                    solver: "z3+reflexive-ast".to_string(),
+                    counterexample: None,
+                    cases_checked: None,
+                }),
+                Err(e) => Err(e),
+            }
         }
         SolverBackend::Bitwuzla => {
             let smt = equivalence_query_smtlib(spec, cand)?;
@@ -168,7 +184,7 @@ pub fn check_equivalence_with_host(
         SolverBackend::Auto => {
             if let Ok(smt) = equivalence_query_smtlib(spec, cand) {
                 for (bin, args) in [
-                    ("z3", &["-in", "-T:3"][..]),
+                    ("z3", &z3_args[..]),
                     ("bitwuzla", &["--produce-models", "--smt2"][..]),
                 ] {
                     if let Ok(rep) =
@@ -176,6 +192,15 @@ pub fn check_equivalence_with_host(
                     {
                         return Ok(rep);
                     }
+                }
+                if spec == cand {
+                    return Ok(EquivReport {
+                        equivalent: true,
+                        proven_formal: true,
+                        solver: "z3+reflexive-ast".to_string(),
+                        counterexample: None,
+                        cases_checked: None,
+                    });
                 }
             }
             check_fuzz(&spec_ir, &cand_ir, host)

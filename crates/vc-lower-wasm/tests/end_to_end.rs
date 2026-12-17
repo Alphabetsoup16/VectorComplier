@@ -346,3 +346,144 @@ fn lower_and_lift_multi_function_dag_helpers() {
         );
     }
 }
+
+#[test]
+fn lifts_and_preserves_bulk_memory_fill_and_copy_in_wasmtime() {
+    use wasm_encoder::{
+        CodeSection, ExportKind, ExportSection, Function, FunctionSection, Instruction,
+        MemorySection, MemoryType, Module, TypeSection, ValType,
+    };
+
+    let mut wm = Module::new();
+    let mut types = TypeSection::new();
+    // (dst, val_or_src, len) -> first_word_at_0
+    types
+        .ty()
+        .function([ValType::I32, ValType::I32, ValType::I32], [ValType::I32]);
+    wm.section(&types);
+
+    let mut funcs = FunctionSection::new();
+    funcs.function(0); // 0: mem_fill_test
+    funcs.function(0); // 1: mem_copy_test
+    wm.section(&funcs);
+
+    let mut mems = MemorySection::new();
+    mems.memory(MemoryType {
+        minimum: 1,
+        maximum: None,
+        memory64: false,
+        shared: false,
+        page_size_log2: None,
+    });
+    wm.section(&mems);
+
+    let mut exports = ExportSection::new();
+    exports.export("memory", ExportKind::Memory, 0);
+    exports.export("mem_fill_test", ExportKind::Func, 0);
+    exports.export("mem_copy_test", ExportKind::Func, 1);
+    wm.section(&exports);
+
+    let mem0 = wasm_encoder::MemArg {
+        offset: 0,
+        align: 2,
+        memory_index: 0,
+    };
+
+    let mut f0 = Function::new([]);
+    f0.instruction(&Instruction::LocalGet(0));
+    f0.instruction(&Instruction::LocalGet(1));
+    f0.instruction(&Instruction::LocalGet(2));
+    f0.instruction(&Instruction::MemoryFill(0));
+    f0.instruction(&Instruction::LocalGet(0));
+    f0.instruction(&Instruction::I32Load(mem0));
+    f0.instruction(&Instruction::End);
+
+    let mut f1 = Function::new([]);
+    f1.instruction(&Instruction::LocalGet(0));
+    f1.instruction(&Instruction::LocalGet(1));
+    f1.instruction(&Instruction::LocalGet(2));
+    f1.instruction(&Instruction::MemoryCopy {
+        src_mem: 0,
+        dst_mem: 0,
+    });
+    f1.instruction(&Instruction::LocalGet(0));
+    f1.instruction(&Instruction::I32Load(mem0));
+    f1.instruction(&Instruction::End);
+
+    let mut code = CodeSection::new();
+    code.function(&f0);
+    code.function(&f1);
+    wm.section(&code);
+
+    let orig_wasm = wm.finish();
+    let policy = vc_verify::WasmPolicy {
+        allow_imports: false,
+        allow_memory: true,
+        allow_tables: false,
+    };
+    let lim = vc_verify::Limits {
+        fuel: 100_000,
+        max_wall_ms: None,
+    };
+    let orig_compiled = vc_verify::CompiledModule::new_with_policy(
+        &orig_wasm,
+        policy,
+        vc_verify::CompileLimits::default(),
+    )
+    .expect("compile orig bulk-memory wasm");
+
+    let lifted_fill = vc_lower_wasm::lift_wasm_function(&orig_wasm, Some("mem_fill_test"))
+        .expect("lift memory.fill");
+    vc_ir::validate_module(&lifted_fill).expect("validate memory.fill");
+    let wasm_fill = vc_lower_wasm::lower_module(&lifted_fill).expect("re-lower memory.fill");
+    let comp_fill = vc_verify::CompiledModule::new_with_policy(
+        &wasm_fill,
+        policy,
+        vc_verify::CompileLimits::default(),
+    )
+    .expect("compile lifted memory.fill");
+
+    let init_fill: Vec<u8> = (0..64u8)
+        .map(|i| i.wrapping_mul(3).wrapping_add(1))
+        .collect();
+    for &(dst, val, len) in &[(8, 0x1ab, 0), (8, 0x1ab, 8), (12, 0x42, 5)] {
+        let (r0, m0) = orig_compiled
+            .invoke_i32_with_memory("mem_fill_test", &[dst, val, len], &init_fill, lim, None)
+            .expect("orig fill");
+        let (r1, m1) = comp_fill
+            .invoke_i32_with_memory("mem_fill_test", &[dst, val, len], &init_fill, lim, None)
+            .expect("lifted fill");
+        assert_eq!(r0, r1, "fill return mismatch for dst={dst} len={len}");
+        assert_eq!(m0, m1, "fill memory mismatch for dst={dst} len={len}");
+    }
+
+    let lifted_copy = vc_lower_wasm::lift_wasm_function(&orig_wasm, Some("mem_copy_test"))
+        .expect("lift memory.copy");
+    vc_ir::validate_module(&lifted_copy).expect("validate memory.copy");
+    let wasm_copy = vc_lower_wasm::lower_module(&lifted_copy).expect("re-lower memory.copy");
+    let comp_copy = vc_verify::CompiledModule::new_with_policy(
+        &wasm_copy,
+        policy,
+        vc_verify::CompileLimits::default(),
+    )
+    .expect("compile lifted memory.copy");
+
+    let init_copy: Vec<u8> = (0..64u8).map(|i| i.wrapping_add(0x10)).collect();
+    // Non-overlapping, zero-len, overlapping forward (dst < src), overlapping backward (dst > src).
+    for &(dst, src, len) in &[(40, 4, 8), (4, 8, 0), (4, 8, 12), (10, 6, 12), (8, 8, 6)] {
+        let (r0, m0) = orig_compiled
+            .invoke_i32_with_memory("mem_copy_test", &[dst, src, len], &init_copy, lim, None)
+            .expect("orig copy");
+        let (r1, m1) = comp_copy
+            .invoke_i32_with_memory("mem_copy_test", &[dst, src, len], &init_copy, lim, None)
+            .expect("lifted copy");
+        assert_eq!(
+            r0, r1,
+            "copy return mismatch for dst={dst} src={src} len={len}"
+        );
+        assert_eq!(
+            m0, m1,
+            "copy memory mismatch for dst={dst} src={src} len={len}"
+        );
+    }
+}

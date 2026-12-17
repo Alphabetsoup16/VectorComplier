@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://vectorcompiler.dev/schemas/program_ir_v2.schema.json",
   "title": "Program IR v2",
-  "description": "JSON shape for vc_ir::Module (serde). Float types, comparisons, and structured control (`block`, `if_else`). Tier-1 caps: instruction lists max 4096 items (`MAX_BODY_INSTRS`); control nesting max depth 32 (`MAX_CONTROL_DEPTH` / maxControlNestingDepth). Stack discipline and Wasm semantics are enforced by validate_module after parse.",
+  "description": "JSON shape for vc_ir::Module (serde). Float types, comparisons, and structured control (`block`, `if_else`). Tier-1 caps: instruction lists max 16384 items (`MAX_BODY_INSTRS`); control nesting max depth 32 (`MAX_CONTROL_DEPTH` / maxControlNestingDepth). Stack discipline and Wasm semantics are enforced by validate_module after parse.",
   "type": "object",
   "additionalProperties": false,
   "required": ["program_ir_version", "export_name", "func"],
@@ -81,7 +81,7 @@
         "sig": { "$ref": "#/$defs/func_sig" },
         "locals": {
           "type": "array",
-          "maxItems": 64,
+          "maxItems": 1024,
           "items": { "$ref": "#/$defs/val_type" },
           "description": "Locals declared after parameters (Wasm ordering)."
         },
@@ -90,14 +90,14 @@
     },
     "instr_list": {
       "type": "array",
-      "maxItems": 4096,
+      "maxItems": 16384,
       "items": { "$ref": "#/$defs/instr" },
       "description": "Instruction sequence (nested block/if_else bodies share this cap)."
     },
     "instr_list_nonempty": {
       "type": "array",
       "minItems": 1,
-      "maxItems": 4096,
+      "maxItems": 16384,
       "items": { "$ref": "#/$defs/instr" },
       "description": "Non-empty top-level function body."
     },
