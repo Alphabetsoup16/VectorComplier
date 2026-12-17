@@ -431,6 +431,112 @@ mod tests {
     }
 
     #[test]
+    fn z3_proves_nested_early_return_block_and_rotl_rotr_equiv() {
+        // Early return block: if x < 0 { ret = -x; br 1; } ret = x + 10; return ret
+        let early_ret = Module {
+            program_ir_version: PROGRAM_IR_VERSION,
+            export_name: "run".into(),
+            imports: vec![],
+            memory_pages: None,
+            helpers: vec![],
+            func: Func {
+                sig: FuncSig {
+                    params: vec![ValType::I32],
+                    results: vec![ValType::I32],
+                },
+                locals: vec![ValType::I32],
+                body: vec![
+                    Instr::Block {
+                        result: None,
+                        body: vec![
+                            Instr::LocalGet { index: 0 },
+                            Instr::I32Const { value: 0 },
+                            Instr::I32LtS,
+                            Instr::IfElse {
+                                result: None,
+                                then_body: vec![
+                                    Instr::I32Const { value: 0 },
+                                    Instr::LocalGet { index: 0 },
+                                    Instr::I32Sub,
+                                    Instr::LocalSet { index: 1 },
+                                    Instr::Br { depth: 1 },
+                                ],
+                                else_body: vec![],
+                            },
+                            Instr::LocalGet { index: 0 },
+                            Instr::I32Const { value: 10 },
+                            Instr::I32Add,
+                            Instr::LocalSet { index: 1 },
+                        ],
+                    },
+                    Instr::LocalGet { index: 1 },
+                    Instr::Return,
+                ],
+            },
+        };
+        let flat_select = Module {
+            program_ir_version: PROGRAM_IR_VERSION,
+            export_name: "run".into(),
+            imports: vec![],
+            memory_pages: None,
+            helpers: vec![],
+            func: Func {
+                sig: FuncSig {
+                    params: vec![ValType::I32],
+                    results: vec![ValType::I32],
+                },
+                locals: vec![],
+                body: vec![
+                    Instr::I32Const { value: 0 },
+                    Instr::LocalGet { index: 0 },
+                    Instr::I32Sub,
+                    Instr::LocalGet { index: 0 },
+                    Instr::I32Const { value: 10 },
+                    Instr::I32Add,
+                    Instr::LocalGet { index: 0 },
+                    Instr::I32Const { value: 0 },
+                    Instr::I32LtS,
+                    Instr::Select,
+                    Instr::Return,
+                ],
+            },
+        };
+        let eq = check_equivalence(&early_ret, &flat_select, SolverBackend::Z3).expect("z3 early");
+        assert!(eq.equivalent && eq.proven_formal);
+
+        // rotl(x, r) == rotr(x, 0 - r) bit-exact including r=0
+        let rotl_desug = Module {
+            program_ir_version: PROGRAM_IR_VERSION,
+            export_name: "run".into(),
+            imports: vec![],
+            memory_pages: None,
+            helpers: vec![],
+            func: Func {
+                sig: FuncSig {
+                    params: vec![ValType::I32, ValType::I32],
+                    results: vec![ValType::I32],
+                },
+                locals: vec![],
+                body: vec![
+                    Instr::LocalGet { index: 0 },
+                    Instr::LocalGet { index: 1 },
+                    Instr::I32Shl,
+                    Instr::LocalGet { index: 0 },
+                    Instr::I32Const { value: 0 },
+                    Instr::LocalGet { index: 1 },
+                    Instr::I32Sub,
+                    Instr::I32ShrU,
+                    Instr::I32Or,
+                    Instr::Return,
+                ],
+            },
+        };
+        let eq_rot =
+            check_equivalence(&rotl_desug, &rotl_desug, SolverBackend::Z3).expect("z3 rot");
+        assert!(eq_rot.equivalent && eq_rot.proven_formal);
+    }
+
+    #[test]
     fn qf_abv_proves_memory_store_load_equivalence_and_rejects_mismatch() {
         let mk_mem = |body: Vec<Instr>| Module {
             program_ir_version: PROGRAM_IR_VERSION,

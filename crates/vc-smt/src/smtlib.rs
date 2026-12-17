@@ -216,7 +216,512 @@ struct SmtEnv<'a> {
     uf_names: &'a BTreeMap<(String, String), String>,
 }
 
-fn lower_forward_exit_block(
+fn body_contains_branch_outside_loops(body: &[Instr]) -> bool {
+    body.iter().any(|ins| match ins {
+        Instr::Br { .. } | Instr::BrIf { .. } => true,
+        Instr::Block { body, .. } => body_contains_branch_outside_loops(body),
+        Instr::IfElse {
+            then_body,
+            else_body,
+            ..
+        } => {
+            body_contains_branch_outside_loops(then_body)
+                || body_contains_branch_outside_loops(else_body)
+        }
+        _ => false,
+    })
+}
+
+#[derive(Clone, Debug)]
+enum Reach {
+    Always,
+    Cond(String),
+    Unreachable,
+}
+
+#[derive(Clone)]
+struct BlockExitFrame {
+    base_stack_len: usize,
+    label_ty: Option<ValType>,
+    taken: Option<String>,
+    exit_locals: Vec<String>,
+    exit_mem: String,
+    exit_val: Option<String>,
+}
+
+fn reach_and(ctx: &mut SmtCtx, base: &Reach, cond: &str) -> Reach {
+    match base {
+        Reach::Unreachable => Reach::Unreachable,
+        Reach::Always => Reach::Cond(cond.to_string()),
+        Reach::Cond(prev) => Reach::Cond(ctx.fresh(format!("(and {prev} {cond})"))),
+    }
+}
+
+fn reach_or(ctx: &mut SmtCtx, a: &Reach, b: &Reach) -> Reach {
+    match (a, b) {
+        (Reach::Unreachable, other) | (other, Reach::Unreachable) => other.clone(),
+        (Reach::Always, _) | (_, Reach::Always) => Reach::Always,
+        (Reach::Cond(ca), Reach::Cond(cb)) => {
+            if ca == cb {
+                Reach::Cond(ca.clone())
+            } else {
+                Reach::Cond(ctx.fresh(format!("(or {ca} {cb})")))
+            }
+        }
+    }
+}
+
+fn merge_edge_into_frame(
+    frame: &mut BlockExitFrame,
+    edge_cond: &Reach,
+    locals: &[String],
+    mem: &str,
+    val: Option<&str>,
+    ctx: &mut SmtCtx,
+) {
+    if matches!(edge_cond, Reach::Unreachable) {
+        return;
+    }
+    let Some(prev) = frame.taken.clone() else {
+        frame.exit_locals = locals.to_vec();
+        frame.exit_mem = mem.to_string();
+        frame.exit_val = val.map(str::to_string);
+        frame.taken = Some(match edge_cond {
+            Reach::Always => "true".to_string(),
+            Reach::Cond(c) => c.clone(),
+            Reach::Unreachable => unreachable!(),
+        });
+        return;
+    };
+    if prev == "true" {
+        return;
+    }
+    let hit = match edge_cond {
+        Reach::Always => ctx.fresh(format!("(not {prev})")),
+        Reach::Cond(c) => ctx.fresh(format!("(and (not {prev}) {c})")),
+        Reach::Unreachable => unreachable!(),
+    };
+    for (slot, cur) in frame.exit_locals.iter_mut().zip(locals.iter()) {
+        if *slot != *cur {
+            *slot = ctx.fresh(format!("(ite {hit} {cur} {slot})"));
+        }
+    }
+    if frame.exit_mem != mem {
+        frame.exit_mem = ctx.fresh(format!("(ite {hit} {mem} {})", frame.exit_mem));
+    }
+    if let (Some(prev_v), Some(cur_v)) = (&mut frame.exit_val, val) {
+        if *prev_v != cur_v {
+            *prev_v = ctx.fresh(format!("(ite {hit} {cur_v} {prev_v})"));
+        }
+    }
+    frame.taken = Some(match edge_cond {
+        Reach::Always => "true".to_string(),
+        Reach::Cond(c) => ctx.fresh(format!("(or {prev} {c})")),
+        Reach::Unreachable => unreachable!(),
+    });
+}
+
+#[derive(Clone)]
+struct BlockPath {
+    reach: Reach,
+    locals: Vec<String>,
+    mem: String,
+    val: Option<String>,
+}
+
+fn merge_two_paths(
+    p_true: BlockPath,
+    p_false: BlockPath,
+    sel_cond: &str,
+    ctx: &mut SmtCtx,
+) -> BlockPath {
+    let mut locals = Vec::with_capacity(p_true.locals.len());
+    for (tl, fl) in p_true.locals.iter().zip(p_false.locals.iter()) {
+        if tl == fl {
+            locals.push(tl.clone());
+        } else {
+            locals.push(ctx.fresh(format!("(ite {sel_cond} {tl} {fl})")));
+        }
+    }
+    let mem = if p_true.mem == p_false.mem {
+        p_true.mem
+    } else {
+        ctx.fresh(format!("(ite {sel_cond} {} {})", p_true.mem, p_false.mem))
+    };
+    let val = match (p_true.val, p_false.val) {
+        (Some(tv), Some(fv)) => Some(if tv == fv {
+            tv
+        } else {
+            ctx.fresh(format!("(ite {sel_cond} {tv} {fv})"))
+        }),
+        (Some(v), None) | (None, Some(v)) => Some(v),
+        (None, None) => None,
+    };
+    let reach = reach_or(ctx, &p_true.reach, &p_false.reach);
+    BlockPath {
+        reach,
+        locals,
+        mem,
+        val,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finalize_frame_paths(
+    frame: BlockExitFrame,
+    fall: Option<BlockPath>,
+    pre_locals: Vec<String>,
+    pre_mem: String,
+    result_ty: Option<ValType>,
+    out_stack: &mut Vec<String>,
+    ctx: &mut SmtCtx,
+) -> (Reach, Vec<String>, String) {
+    let ex_path = frame.taken.map(|tc| {
+        let ex_reach = if tc == "true" {
+            Reach::Always
+        } else {
+            Reach::Cond(tc)
+        };
+        BlockPath {
+            reach: ex_reach,
+            locals: frame.exit_locals,
+            mem: frame.exit_mem,
+            val: frame.exit_val,
+        }
+    });
+    let combined = match (ex_path, fall) {
+        (None, None) => None,
+        (Some(p), None) | (None, Some(p)) => Some(p),
+        (Some(ex), Some(fl)) => {
+            let tc = match &ex.reach {
+                Reach::Always => "true".to_string(),
+                Reach::Cond(c) => c.clone(),
+                Reach::Unreachable => "false".to_string(),
+            };
+            Some(merge_two_paths(ex, fl, &tc, ctx))
+        }
+    };
+    out_stack.truncate(frame.base_stack_len);
+    if let Some(p) = combined {
+        if let Some(vt) = result_ty {
+            if let Some(v) = p.val {
+                out_stack.push(v);
+            } else {
+                if is_fp_type(vt) {
+                    ctx.uses_fp = true;
+                }
+                out_stack.push(smt_zero(vt).to_string());
+            }
+        }
+        (p.reach, p.locals, p.mem)
+    } else {
+        if let Some(vt) = result_ty {
+            if is_fp_type(vt) {
+                ctx.uses_fp = true;
+            }
+            out_stack.push(smt_zero(vt).to_string());
+        }
+        (Reach::Unreachable, pre_locals, pre_mem)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lower_block_aware_list(
+    instrs: &[Instr],
+    env: &SmtEnv<'_>,
+    locals: &mut Vec<String>,
+    const_locals: &mut BTreeMap<u32, i32>,
+    stack: &mut Vec<String>,
+    exits: &mut Vec<BlockExitFrame>,
+    reach: &mut Reach,
+    ctx: &mut SmtCtx,
+) -> Result<()> {
+    let mut prev_i32_const: Option<i32> = None;
+    for instr in instrs {
+        if matches!(reach, Reach::Unreachable) {
+            break;
+        }
+        let next_prev_const = match instr {
+            Instr::I32Const { value } => Some(*value),
+            _ => None,
+        };
+        match instr {
+            Instr::Br { depth } => {
+                let idx = exits
+                    .len()
+                    .checked_sub(1 + (*depth as usize))
+                    .ok_or_else(|| anyhow!("branch depth {depth} out of bounds in SMT lowering"))?;
+                let top_val = if exits[idx].label_ty.is_some() {
+                    Some(
+                        stack
+                            .pop()
+                            .ok_or_else(|| anyhow!("stack underflow at typed br"))?,
+                    )
+                } else {
+                    None
+                };
+                ensure!(
+                    stack.len() >= exits[idx].base_stack_len,
+                    "SMT lowering br underflowed target frame stack"
+                );
+                let mem_snap = ctx.mem.clone();
+                merge_edge_into_frame(
+                    &mut exits[idx],
+                    reach,
+                    locals,
+                    &mem_snap,
+                    top_val.as_deref(),
+                    ctx,
+                );
+                *reach = Reach::Unreachable;
+                break;
+            }
+            Instr::BrIf { depth } => {
+                let cond = stack
+                    .pop()
+                    .ok_or_else(|| anyhow!("stack underflow at br_if"))?;
+                let idx = exits
+                    .len()
+                    .checked_sub(1 + (*depth as usize))
+                    .ok_or_else(|| anyhow!("br_if depth {depth} out of bounds in SMT lowering"))?;
+                let top_val = if exits[idx].label_ty.is_some() {
+                    Some(
+                        stack
+                            .last()
+                            .cloned()
+                            .ok_or_else(|| anyhow!("stack underflow at typed br_if"))?,
+                    )
+                } else {
+                    None
+                };
+                ensure!(
+                    stack.len() >= exits[idx].base_stack_len,
+                    "SMT lowering br_if underflowed target frame stack"
+                );
+                let cond_nz = ctx.fresh(format!("(not (= {cond} #x00000000))"));
+                let not_cond_nz = ctx.fresh(format!("(= {cond} #x00000000)"));
+                let edge_cond = reach_and(ctx, reach, &cond_nz);
+                let mem_snap = ctx.mem.clone();
+                merge_edge_into_frame(
+                    &mut exits[idx],
+                    &edge_cond,
+                    locals,
+                    &mem_snap,
+                    top_val.as_deref(),
+                    ctx,
+                );
+                *reach = reach_and(ctx, reach, &not_cond_nz);
+            }
+            Instr::Block { result, body } => {
+                if let Some(info) = analyze_bounded_block_loop(*result, body, const_locals) {
+                    let Instr::Loop { body: lbody, .. } = &body[0] else {
+                        bail!("expected inner loop in bounded block");
+                    };
+                    let slice = &lbody[info.body_range.clone()];
+                    let work = info.trip_count.saturating_mul(slice.len());
+                    ensure!(
+                        work <= ctx.remaining_unroll_budget,
+                        "loop unroll budget exceeded ({work} > {})",
+                        ctx.remaining_unroll_budget
+                    );
+                    ctx.remaining_unroll_budget -= work;
+                    for _ in 0..info.trip_count {
+                        lower_instr_list(slice, env, locals, const_locals, stack, ctx)?;
+                    }
+                    const_locals.insert(info.induction_local, info.final_value);
+                } else {
+                    let base_len = stack.len();
+                    let pre_locals = locals.clone();
+                    let pre_mem = ctx.mem.clone();
+                    let mut b_locals = pre_locals.clone();
+                    let mut b_consts = const_locals.clone();
+                    let mut b_stack = stack.clone();
+                    let mut b_reach = reach.clone();
+                    exits.push(BlockExitFrame {
+                        base_stack_len: base_len,
+                        label_ty: *result,
+                        taken: None,
+                        exit_locals: pre_locals.clone(),
+                        exit_mem: pre_mem.clone(),
+                        exit_val: None,
+                    });
+                    lower_block_aware_list(
+                        body,
+                        env,
+                        &mut b_locals,
+                        &mut b_consts,
+                        &mut b_stack,
+                        exits,
+                        &mut b_reach,
+                        ctx,
+                    )?;
+                    let Some(frame) = exits.pop() else {
+                        bail!("missing BlockExitFrame on block exit");
+                    };
+                    let fall = if matches!(b_reach, Reach::Unreachable) {
+                        None
+                    } else {
+                        ensure!(
+                            b_stack.len() == base_len + usize::from(result.is_some()),
+                            "block fallthrough stack length mismatch in SMT lowering"
+                        );
+                        let fval = result.and_then(|_| b_stack.last().cloned());
+                        Some(BlockPath {
+                            reach: b_reach,
+                            locals: b_locals,
+                            mem: ctx.mem.clone(),
+                            val: fval,
+                        })
+                    };
+                    let (new_reach, new_locals, new_mem) = finalize_frame_paths(
+                        frame,
+                        fall,
+                        pre_locals.clone(),
+                        pre_mem,
+                        *result,
+                        stack,
+                        ctx,
+                    );
+                    *reach = new_reach;
+                    *locals = new_locals;
+                    ctx.mem = new_mem;
+                    for (idx, (before, after)) in pre_locals.iter().zip(locals.iter()).enumerate() {
+                        if before != after {
+                            const_locals.remove(&(idx as u32));
+                        }
+                    }
+                }
+            }
+            Instr::IfElse {
+                result,
+                then_body,
+                else_body,
+            } => {
+                let cond = stack
+                    .pop()
+                    .ok_or_else(|| anyhow!("stack underflow at if_else cond"))?;
+                let cond_nz = ctx.fresh(format!("(not (= {cond} #x00000000))"));
+                let not_cond_nz = ctx.fresh(format!("(= {cond} #x00000000)"));
+                let base_len = stack.len();
+                let pre_locals = locals.clone();
+                let pre_mem = ctx.mem.clone();
+                let mut then_reach = reach_and(ctx, reach, &cond_nz);
+                let mut else_reach = reach_and(ctx, reach, &not_cond_nz);
+
+                exits.push(BlockExitFrame {
+                    base_stack_len: base_len,
+                    label_ty: *result,
+                    taken: None,
+                    exit_locals: pre_locals.clone(),
+                    exit_mem: pre_mem.clone(),
+                    exit_val: None,
+                });
+
+                let mut then_locals = pre_locals.clone();
+                let mut then_consts = const_locals.clone();
+                let mut then_stack = stack.clone();
+                lower_block_aware_list(
+                    then_body,
+                    env,
+                    &mut then_locals,
+                    &mut then_consts,
+                    &mut then_stack,
+                    exits,
+                    &mut then_reach,
+                    ctx,
+                )?;
+                let then_mem = ctx.mem.clone();
+
+                ctx.mem.clone_from(&pre_mem);
+                let mut else_locals = pre_locals.clone();
+                let mut else_consts = const_locals.clone();
+                let mut else_stack = stack.clone();
+                lower_block_aware_list(
+                    else_body,
+                    env,
+                    &mut else_locals,
+                    &mut else_consts,
+                    &mut else_stack,
+                    exits,
+                    &mut else_reach,
+                    ctx,
+                )?;
+                let else_mem = ctx.mem.clone();
+
+                let Some(if_frame) = exits.pop() else {
+                    bail!("missing BlockExitFrame on if_else exit");
+                };
+                let then_fall = if matches!(then_reach, Reach::Unreachable) {
+                    None
+                } else {
+                    ensure!(
+                        then_stack.len() == base_len + usize::from(result.is_some()),
+                        "if_else then stack mismatch in SMT lowering"
+                    );
+                    let tv = result.and_then(|_| then_stack.last().cloned());
+                    Some(BlockPath {
+                        reach: then_reach,
+                        locals: then_locals,
+                        mem: then_mem,
+                        val: tv,
+                    })
+                };
+                let else_fall = if matches!(else_reach, Reach::Unreachable) {
+                    None
+                } else {
+                    ensure!(
+                        else_stack.len() == base_len + usize::from(result.is_some()),
+                        "if_else else stack mismatch in SMT lowering"
+                    );
+                    let ev = result.and_then(|_| else_stack.last().cloned());
+                    Some(BlockPath {
+                        reach: else_reach,
+                        locals: else_locals,
+                        mem: else_mem,
+                        val: ev,
+                    })
+                };
+                let fall = match (then_fall, else_fall) {
+                    (None, None) => None,
+                    (Some(p), None) | (None, Some(p)) => Some(p),
+                    (Some(tp), Some(ep)) => Some(merge_two_paths(tp, ep, &cond_nz, ctx)),
+                };
+                let (new_reach, new_locals, new_mem) = finalize_frame_paths(
+                    if_frame,
+                    fall,
+                    pre_locals.clone(),
+                    pre_mem,
+                    *result,
+                    stack,
+                    ctx,
+                );
+                *reach = new_reach;
+                *locals = new_locals;
+                ctx.mem = new_mem;
+                for (idx, (before, after)) in pre_locals.iter().zip(locals.iter()).enumerate() {
+                    if before != after {
+                        const_locals.remove(&(idx as u32));
+                    }
+                }
+            }
+            _ => {
+                lower_instr_step(
+                    instr,
+                    env,
+                    locals,
+                    const_locals,
+                    stack,
+                    ctx,
+                    &mut prev_i32_const,
+                )?;
+            }
+        }
+        prev_i32_const = next_prev_const;
+    }
+    Ok(())
+}
+
+fn lower_void_block_with_exits(
     body: &[Instr],
     env: &SmtEnv<'_>,
     locals: &mut Vec<String>,
@@ -224,135 +729,52 @@ fn lower_forward_exit_block(
     stack: &mut Vec<String>,
     ctx: &mut SmtCtx,
 ) -> Result<()> {
-    let entry_stack_len = stack.len();
+    let base_len = stack.len();
     let pre_locals = locals.clone();
-    let mut exit_locals = locals.clone();
-    let mut exit_mem = ctx.mem.clone();
-    let mut exited: Option<String> = None;
-
-    let mut fall_locals = locals.clone();
-    let mut fall_consts = const_locals.clone();
-    let mut fall_stack = stack.clone();
-    let mut seg_start = 0usize;
-
-    for (i, instr) in body.iter().enumerate() {
-        match instr {
-            Instr::BrIf { depth: 0 } => {
-                lower_instr_list(
-                    &body[seg_start..i],
-                    env,
-                    &mut fall_locals,
-                    &mut fall_consts,
-                    &mut fall_stack,
-                    ctx,
-                )?;
-                let cond = fall_stack
-                    .pop()
-                    .ok_or_else(|| anyhow!("stack underflow at block br_if"))?;
-                ensure!(
-                    fall_stack.len() == entry_stack_len,
-                    "forward-exit block stack mismatch at br_if"
-                );
-                let cond_nz = ctx.fresh(format!("(not (= {cond} #x00000000))"));
-                let fall_mem = ctx.mem.clone();
-                if let Some(prev) = exited {
-                    let take_exit = ctx.fresh(format!("(and (not {prev}) {cond_nz})"));
-                    for (ex_l, fl_l) in exit_locals.iter_mut().zip(fall_locals.iter()) {
-                        if ex_l != fl_l {
-                            *ex_l = ctx.fresh(format!("(ite {take_exit} {fl_l} {ex_l})"));
-                        }
-                    }
-                    if exit_mem != fall_mem {
-                        exit_mem = ctx.fresh(format!("(ite {take_exit} {fall_mem} {exit_mem})"));
-                    }
-                    exited = Some(ctx.fresh(format!("(or {prev} {cond_nz})")));
-                } else {
-                    exit_locals.clone_from(&fall_locals);
-                    exit_mem = fall_mem;
-                    exited = Some(cond_nz);
-                }
-                seg_start = i + 1;
-            }
-            Instr::Br { depth: 0 } => {
-                lower_instr_list(
-                    &body[seg_start..i],
-                    env,
-                    &mut fall_locals,
-                    &mut fall_consts,
-                    &mut fall_stack,
-                    ctx,
-                )?;
-                ensure!(
-                    fall_stack.len() == entry_stack_len,
-                    "forward-exit block stack mismatch at br"
-                );
-                let fall_mem = ctx.mem.clone();
-                if let Some(ref prev) = exited {
-                    for (slot, (ex_l, fl_l)) in locals
-                        .iter_mut()
-                        .zip(exit_locals.iter().zip(fall_locals.iter()))
-                    {
-                        if ex_l == fl_l {
-                            slot.clone_from(fl_l);
-                        } else {
-                            *slot = ctx.fresh(format!("(ite {prev} {ex_l} {fl_l})"));
-                        }
-                    }
-                    ctx.mem = if exit_mem == fall_mem {
-                        fall_mem
-                    } else {
-                        ctx.fresh(format!("(ite {prev} {exit_mem} {fall_mem})"))
-                    };
-                } else {
-                    *locals = fall_locals;
-                    ctx.mem = fall_mem;
-                }
-                *stack = fall_stack;
-                for (idx, (before, after)) in pre_locals.iter().zip(locals.iter()).enumerate() {
-                    if before != after {
-                        const_locals.remove(&(idx as u32));
-                    }
-                }
-                return Ok(());
-            }
-            _ => {}
-        }
-    }
-
-    lower_instr_list(
-        &body[seg_start..],
+    let pre_mem = ctx.mem.clone();
+    let mut b_locals = pre_locals.clone();
+    let mut b_consts = const_locals.clone();
+    let mut b_stack = stack.clone();
+    let mut b_reach = Reach::Always;
+    let mut exits = vec![BlockExitFrame {
+        base_stack_len: base_len,
+        label_ty: None,
+        taken: None,
+        exit_locals: pre_locals.clone(),
+        exit_mem: pre_mem.clone(),
+        exit_val: None,
+    }];
+    lower_block_aware_list(
+        body,
         env,
-        &mut fall_locals,
-        &mut fall_consts,
-        &mut fall_stack,
+        &mut b_locals,
+        &mut b_consts,
+        &mut b_stack,
+        &mut exits,
+        &mut b_reach,
         ctx,
     )?;
-    ensure!(
-        fall_stack.len() == entry_stack_len,
-        "forward-exit block left mismatched stack depth"
-    );
-    let fall_mem = ctx.mem.clone();
-    if let Some(all_exited) = exited {
-        for (slot, (ex_l, fl_l)) in locals
-            .iter_mut()
-            .zip(exit_locals.iter().zip(fall_locals.iter()))
-        {
-            if ex_l == fl_l {
-                slot.clone_from(fl_l);
-            } else {
-                *slot = ctx.fresh(format!("(ite {all_exited} {ex_l} {fl_l})"));
-            }
-        }
-        ctx.mem = if exit_mem == fall_mem {
-            fall_mem
-        } else {
-            ctx.fresh(format!("(ite {all_exited} {exit_mem} {fall_mem})"))
-        };
+    let Some(frame) = exits.pop() else {
+        bail!("missing BlockExitFrame at void block exit");
+    };
+    let fall = if matches!(b_reach, Reach::Unreachable) {
+        None
     } else {
-        *locals = fall_locals;
-    }
-    *stack = fall_stack;
-
+        ensure!(
+            b_stack.len() == base_len,
+            "forward-exit block left mismatched stack depth"
+        );
+        Some(BlockPath {
+            reach: b_reach,
+            locals: b_locals,
+            mem: ctx.mem.clone(),
+            val: None,
+        })
+    };
+    let (_new_reach, new_locals, new_mem) =
+        finalize_frame_paths(frame, fall, pre_locals.clone(), pre_mem, None, stack, ctx);
+    *locals = new_locals;
+    ctx.mem = new_mem;
     for (idx, (before, after)) in pre_locals.iter().zip(locals.iter()).enumerate() {
         if before != after {
             const_locals.remove(&(idx as u32));
@@ -375,390 +797,389 @@ fn lower_instr_list(
             Instr::I32Const { value } => Some(*value),
             _ => None,
         };
-        match instr {
-            Instr::I32Const { value } => {
-                stack.push(bv32_hex(*value));
+        if matches!(instr, Instr::Return) {
+            break;
+        }
+        lower_instr_step(
+            instr,
+            env,
+            locals,
+            const_locals,
+            stack,
+            ctx,
+            &mut prev_i32_const,
+        )?;
+        prev_i32_const = next_prev_const;
+    }
+    Ok(())
+}
+
+fn lower_instr_step(
+    instr: &Instr,
+    env: &SmtEnv<'_>,
+    locals: &mut Vec<String>,
+    const_locals: &mut BTreeMap<u32, i32>,
+    stack: &mut Vec<String>,
+    ctx: &mut SmtCtx,
+    prev_i32_const: &mut Option<i32>,
+) -> Result<()> {
+    match instr {
+        Instr::I32Const { value } => {
+            stack.push(bv32_hex(*value));
+        }
+        Instr::I64Const { value } => {
+            stack.push(bv64_hex(*value));
+        }
+        Instr::F32Const { value } => {
+            ctx.uses_fp = true;
+            stack.push(fp32_lit(*value));
+        }
+        Instr::F64Const { value } => {
+            ctx.uses_fp = true;
+            stack.push(fp64_lit(*value));
+        }
+        Instr::LocalGet { index } => {
+            let idx = *index as usize;
+            let term = locals
+                .get(idx)
+                .ok_or_else(|| anyhow!("local_get index {idx} out of bounds"))?
+                .clone();
+            stack.push(term);
+        }
+        Instr::LocalSet { index } => {
+            let idx = *index as usize;
+            let val = stack
+                .pop()
+                .ok_or_else(|| anyhow!("stack underflow at local_set"))?;
+            let slot = locals
+                .get_mut(idx)
+                .ok_or_else(|| anyhow!("local_set index {idx} out of bounds"))?;
+            *slot = val;
+            if let Some(c) = *prev_i32_const {
+                const_locals.insert(*index, c);
+            } else {
+                const_locals.remove(index);
             }
-            Instr::I64Const { value } => {
-                stack.push(bv64_hex(*value));
+        }
+        Instr::I32Add => emit_bin(stack, ctx, |a, b| format!("(bvadd {a} {b})"))?,
+        Instr::I32Sub => emit_bin(stack, ctx, |a, b| format!("(bvsub {a} {b})"))?,
+        Instr::I32Mul => emit_bin(stack, ctx, |a, b| format!("(bvmul {a} {b})"))?,
+        Instr::I32And => emit_bin(stack, ctx, |a, b| format!("(bvand {a} {b})"))?,
+        Instr::I32Or => emit_bin(stack, ctx, |a, b| format!("(bvor {a} {b})"))?,
+        Instr::I32Xor => emit_bin(stack, ctx, |a, b| format!("(bvxor {a} {b})"))?,
+        Instr::I32Shl => emit_bin(stack, ctx, |a, b| {
+            format!("(bvshl {a} (bvand {b} #x0000001f))")
+        })?,
+        Instr::I32ShrS => emit_bin(stack, ctx, |a, b| {
+            format!("(bvashr {a} (bvand {b} #x0000001f))")
+        })?,
+        Instr::I32ShrU => emit_bin(stack, ctx, |a, b| {
+            format!("(bvlshr {a} (bvand {b} #x0000001f))")
+        })?,
+        Instr::I32RemU => emit_bin(stack, ctx, |a, b| format!("(bvurem {a} {b})"))?,
+        Instr::I32Eq => emit_bin(stack, ctx, |a, b| {
+            format!("(ite (= {a} {b}) #x00000001 #x00000000)")
+        })?,
+        Instr::I32LtS => emit_bin(stack, ctx, |a, b| {
+            format!("(ite (bvslt {a} {b}) #x00000001 #x00000000)")
+        })?,
+        Instr::I32LtU => emit_bin(stack, ctx, |a, b| {
+            format!("(ite (bvult {a} {b}) #x00000001 #x00000000)")
+        })?,
+        Instr::I32GtS => emit_bin(stack, ctx, |a, b| {
+            format!("(ite (bvsgt {a} {b}) #x00000001 #x00000000)")
+        })?,
+        Instr::I32GtU => emit_bin(stack, ctx, |a, b| {
+            format!("(ite (bvugt {a} {b}) #x00000001 #x00000000)")
+        })?,
+        Instr::I32Eqz => {
+            let a = stack
+                .pop()
+                .ok_or_else(|| anyhow!("stack underflow at i32_eqz"))?;
+            let res = ctx.fresh(format!("(ite (= {a} #x00000000) #x00000001 #x00000000)"));
+            stack.push(res);
+        }
+        Instr::I64Add => emit_bin(stack, ctx, |a, b| format!("(bvadd {a} {b})"))?,
+        Instr::I64Sub => emit_bin(stack, ctx, |a, b| format!("(bvsub {a} {b})"))?,
+        Instr::I64Mul => emit_bin(stack, ctx, |a, b| format!("(bvmul {a} {b})"))?,
+        Instr::I64And => emit_bin(stack, ctx, |a, b| format!("(bvand {a} {b})"))?,
+        Instr::I64Or => emit_bin(stack, ctx, |a, b| format!("(bvor {a} {b})"))?,
+        Instr::I64Xor => emit_bin(stack, ctx, |a, b| format!("(bvxor {a} {b})"))?,
+        Instr::I64Shl => emit_bin(stack, ctx, |a, b| {
+            format!("(bvshl {a} (bvand {b} #x000000000000003f))")
+        })?,
+        Instr::I64ShrS => emit_bin(stack, ctx, |a, b| {
+            format!("(bvashr {a} (bvand {b} #x000000000000003f))")
+        })?,
+        Instr::I64ShrU => emit_bin(stack, ctx, |a, b| {
+            format!("(bvlshr {a} (bvand {b} #x000000000000003f))")
+        })?,
+        Instr::I64Eq => emit_bin(stack, ctx, |a, b| {
+            format!("(ite (= {a} {b}) #x00000001 #x00000000)")
+        })?,
+        Instr::I64LtS => emit_bin(stack, ctx, |a, b| {
+            format!("(ite (bvslt {a} {b}) #x00000001 #x00000000)")
+        })?,
+        Instr::I64LtU => emit_bin(stack, ctx, |a, b| {
+            format!("(ite (bvult {a} {b}) #x00000001 #x00000000)")
+        })?,
+        Instr::I64GtS => emit_bin(stack, ctx, |a, b| {
+            format!("(ite (bvsgt {a} {b}) #x00000001 #x00000000)")
+        })?,
+        Instr::I64GtU => emit_bin(stack, ctx, |a, b| {
+            format!("(ite (bvugt {a} {b}) #x00000001 #x00000000)")
+        })?,
+        Instr::I64ExtendI32S => {
+            let a = stack
+                .pop()
+                .ok_or_else(|| anyhow!("stack underflow at i64_extend_i32_s"))?;
+            let res = ctx.fresh(format!("((_ sign_extend 32) {a})"));
+            stack.push(res);
+        }
+        Instr::I32WrapI64 => {
+            let a = stack
+                .pop()
+                .ok_or_else(|| anyhow!("stack underflow at i32_wrap_i64"))?;
+            let res = ctx.fresh(format!("((_ extract 31 0) {a})"));
+            stack.push(res);
+        }
+        Instr::F32Add | Instr::F64Add => {
+            ctx.uses_fp = true;
+            emit_bin(stack, ctx, |a, b| format!("(fp.add RNE {a} {b})"))?;
+        }
+        Instr::F32Sub | Instr::F64Sub => {
+            ctx.uses_fp = true;
+            emit_bin(stack, ctx, |a, b| format!("(fp.sub RNE {a} {b})"))?;
+        }
+        Instr::F32Mul | Instr::F64Mul => {
+            ctx.uses_fp = true;
+            emit_bin(stack, ctx, |a, b| format!("(fp.mul RNE {a} {b})"))?;
+        }
+        Instr::F32Div => {
+            ctx.uses_fp = true;
+            if ctx.abstract_fp_div {
+                ctx.uses_uf_f32_div = true;
+                emit_bin(stack, ctx, |a, b| format!("(__wasm_f32_div {a} {b})"))?;
+            } else {
+                emit_bin(stack, ctx, |a, b| format!("(fp.div RNE {a} {b})"))?;
             }
-            Instr::F32Const { value } => {
-                ctx.uses_fp = true;
-                stack.push(fp32_lit(*value));
+        }
+        Instr::F64Div => {
+            ctx.uses_fp = true;
+            if ctx.abstract_fp_div {
+                ctx.uses_uf_f64_div = true;
+                emit_bin(stack, ctx, |a, b| format!("(__wasm_f64_div {a} {b})"))?;
+            } else {
+                emit_bin(stack, ctx, |a, b| format!("(fp.div RNE {a} {b})"))?;
             }
-            Instr::F64Const { value } => {
-                ctx.uses_fp = true;
-                stack.push(fp64_lit(*value));
-            }
-            Instr::LocalGet { index } => {
-                let idx = *index as usize;
-                let term = locals
-                    .get(idx)
-                    .ok_or_else(|| anyhow!("local_get index {idx} out of bounds"))?
-                    .clone();
-                stack.push(term);
-            }
-            Instr::LocalSet { index } => {
-                let idx = *index as usize;
-                let val = stack
-                    .pop()
-                    .ok_or_else(|| anyhow!("stack underflow at local_set"))?;
-                let slot = locals
-                    .get_mut(idx)
-                    .ok_or_else(|| anyhow!("local_set index {idx} out of bounds"))?;
-                *slot = val;
-                if let Some(c) = prev_i32_const {
-                    const_locals.insert(*index, c);
-                } else {
-                    const_locals.remove(index);
-                }
-            }
-            Instr::I32Add => emit_bin(stack, ctx, |a, b| format!("(bvadd {a} {b})"))?,
-            Instr::I32Sub => emit_bin(stack, ctx, |a, b| format!("(bvsub {a} {b})"))?,
-            Instr::I32Mul => emit_bin(stack, ctx, |a, b| format!("(bvmul {a} {b})"))?,
-            Instr::I32And => emit_bin(stack, ctx, |a, b| format!("(bvand {a} {b})"))?,
-            Instr::I32Or => emit_bin(stack, ctx, |a, b| format!("(bvor {a} {b})"))?,
-            Instr::I32Xor => emit_bin(stack, ctx, |a, b| format!("(bvxor {a} {b})"))?,
-            Instr::I32Shl => emit_bin(stack, ctx, |a, b| {
-                format!("(bvshl {a} (bvand {b} #x0000001f))")
-            })?,
-            Instr::I32ShrS => emit_bin(stack, ctx, |a, b| {
-                format!("(bvashr {a} (bvand {b} #x0000001f))")
-            })?,
-            Instr::I32ShrU => emit_bin(stack, ctx, |a, b| {
-                format!("(bvlshr {a} (bvand {b} #x0000001f))")
-            })?,
-            Instr::I32RemU => emit_bin(stack, ctx, |a, b| format!("(bvurem {a} {b})"))?,
-            Instr::I32Eq => emit_bin(stack, ctx, |a, b| {
-                format!("(ite (= {a} {b}) #x00000001 #x00000000)")
-            })?,
-            Instr::I32LtS => emit_bin(stack, ctx, |a, b| {
-                format!("(ite (bvslt {a} {b}) #x00000001 #x00000000)")
-            })?,
-            Instr::I32LtU => emit_bin(stack, ctx, |a, b| {
-                format!("(ite (bvult {a} {b}) #x00000001 #x00000000)")
-            })?,
-            Instr::I32GtS => emit_bin(stack, ctx, |a, b| {
-                format!("(ite (bvsgt {a} {b}) #x00000001 #x00000000)")
-            })?,
-            Instr::I32GtU => emit_bin(stack, ctx, |a, b| {
-                format!("(ite (bvugt {a} {b}) #x00000001 #x00000000)")
-            })?,
-            Instr::I32Eqz => {
-                let a = stack
-                    .pop()
-                    .ok_or_else(|| anyhow!("stack underflow at i32_eqz"))?;
-                let res = ctx.fresh(format!("(ite (= {a} #x00000000) #x00000001 #x00000000)"));
-                stack.push(res);
-            }
-            Instr::I64Add => emit_bin(stack, ctx, |a, b| format!("(bvadd {a} {b})"))?,
-            Instr::I64Sub => emit_bin(stack, ctx, |a, b| format!("(bvsub {a} {b})"))?,
-            Instr::I64Mul => emit_bin(stack, ctx, |a, b| format!("(bvmul {a} {b})"))?,
-            Instr::I64And => emit_bin(stack, ctx, |a, b| format!("(bvand {a} {b})"))?,
-            Instr::I64Or => emit_bin(stack, ctx, |a, b| format!("(bvor {a} {b})"))?,
-            Instr::I64Xor => emit_bin(stack, ctx, |a, b| format!("(bvxor {a} {b})"))?,
-            Instr::I64Shl => emit_bin(stack, ctx, |a, b| {
-                format!("(bvshl {a} (bvand {b} #x000000000000003f))")
-            })?,
-            Instr::I64ShrS => emit_bin(stack, ctx, |a, b| {
-                format!("(bvashr {a} (bvand {b} #x000000000000003f))")
-            })?,
-            Instr::I64ShrU => emit_bin(stack, ctx, |a, b| {
-                format!("(bvlshr {a} (bvand {b} #x000000000000003f))")
-            })?,
-            Instr::I64Eq => emit_bin(stack, ctx, |a, b| {
-                format!("(ite (= {a} {b}) #x00000001 #x00000000)")
-            })?,
-            Instr::I64LtS => emit_bin(stack, ctx, |a, b| {
-                format!("(ite (bvslt {a} {b}) #x00000001 #x00000000)")
-            })?,
-            Instr::I64LtU => emit_bin(stack, ctx, |a, b| {
-                format!("(ite (bvult {a} {b}) #x00000001 #x00000000)")
-            })?,
-            Instr::I64GtS => emit_bin(stack, ctx, |a, b| {
-                format!("(ite (bvsgt {a} {b}) #x00000001 #x00000000)")
-            })?,
-            Instr::I64GtU => emit_bin(stack, ctx, |a, b| {
-                format!("(ite (bvugt {a} {b}) #x00000001 #x00000000)")
-            })?,
-            Instr::I64ExtendI32S => {
-                let a = stack
-                    .pop()
-                    .ok_or_else(|| anyhow!("stack underflow at i64_extend_i32_s"))?;
-                let res = ctx.fresh(format!("((_ sign_extend 32) {a})"));
-                stack.push(res);
-            }
-            Instr::I32WrapI64 => {
-                let a = stack
-                    .pop()
-                    .ok_or_else(|| anyhow!("stack underflow at i32_wrap_i64"))?;
-                let res = ctx.fresh(format!("((_ extract 31 0) {a})"));
-                stack.push(res);
-            }
-            Instr::F32Add | Instr::F64Add => {
-                ctx.uses_fp = true;
-                emit_bin(stack, ctx, |a, b| format!("(fp.add RNE {a} {b})"))?;
-            }
-            Instr::F32Sub | Instr::F64Sub => {
-                ctx.uses_fp = true;
-                emit_bin(stack, ctx, |a, b| format!("(fp.sub RNE {a} {b})"))?;
-            }
-            Instr::F32Mul | Instr::F64Mul => {
-                ctx.uses_fp = true;
-                emit_bin(stack, ctx, |a, b| format!("(fp.mul RNE {a} {b})"))?;
-            }
-            Instr::F32Div => {
-                ctx.uses_fp = true;
-                if ctx.abstract_fp_div {
-                    ctx.uses_uf_f32_div = true;
-                    emit_bin(stack, ctx, |a, b| format!("(__wasm_f32_div {a} {b})"))?;
-                } else {
-                    emit_bin(stack, ctx, |a, b| format!("(fp.div RNE {a} {b})"))?;
-                }
-            }
-            Instr::F64Div => {
-                ctx.uses_fp = true;
-                if ctx.abstract_fp_div {
-                    ctx.uses_uf_f64_div = true;
-                    emit_bin(stack, ctx, |a, b| format!("(__wasm_f64_div {a} {b})"))?;
-                } else {
-                    emit_bin(stack, ctx, |a, b| format!("(fp.div RNE {a} {b})"))?;
-                }
-            }
-            Instr::F32Neg | Instr::F64Neg => {
-                ctx.uses_fp = true;
-                let a = stack
-                    .pop()
-                    .ok_or_else(|| anyhow!("stack underflow at float neg"))?;
-                let res = ctx.fresh(format!("(fp.neg {a})"));
-                stack.push(res);
-            }
-            Instr::F32Abs | Instr::F64Abs => {
-                ctx.uses_fp = true;
-                let a = stack
-                    .pop()
-                    .ok_or_else(|| anyhow!("stack underflow at float abs"))?;
-                let res = ctx.fresh(format!("(fp.abs {a})"));
-                stack.push(res);
-            }
-            Instr::F32Copysign => {
-                ctx.uses_fp = true;
-                emit_bin(stack, ctx, |a, b| {
-                    format!(
+        }
+        Instr::F32Neg | Instr::F64Neg => {
+            ctx.uses_fp = true;
+            let a = stack
+                .pop()
+                .ok_or_else(|| anyhow!("stack underflow at float neg"))?;
+            let res = ctx.fresh(format!("(fp.neg {a})"));
+            stack.push(res);
+        }
+        Instr::F32Abs | Instr::F64Abs => {
+            ctx.uses_fp = true;
+            let a = stack
+                .pop()
+                .ok_or_else(|| anyhow!("stack underflow at float abs"))?;
+            let res = ctx.fresh(format!("(fp.abs {a})"));
+            stack.push(res);
+        }
+        Instr::F32Copysign => {
+            ctx.uses_fp = true;
+            emit_bin(stack, ctx, |a, b| {
+                format!(
                         "((_ to_fp 8 24) (bvor (bvand (fp.to_ieee_bv {a}) #x7fffffff) (bvand (fp.to_ieee_bv {b}) #x80000000)))"
                     )
-                })?;
-            }
-            Instr::F32Eq => {
-                ctx.uses_fp = true;
-                emit_bin(stack, ctx, |a, b| {
-                    format!("(ite (fp.eq {a} {b}) #x00000001 #x00000000)")
-                })?;
-            }
-            Instr::I32ReinterpretF32 => {
-                ctx.uses_fp = true;
-                let a = stack
-                    .pop()
-                    .ok_or_else(|| anyhow!("stack underflow at i32_reinterpret_f32"))?;
-                let res = ctx.fresh(format!("(fp.to_ieee_bv {a})"));
-                stack.push(res);
-            }
-            Instr::F32ReinterpretI32 => {
-                ctx.uses_fp = true;
-                let a = stack
-                    .pop()
-                    .ok_or_else(|| anyhow!("stack underflow at f32_reinterpret_i32"))?;
-                let res = ctx.fresh(format!("((_ to_fp 8 24) {a})"));
-                stack.push(res);
-            }
-            Instr::F32Gt | Instr::F64Gt => {
-                ctx.uses_fp = true;
-                emit_bin(stack, ctx, |a, b| {
-                    format!("(ite (fp.gt {a} {b}) #x00000001 #x00000000)")
-                })?;
-            }
-            Instr::F32Lt | Instr::F64Lt => {
-                ctx.uses_fp = true;
-                emit_bin(stack, ctx, |a, b| {
-                    format!("(ite (fp.lt {a} {b}) #x00000001 #x00000000)")
-                })?;
-            }
-            Instr::F32ConvertI32S => {
-                ctx.uses_fp = true;
-                let a = stack
-                    .pop()
-                    .ok_or_else(|| anyhow!("stack underflow at f32_convert_i32_s"))?;
-                let res = ctx.fresh(format!("((_ to_fp 8 24) RNE {a})"));
-                stack.push(res);
-            }
-            Instr::I32TruncF32S => {
-                ctx.uses_fp = true;
-                let a = stack
-                    .pop()
-                    .ok_or_else(|| anyhow!("stack underflow at i32_trunc_f32_s"))?;
-                let res = ctx.fresh(format!("((_ fp.to_sbv 32) RTZ {a})"));
-                stack.push(res);
-            }
-            Instr::I32Load8U { offset } => {
-                ctx.uses_mem = true;
-                let addr = stack
-                    .pop()
-                    .ok_or_else(|| anyhow!("stack underflow at i32_load8_u"))?;
-                let ea = mem_addr(&addr, *offset);
-                let res = ctx.fresh(format!("((_ zero_extend 24) (select {} {ea}))", ctx.mem));
-                stack.push(res);
-            }
-            Instr::I32Store8 { offset } => {
-                ctx.uses_mem = true;
-                let val = stack
-                    .pop()
-                    .ok_or_else(|| anyhow!("stack underflow at i32_store8 val"))?;
-                let addr = stack
-                    .pop()
-                    .ok_or_else(|| anyhow!("stack underflow at i32_store8 addr"))?;
-                let ea = mem_addr(&addr, *offset);
-                let next_mem =
-                    ctx.fresh(format!("(store {} {ea} ((_ extract 7 0) {val}))", ctx.mem));
-                ctx.mem = next_mem;
-            }
-            Instr::I32Load { offset } => {
-                ctx.uses_mem = true;
-                let addr = stack
-                    .pop()
-                    .ok_or_else(|| anyhow!("stack underflow at i32_load"))?;
-                let ea = mem_addr(&addr, *offset);
-                let res = emit_le32_load(ctx, &ea);
-                stack.push(res);
-            }
-            Instr::I32Store { offset } => {
-                ctx.uses_mem = true;
-                let val = stack
-                    .pop()
-                    .ok_or_else(|| anyhow!("stack underflow at i32_store val"))?;
-                let addr = stack
-                    .pop()
-                    .ok_or_else(|| anyhow!("stack underflow at i32_store addr"))?;
-                let ea = mem_addr(&addr, *offset);
-                emit_le32_store(ctx, &ea, &val);
-            }
-            Instr::F32Load { offset } => {
-                ctx.uses_mem = true;
-                ctx.uses_fp = true;
-                let addr = stack
-                    .pop()
-                    .ok_or_else(|| anyhow!("stack underflow at f32_load"))?;
-                let ea = mem_addr(&addr, *offset);
-                let bv = emit_le32_load(ctx, &ea);
-                let res = ctx.fresh(format!("((_ to_fp 8 24) {bv})"));
-                stack.push(res);
-            }
-            Instr::F32Store { offset } => {
-                ctx.uses_mem = true;
-                ctx.uses_fp = true;
-                let val = stack
-                    .pop()
-                    .ok_or_else(|| anyhow!("stack underflow at f32_store val"))?;
-                let addr = stack
-                    .pop()
-                    .ok_or_else(|| anyhow!("stack underflow at f32_store addr"))?;
-                let bv = ctx.fresh(format!("(fp.to_ieee_bv {val})"));
-                let ea = mem_addr(&addr, *offset);
-                emit_le32_store(ctx, &ea, &bv);
-            }
-            Instr::I64Load { offset } => {
-                ctx.uses_mem = true;
-                let addr = stack
-                    .pop()
-                    .ok_or_else(|| anyhow!("stack underflow at i64_load"))?;
-                let ea = mem_addr(&addr, *offset);
-                let res = emit_le64_load(ctx, &ea);
-                stack.push(res);
-            }
-            Instr::I64Store { offset } => {
-                ctx.uses_mem = true;
-                let val = stack
-                    .pop()
-                    .ok_or_else(|| anyhow!("stack underflow at i64_store val"))?;
-                let addr = stack
-                    .pop()
-                    .ok_or_else(|| anyhow!("stack underflow at i64_store addr"))?;
-                let ea = mem_addr(&addr, *offset);
-                emit_le64_store(ctx, &ea, &val);
-            }
-            Instr::F64Load { offset } => {
-                ctx.uses_mem = true;
-                ctx.uses_fp = true;
-                let addr = stack
-                    .pop()
-                    .ok_or_else(|| anyhow!("stack underflow at f64_load"))?;
-                let ea = mem_addr(&addr, *offset);
-                let bv = emit_le64_load(ctx, &ea);
-                let res = ctx.fresh(format!("((_ to_fp 11 53) {bv})"));
-                stack.push(res);
-            }
-            Instr::F64Store { offset } => {
-                ctx.uses_mem = true;
-                ctx.uses_fp = true;
-                let val = stack
-                    .pop()
-                    .ok_or_else(|| anyhow!("stack underflow at f64_store val"))?;
-                let addr = stack
-                    .pop()
-                    .ok_or_else(|| anyhow!("stack underflow at f64_store addr"))?;
-                let bv = ctx.fresh(format!("(fp.to_ieee_bv {val})"));
-                let ea = mem_addr(&addr, *offset);
-                emit_le64_store(ctx, &ea, &bv);
-            }
-            Instr::Select => {
-                let cond = stack
-                    .pop()
-                    .ok_or_else(|| anyhow!("stack underflow at select cond"))?;
-                let v2 = stack
-                    .pop()
-                    .ok_or_else(|| anyhow!("stack underflow at select v2"))?;
-                let v1 = stack
-                    .pop()
-                    .ok_or_else(|| anyhow!("stack underflow at select v1"))?;
-                let res = ctx.fresh(format!("(ite (not (= {cond} #x00000000)) {v1} {v2})"));
-                stack.push(res);
-            }
-            Instr::Drop => {
-                stack
-                    .pop()
-                    .ok_or_else(|| anyhow!("stack underflow at drop"))?;
-            }
-            Instr::Block { result, body } => {
-                if let Some(info) = analyze_bounded_block_loop(*result, body, const_locals) {
-                    let Instr::Loop { body: lbody, .. } = &body[0] else {
-                        bail!("expected inner loop in bounded block");
-                    };
-                    let slice = &lbody[info.body_range.clone()];
-                    let work = info.trip_count.saturating_mul(slice.len());
-                    ensure!(
-                        work <= ctx.remaining_unroll_budget,
-                        "loop unroll budget exceeded ({work} > {})",
-                        ctx.remaining_unroll_budget
-                    );
-                    ctx.remaining_unroll_budget -= work;
-                    for _ in 0..info.trip_count {
-                        lower_instr_list(slice, env, locals, const_locals, stack, ctx)?;
-                    }
-                    const_locals.insert(info.induction_local, info.final_value);
-                } else if result.is_none()
-                    && body
-                        .iter()
-                        .any(|ins| matches!(ins, Instr::BrIf { depth: 0 } | Instr::Br { depth: 0 }))
-                {
-                    lower_forward_exit_block(body, env, locals, const_locals, stack, ctx)?;
-                } else {
-                    lower_instr_list(body, env, locals, const_locals, stack, ctx)?;
-                }
-            }
-            Instr::Loop { result, body } => {
-                let info = analyze_bounded_loop(*result, body, const_locals).ok_or_else(|| {
-                    anyhow!("unbounded or non-canonical loop is unsupported in SMT lowering")
-                })?;
-                let slice = &body[info.body_range.clone()];
+            })?;
+        }
+        Instr::F32Eq => {
+            ctx.uses_fp = true;
+            emit_bin(stack, ctx, |a, b| {
+                format!("(ite (fp.eq {a} {b}) #x00000001 #x00000000)")
+            })?;
+        }
+        Instr::I32ReinterpretF32 => {
+            ctx.uses_fp = true;
+            let a = stack
+                .pop()
+                .ok_or_else(|| anyhow!("stack underflow at i32_reinterpret_f32"))?;
+            let res = ctx.fresh(format!("(fp.to_ieee_bv {a})"));
+            stack.push(res);
+        }
+        Instr::F32ReinterpretI32 => {
+            ctx.uses_fp = true;
+            let a = stack
+                .pop()
+                .ok_or_else(|| anyhow!("stack underflow at f32_reinterpret_i32"))?;
+            let res = ctx.fresh(format!("((_ to_fp 8 24) {a})"));
+            stack.push(res);
+        }
+        Instr::F32Gt | Instr::F64Gt => {
+            ctx.uses_fp = true;
+            emit_bin(stack, ctx, |a, b| {
+                format!("(ite (fp.gt {a} {b}) #x00000001 #x00000000)")
+            })?;
+        }
+        Instr::F32Lt | Instr::F64Lt => {
+            ctx.uses_fp = true;
+            emit_bin(stack, ctx, |a, b| {
+                format!("(ite (fp.lt {a} {b}) #x00000001 #x00000000)")
+            })?;
+        }
+        Instr::F32ConvertI32S => {
+            ctx.uses_fp = true;
+            let a = stack
+                .pop()
+                .ok_or_else(|| anyhow!("stack underflow at f32_convert_i32_s"))?;
+            let res = ctx.fresh(format!("((_ to_fp 8 24) RNE {a})"));
+            stack.push(res);
+        }
+        Instr::I32TruncF32S => {
+            ctx.uses_fp = true;
+            let a = stack
+                .pop()
+                .ok_or_else(|| anyhow!("stack underflow at i32_trunc_f32_s"))?;
+            let res = ctx.fresh(format!("((_ fp.to_sbv 32) RTZ {a})"));
+            stack.push(res);
+        }
+        Instr::I32Load8U { offset } => {
+            ctx.uses_mem = true;
+            let addr = stack
+                .pop()
+                .ok_or_else(|| anyhow!("stack underflow at i32_load8_u"))?;
+            let ea = mem_addr(&addr, *offset);
+            let res = ctx.fresh(format!("((_ zero_extend 24) (select {} {ea}))", ctx.mem));
+            stack.push(res);
+        }
+        Instr::I32Store8 { offset } => {
+            ctx.uses_mem = true;
+            let val = stack
+                .pop()
+                .ok_or_else(|| anyhow!("stack underflow at i32_store8 val"))?;
+            let addr = stack
+                .pop()
+                .ok_or_else(|| anyhow!("stack underflow at i32_store8 addr"))?;
+            let ea = mem_addr(&addr, *offset);
+            let next_mem = ctx.fresh(format!("(store {} {ea} ((_ extract 7 0) {val}))", ctx.mem));
+            ctx.mem = next_mem;
+        }
+        Instr::I32Load { offset } => {
+            ctx.uses_mem = true;
+            let addr = stack
+                .pop()
+                .ok_or_else(|| anyhow!("stack underflow at i32_load"))?;
+            let ea = mem_addr(&addr, *offset);
+            let res = emit_le32_load(ctx, &ea);
+            stack.push(res);
+        }
+        Instr::I32Store { offset } => {
+            ctx.uses_mem = true;
+            let val = stack
+                .pop()
+                .ok_or_else(|| anyhow!("stack underflow at i32_store val"))?;
+            let addr = stack
+                .pop()
+                .ok_or_else(|| anyhow!("stack underflow at i32_store addr"))?;
+            let ea = mem_addr(&addr, *offset);
+            emit_le32_store(ctx, &ea, &val);
+        }
+        Instr::F32Load { offset } => {
+            ctx.uses_mem = true;
+            ctx.uses_fp = true;
+            let addr = stack
+                .pop()
+                .ok_or_else(|| anyhow!("stack underflow at f32_load"))?;
+            let ea = mem_addr(&addr, *offset);
+            let bv = emit_le32_load(ctx, &ea);
+            let res = ctx.fresh(format!("((_ to_fp 8 24) {bv})"));
+            stack.push(res);
+        }
+        Instr::F32Store { offset } => {
+            ctx.uses_mem = true;
+            ctx.uses_fp = true;
+            let val = stack
+                .pop()
+                .ok_or_else(|| anyhow!("stack underflow at f32_store val"))?;
+            let addr = stack
+                .pop()
+                .ok_or_else(|| anyhow!("stack underflow at f32_store addr"))?;
+            let bv = ctx.fresh(format!("(fp.to_ieee_bv {val})"));
+            let ea = mem_addr(&addr, *offset);
+            emit_le32_store(ctx, &ea, &bv);
+        }
+        Instr::I64Load { offset } => {
+            ctx.uses_mem = true;
+            let addr = stack
+                .pop()
+                .ok_or_else(|| anyhow!("stack underflow at i64_load"))?;
+            let ea = mem_addr(&addr, *offset);
+            let res = emit_le64_load(ctx, &ea);
+            stack.push(res);
+        }
+        Instr::I64Store { offset } => {
+            ctx.uses_mem = true;
+            let val = stack
+                .pop()
+                .ok_or_else(|| anyhow!("stack underflow at i64_store val"))?;
+            let addr = stack
+                .pop()
+                .ok_or_else(|| anyhow!("stack underflow at i64_store addr"))?;
+            let ea = mem_addr(&addr, *offset);
+            emit_le64_store(ctx, &ea, &val);
+        }
+        Instr::F64Load { offset } => {
+            ctx.uses_mem = true;
+            ctx.uses_fp = true;
+            let addr = stack
+                .pop()
+                .ok_or_else(|| anyhow!("stack underflow at f64_load"))?;
+            let ea = mem_addr(&addr, *offset);
+            let bv = emit_le64_load(ctx, &ea);
+            let res = ctx.fresh(format!("((_ to_fp 11 53) {bv})"));
+            stack.push(res);
+        }
+        Instr::F64Store { offset } => {
+            ctx.uses_mem = true;
+            ctx.uses_fp = true;
+            let val = stack
+                .pop()
+                .ok_or_else(|| anyhow!("stack underflow at f64_store val"))?;
+            let addr = stack
+                .pop()
+                .ok_or_else(|| anyhow!("stack underflow at f64_store addr"))?;
+            let bv = ctx.fresh(format!("(fp.to_ieee_bv {val})"));
+            let ea = mem_addr(&addr, *offset);
+            emit_le64_store(ctx, &ea, &bv);
+        }
+        Instr::Select => {
+            let cond = stack
+                .pop()
+                .ok_or_else(|| anyhow!("stack underflow at select cond"))?;
+            let v2 = stack
+                .pop()
+                .ok_or_else(|| anyhow!("stack underflow at select v2"))?;
+            let v1 = stack
+                .pop()
+                .ok_or_else(|| anyhow!("stack underflow at select v1"))?;
+            let res = ctx.fresh(format!("(ite (not (= {cond} #x00000000)) {v1} {v2})"));
+            stack.push(res);
+        }
+        Instr::Drop => {
+            stack
+                .pop()
+                .ok_or_else(|| anyhow!("stack underflow at drop"))?;
+        }
+        Instr::Block { result, body } => {
+            if let Some(info) = analyze_bounded_block_loop(*result, body, const_locals) {
+                let Instr::Loop { body: lbody, .. } = &body[0] else {
+                    bail!("expected inner loop in bounded block");
+                };
+                let slice = &lbody[info.body_range.clone()];
                 let work = info.trip_count.saturating_mul(slice.len());
                 ensure!(
                     work <= ctx.remaining_unroll_budget,
@@ -770,173 +1191,191 @@ fn lower_instr_list(
                     lower_instr_list(slice, env, locals, const_locals, stack, ctx)?;
                 }
                 const_locals.insert(info.induction_local, info.final_value);
+            } else if result.is_none() && body_contains_branch_outside_loops(body) {
+                lower_void_block_with_exits(body, env, locals, const_locals, stack, ctx)?;
+            } else {
+                lower_instr_list(body, env, locals, const_locals, stack, ctx)?;
             }
-            Instr::IfElse {
-                then_body,
-                else_body,
-                ..
-            } => {
-                let cond = stack
-                    .pop()
-                    .ok_or_else(|| anyhow!("stack underflow at if_else cond"))?;
-                let cond_nz = ctx.fresh(format!("(not (= {cond} #x00000000))"));
-                let pre_mem = ctx.mem.clone();
-                let pre_locals = locals.clone();
-                let mut then_locals = locals.clone();
-                let mut then_consts = const_locals.clone();
-                let mut then_stack = stack.clone();
-                lower_instr_list(
-                    then_body,
-                    env,
-                    &mut then_locals,
-                    &mut then_consts,
-                    &mut then_stack,
-                    ctx,
-                )?;
-                let then_mem = ctx.mem.clone();
-
-                ctx.mem = pre_mem;
-                let mut else_locals = locals.clone();
-                let mut else_consts = const_locals.clone();
-                let mut else_stack = stack.clone();
-                lower_instr_list(
-                    else_body,
-                    env,
-                    &mut else_locals,
-                    &mut else_consts,
-                    &mut else_stack,
-                    ctx,
-                )?;
-                let else_mem = ctx.mem.clone();
-                if then_mem == else_mem {
-                    ctx.mem = then_mem;
-                } else {
-                    ctx.mem = ctx.fresh(format!("(ite {cond_nz} {then_mem} {else_mem})"));
-                }
-
-                ensure!(
-                    then_stack.len() == else_stack.len(),
-                    "if_else stack mismatch during SMT lowering"
-                );
-                let mut merged_stack = Vec::with_capacity(then_stack.len());
-                for (t, e) in then_stack.iter().zip(else_stack.iter()) {
-                    if t == e {
-                        merged_stack.push(t.clone());
-                    } else {
-                        merged_stack.push(ctx.fresh(format!("(ite {cond_nz} {t} {e})")));
-                    }
-                }
-                *stack = merged_stack;
-
-                for (i, slot) in locals.iter_mut().enumerate() {
-                    let t = &then_locals[i];
-                    let e = &else_locals[i];
-                    if *t != pre_locals[i] || *e != pre_locals[i] {
-                        const_locals.remove(&(i as u32));
-                    }
-                    if t == e {
-                        slot.clone_from(t);
-                    } else {
-                        *slot = ctx.fresh(format!("(ite {cond_nz} {t} {e})"));
-                    }
-                }
-            }
-            Instr::CallImport { index } => {
-                let imp = env
-                    .imports
-                    .get(*index as usize)
-                    .ok_or_else(|| anyhow!("call_import index {index} out of bounds"))?;
-                let sym = env
-                    .uf_names
-                    .get(&(imp.module.clone(), imp.name.clone()))
-                    .ok_or_else(|| {
-                        anyhow!("missing UF symbol for `{}::{}`", imp.module, imp.name)
-                    })?;
-                let mut args = Vec::with_capacity(imp.sig.params.len());
-                for _ in 0..imp.sig.params.len() {
-                    args.push(
-                        stack
-                            .pop()
-                            .ok_or_else(|| anyhow!("stack underflow at call_import"))?,
-                    );
-                }
-                args.reverse();
-                let app = if args.is_empty() {
-                    sym.clone()
-                } else {
-                    format!("({sym} {})", args.join(" "))
-                };
-                let res = ctx.fresh(app);
-                if imp.sig.results == [ValType::I32] {
-                    if let Some((lo, hi)) = default_builtin_import_contracts()
-                        .iter()
-                        .find(|c| c.module == imp.module && c.name == imp.name)
-                        .and_then(|c| c.result_range)
-                    {
-                        let pred = ctx.bind_term(format!(
-                            "(and (bvsge {res} {}) (bvsle {res} {}))",
-                            bv32_hex(lo),
-                            bv32_hex(hi)
-                        ));
-                        ctx.import_assertions.push(pred);
-                    }
-                }
-                stack.push(res);
-            }
-            Instr::CallLocal { index } => {
-                let h = env
-                    .helpers
-                    .get(*index as usize)
-                    .ok_or_else(|| anyhow!("call_local index {index} out of bounds"))?;
-                let np = h.sig.params.len();
-                let mut h_locals = Vec::with_capacity(np + h.locals.len());
-                let mut h_args = Vec::with_capacity(np);
-                for _ in 0..np {
-                    h_args.push(
-                        stack
-                            .pop()
-                            .ok_or_else(|| anyhow!("stack underflow at call_local"))?,
-                    );
-                }
-                h_args.reverse();
-                h_locals.extend(h_args);
-                let mut h_const_locals = BTreeMap::new();
-                for (li, &lt) in h.locals.iter().enumerate() {
-                    if is_fp_type(lt) {
-                        ctx.uses_fp = true;
-                    }
-                    if lt == ValType::I32 {
-                        h_const_locals.insert((np + li) as u32, 0);
-                    }
-                    h_locals.push(smt_zero(lt).to_string());
-                }
-                let mut h_stack = Vec::new();
-                let sub_env = SmtEnv {
-                    imports: env.imports,
-                    helpers: &env.helpers[..*index as usize],
-                    uf_names: env.uf_names,
-                };
-                lower_instr_list(
-                    &h.body,
-                    &sub_env,
-                    &mut h_locals,
-                    &mut h_const_locals,
-                    &mut h_stack,
-                    ctx,
-                )?;
-                ensure!(
-                    h_stack.len() == 1,
-                    "expected call_local result stack depth 1 in SMT lowering"
-                );
-                let top = h_stack
-                    .pop()
-                    .ok_or_else(|| anyhow!("stack underflow popping call_local result"))?;
-                stack.push(top);
-            }
-            Instr::Return => break,
-            other => bail!("unsupported instruction in SMT lowering: {other:?}"),
         }
-        prev_i32_const = next_prev_const;
+        Instr::Loop { result, body } => {
+            let info = analyze_bounded_loop(*result, body, const_locals).ok_or_else(|| {
+                anyhow!("unbounded or non-canonical loop is unsupported in SMT lowering")
+            })?;
+            let slice = &body[info.body_range.clone()];
+            let work = info.trip_count.saturating_mul(slice.len());
+            ensure!(
+                work <= ctx.remaining_unroll_budget,
+                "loop unroll budget exceeded ({work} > {})",
+                ctx.remaining_unroll_budget
+            );
+            ctx.remaining_unroll_budget -= work;
+            for _ in 0..info.trip_count {
+                lower_instr_list(slice, env, locals, const_locals, stack, ctx)?;
+            }
+            const_locals.insert(info.induction_local, info.final_value);
+        }
+        Instr::IfElse {
+            then_body,
+            else_body,
+            ..
+        } => {
+            let cond = stack
+                .pop()
+                .ok_or_else(|| anyhow!("stack underflow at if_else cond"))?;
+            let cond_nz = ctx.fresh(format!("(not (= {cond} #x00000000))"));
+            let pre_mem = ctx.mem.clone();
+            let pre_locals = locals.clone();
+            let mut then_locals = locals.clone();
+            let mut then_consts = const_locals.clone();
+            let mut then_stack = stack.clone();
+            lower_instr_list(
+                then_body,
+                env,
+                &mut then_locals,
+                &mut then_consts,
+                &mut then_stack,
+                ctx,
+            )?;
+            let then_mem = ctx.mem.clone();
+
+            ctx.mem = pre_mem;
+            let mut else_locals = locals.clone();
+            let mut else_consts = const_locals.clone();
+            let mut else_stack = stack.clone();
+            lower_instr_list(
+                else_body,
+                env,
+                &mut else_locals,
+                &mut else_consts,
+                &mut else_stack,
+                ctx,
+            )?;
+            let else_mem = ctx.mem.clone();
+            if then_mem == else_mem {
+                ctx.mem = then_mem;
+            } else {
+                ctx.mem = ctx.fresh(format!("(ite {cond_nz} {then_mem} {else_mem})"));
+            }
+
+            ensure!(
+                then_stack.len() == else_stack.len(),
+                "if_else stack mismatch during SMT lowering"
+            );
+            let mut merged_stack = Vec::with_capacity(then_stack.len());
+            for (t, e) in then_stack.iter().zip(else_stack.iter()) {
+                if t == e {
+                    merged_stack.push(t.clone());
+                } else {
+                    merged_stack.push(ctx.fresh(format!("(ite {cond_nz} {t} {e})")));
+                }
+            }
+            *stack = merged_stack;
+
+            for (i, slot) in locals.iter_mut().enumerate() {
+                let t = &then_locals[i];
+                let e = &else_locals[i];
+                if *t != pre_locals[i] || *e != pre_locals[i] {
+                    const_locals.remove(&(i as u32));
+                }
+                if t == e {
+                    slot.clone_from(t);
+                } else {
+                    *slot = ctx.fresh(format!("(ite {cond_nz} {t} {e})"));
+                }
+            }
+        }
+        Instr::CallImport { index } => {
+            let imp = env
+                .imports
+                .get(*index as usize)
+                .ok_or_else(|| anyhow!("call_import index {index} out of bounds"))?;
+            let sym = env
+                .uf_names
+                .get(&(imp.module.clone(), imp.name.clone()))
+                .ok_or_else(|| anyhow!("missing UF symbol for `{}::{}`", imp.module, imp.name))?;
+            let mut args = Vec::with_capacity(imp.sig.params.len());
+            for _ in 0..imp.sig.params.len() {
+                args.push(
+                    stack
+                        .pop()
+                        .ok_or_else(|| anyhow!("stack underflow at call_import"))?,
+                );
+            }
+            args.reverse();
+            let app = if args.is_empty() {
+                sym.clone()
+            } else {
+                format!("({sym} {})", args.join(" "))
+            };
+            let res = ctx.fresh(app);
+            if imp.sig.results == [ValType::I32] {
+                if let Some((lo, hi)) = default_builtin_import_contracts()
+                    .iter()
+                    .find(|c| c.module == imp.module && c.name == imp.name)
+                    .and_then(|c| c.result_range)
+                {
+                    let pred = ctx.bind_term(format!(
+                        "(and (bvsge {res} {}) (bvsle {res} {}))",
+                        bv32_hex(lo),
+                        bv32_hex(hi)
+                    ));
+                    ctx.import_assertions.push(pred);
+                }
+            }
+            stack.push(res);
+        }
+        Instr::CallLocal { index } => {
+            let h = env
+                .helpers
+                .get(*index as usize)
+                .ok_or_else(|| anyhow!("call_local index {index} out of bounds"))?;
+            let np = h.sig.params.len();
+            let mut h_locals = Vec::with_capacity(np + h.locals.len());
+            let mut h_args = Vec::with_capacity(np);
+            for _ in 0..np {
+                h_args.push(
+                    stack
+                        .pop()
+                        .ok_or_else(|| anyhow!("stack underflow at call_local"))?,
+                );
+            }
+            h_args.reverse();
+            h_locals.extend(h_args);
+            let mut h_const_locals = BTreeMap::new();
+            for (li, &lt) in h.locals.iter().enumerate() {
+                if is_fp_type(lt) {
+                    ctx.uses_fp = true;
+                }
+                if lt == ValType::I32 {
+                    h_const_locals.insert((np + li) as u32, 0);
+                }
+                h_locals.push(smt_zero(lt).to_string());
+            }
+            let mut h_stack = Vec::new();
+            let sub_env = SmtEnv {
+                imports: env.imports,
+                helpers: &env.helpers[..*index as usize],
+                uf_names: env.uf_names,
+            };
+            lower_instr_list(
+                &h.body,
+                &sub_env,
+                &mut h_locals,
+                &mut h_const_locals,
+                &mut h_stack,
+                ctx,
+            )?;
+            ensure!(
+                h_stack.len() == 1,
+                "expected call_local result stack depth 1 in SMT lowering"
+            );
+            let top = h_stack
+                .pop()
+                .ok_or_else(|| anyhow!("stack underflow popping call_local result"))?;
+            stack.push(top);
+        }
+        Instr::Return => {}
+        other => bail!("unsupported instruction in SMT lowering: {other:?}"),
     }
     Ok(())
 }

@@ -280,7 +280,7 @@ fn validate_func_with_ctx(
 
     let mut stack: Vec<ValType> = Vec::new();
     let mut frames: Vec<ControlFrame> = Vec::new();
-    validate_instr_list(
+    let _reachable = validate_instr_list(
         &body[..body.len() - 1],
         &mut stack,
         &mut frames,
@@ -310,7 +310,7 @@ fn validate_func_with_ctx(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn validate_instr_list(
     instrs: &[Instr],
     stack: &mut Vec<ValType>,
@@ -322,13 +322,14 @@ fn validate_instr_list(
     locals_decl: &[ValType],
     total_locals: u32,
     depth: usize,
-) -> Result<(), ValidationError> {
+) -> Result<bool, ValidationError> {
     if depth > MAX_CONTROL_DEPTH {
         return Err(ValidationError::ControlNestingTooDeep {
             max: MAX_CONTROL_DEPTH,
         });
     }
 
+    let mut reachable = true;
     for instr in instrs {
         match instr {
             Instr::Return => return Err(ValidationError::ReturnInsideNestedControl),
@@ -356,31 +357,38 @@ fn validate_instr_list(
                     depth + 1,
                 );
                 frames.pop();
-                res?;
-                let leave_len = stack.len();
+                let body_reachable = res?;
                 let expected_delta = usize::from(result.is_some());
-                if leave_len != enter_len + expected_delta {
-                    return Err(ValidationError::InvalidBlockStack {
-                        enter_len,
-                        leave_len,
-                        expected_delta,
-                    });
-                }
-                if let Some(t) = result {
-                    match stack.last() {
-                        Some(top) if top == t => {}
-                        Some(actual) => {
-                            return Err(ValidationError::StackTypeMismatch {
-                                expected: *t,
-                                actual: *actual,
-                                instr: instr.clone(),
-                            });
+                if body_reachable {
+                    let leave_len = stack.len();
+                    if leave_len != enter_len + expected_delta {
+                        return Err(ValidationError::InvalidBlockStack {
+                            enter_len,
+                            leave_len,
+                            expected_delta,
+                        });
+                    }
+                    if let Some(t) = result {
+                        match stack.last() {
+                            Some(top) if top == t => {}
+                            Some(actual) => {
+                                return Err(ValidationError::StackTypeMismatch {
+                                    expected: *t,
+                                    actual: *actual,
+                                    instr: instr.clone(),
+                                });
+                            }
+                            None => {
+                                return Err(ValidationError::StackUnderflow {
+                                    instr: instr.clone(),
+                                });
+                            }
                         }
-                        None => {
-                            return Err(ValidationError::StackUnderflow {
-                                instr: instr.clone(),
-                            });
-                        }
+                    }
+                } else {
+                    stack.truncate(enter_len);
+                    if let Some(t) = result {
+                        stack.push(*t);
                     }
                 }
             }
@@ -409,31 +417,38 @@ fn validate_instr_list(
                     depth + 1,
                 );
                 frames.pop();
-                res?;
-                let leave_len = stack.len();
+                let body_reachable = res?;
                 let expected_delta = usize::from(result.is_some());
-                if leave_len != enter_len + expected_delta {
-                    return Err(ValidationError::InvalidBlockStack {
-                        enter_len,
-                        leave_len,
-                        expected_delta,
-                    });
-                }
-                if let Some(t) = result {
-                    match stack.last() {
-                        Some(top) if top == t => {}
-                        Some(actual) => {
-                            return Err(ValidationError::StackTypeMismatch {
-                                expected: *t,
-                                actual: *actual,
-                                instr: instr.clone(),
-                            });
+                if body_reachable {
+                    let leave_len = stack.len();
+                    if leave_len != enter_len + expected_delta {
+                        return Err(ValidationError::InvalidBlockStack {
+                            enter_len,
+                            leave_len,
+                            expected_delta,
+                        });
+                    }
+                    if let Some(t) = result {
+                        match stack.last() {
+                            Some(top) if top == t => {}
+                            Some(actual) => {
+                                return Err(ValidationError::StackTypeMismatch {
+                                    expected: *t,
+                                    actual: *actual,
+                                    instr: instr.clone(),
+                                });
+                            }
+                            None => {
+                                return Err(ValidationError::StackUnderflow {
+                                    instr: instr.clone(),
+                                });
+                            }
                         }
-                        None => {
-                            return Err(ValidationError::StackUnderflow {
-                                instr: instr.clone(),
-                            });
-                        }
+                    }
+                } else {
+                    stack.truncate(enter_len);
+                    if let Some(t) = result {
+                        stack.push(*t);
                     }
                 }
             }
@@ -466,6 +481,8 @@ fn validate_instr_list(
                         instr: instr.clone(),
                     });
                 }
+                reachable = false;
+                break;
             }
             Instr::BrIf { depth: br_depth } => {
                 stack_pop(stack, ValType::I32, instr)?;
@@ -524,7 +541,7 @@ fn validate_instr_list(
                     depth + 1,
                 );
                 let mut else_stack = stack.clone();
-                let else_res = then_res.and_then(|()| {
+                let else_res = if then_res.is_ok() {
                     validate_instr_list(
                         else_body,
                         &mut else_stack,
@@ -537,30 +554,57 @@ fn validate_instr_list(
                         total_locals,
                         depth + 1,
                     )
-                });
+                } else {
+                    Ok(false)
+                };
                 frames.pop();
-                else_res?;
-                if then_stack != else_stack {
-                    return Err(ValidationError::BranchStackMismatch);
-                }
+                let then_reach = then_res?;
+                let else_reach = else_res?;
                 let expected_len = base_len + usize::from(result.is_some());
-                if then_stack.len() != expected_len {
-                    return Err(ValidationError::BranchStackMismatch);
-                }
-                if let Some(t) = result {
-                    match then_stack.last() {
-                        Some(top) if top == t => {}
-                        Some(actual) => {
-                            return Err(ValidationError::StackTypeMismatch {
-                                expected: *t,
-                                actual: *actual,
-                                instr: instr.clone(),
-                            });
+                let check_branch = |bs: &[ValType]| -> Result<(), ValidationError> {
+                    if bs.len() != expected_len {
+                        return Err(ValidationError::BranchStackMismatch);
+                    }
+                    if let Some(t) = result {
+                        match bs.last() {
+                            Some(top) if top == t => {}
+                            Some(actual) => {
+                                return Err(ValidationError::StackTypeMismatch {
+                                    expected: *t,
+                                    actual: *actual,
+                                    instr: instr.clone(),
+                                });
+                            }
+                            None => return Err(ValidationError::BranchStackMismatch),
                         }
-                        None => return Err(ValidationError::BranchStackMismatch),
+                    }
+                    Ok(())
+                };
+                match (then_reach, else_reach) {
+                    (true, true) => {
+                        if then_stack != else_stack {
+                            return Err(ValidationError::BranchStackMismatch);
+                        }
+                        check_branch(&then_stack)?;
+                        *stack = then_stack;
+                    }
+                    (true, false) => {
+                        check_branch(&then_stack)?;
+                        *stack = then_stack;
+                    }
+                    (false, true) => {
+                        check_branch(&else_stack)?;
+                        *stack = else_stack;
+                    }
+                    (false, false) => {
+                        stack.truncate(base_len);
+                        if let Some(t) = result {
+                            stack.push(*t);
+                        }
+                        reachable = false;
+                        break;
                     }
                 }
-                *stack = then_stack;
             }
             Instr::I32Const { .. } => stack.push(ValType::I32),
             Instr::I64Const { .. } => stack.push(ValType::I64),
@@ -775,7 +819,7 @@ fn validate_instr_list(
             }
         }
     }
-    Ok(())
+    Ok(reachable)
 }
 
 fn local_type(

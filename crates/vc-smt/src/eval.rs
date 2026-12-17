@@ -789,9 +789,16 @@ fn eval_concrete_list(
                 let ea = base.checked_add(*offset as usize)?;
                 mem.get_mut(ea..ea + 8)?.copy_from_slice(&val.to_le_bytes());
             }
-            Instr::Block { body, .. } => {
+            Instr::Block { result, body } => {
+                let base_len = stack.len();
                 match eval_concrete_list(body, locals, stack, mem, fuel)? {
-                    ConcreteFlow::Normal | ConcreteFlow::Branch(0) => {}
+                    ConcreteFlow::Normal => {}
+                    ConcreteFlow::Branch(0) => {
+                        let arity = usize::from(result.is_some());
+                        if stack.len() > base_len + arity {
+                            stack.drain(base_len..stack.len() - arity);
+                        }
+                    }
                     ConcreteFlow::Branch(d) => return Some(ConcreteFlow::Branch(d - 1)),
                     ConcreteFlow::Return => return Some(ConcreteFlow::Return),
                 }
@@ -805,14 +812,21 @@ fn eval_concrete_list(
                 }
             },
             Instr::IfElse {
+                result,
                 then_body,
                 else_body,
-                ..
             } => {
                 let cond = stack.pop()?.as_i32()?;
+                let base_len = stack.len();
                 let branch = if cond != 0 { then_body } else { else_body };
                 match eval_concrete_list(branch, locals, stack, mem, fuel)? {
-                    ConcreteFlow::Normal | ConcreteFlow::Branch(0) => {}
+                    ConcreteFlow::Normal => {}
+                    ConcreteFlow::Branch(0) => {
+                        let arity = usize::from(result.is_some());
+                        if stack.len() > base_len + arity {
+                            stack.drain(base_len..stack.len() - arity);
+                        }
+                    }
                     ConcreteFlow::Branch(d) => return Some(ConcreteFlow::Branch(d - 1)),
                     ConcreteFlow::Return => return Some(ConcreteFlow::Return),
                 }

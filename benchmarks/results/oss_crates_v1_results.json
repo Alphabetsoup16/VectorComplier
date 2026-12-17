@@ -12,11 +12,11 @@
   "input_sha256": "d6d984ec9773cd39fb9f0986792160dc0af0d27fb1410a7f2ffcdc3968667429",
   "input_bytes": 18829,
   "total_targets": 18,
-  "certified": 16,
-  "formal_proven": 16,
-  "skipped": 2,
+  "certified": 18,
+  "formal_proven": 18,
+  "skipped": 0,
   "failed": 0,
-  "dsse_receipts_verified": 16,
+  "dsse_receipts_verified": 18,
   "per_crate": {
     "adler2-2.0.1": {
       "total": 2,
@@ -35,8 +35,8 @@
     },
     "libm-0.2.16": {
       "total": 8,
-      "certified": 6,
-      "formal_proven": 6
+      "certified": 8,
+      "formal_proven": 8
     },
     "subtle-2.6.1": {
       "total": 4,
@@ -144,18 +144,18 @@
     {
       "export": "libm_ceilf",
       "crate": "libm-0.2.16",
-      "status": "skipped",
-      "orig_instrs": null,
-      "opt_instrs": null,
-      "opt_wasm_bytes": null,
-      "equivalent": null,
-      "proven_formal": null,
-      "solver": null,
-      "wasm_sha256": null,
-      "ir_sha256": null,
-      "receipt_file": null,
-      "dsse_envelope_valid": false,
-      "reason": "lift skipped: `return` inside nested Wasm control frame"
+      "status": "certified",
+      "orig_instrs": 66,
+      "opt_instrs": 66,
+      "opt_wasm_bytes": 181,
+      "equivalent": true,
+      "proven_formal": true,
+      "solver": "z3",
+      "wasm_sha256": "daf620645b35990a717e7810103973fa7d919a8e5d2a88beabb48e8692aca492",
+      "ir_sha256": "26edaa2ad3141adaa3fbe1e805ba69b171e47080cc1b1e9f51998869198b913a",
+      "receipt_file": "certified/libm_ceilf.vcreceipt.json",
+      "dsse_envelope_valid": true,
+      "reason": null
     },
     {
       "export": "libm_copysignf",
@@ -208,18 +208,18 @@
     {
       "export": "libm_floorf",
       "crate": "libm-0.2.16",
-      "status": "skipped",
-      "orig_instrs": null,
-      "opt_instrs": null,
-      "opt_wasm_bytes": null,
-      "equivalent": null,
-      "proven_formal": null,
-      "solver": null,
-      "wasm_sha256": null,
-      "ir_sha256": null,
-      "receipt_file": null,
-      "dsse_envelope_valid": false,
-      "reason": "lift skipped: `return` inside nested Wasm control frame"
+      "status": "certified",
+      "orig_instrs": 71,
+      "opt_instrs": 71,
+      "opt_wasm_bytes": 198,
+      "equivalent": true,
+      "proven_formal": true,
+      "solver": "z3",
+      "wasm_sha256": "1439f79e28b26da2b9292a09491f1f2c59bce3499ffdab789f7e4d6f8f50c00f",
+      "ir_sha256": "1800218a93463f422d6c403eee7166adc303cf1ba4003c016fdc4dacbea2de91",
+      "receipt_file": "certified/libm_floorf.vcreceipt.json",
+      "dsse_envelope_valid": true,
+      "reason": null
     },
     {
       "export": "libm_fmaxf",

@@ -313,10 +313,54 @@ fn lift_single_func(
     let mut frames: Vec<LiftFrame> = Vec::new();
     let mut root: Vec<Instr> = Vec::new();
     let mut sp_local: Option<u32> = None;
+    let mut early_ret_local: Option<u32> = None;
+    let mut dead_depth: Option<usize> = None;
+    let mut fallthrough_already_returned = false;
     let mut calls_stack_or_import = false;
     let mut ops_reader = body.get_operators_reader()?;
     while !ops_reader.eof() {
         let op = ops_reader.read()?;
+        if let Some(d) = dead_depth {
+            match op {
+                Operator::Block { .. } | Operator::Loop { .. } | Operator::If { .. } => {
+                    dead_depth = Some(d + 1);
+                }
+                Operator::Else if d == 0 => {
+                    let top = frames.last_mut().context("unexpected Wasm `else`")?;
+                    match top {
+                        LiftFrame::If { in_else, .. } => *in_else = true,
+                        _ => bail!("`else` without enclosing `if`"),
+                    }
+                    dead_depth = None;
+                }
+                Operator::End => {
+                    if d > 0 {
+                        dead_depth = Some(d - 1);
+                    } else if let Some(frame) = frames.pop() {
+                        let instr = match frame {
+                            LiftFrame::Block { result, body } => Instr::Block { result, body },
+                            LiftFrame::Loop { result, body } => Instr::Loop { result, body },
+                            LiftFrame::If {
+                                result,
+                                then_body,
+                                else_body,
+                                ..
+                            } => Instr::IfElse {
+                                result,
+                                then_body,
+                                else_body,
+                            },
+                        };
+                        push_instr(&mut frames, &mut root, instr);
+                        dead_depth = None;
+                    } else {
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            continue;
+        }
         match op {
             Operator::I32Const { value } => {
                 push_instr(&mut frames, &mut root, Instr::I32Const { value });
@@ -351,6 +395,40 @@ fn lift_single_func(
             Operator::I32Shl => push_instr(&mut frames, &mut root, Instr::I32Shl),
             Operator::I32ShrS => push_instr(&mut frames, &mut root, Instr::I32ShrS),
             Operator::I32ShrU => push_instr(&mut frames, &mut root, Instr::I32ShrU),
+            Operator::I32Rotl => {
+                let sx = (sig.params.len() + declared_locals.len()) as u32;
+                let sr = sx + 1;
+                declared_locals.push(ValType::I32);
+                declared_locals.push(ValType::I32);
+                push_instr(&mut frames, &mut root, Instr::LocalSet { index: sr });
+                push_instr(&mut frames, &mut root, Instr::LocalSet { index: sx });
+                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sx });
+                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sr });
+                push_instr(&mut frames, &mut root, Instr::I32Shl);
+                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sx });
+                push_instr(&mut frames, &mut root, Instr::I32Const { value: 0 });
+                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sr });
+                push_instr(&mut frames, &mut root, Instr::I32Sub);
+                push_instr(&mut frames, &mut root, Instr::I32ShrU);
+                push_instr(&mut frames, &mut root, Instr::I32Or);
+            }
+            Operator::I32Rotr => {
+                let sx = (sig.params.len() + declared_locals.len()) as u32;
+                let sr = sx + 1;
+                declared_locals.push(ValType::I32);
+                declared_locals.push(ValType::I32);
+                push_instr(&mut frames, &mut root, Instr::LocalSet { index: sr });
+                push_instr(&mut frames, &mut root, Instr::LocalSet { index: sx });
+                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sx });
+                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sr });
+                push_instr(&mut frames, &mut root, Instr::I32ShrU);
+                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sx });
+                push_instr(&mut frames, &mut root, Instr::I32Const { value: 0 });
+                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sr });
+                push_instr(&mut frames, &mut root, Instr::I32Sub);
+                push_instr(&mut frames, &mut root, Instr::I32Shl);
+                push_instr(&mut frames, &mut root, Instr::I32Or);
+            }
             Operator::I32RemU => push_instr(&mut frames, &mut root, Instr::I32RemU),
             Operator::I32Eq => push_instr(&mut frames, &mut root, Instr::I32Eq),
             Operator::I32Ne => {
@@ -482,6 +560,108 @@ fn lift_single_func(
             Operator::I64Shl => push_instr(&mut frames, &mut root, Instr::I64Shl),
             Operator::I64ShrS => push_instr(&mut frames, &mut root, Instr::I64ShrS),
             Operator::I64ShrU => push_instr(&mut frames, &mut root, Instr::I64ShrU),
+            Operator::I64Rotl => {
+                let sx = (sig.params.len() + declared_locals.len()) as u32;
+                let sr = sx + 1;
+                declared_locals.push(ValType::I64);
+                declared_locals.push(ValType::I64);
+                push_instr(&mut frames, &mut root, Instr::LocalSet { index: sr });
+                push_instr(&mut frames, &mut root, Instr::LocalSet { index: sx });
+                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sx });
+                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sr });
+                push_instr(&mut frames, &mut root, Instr::I64Shl);
+                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sx });
+                push_instr(&mut frames, &mut root, Instr::I64Const { value: 0 });
+                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sr });
+                push_instr(&mut frames, &mut root, Instr::I64Sub);
+                push_instr(&mut frames, &mut root, Instr::I64ShrU);
+                push_instr(&mut frames, &mut root, Instr::I64Or);
+            }
+            Operator::I64Rotr => {
+                let sx = (sig.params.len() + declared_locals.len()) as u32;
+                let sr = sx + 1;
+                declared_locals.push(ValType::I64);
+                declared_locals.push(ValType::I64);
+                push_instr(&mut frames, &mut root, Instr::LocalSet { index: sr });
+                push_instr(&mut frames, &mut root, Instr::LocalSet { index: sx });
+                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sx });
+                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sr });
+                push_instr(&mut frames, &mut root, Instr::I64ShrU);
+                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sx });
+                push_instr(&mut frames, &mut root, Instr::I64Const { value: 0 });
+                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sr });
+                push_instr(&mut frames, &mut root, Instr::I64Sub);
+                push_instr(&mut frames, &mut root, Instr::I64Shl);
+                push_instr(&mut frames, &mut root, Instr::I64Or);
+            }
+            Operator::I32Load8S { memarg } => {
+                let offset = u32::try_from(memarg.offset)
+                    .context("i32.load8_s memory offset exceeds u32::MAX")?;
+                push_instr(&mut frames, &mut root, Instr::I32Load8U { offset });
+                push_instr(&mut frames, &mut root, Instr::I32Const { value: 24 });
+                push_instr(&mut frames, &mut root, Instr::I32Shl);
+                push_instr(&mut frames, &mut root, Instr::I32Const { value: 24 });
+                push_instr(&mut frames, &mut root, Instr::I32ShrS);
+            }
+            Operator::I32Load16U { memarg } => {
+                let offset = u32::try_from(memarg.offset)
+                    .context("i32.load16_u memory offset exceeds u32::MAX")?;
+                let offset1 = offset
+                    .checked_add(1)
+                    .context("i32.load16_u offset + 1 overflows u32::MAX")?;
+                let sa = (sig.params.len() + declared_locals.len()) as u32;
+                declared_locals.push(ValType::I32);
+                push_instr(&mut frames, &mut root, Instr::LocalSet { index: sa });
+                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sa });
+                push_instr(&mut frames, &mut root, Instr::I32Load8U { offset });
+                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sa });
+                push_instr(&mut frames, &mut root, Instr::I32Load8U { offset: offset1 });
+                push_instr(&mut frames, &mut root, Instr::I32Const { value: 8 });
+                push_instr(&mut frames, &mut root, Instr::I32Shl);
+                push_instr(&mut frames, &mut root, Instr::I32Or);
+            }
+            Operator::I32Load16S { memarg } => {
+                let offset = u32::try_from(memarg.offset)
+                    .context("i32.load16_s memory offset exceeds u32::MAX")?;
+                let offset1 = offset
+                    .checked_add(1)
+                    .context("i32.load16_s offset + 1 overflows u32::MAX")?;
+                let sa = (sig.params.len() + declared_locals.len()) as u32;
+                declared_locals.push(ValType::I32);
+                push_instr(&mut frames, &mut root, Instr::LocalSet { index: sa });
+                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sa });
+                push_instr(&mut frames, &mut root, Instr::I32Load8U { offset });
+                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sa });
+                push_instr(&mut frames, &mut root, Instr::I32Load8U { offset: offset1 });
+                push_instr(&mut frames, &mut root, Instr::I32Const { value: 8 });
+                push_instr(&mut frames, &mut root, Instr::I32Shl);
+                push_instr(&mut frames, &mut root, Instr::I32Or);
+                push_instr(&mut frames, &mut root, Instr::I32Const { value: 16 });
+                push_instr(&mut frames, &mut root, Instr::I32Shl);
+                push_instr(&mut frames, &mut root, Instr::I32Const { value: 16 });
+                push_instr(&mut frames, &mut root, Instr::I32ShrS);
+            }
+            Operator::I32Store16 { memarg } => {
+                let offset = u32::try_from(memarg.offset)
+                    .context("i32.store16 memory offset exceeds u32::MAX")?;
+                let offset1 = offset
+                    .checked_add(1)
+                    .context("i32.store16 offset + 1 overflows u32::MAX")?;
+                let sv = (sig.params.len() + declared_locals.len()) as u32;
+                let sa = sv + 1;
+                declared_locals.push(ValType::I32);
+                declared_locals.push(ValType::I32);
+                push_instr(&mut frames, &mut root, Instr::LocalSet { index: sv });
+                push_instr(&mut frames, &mut root, Instr::LocalSet { index: sa });
+                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sa });
+                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sv });
+                push_instr(&mut frames, &mut root, Instr::I32Store8 { offset });
+                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sa });
+                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sv });
+                push_instr(&mut frames, &mut root, Instr::I32Const { value: 8 });
+                push_instr(&mut frames, &mut root, Instr::I32ShrU);
+                push_instr(&mut frames, &mut root, Instr::I32Store8 { offset: offset1 });
+            }
             Operator::I32Load { memarg } => {
                 let offset = u32::try_from(memarg.offset)
                     .context("i32.load memory offset exceeds u32::MAX")?;
@@ -718,22 +898,80 @@ fn lift_single_func(
                 }
             }
             Operator::Br { relative_depth } => {
-                push_instr(
-                    &mut frames,
-                    &mut root,
-                    Instr::Br {
-                        depth: relative_depth,
-                    },
-                );
+                if (relative_depth as usize) == frames.len() {
+                    ensure!(
+                        sig.results.len() == 1,
+                        "early return branch requires single result function"
+                    );
+                    let ret_idx = *early_ret_local.get_or_insert_with(|| {
+                        let i = (sig.params.len() + declared_locals.len()) as u32;
+                        declared_locals.push(sig.results[0]);
+                        i
+                    });
+                    push_instr(&mut frames, &mut root, Instr::LocalSet { index: ret_idx });
+                    if frames.is_empty() {
+                        fallthrough_already_returned = true;
+                        break;
+                    }
+                    push_instr(
+                        &mut frames,
+                        &mut root,
+                        Instr::Br {
+                            depth: relative_depth,
+                        },
+                    );
+                    dead_depth = Some(0);
+                } else {
+                    push_instr(
+                        &mut frames,
+                        &mut root,
+                        Instr::Br {
+                            depth: relative_depth,
+                        },
+                    );
+                    if !frames.is_empty() {
+                        dead_depth = Some(0);
+                    }
+                }
             }
             Operator::BrIf { relative_depth } => {
-                push_instr(
-                    &mut frames,
-                    &mut root,
-                    Instr::BrIf {
-                        depth: relative_depth,
-                    },
-                );
+                if (relative_depth as usize) == frames.len() {
+                    ensure!(
+                        sig.results.len() == 1,
+                        "conditional return branch requires single result function"
+                    );
+                    let ret_idx = *early_ret_local.get_or_insert_with(|| {
+                        let i = (sig.params.len() + declared_locals.len()) as u32;
+                        declared_locals.push(sig.results[0]);
+                        i
+                    });
+                    let cond_idx = (sig.params.len() + declared_locals.len()) as u32;
+                    declared_locals.push(ValType::I32);
+                    push_instr(&mut frames, &mut root, Instr::LocalSet { index: cond_idx });
+                    push_instr(&mut frames, &mut root, Instr::LocalGet { index: cond_idx });
+                    push_instr(
+                        &mut frames,
+                        &mut root,
+                        Instr::IfElse {
+                            result: None,
+                            then_body: vec![
+                                Instr::LocalSet { index: ret_idx },
+                                Instr::Br {
+                                    depth: relative_depth + 1,
+                                },
+                            ],
+                            else_body: vec![],
+                        },
+                    );
+                } else {
+                    push_instr(
+                        &mut frames,
+                        &mut root,
+                        Instr::BrIf {
+                            depth: relative_depth,
+                        },
+                    );
+                }
             }
             Operator::BrTable { targets } => {
                 let target_list: Vec<u32> = targets
@@ -764,14 +1002,33 @@ fn lift_single_func(
                         depth: targets.default(),
                     },
                 );
+                if !frames.is_empty() {
+                    dead_depth = Some(0);
+                }
             }
             Operator::Return => {
+                if frames.is_empty() {
+                    if let Some(ret_idx) = early_ret_local {
+                        push_instr(&mut frames, &mut root, Instr::LocalSet { index: ret_idx });
+                        fallthrough_already_returned = true;
+                    } else {
+                        push_instr(&mut frames, &mut root, Instr::Return);
+                    }
+                    break;
+                }
                 ensure!(
-                    frames.is_empty(),
-                    "`return` inside nested Wasm control frame"
+                    sig.results.len() == 1,
+                    "nested `return` requires single-result function"
                 );
-                push_instr(&mut frames, &mut root, Instr::Return);
-                break;
+                let ret_idx = *early_ret_local.get_or_insert_with(|| {
+                    let i = (sig.params.len() + declared_locals.len()) as u32;
+                    declared_locals.push(sig.results[0]);
+                    i
+                });
+                push_instr(&mut frames, &mut root, Instr::LocalSet { index: ret_idx });
+                let depth = frames.len() as u32;
+                push_instr(&mut frames, &mut root, Instr::Br { depth });
+                dead_depth = Some(0);
             }
             Operator::End => {
                 if let Some(frame) = frames.pop() {
@@ -803,7 +1060,22 @@ fn lift_single_func(
         frames.is_empty(),
         "unclosed Wasm control frames during lifting"
     );
-    if !matches!(root.last(), Some(Instr::Return)) {
+    if let Some(ret_idx) = early_ret_local {
+        if !fallthrough_already_returned {
+            if matches!(root.last(), Some(Instr::Return)) {
+                root.pop();
+            }
+            root.push(Instr::LocalSet { index: ret_idx });
+        }
+        root = vec![
+            Instr::Block {
+                result: None,
+                body: root,
+            },
+            Instr::LocalGet { index: ret_idx },
+            Instr::Return,
+        ];
+    } else if !matches!(root.last(), Some(Instr::Return)) {
         root.push(Instr::Return);
     }
     let used_stack_ptr = sp_local.is_some();
@@ -1100,5 +1372,103 @@ mod tests {
             ss.func.body.first(),
             Some(Instr::I32Const { value: 65536 })
         ));
+    }
+
+    #[test]
+    fn lifts_nested_return_rotl_rotr_and_load16_store16() {
+        use wasm_encoder::{MemorySection, MemoryType};
+
+        let mut types = TypeSection::new();
+        types.ty().function([WasmVal::I32], [WasmVal::I32]); // 0: nested return
+        types
+            .ty()
+            .function([WasmVal::I32, WasmVal::I32], [WasmVal::I32]); // 1: rot / mem16
+
+        let mut funcs = FunctionSection::new();
+        funcs.function(0); // 0: nested_ret
+        funcs.function(1); // 1: rotl32
+        funcs.function(1); // 2: load16s_store16
+
+        let mut mems = MemorySection::new();
+        mems.memory(MemoryType {
+            minimum: 1,
+            maximum: None,
+            memory64: false,
+            shared: false,
+            page_size_log2: None,
+        });
+
+        let mut exports = ExportSection::new();
+        exports.export("nested_ret", ExportKind::Func, 0);
+        exports.export("rotl32", ExportKind::Func, 1);
+        exports.export("load16s_store16", ExportKind::Func, 2);
+
+        let mut code = CodeSection::new();
+        // 0: if (x < 0) { return -x; } else { x + 10 }
+        let mut f0 = Function::new([]);
+        f0.instruction(&wasm_encoder::Instruction::LocalGet(0));
+        f0.instruction(&wasm_encoder::Instruction::I32Const(0));
+        f0.instruction(&wasm_encoder::Instruction::I32LtS);
+        f0.instruction(&wasm_encoder::Instruction::If(
+            wasm_encoder::BlockType::Empty,
+        ));
+        f0.instruction(&wasm_encoder::Instruction::I32Const(0));
+        f0.instruction(&wasm_encoder::Instruction::LocalGet(0));
+        f0.instruction(&wasm_encoder::Instruction::I32Sub);
+        f0.instruction(&wasm_encoder::Instruction::Return);
+        f0.instruction(&wasm_encoder::Instruction::End);
+        f0.instruction(&wasm_encoder::Instruction::LocalGet(0));
+        f0.instruction(&wasm_encoder::Instruction::I32Const(10));
+        f0.instruction(&wasm_encoder::Instruction::I32Add);
+        f0.instruction(&wasm_encoder::Instruction::End);
+        code.function(&f0);
+
+        // 1: i32.rotl(a, b) ^ i32.rotr(b, a)
+        let mut f1 = Function::new([]);
+        f1.instruction(&wasm_encoder::Instruction::LocalGet(0));
+        f1.instruction(&wasm_encoder::Instruction::LocalGet(1));
+        f1.instruction(&wasm_encoder::Instruction::I32Rotl);
+        f1.instruction(&wasm_encoder::Instruction::LocalGet(1));
+        f1.instruction(&wasm_encoder::Instruction::LocalGet(0));
+        f1.instruction(&wasm_encoder::Instruction::I32Rotr);
+        f1.instruction(&wasm_encoder::Instruction::I32Xor);
+        f1.instruction(&wasm_encoder::Instruction::End);
+        code.function(&f1);
+
+        // 2: mem16[p] = v; return load16_s(p)
+        let mut f2 = Function::new([]);
+        f2.instruction(&wasm_encoder::Instruction::LocalGet(0));
+        f2.instruction(&wasm_encoder::Instruction::LocalGet(1));
+        f2.instruction(&wasm_encoder::Instruction::I32Store16(
+            wasm_encoder::MemArg {
+                offset: 2,
+                align: 1,
+                memory_index: 0,
+            },
+        ));
+        f2.instruction(&wasm_encoder::Instruction::LocalGet(0));
+        f2.instruction(&wasm_encoder::Instruction::I32Load16S(
+            wasm_encoder::MemArg {
+                offset: 2,
+                align: 1,
+                memory_index: 0,
+            },
+        ));
+        f2.instruction(&wasm_encoder::Instruction::End);
+        code.function(&f2);
+
+        let mut wm = WasmModule::new();
+        wm.section(&types);
+        wm.section(&funcs);
+        wm.section(&mems);
+        wm.section(&exports);
+        wm.section(&code);
+        let wasm_bytes = wm.finish();
+
+        for name in ["nested_ret", "rotl32", "load16s_store16"] {
+            let lifted = lift_wasm_function(&wasm_bytes, Some(name)).expect(name);
+            let lowered = lower_module(&lifted).expect("re-lower lifted");
+            assert_ne!(lowered.len(), 0);
+        }
     }
 }
