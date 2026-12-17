@@ -13,6 +13,7 @@ pub mod prng;
 pub mod safetensors;
 pub mod transformer;
 pub mod typed_decoder;
+pub mod typed_encoder;
 pub mod value;
 
 pub use decoder::{GoldenLatentDecoder, LatentDecoder, StubLatentDecoder, EMBEDDING_DIM};
@@ -24,6 +25,10 @@ pub use transformer::{SafetensorsLatentDecoder, TransformerConfig};
 pub use typed_decoder::{
     typed_token_id_by_name, TypedLatentDecoder, TypedTransformerConfig, TYPED_BOS_ID, TYPED_PAD_ID,
     TYPED_VOCAB_NAMES, TYPED_VOCAB_SIZE,
+};
+pub use typed_encoder::{
+    encode_typed_pairs, typed_sig_id, TypedIoCase, TypedScalar, TypedSpecEncoder, MAX_TYPED_PAIRS,
+    MAX_TYPED_SIGS, TYPED_PAIR_FEAT_DIM,
 };
 pub use value::{
     PartGroundingReport, SafetensorsValueExpert, ValueExpertConfig, VALUE_BINS, VALUE_BIN_WEIGHTS,

@@ -1,0 +1,21 @@
+{
+  "schema_version": 2,
+  "train_examples": 8898,
+  "test_examples": 1016,
+  "vocab_size": 85,
+  "max_seq_len": 48,
+  "epochs": 16,
+  "final_train_loss": 1.9822,
+  "held_out_token_accuracy": 0.328,
+  "per_category_token_accuracy": {
+    "i32_core": 0.2796,
+    "typed_i64": 0.3001,
+    "typed_f32": 0.3088,
+    "memory_i32": 0.6778,
+    "loop_i32": 0.8532
+  },
+  "mask_wasm_valid_rate": 1.0,
+  "elapsed_sec": 30.5,
+  "encoder_path": "models/typed_spec_encoder_v1.safetensors",
+  "decoder_path": "models/typed_decoder_v2.safetensors"
+}

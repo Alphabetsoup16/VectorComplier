@@ -14,7 +14,7 @@ use crate::transformer::{gelu_tanh, LayerNorm, Linear};
 
 pub const MAX_SPEC_PAIRS: usize = 16;
 pub const PAIR_FEAT_DIM: usize = 41;
-const HIDDEN: usize = 256;
+pub(crate) const HIDDEN: usize = 256;
 const V2_HEADS: usize = 4;
 
 fn scalar_features(v: i32) -> [f32; 11] {
@@ -68,7 +68,7 @@ pub fn encode_spec_pairs(
 }
 
 #[derive(Clone, Debug)]
-struct EncoderAttnBlock {
+pub(crate) struct EncoderAttnBlock {
     ln1: LayerNorm,
     qkv: Linear,
     out_proj: Linear,
@@ -78,7 +78,7 @@ struct EncoderAttnBlock {
 }
 
 impl EncoderAttnBlock {
-    fn load(st: &SafeTensors, prefix: &str) -> Result<Self> {
+    pub(crate) fn load(st: &SafeTensors, prefix: &str) -> Result<Self> {
         Ok(Self {
             ln1: LayerNorm::load(st, &format!("{prefix}.ln1"), HIDDEN)?,
             qkv: Linear::load(st, &format!("{prefix}.qkv"), 3 * HIDDEN, HIDDEN)?,
@@ -174,15 +174,30 @@ struct CaftPartAdapter {
 }
 
 #[derive(Clone, Debug)]
-struct WholeTransformerHead {
-    attn1: EncoderAttnBlock,
-    attn2: EncoderAttnBlock,
-    attn_pool: Linear,
-    param_emb: Vec<f32>,
-    out_fc1: Linear,
-    out_ln1: LayerNorm,
-    out_fc2: Linear,
-    out_ln2: LayerNorm,
+pub(crate) struct WholeTransformerHead {
+    pub(crate) attn1: EncoderAttnBlock,
+    pub(crate) attn2: EncoderAttnBlock,
+    pub(crate) attn_pool: Linear,
+    pub(crate) param_emb: Vec<f32>,
+    pub(crate) out_fc1: Linear,
+    pub(crate) out_ln1: LayerNorm,
+    pub(crate) out_fc2: Linear,
+    pub(crate) out_ln2: LayerNorm,
+}
+
+impl WholeTransformerHead {
+    pub(crate) fn load(st: &SafeTensors, param_emb: Vec<f32>, z_dim: usize) -> Result<Self> {
+        Ok(Self {
+            attn1: EncoderAttnBlock::load(st, "attn1")?,
+            attn2: EncoderAttnBlock::load(st, "attn2")?,
+            attn_pool: Linear::load(st, "attn_pool", 1, HIDDEN)?,
+            param_emb,
+            out_fc1: Linear::load(st, "out_fc1", HIDDEN, HIDDEN * 4)?,
+            out_ln1: LayerNorm::load(st, "out_ln1", HIDDEN)?,
+            out_fc2: Linear::load(st, "out_fc2", z_dim, HIDDEN)?,
+            out_ln2: LayerNorm::load(st, "out_ln2", z_dim)?,
+        })
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -213,10 +228,10 @@ enum EncoderImpl {
     },
 }
 
-fn pool_transformer_to_latent(
+pub(crate) fn pool_transformer_to_latent(
     seq0: &[[f32; HIDDEN]],
     mask: &[bool],
-    num_params: usize,
+    slot_idx: usize,
     z_dim: usize,
     head: &WholeTransformerHead,
 ) -> Result<(Vec<f32>, Vec<[f32; HIDDEN]>)> {
@@ -263,7 +278,7 @@ fn pool_transformer_to_latent(
         }
     }
 
-    let p_off = num_params * HIDDEN;
+    let p_off = slot_idx * HIDDEN;
     let mut cat = Vec::with_capacity(HIDDEN * 4);
     cat.extend_from_slice(&attn_pooled);
     cat.extend_from_slice(&mean_pool);
@@ -321,16 +336,7 @@ impl SafetensorsSpecEncoder {
             "spec_encoder_v2" => EncoderImpl::V2 {
                 pair_fc1: Linear::load(st, "pair_fc1", HIDDEN, PAIR_FEAT_DIM)?,
                 pair_ln: LayerNorm::load(st, "pair_ln", HIDDEN)?,
-                whole: Box::new(WholeTransformerHead {
-                    attn1: EncoderAttnBlock::load(st, "attn1")?,
-                    attn2: EncoderAttnBlock::load(st, "attn2")?,
-                    attn_pool: Linear::load(st, "attn_pool", 1, HIDDEN)?,
-                    param_emb,
-                    out_fc1: Linear::load(st, "out_fc1", HIDDEN, HIDDEN * 4)?,
-                    out_ln1: LayerNorm::load(st, "out_ln1", HIDDEN)?,
-                    out_fc2: Linear::load(st, "out_fc2", z_dim, HIDDEN)?,
-                    out_ln2: LayerNorm::load(st, "out_ln2", z_dim)?,
-                }),
+                whole: Box::new(WholeTransformerHead::load(st, param_emb, z_dim)?),
             },
             "spec_encoder_caft_v1" => EncoderImpl::CaftV1 {
                 pair_fc1: Linear::load(st, "pair_fc1", HIDDEN, PAIR_FEAT_DIM)?,
@@ -342,16 +348,7 @@ impl SafetensorsSpecEncoder {
                     adapter_fc2: Linear::load(st, "adapter_fc2", HIDDEN, HIDDEN)?,
                     adapter_ln: LayerNorm::load(st, "adapter_ln", HIDDEN)?,
                 }),
-                whole: Box::new(WholeTransformerHead {
-                    attn1: EncoderAttnBlock::load(st, "attn1")?,
-                    attn2: EncoderAttnBlock::load(st, "attn2")?,
-                    attn_pool: Linear::load(st, "attn_pool", 1, HIDDEN)?,
-                    param_emb,
-                    out_fc1: Linear::load(st, "out_fc1", HIDDEN, HIDDEN * 4)?,
-                    out_ln1: LayerNorm::load(st, "out_ln1", HIDDEN)?,
-                    out_fc2: Linear::load(st, "out_fc2", z_dim, HIDDEN)?,
-                    out_ln2: LayerNorm::load(st, "out_ln2", z_dim)?,
-                }),
+                whole: Box::new(WholeTransformerHead::load(st, param_emb, z_dim)?),
             },
             other => bail!("unsupported spec encoder arch `{other}`"),
         };

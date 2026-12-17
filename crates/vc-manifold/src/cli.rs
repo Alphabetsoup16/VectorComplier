@@ -114,10 +114,20 @@ impl MaskModeArg {
 
 #[derive(Subcommand)]
 pub enum ManifoldCommand {
-    /// Synthesize a verified Wasm kernel from I/O examples (with optional CEGIS & Latent Dynamic Linking).
+    /// Synthesize a verified Wasm kernel from I/O examples (scalar i32 or typed i64/f32/memory/loop).
     Synth {
         #[arg(long, allow_hyphen_values = true)]
-        io: String,
+        io: Option<String>,
+        #[arg(long = "typed-cases-json", conflicts_with = "io")]
+        typed_cases_json: Option<String>,
+        #[arg(long = "param-types", value_delimiter = ',')]
+        param_types: Vec<String>,
+        #[arg(long = "result-type")]
+        result_type: Option<String>,
+        #[arg(long = "locals", value_delimiter = ',')]
+        locals: Vec<String>,
+        #[arg(long = "memory-pages")]
+        memory_pages: Option<u32>,
         #[arg(long = "ref-ir")]
         ref_ir: Option<PathBuf>,
         #[arg(long = "candidate-ir")]
@@ -409,6 +419,11 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
     let res = match cmd {
         ManifoldCommand::Synth {
             io,
+            typed_cases_json,
+            param_types,
+            result_type,
+            locals,
+            memory_pages,
             ref_ir,
             candidate_ir,
             candidate_tokens,
@@ -427,7 +442,26 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             init_z,
             sigma,
         } => {
-            m.insert("io".into(), Value::String(io));
+            if let Some(io_s) = io {
+                m.insert("io".into(), Value::String(io_s));
+            }
+            if let Some(raw_tc) = typed_cases_json {
+                let parsed: Value = serde_json::from_str(&raw_tc)
+                    .map_err(|e| anyhow::anyhow!("invalid `--typed-cases-json`: {e}"))?;
+                m.insert("typed_cases".into(), parsed);
+            }
+            if !param_types.is_empty() {
+                m.insert("param_types".into(), json!(param_types));
+            }
+            if let Some(rt) = result_type {
+                m.insert("result_type".into(), Value::String(rt));
+            }
+            if !locals.is_empty() {
+                m.insert("locals".into(), json!(locals));
+            }
+            if let Some(mp) = memory_pages {
+                m.insert("memory_pages".into(), json!(mp));
+            }
             if let Some(p) = ref_ir {
                 m.insert("ref_ir_path".into(), Value::String(path_str(&p)));
             }

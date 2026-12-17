@@ -5,21 +5,25 @@ use std::fs;
 use std::path::Path;
 
 use serde_json::{json, Value};
-use vc_bridge::{SafetensorsLatentDecoder, SplitMix64, EMBEDDING_DIM};
+use vc_bridge::{
+    typed_sig_id, SafetensorsLatentDecoder, SplitMix64, TypedIoCase, TypedScalar, EMBEDDING_DIM,
+};
 use vc_ir::decompile::decompile_module;
 use vc_ir::eval_tokens_i32_fast;
 use vc_ir::tokens::decode_tokens;
-use vc_ir::{apply_cas_patch, IrPatch, Module};
+use vc_ir::{apply_cas_patch, FuncSig, IrPatch, Module, TypedValConfig, ValType};
 use vc_link::{synthesize_linked, SynthLinkedConfig};
 use vc_lower_wasm::lower_module;
 use vc_refine::const_opt::{repair_candidate_constants, synthesize_with_flexible_constants};
 use vc_refine::{canonicalize_module, EGraphConfig};
 use vc_smt::check_equivalence_with_host;
-use vc_verify::sha256_hex;
+use vc_smt::eval::{eval_concrete_module, ConcreteVal};
+use vc_verify::{sha256_hex, CompileLimits, CompiledModule, Limits, WasmPolicy, WasmScalar};
 
 use super::common::{
-    ir_err, load_link_context_cached, parse_module_path, parse_module_value, parse_opt_lang,
-    parse_solver, parse_synth_cases, verify_wasm_cases, write_verification_receipt, CasePair,
+    decode_hex_bytes, ir_err, load_link_context_cached, parse_module_path, parse_module_value,
+    parse_opt_lang, parse_solver, parse_synth_cases, verify_wasm_cases, write_verification_receipt,
+    CasePair,
 };
 use super::{ManifoldEngine, OpError, OpOutcome};
 
@@ -251,6 +255,9 @@ impl ManifoldEngine {
         &self,
         args: &serde_json::Map<String, Value>,
     ) -> Result<OpOutcome, OpError> {
+        if args.contains_key("typed_cases") {
+            return self.op_synth_typed(args);
+        }
         let mut cases = parse_synth_cases(args)?;
         let num_params = cases[0].args.len();
         let ref_mod = match (
@@ -835,4 +842,829 @@ impl ManifoldEngine {
             structured,
         })
     }
+
+    fn op_synth_typed(&self, args: &serde_json::Map<String, Value>) -> Result<OpOutcome, OpError> {
+        let cases = parse_typed_synth_cases(args)?;
+        let param_types = parse_val_types_opt(args.get("param_types"))?
+            .unwrap_or_else(|| cases[0].args.iter().map(|s| s.val_type()).collect());
+        let result_type = match args.get("result_type").and_then(Value::as_str) {
+            Some(s) => parse_val_type_str(s)?,
+            None => cases[0].expect.val_type(),
+        };
+        let locals = parse_val_types_opt(args.get("locals"))?.unwrap_or_default();
+        let explicit_mem_pages = args
+            .get("memory_pages")
+            .and_then(Value::as_u64)
+            .map(|n| (n as u32).clamp(1, 4));
+        let has_mem_hex = cases.iter().any(|c| !c.init_mem.is_empty());
+        let memory_pages = explicit_mem_pages.or(has_mem_hex.then_some(1));
+
+        let sig = FuncSig {
+            params: param_types.clone(),
+            results: vec![result_type],
+        };
+        for (i, c) in cases.iter().enumerate() {
+            if c.args.len() != param_types.len() {
+                return Err(OpError::new(
+                    format!(
+                        "typed_cases[{i}] arity {} != param_types length {}",
+                        c.args.len(),
+                        param_types.len()
+                    ),
+                    "Ensure all `typed_cases` share consistent arity.",
+                ));
+            }
+        }
+
+        let ref_mod = match (
+            args.get("ref_ir"),
+            args.get("ref_ir_path").and_then(Value::as_str),
+        ) {
+            (Some(v), _) => Some(parse_module_value(v)?),
+            (None, Some(p)) => Some(parse_module_path(p)?),
+            (None, None) => None,
+        };
+        let candidate_mod = match args.get("candidate_ir") {
+            Some(v) => Some(parse_module_value(v)?),
+            None => None,
+        };
+        let candidate_mod = match (candidate_mod, args.get("patch")) {
+            (Some(cand_m), Some(patch_v)) => {
+                let patch: IrPatch = serde_json::from_value(patch_v.clone()).map_err(|e| {
+                    OpError::new(
+                        format!("invalid `patch` object: {e}"),
+                        "Provide `{target:{kind:\"main\"}, offset, expected, replacement}`.",
+                    )
+                })?;
+                let outcome = apply_cas_patch(&cand_m, &patch).map_err(|e| {
+                    OpError::new(
+                        format!("CAS patch failed: {e}"),
+                        "Verify `offset`, `expected` slice, and static stack validity.",
+                    )
+                })?;
+                Some(outcome.module)
+            }
+            (None, Some(_)) => {
+                return Err(OpError::new(
+                    "`patch` requires `candidate_ir`",
+                    "Provide `candidate_ir` alongside `patch`.",
+                ));
+            }
+            (cand_opt, None) => cand_opt,
+        };
+
+        let solver = parse_solver(args.get("solver").and_then(Value::as_str))?;
+        let decompile_lang = parse_opt_lang(args.get("decompile").and_then(Value::as_str))?;
+        let pop_size = args
+            .get("pop_size")
+            .and_then(Value::as_u64)
+            .unwrap_or(48)
+            .clamp(8, 256) as usize;
+        let max_iters = args
+            .get("max_iters")
+            .and_then(Value::as_u64)
+            .unwrap_or(25)
+            .clamp(1, 100) as usize;
+        let smc_particles = args
+            .get("smc_particles")
+            .and_then(Value::as_u64)
+            .unwrap_or(16)
+            .clamp(0, 128) as usize;
+        let seed = args.get("seed").and_then(Value::as_u64).unwrap_or(0);
+        let init_z_opt = parse_opt_init_z(args.get("init_z"))?;
+        let base_sigma = args
+            .get("sigma")
+            .and_then(Value::as_f64)
+            .map(|s| (s as f32).clamp(0.05, 2.5));
+        let want_z_telemetry = init_z_opt.is_some() || base_sigma.is_some();
+        let fuel = 100_000u64;
+        let export_name = "run".to_string();
+
+        let typed_dec = self.load_typed_decoder()?;
+        let typed_enc = self.load_typed_encoder();
+        let sig_id = typed_sig_id(&sig, memory_pages.is_some(), !locals.is_empty());
+
+        let io_cases: Vec<TypedIoCase> = cases
+            .iter()
+            .map(|c| {
+                let nz = if c.init_mem.is_empty() {
+                    0.0
+                } else {
+                    c.init_mem.iter().filter(|&&b| b != 0).count() as f32
+                        / (c.init_mem.len().max(1) as f32)
+                };
+                TypedIoCase {
+                    args: c.args.clone(),
+                    expect: c.expect,
+                    has_memory: memory_pages.is_some(),
+                    mem_in_nonzero_frac: nz,
+                    mem_out_delta_frac: 0.0,
+                }
+            })
+            .collect();
+        let z_init = if let Some(ref iz) = init_z_opt {
+            iz.clone()
+        } else if let Some(enc) = typed_enc {
+            enc.encode_typed_cases(
+                &sig,
+                sig_id,
+                &io_cases,
+                memory_pages.is_some(),
+                !locals.is_empty(),
+            )
+            .unwrap_or_else(|_| vec![0.0f32; EMBEDDING_DIM])
+        } else {
+            vec![0.0f32; EMBEDDING_DIM]
+        };
+
+        let typed_cfg = TypedValConfig {
+            params: param_types.clone(),
+            result: result_type,
+            locals: locals.clone(),
+            memory_pages,
+            imports: Vec::new(),
+            helpers: Vec::new(),
+            max_tokens: typed_dec.config().max_seq_len,
+            max_control_depth: 2,
+        };
+
+        let mut total_evals = 0usize;
+        let mut cur_mu = z_init.clone();
+        let mut best_module: Option<Module> = None;
+        let mut best_score = (-1.0f64, -1e9f64, isize::MIN);
+        let mut link_strategy = "typed_wasm".to_string();
+
+        if let Some(ref cand) = candidate_mod {
+            total_evals += 1;
+            let sc = score_typed_module(cand, &cases);
+            best_score = sc;
+            best_module = Some(cand.clone());
+            if sc.0 >= 1.0 {
+                link_strategy = "candidate_ir".to_string();
+            }
+        }
+
+        if best_score.0 < 1.0 && memory_pages.is_none() {
+            if let Some((m, evals)) = probe_typed_tier0_templates(&sig, &export_name, &cases) {
+                total_evals += evals;
+                best_score = (1.0, 0.0, -(m.func.body.len() as isize));
+                best_module = Some(m);
+                link_strategy = "typed_tier0".to_string();
+            }
+        }
+
+        if best_score.0 < 1.0 {
+            if let Ok(cands) = typed_dec.decode_typed_module_candidates(
+                &z_init,
+                sig_id,
+                typed_cfg.clone(),
+                &export_name,
+                smc_particles.max(24),
+                seed,
+            ) {
+                for (toks, mod_cand) in cands {
+                    total_evals += 1;
+                    let mut sc = score_typed_module(&mod_cand, &cases);
+                    sc.2 = -(toks.len() as isize);
+                    if sc > best_score {
+                        best_score = sc;
+                        best_module = Some(mod_cand);
+                    }
+                    if sc.0 >= 1.0 {
+                        break;
+                    }
+                }
+            }
+        }
+
+        if best_score.0 < 1.0 {
+            let pop_n = pop_size.max(8);
+            let elite_k = (pop_n / 5).max(3).min(pop_n);
+            let mut mu = z_init.clone();
+            let mut sigma = vec![base_sigma.unwrap_or(0.85); EMBEDDING_DIM];
+            let mut rng = SplitMix64::from_seed(seed, 0x71DE_CE15_2026_0001);
+            let mut seen: HashSet<Vec<usize>> = HashSet::new();
+
+            for _ in 0..max_iters.max(1) {
+                let mut pop = Vec::with_capacity(pop_n);
+                pop.push(mu.clone());
+                while pop.len() < pop_n {
+                    let mut z = Vec::with_capacity(EMBEDDING_DIM);
+                    let mut d = 0;
+                    while d < EMBEDDING_DIM {
+                        let (n0, n1) = rng.next_norm_pair();
+                        z.push((mu[d] + sigma[d] * n0).clamp(-4.0, 4.0));
+                        if d + 1 < EMBEDDING_DIM {
+                            z.push((mu[d + 1] + sigma[d + 1] * n1).clamp(-4.0, 4.0));
+                        }
+                        d += 2;
+                    }
+                    pop.push(z);
+                }
+
+                let threads = std::thread::available_parallelism()
+                    .map_or(1, usize::from)
+                    .clamp(1, 8)
+                    .min(pop_n);
+                let chunk_size = pop_n.div_ceil(threads);
+                let chunk_res = std::thread::scope(|scope| {
+                    let mut handles = Vec::with_capacity(threads);
+                    for chunk in pop.chunks(chunk_size) {
+                        let cfg_c = typed_cfg.clone();
+                        let sig_c = sig.clone();
+                        let cases_r = &cases;
+                        handles.push(scope.spawn(move || {
+                            let mut local = Vec::with_capacity(chunk.len());
+                            for z in chunk {
+                                if let Ok((toks, m)) =
+                                    typed_dec.decode_typed_module(z, sig_id, cfg_c.clone(), "run")
+                                {
+                                    let mut sc = score_typed_module(&m, cases_r);
+                                    sc.2 = -(toks.len() as isize);
+                                    local.push((toks, m, sc));
+                                } else {
+                                    local.push((
+                                        Vec::new(),
+                                        Module {
+                                            program_ir_version: vc_ir::PROGRAM_IR_VERSION,
+                                            export_name: "run".into(),
+                                            imports: vec![],
+                                            memory_pages: None,
+                                            helpers: vec![],
+                                            func: vc_ir::Func {
+                                                sig: sig_c.clone(),
+                                                locals: vec![],
+                                                body: vec![vc_ir::Instr::Return],
+                                            },
+                                        },
+                                        (0.0, -1e9, isize::MIN),
+                                    ));
+                                }
+                            }
+                            local
+                        }));
+                    }
+                    handles
+                        .into_iter()
+                        .filter_map(|h| h.join().ok())
+                        .collect::<Vec<_>>()
+                });
+
+                let mut scored = Vec::with_capacity(pop_n);
+                let mut idx = 0usize;
+                for batch in chunk_res {
+                    for (toks, m, sc) in batch {
+                        if !toks.is_empty() && seen.insert(toks) {
+                            total_evals += 1;
+                        }
+                        if sc > best_score && sc.1 > -1e8 {
+                            best_score = sc;
+                            best_module = Some(m);
+                            cur_mu.clone_from(&pop[idx]);
+                        }
+                        scored.push((sc, idx));
+                        idx += 1;
+                    }
+                }
+                if best_score.0 >= 1.0 {
+                    break;
+                }
+                scored.sort_by(|a, b| {
+                    b.0 .0
+                        .total_cmp(&a.0 .0)
+                        .then_with(|| b.0 .1.total_cmp(&a.0 .1))
+                        .then_with(|| b.0 .2.cmp(&a.0 .2))
+                });
+                let inv_k = 1.0 / (elite_k as f32);
+                let mut new_mu = vec![0.0f32; EMBEDDING_DIM];
+                for &(_, elite_idx) in &scored[..elite_k] {
+                    for d in 0..EMBEDDING_DIM {
+                        new_mu[d] += pop[elite_idx][d];
+                    }
+                }
+                for m in &mut new_mu {
+                    *m *= inv_k;
+                }
+                let mut new_var = vec![0.0f32; EMBEDDING_DIM];
+                for &(_, elite_idx) in &scored[..elite_k] {
+                    for d in 0..EMBEDDING_DIM {
+                        let diff = pop[elite_idx][d] - new_mu[d];
+                        new_var[d] += diff * diff;
+                    }
+                }
+                for d in 0..EMBEDDING_DIM {
+                    mu[d] = 0.7 * new_mu[d] + 0.3 * mu[d];
+                    sigma[d] = (0.7 * ((new_var[d] * inv_k).sqrt() + 0.08) + 0.3 * sigma[d])
+                        .clamp(0.08, 0.90);
+                }
+                cur_mu.clone_from(&mu);
+            }
+        }
+
+        let module = best_module.ok_or_else(|| {
+            OpError::new(
+                "typed synthesis produced no candidate module",
+                "Verify `typed_cases`, `param_types`, and `result_type`.",
+            )
+        })?;
+        let wasm = lower_module(&module).map_err(|e| {
+            OpError::new(
+                format!("typed Wasm lowering failed: {e:#}"),
+                "Inspect synthesized typed IR.",
+            )
+        })?;
+        let passed = verify_typed_wasm_cases(&module, &wasm, &cases, fuel)?;
+
+        let mut formal_equiv: Option<bool> = None;
+        let mut solver_used: Option<String> = None;
+        if let Some(ref spec_mod) = ref_mod {
+            let eq = check_equivalence_with_host(spec_mod, &module, solver, None).map_err(|e| {
+                OpError::new(
+                    format!("typed SMT equivalence check failed: {e:#}"),
+                    "Ensure reference IR signature matches typed parameters and result.",
+                )
+            })?;
+            formal_equiv = Some(eq.equivalent);
+            solver_used = Some(eq.solver);
+        }
+
+        let all_ok = (passed == cases.len()) && formal_equiv.unwrap_or(true);
+        if !all_ok {
+            return Err(OpError::new(
+                format!(
+                    "typed synthesis failed to satisfy all constraints ({passed}/{} passed, formal_equiv={formal_equiv:?})",
+                    cases.len()
+                ),
+                "Add boundary `typed_cases` or increase `pop_size`/`max_iters`.",
+            ));
+        }
+
+        if let Some(vcir_out) = args.get("output_vcir").and_then(Value::as_str) {
+            let txt = serde_json::to_string_pretty(&module)
+                .map_err(|e| OpError::new(e.to_string(), "Failed to serialize IR"))?;
+            fs::write(vcir_out, format!("{txt}\n")).map_err(|e| {
+                OpError::new(
+                    format!("write `{vcir_out}` failed: {e}"),
+                    "Check output directory permissions.",
+                )
+            })?;
+        }
+        if let Some(wasm_out) = args.get("output_wasm").and_then(Value::as_str) {
+            fs::write(wasm_out, &wasm).map_err(|e| {
+                OpError::new(
+                    format!("write `{wasm_out}` failed: {e}"),
+                    "Check output directory permissions.",
+                )
+            })?;
+        }
+
+        let decompiled = match decompile_lang {
+            Some(lang) => decompile_module(&module, lang).ok(),
+            None => None,
+        };
+        let receipt_digest = write_verification_receipt(
+            args.get("receipt_out").and_then(Value::as_str),
+            &wasm,
+            &module,
+            ref_mod.as_ref(),
+            formal_equiv,
+            solver_used.as_deref(),
+            passed,
+            cases.len(),
+            fuel,
+        )?;
+        let compact = args
+            .get("compact")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let ir_bytes = serde_json::to_vec(&module).map_err(ir_err)?;
+        let ir_sha256 = sha256_hex(&ir_bytes);
+        let module_val = if compact {
+            Value::Null
+        } else {
+            serde_json::to_value(&module).map_err(ir_err)?
+        };
+        let (z_init_norm_val, z_best_val, z_delta_l2_val) = if want_z_telemetry {
+            let z_init_norm = z_init
+                .iter()
+                .map(|&v| f64::from(v) * f64::from(v))
+                .sum::<f64>()
+                .sqrt();
+            let z_delta_l2 = z_init
+                .iter()
+                .zip(cur_mu.iter())
+                .map(|(&a, &b)| {
+                    let d = f64::from(b) - f64::from(a);
+                    d * d
+                })
+                .sum::<f64>()
+                .sqrt();
+            let z_best: Vec<f64> = cur_mu
+                .iter()
+                .map(|&v| (f64::from(v) * 1e6).round() / 1e6)
+                .collect();
+            (
+                json!((z_init_norm * 1e6).round() / 1e6),
+                json!(z_best),
+                json!((z_delta_l2 * 1e6).round() / 1e6),
+            )
+        } else {
+            (Value::Null, Value::Null, Value::Null)
+        };
+
+        let mut summary = format!(
+            "synth(typed): ok={all_ok} cases={passed}/{} evals={total_evals} wasm={}B link={link_strategy}{}",
+            cases.len(),
+            wasm.len(),
+            formal_equiv
+                .map(|eq| format!(" equiv={eq} ({})", solver_used.as_deref().unwrap_or("auto")))
+                .unwrap_or_default()
+        );
+        if let Some(code) = &decompiled {
+            summary.push('\n');
+            summary.push_str(code);
+        }
+
+        Ok(OpOutcome {
+            summary,
+            structured: json!({
+                "ok": all_ok,
+                "solved_cases": true,
+                "link_strategy": link_strategy,
+                "formal_equivalent": formal_equiv,
+                "solver": solver_used,
+                "cegis_rounds": 1,
+                "counterexamples": [],
+                "evaluations": total_evals,
+                "cases_passed": passed,
+                "cases_total": cases.len(),
+                "wasm_bytes": wasm.len(),
+                "receipt_digest": receipt_digest,
+                "ir_sha256": ir_sha256,
+                "decompiled": decompiled,
+                "z_init_norm": z_init_norm_val,
+                "z_best": z_best_val,
+                "z_delta_l2": z_delta_l2_val,
+                "module": module_val,
+            }),
+        })
+    }
+}
+
+#[derive(Clone, Debug)]
+struct TypedSynthCase {
+    args: Vec<TypedScalar>,
+    expect: TypedScalar,
+    init_mem: Vec<u8>,
+}
+
+fn parse_opt_init_z(v: Option<&Value>) -> Result<Option<Vec<f32>>, OpError> {
+    let Some(val) = v else {
+        return Ok(None);
+    };
+    let arr = val.as_array().ok_or_else(|| {
+        OpError::new(
+            "`init_z` must be a 256-float array",
+            "Pass a 256-float array for `init_z`.",
+        )
+    })?;
+    if arr.len() != EMBEDDING_DIM {
+        return Err(OpError::new(
+            format!(
+                "`init_z` length {} != EMBEDDING_DIM ({EMBEDDING_DIM})",
+                arr.len()
+            ),
+            "Pass a 256-float vector for `init_z`.",
+        ));
+    }
+    let mut out = Vec::with_capacity(EMBEDDING_DIM);
+    for (i, item) in arr.iter().enumerate() {
+        let f = item.as_f64().ok_or_else(|| {
+            OpError::new(
+                format!("`init_z[{i}]` must be a number"),
+                "Pass finite floats.",
+            )
+        })?;
+        if !f.is_finite() {
+            return Err(OpError::new(
+                format!("`init_z[{i}]` is non-finite"),
+                "All `init_z` entries must be finite.",
+            ));
+        }
+        out.push(f as f32);
+    }
+    Ok(Some(out))
+}
+
+fn parse_val_type_str(s: &str) -> Result<ValType, OpError> {
+    match s {
+        "i32" => Ok(ValType::I32),
+        "i64" => Ok(ValType::I64),
+        "f32" => Ok(ValType::F32),
+        other => Err(OpError::new(
+            format!("unsupported typed synth ValType `{other}`"),
+            "Use `i32`, `i64`, or `f32`.",
+        )),
+    }
+}
+
+fn parse_val_types_opt(val: Option<&Value>) -> Result<Option<Vec<ValType>>, OpError> {
+    let Some(v) = val else {
+        return Ok(None);
+    };
+    let arr = v.as_array().ok_or_else(|| {
+        OpError::new(
+            "`param_types`/`locals` must be arrays",
+            "Use `[\"i64\", \"i64\"]`.",
+        )
+    })?;
+    let mut out = Vec::with_capacity(arr.len());
+    for item in arr {
+        let s = item.as_str().ok_or_else(|| {
+            OpError::new(
+                "type array entries must be strings",
+                "Use `i32`, `i64`, or `f32`.",
+            )
+        })?;
+        out.push(parse_val_type_str(s)?);
+    }
+    Ok(Some(out))
+}
+
+fn parse_typed_scalar_json(item: &Value) -> Result<TypedScalar, OpError> {
+    let ty = item.get("type").and_then(Value::as_str).ok_or_else(|| {
+        OpError::new(
+            "typed value missing `type`",
+            "Use `{type: \"i64\", value: 123}`.",
+        )
+    })?;
+    let val = item.get("value").ok_or_else(|| {
+        OpError::new(
+            "typed value missing `value`",
+            "Use `{type: \"i64\", value: 123}`.",
+        )
+    })?;
+    match ty {
+        "i32" => Ok(TypedScalar::I32(
+            val.as_i64()
+                .and_then(|n| i32::try_from(n).ok())
+                .ok_or_else(|| OpError::new("invalid i32 typed value", "Use 32-bit int."))?,
+        )),
+        "i64" => Ok(TypedScalar::I64(val.as_i64().ok_or_else(|| {
+            OpError::new("invalid i64 typed value", "Use 64-bit int.")
+        })?)),
+        "f32" => Ok(TypedScalar::F32(
+            val.as_f64()
+                .map(|f| f as f32)
+                .ok_or_else(|| OpError::new("invalid f32 typed value", "Use number."))?,
+        )),
+        other => Err(OpError::new(
+            format!("unsupported typed scalar `{other}`"),
+            "Use `i32`, `i64`, or `f32`.",
+        )),
+    }
+}
+
+fn parse_typed_synth_cases(
+    args: &serde_json::Map<String, Value>,
+) -> Result<Vec<TypedSynthCase>, OpError> {
+    let arr = args
+        .get("typed_cases")
+        .and_then(Value::as_array)
+        .ok_or_else(|| {
+            OpError::new(
+                "`typed_cases` must be a non-empty array",
+                "Pass `typed_cases: [{args:[{type:\"i64\",value:1}], expect:{type:\"i64\",value:1}}]`.",
+            )
+        })?;
+    if arr.is_empty() {
+        return Err(OpError::new(
+            "`typed_cases` cannot be empty",
+            "Provide at least one typed I/O example.",
+        ));
+    }
+    let mut out = Vec::with_capacity(arr.len());
+    for item in arr {
+        let a_arr = item.get("args").and_then(Value::as_array).ok_or_else(|| {
+            OpError::new("`typed_cases` item missing `args` array", "Include `args`.")
+        })?;
+        let mut s_args = Vec::with_capacity(a_arr.len());
+        for a in a_arr {
+            s_args.push(parse_typed_scalar_json(a)?);
+        }
+        let exp_v = item.get("expect").ok_or_else(|| {
+            OpError::new("`typed_cases` item missing `expect`", "Include `expect`.")
+        })?;
+        let expect = parse_typed_scalar_json(exp_v)?;
+        let init_mem = match item.get("memory_hex").and_then(Value::as_str) {
+            Some(mh) => decode_hex_bytes(mh)?,
+            None => Vec::new(),
+        };
+        out.push(TypedSynthCase {
+            args: s_args,
+            expect,
+            init_mem,
+        });
+    }
+    Ok(out)
+}
+
+fn typed_to_concrete(s: TypedScalar) -> ConcreteVal {
+    match s {
+        TypedScalar::I32(v) => ConcreteVal::I32(v),
+        TypedScalar::I64(v) => ConcreteVal::I64(v),
+        TypedScalar::F32(v) => ConcreteVal::F32(v),
+    }
+}
+
+fn typed_to_wasm(s: TypedScalar) -> WasmScalar {
+    match s {
+        TypedScalar::I32(v) => WasmScalar::I32(v),
+        TypedScalar::I64(v) => WasmScalar::I64(v),
+        TypedScalar::F32(v) => WasmScalar::F32(v),
+    }
+}
+
+fn concrete_match_error(got: ConcreteVal, want: ConcreteVal) -> Option<(bool, f64)> {
+    match (got, want) {
+        (ConcreteVal::I32(a), ConcreteVal::I32(b)) => Some((
+            a == b,
+            (1.0 + (i64::from(a) - i64::from(b)).abs() as f64).ln(),
+        )),
+        (ConcreteVal::I64(a), ConcreteVal::I64(b)) => {
+            let diff = (i128::from(a) - i128::from(b))
+                .abs()
+                .min(i128::from(i64::MAX)) as f64;
+            Some((a == b, (1.0 + diff).ln()))
+        }
+        (ConcreteVal::F32(a), ConcreteVal::F32(b)) => {
+            if !a.is_finite() && !b.is_finite() {
+                Some((a.is_nan() && b.is_nan(), 0.0))
+            } else if !a.is_finite() || !b.is_finite() {
+                Some((false, 50.0))
+            } else {
+                let diff = f64::from((a - b).abs());
+                let eq = a.to_bits() == b.to_bits() || diff <= 1e-5;
+                Some((eq, (1.0 + diff).ln()))
+            }
+        }
+        _ => None,
+    }
+}
+
+fn score_typed_module(module: &Module, cases: &[TypedSynthCase]) -> (f64, f64, isize) {
+    let mut passed = 0usize;
+    let mut err = 0.0f64;
+    for c in cases {
+        let cargs: Vec<ConcreteVal> = c.args.iter().copied().map(typed_to_concrete).collect();
+        let want = typed_to_concrete(c.expect);
+        let Some((got, _)) = eval_concrete_module(module, &cargs, &c.init_mem) else {
+            return (0.0, -1e9, -(module.func.body.len() as isize));
+        };
+        let Some((matched, e)) = concrete_match_error(got, want) else {
+            return (0.0, -1e9, -(module.func.body.len() as isize));
+        };
+        if matched {
+            passed += 1;
+        }
+        err += e;
+    }
+    let n = cases.len().max(1) as f64;
+    (
+        passed as f64 / n,
+        -(err / n),
+        -(module.func.body.len() as isize),
+    )
+}
+
+fn probe_typed_tier0_templates(
+    sig: &FuncSig,
+    export_name: &str,
+    cases: &[TypedSynthCase],
+) -> Option<(Module, usize)> {
+    use vc_ir::Instr as I;
+    use vc_ir::ValType as V;
+
+    let res_t = sig.results.first().copied()?;
+    let ops: &[I] = match (sig.params.as_slice(), res_t) {
+        ([V::I32], V::I32) => &[I::I32Eqz],
+        ([V::I64], V::I32) => &[I::I32WrapI64],
+        ([V::F32], V::I32) => &[I::I32TruncF32S],
+        ([V::I32], V::I64) => &[I::I64ExtendI32S],
+        ([V::I32], V::F32) => &[I::F32ConvertI32S],
+        ([V::F32], V::F32) => &[I::F32Neg, I::F32Abs],
+        ([V::I32, V::I32], V::I32) => &[
+            I::I32Add,
+            I::I32Sub,
+            I::I32Mul,
+            I::I32And,
+            I::I32Or,
+            I::I32Xor,
+            I::I32Shl,
+            I::I32ShrS,
+            I::I32ShrU,
+            I::I32LtS,
+            I::I32LtU,
+            I::I32GtS,
+            I::I32GtU,
+            I::I32Eq,
+        ],
+        ([V::I64, V::I64], V::I64) => &[
+            I::I64Add,
+            I::I64Sub,
+            I::I64Mul,
+            I::I64And,
+            I::I64Or,
+            I::I64Xor,
+            I::I64Shl,
+            I::I64ShrS,
+            I::I64ShrU,
+        ],
+        ([V::I64, V::I64], V::I32) => &[I::I64Eq, I::I64LtS, I::I64LtU, I::I64GtS, I::I64GtU],
+        ([V::F32, V::F32], V::F32) => &[I::F32Add, I::F32Sub, I::F32Mul, I::F32Div],
+        ([V::F32, V::F32], V::I32) => &[I::F32Gt, I::F32Lt],
+        _ => return None,
+    };
+
+    let mut evals = 0usize;
+    let arity = sig.params.len();
+    let orderings: &[&[u32]] = if arity == 1 {
+        &[&[0]]
+    } else if arity == 2 {
+        &[&[0, 1], &[1, 0]]
+    } else {
+        return None;
+    };
+
+    for ord in orderings {
+        for op in ops {
+            let mut body = Vec::with_capacity(ord.len() + 2);
+            for &idx in *ord {
+                body.push(I::LocalGet { index: idx });
+            }
+            body.push(op.clone());
+            body.push(I::Return);
+            let m = Module {
+                program_ir_version: vc_ir::PROGRAM_IR_VERSION,
+                export_name: export_name.to_string(),
+                imports: Vec::new(),
+                memory_pages: None,
+                helpers: Vec::new(),
+                func: vc_ir::Func {
+                    sig: sig.clone(),
+                    locals: Vec::new(),
+                    body,
+                },
+            };
+            evals += 1;
+            if score_typed_module(&m, cases).0 >= 1.0 {
+                return Some((m, evals));
+            }
+        }
+    }
+    None
+}
+
+fn verify_typed_wasm_cases(
+    module: &Module,
+    wasm: &[u8],
+    cases: &[TypedSynthCase],
+    fuel: u64,
+) -> Result<usize, OpError> {
+    let policy = WasmPolicy {
+        allow_imports: false,
+        allow_memory: module.memory_pages.is_some(),
+        allow_tables: false,
+    };
+    let compiled = CompiledModule::new_with_policy(wasm, policy, CompileLimits::default())
+        .map_err(|e| OpError::new(format!("typed Wasm compile failed: {e:#}"), "Check IR."))?;
+    let limits = Limits {
+        fuel,
+        max_wall_ms: None,
+    };
+    let mut passed = 0usize;
+    for c in cases {
+        let wargs: Vec<WasmScalar> = c.args.iter().copied().map(typed_to_wasm).collect();
+        let res = if module.memory_pages.is_some() {
+            compiled
+                .invoke_scalar_with_memory(&module.export_name, &wargs, &c.init_mem, limits, None)
+                .map(|(v, _)| v)
+        } else {
+            compiled.invoke_scalar_return(&module.export_name, &wargs, limits)
+        };
+        if let Ok(got) = res {
+            let ok = match (got, c.expect) {
+                (WasmScalar::I32(a), TypedScalar::I32(b)) => a == b,
+                (WasmScalar::I64(a), TypedScalar::I64(b)) => a == b,
+                (WasmScalar::F32(a), TypedScalar::F32(b)) => {
+                    (a.is_nan() && b.is_nan()) || (a - b).abs() <= 1e-5
+                }
+                _ => false,
+            };
+            if ok {
+                passed += 1;
+            }
+        }
+    }
+    Ok(passed)
 }

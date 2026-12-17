@@ -15,7 +15,8 @@ use std::sync::OnceLock;
 
 use serde_json::Value;
 use vc_bridge::{
-    SafetensorsLatentDecoder, SafetensorsLatentFlow, SafetensorsSpecEncoder, SafetensorsValueExpert,
+    SafetensorsLatentDecoder, SafetensorsLatentFlow, SafetensorsSpecEncoder,
+    SafetensorsValueExpert, TypedLatentDecoder, TypedSpecEncoder,
 };
 use vc_link::{index_builtin_packs, LatentSymbolTable};
 
@@ -66,10 +67,14 @@ pub struct ManifoldEngine {
     encoder_path: Option<PathBuf>,
     flow_path: Option<PathBuf>,
     value_path: Option<PathBuf>,
+    typed_weights_path: Option<PathBuf>,
+    typed_encoder_path: Option<PathBuf>,
     decoder_cache: OnceLock<std::result::Result<SafetensorsLatentDecoder, OpError>>,
     encoder_cache: OnceLock<Option<SafetensorsSpecEncoder>>,
     flow_cache: OnceLock<Option<SafetensorsLatentFlow>>,
     value_cache: OnceLock<Option<SafetensorsValueExpert>>,
+    typed_decoder_cache: OnceLock<std::result::Result<TypedLatentDecoder, OpError>>,
+    typed_encoder_cache: OnceLock<Option<TypedSpecEncoder>>,
     builtin_table_cache: OnceLock<LatentSymbolTable>,
 }
 
@@ -94,14 +99,28 @@ impl ManifoldEngine {
         // `value_expert_v2` (0.8659 ROC-AUC / 0.5886 Spearman).
         let value_path =
             resolve_model_file(None, "MANIFOLD_VALUE", "models/value_expert_v2.safetensors");
+        let typed_weights_path = resolve_model_file(
+            None,
+            "MANIFOLD_TYPED_WEIGHTS",
+            "models/typed_decoder_v2.safetensors",
+        );
+        let typed_encoder_path = resolve_model_file(
+            None,
+            "MANIFOLD_TYPED_ENCODER",
+            "models/typed_spec_encoder_v1.safetensors",
+        );
         Self {
             weights_path,
             encoder_cache: OnceLock::new(),
             decoder_cache: OnceLock::new(),
             flow_path,
             value_path,
+            typed_weights_path,
+            typed_encoder_path,
             flow_cache: OnceLock::new(),
             value_cache: OnceLock::new(),
+            typed_decoder_cache: OnceLock::new(),
+            typed_encoder_cache: OnceLock::new(),
             encoder_path,
             builtin_table_cache: OnceLock::new(),
         }
@@ -177,6 +196,36 @@ impl ManifoldEngine {
                 self.value_path
                     .as_ref()
                     .and_then(|p| SafetensorsValueExpert::load_file(p).ok())
+            })
+            .as_ref()
+    }
+
+    pub(crate) fn load_typed_decoder(&self) -> Result<&TypedLatentDecoder, OpError> {
+        self.typed_decoder_cache
+            .get_or_init(|| {
+                let p = self.typed_weights_path.as_ref().ok_or_else(|| {
+                    OpError::new(
+                        "typed decoder checkpoint `models/typed_decoder_v2.safetensors` not found",
+                        "Set `MANIFOLD_TYPED_WEIGHTS=/path/to/typed_decoder_v2.safetensors`.",
+                    )
+                })?;
+                TypedLatentDecoder::from_file(p).map_err(|e| {
+                    OpError::new(
+                        format!("failed to load typed decoder weights `{}`: {e:#}", p.display()),
+                        "Verify `MANIFOLD_TYPED_WEIGHTS` points to a valid Safetensors typed decoder.",
+                    )
+                })
+            })
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
+    pub(crate) fn load_typed_encoder(&self) -> Option<&TypedSpecEncoder> {
+        self.typed_encoder_cache
+            .get_or_init(|| {
+                self.typed_encoder_path
+                    .as_ref()
+                    .and_then(|p| TypedSpecEncoder::from_file(p).ok())
             })
             .as_ref()
     }

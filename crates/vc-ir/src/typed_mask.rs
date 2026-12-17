@@ -80,10 +80,13 @@ pub enum TypedToken {
     I32Xor,
     I32Shl,
     I32ShrS,
+    I32ShrU,
     I32Eq,
     I32Eqz,
     I32LtS,
+    I32LtU,
     I32GtS,
+    I32GtU,
     I64Add,
     I64Sub,
     I64Mul,
@@ -101,6 +104,9 @@ pub enum TypedToken {
     F32Mul,
     F32Div,
     F32Gt,
+    F32Lt,
+    F32Neg,
+    F32Abs,
     I32Load(u32),
     I32Store(u32),
     F32Load(u32),
@@ -142,10 +148,13 @@ impl TypedToken {
             Self::I32Xor => "i32_xor".into(),
             Self::I32Shl => "i32_shl".into(),
             Self::I32ShrS => "i32_shr_s".into(),
+            Self::I32ShrU => "i32_shr_u".into(),
             Self::I32Eq => "i32_eq".into(),
             Self::I32Eqz => "i32_eqz".into(),
             Self::I32LtS => "i32_lt_s".into(),
+            Self::I32LtU => "i32_lt_u".into(),
             Self::I32GtS => "i32_gt_s".into(),
+            Self::I32GtU => "i32_gt_u".into(),
             Self::I64Add => "i64_add".into(),
             Self::I64Sub => "i64_sub".into(),
             Self::I64Mul => "i64_mul".into(),
@@ -163,6 +172,9 @@ impl TypedToken {
             Self::F32Mul => "f32_mul".into(),
             Self::F32Div => "f32_div".into(),
             Self::F32Gt => "f32_gt".into(),
+            Self::F32Lt => "f32_lt".into(),
+            Self::F32Neg => "f32_neg".into(),
+            Self::F32Abs => "f32_abs".into(),
             Self::I32Load(off) => format!("i32_load_{off}"),
             Self::I32Store(off) => format!("i32_store_{off}"),
             Self::F32Load(off) => format!("f32_load_{off}"),
@@ -214,7 +226,10 @@ impl TypedStackMaskState {
             TypedToken::If(Some(ValType::F32)),
             TypedToken::I32Const(0),
             TypedToken::I32Const(1),
+            TypedToken::I32Const(2),
             TypedToken::I32Const(4),
+            TypedToken::I32Const(8),
+            TypedToken::I32Const(16),
             TypedToken::I32Const(-1),
             TypedToken::I64Const(0),
             TypedToken::I64Const(1),
@@ -228,10 +243,13 @@ impl TypedStackMaskState {
             TypedToken::I32Xor,
             TypedToken::I32Shl,
             TypedToken::I32ShrS,
+            TypedToken::I32ShrU,
             TypedToken::I32Eq,
             TypedToken::I32Eqz,
             TypedToken::I32LtS,
+            TypedToken::I32LtU,
             TypedToken::I32GtS,
+            TypedToken::I32GtU,
             TypedToken::I64Add,
             TypedToken::I64Sub,
             TypedToken::I64Mul,
@@ -249,6 +267,9 @@ impl TypedStackMaskState {
             TypedToken::F32Mul,
             TypedToken::F32Div,
             TypedToken::F32Gt,
+            TypedToken::F32Lt,
+            TypedToken::F32Neg,
+            TypedToken::F32Abs,
             TypedToken::Select,
             TypedToken::Drop,
         ];
@@ -262,8 +283,12 @@ impl TypedStackMaskState {
         if cfg.memory_pages.is_some() {
             vocab.push(TypedToken::I32Load(0));
             vocab.push(TypedToken::I32Load(4));
+            vocab.push(TypedToken::I32Load(8));
+            vocab.push(TypedToken::I32Load(12));
             vocab.push(TypedToken::I32Store(0));
             vocab.push(TypedToken::I32Store(4));
+            vocab.push(TypedToken::I32Store(8));
+            vocab.push(TypedToken::I32Store(12));
             vocab.push(TypedToken::F32Load(0));
             vocab.push(TypedToken::F32Load(4));
             vocab.push(TypedToken::F32Store(0));
@@ -470,9 +495,12 @@ impl TypedStackMaskState {
             | TypedToken::I32Xor
             | TypedToken::I32Shl
             | TypedToken::I32ShrS
+            | TypedToken::I32ShrU
             | TypedToken::I32Eq
             | TypedToken::I32LtS
-            | TypedToken::I32GtS => {
+            | TypedToken::I32LtU
+            | TypedToken::I32GtS
+            | TypedToken::I32GtU => {
                 pop_typed(&mut st, base, ValType::I32)?;
                 pop_typed(&mut st, base, ValType::I32)?;
                 st.push(ValType::I32);
@@ -517,10 +545,14 @@ impl TypedStackMaskState {
                 pop_typed(&mut st, base, ValType::F32)?;
                 st.push(ValType::F32);
             }
-            TypedToken::F32Gt => {
+            TypedToken::F32Gt | TypedToken::F32Lt => {
                 pop_typed(&mut st, base, ValType::F32)?;
                 pop_typed(&mut st, base, ValType::F32)?;
                 st.push(ValType::I32);
+            }
+            TypedToken::F32Neg | TypedToken::F32Abs => {
+                pop_typed(&mut st, base, ValType::F32)?;
+                st.push(ValType::F32);
             }
             TypedToken::I32Load(_) => {
                 self.cfg.memory_pages?;
@@ -773,10 +805,13 @@ fn typed_token_to_instr(tok: &TypedToken) -> Result<Instr, TokenError> {
         TypedToken::I32Xor => Instr::I32Xor,
         TypedToken::I32Shl => Instr::I32Shl,
         TypedToken::I32ShrS => Instr::I32ShrS,
+        TypedToken::I32ShrU => Instr::I32ShrU,
         TypedToken::I32Eq => Instr::I32Eq,
         TypedToken::I32Eqz => Instr::I32Eqz,
         TypedToken::I32LtS => Instr::I32LtS,
+        TypedToken::I32LtU => Instr::I32LtU,
         TypedToken::I32GtS => Instr::I32GtS,
+        TypedToken::I32GtU => Instr::I32GtU,
         TypedToken::I64Add => Instr::I64Add,
         TypedToken::I64Sub => Instr::I64Sub,
         TypedToken::I64Mul => Instr::I64Mul,
@@ -794,6 +829,9 @@ fn typed_token_to_instr(tok: &TypedToken) -> Result<Instr, TokenError> {
         TypedToken::F32Mul => Instr::F32Mul,
         TypedToken::F32Div => Instr::F32Div,
         TypedToken::F32Gt => Instr::F32Gt,
+        TypedToken::F32Lt => Instr::F32Lt,
+        TypedToken::F32Neg => Instr::F32Neg,
+        TypedToken::F32Abs => Instr::F32Abs,
         TypedToken::I32Load(offset) => Instr::I32Load { offset: *offset },
         TypedToken::I32Store(offset) => Instr::I32Store { offset: *offset },
         TypedToken::F32Load(offset) => Instr::F32Load { offset: *offset },

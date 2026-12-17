@@ -285,6 +285,11 @@ class ManifoldClient:
         *,
         io: str | None = None,
         cases: list[dict[str, Any]] | None = None,
+        typed_cases: list[dict[str, Any]] | None = None,
+        param_types: list[str] | None = None,
+        result_type: str | None = None,
+        locals: list[str] | None = None,
+        memory_pages: int | None = None,
         ref_ir: dict[str, Any] | None = None,
         candidate_ir: dict[str, Any] | None = None,
         candidate_tokens: str | None = None,
@@ -307,11 +312,24 @@ class ManifoldClient:
         if isinstance(io_or_cases, str):
             args["io"] = io_or_cases
         elif isinstance(io_or_cases, list):
-            args["cases"] = io_or_cases
+            if io_or_cases and "expect" in io_or_cases[0]:
+                args["typed_cases"] = io_or_cases
+            else:
+                args["cases"] = io_or_cases
         if io is not None:
             args["io"] = io
         if cases is not None:
             args["cases"] = cases
+        if typed_cases is not None:
+            args["typed_cases"] = typed_cases
+        if param_types is not None:
+            args["param_types"] = param_types
+        if result_type is not None:
+            args["result_type"] = result_type
+        if locals is not None:
+            args["locals"] = locals
+        if memory_pages is not None:
+            args["memory_pages"] = memory_pages
         if ref_ir is not None:
             args["ref_ir"] = ref_ir
         if candidate_ir is not None:

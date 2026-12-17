@@ -10,6 +10,7 @@ use vc_ir::typed_mask::{TypedStackMaskState, TypedValConfig};
 use vc_ir::Module;
 
 use crate::decoder::EMBEDDING_DIM;
+use crate::prng::SplitMix64;
 use crate::safetensors::SafeTensors;
 use crate::transformer::{
     transformer_step_logits_into, FlatKvCache, LayerNorm, Linear, StepScratch, TransformerBlock,
@@ -19,9 +20,9 @@ const EXPECTED_ARCH: &str = "typed_program_transformer_v1";
 
 pub const TYPED_PAD_ID: usize = 0;
 pub const TYPED_BOS_ID: usize = 1;
-pub const TYPED_VOCAB_SIZE: usize = 72;
+pub const TYPED_VOCAB_SIZE: usize = 85;
 
-/// Canonical fixed typed-Wasm vocabulary aligned 1:1 with `mlx/train_typed_v1.py`.
+/// Canonical fixed typed-Wasm vocabulary aligned 1:1 with `mlx/train_typed_v2.py`.
 pub const TYPED_VOCAB_NAMES: [&str; TYPED_VOCAB_SIZE] = [
     "<pad>",
     "<bos>",
@@ -39,7 +40,10 @@ pub const TYPED_VOCAB_NAMES: [&str; TYPED_VOCAB_SIZE] = [
     "if_f32",
     "i32_const_0",
     "i32_const_1",
+    "i32_const_2",
     "i32_const_4",
+    "i32_const_8",
+    "i32_const_16",
     "i32_const_-1",
     "i64_const_0",
     "i64_const_1",
@@ -53,10 +57,13 @@ pub const TYPED_VOCAB_NAMES: [&str; TYPED_VOCAB_SIZE] = [
     "i32_xor",
     "i32_shl",
     "i32_shr_s",
+    "i32_shr_u",
     "i32_eq",
     "i32_eqz",
     "i32_lt_s",
+    "i32_lt_u",
     "i32_gt_s",
+    "i32_gt_u",
     "i64_add",
     "i64_sub",
     "i64_mul",
@@ -74,6 +81,9 @@ pub const TYPED_VOCAB_NAMES: [&str; TYPED_VOCAB_SIZE] = [
     "f32_mul",
     "f32_div",
     "f32_gt",
+    "f32_lt",
+    "f32_neg",
+    "f32_abs",
     "select",
     "drop",
     "local_get_0",
@@ -89,8 +99,12 @@ pub const TYPED_VOCAB_NAMES: [&str; TYPED_VOCAB_SIZE] = [
     "br_if_2",
     "i32_load_0",
     "i32_load_4",
+    "i32_load_8",
+    "i32_load_12",
     "i32_store_0",
     "i32_store_4",
+    "i32_store_8",
+    "i32_store_12",
     "f32_load_0",
     "f32_load_4",
     "f32_store_0",
@@ -379,6 +393,113 @@ impl TypedLatentDecoder {
             prev_canon = chosen_canon;
         }
         bail!("typed token sequence did not terminate with `return` within max_seq_len")
+    }
+
+    /// Sample up to `n_particles` diverse typed token sequences via temperature Gumbel noise
+    /// around `(z, sig_id)` under `TypedStackMaskState`. Deterministic for a fixed `seed`.
+    pub fn decode_typed_module_candidates(
+        &self,
+        z: &[f32],
+        sig_id: usize,
+        mut typed_cfg: TypedValConfig,
+        export_name: &str,
+        n_particles: usize,
+        seed: u64,
+    ) -> Result<Vec<(Vec<usize>, Module)>> {
+        self.check_inputs(z, sig_id)?;
+        typed_cfg.max_tokens = typed_cfg.max_tokens.min(self.cfg.max_seq_len);
+
+        let mut out = Vec::new();
+        if let Ok(greedy) = self.decode_typed_module(z, sig_id, typed_cfg.clone(), export_name) {
+            out.push(greedy);
+        }
+
+        let template_state = TypedStackMaskState::new(typed_cfg)?;
+        let mut local_by_canon: HashMap<usize, usize> = HashMap::new();
+        for (local_id, tok) in template_state.vocab().iter().enumerate() {
+            let name = tok.name();
+            if let Some(canon_id) = typed_token_id_by_name(&name) {
+                local_by_canon.insert(canon_id, local_id);
+            }
+        }
+
+        let mut rng = SplitMix64::from_seed(seed, 0x71DE_5EED_CAFE_BABE);
+        for _p in 0..n_particles {
+            let mut st = template_state.clone();
+            let max_steps = self.cfg.max_seq_len + 1;
+            let mut scratch = StepScratch::new_with_dims(
+                self.cfg.d_model,
+                self.cfg.d_ff,
+                self.cfg.vocab_size,
+                max_steps,
+            );
+            let mut kv = FlatKvCache::new(self.cfg.n_layers, max_steps, self.cfg.d_model);
+            self.fill_z_prefix(z, sig_id, &mut scratch);
+            transformer_step_logits_into(
+                &self.blocks,
+                &self.ln_f,
+                &self.lm_head,
+                self.cfg.d_model,
+                self.cfg.n_heads,
+                &mut scratch,
+                &mut kv,
+            );
+
+            let mut prev_canon = TYPED_BOS_ID;
+            let mut canon_tokens = Vec::with_capacity(self.cfg.max_seq_len);
+            let mut ok = true;
+            for step in 0..self.cfg.max_seq_len {
+                let pos = step + 1;
+                self.fill_tok_emb(prev_canon, pos, &mut scratch.x);
+                transformer_step_logits_into(
+                    &self.blocks,
+                    &self.ln_f,
+                    &self.lm_head,
+                    self.cfg.d_model,
+                    self.cfg.n_heads,
+                    &mut scratch,
+                    &mut kv,
+                );
+                let local_mask = st.valid_mask();
+                let mut best: Option<(usize, usize, f32)> = None;
+                for (&canon_id, &local_id) in &local_by_canon {
+                    if !local_mask.get(local_id).copied().unwrap_or(false) {
+                        continue;
+                    }
+                    let u = rng.next_unit_f32().clamp(1e-6, 1.0 - 1e-6);
+                    let gumbel = -(-u.ln()).ln();
+                    let score = scratch.logits[canon_id] + 0.85 * gumbel;
+                    if best.is_none_or(|(_, _, bs)| score > bs) {
+                        best = Some((canon_id, local_id, score));
+                    }
+                }
+                let Some((chosen_canon, chosen_local, _)) = best else {
+                    ok = false;
+                    break;
+                };
+                canon_tokens.push(chosen_canon);
+                match st.step(chosen_local) {
+                    Ok(true) => {
+                        if let Ok(m) = st.into_module(export_name) {
+                            if !out.iter().any(|(t, _)| t == &canon_tokens) {
+                                out.push((canon_tokens, m));
+                            }
+                        }
+                        ok = false;
+                        break;
+                    }
+                    Ok(false) => prev_canon = chosen_canon,
+                    Err(_) => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if ok {
+                // Sequence did not finish within max_seq_len; skip particle.
+            }
+        }
+        Ok(out)
     }
 }
 

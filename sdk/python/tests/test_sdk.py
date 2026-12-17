@@ -223,6 +223,25 @@ class VectorCompilerSdkTest(unittest.TestCase):
                 self.assertTrue(fin["finished"])
                 self.assertEqual(len(fin["module"]["helpers"]), 1)
 
+            typed_i64_synth = mc.synth(
+                typed_cases=[
+                    {
+                        "args": [
+                            {"type": "i64", "value": 1_000_000_000_000},
+                            {"type": "i64", "value": 7},
+                        ],
+                        "expect": {"type": "i64", "value": 1_000_000_000_007},
+                    },
+                    {
+                        "args": [{"type": "i64", "value": -42}, {"type": "i64", "value": 42}],
+                        "expect": {"type": "i64", "value": 0},
+                    },
+                ],
+                compact=True,
+            )
+            self.assertTrue(typed_i64_synth["ok"])
+            self.assertEqual(typed_i64_synth["cases_passed"], 2)
+
     def test_mask_oracle_typed_wasm_and_logit_helper(self) -> None:
         with MaskOracle(mode="typed_wasm", num_params=2, max_body_tokens=16) as oracle:
             q0 = oracle.query([])

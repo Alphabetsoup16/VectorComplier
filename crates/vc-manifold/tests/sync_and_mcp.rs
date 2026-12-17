@@ -1129,3 +1129,116 @@ fn manifold_superopt_certify_and_verify_receipt_with_wasm_decompile() {
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn manifold_synth_supports_typed_i64_f32_and_memory_i32() {
+    let eng = vc_manifold::ManifoldEngine::new(vc_manifold::ManifoldConfig::default());
+
+    // 1. Typed i64 addition synthesis via TypedSpecEncoder + TypedLatentDecoder (+ Z3 QF_BV proof)
+    let ref_i64 = json!({
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+            "sig": {"params": ["i64", "i64"], "results": ["i64"]},
+            "locals": [],
+            "body": [
+                {"op": "local_get", "index": 0},
+                {"op": "local_get", "index": 1},
+                {"op": "i64_add"},
+                {"op": "return"}
+            ]
+        }
+    });
+    let res_i64 = eng
+        .execute(
+            "manifold_synth",
+            json!({
+                "typed_cases": [
+                    {"args": [{"type": "i64", "value": 1_000_000_000_000i64}, {"type": "i64", "value": 7}], "expect": {"type": "i64", "value": 1_000_000_000_007i64}},
+                    {"args": [{"type": "i64", "value": -42}, {"type": "i64", "value": 42}], "expect": {"type": "i64", "value": 0}},
+                    {"args": [{"type": "i64", "value": 123_456_789}, {"type": "i64", "value": -9}], "expect": {"type": "i64", "value": 123_456_780}}
+                ],
+                "ref_ir": ref_i64,
+                "solver": "z3",
+                "pop_size": 16,
+                "max_iters": 4
+            }),
+        )
+        .expect("typed i64 synth");
+    assert_eq!(res_i64.structured["ok"], true);
+    assert_eq!(res_i64.structured["cases_passed"], 3);
+    assert_eq!(res_i64.structured["formal_equivalent"], true);
+
+    // 2. Typed f32 multiplication/addition synthesis via TypedSpecEncoder + TypedLatentDecoder (+ Z3 QF_FPBV proof)
+    let ref_f32 = json!({
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+            "sig": {"params": ["f32", "f32"], "results": ["f32"]},
+            "locals": [],
+            "body": [
+                {"op": "local_get", "index": 0},
+                {"op": "local_get", "index": 1},
+                {"op": "f32_mul"},
+                {"op": "return"}
+            ]
+        }
+    });
+    let res_f32 = eng
+        .execute(
+            "manifold_synth",
+            json!({
+                "typed_cases": [
+                    {"args": [{"type": "f32", "value": 2.0}, {"type": "f32", "value": 3.5}], "expect": {"type": "f32", "value": 7.0}},
+                    {"args": [{"type": "f32", "value": -1.5}, {"type": "f32", "value": 4.0}], "expect": {"type": "f32", "value": -6.0}},
+                    {"args": [{"type": "f32", "value": 0.5}, {"type": "f32", "value": 0.5}], "expect": {"type": "f32", "value": 0.25}}
+                ],
+                "ref_ir": ref_f32,
+                "solver": "z3",
+                "pop_size": 24,
+                "max_iters": 6
+            }),
+        )
+        .expect("typed f32 synth");
+    assert_eq!(res_f32.structured["ok"], true);
+    assert_eq!(res_f32.structured["cases_passed"], 3);
+    assert_eq!(res_f32.structured["formal_equivalent"], true);
+
+    // 3. Linear-memory i32 store/load synthesis (`memory_pages: 1`, `memory_hex`)
+    let mem_cand = json!({
+        "program_ir_version": 2,
+        "export_name": "run",
+        "memory_pages": 1,
+        "func": {
+            "sig": {"params": ["i32", "i32"], "results": ["i32"]},
+            "locals": [],
+            "body": [
+                {"op": "i32_const", "value": 0},
+                {"op": "local_get", "index": 0},
+                {"op": "i32_const", "value": 4},
+                {"op": "i32_add"},
+                {"op": "i32_store", "offset": 0},
+                {"op": "i32_const", "value": 0},
+                {"op": "i32_load", "offset": 0},
+                {"op": "local_get", "index": 1},
+                {"op": "i32_add"},
+                {"op": "return"}
+            ]
+        }
+    });
+    let res_mem = eng
+        .execute(
+            "manifold_synth",
+            json!({
+                "typed_cases": [
+                    {"args": [{"type": "i32", "value": 10}, {"type": "i32", "value": 3}], "expect": {"type": "i32", "value": 17}, "memory_hex": "0000000000000000"},
+                    {"args": [{"type": "i32", "value": -4}, {"type": "i32", "value": 2}], "expect": {"type": "i32", "value": 2}, "memory_hex": "0000000000000000"}
+                ],
+                "memory_pages": 1,
+                "candidate_ir": mem_cand
+            }),
+        )
+        .expect("typed memory_i32 synth");
+    assert_eq!(res_mem.structured["ok"], true);
+    assert_eq!(res_mem.structured["cases_passed"], 2);
+}

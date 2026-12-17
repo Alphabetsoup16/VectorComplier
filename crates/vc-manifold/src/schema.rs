@@ -93,6 +93,60 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                             }
                         }
                     },
+                    "typed_cases": {
+                        "type": "array",
+                        "description": "Typed Wasm I/O examples (`i32` / `i64` / `f32`, optional `memory_hex`) activating end-to-end `typed_wasm` neural synthesis.",
+                        "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": ["args", "expect"],
+                            "properties": {
+                                "args": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "additionalProperties": false,
+                                        "required": ["type", "value"],
+                                        "properties": {
+                                            "type": { "type": "string", "enum": ["i32", "i64", "f32"] },
+                                            "value": { "type": "number" }
+                                        }
+                                    }
+                                },
+                                "expect": {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "required": ["type", "value"],
+                                    "properties": {
+                                        "type": { "type": "string", "enum": ["i32", "i64", "f32"] },
+                                        "value": { "type": "number" }
+                                    }
+                                },
+                                "memory_hex": { "type": "string" }
+                            }
+                        }
+                    },
+                    "param_types": {
+                        "type": "array",
+                        "items": { "type": "string", "enum": ["i32", "i64", "f32"] },
+                        "description": "Optional explicit parameter types for `typed_wasm` synthesis."
+                    },
+                    "result_type": {
+                        "type": "string",
+                        "enum": ["i32", "i64", "f32"],
+                        "description": "Optional explicit result type for `typed_wasm` synthesis."
+                    },
+                    "locals": {
+                        "type": "array",
+                        "items": { "type": "string", "enum": ["i32", "i64", "f32"] },
+                        "description": "Optional local variable types for `typed_wasm` loops/accumulators."
+                    },
+                    "memory_pages": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 4,
+                        "description": "Optional linear memory page count (64 KiB each) for `typed_wasm` synthesis."
+                    },
                     "ref_ir": { "type": "object", "description": "Optional reference Program IR v2 JSON object to enforce formal CEGIS equivalence." },
                     "ref_ir_path": { "type": "string", "description": "Optional path to reference `.vcir` JSON file for formal CEGIS equivalence." },
                     "candidate_ir": { "type": "object", "description": "Optional candidate Program IR v2 JSON sketch to validate, repair constants if needed, e-graph simplify, and Z3-prove via CEGIS (falls back to CEM + constant solver if sketch cannot fit all cases)." },
