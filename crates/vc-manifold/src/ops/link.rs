@@ -404,6 +404,7 @@ impl ManifoldEngine {
                     outcome.e2e_passed,
                     outcome.e2e_total,
                     fuel,
+                    args.get("signing_key_file").and_then(Value::as_str),
                 )?;
 
                 let compact = args
@@ -502,6 +503,10 @@ impl ManifoldEngine {
                 .unwrap_or(100_000)
                 .max(1);
             let solver = parse_solver(args.get("solver").and_then(Value::as_str))?;
+            let signing_key_file = args
+                .get("signing_key_file")
+                .and_then(Value::as_str)
+                .map(std::path::PathBuf::from);
             let cfg = crate::certify::CertifyWasmConfig {
                 input: std::path::PathBuf::from(wp),
                 exports: exports_list,
@@ -510,6 +515,7 @@ impl ManifoldEngine {
                 solver,
                 receipts,
                 key_file,
+                signing_key_file,
                 fuel,
             };
             let summary = crate::certify::certify_wasm_file(&cfg).map_err(|e| {
@@ -794,6 +800,7 @@ impl ManifoldEngine {
             usize::from(opt_fuel_used.is_some()),
             usize::from(opt_fuel_used.is_some()),
             fuel,
+            args.get("signing_key_file").and_then(Value::as_str),
         )?;
         let compact = args
             .get("compact")

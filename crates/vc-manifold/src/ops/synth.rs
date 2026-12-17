@@ -755,6 +755,7 @@ impl ManifoldEngine {
             passed,
             cases.len(),
             fuel,
+            args.get("signing_key_file").and_then(Value::as_str),
         )?;
         let compact = args
             .get("compact")
@@ -1232,6 +1233,7 @@ impl ManifoldEngine {
             passed,
             cases.len(),
             fuel,
+            args.get("signing_key_file").and_then(Value::as_str),
         )?;
         let compact = args
             .get("compact")

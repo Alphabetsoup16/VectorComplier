@@ -12,8 +12,9 @@ use vc_ir::Module;
 use vc_link::{index_builtin_packs, LatentSymbolTable};
 use vc_smt::{equivalence_query_smtlib, SolverBackend};
 use vc_verify::{
-    resolve_receipt_key, sha256_hex, CompileLimits, CompiledModule, HostRegistry, Limits,
-    ReceiptPolicy, VerificationReceipt, WasmPolicy, MAX_WASM_BYTES, RECEIPT_SCHEMA_VERSION,
+    resolve_ed25519_signing_key, resolve_receipt_key, sha256_hex, CompileLimits, CompiledModule,
+    DsseEnvelope, HostRegistry, Limits, ReceiptPolicy, VerificationReceipt, WasmPolicy,
+    MAX_WASM_BYTES, RECEIPT_SCHEMA_VERSION,
 };
 
 use super::OpError;
@@ -418,6 +419,7 @@ pub fn write_verification_receipt(
     cases_passed: usize,
     cases_total: usize,
     fuel: u64,
+    signing_key_file: Option<&str>,
 ) -> Result<Option<String>, OpError> {
     let Some(path_str) = receipt_out else {
         return Ok(None);
@@ -457,6 +459,24 @@ pub fn write_verification_receipt(
         },
         hmac_sha256: None,
     };
+
+    if let Some(sk) = resolve_ed25519_signing_key(signing_key_file.map(Path::new)).map_err(|e| {
+        OpError::new(
+            format!("resolve Ed25519 signing key failed: {e:#}"),
+            "Ensure `signing_key_file` or `VECTORC_SIGNING_KEY_FILE` points to a valid 32-byte hex/base64 key.",
+        )
+    })? {
+        let env = DsseEnvelope::sign_receipt_ed25519(&receipt, &sk)
+            .map_err(|e| OpError::new(format!("DSSE sign failed: {e:#}"), "Check Ed25519 key."))?;
+        let sig_out = env.signatures.first().map(|s| s.sig.clone());
+        env.save_json(Path::new(path_str)).map_err(|e| {
+            OpError::new(
+                format!("write DSSE receipt `{path_str}` failed: {e:#}"),
+                "Verify `receipt_out` parent directory permissions.",
+            )
+        })?;
+        return Ok(sig_out);
+    }
 
     let key = resolve_receipt_key(None, true).map_err(|e| {
         OpError::new(

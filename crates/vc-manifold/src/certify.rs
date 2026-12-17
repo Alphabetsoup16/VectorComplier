@@ -10,8 +10,9 @@ use vc_lower_wasm::{lift_wasm_function, list_wasm_exports, lower_module};
 use vc_refine::{superoptimize_module, EGraphConfig};
 use vc_smt::{check_equivalence_with_host, equivalence_query_smtlib, SolverBackend};
 use vc_verify::{
-    resolve_receipt_key, sha256_hex, CompileLimits, CompiledModule, ReceiptPolicy,
-    VerificationReceipt, WasmPolicy, MAX_WASM_BYTES, RECEIPT_SCHEMA_VERSION,
+    resolve_ed25519_signing_key, resolve_receipt_key, sha256_hex, CompileLimits, CompiledModule,
+    DsseEnvelope, ReceiptPolicy, VerificationReceipt, WasmPolicy, MAX_WASM_BYTES,
+    RECEIPT_SCHEMA_VERSION,
 };
 
 #[derive(Clone, Debug)]
@@ -23,6 +24,7 @@ pub struct CertifyWasmConfig {
     pub solver: SolverBackend,
     pub receipts: bool,
     pub key_file: Option<PathBuf>,
+    pub signing_key_file: Option<PathBuf>,
     pub fuel: u64,
 }
 
@@ -145,7 +147,12 @@ pub fn certify_wasm_file(cfg: &CertifyWasmConfig) -> Result<CertifyWasmSummary> 
             .with_context(|| format!("create output directory `{}`", dir.display()))?;
     }
 
-    let signing_key = if cfg.receipts {
+    let dsse_signing_key = if cfg.receipts {
+        resolve_ed25519_signing_key(cfg.signing_key_file.as_deref())?
+    } else {
+        None
+    };
+    let signing_key = if cfg.receipts && dsse_signing_key.is_none() {
         Some(resolve_receipt_key(cfg.key_file.as_deref(), true)?)
     } else {
         None
@@ -217,36 +224,42 @@ pub fn certify_wasm_file(cfg: &CertifyWasmConfig) -> Result<CertifyWasmSummary> 
             )?;
             fs::write(&wasm_path, &opt_wasm)?;
 
-            if let Some(ref key) = signing_key {
-                if eq.equivalent && eq.proven_formal {
-                    let smt2_sha = equivalence_query_smtlib(&lifted, &opt.module)
-                        .ok()
-                        .map(|q| sha256_hex(q.as_bytes()));
-                    let spec_bytes = serde_json::to_vec(&lifted)?;
-                    let rec_path = dir.join(format!("{stem}.vcreceipt.json"));
-                    let mut receipt = VerificationReceipt {
-                        schema_version: RECEIPT_SCHEMA_VERSION,
-                        tool_version: env!("CARGO_PKG_VERSION").to_string(),
-                        timestamp_unix: VerificationReceipt::now_unix(),
-                        wasm_sha256: wasm_sha.clone(),
-                        ir_sha256: sha256_hex(&serde_json::to_vec(&opt.module)?),
-                        spec_ir_sha256: Some(sha256_hex(&spec_bytes)),
-                        smt2_sha256: smt2_sha,
-                        formal_equivalent: Some(eq.proven_formal),
-                        solver: Some(eq.solver.clone()),
-                        cases_passed: 0,
-                        cases_total: 0,
-                        wasm_policy: ReceiptPolicy {
-                            allow_imports: !opt.module.imports.is_empty(),
-                            allow_memory: opt.module.memory_pages.is_some(),
-                            fuel: cfg.fuel,
-                        },
-                        hmac_sha256: None,
-                    };
+            if (dsse_signing_key.is_some() || signing_key.is_some())
+                && eq.equivalent
+                && eq.proven_formal
+            {
+                let smt2_sha = equivalence_query_smtlib(&lifted, &opt.module)
+                    .ok()
+                    .map(|q| sha256_hex(q.as_bytes()));
+                let spec_bytes = serde_json::to_vec(&lifted)?;
+                let rec_path = dir.join(format!("{stem}.vcreceipt.json"));
+                let mut receipt = VerificationReceipt {
+                    schema_version: RECEIPT_SCHEMA_VERSION,
+                    tool_version: env!("CARGO_PKG_VERSION").to_string(),
+                    timestamp_unix: VerificationReceipt::now_unix(),
+                    wasm_sha256: wasm_sha.clone(),
+                    ir_sha256: sha256_hex(&serde_json::to_vec(&opt.module)?),
+                    spec_ir_sha256: Some(sha256_hex(&spec_bytes)),
+                    smt2_sha256: smt2_sha,
+                    formal_equivalent: Some(eq.proven_formal),
+                    solver: Some(eq.solver.clone()),
+                    cases_passed: 0,
+                    cases_total: 0,
+                    wasm_policy: ReceiptPolicy {
+                        allow_imports: !opt.module.imports.is_empty(),
+                        allow_memory: opt.module.memory_pages.is_some(),
+                        fuel: cfg.fuel,
+                    },
+                    hmac_sha256: None,
+                };
+                if let Some(ref sk) = dsse_signing_key {
+                    let env = DsseEnvelope::sign_receipt_ed25519(&receipt, sk)?;
+                    env.save_json(&rec_path)?;
+                } else if let Some(ref key) = signing_key {
                     receipt.sign(key)?;
                     receipt.save_json(&rec_path)?;
-                    receipt_path_str = Some(rec_path.display().to_string());
                 }
+                receipt_path_str = Some(rec_path.display().to_string());
             }
         }
 

@@ -9,10 +9,13 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, ensure, Context, Result};
+use base64::{engine::general_purpose::STANDARD as BASE64_STD, Engine as _};
+use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 pub const RECEIPT_SCHEMA_VERSION: u32 = 1;
+pub const DSSE_PAYLOAD_TYPE: &str = "application/vnd.vectorcompiler.receipt+json";
 
 /// Compute lowercase hexadecimal SHA-256 digest of `bytes`.
 pub fn sha256_hex(bytes: &[u8]) -> String {
@@ -62,6 +65,277 @@ pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
         diff |= x ^ y;
     }
     diff == 0
+}
+
+/// Detached DSSE v1 signature entry (`signatures[]`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DsseSignature {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub keyid: String,
+    pub sig: String,
+}
+
+/// Standard Dead Simple Signing Envelope (`DSSEv1`) wrapping a canonical `VerificationReceipt`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DsseEnvelope {
+    pub payload_type: String,
+    pub payload: String,
+    pub signatures: Vec<DsseSignature>,
+}
+
+/// Loaded `.vcreceipt.json`: either a legacy HMAC-SHA256 receipt or a `DSSEv1` Ed25519 envelope.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ParsedReceipt {
+    Hmac(VerificationReceipt),
+    Dsse(DsseEnvelope),
+}
+
+/// Compute `DSSEv1` Pre-Authentication Encoding (`PAE`).
+pub fn dsse_pae(payload_type: &str, payload: &[u8]) -> Vec<u8> {
+    let prefix = format!(
+        "DSSEv1 {} {} {} ",
+        payload_type.len(),
+        payload_type,
+        payload.len()
+    );
+    let mut out = Vec::with_capacity(prefix.len() + payload.len());
+    out.extend_from_slice(prefix.as_bytes());
+    out.extend_from_slice(payload);
+    out
+}
+
+fn decode_32byte_hex_or_b64(raw: &str, label: &str) -> Result<[u8; 32]> {
+    let trimmed = raw.trim();
+    ensure!(!trimmed.is_empty(), "{label} cannot be empty");
+    let bytes = if trimmed.len() == 64 && trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+        hex::decode(trimmed).with_context(|| format!("decode hex {label}"))?
+    } else if trimmed.len() == 128 && trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+        let full = hex::decode(trimmed).with_context(|| format!("decode hex {label}"))?;
+        full[..32].to_vec()
+    } else {
+        let b = BASE64_STD
+            .decode(trimmed)
+            .with_context(|| format!("decode base64 {label}"))?;
+        ensure!(
+            b.len() == 32 || b.len() == 64,
+            "{label} must decode to 32 or 64 bytes (got {})",
+            b.len()
+        );
+        b[..32].to_vec()
+    };
+    let mut arr = [0u8; 32];
+    arr.copy_from_slice(&bytes[..32]);
+    Ok(arr)
+}
+
+/// Parse an Ed25519 private signing key seed (32-byte or 64-byte hex/base64).
+pub fn parse_ed25519_signing_key(raw: &str) -> Result<SigningKey> {
+    let seed = decode_32byte_hex_or_b64(raw, "Ed25519 signing key")?;
+    Ok(SigningKey::from_bytes(&seed))
+}
+
+/// Parse an Ed25519 public verifying key (32-byte hex/base64).
+pub fn parse_ed25519_verifying_key(raw: &str) -> Result<VerifyingKey> {
+    let bytes = decode_32byte_hex_or_b64(raw, "Ed25519 public key")?;
+    VerifyingKey::from_bytes(&bytes).context("invalid Ed25519 public key bytes")
+}
+
+/// Generate a fresh Ed25519 keypair returning lowercase hex `(seed_hex, public_key_hex)`.
+pub fn generate_ed25519_keypair() -> Result<(String, String)> {
+    #[cfg(unix)]
+    let seed = {
+        use std::io::Read;
+        let mut rng = fs::File::open("/dev/urandom")
+            .context("open /dev/urandom for Ed25519 key generation")?;
+        let mut bytes = [0u8; 32];
+        rng.read_exact(&mut bytes)
+            .context("read 32 random bytes from /dev/urandom")?;
+        bytes
+    };
+    #[cfg(not(unix))]
+    let seed = {
+        let mut h = Sha256::new();
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0u128, |d| d.as_nanos());
+        h.update(nanos.to_le_bytes());
+        h.update(std::process::id().to_le_bytes());
+        let d: [u8; 32] = h.finalize().into();
+        d
+    };
+    let sk = SigningKey::from_bytes(&seed);
+    let pk = sk.verifying_key();
+    Ok((hex::encode(sk.to_bytes()), hex::encode(pk.to_bytes())))
+}
+
+impl DsseEnvelope {
+    /// Sign `receipt` with `signing_key` under `DSSEv1` (`payloadType = application/vnd.vectorcompiler.receipt+json`).
+    pub fn sign_receipt_ed25519(
+        receipt: &VerificationReceipt,
+        signing_key: &SigningKey,
+    ) -> Result<Self> {
+        ensure!(
+            receipt.schema_version == RECEIPT_SCHEMA_VERSION,
+            "unsupported receipt schema_version {}",
+            receipt.schema_version
+        );
+        let payload = receipt.canonical_signing_bytes()?;
+        let pae = dsse_pae(DSSE_PAYLOAD_TYPE, &payload);
+        let sig = signing_key.sign(&pae);
+        let pub_bytes = signing_key.verifying_key().to_bytes();
+        let keyid = format!("ed25519:{}", &sha256_hex(&pub_bytes)[..16]);
+        Ok(Self {
+            payload_type: DSSE_PAYLOAD_TYPE.to_string(),
+            payload: BASE64_STD.encode(&payload),
+            signatures: vec![DsseSignature {
+                keyid,
+                sig: BASE64_STD.encode(sig.to_bytes()),
+            }],
+        })
+    }
+
+    /// Strict-verify `DSSEv1` Ed25519 signature, decode receipt payload, and check optional `.wasm` digest.
+    pub fn verify_ed25519(
+        &self,
+        verifying_key: &VerifyingKey,
+        wasm_bytes: Option<&[u8]>,
+    ) -> Result<VerificationReceipt> {
+        ensure!(
+            self.payload_type == DSSE_PAYLOAD_TYPE,
+            "unexpected DSSE payloadType `{}` (expected `{DSSE_PAYLOAD_TYPE}`)",
+            self.payload_type
+        );
+        ensure!(
+            !self.signatures.is_empty(),
+            "DSSE envelope has no signatures"
+        );
+        let payload_bytes = BASE64_STD
+            .decode(self.payload.trim())
+            .context("decode base64 DSSE payload")?;
+        let pae = dsse_pae(&self.payload_type, &payload_bytes);
+        let expected_keyid = format!("ed25519:{}", &sha256_hex(&verifying_key.to_bytes())[..16]);
+
+        let mut verified = false;
+        for entry in &self.signatures {
+            if !entry.keyid.is_empty() && entry.keyid != expected_keyid {
+                continue;
+            }
+            let Ok(sig_bytes) = BASE64_STD.decode(entry.sig.trim()) else {
+                continue;
+            };
+            let Ok(sig) = ed25519_dalek::Signature::from_slice(&sig_bytes) else {
+                continue;
+            };
+            if verifying_key.verify_strict(&pae, &sig).is_ok() {
+                verified = true;
+                break;
+            }
+        }
+        ensure!(verified, "DSSE Ed25519 signature verification failed");
+
+        let rec: VerificationReceipt =
+            serde_json::from_slice(&payload_bytes).context("parse decoded DSSE receipt payload")?;
+        ensure!(
+            rec.schema_version == RECEIPT_SCHEMA_VERSION,
+            "unsupported receipt schema_version {} (expected {RECEIPT_SCHEMA_VERSION})",
+            rec.schema_version
+        );
+        if let Some(wasm) = wasm_bytes {
+            let actual_wasm = sha256_hex(wasm);
+            ensure!(
+                ct_eq(actual_wasm.as_bytes(), rec.wasm_sha256.as_bytes()),
+                "wasm SHA-256 mismatch: receipt={}, actual={actual_wasm}",
+                rec.wasm_sha256
+            );
+        }
+        Ok(rec)
+    }
+
+    pub fn save_json(&self, path: &Path) -> Result<()> {
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            fs::create_dir_all(parent)?;
+        }
+        let body = serde_json::to_string_pretty(self)?;
+        fs::write(path, format!("{body}\n"))?;
+        Ok(())
+    }
+}
+
+impl ParsedReceipt {
+    /// Load either a legacy HMAC-SHA256 `.vcreceipt.json` or a `DSSEv1` Ed25519 envelope.
+    pub fn load_json(path: &Path) -> Result<Self> {
+        let bytes = fs::read(path).with_context(|| format!("read receipt {}", path.display()))?;
+        let val: serde_json::Value = serde_json::from_slice(&bytes)
+            .with_context(|| format!("parse receipt JSON {}", path.display()))?;
+        if val.get("payloadType").is_some() && val.get("signatures").is_some() {
+            let env: DsseEnvelope = serde_json::from_value(val)
+                .with_context(|| format!("parse DSSE envelope {}", path.display()))?;
+            Ok(Self::Dsse(env))
+        } else {
+            let rec: VerificationReceipt = serde_json::from_value(val)
+                .with_context(|| format!("parse HMAC receipt {}", path.display()))?;
+            Ok(Self::Hmac(rec))
+        }
+    }
+}
+
+/// Verify a detached `.vcreceipt.json` (auto-detecting `DSSEv1` Ed25519 vs legacy HMAC-SHA256).
+///
+/// Returns `(verified_receipt, scheme, digest_or_sig)`.
+pub fn verify_receipt_path(
+    receipt_path: &Path,
+    key_file: Option<&Path>,
+    public_key: Option<&str>,
+    wasm_bytes: Option<&[u8]>,
+) -> Result<(VerificationReceipt, &'static str, Option<String>)> {
+    match ParsedReceipt::load_json(receipt_path)? {
+        ParsedReceipt::Dsse(env) => {
+            let pk_raw = if let Some(inline) = public_key {
+                inline.to_string()
+            } else if let Some(kf) = key_file {
+                fs::read_to_string(kf)
+                    .with_context(|| format!("read Ed25519 public key file {}", kf.display()))?
+            } else if let Ok(env_pk) = std::env::var("VECTORC_PUBLIC_KEY") {
+                env_pk
+            } else {
+                bail!("DSSE Ed25519 receipt requires `public_key` or `key_file`");
+            };
+            let pk = parse_ed25519_verifying_key(&pk_raw)?;
+            let rec = env.verify_ed25519(&pk, wasm_bytes)?;
+            let sig = env.signatures.first().map(|s| s.sig.clone());
+            Ok((rec, "dsse-ed25519", sig))
+        }
+        ParsedReceipt::Hmac(rec) => {
+            ensure!(
+                public_key.is_none(),
+                "`public_key` applies to DSSE Ed25519 receipts, not legacy HMAC-SHA256 receipts"
+            );
+            let key = resolve_receipt_key(key_file, false)?;
+            rec.verify(&key, wasm_bytes)?;
+            let digest = rec.hmac_sha256.clone();
+            Ok((rec, "hmac-sha256", digest))
+        }
+    }
+}
+
+/// Resolve an optional Ed25519 private signing key from `explicit_path` or `VECTORC_SIGNING_KEY_FILE`.
+pub fn resolve_ed25519_signing_key(explicit_path: Option<&Path>) -> Result<Option<SigningKey>> {
+    if let Some(p) = explicit_path {
+        let raw = fs::read_to_string(p)
+            .with_context(|| format!("read Ed25519 signing key {}", p.display()))?;
+        return parse_ed25519_signing_key(&raw).map(Some);
+    }
+    if let Ok(env_p) = std::env::var("VECTORC_SIGNING_KEY_FILE") {
+        let trimmed = env_p.trim();
+        if !trimmed.is_empty() {
+            let raw = fs::read_to_string(trimmed)
+                .with_context(|| format!("read VECTORC_SIGNING_KEY_FILE `{trimmed}`"))?;
+            return parse_ed25519_signing_key(&raw).map(Some);
+        }
+    }
+    Ok(None)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -299,7 +573,7 @@ mod tests {
         let wasm = b"\x00asm\x01\x00\x00\x00";
         let mut rec = VerificationReceipt {
             schema_version: RECEIPT_SCHEMA_VERSION,
-            tool_version: "0.9.0".to_string(),
+            tool_version: "1.0.0".to_string(),
             timestamp_unix: 1_700_000_000,
             wasm_sha256: sha256_hex(wasm),
             ir_sha256: sha256_hex(b"{}"),
@@ -353,6 +627,74 @@ mod tests {
         assert_ne!(k1, k2);
         let k1_reload = resolve_receipt_key(Some(&p1), false).expect("reload k1");
         assert_eq!(k1, k1_reload);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn dsse_ed25519_sign_verify_and_fail_closed_on_tamper() {
+        let (sk_hex, pk_hex) = generate_ed25519_keypair().expect("ed25519 keygen");
+        let sk = parse_ed25519_signing_key(&sk_hex).expect("parse sk hex");
+        let pk = parse_ed25519_verifying_key(&pk_hex).expect("parse pk hex");
+        let wasm = b"\x00asm\x01\x00\x00\x00";
+        let rec = VerificationReceipt {
+            schema_version: RECEIPT_SCHEMA_VERSION,
+            tool_version: "1.0.0".to_string(),
+            timestamp_unix: 1_700_000_000,
+            wasm_sha256: sha256_hex(wasm),
+            ir_sha256: sha256_hex(b"{}"),
+            spec_ir_sha256: None,
+            smt2_sha256: None,
+            formal_equivalent: Some(true),
+            solver: Some("z3".to_string()),
+            cases_passed: 3,
+            cases_total: 3,
+            wasm_policy: ReceiptPolicy {
+                allow_imports: false,
+                allow_memory: false,
+                fuel: 100_000,
+            },
+            hmac_sha256: None,
+        };
+        let env = DsseEnvelope::sign_receipt_ed25519(&rec, &sk).expect("sign dsse");
+        assert_eq!(env.payload_type, DSSE_PAYLOAD_TYPE);
+        assert_eq!(env.signatures.len(), 1);
+        assert!(env.signatures[0].keyid.starts_with("ed25519:"));
+
+        let decoded = env.verify_ed25519(&pk, Some(wasm)).expect("verify dsse");
+        assert_eq!(decoded.wasm_sha256, rec.wasm_sha256);
+
+        // Tampered payload rejects
+        let mut bad_payload = env.clone();
+        let mut raw_payload = BASE64_STD.decode(&bad_payload.payload).expect("b64");
+        raw_payload[2] ^= 0x01;
+        bad_payload.payload = BASE64_STD.encode(raw_payload);
+        assert!(bad_payload.verify_ed25519(&pk, Some(wasm)).is_err());
+
+        // Wrong pubkey rejects
+        let (_sk2, pk2_hex) = generate_ed25519_keypair().expect("ed25519 keygen 2");
+        let pk2 = parse_ed25519_verifying_key(&pk2_hex).expect("parse pk2");
+        assert!(env.verify_ed25519(&pk2, Some(wasm)).is_err());
+
+        // Truncated/corrupted signature rejects
+        let mut bad_sig = env.clone();
+        bad_sig.signatures[0].sig = BASE64_STD.encode([0u8; 64]);
+        assert!(bad_sig.verify_ed25519(&pk, Some(wasm)).is_err());
+
+        // Wasm mismatch rejects
+        assert!(env
+            .verify_ed25519(&pk, Some(b"\x00asm\x01\x00\x00\x01"))
+            .is_err());
+
+        // Auto-detect via verify_receipt_path (both hex and base64 public key accepted)
+        let base = std::env::temp_dir().join(format!("vc-dsse-test-{}", std::process::id()));
+        fs::create_dir_all(&base).expect("mkdir");
+        let p = base.join("r.vcreceipt.json");
+        env.save_json(&p).expect("save dsse");
+        let (_vr, scheme, _sig) =
+            verify_receipt_path(&p, None, Some(&pk_hex), Some(wasm)).expect("auto verify");
+        assert_eq!(scheme, "dsse-ed25519");
+        let pk_b64 = BASE64_STD.encode(pk.to_bytes());
+        verify_receipt_path(&p, None, Some(&pk_b64), Some(wasm)).expect("auto verify b64");
         let _ = fs::remove_dir_all(&base);
     }
 }

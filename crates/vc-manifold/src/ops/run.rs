@@ -11,8 +11,8 @@ use vc_smt::{
     CompiledI32Ir,
 };
 use vc_verify::{
-    resolve_receipt_key, CompileLimits, CompiledModule, HostRegistry, Limits, VerificationReceipt,
-    WasmPolicy, WasmScalar,
+    verify_receipt_path, CompileLimits, CompiledModule, HostRegistry, Limits, WasmPolicy,
+    WasmScalar,
 };
 
 use super::common::{
@@ -24,32 +24,24 @@ use super::{OpError, OpOutcome};
 
 pub(crate) fn op_verify(args: &serde_json::Map<String, Value>) -> Result<OpOutcome, OpError> {
     if let Some(rec_path) = args.get("receipt_path").and_then(Value::as_str) {
-        let rec = VerificationReceipt::load_json(Path::new(rec_path)).map_err(|e| {
-            OpError::new(
-                format!("load receipt `{rec_path}` failed: {e:#}"),
-                "Check `receipt_path` points to a valid `.vcreceipt.json`.",
-            )
-        })?;
         let key_path = args.get("key_file").and_then(Value::as_str).map(Path::new);
-        let key = resolve_receipt_key(key_path, false).map_err(|e| {
-            OpError::new(
-                format!("resolve receipt verification key failed: {e:#}"),
-                "Pass `key_file` or set `VECTORC_RECEIPT_KEY_FILE` / `VECTORC_RECEIPT_KEY`.",
-            )
-        })?;
+        let public_key = args.get("public_key").and_then(Value::as_str);
         let wasm_bytes = match args.get("wasm_path").and_then(Value::as_str) {
             Some(wp) => Some(read_bounded_bytes(Path::new(wp))?),
             None => None,
         };
-        rec.verify(&key, wasm_bytes.as_deref()).map_err(|e| {
-            OpError::new(
-                format!("receipt verification failed: {e:#}"),
-                "Ensure the `.vcreceipt.json`, optional `.wasm`, and signing key match cleanly.",
-            )
-        })?;
+        let (rec, scheme, digest_or_sig) =
+            verify_receipt_path(Path::new(rec_path), key_path, public_key, wasm_bytes.as_deref())
+                .map_err(|e| {
+                    OpError::new(
+                        format!("receipt verification failed: {e:#}"),
+                        "Ensure `.vcreceipt.json`, optional `.wasm`, and matching HMAC key or Ed25519 `public_key` match cleanly.",
+                    )
+                })?;
         let summary = format!(
-            "VERIFIED receipt={} wasm={} equiv={:?}",
+            "VERIFIED receipt={} scheme={} wasm={} equiv={:?}",
             rec_path,
+            scheme,
             &rec.wasm_sha256[..12.min(rec.wasm_sha256.len())],
             rec.formal_equivalent
         );
@@ -58,13 +50,14 @@ pub(crate) fn op_verify(args: &serde_json::Map<String, Value>) -> Result<OpOutco
             structured: json!({
                 "ok": true,
                 "mode": "receipt",
+                "signature_scheme": scheme,
                 "equivalent": Value::Null,
                 "proven_formal": rec.formal_equivalent,
                 "solver": rec.solver,
                 "counterexample": Value::Null,
                 "cases_checked": Value::Null,
                 "smt2": Value::Null,
-                "receipt_digest": rec.hmac_sha256,
+                "receipt_digest": digest_or_sig,
                 "schema_version": rec.schema_version,
                 "wasm_sha256": rec.wasm_sha256,
                 "ir_sha256": rec.ir_sha256,
@@ -167,6 +160,7 @@ pub(crate) fn op_verify(args: &serde_json::Map<String, Value>) -> Result<OpOutco
             passed,
             total,
             50_000,
+            args.get("signing_key_file").and_then(Value::as_str),
         )?
     } else {
         None

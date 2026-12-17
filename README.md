@@ -76,10 +76,15 @@ Evaluated on **VectorBench v1** (10 tasks spanning arithmetic, bitwise masks, co
     - Adds 11 `f64`/`i64` IR v2 ops (`I64{GtS,LtU,GtU,Load,Store}`, `F64{Load,Store,Neg,Abs,Gt,Lt}`) + Z3 `QF_FPBV`/`QF_ABV` lowering and ships `vectorc certify-wasm`: certifies **`14 / 14` (`14 / 14` formally Z3-proven)** exports compiled from `#![no_std]` `rustc --target wasm32-unknown-unknown` (including IEEE-754 `f64_soft_clip` shrinking `12 → 7` instrs, `62 B`, via `z3 (fp-div congruence)`).
     - Adds compact `manifold_synth`/`superopt`/`link` output (`compact: true` + `ir_sha256`), lifts live `local/qwen4-nvfp4` `gates_v1` to **`4 / 4` gates cleared** with **`3 / 3`** Gate 3 trace repair (`all_gates_passed: true`), and debuts `AgentBench v4` (`adversarial_v1.json`): `qwen4_plus_manifold` passes **`7 / 8` (`87.5%`) & `8 / 8` Z3-proven** vs `raw_qwen4` **`6 / 8` (`75.0%`) & `0 / 8` Z3-proven** (`raw_qwen4` fails `i32` overflow-safe midpoint and IEEE-754 `f64` NaN/negative-zero soft clip).
     - Extends `TypedStackMaskState` with helper-aware `CallLocal` masking across Rust/CLI/MCP/Python SDK (`VOCAB_SIZE = 31` unchanged), trains online RECAP on **`20,534`** trajectories (`mlx/train_v5_recap.py`), and promotes **`value_expert_v2`** as the default critic (**`0.8659` ROC-AUC / `0.5886` Spearman** vs `v1` `0.7906` / `0.5537`), while retaining `latent_flow_v1` (`0.356` vs `0.318`) and `decoder_v3` (`0.478` vs `0.462` SMC-8) under strict held-out promotion gates.
-  - **Zero-Alloc Inference, Compact Shorthand IR, Unified `certify-wasm`, CAFT Joint Decoder, & `typed_decoder_v1` (`v0.9.0`, [`transformer.rs`](crates/vc-bridge/src/transformer.rs), [`typed_decoder.rs`](crates/vc-bridge/src/typed_decoder.rs), [`caft_v2_joint_results.json`](benchmarks/results/caft_v2_joint_results.json), [`adversarial_v2_results.json`](benchmarks/results/adversarial_v2_results.json), [`typed_decoder_v1_results.json`](benchmarks/results/typed_decoder_v1_results.json)):**
+  - **Zero-Alloc Inference, Compact Shorthand IR, Unified `certify-wasm`, & CAFT Joint Decoder (`v0.9.0`, [`transformer.rs`](crates/vc-bridge/src/transformer.rs), [`typed_decoder.rs`](crates/vc-bridge/src/typed_decoder.rs), [`caft_v2_joint_results.json`](benchmarks/results/caft_v2_joint_results.json), [`adversarial_v2_results.json`](benchmarks/results/adversarial_v2_results.json)):**
     - Consolidates `vc-bridge` (`SplitMix64`, `F16`/`BF16` Safetensors decoding, zero-alloc `FlatKvCache`/`StepScratch`), adds `[i32; 64]` stack-only `eval_tokens_i32_fast` + parallel `cem_search` (speeding up `const_synth` from `16.01s → 2.92s`), splits `vc-cli` (`bench_cmd`, `diag_cmd`), extracts shared `mlx/vc_mlx/`, and tracks SHA-256 digests for every checkpoint in [`models/manifest.json`](models/manifest.json).
     - Ships `parse_token_shorthand` (`candidate_tokens`/`ir_tokens`, e.g. `"arg0 arg1 add ret"`) across `vc-ir`, `manifold` CLI/MCP, and `vectorcompiler` Python SDK alongside unified `vc_manifold::certify::certify_wasm_file` (`manifold superopt --all-exports` / `ManifoldClient.certify_wasm`); reduces live `local/qwen4-nvfp4` `AgentBench v4` completion tokens by **`30.96%`** (`11,628 → 8,028`) and mean latency from `9.64s → 6.88s`.
-    - Ships **Frontier 1** multi-part prefix CAFT cross-attention (`spec_encoder_caft_v2` + `decoder_v6_caft`), lifting held-out 500-spec greedy solve rate **`23.6% → 27.2%`** and SMC rate **`46.0% → 53.0%`** (promoted default under strict promotion gate with `< 1e-3` MLX/Rust parity), plus **Frontier 2** [`typed_decoder_v1.safetensors`](models/typed_decoder_v1.safetensors) (`TYPED_VOCAB_SIZE = 72`, `36.09%` held-out token accuracy across `i32`/`i64`/`f32`, **`100.0%` valid Wasm lowering** across 50 random latents).
+    - Ships **Frontier 1** multi-part prefix CAFT cross-attention (`spec_encoder_caft_v2` + `decoder_v6_caft`), lifting held-out 500-spec greedy solve rate **`23.6% → 27.2%`** and SMC rate **`46.0% → 53.0%`** (promoted default under strict promotion gate with `< 1e-3` MLX/Rust parity).
+  - **`v1.0.0` GA — 7 Consolidated Tools, Typed Wasm v2 (`i64`/`f32`/Memory), `8/8` `AgentBench v4`, 11.97 MB F16 Checkpoints, & Ed25519 DSSE Receipts ([`v1_compat.rs`](crates/vc-manifold/tests/v1_compat.rs), [`typed_v2_results.json`](benchmarks/results/typed_v2_results.json), [`adversarial_v3_results.json`](benchmarks/results/adversarial_v3_results.json), [`CHANGELOG.md`](CHANGELOG.md)):**
+    - Consolidates `manifold` MCP & CLI to **7 tools** (`synth`, `superopt`, `verify`, `decompile`, `run`, `link`, `mask`) and scopes `vectorc` to **10** low-level oracle/compiler/corpus subcommands.
+    - Ships end-to-end **Typed Wasm v2 (`typed_wasm`)** synthesis (`TypedSpecEncoder` + `TypedLatentDecoder`, `TYPED_VOCAB_SIZE = 85`, `typed_cases` in `manifold_synth`, `9,807`-program corpus, and `23` lifted `#![no_std]` Rust→Wasm kernels), generating **`100.0%` valid lowered Wasm** across 50 random latents with `< 1e-2` F16 parity.
+    - Completes shorthand (`shr_u`/`>>>`, `lt_u`, `gt_u`) and MDL bit-twiddle priority in `vc-refine::const_opt`, taking live `local/qwen4-nvfp4` on `AgentBench v4` to **`8 / 8` (`100%`) passed & `8 / 8` formally Z3-proven** (`20.13%` fewer completion tokens than v1, vs `raw_qwen4` `4 / 8` / `0` Z3).
+    - Slims the **6 active checkpoints** to hybrid `F16` (`23.78 MB → 11.97 MB` total across `models/`) and adds asymmetric **`DSSEv1` Ed25519** signing/verification alongside backward-compatible HMAC-SHA256 receipts, locked under `v1_compat.rs`.
   - **Hardened Verification Stack (`proptest` + `hypothesis` + `libFuzzer` + strict lints):** Workspace `clippy::pedantic`, `deny(unwrap_used, expect_used, unsafe_code)`, differential `proptest` across `lower ↔ lift`, `egg` ↔ Wasmtime/Z3, and `.safetensors`/JSON-RPC/Wasm-text fuzzing (5 `libFuzzer` targets + Python `ruff` + `mypy` + `hypothesis` CI).
 - **MLX ↔ Pure-Rust parity:** **100% exact** token-for-token agreement across all 6 checked-in latent fixtures (`z_add.json`, `z_mul.json`, `z_const42.json`, `z_max_i32.json`, `z_relu_i32.json`, `z_abs_i32.json`) and `< 1e-3` Set-Transformer encoder parity (`SafetensorsSpecEncoder`).
 
@@ -96,11 +101,12 @@ curl -fsSL https://raw.githubusercontent.com/Alphabetsoup16/VectorComplier/main/
 # Or install via Homebrew tap
 brew install Alphabetsoup16/tap/manifold
 
-# Synthesize + Z3-prove + candidate_ir repair + batch Wasmtime run + superoptimize real rustc .wasm
+# Synthesize + Z3-prove + candidate_ir/tokens repair + typed synthesis + superoptimize real rustc .wasm
 manifold synth --io "0->13; 1->20; -2->-1; 10->83" --decompile rust
 manifold run --ir kernel.vcir --cases-json '[{"args":[1,2],"expect_i32":3},{"args":[40,2],"expect_i32":42}]'
-manifold latent-refine --io "1,2->3; 40,2->42; -5,5->0"
+manifold synth --io "1,2->3; 40,2->42; -5,5->0" --candidate-tokens "arg0 arg1 add ret" --solver z3
 manifold superopt --wasm target/wasm32-unknown-unknown/release/kernels.wasm --export u32_hash_mix --json
+manifold verify --receipt kernel.vcreceipt.json --wasm kernel.wasm --public-key "<ed25519-hex-or-b64>"
 ```
 
 ```bash
@@ -120,19 +126,13 @@ cargo run --release --locked -p vc-cli -- synth \
   --decompile rust
 
 # Decode a saved latent vector z ∈ R^256 into validated Program IR + Wasm
-cargo run --locked -p vc-cli -- decode-z \
-  -z benchmarks/fixtures/z_add.json \
-  -o /tmp/decoded_add.vcir \
-  --wasm-out /tmp/decoded_add.wasm \
-  --decoder safetensors \
-  --weights models/decoder_v1.safetensors \
-  --params 2
+cargo run --locked -p vc-manifold -- synth --io "1,2->3; 40,2->42" --wasm-out /tmp/decoded_add.wasm --out /tmp/decoded_add.vcir
 
 # Render a lazy human-readable view (expr | rust | python | c) from any .vcir module
-cargo run --locked -p vc-cli -- decompile -i benchmarks/programs/clear_lsb_i32.vcir --lang rust --optimize
+cargo run --locked -p vc-cli -- decompile -i benchmarks/programs/clear_lsb_i32.vcir --lang rust
 
 # Latent Dynamic Linking: synthesize Hamming distance (std.bits::popcnt(a ^ b)) & run capability-gated Wasm
-cargo run --locked -p vc-cli -- synth --link-builtin --io "10,12->2; 15,0->4; 42,42->0; 255,15->4" --decompile rust --wasm-out /tmp/hamming.wasm
+cargo run --locked -p vc-manifold -- synth --link-builtin --io "10,12->2; 15,0->4; 42,42->0; 255,15->4" --decompile rust --wasm-out /tmp/hamming.wasm
 cargo run --locked -p vc-cli -- run -i /tmp/hamming.wasm --link-builtin -a 15,240 --expect 8
 
 # Execute lowered Wasm under fuel metering
@@ -140,7 +140,7 @@ cargo run --locked -p vc-cli -- run -i /tmp/decoded_add.wasm -e run -f 100000 -a
 
 # Standalone `manifold` CLI & Model Context Protocol (MCP) stdio server (shared engine)
 cargo run --locked -p vc-manifold -- synth --link-builtin --io "10,12->2; 15,0->4; 42,42->0; 255,15->4" --decompile rust
-cargo run --locked -p vc-manifold -- mcp   # or: vectorc serve-mcp
+cargo run --locked -p vc-manifold -- mcp
 ```
 
 ### 2. Apple Silicon MLX Training & CEM Latent Search
@@ -173,16 +173,16 @@ mlx/.venv/bin/python mlx/eval_mlx.py
 |---|---|---|
 | Semantic IR & Mask | [`crates/vc-ir`](crates/vc-ir/README.md) | Program IR v2 AST (`imports`, `loop`/`br`/`br_if`, `i64`, `f32`, `i32_load`/`i32_store`, `f32_load`/`f32_store`), validator, `decompile`, `StackMaskState`, `DynamicStackMaskState` & `TypedStackMaskState` |
 | Wasm Lowering | [`crates/vc-lower-wasm`](crates/vc-lower-wasm/README.md) | Bidirectional IR ↔ core `.wasm` compiler & lifter (`wasm-encoder` + `wasmparser`) with imports, loops, `i64`, `f32`, & memory |
-| Wasmtime Sandbox | [`crates/vc-verify`](crates/vc-verify/README.md) | `WasmPolicy` allowlists (imports + bounded memory), `HostRegistry`, fuel-used metering, & `Condvar` watchdog |
-| Neural Bridge | [`crates/vc-bridge`](crates/vc-bridge/README.md) | Zero-dependency `.safetensors` parser, `SafetensorsSpecEncoder` (v1/v2), KV-cached greedy & SMC decoder |
-| Search & E-Graph | [`crates/vc-refine`](crates/vc-refine/README.md) | `egg` equality saturation (`superopt_25`), `const_opt` flexible arbitrary-constant synthesis, `call_import` nodes, & IR refiner |
+| Wasmtime Sandbox | [`crates/vc-verify`](crates/vc-verify/README.md) | `WasmPolicy` allowlists (imports + bounded memory), `HostRegistry`, fuel-used metering, `Condvar` watchdog, & HMAC-SHA256 / `DSSEv1` Ed25519 receipts |
+| Neural Bridge | [`crates/vc-bridge`](crates/vc-bridge/README.md) | Zero-dependency `.safetensors` parser (`F32`/`F16`/`BF16`), `SafetensorsSpecEncoder` (CAFT), `TypedSpecEncoder`, `SafetensorsLatentDecoder`, & `TypedLatentDecoder` |
+| Search & E-Graph | [`crates/vc-refine`](crates/vc-refine/README.md) | `egg` equality saturation (`superopt_25`), `const_opt` flexible arbitrary-constant & MDL bit-twiddle synthesis, `call_import` nodes, & IR refiner |
 | SMT & Fuzz Oracle | `crates/vc-smt` | Zero-FFI `QF_BV`, `QF_UFBV`, `QF_FPBV`, & `QF_ABV` SMT-LIB2 lowering (Z3/Bitwuzla), `eval_trace` (`TraceStep`), & host-aware fuzzer |
-| Latent Linker | `crates/vc-link` | **Latent Dynamic Linking:** `.wasm`/`.wit`/`std.*` indexing, LILO/Stitch `mine_verified_library`, residual synthesis, & SHA-256 pinning |
-| CLI & MCP Server | `crates/vc-manifold` | **`manifold` CLI + MCP stdio server + `mask-server`:** modular 9-tool engine (batch `manifold_run`, `candidate_ir`, CEGIS `manifold_latent_refine`), strict schemas, resources & prompts |
-| Operator CLI | [`crates/vc-cli`](crates/vc-cli/README.md) | `vectorc`: `synth`, `gen-corpus`, `link`, `decompile`, `serve-mcp`, `decode-z`, `compile`, `optimize`, `equiv`, `eval`, `check`, `run`, `serve-oracle` |
-| Python SDK & Releases | [`sdk/python/`](sdk/python/README.md) | Pure-Python `vectorcompiler` (`ManifoldClient`, `MaskOracle`, `ensure_manifold_binary`, `apply_mask_to_logits`), `hypothesis` suite + [`v0.4.0` Release](https://github.com/Alphabetsoup16/VectorComplier/releases/tag/v0.4.0) & [`Alphabetsoup16/homebrew-tap`](https://github.com/Alphabetsoup16/homebrew-tap) |
-| Apple MLX Stack | [`mlx/`](mlx/) | `SpecEncoderV2`, `NeuralExecutionSurrogate`, `ExeDecPolicy`, `train_v3_rlvr`, `bench_rustc_wasm`, `agent_bench_manifold`, `profile_scale`, `bench_dsp_kernels`, CEGIS, `llm_constrained` |
-| Trained Weights | [`models/`](models/) | Checked-in **`decoder_v3.safetensors` & `spec_encoder_v3.safetensors`** (Z3-verified parsimony RLVR, auto-discovered by `manifold`), plus `v2`, `v1`, `neural_executor_v1`, & `exedec_v1` |
+| Latent Linker | `crates/vc-link` | **Latent Dynamic Linking:** `.wasm`/`.wit`/`std.*` indexing, LILO/Stitch `mine_verified_library`, residual synthesis, & verified multi-stage `compose` DAGs |
+| CLI & MCP Server | `crates/vc-manifold` | **`manifold` CLI + MCP stdio server + `mask-server`:** consolidated 7-tool engine (`synth`, `superopt`, `verify`, `decompile`, `run`, `link`, `mask`), strict schemas, resources & prompts |
+| Operator CLI | [`crates/vc-cli`](crates/vc-cli/README.md) | `vectorc`: `compile`, `run`, `validate`, `inspect`, `digest`, `check`, `eval`, `bench`, `serve-oracle`, `gen-corpus` |
+| Python SDK & Releases | [`sdk/python/`](sdk/python/README.md) | Pure-Python `vectorcompiler` (`ManifoldClient`, `MaskOracle`, `ensure_manifold_binary`, `apply_mask_to_logits`), `hypothesis` suite & [`Alphabetsoup16/homebrew-tap`](https://github.com/Alphabetsoup16/homebrew-tap) |
+| Apple MLX Stack | [`mlx/`](mlx/) | Shared `vc_mlx/`, `train_v7_caft_joint`, `train_typed_v2`, `bench_adversarial_v1`, `bench_gates_v1`, `bench_horizon_v1`, `quantize_f16` |
+| Trained Weights | [`models/`](models/) | Checked-in **6 hybrid-F16 checkpoints (`11.97 MB` total)**: `spec_encoder_caft_v2`, `decoder_v6_caft`, `latent_flow_v1`, `value_expert_v2`, `typed_spec_encoder_v1`, & `typed_decoder_v2` (SHA-256 tracked in `models/manifest.json`) |
 
 ---
 

@@ -19,8 +19,10 @@ use std::time::Duration;
 use anyhow::{ensure, Context, Result};
 pub use host::{HostCallback, HostFuncMeta, HostProviderKind, HostRegistry, HostValType};
 pub use receipt::{
-    ct_eq, default_receipt_key_path, hmac_sha256, resolve_receipt_key, sha256_hex, ReceiptPolicy,
-    VerificationReceipt, RECEIPT_SCHEMA_VERSION,
+    ct_eq, default_receipt_key_path, dsse_pae, generate_ed25519_keypair, hmac_sha256,
+    parse_ed25519_signing_key, parse_ed25519_verifying_key, resolve_ed25519_signing_key,
+    resolve_receipt_key, sha256_hex, verify_receipt_path, DsseEnvelope, DsseSignature,
+    ParsedReceipt, ReceiptPolicy, VerificationReceipt, DSSE_PAYLOAD_TYPE, RECEIPT_SCHEMA_VERSION,
 };
 use wasmparser::{Encoding, Import, Imports, Parser, Payload, TypeRef};
 use wasmtime::{Config, Engine, Instance, Module, Store, Trap, Val};

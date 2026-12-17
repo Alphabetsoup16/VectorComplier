@@ -148,6 +148,8 @@ pub enum ManifoldCommand {
         output_wasm: Option<PathBuf>,
         #[arg(long = "receipt-out")]
         receipt_out: Option<PathBuf>,
+        #[arg(long = "signing-key-file")]
+        signing_key_file: Option<PathBuf>,
         #[arg(long)]
         compact: bool,
         #[arg(long, default_value_t = 48)]
@@ -179,12 +181,16 @@ pub enum ManifoldCommand {
         link_table: Option<PathBuf>,
         #[arg(long = "receipt-out")]
         receipt_out: Option<PathBuf>,
+        #[arg(long = "signing-key-file")]
+        signing_key_file: Option<PathBuf>,
         #[arg(short = 'r', long = "receipt")]
         receipt_path: Option<PathBuf>,
         #[arg(short = 'w', long = "wasm")]
         wasm_path: Option<PathBuf>,
         #[arg(long = "key-file")]
         key_file: Option<PathBuf>,
+        #[arg(long = "public-key")]
+        public_key: Option<String>,
     },
     /// Lazily lift `.wasm` or load Program IR v2 and decompile into infix expressions, Rust, Python, or C99.
     Decompile {
@@ -277,6 +283,8 @@ pub enum ManifoldCommand {
         output_wasm: Option<PathBuf>,
         #[arg(long = "receipt-out")]
         receipt_out: Option<PathBuf>,
+        #[arg(long = "signing-key-file")]
+        signing_key_file: Option<PathBuf>,
         #[arg(long)]
         compact: bool,
         #[arg(long, default_value_t = 50_000)]
@@ -341,6 +349,8 @@ pub enum ManifoldCommand {
         output_wasm: Option<PathBuf>,
         #[arg(long = "receipt-out")]
         receipt_out: Option<PathBuf>,
+        #[arg(long = "signing-key-file")]
+        signing_key_file: Option<PathBuf>,
         #[arg(long)]
         compact: bool,
     },
@@ -434,6 +444,7 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             output_vcir,
             output_wasm,
             receipt_out,
+            signing_key_file,
             compact,
             pop_size,
             max_iters,
@@ -492,6 +503,9 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             if let Some(p) = receipt_out {
                 m.insert("receipt_out".into(), Value::String(path_str(&p)));
             }
+            if let Some(p) = signing_key_file {
+                m.insert("signing_key_file".into(), Value::String(path_str(&p)));
+            }
             if compact {
                 m.insert("compact".into(), Value::Bool(true));
             }
@@ -515,9 +529,11 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             link_builtin,
             link_table,
             receipt_out,
+            signing_key_file,
             receipt_path,
             wasm_path,
             key_file,
+            public_key,
         } => {
             if let Some(rp) = receipt_path {
                 m.insert("receipt_path".into(), Value::String(path_str(&rp)));
@@ -526,6 +542,9 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
                 }
                 if let Some(kf) = key_file {
                     m.insert("key_file".into(), Value::String(path_str(&kf)));
+                }
+                if let Some(pk) = public_key {
+                    m.insert("public_key".into(), Value::String(pk));
                 }
             } else {
                 if let Some(p) = spec_ir {
@@ -542,6 +561,9 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
                 }
                 if let Some(p) = receipt_out {
                     m.insert("receipt_out".into(), Value::String(path_str(&p)));
+                }
+                if let Some(p) = signing_key_file {
+                    m.insert("signing_key_file".into(), Value::String(path_str(&p)));
                 }
             }
             ("manifold_verify", Value::Object(m))
@@ -645,6 +667,7 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             output_vcir,
             output_wasm,
             receipt_out,
+            signing_key_file,
             compact,
             fuel,
             top_k,
@@ -701,6 +724,9 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             if let Some(p) = receipt_out {
                 m.insert("receipt_out".into(), Value::String(path_str(&p)));
             }
+            if let Some(p) = signing_key_file {
+                m.insert("signing_key_file".into(), Value::String(path_str(&p)));
+            }
             if compact {
                 m.insert("compact".into(), Value::Bool(true));
             }
@@ -732,6 +758,7 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             output_vcir,
             output_wasm,
             receipt_out,
+            signing_key_file,
             compact,
         } => {
             if let Some(p) = wasm_path {
@@ -785,6 +812,9 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             }
             if let Some(p) = receipt_out {
                 m.insert("receipt_out".into(), Value::String(path_str(&p)));
+            }
+            if let Some(p) = signing_key_file {
+                m.insert("signing_key_file".into(), Value::String(path_str(&p)));
             }
             if compact {
                 m.insert("compact".into(), Value::Bool(true));

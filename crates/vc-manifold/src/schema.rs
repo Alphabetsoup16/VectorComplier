@@ -158,7 +158,8 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "decompile": { "type": "string", "enum": ["expr", "rust", "python", "c"], "description": "Optional lazy human-readable rendering language." },
                     "output_vcir": { "type": "string", "description": "Optional file path to write canonical Program IR JSON." },
                     "output_wasm": { "type": "string", "description": "Optional file path to write compiled `.wasm` bytes." },
-                    "receipt_out": { "type": "string", "description": "Optional file path to write a detached HMAC-SHA256 signed `.vcreceipt.json`." },
+                    "receipt_out": { "type": "string", "description": "Optional file path to write a detached HMAC-SHA256 or Ed25519 DSSE `.vcreceipt.json`." },
+                    "signing_key_file": { "type": "string", "description": "Optional Ed25519 private signing key file (32-byte hex/base64) to emit a `DSSEv1` envelope when `receipt_out` is set." },
                     "compact": { "type": "boolean", "default": false, "description": "When true, omit verbose `module` IR JSON in response (sets `module: null` and returns `ir_sha256`) to minimize agent context tokens." },
                     "pop_size": { "type": "integer", "minimum": 8, "maximum": 256, "default": 48 },
                     "max_iters": { "type": "integer", "minimum": 1, "maximum": 100, "default": 25 },
@@ -232,6 +233,7 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "out_dir": { "type": "string", "description": "Optional output directory to write certified `<export>.{vcir,wasm,vcreceipt.json}` artifacts." },
                     "receipts": { "type": "boolean", "default": false, "description": "Emit fail-closed signed receipts alongside certified artifacts (requires `out_dir`)." },
                     "key_file": { "type": "string", "description": "Optional HMAC receipt key file path when `receipts=true`." },
+                    "signing_key_file": { "type": "string", "description": "Optional Ed25519 private signing key file (32-byte hex/base64) to emit `DSSEv1` receipts when `receipt_out` or `receipts=true` is set." },
                     "args": { "type": "array", "items": { "type": "integer" }, "description": "Optional sample i32 args to measure orig vs opt Wasmtime fuel." },
                     "fuel": { "type": "integer", "minimum": 1, "default": 50000 },
                     "prove": { "type": "boolean", "default": true, "description": "Prove full-domain equivalence between original and superoptimized IR (pass false for fast canonicalize-only mode)." },
@@ -295,9 +297,11 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "link_builtin": { "type": "boolean", "default": false, "description": "Supply std.* host implementations for QF_UFBV counterexample confirmation/fuzzing." },
                     "link_table": { "type": "string", "description": "Optional `.vlst.json` symbol table for QF_UFBV host confirmation." },
                     "receipt_out": { "type": "string", "description": "Optional file path to write a detached signed `.vcreceipt.json`." },
+                    "signing_key_file": { "type": "string", "description": "Optional Ed25519 private signing key file (32-byte hex/base64) for `DSSEv1` signing." },
                     "receipt_path": { "type": "string", "description": "Path to `.vcreceipt.json` when verifying an existing detached verification receipt." },
                     "wasm_path": { "type": "string", "description": "Optional `.wasm` artifact path to check SHA-256 digest against the receipt." },
-                    "key_file": { "type": "string", "description": "Optional HMAC key file path for receipt verification." }
+                    "key_file": { "type": "string", "description": "Optional HMAC key or Ed25519 public-key file path for receipt verification." },
+                    "public_key": { "type": "string", "description": "Optional Ed25519 public key (32-byte hex or base64) for verifying `DSSEv1` envelopes." }
                 }
             }),
             output_schema: json!({
@@ -306,6 +310,7 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                 "properties": {
                     "ok": { "type": "boolean" },
                     "mode": { "type": "string", "enum": ["equivalence", "smt2", "receipt"] },
+                    "signature_scheme": { "type": ["string", "null"] },
                     "equivalent": { "type": ["boolean", "null"] },
                     "proven_formal": { "type": ["boolean", "null"] },
                     "solver": { "type": ["string", "null"] },
@@ -488,7 +493,8 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "solver": { "type": "string", "enum": ["auto", "z3", "bitwuzla", "fuzz"], "default": "auto" },
                     "output_vcir": { "type": "string", "description": "Optional file path to write composed multi-function `.vcir`." },
                     "output_wasm": { "type": "string", "description": "Optional file path to write composed `.wasm`." },
-                    "receipt_out": { "type": "string", "description": "Optional file path to write a detached HMAC-SHA256 `.vcreceipt.json` for `action=compose`." },
+                    "receipt_out": { "type": "string", "description": "Optional file path to write a detached HMAC-SHA256 or Ed25519 DSSE `.vcreceipt.json` for `action=compose`." },
+                    "signing_key_file": { "type": "string", "description": "Optional Ed25519 private signing key file (32-byte hex/base64) for `DSSEv1` compose receipt signing." },
                     "compact": { "type": "boolean", "default": false, "description": "When true, omit verbose `module` IR JSON in `action=compose` response (sets `module: null` and returns `ir_sha256`)." },
                     "fuel": { "type": "integer", "minimum": 1, "default": 50000 },
                     "top_k": { "type": "integer", "minimum": 1, "maximum": 50, "default": 5 },

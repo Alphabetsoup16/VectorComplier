@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, cast
 
 DEFAULT_RELEASE_BASE_URL = "https://github.com/Alphabetsoup16/VectorComplier/releases"
-SDK_VERSION = "0.9.0"
+SDK_VERSION = "1.0.0"
 
 
 class ManifoldError(RuntimeError):
@@ -357,9 +357,11 @@ class ManifoldClient:
         emit_smt2: bool = False,
         link_builtin: bool = False,
         receipt_out: str | None = None,
+        signing_key_file: str | Path | None = None,
         receipt_path: str | Path | None = None,
         wasm_path: str | Path | None = None,
         key_file: str | Path | None = None,
+        public_key: str | None = None,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {}
         if receipt_path is not None:
@@ -368,6 +370,8 @@ class ManifoldClient:
                 payload["wasm_path"] = str(wasm_path)
             if key_file is not None:
                 payload["key_file"] = str(key_file)
+            if public_key is not None:
+                payload["public_key"] = public_key
             return self.call_tool("manifold_verify", payload)
         if spec_ir is None or cand_ir is None:
             raise ManifoldError("verify requires `spec_ir` & `cand_ir` or `receipt_path`")
@@ -382,6 +386,8 @@ class ManifoldClient:
         )
         if receipt_out is not None:
             payload["receipt_out"] = receipt_out
+        if signing_key_file is not None:
+            payload["signing_key_file"] = str(signing_key_file)
         return self.call_tool("manifold_verify", payload)
 
     def decompile(
