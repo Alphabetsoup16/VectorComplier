@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "dataset": {
+    "trajectories": 20534,
+    "bin_counts": {
+      "0": 9757,
+      "1": 4838,
+      "2": 312,
+      "3": 950,
+      "4": 4677
+    },
+    "heldout_test_programs": 500
+  },
+  "value_expert_v2": {
+    "path": "models/value_expert_v2.safetensors",
+    "val_auc_z3_vs_rest": 0.8659,
+    "val_spearman_quality": 0.5886
+  },
+  "latent_flow_v2": {
+    "path": "models/latent_flow_v2.safetensors",
+    "positive_basins": 5627
+  },
+  "heldout_comparison": {
+    "decoder_v3_baseline": {
+      "programs": 500,
+      "greedy_exact": 133,
+      "greedy_exact_rate": 0.266,
+      "greedy_z3_exact": 126,
+      "greedy_z3_rate": 0.252,
+      "smc_top8_exact": 239,
+      "smc_top8_rate": 0.478,
+      "smc_top8_z3_exact": 226,
+      "smc_top8_z3_rate": 0.452
+    },
+    "decoder_v5_adv_high": {
+      "programs": 500,
+      "greedy_exact": 113,
+      "greedy_exact_rate": 0.226,
+      "greedy_z3_exact": 109,
+      "greedy_z3_rate": 0.218,
+      "smc_top8_exact": 231,
+      "smc_top8_rate": 0.462,
+      "smc_top8_z3_exact": 222,
+      "smc_top8_z3_rate": 0.444
+    },
+    "flow16_v1_value_v1_dec3": {
+      "programs": 500,
+      "oracle_budget_per_task": 4,
+      "exact_pass": 178,
+      "exact_rate": 0.356,
+      "z3_exact": 169,
+      "z3_rate": 0.338
+    },
+    "flow16_v2_value_v2_dec3": {
+      "programs": 500,
+      "oracle_budget_per_task": 4,
+      "exact_pass": 159,
+      "exact_rate": 0.318,
+      "z3_exact": 152,
+      "z3_rate": 0.304
+    },
+    "flow16_v2_value_v2_dec5": {
+      "programs": 500,
+      "oracle_budget_per_task": 4,
+      "exact_pass": 141,
+      "exact_rate": 0.282,
+      "z3_exact": 137,
+      "z3_rate": 0.274
+    }
+  },
+  "promotion": {
+    "promote_value_v2": true,
+    "promote_flow_v2": false,
+    "promote_decoder_v5": false
+  },
+  "elapsed_sec": 93.01
+}

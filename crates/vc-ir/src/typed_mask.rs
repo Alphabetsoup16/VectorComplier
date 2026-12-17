@@ -16,6 +16,7 @@ pub struct TypedValConfig {
     pub locals: Vec<ValType>,
     pub memory_pages: Option<u32>,
     pub imports: Vec<ImportDecl>,
+    pub helpers: Vec<FuncSig>,
     pub max_tokens: usize,
     pub max_control_depth: usize,
 }
@@ -43,6 +44,7 @@ impl Default for TypedValConfig {
             locals: vec![ValType::I32],
             memory_pages: None,
             imports: vec![],
+            helpers: vec![],
             max_tokens: 48,
             max_control_depth: 3,
         }
@@ -106,6 +108,7 @@ pub enum TypedToken {
     Select,
     Drop,
     CallImport(u32),
+    CallLocal(u32),
 }
 
 impl TypedToken {
@@ -167,6 +170,7 @@ impl TypedToken {
             Self::Select => "select".into(),
             Self::Drop => "drop".into(),
             Self::CallImport(i) => format!("call_import_{i}"),
+            Self::CallLocal(i) => format!("call_local_{i}"),
         }
     }
 }
@@ -267,6 +271,9 @@ impl TypedStackMaskState {
         }
         for i in 0..cfg.imports.len() {
             vocab.push(TypedToken::CallImport(i as u32));
+        }
+        for i in 0..cfg.helpers.len() {
+            vocab.push(TypedToken::CallLocal(i as u32));
         }
 
         let mut cfg = cfg;
@@ -560,6 +567,16 @@ impl TypedStackMaskState {
                 }
                 st.push(imp.sig.results[0]);
             }
+            TypedToken::CallLocal(idx) => {
+                let sig = self.cfg.helpers.get(*idx as usize)?;
+                if sig.results.len() != 1 {
+                    return None;
+                }
+                for &pty in sig.params.iter().rev() {
+                    pop_typed(&mut st, base, pty)?;
+                }
+                st.push(sig.results[0]);
+            }
         }
         Some((st, fr, false))
     }
@@ -630,12 +647,36 @@ impl TypedStackMaskState {
         if !self.finished {
             return Err(TokenError::MissingReturnToken);
         }
+        let helpers: Vec<Func> = self
+            .cfg
+            .helpers
+            .iter()
+            .map(|sig| {
+                let res_ty = sig.results.first().copied().unwrap_or(ValType::I32);
+                let body = if let Some(idx) = sig.params.iter().position(|p| *p == res_ty) {
+                    vec![Instr::LocalGet { index: idx as u32 }, Instr::Return]
+                } else {
+                    let zero = match res_ty {
+                        ValType::I32 => Instr::I32Const { value: 0 },
+                        ValType::I64 => Instr::I64Const { value: 0 },
+                        ValType::F32 => Instr::F32Const { value: 0.0 },
+                        ValType::F64 => Instr::F64Const { value: 0.0 },
+                    };
+                    vec![zero, Instr::Return]
+                };
+                Func {
+                    sig: sig.clone(),
+                    locals: vec![],
+                    body,
+                }
+            })
+            .collect();
         let m = Module {
             program_ir_version: PROGRAM_IR_VERSION,
             export_name: export_name.to_string(),
             imports: self.cfg.imports,
             memory_pages: self.cfg.memory_pages,
-            helpers: vec![],
+            helpers,
             func: Func {
                 sig: FuncSig {
                     params: self.cfg.params,
@@ -760,6 +801,7 @@ fn typed_token_to_instr(tok: &TypedToken) -> Result<Instr, TokenError> {
         TypedToken::Select => Instr::Select,
         TypedToken::Drop => Instr::Drop,
         TypedToken::CallImport(index) => Instr::CallImport { index: *index },
+        TypedToken::CallLocal(index) => Instr::CallLocal { index: *index },
         TypedToken::Return
         | TypedToken::End
         | TypedToken::Else
@@ -796,6 +838,16 @@ mod tests {
                         results: vec![ValType::I32],
                     },
                 }],
+                helpers: vec![
+                    FuncSig {
+                        params: vec![ValType::I32],
+                        results: vec![ValType::I32],
+                    },
+                    FuncSig {
+                        params: vec![ValType::I32, ValType::I64],
+                        results: vec![ValType::I32],
+                    },
+                ],
                 max_tokens: 28,
                 max_control_depth: 3,
             },
@@ -805,6 +857,10 @@ mod tests {
                 locals: vec![ValType::I32],
                 memory_pages: None,
                 imports: vec![],
+                helpers: vec![FuncSig {
+                    params: vec![ValType::F32],
+                    results: vec![ValType::F32],
+                }],
                 max_tokens: 24,
                 max_control_depth: 2,
             },
@@ -836,5 +892,43 @@ mod tests {
             let m = decode_typed_tokens(cfg, &toks, "run").expect("typed decode validates");
             validate_module(&m).unwrap();
         }
+    }
+
+    #[test]
+    fn helper_call_local_rollouts_validate_and_decode() {
+        let cfg = TypedValConfig {
+            params: vec![ValType::I32, ValType::I32],
+            result: ValType::I32,
+            locals: vec![],
+            memory_pages: None,
+            imports: vec![],
+            helpers: vec![FuncSig {
+                params: vec![ValType::I32, ValType::I32],
+                results: vec![ValType::I32],
+            }],
+            max_tokens: 12,
+            max_control_depth: 1,
+        };
+        let mut st = TypedStackMaskState::new(cfg.clone()).unwrap();
+        let names: Vec<String> = st.vocab().iter().map(TypedToken::name).collect();
+        let g0 = names.iter().position(|n| n == "local_get_0").unwrap();
+        let g1 = names.iter().position(|n| n == "local_get_1").unwrap();
+        let call0 = names.iter().position(|n| n == "call_local_0").unwrap();
+        let ret = names.iter().position(|n| n == "return").unwrap();
+
+        // `call_local_0` must remain masked until 2 matching I32 args are on stack.
+        assert!(!st.valid_mask()[call0]);
+        st.step(g0).unwrap();
+        assert!(!st.valid_mask()[call0]);
+        st.step(g1).unwrap();
+        assert!(st.valid_mask()[call0]);
+        st.step(call0).unwrap();
+        st.step(ret).unwrap();
+
+        let m = st.into_module("run").expect("helper rollout module");
+        assert_eq!(m.helpers.len(), 1);
+        assert!(m.func.body.contains(&Instr::CallLocal { index: 0 }));
+        let dec = decode_typed_tokens(cfg, &[g0, g1, call0, ret], "run").unwrap();
+        assert_eq!(dec, m);
     }
 }

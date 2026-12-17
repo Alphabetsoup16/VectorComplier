@@ -212,6 +212,7 @@ fn build_rich_program(rng: &mut SplitMix64) -> Option<(usize, &'static str, Modu
                 locals: vec![ValType::I32],
                 memory_pages: Some(1),
                 imports: vec![],
+                helpers: vec![],
                 max_tokens: 18,
                 max_control_depth: 2,
             };
@@ -274,6 +275,7 @@ fn build_rich_program(rng: &mut SplitMix64) -> Option<(usize, &'static str, Modu
                 locals: vec![],
                 memory_pages: None,
                 imports: vec![],
+                helpers: vec![],
                 max_tokens: 14,
                 max_control_depth: 1,
             };

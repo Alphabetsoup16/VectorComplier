@@ -297,6 +297,8 @@ pub enum ManifoldCommand {
         max_body_tokens: usize,
         #[arg(long = "max-control-depth", default_value_t = 2)]
         max_control_depth: usize,
+        #[arg(long = "helpers-json")]
+        helpers_json: Option<String>,
         #[arg(long = "prefix", value_delimiter = ',')]
         prefix_tokens: Vec<usize>,
         #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
@@ -663,6 +665,7 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             allow_memory,
             max_body_tokens,
             max_control_depth,
+            helpers_json,
             prefix_tokens,
             decode,
         } => {
@@ -672,6 +675,11 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             m.insert("allow_memory".into(), Value::Bool(allow_memory));
             m.insert("max_body_tokens".into(), json!(max_body_tokens));
             m.insert("max_control_depth".into(), json!(max_control_depth));
+            if let Some(hj) = helpers_json {
+                let parsed: Value = serde_json::from_str(&hj)
+                    .map_err(|e| anyhow::anyhow!("parse `--helpers-json` failed: {e}"))?;
+                m.insert("helpers".into(), parsed);
+            }
             m.insert("prefix_tokens".into(), json!(prefix_tokens));
             m.insert("decode".into(), Value::Bool(decode));
             ("manifold_mask", Value::Object(m))

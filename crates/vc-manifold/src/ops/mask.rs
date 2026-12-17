@@ -78,10 +78,34 @@ fn parse_val_type_str(s: &str) -> Result<ValType, OpError> {
         "i32" => Ok(ValType::I32),
         "i64" => Ok(ValType::I64),
         "f32" => Ok(ValType::F32),
+        "f64" => Ok(ValType::F64),
         other => Err(OpError::new(
             format!("unsupported scalar type `{other}`"),
-            "Use `i32`, `i64`, or `f32`.",
+            "Use `i32`, `i64`, `f32`, or `f64`.",
         )),
+    }
+}
+
+fn parse_mask_helpers(args: &serde_json::Map<String, Value>) -> Result<Vec<FuncSig>, OpError> {
+    match args.get("helpers") {
+        Some(v) => {
+            let parsed: Vec<FuncSig> = serde_json::from_value(v.clone()).map_err(|e| {
+                OpError::new(
+                    format!("invalid `helpers`: {e}"),
+                    "Pass helpers as `[{\"params\":[\"i32\",\"i32\"],\"results\":[\"i32\"]}]`.",
+                )
+            })?;
+            for (idx, sig) in parsed.iter().enumerate() {
+                if sig.results.len() != 1 {
+                    return Err(OpError::new(
+                        format!("helper[{idx}] must have exactly 1 scalar result"),
+                        "Set `results` to a 1-element scalar array such as `[\"i32\"]`.",
+                    ));
+                }
+            }
+            Ok(parsed)
+        }
+        None => Ok(Vec::new()),
     }
 }
 
@@ -157,6 +181,7 @@ pub(crate) fn evaluate_mask_request(
         .unwrap_or_default();
 
     let imports_val = parse_mask_imports(args)?;
+    let helpers_val = parse_mask_helpers(args)?;
 
     match mode {
         "i32_core" => {
@@ -276,6 +301,7 @@ pub(crate) fn evaluate_mask_request(
                 locals: vec![ValType::I32; num_locals],
                 memory_pages: allow_memory.then_some(1),
                 imports: imports_val,
+                helpers: helpers_val,
                 max_tokens: max_body,
                 max_control_depth: max_ctrl,
             };
@@ -418,6 +444,15 @@ pub fn run_mask_server_stdio() -> anyhow::Result<()> {
                                 continue;
                             }
                         };
+                        let helpers_val = match parse_mask_helpers(&obj) {
+                            Ok(v) => v,
+                            Err(e) => {
+                                let err_resp = json!({ "ok": false, "error": e.format_agent() });
+                                writeln!(out, "{err_resp}")?;
+                                out.flush()?;
+                                continue;
+                            }
+                        };
                         match evaluate_mask_request(&obj) {
                             Ok(res) => {
                                 let names: Vec<String> = if mode == "typed_wasm" {
@@ -443,6 +478,7 @@ pub fn run_mask_server_stdio() -> anyhow::Result<()> {
                                             .unwrap_or(false)
                                             .then_some(1),
                                         imports: imports_val,
+                                        helpers: helpers_val,
                                         max_tokens: obj
                                             .get("max_body_tokens")
                                             .and_then(Value::as_u64)

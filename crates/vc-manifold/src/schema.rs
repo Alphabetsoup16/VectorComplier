@@ -515,6 +515,19 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                             }
                         }
                     },
+                    "helpers": {
+                        "type": "array",
+                        "description": "Optional internal DAG helper signatures (`typed_wasm` mode) unlocking `call_local_<i>` tokens.",
+                        "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": ["params", "results"],
+                            "properties": {
+                                "params": { "type": "array", "items": { "type": "string", "enum": ["i32", "i64", "f32", "f64"] } },
+                                "results": { "type": "array", "minItems": 1, "maxItems": 1, "items": { "type": "string", "enum": ["i32", "i64", "f32", "f64"] } }
+                            }
+                        }
+                    },
                     "prefix_tokens": {
                         "type": "array",
                         "items": { "type": "integer", "minimum": 0 },

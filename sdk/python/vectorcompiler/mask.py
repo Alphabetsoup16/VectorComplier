@@ -24,6 +24,7 @@ class MaskOracle:
         max_body_tokens: int = 16,
         max_control_depth: int = 2,
         imports: list[dict[str, Any]] | None = None,
+        helpers: list[dict[str, Any]] | None = None,
         binary: str | Path | None = None,
         cwd: str | Path | None = None,
     ) -> None:
@@ -34,6 +35,7 @@ class MaskOracle:
         self.max_body_tokens = max_body_tokens
         self.max_control_depth = max_control_depth
         self.imports = list(imports or [])
+        self.helpers = list(helpers or [])
 
         cmd = [*find_manifold_binary(binary), "mask-server"]
         env = {**os.environ, "RUST_LOG": os.environ.get("RUST_LOG", "warn")}
@@ -84,6 +86,7 @@ class MaskOracle:
             "max_body_tokens": self.max_body_tokens,
             "max_control_depth": self.max_control_depth,
             "imports": self.imports,
+            "helpers": self.helpers,
             "prefix_tokens": [int(t) for t in prefix_tokens],
             "decode": decode,
         }

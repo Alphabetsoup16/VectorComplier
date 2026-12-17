@@ -168,6 +168,25 @@ class VectorCompilerSdkTest(unittest.TestCase):
             self.assertTrue(lr["ok"])
             self.assertEqual(len(lr["z_best"]), 256)
 
+            helper_sigs = [{"params": ["i32", "i32"], "results": ["i32"]}]
+            with MaskOracle(
+                mode="typed_wasm", num_params=2, max_body_tokens=8, helpers=helper_sigs
+            ) as h_oracle:
+                hq = h_oracle.query([])
+                self.assertIn("call_local_0", hq["vocab_names"])
+                self.assertNotIn("call_local_0", hq["valid_token_names"])
+                vocab_map = {n: i for i, n in enumerate(hq["vocab_names"])}
+                fin = h_oracle.query(
+                    [
+                        vocab_map["local_get_0"],
+                        vocab_map["local_get_1"],
+                        vocab_map["call_local_0"],
+                        vocab_map["return"],
+                    ]
+                )
+                self.assertTrue(fin["finished"])
+                self.assertEqual(len(fin["module"]["helpers"]), 1)
+
     def test_mask_oracle_typed_wasm_and_logit_helper(self) -> None:
         with MaskOracle(mode="typed_wasm", num_params=2, max_body_tokens=16) as oracle:
             q0 = oracle.query([])

@@ -104,8 +104,13 @@ impl ManifoldEngine {
         });
         let flow_path =
             resolve_model_file(None, "MANIFOLD_FLOW", "models/latent_flow_v1.safetensors");
+        // Strict promotion gate (`benchmarks/results/recap_v5_results.json`):
+        // `value_expert_v2` (0.8659 ROC-AUC / 0.5886 Spearman) strictly beats `v1` (0.7906 / 0.5537).
         let value_path =
-            resolve_model_file(None, "MANIFOLD_VALUE", "models/value_expert_v1.safetensors");
+            resolve_model_file(None, "MANIFOLD_VALUE", "models/value_expert_v2.safetensors")
+                .or_else(|| {
+                    resolve_model_file(None, "MANIFOLD_VALUE", "models/value_expert_v1.safetensors")
+                });
         Self {
             weights_path,
             encoder_cache: OnceLock::new(),
