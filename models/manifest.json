@@ -20,7 +20,7 @@
       "sha256": "546041fad85d19f0e5c8ac49ae96815c3a2dbdc78f05c0e861f34bb95edcabeb",
       "bytes": 2305705,
       "arch": "latent_program_transformer_v1",
-      "role": "default"
+      "role": "legacy"
     },
     {
       "path": "models/decoder_v4.safetensors",
@@ -35,6 +35,13 @@
       "bytes": 2307837,
       "arch": "latent_program_transformer_v1",
       "role": "experimental"
+    },
+    {
+      "path": "models/decoder_v6_caft.safetensors",
+      "sha256": "1ad900703d2e1d7e0e2c5321cf9083cbd6fc1b52207cbf1bda84337e952ddbec",
+      "bytes": 2446820,
+      "arch": "latent_program_transformer_v1",
+      "role": "default"
     },
     {
       "path": "models/exedec_v1.safetensors",
@@ -72,6 +79,13 @@
       "role": "experimental"
     },
     {
+      "path": "models/spec_encoder_caft_v2.safetensors",
+      "sha256": "f0ee165afeddd06a1f033c3880412ffff92b1c8eb25bdd284e0328b15c803a98",
+      "bytes": 6382572,
+      "arch": "spec_encoder_caft_v1",
+      "role": "default"
+    },
+    {
       "path": "models/spec_encoder_v1.safetensors",
       "sha256": "56854bd7f761d55bf0ceca065dd2aa58be8d54d00079b414c3acc61d5505d04f",
       "bytes": 5588153,
@@ -90,7 +104,14 @@
       "sha256": "5bc018d84436b3f4da95dcc4f9e63abff570e68be1ef5a7d7150ba03ebff5156",
       "bytes": 5588153,
       "arch": "spec_encoder_v2",
-      "role": "default"
+      "role": "legacy"
+    },
+    {
+      "path": "models/typed_decoder_v1.safetensors",
+      "sha256": "83afacdba5a5a6d297502cc3654c3df158ab262bdb73efd55e9abe553d53e168",
+      "bytes": 5112664,
+      "arch": "typed_program_transformer_v1",
+      "role": "experimental"
     },
     {
       "path": "models/value_expert_caft_v1.safetensors",

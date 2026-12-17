@@ -72,6 +72,34 @@ pub fn cem_search(
     smc_particles: usize,
     seed: u64,
 ) -> anyhow::Result<CemSearchResult> {
+    cem_search_with_parts(
+        decoder,
+        &[],
+        num_params,
+        cases,
+        init_mu,
+        init_sigma,
+        pop_size,
+        max_iters,
+        smc_particles,
+        seed,
+    )
+}
+
+/// Pure-Rust parallel CEM + SMC latent search with optional CAFT multi-part I/O prefix.
+#[allow(clippy::too_many_arguments)]
+pub fn cem_search_with_parts(
+    decoder: &SafetensorsLatentDecoder,
+    parts: &[&[f32]],
+    num_params: usize,
+    cases: &[CasePair],
+    init_mu: Option<&[f32]>,
+    init_sigma: f32,
+    pop_size: usize,
+    max_iters: usize,
+    smc_particles: usize,
+    seed: u64,
+) -> anyhow::Result<CemSearchResult> {
     let pop_n = pop_size.max(8);
     let elite_k = (pop_n / 5).max(3).min(pop_n);
     let mut mu = init_mu.map_or_else(|| vec![0.0f32; EMBEDDING_DIM], <[f32]>::to_vec);
@@ -84,7 +112,8 @@ pub fn cem_search(
     let mut evals = 0usize;
 
     if smc_particles > 0 {
-        if let Ok(particles) = decoder.decode_tokens_smc(&mu, num_params, smc_particles, 1.0, seed)
+        if let Ok(particles) =
+            decoder.decode_tokens_smc_with_parts(&mu, parts, num_params, smc_particles, 1.0, seed)
         {
             for (toks, _) in particles {
                 if seen.insert(toks.clone()) {
@@ -136,7 +165,7 @@ pub fn cem_search(
                 handles.push(scope.spawn(move || {
                     let mut local = Vec::with_capacity(chunk.len());
                     for z in chunk {
-                        let toks = decoder.decode_tokens_with_params(z, num_params)?;
+                        let toks = decoder.decode_tokens_with_parts(z, parts, num_params)?;
                         let sc = score_pure_tokens(&toks, num_params, cases);
                         local.push((toks, sc));
                     }
@@ -369,11 +398,18 @@ impl ManifoldEngine {
                 }
             }
 
+            let part_slices: Vec<&[f32]> = z_enc_with_parts
+                .as_ref()
+                .map(|e| e.parts.iter().map(Vec::as_slice).collect())
+                .unwrap_or_default();
+
             let mut solved_via_link = solved_via_candidate;
             if !solved_via_link {
                 if let Some((ref sym_table, ref host_reg)) = link_ctx {
                     let pure_1shot = round_init.as_deref().and_then(|mu| {
-                        let toks = decoder.decode_tokens_with_params(mu, num_params).ok()?;
+                        let toks = decoder
+                            .decode_tokens_with_parts(mu, &part_slices, num_params)
+                            .ok()?;
                         let sc = score_pure_tokens(&toks, num_params, &cases);
                         (sc.0 >= 1.0).then_some(toks)
                     });
@@ -446,9 +482,11 @@ impl ManifoldEngine {
                             critic.rank_latents_with_parts(&props, &enc_out.z_whole, &enc_out.parts)
                         {
                             for &(p_idx, _) in ranked.iter().take(4) {
-                                if let Ok(toks) =
-                                    decoder.decode_tokens_with_params(&props[p_idx], num_params)
-                                {
+                                if let Ok(toks) = decoder.decode_tokens_with_parts(
+                                    &props[p_idx],
+                                    &part_slices,
+                                    num_params,
+                                ) {
                                     total_evals += 1;
                                     let sc = score_pure_tokens(&toks, num_params, &cases);
                                     if sc.0 >= 1.0 {
@@ -481,8 +519,9 @@ impl ManifoldEngine {
                     }
                 }
                 if !solved_cases {
-                    let cem_out = cem_search(
+                    let cem_out = cem_search_with_parts(
                         decoder,
+                        &part_slices,
                         num_params,
                         &cases,
                         round_init.as_deref(),

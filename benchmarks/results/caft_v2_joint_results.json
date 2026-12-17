@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "train_examples": 56804,
+  "eval_examples": 500,
+  "epochs": 14,
+  "final_train_loss": 1.2306,
+  "elapsed_sec": 200.18,
+  "baseline_v080_default": {
+    "n": 500,
+    "greedy_solved": 118,
+    "greedy_rate": 0.236,
+    "smc_solved": 230,
+    "smc_rate": 0.46,
+    "elapsed_sec": 2.19
+  },
+  "joint_caft_v2": {
+    "n": 500,
+    "greedy_solved": 136,
+    "greedy_rate": 0.272,
+    "smc_solved": 265,
+    "smc_rate": 0.53,
+    "elapsed_sec": 2.18
+  },
+  "promoted_to_default": true,
+  "models": {
+    "spec_encoder": "models/spec_encoder_caft_v2.safetensors",
+    "decoder": "models/decoder_v6_caft.safetensors"
+  }
+}

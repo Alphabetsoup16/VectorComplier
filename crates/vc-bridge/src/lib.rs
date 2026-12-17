@@ -12,6 +12,7 @@ pub mod flow;
 pub mod prng;
 pub mod safetensors;
 pub mod transformer;
+pub mod typed_decoder;
 pub mod value;
 
 pub use decoder::{GoldenLatentDecoder, LatentDecoder, StubLatentDecoder, EMBEDDING_DIM};
@@ -20,6 +21,10 @@ pub use flow::{FlowConfig, SafetensorsLatentFlow};
 pub use prng::SplitMix64;
 pub use safetensors::SafeTensors;
 pub use transformer::{SafetensorsLatentDecoder, TransformerConfig};
+pub use typed_decoder::{
+    typed_token_id_by_name, TypedLatentDecoder, TypedTransformerConfig, TYPED_BOS_ID, TYPED_PAD_ID,
+    TYPED_VOCAB_NAMES, TYPED_VOCAB_SIZE,
+};
 pub use value::{
     PartGroundingReport, SafetensorsValueExpert, ValueExpertConfig, VALUE_BINS, VALUE_BIN_WEIGHTS,
 };

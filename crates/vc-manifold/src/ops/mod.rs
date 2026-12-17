@@ -76,18 +76,29 @@ pub struct ManifoldEngine {
 impl ManifoldEngine {
     #[allow(clippy::needless_pass_by_value)]
     pub fn new(cfg: ManifoldConfig) -> Self {
+        // Strict promotion gate (`benchmarks/results/caft_v2_joint_results.json`):
+        // Joint multi-part `spec_encoder_caft_v2` + `decoder_v6_caft` (`27.2%` greedy / `53.0%` SMC)
+        // strictly beats `spec_encoder_v3` + `decoder_v3` (`23.6%` greedy / `46.0%` SMC).
         let weights_path = resolve_model_file(
             cfg.weights_path.as_deref(),
             "MANIFOLD_WEIGHTS",
-            "models/decoder_v3.safetensors",
+            "models/decoder_v6_caft.safetensors",
         )
+        .or_else(|| resolve_model_file(None, "MANIFOLD_WEIGHTS", "models/decoder_v3.safetensors"))
         .or_else(|| resolve_model_file(None, "MANIFOLD_WEIGHTS", "models/decoder_v2.safetensors"))
         .or_else(|| resolve_model_file(None, "MANIFOLD_WEIGHTS", "models/decoder_v1.safetensors"));
         let encoder_path = resolve_model_file(
             cfg.encoder_path.as_deref(),
             "MANIFOLD_ENCODER",
-            "models/spec_encoder_v3.safetensors",
+            "models/spec_encoder_caft_v2.safetensors",
         )
+        .or_else(|| {
+            resolve_model_file(
+                None,
+                "MANIFOLD_ENCODER",
+                "models/spec_encoder_v3.safetensors",
+            )
+        })
         .or_else(|| {
             resolve_model_file(
                 None,

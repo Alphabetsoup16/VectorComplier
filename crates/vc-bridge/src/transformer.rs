@@ -26,6 +26,7 @@ pub struct TransformerConfig {
     pub n_layers: usize,
     pub d_ff: usize,
     pub max_params: usize,
+    pub max_part_tokens: usize,
 }
 
 impl TransformerConfig {
@@ -47,6 +48,16 @@ impl TransformerConfig {
                 .with_context(|| format!("invalid integer in metadata `{key}`: `{raw}`"))
         };
 
+        let max_part_tokens = meta
+            .get("max_part_tokens")
+            .map(|raw| {
+                raw.parse::<usize>().with_context(|| {
+                    format!("invalid integer in metadata `max_part_tokens`: `{raw}`")
+                })
+            })
+            .transpose()?
+            .unwrap_or(0);
+
         let cfg = Self {
             z_dim: parse_usize("z_dim")?,
             vocab_size: parse_usize("vocab_size")?,
@@ -56,6 +67,7 @@ impl TransformerConfig {
             n_layers: parse_usize("n_layers")?,
             d_ff: parse_usize("d_ff")?,
             max_params: parse_usize("max_params")?,
+            max_part_tokens,
         };
 
         ensure!(
@@ -197,7 +209,7 @@ impl LayerNorm {
 
 /// Contiguous preallocated KV cache across `[layer][seq_pos][d_model]`.
 #[derive(Clone)]
-struct FlatKvCache {
+pub(crate) struct FlatKvCache {
     k: Vec<f32>,
     v: Vec<f32>,
     lens: Vec<usize>,
@@ -206,7 +218,7 @@ struct FlatKvCache {
 }
 
 impl FlatKvCache {
-    fn new(n_layers: usize, max_steps: usize, d_model: usize) -> Self {
+    pub(crate) fn new(n_layers: usize, max_steps: usize, d_model: usize) -> Self {
         let total = n_layers * max_steps * d_model;
         Self {
             k: vec![0.0f32; total],
@@ -217,7 +229,7 @@ impl FlatKvCache {
         }
     }
 
-    fn push_and_slices(&mut self, layer: usize, k_src: &[f32], v_src: &[f32]) -> usize {
+    pub(crate) fn push_and_slices(&mut self, layer: usize, k_src: &[f32], v_src: &[f32]) -> usize {
         let t = self.lens[layer];
         debug_assert!(t < self.max_steps);
         let base = (layer * self.max_steps + t) * self.d_model;
@@ -227,69 +239,87 @@ impl FlatKvCache {
         t + 1
     }
 
-    fn layer_k(&self, layer: usize, t_len: usize) -> &[f32] {
+    pub(crate) fn layer_k(&self, layer: usize, t_len: usize) -> &[f32] {
         let start = layer * self.max_steps * self.d_model;
         &self.k[start..start + t_len * self.d_model]
     }
 
-    fn layer_v(&self, layer: usize, t_len: usize) -> &[f32] {
+    pub(crate) fn layer_v(&self, layer: usize, t_len: usize) -> &[f32] {
         let start = layer * self.max_steps * self.d_model;
         &self.v[start..start + t_len * self.d_model]
     }
 }
 
 /// Preallocated activation workspace reused across all token decode steps.
-struct StepScratch {
-    x: Vec<f32>,
-    h1: Vec<f32>,
-    qkv: Vec<f32>,
-    attn_cat: Vec<f32>,
-    scores: Vec<f32>,
-    proj: Vec<f32>,
-    h2: Vec<f32>,
-    hidden: Vec<f32>,
-    logits: Vec<f32>,
-    model_lp: Vec<f32>,
+pub(crate) struct StepScratch {
+    pub(crate) x: Vec<f32>,
+    pub(crate) h1: Vec<f32>,
+    pub(crate) qkv: Vec<f32>,
+    pub(crate) attn_cat: Vec<f32>,
+    pub(crate) scores: Vec<f32>,
+    pub(crate) proj: Vec<f32>,
+    pub(crate) h2: Vec<f32>,
+    pub(crate) hidden: Vec<f32>,
+    pub(crate) logits: Vec<f32>,
+    pub(crate) model_lp: Vec<f32>,
 }
 
 impl StepScratch {
-    fn new(cfg: &TransformerConfig, max_steps: usize) -> Self {
+    pub(crate) fn new_with_dims(
+        d_model: usize,
+        d_ff: usize,
+        vocab_size: usize,
+        max_steps: usize,
+    ) -> Self {
         Self {
-            x: vec![0.0f32; cfg.d_model],
-            h1: vec![0.0f32; cfg.d_model],
-            qkv: vec![0.0f32; cfg.d_model * 3],
-            attn_cat: vec![0.0f32; cfg.d_model],
+            x: vec![0.0f32; d_model],
+            h1: vec![0.0f32; d_model],
+            qkv: vec![0.0f32; d_model * 3],
+            attn_cat: vec![0.0f32; d_model],
             scores: Vec::with_capacity(max_steps),
-            proj: vec![0.0f32; cfg.d_model],
-            h2: vec![0.0f32; cfg.d_model],
-            hidden: vec![0.0f32; cfg.d_ff],
-            logits: vec![0.0f32; cfg.vocab_size],
-            model_lp: vec![0.0f32; cfg.vocab_size],
+            proj: vec![0.0f32; d_model],
+            h2: vec![0.0f32; d_model],
+            hidden: vec![0.0f32; d_ff],
+            logits: vec![0.0f32; vocab_size],
+            model_lp: vec![0.0f32; vocab_size],
         }
+    }
+
+    fn new(cfg: &TransformerConfig, max_steps: usize) -> Self {
+        Self::new_with_dims(cfg.d_model, cfg.d_ff, cfg.vocab_size, max_steps)
     }
 }
 
 #[derive(Clone, Debug)]
-struct TransformerBlock {
-    ln1: LayerNorm,
-    qkv: Linear,
-    out_proj: Linear,
-    ln2: LayerNorm,
-    fc1: Linear,
-    fc2: Linear,
+pub(crate) struct TransformerBlock {
+    pub(crate) ln1: LayerNorm,
+    pub(crate) qkv: Linear,
+    pub(crate) out_proj: Linear,
+    pub(crate) ln2: LayerNorm,
+    pub(crate) fc1: Linear,
+    pub(crate) fc2: Linear,
 }
 
 impl TransformerBlock {
-    fn load(st: &SafeTensors, idx: usize, cfg: &TransformerConfig) -> Result<Self> {
+    pub(crate) fn load_block(
+        st: &SafeTensors,
+        idx: usize,
+        d_model: usize,
+        d_ff: usize,
+    ) -> Result<Self> {
         let p = format!("blocks.{idx}");
         Ok(Self {
-            ln1: LayerNorm::load(st, &format!("{p}.ln1"), cfg.d_model)?,
-            qkv: Linear::load(st, &format!("{p}.qkv"), 3 * cfg.d_model, cfg.d_model)?,
-            out_proj: Linear::load(st, &format!("{p}.out_proj"), cfg.d_model, cfg.d_model)?,
-            ln2: LayerNorm::load(st, &format!("{p}.ln2"), cfg.d_model)?,
-            fc1: Linear::load(st, &format!("{p}.fc1"), cfg.d_ff, cfg.d_model)?,
-            fc2: Linear::load(st, &format!("{p}.fc2"), cfg.d_model, cfg.d_ff)?,
+            ln1: LayerNorm::load(st, &format!("{p}.ln1"), d_model)?,
+            qkv: Linear::load(st, &format!("{p}.qkv"), 3 * d_model, d_model)?,
+            out_proj: Linear::load(st, &format!("{p}.out_proj"), d_model, d_model)?,
+            ln2: LayerNorm::load(st, &format!("{p}.ln2"), d_model)?,
+            fc1: Linear::load(st, &format!("{p}.fc1"), d_ff, d_model)?,
+            fc2: Linear::load(st, &format!("{p}.fc2"), d_model, d_ff)?,
         })
+    }
+
+    fn load(st: &SafeTensors, idx: usize, cfg: &TransformerConfig) -> Result<Self> {
+        Self::load_block(st, idx, cfg.d_model, cfg.d_ff)
     }
 }
 
@@ -305,14 +335,100 @@ pub(crate) fn gelu_tanh(x: f32) -> f32 {
 pub struct SafetensorsLatentDecoder {
     cfg: TransformerConfig,
     z_proj: Linear,
+    part_proj: Option<Linear>,
+    part_ln: Option<LayerNorm>,
     param_emb: Vec<f32>, // [(max_params + 1) * d_model]
     z_ln: LayerNorm,
     tok_emb: Vec<f32>, // [vocab_size * d_model]
-    pos_emb: Vec<f32>, // [(max_seq_len + 1) * d_model]
+    pos_emb: Vec<f32>, // [(max_seq_len + 1 + max_part_tokens) * d_model]
     blocks: Vec<TransformerBlock>,
     ln_f: LayerNorm,
     lm_head: Linear,
     adv_embed: Option<Vec<f32>>, // optional [2 * z_dim] advantage conditioning
+}
+
+/// Run one zero-allocation incremental KV-cached causal transformer step into `scratch.logits`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn transformer_step_logits_into(
+    blocks: &[TransformerBlock],
+    ln_f: &LayerNorm,
+    lm_head: &Linear,
+    d_model: usize,
+    n_heads: usize,
+    scratch: &mut StepScratch,
+    kv: &mut FlatKvCache,
+) {
+    let d = d_model;
+    let h = n_heads;
+    let hd = d / h;
+    let scale = 1.0 / (hd as f32).sqrt();
+
+    for (layer_idx, block) in blocks.iter().enumerate() {
+        block.ln1.forward_into(&scratch.x, &mut scratch.h1);
+        block.qkv.forward_into(&scratch.h1, &mut scratch.qkv);
+        let q = &scratch.qkv[0..d];
+        let k = &scratch.qkv[d..2 * d];
+        let v = &scratch.qkv[2 * d..3 * d];
+
+        let t_len = kv.push_and_slices(layer_idx, k, v);
+        let k_all = kv.layer_k(layer_idx, t_len);
+        let v_all = kv.layer_v(layer_idx, t_len);
+        scratch.attn_cat.fill(0.0);
+
+        for head in 0..h {
+            let off = head * hd;
+            let q_h = &q[off..off + hd];
+            scratch.scores.clear();
+            let mut max_score = f32::NEG_INFINITY;
+            for kt in k_all.chunks_exact(d) {
+                let k_h = &kt[off..off + hd];
+                let mut dot = 0.0f32;
+                for j in 0..hd {
+                    dot += q_h[j] * k_h[j];
+                }
+                let s = dot * scale;
+                if s > max_score {
+                    max_score = s;
+                }
+                scratch.scores.push(s);
+            }
+
+            let mut exp_sum = 0.0f32;
+            for s in &mut scratch.scores {
+                let e = (*s - max_score).exp();
+                *s = e;
+                exp_sum += e;
+            }
+            let inv_sum = 1.0 / exp_sum;
+            for (&w, vt) in scratch.scores.iter().zip(v_all.chunks_exact(d)) {
+                let p = w * inv_sum;
+                let v_h = &vt[off..off + hd];
+                for j in 0..hd {
+                    scratch.attn_cat[off + j] += p * v_h[j];
+                }
+            }
+        }
+
+        block
+            .out_proj
+            .forward_into(&scratch.attn_cat, &mut scratch.proj);
+        for (xi, &ai) in scratch.x.iter_mut().zip(scratch.proj.iter()) {
+            *xi += ai;
+        }
+
+        block.ln2.forward_into(&scratch.x, &mut scratch.h2);
+        block.fc1.forward_into(&scratch.h2, &mut scratch.hidden);
+        for val in &mut scratch.hidden {
+            *val = gelu_tanh(*val);
+        }
+        block.fc2.forward_into(&scratch.hidden, &mut scratch.proj);
+        for (xi, &mi) in scratch.x.iter_mut().zip(scratch.proj.iter()) {
+            *xi += mi;
+        }
+    }
+
+    ln_f.forward_into(&scratch.x, &mut scratch.h1);
+    lm_head.forward_into(&scratch.h1, &mut scratch.logits);
 }
 
 impl SafetensorsLatentDecoder {
@@ -336,7 +452,23 @@ impl SafetensorsLatentDecoder {
         let param_emb = st.tensor_f32("param_emb.weight", &[cfg.max_params + 1, d])?;
         let z_ln = LayerNorm::load(st, "z_ln", d)?;
         let tok_emb = st.tensor_f32("tok_emb.weight", &[cfg.vocab_size, d])?;
-        let pos_emb = st.tensor_f32("pos_emb.weight", &[cfg.max_seq_len + 1, d])?;
+        let pos_emb = st.tensor_f32(
+            "pos_emb.weight",
+            &[cfg.max_seq_len + 1 + cfg.max_part_tokens, d],
+        )?;
+
+        let (part_proj, part_ln) = if st.contains("part_proj.weight") {
+            ensure!(
+                cfg.max_part_tokens > 0,
+                "part_proj.weight present but `max_part_tokens` metadata is missing or zero"
+            );
+            (
+                Some(Linear::load(st, "part_proj", d, cfg.z_dim)?),
+                Some(LayerNorm::load(st, "part_ln", d)?),
+            )
+        } else {
+            (None, None)
+        };
 
         let mut blocks = Vec::with_capacity(cfg.n_layers);
         for i in 0..cfg.n_layers {
@@ -354,6 +486,8 @@ impl SafetensorsLatentDecoder {
         Ok(Self {
             cfg,
             z_proj,
+            part_proj,
+            part_ln,
             param_emb,
             z_ln,
             tok_emb,
@@ -363,6 +497,10 @@ impl SafetensorsLatentDecoder {
             lm_head,
             adv_embed,
         })
+    }
+
+    pub fn has_part_prefix(&self) -> bool {
+        self.part_proj.is_some() && self.part_ln.is_some()
     }
 
     pub fn has_advantage_conditioning(&self) -> bool {
@@ -414,88 +552,133 @@ impl SafetensorsLatentDecoder {
 
     /// Run one zero-allocation incremental KV-cached transformer step into `scratch.logits`.
     fn step_logits_into(&self, scratch: &mut StepScratch, kv: &mut FlatKvCache) {
-        let d = self.cfg.d_model;
-        let h = self.cfg.n_heads;
-        let hd = d / h;
-        let scale = 1.0 / (hd as f32).sqrt();
+        transformer_step_logits_into(
+            &self.blocks,
+            &self.ln_f,
+            &self.lm_head,
+            self.cfg.d_model,
+            self.cfg.n_heads,
+            scratch,
+            kv,
+        );
+    }
 
-        for (layer_idx, block) in self.blocks.iter().enumerate() {
-            block.ln1.forward_into(&scratch.x, &mut scratch.h1);
-            block.qkv.forward_into(&scratch.h1, &mut scratch.qkv);
-            let q = &scratch.qkv[0..d];
-            let k = &scratch.qkv[d..2 * d];
-            let v = &scratch.qkv[2 * d..3 * d];
+    fn fill_part_prefix_embedding(
+        &self,
+        part: &[f32],
+        pos: usize,
+        scratch: &mut StepScratch,
+    ) -> Result<()> {
+        let proj = self.part_proj.as_ref().context("missing part_proj")?;
+        let ln = self.part_ln.as_ref().context("missing part_ln")?;
+        ensure!(
+            part.len() == self.cfg.z_dim,
+            "part embedding len ({}) != z_dim ({})",
+            part.len(),
+            self.cfg.z_dim
+        );
+        proj.forward_into(part, &mut scratch.proj);
+        ln.forward_into(&scratch.proj, &mut scratch.x);
+        let pe = self.embedding_row(&self.pos_emb, pos);
+        for (dst, &p) in scratch.x.iter_mut().zip(pe.iter()) {
+            *dst += p;
+        }
+        Ok(())
+    }
 
-            let t_len = kv.push_and_slices(layer_idx, k, v);
-            let k_all = kv.layer_k(layer_idx, t_len);
-            let v_all = kv.layer_v(layer_idx, t_len);
-            scratch.attn_cat.fill(0.0);
+    fn prime_prefix_into_kv(
+        &self,
+        z: &[f32],
+        parts: &[&[f32]],
+        num_params: usize,
+        high_advantage: bool,
+        scratch: &mut StepScratch,
+        kv: &mut FlatKvCache,
+    ) -> Result<()> {
+        let z_eff = self.apply_advantage(z, high_advantage);
+        self.fill_z_prefix_embedding(&z_eff, num_params, scratch);
+        self.step_logits_into(scratch, kv);
 
-            for head in 0..h {
-                let off = head * hd;
-                let q_h = &q[off..off + hd];
-                scratch.scores.clear();
-                let mut max_score = f32::NEG_INFINITY;
-                for kt in k_all.chunks_exact(d) {
-                    let k_h = &kt[off..off + hd];
-                    let mut dot = 0.0f32;
-                    for j in 0..hd {
-                        dot += q_h[j] * k_h[j];
-                    }
-                    let s = dot * scale;
-                    if s > max_score {
-                        max_score = s;
-                    }
-                    scratch.scores.push(s);
-                }
-
-                let mut exp_sum = 0.0f32;
-                for s in &mut scratch.scores {
-                    let e = (*s - max_score).exp();
-                    *s = e;
-                    exp_sum += e;
-                }
-                let inv_sum = 1.0 / exp_sum;
-                for (&w, vt) in scratch.scores.iter().zip(v_all.chunks_exact(d)) {
-                    let p = w * inv_sum;
-                    let v_h = &vt[off..off + hd];
-                    for j in 0..hd {
-                        scratch.attn_cat[off + j] += p * v_h[j];
-                    }
-                }
-            }
-
-            block
-                .out_proj
-                .forward_into(&scratch.attn_cat, &mut scratch.proj);
-            for (xi, &ai) in scratch.x.iter_mut().zip(scratch.proj.iter()) {
-                *xi += ai;
-            }
-
-            block.ln2.forward_into(&scratch.x, &mut scratch.h2);
-            block.fc1.forward_into(&scratch.h2, &mut scratch.hidden);
-            for val in &mut scratch.hidden {
-                *val = gelu_tanh(*val);
-            }
-            block.fc2.forward_into(&scratch.hidden, &mut scratch.proj);
-            for (xi, &mi) in scratch.x.iter_mut().zip(scratch.proj.iter()) {
-                *xi += mi;
+        if self.has_part_prefix() {
+            let p_count = parts.len().min(self.cfg.max_part_tokens);
+            for (idx, part) in parts.iter().take(p_count).enumerate() {
+                self.fill_part_prefix_embedding(part, 1 + idx, scratch)?;
+                self.step_logits_into(scratch, kv);
             }
         }
+        Ok(())
+    }
 
-        self.ln_f.forward_into(&scratch.x, &mut scratch.h1);
-        self.lm_head.forward_into(&scratch.h1, &mut scratch.logits);
+    /// Return raw logits for the first body step (`<bos>`) after priming `z` (+ optional `parts`).
+    pub fn first_step_logits_with_parts(
+        &self,
+        z: &[f32],
+        parts: &[&[f32]],
+        num_params: usize,
+    ) -> Result<Vec<f32>> {
+        ensure!(
+            z.len() == self.cfg.z_dim,
+            "expected z.len() == {}, got {}",
+            self.cfg.z_dim,
+            z.len()
+        );
+        ensure!(
+            num_params <= self.cfg.max_params,
+            "num_params ({num_params}) exceeds model max_params ({})",
+            self.cfg.max_params
+        );
+        let p_count = if self.has_part_prefix() {
+            parts.len().min(self.cfg.max_part_tokens)
+        } else {
+            0
+        };
+        let max_steps = self.cfg.max_seq_len + 1 + p_count;
+        let mut scratch = StepScratch::new(&self.cfg, max_steps);
+        let mut kv = FlatKvCache::new(self.cfg.n_layers, max_steps, self.cfg.d_model);
+        self.prime_prefix_into_kv(
+            z,
+            parts,
+            num_params,
+            self.adv_embed.is_some(),
+            &mut scratch,
+            &mut kv,
+        )?;
+        let pos0 = 1 + self.cfg.max_part_tokens;
+        self.fill_token_embedding(BOS_ID, pos0, &mut scratch.x);
+        self.step_logits_into(&mut scratch, &mut kv);
+        Ok(scratch.logits)
     }
 
     /// Greedily decode a latent vector `z` into discrete body token IDs under [`StackMaskState`].
     pub fn decode_tokens_with_params(&self, z: &[f32], num_params: usize) -> Result<Vec<usize>> {
-        self.decode_tokens_with_advantage(z, num_params, self.adv_embed.is_some())
+        self.decode_tokens_with_advantage_and_parts(z, &[], num_params, self.adv_embed.is_some())
+    }
+
+    /// Greedily decode `(z, parts)` into discrete body token IDs under [`StackMaskState`].
+    pub fn decode_tokens_with_parts(
+        &self,
+        z: &[f32],
+        parts: &[&[f32]],
+        num_params: usize,
+    ) -> Result<Vec<usize>> {
+        self.decode_tokens_with_advantage_and_parts(z, parts, num_params, self.adv_embed.is_some())
     }
 
     /// Greedily decode `z` with explicit low (`false`) or high (`true`) advantage conditioning.
     pub fn decode_tokens_with_advantage(
         &self,
         z: &[f32],
+        num_params: usize,
+        high_advantage: bool,
+    ) -> Result<Vec<usize>> {
+        self.decode_tokens_with_advantage_and_parts(z, &[], num_params, high_advantage)
+    }
+
+    /// Greedily decode `(z, parts)` with explicit advantage flag.
+    pub fn decode_tokens_with_advantage_and_parts(
+        &self,
+        z: &[f32],
+        parts: &[&[f32]],
         num_params: usize,
         high_advantage: bool,
     ) -> Result<Vec<usize>> {
@@ -515,22 +698,25 @@ impl SafetensorsLatentDecoder {
             self.cfg.max_params
         );
 
-        let max_steps = self.cfg.max_seq_len + 1;
+        let p_count = if self.has_part_prefix() {
+            parts.len().min(self.cfg.max_part_tokens)
+        } else {
+            0
+        };
+        let max_steps = self.cfg.max_seq_len + 1 + p_count;
         let mut scratch = StepScratch::new(&self.cfg, max_steps);
         let mut kv = FlatKvCache::new(self.cfg.n_layers, max_steps, self.cfg.d_model);
 
-        let z_eff = self.apply_advantage(z, high_advantage);
-        // Position 0: latent condition token (updates KV cache only).
-        self.fill_z_prefix_embedding(&z_eff, num_params, &mut scratch);
-        self.step_logits_into(&mut scratch, &mut kv);
+        self.prime_prefix_into_kv(z, parts, num_params, high_advantage, &mut scratch, &mut kv)?;
 
         let mut mask_state = StackMaskState::new(num_params, self.cfg.max_seq_len)
             .context("initialize StackMaskState")?;
         let mut prev_tok = BOS_ID;
         let mut body_tokens = Vec::with_capacity(self.cfg.max_seq_len);
+        let tok_pos_base = 1 + self.cfg.max_part_tokens;
 
         for step in 0..self.cfg.max_seq_len {
-            let pos = step + 1;
+            let pos = tok_pos_base + step;
             self.fill_token_embedding(prev_tok, pos, &mut scratch.x);
             self.step_logits_into(&mut scratch, &mut kv);
             let mask = mask_state.valid_mask();
@@ -561,16 +747,28 @@ impl SafetensorsLatentDecoder {
         Ok(body_tokens)
     }
 
-    /// Sequential Monte Carlo (SMC) particle decoding under [`StackMaskState`].
+    pub fn decode_tokens_smc(
+        &self,
+        z: &[f32],
+        num_params: usize,
+        num_particles: usize,
+        temperature: f32,
+        seed: u64,
+    ) -> Result<Vec<(Vec<usize>, f32)>> {
+        self.decode_tokens_smc_with_parts(z, &[], num_params, num_particles, temperature, seed)
+    }
+
+    /// Sequential Monte Carlo (SMC) particle decoding under [`StackMaskState`] with optional part prefix.
     ///
     /// Maintains `num_particles` trajectories with KV caches, reweighting by the exact
     /// unmasked vs. proposal log-probability ratio `log p_model(tok) - log q_temp(tok)`
     /// (reducing to `log Z_t` when `temperature == 1.0`) and systematically resampling
     /// whenever `ESS < num_particles / 2`. Returns deduplicated `(tokens, weight)` pairs
     /// sorted by posterior weight descending.
-    pub fn decode_tokens_smc(
+    pub fn decode_tokens_smc_with_parts(
         &self,
         z: &[f32],
+        parts: &[&[f32]],
         num_params: usize,
         num_particles: usize,
         temperature: f32,
@@ -605,13 +803,23 @@ impl SafetensorsLatentDecoder {
 
         let n = num_particles.max(1);
         let temp = temperature.max(1e-3);
-        let max_steps = self.cfg.max_seq_len + 1;
+        let p_count = if self.has_part_prefix() {
+            parts.len().min(self.cfg.max_part_tokens)
+        } else {
+            0
+        };
+        let max_steps = self.cfg.max_seq_len + 1 + p_count;
         let mut scratch = StepScratch::new(&self.cfg, max_steps);
         let mut base_kv = FlatKvCache::new(self.cfg.n_layers, max_steps, self.cfg.d_model);
 
-        let z_eff = self.apply_advantage(z, self.adv_embed.is_some());
-        self.fill_z_prefix_embedding(&z_eff, num_params, &mut scratch);
-        self.step_logits_into(&mut scratch, &mut base_kv);
+        self.prime_prefix_into_kv(
+            z,
+            parts,
+            num_params,
+            self.adv_embed.is_some(),
+            &mut scratch,
+            &mut base_kv,
+        )?;
 
         let base_mask = StackMaskState::new(num_params, self.cfg.max_seq_len)
             .context("initialize StackMaskState")?;
@@ -627,12 +835,13 @@ impl SafetensorsLatentDecoder {
         ];
 
         let mut rng = SplitMix64::from_seed(seed, 0x9E37_79B9_7F4A_7C15);
+        let tok_pos_base = 1 + self.cfg.max_part_tokens;
 
         for step in 0..self.cfg.max_seq_len {
             if particles.iter().all(|p| p.mask_state.is_finished()) {
                 break;
             }
-            let pos = step + 1;
+            let pos = tok_pos_base + step;
 
             for p in &mut particles {
                 if p.mask_state.is_finished() {
@@ -729,9 +938,46 @@ impl SafetensorsLatentDecoder {
         }
         Ok(modules)
     }
+
+    /// Decode `(z, parts)` into a statically validated [`Module`] via greedy decoding.
+    pub fn decode_z_with_parts(
+        &self,
+        z: &[f32],
+        parts: &[&[f32]],
+        num_params: usize,
+    ) -> Result<Module> {
+        let tokens = self.decode_tokens_with_parts(z, parts, num_params)?;
+        let module = decode_tokens(&tokens, num_params, "run")?;
+        Ok(module)
+    }
+
+    /// SMC particle decoding with optional part prefix returning validated [`Module`]s.
+    pub fn decode_z_smc_with_parts(
+        &self,
+        z: &[f32],
+        parts: &[&[f32]],
+        num_params: usize,
+        num_particles: usize,
+        temperature: f32,
+        seed: u64,
+    ) -> Result<Vec<(Module, f32)>> {
+        let weighted = self.decode_tokens_smc_with_parts(
+            z,
+            parts,
+            num_params,
+            num_particles,
+            temperature,
+            seed,
+        )?;
+        let mut modules = Vec::with_capacity(weighted.len());
+        for (toks, w) in weighted {
+            modules.push((decode_tokens(&toks, num_params, "run")?, w));
+        }
+        Ok(modules)
+    }
 }
 
-fn fill_log_softmax(logits: &[f32], out: &mut [f32]) {
+pub(crate) fn fill_log_softmax(logits: &[f32], out: &mut [f32]) {
     let max_l = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
     let mut sum_exp = 0.0f32;
     for &l in logits {
@@ -962,5 +1208,141 @@ mod tests {
         for (m, _) in mods {
             vc_ir::validate_module(&m).expect("every SMC particle validates");
         }
+    }
+
+    #[test]
+    fn multipart_prefix_decoder_loads_and_decodes_valid_modules() {
+        let d_model = 16usize;
+        let max_seq_len = 12usize;
+        let max_part_tokens = 4usize;
+        let mut meta = BTreeMap::new();
+        meta.insert("arch".into(), EXPECTED_ARCH.into());
+        meta.insert("z_dim".into(), EMBEDDING_DIM.to_string());
+        meta.insert("vocab_size".into(), VOCAB_SIZE.to_string());
+        meta.insert("max_seq_len".into(), max_seq_len.to_string());
+        meta.insert("d_model".into(), d_model.to_string());
+        meta.insert("n_heads".into(), "2".into());
+        meta.insert("n_layers".into(), "1".into());
+        meta.insert("d_ff".into(), "32".into());
+        meta.insert("max_params".into(), MAX_TOKEN_PARAMS.to_string());
+        meta.insert("max_part_tokens".into(), max_part_tokens.to_string());
+
+        let mut tensors: Vec<(String, Vec<usize>, Vec<f32>)> = vec![
+            (
+                "z_proj.weight".into(),
+                vec![d_model, EMBEDDING_DIM],
+                vec![0.02; d_model * EMBEDDING_DIM],
+            ),
+            ("z_proj.bias".into(), vec![d_model], vec![0.0; d_model]),
+            (
+                "part_proj.weight".into(),
+                vec![d_model, EMBEDDING_DIM],
+                vec![0.015; d_model * EMBEDDING_DIM],
+            ),
+            ("part_proj.bias".into(), vec![d_model], vec![0.0; d_model]),
+            ("part_ln.weight".into(), vec![d_model], vec![1.0; d_model]),
+            ("part_ln.bias".into(), vec![d_model], vec![0.0; d_model]),
+            (
+                "param_emb.weight".into(),
+                vec![MAX_TOKEN_PARAMS + 1, d_model],
+                vec![0.01; (MAX_TOKEN_PARAMS + 1) * d_model],
+            ),
+            ("z_ln.weight".into(), vec![d_model], vec![1.0; d_model]),
+            ("z_ln.bias".into(), vec![d_model], vec![0.0; d_model]),
+            (
+                "tok_emb.weight".into(),
+                vec![VOCAB_SIZE, d_model],
+                vec![0.01; VOCAB_SIZE * d_model],
+            ),
+            (
+                "pos_emb.weight".into(),
+                vec![max_seq_len + 1 + max_part_tokens, d_model],
+                vec![0.01; (max_seq_len + 1 + max_part_tokens) * d_model],
+            ),
+            (
+                "blocks.0.ln1.weight".into(),
+                vec![d_model],
+                vec![1.0; d_model],
+            ),
+            (
+                "blocks.0.ln1.bias".into(),
+                vec![d_model],
+                vec![0.0; d_model],
+            ),
+            (
+                "blocks.0.qkv.weight".into(),
+                vec![3 * d_model, d_model],
+                vec![0.01; 3 * d_model * d_model],
+            ),
+            (
+                "blocks.0.qkv.bias".into(),
+                vec![3 * d_model],
+                vec![0.0; 3 * d_model],
+            ),
+            (
+                "blocks.0.out_proj.weight".into(),
+                vec![d_model, d_model],
+                vec![0.01; d_model * d_model],
+            ),
+            (
+                "blocks.0.out_proj.bias".into(),
+                vec![d_model],
+                vec![0.0; d_model],
+            ),
+            (
+                "blocks.0.ln2.weight".into(),
+                vec![d_model],
+                vec![1.0; d_model],
+            ),
+            (
+                "blocks.0.ln2.bias".into(),
+                vec![d_model],
+                vec![0.0; d_model],
+            ),
+            (
+                "blocks.0.fc1.weight".into(),
+                vec![32, d_model],
+                vec![0.01; 32 * d_model],
+            ),
+            ("blocks.0.fc1.bias".into(), vec![32], vec![0.0; 32]),
+            (
+                "blocks.0.fc2.weight".into(),
+                vec![d_model, 32],
+                vec![0.01; d_model * 32],
+            ),
+            (
+                "blocks.0.fc2.bias".into(),
+                vec![d_model],
+                vec![0.0; d_model],
+            ),
+            ("ln_f.weight".into(), vec![d_model], vec![1.0; d_model]),
+            ("ln_f.bias".into(), vec![d_model], vec![0.0; d_model]),
+            (
+                "lm_head.weight".into(),
+                vec![VOCAB_SIZE, d_model],
+                vec![0.01; VOCAB_SIZE * d_model],
+            ),
+            (
+                "lm_head.bias".into(),
+                vec![VOCAB_SIZE],
+                vec![0.0; VOCAB_SIZE],
+            ),
+        ];
+        let refs: Vec<(&str, Vec<usize>, Vec<f32>)> = tensors
+            .drain(..)
+            .map(|(n, s, v)| (Box::leak(n.into_boxed_str()) as &str, s, v))
+            .collect();
+        let bytes = encode_test_safetensors(&meta, &refs);
+        let dec = SafetensorsLatentDecoder::from_bytes(&bytes).unwrap();
+        assert!(dec.has_part_prefix());
+        let z = vec![0.25f32; EMBEDDING_DIM];
+        let p0 = vec![0.1f32; EMBEDDING_DIM];
+        let p1 = vec![-0.1f32; EMBEDDING_DIM];
+        let m = dec.decode_z_with_parts(&z, &[&p0, &p1], 2).unwrap();
+        vc_ir::validate_module(&m).expect("multipart module validates");
+        let smc = dec
+            .decode_z_smc_with_parts(&z, &[&p0], 2, 4, 1.0, 9)
+            .unwrap();
+        assert_ne!(smc.len(), 0);
     }
 }
