@@ -22,13 +22,19 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 
-# Fast PR gate / full preflight
+# Fast PR gate / full preflight / 30-second end-to-end interactive demo
 make preflight-lite
 make preflight
+bash scripts/demo.sh
+
+# Release packaging sync (updates Homebrew SHA-256 digests & installer default version)
+bash scripts/sync-packaging.sh v1.6.0
 
 # JSON Schema validation (requires jq + check-jsonschema)
 ./scripts/validate-schemas.sh
 ```
+
+> **PyPI Publishing Note:** `.github/workflows/publish-pypi.yml` always builds, `twine`-checks, import-tests the Python wheel in an isolated venv, and attaches `sdist`/`wheel` assets on tag releases; OIDC upload to `pypi.org` runs when the repository variable `PYPI_TRUSTED_PUBLISHER_ENABLED` is set to `'true'`.
 
 ---
 

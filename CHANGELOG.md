@@ -2,6 +2,23 @@
 
 All notable changes to VectorCompiler (`manifold` + `vectorc` + `vectorcompiler` Python SDK) are documented in this file.
 
+## [1.7.0] - 2026-12-17
+
+### Added
+- **`18/18` `OSS_Crates_v1` & `OSS_Crates_v2` Offline `#![no_std]` Crypto/Encoding Certifier (`vc-ir`, `vc-smt`, `vc-lower-wasm`, `mlx/bench_oss_crates_v2.py`):**
+  - Added stack-polymorphic `Br` reachability tracking in `vc-ir::validate`, block operand drainage on `Branch(0)` in `vc-smt::eval`, generalized multi-level forward-exit void block lowering in `vc-smt::smtlib`, nested `Return`/`Br`/`BrIf` early-return unwinding in `vc-lower-wasm::lift`, and bit-exact pure-lifter desugarings for `I32Rotl`/`I32Rotr`/`I64Rotl`/`I64Rotr`/`I32Load8S`/`I32Load16U`/`I32Load16S`/`I32Store16`.
+  - **`OSS_Crates_v1` ([`oss_crates_v1_results.json`](benchmarks/results/oss_crates_v1_results.json)):** Reaches **`18/18` (`100.0%`)** certified & formally Z3-proven (`18/18` `DSSEv1` Ed25519 receipts verified, `0` skipped, `0` failed), lifting remaining `libm_ceilf` and `libm_floorf`.
+  - **`OSS_Crates_v2` ([`oss_crates_v2_results.json`](benchmarks/results/oss_crates_v2_results.json)):** Certifies **`28/29`** exports across 9 offline cached crates (`adler2-2.0.1` `2/2`, `base64-0.22.1` `2/2`, `byteorder-1.5.0` `3/3`, `crc32fast-1.5.6` `1/1`, `fnv-1.0.7` `3/3`, `hex-0.4.3` `2/2`, `leb128fmt-0.1.0` `3/3`, `libm-0.2.16` `8/8`, `subtle-2.6.1` `4/4`) with `28/28` Z3 formal proofs, Nanolize 16-probe firewall checks, and verified Ed25519 `DSSEv1` receipts (`sha2-0.10.9::compress256` cleanly fail-closed skipped for exceeding the `4,096`-instr lifter limit; `0` failures).
+- **Enriched Compositional Corpus Generator & Strict Promotion Gate (`crates/vc-cli/src/gen_corpus.rs`):**
+  - Expanded `vectorc gen-corpus --mode typed` with compositional `memory_i32` (`1–3` params, pointer-mask prologue, store-reload-postop, branchless `select`), `typed_f32` (`local_set` piecewise and `|a| op |b|`), and `i32_core` (SWAR/bitmask, 3-arg `select`, Horner-style polynomials), generating `66,534` deduplicated typed programs (`seed=170`).
+  - Under the strict no-regression promotion gate, a candidate CAFT v2 retrain reached `61/80` Full / `52/80` hidden on `TypedBench_v2` and `40/60` on `TypedBench_v1` (below `v1.6.0`'s `64/80` Full / `56/80` hidden and `43/60`), so `v1.6.0` checkpoints were retained untouched.
+- **Qwen4 Layer-0 Latent Adapter (`models/qwen4_latent_adapter_v1.safetensors`, `1.65 MB`) & Live `10/10` `AgentBench v6` (`mlx/train_qwen4_adapter.py`, `mlx/bench_agent_v6.py`, `crates/vc-bridge/tests/qwen4_latent_adapter.rs`):**
+  - Trained standalone `llm_latent_adapter_v1` projecting Qwen4-35B-A3B-NVFP4 Layer-0 `token_embd.weight` (`GGML_TYPE_Q8_0`, mean-pooled 2048-d vectors, recorded in metadata as `source_layer = "0_token_embd"`) into the typed Wasm latent space (`< 1e-3` Rust/MLX CPU parity in `LatentProjector`).
+  - [`qwen4_adapter_v1_results.json`](benchmarks/results/qwen4_adapter_v1_results.json): Achieves `0.6952` cosine / `-30.63%` delta L2 vs random (`scrambled_control: -1.9%`), lifting `PromptLatentBench_v1` zero-shot hidden solved from **`5/40` (`12.5%`, `2/40` exact IR)** with byte-level `nl_latent_bridge_v1` to **`12/40` (`30.0%`, `7/40` exact IR, `40/40` valid Wasm, `0.625` retrieval@1)** alongside `8/10` (`80.0%`) disambiguation.
+  - **Live Qwen4 `AgentBench v6` ([`agent_bench_v6_results.json`](benchmarks/results/agent_bench_v6_results.json)):** `qwen4_plus_manifold` solves **`10/10` (`100.0%`, `9` Z3-proven)** across SWAR bitmasks, `i64` multiply-sub, `f32` affine, linear-memory store-reload-postop, loops, `f32` IR repair, crypto rotate superopt, NL disambiguation, mixed DAGs, and `f32` memory blend vs `raw_qwen4` **`5/10` (`50.0%`, `0` Z3)**.
+- **Packaging Automation, CI Release Fixes, & Interactive Demo (`.github/workflows/publish-pypi.yml`, `scripts/sync-packaging.sh`, `scripts/demo.sh`):**
+  - Verified wheel builds and fresh-venv imports in `publish-pypi.yml`, attached Python `sdist`/`wheel` assets to tag GitHub Releases, gated OIDC PyPI publishing behind `vars.PYPI_TRUSTED_PUBLISHER_ENABLED == 'true'`, added `scripts/sync-packaging.sh` (synced `packaging/homebrew/manifold.rb` to verified `v1.6.0` digests prior to `v1.7.0` tag push), and added end-to-end 30-second `scripts/demo.sh` (`synth -> Z3 -> superopt+Nanolize+DSSE -> verify -> run`).
+
 ## [1.6.0] - 2026-12-17
 
 ### Added

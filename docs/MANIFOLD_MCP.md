@@ -15,7 +15,7 @@ flowchart TB
 
 ## Quick Setup for MCP Clients
 
-First, build the release binary (all 8 hybrid-F16 checkpoints + `root_lts_rerooter_v1.json` in `models/` are auto-discovered relative to CWD or the binary path, or overridden via `MANIFOLD_*` env vars):
+First, build the release binary (all 9 hybrid-F16 checkpoints including `qwen4_latent_adapter_v1` + `root_lts_rerooter_v1.json` in `models/` are auto-discovered relative to CWD or the binary path, or overridden via `MANIFOLD_*` env vars / `adapter_weights`):
 
 ```bash
 cargo build --release --locked -p vc-manifold
@@ -56,10 +56,10 @@ Every MCP tool maps 1:1 to a `manifold <subcommand>` across **7 consolidated too
 | `manifold_link` | `manifold link` | List `std.*` packs, search `.wasm`/`.wit`/`std.*` in $\mathbb{R}^{256}$, index `.vlst.json`, `mine` frequent verified subroutines, or `compose` verified typed DAGs | `idempotent` |
 | `manifold_mask` | `manifold mask` | Query valid next-token stack/type/branch/memory logit masks over `vc-ir` (`i32_core` or `typed_wasm`, including `helpers` / `emit_json_schema` / `prefix_names`) or run persistent `manifold mask-server` | `readOnly`, `idempotent` |
 
-### Key `v1.4.0`–`v1.6.0` Synthesis & Superopt Behavior
+### Key `v1.4.0`–`v1.7.0` Synthesis & Superopt Behavior
 
-- **`manifold_synth` (`manifold synth`):** `prompt`, `hidden_state`, `adapter_weights`, `wss_scale` (`--wss-scale`, `0.0..=0.5`), `root_lts_budget` (`--root-lts-budget`, `0..=1024`), `intact_jump` (`--intact-jump`, default `true`, with Step 2 chained probe + `z_jump1` CEM seed fallback), `budget_ms` (`--budget-ms`, `10..=60000`, returns `"meter"` telemetry with `phase_stop`, `evaluations`, `intact_jump_used`, and `budget_exhausted`), lexical numeric-literal grounding on zero-shot prompts, and CEM-batch behavioral consensus + shortest canonical repair. Duplicate conflicting inputs fail closed.
-- **`manifold_superopt` (`manifold superopt`):** `freeze_firewall` (`--freeze-firewall`, default `true`) runs original-first 16-probe Nanolize behavioral + fuel verification and emits `"firewall"` (`probes_run`, `probes_agreed`, `orig_fuel_total`, `opt_fuel_total`, `fuel_ratio`, `orig_bytes`, `opt_bytes`), alongside expanded Wasm lifting for `I32RemU`, `F32Eq`/`F32Ne`/`F32Le`/`F32Ge`, `F32Copysign`, `I32ReinterpretF32`/`F32ReinterpretI32`, and leaf `GlobalGet/Set(0)` shadow stacks.
+- **`manifold_synth` (`manifold synth`):** `prompt`, `hidden_state`, `adapter_weights` (tested end-to-end with `models/qwen4_latent_adapter_v1.safetensors`, mapping Qwen4 Layer-0 `token_embd` 2048-d vectors in `< 1e-3` Rust/MLX parity), `wss_scale` (`--wss-scale`, `0.0..=0.5`), `root_lts_budget` (`--root-lts-budget`, `0..=1024`), `intact_jump` (`--intact-jump`, default `true`, with Step 2 chained probe + `z_jump1` CEM seed fallback), `budget_ms` (`--budget-ms`, `10..=60000`, returns `"meter"` telemetry with `phase_stop`, `evaluations`, `intact_jump_used`, and `budget_exhausted`), lexical numeric-literal grounding on zero-shot prompts, and CEM-batch behavioral consensus + shortest canonical repair. Duplicate conflicting inputs fail closed.
+- **`manifold_superopt` (`manifold superopt`):** `freeze_firewall` (`--freeze-firewall`, default `true`) runs original-first 16-probe Nanolize behavioral + fuel verification and emits `"firewall"` (`probes_run`, `probes_agreed`, `orig_fuel_total`, `opt_fuel_total`, `fuel_ratio`, `orig_bytes`, `opt_bytes`), alongside expanded Wasm lifting for `I32RemU`, `F32Eq`/`F32Ne`/`F32Le`/`F32Ge`, `F32Copysign`, `I32ReinterpretF32`/`F32ReinterpretI32`, `I32/I64` rotations (`Rotl`/`Rotr`), subword loads/stores (`I32Load8S`/`Load16`/`Store16`), nested `return`/`br` control-frame unwinding, and leaf `GlobalGet/Set(0)` shadow stacks.
 
 ### MCP Resources & Prompts
 

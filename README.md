@@ -106,6 +106,9 @@ Evaluated on **VectorBench v1** (10 tasks spanning arithmetic, bitwise masks, co
   - **`v1.6.0` — `16/18` Certified OSS Crates (`subtle`/`adler2`/`libm`), Chained INTACT + CEM Consensus, Lexical Literal Grounding, & `80.0%` `TypedBench v2` ([`oss_crates_v1_results.json`](benchmarks/results/oss_crates_v1_results.json), [`intact_jump_v160_results.json`](benchmarks/results/intact_jump_v160_results.json), [`typed_bench_v1_v160.json`](benchmarks/results/typed_bench_v1_v160.json), [`typed_bench_v2_v160.json`](benchmarks/results/typed_bench_v2_v160.json), [`prompt_latent_v1_v160.json`](benchmarks/results/prompt_latent_v1_v160.json), [`repair_bench_v1_v160.json`](benchmarks/results/repair_bench_v1_v160.json)):**
     - **Expanded Core Wasm Scalar & Leaf Shadow-Stack Lifting (`vc-ir`, `vc-lower-wasm`, `vc-smt`, `vc-refine`):** Adds `I32RemU`, `F32Eq`, `F32Copysign`, `I32ReinterpretF32`, `F32ReinterpretI32`, bit-exact `F32Ne`/`F32Le`/`F32Ge` desugarings, and leaf mutable `i32` `GlobalGet/Set(0)` shadow-stack frame lifting while keeping `TYPED_VOCAB_SIZE = 85` unchanged; lifts **`OSS_Crates_v1` from `6/18` → `16/18` (`88.9%`)** certified & formally Z3-proven with `16/16` Ed25519 DSSE receipts and `0` failures (`adler2` `2/2`, `crc32fast` `1/1`, `fnv` `3/3`, `subtle` `4/4`, `libm` `6/8`).
     - **Search, Chained INTACT, Consensus, & Suffix/Wrap Repair:** Adds Step 2 chained INTACT probe, CEM-batch 8-probe consensus, lexical numeric-literal grounding (`extract_prompt_literals`), shortest canonical near-miss repair, and `memory_i32`/`f32` suffix/wrap repair mutations — reaching **`64/80` (`80.0%`, `neural: 71.2%`, `hidden: 56/80 = 70.0%`, `14/23` Rust kernels)** on `TypedBench_v2`, **`39/60` (`65.0%`) Fast / `43/60` (`71.7%`) Full** on `TypedBench_v1`, **`5/40` (`12.5%`, `40/40` valid Wasm, `9/10` disambig)** on `PromptLatentBench_v1`, and **`20/20` (`100.0%`, `10.56 ms` median)** on `RepairBench_v1`.
+  - **`v1.7.0` — `18/18` `OSS_Crates_v1`, `28/29` `OSS_Crates_v2`, Qwen4 Layer-0 Adapter (`12/40` Zero-Shot), & `10/10` Live `AgentBench v6` ([`oss_crates_v1_results.json`](benchmarks/results/oss_crates_v1_results.json), [`oss_crates_v2_results.json`](benchmarks/results/oss_crates_v2_results.json), [`qwen4_adapter_v1_results.json`](benchmarks/results/qwen4_adapter_v1_results.json), [`agent_bench_v6_results.json`](benchmarks/results/agent_bench_v6_results.json)):**
+    - **Full `18/18` `OSS_Crates_v1` & Expanded `OSS_Crates_v2`:** Generalized multi-level void block lowering (`vc-smt`), nested `return`/`br` unwinding + bit-exact `rotl`/`rotr`/`load8_s`/`load16`/`store16` lifting (`vc-lower-wasm`) push `OSS_Crates_v1` to **`18/18` (`100.0%`, `0` skipped)** and certify **`28/29`** exports across 9 offline crates (`adler2`, `base64`, `byteorder`, `crc32fast`, `fnv`, `hex`, `leb128fmt`, `libm`, `subtle`, plus clean fail-closed skip on `sha2::compress256` `7110 > 4096`), with `100%` Z3 + Nanolize + DSSE on all certified exports.
+    - **Qwen4 Layer-0 Latent Adapter & Live `AgentBench v6`:** Maps Qwen4 `token_embd.weight` (`Q8_0`, 2048-d Layer-0) directly into typed Wasm latent space (`models/qwen4_latent_adapter_v1.safetensors`, `1.65 MB`, `< 1e-3` Rust parity), lifting `PromptLatentBench_v1` zero-shot solve rate **`5/40 → 12/40` (`30.0%`, `7/40` exact IR)** with scrambled control `-30.63%` vs `-1.9%`; live Splash `qwen4_plus_manifold` reaches **`10/10` (`100.0%`, `9` Z3-proven)** on `AgentBench v6` vs `raw_qwen4` **`5/10` (`50.0%`, `0` Z3)**.
 - **MLX ↔ Pure-Rust parity:** **100% exact** token-for-token agreement across all 6 checked-in latent fixtures (`z_add.json`, `z_mul.json`, `z_const42.json`, `z_max_i32.json`, `z_relu_i32.json`, `z_abs_i32.json`) and `< 1e-3` Set-Transformer encoder parity (`SafetensorsSpecEncoder`).
 
 ---
@@ -120,6 +123,9 @@ curl -fsSL https://raw.githubusercontent.com/Alphabetsoup16/VectorComplier/main/
 
 # Or install via Homebrew tap
 brew install Alphabetsoup16/tap/manifold
+
+# 30-second interactive demo (`synth -> Z3 -> superopt + Nanolize + DSSE -> verify -> Wasmtime run`)
+bash scripts/demo.sh
 
 # Synthesize + Z3-prove + candidate_ir/tokens repair + typed synthesis + superoptimize real rustc .wasm
 manifold synth --io "0->13; 1->20; -2->-1; 10->83" --decompile rust
@@ -202,7 +208,7 @@ mlx/.venv/bin/python mlx/eval_mlx.py
 | Operator CLI | [`crates/vc-cli`](crates/vc-cli/README.md) | `vectorc`: `compile`, `run`, `validate`, `inspect`, `digest`, `check`, `eval`, `bench`, `serve-oracle`, `gen-corpus` |
 | Python SDK & Releases | [`sdk/python/`](sdk/python/README.md) | Pure-Python `vectorcompiler` (`ManifoldClient`, `MaskOracle`, `ensure_manifold_binary`, `apply_mask_to_logits`), `hypothesis` suite & [`Alphabetsoup16/homebrew-tap`](https://github.com/Alphabetsoup16/homebrew-tap) |
 | Apple MLX Stack | [`mlx/`](mlx/) | Shared `vc_mlx/`, `train_v7_caft_joint`, `train_typed_v2`, `bench_adversarial_v1`, `bench_gates_v1`, `bench_horizon_v1`, `quantize_f16` |
-| Trained Weights | [`models/`](models/) | Checked-in **8 hybrid-F16 checkpoints (`16.01 MB` total)**: `spec_encoder_caft_v2`, `decoder_v6_caft`, `latent_flow_v1`, `value_expert_v2`, `typed_spec_encoder_v1`, `typed_decoder_v2`, `nl_latent_bridge_v1`, & `intact_jump_v1` (plus `root_lts_rerooter_v1.json`; SHA-256 tracked in `models/manifest.json`) |
+| Trained Weights | [`models/`](models/) | Checked-in **9 hybrid-F16 checkpoints (`17.66 MB` total)**: `spec_encoder_caft_v2`, `decoder_v6_caft`, `latent_flow_v1`, `value_expert_v2`, `typed_spec_encoder_v1`, `typed_decoder_v2`, `nl_latent_bridge_v1`, `intact_jump_v1`, & `qwen4_latent_adapter_v1` (plus `root_lts_rerooter_v1.json`; SHA-256 tracked in `models/manifest.json`) |
 
 ---
 
@@ -225,8 +231,8 @@ mlx/.venv/bin/python mlx/eval_mlx.py
 
 ## Roadmap
 
-- **Completed (`v0.1.0` – `v1.6.0`):** Deterministic stack-masked Wasm synthesis (`vc-ir` + `vc-lower-wasm` + `vc-verify`), `egg` superoptimization & `QF_BV`/`QF_UFBV`/`QF_FPBV`/`QF_ABV` Z3 proofs (`vc-smt`), CAFT multi-part typed models, Latent Dynamic Linking & multi-stage DAGs (`vc-link`), consolidated 7-tool `manifold` CLI/MCP + `vectorcompiler` Python SDK, √LTS + Norm-Layer WSS (`v1.4.0`), INTACT latent jumps, REMORY + Code2Skill prompt bridge, Nanolize 16-probe firewall & `budget_ms`/`meter` (`v1.5.0`), and `16/18` OSS crates certification + chained INTACT / CEM consensus / lexical literal grounding (`v1.6.0`).
-- **Next (`v1.7.0+`):** Nested `return` control-frame unwinding for remaining `libm` float exports (`ceilf`/`floorf`), multi-word loop & `f32`/`memory_i32` zero-shot prompt precision, and closed-loop online INTACT + REMORY distillation from verified Rust/Wasmtime receipts.
+- **Completed (`v0.1.0` – `v1.7.0`):** Deterministic stack-masked Wasm synthesis (`vc-ir` + `vc-lower-wasm` + `vc-verify`), `egg` superoptimization & `QF_BV`/`QF_UFBV`/`QF_FPBV`/`QF_ABV` Z3 proofs (`vc-smt`), CAFT multi-part typed models, Latent Dynamic Linking & multi-stage DAGs (`vc-link`), consolidated 7-tool `manifold` CLI/MCP + `vectorcompiler` Python SDK, √LTS + Norm-Layer WSS (`v1.4.0`), INTACT + REMORY + Nanolize + `budget_ms` (`v1.5.0`), `16/18` OSS crates + chained INTACT (`v1.6.0`), and **`18/18` `OSS_Crates_v1` + `28/29` `OSS_Crates_v2` + Qwen4 Layer-0 adapter (`12/40` zero-shot) + `10/10` live `AgentBench v6` + `demo.sh`/`sync-packaging.sh` (`v1.7.0`)**.
+- **Next (`v1.8.0+`):** Deeper mid/final-layer LLM residual-stream hooking during live generation, multi-block hash/compression lifting (`> 4,096` instrs via compositional subroutines), and closed-loop online INTACT + REMORY distillation from verified Wasmtime receipts.
 
 ---
 
