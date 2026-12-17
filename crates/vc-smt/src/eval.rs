@@ -186,6 +186,7 @@ fn check_supported_instrs(instrs: &[Instr]) -> Result<()> {
             | Instr::I32Shl
             | Instr::I32ShrS
             | Instr::I32ShrU
+            | Instr::I32RemU
             | Instr::I32Eq
             | Instr::I32Eqz
             | Instr::I32LtS
@@ -228,6 +229,7 @@ fn instr_op_name(instr: &Instr) -> &'static str {
         Instr::I32Shl => "i32_shl",
         Instr::I32ShrS => "i32_shr_s",
         Instr::I32ShrU => "i32_shr_u",
+        Instr::I32RemU => "i32_rem_u",
         Instr::I32Eq => "i32_eq",
         Instr::I32LtS => "i32_lt_s",
         Instr::I32LtU => "i32_lt_u",
@@ -292,6 +294,16 @@ fn eval_instrs(
             Instr::I32Shl => bin(stack, |a, b| a.wrapping_shl(b as u32))?,
             Instr::I32ShrS => bin(stack, |a, b| a.wrapping_shr(b as u32))?,
             Instr::I32ShrU => bin(stack, |a, b| (a as u32).wrapping_shr(b as u32) as i32)?,
+            Instr::I32RemU => {
+                let b = stack
+                    .pop()
+                    .ok_or_else(|| anyhow!("stack underflow at i32_rem_u rhs"))?;
+                let a = stack
+                    .pop()
+                    .ok_or_else(|| anyhow!("stack underflow at i32_rem_u lhs"))?;
+                anyhow::ensure!(b != 0, "division by zero in i32_rem_u");
+                stack.push(((a as u32) % (b as u32)) as i32);
+            }
             Instr::I32Eq => bin(stack, |a, b| i32::from(a == b))?,
             Instr::I32LtS => bin(stack, |a, b| i32::from(a < b))?,
             Instr::I32LtU => bin(stack, |a, b| i32::from((a as u32) < (b as u32)))?,
@@ -544,6 +556,7 @@ fn eval_concrete_list(
             | Instr::I32Shl
             | Instr::I32ShrS
             | Instr::I32ShrU
+            | Instr::I32RemU
             | Instr::I32Eq
             | Instr::I32LtS
             | Instr::I32LtU
@@ -561,6 +574,12 @@ fn eval_concrete_list(
                     Instr::I32Shl => a.wrapping_shl(b as u32),
                     Instr::I32ShrS => a.wrapping_shr(b as u32),
                     Instr::I32ShrU => ((a as u32).wrapping_shr(b as u32)) as i32,
+                    Instr::I32RemU => {
+                        if b == 0 {
+                            return None;
+                        }
+                        ((a as u32) % (b as u32)) as i32
+                    }
                     Instr::I32Eq => i32::from(a == b),
                     Instr::I32LtS => i32::from(a < b),
                     Instr::I32LtU => i32::from((a as u32) < (b as u32)),
@@ -653,6 +672,25 @@ fn eval_concrete_list(
             Instr::F32ConvertI32S => {
                 let a = stack.pop()?.as_i32()?;
                 stack.push(ConcreteVal::F32(a as f32));
+            }
+            Instr::F32Copysign => {
+                let b = stack.pop()?.as_f32()?;
+                let a = stack.pop()?.as_f32()?;
+                stack.push(ConcreteVal::F32(a.copysign(b)));
+            }
+            #[allow(clippy::float_cmp)]
+            Instr::F32Eq => {
+                let b = stack.pop()?.as_f32()?;
+                let a = stack.pop()?.as_f32()?;
+                stack.push(ConcreteVal::I32(i32::from(a == b)));
+            }
+            Instr::I32ReinterpretF32 => {
+                let a = stack.pop()?.as_f32()?;
+                stack.push(ConcreteVal::I32(a.to_bits() as i32));
+            }
+            Instr::F32ReinterpretI32 => {
+                let a = stack.pop()?.as_i32()?;
+                stack.push(ConcreteVal::F32(f32::from_bits(a as u32)));
             }
             Instr::I32TruncF32S => {
                 let a = stack.pop()?.as_f32()?;

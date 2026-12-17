@@ -428,6 +428,7 @@ fn lower_instr_list(
             Instr::I32ShrU => emit_bin(stack, ctx, |a, b| {
                 format!("(bvlshr {a} (bvand {b} #x0000001f))")
             })?,
+            Instr::I32RemU => emit_bin(stack, ctx, |a, b| format!("(bvurem {a} {b})"))?,
             Instr::I32Eq => emit_bin(stack, ctx, |a, b| {
                 format!("(ite (= {a} {b}) #x00000001 #x00000000)")
             })?,
@@ -538,6 +539,36 @@ fn lower_instr_list(
                     .pop()
                     .ok_or_else(|| anyhow!("stack underflow at float abs"))?;
                 let res = ctx.fresh(format!("(fp.abs {a})"));
+                stack.push(res);
+            }
+            Instr::F32Copysign => {
+                ctx.uses_fp = true;
+                emit_bin(stack, ctx, |a, b| {
+                    format!(
+                        "((_ to_fp 8 24) (bvor (bvand (fp.to_ieee_bv {a}) #x7fffffff) (bvand (fp.to_ieee_bv {b}) #x80000000)))"
+                    )
+                })?;
+            }
+            Instr::F32Eq => {
+                ctx.uses_fp = true;
+                emit_bin(stack, ctx, |a, b| {
+                    format!("(ite (fp.eq {a} {b}) #x00000001 #x00000000)")
+                })?;
+            }
+            Instr::I32ReinterpretF32 => {
+                ctx.uses_fp = true;
+                let a = stack
+                    .pop()
+                    .ok_or_else(|| anyhow!("stack underflow at i32_reinterpret_f32"))?;
+                let res = ctx.fresh(format!("(fp.to_ieee_bv {a})"));
+                stack.push(res);
+            }
+            Instr::F32ReinterpretI32 => {
+                ctx.uses_fp = true;
+                let a = stack
+                    .pop()
+                    .ok_or_else(|| anyhow!("stack underflow at f32_reinterpret_i32"))?;
+                let res = ctx.fresh(format!("((_ to_fp 8 24) {a})"));
                 stack.push(res);
             }
             Instr::F32Gt | Instr::F64Gt => {

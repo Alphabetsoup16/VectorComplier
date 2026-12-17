@@ -137,6 +137,7 @@ pub fn lift_wasm_function(wasm: &[u8], export: Option<&str>) -> Result<Module> {
     let mut imports: Vec<ImportDecl> = Vec::new();
     let mut func_type_indices: Vec<u32> = Vec::new();
     let mut memory_pages: Option<u32> = None;
+    let mut global_0_stack_init: Option<i32> = None;
     let mut exports: Vec<(String, u32)> = Vec::new();
     let mut code_bodies: Vec<wasmparser::FunctionBody<'_>> = Vec::new();
 
@@ -186,6 +187,19 @@ pub fn lift_wasm_function(wasm: &[u8], export: Option<&str>) -> Result<Module> {
                     memory_pages = Some((mem.initial as u32).max(1));
                 }
             }
+            Payload::GlobalSection(reader) => {
+                if let Some(g_res) = reader.into_iter().next() {
+                    let g = g_res?;
+                    if g.ty.content_type == WValType::I32 && g.ty.mutable {
+                        let mut init_ops = g.init_expr.get_operators_reader();
+                        if let (Ok(Operator::I32Const { value }), Ok(Operator::End)) =
+                            (init_ops.read(), init_ops.read())
+                        {
+                            global_0_stack_init = Some(value);
+                        }
+                    }
+                }
+            }
             Payload::ExportSection(reader) => {
                 for exp in reader {
                     let exp = exp?;
@@ -221,9 +235,10 @@ pub fn lift_wasm_function(wasm: &[u8], export: Option<&str>) -> Result<Module> {
     let local_fn_idx = (global_fn_idx - num_imports) as usize;
     let mut helpers: Vec<Func> = Vec::new();
     let mut fn_to_helper: std::collections::HashMap<u32, u32> = std::collections::HashMap::new();
+    let mut fn_uses_stack: std::collections::HashMap<u32, bool> = std::collections::HashMap::new();
     let mut visiting: Vec<u32> = Vec::new();
 
-    let main_func = lift_single_func(
+    let (main_func, _) = lift_single_func(
         global_fn_idx,
         num_imports,
         &types,
@@ -231,16 +246,21 @@ pub fn lift_wasm_function(wasm: &[u8], export: Option<&str>) -> Result<Module> {
         &code_bodies,
         &mut helpers,
         &mut fn_to_helper,
+        &mut fn_uses_stack,
+        global_0_stack_init,
         &mut visiting,
     )?;
 
     let uses_mem =
         instrs_use_memory(&main_func.body) || helpers.iter().any(|h| instrs_use_memory(&h.body));
+    let needed_pages = global_0_stack_init
+        .filter(|&v| v > 0)
+        .map_or(1, |v| ((v as u32).saturating_add(65_535) / 65_536).max(1));
     let module = Module {
         program_ir_version: PROGRAM_IR_VERSION,
         export_name,
         imports,
-        memory_pages: uses_mem.then_some(memory_pages).flatten(),
+        memory_pages: uses_mem.then(|| memory_pages.unwrap_or(1).max(needed_pages)),
         helpers,
         func: main_func,
     };
@@ -258,8 +278,10 @@ fn lift_single_func(
     code_bodies: &[wasmparser::FunctionBody<'_>],
     helpers: &mut Vec<Func>,
     fn_to_helper: &mut std::collections::HashMap<u32, u32>,
+    fn_uses_stack: &mut std::collections::HashMap<u32, bool>,
+    global_0_stack_init: Option<i32>,
     visiting: &mut Vec<u32>,
-) -> Result<Func> {
+) -> Result<(Func, bool)> {
     ensure!(
         !visiting.contains(&global_fn_idx),
         "recursive call cycle at Wasm function {global_fn_idx} is unsupported in Program IR v2"
@@ -290,6 +312,8 @@ fn lift_single_func(
 
     let mut frames: Vec<LiftFrame> = Vec::new();
     let mut root: Vec<Instr> = Vec::new();
+    let mut sp_local: Option<u32> = None;
+    let mut calls_stack_or_import = false;
     let mut ops_reader = body.get_operators_reader()?;
     while !ops_reader.eof() {
         let op = ops_reader.read()?;
@@ -327,6 +351,7 @@ fn lift_single_func(
             Operator::I32Shl => push_instr(&mut frames, &mut root, Instr::I32Shl),
             Operator::I32ShrS => push_instr(&mut frames, &mut root, Instr::I32ShrS),
             Operator::I32ShrU => push_instr(&mut frames, &mut root, Instr::I32ShrU),
+            Operator::I32RemU => push_instr(&mut frames, &mut root, Instr::I32RemU),
             Operator::I32Eq => push_instr(&mut frames, &mut root, Instr::I32Eq),
             Operator::I32Ne => {
                 push_instr(&mut frames, &mut root, Instr::I32Eq);
@@ -513,6 +538,48 @@ fn lift_single_func(
             Operator::F32Div => push_instr(&mut frames, &mut root, Instr::F32Div),
             Operator::F32Neg => push_instr(&mut frames, &mut root, Instr::F32Neg),
             Operator::F32Abs => push_instr(&mut frames, &mut root, Instr::F32Abs),
+            Operator::F32Copysign => push_instr(&mut frames, &mut root, Instr::F32Copysign),
+            Operator::F32Eq => push_instr(&mut frames, &mut root, Instr::F32Eq),
+            Operator::F32Ne => {
+                push_instr(&mut frames, &mut root, Instr::F32Eq);
+                push_instr(&mut frames, &mut root, Instr::I32Eqz);
+            }
+            Operator::F32Le => {
+                let sa = (sig.params.len() + declared_locals.len()) as u32;
+                let sb = sa + 1;
+                declared_locals.push(ValType::F32);
+                declared_locals.push(ValType::F32);
+                push_instr(&mut frames, &mut root, Instr::LocalSet { index: sb });
+                push_instr(&mut frames, &mut root, Instr::LocalSet { index: sa });
+                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sa });
+                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sb });
+                push_instr(&mut frames, &mut root, Instr::F32Lt);
+                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sa });
+                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sb });
+                push_instr(&mut frames, &mut root, Instr::F32Eq);
+                push_instr(&mut frames, &mut root, Instr::I32Or);
+            }
+            Operator::F32Ge => {
+                let sa = (sig.params.len() + declared_locals.len()) as u32;
+                let sb = sa + 1;
+                declared_locals.push(ValType::F32);
+                declared_locals.push(ValType::F32);
+                push_instr(&mut frames, &mut root, Instr::LocalSet { index: sb });
+                push_instr(&mut frames, &mut root, Instr::LocalSet { index: sa });
+                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sa });
+                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sb });
+                push_instr(&mut frames, &mut root, Instr::F32Gt);
+                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sa });
+                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sb });
+                push_instr(&mut frames, &mut root, Instr::F32Eq);
+                push_instr(&mut frames, &mut root, Instr::I32Or);
+            }
+            Operator::I32ReinterpretF32 => {
+                push_instr(&mut frames, &mut root, Instr::I32ReinterpretF32);
+            }
+            Operator::F32ReinterpretI32 => {
+                push_instr(&mut frames, &mut root, Instr::F32ReinterpretI32);
+            }
             Operator::F32Gt => push_instr(&mut frames, &mut root, Instr::F32Gt),
             Operator::F32Lt => push_instr(&mut frames, &mut root, Instr::F32Lt),
             Operator::F64Add => push_instr(&mut frames, &mut root, Instr::F64Add),
@@ -552,6 +619,7 @@ fn lift_single_func(
             }
             Operator::Call { function_index } => {
                 if function_index < num_imports {
+                    calls_stack_or_import = true;
                     push_instr(
                         &mut frames,
                         &mut root,
@@ -560,30 +628,67 @@ fn lift_single_func(
                         },
                     );
                 } else {
-                    let helper_idx = if let Some(&idx) = fn_to_helper.get(&function_index) {
-                        idx
-                    } else {
-                        let lifted_callee = lift_single_func(
-                            function_index,
-                            num_imports,
-                            types,
-                            func_type_indices,
-                            code_bodies,
-                            helpers,
-                            fn_to_helper,
-                            visiting,
-                        )?;
-                        let idx = helpers.len() as u32;
-                        helpers.push(lifted_callee);
-                        fn_to_helper.insert(function_index, idx);
-                        idx
-                    };
+                    let (helper_idx, callee_uses_stack) =
+                        if let Some(&idx) = fn_to_helper.get(&function_index) {
+                            let used = fn_uses_stack.get(&function_index).copied().unwrap_or(false);
+                            (idx, used)
+                        } else {
+                            let (lifted_callee, callee_used) = lift_single_func(
+                                function_index,
+                                num_imports,
+                                types,
+                                func_type_indices,
+                                code_bodies,
+                                helpers,
+                                fn_to_helper,
+                                fn_uses_stack,
+                                global_0_stack_init,
+                                visiting,
+                            )?;
+                            let idx = helpers.len() as u32;
+                            helpers.push(lifted_callee);
+                            fn_to_helper.insert(function_index, idx);
+                            (idx, callee_used)
+                        };
+                    if callee_uses_stack {
+                        calls_stack_or_import = true;
+                    }
                     push_instr(
                         &mut frames,
                         &mut root,
                         Instr::CallLocal { index: helper_idx },
                     );
                 }
+            }
+            Operator::GlobalGet { global_index } => {
+                ensure!(
+                    global_index == 0,
+                    "unsupported Wasm global index {global_index} in Program IR v2 lifter"
+                );
+                let _ = global_0_stack_init.context(
+                    "GlobalGet(0) requires mutable i32 global 0 with i32.const initializer",
+                )?;
+                let idx = *sp_local.get_or_insert_with(|| {
+                    let i = (sig.params.len() + declared_locals.len()) as u32;
+                    declared_locals.push(ValType::I32);
+                    i
+                });
+                push_instr(&mut frames, &mut root, Instr::LocalGet { index: idx });
+            }
+            Operator::GlobalSet { global_index } => {
+                ensure!(
+                    global_index == 0,
+                    "unsupported Wasm global index {global_index} in Program IR v2 lifter"
+                );
+                let _ = global_0_stack_init.context(
+                    "GlobalSet(0) requires mutable i32 global 0 with i32.const initializer",
+                )?;
+                let idx = *sp_local.get_or_insert_with(|| {
+                    let i = (sig.params.len() + declared_locals.len()) as u32;
+                    declared_locals.push(ValType::I32);
+                    i
+                });
+                push_instr(&mut frames, &mut root, Instr::LocalSet { index: idx });
             }
             Operator::Block { blockty } => {
                 frames.push(LiftFrame::Block {
@@ -701,12 +806,30 @@ fn lift_single_func(
     if !matches!(root.last(), Some(Instr::Return)) {
         root.push(Instr::Return);
     }
+    let used_stack_ptr = sp_local.is_some();
+    if let Some(sp_idx) = sp_local {
+        ensure!(
+            !calls_stack_or_import,
+            "GlobalGet/Set(0) shadow-stack lifting is unsupported across calls to imports or stack-using helpers"
+        );
+        let sp_init = global_0_stack_init.context("missing global 0 initializer")?;
+        let mut prefixed = Vec::with_capacity(root.len() + 2);
+        prefixed.push(Instr::I32Const { value: sp_init });
+        prefixed.push(Instr::LocalSet { index: sp_idx });
+        prefixed.extend(root);
+        root = prefixed;
+    }
+    let any_stack_usage = used_stack_ptr || calls_stack_or_import;
+    fn_uses_stack.insert(global_fn_idx, any_stack_usage);
     visiting.pop();
-    Ok(Func {
-        sig,
-        locals: declared_locals,
-        body: root,
-    })
+    Ok((
+        Func {
+            sig,
+            locals: declared_locals,
+            body: root,
+        },
+        any_stack_usage,
+    ))
 }
 
 #[cfg(test)]
@@ -835,5 +958,147 @@ mod tests {
         // Lowering validates cleanly; verify constant folding expectations directly on AST structure.
         let trunc_lifted = lift_wasm_function(&wasm_bytes, Some("trunc_sat_f32")).expect("trunc");
         assert_eq!(trunc_lifted.func.locals, vec![ValType::F32]);
+    }
+
+    #[test]
+    fn lifts_oss_scalar_ops_and_leaf_shadow_stack_cleanly() {
+        use wasm_encoder::{ConstExpr, GlobalSection, GlobalType, MemorySection, MemoryType};
+
+        let mut types = TypeSection::new();
+        types
+            .ty()
+            .function([WasmVal::I32, WasmVal::I32], [WasmVal::I32]); // 0: rem_u
+        types
+            .ty()
+            .function([WasmVal::F32, WasmVal::F32], [WasmVal::F32]); // 1: copysign
+        types
+            .ty()
+            .function([WasmVal::F32, WasmVal::F32], [WasmVal::I32]); // 2: ne/le/ge
+        types.ty().function([WasmVal::F32], [WasmVal::I32]); // 3: reinterpret
+
+        let mut funcs = FunctionSection::new();
+        funcs.function(0); // 0: remu
+        funcs.function(1); // 1: cs
+        funcs.function(2); // 2: f32_cmp
+        funcs.function(3); // 3: reinterpret_rt
+        funcs.function(0); // 4: shadow_stack
+
+        let mut mems = MemorySection::new();
+        mems.memory(MemoryType {
+            minimum: 2,
+            maximum: None,
+            memory64: false,
+            shared: false,
+            page_size_log2: None,
+        });
+
+        let mut globals = GlobalSection::new();
+        globals.global(
+            GlobalType {
+                val_type: WasmVal::I32,
+                mutable: true,
+                shared: false,
+            },
+            &ConstExpr::i32_const(65536),
+        );
+
+        let mut exports = ExportSection::new();
+        exports.export("remu", ExportKind::Func, 0);
+        exports.export("cs", ExportKind::Func, 1);
+        exports.export("f32_cmp", ExportKind::Func, 2);
+        exports.export("reinterpret_rt", ExportKind::Func, 3);
+        exports.export("shadow_stack", ExportKind::Func, 4);
+
+        let mut code = CodeSection::new();
+        // 0: rem_u
+        let mut f0 = Function::new([]);
+        f0.instruction(&wasm_encoder::Instruction::LocalGet(0));
+        f0.instruction(&wasm_encoder::Instruction::LocalGet(1));
+        f0.instruction(&wasm_encoder::Instruction::I32RemU);
+        f0.instruction(&wasm_encoder::Instruction::End);
+        code.function(&f0);
+
+        // 1: f32.copysign
+        let mut f1 = Function::new([]);
+        f1.instruction(&wasm_encoder::Instruction::LocalGet(0));
+        f1.instruction(&wasm_encoder::Instruction::LocalGet(1));
+        f1.instruction(&wasm_encoder::Instruction::F32Copysign);
+        f1.instruction(&wasm_encoder::Instruction::End);
+        code.function(&f1);
+
+        // 2: (a != b) | (a <= b) | (a >= b)
+        let mut f2 = Function::new([]);
+        f2.instruction(&wasm_encoder::Instruction::LocalGet(0));
+        f2.instruction(&wasm_encoder::Instruction::LocalGet(1));
+        f2.instruction(&wasm_encoder::Instruction::F32Ne);
+        f2.instruction(&wasm_encoder::Instruction::LocalGet(0));
+        f2.instruction(&wasm_encoder::Instruction::LocalGet(1));
+        f2.instruction(&wasm_encoder::Instruction::F32Le);
+        f2.instruction(&wasm_encoder::Instruction::LocalGet(0));
+        f2.instruction(&wasm_encoder::Instruction::LocalGet(1));
+        f2.instruction(&wasm_encoder::Instruction::F32Ge);
+        f2.instruction(&wasm_encoder::Instruction::I32Or);
+        f2.instruction(&wasm_encoder::Instruction::I32Or);
+        f2.instruction(&wasm_encoder::Instruction::End);
+        code.function(&f2);
+
+        // 3: i32.reinterpret_f32(f32.reinterpret_i32(i32.reinterpret_f32(x)))
+        let mut f3 = Function::new([]);
+        f3.instruction(&wasm_encoder::Instruction::LocalGet(0));
+        f3.instruction(&wasm_encoder::Instruction::I32ReinterpretF32);
+        f3.instruction(&wasm_encoder::Instruction::F32ReinterpretI32);
+        f3.instruction(&wasm_encoder::Instruction::I32ReinterpretF32);
+        f3.instruction(&wasm_encoder::Instruction::End);
+        code.function(&f3);
+
+        // 4: leaf shadow-stack allocation via global 0
+        let mut f4 = Function::new([(1, WasmVal::I32)]);
+        f4.instruction(&wasm_encoder::Instruction::GlobalGet(0));
+        f4.instruction(&wasm_encoder::Instruction::I32Const(16));
+        f4.instruction(&wasm_encoder::Instruction::I32Sub);
+        f4.instruction(&wasm_encoder::Instruction::LocalTee(2));
+        f4.instruction(&wasm_encoder::Instruction::GlobalSet(0));
+        f4.instruction(&wasm_encoder::Instruction::LocalGet(2));
+        f4.instruction(&wasm_encoder::Instruction::LocalGet(0));
+        f4.instruction(&wasm_encoder::Instruction::LocalGet(1));
+        f4.instruction(&wasm_encoder::Instruction::I32Add);
+        f4.instruction(&wasm_encoder::Instruction::I32Store(wasm_encoder::MemArg {
+            offset: 0,
+            align: 2,
+            memory_index: 0,
+        }));
+        f4.instruction(&wasm_encoder::Instruction::LocalGet(2));
+        f4.instruction(&wasm_encoder::Instruction::I32Load(wasm_encoder::MemArg {
+            offset: 0,
+            align: 2,
+            memory_index: 0,
+        }));
+        f4.instruction(&wasm_encoder::Instruction::LocalGet(2));
+        f4.instruction(&wasm_encoder::Instruction::I32Const(16));
+        f4.instruction(&wasm_encoder::Instruction::I32Add);
+        f4.instruction(&wasm_encoder::Instruction::GlobalSet(0));
+        f4.instruction(&wasm_encoder::Instruction::End);
+        code.function(&f4);
+
+        let mut wm = WasmModule::new();
+        wm.section(&types);
+        wm.section(&funcs);
+        wm.section(&mems);
+        wm.section(&globals);
+        wm.section(&exports);
+        wm.section(&code);
+        let wasm_bytes = wm.finish();
+
+        for name in ["remu", "cs", "f32_cmp", "reinterpret_rt", "shadow_stack"] {
+            let lifted = lift_wasm_function(&wasm_bytes, Some(name)).expect(name);
+            let lowered = lower_module(&lifted).expect("re-lower lifted");
+            assert_ne!(lowered.len(), 0);
+        }
+        let ss = lift_wasm_function(&wasm_bytes, Some("shadow_stack")).expect("shadow_stack");
+        assert!(ss.memory_pages.unwrap_or(0) >= 1);
+        assert!(matches!(
+            ss.func.body.first(),
+            Some(Instr::I32Const { value: 65536 })
+        ));
     }
 }

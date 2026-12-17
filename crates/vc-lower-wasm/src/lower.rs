@@ -97,6 +97,9 @@ fn lower_instr_list(
             IrInstr::I32ShrU => {
                 func.instruction(&WasmInstr::I32ShrU);
             }
+            IrInstr::I32RemU => {
+                func.instruction(&WasmInstr::I32RemU);
+            }
             IrInstr::I32Eq => {
                 func.instruction(&WasmInstr::I32Eq);
             }
@@ -259,6 +262,18 @@ fn lower_instr_list(
             }
             IrInstr::F32Abs => {
                 func.instruction(&WasmInstr::F32Abs);
+            }
+            IrInstr::F32Copysign => {
+                func.instruction(&WasmInstr::F32Copysign);
+            }
+            IrInstr::F32Eq => {
+                func.instruction(&WasmInstr::F32Eq);
+            }
+            IrInstr::I32ReinterpretF32 => {
+                func.instruction(&WasmInstr::I32ReinterpretF32);
+            }
+            IrInstr::F32ReinterpretI32 => {
+                func.instruction(&WasmInstr::F32ReinterpretI32);
             }
             IrInstr::F32Gt => {
                 func.instruction(&WasmInstr::F32Gt);

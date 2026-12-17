@@ -54,6 +54,8 @@ pub enum Instr {
     I32ShrS,
     /// Logical (unsigned) shift right on i32 (`val, shift` → `(val as u32) >> (shift & 31)`).
     I32ShrU,
+    /// Unsigned i32 remainder (`lhs, rhs` → `(lhs as u32) % (rhs as u32)`, traps on `rhs == 0`).
+    I32RemU,
     /// Equal (`i32,i32` → `i32`, Wasm `i32.eq`): result is 1 or 0.
     I32Eq,
     /// Equals zero (`i32` → `i32`, Wasm `i32.eqz`).
@@ -122,10 +124,18 @@ pub enum Instr {
     F32Div,
     F32Neg,
     F32Abs,
+    /// Float copy sign (`mag, sign` → `f32`, Wasm `f32.copysign`).
+    F32Copysign,
+    /// Float equal (`f32, f32` → `i32`, Wasm `f32.eq`).
+    F32Eq,
     /// Float greater-than (`f32`,`f32` → `i32`, Wasm `f32.gt`).
     F32Gt,
     /// Float less-than (`f32`,`f32` → `i32`, Wasm `f32.lt`).
     F32Lt,
+    /// Reinterpret IEEE-754 `f32` bits as `i32` (`f32` → `i32`, Wasm `i32.reinterpret_f32`).
+    I32ReinterpretF32,
+    /// Reinterpret `i32` bit pattern as IEEE-754 `f32` (`i32` → `f32`, Wasm `f32.reinterpret_i32`).
+    F32ReinterpretI32,
     F64Add,
     F64Sub,
     F64Mul,

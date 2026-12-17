@@ -42,6 +42,7 @@ enum BinOp {
     Shl,
     ShrS,
     ShrU,
+    RemU,
     Eq,
     LtS,
     LtU,
@@ -129,6 +130,7 @@ fn module_to_expr(module: &Module) -> Result<Expr, DecompileError> {
             Instr::I32Shl => push_bin(&mut stack, BinOp::Shl)?,
             Instr::I32ShrS => push_bin(&mut stack, BinOp::ShrS)?,
             Instr::I32ShrU => push_bin(&mut stack, BinOp::ShrU)?,
+            Instr::I32RemU => push_bin(&mut stack, BinOp::RemU)?,
             Instr::I32Eq => push_bin(&mut stack, BinOp::Eq)?,
             Instr::I32LtS => push_bin(&mut stack, BinOp::LtS)?,
             Instr::I32LtU => push_bin(&mut stack, BinOp::LtU)?,
@@ -263,6 +265,7 @@ fn render_c_expr(expr: &Expr, is_root: bool) -> String {
             let rs = render_c_expr(b, false);
             match op {
                 BinOp::ShrU => return wrap(format!("(uint32_t){ls} >> ({rs} & 31)")),
+                BinOp::RemU => return wrap(format!("(uint32_t){ls} % (uint32_t){rs}")),
                 BinOp::LtU => return wrap(format!("(uint32_t){ls} < (uint32_t){rs}")),
                 BinOp::GtU => return wrap(format!("(uint32_t){ls} > (uint32_t){rs}")),
                 _ => {}
@@ -279,7 +282,7 @@ fn render_c_expr(expr: &Expr, is_root: bool) -> String {
                 BinOp::Eq => "==",
                 BinOp::LtS => "<",
                 BinOp::GtS => ">",
-                BinOp::ShrU | BinOp::LtU | BinOp::GtU => unreachable!(),
+                BinOp::ShrU | BinOp::RemU | BinOp::LtU | BinOp::GtU => unreachable!(),
             };
             wrap(format!("{ls} {sym} {rs}"))
         }
@@ -374,6 +377,7 @@ fn render_rust_expr(expr: &Expr, is_root: bool) -> String {
                 BinOp::Shl => format!("{ls}.wrapping_shl(({rs}) as u32)"),
                 BinOp::ShrS => format!("{ls}.wrapping_shr(({rs}) as u32)"),
                 BinOp::ShrU => format!("(({ls} as u32).wrapping_shr(({rs}) as u32) as i32)"),
+                BinOp::RemU => format!("(({ls} as u32).wrapping_rem(({rs}) as u32) as i32)"),
                 BinOp::And => wrap(format!("{ls} & {rs}")),
                 BinOp::Or => wrap(format!("{ls} | {rs}")),
                 BinOp::Xor => wrap(format!("{ls} ^ {rs}")),
@@ -424,6 +428,7 @@ fn render_python_expr(expr: &Expr, is_root: bool) -> String {
                 BinOp::Shl => wrap(format!("{ls} << ({rs} & 31)")),
                 BinOp::ShrS => wrap(format!("{ls} >> ({rs} & 31)")),
                 BinOp::ShrU => wrap(format!("({ls} & 0xffffffff) >> ({rs} & 31)")),
+                BinOp::RemU => wrap(format!("({ls} & 0xffffffff) % ({rs} & 0xffffffff)")),
                 BinOp::Eq => format!("int({ls} == {rs})"),
                 BinOp::LtS => format!("int({ls} < {rs})"),
                 BinOp::LtU => format!("int(({ls} & 0xffffffff) < ({rs} & 0xffffffff))"),
@@ -500,6 +505,7 @@ fn render_c_fn_expr(expr: &Expr, is_root: bool) -> String {
                 BinOp::Xor => "^",
                 BinOp::Shl => "<<",
                 BinOp::ShrS | BinOp::ShrU => ">>",
+                BinOp::RemU => "%",
                 BinOp::Eq => "==",
                 BinOp::LtS | BinOp::LtU => "<",
                 BinOp::GtS | BinOp::GtU => ">",
@@ -770,6 +776,7 @@ impl ImpCtx {
                 Instr::I32Shl | Instr::I64Shl => Self::bin_s(stack, "<<", "shl")?,
                 Instr::I32ShrS | Instr::I64ShrS => Self::bin_s(stack, ">>", "shr_s")?,
                 Instr::I32ShrU | Instr::I64ShrU => Self::bin_s(stack, ">>", "shr_u")?,
+                Instr::I32RemU => Self::bin_s(stack, "%", "rem_u")?,
                 Instr::F32Neg | Instr::F64Neg => {
                     let a = Self::pop_s(stack, "float_neg")?;
                     stack.push(format!("(-{a})"));
@@ -777,6 +784,20 @@ impl ImpCtx {
                 Instr::F32Abs | Instr::F64Abs => {
                     let a = Self::pop_s(stack, "float_abs")?;
                     stack.push(format!("abs({a})"));
+                }
+                Instr::F32Copysign => {
+                    let b = Self::pop_s(stack, "f32_copysign rhs")?;
+                    let a = Self::pop_s(stack, "f32_copysign lhs")?;
+                    stack.push(format!("copysign({a}, {b})"));
+                }
+                Instr::F32Eq => Self::bin_s(stack, "==", "f32_eq")?,
+                Instr::I32ReinterpretF32 => {
+                    let a = Self::pop_s(stack, "i32_reinterpret_f32")?;
+                    stack.push(format!("f32::to_bits({a}) as i32"));
+                }
+                Instr::F32ReinterpretI32 => {
+                    let a = Self::pop_s(stack, "f32_reinterpret_i32")?;
+                    stack.push(format!("f32::from_bits({a} as u32)"));
                 }
                 Instr::I32Eq | Instr::I64Eq => {
                     let b = Self::pop_s(stack, "eq rhs")?;

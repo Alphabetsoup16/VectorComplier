@@ -298,6 +298,139 @@ mod tests {
     }
 
     #[test]
+    fn z3_proves_oss_scalar_remu_f32eq_copysign_and_reinterpret() {
+        let mk_mod = |params: Vec<ValType>, ret: ValType, body: Vec<Instr>| Module {
+            program_ir_version: PROGRAM_IR_VERSION,
+            export_name: "run".into(),
+            imports: vec![],
+            memory_pages: None,
+            helpers: vec![],
+            func: Func {
+                sig: FuncSig {
+                    params,
+                    results: vec![ret],
+                },
+                locals: vec![],
+                body,
+            },
+        };
+
+        // 1. i32.rem_u
+        let rem_a = mk_mod(
+            vec![ValType::I32],
+            ValType::I32,
+            vec![
+                Instr::LocalGet { index: 0 },
+                Instr::I32Const { value: 7 },
+                Instr::I32RemU,
+                Instr::Return,
+            ],
+        );
+        let rem_b = rem_a.clone();
+        let rem_bad = mk_mod(
+            vec![ValType::I32],
+            ValType::I32,
+            vec![
+                Instr::LocalGet { index: 0 },
+                Instr::I32Const { value: 8 },
+                Instr::I32RemU,
+                Instr::Return,
+            ],
+        );
+        let eq_rem = check_equivalence(&rem_a, &rem_b, SolverBackend::Z3).expect("z3 remu eq");
+        assert!(eq_rem.equivalent && eq_rem.proven_formal);
+        let neq_rem = check_equivalence(&rem_a, &rem_bad, SolverBackend::Z3).expect("z3 remu neq");
+        assert!(!neq_rem.equivalent && neq_rem.proven_formal);
+
+        // 2. f32.eq symmetry
+        let feq_a = mk_mod(
+            vec![ValType::F32, ValType::F32],
+            ValType::I32,
+            vec![
+                Instr::LocalGet { index: 0 },
+                Instr::LocalGet { index: 1 },
+                Instr::F32Eq,
+                Instr::Return,
+            ],
+        );
+        let feq_b = mk_mod(
+            vec![ValType::F32, ValType::F32],
+            ValType::I32,
+            vec![
+                Instr::LocalGet { index: 1 },
+                Instr::LocalGet { index: 0 },
+                Instr::F32Eq,
+                Instr::Return,
+            ],
+        );
+        let eq_f = check_equivalence(&feq_a, &feq_b, SolverBackend::Z3).expect("z3 f32eq sym");
+        assert!(eq_f.equivalent && eq_f.proven_formal);
+
+        // 3. f32.copysign sign invariance + sensitivity
+        let cs_neg2 = mk_mod(
+            vec![ValType::F32],
+            ValType::F32,
+            vec![
+                Instr::LocalGet { index: 0 },
+                Instr::F32Const { value: -2.0 },
+                Instr::F32Copysign,
+                Instr::Return,
+            ],
+        );
+        let cs_neg5 = mk_mod(
+            vec![ValType::F32],
+            ValType::F32,
+            vec![
+                Instr::LocalGet { index: 0 },
+                Instr::F32Const { value: -5.0 },
+                Instr::F32Copysign,
+                Instr::Return,
+            ],
+        );
+        let cs_pos1 = mk_mod(
+            vec![ValType::F32],
+            ValType::F32,
+            vec![
+                Instr::LocalGet { index: 0 },
+                Instr::F32Const { value: 1.0 },
+                Instr::F32Copysign,
+                Instr::Return,
+            ],
+        );
+        let eq_cs = check_equivalence(&cs_neg2, &cs_neg5, SolverBackend::Z3).expect("z3 cs eq");
+        assert!(eq_cs.equivalent && eq_cs.proven_formal);
+        let neq_cs = check_equivalence(&cs_neg2, &cs_pos1, SolverBackend::Z3).expect("z3 cs neq");
+        assert!(!neq_cs.equivalent && neq_cs.proven_formal);
+
+        // 4. i32.reinterpret_f32 / f32.reinterpret_i32 bit identity on 1.0f32 (0x3f800000)
+        let reint_one = mk_mod(
+            vec![],
+            ValType::I32,
+            vec![
+                Instr::I32Const {
+                    value: 1.0f32.to_bits() as i32,
+                },
+                Instr::F32ReinterpretI32,
+                Instr::I32ReinterpretF32,
+                Instr::Return,
+            ],
+        );
+        let const_one_bits = mk_mod(
+            vec![],
+            ValType::I32,
+            vec![
+                Instr::I32Const {
+                    value: 1.0f32.to_bits() as i32,
+                },
+                Instr::Return,
+            ],
+        );
+        let eq_ri =
+            check_equivalence(&reint_one, &const_one_bits, SolverBackend::Z3).expect("z3 reint");
+        assert!(eq_ri.equivalent && eq_ri.proven_formal);
+    }
+
+    #[test]
     fn qf_abv_proves_memory_store_load_equivalence_and_rejects_mismatch() {
         let mk_mem = |body: Vec<Instr>| Module {
             program_ir_version: PROGRAM_IR_VERSION,

@@ -107,6 +107,7 @@ egg::define_language! {
         "<<" = Shl([Id; 2]),
         ">>" = ShrS([Id; 2]),
         ">>u" = ShrU([Id; 2]),
+        "%u" = RemU([Id; 2]),
         "==" = Eq([Id; 2]),
         "eqz" = Eqz([Id; 1]),
         "<s" = LtS([Id; 2]),
@@ -137,6 +138,10 @@ egg::define_language! {
         "/f" = FDiv([Id; 2]),
         "negf32" = FNeg([Id; 1]),
         "absf32" = FAbs([Id; 1]),
+        "copysignf32" = FCopysign([Id; 2]),
+        "=f" = FEq([Id; 2]),
+        "i32_from_f32_bits" = I32FromBitsF32([Id; 1]),
+        "f32_from_i32_bits" = F32FromBitsI32([Id; 1]),
         ">f" = FGt([Id; 2]),
         "<f32" = FLt([Id; 2]),
         "i2f" = F32FromI32([Id; 1]),
@@ -223,6 +228,11 @@ impl Analysis<IrLang> for IrConstFold {
             IrLang::ShrU([a, b]) => Some(ConstVal::I32(
                 (c32(a)? as u32).wrapping_shr(c32(b)? as u32) as i32,
             )),
+            IrLang::RemU([a, b]) => {
+                let av = c32(a)?;
+                let bv = c32(b)?;
+                (bv != 0).then(|| ConstVal::I32(((av as u32) % (bv as u32)) as i32))
+            }
             IrLang::Eq([a, b]) => Some(ConstVal::I32(i32::from(c32(a)? == c32(b)?))),
             IrLang::Eqz([a]) => Some(ConstVal::I32(i32::from(c32(a)? == 0))),
             IrLang::LtS([a, b]) => Some(ConstVal::I32(i32::from(c32(a)? < c32(b)?))),
@@ -277,7 +287,18 @@ impl Analysis<IrLang> for IrConstFold {
             }
             IrLang::FAbs([a]) => {
                 let res = cf32(a)?.abs();
-                (!res.is_nan()).then(|| ConstVal::F32Bits(res.to_bits()))
+                res.is_finite().then(|| ConstVal::F32Bits(res.to_bits()))
+            }
+            IrLang::FCopysign([a, b]) => {
+                let res = cf32(a)?.copysign(cf32(b)?);
+                res.is_finite().then(|| ConstVal::F32Bits(res.to_bits()))
+            }
+            #[allow(clippy::float_cmp)]
+            IrLang::FEq([a, b]) => Some(ConstVal::I32(i32::from(cf32(a)? == cf32(b)?))),
+            IrLang::I32FromBitsF32([a]) => Some(ConstVal::I32(cf32(a)?.to_bits() as i32)),
+            IrLang::F32FromBitsI32([a]) => {
+                let res = f32::from_bits(c32(a)? as u32);
+                res.is_finite().then(|| ConstVal::F32Bits(res.to_bits()))
             }
             IrLang::FGt([a, b]) => Some(ConstVal::I32(i32::from(cf32(a)? > cf32(b)?))),
             IrLang::FLt([a, b]) => Some(ConstVal::I32(i32::from(cf32(a)? < cf32(b)?))),
@@ -657,6 +678,7 @@ fn lower_func_body(
             Instr::I32Shl => push_bin(expr, &mut stack, IrLang::Shl)?,
             Instr::I32ShrS => push_bin(expr, &mut stack, IrLang::ShrS)?,
             Instr::I32ShrU => push_bin(expr, &mut stack, IrLang::ShrU)?,
+            Instr::I32RemU => push_bin(expr, &mut stack, IrLang::RemU)?,
             Instr::I32Eq => push_bin(expr, &mut stack, IrLang::Eq)?,
             Instr::I32LtS => push_bin(expr, &mut stack, IrLang::LtS)?,
             Instr::I32LtU => push_bin(expr, &mut stack, IrLang::LtU)?,
@@ -709,6 +731,20 @@ fn lower_func_body(
                     .pop()
                     .ok_or_else(|| anyhow!("stack underflow at f32_abs"))?;
                 stack.push(expr.add(IrLang::FAbs([a])));
+            }
+            Instr::F32Copysign => push_bin(expr, &mut stack, IrLang::FCopysign)?,
+            Instr::F32Eq => push_bin(expr, &mut stack, IrLang::FEq)?,
+            Instr::I32ReinterpretF32 => {
+                let a = stack
+                    .pop()
+                    .ok_or_else(|| anyhow!("stack underflow at i32_reinterpret_f32"))?;
+                stack.push(expr.add(IrLang::I32FromBitsF32([a])));
+            }
+            Instr::F32ReinterpretI32 => {
+                let a = stack
+                    .pop()
+                    .ok_or_else(|| anyhow!("stack underflow at f32_reinterpret_i32"))?;
+                stack.push(expr.add(IrLang::F32FromBitsI32([a])));
             }
             Instr::F32Gt => push_bin(expr, &mut stack, IrLang::FGt)?,
             Instr::F32Lt => push_bin(expr, &mut stack, IrLang::FLt)?,
@@ -901,6 +937,11 @@ pub fn recexpr_to_body(expr: &RecExpr<IrLang>) -> Vec<Instr> {
                 emit(expr, *b, out);
                 out.push(Instr::I32ShrU);
             }
+            IrLang::RemU([a, b]) => {
+                emit(expr, *a, out);
+                emit(expr, *b, out);
+                out.push(Instr::I32RemU);
+            }
             IrLang::Eq([a, b]) => {
                 emit(expr, *a, out);
                 emit(expr, *b, out);
@@ -1035,6 +1076,24 @@ pub fn recexpr_to_body(expr: &RecExpr<IrLang>) -> Vec<Instr> {
             IrLang::FAbs([a]) => {
                 emit(expr, *a, out);
                 out.push(Instr::F32Abs);
+            }
+            IrLang::FCopysign([a, b]) => {
+                emit(expr, *a, out);
+                emit(expr, *b, out);
+                out.push(Instr::F32Copysign);
+            }
+            IrLang::FEq([a, b]) => {
+                emit(expr, *a, out);
+                emit(expr, *b, out);
+                out.push(Instr::F32Eq);
+            }
+            IrLang::I32FromBitsF32([a]) => {
+                emit(expr, *a, out);
+                out.push(Instr::I32ReinterpretF32);
+            }
+            IrLang::F32FromBitsI32([a]) => {
+                emit(expr, *a, out);
+                out.push(Instr::F32ReinterpretI32);
             }
             IrLang::FGt([a, b]) => {
                 emit(expr, *a, out);
@@ -1276,6 +1335,12 @@ fn optimize_instr_slice(instrs: &[Instr], cfg: EGraphConfig) -> Vec<Instr> {
                     out.push(instr.clone());
                 }
             }
+            Instr::I32RemU => {
+                if push_bin(&mut expr, &mut stack, IrLang::RemU).is_err() {
+                    flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
+                    out.push(instr.clone());
+                }
+            }
             Instr::I32Eq => {
                 if push_bin(&mut expr, &mut stack, IrLang::Eq).is_err() {
                     flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
@@ -1443,6 +1508,32 @@ fn optimize_instr_slice(instrs: &[Instr], cfg: EGraphConfig) -> Vec<Instr> {
             Instr::F32Abs => {
                 if let Some(a) = stack.pop() {
                     stack.push(expr.add(IrLang::FAbs([a])));
+                } else {
+                    out.push(instr.clone());
+                }
+            }
+            Instr::F32Copysign => {
+                if push_bin(&mut expr, &mut stack, IrLang::FCopysign).is_err() {
+                    flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
+                    out.push(instr.clone());
+                }
+            }
+            Instr::F32Eq => {
+                if push_bin(&mut expr, &mut stack, IrLang::FEq).is_err() {
+                    flush_pure_stack(&mut expr, &mut stack, &mut out, cfg);
+                    out.push(instr.clone());
+                }
+            }
+            Instr::I32ReinterpretF32 => {
+                if let Some(a) = stack.pop() {
+                    stack.push(expr.add(IrLang::I32FromBitsF32([a])));
+                } else {
+                    out.push(instr.clone());
+                }
+            }
+            Instr::F32ReinterpretI32 => {
+                if let Some(a) = stack.pop() {
+                    stack.push(expr.add(IrLang::F32FromBitsI32([a])));
                 } else {
                     out.push(instr.clone());
                 }

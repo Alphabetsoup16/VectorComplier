@@ -285,6 +285,11 @@ impl Token {
             | Instr::F32Div
             | Instr::F32Neg
             | Instr::F32Abs
+            | Instr::I32RemU
+            | Instr::F32Copysign
+            | Instr::F32Eq
+            | Instr::I32ReinterpretF32
+            | Instr::F32ReinterpretI32
             | Instr::F32Gt
             | Instr::F32Lt
             | Instr::I32ShrU

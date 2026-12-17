@@ -575,6 +575,7 @@ fn validate_instr_list(
             | Instr::I32Shl
             | Instr::I32ShrS
             | Instr::I32ShrU
+            | Instr::I32RemU
             | Instr::I32Eq
             | Instr::I32LtS
             | Instr::I32LtU
@@ -605,11 +606,11 @@ fn validate_instr_list(
                 stack_pop(stack, ValType::I32, instr)?;
                 stack.push(ValType::I32);
             }
-            Instr::I32TruncF32S => {
+            Instr::I32TruncF32S | Instr::I32ReinterpretF32 => {
                 stack_pop(stack, ValType::F32, instr)?;
                 stack.push(ValType::I32);
             }
-            Instr::F32ConvertI32S => {
+            Instr::F32ConvertI32S | Instr::F32ReinterpretI32 => {
                 stack_pop(stack, ValType::I32, instr)?;
                 stack.push(ValType::F32);
             }
@@ -695,7 +696,7 @@ fn validate_instr_list(
                 stack_pop(stack, ValType::F64, instr)?;
                 stack_pop(stack, ValType::I32, instr)?;
             }
-            Instr::F32Add | Instr::F32Sub | Instr::F32Mul | Instr::F32Div => {
+            Instr::F32Add | Instr::F32Sub | Instr::F32Mul | Instr::F32Div | Instr::F32Copysign => {
                 stack_pop(stack, ValType::F32, instr)?;
                 stack_pop(stack, ValType::F32, instr)?;
                 stack.push(ValType::F32);
@@ -704,7 +705,7 @@ fn validate_instr_list(
                 stack_pop(stack, ValType::F32, instr)?;
                 stack.push(ValType::F32);
             }
-            Instr::F32Gt | Instr::F32Lt => {
+            Instr::F32Eq | Instr::F32Gt | Instr::F32Lt => {
                 stack_pop(stack, ValType::F32, instr)?;
                 stack_pop(stack, ValType::F32, instr)?;
                 stack.push(ValType::I32);

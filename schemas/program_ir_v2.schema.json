@@ -116,6 +116,7 @@
         { "$ref": "#/$defs/instr_i32_shl" },
         { "$ref": "#/$defs/instr_i32_shr_s" },
         { "$ref": "#/$defs/instr_i32_shr_u" },
+        { "$ref": "#/$defs/instr_i32_rem_u" },
         { "$ref": "#/$defs/instr_i32_eq" },
         { "$ref": "#/$defs/instr_i32_eqz" },
         { "$ref": "#/$defs/instr_i32_lt_s" },
@@ -157,8 +158,12 @@
         { "$ref": "#/$defs/instr_f32_div" },
         { "$ref": "#/$defs/instr_f32_neg" },
         { "$ref": "#/$defs/instr_f32_abs" },
+        { "$ref": "#/$defs/instr_f32_copysign" },
+        { "$ref": "#/$defs/instr_f32_eq" },
         { "$ref": "#/$defs/instr_f32_gt" },
         { "$ref": "#/$defs/instr_f32_lt" },
+        { "$ref": "#/$defs/instr_i32_reinterpret_f32" },
+        { "$ref": "#/$defs/instr_f32_reinterpret_i32" },
         { "$ref": "#/$defs/instr_f64_add" },
         { "$ref": "#/$defs/instr_f64_sub" },
         { "$ref": "#/$defs/instr_f64_mul" },
@@ -269,6 +274,12 @@
       "additionalProperties": false,
       "required": ["op"],
       "properties": { "op": { "const": "i32_shr_u" } }
+    },
+    "instr_i32_rem_u": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": { "op": { "const": "i32_rem_u" } }
     },
     "instr_i32_eq": {
       "type": "object",
@@ -520,6 +531,18 @@
       "required": ["op"],
       "properties": { "op": { "const": "f32_abs" } }
     },
+    "instr_f32_copysign": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": { "op": { "const": "f32_copysign" } }
+    },
+    "instr_f32_eq": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": { "op": { "const": "f32_eq" } }
+    },
     "instr_f32_gt": {
       "type": "object",
       "additionalProperties": false,
@@ -531,6 +554,18 @@
       "additionalProperties": false,
       "required": ["op"],
       "properties": { "op": { "const": "f32_lt" } }
+    },
+    "instr_i32_reinterpret_f32": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": { "op": { "const": "i32_reinterpret_f32" } }
+    },
+    "instr_f32_reinterpret_i32": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": { "op": { "const": "f32_reinterpret_i32" } }
     },
     "instr_f64_add": {
       "type": "object",
