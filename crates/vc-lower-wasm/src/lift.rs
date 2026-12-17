@@ -357,6 +357,15 @@ fn lift_single_func(
             Operator::I32TruncF32S => push_instr(&mut frames, &mut root, Instr::I32TruncF32S),
             Operator::F32ConvertI32S => push_instr(&mut frames, &mut root, Instr::F32ConvertI32S),
             Operator::I64ExtendI32S => push_instr(&mut frames, &mut root, Instr::I64ExtendI32S),
+            Operator::I64ExtendI32U => {
+                push_instr(&mut frames, &mut root, Instr::I64ExtendI32S);
+                push_instr(
+                    &mut frames,
+                    &mut root,
+                    Instr::I64Const { value: 0xFFFF_FFFF },
+                );
+                push_instr(&mut frames, &mut root, Instr::I64And);
+            }
             Operator::I32WrapI64 => push_instr(&mut frames, &mut root, Instr::I32WrapI64),
             Operator::I64Add => push_instr(&mut frames, &mut root, Instr::I64Add),
             Operator::I64Sub => push_instr(&mut frames, &mut root, Instr::I64Sub),
@@ -616,4 +625,51 @@ fn lift_single_func(
         locals: declared_locals,
         body: root,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lower_module;
+    use wasm_encoder::{
+        CodeSection, ExportKind, ExportSection, Function, FunctionSection, Module as WasmModule,
+        TypeSection, ValType as WasmVal,
+    };
+
+    #[test]
+    fn lifts_i64_extend_i32_u_preserving_unsigned_semantics() {
+        let mut types = TypeSection::new();
+        types.ty().function([WasmVal::I32], [WasmVal::I64]);
+        let mut funcs = FunctionSection::new();
+        funcs.function(0);
+        let mut exports = ExportSection::new();
+        exports.export("u32_to_i64", ExportKind::Func, 0);
+        let mut code = CodeSection::new();
+        let mut f = Function::new([]);
+        f.instruction(&wasm_encoder::Instruction::LocalGet(0));
+        f.instruction(&wasm_encoder::Instruction::I64ExtendI32U);
+        f.instruction(&wasm_encoder::Instruction::End);
+        code.function(&f);
+
+        let mut wm = WasmModule::new();
+        wm.section(&types);
+        wm.section(&funcs);
+        wm.section(&exports);
+        wm.section(&code);
+        let wasm_bytes = wm.finish();
+
+        let lifted = lift_wasm_function(&wasm_bytes, Some("u32_to_i64")).expect("lift");
+        assert_eq!(
+            lifted.func.body,
+            vec![
+                Instr::LocalGet { index: 0 },
+                Instr::I64ExtendI32S,
+                Instr::I64Const { value: 0xFFFF_FFFF },
+                Instr::I64And,
+                Instr::Return,
+            ]
+        );
+        let lowered = lower_module(&lifted).expect("re-lower");
+        assert_ne!(lowered.len(), 0);
+    }
 }

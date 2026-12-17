@@ -2,7 +2,6 @@
 //! paired with [`vc_ir::typed_mask::TypedStackMaskState`] for 100%-valid typed
 //! (`i32` / `i64` / `f32` / structured control-flow / linear memory) Program IR generation.
 
-use std::collections::HashMap;
 use std::path::Path;
 
 use anyhow::{bail, ensure, Context, Result};
@@ -325,12 +324,13 @@ impl TypedLatentDecoder {
         typed_cfg.max_tokens = typed_cfg.max_tokens.min(self.cfg.max_seq_len);
         let mut mask_state = TypedStackMaskState::new(typed_cfg)?;
 
-        // Map local TypedStackMaskState indices <-> canonical TYPED_VOCAB_NAMES IDs.
-        let mut local_by_canon: HashMap<usize, usize> = HashMap::new();
+        // Map canonical TYPED_VOCAB_NAMES ID -> local TypedStackMaskState index in fixed order
+        // so particle selection never depends on randomized HashMap iteration order.
+        let mut local_by_canon: [Option<usize>; TYPED_VOCAB_SIZE] = [None; TYPED_VOCAB_SIZE];
         for (local_id, tok) in mask_state.vocab().iter().enumerate() {
             let name = tok.name();
             if let Some(canon_id) = typed_token_id_by_name(&name) {
-                local_by_canon.insert(canon_id, local_id);
+                local_by_canon[canon_id] = Some(local_id);
             }
         }
 
@@ -372,7 +372,10 @@ impl TypedLatentDecoder {
 
             let local_mask = mask_state.valid_mask();
             let mut best: Option<(usize, usize, f32)> = None;
-            for (&canon_id, &local_id) in &local_by_canon {
+            for (canon_id, local_opt) in local_by_canon.iter().enumerate() {
+                let Some(local_id) = *local_opt else {
+                    continue;
+                };
                 if !local_mask.get(local_id).copied().unwrap_or(false) {
                     continue;
                 }
@@ -415,11 +418,11 @@ impl TypedLatentDecoder {
         }
 
         let template_state = TypedStackMaskState::new(typed_cfg)?;
-        let mut local_by_canon: HashMap<usize, usize> = HashMap::new();
+        let mut local_by_canon: [Option<usize>; TYPED_VOCAB_SIZE] = [None; TYPED_VOCAB_SIZE];
         for (local_id, tok) in template_state.vocab().iter().enumerate() {
             let name = tok.name();
             if let Some(canon_id) = typed_token_id_by_name(&name) {
-                local_by_canon.insert(canon_id, local_id);
+                local_by_canon[canon_id] = Some(local_id);
             }
         }
 
@@ -462,7 +465,10 @@ impl TypedLatentDecoder {
                 );
                 let local_mask = st.valid_mask();
                 let mut best: Option<(usize, usize, f32)> = None;
-                for (&canon_id, &local_id) in &local_by_canon {
+                for (canon_id, local_opt) in local_by_canon.iter().enumerate() {
+                    let Some(local_id) = *local_opt else {
+                        continue;
+                    };
                     if !local_mask.get(local_id).copied().unwrap_or(false) {
                         continue;
                     }
@@ -659,5 +665,31 @@ mod tests {
             let (_ids, m) = dec.decode_typed_module(&z, sig_id, cfg, "run").unwrap();
             vc_ir::validate_module(&m).expect("decoded typed module validates");
         }
+    }
+
+    #[test]
+    fn decode_typed_module_candidates_is_strictly_deterministic_for_fixed_seed() {
+        let model_path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../models/typed_decoder_v2.safetensors");
+        let dec = TypedLatentDecoder::from_file(&model_path).unwrap();
+        let z = vec![0.15f32; EMBEDDING_DIM];
+        let cfg = TypedValConfig {
+            params: vec![ValType::I64, ValType::I64],
+            result: ValType::I64,
+            locals: vec![],
+            memory_pages: None,
+            imports: vec![],
+            helpers: vec![],
+            max_tokens: 32,
+            max_control_depth: 2,
+        };
+        let a = dec
+            .decode_typed_module_candidates(&z, 1, cfg.clone(), "run", 16, 42)
+            .unwrap();
+        let b = dec
+            .decode_typed_module_candidates(&z, 1, cfg, "run", 16, 42)
+            .unwrap();
+        assert_eq!(a, b);
+        assert_ne!(a.len(), 0);
     }
 }

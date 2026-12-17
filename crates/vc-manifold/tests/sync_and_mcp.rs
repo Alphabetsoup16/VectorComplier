@@ -1294,3 +1294,116 @@ fn manifold_synth_typed_multiop_cross_type_widening_pure_neural() {
         json!({"type": "i64", "value": 4_000_000_000i64})
     );
 }
+
+#[test]
+fn manifold_synth_typed_cegis_and_structural_repair() {
+    let eng = vc_manifold::ManifoldEngine::new(vc_manifold::ManifoldConfig::default());
+    // Buggy candidate `(a - b) as i64` matches small non-overflowing `typed_cases`,
+    // so Round 1 must catch a Z3 overflow counterexample against `ref_ir` and Round 2+
+    // must structurally repair it into `(a as i64) - (b as i64)` with formal equivalence.
+    let buggy_cand = json!({
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+            "sig": {"params": ["i32", "i32"], "results": ["i64"]},
+            "locals": [],
+            "body": [
+                {"op": "local_get", "index": 0},
+                {"op": "local_get", "index": 1},
+                {"op": "i32_sub"},
+                {"op": "i64_extend_i32_s"},
+                {"op": "return"}
+            ]
+        }
+    });
+    let ref_ir = json!({
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+            "sig": {"params": ["i32", "i32"], "results": ["i64"]},
+            "locals": [],
+            "body": [
+                {"op": "local_get", "index": 0},
+                {"op": "i64_extend_i32_s"},
+                {"op": "local_get", "index": 1},
+                {"op": "i64_extend_i32_s"},
+                {"op": "i64_sub"},
+                {"op": "return"}
+            ]
+        }
+    });
+    let res = eng
+        .execute(
+            "manifold_synth",
+            json!({
+                "typed_cases": [
+                    {"args": [{"type": "i32", "value": 10}, {"type": "i32", "value": 3}], "expect": {"type": "i64", "value": 7}},
+                    {"args": [{"type": "i32", "value": -5}, {"type": "i32", "value": 4}], "expect": {"type": "i64", "value": -9}},
+                    {"args": [{"type": "i32", "value": 0}, {"type": "i32", "value": 0}], "expect": {"type": "i64", "value": 0}}
+                ],
+                "param_types": ["i32", "i32"],
+                "result_type": "i64",
+                "candidate_ir": buggy_cand,
+                "ref_ir": ref_ir,
+                "solver": "z3"
+            }),
+        )
+        .expect("typed cegis + structural repair synth");
+    assert_eq!(res.structured["ok"], true);
+    assert_eq!(res.structured["formal_equivalent"], true);
+    assert!(
+        res.structured["cegis_rounds"].as_u64().unwrap_or(0) >= 2,
+        "expected CEGIS loop >= 2 rounds, got {}",
+        res.structured["cegis_rounds"]
+    );
+    assert_eq!(res.structured["link_strategy"], "typed_repair");
+}
+
+#[test]
+fn manifold_synth_typed_arbitrary_f32_constants() {
+    let eng = vc_manifold::ManifoldEngine::new(vc_manifold::ManifoldConfig::default());
+    let res = eng
+        .execute(
+            "manifold_synth",
+            json!({
+                "typed_cases": [
+                    {"args": [{"type": "f32", "value": 0.0}], "expect": {"type": "f32", "value": 1.25}},
+                    {"args": [{"type": "f32", "value": 1.0}], "expect": {"type": "f32", "value": 1.6}},
+                    {"args": [{"type": "f32", "value": 2.0}], "expect": {"type": "f32", "value": 1.95}},
+                    {"args": [{"type": "f32", "value": -2.0}], "expect": {"type": "f32", "value": 0.55}},
+                    {"args": [{"type": "f32", "value": 4.0}], "expect": {"type": "f32", "value": 2.65}}
+                ],
+                "param_types": ["f32"],
+                "result_type": "f32",
+                "max_iters": 4,
+                "pop_size": 24,
+                "smc_particles": 16,
+                "seed": 42
+            }),
+        )
+        .expect("arbitrary f32 affine constant synth");
+    assert_eq!(res.structured["ok"], true);
+    let strategy = res.structured["link_strategy"].as_str().unwrap_or("");
+    assert!(
+        matches!(strategy, "typed_const_opt" | "typed_repair" | "typed_wasm"),
+        "unexpected link_strategy: {strategy}"
+    );
+    let mod_ir = res.structured["module"].clone();
+    let run_res = eng
+        .execute(
+            "manifold_run",
+            json!({
+                "ir": mod_ir,
+                "typed_args": [{"type": "f32", "value": 8.0}]
+            }),
+        )
+        .expect("run synthesized f32 affine module on hidden x=8.0");
+    assert_eq!(run_res.structured["ok"], true);
+    let out = run_res.structured["result_scalar"]["value"]
+        .as_f64()
+        .expect("f64 value");
+    assert!(
+        (out - 4.05).abs() < 1e-4,
+        "expected ~4.05 for 0.35*8 + 1.25, got {out}"
+    );
+}

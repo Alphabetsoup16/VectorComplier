@@ -849,6 +849,126 @@ fn typed_token_to_instr(tok: &TypedToken) -> Result<Instr, TokenError> {
     })
 }
 
+fn push_body_vocab_names(body: &[Instr], out: &mut Vec<String>) -> Option<()> {
+    for ins in body {
+        let name: String = match ins {
+            Instr::LocalGet { index } if *index <= 3 => format!("local_get_{index}"),
+            Instr::LocalSet { index } if *index <= 3 => format!("local_set_{index}"),
+            Instr::I32Const { value } if matches!(*value, 0 | 1 | 2 | 4 | 8 | 16 | -1) => {
+                format!("i32_const_{value}")
+            }
+            Instr::I64Const { value } if matches!(*value, 0 | 1) => format!("i64_const_{value}"),
+            Instr::F32Const { value } if value.to_bits() == 0.0f32.to_bits() => {
+                "f32_const_0".to_string()
+            }
+            Instr::F32Const { value } if value.to_bits() == 1.0f32.to_bits() => {
+                "f32_const_1".to_string()
+            }
+            Instr::BrIf { depth } if *depth <= 2 => format!("br_if_{depth}"),
+            Instr::I32Load { offset } if matches!(*offset, 0 | 4 | 8 | 12) => {
+                format!("i32_load_{offset}")
+            }
+            Instr::I32Store { offset } if matches!(*offset, 0 | 4 | 8 | 12) => {
+                format!("i32_store_{offset}")
+            }
+            Instr::F32Load { offset } if matches!(*offset, 0 | 4) => {
+                format!("f32_load_{offset}")
+            }
+            Instr::F32Store { offset } if matches!(*offset, 0 | 4) => {
+                format!("f32_store_{offset}")
+            }
+            Instr::Block { result, body } => {
+                let tag = match result {
+                    None => "block_void",
+                    Some(ValType::I32) => "block_i32",
+                    Some(ValType::I64) => "block_i64",
+                    Some(ValType::F32) => "block_f32",
+                    Some(ValType::F64) => return None,
+                };
+                out.push(tag.to_string());
+                push_body_vocab_names(body, out)?;
+                out.push("end".to_string());
+                continue;
+            }
+            Instr::Loop { result: None, body } => {
+                out.push("loop_void".to_string());
+                push_body_vocab_names(body, out)?;
+                out.push("end".to_string());
+                continue;
+            }
+            Instr::IfElse {
+                result,
+                then_body,
+                else_body,
+            } => {
+                let tag = match result {
+                    None => "if_void",
+                    Some(ValType::I32) => "if_i32",
+                    Some(ValType::I64) => "if_i64",
+                    Some(ValType::F32) => "if_f32",
+                    Some(ValType::F64) => return None,
+                };
+                out.push(tag.to_string());
+                push_body_vocab_names(then_body, out)?;
+                if !else_body.is_empty() {
+                    out.push("else".to_string());
+                    push_body_vocab_names(else_body, out)?;
+                }
+                out.push("end".to_string());
+                continue;
+            }
+            Instr::Return => "return".to_string(),
+            Instr::I32Add => "i32_add".to_string(),
+            Instr::I32Sub => "i32_sub".to_string(),
+            Instr::I32Mul => "i32_mul".to_string(),
+            Instr::I32And => "i32_and".to_string(),
+            Instr::I32Or => "i32_or".to_string(),
+            Instr::I32Xor => "i32_xor".to_string(),
+            Instr::I32Shl => "i32_shl".to_string(),
+            Instr::I32ShrS => "i32_shr_s".to_string(),
+            Instr::I32ShrU => "i32_shr_u".to_string(),
+            Instr::I32Eq => "i32_eq".to_string(),
+            Instr::I32Eqz => "i32_eqz".to_string(),
+            Instr::I32LtS => "i32_lt_s".to_string(),
+            Instr::I32LtU => "i32_lt_u".to_string(),
+            Instr::I32GtS => "i32_gt_s".to_string(),
+            Instr::I32GtU => "i32_gt_u".to_string(),
+            Instr::I64Add => "i64_add".to_string(),
+            Instr::I64Sub => "i64_sub".to_string(),
+            Instr::I64Mul => "i64_mul".to_string(),
+            Instr::I64And => "i64_and".to_string(),
+            Instr::I64Or => "i64_or".to_string(),
+            Instr::I64Xor => "i64_xor".to_string(),
+            Instr::I64Eq => "i64_eq".to_string(),
+            Instr::I64LtS => "i64_lt_s".to_string(),
+            Instr::I64ExtendI32S => "i64_extend_i32_s".to_string(),
+            Instr::I32WrapI64 => "i32_wrap_i64".to_string(),
+            Instr::F32ConvertI32S => "f32_convert_i32_s".to_string(),
+            Instr::I32TruncF32S => "i32_trunc_f32_s".to_string(),
+            Instr::F32Add => "f32_add".to_string(),
+            Instr::F32Sub => "f32_sub".to_string(),
+            Instr::F32Mul => "f32_mul".to_string(),
+            Instr::F32Div => "f32_div".to_string(),
+            Instr::F32Gt => "f32_gt".to_string(),
+            Instr::F32Lt => "f32_lt".to_string(),
+            Instr::F32Neg => "f32_neg".to_string(),
+            Instr::F32Abs => "f32_abs".to_string(),
+            Instr::Select => "select".to_string(),
+            Instr::Drop => "drop".to_string(),
+            _ => return None,
+        };
+        out.push(name);
+    }
+    Some(())
+}
+
+/// Convert an IR body into canonical 85-token `TYPED_VOCAB_NAMES` strings if representable.
+pub fn ir_body_to_typed_token_names(body: &[Instr]) -> Option<Vec<String>> {
+    let mut out = Vec::with_capacity(body.len());
+    push_body_vocab_names(body, &mut out)?;
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -17,10 +17,11 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use vc_ir::tokens::{decode_tokens, StackMaskState, RETURN_ID};
 use vc_ir::{
-    validate_module, Func, FuncSig, Instr, Module, TypedStackMaskState, TypedToken, TypedValConfig,
-    ValType, PROGRAM_IR_VERSION,
+    ir_body_to_typed_token_names, validate_module, Func, FuncSig, Instr, Module,
+    TypedStackMaskState, TypedToken, TypedValConfig, ValType, PROGRAM_IR_VERSION,
 };
 use vc_lower_wasm::lower_module;
+use vc_refine::{canonicalize_module, EGraphConfig};
 use vc_smt::eval::{eval_concrete_module, ConcreteVal};
 use vc_smt::CompiledI32Ir;
 
@@ -698,26 +699,52 @@ fn sig_dedup_tag(sig: &FuncSig, has_memory: bool, has_locals: bool) -> u64 {
 }
 
 fn typed_probes_for_sig(params: &[ValType], has_memory: bool) -> Vec<Vec<ConcreteVal>> {
-    const F32_VALS: [f32; 16] = [
-        -12.5, -4.0, -2.5, -1.0, -0.5, -0.25, 0.0, 0.25, 0.5, 1.0, 1.5, 2.0, 3.5, 6.0, 10.0, 24.0,
+    // Interleaved non-monotonic value schedule so the first 6 probes always cover
+    // `a < b`, `a > b`, `a == b`, negative/positive signs, zero, and overflow boundaries.
+    const I32_VALS: [i32; 16] = [
+        -13,
+        16,
+        4,
+        0,
+        2_000_000_000,
+        -5,
+        1,
+        8,
+        -42,
+        42,
+        137,
+        2,
+        -2,
+        7,
+        1_000_000_000,
+        -1,
     ];
     const I64_VALS: [i64; 16] = [
-        -10_000_000_000,
         -1024,
-        -42,
-        -7,
-        -1,
-        0,
-        1,
-        2,
-        7,
-        15,
+        65536,
         42,
+        0,
+        1_000_000_000_000,
+        -7,
+        1,
+        7,
+        -10_000_000_000,
         255,
         1024,
-        65536,
+        2,
+        -42,
         1_000_000_000,
-        10_000_000_000,
+        2_000_000_000_000,
+        -1,
+    ];
+    const F32_VALS: [f32; 16] = [
+        -3.5, 6.0, 1.0, 0.0, 10.0, -0.25, 0.5, 1.5, -12.5, 3.5, 24.0, 0.25, -0.5, 2.0, -4.0, -1.0,
+    ];
+    const SLOT_PERM: [[usize; 16]; 4] = [
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+        [7, 12, 2, 13, 14, 0, 15, 6, 9, 8, 11, 10, 4, 3, 5, 1],
+        [11, 3, 9, 0, 12, 7, 1, 14, 2, 15, 4, 6, 8, 10, 5, 13],
+        [5, 9, 14, 6, 1, 11, 13, 0, 15, 4, 8, 2, 7, 12, 3, 10],
     ];
     (0..16)
         .map(|i| {
@@ -725,13 +752,13 @@ fn typed_probes_for_sig(params: &[ValType], has_memory: bool) -> Vec<Vec<Concret
                 .iter()
                 .enumerate()
                 .map(|(slot_i, &vt)| {
-                    let idx = (i + slot_i * 5) % 16;
+                    let idx = SLOT_PERM[slot_i % 4][i];
                     match vt {
                         ValType::I32 => {
                             let v = if has_memory && slot_i == 0 {
                                 0
                             } else {
-                                PROBE_VALS[idx]
+                                I32_VALS[idx]
                             };
                             ConcreteVal::I32(v)
                         }
@@ -743,6 +770,405 @@ fn typed_probes_for_sig(params: &[ValType], has_memory: bool) -> Vec<Vec<Concret
                 .collect()
         })
         .collect()
+}
+
+fn has_dead_typed_tokens(toks: &[String]) -> bool {
+    if toks.iter().any(|t| t == "drop") {
+        return true;
+    }
+    toks.windows(2)
+        .any(|w| (w[0].starts_with("block_") || w[0] == "loop_void") && w[1] == "end")
+}
+
+fn push_clean_i32_atom(
+    params: &[ValType],
+    rng: &mut SplitMix64,
+    toks: &mut Vec<String>,
+    body: &mut Vec<Instr>,
+) {
+    const I32_C: [i32; 7] = [0, 1, 2, 4, 8, 16, -1];
+    let i32_slots: Vec<u32> = params
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &t)| (t == ValType::I32).then_some(i as u32))
+        .collect();
+    let i64_slots: Vec<u32> = params
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &t)| (t == ValType::I64).then_some(i as u32))
+        .collect();
+    let f32_slots: Vec<u32> = params
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &t)| (t == ValType::F32).then_some(i as u32))
+        .collect();
+
+    if !i32_slots.is_empty() && rng.next_usize(10) < 7 {
+        let s = i32_slots[rng.next_usize(i32_slots.len())];
+        toks.push(format!("local_get_{s}"));
+        body.push(Instr::LocalGet { index: s });
+    } else if !i64_slots.is_empty() && rng.next_usize(3) == 0 {
+        let s = i64_slots[rng.next_usize(i64_slots.len())];
+        toks.push(format!("local_get_{s}"));
+        toks.push("i32_wrap_i64".to_string());
+        body.push(Instr::LocalGet { index: s });
+        body.push(Instr::I32WrapI64);
+    } else if !f32_slots.is_empty() && rng.next_usize(4) == 0 {
+        let s = f32_slots[rng.next_usize(f32_slots.len())];
+        toks.push(format!("local_get_{s}"));
+        toks.push("i32_trunc_f32_s".to_string());
+        body.push(Instr::LocalGet { index: s });
+        body.push(Instr::I32TruncF32S);
+    } else {
+        let c = I32_C[rng.next_usize(I32_C.len())];
+        toks.push(format!("i32_const_{c}"));
+        body.push(Instr::I32Const { value: c });
+    }
+}
+
+fn push_clean_i64_atom(
+    params: &[ValType],
+    rng: &mut SplitMix64,
+    toks: &mut Vec<String>,
+    body: &mut Vec<Instr>,
+) {
+    const I32_EXT_C: [i32; 5] = [2, 4, 8, 16, -1];
+    let i64_slots: Vec<u32> = params
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &t)| (t == ValType::I64).then_some(i as u32))
+        .collect();
+    let i32_slots: Vec<u32> = params
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &t)| (t == ValType::I32).then_some(i as u32))
+        .collect();
+
+    if !i64_slots.is_empty() && rng.next_usize(10) < 7 {
+        let s = i64_slots[rng.next_usize(i64_slots.len())];
+        toks.push(format!("local_get_{s}"));
+        body.push(Instr::LocalGet { index: s });
+    } else if !i32_slots.is_empty() && rng.next_usize(4) < 3 {
+        let s = i32_slots[rng.next_usize(i32_slots.len())];
+        toks.push(format!("local_get_{s}"));
+        toks.push("i64_extend_i32_s".to_string());
+        body.push(Instr::LocalGet { index: s });
+        body.push(Instr::I64ExtendI32S);
+    } else if rng.next_usize(3) == 0 {
+        let c = I32_EXT_C[rng.next_usize(I32_EXT_C.len())];
+        toks.push(format!("i32_const_{c}"));
+        toks.push("i64_extend_i32_s".to_string());
+        body.push(Instr::I32Const { value: c });
+        body.push(Instr::I64ExtendI32S);
+    } else {
+        let c = i64::from(rng.next_usize(2) != 0);
+        toks.push(format!("i64_const_{c}"));
+        body.push(Instr::I64Const { value: c });
+    }
+}
+
+fn push_clean_f32_atom(
+    params: &[ValType],
+    rng: &mut SplitMix64,
+    toks: &mut Vec<String>,
+    body: &mut Vec<Instr>,
+) {
+    const I32_FLT_C: [i32; 5] = [2, 4, 8, 16, -1];
+    let f32_slots: Vec<u32> = params
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &t)| (t == ValType::F32).then_some(i as u32))
+        .collect();
+    let i32_slots: Vec<u32> = params
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &t)| (t == ValType::I32).then_some(i as u32))
+        .collect();
+
+    if !f32_slots.is_empty() && rng.next_usize(10) < 7 {
+        let s = f32_slots[rng.next_usize(f32_slots.len())];
+        toks.push(format!("local_get_{s}"));
+        body.push(Instr::LocalGet { index: s });
+    } else if !i32_slots.is_empty() && rng.next_usize(4) < 3 {
+        let s = i32_slots[rng.next_usize(i32_slots.len())];
+        toks.push(format!("local_get_{s}"));
+        toks.push("f32_convert_i32_s".to_string());
+        body.push(Instr::LocalGet { index: s });
+        body.push(Instr::F32ConvertI32S);
+    } else if rng.next_usize(3) == 0 {
+        let c = I32_FLT_C[rng.next_usize(I32_FLT_C.len())];
+        toks.push(format!("i32_const_{c}"));
+        toks.push("f32_convert_i32_s".to_string());
+        body.push(Instr::I32Const { value: c });
+        body.push(Instr::F32ConvertI32S);
+    } else if rng.next_usize(2) == 0 {
+        toks.push("f32_const_0".to_string());
+        body.push(Instr::F32Const { value: 0.0 });
+    } else {
+        toks.push("f32_const_1".to_string());
+        body.push(Instr::F32Const { value: 1.0 });
+    }
+}
+
+type CleanBinOp = (&'static str, fn() -> Instr);
+
+fn gen_clean_i32_expr(
+    depth: usize,
+    params: &[ValType],
+    rng: &mut SplitMix64,
+    toks: &mut Vec<String>,
+    body: &mut Vec<Instr>,
+) {
+    const BIN_I32: [CleanBinOp; 14] = [
+        ("i32_add", || Instr::I32Add),
+        ("i32_sub", || Instr::I32Sub),
+        ("i32_mul", || Instr::I32Mul),
+        ("i32_and", || Instr::I32And),
+        ("i32_or", || Instr::I32Or),
+        ("i32_xor", || Instr::I32Xor),
+        ("i32_shl", || Instr::I32Shl),
+        ("i32_shr_s", || Instr::I32ShrS),
+        ("i32_shr_u", || Instr::I32ShrU),
+        ("i32_eq", || Instr::I32Eq),
+        ("i32_lt_s", || Instr::I32LtS),
+        ("i32_lt_u", || Instr::I32LtU),
+        ("i32_gt_s", || Instr::I32GtS),
+        ("i32_gt_u", || Instr::I32GtU),
+    ];
+    if depth == 0 || (depth == 1 && rng.next_usize(4) == 0) {
+        push_clean_i32_atom(params, rng, toks, body);
+        return;
+    }
+    let choice = rng.next_usize(18);
+    if choice == 0 {
+        gen_clean_i32_expr(depth - 1, params, rng, toks, body);
+        toks.push("i32_eqz".to_string());
+        body.push(Instr::I32Eqz);
+        return;
+    }
+    if choice == 1 && depth >= 2 {
+        // Clean Select mux over two i32 values + condition
+        gen_clean_i32_expr(depth - 1, params, rng, toks, body);
+        gen_clean_i32_expr(depth - 1, params, rng, toks, body);
+        let cmp = [
+            ("i32_lt_s", Instr::I32LtS),
+            ("i32_gt_s", Instr::I32GtS),
+            ("i32_eq", Instr::I32Eq),
+            ("i32_lt_u", Instr::I32LtU),
+            ("i32_gt_u", Instr::I32GtU),
+        ];
+        gen_clean_i32_expr((depth - 2).min(1), params, rng, toks, body);
+        push_clean_i32_atom(params, rng, toks, body);
+        let (cn, ci) = cmp[rng.next_usize(cmp.len())].clone();
+        toks.push(cn.to_string());
+        toks.push("select".to_string());
+        body.push(ci);
+        body.push(Instr::Select);
+        return;
+    }
+    if choice == 2 && depth >= 2 {
+        let mut then_toks = Vec::new();
+        let mut then_body = Vec::new();
+        let mut else_toks = Vec::new();
+        let mut else_body = Vec::new();
+        gen_clean_i32_expr(depth - 1, params, rng, &mut then_toks, &mut then_body);
+        gen_clean_i32_expr(depth - 1, params, rng, &mut else_toks, &mut else_body);
+        push_clean_i32_atom(params, rng, toks, body);
+        push_clean_i32_atom(params, rng, toks, body);
+        let (cn, ci) = if rng.next_usize(2) == 0 {
+            ("i32_lt_s", Instr::I32LtS)
+        } else {
+            ("i32_gt_s", Instr::I32GtS)
+        };
+        toks.push(cn.to_string());
+        toks.push("if_i32".to_string());
+        toks.extend(then_toks);
+        toks.push("else".to_string());
+        toks.extend(else_toks);
+        toks.push("end".to_string());
+        body.push(ci);
+        body.push(Instr::IfElse {
+            result: Some(ValType::I32),
+            then_body,
+            else_body,
+        });
+        return;
+    }
+    gen_clean_i32_expr(depth - 1, params, rng, toks, body);
+    gen_clean_i32_expr(
+        if depth > 1 { rng.next_usize(depth) } else { 0 },
+        params,
+        rng,
+        toks,
+        body,
+    );
+    let (name, mk) = BIN_I32[rng.next_usize(BIN_I32.len())];
+    toks.push(name.to_string());
+    body.push(mk());
+}
+
+fn gen_clean_i64_expr(
+    depth: usize,
+    params: &[ValType],
+    rng: &mut SplitMix64,
+    toks: &mut Vec<String>,
+    body: &mut Vec<Instr>,
+) {
+    const BIN_I64: [CleanBinOp; 6] = [
+        ("i64_add", || Instr::I64Add),
+        ("i64_sub", || Instr::I64Sub),
+        ("i64_mul", || Instr::I64Mul),
+        ("i64_and", || Instr::I64And),
+        ("i64_or", || Instr::I64Or),
+        ("i64_xor", || Instr::I64Xor),
+    ];
+    if depth == 0 || (depth == 1 && rng.next_usize(5) == 0) {
+        push_clean_i64_atom(params, rng, toks, body);
+        return;
+    }
+    let choice = rng.next_usize(12);
+    if choice == 0 && depth >= 2 {
+        gen_clean_i64_expr(depth - 1, params, rng, toks, body);
+        gen_clean_i64_expr(depth - 1, params, rng, toks, body);
+        let (cn, ci) = if rng.next_usize(2) == 0 {
+            ("i64_lt_s", Instr::I64LtS)
+        } else {
+            ("i64_eq", Instr::I64Eq)
+        };
+        push_clean_i64_atom(params, rng, toks, body);
+        push_clean_i64_atom(params, rng, toks, body);
+        toks.push(cn.to_string());
+        toks.push("select".to_string());
+        body.push(ci);
+        body.push(Instr::Select);
+        return;
+    }
+    if choice == 1 && params.contains(&ValType::I32) {
+        gen_clean_i32_expr((depth - 1).min(2), params, rng, toks, body);
+        toks.push("i64_extend_i32_s".to_string());
+        body.push(Instr::I64ExtendI32S);
+        return;
+    }
+    gen_clean_i64_expr(depth - 1, params, rng, toks, body);
+    gen_clean_i64_expr(
+        if depth > 1 { rng.next_usize(depth) } else { 0 },
+        params,
+        rng,
+        toks,
+        body,
+    );
+    let (name, mk) = BIN_I64[rng.next_usize(BIN_I64.len())];
+    toks.push(name.to_string());
+    body.push(mk());
+}
+
+fn gen_clean_f32_expr(
+    depth: usize,
+    params: &[ValType],
+    rng: &mut SplitMix64,
+    toks: &mut Vec<String>,
+    body: &mut Vec<Instr>,
+) {
+    const BIN_F32: [CleanBinOp; 4] = [
+        ("f32_add", || Instr::F32Add),
+        ("f32_sub", || Instr::F32Sub),
+        ("f32_mul", || Instr::F32Mul),
+        ("f32_div", || Instr::F32Div),
+    ];
+    if depth == 0 || (depth == 1 && rng.next_usize(5) == 0) {
+        push_clean_f32_atom(params, rng, toks, body);
+        return;
+    }
+    let choice = rng.next_usize(12);
+    if choice == 0 {
+        gen_clean_f32_expr(depth - 1, params, rng, toks, body);
+        let (un, ui) = if rng.next_usize(2) == 0 {
+            ("f32_neg", Instr::F32Neg)
+        } else {
+            ("f32_abs", Instr::F32Abs)
+        };
+        toks.push(un.to_string());
+        body.push(ui);
+        return;
+    }
+    if choice == 1 && depth >= 2 {
+        gen_clean_f32_expr(depth - 1, params, rng, toks, body);
+        gen_clean_f32_expr(depth - 1, params, rng, toks, body);
+        push_clean_f32_atom(params, rng, toks, body);
+        push_clean_f32_atom(params, rng, toks, body);
+        let (cn, ci) = if rng.next_usize(2) == 0 {
+            ("f32_lt", Instr::F32Lt)
+        } else {
+            ("f32_gt", Instr::F32Gt)
+        };
+        toks.push(cn.to_string());
+        toks.push("select".to_string());
+        body.push(ci);
+        body.push(Instr::Select);
+        return;
+    }
+    gen_clean_f32_expr(depth - 1, params, rng, toks, body);
+    gen_clean_f32_expr(
+        if depth > 1 { rng.next_usize(depth) } else { 0 },
+        params,
+        rng,
+        toks,
+        body,
+    );
+    let (name, mk) = BIN_F32[rng.next_usize(BIN_F32.len())];
+    toks.push(name.to_string());
+    body.push(mk());
+}
+
+fn build_clean_typed_expr(
+    cat_name: &'static str,
+    params: Vec<ValType>,
+    result: ValType,
+    rng: &mut SplitMix64,
+) -> Option<(&'static str, bool, bool, Vec<String>, Module)> {
+    let mut toks = Vec::new();
+    let mut body = Vec::new();
+    let depth = 1 + rng.next_usize(3);
+    match result {
+        ValType::I32 => {
+            if cat_name == "typed_i64" && params.contains(&ValType::I64) {
+                gen_clean_i64_expr(depth.min(2), &params, rng, &mut toks, &mut body);
+                toks.push("i32_wrap_i64".to_string());
+                body.push(Instr::I32WrapI64);
+            } else if cat_name == "typed_f32" && params.contains(&ValType::F32) {
+                gen_clean_f32_expr(depth.min(2), &params, rng, &mut toks, &mut body);
+                toks.push("i32_trunc_f32_s".to_string());
+                body.push(Instr::I32TruncF32S);
+            } else {
+                gen_clean_i32_expr(depth, &params, rng, &mut toks, &mut body);
+            }
+        }
+        ValType::I64 => gen_clean_i64_expr(depth, &params, rng, &mut toks, &mut body),
+        ValType::F32 => gen_clean_f32_expr(depth, &params, rng, &mut toks, &mut body),
+        ValType::F64 => return None,
+    }
+    toks.push("return".to_string());
+    body.push(Instr::Return);
+    if toks.len() > 36 {
+        return None;
+    }
+    let module = Module {
+        program_ir_version: PROGRAM_IR_VERSION,
+        export_name: "run".to_string(),
+        imports: Vec::new(),
+        memory_pages: None,
+        helpers: Vec::new(),
+        func: Func {
+            sig: FuncSig {
+                params,
+                results: vec![result],
+            },
+            locals: Vec::new(),
+            body,
+        },
+    };
+    validate_module(&module).ok()?;
+    Some((cat_name, false, false, toks, module))
 }
 
 fn rollout_typed_tokens(
@@ -1066,8 +1492,16 @@ fn build_typed_candidate(
                 3..=8 => 2,
                 _ => 3,
             };
-            let min_stop = 3 + rng.next_usize(8);
-            let max_stop = 20;
+            if rng.next_usize(10) < 9 {
+                return build_clean_typed_expr(
+                    "i32_core",
+                    vec![ValType::I32; np],
+                    ValType::I32,
+                    rng,
+                );
+            }
+            let min_stop = 3 + rng.next_usize(6);
+            let max_stop = 18;
             let (toks, m) = rollout_typed_tokens(
                 TypedValConfig {
                     params: vec![ValType::I32; np],
@@ -1077,12 +1511,15 @@ fn build_typed_candidate(
                     imports: vec![],
                     helpers: vec![],
                     max_tokens: max_stop,
-                    max_control_depth: if rng.next_usize(5) == 0 { 2 } else { 1 },
+                    max_control_depth: 1,
                 },
                 rng,
                 min_stop,
                 max_stop,
             )?;
+            if has_dead_typed_tokens(&toks) {
+                return None;
+            }
             Some(("i32_core", false, false, toks, m))
         }
         1 => {
@@ -1092,8 +1529,11 @@ fn build_typed_candidate(
                 8 => (vec![ValType::I32, ValType::I32], ValType::I64),
                 _ => (vec![ValType::I64], ValType::I32),
             };
-            let min_stop = 3 + rng.next_usize(8);
-            let max_stop = 20;
+            if rng.next_usize(10) < 9 {
+                return build_clean_typed_expr("typed_i64", params, res, rng);
+            }
+            let min_stop = 3 + rng.next_usize(6);
+            let max_stop = 18;
             let (toks, m) = rollout_typed_tokens(
                 TypedValConfig {
                     params,
@@ -1103,12 +1543,15 @@ fn build_typed_candidate(
                     imports: vec![],
                     helpers: vec![],
                     max_tokens: max_stop,
-                    max_control_depth: if rng.next_usize(5) == 0 { 2 } else { 1 },
+                    max_control_depth: 1,
                 },
                 rng,
                 min_stop,
                 max_stop,
             )?;
+            if has_dead_typed_tokens(&toks) {
+                return None;
+            }
             Some(("typed_i64", false, false, toks, m))
         }
         2 => {
@@ -1118,8 +1561,11 @@ fn build_typed_candidate(
                 8 => (vec![ValType::I32], ValType::F32),
                 _ => (vec![ValType::F32], ValType::I32),
             };
-            let min_stop = 3 + rng.next_usize(8);
-            let max_stop = 20;
+            if rng.next_usize(10) < 9 {
+                return build_clean_typed_expr("typed_f32", params, res, rng);
+            }
+            let min_stop = 3 + rng.next_usize(6);
+            let max_stop = 18;
             let (toks, m) = rollout_typed_tokens(
                 TypedValConfig {
                     params,
@@ -1129,18 +1575,21 @@ fn build_typed_candidate(
                     imports: vec![],
                     helpers: vec![],
                     max_tokens: max_stop,
-                    max_control_depth: if rng.next_usize(5) == 0 { 2 } else { 1 },
+                    max_control_depth: 1,
                 },
                 rng,
                 min_stop,
                 max_stop,
             )?;
+            if has_dead_typed_tokens(&toks) {
+                return None;
+            }
             Some(("typed_f32", false, false, toks, m))
         }
         3 => {
-            let (toks, m) = if rng.next_usize(3) == 0 {
-                let min_stop = 5 + rng.next_usize(8);
-                rollout_typed_tokens(
+            let (toks, m) = if rng.next_usize(4) == 0 {
+                let min_stop = 5 + rng.next_usize(6);
+                let res = rollout_typed_tokens(
                     TypedValConfig {
                         params: vec![ValType::I32, ValType::I32],
                         result: ValType::I32,
@@ -1148,13 +1597,17 @@ fn build_typed_candidate(
                         memory_pages: Some(1),
                         imports: vec![],
                         helpers: vec![],
-                        max_tokens: 24,
+                        max_tokens: 20,
                         max_control_depth: 1,
                     },
                     rng,
                     min_stop,
-                    24,
-                )?
+                    20,
+                )?;
+                if has_dead_typed_tokens(&res.0) {
+                    return None;
+                }
+                res
             } else {
                 build_vocab_aligned_typed_memory(rng)?
             };
@@ -1199,11 +1652,27 @@ fn run_gen_typed_corpus(args: &GenCorpusArgs) -> Result<()> {
                                 80..=91 => 3, // 12% memory (i32 + f32)
                                 _ => 4,       // 8% loop_i32
                             };
-                            let Some((cat_name, has_mem, has_locals, tok_names, module)) =
+                            let Some((cat_name, has_mem, has_locals, mut tok_names, mut module)) =
                                 build_typed_candidate(bucket, &mut rng)
                             else {
                                 continue;
                             };
+                            if !has_mem && !has_locals {
+                                if let Ok(rep) =
+                                    canonicalize_module(&module, EGraphConfig::default())
+                                {
+                                    if let Some(canon_toks) =
+                                        ir_body_to_typed_token_names(&rep.module.func.body)
+                                    {
+                                        if canon_toks.len() <= tok_names.len()
+                                            && !has_dead_typed_tokens(&canon_toks)
+                                        {
+                                            tok_names = canon_toks;
+                                            module = rep.module;
+                                        }
+                                    }
+                                }
+                            }
                             let probes = typed_probes_for_sig(&module.func.sig.params, has_mem);
                             let is_float = module.func.sig.results.contains(&ValType::F32)
                                 || module.func.sig.params.contains(&ValType::F32);
@@ -1218,6 +1687,12 @@ fn run_gen_typed_corpus(args: &GenCorpusArgs) -> Result<()> {
                             ) else {
                                 continue;
                             };
+                            if bucket <= 2
+                                && outs.iter().all(|v| v.bit_eq(outs[0]))
+                                && rng.next_usize(50) != 0
+                            {
+                                continue;
+                            }
                             let dedup_sig = sig_dedup_tag(&module.func.sig, has_mem, has_locals);
                             let key = (dedup_sig, concrete_digest(&outs));
                             let cost = tok_names.len();

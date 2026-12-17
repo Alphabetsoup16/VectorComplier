@@ -414,17 +414,18 @@ def _ir_body_to_typed_ids(instrs: list[dict[str, Any]], out: list[int]) -> bool:
     return True
 
 
-def _load_anti_leakage_sets(suite_path: Path | None) -> tuple[set[str], set[tuple[int, str]]]:
+def _load_anti_leakage_sets(suite_paths: list[Path]) -> tuple[set[str], set[tuple[int, str]]]:
     names: set[str] = set()
     digests: set[tuple[int, str]] = set()
-    if suite_path is not None and suite_path.is_file():
-        suite = json.loads(suite_path.read_text(encoding="utf-8"))
-        for kname in suite.get("heldout_rust_kernels", []):
-            names.add(str(kname))
-        for t in suite.get("tasks", []):
-            digests.add((int(t["sig_id"]), str(t["behavior_digest"])))
-            if t.get("source") == "rust_kernel":
-                names.add(str(t["name"]))
+    for suite_path in suite_paths:
+        if suite_path.is_file():
+            suite = json.loads(suite_path.read_text(encoding="utf-8"))
+            for kname in suite.get("heldout_rust_kernels", []):
+                names.add(str(kname))
+            for t in suite.get("tasks", []):
+                digests.add((int(t["sig_id"]), str(t["behavior_digest"])))
+                if t.get("source") == "rust_kernel":
+                    names.add(str(t["name"]))
     return names, digests
 
 
@@ -432,10 +433,10 @@ def _load_datasets(
     root: Path,
     corpus_dir: Path,
     val_dir: Path | None,
-    suite_path: Path | None,
-    kernel_upweight: int = 8,
+    suite_paths: list[Path],
+    kernel_upweight: int = 10,
 ) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, Any]]]:
-    heldout_names, heldout_digests = _load_anti_leakage_sets(suite_path)
+    heldout_names, heldout_digests = _load_anti_leakage_sets(suite_paths)
     train_by_cat: dict[str, list[dict[str, Any]]] = {c: [] for c in CATEGORIES}
 
     # 1. Real #![no_std] Rust -> Wasm kernels (non-heldout only)
@@ -997,6 +998,13 @@ def main() -> None:
     parser.add_argument(
         "--suite", type=Path, default=ROOT / "benchmarks" / "typed_bench_v1" / "suite.json"
     )
+    parser.add_argument(
+        "--extra-suite",
+        type=Path,
+        action="append",
+        default=[],
+        help="Additional benchmark suites to exclude from train/val splits.",
+    )
     parser.add_argument("--epochs", type=int, default=24)
     parser.add_argument("--batch-size", type=int, default=128)
     parser.add_argument("--per-cat-epoch", type=int, default=10_000)
@@ -1031,7 +1039,8 @@ def main() -> None:
         return
 
     t0 = time.perf_counter()
-    train_by_cat, val_rows = _load_datasets(root, args.corpus_dir, args.val_dir, args.suite)
+    suite_paths = [p for p in [args.suite, *args.extra_suite] if p is not None]
+    train_by_cat, val_rows = _load_datasets(root, args.corpus_dir, args.val_dir, suite_paths)
     va_f, va_m, va_s, va_i, va_t, _ = _pack_rows(val_rows)
     va_cats = [str(r["category"]) for r in val_rows]
 

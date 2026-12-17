@@ -2,6 +2,26 @@
 
 All notable changes to VectorCompiler (`manifold` + `vectorc` + `vectorcompiler` Python SDK) are documented in this file.
 
+## [1.2.0] - 2026-12-17
+
+### Added
+- **Typed CEGIS Loop, MDL Shortest-First Selection, Typed `const_opt`, & Pure-Rust Typed Repair (`vc-smt`, `vc-refine`, `vc-manifold`):**
+  - Exported `find_typed_counterexample` (`crates/vc-smt/src/solver.rs`) with a 64-probe anti-spec-gaming concrete battery across `i32`, `i64`, `f32`, and linear memory, driving up to 4 typed CEGIS rounds (`cegis_rounds` telemetry) inside `op_synth_typed` (`crates/vc-manifold/src/ops/synth.rs`).
+  - Created `crates/vc-refine/src/typed_repair.rs` (`repair_typed_candidate_constants`, `repair_typed_candidate_structural`, `synthesize_typed_flexible_constants`) supporting 1-edit & 2-edit AST/opcode/`select` polarity/`if_else` swap/memory offset/widening overflow repairs and arbitrary continuous `f32`/`i64` constant OLS fitting (`typed_repair` and `typed_const_opt` strategies).
+  - Updated `op_synth_typed` to score all SMC particles under MDL (shortest canonical instruction count) and apply near-miss constant repair + flexible constant synthesis.
+- **Expanded 105 Lifted `#![no_std]` Rust→Wasm Kernels (`benchmarks/typed_kernels/`):** Added `Operator::I64ExtendI32U` bit-exact lifting in `crates/vc-lower-wasm/src/lift.rs`, expanded `benchmarks/typed_kernels/kernels.rs` to 109 functions, lifted & Wasmtime-verified **`105`** kernels (`63 → 105`), and Z3-certified **`102 / 102`** exports (`0` failed, [`certify_kernels_v120.json`](benchmarks/results/certify_kernels_v120.json)).
+- **`TypedBench v2` & `RepairBench v1` Suites ([`benchmarks/typed_bench_v2/suite.json`](benchmarks/typed_bench_v2/suite.json), [`benchmarks/repair_bench_v1/suite.json`](benchmarks/repair_bench_v1/suite.json)):** Added an 80-task clean zero-`drop` anti-spec-gaming `TypedBench v2` suite (`16`/category, `23` held-out Rust kernels + `57` disjoint clean eval tasks) and a 20-task `RepairBench v1` buggy-IR repair suite (`mlx/eval_repair_v1.py`).
+
+### Changed
+- **Strictly Deterministic `TypedLatentDecoder` (`crates/vc-bridge/src/typed_decoder.rs`):** Eliminated `HashMap` iteration nondeterminism in `decode_typed_module` and `decode_typed_module_candidates` using fixed-order `[Option<usize>; TYPED_VOCAB_SIZE]` tables, locked by a fixed-seed determinism test.
+- **Clean Zero-`drop` Canonical Corpus & Anti-Spec-Gaming Probes (`crates/vc-cli/src/gen_corpus.rs`, `mlx/extract_wasm_kernels.py`):** Replaced monotonic `arg0 < arg1` probe zipping with interleaved anti-spec-gaming `SLOT_PERM` probes (`a < b`, `a > b`, `a == b`, negatives, overflow boundaries) and added bottom-up canonical AST generation (`canonicalize_module` + zero-`drop` filter via `ir_body_to_typed_token_names`), generating **`89,220`** unique zero-`drop` typed programs.
+- **Clean-Corpus Stage 1 SFT Checkpoint Promotion (`models/`):** Trained 24-epoch balanced SFT on the clean `89,220`-program corpus + `48` non-heldout kernels (`×10`, [`typed_v2_results.json`](benchmarks/results/typed_v2_results.json)), raising:
+  - Held-out clean validation token accuracy **`0.4003 → 0.6912`** (`i32_core 0.5208`, `typed_i64 0.6499`, `typed_f32 0.6939`, `memory_i32 0.7514`, `loop_i32 0.9131`);
+  - `TypedBench v2` (`80` tasks): Fast SMC-16 **`8.8%` (`7/80`) → `48.8%` (`39/80`)** (`hidden`: `7.5% → 42.5%`), Full Neural+CEM **`33.8%` (`27/80`) → `75.0%` (`60/80`)** (`neural`: `23.8% → 72.5%`, `hidden`: **`30.0% → 66.2%`**, Rust kernels **`7/23 → 13/23`**, formal Z3 **`39/59`**, `loop_i32 93.8%`, `typed_i64 81.2%`);
+  - Frozen `TypedBench v1` (`60` tasks): **`73.3%` (`44/60`)** Full Neural+CEM (`14/16` Rust kernels, `40.0%` Fast SMC-16);
+  - `RepairBench v1` (`20` tasks): **`20 / 20` (`100.0%`)** solved, **`20 / 20` (`100.0%`)** hidden pass, **`20 / 20` (`100.0%`)** Z3-proven equivalent (`19` via `typed_repair`, **`8.51 ms`** median latency);
+  - Retains **`12M`** hybrid `F16` size across `models/`, `< 1e-2` MLX/Rust parity, and `100.0%` valid Wasm lowering.
+
 ## [1.1.0] - 2026-12-17
 
 ### Added

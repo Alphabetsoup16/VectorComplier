@@ -24,14 +24,14 @@
     },
     {
       "path": "models/typed_decoder_v2.safetensors",
-      "sha256": "74e5447c637b4ad08d7d1aef3852f817005c587d89915a850ac6933fa337fd53",
+      "sha256": "bba986b2dab7d1e20e35011acb06ed6bdfd763987def2374d37fda902cb5c1c9",
       "bytes": 2587830,
       "arch": "typed_program_transformer_v1",
       "role": "default"
     },
     {
       "path": "models/typed_spec_encoder_v1.safetensors",
-      "sha256": "4d987eeed2d25b9245b9c8b59e61c4e368d1d14878a6715b3bc9e6e0cb01cb08",
+      "sha256": "9fee16637ec753457c46dcd7472e8d9aee6123cbbc8fc1d6f89e9c43edda4556",
       "bytes": 2816713,
       "arch": "typed_spec_encoder_v1",
       "role": "default"

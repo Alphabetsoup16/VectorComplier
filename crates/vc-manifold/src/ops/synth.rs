@@ -11,13 +11,18 @@ use vc_bridge::{
 use vc_ir::decompile::decompile_module;
 use vc_ir::eval_tokens_i32_fast;
 use vc_ir::tokens::decode_tokens;
-use vc_ir::{apply_cas_patch, FuncSig, IrPatch, Module, TypedValConfig, ValType};
+use vc_ir::{
+    apply_cas_patch, instr_tree_node_count, FuncSig, IrPatch, Module, TypedValConfig, ValType,
+};
 use vc_link::{synthesize_linked, SynthLinkedConfig};
 use vc_lower_wasm::lower_module;
 use vc_refine::const_opt::{repair_candidate_constants, synthesize_with_flexible_constants};
-use vc_refine::{canonicalize_module, EGraphConfig};
-use vc_smt::check_equivalence_with_host;
+use vc_refine::{
+    canonicalize_module, repair_typed_candidate_constants, repair_typed_candidate_structural,
+    synthesize_typed_flexible_constants, EGraphConfig, TypedRepairCase,
+};
 use vc_smt::eval::{eval_concrete_module, ConcreteVal};
+use vc_smt::{check_equivalence_with_host, find_typed_counterexample};
 use vc_verify::{sha256_hex, CompileLimits, CompiledModule, Limits, WasmPolicy, WasmScalar};
 
 use super::common::{
@@ -845,7 +850,7 @@ impl ManifoldEngine {
     }
 
     fn op_synth_typed(&self, args: &serde_json::Map<String, Value>) -> Result<OpOutcome, OpError> {
-        let cases = parse_typed_synth_cases(args)?;
+        let mut cases = parse_typed_synth_cases(args)?;
         let param_types = parse_val_types_opt(args.get("param_types"))?
             .unwrap_or_else(|| cases[0].args.iter().map(|s| s.val_type()).collect());
         let result_type = match args.get("result_type").and_then(Value::as_str) {
@@ -945,39 +950,6 @@ impl ManifoldEngine {
         let typed_enc = self.load_typed_encoder();
         let sig_id = typed_sig_id(&sig, memory_pages.is_some(), !locals.is_empty());
 
-        let io_cases: Vec<TypedIoCase> = cases
-            .iter()
-            .map(|c| {
-                let nz = if c.init_mem.is_empty() {
-                    0.0
-                } else {
-                    c.init_mem.iter().filter(|&&b| b != 0).count() as f32
-                        / (c.init_mem.len().max(1) as f32)
-                };
-                TypedIoCase {
-                    args: c.args.clone(),
-                    expect: c.expect,
-                    has_memory: memory_pages.is_some(),
-                    mem_in_nonzero_frac: nz,
-                    mem_out_delta_frac: 0.0,
-                }
-            })
-            .collect();
-        let z_init = if let Some(ref iz) = init_z_opt {
-            iz.clone()
-        } else if let Some(enc) = typed_enc {
-            enc.encode_typed_cases(
-                &sig,
-                sig_id,
-                &io_cases,
-                memory_pages.is_some(),
-                !locals.is_empty(),
-            )
-            .unwrap_or_else(|_| vec![0.0f32; EMBEDDING_DIM])
-        } else {
-            vec![0.0f32; EMBEDDING_DIM]
-        };
-
         let typed_cfg = TypedValConfig {
             params: param_types.clone(),
             result: result_type,
@@ -990,204 +962,373 @@ impl ManifoldEngine {
         };
 
         let mut total_evals = 0usize;
-        let mut cur_mu = z_init.clone();
-        let mut best_module: Option<Module> = None;
-        let mut best_score = (-1.0f64, -1e9f64, isize::MIN);
-        let mut link_strategy = "typed_wasm".to_string();
+        let mut z_init = vec![0.0f32; EMBEDDING_DIM];
+        let mut cur_mu = vec![0.0f32; EMBEDDING_DIM];
+        let max_cegis_rounds = if ref_mod.is_some() { 4usize } else { 1usize };
+        let mut cegis_rounds_run = 0usize;
+        let mut counterexamples_json: Vec<Value> = Vec::new();
+        let mut final_module: Option<Module> = None;
+        let mut final_wasm: Vec<u8> = Vec::new();
+        let mut final_passed = 0usize;
+        let mut final_strategy = "typed_wasm".to_string();
+        let mut formal_equiv: Option<bool> = None;
+        let mut solver_used: Option<String> = None;
 
-        if let Some(ref cand) = candidate_mod {
-            total_evals += 1;
-            let sc = score_typed_module(cand, &cases);
-            best_score = sc;
-            best_module = Some(cand.clone());
-            if sc.0 >= 1.0 {
-                link_strategy = "candidate_ir".to_string();
-            }
-        }
-
-        if best_score.0 < 1.0 && memory_pages.is_none() {
-            if let Some((m, evals)) = probe_typed_tier0_templates(&sig, &export_name, &cases) {
-                total_evals += evals;
-                best_score = (1.0, 0.0, -(m.func.body.len() as isize));
-                best_module = Some(m);
-                link_strategy = "typed_tier0".to_string();
-            }
-        }
-
-        if best_score.0 < 1.0 && smc_particles > 0 {
-            if let Ok(cands) = typed_dec.decode_typed_module_candidates(
-                &z_init,
-                sig_id,
-                typed_cfg.clone(),
-                &export_name,
-                smc_particles,
-                seed,
-            ) {
-                for (toks, mod_cand) in cands {
-                    total_evals += 1;
-                    let mut sc = score_typed_module(&mod_cand, &cases);
-                    sc.2 = -(toks.len() as isize);
-                    if sc > best_score {
-                        best_score = sc;
-                        best_module = Some(mod_cand);
+        for round in 1..=max_cegis_rounds {
+            cegis_rounds_run = round;
+            let io_cases: Vec<TypedIoCase> = cases
+                .iter()
+                .map(|c| {
+                    let nz = if c.init_mem.is_empty() {
+                        0.0
+                    } else {
+                        c.init_mem.iter().filter(|&&b| b != 0).count() as f32
+                            / (c.init_mem.len().max(1) as f32)
+                    };
+                    TypedIoCase {
+                        args: c.args.clone(),
+                        expect: c.expect,
+                        has_memory: memory_pages.is_some(),
+                        mem_in_nonzero_frac: nz,
+                        mem_out_delta_frac: 0.0,
                     }
-                    if sc.0 >= 1.0 {
-                        break;
-                    }
+                })
+                .collect();
+            let round_z = if round == 1 {
+                if let Some(ref iz) = init_z_opt {
+                    iz.clone()
+                } else if let Some(enc) = typed_enc {
+                    enc.encode_typed_cases(
+                        &sig,
+                        sig_id,
+                        &io_cases,
+                        memory_pages.is_some(),
+                        !locals.is_empty(),
+                    )
+                    .unwrap_or_else(|_| vec![0.0f32; EMBEDDING_DIM])
+                } else {
+                    vec![0.0f32; EMBEDDING_DIM]
+                }
+            } else if let Some(enc) = typed_enc {
+                enc.encode_typed_cases(
+                    &sig,
+                    sig_id,
+                    &io_cases,
+                    memory_pages.is_some(),
+                    !locals.is_empty(),
+                )
+                .unwrap_or_else(|_| cur_mu.clone())
+            } else {
+                cur_mu.clone()
+            };
+            if round == 1 {
+                z_init.clone_from(&round_z);
+            }
+            cur_mu.clone_from(&round_z);
+
+            let repair_cases: Vec<TypedRepairCase> = cases
+                .iter()
+                .map(|c| TypedRepairCase {
+                    args: c.args.iter().copied().map(typed_to_concrete).collect(),
+                    expect: typed_to_concrete(c.expect),
+                    init_mem: c.init_mem.clone(),
+                })
+                .collect();
+
+            let mut best_module: Option<Module> = None;
+            let mut best_score = (-1.0f64, -1e9f64, isize::MIN);
+            let mut link_strategy = "typed_wasm".to_string();
+
+            if let Some(ref cand) = candidate_mod {
+                total_evals += 1;
+                let sc = score_typed_module(cand, &cases);
+                best_score = sc;
+                best_module = Some(cand.clone());
+                if sc.0 >= 1.0 {
+                    link_strategy = "candidate_ir".to_string();
+                } else if let Some(repaired) =
+                    repair_typed_candidate_structural(cand, &repair_cases)
+                {
+                    let r_cost = -(instr_tree_node_count(&repaired.func.body) as isize);
+                    best_score = (1.0, 0.0, r_cost);
+                    best_module = Some(repaired);
+                    link_strategy = "typed_repair".to_string();
                 }
             }
-        }
 
-        if best_score.0 < 1.0 && max_iters > 0 {
-            let pop_n = pop_size.max(8);
-            let elite_k = (pop_n / 5).max(3).min(pop_n);
-            let mut mu = z_init.clone();
-            let mut sigma = vec![base_sigma.unwrap_or(0.85); EMBEDDING_DIM];
-            let mut rng = SplitMix64::from_seed(seed, 0x71DE_CE15_2026_0001);
-            let mut seen: HashSet<Vec<usize>> = HashSet::new();
-
-            for _ in 0..max_iters.max(1) {
-                let mut pop = Vec::with_capacity(pop_n);
-                pop.push(mu.clone());
-                while pop.len() < pop_n {
-                    let mut z = Vec::with_capacity(EMBEDDING_DIM);
-                    let mut d = 0;
-                    while d < EMBEDDING_DIM {
-                        let (n0, n1) = rng.next_norm_pair();
-                        z.push((mu[d] + sigma[d] * n0).clamp(-4.0, 4.0));
-                        if d + 1 < EMBEDDING_DIM {
-                            z.push((mu[d + 1] + sigma[d + 1] * n1).clamp(-4.0, 4.0));
-                        }
-                        d += 2;
-                    }
-                    pop.push(z);
+            if best_score.0 < 1.0 && memory_pages.is_none() {
+                if let Some((m, evals)) = probe_typed_tier0_templates(&sig, &export_name, &cases) {
+                    total_evals += evals;
+                    best_score = (1.0, 0.0, -(m.func.body.len() as isize));
+                    best_module = Some(m);
+                    link_strategy = "typed_tier0".to_string();
                 }
+            }
 
-                let threads = std::thread::available_parallelism()
-                    .map_or(1, usize::from)
-                    .clamp(1, 8)
-                    .min(pop_n);
-                let chunk_size = pop_n.div_ceil(threads);
-                let chunk_res = std::thread::scope(|scope| {
-                    let mut handles = Vec::with_capacity(threads);
-                    for chunk in pop.chunks(chunk_size) {
-                        let cfg_c = typed_cfg.clone();
-                        let sig_c = sig.clone();
-                        let cases_r = &cases;
-                        handles.push(scope.spawn(move || {
-                            let mut local = Vec::with_capacity(chunk.len());
-                            for z in chunk {
-                                if let Ok((toks, m)) =
-                                    typed_dec.decode_typed_module(z, sig_id, cfg_c.clone(), "run")
+            // Evaluate ALL SMC particles and pick the shortest / MDL passing program.
+            if best_score.0 < 1.0 && smc_particles > 0 {
+                if let Ok(cands) = typed_dec.decode_typed_module_candidates(
+                    &round_z,
+                    sig_id,
+                    typed_cfg.clone(),
+                    &export_name,
+                    smc_particles,
+                    seed.wrapping_add((round as u64 - 1).wrapping_mul(10_007)),
+                ) {
+                    for (_toks, mut mod_cand) in cands {
+                        total_evals += 1;
+                        let mut sc = score_typed_module(&mod_cand, &cases);
+                        if sc.0 >= 1.0 && memory_pages.is_none() && locals.is_empty() {
+                            if let Ok(rep) = canonicalize_module(&mod_cand, EGraphConfig::default())
+                            {
+                                let canon_sc = score_typed_module(&rep.module, &cases);
+                                if canon_sc.0 >= 1.0
+                                    && instr_tree_node_count(&rep.module.func.body)
+                                        < instr_tree_node_count(&mod_cand.func.body)
                                 {
-                                    let mut sc = score_typed_module(&m, cases_r);
-                                    sc.2 = -(toks.len() as isize);
-                                    local.push((toks, m, sc));
-                                } else {
-                                    local.push((
-                                        Vec::new(),
-                                        Module {
-                                            program_ir_version: vc_ir::PROGRAM_IR_VERSION,
-                                            export_name: "run".into(),
-                                            imports: vec![],
-                                            memory_pages: None,
-                                            helpers: vec![],
-                                            func: vc_ir::Func {
-                                                sig: sig_c.clone(),
-                                                locals: vec![],
-                                                body: vec![vc_ir::Instr::Return],
-                                            },
-                                        },
-                                        (0.0, -1e9, isize::MIN),
-                                    ));
+                                    mod_cand = rep.module;
                                 }
                             }
-                            local
-                        }));
-                    }
-                    handles
-                        .into_iter()
-                        .filter_map(|h| h.join().ok())
-                        .collect::<Vec<_>>()
-                });
-
-                let mut scored = Vec::with_capacity(pop_n);
-                let mut idx = 0usize;
-                for batch in chunk_res {
-                    for (toks, m, sc) in batch {
-                        if !toks.is_empty() && seen.insert(toks) {
-                            total_evals += 1;
                         }
-                        if sc > best_score && sc.1 > -1e8 {
+                        sc.2 = -(instr_tree_node_count(&mod_cand.func.body) as isize);
+                        if sc > best_score {
                             best_score = sc;
-                            best_module = Some(m);
-                            cur_mu.clone_from(&pop[idx]);
+                            best_module = Some(mod_cand);
                         }
-                        scored.push((sc, idx));
-                        idx += 1;
                     }
                 }
-                if best_score.0 >= 1.0 {
-                    break;
-                }
-                scored.sort_by(|a, b| {
-                    b.0 .0
-                        .total_cmp(&a.0 .0)
-                        .then_with(|| b.0 .1.total_cmp(&a.0 .1))
-                        .then_with(|| b.0 .2.cmp(&a.0 .2))
-                });
-                let inv_k = 1.0 / (elite_k as f32);
-                let mut new_mu = vec![0.0f32; EMBEDDING_DIM];
-                for &(_, elite_idx) in &scored[..elite_k] {
-                    for d in 0..EMBEDDING_DIM {
-                        new_mu[d] += pop[elite_idx][d];
-                    }
-                }
-                for m in &mut new_mu {
-                    *m *= inv_k;
-                }
-                let mut new_var = vec![0.0f32; EMBEDDING_DIM];
-                for &(_, elite_idx) in &scored[..elite_k] {
-                    for d in 0..EMBEDDING_DIM {
-                        let diff = pop[elite_idx][d] - new_mu[d];
-                        new_var[d] += diff * diff;
-                    }
-                }
-                for d in 0..EMBEDDING_DIM {
-                    mu[d] = 0.7 * new_mu[d] + 0.3 * mu[d];
-                    sigma[d] = (0.7 * ((new_var[d] * inv_k).sqrt() + 0.08) + 0.3 * sigma[d])
-                        .clamp(0.08, 0.90);
-                }
-                cur_mu.clone_from(&mu);
             }
+
+            if best_score.0 < 1.0 && max_iters > 0 {
+                let pop_n = pop_size.max(8);
+                let elite_k = (pop_n / 5).max(3).min(pop_n);
+                let mut mu = round_z.clone();
+                let mut sigma = vec![base_sigma.unwrap_or(0.85); EMBEDDING_DIM];
+                let mut rng = SplitMix64::from_seed(
+                    seed.wrapping_add((round as u64 - 1).wrapping_mul(31_337)),
+                    0x71DE_CE15_2026_0001,
+                );
+                let mut seen: HashSet<Vec<usize>> = HashSet::new();
+
+                for _ in 0..max_iters.max(1) {
+                    let mut pop = Vec::with_capacity(pop_n);
+                    pop.push(mu.clone());
+                    while pop.len() < pop_n {
+                        let mut z = Vec::with_capacity(EMBEDDING_DIM);
+                        let mut d = 0;
+                        while d < EMBEDDING_DIM {
+                            let (n0, n1) = rng.next_norm_pair();
+                            z.push((mu[d] + sigma[d] * n0).clamp(-4.0, 4.0));
+                            if d + 1 < EMBEDDING_DIM {
+                                z.push((mu[d + 1] + sigma[d + 1] * n1).clamp(-4.0, 4.0));
+                            }
+                            d += 2;
+                        }
+                        pop.push(z);
+                    }
+
+                    let threads = std::thread::available_parallelism()
+                        .map_or(1, usize::from)
+                        .clamp(1, 8)
+                        .min(pop_n);
+                    let chunk_size = pop_n.div_ceil(threads);
+                    let chunk_res = std::thread::scope(|scope| {
+                        let mut handles = Vec::with_capacity(threads);
+                        for chunk in pop.chunks(chunk_size) {
+                            let cfg_c = typed_cfg.clone();
+                            let sig_c = sig.clone();
+                            let cases_r = &cases;
+                            handles.push(scope.spawn(move || {
+                                let mut local = Vec::with_capacity(chunk.len());
+                                for z in chunk {
+                                    if let Ok((toks, m)) = typed_dec.decode_typed_module(
+                                        z,
+                                        sig_id,
+                                        cfg_c.clone(),
+                                        "run",
+                                    ) {
+                                        let mut sc = score_typed_module(&m, cases_r);
+                                        sc.2 = -(instr_tree_node_count(&m.func.body) as isize);
+                                        local.push((toks, m, sc));
+                                    } else {
+                                        local.push((
+                                            Vec::new(),
+                                            Module {
+                                                program_ir_version: vc_ir::PROGRAM_IR_VERSION,
+                                                export_name: "run".into(),
+                                                imports: vec![],
+                                                memory_pages: None,
+                                                helpers: vec![],
+                                                func: vc_ir::Func {
+                                                    sig: sig_c.clone(),
+                                                    locals: vec![],
+                                                    body: vec![vc_ir::Instr::Return],
+                                                },
+                                            },
+                                            (0.0, -1e9, isize::MIN),
+                                        ));
+                                    }
+                                }
+                                local
+                            }));
+                        }
+                        handles
+                            .into_iter()
+                            .filter_map(|h| h.join().ok())
+                            .collect::<Vec<_>>()
+                    });
+
+                    let mut scored = Vec::with_capacity(pop_n);
+                    let mut idx = 0usize;
+                    for batch in chunk_res {
+                        for (toks, m, sc) in batch {
+                            if !toks.is_empty() && seen.insert(toks) {
+                                total_evals += 1;
+                            }
+                            if sc > best_score && sc.1 > -1e8 {
+                                best_score = sc;
+                                best_module = Some(m);
+                                cur_mu.clone_from(&pop[idx]);
+                            }
+                            scored.push((sc, idx));
+                            idx += 1;
+                        }
+                    }
+                    if best_score.0 >= 1.0 {
+                        break;
+                    }
+                    scored.sort_by(|a, b| {
+                        b.0 .0
+                            .total_cmp(&a.0 .0)
+                            .then_with(|| b.0 .1.total_cmp(&a.0 .1))
+                            .then_with(|| b.0 .2.cmp(&a.0 .2))
+                    });
+                    let inv_k = 1.0 / (elite_k as f32);
+                    let mut new_mu = vec![0.0f32; EMBEDDING_DIM];
+                    for &(_, elite_idx) in &scored[..elite_k] {
+                        for d in 0..EMBEDDING_DIM {
+                            new_mu[d] += pop[elite_idx][d];
+                        }
+                    }
+                    for m in &mut new_mu {
+                        *m *= inv_k;
+                    }
+                    let mut new_var = vec![0.0f32; EMBEDDING_DIM];
+                    for &(_, elite_idx) in &scored[..elite_k] {
+                        for d in 0..EMBEDDING_DIM {
+                            let diff = pop[elite_idx][d] - new_mu[d];
+                            new_var[d] += diff * diff;
+                        }
+                    }
+                    for d in 0..EMBEDDING_DIM {
+                        mu[d] = 0.7 * new_mu[d] + 0.3 * mu[d];
+                        sigma[d] = (0.7 * ((new_var[d] * inv_k).sqrt() + 0.08) + 0.3 * sigma[d])
+                            .clamp(0.08, 0.90);
+                    }
+                    cur_mu.clone_from(&mu);
+                }
+            }
+
+            // Near-miss constant repair and flexible typed constant fallback (when CEM enabled)
+            if best_score.0 >= 0.5 && best_score.0 < 1.0 {
+                if let Some(ref bm) = best_module {
+                    if let Some(repaired) = repair_typed_candidate_constants(bm, &repair_cases) {
+                        best_score = (
+                            1.0,
+                            0.0,
+                            -(instr_tree_node_count(&repaired.func.body) as isize),
+                        );
+                        best_module = Some(repaired);
+                        link_strategy = "typed_repair".to_string();
+                    }
+                }
+            }
+            if best_score.0 < 1.0 && memory_pages.is_none() && locals.is_empty() && max_iters > 0 {
+                if let Some(m) =
+                    synthesize_typed_flexible_constants(&sig, &repair_cases, &export_name)
+                {
+                    best_module = Some(m);
+                    link_strategy = "typed_const_opt".to_string();
+                }
+            }
+
+            let cand_mod = best_module.ok_or_else(|| {
+                OpError::new(
+                    "typed synthesis produced no candidate module",
+                    "Verify `typed_cases`, `param_types`, and `result_type`.",
+                )
+            })?;
+            let wasm = lower_module(&cand_mod).map_err(|e| {
+                OpError::new(
+                    format!("typed Wasm lowering failed: {e:#}"),
+                    "Inspect synthesized typed IR.",
+                )
+            })?;
+            let passed = verify_typed_wasm_cases(&cand_mod, &wasm, &cases, fuel)?;
+
+            final_module = Some(cand_mod.clone());
+            final_wasm = wasm;
+            final_passed = passed;
+            final_strategy.clone_from(&link_strategy);
+
+            let Some(ref spec_mod) = ref_mod else {
+                break;
+            };
+            let eq =
+                check_equivalence_with_host(spec_mod, &cand_mod, solver, None).map_err(|e| {
+                    OpError::new(
+                        format!("typed SMT equivalence check failed: {e:#}"),
+                        "Ensure reference IR signature matches typed parameters and result.",
+                    )
+                })?;
+            formal_equiv = Some(eq.equivalent);
+            solver_used = Some(eq.solver.clone());
+            if eq.equivalent {
+                break;
+            }
+            if round < max_cegis_rounds {
+                let init_mem_ref = cases.first().map_or(&[][..], |c| c.init_mem.as_slice());
+                if let Some((cx_args, cx_spec, cx_cand)) =
+                    find_typed_counterexample(spec_mod, &cand_mod, init_mem_ref)
+                {
+                    let Some(s_args) = cx_args
+                        .iter()
+                        .copied()
+                        .map(concrete_to_typed_scalar)
+                        .collect::<Option<Vec<_>>>()
+                    else {
+                        break;
+                    };
+                    let Some(s_exp) = concrete_to_typed_scalar(cx_spec) else {
+                        break;
+                    };
+                    let s_cand_v = concrete_to_typed_scalar(cx_cand).map(typed_scalar_json);
+                    counterexamples_json.push(json!({
+                        "round": round,
+                        "args": s_args.iter().copied().map(typed_scalar_json).collect::<Vec<_>>(),
+                        "spec_output": typed_scalar_json(s_exp),
+                        "candidate_output": s_cand_v,
+                    }));
+                    cases.push(TypedSynthCase {
+                        args: s_args,
+                        expect: s_exp,
+                        init_mem: init_mem_ref.to_vec(),
+                    });
+                    continue;
+                }
+            }
+            break;
         }
 
-        let module = best_module.ok_or_else(|| {
+        let module = final_module.ok_or_else(|| {
             OpError::new(
                 "typed synthesis produced no candidate module",
                 "Verify `typed_cases`, `param_types`, and `result_type`.",
             )
         })?;
-        let wasm = lower_module(&module).map_err(|e| {
-            OpError::new(
-                format!("typed Wasm lowering failed: {e:#}"),
-                "Inspect synthesized typed IR.",
-            )
-        })?;
-        let passed = verify_typed_wasm_cases(&module, &wasm, &cases, fuel)?;
-
-        let mut formal_equiv: Option<bool> = None;
-        let mut solver_used: Option<String> = None;
-        if let Some(ref spec_mod) = ref_mod {
-            let eq = check_equivalence_with_host(spec_mod, &module, solver, None).map_err(|e| {
-                OpError::new(
-                    format!("typed SMT equivalence check failed: {e:#}"),
-                    "Ensure reference IR signature matches typed parameters and result.",
-                )
-            })?;
-            formal_equiv = Some(eq.equivalent);
-            solver_used = Some(eq.solver);
-        }
+        let wasm = final_wasm;
+        let passed = final_passed;
+        let link_strategy = final_strategy;
 
         let all_ok = (passed == cases.len()) && formal_equiv.unwrap_or(true);
         if !all_ok {
@@ -1295,8 +1436,8 @@ impl ManifoldEngine {
                 "link_strategy": link_strategy,
                 "formal_equivalent": formal_equiv,
                 "solver": solver_used,
-                "cegis_rounds": 1,
-                "counterexamples": [],
+                "cegis_rounds": cegis_rounds_run,
+                "counterexamples": counterexamples_json,
                 "evaluations": total_evals,
                 "cases_passed": passed,
                 "cases_total": cases.len(),
@@ -1484,6 +1625,23 @@ fn typed_to_wasm(s: TypedScalar) -> WasmScalar {
         TypedScalar::I32(v) => WasmScalar::I32(v),
         TypedScalar::I64(v) => WasmScalar::I64(v),
         TypedScalar::F32(v) => WasmScalar::F32(v),
+    }
+}
+
+fn concrete_to_typed_scalar(c: ConcreteVal) -> Option<TypedScalar> {
+    match c {
+        ConcreteVal::I32(v) => Some(TypedScalar::I32(v)),
+        ConcreteVal::I64(v) => Some(TypedScalar::I64(v)),
+        ConcreteVal::F32(v) => Some(TypedScalar::F32(v)),
+        ConcreteVal::F64(_) => None,
+    }
+}
+
+fn typed_scalar_json(s: TypedScalar) -> Value {
+    match s {
+        TypedScalar::I32(v) => json!({"type": "i32", "value": v}),
+        TypedScalar::I64(v) => json!({"type": "i64", "value": v}),
+        TypedScalar::F32(v) => json!({"type": "f32", "value": f64::from(v)}),
     }
 }
 

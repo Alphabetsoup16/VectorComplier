@@ -250,9 +250,10 @@ def build_suite(
             sources[t["source"]] = sources.get(t["source"], 0) + 1
             tasks.append(t)
 
+    suite_name = out_path.parent.name.replace("typed_bench_", "TypedBench_")
     suite = {
         "schema_version": 1,
-        "name": "TypedBench_v1",
+        "name": suite_name,
         "min_tokens": 5,
         "task_count": len(tasks),
         "category_counts": counts,
@@ -405,13 +406,7 @@ def _run_rust_suite_mode(
             if res.get("ok") and isinstance(mod, dict):
                 hidden_ok = _check_hidden_cases(c, mod, task["hidden_cases"])
             formal_ok: bool | None = None
-            if (
-                verify_formal
-                and res.get("ok")
-                and isinstance(mod, dict)
-                and not task.get("has_memory")
-                and task["category"] != "loop_i32"
-            ):
+            if verify_formal and res.get("ok") and isinstance(mod, dict):
                 try:
                     v = c.verify(spec_ir=task["ref_ir"], cand_ir=mod, solver="auto")
                     formal_ok = bool(v.get("equivalent"))
@@ -455,6 +450,10 @@ def _run_rust_suite_mode(
     solved = sum(1 for o in outcomes if o["solved"])
     neural_solved = sum(1 for o in outcomes if o["solved"] and o["link_strategy"] == "typed_wasm")
     tier0_solved = sum(1 for o in outcomes if o["solved"] and o["link_strategy"] == "typed_tier0")
+    const_opt_solved = sum(
+        1 for o in outcomes if o["solved"] and o["link_strategy"] == "typed_const_opt"
+    )
+    repair_solved = sum(1 for o in outcomes if o["solved"] and o["link_strategy"] == "typed_repair")
     hidden_pass = sum(1 for o in outcomes if o["hidden_ok"])
     formal_checked = [o for o in outcomes if o["formal_ok"] is not None]
     formal_passed = sum(1 for o in formal_checked if o["formal_ok"])
@@ -479,6 +478,8 @@ def _run_rust_suite_mode(
         "solve_rate": round(solved / n, 4),
         "neural_only_solve_rate": round(neural_solved / n, 4),
         "tier0_count": tier0_solved,
+        "const_opt_count": const_opt_solved,
+        "repair_count": repair_solved,
         "hidden_pass_count": hidden_pass,
         "hidden_pass_rate": round(hidden_pass / n, 4),
         "rust_kernel_solved": sum(1 for o in rust_kernels if o["solved"]),
@@ -611,10 +612,10 @@ def main() -> None:
     }
 
     print(
-        f"TypedBench v1 ({len(tasks)} tasks): "
+        f"{suite['name']} ({len(tasks)} tasks): "
         f"suite_tok_acc={suite_tok_acc:.4f}, val_tok_acc={raw_val_acc}, "
-        f"fast_smc16={fast['solved']}/{len(tasks)} ({fast['solve_rate']:.1%}, hidden={fast['hidden_pass_rate']:.1%}), "
-        f"full_cem={full['solved']}/{len(tasks)} ({full['solve_rate']:.1%}, hidden={full['hidden_pass_rate']:.1%}, "
+        f"fast_smc16={fast['solved']}/{len(tasks)} ({fast['solve_rate']:.1%}, neural={fast['neural_only_solve_rate']:.1%}, hidden={fast['hidden_pass_rate']:.1%}), "
+        f"full_cem={full['solved']}/{len(tasks)} ({full['solve_rate']:.1%}, neural={full['neural_only_solve_rate']:.1%}, const_opt={full['const_opt_count']}, repair={full['repair_count']}, tier0={full['tier0_count']}, hidden={full['hidden_pass_rate']:.1%}, "
         f"rust_kernels={full['rust_kernel_solved']}/{full['rust_kernel_total']}, formal={full['formal_equiv_passed']}/{full['formal_equiv_checked']})"
     )
     for cat, stats in full["per_category"].items():

@@ -4,11 +4,11 @@ set -eu
 # VectorCompiler Manifold installer (`manifold` + `vectorc`).
 # Downloads release tarballs from GitHub Releases and verifies SHA-256 digests before installing.
 # Overrides:
-#   MANIFOLD_VERSION     (default: latest GitHub release tag, fallback 1.1.0)
+#   MANIFOLD_VERSION     (default: latest GitHub release tag, fallback 1.2.0)
 #   MANIFOLD_INSTALL_DIR (default: "$HOME/.local/bin")
 #   MANIFOLD_BASE_URL    (default: "https://github.com/Alphabetsoup16/VectorComplier/releases")
 
-DEFAULT_VERSION="1.1.0"
+DEFAULT_VERSION="1.2.0"
 REPO_API="https://api.github.com/repos/Alphabetsoup16/VectorComplier/releases/latest"
 BASE_URL="${MANIFOLD_BASE_URL:-https://github.com/Alphabetsoup16/VectorComplier/releases}"
 INSTALL_DIR="${MANIFOLD_INSTALL_DIR:-$HOME/.local/bin}"

@@ -527,6 +527,179 @@ fn seeded_probe_memory() -> Vec<u8> {
     mem
 }
 
+fn typed_counterexample_probes(sig: &vc_ir::FuncSig, has_mem: bool) -> Vec<Vec<ConcreteVal>> {
+    const I32_PROBES: [i32; 16] = [
+        -13,
+        16,
+        4,
+        0,
+        2_000_000_000,
+        -5,
+        1,
+        -1,
+        42,
+        -42,
+        255,
+        1_000_000_000,
+        i32::MAX,
+        i32::MIN,
+        7,
+        2,
+    ];
+    const I64_PROBES: [i64; 16] = [
+        -1024,
+        65536,
+        42,
+        0,
+        1_000_000_000_000,
+        -7,
+        1,
+        -1,
+        -10_000_000_000,
+        255,
+        1_000_000_000,
+        i64::MAX,
+        i64::MIN,
+        7,
+        2,
+        -42,
+    ];
+    const F32_PROBES: [f32; 16] = [
+        -3.5,
+        6.0,
+        1.0,
+        0.0,
+        10.0,
+        -0.25,
+        0.5,
+        -1.0,
+        1.5,
+        -0.0,
+        2.0,
+        4.0,
+        -4.0,
+        0.25,
+        -12.5,
+        f32::NAN,
+    ];
+    const F64_PROBES: [f64; 16] = [
+        -3.5,
+        6.0,
+        1.0,
+        0.0,
+        10.0,
+        -0.25,
+        0.5,
+        -1.0,
+        1.5,
+        -0.0,
+        2.0,
+        4.0,
+        -4.0,
+        0.25,
+        -12.5,
+        f64::NAN,
+    ];
+    const SLOT_PERM: [[usize; 16]; 4] = [
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+        [7, 12, 2, 13, 14, 0, 15, 6, 9, 8, 11, 10, 4, 3, 5, 1],
+        [11, 3, 9, 0, 12, 7, 1, 14, 2, 15, 4, 6, 8, 10, 5, 13],
+        [5, 9, 14, 6, 1, 11, 13, 0, 15, 4, 8, 2, 7, 12, 3, 10],
+    ];
+    let mut out = Vec::with_capacity(64);
+    for (probe_idx, _) in SLOT_PERM[0].iter().enumerate() {
+        let args = sig
+            .params
+            .iter()
+            .enumerate()
+            .map(|(p_idx, ty)| {
+                let k = SLOT_PERM[p_idx % 4][probe_idx];
+                match ty {
+                    ValType::I32 => {
+                        let v = if has_mem && p_idx == 0 {
+                            0
+                        } else {
+                            I32_PROBES[k]
+                        };
+                        ConcreteVal::I32(v)
+                    }
+                    ValType::I64 => ConcreteVal::I64(I64_PROBES[k]),
+                    ValType::F32 => ConcreteVal::F32(F32_PROBES[k]),
+                    ValType::F64 => ConcreteVal::F64(F64_PROBES[k]),
+                }
+            })
+            .collect();
+        out.push(args);
+    }
+
+    let mut st: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut next_u64 = || {
+        st = st.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = st;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    };
+    for _ in 0..48 {
+        let args = sig
+            .params
+            .iter()
+            .enumerate()
+            .map(|(p_idx, ty)| {
+                let r = next_u64();
+                match ty {
+                    ValType::I32 => {
+                        if has_mem && p_idx == 0 {
+                            ConcreteVal::I32(0)
+                        } else {
+                            ConcreteVal::I32(((r % 2001) as i32) - 1000)
+                        }
+                    }
+                    ValType::I64 => {
+                        if r & 1 == 0 {
+                            ConcreteVal::I64(((r % 200_001) as i64) - 100_000)
+                        } else {
+                            ConcreteVal::I64(r as i64)
+                        }
+                    }
+                    ValType::F32 => ConcreteVal::F32((((r % 401) as f32) - 200.0) * 0.125),
+                    ValType::F64 => ConcreteVal::F64((((r % 401) as f64) - 200.0) * 0.125),
+                }
+            })
+            .collect();
+        out.push(args);
+    }
+    out
+}
+
+/// Find a concrete typed distinguishing counterexample between `spec` and `cand`.
+pub fn find_typed_counterexample(
+    spec: &Module,
+    cand: &Module,
+    init_mem: &[u8],
+) -> Option<(Vec<ConcreteVal>, ConcreteVal, ConcreteVal)> {
+    if !spec.imports.is_empty()
+        || !cand.imports.is_empty()
+        || spec.func.sig != cand.func.sig
+        || spec.func.sig.results.len() != 1
+    {
+        return None;
+    }
+    let has_mem = spec.memory_pages.is_some() || cand.memory_pages.is_some();
+    for args in typed_counterexample_probes(&spec.func.sig, has_mem) {
+        let (Some((va, ma)), Some((vb, mb))) = (
+            eval_concrete_module(spec, &args, init_mem),
+            eval_concrete_module(cand, &args, init_mem),
+        ) else {
+            continue;
+        };
+        if !va.bit_eq(vb) || ma != mb {
+            return Some((args, va, vb));
+        }
+    }
+    None
+}
+
 fn check_concrete_typed_mismatch(spec: &Module, cand: &Module) -> Option<EquivReport> {
     if !spec.imports.is_empty()
         || !cand.imports.is_empty()
@@ -543,68 +716,37 @@ fn check_concrete_typed_mismatch(spec: &Module, cand: &Module) -> Option<EquivRe
     } else {
         Vec::new()
     };
-    let i32_probes: [i32; 6] = [0, 1, 4, -1, 16, i32::MIN];
-    let i64_probes: [i64; 6] = [0, 1, -1, 42, 1_000_000_007, i64::MIN];
-    let f32_probes: [f32; 6] = [-3.5, 0.0, 0.5, 1.0, 4.0, f32::NAN];
-    let f64_probes: [f64; 6] = [-3.5, 0.0, 0.5, 1.0, 4.0, f64::NAN];
-
-    for probe_idx in 0..6 {
-        let args: Vec<ConcreteVal> = spec
-            .func
-            .sig
-            .params
-            .iter()
-            .enumerate()
-            .map(|(p_idx, ty)| {
-                let k = (probe_idx + p_idx) % 6;
-                match ty {
-                    ValType::I32 => ConcreteVal::I32(i32_probes[k]),
-                    ValType::I64 => ConcreteVal::I64(i64_probes[k]),
-                    ValType::F32 => ConcreteVal::F32(f32_probes[k]),
-                    ValType::F64 => ConcreteVal::F64(f64_probes[k]),
-                }
-            })
-            .collect();
-        let (Some((va, ma)), Some((vb, mb))) = (
-            eval_concrete_module(spec, &args, &init_mem),
-            eval_concrete_module(cand, &args, &init_mem),
-        ) else {
-            continue;
-        };
-        if !va.bit_eq(vb) || ma != mb {
-            let cx = if spec.func.sig.params.iter().all(|t| *t == ValType::I32)
-                && spec.func.sig.results == [ValType::I32]
-            {
-                Some(Counterexample {
-                    args: args
-                        .iter()
-                        .map(|v| match v {
-                            ConcreteVal::I32(x) => *x,
-                            _ => 0,
-                        })
-                        .collect(),
-                    spec_output: match va {
-                        ConcreteVal::I32(x) => x,
-                        _ => 0,
-                    },
-                    candidate_output: match vb {
-                        ConcreteVal::I32(x) => x,
-                        _ => 0,
-                    },
+    let (args, va, vb) = find_typed_counterexample(spec, cand, &init_mem)?;
+    let cx = if spec.func.sig.params.iter().all(|t| *t == ValType::I32)
+        && spec.func.sig.results == [ValType::I32]
+    {
+        Some(Counterexample {
+            args: args
+                .iter()
+                .map(|v| match v {
+                    ConcreteVal::I32(x) => *x,
+                    _ => 0,
                 })
-            } else {
-                None
-            };
-            return Some(EquivReport {
-                equivalent: false,
-                proven_formal: true,
-                solver: "z3 (concrete refutation)".to_string(),
-                counterexample: cx,
-                cases_checked: None,
-            });
-        }
-    }
-    None
+                .collect(),
+            spec_output: match va {
+                ConcreteVal::I32(x) => x,
+                _ => 0,
+            },
+            candidate_output: match vb {
+                ConcreteVal::I32(x) => x,
+                _ => 0,
+            },
+        })
+    } else {
+        None
+    };
+    Some(EquivReport {
+        equivalent: false,
+        proven_formal: true,
+        solver: "z3 (concrete refutation)".to_string(),
+        counterexample: cx,
+        cases_checked: None,
+    })
 }
 
 fn arg_rank(args: &[i32]) -> (u128, u32) {

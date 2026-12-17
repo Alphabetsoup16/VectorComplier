@@ -1,4 +1,4 @@
-// Expanded Apache-2.0 `#![no_std]` Rust -> WebAssembly typed kernel suite for VectorCompiler v1.1.0.
+// Expanded Apache-2.0 `#![no_std]` Rust -> WebAssembly typed kernel suite for VectorCompiler v1.2.0.
 // Compiled cleanly with `rustc --target wasm32-unknown-unknown --crate-type=cdylib -O`
 // and lifted via `vc_lower_wasm::lift_wasm_function`.
 
@@ -489,5 +489,360 @@ pub extern "C" fn mem_f32_scale_accum(ptr: i32, a: f32, b: f32) -> f32 {
     unsafe {
         core::ptr::write_volatile(base, a + b);
         core::ptr::read_volatile(base) + core::ptr::read_volatile(base.add(1))
+    }
+}
+
+// --- 6. Additional i32 Systems / Bit-Twiddling / Hash Kernels (i32_core: +12 -> 30) ---
+
+#[no_mangle]
+pub extern "C" fn turn_off_rightmost_ones(x: i32) -> i32 {
+    x & x.wrapping_add(1).wrapping_sub(x & x.wrapping_neg())
+}
+
+#[no_mangle]
+pub extern "C" fn smear_rightmost_one(x: i32) -> i32 {
+    x ^ x.wrapping_sub(1)
+}
+
+#[no_mangle]
+pub extern "C" fn branchless_clamp_symmetric(x: i32, bound: i32) -> i32 {
+    let b = if bound < 0 { 0 } else { bound };
+    let lo = -b;
+    if x < lo {
+        lo
+    } else if x > b {
+        b
+    } else {
+        x
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn median3_i32(a: i32, b: i32, c: i32) -> i32 {
+    let hi = if a > b { a } else { b };
+    let lo = if a < b { a } else { b };
+    let h2 = if c < hi { c } else { hi };
+    if h2 > lo { h2 } else { lo }
+}
+
+#[no_mangle]
+pub extern "C" fn hash_mix_32(x: i32) -> i32 {
+    let mut h = (x as u32) ^ 0x9e37_79b9;
+    h ^= h >> 16;
+    h = h.wrapping_mul(0x85eb_ca6b);
+    h ^= h >> 13;
+    h as i32
+}
+
+#[no_mangle]
+pub extern "C" fn fnv_step_32(acc: i32, byte: i32) -> i32 {
+    let h = ((acc as u32) ^ ((byte as u32) & 0xff)).wrapping_mul(0x0100_0193);
+    h as i32
+}
+
+#[no_mangle]
+pub extern "C" fn pack_u16_pair(lo: i32, hi: i32) -> i32 {
+    (lo & 0xffff) | ((hi & 0xffff) << 16)
+}
+
+#[no_mangle]
+pub extern "C" fn unpack_hi_u16(x: i32) -> i32 {
+    ((x as u32) >> 16) as i32
+}
+
+#[no_mangle]
+pub extern "C" fn sign_extend_8(x: i32) -> i32 {
+    (x << 24) >> 24
+}
+
+#[no_mangle]
+pub extern "C" fn midpoint_round_down_i32(a: i32, b: i32) -> i32 {
+    a.wrapping_add(b.wrapping_sub(a) >> 1)
+}
+
+#[no_mangle]
+pub extern "C" fn xor_swap_polarity(a: i32, b: i32, flip: i32) -> i32 {
+    if (flip & 1) != 0 {
+        a ^ b
+    } else {
+        a.wrapping_sub(b)
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn nibble_mask_blend(a: i32, b: i32) -> i32 {
+    (a & 0x0f0f) | (b & 0xf0f0)
+}
+
+// --- 7. Additional 64-bit Arithmetic & Systems Kernels (typed_i64: +10 -> 25) ---
+
+#[no_mangle]
+pub extern "C" fn splitmix_step_lite(x: i64) -> i64 {
+    let mut z = (x as u64).wrapping_add(0x9e37_79b9_7f4a_7c15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    (z ^ (z >> 27)) as i64
+}
+
+#[no_mangle]
+pub extern "C" fn xorshift64_step(x: i64) -> i64 {
+    let mut u = x as u64;
+    u ^= u << 13;
+    u ^= u >> 7;
+    u ^= u << 17;
+    u as i64
+}
+
+#[no_mangle]
+pub extern "C" fn widen_sub_i32_to_i64(a: i32, b: i32) -> i64 {
+    (a as i64).wrapping_sub(b as i64)
+}
+
+#[no_mangle]
+pub extern "C" fn widen_diff_sq_i32_to_i64(a: i32, b: i32) -> i64 {
+    let d = (a as i64).wrapping_sub(b as i64);
+    d.wrapping_mul(d)
+}
+
+#[no_mangle]
+pub extern "C" fn sat_clamp_i64(x: i64, hi: i64) -> i64 {
+    let bound = if hi < 0 { 0 } else { hi };
+    if x < 0 {
+        0
+    } else if x > bound {
+        bound
+    } else {
+        x
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn branchless_abs_diff_i64(a: i64, b: i64) -> i64 {
+    if a >= b { a.wrapping_sub(b) } else { b.wrapping_sub(a) }
+}
+
+#[no_mangle]
+pub extern "C" fn low32_high32_sum(x: i64) -> i32 {
+    let lo = x as i32;
+    let hi = ((x as u64) >> 32) as i32;
+    lo.wrapping_add(hi)
+}
+
+#[no_mangle]
+pub extern "C" fn unsigned_min_i64(a: i64, b: i64) -> i64 {
+    if (a as u64) < (b as u64) { a } else { b }
+}
+
+#[no_mangle]
+pub extern "C" fn mix_mul_shift_i64(a: i64, b: i64) -> i64 {
+    let p = a.wrapping_mul(b);
+    p ^ ((p as u64) >> 16) as i64
+}
+
+#[no_mangle]
+pub extern "C" fn pack_two_i32_to_i64(lo: i32, hi: i32) -> i64 {
+    ((lo as u32) as i64) | (((hi as u32) as i64) << 32)
+}
+
+// --- 8. Additional IEEE-754 Float Kernels (typed_f32: +9 -> 24) ---
+
+#[no_mangle]
+pub extern "C" fn f32_lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+#[no_mangle]
+pub extern "C" fn f32_step(edge: f32, x: f32) -> f32 {
+    if x < edge { 0.0 } else { 1.0 }
+}
+
+#[no_mangle]
+pub extern "C" fn f32_hard_clip(x: f32) -> f32 {
+    if x < -2.0 {
+        -2.0
+    } else if x > 2.0 {
+        2.0
+    } else {
+        x
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn f32_leaky_relu(x: f32) -> f32 {
+    if x > 0.0 { x } else { 0.25 * x }
+}
+
+#[no_mangle]
+pub extern "C" fn f32_sq_norm2(a: f32, b: f32) -> f32 {
+    a * a + b * b + 1e-6
+}
+
+#[no_mangle]
+pub extern "C" fn f32_manh_dist2(a: f32, b: f32) -> f32 {
+    let aa = if a < 0.0 { -a } else { a };
+    let bb = if b < 0.0 { -b } else { b };
+    aa + bb
+}
+
+#[no_mangle]
+pub extern "C" fn f32_bias_scale(x: f32) -> f32 {
+    0.35 * x + 1.25
+}
+
+#[no_mangle]
+pub extern "C" fn f32_hinge_loss(y: f32, pred: f32) -> f32 {
+    let m = 1.0 - y * pred;
+    if m > 0.0 { m } else { 0.0 }
+}
+
+#[no_mangle]
+pub extern "C" fn f32_smooth_quad(x: f32) -> f32 {
+    0.5 * x * x + x
+}
+
+// --- 9. Additional Bounded Loop Kernels (loop_i32: +6 -> 12) ---
+
+#[no_mangle]
+pub extern "C" fn loop_pow2_iter(n: i32) -> i32 {
+    let mut k = (n & 7).wrapping_add(1);
+    let mut acc = 1i32;
+    while k > 0 {
+        acc <<= 1;
+        k -= 1;
+    }
+    acc
+}
+
+#[no_mangle]
+pub extern "C" fn loop_fib_step(n: i32) -> i32 {
+    let mut k = n & 7;
+    let mut a = 0i32;
+    let mut b = 1i32;
+    while k > 0 {
+        let next = a.wrapping_add(b);
+        a = b;
+        b = next;
+        k -= 1;
+    }
+    a
+}
+
+#[no_mangle]
+pub extern "C" fn loop_popcnt_nibble(mut x: i32) -> i32 {
+    let mut cnt = 0i32;
+    let mut k = 4i32;
+    while k > 0 {
+        cnt += x & 1;
+        x >>= 1;
+        k -= 1;
+    }
+    cnt
+}
+
+#[no_mangle]
+pub extern "C" fn loop_horner_step(x: i32, c: i32) -> i32 {
+    let mut acc = 1i32;
+    let mut k = 3i32;
+    while k > 0 {
+        acc = acc.wrapping_mul(x).wrapping_add(c);
+        k -= 1;
+    }
+    acc
+}
+
+#[no_mangle]
+pub extern "C" fn loop_saturating_dec(mut x: i32, n: i32) -> i32 {
+    let mut k = n & 7;
+    while k > 0 && x > 0 {
+        x -= 1;
+        k -= 1;
+    }
+    x
+}
+
+#[no_mangle]
+pub extern "C" fn loop_parity_iter(mut x: i32) -> i32 {
+    let mut p = 0i32;
+    let mut k = 8i32;
+    while k > 0 {
+        p ^= x & 1;
+        x >>= 1;
+        k -= 1;
+    }
+    p
+}
+
+// --- 10. Additional Linear Memory Kernels (memory_i32/f32: +7 -> 18) ---
+
+#[no_mangle]
+pub extern "C" fn mem_sum3_i32(ptr: i32) -> i32 {
+    let base = (ptr & 16) as *const i32;
+    unsafe {
+        let a = core::ptr::read_volatile(base);
+        let b = core::ptr::read_volatile(base.add(1));
+        let c = core::ptr::read_volatile(base.add(2));
+        a.wrapping_add(b).wrapping_add(c)
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn mem_max2_i32(ptr: i32) -> i32 {
+    let base = (ptr & 16) as *const i32;
+    unsafe {
+        let a = core::ptr::read_volatile(base);
+        let b = core::ptr::read_volatile(base.add(1));
+        if a > b { a } else { b }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn mem_min2_i32(ptr: i32) -> i32 {
+    let base = (ptr & 16) as *const i32;
+    unsafe {
+        let a = core::ptr::read_volatile(base);
+        let b = core::ptr::read_volatile(base.add(1));
+        if a < b { a } else { b }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn mem_axpy_i32(ptr: i32, a: i32) -> i32 {
+    let base = (ptr & 16) as *mut i32;
+    unsafe {
+        let x = core::ptr::read_volatile(base);
+        let y = core::ptr::read_volatile(base.add(1));
+        let res = a.wrapping_mul(x).wrapping_add(y);
+        core::ptr::write_volatile(base.add(1), res);
+        res
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn mem_f32_sum3(ptr: i32) -> f32 {
+    let base = (ptr & 16) as *const f32;
+    unsafe {
+        core::ptr::read_volatile(base)
+            + core::ptr::read_volatile(base.add(1))
+            + core::ptr::read_volatile(base.add(2))
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn mem_f32_max2(ptr: i32) -> f32 {
+    let base = (ptr & 16) as *const f32;
+    unsafe {
+        let a = core::ptr::read_volatile(base);
+        let b = core::ptr::read_volatile(base.add(1));
+        if a > b { a } else { b }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn mem_f32_ema_step(ptr: i32, x: f32) -> f32 {
+    let base = (ptr & 16) as *mut f32;
+    unsafe {
+        let prev = core::ptr::read_volatile(base);
+        let next = 0.75 * prev + 0.25 * x;
+        core::ptr::write_volatile(base, next);
+        next
     }
 }

@@ -13,8 +13,8 @@ pub use smtlib::{
     default_builtin_import_contracts, equivalence_query_smtlib, module_to_bv32_term, ImportContract,
 };
 pub use solver::{
-    check_equivalence, check_equivalence_with_host, parse_get_value_args, shrink_counterexample,
-    Counterexample, EquivReport, SolverBackend,
+    check_equivalence, check_equivalence_with_host, find_typed_counterexample,
+    parse_get_value_args, shrink_counterexample, Counterexample, EquivReport, SolverBackend,
 };
 
 #[cfg(test)]
@@ -1028,5 +1028,84 @@ mod tests {
         let eq_f64_mem = check_equivalence(&f64_mem_a, &f64_mem_b, SolverBackend::Z3)
             .expect("f64 mem roundtrip");
         assert!(eq_f64_mem.equivalent && eq_f64_mem.proven_formal);
+    }
+
+    #[test]
+    fn find_typed_counterexample_catches_overflow_and_ordered_spec_gaming() {
+        let widen_spec = Module {
+            program_ir_version: PROGRAM_IR_VERSION,
+            export_name: "run".into(),
+            imports: vec![],
+            memory_pages: None,
+            helpers: vec![],
+            func: Func {
+                sig: FuncSig {
+                    params: vec![ValType::I32, ValType::I32],
+                    results: vec![ValType::I64],
+                },
+                locals: vec![],
+                body: vec![
+                    Instr::LocalGet { index: 0 },
+                    Instr::I64ExtendI32S,
+                    Instr::LocalGet { index: 1 },
+                    Instr::I64ExtendI32S,
+                    Instr::I64Add,
+                    Instr::Return,
+                ],
+            },
+        };
+        let wrapping_bug = Module {
+            func: Func {
+                body: vec![
+                    Instr::LocalGet { index: 0 },
+                    Instr::LocalGet { index: 1 },
+                    Instr::I32Add,
+                    Instr::I64ExtendI32S,
+                    Instr::Return,
+                ],
+                ..widen_spec.func.clone()
+            },
+            ..widen_spec.clone()
+        };
+        let (cx_args, sv, cv) =
+            find_typed_counterexample(&widen_spec, &wrapping_bug, &[]).expect("widening cx");
+        assert_eq!(cx_args.len(), 2);
+        assert!(!sv.bit_eq(cv));
+
+        let max_spec = Module {
+            program_ir_version: PROGRAM_IR_VERSION,
+            export_name: "run".into(),
+            imports: vec![],
+            memory_pages: None,
+            helpers: vec![],
+            func: Func {
+                sig: FuncSig {
+                    params: vec![ValType::I64, ValType::I64],
+                    results: vec![ValType::I64],
+                },
+                locals: vec![],
+                body: vec![
+                    Instr::LocalGet { index: 0 },
+                    Instr::LocalGet { index: 1 },
+                    Instr::LocalGet { index: 0 },
+                    Instr::LocalGet { index: 1 },
+                    Instr::I64LtS,
+                    Instr::Select,
+                    Instr::Return,
+                ],
+            },
+        };
+        // Note: `select(a, b, a < b)` actually selects `b` when `a < b` (that's `min`, wait: let's compare against `return arg1`)
+        let just_arg1 = Module {
+            func: Func {
+                body: vec![Instr::LocalGet { index: 1 }, Instr::Return],
+                ..max_spec.func.clone()
+            },
+            ..max_spec.clone()
+        };
+        let (cx_args2, sv2, cv2) =
+            find_typed_counterexample(&max_spec, &just_arg1, &[]).expect("max_i64 vs arg1 cx");
+        assert_eq!(cx_args2.len(), 2);
+        assert!(!sv2.bit_eq(cv2));
     }
 }
