@@ -5,15 +5,16 @@ use std::fs;
 use std::path::Path;
 
 use serde_json::{json, Value};
-use vc_bridge::{SafetensorsLatentDecoder, EMBEDDING_DIM};
+use vc_bridge::{SafetensorsLatentDecoder, SplitMix64, EMBEDDING_DIM};
 use vc_ir::decompile::decompile_module;
+use vc_ir::eval_tokens_i32_fast;
 use vc_ir::tokens::decode_tokens;
 use vc_ir::{apply_cas_patch, IrPatch, Module};
 use vc_link::{synthesize_linked, SynthLinkedConfig};
 use vc_lower_wasm::lower_module;
 use vc_refine::const_opt::{repair_candidate_constants, synthesize_with_flexible_constants};
 use vc_refine::{canonicalize_module, EGraphConfig};
-use vc_smt::{check_equivalence_with_host, CompiledI32Ir};
+use vc_smt::check_equivalence_with_host;
 use vc_verify::sha256_hex;
 
 use super::common::{
@@ -31,57 +32,34 @@ pub struct CemSearchResult {
     pub evaluations: usize,
 }
 
-#[derive(Clone, Copy)]
-struct SplitMix64(u64);
-
-impl SplitMix64 {
-    fn next_u64(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-
-    fn next_norm_pair(&mut self) -> (f32, f32) {
-        let u1 = (((self.next_u64() >> 11) as f64 + 0.5) / ((1u64 << 53) as f64)).max(1e-12);
-        let u2 = ((self.next_u64() >> 11) as f64) / ((1u64 << 53) as f64);
-        let r = (-2.0 * u1.ln()).sqrt();
-        let theta = 2.0 * std::f64::consts::PI * u2;
-        ((r * theta.cos()) as f32, (r * theta.sin()) as f32)
-    }
-}
-
 /// Score a token sequence by pass rate, log error, and parsimony against `cases`.
 pub fn score_pure_tokens(
     toks: &[usize],
     num_params: usize,
     cases: &[CasePair],
 ) -> (f64, f64, isize) {
-    let Ok(m) = decode_tokens(toks, num_params, "run") else {
-        return (0.0, -1e9, -(toks.len() as isize));
-    };
-    let Ok(ir) = CompiledI32Ir::new(&m) else {
-        return (0.0, -1e9, -(toks.len() as isize));
-    };
     let mut passed = 0usize;
     let mut err = 0.0f64;
     for c in cases {
-        match ir.eval(&c.args) {
+        match eval_tokens_i32_fast(toks, num_params, &c.args) {
             Ok(got) => {
                 if got == c.expect_i32 {
                     passed += 1;
                 }
                 err += (1.0 + (i64::from(got) - i64::from(c.expect_i32)).abs() as f64).ln();
             }
-            Err(_) => err += 50.0,
+            Err(_) => {
+                return (0.0, -1e9, -(toks.len() as isize));
+            }
         }
     }
     let n = cases.len().max(1) as f64;
     (passed as f64 / n, -(err / n), -(toks.len() as isize))
 }
 
-/// Pure-Rust Cross-Entropy Method + Sequential Monte Carlo latent search.
+type ScoredBatch = Vec<(Vec<usize>, (f64, f64, isize))>;
+
+/// Pure-Rust parallel Cross-Entropy Method + Sequential Monte Carlo latent search.
 #[allow(clippy::too_many_arguments)]
 pub fn cem_search(
     decoder: &SafetensorsLatentDecoder,
@@ -98,7 +76,7 @@ pub fn cem_search(
     let elite_k = (pop_n / 5).max(3).min(pop_n);
     let mut mu = init_mu.map_or_else(|| vec![0.0f32; EMBEDDING_DIM], <[f32]>::to_vec);
     let mut sigma = vec![init_sigma; EMBEDDING_DIM];
-    let mut rng = SplitMix64(seed ^ 0xA5A5_5A5A_1234_5678);
+    let mut rng = SplitMix64::from_seed(seed, 0xA5A5_5A5A_1234_5678);
     let mut seen: HashSet<Vec<usize>> = HashSet::new();
     let mut best_score = (-1.0f64, -1e9f64, isize::MIN);
     let mut best_tokens = Vec::new();
@@ -147,19 +125,48 @@ pub fn cem_search(
             pop.push(z);
         }
 
+        let threads = std::thread::available_parallelism()
+            .map_or(1, usize::from)
+            .clamp(1, 8)
+            .min(pop_n);
+        let chunk_size = pop_n.div_ceil(threads);
+        let chunk_results: Vec<anyhow::Result<ScoredBatch>> = std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(threads);
+            for chunk in pop.chunks(chunk_size) {
+                handles.push(scope.spawn(move || {
+                    let mut local = Vec::with_capacity(chunk.len());
+                    for z in chunk {
+                        let toks = decoder.decode_tokens_with_params(z, num_params)?;
+                        let sc = score_pure_tokens(&toks, num_params, cases);
+                        local.push((toks, sc));
+                    }
+                    Ok(local)
+                }));
+            }
+            handles
+                .into_iter()
+                .map(|h| {
+                    h.join()
+                        .map_err(|_| anyhow::anyhow!("cem_search worker thread panicked"))?
+                })
+                .collect()
+        });
+
         let mut scored = Vec::with_capacity(pop_n);
-        for (idx, z) in pop.iter().enumerate() {
-            let toks = decoder.decode_tokens_with_params(z, num_params)?;
-            if seen.insert(toks.clone()) {
-                evals += 1;
+        let mut idx = 0usize;
+        for batch in chunk_results {
+            for (toks, sc) in batch? {
+                if seen.insert(toks.clone()) {
+                    evals += 1;
+                }
+                if sc > best_score {
+                    best_score = sc;
+                    best_tokens.clone_from(&toks);
+                    best_z.clone_from(&pop[idx]);
+                }
+                scored.push((sc, idx));
+                idx += 1;
             }
-            let sc = score_pure_tokens(&toks, num_params, cases);
-            if sc > best_score {
-                best_score = sc;
-                best_tokens.clone_from(&toks);
-                best_z.clone_from(z);
-            }
-            scored.push((sc, idx));
         }
 
         if best_score.0 >= 1.0 {

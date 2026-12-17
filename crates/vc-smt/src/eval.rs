@@ -835,3 +835,52 @@ pub fn eval_concrete_module(
     let prefix = mem.get(..init_mem.len()).unwrap_or(&mem).to_vec();
     Some((ret, prefix))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vc_ir::eval_tokens_i32_fast;
+    use vc_ir::tokens::{decode_tokens, StackMaskState, MAX_TOKEN_PARAMS};
+
+    #[test]
+    fn fast_token_evaluator_matches_compiled_i32_ir_across_random_programs() {
+        let mut seed: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut next_u64 = || {
+            seed = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = seed;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^ (z >> 31)
+        };
+        let edge_vals = [0i32, 1, -1, 2, -2, 31, 32, 42, -100, i32::MIN, i32::MAX];
+
+        for trial in 0..400 {
+            let np = trial % (MAX_TOKEN_PARAMS + 1);
+            let max_len = 2 + (trial % 20);
+            let mut st = StackMaskState::new(np, max_len).expect("init mask");
+            let mut toks = Vec::new();
+            while !st.is_finished() {
+                let mask = st.valid_mask();
+                let choices: Vec<usize> = mask
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, ok)| ok.then_some(i))
+                    .collect();
+                let pick = choices[(next_u64() as usize) % choices.len()];
+                toks.push(pick);
+                st.step(pick).expect("step");
+            }
+            let module = decode_tokens(&toks, np, "run").expect("decode");
+            let compiled = CompiledI32Ir::new(&module).expect("compile");
+            let mut args = vec![0i32; np];
+            for _ in 0..5 {
+                for a in &mut args {
+                    *a = edge_vals[(next_u64() as usize) % edge_vals.len()];
+                }
+                let want = compiled.eval(&args).expect("compiled eval");
+                let got = eval_tokens_i32_fast(&toks, np, &args).expect("fast eval");
+                assert_eq!(got, want, "mismatch on trial {trial} args={args:?}");
+            }
+        }
+    }
+}

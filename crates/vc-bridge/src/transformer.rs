@@ -3,6 +3,7 @@
 //! autoregressive Program IR generation.
 
 use crate::decoder::{LatentDecoder, EMBEDDING_DIM};
+use crate::prng::SplitMix64;
 use crate::safetensors::SafeTensors;
 use anyhow::{bail, ensure, Context, Result};
 use std::path::Path;
@@ -120,12 +121,19 @@ impl Linear {
     }
 
     pub(crate) fn forward(&self, x: &[f32]) -> Vec<f32> {
+        let mut out = vec![0.0f32; self.out_features];
+        self.forward_into(x, &mut out);
+        out
+    }
+
+    pub(crate) fn forward_into(&self, x: &[f32], out: &mut [f32]) {
         debug_assert_eq!(x.len(), self.in_features);
-        let mut out = Vec::with_capacity(self.out_features);
-        for (row, &b) in self
+        debug_assert_eq!(out.len(), self.out_features);
+        for ((row, &b), dst) in self
             .weight
             .chunks_exact(self.in_features)
             .zip(self.bias.iter())
+            .zip(out.iter_mut())
         {
             // 4-way independent accumulators encourage LLVM SIMD auto-vectorization.
             let mut s0 = 0.0f32;
@@ -144,9 +152,8 @@ impl Linear {
             for (&w, &xi) in r_rem.iter().zip(x_rem.iter()) {
                 acc += w * xi;
             }
-            out.push(acc);
+            *dst = acc;
         }
-        out
     }
 }
 
@@ -165,16 +172,100 @@ impl LayerNorm {
     }
 
     pub(crate) fn forward(&self, x: &[f32]) -> Vec<f32> {
+        let mut out = vec![0.0f32; self.dim];
+        self.forward_into(x, &mut out);
+        out
+    }
+
+    pub(crate) fn forward_into(&self, x: &[f32], out: &mut [f32]) {
         debug_assert_eq!(x.len(), self.dim);
+        debug_assert_eq!(out.len(), self.dim);
         let n = self.dim as f32;
         let mean = x.iter().sum::<f32>() / n;
         let var = x.iter().map(|&v| (v - mean) * (v - mean)).sum::<f32>() / n;
         let inv_std = 1.0 / (var + LN_EPS).sqrt();
-        x.iter()
+        for (((&xi, &w), &b), dst) in x
+            .iter()
             .zip(self.weight.iter())
             .zip(self.bias.iter())
-            .map(|((&xi, &w), &b)| (xi - mean) * inv_std * w + b)
-            .collect()
+            .zip(out.iter_mut())
+        {
+            *dst = (xi - mean) * inv_std * w + b;
+        }
+    }
+}
+
+/// Contiguous preallocated KV cache across `[layer][seq_pos][d_model]`.
+#[derive(Clone)]
+struct FlatKvCache {
+    k: Vec<f32>,
+    v: Vec<f32>,
+    lens: Vec<usize>,
+    max_steps: usize,
+    d_model: usize,
+}
+
+impl FlatKvCache {
+    fn new(n_layers: usize, max_steps: usize, d_model: usize) -> Self {
+        let total = n_layers * max_steps * d_model;
+        Self {
+            k: vec![0.0f32; total],
+            v: vec![0.0f32; total],
+            lens: vec![0usize; n_layers],
+            max_steps,
+            d_model,
+        }
+    }
+
+    fn push_and_slices(&mut self, layer: usize, k_src: &[f32], v_src: &[f32]) -> usize {
+        let t = self.lens[layer];
+        debug_assert!(t < self.max_steps);
+        let base = (layer * self.max_steps + t) * self.d_model;
+        self.k[base..base + self.d_model].copy_from_slice(k_src);
+        self.v[base..base + self.d_model].copy_from_slice(v_src);
+        self.lens[layer] = t + 1;
+        t + 1
+    }
+
+    fn layer_k(&self, layer: usize, t_len: usize) -> &[f32] {
+        let start = layer * self.max_steps * self.d_model;
+        &self.k[start..start + t_len * self.d_model]
+    }
+
+    fn layer_v(&self, layer: usize, t_len: usize) -> &[f32] {
+        let start = layer * self.max_steps * self.d_model;
+        &self.v[start..start + t_len * self.d_model]
+    }
+}
+
+/// Preallocated activation workspace reused across all token decode steps.
+struct StepScratch {
+    x: Vec<f32>,
+    h1: Vec<f32>,
+    qkv: Vec<f32>,
+    attn_cat: Vec<f32>,
+    scores: Vec<f32>,
+    proj: Vec<f32>,
+    h2: Vec<f32>,
+    hidden: Vec<f32>,
+    logits: Vec<f32>,
+    model_lp: Vec<f32>,
+}
+
+impl StepScratch {
+    fn new(cfg: &TransformerConfig, max_steps: usize) -> Self {
+        Self {
+            x: vec![0.0f32; cfg.d_model],
+            h1: vec![0.0f32; cfg.d_model],
+            qkv: vec![0.0f32; cfg.d_model * 3],
+            attn_cat: vec![0.0f32; cfg.d_model],
+            scores: Vec::with_capacity(max_steps),
+            proj: vec![0.0f32; cfg.d_model],
+            h2: vec![0.0f32; cfg.d_model],
+            hidden: vec![0.0f32; cfg.d_ff],
+            logits: vec![0.0f32; cfg.vocab_size],
+            model_lp: vec![0.0f32; cfg.vocab_size],
+        }
     }
 }
 
@@ -300,60 +391,52 @@ impl SafetensorsLatentDecoder {
         &table[start..start + d]
     }
 
-    fn z_prefix_embedding(&self, z: &[f32], num_params: usize) -> Vec<f32> {
-        let proj = self.z_proj.forward(z);
+    fn fill_z_prefix_embedding(&self, z: &[f32], num_params: usize, scratch: &mut StepScratch) {
+        self.z_proj.forward_into(z, &mut scratch.proj);
         let p_emb = self.embedding_row(&self.param_emb, num_params);
-        let sum: Vec<f32> = proj
-            .iter()
-            .zip(p_emb.iter())
-            .map(|(&a, &b)| a + b)
-            .collect();
-        let normed = self.z_ln.forward(&sum);
+        for (h, &pe) in scratch.proj.iter_mut().zip(p_emb.iter()) {
+            *h += pe;
+        }
+        self.z_ln.forward_into(&scratch.proj, &mut scratch.x);
         let pos0 = self.embedding_row(&self.pos_emb, 0);
-        normed
-            .iter()
-            .zip(pos0.iter())
-            .map(|(&a, &b)| a + b)
-            .collect()
+        for (dst, &pe) in scratch.x.iter_mut().zip(pos0.iter()) {
+            *dst += pe;
+        }
     }
 
-    fn token_embedding(&self, tok_id: usize, pos: usize) -> Vec<f32> {
+    fn fill_token_embedding(&self, tok_id: usize, pos: usize, x: &mut [f32]) {
         let tok = self.embedding_row(&self.tok_emb, tok_id);
         let pe = self.embedding_row(&self.pos_emb, pos);
-        tok.iter().zip(pe.iter()).map(|(&a, &b)| a + b).collect()
+        for ((dst, &tk), &p) in x.iter_mut().zip(tok.iter()).zip(pe.iter()) {
+            *dst = tk + p;
+        }
     }
 
-    /// Run one incremental KV-cached transformer step, returning logits `[vocab_size]`.
-    fn step_logits(
-        &self,
-        mut x: Vec<f32>,
-        k_cache: &mut [Vec<Vec<f32>>],
-        v_cache: &mut [Vec<Vec<f32>>],
-    ) -> Vec<f32> {
+    /// Run one zero-allocation incremental KV-cached transformer step into `scratch.logits`.
+    fn step_logits_into(&self, scratch: &mut StepScratch, kv: &mut FlatKvCache) {
         let d = self.cfg.d_model;
         let h = self.cfg.n_heads;
         let hd = d / h;
         let scale = 1.0 / (hd as f32).sqrt();
 
         for (layer_idx, block) in self.blocks.iter().enumerate() {
-            let h1 = block.ln1.forward(&x);
-            let qkv = block.qkv.forward(&h1);
-            let q = &qkv[0..d];
-            let k = qkv[d..2 * d].to_vec();
-            let v = qkv[2 * d..3 * d].to_vec();
+            block.ln1.forward_into(&scratch.x, &mut scratch.h1);
+            block.qkv.forward_into(&scratch.h1, &mut scratch.qkv);
+            let q = &scratch.qkv[0..d];
+            let k = &scratch.qkv[d..2 * d];
+            let v = &scratch.qkv[2 * d..3 * d];
 
-            k_cache[layer_idx].push(k);
-            v_cache[layer_idx].push(v);
-
-            let t_len = k_cache[layer_idx].len();
-            let mut attn_cat = vec![0.0f32; d];
+            let t_len = kv.push_and_slices(layer_idx, k, v);
+            let k_all = kv.layer_k(layer_idx, t_len);
+            let v_all = kv.layer_v(layer_idx, t_len);
+            scratch.attn_cat.fill(0.0);
 
             for head in 0..h {
                 let off = head * hd;
                 let q_h = &q[off..off + hd];
-                let mut scores = Vec::with_capacity(t_len);
+                scratch.scores.clear();
                 let mut max_score = f32::NEG_INFINITY;
-                for kt in &k_cache[layer_idx] {
+                for kt in k_all.chunks_exact(d) {
                     let k_h = &kt[off..off + hd];
                     let mut dot = 0.0f32;
                     for j in 0..hd {
@@ -363,43 +446,45 @@ impl SafetensorsLatentDecoder {
                     if s > max_score {
                         max_score = s;
                     }
-                    scores.push(s);
+                    scratch.scores.push(s);
                 }
 
                 let mut exp_sum = 0.0f32;
-                for s in &mut scores {
+                for s in &mut scratch.scores {
                     let e = (*s - max_score).exp();
                     *s = e;
                     exp_sum += e;
                 }
                 let inv_sum = 1.0 / exp_sum;
-                for (w, vt) in scores.iter().zip(v_cache[layer_idx].iter()) {
-                    let p = *w * inv_sum;
+                for (&w, vt) in scratch.scores.iter().zip(v_all.chunks_exact(d)) {
+                    let p = w * inv_sum;
                     let v_h = &vt[off..off + hd];
                     for j in 0..hd {
-                        attn_cat[off + j] += p * v_h[j];
+                        scratch.attn_cat[off + j] += p * v_h[j];
                     }
                 }
             }
 
-            let attn_out = block.out_proj.forward(&attn_cat);
-            for (xi, &ai) in x.iter_mut().zip(attn_out.iter()) {
+            block
+                .out_proj
+                .forward_into(&scratch.attn_cat, &mut scratch.proj);
+            for (xi, &ai) in scratch.x.iter_mut().zip(scratch.proj.iter()) {
                 *xi += ai;
             }
 
-            let h2 = block.ln2.forward(&x);
-            let mut hidden = block.fc1.forward(&h2);
-            for val in &mut hidden {
+            block.ln2.forward_into(&scratch.x, &mut scratch.h2);
+            block.fc1.forward_into(&scratch.h2, &mut scratch.hidden);
+            for val in &mut scratch.hidden {
                 *val = gelu_tanh(*val);
             }
-            let mlp_out = block.fc2.forward(&hidden);
-            for (xi, &mi) in x.iter_mut().zip(mlp_out.iter()) {
+            block.fc2.forward_into(&scratch.hidden, &mut scratch.proj);
+            for (xi, &mi) in scratch.x.iter_mut().zip(scratch.proj.iter()) {
                 *xi += mi;
             }
         }
 
-        let final_h = self.ln_f.forward(&x);
-        self.lm_head.forward(&final_h)
+        self.ln_f.forward_into(&scratch.x, &mut scratch.h1);
+        self.lm_head.forward_into(&scratch.h1, &mut scratch.logits);
     }
 
     /// Greedily decode a latent vector `z` into discrete body token IDs under [`StackMaskState`].
@@ -430,13 +515,14 @@ impl SafetensorsLatentDecoder {
             self.cfg.max_params
         );
 
-        let mut k_cache = vec![Vec::new(); self.cfg.n_layers];
-        let mut v_cache = vec![Vec::new(); self.cfg.n_layers];
+        let max_steps = self.cfg.max_seq_len + 1;
+        let mut scratch = StepScratch::new(&self.cfg, max_steps);
+        let mut kv = FlatKvCache::new(self.cfg.n_layers, max_steps, self.cfg.d_model);
 
         let z_eff = self.apply_advantage(z, high_advantage);
         // Position 0: latent condition token (updates KV cache only).
-        let z_emb = self.z_prefix_embedding(&z_eff, num_params);
-        let _ = self.step_logits(z_emb, &mut k_cache, &mut v_cache);
+        self.fill_z_prefix_embedding(&z_eff, num_params, &mut scratch);
+        self.step_logits_into(&mut scratch, &mut kv);
 
         let mut mask_state = StackMaskState::new(num_params, self.cfg.max_seq_len)
             .context("initialize StackMaskState")?;
@@ -445,13 +531,13 @@ impl SafetensorsLatentDecoder {
 
         for step in 0..self.cfg.max_seq_len {
             let pos = step + 1;
-            let x = self.token_embedding(prev_tok, pos);
-            let logits = self.step_logits(x, &mut k_cache, &mut v_cache);
+            self.fill_token_embedding(prev_tok, pos, &mut scratch.x);
+            self.step_logits_into(&mut scratch, &mut kv);
             let mask = mask_state.valid_mask();
 
             let mut best_id: Option<usize> = None;
             let mut best_score = f32::NEG_INFINITY;
-            for (id, (&logit, &allowed)) in logits.iter().zip(mask.iter()).enumerate() {
+            for (id, (&logit, &allowed)) in scratch.logits.iter().zip(mask.iter()).enumerate() {
                 if allowed && logit > best_score {
                     best_score = logit;
                     best_id = Some(id);
@@ -494,8 +580,7 @@ impl SafetensorsLatentDecoder {
 
         #[derive(Clone)]
         struct Particle {
-            k_cache: Vec<Vec<Vec<f32>>>,
-            v_cache: Vec<Vec<Vec<f32>>>,
+            kv: FlatKvCache,
             mask_state: StackMaskState,
             prev_tok: usize,
             tokens: Vec<usize>,
@@ -520,19 +605,19 @@ impl SafetensorsLatentDecoder {
 
         let n = num_particles.max(1);
         let temp = temperature.max(1e-3);
+        let max_steps = self.cfg.max_seq_len + 1;
+        let mut scratch = StepScratch::new(&self.cfg, max_steps);
+        let mut base_kv = FlatKvCache::new(self.cfg.n_layers, max_steps, self.cfg.d_model);
 
         let z_eff = self.apply_advantage(z, self.adv_embed.is_some());
-        let mut base_k = vec![Vec::new(); self.cfg.n_layers];
-        let mut base_v = vec![Vec::new(); self.cfg.n_layers];
-        let z_emb = self.z_prefix_embedding(&z_eff, num_params);
-        let _ = self.step_logits(z_emb, &mut base_k, &mut base_v);
+        self.fill_z_prefix_embedding(&z_eff, num_params, &mut scratch);
+        self.step_logits_into(&mut scratch, &mut base_kv);
 
         let base_mask = StackMaskState::new(num_params, self.cfg.max_seq_len)
             .context("initialize StackMaskState")?;
         let mut particles = vec![
             Particle {
-                k_cache: base_k,
-                v_cache: base_v,
+                kv: base_kv,
                 mask_state: base_mask,
                 prev_tok: BOS_ID,
                 tokens: Vec::with_capacity(self.cfg.max_seq_len),
@@ -541,15 +626,7 @@ impl SafetensorsLatentDecoder {
             n
         ];
 
-        let mut rng_state = seed ^ 0x9E37_79B9_7F4A_7C15;
-        let mut next_unit = || -> f32 {
-            rng_state = rng_state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-            let mut x = rng_state;
-            x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-            x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-            x ^= x >> 31;
-            ((x >> 40) as f32) / ((1u32 << 24) as f32)
-        };
+        let mut rng = SplitMix64::from_seed(seed, 0x9E37_79B9_7F4A_7C15);
 
         for step in 0..self.cfg.max_seq_len {
             if particles.iter().all(|p| p.mask_state.is_finished()) {
@@ -561,14 +638,14 @@ impl SafetensorsLatentDecoder {
                 if p.mask_state.is_finished() {
                     continue;
                 }
-                let x = self.token_embedding(p.prev_tok, pos);
-                let logits = self.step_logits(x, &mut p.k_cache, &mut p.v_cache);
+                self.fill_token_embedding(p.prev_tok, pos, &mut scratch.x);
+                self.step_logits_into(&mut scratch, &mut p.kv);
                 let mask = p.mask_state.valid_mask();
 
-                let model_lp = log_softmax(&logits);
-                let mut valid_ids = Vec::new();
-                let mut scaled_logits = Vec::new();
-                for (id, (&logit, &ok)) in logits.iter().zip(mask.iter()).enumerate() {
+                fill_log_softmax(&scratch.logits, &mut scratch.model_lp);
+                let mut valid_ids = Vec::with_capacity(self.cfg.vocab_size);
+                let mut scaled_logits = Vec::with_capacity(self.cfg.vocab_size);
+                for (id, (&logit, &ok)) in scratch.logits.iter().zip(mask.iter()).enumerate() {
                     if ok {
                         valid_ids.push(id);
                         scaled_logits.push(logit / temp);
@@ -581,7 +658,7 @@ impl SafetensorsLatentDecoder {
                 let prop_lp = log_softmax(&scaled_logits);
 
                 // Sample from proposal q_temp over valid tokens.
-                let u = next_unit();
+                let u = rng.next_unit_f32();
                 let mut cdf = 0.0f32;
                 let mut chosen_pos = valid_ids.len() - 1;
                 for (i, &lp) in prop_lp.iter().enumerate() {
@@ -592,7 +669,7 @@ impl SafetensorsLatentDecoder {
                     }
                 }
                 let chosen = valid_ids[chosen_pos];
-                p.log_w += model_lp[chosen] - prop_lp[chosen_pos];
+                p.log_w += scratch.model_lp[chosen] - prop_lp[chosen_pos];
                 p.tokens.push(chosen);
                 p.mask_state.step(chosen)?;
                 p.prev_tok = chosen;
@@ -603,7 +680,7 @@ impl SafetensorsLatentDecoder {
                 let norm = normalize_log_weights(particles.iter().map(|p| p.log_w));
                 let ess = 1.0 / norm.iter().map(|&w| w * w).sum::<f32>().max(1e-12);
                 if ess < (n as f32) * 0.5 {
-                    let u0 = next_unit() / (n as f32);
+                    let u0 = rng.next_unit_f32() / (n as f32);
                     let mut resampled = Vec::with_capacity(n);
                     let mut cdf = norm[0];
                     let mut idx = 0usize;
@@ -654,14 +731,22 @@ impl SafetensorsLatentDecoder {
     }
 }
 
-fn log_softmax(logits: &[f32]) -> Vec<f32> {
+fn fill_log_softmax(logits: &[f32], out: &mut [f32]) {
     let max_l = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
     let mut sum_exp = 0.0f32;
     for &l in logits {
         sum_exp += (l - max_l).exp();
     }
     let lse = max_l + sum_exp.ln();
-    logits.iter().map(|&l| l - lse).collect()
+    for (dst, &l) in out.iter_mut().zip(logits.iter()) {
+        *dst = l - lse;
+    }
+}
+
+fn log_softmax(logits: &[f32]) -> Vec<f32> {
+    let mut out = vec![0.0f32; logits.len()];
+    fill_log_softmax(logits, &mut out);
+    out
 }
 
 fn normalize_log_weights(log_ws: impl Iterator<Item = f32>) -> Vec<f32> {

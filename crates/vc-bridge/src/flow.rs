@@ -8,6 +8,7 @@ use std::path::Path;
 use anyhow::{ensure, Context, Result};
 
 use crate::decoder::EMBEDDING_DIM;
+use crate::prng::SplitMix64;
 use crate::safetensors::SafeTensors;
 use crate::transformer::{gelu_tanh, LayerNorm, Linear};
 
@@ -55,27 +56,6 @@ impl FlowConfig {
             "n_steps out of bounds"
         );
         Ok(cfg)
-    }
-}
-
-#[derive(Clone, Debug)]
-struct FlowSplitMix64(u64);
-
-impl FlowSplitMix64 {
-    fn next_u64(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-
-    fn next_norm_pair(&mut self) -> (f32, f32) {
-        let u1 = (((self.next_u64() >> 11) as f64 + 0.5) / ((1u64 << 53) as f64)).max(1e-12);
-        let u2 = ((self.next_u64() >> 11) as f64) / ((1u64 << 53) as f64);
-        let r = (-2.0 * u1.ln()).sqrt();
-        let theta = 2.0 * std::f64::consts::PI * u2;
-        ((r * theta.cos()) as f32, (r * theta.sin()) as f32)
     }
 }
 
@@ -192,7 +172,7 @@ impl SafetensorsLatentFlow {
         let count = n_samples.max(1);
         let n_steps = if steps == 0 { self.cfg.n_steps } else { steps };
         let dt = 1.0f32 / (n_steps as f32);
-        let mut rng = FlowSplitMix64(seed ^ 0xA5A5_5A5A_1234_5678);
+        let mut rng = SplitMix64::from_seed(seed, 0xA5A5_5A5A_1234_5678);
         let mut out = Vec::with_capacity(count);
 
         for sample_idx in 0..count {

@@ -30,6 +30,7 @@ pub use loops::{
 pub use metrics::{instr_tree_node_count, max_control_nesting_depth};
 pub use patch::{apply_cas_patch, IrPatch, PatchError, PatchOutcome, PatchTarget};
 pub use serde_json;
+pub use tokens::eval_tokens_i32_fast;
 pub use typed_mask::{
     decode_typed_tokens, TypedControlKind, TypedStackMaskState, TypedToken, TypedValConfig,
 };

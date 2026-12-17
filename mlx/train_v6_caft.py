@@ -26,9 +26,7 @@ import mlx.nn as nn
 import mlx.optimizers as optim
 import numpy as np
 from model import (
-    PAIR_FEAT_DIM,
     SpecEncoderV2,
-    TransformerBlock,
     _flatten_params,
     encode_spec_pairs,
     gelu_tanh,
@@ -42,133 +40,34 @@ from train_v3_rlvr import (
     passes_stack_mask_v24,
     prepare_datasets,
 )
-from train_v4_pi1 import (
+from train_v4_pi1 import _eval_decoder_with_adv
+from train_v5_recap import _make_verbose_z3_bloat
+from vc_mlx import (
     VALUE_BINS,
+    VALUE_CAFT_PART_DIM,
+    VALUE_CAFT_SLOTS,
     VALUE_WEIGHTS,
     Z_DIM,
     LatentFlowV1,
+    ProgramTreeEncoder,
+    SpecEncoderCaftV1,
+    ValueExpertCaftV1,
     ValueExpertV1,
-    _auc_binary,
-    _eval_decoder_with_adv,
-    _spearman_corr,
-    _time_sin_cos_np,
 )
-from train_v5_recap import (
-    _load_flow_safetensors,
-    _load_value_safetensors,
-    _make_verbose_z3_bloat,
-)
-from vocab import MAX_TOKEN_PARAMS, NAME_TO_ID, PAD_ID, VOCAB_SIZE
+from vc_mlx import auc_binary as _auc_binary
+from vc_mlx import l2_norm as _l2_norm
+from vc_mlx import load_flow_safetensors as _load_flow_safetensors
+from vc_mlx import load_value_safetensors as _load_value_safetensors
+from vc_mlx import save_caft_encoder as _save_caft_encoder
+from vc_mlx import save_caft_value as _save_caft_value
+from vc_mlx import spearman_corr as _spearman_corr
+from vc_mlx import time_sin_cos_np as _time_sin_cos_np
+from vocab import NAME_TO_ID, PAD_ID
 
 CONST3_ID = NAME_TO_ID["i32_const_3"]
 AND_ID = NAME_TO_ID["i32_and"]
 OR_ID = NAME_TO_ID["i32_or"]
 RET_ID = NAME_TO_ID["return"]
-
-PROG_FINE_SLOTS = 8
-VALUE_CAFT_SLOTS = 8
-VALUE_CAFT_PART_DIM = 64
-
-
-class SpecEncoderCaftV1(nn.Module):
-    """Part-whole Set-Transformer encoder matching `crates/vc-bridge/src/encoder.rs` `CaftV1`."""
-
-    def __init__(
-        self, z_dim: int = Z_DIM, hidden: int = 256, max_params: int = MAX_TOKEN_PARAMS
-    ) -> None:
-        super().__init__()
-        self.z_dim = z_dim
-        self.pair_fc1 = nn.Linear(PAIR_FEAT_DIM, hidden)
-        self.pair_ln = nn.LayerNorm(hidden, eps=1e-5)
-        self.sub_fc = nn.Linear(hidden, hidden)
-        self.sub_ln = nn.LayerNorm(hidden, eps=1e-5)
-        self.adapter_fc1 = nn.Linear(hidden, hidden)
-        self.adapter_fc2 = nn.Linear(hidden, hidden)
-        self.adapter_ln = nn.LayerNorm(hidden, eps=1e-5)
-        self.attn1 = TransformerBlock(hidden, 4, hidden * 2)
-        self.attn2 = TransformerBlock(hidden, 4, hidden * 2)
-        self.attn_pool = nn.Linear(hidden, 1)
-        self.param_emb = nn.Embedding(max_params + 1, hidden)
-        self.out_fc1 = nn.Linear(hidden * 4, hidden)
-        self.out_ln1 = nn.LayerNorm(hidden, eps=1e-5)
-        self.out_fc2 = nn.Linear(hidden, z_dim)
-        self.out_ln2 = nn.LayerNorm(z_dim, eps=1e-5)
-
-    def forward_with_parts(
-        self,
-        pair_feats: mx.array,  # [B, K, PAIR_FEAT_DIM]
-        pair_mask: mx.array,  # [B, K]
-        num_params: mx.array,  # [B]
-    ) -> tuple[mx.array, mx.array]:
-        h0 = self.pair_ln(gelu_tanh(self.pair_fc1(pair_feats)))
-        s_sub = self.sub_ln(gelu_tanh(self.sub_fc(h0)))
-        ad = self.adapter_fc2(gelu_tanh(self.adapter_fc1(s_sub)))
-        h = self.adapter_ln(s_sub + ad)
-
-        key_mask = (1.0 - pair_mask)[:, None, None, :] * -1e9
-        h = self.attn1(h, key_mask)
-        h = self.attn2(h, key_mask)
-
-        m = pair_mask[..., None]
-        denom = mx.maximum(m.sum(axis=1), 1.0)
-        mean_pool = (h * m).sum(axis=1) / denom
-
-        very_neg = mx.full(h.shape, -1e9, dtype=h.dtype)
-        max_pool = mx.where(m > 0.5, h, very_neg).max(axis=1)
-
-        gate_logits = self.attn_pool(h) + (1.0 - m) * -1e9
-        attn_w = mx.softmax(gate_logits, axis=1)
-        attn_pool = (h * attn_w).sum(axis=1)
-
-        p_emb = self.param_emb(num_params)
-        cat = mx.concatenate([attn_pool, mean_pool, max_pool, p_emb], axis=-1)
-        z = self.out_ln1(gelu_tanh(self.out_fc1(cat)))
-        z = self.out_ln2(self.out_fc2(z))
-        return z, s_sub
-
-    def __call__(
-        self,
-        pair_feats: mx.array,
-        pair_mask: mx.array,
-        num_params: mx.array,
-    ) -> mx.array:
-        return self.forward_with_parts(pair_feats, pair_mask, num_params)[0]
-
-
-class ProgramTreeEncoder(nn.Module):
-    """Training-only fine-to-coarse AST token encoder producing `(p_coarse, p_fine)`."""
-
-    def __init__(self, z_dim: int = Z_DIM, n_slots: int = PROG_FINE_SLOTS) -> None:
-        super().__init__()
-        self.z_dim = z_dim
-        self.n_slots = n_slots
-        self.tok_emb = nn.Embedding(VOCAB_SIZE, z_dim)
-        self.pos_emb = nn.Embedding(MAX_SEQ_LEN_V3, z_dim)
-        self.param_emb = nn.Embedding(MAX_TOKEN_PARAMS + 1, z_dim)
-        self.blk1 = TransformerBlock(z_dim, 4, z_dim * 2)
-        self.blk2 = TransformerBlock(z_dim, 4, z_dim * 2)
-        self.fine_ln = nn.LayerNorm(z_dim, eps=1e-5)
-        self.coarse_ln = nn.LayerNorm(z_dim, eps=1e-5)
-
-    def __call__(self, tokens: mx.array, num_params: mx.array) -> tuple[mx.array, mx.array]:
-        b, t = tokens.shape
-        pos = mx.arange(t)[None, :]
-        x = self.tok_emb(tokens) + self.pos_emb(pos) + self.param_emb(num_params)[:, None, :]
-        active = (tokens != PAD_ID).astype(mx.float32)
-        key_mask = (1.0 - active)[:, None, None, :] * -1e9
-        h = self.blk1(x, key_mask)
-        h = self.blk2(h, key_mask)
-
-        # Reshape [B, 24, D] -> [B, 8, 3, D] masked mean pool over AST spans.
-        span_len = t // self.n_slots
-        h_spans = h.reshape(b, self.n_slots, span_len, self.z_dim)
-        m_spans = active.reshape(b, self.n_slots, span_len, 1)
-        denom_s = mx.maximum(m_spans.sum(axis=2), 1.0)
-        p_fine = self.fine_ln((h_spans * m_spans).sum(axis=2) / denom_s)
-
-        m_all = active[..., None]
-        p_coarse = self.coarse_ln((h * m_all).sum(axis=1) / mx.maximum(m_all.sum(axis=1), 1.0))
-        return p_coarse, p_fine
 
 
 class _CaftAlignTrainer(nn.Module):
@@ -184,120 +83,6 @@ class _CaftAlignTrainer(nn.Module):
 
 def math_log(x: float) -> float:
     return float(np.log(x))
-
-
-def _l2_norm(x: mx.array, axis: int = -1) -> mx.array:
-    return x / mx.sqrt(mx.maximum(mx.sum(x * x, axis=axis, keepdims=True), 1e-12))
-
-
-class ValueExpertCaftV1(nn.Module):
-    """CAFT `AttnPool` distributional value critic matching `crates/vc-bridge/src/value.rs`."""
-
-    def __init__(
-        self,
-        z_dim: int = Z_DIM,
-        hidden_dim: int = 384,
-        num_bins: int = VALUE_BINS,
-        num_prog_slots: int = VALUE_CAFT_SLOTS,
-        part_dim: int = VALUE_CAFT_PART_DIM,
-    ) -> None:
-        super().__init__()
-        self.z_dim = z_dim
-        self.hidden_dim = hidden_dim
-        self.num_bins = num_bins
-        self.num_prog_slots = num_prog_slots
-        self.part_dim = part_dim
-
-        self.prog_parts_proj = nn.Linear(z_dim, num_prog_slots * part_dim)
-        self.prog_parts_ln = nn.LayerNorm(part_dim, eps=1e-5)
-        self.spec_q_proj = nn.Linear(z_dim, part_dim)
-        self.spec_q_ln = nn.LayerNorm(part_dim, eps=1e-5)
-
-        in_dim = z_dim * 3 + part_dim * 2 + 4
-        self.fc1 = nn.Linear(in_dim, hidden_dim)
-        self.ln1 = nn.LayerNorm(hidden_dim, eps=1e-5)
-        self.fc2 = nn.Linear(hidden_dim, hidden_dim)
-        self.ln2 = nn.LayerNorm(hidden_dim, eps=1e-5)
-        self.head = nn.Linear(hidden_dim, num_bins)
-
-    def forward_with_grounding(
-        self,
-        z: mx.array,  # [B, Z]
-        z_cond: mx.array,  # [B, Z]
-        spec_parts: mx.array,  # [B, K, Z]
-        pair_mask: mx.array,  # [B, K]
-    ) -> tuple[mx.array, mx.array, mx.array, mx.array, mx.array]:
-        b, _k, _ = spec_parts.shape
-        raw_slots = gelu_tanh(self.prog_parts_proj(z)).reshape(
-            b, self.num_prog_slots, self.part_dim
-        )
-        p_fine = self.prog_parts_ln(raw_slots)  # [B, M, Dp]
-
-        q_k = self.spec_q_ln(gelu_tanh(self.spec_q_proj(spec_parts)))  # [B, K, Dp]
-        scale = 1.0 / float(np.sqrt(self.part_dim))
-        attn_logits = (q_k @ p_fine.transpose(0, 2, 1)) * scale  # [B, K, M]
-        alpha = mx.softmax(attn_logits, axis=-1)  # [B, K, M]
-        p_tg = alpha @ p_fine  # [B, K, Dp]
-
-        dot = mx.sum(p_tg * q_k, axis=-1)
-        nq = mx.sqrt(mx.maximum(mx.sum(q_k * q_k, axis=-1), 1e-12))
-        ntg = mx.sqrt(mx.maximum(mx.sum(p_tg * p_tg, axis=-1), 1e-12))
-        sims = dot / mx.maximum(nq * ntg, 1e-8)  # [B, K]
-
-        m_f = pair_mask.astype(mx.float32)
-        count = mx.maximum(mx.sum(m_f, axis=1), 1.0)
-        mean_sim = mx.sum(sims * m_f, axis=1) / count
-
-        sims_for_min = mx.where(m_f > 0.5, sims, mx.full(sims.shape, 1e9, dtype=sims.dtype))
-        min_idx = mx.argmin(sims_for_min, axis=1)  # [B]
-        min_sim = mx.where(m_f > 0.5, sims, mx.full(sims.shape, 1e9, dtype=sims.dtype)).min(axis=1)
-        max_sim = mx.where(m_f > 0.5, sims, mx.full(sims.shape, -1e9, dtype=sims.dtype)).max(axis=1)
-        var_sim = mx.sum(((sims - mean_sim[:, None]) ** 2) * m_f, axis=1) / count
-        std_sim = mx.sqrt(mx.maximum(var_sim, 1e-8))
-
-        tg_mean = mx.sum(p_tg * m_f[..., None], axis=1) / count[:, None]
-        one_hot_min = (mx.arange(sims.shape[1])[None, :] == min_idx[:, None]).astype(mx.float32)
-        tg_worst = mx.sum(p_tg * one_hot_min[..., None], axis=1)
-
-        feats = mx.concatenate(
-            [
-                z,
-                z_cond,
-                mx.abs(z - z_cond),
-                tg_mean,
-                tg_worst,
-                min_sim[:, None],
-                mean_sim[:, None],
-                std_sim[:, None],
-                max_sim[:, None],
-            ],
-            axis=-1,
-        )
-        h1 = gelu_tanh(self.ln1(self.fc1(feats)))
-        h2 = gelu_tanh(self.ln2(self.fc2(h1)))
-        logits = self.head(h2)
-        return logits, sims, min_sim, mean_sim, alpha
-
-
-def _save_caft_encoder(enc: SpecEncoderCaftV1, path: Path) -> None:
-    flat = _flatten_params(enc.parameters())
-    mx.eval(*flat.values())
-    meta = {"arch": "spec_encoder_caft_v1", "z_dim": str(enc.z_dim)}
-    mx.save_safetensors(str(path), flat, metadata=meta)
-
-
-def _save_caft_value(model: ValueExpertCaftV1, path: Path) -> None:
-    flat = _flatten_params(model.parameters())
-    mx.eval(*flat.values())
-    meta = {
-        "arch": "value_expert_caft_v1",
-        "z_dim": str(model.z_dim),
-        "hidden_dim": str(model.hidden_dim),
-        "num_bins": str(model.num_bins),
-        "num_prog_slots": str(model.num_prog_slots),
-        "part_dim": str(model.part_dim),
-    }
-    mx.save_safetensors(str(path), flat, metadata=meta)
 
 
 def _encoder_v2_with_parts(

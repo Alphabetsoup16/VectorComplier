@@ -75,6 +75,14 @@ pub enum TokenError {
     UnsupportedInstr(&'static str),
     #[error("i32 constant {0} is not in I32_CONST_TABLE")]
     UnsupportedConstant(i32),
+    #[error("expected {expected} arguments, got {got}")]
+    BadArity { expected: usize, got: usize },
+    #[error("operand stack underflow during fast token evaluation")]
+    StackUnderflow,
+    #[error("operand stack overflow during fast token evaluation")]
+    StackOverflow,
+    #[error("expected stack depth 1 at return, got {0}")]
+    InvalidReturnDepth(usize),
     #[error("decoded module failed validation: {0}")]
     Validation(#[from] ValidationError),
 }
@@ -703,6 +711,108 @@ pub fn decode_dynamic_tokens(
     };
     validate_module(&module)?;
     Ok(module)
+}
+
+/// Zero-allocation fast evaluator for valid 31-vocab `i32` scalar token bodies.
+///
+/// Matches WebAssembly two's-complement `i32` semantics without allocating a [`Module`] AST.
+pub fn eval_tokens_i32_fast(
+    tokens: &[usize],
+    num_params: usize,
+    args: &[i32],
+) -> Result<i32, TokenError> {
+    if num_params > MAX_TOKEN_PARAMS {
+        return Err(TokenError::TooManyParams(num_params));
+    }
+    if args.len() != num_params {
+        return Err(TokenError::BadArity {
+            expected: num_params,
+            got: args.len(),
+        });
+    }
+    let slice = match tokens.first().copied() {
+        Some(BOS_ID) => &tokens[1..],
+        _ => tokens,
+    };
+    let mut stack = [0i32; 64];
+    let mut sp = 0usize;
+
+    for &id in slice {
+        match id {
+            0 => return Err(TokenError::UnexpectedSpecialToken("<pad>")),
+            1 => return Err(TokenError::UnexpectedSpecialToken("<bos>")),
+            2 => {
+                if sp != 1 {
+                    return Err(TokenError::InvalidReturnDepth(sp));
+                }
+                return Ok(stack[0]);
+            }
+            3..=6 => {
+                let idx = id - 3;
+                if idx >= num_params {
+                    return Err(TokenError::UnsupportedInstr("local_get>=num_params"));
+                }
+                if sp >= stack.len() {
+                    return Err(TokenError::StackOverflow);
+                }
+                stack[sp] = args[idx];
+                sp += 1;
+            }
+            7..=16 => {
+                if sp >= stack.len() {
+                    return Err(TokenError::StackOverflow);
+                }
+                stack[sp] = I32_CONST_TABLE[id - 7];
+                sp += 1;
+            }
+            17..=25 | 27 | 28 => {
+                if sp < 2 {
+                    return Err(TokenError::StackUnderflow);
+                }
+                let b = stack[sp - 1];
+                let a = stack[sp - 2];
+                stack[sp - 2] = match id {
+                    17 => a.wrapping_add(b),
+                    18 => a.wrapping_sub(b),
+                    19 => a.wrapping_mul(b),
+                    20 => a ^ b,
+                    21 => a & b,
+                    22 => a | b,
+                    23 => a.wrapping_shl(b as u32),
+                    24 => a.wrapping_shr(b as u32),
+                    25 => i32::from(a == b),
+                    27 => i32::from(a < b),
+                    28 => i32::from(a > b),
+                    _ => unreachable!(),
+                };
+                sp -= 1;
+            }
+            26 => {
+                if sp == 0 {
+                    return Err(TokenError::StackUnderflow);
+                }
+                stack[sp - 1] = i32::from(stack[sp - 1] == 0);
+            }
+            29 => {
+                if sp < 3 {
+                    return Err(TokenError::StackUnderflow);
+                }
+                let cond = stack[sp - 1];
+                let v2 = stack[sp - 2];
+                let v1 = stack[sp - 3];
+                stack[sp - 3] = if cond != 0 { v1 } else { v2 };
+                sp -= 2;
+            }
+            30 => {
+                if sp == 0 {
+                    return Err(TokenError::StackUnderflow);
+                }
+                sp -= 1;
+            }
+            _ => return Err(TokenError::InvalidTokenId(id)),
+        }
+    }
+    Err(TokenError::MissingReturnToken)
 }
 
 #[cfg(test)]

@@ -35,6 +35,38 @@ pub struct SafeTensors {
     data: Vec<u8>,
 }
 
+/// Pure-Rust IEEE-754 binary16 (`F16`) to `f32` conversion.
+fn f16_to_f32(bits: u16) -> f32 {
+    let sign = u32::from(bits & 0x8000) << 16;
+    let exp = u32::from((bits >> 10) & 0x1F);
+    let mant = u32::from(bits & 0x03FF);
+    let f32_bits = if exp == 0 {
+        if mant == 0 {
+            sign
+        } else {
+            // Subnormal half -> normalize into binary32.
+            let mut m = mant;
+            let mut e: u32 = 127 - 15 + 1;
+            while (m & 0x0400) == 0 {
+                m <<= 1;
+                e -= 1;
+            }
+            m &= 0x03FF;
+            sign | (e << 23) | (m << 13)
+        }
+    } else if exp == 0x1F {
+        sign | (0xFF << 23) | (mant << 13)
+    } else {
+        sign | ((exp + (127 - 15)) << 23) | (mant << 13)
+    };
+    f32::from_bits(f32_bits)
+}
+
+/// Pure-Rust bfloat16 (`BF16`) to `f32` conversion.
+fn bf16_to_f32(bits: u16) -> f32 {
+    f32::from_bits(u32::from(bits) << 16)
+}
+
 impl SafeTensors {
     /// Load and validate a `.safetensors` file with bounded read.
     pub fn from_file(path: &Path) -> Result<Self> {
@@ -189,17 +221,17 @@ impl SafeTensors {
         self.tensors.contains_key(name)
     }
 
-    /// Extract a contiguous `F32` tensor and validate its exact shape and finiteness.
+    /// Extract a contiguous `F32`, `F16`, or `BF16` tensor as finite `f32` values.
     pub fn tensor_f32(&self, name: &str, expected_shape: &[usize]) -> Result<Vec<f32>> {
         let entry = self
             .tensors
             .get(name)
             .with_context(|| format!("missing tensor `{name}` in safetensors"))?;
-        ensure!(
-            entry.dtype == "F32",
-            "tensor `{name}` dtype must be F32 (got `{}`)",
-            entry.dtype
-        );
+        let elem_bytes = match entry.dtype.as_str() {
+            "F32" => 4usize,
+            "F16" | "BF16" => 2usize,
+            other => bail!("tensor `{name}` dtype must be F32, F16, or BF16 (got `{other}`)"),
+        };
         ensure!(
             entry.shape == expected_shape,
             "tensor `{name}` shape mismatch: expected {:?}, got {:?}",
@@ -211,7 +243,9 @@ impl SafeTensors {
             .iter()
             .try_fold(1usize, |acc, &d| acc.checked_mul(d))
             .context("tensor element count overflow")?;
-        let expected_bytes = numel.checked_mul(4).context("tensor byte count overflow")?;
+        let expected_bytes = numel
+            .checked_mul(elem_bytes)
+            .context("tensor byte count overflow")?;
         let actual_bytes = entry.end - entry.start;
         ensure!(
             actual_bytes == expected_bytes,
@@ -220,13 +254,38 @@ impl SafeTensors {
 
         let slice = &self.data[entry.start..entry.end];
         let mut out = Vec::with_capacity(numel);
-        let (chunks, _) = slice.as_chunks::<4>();
-        for chunk in chunks {
-            let v = f32::from_le_bytes(*chunk);
-            if !v.is_finite() {
-                bail!("tensor `{name}` contains non-finite weight ({v})");
+        match entry.dtype.as_str() {
+            "F32" => {
+                let (chunks, _) = slice.as_chunks::<4>();
+                for chunk in chunks {
+                    let v = f32::from_le_bytes(*chunk);
+                    if !v.is_finite() {
+                        bail!("tensor `{name}` contains non-finite weight ({v})");
+                    }
+                    out.push(v);
+                }
             }
-            out.push(v);
+            "F16" => {
+                let (chunks, _) = slice.as_chunks::<2>();
+                for chunk in chunks {
+                    let v = f16_to_f32(u16::from_le_bytes(*chunk));
+                    if !v.is_finite() {
+                        bail!("tensor `{name}` contains non-finite F16 weight ({v})");
+                    }
+                    out.push(v);
+                }
+            }
+            "BF16" => {
+                let (chunks, _) = slice.as_chunks::<2>();
+                for chunk in chunks {
+                    let v = bf16_to_f32(u16::from_le_bytes(*chunk));
+                    if !v.is_finite() {
+                        bail!("tensor `{name}` contains non-finite BF16 weight ({v})");
+                    }
+                    out.push(v);
+                }
+            }
+            _ => unreachable!(),
         }
         Ok(out)
     }
@@ -299,5 +358,50 @@ mod tests {
         let bad_nan = encode_test_safetensors(&meta, &[("w", vec![1], vec![f32::NAN])]);
         let st_nan = SafeTensors::from_bytes(&bad_nan).unwrap();
         assert!(st_nan.tensor_f32("w", &[1]).is_err());
+    }
+
+    #[test]
+    fn f16_and_bf16_tensors_decode_and_reject_non_finite() {
+        let mk_raw_u16 = |dtype: &str, vals: &[u16]| {
+            let mut payload = Vec::new();
+            for &v in vals {
+                payload.extend_from_slice(&v.to_le_bytes());
+            }
+            let header = serde_json::json!({
+                "w": {
+                    "dtype": dtype,
+                    "shape": [vals.len()],
+                    "data_offsets": [0, payload.len()],
+                }
+            });
+            let hb = serde_json::to_vec(&header).unwrap();
+            let mut raw = Vec::with_capacity(8 + hb.len() + payload.len());
+            raw.extend_from_slice(&(hb.len() as u64).to_le_bytes());
+            raw.extend_from_slice(&hb);
+            raw.extend_from_slice(&payload);
+            raw
+        };
+
+        // F16: 0.0, 1.0, -2.5, 0.5, smallest positive subnormal (2^-24)
+        let f16_raw = mk_raw_u16("F16", &[0x0000, 0x3C00, 0xC100, 0x3800, 0x0001]);
+        let f16_st = SafeTensors::from_bytes(&f16_raw).unwrap();
+        let dec16 = f16_st.tensor_f32("w", &[5]).unwrap();
+        assert_eq!(dec16[0], 0.0);
+        assert_eq!(dec16[1], 1.0);
+        assert_eq!(dec16[2], -2.5);
+        assert_eq!(dec16[3], 0.5);
+        assert!((dec16[4] - 2.0f32.powi(-24)).abs() < 1e-10);
+
+        // F16 Inf rejected
+        let f16_inf = SafeTensors::from_bytes(&mk_raw_u16("F16", &[0x7C00])).unwrap();
+        assert!(f16_inf.tensor_f32("w", &[1]).is_err());
+
+        // BF16: 1.0 (0x3F80), -3.5 (0xC060)
+        let bf16_st = SafeTensors::from_bytes(&mk_raw_u16("BF16", &[0x3F80, 0xC060])).unwrap();
+        assert_eq!(bf16_st.tensor_f32("w", &[2]).unwrap(), vec![1.0, -3.5]);
+
+        // BF16 NaN rejected
+        let bf16_nan = SafeTensors::from_bytes(&mk_raw_u16("BF16", &[0x7FC0])).unwrap();
+        assert!(bf16_nan.tensor_f32("w", &[1]).is_err());
     }
 }

@@ -1528,8 +1528,11 @@ name = "vc-bridge"
 version = "0.8.0"
 dependencies = [
  "anyhow",
+ "hex",
  "proptest",
+ "serde",
  "serde_json",
+ "sha2",
  "vc-ir",
 ]
 

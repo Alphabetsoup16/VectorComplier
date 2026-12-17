@@ -9,6 +9,7 @@
 mod decoder;
 pub mod encoder;
 pub mod flow;
+pub mod prng;
 pub mod safetensors;
 pub mod transformer;
 pub mod value;
@@ -16,6 +17,7 @@ pub mod value;
 pub use decoder::{GoldenLatentDecoder, LatentDecoder, StubLatentDecoder, EMBEDDING_DIM};
 pub use encoder::{SafetensorsSpecEncoder, SpecEncodingWithParts};
 pub use flow::{FlowConfig, SafetensorsLatentFlow};
+pub use prng::SplitMix64;
 pub use safetensors::SafeTensors;
 pub use transformer::{SafetensorsLatentDecoder, TransformerConfig};
 pub use value::{

@@ -1,5 +1,7 @@
 mod agent;
+mod bench_cmd;
 mod certify;
+mod diag_cmd;
 mod gen_corpus;
 mod isolate;
 mod link;
@@ -9,29 +11,25 @@ mod synth;
 
 use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use tracing_subscriber::EnvFilter;
 use vc_bridge::{GoldenLatentDecoder, LatentDecoder, StubLatentDecoder, EMBEDDING_DIM};
 use vc_ir::decompile::{decompile_module, DecompileLang};
-use vc_ir::{
-    instr_tree_node_count, max_control_nesting_depth, Func, FuncSig, Instr, Module, ValType,
-    PROGRAM_IR_VERSION,
-};
-use vc_refine::{canonicalize_module, EGraphConfig, ProgramRefiner, RandomIrRefiner, Spec};
+use vc_ir::{Func, FuncSig, Instr, Module, ValType, PROGRAM_IR_VERSION};
+use vc_refine::{canonicalize_module, EGraphConfig, ProgramRefiner, RandomIrRefiner};
 use vc_smt::{check_equivalence_with_host, equivalence_query_smtlib, SolverBackend};
 use vc_verify::{resolve_receipt_key, VerificationReceipt, MAX_WASM_BYTES};
 
-use oracle::{evaluate_vcir_path, BenchCase, CheckSummary};
+pub(crate) use bench_cmd::{ensure_spec_limits, load_check_cases, load_synthesize_spec};
 
-const MAX_BENCH_CASES: usize = 10_000;
+pub(crate) const MAX_BENCH_CASES: usize = 10_000;
 
 /// Guest wall-clock budget for Wasm invocation (shared by `run`, `check`, `bench`).
 #[derive(Args, Clone, Copy)]
-struct GuestWallClockArgs {
+pub(crate) struct GuestWallClockArgs {
     /// Guest wall-clock budget per Wasm invocation (milliseconds). Omitted = no cap
     /// (backward compatible; use for trusted first-party Wasm only).
     #[arg(long)]
@@ -410,33 +408,6 @@ enum SkillsCommand {
 }
 
 #[derive(Debug, Deserialize)]
-struct BenchManifest {
-    schema_version: u32,
-    program_path: PathBuf,
-    #[serde(default = "default_export")]
-    export: String,
-    #[serde(default = "default_fuel")]
-    fuel: u64,
-    cases: Vec<BenchCase>,
-}
-
-fn default_export() -> String {
-    "run".into()
-}
-
-fn default_fuel() -> u64 {
-    50_000
-}
-
-/// Spec file for `synthesize` (optional `schema_version`, required `cases`).
-#[derive(Debug, Deserialize)]
-struct SynthesizeSpecFile {
-    #[serde(default)]
-    schema_version: Option<u32>,
-    cases: Vec<BenchCase>,
-}
-
-#[derive(Debug, Deserialize)]
 #[serde(untagged)]
 enum ZFile {
     Bare(Vec<f32>),
@@ -554,37 +525,6 @@ fn load_seed_module(seed: Option<&Path>) -> Result<Module> {
     Ok(minimal_add_seed())
 }
 
-#[derive(Debug, Deserialize)]
-struct VectorbenchSuite {
-    schema_version: u32,
-    suite_id: String,
-    tasks: Vec<VectorbenchTask>,
-}
-
-#[derive(Debug, Deserialize)]
-struct VectorbenchTask {
-    task_id: String,
-    manifest: PathBuf,
-}
-
-#[derive(Debug, Serialize)]
-struct EvalMetrics {
-    tasks_total: usize,
-    tasks_passed: usize,
-    validate_rate: f64,
-    compile_rate: f64,
-    execute_rate: f64,
-}
-
-#[derive(Debug, Serialize)]
-struct EvalSummary {
-    suite_id: String,
-    vcir: String,
-    tasks: BTreeMap<String, CheckSummary>,
-    metrics: EvalMetrics,
-    ok: bool,
-}
-
 pub(crate) fn ensure_wasm_emit_size(wasm: &[u8]) -> Result<()> {
     anyhow::ensure!(
         wasm.len() <= MAX_WASM_BYTES,
@@ -595,306 +535,13 @@ pub(crate) fn ensure_wasm_emit_size(wasm: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn load_bench_manifest(path: &Path) -> Result<BenchManifest> {
-    let raw = read_bounded_string(path)?;
-    let m: BenchManifest =
-        serde_json::from_str(&raw).with_context(|| "parse benchmark manifest JSON")?;
-    anyhow::ensure!(
-        m.schema_version == 1,
-        "unsupported benchmark schema_version {}",
-        m.schema_version
-    );
-    Ok(m)
-}
-
-pub(crate) fn load_check_cases(
-    spec: Option<&Path>,
-    manifest: Option<&Path>,
-) -> Result<(String, u64, Vec<BenchCase>)> {
-    match (spec, manifest) {
-        (Some(spec_path), None) => {
-            let behavioral = load_synthesize_spec(spec_path)?;
-            ensure_spec_limits(&behavioral)?;
-            let cases = behavioral
-                .cases
-                .into_iter()
-                .map(|c| BenchCase {
-                    args: c.args,
-                    expect_i32: c.expect_i32,
-                })
-                .collect();
-            Ok(("run".into(), 100_000, cases))
-        }
-        (None, Some(manifest_path)) => {
-            let m = load_bench_manifest(manifest_path)?;
-            ensure_case_limits(&m.cases)?;
-            Ok((m.export, m.fuel, m.cases))
-        }
-        (Some(_), Some(_)) => anyhow::bail!("provide only one of --spec or --manifest"),
-        (None, None) => anyhow::bail!("check requires --spec or --manifest"),
-    }
-}
-
-fn finish_check(summary: &CheckSummary, json: bool) -> Result<()> {
-    if json {
-        println!("{}", serde_json::to_string(summary)?);
-    } else if summary.ok {
-        println!(
-            "{} / {} cases passed",
-            summary.cases_passed, summary.cases_total
-        );
-    }
-    if summary.ok {
-        Ok(())
-    } else {
-        anyhow::bail!("check failed")
-    }
-}
-
-fn run_check(
-    input: &Path,
-    spec: Option<&Path>,
-    manifest: Option<&Path>,
-    export_override: Option<&str>,
-    fuel_override: Option<u64>,
-    max_wall_ms: Option<u64>,
-    json: bool,
-) -> Result<()> {
-    let (default_export, default_fuel, cases) = load_check_cases(spec, manifest)?;
-    let export = export_override.unwrap_or(&default_export);
-    let fuel = fuel_override.unwrap_or(default_fuel);
-    let summary = evaluate_vcir_path(input, export, fuel, max_wall_ms, &cases);
-    if summary.ok {
-        tracing::info!(export, fuel, cases_total = summary.cases_total, "check OK");
-    } else {
-        for err in &summary.errors {
-            tracing::warn!(%err, "check case error");
-        }
-    }
-    finish_check(&summary, json)
-}
-
-fn load_vectorbench_suite(path: &Path) -> Result<VectorbenchSuite> {
-    let raw = read_bounded_string(path)?;
-    let suite: VectorbenchSuite =
-        serde_json::from_str(&raw).with_context(|| format!("parse suite {}", path.display()))?;
-    anyhow::ensure!(
-        suite.schema_version == 1,
-        "unsupported vectorbench schema_version {}",
-        suite.schema_version
-    );
-    anyhow::ensure!(!suite.tasks.is_empty(), "suite has no tasks");
-    Ok(suite)
-}
-
-fn resolve_suite_manifest(suite_path: &Path, manifest: &Path) -> Result<PathBuf> {
-    let suite_canon = fs::canonicalize(suite_path)
-        .with_context(|| format!("canonicalize suite path {}", suite_path.display()))?;
-    let suite_dir = suite_canon
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .context("suite path must live in a directory")?;
-    let repo_root = suite_dir
-        .parent()
-        .and_then(|p| p.parent())
-        .context("suite path must be under benchmarks/<name>/suite.json")?;
-    anyhow::ensure!(
-        !manifest.is_absolute(),
-        "suite manifest path must be relative (got {})",
-        manifest.display()
-    );
-    anyhow::ensure!(
-        !manifest
-            .components()
-            .any(|c| matches!(c, Component::ParentDir)),
-        "suite manifest path must not contain `..` (got {})",
-        manifest.display()
-    );
-    let candidate = repo_root.join(manifest);
-    if candidate.is_file() {
-        let root_canon = fs::canonicalize(repo_root)
-            .with_context(|| format!("canonicalize {}", repo_root.display()))?;
-        let man_canon = fs::canonicalize(&candidate)
-            .with_context(|| format!("canonicalize {}", candidate.display()))?;
-        anyhow::ensure!(
-            man_canon.strip_prefix(&root_canon).is_ok(),
-            "manifest `{}` resolves outside repository root",
-            manifest.display()
-        );
-        return Ok(man_canon);
-    }
-    let alt = suite_dir.join(manifest);
-    anyhow::ensure!(
-        alt.is_file(),
-        "manifest not found: {} (also tried {})",
-        candidate.display(),
-        alt.display()
-    );
-    let root_canon = fs::canonicalize(repo_root)?;
-    let alt_canon = fs::canonicalize(&alt)?;
-    anyhow::ensure!(
-        alt_canon.strip_prefix(&root_canon).is_ok(),
-        "manifest `{}` resolves outside repository root",
-        manifest.display()
-    );
-    Ok(alt_canon)
-}
-
-fn run_eval(
-    input: &Path,
-    suite_path: &Path,
-    task_filter: Option<&str>,
-    max_wall_ms: Option<u64>,
-    json: bool,
-) -> Result<()> {
-    let suite = load_vectorbench_suite(suite_path)?;
-    let selected: Vec<&VectorbenchTask> = if let Some(id) = task_filter {
-        let found: Vec<_> = suite.tasks.iter().filter(|t| t.task_id == id).collect();
-        anyhow::ensure!(
-            !found.is_empty(),
-            "suite `{}` has no task_id `{id}`",
-            suite.suite_id
-        );
-        found
-    } else {
-        suite.tasks.iter().collect()
-    };
-
-    let mut tasks_out = BTreeMap::new();
-    let mut tasks_passed = 0usize;
-    let mut validate_ok_n = 0usize;
-    let mut compile_ok_n = 0usize;
-    let mut cases_passed = 0usize;
-    let mut cases_total = 0usize;
-
-    for task in selected {
-        let manifest_path = resolve_suite_manifest(suite_path, &task.manifest)?;
-        let m = load_bench_manifest(&manifest_path)?;
-        ensure_case_limits(&m.cases)?;
-        let summary = evaluate_vcir_path(input, &m.export, m.fuel, max_wall_ms, &m.cases);
-        if summary.ok {
-            tasks_passed += 1;
-        }
-        if summary.validate_ok {
-            validate_ok_n += 1;
-        }
-        if summary.compile_ok {
-            compile_ok_n += 1;
-        }
-        cases_passed += summary.cases_passed;
-        cases_total += summary.cases_total;
-        tasks_out.insert(task.task_id.clone(), summary);
-    }
-
-    let n = tasks_out.len();
-    let rate = |num: usize, den: usize| {
-        if den == 0 {
-            0.0
-        } else {
-            num as f64 / den as f64
-        }
-    };
-
-    let eval = EvalSummary {
-        suite_id: suite.suite_id.clone(),
-        vcir: input.display().to_string(),
-        tasks: tasks_out,
-        metrics: EvalMetrics {
-            tasks_total: n,
-            tasks_passed,
-            validate_rate: rate(validate_ok_n, n),
-            compile_rate: rate(compile_ok_n, n),
-            execute_rate: rate(cases_passed, cases_total),
-        },
-        ok: tasks_passed == n,
-    };
-
-    if json {
-        println!("{}", serde_json::to_string(&eval)?);
-    } else {
-        println!(
-            "vectorbench {}: {}/{} tasks, execute_rate {:.3} ({}/{})",
-            eval.suite_id,
-            eval.metrics.tasks_passed,
-            eval.metrics.tasks_total,
-            eval.metrics.execute_rate,
-            cases_passed,
-            cases_total
-        );
-    }
-
-    if eval.ok {
-        Ok(())
-    } else {
-        anyhow::bail!("eval failed")
-    }
-}
-
-fn load_synthesize_spec(path: &Path) -> Result<Spec> {
-    let raw = read_bounded_string(path)?;
-    let file: SynthesizeSpecFile =
-        serde_json::from_str(&raw).with_context(|| format!("parse spec {}", path.display()))?;
-    if let Some(v) = file.schema_version {
-        anyhow::ensure!(
-            v == 1,
-            "unsupported synthesize spec schema_version {v} (only 1 supported)"
-        );
-    }
-    Ok(Spec {
-        cases: file
-            .cases
-            .into_iter()
-            .map(|c| vc_refine::SpecCase {
-                args: c.args,
-                expect_i32: c.expect_i32,
-            })
-            .collect(),
-    })
-}
-
-fn read_bounded(path: &Path) -> Result<Vec<u8>> {
+pub(crate) fn read_bounded(path: &Path) -> Result<Vec<u8>> {
     oracle::read_bounded(path).with_context(|| format!("read {}", path.display()))
 }
 
-fn read_bounded_string(path: &Path) -> Result<String> {
+pub(crate) fn read_bounded_string(path: &Path) -> Result<String> {
     let bytes = read_bounded(path)?;
     String::from_utf8(bytes).with_context(|| format!("{} is not valid UTF-8", path.display()))
-}
-
-/// `program_path` must stay within the benchmark suite root (typically `benchmarks/`).
-fn assert_benchmark_program_safe(program_path: &Path) -> Result<()> {
-    if program_path.is_absolute() {
-        anyhow::bail!("program_path must be relative");
-    }
-    for c in program_path.components() {
-        match c {
-            Component::ParentDir => anyhow::bail!("program_path must not contain `..`"),
-            Component::RootDir | Component::Prefix(_) => {
-                anyhow::bail!("program_path contains invalid components")
-            }
-            _ => {}
-        }
-    }
-    Ok(())
-}
-
-fn ensure_case_limits(cases: &[BenchCase]) -> Result<()> {
-    anyhow::ensure!(!cases.is_empty(), "spec must contain at least one case");
-    anyhow::ensure!(
-        cases.len() <= MAX_BENCH_CASES,
-        "too many cases ({} > {})",
-        cases.len(),
-        MAX_BENCH_CASES
-    );
-    for (i, case) in cases.iter().enumerate() {
-        anyhow::ensure!(
-            case.args.len() <= vc_ir::MAX_PARAMS,
-            "case {i}: too many args ({} > {})",
-            case.args.len(),
-            vc_ir::MAX_PARAMS
-        );
-    }
-    Ok(())
 }
 
 /// SHA-256 hex digest helper.
@@ -902,241 +549,6 @@ fn sha256_hex(bytes: &[u8]) -> String {
     let mut h = Sha256::new();
     h.update(bytes);
     hex::encode(h.finalize())
-}
-
-fn valtype_label(t: ValType) -> &'static str {
-    match t {
-        ValType::I32 => "i32",
-        ValType::I64 => "i64",
-        ValType::F32 => "f32",
-        ValType::F64 => "f64",
-    }
-}
-
-fn walk_op_histogram(instrs: &[Instr], counts: &mut BTreeMap<&'static str, usize>) {
-    for instr in instrs {
-        let tag = match instr {
-            Instr::I32Const { .. } => "i32_const",
-            Instr::I64Const { .. } => "i64_const",
-            Instr::F32Const { .. } => "f32_const",
-            Instr::F64Const { .. } => "f64_const",
-            Instr::I32Add => "i32_add",
-            Instr::I32Sub => "i32_sub",
-            Instr::I32Mul => "i32_mul",
-            Instr::I32And => "i32_and",
-            Instr::I32Or => "i32_or",
-            Instr::I32Xor => "i32_xor",
-            Instr::I32Shl => "i32_shl",
-            Instr::I32ShrS => "i32_shr_s",
-            Instr::I32ShrU => "i32_shr_u",
-            Instr::I32Eq => "i32_eq",
-            Instr::I32Eqz => "i32_eqz",
-            Instr::I32LtS => "i32_lt_s",
-            Instr::I32LtU => "i32_lt_u",
-            Instr::I32GtS => "i32_gt_s",
-            Instr::I32GtU => "i32_gt_u",
-            Instr::I64ExtendI32S => "i64_extend_i32_s",
-            Instr::I32WrapI64 => "i32_wrap_i64",
-            Instr::I64Add => "i64_add",
-            Instr::I64Sub => "i64_sub",
-            Instr::I64Mul => "i64_mul",
-            Instr::I64And => "i64_and",
-            Instr::I64Or => "i64_or",
-            Instr::I64Xor => "i64_xor",
-            Instr::I64Eq => "i64_eq",
-            Instr::I64LtS => "i64_lt_s",
-            Instr::I64LtU => "i64_lt_u",
-            Instr::I64GtS => "i64_gt_s",
-            Instr::I64GtU => "i64_gt_u",
-            Instr::I64Shl => "i64_shl",
-            Instr::I64ShrS => "i64_shr_s",
-            Instr::I64ShrU => "i64_shr_u",
-            Instr::I32Load { .. } => "i32_load",
-            Instr::I32Store { .. } => "i32_store",
-            Instr::I32Load8U { .. } => "i32_load8_u",
-            Instr::I32Store8 { .. } => "i32_store8",
-            Instr::I64Load { .. } => "i64_load",
-            Instr::I64Store { .. } => "i64_store",
-            Instr::F32Load { .. } => "f32_load",
-            Instr::F32Store { .. } => "f32_store",
-            Instr::F64Load { .. } => "f64_load",
-            Instr::F64Store { .. } => "f64_store",
-            Instr::Select => "select",
-            Instr::I32TruncF32S => "i32_trunc_f32_s",
-            Instr::F32ConvertI32S => "f32_convert_i32_s",
-            Instr::F32Add => "f32_add",
-            Instr::F32Sub => "f32_sub",
-            Instr::F32Mul => "f32_mul",
-            Instr::F32Div => "f32_div",
-            Instr::F32Neg => "f32_neg",
-            Instr::F32Abs => "f32_abs",
-            Instr::F32Gt => "f32_gt",
-            Instr::F32Lt => "f32_lt",
-            Instr::F64Add => "f64_add",
-            Instr::F64Sub => "f64_sub",
-            Instr::F64Mul => "f64_mul",
-            Instr::F64Div => "f64_div",
-            Instr::F64Neg => "f64_neg",
-            Instr::F64Abs => "f64_abs",
-            Instr::F64Gt => "f64_gt",
-            Instr::F64Lt => "f64_lt",
-            Instr::Drop => "drop",
-            Instr::LocalGet { .. } => "local_get",
-            Instr::LocalSet { .. } => "local_set",
-            Instr::Block { body, .. } => {
-                walk_op_histogram(body, counts);
-                "block"
-            }
-            Instr::Loop { body, .. } => {
-                walk_op_histogram(body, counts);
-                "loop"
-            }
-            Instr::Br { .. } => "br",
-            Instr::BrIf { .. } => "br_if",
-            Instr::IfElse {
-                then_body,
-                else_body,
-                ..
-            } => {
-                walk_op_histogram(then_body, counts);
-                walk_op_histogram(else_body, counts);
-                "if_else"
-            }
-            Instr::CallImport { .. } => "call_import",
-            Instr::CallLocal { .. } => "call_local",
-            Instr::Return => "return",
-        };
-        *counts.entry(tag).or_insert(0) += 1;
-    }
-}
-
-#[derive(Serialize)]
-struct InspectJsonSummary {
-    export_name: String,
-    program_ir_version: u32,
-    params: Vec<String>,
-    results: Vec<String>,
-    instruction_tree_nodes: usize,
-    max_control_nesting_depth: usize,
-    opcode_histogram: BTreeMap<String, usize>,
-}
-
-fn inspect_summary(module: &Module) -> InspectJsonSummary {
-    let sig = &module.func.sig;
-    let params: Vec<String> = sig
-        .params
-        .iter()
-        .copied()
-        .map(|t| valtype_label(t).to_string())
-        .collect();
-    let results: Vec<String> = sig
-        .results
-        .iter()
-        .copied()
-        .map(|t| valtype_label(t).to_string())
-        .collect();
-    let mut hist = BTreeMap::new();
-    walk_op_histogram(&module.func.body, &mut hist);
-    let opcode_histogram = hist.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
-    InspectJsonSummary {
-        export_name: module.export_name.clone(),
-        program_ir_version: module.program_ir_version,
-        params,
-        results,
-        instruction_tree_nodes: instr_tree_node_count(&module.func.body),
-        max_control_nesting_depth: max_control_nesting_depth(&module.func.body),
-        opcode_histogram,
-    }
-}
-
-fn run_program_ir_inspect(path: &Path, json: bool) -> Result<()> {
-    let bytes = read_bounded(path)?;
-    let module = Module::parse_json_slice(&bytes)
-        .with_context(|| format!("parse Program IR {}", path.display()))?;
-    vc_ir::validate_module(&module).context("validate_module failed")?;
-
-    if json {
-        let summary = inspect_summary(&module);
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&summary).context("serialize inspect JSON")?
-        );
-        tracing::info!(path = %path.display(), "inspect OK (json)");
-        return Ok(());
-    }
-
-    let sig = &module.func.sig;
-    let params: Vec<&str> = sig.params.iter().copied().map(valtype_label).collect();
-    let results: Vec<&str> = sig.results.iter().copied().map(valtype_label).collect();
-    let locals: Vec<&str> = module
-        .func
-        .locals
-        .iter()
-        .copied()
-        .map(valtype_label)
-        .collect();
-
-    println!("=== Program IR inspect (human summary — not authoritative) ===");
-    println!(
-        "source_file: {}",
-        path.canonicalize()
-            .unwrap_or_else(|_| path.to_path_buf())
-            .display()
-    );
-    println!("program_ir_version (file): {}", module.program_ir_version);
-    println!("program_ir_version (crate): {PROGRAM_IR_VERSION}");
-    println!("export_name: {}", module.export_name);
-    println!("params: {}", params.join(", "));
-    println!("results: {}", results.join(", "));
-    println!(
-        "declared_locals ({}): {}",
-        locals.len(),
-        if locals.is_empty() {
-            "(none)".into()
-        } else {
-            locals.join(", ")
-        }
-    );
-    println!(
-        "instruction_tree_nodes: {}",
-        instr_tree_node_count(&module.func.body)
-    );
-    println!(
-        "max_control_nesting_depth: {}",
-        max_control_nesting_depth(&module.func.body)
-    );
-
-    let mut hist = BTreeMap::new();
-    walk_op_histogram(&module.func.body, &mut hist);
-    println!("opcode_histogram:");
-    for (k, v) in &hist {
-        println!("  {k}: {v}");
-    }
-    println!("validate_module: OK");
-    tracing::info!(path = %path.display(), "inspect OK");
-    Ok(())
-}
-
-fn ensure_spec_limits(spec: &Spec) -> Result<()> {
-    anyhow::ensure!(
-        !spec.cases.is_empty(),
-        "spec must contain at least one case"
-    );
-    anyhow::ensure!(
-        spec.cases.len() <= MAX_BENCH_CASES,
-        "too many cases ({} > {})",
-        spec.cases.len(),
-        MAX_BENCH_CASES
-    );
-    for (i, case) in spec.cases.iter().enumerate() {
-        anyhow::ensure!(
-            case.args.len() <= vc_ir::MAX_PARAMS,
-            "case {i}: too many args ({} > {})",
-            case.args.len(),
-            vc_ir::MAX_PARAMS
-        );
-    }
-    Ok(())
 }
 
 fn main() -> Result<()> {
@@ -1178,7 +590,7 @@ fn main() -> Result<()> {
             let bytes = read_bounded(&input)?;
             println!("{}", sha256_hex(&bytes));
         }
-        Command::Inspect { input, json } => run_program_ir_inspect(&input, json)?,
+        Command::Inspect { input, json } => diag_cmd::run_program_ir_inspect(&input, json)?,
         Command::Validate { input, json } => {
             let bytes = read_bounded(&input)?;
             agent::run_validate(&input, &bytes, json)?;
@@ -1220,45 +632,20 @@ fn main() -> Result<()> {
             output,
             json,
             guest_wall,
-        } => {
-            let (default_export, default_fuel, cases) =
-                load_check_cases(spec.as_deref(), manifest.as_deref())?;
-            let export_name = export.as_deref().unwrap_or(&default_export);
-            let fuel_budget = fuel.unwrap_or(default_fuel);
-            let behavioral = if let Some(spec_path) = spec.as_deref() {
-                load_synthesize_spec(spec_path)?
-            } else if let Some(manifest_path) = manifest.as_deref() {
-                let m = load_bench_manifest(manifest_path)?;
-                Spec {
-                    cases: m
-                        .cases
-                        .into_iter()
-                        .map(|c| vc_refine::SpecCase {
-                            args: c.args,
-                            expect_i32: c.expect_i32,
-                        })
-                        .collect(),
-                }
-            } else {
-                anyhow::bail!("agent-repair requires --spec or --manifest");
-            };
-            repair::run_agent_repair(
-                &input,
-                export_name,
-                &cases,
-                &behavioral,
-                repair::AgentRepairOptions {
-                    max_steps,
-                    synthesize,
-                    synthesize_steps,
-                    refiner_seed,
-                    fuel: fuel_budget,
-                    max_wall_ms: guest_wall.wall_ms,
-                    json,
-                    write_output: output,
-                },
-            )?;
-        }
+        } => diag_cmd::run_agent_repair_cmd(diag_cmd::AgentRepairCliArgs {
+            input,
+            spec,
+            manifest,
+            export,
+            fuel,
+            max_steps,
+            synthesize,
+            synthesize_steps,
+            refiner_seed,
+            output,
+            json,
+            guest_wall,
+        })?,
         Command::Run {
             wasm,
             export,
@@ -1328,64 +715,14 @@ fn main() -> Result<()> {
         Command::Bench {
             manifest,
             guest_wall,
-        } => {
-            let mdir = manifest
-                .parent()
-                .filter(|p| !p.as_os_str().is_empty())
-                .with_context(|| "manifest path must live in a directory")?;
-            // Parent of manifests/ → suite root (`benchmarks/`).
-            let suite_root = mdir.parent().with_context(|| "manifest path too shallow")?;
-
-            let raw = read_bounded_string(&manifest)?;
-            let m: BenchManifest =
-                serde_json::from_str(&raw).with_context(|| "parse benchmark manifest JSON")?;
-            anyhow::ensure!(
-                m.schema_version == 1,
-                "unsupported benchmark schema_version {}",
-                m.schema_version
-            );
-
-            assert_benchmark_program_safe(&m.program_path)?;
-
-            let prog_path = suite_root.join(&m.program_path);
-            let suite_canon = fs::canonicalize(suite_root)
-                .with_context(|| format!("canonicalize {}", suite_root.display()))?;
-            let prog_canon = fs::canonicalize(&prog_path)
-                .with_context(|| format!("canonicalize {}", prog_path.display()))?;
-            if prog_canon.strip_prefix(&suite_canon).is_err() {
-                anyhow::bail!(
-                    "program_path `{}` escapes benchmark suite `{}` after resolution",
-                    prog_path.display(),
-                    suite_canon.display()
-                );
-            }
-
-            ensure_case_limits(&m.cases)?;
-
-            let summary =
-                evaluate_vcir_path(&prog_canon, &m.export, m.fuel, guest_wall.wall_ms, &m.cases);
-            anyhow::ensure!(
-                summary.ok,
-                "benchmark failed: {}",
-                summary.errors.join("; ")
-            );
-            tracing::info!(
-                passed = summary.cases_passed,
-                total = summary.cases_total,
-                "benchmark OK"
-            );
-            println!(
-                "{} / {} cases passed",
-                summary.cases_passed, summary.cases_total
-            );
-        }
+        } => bench_cmd::run_bench(&manifest, guest_wall.wall_ms)?,
         Command::Eval {
             input,
             suite,
             task,
             json,
             guest_wall,
-        } => run_eval(&input, &suite, task.as_deref(), guest_wall.wall_ms, json)?,
+        } => bench_cmd::run_eval(&input, &suite, task.as_deref(), guest_wall.wall_ms, json)?,
         Command::Check {
             input,
             spec,
@@ -1394,7 +731,7 @@ fn main() -> Result<()> {
             fuel,
             json,
             guest_wall,
-        } => run_check(
+        } => bench_cmd::run_check(
             &input,
             spec.as_deref(),
             manifest.as_deref(),
