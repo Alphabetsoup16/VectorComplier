@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+repository.workspace = true
+readme.workspace = true
 description = "Lower vc Program IR (v2) to a Wasm MVP module"
 
 [dependencies]

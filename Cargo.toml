@@ -13,10 +13,12 @@ members = [
 ]
 
 [workspace.package]
-version = "0.7.0"
+version = "0.8.0"
 edition = "2021"
 license = "Apache-2.0"
 rust-version = "1.97"
+repository = "https://github.com/Alphabetsoup16/VectorComplier"
+readme = "README.md"
 
 [workspace.dependencies]
 anyhow = "1.0"

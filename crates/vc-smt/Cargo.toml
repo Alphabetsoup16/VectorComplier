@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+repository.workspace = true
+readme.workspace = true
 description = "Zero-FFI bitvector SMT (QF_BV) lowering and differential equivalence checking for Program IR"
 
 [dependencies]

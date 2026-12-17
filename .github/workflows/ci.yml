@@ -110,8 +110,8 @@ jobs:
 
   rust-macos:
     if: github.event_name == 'workflow_dispatch'
-    name: Rust (macos-14, manual)
-    runs-on: macos-14
+    name: Rust (macos-15, manual)
+    runs-on: macos-15
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
