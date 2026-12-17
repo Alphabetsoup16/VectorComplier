@@ -641,6 +641,7 @@ def _load_datasets(
     suite_paths: list[Path],
     kernel_upweight: int = 10,
     *,
+    extra_corpus_dirs: list[Path] | None = None,
     use_v2_feats: bool = False,
 ) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, Any]]]:
     heldout_names, heldout_digests = _load_anti_leakage_sets(suite_paths)
@@ -700,53 +701,62 @@ def _load_datasets(
                 train_by_cat[cat].append(row)
 
     # 2. Scaled generated typed corpus
-    manifest = json.loads((corpus_dir / "manifest.json").read_text(encoding="utf-8"))
+    corpus_dirs = [corpus_dir, *(extra_corpus_dirs or [])]
     skipped_leaked = 0
-    for shard in manifest["shards"]:
-        with (corpus_dir / shard).open("r", encoding="utf-8") as fh:
-            for line in fh:
-                r = json.loads(line)
-                cat = str(r["category"])
-                if cat not in train_by_cat:
-                    continue
-                tok_names = r.get("typed_token_names") or []
-                ids = [TYPED_NAME_TO_ID[n] for n in tok_names if n in TYPED_NAME_TO_ID]
-                if len(ids) != len(tok_names) or not (2 <= len(ids) <= MAX_TYPED_SEQ_LEN):
-                    continue
-                sid = int(r["sig_id"])
-                cases = r["cases"]
-                if (sid, _canonical_behavior_digest(sid, cases)) in heldout_digests:
-                    skipped_leaked += 1
-                    continue
-                mod = r.get("module") or {}
-                func = mod.get("func") or {}
-                locals_list = list(func.get("locals") or [])
-                has_mem = bool(r["has_memory"])
-                has_loc = bool(r["has_locals"]) or bool(locals_list)
-                feats, mask = feat_fn(
-                    int(r["num_params"]),
-                    str(r["result_type"]),
-                    cases,
-                    has_memory=has_mem,
-                    has_locals=has_loc,
-                )
-                train_by_cat[cat].append(
-                    {
-                        "category": cat,
-                        "sig_id": sid,
-                        "param_types": list(r["param_types"]),
-                        "result_type": str(r["result_type"]),
-                        "locals": locals_list,
-                        "memory_pages": mod.get("memory_pages") or (1 if has_mem else None),
-                        "has_memory": has_mem,
-                        "has_locals": has_loc,
-                        "tokens": ids,
-                        "feats": feats,
-                        "mask": mask,
-                        "cases": cases,
-                        "is_kernel": False,
-                    }
-                )
+    skipped_dups = 0
+    seen_train: set[tuple[int, str]] = set()
+    for cdir in corpus_dirs:
+        manifest = json.loads((cdir / "manifest.json").read_text(encoding="utf-8"))
+        for shard in manifest["shards"]:
+            with (cdir / shard).open("r", encoding="utf-8") as fh:
+                for line in fh:
+                    r = json.loads(line)
+                    cat = str(r["category"])
+                    if cat not in train_by_cat:
+                        continue
+                    tok_names = r.get("typed_token_names") or []
+                    ids = [TYPED_NAME_TO_ID[n] for n in tok_names if n in TYPED_NAME_TO_ID]
+                    if len(ids) != len(tok_names) or not (2 <= len(ids) <= MAX_TYPED_SEQ_LEN):
+                        continue
+                    sid = int(r["sig_id"])
+                    cases = r["cases"]
+                    digest = _canonical_behavior_digest(sid, cases)
+                    if (sid, digest) in heldout_digests:
+                        skipped_leaked += 1
+                        continue
+                    if (sid, digest) in seen_train:
+                        skipped_dups += 1
+                        continue
+                    seen_train.add((sid, digest))
+                    mod = r.get("module") or {}
+                    func = mod.get("func") or {}
+                    locals_list = list(func.get("locals") or [])
+                    has_mem = bool(r["has_memory"])
+                    has_loc = bool(r["has_locals"]) or bool(locals_list)
+                    feats, mask = feat_fn(
+                        int(r["num_params"]),
+                        str(r["result_type"]),
+                        cases,
+                        has_memory=has_mem,
+                        has_locals=has_loc,
+                    )
+                    train_by_cat[cat].append(
+                        {
+                            "category": cat,
+                            "sig_id": sid,
+                            "param_types": list(r["param_types"]),
+                            "result_type": str(r["result_type"]),
+                            "locals": locals_list,
+                            "memory_pages": mod.get("memory_pages") or (1 if has_mem else None),
+                            "has_memory": has_mem,
+                            "has_locals": has_loc,
+                            "tokens": ids,
+                            "feats": feats,
+                            "mask": mask,
+                            "cases": cases,
+                            "is_kernel": False,
+                        }
+                    )
 
     # 3. Held-out disjoint validation rows
     val_rows: list[dict[str, Any]] = []
@@ -783,7 +793,8 @@ def _load_datasets(
     cat_summary = {c: len(v) for c, v in train_by_cat.items()}
     print(
         f"Loaded train pools (with {kept_kernels} non-heldout kernels x{kernel_upweight}, "
-        f"filtered_leaks={skipped_leaked}): {cat_summary} | val_rows={len(val_rows)}"
+        f"filtered_leaks={skipped_leaked}, filtered_dups={skipped_dups}): {cat_summary} | "
+        f"val_rows={len(val_rows)}"
     )
     return train_by_cat, val_rows
 
@@ -1264,6 +1275,15 @@ def main() -> None:
     parser.add_argument(
         "--corpus-dir", type=Path, default=ROOT / "mlx" / "data" / "typed_corpus_v3"
     )
+    parser.add_argument(
+        "--extra-corpus-dir",
+        type=Path,
+        action="append",
+        default=[],
+        help="Additional generated typed corpus directories to merge and deduplicate.",
+    )
+    parser.add_argument("--init-enc", type=Path, default=None)
+    parser.add_argument("--init-dec", type=Path, default=None)
     parser.add_argument("--val-dir", type=Path, default=ROOT / "mlx" / "data" / "typed_eval_raw")
     parser.add_argument(
         "--suite", type=Path, default=ROOT / "benchmarks" / "typed_bench_v1" / "suite.json"
@@ -1310,13 +1330,24 @@ def main() -> None:
     use_caft = args.arch == "caft_v2"
     suite_paths = [p for p in [args.suite, *args.extra_suite] if p is not None]
     train_by_cat, val_rows = _load_datasets(
-        root, args.corpus_dir, args.val_dir, suite_paths, use_v2_feats=use_caft
+        root,
+        args.corpus_dir,
+        args.val_dir,
+        suite_paths,
+        extra_corpus_dirs=args.extra_corpus_dir,
+        use_v2_feats=use_caft,
     )
     va_f, va_m, va_s, va_i, va_t, _ = _pack_rows(val_rows)
     va_cats = [str(r["category"]) for r in val_rows]
 
     mx.random.seed(42)
     joint = JointTypedCompiler(arch=args.arch)
+    if args.init_enc is not None:
+        enc_w = mx.load(str(args.init_enc))
+        joint.encoder.load_weights([(k, v.astype(mx.float32)) for k, v in enc_w.items()])
+    if args.init_dec is not None:
+        dec_w = mx.load(str(args.init_dec))
+        joint.decoder.load_weights([(k, v.astype(mx.float32)) for k, v in dec_w.items()])
     mx.eval(joint.parameters())
 
     steps_per_ep = max(1, (args.per_cat_epoch * len(CATEGORIES)) // args.batch_size)

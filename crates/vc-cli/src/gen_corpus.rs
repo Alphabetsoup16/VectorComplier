@@ -1083,6 +1083,57 @@ fn gen_clean_i32_expr(
         body.push(op2.1);
         return;
     }
+    if choice == 5 && depth >= 2 {
+        // General bitwise-carry / half-sum composition: (a & b) OP1 ((a ^ b) >> sh)
+        const SHIFTS: [i32; 4] = [1, 2, 4, 8];
+        let sh = SHIFTS[rng.next_usize(SHIFTS.len())];
+        let (shr_tok, shr_instr) = if rng.next_usize(2) == 0 {
+            ("i32_shr_s", Instr::I32ShrS)
+        } else {
+            ("i32_shr_u", Instr::I32ShrU)
+        };
+        let (comb_tok, comb_instr) = match rng.next_usize(3) {
+            0 => ("i32_add", Instr::I32Add),
+            1 => ("i32_sub", Instr::I32Sub),
+            _ => ("i32_xor", Instr::I32Xor),
+        };
+        let i32_slots: Vec<u32> = params
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &t)| (t == ValType::I32).then_some(i as u32))
+            .collect();
+        let a_slot = i32_slots.first().copied().unwrap_or(0);
+        let b_slot = i32_slots.get(1).copied().unwrap_or(a_slot);
+        if i32_slots.is_empty() {
+            push_clean_i32_atom(params, rng, toks, body);
+            push_clean_i32_atom(params, rng, toks, body);
+        } else {
+            toks.push(format!("local_get_{a_slot}"));
+            body.push(Instr::LocalGet { index: a_slot });
+            toks.push(format!("local_get_{b_slot}"));
+            body.push(Instr::LocalGet { index: b_slot });
+        }
+        toks.push("i32_and".to_string());
+        body.push(Instr::I32And);
+        if i32_slots.is_empty() {
+            push_clean_i32_atom(params, rng, toks, body);
+            push_clean_i32_atom(params, rng, toks, body);
+        } else {
+            toks.push(format!("local_get_{a_slot}"));
+            body.push(Instr::LocalGet { index: a_slot });
+            toks.push(format!("local_get_{b_slot}"));
+            body.push(Instr::LocalGet { index: b_slot });
+        }
+        toks.push("i32_xor".to_string());
+        body.push(Instr::I32Xor);
+        toks.push(format!("i32_const_{sh}"));
+        body.push(Instr::I32Const { value: sh });
+        toks.push(shr_tok.to_string());
+        body.push(shr_instr);
+        toks.push(comb_tok.to_string());
+        body.push(comb_instr);
+        return;
+    }
     gen_clean_i32_expr(depth - 1, params, rng, toks, body);
     gen_clean_i32_expr(
         if depth > 1 { rng.next_usize(depth) } else { 0 },
@@ -1332,12 +1383,12 @@ fn build_vocab_aligned_typed_memory(rng: &mut SplitMix64) -> Option<(Vec<String>
         return build_vocab_aligned_f32_memory(rng);
     }
     let idx_of = |v: &[TypedToken], name: &str| v.iter().position(|t| t.name() == name);
-    // Rich direct load/store/sum3/select_lane/masked-pointer patterns matching real Rust memory kernels
-    let rich_pat = rng.next_usize(7);
-    if rich_pat < 5 {
+    // Rich direct load/store/sum3/select_lane/clamped-pointer patterns matching real Rust memory kernels
+    let rich_pat = rng.next_usize(8);
+    if rich_pat < 6 {
         let np = match rich_pat {
             3 => 1 + usize::from(rng.next_usize(2) == 0),
-            4 => 1 + rng.next_usize(3),
+            4 | 5 => 1 + rng.next_usize(3),
             _ => 2 + usize::from(rng.next_usize(2) == 0),
         };
         let cfg = TypedValConfig {
@@ -1347,7 +1398,7 @@ fn build_vocab_aligned_typed_memory(rng: &mut SplitMix64) -> Option<(Vec<String>
             memory_pages: Some(1),
             imports: vec![],
             helpers: vec![],
-            max_tokens: 30,
+            max_tokens: 34,
             max_control_depth: 1,
         };
         let mut runner = TypedStackMaskState::new(cfg).ok()?;
@@ -1356,10 +1407,20 @@ fn build_vocab_aligned_typed_memory(rng: &mut SplitMix64) -> Option<(Vec<String>
         let o2 = OFFSETS[rng.next_usize(OFFSETS.len())];
         let op1 = OPS[rng.next_usize(OPS.len())];
         let op2 = OPS[rng.next_usize(OPS.len())];
-        let ptr_mask = [4, 8, 12][rng.next_usize(3)];
+        let ptr_mask = [4, 8, 12, 16][rng.next_usize(4)];
         let k_c = MEM_CONSTS[rng.next_usize(MEM_CONSTS.len())];
         let val_arg = format!("local_get_{}", np.saturating_sub(1));
-        let seq_names: Vec<String> = match rich_pat {
+        let clamp_prologue = rng.next_usize(2) == 0;
+        let mut seq_names: Vec<String> = Vec::new();
+        if clamp_prologue {
+            seq_names.extend([
+                "local_get_0".into(),
+                format!("i32_const_{}", [8, 16][rng.next_usize(2)]),
+                "i32_and".into(),
+                "local_set_0".into(),
+            ]);
+        }
+        let body_seq: Vec<String> = match rich_pat {
             0 => vec![
                 // sum3 / fold3 over distinct memory lanes
                 "local_get_0".into(),
@@ -1372,22 +1433,35 @@ fn build_vocab_aligned_typed_memory(rng: &mut SplitMix64) -> Option<(Vec<String>
                 op2.into(),
                 "return".into(),
             ],
-            1 => vec![
-                // select_lane(load[o0], load[o1], cmp(arg1, k1))
-                "local_get_0".into(),
-                format!("i32_load_{o0}"),
-                "local_get_0".into(),
-                format!("i32_load_{o1}"),
-                "local_get_1".into(),
-                format!("i32_const_{k_c}"),
-                if rng.next_usize(2) == 0 {
-                    "i32_lt_s".into()
+            1 => {
+                if np >= 2 && rng.next_usize(2) == 0 {
+                    vec![
+                        "local_get_0".into(),
+                        format!("i32_load_{o0}"),
+                        "local_get_0".into(),
+                        format!("i32_load_{o1}"),
+                        "local_get_1".into(),
+                        "select".into(),
+                        "return".into(),
+                    ]
                 } else {
-                    "i32_eq".into()
-                },
-                "select".into(),
-                "return".into(),
-            ],
+                    vec![
+                        "local_get_0".into(),
+                        format!("i32_load_{o0}"),
+                        "local_get_0".into(),
+                        format!("i32_load_{o1}"),
+                        "local_get_1".into(),
+                        format!("i32_const_{k_c}"),
+                        if rng.next_usize(2) == 0 {
+                            "i32_lt_s".into()
+                        } else {
+                            "i32_eq".into()
+                        },
+                        "select".into(),
+                        "return".into(),
+                    ]
+                }
+            }
             2 => vec![
                 // load_op_store_reload_postop: mem[p0+o0] = mem[p0+o1] op arg; return mem[p0+o0] op2 k_c
                 "local_get_0".into(),
@@ -1403,7 +1477,7 @@ fn build_vocab_aligned_typed_memory(rng: &mut SplitMix64) -> Option<(Vec<String>
                 "return".into(),
             ],
             3 => vec![
-                // Pointer-mask prologue: mem[(p0 & mask) + o0] = load((p0 & mask) + o1) op1 k_c; return reloaded
+                // Pointer-mask expression: mem[(p0 & mask) + o0] = load((p0 & mask) + o1) op1 val; return reloaded
                 "local_get_0".into(),
                 format!("i32_const_{ptr_mask}"),
                 "i32_and".into(),
@@ -1420,15 +1494,27 @@ fn build_vocab_aligned_typed_memory(rng: &mut SplitMix64) -> Option<(Vec<String>
                 format!("i32_load_{o0}"),
                 "return".into(),
             ],
-            _ => vec![
-                // Masked-pointer branchless select over loaded lanes
+            4 => vec![
+                // Two-lane fold + local update + store: sum = (load[o0] op1 val) op2 load[o1]; mem[p0+o0]=sum; return sum
                 "local_get_0".into(),
-                format!("i32_const_{ptr_mask}"),
-                "i32_and".into(),
+                format!("i32_load_{o0}"),
+                val_arg,
+                op1.into(),
+                "local_get_0".into(),
+                format!("i32_load_{o1}"),
+                op2.into(),
+                "local_set_0".into(),
+                "i32_const_0".into(),
+                "local_get_0".into(),
+                format!("i32_store_{o0}"),
+                "local_get_0".into(),
+                "return".into(),
+            ],
+            _ => vec![
+                // Clamped-pointer branchless select over loaded lanes
+                "local_get_0".into(),
                 format!("i32_load_{o0}"),
                 "local_get_0".into(),
-                format!("i32_const_{ptr_mask}"),
-                "i32_and".into(),
                 format!("i32_load_{o1}"),
                 val_arg,
                 format!("i32_const_{k_c}"),
@@ -1441,6 +1527,7 @@ fn build_vocab_aligned_typed_memory(rng: &mut SplitMix64) -> Option<(Vec<String>
                 "return".into(),
             ],
         };
+        seq_names.extend(body_seq);
         for name in &seq_names {
             let id = idx_of(runner.vocab(), name)?;
             runner.step(id).ok()?;
@@ -1525,13 +1612,22 @@ fn build_vocab_aligned_f32_memory(rng: &mut SplitMix64) -> Option<(Vec<String>, 
             memory_pages: Some(1),
             imports: vec![],
             helpers: vec![],
-            max_tokens: 28,
+            max_tokens: 30,
             max_control_depth: 1,
         };
         let mut runner = TypedStackMaskState::new(cfg).ok()?;
         let idx_of = |v: &[TypedToken], name: &str| v.iter().position(|t| t.name() == name);
-        let seq_names: Vec<String> = if rng.next_usize(2) == 0 {
-            vec![
+        let mut seq_names: Vec<String> = Vec::new();
+        if rng.next_usize(2) == 0 {
+            seq_names.extend([
+                "local_get_0".into(),
+                format!("i32_const_{}", [8, 16][rng.next_usize(2)]),
+                "i32_and".into(),
+                "local_set_0".into(),
+            ]);
+        }
+        let body_seq: Vec<String> = match rng.next_usize(3) {
+            0 => vec![
                 "local_get_0".into(),
                 "local_get_0".into(),
                 format!("f32_load_{off_r}"),
@@ -1541,9 +1637,21 @@ fn build_vocab_aligned_f32_memory(rng: &mut SplitMix64) -> Option<(Vec<String>, 
                 "local_get_0".into(),
                 format!("f32_load_{off_w}"),
                 "return".into(),
-            ]
-        } else {
-            vec![
+            ],
+            1 => vec![
+                "local_get_0".into(),
+                "local_get_1".into(),
+                "f32_const_1".into(),
+                op1.into(),
+                format!("f32_store_{off_w}"),
+                "local_get_0".into(),
+                format!("f32_load_{off_w}"),
+                "local_get_0".into(),
+                format!("f32_load_{off_r}"),
+                op2.into(),
+                "return".into(),
+            ],
+            _ => vec![
                 "local_get_0".into(),
                 format!("f32_load_{off_r}"),
                 "local_get_0".into(),
@@ -1552,8 +1660,9 @@ fn build_vocab_aligned_f32_memory(rng: &mut SplitMix64) -> Option<(Vec<String>, 
                 "local_get_1".into(),
                 op2.into(),
                 "return".into(),
-            ]
+            ],
         };
+        seq_names.extend(body_seq);
         for name in &seq_names {
             let id = idx_of(runner.vocab(), name)?;
             runner.step(id).ok()?;
@@ -1615,11 +1724,21 @@ fn build_f32_local_piecewise(
     const F32_OPS: [&str; 3] = ["f32_add", "f32_sub", "f32_mul"];
     let np = 1 + usize::from(rng.next_usize(2) == 0);
     let params = vec![ValType::F32; np];
-    let scratch_slot = np as u32;
+    let use_extra_local = rng.next_usize(2) == 0;
+    let scratch_slot = if use_extra_local {
+        np as u32
+    } else {
+        u32::from(np >= 2)
+    };
+    let locals = if use_extra_local {
+        vec![ValType::F32]
+    } else {
+        Vec::new()
+    };
     let cfg = TypedValConfig {
         params,
         result: ValType::F32,
-        locals: vec![ValType::F32],
+        locals,
         memory_pages: None,
         imports: vec![],
         helpers: vec![],
@@ -1646,30 +1765,49 @@ fn build_f32_local_piecewise(
     } else {
         "f32_lt"
     };
-    let seq_names = vec![
-        "local_get_0".to_string(),
-        rhs.to_string(),
-        op1.to_string(),
-        format!("local_set_{scratch_slot}"),
-        format!("local_get_{scratch_slot}"),
-        "f32_const_1".to_string(),
-        op2.to_string(),
-        format!("local_get_{scratch_slot}"),
-        "f32_const_0".to_string(),
-        op3.to_string(),
-        format!("local_get_{scratch_slot}"),
-        thresh.to_string(),
-        cmp.to_string(),
-        "select".to_string(),
-        "return".to_string(),
-    ];
+    let seq_names = if rng.next_usize(2) == 0 {
+        vec![
+            "local_get_0".to_string(),
+            rhs.to_string(),
+            op1.to_string(),
+            format!("local_set_{scratch_slot}"),
+            format!("local_get_{scratch_slot}"),
+            "f32_const_1".to_string(),
+            op2.to_string(),
+            format!("local_get_{scratch_slot}"),
+            "f32_const_0".to_string(),
+            op3.to_string(),
+            format!("local_get_{scratch_slot}"),
+            thresh.to_string(),
+            cmp.to_string(),
+            "select".to_string(),
+            "return".to_string(),
+        ]
+    } else {
+        // Affine piecewise relu / hinge without extra locals: t = 1 - (a * rhs); select(t, 0, t > 0)
+        vec![
+            "f32_const_1".to_string(),
+            "local_get_0".to_string(),
+            rhs.to_string(),
+            op1.to_string(),
+            "f32_sub".to_string(),
+            format!("local_set_{scratch_slot}"),
+            format!("local_get_{scratch_slot}"),
+            thresh.to_string(),
+            format!("local_get_{scratch_slot}"),
+            "f32_const_0".to_string(),
+            cmp.to_string(),
+            "select".to_string(),
+            "return".to_string(),
+        ]
+    };
     for name in &seq_names {
         let id = idx_of(runner.vocab(), name)?;
         runner.step(id).ok()?;
     }
     let m = runner.into_module("run").ok()?;
     validate_module(&m).ok()?;
-    Some(("typed_f32", false, true, seq_names, m))
+    Some(("typed_f32", false, use_extra_local, seq_names, m))
 }
 
 fn build_vocab_aligned_typed_loop(rng: &mut SplitMix64) -> Option<(Vec<String>, Module)> {
@@ -2145,7 +2283,7 @@ fn run_gen_typed_corpus(args: &GenCorpusArgs) -> Result<()> {
                         let mut rng = SplitMix64(base_seed);
                         let mut map: HashMap<(u64, u64), (usize, TypedCorpusRow)> =
                             HashMap::with_capacity(per_worker_goal);
-                        let max_attempts = per_worker_goal.saturating_mul(64);
+                        let max_attempts = per_worker_goal.saturating_mul(128);
                         for _ in 0..max_attempts {
                             if map.len() >= per_worker_goal {
                                 break;

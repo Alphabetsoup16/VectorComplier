@@ -660,6 +660,57 @@ fn generate_one_edit_neighbors(module: &Module) -> Vec<Module> {
             }
         };
 
+        if module.memory_pages.is_some() {
+            let has_ptr_mask_prologue = core.len() >= 4
+                && matches!(
+                    &core[..4],
+                    [
+                        Instr::LocalGet { index: 0 },
+                        Instr::I32Const {
+                            value: 4 | 8 | 12 | 16
+                        },
+                        Instr::I32And,
+                        Instr::LocalSet { index: 0 }
+                    ]
+                );
+            if has_ptr_mask_prologue {
+                let mut cur_mask = 0;
+                if let Instr::I32Const { value } = core[1] {
+                    cur_mask = value;
+                }
+                for m in [4i32, 8, 12, 16] {
+                    if m != cur_mask {
+                        let mut cand = module.clone();
+                        cand.func.body[1] = Instr::I32Const { value: m };
+                        if is_valid_lowerable(&cand) {
+                            neighbors.push(cand);
+                        }
+                    }
+                }
+                // Also try stripping the pointer-mask prologue.
+                let mut stripped = module.clone();
+                stripped.func.body.drain(0..4);
+                if is_valid_lowerable(&stripped) {
+                    neighbors.push(stripped);
+                }
+            } else if module.func.sig.params.first() == Some(&ValType::I32) {
+                for m in [8i32, 16] {
+                    let mut cand = module.clone();
+                    let mut new_body = vec![
+                        Instr::LocalGet { index: 0 },
+                        Instr::I32Const { value: m },
+                        Instr::I32And,
+                        Instr::LocalSet { index: 0 },
+                    ];
+                    new_body.extend_from_slice(&module.func.body);
+                    cand.func.body = new_body;
+                    if is_valid_lowerable(&cand) {
+                        neighbors.push(cand);
+                    }
+                }
+            }
+        }
+
         if module.memory_pages.is_some() && module.func.sig.results == [ValType::I32] {
             for offset in [0u32, 4, 8] {
                 for op in [Instr::I32Add, Instr::I32Sub] {
@@ -732,6 +783,31 @@ fn generate_one_edit_neighbors(module: &Module) -> Vec<Module> {
                         &mut neighbors,
                     );
                 }
+            }
+        }
+
+        if module.func.sig.results == [ValType::I32] {
+            push_suffix(None, &[Instr::I32Eqz], None, &mut neighbors);
+        }
+
+        if np >= 2 && module.func.sig.params[0] == module.func.sig.params[1] {
+            let mut swapped = module.clone();
+            let mut changed = false;
+            for ins in &mut swapped.func.body {
+                match ins {
+                    Instr::LocalGet { index } if *index == 0 => {
+                        *index = 1;
+                        changed = true;
+                    }
+                    Instr::LocalGet { index } if *index == 1 => {
+                        *index = 0;
+                        changed = true;
+                    }
+                    _ => {}
+                }
+            }
+            if changed && is_valid_lowerable(&swapped) {
+                neighbors.push(swapped);
             }
         }
     }

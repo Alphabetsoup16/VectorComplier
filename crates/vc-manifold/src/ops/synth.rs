@@ -1529,8 +1529,11 @@ impl ManifoldEngine {
                 });
                 sig_bits.push(mem_hash);
             }
-            let weight = f64::from(avg_logp.clamp(-20.0, 4.0)).exp();
             let nodes = instr_tree_node_count(&m.func.body);
+            // Gentle MDL parsimony bonus curbs bloated spec-gaming candidates on ties/clusters.
+            let weight = (f64::from(avg_logp.clamp(-20.0, 4.0))
+                - 0.08 * f64::from(u32::try_from(nodes).unwrap_or(u32::MAX)))
+            .exp();
             if let Some((_, w_sum, best_lp, best_nodes, best_m)) =
                 clusters.iter_mut().find(|(k, _, _, _, _)| *k == sig_bits)
             {
