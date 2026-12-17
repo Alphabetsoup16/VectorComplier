@@ -1,6 +1,8 @@
+#![recursion_limit = "256"]
 #![forbid(unsafe_code)]
 //! `vc-manifold` — Single-source-of-truth CLI & Model Context Protocol (MCP) server for `VectorCompiler`.
 
+pub mod certify;
 pub mod cli;
 pub mod mcp;
 pub mod ops;

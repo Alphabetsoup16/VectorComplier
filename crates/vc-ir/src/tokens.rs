@@ -73,6 +73,8 @@ pub enum TokenError {
     UnsupportedModule(&'static str),
     #[error("instruction `{0}` is not in the token vocabulary")]
     UnsupportedInstr(&'static str),
+    #[error("unknown shorthand token `{0}`")]
+    UnknownShorthandToken(String),
     #[error("i32 constant {0} is not in I32_CONST_TABLE")]
     UnsupportedConstant(i32),
     #[error("expected {expected} arguments, got {got}")]
@@ -713,6 +715,129 @@ pub fn decode_dynamic_tokens(
     Ok(module)
 }
 
+fn parse_shorthand_param_index(tok: &str) -> Option<u32> {
+    let suffix = tok
+        .strip_prefix("local_get_")
+        .or_else(|| tok.strip_prefix("arg"))
+        .or_else(|| tok.strip_prefix('p'))?;
+    if suffix.is_empty() || !suffix.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let idx = suffix.parse::<usize>().ok()?;
+    (idx < MAX_TOKEN_PARAMS).then_some(idx as u32)
+}
+
+/// Infer the minimum `num_params` (`0..=MAX_TOKEN_PARAMS`) required by a shorthand token string.
+pub fn infer_shorthand_num_params(s: &str) -> usize {
+    let mut needed = 0usize;
+    for raw in s.split(|c: char| c.is_ascii_whitespace() || c == ',') {
+        let lower = raw.trim().to_ascii_lowercase();
+        if let Some(idx) = parse_shorthand_param_index(&lower) {
+            needed = needed.max(idx as usize + 1);
+        }
+    }
+    needed
+}
+
+/// Parse a compact whitespace- or comma-separated token shorthand string
+/// (e.g. `"arg0 arg1 add ret"` or `"local_get_0, local_get_1, i32_add, return"`)
+/// into a validated Program IR v2 [`Module`] with `num_params` `i32` parameters.
+pub fn parse_token_shorthand(s: &str, num_params: usize) -> Result<Module, TokenError> {
+    if num_params > MAX_TOKEN_PARAMS {
+        return Err(TokenError::TooManyParams(num_params));
+    }
+    let mut body = Vec::new();
+    let mut saw_return = false;
+    let mut first = true;
+
+    for raw in s.split(|c: char| c.is_ascii_whitespace() || c == ',') {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let lower = trimmed.to_ascii_lowercase();
+        if first && (lower == "<bos>" || lower == "bos") {
+            first = false;
+            continue;
+        }
+        first = false;
+        if lower == "<pad>" || lower == "pad" || lower == "<bos>" || lower == "bos" {
+            return Err(TokenError::UnexpectedSpecialToken(
+                if lower.contains("pad") {
+                    "<pad>"
+                } else {
+                    "<bos>"
+                },
+            ));
+        }
+        if lower == "ret" || lower == "return" {
+            body.push(Instr::Return);
+            saw_return = true;
+            break;
+        }
+        if let Some(idx) = parse_shorthand_param_index(&lower) {
+            body.push(Instr::LocalGet { index: idx });
+            continue;
+        }
+        if let Some(val_str) = lower
+            .strip_prefix("i32_const_")
+            .or_else(|| lower.strip_prefix("const_"))
+        {
+            let value = val_str
+                .parse::<i32>()
+                .map_err(|_| TokenError::UnknownShorthandToken(trimmed.to_string()))?;
+            body.push(Instr::I32Const { value });
+            continue;
+        }
+        let instr = match lower.as_str() {
+            "i32_add" | "add" | "+" => Instr::I32Add,
+            "i32_sub" | "sub" | "-" => Instr::I32Sub,
+            "i32_mul" | "mul" | "*" => Instr::I32Mul,
+            "i32_xor" | "xor" | "^" => Instr::I32Xor,
+            "i32_and" | "and" | "&" => Instr::I32And,
+            "i32_or" | "or" | "|" => Instr::I32Or,
+            "i32_shl" | "shl" | "<<" => Instr::I32Shl,
+            "i32_shr_s" | "shr_s" | "shr" | ">>" => Instr::I32ShrS,
+            "i32_eq" | "eq" | "==" => Instr::I32Eq,
+            "i32_eqz" | "eqz" | "!" => Instr::I32Eqz,
+            "i32_lt_s" | "lt_s" | "lt" | "<" => Instr::I32LtS,
+            "i32_gt_s" | "gt_s" | "gt" | ">" => Instr::I32GtS,
+            "select" | "sel" => Instr::Select,
+            "drop" => Instr::Drop,
+            _ => {
+                if let Ok(value) = lower.parse::<i32>() {
+                    Instr::I32Const { value }
+                } else {
+                    return Err(TokenError::UnknownShorthandToken(trimmed.to_string()));
+                }
+            }
+        };
+        body.push(instr);
+    }
+
+    if !saw_return {
+        return Err(TokenError::MissingReturnToken);
+    }
+
+    let module = Module {
+        program_ir_version: PROGRAM_IR_VERSION,
+        export_name: "run".to_string(),
+        imports: Vec::new(),
+        memory_pages: None,
+        helpers: Vec::new(),
+        func: Func {
+            sig: FuncSig {
+                params: vec![ValType::I32; num_params],
+                results: vec![ValType::I32],
+            },
+            locals: Vec::new(),
+            body,
+        },
+    };
+    validate_module(&module)?;
+    Ok(module)
+}
+
 /// Zero-allocation fast evaluator for valid 31-vocab `i32` scalar token bodies.
 ///
 /// Matches WebAssembly two's-complement `i32` semantics without allocating a [`Module`] AST.
@@ -1017,5 +1142,28 @@ mod tests {
             decode_dynamic_tokens(&toks, num_params, imports.clone(), "run")
                 .expect("dynamic decoded rollout must validate");
         }
+    }
+
+    #[test]
+    fn parses_compact_token_shorthand_and_rejects_bad_inputs() {
+        let m1 = parse_token_shorthand("arg0 arg1 add ret", 2).expect("arg shorthand");
+        let m2 =
+            parse_token_shorthand("local_get_0, local_get_1, i32_add, return", 2).expect("csv");
+        assert_eq!(m1.func.body, m2.func.body);
+
+        let m3 = parse_token_shorthand("arg0 -1 mul arg0 arg0 0 < select ret", 1)
+            .expect("abs shorthand");
+        assert_eq!(m3.func.sig.params.len(), 1);
+        assert_eq!(infer_shorthand_num_params("arg0 arg2 i32_add ret"), 3);
+        assert_eq!(infer_shorthand_num_params("42 ret"), 0);
+
+        assert!(matches!(
+            parse_token_shorthand("arg0 arg1 add", 2),
+            Err(TokenError::MissingReturnToken)
+        ));
+        assert!(matches!(
+            parse_token_shorthand("arg0 nope ret", 1),
+            Err(TokenError::UnknownShorthandToken(_))
+        ));
     }
 }

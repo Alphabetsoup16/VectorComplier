@@ -122,6 +122,8 @@ pub enum ManifoldCommand {
         ref_ir: Option<PathBuf>,
         #[arg(long = "candidate-ir")]
         candidate_ir: Option<PathBuf>,
+        #[arg(long = "candidate-tokens")]
+        candidate_tokens: Option<String>,
         #[arg(long, value_enum, default_value_t = SolverArg::Auto)]
         solver: SolverArg,
         #[arg(long = "link-builtin")]
@@ -184,10 +186,23 @@ pub enum ManifoldCommand {
     },
     /// Execute Program IR v2 or compiled `.wasm` in fuel-metered Wasmtime sandbox.
     Run {
-        #[arg(long = "ir", conflicts_with = "wasm")]
+        #[arg(long = "ir", conflicts_with = "wasm", conflicts_with = "ir_tokens")]
         ir_path: Option<PathBuf>,
-        #[arg(short = 'i', long = "wasm", conflicts_with = "ir_path")]
+        #[arg(
+            short = 'i',
+            long = "wasm",
+            conflicts_with = "ir_path",
+            conflicts_with = "ir_tokens"
+        )]
         wasm: Option<PathBuf>,
+        #[arg(
+            long = "ir-tokens",
+            conflicts_with = "ir_path",
+            conflicts_with = "wasm"
+        )]
+        ir_tokens: Option<String>,
+        #[arg(long = "num-params")]
+        num_params: Option<usize>,
         #[arg(short = 'e', long, default_value = "run")]
         export: String,
         #[arg(short = 'a', long, value_delimiter = ',', allow_hyphen_values = true)]
@@ -258,12 +273,37 @@ pub enum ManifoldCommand {
     },
     /// Lift a `.wasm` binary or load Program IR, superoptimize via `egg`, compare fuel/size, and prove Z3 equivalence.
     Superopt {
-        #[arg(long = "wasm", conflicts_with = "ir_path")]
+        #[arg(
+            long = "wasm",
+            conflicts_with = "ir_path",
+            conflicts_with = "ir_tokens"
+        )]
         wasm_path: Option<PathBuf>,
-        #[arg(short = 'i', long = "ir", conflicts_with = "wasm_path")]
+        #[arg(
+            short = 'i',
+            long = "ir",
+            conflicts_with = "wasm_path",
+            conflicts_with = "ir_tokens"
+        )]
         ir_path: Option<PathBuf>,
+        #[arg(
+            long = "ir-tokens",
+            conflicts_with = "wasm_path",
+            conflicts_with = "ir_path"
+        )]
+        ir_tokens: Option<String>,
+        #[arg(long = "num-params")]
+        num_params: Option<usize>,
         #[arg(short = 'e', long)]
         export: Option<String>,
+        #[arg(long = "all-exports")]
+        all_exports: bool,
+        #[arg(long = "exports", value_delimiter = ',')]
+        exports: Vec<String>,
+        #[arg(long = "out-dir")]
+        out_dir: Option<PathBuf>,
+        #[arg(long)]
+        receipts: bool,
         #[arg(short = 'a', long, value_delimiter = ',', allow_hyphen_values = true)]
         args: Vec<i32>,
         #[arg(short = 'f', long, default_value_t = 50_000)]
@@ -385,6 +425,7 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             io,
             ref_ir,
             candidate_ir,
+            candidate_tokens,
             solver,
             link_builtin,
             link_table,
@@ -408,6 +449,9 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
                 let parsed: Value = serde_json::from_str(&raw)
                     .map_err(|e| anyhow::anyhow!("parse candidate IR `{}`: {e}", p.display()))?;
                 m.insert("candidate_ir".into(), parsed);
+            }
+            if let Some(toks) = candidate_tokens {
+                m.insert("candidate_tokens".into(), Value::String(toks));
             }
             m.insert("solver".into(), Value::String(solver.as_str().into()));
             m.insert("link_builtin".into(), Value::Bool(link_builtin));
@@ -482,6 +526,8 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
         ManifoldCommand::Run {
             ir_path,
             wasm,
+            ir_tokens,
+            num_params,
             export,
             args,
             fuel,
@@ -499,6 +545,12 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             }
             if let Some(p) = wasm {
                 m.insert("wasm_path".into(), Value::String(path_str(&p)));
+            }
+            if let Some(toks) = ir_tokens {
+                m.insert("ir_tokens".into(), Value::String(toks));
+            }
+            if let Some(np) = num_params {
+                m.insert("num_params".into(), json!(np));
             }
             m.insert("export".into(), Value::String(export));
             if let Some(raw_cases) = cases_json {
@@ -619,7 +671,13 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
         ManifoldCommand::Superopt {
             wasm_path,
             ir_path,
+            ir_tokens,
+            num_params,
             export,
+            all_exports,
+            exports,
+            out_dir,
+            receipts,
             args,
             fuel,
             prove,
@@ -637,8 +695,26 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             if let Some(p) = ir_path {
                 m.insert("ir_path".into(), Value::String(path_str(&p)));
             }
+            if let Some(toks) = ir_tokens {
+                m.insert("ir_tokens".into(), Value::String(toks));
+            }
+            if let Some(np) = num_params {
+                m.insert("num_params".into(), json!(np));
+            }
             if let Some(e) = export {
                 m.insert("export".into(), Value::String(e));
+            }
+            if all_exports {
+                m.insert("all_exports".into(), Value::Bool(true));
+            }
+            if !exports.is_empty() {
+                m.insert("exports".into(), json!(exports));
+            }
+            if let Some(d) = out_dir {
+                m.insert("out_dir".into(), Value::String(path_str(&d)));
+            }
+            if receipts {
+                m.insert("receipts".into(), Value::Bool(true));
             }
             if !args.is_empty() {
                 m.insert("args".into(), json!(args));

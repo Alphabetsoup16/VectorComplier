@@ -489,26 +489,57 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
     let (parsed_module, wasm_bytes) = match (
         args.get("ir"),
         args.get("ir_path").and_then(Value::as_str),
+        args.get("ir_tokens").and_then(Value::as_str),
         args.get("wasm_path").and_then(Value::as_str),
     ) {
-        (Some(v), _, _) => {
+        (Some(v), _, _, _) => {
             let m = parse_module_value(v)?;
             let w = lower_module(&m)
                 .map_err(|e| OpError::new(format!("lower failed: {e:#}"), "Check IR validity."))?;
             (Some(m), w)
         }
-        (None, Some(p), _) => {
+        (None, Some(p), _, _) => {
             let m = parse_module_path(p)?;
             let w = lower_module(&m).map_err(|e| {
                 OpError::new(format!("lower failed: {e:#}"), "Check IR file validity.")
             })?;
             (Some(m), w)
         }
-        (None, None, Some(wpath)) => (None, read_bounded_bytes(Path::new(wpath))?),
-        (None, None, None) => {
+        (None, None, Some(toks), _) => {
+            let np = args
+                .get("num_params")
+                .and_then(Value::as_u64)
+                .map(|n| n as usize)
+                .or_else(|| {
+                    single_case
+                        .as_ref()
+                        .filter(|c| c.typed_args.is_none())
+                        .map(|c| c.arg_vals.len())
+                })
+                .or_else(|| {
+                    batch_cases
+                        .as_ref()
+                        .and_then(|v| v.first())
+                        .filter(|c| c.typed_args.is_none())
+                        .map(|c| c.arg_vals.len())
+                })
+                .unwrap_or_else(|| vc_ir::infer_shorthand_num_params(toks));
+            let m = vc_ir::parse_token_shorthand(toks, np).map_err(|e| {
+                OpError::new(
+                    format!("invalid `ir_tokens` shorthand: {e}"),
+                    "Use space/comma-separated VOCAB_NAMES or aliases like `arg0 arg1 add ret`.",
+                )
+            })?;
+            let w = lower_module(&m).map_err(|e| {
+                OpError::new(format!("lower failed: {e:#}"), "Check token IR validity.")
+            })?;
+            (Some(m), w)
+        }
+        (None, None, None, Some(wpath)) => (None, read_bounded_bytes(Path::new(wpath))?),
+        (None, None, None, None) => {
             return Err(OpError::new(
                 "missing module input",
-                "Supply one of `ir` (inline JSON object), `ir_path` (.vcir file), or `wasm_path` (.wasm file).",
+                "Supply one of `ir` (inline JSON object), `ir_path` (.vcir file), `ir_tokens` (shorthand), or `wasm_path` (.wasm file).",
             ));
         }
     };

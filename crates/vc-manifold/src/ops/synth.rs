@@ -232,9 +232,21 @@ impl ManifoldEngine {
             (None, Some(p)) => Some(parse_module_path(p)?),
             (None, None) => None,
         };
-        let candidate_mod = match args.get("candidate_ir") {
-            Some(v) => Some(parse_module_value(v)?),
-            None => None,
+        let candidate_mod = match (
+            args.get("candidate_ir"),
+            args.get("candidate_tokens").and_then(Value::as_str),
+        ) {
+            (Some(v), _) => Some(parse_module_value(v)?),
+            (None, Some(toks)) => {
+                let m = vc_ir::parse_token_shorthand(toks, num_params).map_err(|e| {
+                    OpError::new(
+                        format!("invalid `candidate_tokens` shorthand: {e}"),
+                        "Use space/comma-separated VOCAB_NAMES or aliases like `arg0 arg1 add ret`.",
+                    )
+                })?;
+                Some(m)
+            }
+            (None, None) => None,
         };
         let candidate_mod = match (candidate_mod, args.get("patch")) {
             (Some(cand_m), Some(patch_v)) => {

@@ -458,6 +458,119 @@ impl ManifoldEngine {
         &self,
         args: &serde_json::Map<String, Value>,
     ) -> Result<OpOutcome, OpError> {
+        let all_exports = args
+            .get("all_exports")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let exports_list: Vec<String> = args
+            .get("exports")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(ToString::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let out_dir = args
+            .get("out_dir")
+            .and_then(Value::as_str)
+            .map(std::path::PathBuf::from);
+        let receipts = args
+            .get("receipts")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let key_file = args
+            .get("key_file")
+            .and_then(Value::as_str)
+            .map(std::path::PathBuf::from);
+
+        if all_exports || !exports_list.is_empty() || out_dir.is_some() || receipts {
+            let wp = args
+                .get("wasm_path")
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    OpError::new(
+                        "`all_exports` / `exports` / `out_dir` / `receipts` require `wasm_path`",
+                        "Provide `wasm_path` when certifying multiple exports of a `.wasm` binary.",
+                    )
+                })?;
+            let fuel = args
+                .get("fuel")
+                .and_then(Value::as_u64)
+                .unwrap_or(100_000)
+                .max(1);
+            let solver = parse_solver(args.get("solver").and_then(Value::as_str))?;
+            let cfg = crate::certify::CertifyWasmConfig {
+                input: std::path::PathBuf::from(wp),
+                exports: exports_list,
+                all_exports,
+                out_dir,
+                solver,
+                receipts,
+                key_file,
+                fuel,
+            };
+            let summary = crate::certify::certify_wasm_file(&cfg).map_err(|e| {
+                OpError::new(
+                    format!("certify-wasm failed: {e:#}"),
+                    "Check `wasm_path`, `out_dir`, or export list.",
+                )
+            })?;
+            if summary.failed > 0 || (!all_exports && summary.certified == 0) {
+                return Err(OpError::new(
+                    format!(
+                        "certify-wasm failed: {}/{} certified, {} failed",
+                        summary.certified, summary.total_targets, summary.failed
+                    ),
+                    "Inspect `certify-wasm` report exports for verification mismatches.",
+                ));
+            }
+            let orig_instrs: usize = summary.exports.iter().filter_map(|e| e.orig_instrs).sum();
+            let opt_instrs: usize = summary.exports.iter().filter_map(|e| e.opt_instrs).sum();
+            let opt_wasm_bytes: usize = summary
+                .exports
+                .iter()
+                .filter_map(|e| e.opt_wasm_bytes)
+                .sum();
+            let changed = summary
+                .exports
+                .iter()
+                .any(|e| e.orig_instrs.is_some() && e.orig_instrs != e.opt_instrs);
+            let formal_equiv = summary.certified > 0 && summary.failed == 0;
+            let formal_proven = summary.certified > 0 && summary.formal_proven == summary.certified;
+            let summary_val = serde_json::to_value(&summary).map_err(ir_err)?;
+            let ir_sha256 = sha256_hex(summary_val.to_string().as_bytes());
+            return Ok(OpOutcome {
+                summary: format!(
+                    "Certify Wasm ({wp}): {}/{} certified ({} formal Z3, {} skipped, {} failed)",
+                    summary.certified,
+                    summary.total_targets,
+                    summary.formal_proven,
+                    summary.skipped,
+                    summary.failed
+                ),
+                structured: json!({
+                    "ok": summary.ok,
+                    "lifted_from_wasm": true,
+                    "orig_instrs": orig_instrs,
+                    "opt_instrs": opt_instrs,
+                    "orig_wasm_bytes": summary.input_bytes,
+                    "opt_wasm_bytes": opt_wasm_bytes,
+                    "orig_fuel_used": Value::Null,
+                    "opt_fuel_used": Value::Null,
+                    "formal_equivalent": formal_equiv,
+                    "proven_formal": formal_proven,
+                    "changed": changed,
+                    "patch_applied": false,
+                    "receipt_digest": Value::Null,
+                    "ir_sha256": ir_sha256,
+                    "certify_summary": summary_val,
+                    "module": Value::Null,
+                }),
+            });
+        }
+
         let export_opt = args.get("export").and_then(Value::as_str);
         let (lifted_from_wasm, orig_mod) = if let Some(wp) =
             args.get("wasm_path").and_then(Value::as_str)
@@ -470,6 +583,20 @@ impl ManifoldEngine {
                 )
             })?;
             (true, m)
+        } else if let Some(toks) = args.get("ir_tokens").and_then(Value::as_str) {
+            let np = args
+                .get("num_params")
+                .and_then(Value::as_u64)
+                .map(|n| n as usize)
+                .or_else(|| args.get("args").and_then(Value::as_array).map(Vec::len))
+                .unwrap_or_else(|| vc_ir::infer_shorthand_num_params(toks));
+            let m = vc_ir::parse_token_shorthand(toks, np).map_err(|e| {
+                OpError::new(
+                    format!("invalid `ir_tokens` shorthand: {e}"),
+                    "Use space/comma-separated VOCAB_NAMES or aliases like `arg0 arg1 add ret`.",
+                )
+            })?;
+            (false, m)
         } else {
             let m = load_single_module(args, "ir", "ir_path")?;
             (false, m)

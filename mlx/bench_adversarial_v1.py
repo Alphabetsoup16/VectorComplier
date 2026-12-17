@@ -7,6 +7,7 @@ and 4/6-stage verified DAG pipelines with `compact=True` and signed `.vcreceipt.
 
 from __future__ import annotations
 
+import argparse
 import json
 import math
 import os
@@ -37,12 +38,26 @@ def _vectorc_bin() -> str:
     return str(release) if release.is_file() else "vectorc"
 
 
-def _tool_specs() -> list[dict[str, Any]]:
+def _tool_specs(*, shorthand: bool = False) -> list[dict[str, Any]]:
     specs = list(_manifold_tool_specs())
     for spec in specs:
         fn = spec.get("function", {})
-        if fn.get("name") in ("manifold_synth", "manifold_superopt"):
-            fn["parameters"]["properties"]["compact"] = {"type": "boolean", "default": True}
+        name = fn.get("name")
+        props = fn.get("parameters", {}).get("properties", {})
+        if name in ("manifold_synth", "manifold_superopt"):
+            props["compact"] = {"type": "boolean", "default": True}
+        if shorthand:
+            if name == "manifold_synth":
+                props["candidate_tokens"] = {
+                    "type": "string",
+                    "description": "Compact token shorthand sketch (e.g. 'arg0 arg1 add ret').",
+                }
+            elif name in ("manifold_run", "manifold_superopt"):
+                props["ir_tokens"] = {
+                    "type": "string",
+                    "description": "Compact token shorthand IR alternative to verbose JSON `ir`.",
+                }
+                props["num_params"] = {"type": "integer", "minimum": 0, "maximum": 4}
     specs.append(
         {
             "type": "function",
@@ -130,10 +145,66 @@ def _eval_raw_task(task: dict[str, Any], model: str, splash_key: str) -> dict[st
         }
 
 
-def _manifold_prompt(task: dict[str, Any], wasm_out: Path, receipt_out: Path) -> str:
+_OP_TO_SHORTHAND = {
+    "i32_add": "add",
+    "i32_sub": "sub",
+    "i32_mul": "mul",
+    "i32_xor": "xor",
+    "i32_and": "and",
+    "i32_or": "or",
+    "i32_shl": "shl",
+    "i32_shr_s": "shr_s",
+    "i32_eq": "eq",
+    "i32_eqz": "eqz",
+    "i32_lt_s": "lt_s",
+    "i32_gt_s": "gt_s",
+    "select": "select",
+    "drop": "drop",
+    "return": "ret",
+}
+
+
+def _ir_to_shorthand(mod: dict[str, Any]) -> str | None:
+    if mod.get("imports") or mod.get("memory_pages") or mod.get("helpers"):
+        return None
+    func = mod.get("func") or {}
+    sig = func.get("sig") or {}
+    if func.get("locals") or any(t != "i32" for t in sig.get("params", [])):
+        return None
+    if sig.get("results") != ["i32"]:
+        return None
+    toks: list[str] = []
+    for ins in func.get("body", []):
+        op = ins.get("op")
+        if op == "local_get":
+            toks.append(f"arg{int(ins['index'])}")
+        elif op == "i32_const":
+            toks.append(str(int(ins["value"])))
+        elif op in _OP_TO_SHORTHAND:
+            toks.append(_OP_TO_SHORTHAND[op])
+        else:
+            return None
+    return " ".join(toks)
+
+
+def _manifold_prompt(
+    task: dict[str, Any], wasm_out: Path, receipt_out: Path, *, shorthand: bool = False
+) -> str:
     kind = task["kind"]
-    base_tail = " Pass `compact=True` to keep tool outputs minimal."
+    base_tail = (
+        " Always pass `compact=True`."
+        if not shorthand
+        else " Use compact token shorthand (`candidate_tokens`/`ir_tokens`) and `compact=True` whenever applicable; call tools in one step without repeating IR JSON."
+    )
     if kind == "synth_ref":
+        if shorthand:
+            cand = _ir_to_shorthand(task["ref_ir"])
+            cand_hint = f", `candidate_tokens={json.dumps(cand)}`" if cand else ""
+            return (
+                f"Task `{task['id']}`: Call `manifold_synth` once with `solver='z3'`, "
+                f"`io={json.dumps(task['io'])}`{cand_hint}, "
+                f"`ref_ir={json.dumps(task['ref_ir'], separators=(',', ':'))}`.{base_tail}"
+            )
         return (
             f"Task `{task['id']}`: Synthesize and Z3-prove via `manifold_synth` with `solver='z3'`, "
             f"`io={json.dumps(task['io'])}`, `ref_ir={json.dumps(task['ref_ir'], separators=(',', ':'))}`."
@@ -151,9 +222,15 @@ def _manifold_prompt(task: dict[str, Any], wasm_out: Path, receipt_out: Path) ->
             f"`output_wasm={json.dumps(str(wasm_out))}`, `receipt_out={json.dumps(str(receipt_out))}`, "
             f"and `dag={json.dumps(task['dag_spec'], separators=(',', ':'))}`.{base_tail}"
         )
+    buggy_shorthand = _ir_to_shorthand(task["buggy_stage_ir"]) if shorthand else None
+    buggy_arg = (
+        f"`ir_tokens={json.dumps(buggy_shorthand)}`"
+        if buggy_shorthand
+        else f"IR {json.dumps(task['buggy_stage_ir'], separators=(',', ':'))}"
+    )
     return (
-        f"Task `{task['id']}`: First call `manifold_run` on buggy `{task['buggy_stage_name']}` IR "
-        f"{json.dumps(task['buggy_stage_ir'], separators=(',', ':'))} with `args=[4]` and "
+        f"Task `{task['id']}`: First call `manifold_run` on buggy `{task['buggy_stage_name']}` "
+        f"{buggy_arg} with `args=[4]` and "
         f"`predict_trace=[4,4,2,8,5,17]`; then synthesize the fixed stage for `io={json.dumps(task['buggy_stage_io'])}` "
         f"via `manifold_synth(compact=True)`; then compose the full verified DAG via `manifold_link` "
         f"(`action='compose'`, `solver='z3'`, `output_wasm={json.dumps(str(wasm_out))}`, "
@@ -252,20 +329,27 @@ def _eval_manifold_task(
     mc: ManifoldClient,
     work_dir: Path,
     key_path: Path,
+    shorthand: bool = False,
 ) -> dict[str, Any]:
     t0 = time.perf_counter()
-    tools = _tool_specs()
+    tools = _tool_specs(shorthand=shorthand)
     wasm_path = work_dir / f"{task['id']}.wasm"
     receipt_path = work_dir / f"{task['id']}.vcreceipt.json"
+    sys_msg = (
+        "You are an autonomous verified-compilation agent using Manifold MCP tools. "
+        "Call tools immediately with `compact=True` and `solver='z3'`."
+    )
+    if shorthand:
+        sys_msg += (
+            " Prefer compact token shorthand (`candidate_tokens` / `ir_tokens`) and concise responses "
+            "to minimize completion tokens."
+        )
     messages: list[dict[str, Any]] = [
+        {"role": "system", "content": sys_msg},
         {
-            "role": "system",
-            "content": (
-                "You are an autonomous verified-compilation agent using Manifold MCP tools. "
-                "Call tools immediately with `compact=True` and `solver='z3'`."
-            ),
+            "role": "user",
+            "content": _manifold_prompt(task, wasm_path, receipt_path, shorthand=shorthand),
         },
-        {"role": "user", "content": _manifold_prompt(task, wasm_path, receipt_path)},
     ]
     tool_calls_used: list[str] = []
     comp_toks = 0
@@ -339,13 +423,25 @@ def _eval_manifold_task(
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Run AgentBench v4 (Adversarial Edge Cases).")
+    parser.add_argument(
+        "--shorthand",
+        action="store_true",
+        help="Use compact token shorthand IR (`candidate_tokens`/`ir_tokens`) and write adversarial_v2_results.json",
+    )
+    args_cli = parser.parse_args()
+    shorthand = bool(args_cli.shorthand)
+
     suite = json.loads(
         (ROOT / "benchmarks" / "adversarial" / "adversarial_v1.json").read_text(encoding="utf-8")
     )
-    out_path = ROOT / "benchmarks" / "results" / "adversarial_v1_results.json"
+    out_name = "adversarial_v2_results.json" if shorthand else "adversarial_v1_results.json"
+    out_path = ROOT / "benchmarks" / "results" / out_name
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
-    print("Starting `qwen start` for AgentBench v4 (Adversarial Edge Cases)...")
+    print(
+        f"Starting `qwen start` for AgentBench v4 (Adversarial Edge Cases, shorthand={shorthand})..."
+    )
     subprocess.run(["qwen", "start"], check=True)
     try:
         model, splash_key = _load_splash_settings()
@@ -373,6 +469,7 @@ def main() -> None:
                             mc=mc,
                             work_dir=work_dir,
                             key_path=key_path,
+                            shorthand=shorthand,
                         )
                         tasks_out.append(
                             {
@@ -407,8 +504,9 @@ def main() -> None:
                 "mean_latency_sec": lat,
             }
 
-        summary = {
+        summary: dict[str, Any] = {
             "schema_version": 1,
+            "shorthand": shorthand,
             "model": model,
             "tasks_total": len(tasks_out),
             "summary": {
@@ -417,6 +515,20 @@ def main() -> None:
             },
             "tasks": tasks_out,
         }
+        v1_path = ROOT / "benchmarks" / "results" / "adversarial_v1_results.json"
+        if shorthand and v1_path.is_file():
+            v1_data = json.loads(v1_path.read_text(encoding="utf-8"))
+            v1_toks = int(
+                v1_data.get("summary", {})
+                .get("qwen4_plus_manifold", {})
+                .get("total_completion_tokens", 0)
+            )
+            cur_toks = int(summary["summary"]["qwen4_plus_manifold"]["total_completion_tokens"])
+            summary["baseline_v1_completion_tokens"] = v1_toks
+            if v1_toks > 0:
+                summary["token_reduction_pct_vs_v1"] = round(
+                    100.0 * (v1_toks - cur_toks) / float(v1_toks), 2
+                )
         out_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
         print(json.dumps(summary["summary"], indent=2))
     finally:

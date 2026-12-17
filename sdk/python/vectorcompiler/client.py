@@ -281,11 +281,13 @@ class ManifoldClient:
 
     def synth(
         self,
-        io: str | None = None,
+        io_or_cases: str | list[dict[str, Any]] | None = None,
         *,
+        io: str | None = None,
         cases: list[dict[str, Any]] | None = None,
         ref_ir: dict[str, Any] | None = None,
         candidate_ir: dict[str, Any] | None = None,
+        candidate_tokens: str | None = None,
         patch: dict[str, Any] | None = None,
         receipt_out: str | None = None,
         solver: str = "auto",
@@ -300,6 +302,10 @@ class ManifoldClient:
             "compact": compact,
             **extra,
         }
+        if isinstance(io_or_cases, str):
+            args["io"] = io_or_cases
+        elif isinstance(io_or_cases, list):
+            args["cases"] = io_or_cases
         if io is not None:
             args["io"] = io
         if cases is not None:
@@ -308,6 +314,8 @@ class ManifoldClient:
             args["ref_ir"] = ref_ir
         if candidate_ir is not None:
             args["candidate_ir"] = candidate_ir
+        if candidate_tokens is not None:
+            args["candidate_tokens"] = candidate_tokens
         if patch is not None:
             args["patch"] = patch
         if receipt_out is not None:
@@ -365,6 +373,8 @@ class ManifoldClient:
         typed_args: list[dict[str, Any]] | None = None,
         cases: list[dict[str, Any]] | None = None,
         ir: dict[str, Any] | None = None,
+        ir_tokens: str | None = None,
+        num_params: int | None = None,
         wasm_path: str | None = None,
         fuel: int = 50_000,
         link_builtin: bool = False,
@@ -389,6 +399,10 @@ class ManifoldClient:
             payload["args"] = []
         if ir is not None:
             payload["ir"] = ir
+        if ir_tokens is not None:
+            payload["ir_tokens"] = ir_tokens
+        if num_params is not None:
+            payload["num_params"] = num_params
         if wasm_path is not None:
             payload["wasm_path"] = wasm_path
         if predict_trace is not None:
@@ -455,6 +469,8 @@ class ManifoldClient:
         self,
         *,
         ir: dict[str, Any] | None = None,
+        ir_tokens: str | None = None,
+        num_params: int | None = None,
         wasm_path: str | None = None,
         args: list[int] | None = None,
         patch: dict[str, Any] | None = None,
@@ -474,6 +490,10 @@ class ManifoldClient:
         }
         if ir is not None:
             payload["ir"] = ir
+        if ir_tokens is not None:
+            payload["ir_tokens"] = ir_tokens
+        if num_params is not None:
+            payload["num_params"] = num_params
         if wasm_path is not None:
             payload["wasm_path"] = wasm_path
         if args is not None:
@@ -483,6 +503,38 @@ class ManifoldClient:
         if receipt_out is not None:
             payload["receipt_out"] = receipt_out
         return self.call_tool("manifold_superopt", payload)
+
+    def certify_wasm(
+        self,
+        wasm_path: str | Path,
+        *,
+        all_exports: bool = True,
+        exports: list[str] | None = None,
+        out_dir: str | Path | None = None,
+        receipts: bool = False,
+        key_file: str | Path | None = None,
+        solver: str = "auto",
+        fuel: int = 100_000,
+        compact: bool = True,
+    ) -> dict[str, Any]:
+        """Lift, superoptimize, and formally certify `.wasm` exports via `manifold_superopt`."""
+        extra: dict[str, Any] = {
+            "all_exports": all_exports,
+            "fuel": fuel,
+            "receipts": receipts,
+        }
+        if exports is not None:
+            extra["exports"] = list(exports)
+        if out_dir is not None:
+            extra["out_dir"] = str(out_dir)
+        if key_file is not None:
+            extra["key_file"] = str(key_file)
+        return self.superopt(
+            wasm_path=str(wasm_path),
+            solver=solver,
+            compact=compact,
+            **extra,
+        )
 
     def mask(
         self,

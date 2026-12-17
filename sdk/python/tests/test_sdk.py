@@ -41,6 +41,25 @@ class VectorCompilerSdkTest(unittest.TestCase):
             self.assertTrue(dec["ok"])
             self.assertIn("def ", dec["code"])
 
+            shorthand_synth = mc.synth(
+                "1,2->3; 40,2->42",
+                candidate_tokens="arg0 arg1 add ret",
+                compact=True,
+            )
+            self.assertTrue(shorthand_synth["ok"])
+            self.assertEqual(shorthand_synth["link_strategy"], "candidate_ir")
+
+            shorthand_run = mc.run([40, 2], ir_tokens="arg0 arg1 add ret")
+            self.assertEqual(shorthand_run["result_i32"], 42)
+
+            with tempfile.TemporaryDirectory() as td:
+                wasm_file = Path(td) / "add.wasm"
+                sup = mc.superopt(ir_tokens="arg0 0 + arg1 add ret", output_wasm=str(wasm_file))
+                self.assertTrue(sup["changed"])
+                cert = mc.certify_wasm(wasm_file, out_dir=Path(td) / "cert")
+                self.assertTrue(cert["ok"])
+                self.assertEqual(cert["certify_summary"]["certified"], 1)
+
             run_res = mc.run([40, 2], ir=opt["module"], trace=True)
             self.assertEqual(run_res["result_i32"], 42)
             self.assertTrue(run_res["trace"])

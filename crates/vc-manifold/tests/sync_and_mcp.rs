@@ -898,3 +898,91 @@ fn cli_and_mcp_link_compose_builds_verified_multi_function_wasm_and_receipt() {
     assert!(child.wait().expect("wait mcp").success());
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn shorthand_token_ir_and_unified_superopt_certify_wasm() {
+    let root = repo_root();
+    let tmp = std::env::temp_dir().join(format!("vc-shorthand-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).expect("mkdir tmp");
+
+    // 1. CLI shorthand candidate_tokens + compact
+    let synth_cli = Command::new(manifold_bin())
+        .args([
+            "--json",
+            "synth",
+            "--io",
+            "1,2->3; 40,2->42; -5,5->0",
+            "--candidate-tokens",
+            "arg0 arg1 add ret",
+            "--compact",
+        ])
+        .current_dir(&root)
+        .output()
+        .expect("run manifold synth shorthand");
+    assert!(synth_cli.status.success(), "{:?}", synth_cli.stderr);
+    let synth_val: Value = serde_json::from_slice(&synth_cli.stdout).expect("parse synth json");
+    assert_eq!(synth_val["ok"], true);
+    assert_eq!(synth_val["link_strategy"], "candidate_ir");
+
+    // 2. CLI `run --ir-tokens`
+    let run_cli = Command::new(manifold_bin())
+        .args([
+            "--json",
+            "run",
+            "--ir-tokens",
+            "arg0 0 + arg1 add ret",
+            "--args",
+            "40,2",
+        ])
+        .current_dir(&root)
+        .output()
+        .expect("run manifold run ir-tokens");
+    assert!(run_cli.status.success(), "{:?}", run_cli.stderr);
+    let run_val: Value = serde_json::from_slice(&run_cli.stdout).expect("parse run json");
+    assert_eq!(run_val["result_i32"], 42);
+
+    // 3. Emit a valid `.wasm` via `superopt --ir-tokens --output-wasm` then certify via `--all-exports`
+    let wasm_path = tmp.join("kernel.wasm");
+    let emit_cli = Command::new(manifold_bin())
+        .args([
+            "--json",
+            "superopt",
+            "--ir-tokens",
+            "arg0 0 + arg1 add ret",
+            "--num-params",
+            "2",
+            "--output-wasm",
+            wasm_path.to_str().expect("utf8 path"),
+        ])
+        .current_dir(&root)
+        .output()
+        .expect("superopt ir-tokens");
+    assert!(emit_cli.status.success(), "{:?}", emit_cli.stderr);
+    let emit_val: Value = serde_json::from_slice(&emit_cli.stdout).expect("parse emit json");
+    assert_eq!(emit_val["changed"], true);
+    assert_eq!(emit_val["formal_equivalent"], true);
+
+    let out_dir = tmp.join("certified");
+    let cert_cli = Command::new(manifold_bin())
+        .args([
+            "--json",
+            "superopt",
+            "--wasm",
+            wasm_path.to_str().expect("utf8 path"),
+            "--all-exports",
+            "--out-dir",
+            out_dir.to_str().expect("utf8 path"),
+        ])
+        .current_dir(&root)
+        .output()
+        .expect("superopt certify all-exports");
+    assert!(cert_cli.status.success(), "{:?}", cert_cli.stderr);
+    let cert_val: Value = serde_json::from_slice(&cert_cli.stdout).expect("parse cert json");
+    assert_eq!(cert_val["ok"], true);
+    assert_eq!(cert_val["certify_summary"]["certified"], 1);
+    assert!(out_dir.join("run.wasm").is_file());
+    assert!(out_dir.join("run.vcir").is_file());
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
