@@ -994,6 +994,95 @@ fn gen_clean_i32_expr(
         });
         return;
     }
+    if choice == 3 && depth >= 2 {
+        // General SWAR / shift-and-mask composition: ((x OP_S sh) & m1) COMB ((y & m2))
+        const MASKS: [i32; 5] = [1, 2, 4, 8, 16];
+        const SHIFTS: [i32; 4] = [1, 2, 4, 8];
+        let m1 = MASKS[rng.next_usize(MASKS.len())];
+        let m2 = MASKS[rng.next_usize(MASKS.len())];
+        let sh = SHIFTS[rng.next_usize(SHIFTS.len())];
+        let use_shr = rng.next_usize(2) == 0;
+        let (shift_tok, shift_instr) = if use_shr {
+            ("i32_shr_u", Instr::I32ShrU)
+        } else {
+            ("i32_shl", Instr::I32Shl)
+        };
+        let (comb_tok, comb_instr) = match rng.next_usize(3) {
+            0 => ("i32_or", Instr::I32Or),
+            1 => ("i32_xor", Instr::I32Xor),
+            _ => ("i32_add", Instr::I32Add),
+        };
+        push_clean_i32_atom(params, rng, toks, body);
+        toks.push(format!("i32_const_{sh}"));
+        body.push(Instr::I32Const { value: sh });
+        toks.push(shift_tok.to_string());
+        body.push(shift_instr);
+        toks.push(format!("i32_const_{m1}"));
+        body.push(Instr::I32Const { value: m1 });
+        toks.push("i32_and".to_string());
+        body.push(Instr::I32And);
+        push_clean_i32_atom(params, rng, toks, body);
+        toks.push(format!("i32_const_{m2}"));
+        body.push(Instr::I32Const { value: m2 });
+        toks.push("i32_and".to_string());
+        body.push(Instr::I32And);
+        toks.push(comb_tok.to_string());
+        body.push(comb_instr);
+        return;
+    }
+    if choice == 4 && depth >= 2 {
+        // General Horner polynomial: ((a * x + b) * x + c)
+        const H_C: [i32; 5] = [1, 2, 4, 8, -1];
+        let i32_slots: Vec<u32> = params
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &t)| (t == ValType::I32).then_some(i as u32))
+            .collect();
+        let x_slot = i32_slots.first().copied().unwrap_or(0);
+        let push_x = |toks: &mut Vec<String>, body: &mut Vec<Instr>| {
+            if i32_slots.is_empty() {
+                push_clean_i32_atom(params, &mut SplitMix64(u64::from(x_slot) ^ 7), toks, body);
+            } else {
+                toks.push(format!("local_get_{x_slot}"));
+                body.push(Instr::LocalGet { index: x_slot });
+            }
+        };
+        let push_coeff = |rng: &mut SplitMix64, toks: &mut Vec<String>, body: &mut Vec<Instr>| {
+            if i32_slots.len() >= 2 && rng.next_usize(2) == 0 {
+                let s = i32_slots[1 + rng.next_usize(i32_slots.len() - 1)];
+                toks.push(format!("local_get_{s}"));
+                body.push(Instr::LocalGet { index: s });
+            } else {
+                let c = H_C[rng.next_usize(H_C.len())];
+                toks.push(format!("i32_const_{c}"));
+                body.push(Instr::I32Const { value: c });
+            }
+        };
+        let op1 = if rng.next_usize(2) == 0 {
+            ("i32_add", Instr::I32Add)
+        } else {
+            ("i32_sub", Instr::I32Sub)
+        };
+        let op2 = if rng.next_usize(2) == 0 {
+            ("i32_add", Instr::I32Add)
+        } else {
+            ("i32_xor", Instr::I32Xor)
+        };
+        push_coeff(rng, toks, body);
+        push_x(toks, body);
+        toks.push("i32_mul".to_string());
+        body.push(Instr::I32Mul);
+        push_coeff(rng, toks, body);
+        toks.push(op1.0.to_string());
+        body.push(op1.1);
+        push_x(toks, body);
+        toks.push("i32_mul".to_string());
+        body.push(Instr::I32Mul);
+        push_coeff(rng, toks, body);
+        toks.push(op2.0.to_string());
+        body.push(op2.1);
+        return;
+    }
     gen_clean_i32_expr(depth - 1, params, rng, toks, body);
     gen_clean_i32_expr(
         if depth > 1 { rng.next_usize(depth) } else { 0 },
@@ -1105,6 +1194,19 @@ fn gen_clean_f32_expr(
         toks.push("select".to_string());
         body.push(ci);
         body.push(Instr::Select);
+        return;
+    }
+    if choice == 2 && depth >= 2 {
+        // |a| op |b| expression composition
+        gen_clean_f32_expr(depth - 1, params, rng, toks, body);
+        toks.push("f32_abs".to_string());
+        body.push(Instr::F32Abs);
+        gen_clean_f32_expr(depth - 1, params, rng, toks, body);
+        toks.push("f32_abs".to_string());
+        body.push(Instr::F32Abs);
+        let (name, mk) = BIN_F32[rng.next_usize(BIN_F32.len())];
+        toks.push(name.to_string());
+        body.push(mk());
         return;
     }
     gen_clean_f32_expr(depth - 1, params, rng, toks, body);
@@ -1230,10 +1332,14 @@ fn build_vocab_aligned_typed_memory(rng: &mut SplitMix64) -> Option<(Vec<String>
         return build_vocab_aligned_f32_memory(rng);
     }
     let idx_of = |v: &[TypedToken], name: &str| v.iter().position(|t| t.name() == name);
-    // Rich direct load/store/sum3/select_lane patterns matching real Rust memory kernels
-    let rich_pat = rng.next_usize(5);
-    if rich_pat < 3 {
-        let np = 2 + usize::from(rng.next_usize(2) == 0);
+    // Rich direct load/store/sum3/select_lane/masked-pointer patterns matching real Rust memory kernels
+    let rich_pat = rng.next_usize(7);
+    if rich_pat < 5 {
+        let np = match rich_pat {
+            3 => 1 + usize::from(rng.next_usize(2) == 0),
+            4 => 1 + rng.next_usize(3),
+            _ => 2 + usize::from(rng.next_usize(2) == 0),
+        };
         let cfg = TypedValConfig {
             params: vec![ValType::I32; np],
             result: ValType::I32,
@@ -1241,7 +1347,7 @@ fn build_vocab_aligned_typed_memory(rng: &mut SplitMix64) -> Option<(Vec<String>
             memory_pages: Some(1),
             imports: vec![],
             helpers: vec![],
-            max_tokens: 28,
+            max_tokens: 30,
             max_control_depth: 1,
         };
         let mut runner = TypedStackMaskState::new(cfg).ok()?;
@@ -1250,9 +1356,12 @@ fn build_vocab_aligned_typed_memory(rng: &mut SplitMix64) -> Option<(Vec<String>
         let o2 = OFFSETS[rng.next_usize(OFFSETS.len())];
         let op1 = OPS[rng.next_usize(OPS.len())];
         let op2 = OPS[rng.next_usize(OPS.len())];
+        let ptr_mask = [4, 8, 12][rng.next_usize(3)];
+        let k_c = MEM_CONSTS[rng.next_usize(MEM_CONSTS.len())];
+        let val_arg = format!("local_get_{}", np.saturating_sub(1));
         let seq_names: Vec<String> = match rich_pat {
             0 => vec![
-                // sum3 / fold3 over distinct memory lanes + optional arg
+                // sum3 / fold3 over distinct memory lanes
                 "local_get_0".into(),
                 format!("i32_load_{o0}"),
                 "local_get_0".into(),
@@ -1270,7 +1379,7 @@ fn build_vocab_aligned_typed_memory(rng: &mut SplitMix64) -> Option<(Vec<String>
                 "local_get_0".into(),
                 format!("i32_load_{o1}"),
                 "local_get_1".into(),
-                format!("i32_const_{}", MEM_CONSTS[rng.next_usize(MEM_CONSTS.len())]),
+                format!("i32_const_{k_c}"),
                 if rng.next_usize(2) == 0 {
                     "i32_lt_s".into()
                 } else {
@@ -1279,16 +1388,56 @@ fn build_vocab_aligned_typed_memory(rng: &mut SplitMix64) -> Option<(Vec<String>
                 "select".into(),
                 "return".into(),
             ],
-            _ => vec![
-                // load_op_store_reload: mem[p0+o0] = mem[p0+o1] op arg1; return mem[p0+o0]
+            2 => vec![
+                // load_op_store_reload_postop: mem[p0+o0] = mem[p0+o1] op arg; return mem[p0+o0] op2 k_c
                 "local_get_0".into(),
                 "local_get_0".into(),
                 format!("i32_load_{o1}"),
-                "local_get_1".into(),
+                val_arg,
                 op1.into(),
                 format!("i32_store_{o0}"),
                 "local_get_0".into(),
                 format!("i32_load_{o0}"),
+                format!("i32_const_{k_c}"),
+                op2.into(),
+                "return".into(),
+            ],
+            3 => vec![
+                // Pointer-mask prologue: mem[(p0 & mask) + o0] = load((p0 & mask) + o1) op1 k_c; return reloaded
+                "local_get_0".into(),
+                format!("i32_const_{ptr_mask}"),
+                "i32_and".into(),
+                "local_get_0".into(),
+                format!("i32_const_{ptr_mask}"),
+                "i32_and".into(),
+                format!("i32_load_{o1}"),
+                val_arg,
+                op1.into(),
+                format!("i32_store_{o0}"),
+                "local_get_0".into(),
+                format!("i32_const_{ptr_mask}"),
+                "i32_and".into(),
+                format!("i32_load_{o0}"),
+                "return".into(),
+            ],
+            _ => vec![
+                // Masked-pointer branchless select over loaded lanes
+                "local_get_0".into(),
+                format!("i32_const_{ptr_mask}"),
+                "i32_and".into(),
+                format!("i32_load_{o0}"),
+                "local_get_0".into(),
+                format!("i32_const_{ptr_mask}"),
+                "i32_and".into(),
+                format!("i32_load_{o1}"),
+                val_arg,
+                format!("i32_const_{k_c}"),
+                if rng.next_usize(2) == 0 {
+                    "i32_lt_s".into()
+                } else {
+                    "i32_gt_s".into()
+                },
+                "select".into(),
                 "return".into(),
             ],
         };
@@ -1460,6 +1609,69 @@ fn build_vocab_aligned_f32_memory(rng: &mut SplitMix64) -> Option<(Vec<String>, 
     Some((seq_names, m))
 }
 
+fn build_f32_local_piecewise(
+    rng: &mut SplitMix64,
+) -> Option<(&'static str, bool, bool, Vec<String>, Module)> {
+    const F32_OPS: [&str; 3] = ["f32_add", "f32_sub", "f32_mul"];
+    let np = 1 + usize::from(rng.next_usize(2) == 0);
+    let params = vec![ValType::F32; np];
+    let scratch_slot = np as u32;
+    let cfg = TypedValConfig {
+        params,
+        result: ValType::F32,
+        locals: vec![ValType::F32],
+        memory_pages: None,
+        imports: vec![],
+        helpers: vec![],
+        max_tokens: 32,
+        max_control_depth: 1,
+    };
+    let mut runner = TypedStackMaskState::new(cfg).ok()?;
+    let idx_of = |v: &[TypedToken], name: &str| v.iter().position(|t| t.name() == name);
+    let op1 = F32_OPS[rng.next_usize(F32_OPS.len())];
+    let op2 = F32_OPS[rng.next_usize(F32_OPS.len())];
+    let op3 = F32_OPS[rng.next_usize(F32_OPS.len())];
+    let rhs = if np >= 2 {
+        "local_get_1"
+    } else {
+        "f32_const_1"
+    };
+    let thresh = if rng.next_usize(2) == 0 {
+        "f32_const_0"
+    } else {
+        "f32_const_1"
+    };
+    let cmp = if rng.next_usize(2) == 0 {
+        "f32_gt"
+    } else {
+        "f32_lt"
+    };
+    let seq_names = vec![
+        "local_get_0".to_string(),
+        rhs.to_string(),
+        op1.to_string(),
+        format!("local_set_{scratch_slot}"),
+        format!("local_get_{scratch_slot}"),
+        "f32_const_1".to_string(),
+        op2.to_string(),
+        format!("local_get_{scratch_slot}"),
+        "f32_const_0".to_string(),
+        op3.to_string(),
+        format!("local_get_{scratch_slot}"),
+        thresh.to_string(),
+        cmp.to_string(),
+        "select".to_string(),
+        "return".to_string(),
+    ];
+    for name in &seq_names {
+        let id = idx_of(runner.vocab(), name)?;
+        runner.step(id).ok()?;
+    }
+    let m = runner.into_module("run").ok()?;
+    validate_module(&m).ok()?;
+    Some(("typed_f32", false, true, seq_names, m))
+}
+
 fn build_vocab_aligned_typed_loop(rng: &mut SplitMix64) -> Option<(Vec<String>, Module)> {
     const BOUNDS: [i32; 7] = [1, 2, 4, 8, 16, 0, -1];
     const STEPS: [i32; 7] = [1, 2, 4, 8, 16, 0, -1];
@@ -1605,11 +1817,11 @@ fn build_branchless_typed_pattern(
     is_f32: bool,
     rng: &mut SplitMix64,
 ) -> Option<(&'static str, bool, bool, Vec<String>, Module)> {
-    let variant = rng.next_usize(4);
+    let variant = rng.next_usize(5);
     let ty = if is_f32 { ValType::F32 } else { ValType::I32 };
     let params = match variant {
         0 | 1 => vec![ty, ty], // abs_diff / min / max / hinge_loss / diff_clamp
-        _ => vec![ty, ty, ty], // clamp / median3
+        _ => vec![ty, ty, ty], // clamp / median3 / 3-arg select
     };
     let np = params.len();
     let cfg = TypedValConfig {
@@ -1699,6 +1911,34 @@ fn build_branchless_typed_pattern(
                 a,
                 b,
                 gt_op.into(),
+                "select".into(),
+                "return".into(),
+            ]
+        }
+        (_, 3) => {
+            // 3-arg gated combine: cmp(b, c) ? (a op1 b) : (a op2 c)
+            let op_a = if rng.next_usize(2) == 0 {
+                add_op
+            } else {
+                sub_op
+            };
+            let op_b = if is_f32 {
+                "f32_mul"
+            } else if rng.next_usize(2) == 0 {
+                "i32_xor"
+            } else {
+                add_op
+            };
+            vec![
+                a.clone(),
+                b.clone(),
+                op_a.into(),
+                a,
+                c.clone(),
+                op_b.into(),
+                b,
+                c,
+                cmp_pick.into(),
                 "select".into(),
                 "return".into(),
             ]
@@ -1813,8 +2053,12 @@ fn build_typed_candidate(
             Some(("typed_i64", false, false, toks, m))
         }
         2 => {
-            if rng.next_usize(10) == 0 {
+            let pick = rng.next_usize(10);
+            if pick == 0 {
                 return build_branchless_typed_pattern("typed_f32", true, rng);
+            }
+            if pick == 1 {
+                return build_f32_local_piecewise(rng);
             }
             let (params, res) = match rng.next_usize(10) {
                 0..=2 => (vec![ValType::F32], ValType::F32),
