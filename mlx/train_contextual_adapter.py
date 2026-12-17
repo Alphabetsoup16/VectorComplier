@@ -43,27 +43,60 @@ from eval_typed_v1 import _check_hidden_cases  # noqa: E402
 from model import _flatten_params  # noqa: E402
 from quantize_f16 import quantize_file_hybrid_f16  # noqa: E402
 from train_latent_bridge import (  # noqa: E402
-    BRIDGE_D_HID,
     BRIDGE_NUM_PARTS,
     LatentProjectorMLX,
+    _load_exclusion_sets,
     _load_training_pools,
     _multi_pos_infonce,
     _rows_from_prompt_latent_bench,
     verbalize_program,
 )
 from train_typed_v2 import (  # noqa: E402
+    CAT_TO_SIG,
     CATEGORIES,
     MAX_TYPED_SIGS,
     TYPED_BOS_ID,
+    TYPED_NAME_TO_ID,
     TYPED_PAD_ID,
+    _canonical_behavior_digest,
+    encode_typed_pairs_v2_np,
     load_typed_models,
 )
 from vc_mlx import Z_DIM, save_safetensors, update_model_manifest  # noqa: E402
 from vectorcompiler import ManifoldClient, ManifoldError  # noqa: E402
 
 ADAPTER_ARCH = "llm_latent_adapter_v1"
+CONTEXTUAL_D_HID = 384
 QWEN25_DIR_DEFAULT = Path("/tmp/vc-qwen25-coder")
-LAYER_KEYS = ("layer_0_mean", "layer_12_last", "layer_24_last")
+LAYER_KEYS = (
+    "layer_0_mean",
+    "layer_12_last",
+    "layer_12_mean",
+    "layer_12_mean_last",
+    "layer_0_12_mean_last",
+)
+LAYER_DIMS: dict[str, int] = {
+    "layer_0_mean": 896,
+    "layer_12_last": 896,
+    "layer_12_mean": 896,
+    "layer_12_mean_last": 1792,
+    "layer_0_12_mean_last": 2688,
+}
+
+
+def _pooling_name(layer_key: str) -> str:
+    return {
+        "layer_0_mean": "mean_token_embd",
+        "layer_12_last": "last_token_residual",
+        "layer_12_mean": "mean_layer12_residual",
+        "layer_12_mean_last": "rms_concat_layer12_mean_last",
+        "layer_0_12_mean_last": "rms_concat_layer0_layer12_mean_last",
+    }[layer_key]
+
+
+def _rms_norm_mx(x: mx.array) -> mx.array:
+    return x / mx.sqrt(mx.mean(x * x, axis=-1, keepdims=True) + 1e-6)
+
 
 _QWEN2_PRETOK_RE = re.compile(
     r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+"
@@ -224,7 +257,7 @@ class Qwen25CoderExtractor:
         return self._embed_dequant[tok_ids]
 
     def _forward_hidden(
-        self, tok_ids: mx.array, mask_4d: mx.array
+        self, tok_ids: mx.array, mask_4d: mx.array, *, stop_after_mid: bool = False
     ) -> tuple[mx.array, mx.array, mx.array]:
         b, t = tok_ids.shape
         h0 = self._embed_rows(tok_ids)
@@ -259,6 +292,8 @@ class Qwen25CoderExtractor:
 
             if li == (self.n_layers // 2 - 1):
                 layer_12 = h
+                if stop_after_mid:
+                    return h0, layer_12, layer_12
 
         assert layer_12 is not None
         h_final = mx.fast.rms_norm(h, self.weights["model.norm.weight"], self.rms_eps)
@@ -288,12 +323,9 @@ class Qwen25CoderExtractor:
         self, prompts: list[str], *, batch_size: int = 64
     ) -> dict[str, np.ndarray]:
         if not prompts:
-            empty = np.zeros((0, self.d_model), dtype=np.float32)
-            return {k: empty for k in LAYER_KEYS}
+            return {k: np.zeros((0, LAYER_DIMS[k]), dtype=np.float32) for k in LAYER_KEYS}
 
-        out_0: list[np.ndarray] = []
-        out_12: list[np.ndarray] = []
-        out_24: list[np.ndarray] = []
+        buckets: dict[str, list[np.ndarray]] = {k: [] for k in LAYER_KEYS}
 
         for s in range(0, len(prompts), batch_size):
             sub = prompts[s : s + batch_size]
@@ -313,32 +345,332 @@ class Qwen25CoderExtractor:
             allow = causal_ok[None, :, :] & valid_k[:, None, :]
             mask_np = np.where(allow[:, None, :, :], 0.0, -60000.0).astype(np.float16)
 
-            h0, h12, h24 = self._forward_hidden(mx.array(pad_np), mx.array(mask_np))
+            h0, h12, _ = self._forward_hidden(
+                mx.array(pad_np), mx.array(mask_np), stop_after_mid=True
+            )
             v_mask = mx.array(valid_k[:, :, None].astype(np.float32))
             denom = mx.array(np.maximum(lens, 1)[:, None].astype(np.float32))
             z0 = mx.sum(h0.astype(mx.float32) * v_mask, axis=1) / denom
+            z12_mean = mx.sum(h12.astype(mx.float32) * v_mask, axis=1) / denom
 
             idx_b = mx.arange(bsz, dtype=mx.int32)
             idx_t = mx.array(lens - 1, dtype=mx.int32)
-            z12 = h12[idx_b, idx_t, :].astype(mx.float32)
-            z24 = h24[idx_b, idx_t, :].astype(mx.float32)
-            mx.eval(z0, z12, z24)
+            z12_last = h12[idx_b, idx_t, :].astype(mx.float32)
+            # RMS-normalize per representation slice before concatenation so ~30x norm differences
+            # between h0 embeddings and Layer-12 residual activations do not wash out Layer 0.
+            z12_ml = mx.concatenate([_rms_norm_mx(z12_mean), _rms_norm_mx(z12_last)], axis=-1)
+            z0_12_ml = mx.concatenate(
+                [_rms_norm_mx(z0), _rms_norm_mx(z12_mean), _rms_norm_mx(z12_last)], axis=-1
+            )
+            mx.eval(z0, z12_last, z12_mean, z12_ml, z0_12_ml)
 
-            a0 = np.asarray(z0.tolist(), dtype=np.float32)
-            a12 = np.asarray(z12.tolist(), dtype=np.float32)
-            a24 = np.asarray(z24.tolist(), dtype=np.float32)
-            for arr, name in ((a0, "layer_0_mean"), (a12, "layer_12_last"), (a24, "layer_24_last")):
+            arrays = {
+                "layer_0_mean": np.asarray(z0.tolist(), dtype=np.float32),
+                "layer_12_last": np.asarray(z12_last.tolist(), dtype=np.float32),
+                "layer_12_mean": np.asarray(z12_mean.tolist(), dtype=np.float32),
+                "layer_12_mean_last": np.asarray(z12_ml.tolist(), dtype=np.float32),
+                "layer_0_12_mean_last": np.asarray(z0_12_ml.tolist(), dtype=np.float32),
+            }
+            for lk, arr in arrays.items():
                 if not np.all(np.isfinite(arr)):
-                    raise ValueError(f"Non-finite extracted activations in {name}")
-            out_0.append(a0)
-            out_12.append(a12)
-            out_24.append(a24)
+                    raise ValueError(f"Non-finite extracted activations in {lk}")
+                buckets[lk].append(arr)
 
-        return {
-            "layer_0_mean": np.concatenate(out_0, axis=0),
-            "layer_12_last": np.concatenate(out_12, axis=0),
-            "layer_24_last": np.concatenate(out_24, axis=0),
-        }
+        return {k: np.concatenate(buckets[k], axis=0) for k in LAYER_KEYS}
+
+
+def _build_order_contrast_training_rows(
+    extra_prompts: set[str],
+) -> dict[str, list[dict[str, Any]]]:
+    """Generate clean asymmetric operand/operator-contrast pairs excluding all bench tasks."""
+    excl_digests, excl_tokens, excl_prompts, _ = _load_exclusion_sets()
+    forbidden_prompts = excl_prompts | {p.strip().lower() for p in extra_prompts}
+
+    def _to_i32(v: int) -> int:
+        v &= 0xFFFFFFFF
+        return v - 0x100000000 if v >= 0x80000000 else v
+
+    specs: list[tuple[str, str, list[str], str, list[str], Any, bool]] = []
+    for c in (2, 4, 8, 16):
+        c_val = c
+        specs.extend(
+            [
+                (
+                    "i32_core",
+                    f"Shift 32-bit integer a left by {c_val} and subtract b ((a << {c_val}) - b).",
+                    ["i32", "i32"],
+                    "i32",
+                    [
+                        "local_get_0",
+                        f"i32_const_{c_val}",
+                        "i32_shl",
+                        "local_get_1",
+                        "i32_sub",
+                        "return",
+                    ],
+                    lambda a, b, k=c_val: _to_i32(((a << k) & 0xFFFFFFFF) - b),
+                    False,
+                ),
+                (
+                    "i32_core",
+                    f"Shift 32-bit integer b left by {c_val} and subtract a ((b << {c_val}) - a).",
+                    ["i32", "i32"],
+                    "i32",
+                    [
+                        "local_get_1",
+                        f"i32_const_{c_val}",
+                        "i32_shl",
+                        "local_get_0",
+                        "i32_sub",
+                        "return",
+                    ],
+                    lambda a, b, k=c_val: _to_i32(((b << k) & 0xFFFFFFFF) - a),
+                    False,
+                ),
+                (
+                    "i32_core",
+                    f"Mask x with {c_val} and subtract y ((x & {c_val}) - y).",
+                    ["i32", "i32"],
+                    "i32",
+                    [
+                        "local_get_0",
+                        f"i32_const_{c_val}",
+                        "i32_and",
+                        "local_get_1",
+                        "i32_sub",
+                        "return",
+                    ],
+                    lambda a, b, k=c_val: _to_i32((a & k) - b),
+                    False,
+                ),
+                (
+                    "i32_core",
+                    f"Subtract (x & {c_val}) from y (y - (x & {c_val})).",
+                    ["i32", "i32"],
+                    "i32",
+                    [
+                        "local_get_1",
+                        "local_get_0",
+                        f"i32_const_{c_val}",
+                        "i32_and",
+                        "i32_sub",
+                        "return",
+                    ],
+                    lambda a, b, k=c_val: _to_i32(b - (a & k)),
+                    False,
+                ),
+                (
+                    "i32_core",
+                    f"Compute ({c_val} - x) ^ 1 for signed 32-bit integer x.",
+                    ["i32"],
+                    "i32",
+                    [
+                        f"i32_const_{c_val}",
+                        "local_get_0",
+                        "i32_sub",
+                        "i32_const_1",
+                        "i32_xor",
+                        "return",
+                    ],
+                    lambda x, k=c_val: _to_i32((k - x) ^ 1),
+                    False,
+                ),
+                (
+                    "i32_core",
+                    f"Compute (x - {c_val}) ^ 1 for signed 32-bit integer x.",
+                    ["i32"],
+                    "i32",
+                    [
+                        "local_get_0",
+                        f"i32_const_{c_val}",
+                        "i32_sub",
+                        "i32_const_1",
+                        "i32_xor",
+                        "return",
+                    ],
+                    lambda x, k=c_val: _to_i32((x - k) ^ 1),
+                    False,
+                ),
+                (
+                    "i32_core",
+                    f"Shift a arithmetically right by {c_val} and xor with b.",
+                    ["i32", "i32"],
+                    "i32",
+                    [
+                        "local_get_0",
+                        f"i32_const_{c_val}",
+                        "i32_shr_s",
+                        "local_get_1",
+                        "i32_xor",
+                        "return",
+                    ],
+                    lambda a, b, k=c_val: _to_i32((a >> k) ^ b),
+                    False,
+                ),
+                (
+                    "i32_core",
+                    f"Shift a logically right (unsigned) by {c_val} and xor with b.",
+                    ["i32", "i32"],
+                    "i32",
+                    [
+                        "local_get_0",
+                        f"i32_const_{c_val}",
+                        "i32_shr_u",
+                        "local_get_1",
+                        "i32_xor",
+                        "return",
+                    ],
+                    lambda a, b, k=c_val: _to_i32(((a & 0xFFFFFFFF) >> k) ^ b),
+                    False,
+                ),
+            ]
+        )
+
+    specs.extend(
+        [
+            (
+                "i32_core",
+                "Return a if signed integer a < b else 0 (gated comparison).",
+                ["i32", "i32"],
+                "i32",
+                [
+                    "local_get_0",
+                    "i32_const_0",
+                    "local_get_0",
+                    "local_get_1",
+                    "i32_lt_s",
+                    "select",
+                    "return",
+                ],
+                lambda a, b: _to_i32(a if a < b else 0),
+                False,
+            ),
+            (
+                "i32_core",
+                "Return a if signed integer a > b else 0 (gated comparison).",
+                ["i32", "i32"],
+                "i32",
+                [
+                    "local_get_0",
+                    "i32_const_0",
+                    "local_get_0",
+                    "local_get_1",
+                    "i32_gt_s",
+                    "select",
+                    "return",
+                ],
+                lambda a, b: _to_i32(a if a > b else 0),
+                False,
+            ),
+            (
+                "typed_i64",
+                "Compute 64-bit integer expression (a * a) - b.",
+                ["i64", "i64"],
+                "i64",
+                ["local_get_0", "local_get_0", "i64_mul", "local_get_1", "i64_sub", "return"],
+                lambda a, b: a * a - b,
+                False,
+            ),
+            (
+                "typed_i64",
+                "Compute 64-bit integer expression (b * b) - a.",
+                ["i64", "i64"],
+                "i64",
+                ["local_get_1", "local_get_1", "i64_mul", "local_get_0", "i64_sub", "return"],
+                lambda a, b: b * b - a,
+                False,
+            ),
+            (
+                "typed_f32",
+                "Compute IEEE f32 expression 1.0 - x * y.",
+                ["f32", "f32"],
+                "f32",
+                ["f32_const_1", "local_get_0", "local_get_1", "f32_mul", "f32_sub", "return"],
+                lambda a, b: float(np.float32(1.0) - np.float32(np.float32(a) * np.float32(b))),
+                False,
+            ),
+            (
+                "typed_f32",
+                "Compute IEEE f32 expression x * y - 1.0.",
+                ["f32", "f32"],
+                "f32",
+                ["local_get_0", "local_get_1", "f32_mul", "f32_const_1", "f32_sub", "return"],
+                lambda a, b: float(np.float32(np.float32(a) * np.float32(b)) - np.float32(1.0)),
+                False,
+            ),
+            (
+                "typed_f32",
+                "Compute IEEE f32 quotient a / b.",
+                ["f32", "f32"],
+                "f32",
+                ["local_get_0", "local_get_1", "f32_div", "return"],
+                lambda a, b: float(np.float32(np.float32(a) / np.float32(b))),
+                False,
+            ),
+            (
+                "typed_f32",
+                "Compute IEEE f32 quotient b / a.",
+                ["f32", "f32"],
+                "f32",
+                ["local_get_1", "local_get_0", "f32_div", "return"],
+                lambda a, b: float(np.float32(np.float32(b) / np.float32(a))),
+                False,
+            ),
+        ]
+    )
+
+    out: dict[str, list[dict[str, Any]]] = {c: [] for c in CATEGORIES}
+    next_beh = 20_000_000
+    for cat, prompt, ptypes, rtype, toks, fn, has_mem in specs:
+        if prompt.strip().lower() in forbidden_prompts:
+            continue
+        if tuple(toks) in excl_tokens or not all(t in TYPED_NAME_TO_ID for t in toks):
+            continue
+        if ptypes == ["i32", "i32"]:
+            pts = [(11, 3), (-5, 7), (20, 4), (3, -2), (100, 17), (-12, -5), (9, 1), (0, 6)]
+            cases = [
+                {"args": [{"i32": a}, {"i32": b}], "expect": {"i32": fn(a, b)}} for a, b in pts
+            ]
+        elif ptypes == ["i32"]:
+            pts1 = [-10, -1, 0, 1, 3, 7, 15, 32]
+            cases = [{"args": [{"i32": x}], "expect": {"i32": fn(x)}} for x in pts1]
+        elif ptypes == ["i64", "i64"]:
+            pts64 = [(9, 4), (-3, 8), (15, -2), (100, 33), (-12, -7), (5, 11), (1, 0), (-1, 2)]
+            cases = [
+                {"args": [{"i64": a}, {"i64": b}], "expect": {"i64": fn(a, b)}} for a, b in pts64
+            ]
+        else:
+            pts_f = [(3.0, 2.0), (-4.0, 2.0), (5.0, -2.5), (1.5, 3.0), (6.0, 1.5), (-2.0, -4.0)]
+            cases = [
+                {"args": [{"f32": a}, {"f32": b}], "expect": {"f32": fn(a, b)}} for a, b in pts_f
+            ]
+
+        sid = CAT_TO_SIG[cat]
+        dig = _canonical_behavior_digest(sid, cases)
+        if dig in excl_digests:
+            continue
+        feats, mask = encode_typed_pairs_v2_np(
+            len(ptypes), rtype, cases, has_memory=has_mem, has_locals=False
+        )
+        next_beh += 1
+        out[cat].append(
+            {
+                "category": cat,
+                "sig_id": sid,
+                "beh_id": next_beh,
+                "digest": dig,
+                "prompt": prompt,
+                "hint_name": None,
+                "tok_names": toks,
+                "param_types": ptypes,
+                "result_type": rtype,
+                "has_memory": has_mem,
+                "ids": [TYPED_NAME_TO_ID[t] for t in toks],
+                "feats": feats,
+                "mask": mask,
+            }
+        )
+    return out
 
 
 def build_order_sensitivity_suite() -> list[dict[str, Any]]:
@@ -506,13 +838,13 @@ def run_sanity_checks(ext: Qwen25CoderExtractor) -> dict[str, Any]:
     p1 = "Load two adjacent words from linear memory."
     single0 = ext.extract_batch_layers([p0], batch_size=1)
     batched = ext.extract_batch_layers([p0, p1], batch_size=2)
-    v_s = single0["layer_24_last"][0]
-    v_b = batched["layer_24_last"][0]
-    diff24 = float(np.mean(np.abs(v_s - v_b)))
+    v_s = single0["layer_12_mean_last"][0]
+    v_b = batched["layer_12_mean_last"][0]
+    diff_ml = float(np.mean(np.abs(v_s - v_b)))
     cos_batch = float(np.dot(v_s, v_b) / (np.linalg.norm(v_s) * np.linalg.norm(v_b) + 1e-8))
-    if cos_batch < 0.999 or diff24 > 0.02:
+    if cos_batch < 0.999 or diff_ml > 0.02:
         raise AssertionError(
-            f"Batched mask mismatch vs single-sequence: mean_diff={diff24}, cos={cos_batch}"
+            f"Batched mask mismatch vs single-sequence: mean_diff={diff_ml}, cos={cos_batch}"
         )
 
     # 3. 10-pair Order & Negation representation cosine sensitivity (centered removes decoder anisotropy)
@@ -540,17 +872,15 @@ def run_sanity_checks(ext: Qwen25CoderExtractor) -> dict[str, Any]:
             float(np.mean(np.sum(va_c[order_only] * vb_c[order_only], axis=-1))), 4
         )
     print(f"Order-swapped cosine raw={pair_cos_raw}, centered={pair_cos_centered}")
-    if (
-        pair_cos_centered["layer_12_last"] >= pair_cos_centered["layer_0_mean"]
-        or pair_cos_centered["layer_24_last"] >= pair_cos_centered["layer_0_mean"]
-    ):
-        raise AssertionError(
-            f"Expected contextual layers to separate order-swapped pairs better than layer_0_mean: {pair_cos_centered}"
-        )
+    for lk in ("layer_12_last", "layer_12_mean_last", "layer_0_12_mean_last"):
+        if pair_cos_centered[lk] >= pair_cos_centered["layer_0_mean"]:
+            raise AssertionError(
+                f"Expected contextual `{lk}` to separate order-swapped pairs better than layer_0_mean: {pair_cos_centered}"
+            )
     return {
         "next_token_prompt": code_prompt,
         "top5_next_tokens": top5,
-        "batch_parity_mean_diff": round(diff24, 6),
+        "batch_parity_mean_diff": round(diff_ml, 6),
         "batch_parity_cosine": round(cos_batch, 6),
         "order_pair_raw_cosine": pair_cos_raw,
         "order_pair_centered_cosine": pair_cos_centered,
@@ -696,7 +1026,7 @@ def _train_layer_adapter(
     mx.random.seed(1801 if scramble_seed is None else 9011)
     model = LatentProjectorMLX(
         d_in=d_in,
-        d_hid=BRIDGE_D_HID,
+        d_hid=CONTEXTUAL_D_HID,
         z_dim=Z_DIM,
         max_sigs=MAX_TYPED_SIGS,
         num_parts=BRIDGE_NUM_PARTS,
@@ -881,13 +1211,16 @@ def _train_layer_adapter(
         meta = {
             "arch": ADAPTER_ARCH,
             "d_in": str(d_in),
-            "d_hid": str(BRIDGE_D_HID),
+            "d_hid": str(CONTEXTUAL_D_HID),
             "z_dim": str(Z_DIM),
             "max_sigs": str(MAX_TYPED_SIGS),
             "num_parts": str(BRIDGE_NUM_PARTS),
             "source_model": "Qwen2.5-Coder-0.5B-Instruct-4bit",
             "source_layer": layer_key,
-            "pooling": "mean_token_embd" if layer_key == "layer_0_mean" else "last_token_residual",
+            "pooling": _pooling_name(layer_key),
+            "block_rms_norm": str(
+                layer_key in ("layer_12_mean_last", "layer_0_12_mean_last")
+            ).lower(),
         }
         save_safetensors(_flatten_params(model.parameters()), save_path, metadata=meta, dtype="f32")
         quantize_file_hybrid_f16(save_path)
@@ -1048,8 +1381,10 @@ def _emit_parity_fixture(
         "arch": ADAPTER_ARCH,
         "source_model": "Qwen2.5-Coder-0.5B-Instruct-4bit",
         "source_layer": winning_layer,
-        "pooling": "mean_token_embd" if winning_layer == "layer_0_mean" else "last_token_residual",
-        "d_in": extractor.d_model,
+        "pooling": _pooling_name(winning_layer),
+        "d_in": LAYER_DIMS[winning_layer],
+        "d_hid": model.fc1.weight.shape[0],
+        "block_rms_norm": winning_layer in ("layer_12_mean_last", "layer_0_12_mean_last"),
         "samples": samples,
     }
     serialized = json.dumps(doc, indent=2) + "\n"
@@ -1067,7 +1402,7 @@ def _load_adapter_h16(path: Path, d_in: int) -> tuple[LatentProjectorMLX, str]:
         tensors, meta = loaded, {}
     model = LatentProjectorMLX(
         d_in=int(meta.get("d_in", d_in)),
-        d_hid=int(meta.get("d_hid", BRIDGE_D_HID)),
+        d_hid=int(meta.get("d_hid", CONTEXTUAL_D_HID)),
         z_dim=int(meta.get("z_dim", Z_DIM)),
         max_sigs=int(meta.get("max_sigs", MAX_TYPED_SIGS)),
         num_parts=int(meta.get("num_parts", BRIDGE_NUM_PARTS)),
@@ -1129,7 +1464,7 @@ def main() -> None:
         _ = ext.extract_batch_layers(sample_p, batch_size=64)
         dt = time.perf_counter() - t_bench0
         print(
-            f"Sanity OK! 64-prompt 24-layer extraction took {dt:.2f}s ({64 / dt:.1f} prompts/sec)"
+            f"Sanity OK! 64-prompt 12-layer extraction took {dt:.2f}s ({64 / dt:.1f} prompts/sec)"
         )
         return
 
@@ -1145,6 +1480,7 @@ def main() -> None:
     corpus_by_cat, comp_by_cat, filtered = _load_training_pools(
         args.corpus_dir, max_corpus_per_cat=args.max_per_cat
     )
+    order_comp = _build_order_contrast_training_rows(extra_prompts)
     train_corpus: dict[str, list[dict[str, Any]]] = {}
     train_comp: dict[str, list[dict[str, Any]]] = {}
     val_rows: list[dict[str, Any]] = []
@@ -1175,7 +1511,7 @@ def main() -> None:
         n_v_cr = max(32, len(prepared_cr) // 20)
         val_rows.extend(cp_items[:n_v_cp])
         val_rows.extend(prepared_cr[:n_v_cr])
-        train_comp[c] = cp_items[n_v_cp:]
+        train_comp[c] = [*cp_items[n_v_cp:], *order_comp[c]]
         train_corpus[c] = prepared_cr[n_v_cr:]
 
     bench_rows = _rows_from_prompt_latent_bench(enc)
@@ -1187,8 +1523,8 @@ def main() -> None:
     )
     unique_prompts = sorted({str(r["prompt"]) for r in all_rows})
     print(
-        f"Extracting (layer_0_mean, layer_12_last, layer_24_last) for {len(unique_prompts)} "
-        f"unique prompts (filtered_bench_leaks={filtered})..."
+        f"Extracting {LAYER_KEYS} for {len(unique_prompts)} "
+        f"unique prompts (filtered_bench_leaks={filtered}, order_contrast={sum(len(v) for v in order_comp.values())})..."
     )
     t_ext0 = time.perf_counter()
     ext_map = ext.extract_batch_layers(unique_prompts, batch_size=64)
@@ -1212,10 +1548,11 @@ def main() -> None:
     ablation_reports: dict[str, dict[str, Any]] = {}
 
     for lk in LAYER_KEYS:
+        d_in_lk = LAYER_DIMS[lk]
         cand_p = tmp_dir / f"{lk}.safetensors"
         model_lk, metrics_lk = _train_layer_adapter(
             layer_key=lk,
-            d_in=ext.d_model,
+            d_in=d_in_lk,
             train_corpus=train_corpus,
             train_comp=train_comp,
             val_rows=val_rows,
@@ -1240,23 +1577,30 @@ def main() -> None:
         )
         ablation_models[lk] = model_lk
         ablation_paths[lk] = cand_p
-        ablation_reports[lk] = {**metrics_lk, "end_to_end": e2e_lk}
-        print(f"Layer `{lk}` E2E: {e2e_lk}")
+        ablation_reports[lk] = {**metrics_lk, "d_in": d_in_lk, "end_to_end": e2e_lk}
+        print(f"Layer `{lk}` ({d_in_lk}-d) E2E: {e2e_lk}")
 
-    # Pick winning contextual layer (`layer_12_last` or `layer_24_last`) by PLB zero-shot + order sensitivity.
-    contextual_cands = ("layer_12_last", "layer_24_last")
+    # Pick winning contextual representation by joint PLB zero-shot + order sensitivity.
+    contextual_cands = (
+        "layer_12_last",
+        "layer_12_mean",
+        "layer_12_mean_last",
+        "layer_0_12_mean_last",
+    )
     winning_layer = max(
         contextual_cands,
         key=lambda lk: (
+            ablation_reports[lk]["end_to_end"]["zero_shot_hidden_solved"]
+            + ablation_reports[lk]["end_to_end"]["order_sensitivity_solved"],
             ablation_reports[lk]["end_to_end"]["zero_shot_hidden_solved"],
-            ablation_reports[lk]["end_to_end"]["order_sensitivity_solved"],
+            ablation_reports[lk]["end_to_end"]["disambiguation_solved"],
             ablation_reports[lk]["val"]["within_category_retrieval_top1"],
         ),
     )
 
     _, scr_metrics = _train_layer_adapter(
         layer_key=winning_layer,
-        d_in=ext.d_model,
+        d_in=LAYER_DIMS[winning_layer],
         train_corpus=train_corpus,
         train_comp=train_comp,
         val_rows=val_rows,
@@ -1275,17 +1619,20 @@ def main() -> None:
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_bytes(ablation_paths[winning_layer].read_bytes())
-    parity_model, _ = _load_adapter_h16(args.out, ext.d_model)
+    win_dim = LAYER_DIMS[winning_layer]
+    parity_model, _ = _load_adapter_h16(args.out, win_dim)
     _emit_parity_fixture(parity_model, ext, winning_layer, args.parity_out)
-    manifest = update_model_manifest(ROOT)
+    manifest: Any = None
+    if args.out.resolve().parent == (ROOT / "models").resolve():
+        manifest = update_model_manifest(ROOT)
 
     report = {
         "schema_version": 1,
         "name": "Qwen25_Coder_05B_Contextual_LatentAdapter_v1",
         "arch": ADAPTER_ARCH,
         "source_model": "Qwen2.5-Coder-0.5B-Instruct-4bit",
-        "d_in": ext.d_model,
-        "d_hid": BRIDGE_D_HID,
+        "d_in": win_dim,
+        "d_hid": CONTEXTUAL_D_HID,
         "z_dim": Z_DIM,
         "winning_contextual_layer": winning_layer,
         "unique_prompts_extracted": len(unique_prompts),

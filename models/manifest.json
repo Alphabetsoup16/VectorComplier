@@ -24,8 +24,8 @@
     },
     {
       "path": "models/llm_contextual_adapter_v1.safetensors",
-      "sha256": "97af1b1e7ca08a0b8f745ca8ce04ce234766b972f6db02c986b433d57cd5db17",
-      "bytes": 1134752,
+      "sha256": "930c70254399877f771539106f59b905299a72f9a8faf98a52f398e205331d27",
+      "bytes": 1430203,
       "arch": "llm_latent_adapter_v1",
       "role": "default"
     },

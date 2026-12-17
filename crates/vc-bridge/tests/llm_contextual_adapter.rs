@@ -41,15 +41,19 @@ fn llm_contextual_adapter_matches_mlx_parity() -> Result<()> {
     assert_eq!(fixture.arch, "llm_latent_adapter_v1");
     assert_eq!(fixture.source_model, "Qwen2.5-Coder-0.5B-Instruct-4bit");
     assert!(
-        fixture.source_layer == "layer_12_last" || fixture.source_layer == "layer_24_last",
-        "unexpected contextual source_layer `{}`",
+        fixture.source_layer != "layer_0_mean",
+        "expected contextual source_layer, got `{}`",
         fixture.source_layer
     );
-    assert_eq!(fixture.d_in, 896);
+    assert!(
+        matches!(fixture.d_in, 896 | 1792 | 2688),
+        "unexpected contextual adapter d_in `{}`",
+        fixture.d_in
+    );
     assert!(!fixture.samples.is_empty());
 
     let projector = LatentProjector::from_file(&weights_path)?;
-    assert_eq!(projector.d_in(), 896);
+    assert_eq!(projector.d_in(), fixture.d_in);
 
     for sample in &fixture.samples {
         let proj = projector.project(&sample.hidden_state)?;
