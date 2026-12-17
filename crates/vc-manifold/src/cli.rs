@@ -168,6 +168,14 @@ pub enum ManifoldCommand {
         prompt: Option<String>,
         #[arg(long = "adapter-weights")]
         adapter_weights: Option<PathBuf>,
+        #[arg(long = "wss-scale")]
+        wss_scale: Option<f32>,
+        #[arg(long = "root-lts-budget")]
+        root_lts_budget: Option<usize>,
+        #[arg(long = "intact-jump")]
+        intact_jump: Option<bool>,
+        #[arg(long = "budget-ms")]
+        budget_ms: Option<u64>,
     },
     /// Formally prove bitvector equivalence (`QF_BV` / `QF_UFBV`) or verify a detached `.vcreceipt.json`.
     Verify {
@@ -357,6 +365,8 @@ pub enum ManifoldCommand {
         signing_key_file: Option<PathBuf>,
         #[arg(long)]
         compact: bool,
+        #[arg(long = "freeze-firewall")]
+        freeze_firewall: Option<bool>,
     },
     /// Query constrained next-token logit masks over `vc-ir` (`i32_core` or `typed_wasm`).
     Mask {
@@ -458,6 +468,10 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             sigma,
             prompt,
             adapter_weights,
+            wss_scale,
+            root_lts_budget,
+            intact_jump,
+            budget_ms,
         } => {
             if let Some(io_s) = io {
                 m.insert("io".into(), Value::String(io_s));
@@ -530,6 +544,18 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             }
             if let Some(aw) = adapter_weights {
                 m.insert("adapter_weights".into(), Value::String(path_str(&aw)));
+            }
+            if let Some(ws) = wss_scale {
+                m.insert("wss_scale".into(), json!(ws));
+            }
+            if let Some(rb) = root_lts_budget {
+                m.insert("root_lts_budget".into(), json!(rb));
+            }
+            if let Some(ij) = intact_jump {
+                m.insert("intact_jump".into(), json!(ij));
+            }
+            if let Some(bm) = budget_ms {
+                m.insert("budget_ms".into(), json!(bm));
             }
             ("manifold_synth", Value::Object(m))
         }
@@ -772,6 +798,7 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             receipt_out,
             signing_key_file,
             compact,
+            freeze_firewall,
         } => {
             if let Some(p) = wasm_path {
                 m.insert("wasm_path".into(), Value::String(path_str(&p)));
@@ -830,6 +857,9 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             }
             if compact {
                 m.insert("compact".into(), Value::Bool(true));
+            }
+            if let Some(ff) = freeze_firewall {
+                m.insert("freeze_firewall".into(), Value::Bool(ff));
             }
             ("manifold_superopt", Value::Object(m))
         }

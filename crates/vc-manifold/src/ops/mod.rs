@@ -15,8 +15,9 @@ use std::sync::OnceLock;
 
 use serde_json::Value;
 use vc_bridge::{
-    PromptLatentBridge, SafetensorsLatentDecoder, SafetensorsLatentFlow, SafetensorsSpecEncoder,
-    SafetensorsValueExpert, TypedLatentDecoder, TypedSpecEncoder,
+    IntactJumpOperator, PromptLatentBridge, RootLtsRerooter, SafetensorsLatentDecoder,
+    SafetensorsLatentFlow, SafetensorsSpecEncoder, SafetensorsValueExpert, TypedLatentDecoder,
+    TypedSpecEncoder,
 };
 use vc_link::{index_builtin_packs, LatentSymbolTable};
 
@@ -70,6 +71,8 @@ pub struct ManifoldEngine {
     typed_weights_path: Option<PathBuf>,
     typed_encoder_path: Option<PathBuf>,
     nl_bridge_path: Option<PathBuf>,
+    rerooter_path: Option<PathBuf>,
+    intact_path: Option<PathBuf>,
     decoder_cache: OnceLock<std::result::Result<SafetensorsLatentDecoder, OpError>>,
     encoder_cache: OnceLock<Option<SafetensorsSpecEncoder>>,
     flow_cache: OnceLock<Option<SafetensorsLatentFlow>>,
@@ -77,6 +80,8 @@ pub struct ManifoldEngine {
     typed_decoder_cache: OnceLock<std::result::Result<TypedLatentDecoder, OpError>>,
     typed_encoder_cache: OnceLock<Option<TypedSpecEncoder>>,
     nl_bridge_cache: OnceLock<Option<PromptLatentBridge>>,
+    rerooter_cache: OnceLock<RootLtsRerooter>,
+    intact_cache: OnceLock<Option<IntactJumpOperator>>,
     builtin_table_cache: OnceLock<LatentSymbolTable>,
 }
 
@@ -116,6 +121,13 @@ impl ManifoldEngine {
             "MANIFOLD_NL_BRIDGE",
             "models/nl_latent_bridge_v1.safetensors",
         );
+        let rerooter_path = resolve_model_file(
+            None,
+            "MANIFOLD_REROOTER",
+            "models/root_lts_rerooter_v1.json",
+        );
+        let intact_path =
+            resolve_model_file(None, "MANIFOLD_INTACT", "models/intact_jump_v1.safetensors");
         Self {
             weights_path,
             encoder_cache: OnceLock::new(),
@@ -125,11 +137,15 @@ impl ManifoldEngine {
             typed_weights_path,
             typed_encoder_path,
             nl_bridge_path,
+            rerooter_path,
+            intact_path,
             flow_cache: OnceLock::new(),
             value_cache: OnceLock::new(),
             typed_decoder_cache: OnceLock::new(),
             typed_encoder_cache: OnceLock::new(),
             nl_bridge_cache: OnceLock::new(),
+            rerooter_cache: OnceLock::new(),
+            intact_cache: OnceLock::new(),
             encoder_path,
             builtin_table_cache: OnceLock::new(),
         }
@@ -245,6 +261,25 @@ impl ManifoldEngine {
                 self.nl_bridge_path
                     .as_ref()
                     .and_then(|p| PromptLatentBridge::from_file(p).ok())
+            })
+            .as_ref()
+    }
+
+    pub(crate) fn load_rerooter(&self) -> &RootLtsRerooter {
+        self.rerooter_cache.get_or_init(|| {
+            self.rerooter_path
+                .as_ref()
+                .and_then(|p| RootLtsRerooter::from_file(p).ok())
+                .unwrap_or_else(RootLtsRerooter::wasm_structural_prior)
+        })
+    }
+
+    pub(crate) fn load_intact_jump(&self) -> Option<&IntactJumpOperator> {
+        self.intact_cache
+            .get_or_init(|| {
+                self.intact_path
+                    .as_ref()
+                    .and_then(|p| IntactJumpOperator::from_file(p).ok())
             })
             .as_ref()
     }

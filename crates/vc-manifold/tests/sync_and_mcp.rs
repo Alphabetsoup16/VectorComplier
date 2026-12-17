@@ -1272,7 +1272,14 @@ fn manifold_synth_typed_multiop_cross_type_widening_pure_neural() {
         )
         .expect("cross-type widening synth");
     assert_eq!(res.structured["ok"], true);
-    assert_eq!(res.structured["link_strategy"], "typed_wasm");
+    assert!(
+        matches!(
+            res.structured["link_strategy"].as_str(),
+            Some("typed_wasm" | "typed_root_lts")
+        ),
+        "unexpected pure-neural link_strategy: {:?}",
+        res.structured["link_strategy"]
+    );
     assert_eq!(res.structured["cases_passed"], 6);
 
     let mod_ir = res.structured["module"].clone();
@@ -1385,7 +1392,10 @@ fn manifold_synth_typed_arbitrary_f32_constants() {
     assert_eq!(res.structured["ok"], true);
     let strategy = res.structured["link_strategy"].as_str().unwrap_or("");
     assert!(
-        matches!(strategy, "typed_const_opt" | "typed_repair" | "typed_wasm"),
+        matches!(
+            strategy,
+            "typed_const_opt" | "typed_repair" | "typed_wasm" | "typed_root_lts"
+        ),
         "unexpected link_strategy: {strategy}"
     );
     let mod_ir = res.structured["module"].clone();
@@ -1615,5 +1625,236 @@ fn manifold_link_compose_typed_mixed_i64_f32_with_dsse_receipt() {
         )
         .expect("verify composed typed DAG DSSE receipt");
     assert_eq!(ver.structured["ok"], true);
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn cli_and_mcp_wss_scale_and_root_lts_budget_parity() {
+    let root = repo_root();
+    let tc_json = serde_json::to_string(&json!([
+        {"args": [{"type": "i32", "value": -13}, {"type": "i32", "value": 1}], "expect": {"type": "i64", "value": -12}},
+        {"args": [{"type": "i32", "value": -1}, {"type": "i32", "value": 2}], "expect": {"type": "i64", "value": 1}},
+        {"args": [{"type": "i32", "value": 0}, {"type": "i32", "value": 4}], "expect": {"type": "i64", "value": 4}},
+        {"args": [{"type": "i32", "value": 4}, {"type": "i32", "value": 42}], "expect": {"type": "i64", "value": 46}}
+    ]))
+    .expect("serialize typed cases");
+
+    let cli_out = Command::new(manifold_bin())
+        .args([
+            "synth",
+            "--typed-cases-json",
+            &tc_json,
+            "--param-types",
+            "i32,i32",
+            "--result-type",
+            "i64",
+            "--wss-scale",
+            "0.1",
+            "--root-lts-budget",
+            "64",
+            "--smc-particles",
+            "16",
+            "--pop-size",
+            "16",
+            "--max-iters",
+            "5",
+            "--seed",
+            "42",
+            "--json",
+        ])
+        .current_dir(&root)
+        .output()
+        .expect("run manifold synth with wss-scale and root-lts-budget");
+    assert!(
+        cli_out.status.success(),
+        "cli failed: {}",
+        String::from_utf8_lossy(&cli_out.stderr)
+    );
+    let cli_sc: Value = serde_json::from_slice(&cli_out.stdout).expect("parse cli json");
+    assert_eq!(cli_sc["ok"], true);
+    assert_eq!(cli_sc["solved_cases"], true);
+
+    let mut child = Command::new(manifold_bin())
+        .arg("mcp")
+        .current_dir(&root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn manifold mcp");
+    let mut stdin = child.stdin.take().expect("stdin");
+    let mut stdout = BufReader::new(child.stdout.take().expect("stdout"));
+    let _ = send_rpc(
+        &mut stdin,
+        &mut stdout,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": { "name": "wss-lts-parity", "version": "0.1" }
+            }
+        }),
+    );
+    writeln!(
+        stdin,
+        "{}",
+        json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })
+    )
+    .unwrap();
+    stdin.flush().unwrap();
+
+    let mcp_resp = send_rpc(
+        &mut stdin,
+        &mut stdout,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": "manifold_synth",
+                "arguments": {
+                    "typed_cases": serde_json::from_str::<Value>(&tc_json).unwrap(),
+                    "param_types": ["i32", "i32"],
+                    "result_type": "i64",
+                    "wss_scale": 0.1,
+                    "root_lts_budget": 64,
+                    "smc_particles": 16,
+                    "pop_size": 16,
+                    "max_iters": 5,
+                    "seed": 42
+                }
+            }
+        }),
+    );
+    drop(stdin);
+    let _ = child.wait();
+    assert_eq!(mcp_resp["result"]["isError"], false);
+    let mcp_sc = &mcp_resp["result"]["structuredContent"];
+    assert_eq!(mcp_sc["ok"], true);
+    assert_eq!(mcp_sc["wasm_bytes"], cli_sc["wasm_bytes"]);
+    assert_eq!(mcp_sc["ir_sha256"], cli_sc["ir_sha256"]);
+    assert_eq!(mcp_sc["module"], cli_sc["module"]);
+}
+
+#[test]
+fn manifold_synth_rejects_contradictory_io_and_reports_budget_meter() {
+    let eng = vc_manifold::ManifoldEngine::new(vc_manifold::ManifoldConfig::default());
+
+    let bad_scalar = eng.execute(
+        "manifold_synth",
+        json!({
+            "io": "2->4; 2->9",
+        }),
+    );
+    assert!(
+        bad_scalar.is_err(),
+        "contradictory scalar io must fail closed"
+    );
+
+    let bad_typed = eng.execute(
+        "manifold_synth",
+        json!({
+            "typed_cases": [
+                {"args": [{"type": "i64", "value": 5}], "expect": {"type": "i64", "value": 10}},
+                {"args": [{"type": "i64", "value": 5}], "expect": {"type": "i64", "value": 11}}
+            ]
+        }),
+    );
+    assert!(
+        bad_typed.is_err(),
+        "contradictory typed_cases must fail closed"
+    );
+
+    let metered = eng
+        .execute(
+            "manifold_synth",
+            json!({
+                "typed_cases": [
+                    {"args": [{"type": "i32", "value": 3}, {"type": "i32", "value": 4}], "expect": {"type": "i32", "value": 7}},
+                    {"args": [{"type": "i32", "value": 10}, {"type": "i32", "value": -2}], "expect": {"type": "i32", "value": 8}}
+                ],
+                "budget_ms": 5000
+            }),
+        )
+        .expect("metered typed synth");
+    assert_eq!(metered.structured["ok"], true);
+    let meter = &metered.structured["meter"];
+    assert_eq!(meter["budget_ms"], 5000);
+    assert_eq!(meter["budget_exhausted"], false);
+    assert!(meter["elapsed_ms"].as_f64().is_some_and(|ms| ms >= 0.0));
+    assert!(meter["phase_stop"].as_str().is_some());
+
+    let zs = eng
+        .execute(
+            "manifold_synth",
+            json!({
+                "prompt": "Compute x + y for two i32 values.",
+                "budget_ms": 10
+            }),
+        )
+        .expect("zero-shot metered synth");
+    assert_eq!(zs.structured["ok"], true);
+    assert_eq!(zs.structured["meter"]["budget_ms"], 10);
+}
+
+#[test]
+fn manifold_superopt_runs_nanolize_firewall_single_and_multi_export() {
+    let eng = vc_manifold::ManifoldEngine::new(vc_manifold::ManifoldConfig::default());
+
+    let single = eng
+        .execute(
+            "manifold_superopt",
+            json!({
+                "ir_tokens": "arg0 0 + ret",
+                "num_params": 1,
+                "freeze_firewall": true
+            }),
+        )
+        .expect("single-export nanolize firewall");
+    assert_eq!(single.structured["ok"], true);
+    assert_eq!(single.structured["changed"], true);
+    let fw = &single.structured["firewall"];
+    assert_eq!(fw["passed"], true);
+    assert_eq!(fw["probes_run"], 16);
+    assert_eq!(fw["probes_agreed"], 16);
+    assert!(
+        fw["opt_fuel_total"].as_u64().unwrap_or(u64::MAX)
+            <= fw["orig_fuel_total"].as_u64().unwrap_or(0)
+    );
+
+    let tmp = std::env::temp_dir().join(format!("vc-nanolize-cert-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp).expect("create tmp dir");
+    let wasm_path = tmp.join("mod.wasm");
+    let emit = eng
+        .execute(
+            "manifold_superopt",
+            json!({
+                "ir_tokens": "arg0 0 + ret",
+                "num_params": 1,
+                "output_wasm": wasm_path.to_str().unwrap()
+            }),
+        )
+        .expect("emit wasm");
+    assert_eq!(emit.structured["ok"], true);
+
+    let cert = eng
+        .execute(
+            "manifold_superopt",
+            json!({
+                "wasm_path": wasm_path.to_str().unwrap(),
+                "all_exports": true,
+                "freeze_firewall": true
+            }),
+        )
+        .expect("multi-export certify with nanolize firewall");
+    assert_eq!(cert.structured["ok"], true);
+    let exp0 = &cert.structured["certify_summary"]["exports"][0];
+    assert_eq!(exp0["status"], "certified");
+    assert_eq!(exp0["firewall"]["passed"], true);
+    assert_eq!(exp0["firewall"]["probes_agreed"], 16);
+
     let _ = std::fs::remove_dir_all(&tmp);
 }

@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, cast
 
 DEFAULT_RELEASE_BASE_URL = "https://github.com/Alphabetsoup16/VectorComplier/releases"
-SDK_VERSION = "1.3.0"
+SDK_VERSION = "1.5.0"
 
 
 class ManifoldError(RuntimeError):
@@ -48,15 +48,15 @@ def ensure_manifold_binary(
         if env_bin and Path(env_bin).is_file():
             return Path(env_bin)
 
-        local_bin = Path.home() / ".local" / "bin" / "manifold"
-        if local_bin.is_file():
-            return local_bin
-
         repo = Path(__file__).resolve().parents[3]
         for profile in ("release", "debug"):
             cand = repo / "target" / profile / "manifold"
             if cand.is_file():
                 return cand
+
+        local_bin = Path.home() / ".local" / "bin" / "manifold"
+        if local_bin.is_file():
+            return local_bin
 
         which_bin = shutil.which("manifold")
         if which_bin:
@@ -126,16 +126,16 @@ def find_manifold_binary(explicit: str | Path | None = None) -> list[str]:
     if env_bin:
         return [env_bin]
 
-    local_bin = Path.home() / ".local" / "bin" / "manifold"
-    if local_bin.is_file():
-        return [str(local_bin)]
-
     # Check repo target directories relative to sdk/python/vectorcompiler/client.py
     repo = Path(__file__).resolve().parents[3]
     for profile in ("release", "debug"):
         cand = repo / "target" / profile / "manifold"
         if cand.is_file():
             return [str(cand)]
+
+    local_bin = Path.home() / ".local" / "bin" / "manifold"
+    if local_bin.is_file():
+        return [str(local_bin)]
 
     which_bin = shutil.which("manifold")
     if which_bin:
@@ -313,6 +313,10 @@ class ManifoldClient:
         prompt: str | None = None,
         hidden_state: list[float] | None = None,
         adapter_weights: str | Path | None = None,
+        wss_scale: float | None = None,
+        root_lts_budget: int | None = None,
+        intact_jump: bool | None = None,
+        budget_ms: int | None = None,
         **extra: Any,
     ) -> dict[str, Any]:
         args: dict[str, Any] = {
@@ -364,6 +368,14 @@ class ManifoldClient:
             args["hidden_state"] = hidden_state
         if adapter_weights is not None:
             args["adapter_weights"] = str(adapter_weights)
+        if wss_scale is not None:
+            args["wss_scale"] = wss_scale
+        if root_lts_budget is not None:
+            args["root_lts_budget"] = root_lts_budget
+        if intact_jump is not None:
+            args["intact_jump"] = intact_jump
+        if budget_ms is not None:
+            args["budget_ms"] = budget_ms
         return self.call_tool("manifold_synth", args)
 
     def verify(
@@ -539,6 +551,7 @@ class ManifoldClient:
         solver: str = "auto",
         link_builtin: bool = False,
         compact: bool = False,
+        freeze_firewall: bool | None = None,
         **extra: Any,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -548,6 +561,8 @@ class ManifoldClient:
             "compact": compact,
             **extra,
         }
+        if freeze_firewall is not None:
+            payload["freeze_firewall"] = freeze_firewall
         if ir is not None:
             payload["ir"] = ir
         if ir_tokens is not None:
@@ -576,6 +591,7 @@ class ManifoldClient:
         solver: str = "auto",
         fuel: int = 100_000,
         compact: bool = True,
+        freeze_firewall: bool | None = None,
     ) -> dict[str, Any]:
         """Lift, superoptimize, and formally certify `.wasm` exports via `manifold_superopt`."""
         extra: dict[str, Any] = {
@@ -583,6 +599,8 @@ class ManifoldClient:
             "fuel": fuel,
             "receipts": receipts,
         }
+        if freeze_firewall is not None:
+            extra["freeze_firewall"] = freeze_firewall
         if exports is not None:
             extra["exports"] = list(exports)
         if out_dir is not None:

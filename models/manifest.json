@@ -9,6 +9,13 @@
       "role": "default"
     },
     {
+      "path": "models/intact_jump_v1.safetensors",
+      "sha256": "9804177a82acf9007f6e04e7da696bc2d2b932433eb610ff4bf0a439f7606261",
+      "bytes": 819208,
+      "arch": "intact_jump_v1",
+      "role": "default"
+    },
+    {
       "path": "models/latent_flow_v1.safetensors",
       "sha256": "fc88c03d657d964a408dd7d0c8b918cdfe4049f75aaacf45694175e134ff4a71",
       "bytes": 1801180,
@@ -17,8 +24,8 @@
     },
     {
       "path": "models/nl_latent_bridge_v1.safetensors",
-      "sha256": "59540cb517e31f76aa5fde051e086528d0c80fcb37c8d1e7d046e751372727bb",
-      "bytes": 2495952,
+      "sha256": "f1005c4c0080e0ea1f21ed44f9ee0ef251e317a9f43e06ea95db4d4916a67271",
+      "bytes": 2901760,
       "arch": "nl_latent_bridge_v1",
       "role": "default"
     },

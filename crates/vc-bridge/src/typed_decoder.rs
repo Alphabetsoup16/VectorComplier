@@ -12,7 +12,8 @@ use crate::decoder::EMBEDDING_DIM;
 use crate::prng::SplitMix64;
 use crate::safetensors::SafeTensors;
 use crate::transformer::{
-    transformer_step_logits_into, FlatKvCache, LayerNorm, Linear, StepScratch, TransformerBlock,
+    transformer_step_logits_with_norms_into, FlatKvCache, LayerNorm, Linear, StepScratch,
+    TransformerBlock, TransformerNormOverrides,
 };
 
 const EXPECTED_ARCH_V1: &str = "typed_program_transformer_v1";
@@ -185,17 +186,30 @@ impl TypedTransformerConfig {
 /// Pure-Rust latent-conditioned typed-Wasm causal Transformer backed by `.safetensors`.
 #[derive(Clone, Debug)]
 pub struct TypedLatentDecoder {
-    cfg: TypedTransformerConfig,
-    z_proj: Linear,
-    part_proj: Option<Linear>,
-    part_ln: Option<LayerNorm>,
-    sig_emb: Vec<f32>,
-    z_ln: LayerNorm,
-    tok_emb: Vec<f32>,
-    pos_emb: Vec<f32>,
-    blocks: Vec<TransformerBlock>,
-    ln_f: LayerNorm,
-    lm_head: Linear,
+    pub(crate) cfg: TypedTransformerConfig,
+    pub(crate) z_proj: Linear,
+    pub(crate) part_proj: Option<Linear>,
+    pub(crate) part_ln: Option<LayerNorm>,
+    pub(crate) sig_emb: Vec<f32>,
+    pub(crate) z_ln: LayerNorm,
+    pub(crate) tok_emb: Vec<f32>,
+    pub(crate) pos_emb: Vec<f32>,
+    pub(crate) blocks: Vec<TransformerBlock>,
+    pub(crate) ln_f: LayerNorm,
+    pub(crate) lm_head: Linear,
+}
+
+pub(crate) fn map_local_by_canon(
+    mask_state: &TypedStackMaskState,
+) -> [Option<usize>; TYPED_VOCAB_SIZE] {
+    let mut local_by_canon = [None; TYPED_VOCAB_SIZE];
+    for (local_id, tok) in mask_state.vocab().iter().enumerate() {
+        let name = tok.name();
+        if let Some(canon_id) = typed_token_id_by_name(&name) {
+            local_by_canon[canon_id] = Some(local_id);
+        }
+    }
+    local_by_canon
 }
 
 impl TypedLatentDecoder {
@@ -268,22 +282,38 @@ impl TypedLatentDecoder {
         &table[idx * d..(idx + 1) * d]
     }
 
-    fn fill_z_prefix(&self, z: &[f32], sig_id: usize, scratch: &mut StepScratch) {
+    fn fill_z_prefix_with_norms(
+        &self,
+        z: &[f32],
+        sig_id: usize,
+        scratch: &mut StepScratch,
+        norm_overrides: Option<&TransformerNormOverrides>,
+    ) {
         self.z_proj.forward_into(z, &mut scratch.proj);
         let se = self.row(&self.sig_emb, sig_id);
         for (h, &s) in scratch.proj.iter_mut().zip(se.iter()) {
             *h += s;
         }
-        self.z_ln.forward_into(&scratch.proj, &mut scratch.x);
+        let z_ln = norm_overrides.map_or(&self.z_ln, |o| &o.z_ln);
+        z_ln.forward_into(&scratch.proj, &mut scratch.x);
         let pos0 = self.row(&self.pos_emb, 0);
         for (dst, &pe) in scratch.x.iter_mut().zip(pos0.iter()) {
             *dst += pe;
         }
     }
 
-    fn fill_part_prefix(&self, part: &[f32], pos: usize, scratch: &mut StepScratch) -> Result<()> {
+    fn fill_part_prefix_with_norms(
+        &self,
+        part: &[f32],
+        pos: usize,
+        scratch: &mut StepScratch,
+        norm_overrides: Option<&TransformerNormOverrides>,
+    ) -> Result<()> {
         let proj = self.part_proj.as_ref().context("missing part_proj")?;
-        let ln = self.part_ln.as_ref().context("missing part_ln")?;
+        let ln = norm_overrides
+            .and_then(|o| o.part_ln.as_ref())
+            .or(self.part_ln.as_ref())
+            .context("missing part_ln")?;
         ensure!(
             part.len() == self.cfg.z_dim,
             "part len ({}) != z_dim ({})",
@@ -299,7 +329,7 @@ impl TypedLatentDecoder {
         Ok(())
     }
 
-    fn prime_prefix_into_kv(
+    pub(crate) fn prime_prefix_into_kv(
         &self,
         z: &[f32],
         parts: &[&[f32]],
@@ -307,8 +337,20 @@ impl TypedLatentDecoder {
         scratch: &mut StepScratch,
         kv: &mut FlatKvCache,
     ) -> Result<()> {
-        self.fill_z_prefix(z, sig_id, scratch);
-        transformer_step_logits_into(
+        self.prime_prefix_into_kv_with_norms(z, parts, sig_id, scratch, kv, None)
+    }
+
+    pub(crate) fn prime_prefix_into_kv_with_norms(
+        &self,
+        z: &[f32],
+        parts: &[&[f32]],
+        sig_id: usize,
+        scratch: &mut StepScratch,
+        kv: &mut FlatKvCache,
+        norm_overrides: Option<&TransformerNormOverrides>,
+    ) -> Result<()> {
+        self.fill_z_prefix_with_norms(z, sig_id, scratch, norm_overrides);
+        transformer_step_logits_with_norms_into(
             &self.blocks,
             &self.ln_f,
             &self.lm_head,
@@ -316,12 +358,13 @@ impl TypedLatentDecoder {
             self.cfg.n_heads,
             scratch,
             kv,
+            norm_overrides,
         );
         if self.has_part_prefix() {
             let p_count = parts.len().min(self.cfg.max_part_tokens);
             for (idx, part) in parts.iter().take(p_count).enumerate() {
-                self.fill_part_prefix(part, 1 + idx, scratch)?;
-                transformer_step_logits_into(
+                self.fill_part_prefix_with_norms(part, 1 + idx, scratch, norm_overrides)?;
+                transformer_step_logits_with_norms_into(
                     &self.blocks,
                     &self.ln_f,
                     &self.lm_head,
@@ -329,13 +372,14 @@ impl TypedLatentDecoder {
                     self.cfg.n_heads,
                     scratch,
                     kv,
+                    norm_overrides,
                 );
             }
         }
         Ok(())
     }
 
-    fn fill_tok_emb(&self, tok_id: usize, pos: usize, x: &mut [f32]) {
+    pub(crate) fn fill_tok_emb(&self, tok_id: usize, pos: usize, x: &mut [f32]) {
         let te = self.row(&self.tok_emb, tok_id);
         let pe = self.row(&self.pos_emb, pos);
         for ((dst, &t), &p) in x.iter_mut().zip(te.iter()).zip(pe.iter()) {
@@ -343,7 +387,7 @@ impl TypedLatentDecoder {
         }
     }
 
-    fn check_inputs(&self, z: &[f32], sig_id: usize) -> Result<()> {
+    pub(crate) fn check_inputs(&self, z: &[f32], sig_id: usize) -> Result<()> {
         ensure!(
             z.len() == self.cfg.z_dim,
             "expected z.len() == {}, got {}",
@@ -362,7 +406,7 @@ impl TypedLatentDecoder {
         Ok(())
     }
 
-    fn masked_log_prob(
+    pub(crate) fn masked_log_prob(
         logits: &[f32],
         local_by_canon: &[Option<usize>; TYPED_VOCAB_SIZE],
         local_mask: &[bool],
@@ -416,7 +460,7 @@ impl TypedLatentDecoder {
         self.prime_prefix_into_kv(z, parts, sig_id, &mut scratch, &mut kv)?;
         let pos0 = 1 + self.cfg.max_part_tokens;
         self.fill_tok_emb(TYPED_BOS_ID, pos0, &mut scratch.x);
-        transformer_step_logits_into(
+        transformer_step_logits_with_norms_into(
             &self.blocks,
             &self.ln_f,
             &self.lm_head,
@@ -424,8 +468,105 @@ impl TypedLatentDecoder {
             self.cfg.n_heads,
             &mut scratch,
             &mut kv,
+            None,
         );
         Ok(scratch.logits)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn decode_single_trajectory(
+        &self,
+        z: &[f32],
+        parts: &[&[f32]],
+        sig_id: usize,
+        template_state: &TypedStackMaskState,
+        local_by_canon: &[Option<usize>; TYPED_VOCAB_SIZE],
+        export_name: &str,
+        norm_overrides: Option<&TransformerNormOverrides>,
+        token_temp: f32,
+        mut rng: Option<&mut SplitMix64>,
+    ) -> Result<(Vec<usize>, Module, f32)> {
+        let mut mask_state = template_state.clone();
+        let p_count = if self.has_part_prefix() {
+            parts.len().min(self.cfg.max_part_tokens)
+        } else {
+            0
+        };
+        let max_steps = self.cfg.max_seq_len + 1 + p_count;
+        let mut scratch = StepScratch::new_with_dims(
+            self.cfg.d_model,
+            self.cfg.d_ff,
+            self.cfg.vocab_size,
+            max_steps,
+        );
+        let mut kv = FlatKvCache::new(self.cfg.n_layers, max_steps, self.cfg.d_model);
+        self.prime_prefix_into_kv_with_norms(
+            z,
+            parts,
+            sig_id,
+            &mut scratch,
+            &mut kv,
+            norm_overrides,
+        )?;
+
+        let pos_base = 1 + self.cfg.max_part_tokens;
+        let mut prev_canon = TYPED_BOS_ID;
+        let mut canon_tokens = Vec::with_capacity(self.cfg.max_seq_len);
+        let mut logp_sum = 0.0f32;
+
+        for step in 0..self.cfg.max_seq_len {
+            let pos = pos_base + step;
+            self.fill_tok_emb(prev_canon, pos, &mut scratch.x);
+            transformer_step_logits_with_norms_into(
+                &self.blocks,
+                &self.ln_f,
+                &self.lm_head,
+                self.cfg.d_model,
+                self.cfg.n_heads,
+                &mut scratch,
+                &mut kv,
+                norm_overrides,
+            );
+
+            let local_mask = mask_state.valid_mask();
+            let mut best: Option<(usize, usize, f32)> = None;
+            for (canon_id, local_opt) in local_by_canon.iter().enumerate() {
+                let Some(local_id) = *local_opt else {
+                    continue;
+                };
+                if !local_mask.get(local_id).copied().unwrap_or(false) {
+                    continue;
+                }
+                let score = if token_temp > 0.0 {
+                    if let Some(r) = rng.as_deref_mut() {
+                        let u = r.next_unit_f32().clamp(1e-6, 1.0 - 1e-6);
+                        let gumbel = -(-u.ln()).ln();
+                        scratch.logits[canon_id] + token_temp * gumbel
+                    } else {
+                        scratch.logits[canon_id]
+                    }
+                } else {
+                    scratch.logits[canon_id]
+                };
+                if best.is_none_or(|(_, _, bs)| score > bs) {
+                    best = Some((canon_id, local_id, score));
+                }
+            }
+            let Some((chosen_canon, chosen_local, _)) = best else {
+                bail!("TypedStackMaskState produced no representable valid token at step {step}");
+            };
+            logp_sum +=
+                Self::masked_log_prob(&scratch.logits, local_by_canon, &local_mask, chosen_canon);
+            canon_tokens.push(chosen_canon);
+            let done = mask_state.step(chosen_local)?;
+            if done {
+                let module = mask_state.into_module(export_name)?;
+                let avg_logp = logp_sum / (canon_tokens.len().max(1) as f32);
+                return Ok((canon_tokens, module, avg_logp));
+            }
+            prev_canon = chosen_canon;
+        }
+        bail!("typed token sequence did not terminate with `return` within max_seq_len")
     }
 
     /// Greedily decode `(z, sig_id)` under `TypedStackMaskState`.
@@ -452,78 +593,19 @@ impl TypedLatentDecoder {
     ) -> Result<(Vec<usize>, Module, f32)> {
         self.check_inputs(z, sig_id)?;
         typed_cfg.max_tokens = typed_cfg.max_tokens.min(self.cfg.max_seq_len);
-        let mut mask_state = TypedStackMaskState::new(typed_cfg)?;
-
-        let mut local_by_canon: [Option<usize>; TYPED_VOCAB_SIZE] = [None; TYPED_VOCAB_SIZE];
-        for (local_id, tok) in mask_state.vocab().iter().enumerate() {
-            let name = tok.name();
-            if let Some(canon_id) = typed_token_id_by_name(&name) {
-                local_by_canon[canon_id] = Some(local_id);
-            }
-        }
-
-        let p_count = if self.has_part_prefix() {
-            parts.len().min(self.cfg.max_part_tokens)
-        } else {
-            0
-        };
-        let max_steps = self.cfg.max_seq_len + 1 + p_count;
-        let mut scratch = StepScratch::new_with_dims(
-            self.cfg.d_model,
-            self.cfg.d_ff,
-            self.cfg.vocab_size,
-            max_steps,
-        );
-        let mut kv = FlatKvCache::new(self.cfg.n_layers, max_steps, self.cfg.d_model);
-        self.prime_prefix_into_kv(z, parts, sig_id, &mut scratch, &mut kv)?;
-
-        let pos_base = 1 + self.cfg.max_part_tokens;
-        let mut prev_canon = TYPED_BOS_ID;
-        let mut canon_tokens = Vec::with_capacity(self.cfg.max_seq_len);
-        let mut logp_sum = 0.0f32;
-
-        for step in 0..self.cfg.max_seq_len {
-            let pos = pos_base + step;
-            self.fill_tok_emb(prev_canon, pos, &mut scratch.x);
-            transformer_step_logits_into(
-                &self.blocks,
-                &self.ln_f,
-                &self.lm_head,
-                self.cfg.d_model,
-                self.cfg.n_heads,
-                &mut scratch,
-                &mut kv,
-            );
-
-            let local_mask = mask_state.valid_mask();
-            let mut best: Option<(usize, usize, f32)> = None;
-            for (canon_id, local_opt) in local_by_canon.iter().enumerate() {
-                let Some(local_id) = *local_opt else {
-                    continue;
-                };
-                if !local_mask.get(local_id).copied().unwrap_or(false) {
-                    continue;
-                }
-                let score = scratch.logits[canon_id];
-                if best.is_none_or(|(_, _, bs)| score > bs) {
-                    best = Some((canon_id, local_id, score));
-                }
-            }
-            let Some((chosen_canon, chosen_local, _)) = best else {
-                bail!("TypedStackMaskState produced no representable valid token at step {step}");
-            };
-            logp_sum +=
-                Self::masked_log_prob(&scratch.logits, &local_by_canon, &local_mask, chosen_canon);
-            canon_tokens.push(chosen_canon);
-            let done = mask_state.step(chosen_local)?;
-            if done {
-                let module = mask_state.into_module(export_name)?;
-                let avg_logp = logp_sum / (canon_tokens.len().max(1) as f32);
-                return Ok((canon_tokens, module, avg_logp));
-            }
-            prev_canon = chosen_canon;
-        }
-        bail!("typed token sequence did not terminate with `return` within max_seq_len")
+        let mask_state = TypedStackMaskState::new(typed_cfg)?;
+        let local_by_canon = map_local_by_canon(&mask_state);
+        self.decode_single_trajectory(
+            z,
+            parts,
+            sig_id,
+            &mask_state,
+            &local_by_canon,
+            export_name,
+            None,
+            0.0,
+            None,
+        )
     }
 
     /// Sample up to `n_particles` diverse typed token sequences via temperature Gumbel noise.
@@ -571,13 +653,7 @@ impl TypedLatentDecoder {
         }
 
         let template_state = TypedStackMaskState::new(typed_cfg)?;
-        let mut local_by_canon: [Option<usize>; TYPED_VOCAB_SIZE] = [None; TYPED_VOCAB_SIZE];
-        for (local_id, tok) in template_state.vocab().iter().enumerate() {
-            let name = tok.name();
-            if let Some(canon_id) = typed_token_id_by_name(&name) {
-                local_by_canon[canon_id] = Some(local_id);
-            }
-        }
+        let local_by_canon = map_local_by_canon(&template_state);
 
         let p_count = if self.has_part_prefix() {
             parts.len().min(self.cfg.max_part_tokens)
@@ -605,7 +681,7 @@ impl TypedLatentDecoder {
             for step in 0..self.cfg.max_seq_len {
                 let pos = pos_base + step;
                 self.fill_tok_emb(prev_canon, pos, &mut scratch.x);
-                transformer_step_logits_into(
+                transformer_step_logits_with_norms_into(
                     &self.blocks,
                     &self.ln_f,
                     &self.lm_head,
@@ -613,6 +689,7 @@ impl TypedLatentDecoder {
                     self.cfg.n_heads,
                     &mut scratch,
                     &mut kv,
+                    None,
                 );
                 let local_mask = st.valid_mask();
                 let mut best: Option<(usize, usize, f32)> = None;
@@ -652,6 +729,117 @@ impl TypedLatentDecoder {
                     }
                     Ok(false) => prev_canon = chosen_canon,
                     Err(_) => break,
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Parameter-efficient Norm-Layer Weight-Space Sampling (`arXiv:2612.27227`) for typed Wasm.
+    ///
+    /// Draws `n_samples` lightweight RMS-scaled perturbations of only normalization layers (`z_ln`,
+    /// optional `part_ln`, block `ln1`/`ln2`, and `ln_f`) and runs deterministic greedy top-1
+    /// (or hybrid `token_temp > 0.0`) trajectories under [`TypedStackMaskState`]. Always includes
+    /// the unperturbed greedy trajectory first and preserves deterministic index ordering across threads.
+    #[allow(clippy::too_many_arguments)]
+    pub fn decode_typed_module_wss_with_parts_scored(
+        &self,
+        z: &[f32],
+        parts: &[&[f32]],
+        sig_id: usize,
+        mut typed_cfg: TypedValConfig,
+        export_name: &str,
+        n_samples: usize,
+        wss_scale: f32,
+        token_temp: f32,
+        seed: u64,
+    ) -> Result<Vec<(Vec<usize>, Module, f32)>> {
+        type ScoredCand = (Vec<usize>, Module, f32);
+
+        self.check_inputs(z, sig_id)?;
+        typed_cfg.max_tokens = typed_cfg.max_tokens.min(self.cfg.max_seq_len);
+        let template_state = TypedStackMaskState::new(typed_cfg)?;
+        let local_by_canon = map_local_by_canon(&template_state);
+
+        let mut out: Vec<ScoredCand> = Vec::new();
+        if let Ok(greedy) = self.decode_single_trajectory(
+            z,
+            parts,
+            sig_id,
+            &template_state,
+            &local_by_canon,
+            export_name,
+            None,
+            0.0,
+            None,
+        ) {
+            out.push(greedy);
+        }
+
+        if n_samples == 0 || (wss_scale <= 0.0 && token_temp <= 0.0) {
+            return Ok(out);
+        }
+
+        let threads = std::thread::available_parallelism()
+            .map_or(1, usize::from)
+            .clamp(1, 8)
+            .min(n_samples);
+        let chunk_size = n_samples.div_ceil(threads);
+        let indices: Vec<usize> = (0..n_samples).collect();
+
+        let batch_results: Vec<Vec<Option<ScoredCand>>> = std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(threads);
+            for chunk in indices.chunks(chunk_size) {
+                let st_ref = &template_state;
+                let loc_ref = &local_by_canon;
+                handles.push(scope.spawn(move || {
+                    let mut local = Vec::with_capacity(chunk.len());
+                    for &idx in chunk {
+                        let sample_seed =
+                            seed.wrapping_add((idx as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+                        let mut rng = SplitMix64::from_seed(sample_seed, 0x5753_535F_5459_5045);
+                        let overrides = if wss_scale > 0.0 {
+                            Some(TransformerNormOverrides::sample(
+                                &self.z_ln,
+                                self.part_ln.as_ref(),
+                                &self.blocks,
+                                &self.ln_f,
+                                wss_scale,
+                                &mut rng,
+                            ))
+                        } else {
+                            None
+                        };
+                        let mut tok_rng = if token_temp > 0.0 {
+                            Some(SplitMix64::from_seed(sample_seed, 0x71DE_5EED_CAFE_BABE))
+                        } else {
+                            None
+                        };
+                        let item = self
+                            .decode_single_trajectory(
+                                z,
+                                parts,
+                                sig_id,
+                                st_ref,
+                                loc_ref,
+                                export_name,
+                                overrides.as_ref(),
+                                token_temp,
+                                tok_rng.as_mut(),
+                            )
+                            .ok();
+                        local.push(item);
+                    }
+                    local
+                }));
+            }
+            handles.into_iter().filter_map(|h| h.join().ok()).collect()
+        });
+
+        for batch in batch_results {
+            for item in batch.into_iter().flatten() {
+                if !out.iter().any(|(t, _, _)| t == &item.0) {
+                    out.push(item);
                 }
             }
         }
@@ -979,5 +1167,72 @@ mod tests {
             .unwrap();
         assert_eq!(c1, c2);
         assert_ne!(c1.len(), 0);
+    }
+
+    #[test]
+    fn wss_typed_decoder_zero_scale_matches_greedy_and_is_valid_diverse_deterministic() {
+        let model_path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../models/typed_decoder_v2.safetensors");
+        let dec = TypedLatentDecoder::from_file(&model_path).unwrap();
+        let z = vec![0.15f32; EMBEDDING_DIM];
+        let cfg = TypedValConfig {
+            params: vec![ValType::I64, ValType::I64],
+            result: ValType::I64,
+            locals: vec![],
+            memory_pages: None,
+            imports: vec![],
+            helpers: vec![],
+            max_tokens: 32,
+            max_control_depth: 2,
+        };
+
+        let greedy = dec
+            .decode_typed_module_with_parts(&z, &[], 1, cfg.clone(), "run")
+            .unwrap();
+        let wss0 = dec
+            .decode_typed_module_wss_with_parts_scored(
+                &z,
+                &[],
+                1,
+                cfg.clone(),
+                "run",
+                4,
+                0.0,
+                0.0,
+                99,
+            )
+            .unwrap();
+        assert_eq!(wss0.len(), 1);
+        assert_eq!(wss0[0].0, greedy.0);
+        assert_eq!(wss0[0].1, greedy.1);
+
+        let a = dec
+            .decode_typed_module_wss_with_parts_scored(
+                &z,
+                &[],
+                1,
+                cfg.clone(),
+                "run",
+                16,
+                0.10,
+                0.0,
+                99,
+            )
+            .unwrap();
+        let b = dec
+            .decode_typed_module_wss_with_parts_scored(&z, &[], 1, cfg, "run", 16, 0.10, 0.0, 99)
+            .unwrap();
+        assert_eq!(a, b, "parallel WSS must be strictly deterministic");
+        assert!(
+            a.len() > 1,
+            "WSS at scale=0.10 must yield >1 distinct candidate"
+        );
+        for (toks, module, avg_lp) in &a {
+            assert_ne!(toks.len(), 0);
+            assert!(avg_lp.is_finite() && *avg_lp <= 0.0);
+            vc_ir::validate_module(module).expect("WSS module validates");
+            let wasm = vc_lower_wasm::lower_module(module).expect("WSS module lowers to Wasm");
+            assert_ne!(wasm.len(), 0);
+        }
     }
 }

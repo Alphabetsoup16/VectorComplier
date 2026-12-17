@@ -19,6 +19,7 @@ proptest = { workspace = true }
 serde = { workspace = true }
 sha2 = { workspace = true }
 vc-lower-wasm = { path = "../vc-lower-wasm" }
+vc-smt = { path = "../vc-smt" }
 
 [lints]
 workspace = true

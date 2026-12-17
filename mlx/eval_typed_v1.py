@@ -395,6 +395,9 @@ def _run_rust_suite_mode(
     workers: int,
     verify_formal: bool,
     seed: int = 42,
+    wss_scale: float | None = None,
+    root_lts_budget: int | None = None,
+    intact_jump: bool | None = None,
 ) -> dict[str, Any]:
     client_pool: queue.Queue[ManifoldClient] = queue.Queue()
     clients: list[ManifoldClient] = []
@@ -422,6 +425,9 @@ def _run_rust_suite_mode(
                 pop_size=pop_size,
                 max_iters=max_iters,
                 seed=seed,
+                wss_scale=wss_scale,
+                root_lts_budget=root_lts_budget,
+                intact_jump=intact_jump,
             )
             elapsed_ms = (time.perf_counter() - t_start) * 1000.0
             mod = res.get("module")
@@ -471,7 +477,18 @@ def _run_rust_suite_mode(
 
     n = max(len(outcomes), 1)
     solved = sum(1 for o in outcomes if o["solved"])
-    neural_solved = sum(1 for o in outcomes if o["solved"] and o["link_strategy"] == "typed_wasm")
+    neural_solved = sum(
+        1
+        for o in outcomes
+        if o["solved"]
+        and o["link_strategy"] in ("typed_wasm", "typed_root_lts", "typed_intact_jump")
+    )
+    root_lts_solved = sum(
+        1 for o in outcomes if o["solved"] and o["link_strategy"] == "typed_root_lts"
+    )
+    intact_jump_solved = sum(
+        1 for o in outcomes if o["solved"] and o["link_strategy"] == "typed_intact_jump"
+    )
     tier0_solved = sum(1 for o in outcomes if o["solved"] and o["link_strategy"] == "typed_tier0")
     const_opt_solved = sum(
         1 for o in outcomes if o["solved"] and o["link_strategy"] == "typed_const_opt"
@@ -500,6 +517,8 @@ def _run_rust_suite_mode(
         "solved": solved,
         "solve_rate": round(solved / n, 4),
         "neural_only_solve_rate": round(neural_solved / n, 4),
+        "root_lts_count": root_lts_solved,
+        "intact_jump_count": intact_jump_solved,
         "tier0_count": tier0_solved,
         "const_opt_count": const_opt_solved,
         "repair_count": repair_solved,

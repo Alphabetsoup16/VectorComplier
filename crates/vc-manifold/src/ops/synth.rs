@@ -1,13 +1,15 @@
 //! Pure-Rust latent CEM + SMC program synthesis engine shared by `manifold` and `vectorc synth`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
+use std::time::Instant;
 
 use serde_json::{json, Value};
 use vc_bridge::{
-    typed_sig_id, LatentProjector, ProjectedLatent, PromptLatentBridge, SafetensorsLatentDecoder,
-    SplitMix64, TypedIoCase, TypedScalar, TypedSpecEncoder, EMBEDDING_DIM,
+    search_typed_root_lts, typed_sig_id, IntactJumpOperator, LatentProjector, ProjectedLatent,
+    PromptLatentBridge, RootLtsConfig, SafetensorsLatentDecoder, SplitMix64, TypedIoCase,
+    TypedLatentDecoder, TypedScalar, TypedSpecEncoder, EMBEDDING_DIM,
 };
 use vc_ir::decompile::decompile_module;
 use vc_ir::eval_tokens_i32_fast;
@@ -272,6 +274,7 @@ impl ManifoldEngine {
         &self,
         args: &serde_json::Map<String, Value>,
     ) -> Result<OpOutcome, OpError> {
+        let t0 = Instant::now();
         if args.contains_key("typed_cases") {
             return self.op_synth_typed(args);
         }
@@ -292,6 +295,7 @@ impl ManifoldEngine {
             && !args.contains_key("patch")
         {
             let scalar_cases = parse_synth_cases(args)?;
+            validate_no_contradictory_i32_cases(&scalar_cases)?;
             let mut synthetic_args = args.clone();
             let tc_val: Vec<Value> = scalar_cases
                 .iter()
@@ -306,6 +310,9 @@ impl ManifoldEngine {
             return self.op_synth_typed(&synthetic_args);
         }
         let mut cases = parse_synth_cases(args)?;
+        validate_no_contradictory_i32_cases(&cases)?;
+        let budget_ms = parse_budget_ms(args)?;
+        let mut phase_stop = "cem";
         let num_params = cases[0].args.len();
         let ref_mod = match (
             args.get("ref_ir"),
@@ -631,6 +638,10 @@ impl ManifoldEngine {
                     }
                 }
                 if !solved_cases {
+                    if budget_exhausted_now(&t0, budget_ms) {
+                        phase_stop = "budget_exhausted";
+                        break;
+                    }
                     let cem_out = cem_search_with_parts(
                         decoder,
                         &part_slices,
@@ -666,6 +677,7 @@ impl ManifoldEngine {
                         final_module = Some(canon);
                         solved_cases = true;
                         link_strategy = None;
+                        phase_stop = "cem";
                     } else {
                         let case_refs: Vec<(&[i32], i32)> = cases
                             .iter()
@@ -680,10 +692,16 @@ impl ManifoldEngine {
                             final_module = Some(flex);
                             solved_cases = true;
                             link_strategy = Some("const_opt".to_string());
+                            phase_stop = "const_opt";
                         } else {
                             final_module = Some(canon);
                             solved_cases = false;
                             link_strategy = None;
+                            phase_stop = if budget_exhausted_now(&t0, budget_ms) {
+                                "budget_exhausted"
+                            } else {
+                                "incomplete"
+                            };
                         }
                     }
                 }
@@ -754,12 +772,22 @@ impl ManifoldEngine {
 
         let all_ok = (passed == cases.len()) && formal_equiv.unwrap_or(true);
         if !all_ok {
+            let timed_out = budget_exhausted_now(&t0, budget_ms);
+            let budget_note = match budget_ms {
+                Some(ms) if timed_out => format!(" (budget_ms={ms} exhausted)"),
+                _ => String::new(),
+            };
+            let hint = if timed_out {
+                "Increase `budget_ms` or `pop_size`/`max_iters`."
+            } else {
+                "Try `link_builtin: true`, add 1-2 boundary I/O examples, or increase `pop_size`/`max_iters`. Note: `vc-ir` synthesis currently targets scalar `i32` functions."
+            };
             return Err(OpError::new(
                 format!(
-                    "synthesis failed to satisfy all constraints ({passed}/{} passed, formal_equiv={formal_equiv:?})",
+                    "synthesis failed to satisfy all constraints ({passed}/{} passed, formal_equiv={formal_equiv:?}){budget_note}",
                     cases.len()
                 ),
-                "Try `link_builtin: true`, add 1-2 boundary I/O examples, or increase `pop_size`/`max_iters`. Note: `vc-ir` synthesis currently targets scalar `i32` functions.",
+                hint,
             ));
         }
 
@@ -847,6 +875,21 @@ impl ManifoldEngine {
         } else {
             (Value::Null, Value::Null, Value::Null)
         };
+        if let Some(ref s) = link_strategy {
+            phase_stop = match s.as_str() {
+                "candidate_ir" => "candidate_ir",
+                "flow_value" => "flow_value",
+                "const_opt" => "const_opt",
+                _ => "linked",
+            };
+        }
+        let meter = build_meter_json(
+            budget_ms,
+            t0.elapsed().as_secs_f64() * 1000.0,
+            phase_stop,
+            total_evals,
+            false,
+        );
         let structured = json!({
             "ok": all_ok,
             "solved_cases": solved_cases,
@@ -865,6 +908,7 @@ impl ManifoldEngine {
             "z_init_norm": z_init_norm_val,
             "z_best": z_best_val,
             "z_delta_l2": z_delta_l2_val,
+            "meter": meter,
             "module": module_val,
         });
 
@@ -1034,6 +1078,8 @@ impl ManifoldEngine {
         &self,
         args: &serde_json::Map<String, Value>,
     ) -> Result<OpOutcome, OpError> {
+        let t0 = Instant::now();
+        let budget_ms = parse_budget_ms(args)?;
         let Some((proj, link_strategy)) = self.resolve_latent_prior(args)? else {
             return Err(OpError::new(
                 "missing synthesis specification",
@@ -1051,6 +1097,10 @@ impl ManifoldEngine {
             .get("memory_pages")
             .and_then(Value::as_u64)
             .map(|n| (n as u32).clamp(1, 4));
+        let wss_s = args
+            .get("wss_scale")
+            .and_then(Value::as_f64)
+            .map_or(0.15, |v| (v as f32).clamp(0.0, 0.5));
 
         let (def_params, def_res, def_locs, def_mem) = match proj.predicted_sig_id {
             1 => (
@@ -1101,7 +1151,7 @@ impl ManifoldEngine {
         };
         let part_refs: Vec<&[f32]> = proj.parts.iter().map(Vec::as_slice).collect();
         let export_name = "run";
-        let (_toks, mut greedy_mod, greedy_logp) = typed_dec
+        let (greedy_toks, mut greedy_mod, greedy_logp) = typed_dec
             .decode_typed_module_with_parts(
                 &proj.z_whole,
                 &part_refs,
@@ -1120,25 +1170,70 @@ impl ManifoldEngine {
                 greedy_mod = rep.module;
             }
         }
+        let mut seen_toks: HashSet<Vec<usize>> = HashSet::new();
+        seen_toks.insert(greedy_toks);
+        let mut total_evals = 1usize;
         let mut pool = vec![(greedy_mod.clone(), greedy_logp + 0.1)];
-        if let Ok(samples) = typed_dec.decode_typed_module_candidates_with_parts_scored(
-            &proj.z_whole,
-            &part_refs,
-            sig_id,
-            typed_cfg,
-            export_name,
-            8,
-            0,
-        ) {
-            for (_toks, mut cand_m, avg_logp) in samples {
-                if memory_pages.is_none() && locals.is_empty() {
-                    if let Ok(rep) = canonicalize_module(&cand_m, EGraphConfig::default()) {
-                        cand_m = rep.module;
+        let mut hit_budget = budget_exhausted_now(&t0, budget_ms);
+        if wss_s > 0.0 && !hit_budget {
+            if let Ok(wss_samples) = typed_dec.decode_typed_module_wss_with_parts_scored(
+                &proj.z_whole,
+                &part_refs,
+                sig_id,
+                typed_cfg.clone(),
+                export_name,
+                8,
+                wss_s,
+                0.0,
+                0,
+            ) {
+                for (toks, mut cand_m, avg_logp) in wss_samples {
+                    if !seen_toks.insert(toks) {
+                        continue;
                     }
+                    total_evals += 1;
+                    if memory_pages.is_none() && locals.is_empty() {
+                        if let Ok(rep) = canonicalize_module(&cand_m, EGraphConfig::default()) {
+                            cand_m = rep.module;
+                        }
+                    }
+                    pool.push((cand_m, avg_logp));
                 }
-                pool.push((cand_m, avg_logp));
             }
         }
+        hit_budget = hit_budget || budget_exhausted_now(&t0, budget_ms);
+        let n_gumbel = if wss_s > 0.0 { 4 } else { 8 };
+        if !hit_budget {
+            if let Ok(samples) = typed_dec.decode_typed_module_candidates_with_parts_scored(
+                &proj.z_whole,
+                &part_refs,
+                sig_id,
+                typed_cfg,
+                export_name,
+                n_gumbel,
+                0,
+            ) {
+                for (toks, mut cand_m, avg_logp) in samples {
+                    if !seen_toks.insert(toks) {
+                        continue;
+                    }
+                    total_evals += 1;
+                    if memory_pages.is_none() && locals.is_empty() {
+                        if let Ok(rep) = canonicalize_module(&cand_m, EGraphConfig::default()) {
+                            cand_m = rep.module;
+                        }
+                    }
+                    pool.push((cand_m, avg_logp));
+                }
+            }
+        } else if wss_s > 0.0 {
+            hit_budget = true;
+        }
+        let phase_stop = if hit_budget {
+            "budget_exhausted"
+        } else {
+            link_strategy
+        };
         let module = Self::select_consensus_typed_winner(pool, &sig, memory_pages.is_some())
             .unwrap_or(greedy_mod);
         let wasm = lower_module(&module).map_err(|e| {
@@ -1229,6 +1324,13 @@ impl ManifoldEngine {
             summary.push_str(code);
         }
 
+        let meter = build_meter_json(
+            budget_ms,
+            t0.elapsed().as_secs_f64() * 1000.0,
+            phase_stop,
+            total_evals,
+            false,
+        );
         Ok(OpOutcome {
             summary,
             structured: json!({
@@ -1239,7 +1341,7 @@ impl ManifoldEngine {
                 "solver": Value::Null,
                 "cegis_rounds": 0,
                 "counterexamples": [],
-                "evaluations": 1,
+                "evaluations": total_evals,
                 "cases_passed": 0,
                 "cases_total": 0,
                 "wasm_bytes": wasm.len(),
@@ -1249,6 +1351,7 @@ impl ManifoldEngine {
                 "z_init_norm": z_norm,
                 "z_best": z_best,
                 "z_delta_l2": 0.0,
+                "meter": meter,
                 "module": module_val,
             }),
         })
@@ -1446,7 +1549,14 @@ impl ManifoldEngine {
     }
 
     fn op_synth_typed(&self, args: &serde_json::Map<String, Value>) -> Result<OpOutcome, OpError> {
+        let t0 = Instant::now();
+        let budget_ms = parse_budget_ms(args)?;
+        let use_intact_jump = args
+            .get("intact_jump")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
         let mut cases = parse_typed_synth_cases(args)?;
+        validate_no_contradictory_typed_cases(&cases)?;
         let param_types = parse_val_types_opt(args.get("param_types"))?
             .unwrap_or_else(|| cases[0].args.iter().map(|s| s.val_type()).collect());
         let result_type = match args.get("result_type").and_then(Value::as_str) {
@@ -1533,6 +1643,16 @@ impl ManifoldEngine {
             .unwrap_or(24)
             .clamp(0, 128) as usize;
         let seed = args.get("seed").and_then(Value::as_u64).unwrap_or(0);
+        let wss_s = args
+            .get("wss_scale")
+            .and_then(Value::as_f64)
+            .map_or(0.22, |v| (v as f32).clamp(0.0, 0.5));
+        let lts_budget = args
+            .get("root_lts_budget")
+            .and_then(Value::as_u64)
+            .map_or(if max_iters > 0 { 96 } else { 0 }, |v| {
+                (v as usize).clamp(0, 1024)
+            });
         let init_z_opt = parse_opt_init_z(args.get("init_z"))?;
         let base_sigma = args
             .get("sigma")
@@ -1568,6 +1688,8 @@ impl ManifoldEngine {
         let mut final_wasm: Vec<u8> = Vec::new();
         let mut final_passed = 0usize;
         let mut final_strategy = "typed_wasm".to_string();
+        let mut phase_stop = "typed_wasm";
+        let mut intact_jump_used = false;
         let mut formal_equiv: Option<bool> = None;
         let mut solver_used: Option<String> = None;
 
@@ -1668,8 +1790,8 @@ impl ManifoldEngine {
                             .then_with(|| b.0 .1.total_cmp(&a.0 .1))
                             .then_with(|| b.0 .2.cmp(&a.0 .2))
                     });
-                    if pool.len() > 4 {
-                        pool.truncate(4);
+                    if pool.len() > 12 {
+                        pool.truncate(12);
                     }
                 };
 
@@ -1680,6 +1802,7 @@ impl ManifoldEngine {
                 best_module = Some(cand.clone());
                 if sc.0 >= 1.0 {
                     link_strategy = "candidate_ir".to_string();
+                    phase_stop = "candidate_ir";
                 } else if let Some(repaired) =
                     repair_typed_candidate_structural(cand, &repair_cases)
                 {
@@ -1687,10 +1810,11 @@ impl ManifoldEngine {
                     best_score = (1.0, 0.0, r_cost);
                     best_module = Some(repaired);
                     link_strategy = "typed_repair".to_string();
+                    phase_stop = "typed_repair";
                 }
             }
 
-            if let Some((ref nlp, _)) = nl_prior {
+            if let Some((ref nlp, prior_src)) = nl_prior {
                 let nlp_parts: Vec<&[f32]> = nlp.parts.iter().map(Vec::as_slice).collect();
                 let mut passing_pool: Vec<(Module, f32, bool)> = Vec::new();
                 if memory_pages.is_none() {
@@ -1746,48 +1870,80 @@ impl ManifoldEngine {
                 } else {
                     Vec::new()
                 };
+                let remory_proj: Option<ProjectedLatent> = if prior_src == "nl_latent_bridge" {
+                    args.get("prompt").and_then(Value::as_str).and_then(|pr| {
+                        if let Some(p) = args.get("adapter_weights").and_then(Value::as_str) {
+                            PromptLatentBridge::from_file(Path::new(p))
+                                .ok()
+                                .and_then(|b| b.encode_prompt_with_context(pr, Some(&round_z)).ok())
+                        } else {
+                            self.load_nl_bridge()
+                                .and_then(|b| b.encode_prompt_with_context(pr, Some(&round_z)).ok())
+                        }
+                    })
+                } else {
+                    None
+                };
+                let mut hybrid_parts: Vec<Vec<f32>> = Vec::new();
+                if let Some(ref rem_p) = remory_proj {
+                    if round_parts.len() >= 2 && rem_p.parts.len() >= 2 {
+                        hybrid_parts.push(round_parts[0].clone());
+                        hybrid_parts.push(round_parts[1].clone());
+                        hybrid_parts.push(rem_p.parts[0].clone());
+                        hybrid_parts.push(rem_p.parts[1].clone());
+                    }
+                }
                 let blend_refs: Vec<&[f32]> = blend_parts.iter().map(Vec::as_slice).collect();
+                let hybrid_refs: Vec<&[f32]> = hybrid_parts.iter().map(Vec::as_slice).collect();
                 let n_p = smc_particles.max(16);
-                let sample_sources: [NlSampleSource<'_>; 3] = [
+                let mut sample_sources: Vec<NlSampleSource<'_>> = vec![
                     (&nlp.z_whole, &nlp_parts, 13_337, false),
                     (&blend_z, &blend_refs, 23_337, false),
                     (&round_z, &part_refs, 0, false),
                 ];
+                if !hybrid_refs.is_empty() {
+                    sample_sources.push((&blend_z, &hybrid_refs, 33_337, false));
+                }
                 for (src_z, src_parts, salt, from_nl) in sample_sources {
-                    if let Ok(cands) = typed_dec.decode_typed_module_candidates_with_parts_scored(
+                    if budget_exhausted_now(&t0, budget_ms) && !passing_pool.is_empty() {
+                        break;
+                    }
+                    let s_seed = seed
+                        .wrapping_add((round as u64 - 1).wrapping_mul(10_007))
+                        .wrapping_add(salt);
+                    let combined_cands = collect_additive_typed_candidates(
+                        typed_dec,
                         src_z,
                         src_parts,
                         sig_id,
-                        typed_cfg.clone(),
+                        &typed_cfg,
                         &export_name,
                         n_p,
-                        seed.wrapping_add((round as u64 - 1).wrapping_mul(10_007))
-                            .wrapping_add(salt),
-                    ) {
-                        for (_toks, mut mod_cand, avg_logp) in cands {
-                            total_evals += 1;
-                            let mut sc = score_typed_module(&mod_cand, &cases);
-                            if sc.0 >= 1.0 && memory_pages.is_none() && locals.is_empty() {
-                                if let Ok(rep) =
-                                    canonicalize_module(&mod_cand, EGraphConfig::default())
+                        wss_s,
+                        s_seed,
+                    );
+                    for (_toks, mut mod_cand, avg_logp) in combined_cands {
+                        total_evals += 1;
+                        let mut sc = score_typed_module(&mod_cand, &cases);
+                        if sc.0 >= 1.0 && memory_pages.is_none() && locals.is_empty() {
+                            if let Ok(rep) = canonicalize_module(&mod_cand, EGraphConfig::default())
+                            {
+                                if score_typed_module(&rep.module, &cases).0 >= 1.0
+                                    && instr_tree_node_count(&rep.module.func.body)
+                                        < instr_tree_node_count(&mod_cand.func.body)
                                 {
-                                    if score_typed_module(&rep.module, &cases).0 >= 1.0
-                                        && instr_tree_node_count(&rep.module.func.body)
-                                            < instr_tree_node_count(&mod_cand.func.body)
-                                    {
-                                        mod_cand = rep.module;
-                                    }
+                                    mod_cand = rep.module;
                                 }
                             }
-                            sc.2 = -(instr_tree_node_count(&mod_cand.func.body) as isize);
-                            if sc.0 >= 1.0 {
-                                passing_pool.push((mod_cand, avg_logp, from_nl));
-                            } else {
-                                record_near_miss(&mut near_misses, sc, &mod_cand);
-                                if sc > best_score {
-                                    best_score = sc;
-                                    best_module = Some(mod_cand);
-                                }
+                        }
+                        sc.2 = -(instr_tree_node_count(&mod_cand.func.body) as isize);
+                        if sc.0 >= 1.0 {
+                            passing_pool.push((mod_cand, avg_logp, from_nl));
+                        } else {
+                            record_near_miss(&mut near_misses, sc, &mod_cand);
+                            if sc > best_score {
+                                best_score = sc;
+                                best_module = Some(mod_cand);
                             }
                         }
                     }
@@ -1808,6 +1964,7 @@ impl ManifoldEngine {
                     );
                     best_module = Some(winner);
                     link_strategy = "nl_hybrid_fusion".to_string();
+                    phase_stop = "nl_hybrid_fusion";
                 }
             } else {
                 if best_score.0 < 1.0 && memory_pages.is_none() {
@@ -1818,22 +1975,28 @@ impl ManifoldEngine {
                         best_score = (1.0, 0.0, -(m.func.body.len() as isize));
                         best_module = Some(m);
                         link_strategy = "typed_tier0".to_string();
+                        phase_stop = "typed_tier0";
                     }
                 }
 
-                // Evaluate ALL SMC particles, apply consensus weighting + MDL on passing candidates.
-                if best_score.0 < 1.0 && smc_particles > 0 {
-                    if let Ok(cands) = typed_dec.decode_typed_module_candidates_with_parts_scored(
+                // Evaluate all Gumbel SMC particles plus additive Norm-Layer WSS draws (`arXiv:2612.27227` Sec 4.2).
+                if best_score.0 < 1.0 && smc_particles > 0 && !budget_exhausted_now(&t0, budget_ms)
+                {
+                    let s_seed = seed.wrapping_add((round as u64 - 1).wrapping_mul(10_007));
+                    let combined_cands = collect_additive_typed_candidates(
+                        typed_dec,
                         &round_z,
                         &part_refs,
                         sig_id,
-                        typed_cfg.clone(),
+                        &typed_cfg,
                         &export_name,
                         smc_particles,
-                        seed.wrapping_add((round as u64 - 1).wrapping_mul(10_007)),
-                    ) {
+                        wss_s,
+                        s_seed,
+                    );
+                    if !combined_cands.is_empty() {
                         let mut passing_pool: Vec<(Module, f32)> = Vec::new();
-                        for (_toks, mut mod_cand, avg_logp) in cands {
+                        for (_toks, mut mod_cand, avg_logp) in combined_cands {
                             total_evals += 1;
                             let mut sc = score_typed_module(&mod_cand, &cases);
                             if sc.0 >= 1.0 && memory_pages.is_none() && locals.is_empty() {
@@ -1871,25 +2034,139 @@ impl ManifoldEngine {
                                 -(instr_tree_node_count(&winner.func.body) as isize),
                             );
                             best_module = Some(winner);
+                            phase_stop = "typed_smc_wss";
                         }
                     }
                 }
             }
 
-            if best_score.0 < 1.0 && max_iters > 0 {
+            if best_score.0 < 1.0 && lts_budget > 0 && !budget_exhausted_now(&t0, budget_ms) {
+                let lts_cfg = RootLtsConfig {
+                    expansion_budget: lts_budget,
+                    top_k_actions: 6,
+                    visit_slack: 1.5,
+                    soft_prune_gamma: 0.25,
+                    max_depth: typed_cfg.max_tokens,
+                };
+                if let Ok(lts_res) = search_typed_root_lts(
+                    typed_dec,
+                    &round_z,
+                    &part_refs,
+                    sig_id,
+                    typed_cfg.clone(),
+                    &export_name,
+                    self.load_rerooter(),
+                    &lts_cfg,
+                    |m| score_typed_module(m, &cases),
+                ) {
+                    total_evals += lts_res.evaluations;
+                    for (sc, nm) in lts_res.near_misses {
+                        record_near_miss(&mut near_misses, sc, &nm);
+                    }
+                    if lts_res.solved {
+                        if let Some(mut m) = lts_res.module {
+                            if memory_pages.is_none() && locals.is_empty() {
+                                if let Ok(rep) = canonicalize_module(&m, EGraphConfig::default()) {
+                                    if score_typed_module(&rep.module, &cases).0 >= 1.0
+                                        && instr_tree_node_count(&rep.module.func.body)
+                                            < instr_tree_node_count(&m.func.body)
+                                    {
+                                        m = rep.module;
+                                    }
+                                }
+                            }
+                            best_score =
+                                (1.0, 0.0, -(instr_tree_node_count(&m.func.body) as isize));
+                            best_module = Some(m);
+                            link_strategy = "typed_root_lts".to_string();
+                            phase_stop = "typed_root_lts";
+                        }
+                    } else if let Some(nm) = lts_res.module {
+                        if lts_res.best_score > best_score {
+                            best_score = lts_res.best_score;
+                            best_module = Some(nm);
+                        }
+                    }
+                }
+            }
+
+            let mut cem_mu_override: Option<Vec<f32>> = None;
+            let mut cem_sigma_override: Option<Vec<f32>> = None;
+            if best_score.0 < 1.0 && use_intact_jump && !budget_exhausted_now(&t0, budget_ms) {
+                if let (Some(intact), Some(tenc), Some(seed_cand)) = (
+                    self.load_intact_jump(),
+                    typed_enc,
+                    best_module
+                        .clone()
+                        .or_else(|| near_misses.first().map(|(_, m)| m.clone())),
+                ) {
+                    if let Some((z_jump, jump_sigma, jump_evals, solved_mod, improved)) =
+                        probe_intact_jump(
+                            intact,
+                            tenc,
+                            typed_dec,
+                            &seed_cand,
+                            &cases,
+                            &sig,
+                            sig_id,
+                            &typed_cfg,
+                            &round_z,
+                            &part_refs,
+                            &export_name,
+                            wss_s,
+                            seed.wrapping_add((round as u64 - 1).wrapping_mul(10_007)),
+                            memory_pages.is_none(),
+                            locals.is_empty(),
+                            &mut near_misses,
+                            best_score,
+                        )
+                    {
+                        intact_jump_used = true;
+                        total_evals += jump_evals;
+                        if let Some((jm, jsc)) = solved_mod {
+                            best_score = jsc;
+                            best_module = Some(jm);
+                            cur_mu.clone_from(&z_jump);
+                            link_strategy = "typed_intact_jump".to_string();
+                            phase_stop = "typed_intact_jump";
+                        } else {
+                            if let Some((bm, bsc)) = improved {
+                                best_score = bsc;
+                                best_module = Some(bm);
+                            }
+                            cem_mu_override = Some(z_jump);
+                            cem_sigma_override = Some(jump_sigma);
+                        }
+                    }
+                }
+            }
+
+            if best_score.0 < 1.0 && max_iters > 0 && !budget_exhausted_now(&t0, budget_ms) {
                 let pop_n = pop_size.max(8);
                 let elite_k = (pop_n / 5).max(3).min(pop_n);
-                let mut mu = round_z.clone();
-                let mut sigma = vec![base_sigma.unwrap_or(0.85); EMBEDDING_DIM];
+                let had_intact_seed = cem_mu_override.is_some();
+                let mut mu = cem_mu_override.unwrap_or_else(|| round_z.clone());
+                let mut sigma = match (base_sigma, cem_sigma_override) {
+                    (Some(s), _) => vec![s; EMBEDDING_DIM],
+                    (None, Some(js)) => js,
+                    (None, None) => vec![0.85; EMBEDDING_DIM],
+                };
                 let mut rng = SplitMix64::from_seed(
                     seed.wrapping_add((round as u64 - 1).wrapping_mul(31_337)),
                     0x71DE_CE15_2026_0001,
                 );
                 let mut seen: HashSet<Vec<usize>> = HashSet::new();
 
-                for _ in 0..max_iters.max(1) {
+                for iter_idx in 0..max_iters.max(1) {
+                    if budget_exhausted_now(&t0, budget_ms) {
+                        phase_stop = "budget_exhausted";
+                        break;
+                    }
                     let mut pop = Vec::with_capacity(pop_n);
                     pop.push(mu.clone());
+                    if iter_idx == 0 && had_intact_seed && pop.len() < pop_n {
+                        pop.push(round_z.clone());
+                    }
                     while pop.len() < pop_n {
                         let mut z = Vec::with_capacity(EMBEDDING_DIM);
                         let mut d = 0;
@@ -1993,6 +2270,7 @@ impl ManifoldEngine {
                         }
                     }
                     if best_score.0 >= 1.0 {
+                        phase_stop = "typed_cem";
                         break;
                     }
                     scored.sort_by(|a, b| {
@@ -2041,6 +2319,7 @@ impl ManifoldEngine {
                         );
                         best_module = Some(repaired);
                         link_strategy = "typed_repair".to_string();
+                        phase_stop = "typed_repair";
                         break;
                     }
                     if let Some(repaired) = repair_typed_candidate_constants(nm, &repair_cases) {
@@ -2051,6 +2330,7 @@ impl ManifoldEngine {
                         );
                         best_module = Some(repaired);
                         link_strategy = "typed_repair".to_string();
+                        phase_stop = "typed_repair";
                         break;
                     }
                 }
@@ -2061,6 +2341,7 @@ impl ManifoldEngine {
                 {
                     best_module = Some(m);
                     link_strategy = "typed_const_opt".to_string();
+                    phase_stop = "typed_const_opt";
                 }
             }
 
@@ -2144,12 +2425,22 @@ impl ManifoldEngine {
 
         let all_ok = (passed == cases.len()) && formal_equiv.unwrap_or(true);
         if !all_ok {
+            let timed_out = budget_exhausted_now(&t0, budget_ms);
+            let budget_note = match budget_ms {
+                Some(ms) if timed_out => format!(" (budget_ms={ms} exhausted)"),
+                _ => String::new(),
+            };
+            let hint = if timed_out {
+                "Increase `budget_ms` or `pop_size`/`max_iters`."
+            } else {
+                "Add boundary `typed_cases` or increase `pop_size`/`max_iters`."
+            };
             return Err(OpError::new(
                 format!(
-                    "typed synthesis failed to satisfy all constraints ({passed}/{} passed, formal_equiv={formal_equiv:?})",
+                    "typed synthesis failed to satisfy all constraints ({passed}/{} passed, formal_equiv={formal_equiv:?}){budget_note}",
                     cases.len()
                 ),
-                "Add boundary `typed_cases` or increase `pop_size`/`max_iters`.",
+                hint,
             ));
         }
 
@@ -2240,6 +2531,16 @@ impl ManifoldEngine {
             summary.push_str(code);
         }
 
+        if !all_ok && budget_exhausted_now(&t0, budget_ms) {
+            phase_stop = "budget_exhausted";
+        }
+        let meter = build_meter_json(
+            budget_ms,
+            t0.elapsed().as_secs_f64() * 1000.0,
+            phase_stop,
+            total_evals,
+            intact_jump_used,
+        );
         Ok(OpOutcome {
             summary,
             structured: json!({
@@ -2260,10 +2561,327 @@ impl ManifoldEngine {
                 "z_init_norm": z_init_norm_val,
                 "z_best": z_best_val,
                 "z_delta_l2": z_delta_l2_val,
+                "meter": meter,
                 "module": module_val,
             }),
         })
     }
+}
+
+fn validate_no_contradictory_i32_cases(cases: &[CasePair]) -> Result<(), OpError> {
+    let mut seen: HashMap<&[i32], i32> = HashMap::with_capacity(cases.len());
+    for (idx, c) in cases.iter().enumerate() {
+        if let Some(&prev) = seen.get(c.args.as_slice()) {
+            if prev != c.expect_i32 {
+                return Err(OpError::new(
+                    format!(
+                        "contradictory I/O specification at case {idx}: args {:?} map to both {prev} and {}",
+                        c.args, c.expect_i32
+                    ),
+                    "Ensure every duplicate input tuple in `io`/`cases` specifies the same expected output.",
+                ));
+            }
+        } else {
+            seen.insert(c.args.as_slice(), c.expect_i32);
+        }
+    }
+    Ok(())
+}
+
+fn typed_scalar_key(s: TypedScalar) -> (u8, u64) {
+    match s {
+        TypedScalar::I32(v) => (0, u64::from(v as u32)),
+        TypedScalar::I64(v) => (1, v as u64),
+        TypedScalar::F32(v) => (
+            2,
+            u64::from(if v == 0.0 {
+                0.0f32.to_bits()
+            } else if v.is_nan() {
+                0x7fc0_0000
+            } else {
+                v.to_bits()
+            }),
+        ),
+    }
+}
+
+fn validate_no_contradictory_typed_cases(cases: &[TypedSynthCase]) -> Result<(), OpError> {
+    type TypedCaseKey<'a> = (Vec<(u8, u64)>, &'a [u8]);
+    let mut seen: HashMap<TypedCaseKey<'_>, (u8, u64)> = HashMap::with_capacity(cases.len());
+    for (idx, c) in cases.iter().enumerate() {
+        let akey: Vec<(u8, u64)> = c.args.iter().copied().map(typed_scalar_key).collect();
+        let exp_key = typed_scalar_key(c.expect);
+        if let Some(&prev) = seen.get(&(akey.clone(), c.init_mem.as_slice())) {
+            if prev != exp_key {
+                return Err(OpError::new(
+                    format!("contradictory `typed_cases` specification at case {idx}: duplicate input maps to conflicting outputs"),
+                    "Ensure every duplicate `(args, memory_hex)` entry in `typed_cases` maps to one unique expected output.",
+                ));
+            }
+        } else {
+            seen.insert((akey, c.init_mem.as_slice()), exp_key);
+        }
+    }
+    Ok(())
+}
+
+fn parse_budget_ms(args: &serde_json::Map<String, Value>) -> Result<Option<u64>, OpError> {
+    let Some(v) = args.get("budget_ms") else {
+        return Ok(None);
+    };
+    let n = v.as_u64().ok_or_else(|| {
+        OpError::new(
+            "`budget_ms` must be a positive integer",
+            "Pass `budget_ms` in [10, 60000] milliseconds.",
+        )
+    })?;
+    Ok(Some(n.clamp(10, 60_000)))
+}
+
+fn budget_exhausted_now(t0: &Instant, budget_ms: Option<u64>) -> bool {
+    budget_ms.is_some_and(|ms| {
+        let cap_ms = f64::from(u32::try_from(ms).unwrap_or(60_000));
+        t0.elapsed().as_secs_f64() * 1000.0 >= cap_ms
+    })
+}
+
+fn build_meter_json(
+    budget_ms: Option<u64>,
+    elapsed_ms: f64,
+    phase_stop: &str,
+    evaluations: usize,
+    intact_jump_used: bool,
+) -> Value {
+    let budget_exhausted = budget_ms.is_some_and(|ms| {
+        let cap_ms = f64::from(u32::try_from(ms).unwrap_or(60_000));
+        elapsed_ms >= cap_ms || phase_stop == "budget_exhausted"
+    });
+    let elapsed_val = budget_ms.map(|_| (elapsed_ms * 100.0).round() / 100.0);
+    json!({
+        "elapsed_ms": elapsed_val,
+        "budget_ms": budget_ms,
+        "budget_exhausted": budget_exhausted,
+        "phase_stop": phase_stop,
+        "evaluations": evaluations,
+        "intact_jump_used": intact_jump_used,
+    })
+}
+
+fn encode_candidate_behavior(
+    cand_mod: &Module,
+    cases: &[TypedSynthCase],
+    typed_enc: &TypedSpecEncoder,
+    sig: &FuncSig,
+    sig_id: usize,
+    has_memory: bool,
+    has_locals: bool,
+) -> Option<Vec<f32>> {
+    let mut io_cases = Vec::with_capacity(cases.len());
+    for c in cases {
+        let cargs: Vec<ConcreteVal> = c.args.iter().copied().map(typed_to_concrete).collect();
+        let (got, mem_after) = eval_concrete_module(cand_mod, &cargs, &c.init_mem)?;
+        let expect = concrete_to_typed_scalar(got)?;
+        let nz = if c.init_mem.is_empty() {
+            0.0
+        } else {
+            c.init_mem.iter().filter(|&&b| b != 0).count() as f32 / (c.init_mem.len().max(1) as f32)
+        };
+        let delta_frac = if has_memory && !c.init_mem.is_empty() {
+            let cmp_len = c.init_mem.len().min(mem_after.len());
+            let diffs = c.init_mem[..cmp_len]
+                .iter()
+                .zip(mem_after[..cmp_len].iter())
+                .filter(|(a, b)| a != b)
+                .count();
+            diffs as f32 / (cmp_len.max(1) as f32)
+        } else {
+            0.0
+        };
+        io_cases.push(
+            TypedIoCase {
+                args: c.args.clone(),
+                expect,
+                has_memory,
+                mem_in_nonzero_frac: nz,
+                mem_out_delta_frac: delta_frac,
+                mem_words: [0; 4],
+            }
+            .with_memory(&c.init_mem),
+        );
+    }
+    typed_enc
+        .encode_typed_cases_with_parts(sig, sig_id, &io_cases, has_memory, has_locals)
+        .ok()
+        .map(|e| e.z_whole)
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn probe_intact_jump(
+    intact: &IntactJumpOperator,
+    typed_enc: &TypedSpecEncoder,
+    typed_dec: &TypedLatentDecoder,
+    seed_cand: &Module,
+    cases: &[TypedSynthCase],
+    sig: &FuncSig,
+    sig_id: usize,
+    typed_cfg: &TypedValConfig,
+    round_z: &[f32],
+    part_refs: &[&[f32]],
+    export_name: &str,
+    wss_s: f32,
+    seed: u64,
+    no_memory: bool,
+    no_locals: bool,
+    near_misses: &mut Vec<((f64, f64, isize), Module)>,
+    best_score: (f64, f64, isize),
+) -> Option<(
+    Vec<f32>,
+    Vec<f32>,
+    usize,
+    Option<(Module, (f64, f64, isize))>,
+    Option<(Module, (f64, f64, isize))>,
+)> {
+    let z_cur = encode_candidate_behavior(
+        seed_cand, cases, typed_enc, sig, sig_id, !no_memory, !no_locals,
+    )?;
+    let pred = intact.predict(&z_cur, round_z, sig_id).ok()?;
+    let z_jump: Vec<f32> = z_cur
+        .iter()
+        .zip(pred.delta_mu.iter())
+        .map(|(&a, &d)| (a + d).clamp(-4.0, 4.0))
+        .collect();
+    let jump_sigma: Vec<f32> = pred.sigma.iter().map(|&s| s.clamp(0.15, 0.85)).collect();
+
+    let mut evals = 0usize;
+    let mut cur_best_sc = best_score;
+    let mut cur_best_mod: Option<Module> = None;
+
+    let mut eval_cand = |mut m: Module,
+                         nm_pool: &mut Vec<((f64, f64, isize), Module)>|
+     -> Option<(Module, (f64, f64, isize))> {
+        evals += 1;
+        let mut sc = score_typed_module(&m, cases);
+        if sc.0 >= 1.0 && no_memory && no_locals {
+            if let Ok(rep) = canonicalize_module(&m, EGraphConfig::default()) {
+                if score_typed_module(&rep.module, cases).0 >= 1.0
+                    && instr_tree_node_count(&rep.module.func.body)
+                        < instr_tree_node_count(&m.func.body)
+                {
+                    m = rep.module;
+                }
+            }
+        }
+        sc.2 = -(instr_tree_node_count(&m.func.body) as isize);
+        if sc.0 >= 1.0 {
+            return Some((m, sc));
+        }
+        if sc.0 >= 0.5 && !nm_pool.iter().any(|(_, ex)| ex.func.body == m.func.body) {
+            nm_pool.push((sc, m.clone()));
+            nm_pool.sort_by(|a, b| {
+                b.0 .0
+                    .total_cmp(&a.0 .0)
+                    .then_with(|| b.0 .1.total_cmp(&a.0 .1))
+                    .then_with(|| b.0 .2.cmp(&a.0 .2))
+            });
+            nm_pool.truncate(12);
+        }
+        if sc > cur_best_sc {
+            cur_best_sc = sc;
+            cur_best_mod = Some(m);
+        }
+        None
+    };
+
+    if let Ok((_, jm, _)) = typed_dec.decode_typed_module_with_parts(
+        &z_jump,
+        part_refs,
+        sig_id,
+        typed_cfg.clone(),
+        export_name,
+    ) {
+        if let Some(win) = eval_cand(jm, near_misses) {
+            return Some((z_jump, jump_sigma, evals, Some(win), None));
+        }
+    }
+
+    let cands = collect_additive_typed_candidates(
+        typed_dec,
+        &z_jump,
+        part_refs,
+        sig_id,
+        typed_cfg,
+        export_name,
+        6,
+        wss_s * 0.5,
+        seed.wrapping_add(77_773),
+    );
+    let mut passing: Vec<(Module, f32)> = Vec::new();
+    for (_toks, mod_cand, avg_logp) in cands {
+        if let Some((win_m, _win_sc)) = eval_cand(mod_cand, near_misses) {
+            passing.push((win_m, avg_logp));
+        }
+    }
+    if let Some(win) = ManifoldEngine::select_consensus_typed_winner(passing, sig, !no_memory) {
+        let sc = (1.0, 0.0, -(instr_tree_node_count(&win.func.body) as isize));
+        return Some((z_jump, jump_sigma, evals, Some((win, sc)), None));
+    }
+
+    let improved = cur_best_mod.map(|m| (m, cur_best_sc));
+    Some((z_jump, jump_sigma, evals, None, improved))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collect_additive_typed_candidates(
+    typed_dec: &TypedLatentDecoder,
+    z: &[f32],
+    parts: &[&[f32]],
+    sig_id: usize,
+    typed_cfg: &TypedValConfig,
+    export_name: &str,
+    n_tok: usize,
+    wss_scale: f32,
+    seed: u64,
+) -> Vec<(Vec<usize>, Module, f32)> {
+    let mut combined: Vec<(Vec<usize>, Module, f32)> = Vec::new();
+    let mut seen: HashSet<Vec<usize>> = HashSet::new();
+
+    if let Ok(tok_cands) = typed_dec.decode_typed_module_candidates_with_parts_scored(
+        z,
+        parts,
+        sig_id,
+        typed_cfg.clone(),
+        export_name,
+        n_tok,
+        seed,
+    ) {
+        for item in tok_cands {
+            if seen.insert(item.0.clone()) {
+                combined.push(item);
+            }
+        }
+    }
+
+    if wss_scale > 0.0 && n_tok > 0 {
+        let n_wss = (n_tok / 2).clamp(4, 12);
+        if let Ok(wss_cands) = typed_dec.decode_typed_module_wss_with_parts_scored(
+            z,
+            parts,
+            sig_id,
+            typed_cfg.clone(),
+            export_name,
+            n_wss,
+            wss_scale,
+            0.35,
+            seed,
+        ) {
+            for item in wss_cands {
+                if seen.insert(item.0.clone()) {
+                    combined.push(item);
+                }
+            }
+        }
+    }
+    combined
 }
 
 #[derive(Clone, Debug)]

@@ -1,0 +1,193 @@
+{
+  "schema_version": 1,
+  "suite": "TypedBench_v2",
+  "suite_tasks": 80,
+  "smc_particles": 16,
+  "max_iters": 0,
+  "modes": {
+    "gumbel_only": {
+      "tasks": 80,
+      "solved": 55,
+      "solve_rate": 0.6875,
+      "neural_only_solve_rate": 0.5,
+      "root_lts_count": 0,
+      "tier0_count": 1,
+      "const_opt_count": 0,
+      "repair_count": 14,
+      "hidden_pass_count": 48,
+      "hidden_pass_rate": 0.6,
+      "rust_kernel_solved": 10,
+      "rust_kernel_total": 23,
+      "formal_equiv_checked": 0,
+      "formal_equiv_passed": 0,
+      "formal_equiv_rate": null,
+      "median_evals_solved": 15,
+      "mean_latency_ms": 135.97,
+      "per_category": {
+        "i32_core": {
+          "count": 16,
+          "solve_rate": 0.75,
+          "hidden_pass_rate": 0.4375
+        },
+        "typed_i64": {
+          "count": 16,
+          "solve_rate": 0.6875,
+          "hidden_pass_rate": 0.5625
+        },
+        "typed_f32": {
+          "count": 16,
+          "solve_rate": 0.5,
+          "hidden_pass_rate": 0.5
+        },
+        "memory_i32": {
+          "count": 16,
+          "solve_rate": 0.5625,
+          "hidden_pass_rate": 0.5625
+        },
+        "loop_i32": {
+          "count": 16,
+          "solve_rate": 0.9375,
+          "hidden_pass_rate": 0.9375
+        }
+      }
+    },
+    "gumbel_plus_root_lts": {
+      "tasks": 80,
+      "solved": 59,
+      "solve_rate": 0.7375,
+      "neural_only_solve_rate": 0.6125,
+      "root_lts_count": 9,
+      "tier0_count": 1,
+      "const_opt_count": 0,
+      "repair_count": 9,
+      "hidden_pass_count": 52,
+      "hidden_pass_rate": 0.65,
+      "rust_kernel_solved": 12,
+      "rust_kernel_total": 23,
+      "formal_equiv_checked": 0,
+      "formal_equiv_passed": 0,
+      "formal_equiv_rate": null,
+      "median_evals_solved": 17,
+      "mean_latency_ms": 154.62,
+      "per_category": {
+        "i32_core": {
+          "count": 16,
+          "solve_rate": 0.75,
+          "hidden_pass_rate": 0.4375
+        },
+        "typed_i64": {
+          "count": 16,
+          "solve_rate": 0.75,
+          "hidden_pass_rate": 0.625
+        },
+        "typed_f32": {
+          "count": 16,
+          "solve_rate": 0.625,
+          "hidden_pass_rate": 0.625
+        },
+        "memory_i32": {
+          "count": 16,
+          "solve_rate": 0.625,
+          "hidden_pass_rate": 0.625
+        },
+        "loop_i32": {
+          "count": 16,
+          "solve_rate": 0.9375,
+          "hidden_pass_rate": 0.9375
+        }
+      }
+    },
+    "hybrid_wss_gumbel": {
+      "tasks": 80,
+      "solved": 58,
+      "solve_rate": 0.725,
+      "neural_only_solve_rate": 0.5875,
+      "root_lts_count": 0,
+      "tier0_count": 1,
+      "const_opt_count": 0,
+      "repair_count": 10,
+      "hidden_pass_count": 50,
+      "hidden_pass_rate": 0.625,
+      "rust_kernel_solved": 11,
+      "rust_kernel_total": 23,
+      "formal_equiv_checked": 0,
+      "formal_equiv_passed": 0,
+      "formal_equiv_rate": null,
+      "median_evals_solved": 21,
+      "mean_latency_ms": 161.55,
+      "per_category": {
+        "i32_core": {
+          "count": 16,
+          "solve_rate": 0.75,
+          "hidden_pass_rate": 0.4375
+        },
+        "typed_i64": {
+          "count": 16,
+          "solve_rate": 0.8125,
+          "hidden_pass_rate": 0.625
+        },
+        "typed_f32": {
+          "count": 16,
+          "solve_rate": 0.5625,
+          "hidden_pass_rate": 0.5625
+        },
+        "memory_i32": {
+          "count": 16,
+          "solve_rate": 0.5625,
+          "hidden_pass_rate": 0.5625
+        },
+        "loop_i32": {
+          "count": 16,
+          "solve_rate": 0.9375,
+          "hidden_pass_rate": 0.9375
+        }
+      }
+    },
+    "hybrid_plus_root_lts": {
+      "tasks": 80,
+      "solved": 60,
+      "solve_rate": 0.75,
+      "neural_only_solve_rate": 0.675,
+      "root_lts_count": 7,
+      "tier0_count": 1,
+      "const_opt_count": 0,
+      "repair_count": 5,
+      "hidden_pass_count": 52,
+      "hidden_pass_rate": 0.65,
+      "rust_kernel_solved": 12,
+      "rust_kernel_total": 23,
+      "formal_equiv_checked": 0,
+      "formal_equiv_passed": 0,
+      "formal_equiv_rate": null,
+      "median_evals_solved": 22,
+      "mean_latency_ms": 183.44,
+      "per_category": {
+        "i32_core": {
+          "count": 16,
+          "solve_rate": 0.75,
+          "hidden_pass_rate": 0.4375
+        },
+        "typed_i64": {
+          "count": 16,
+          "solve_rate": 0.8125,
+          "hidden_pass_rate": 0.625
+        },
+        "typed_f32": {
+          "count": 16,
+          "solve_rate": 0.625,
+          "hidden_pass_rate": 0.625
+        },
+        "memory_i32": {
+          "count": 16,
+          "solve_rate": 0.625,
+          "hidden_pass_rate": 0.625
+        },
+        "loop_i32": {
+          "count": 16,
+          "solve_rate": 0.9375,
+          "hidden_pass_rate": 0.9375
+        }
+      }
+    }
+  }
+}

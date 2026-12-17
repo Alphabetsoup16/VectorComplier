@@ -396,29 +396,33 @@ impl CompiledModule {
         limits: Limits,
         registry: Option<&HostRegistry>,
     ) -> Result<(i32, u64)> {
-        let mut store = Store::new(&self.engine, ());
-        store.epoch_deadline_trap();
-        store.set_epoch_deadline(EPOCH_DEADLINE_FAR_TICKS);
-        let instance = match registry {
-            Some(reg) => {
-                let linker = reg.build_linker(&self.engine)?;
-                linker.instantiate(&mut store, &self.module)?
-            }
-            None => Instance::new(&mut store, &self.module, &[])?,
-        };
-        let func = instance
-            .get_func(&mut store, export)
-            .with_context(|| format!("missing export `{export}`"))?;
         let sargs: Vec<WasmScalar> = args.iter().copied().map(WasmScalar::I32).collect();
-        let val = with_wall_watchdog(&self.engine, limits.max_wall_ms, || {
-            invoke_scalar_on_func(&mut store, &func, &sargs, limits.fuel, limits.max_wall_ms)
-        })?;
-        let rem = store.get_fuel().unwrap_or(0);
-        let used = limits.fuel.saturating_sub(rem);
+        let (val, used) =
+            self.invoke_scalar_return_with_fuel_used(export, &sargs, limits, registry)?;
         match val {
             WasmScalar::I32(v) => Ok((v, used)),
             other => anyhow::bail!("expected i32 return, got {other:?}"),
         }
+    }
+
+    /// Invoke a typed single-result export and return `(result_scalar, fuel_consumed)`.
+    pub fn invoke_scalar_return_with_fuel_used(
+        &self,
+        export: &str,
+        args: &[WasmScalar],
+        limits: Limits,
+        registry: Option<&HostRegistry>,
+    ) -> Result<(WasmScalar, u64)> {
+        let (mut store, instance) = instantiate_store(&self.engine, &self.module, registry)?;
+        let func = instance
+            .get_func(&mut store, export)
+            .with_context(|| format!("missing export `{export}`"))?;
+        let val = with_wall_watchdog(&self.engine, limits.max_wall_ms, || {
+            invoke_scalar_on_func(&mut store, &func, args, limits.fuel, limits.max_wall_ms)
+        })?;
+        let rem = store.get_fuel().unwrap_or(0);
+        let used = limits.fuel.saturating_sub(rem);
+        Ok((val, used))
     }
 
     /// Invoke `export(...) -> i32` with bounded initial linear memory (`memory` export) and return
@@ -431,34 +435,9 @@ impl CompiledModule {
         limits: Limits,
         registry: Option<&HostRegistry>,
     ) -> Result<(i32, Vec<u8>)> {
-        let mut store = Store::new(&self.engine, ());
-        store.epoch_deadline_trap();
-        store.set_epoch_deadline(EPOCH_DEADLINE_FAR_TICKS);
-        let instance = match registry {
-            Some(reg) => {
-                let linker = reg.build_linker(&self.engine)?;
-                linker.instantiate(&mut store, &self.module)?
-            }
-            None => Instance::new(&mut store, &self.module, &[])?,
-        };
-        let mem = instance
-            .get_memory(&mut store, "memory")
-            .context("module does not export linear memory `memory`")?;
-        ensure!(
-            initial_mem.len() <= mem.data_size(&store),
-            "initial memory ({} bytes) exceeds allocated linear memory ({} bytes)",
-            initial_mem.len(),
-            mem.data_size(&store)
-        );
-        mem.data_mut(&mut store)[..initial_mem.len()].copy_from_slice(initial_mem);
-        let func = instance
-            .get_func(&mut store, export)
-            .with_context(|| format!("missing export `{export}`"))?;
         let sargs: Vec<WasmScalar> = args.iter().copied().map(WasmScalar::I32).collect();
-        let val = with_wall_watchdog(&self.engine, limits.max_wall_ms, || {
-            invoke_scalar_on_func(&mut store, &func, &sargs, limits.fuel, limits.max_wall_ms)
-        })?;
-        let out_slice = mem.data(&store)[..initial_mem.len()].to_vec();
+        let (val, out_slice) =
+            self.invoke_scalar_with_memory(export, &sargs, initial_mem, limits, registry)?;
         match val {
             WasmScalar::I32(v) => Ok((v, out_slice)),
             other => anyhow::bail!("expected i32 return, got {other:?}"),
@@ -475,16 +454,27 @@ impl CompiledModule {
         limits: Limits,
         registry: Option<&HostRegistry>,
     ) -> Result<(WasmScalar, Vec<u8>)> {
-        let mut store = Store::new(&self.engine, ());
-        store.epoch_deadline_trap();
-        store.set_epoch_deadline(EPOCH_DEADLINE_FAR_TICKS);
-        let instance = match registry {
-            Some(reg) => {
-                let linker = reg.build_linker(&self.engine)?;
-                linker.instantiate(&mut store, &self.module)?
-            }
-            None => Instance::new(&mut store, &self.module, &[])?,
-        };
+        let (val, out_slice, _used) = self.invoke_scalar_with_memory_and_fuel_used(
+            export,
+            args,
+            initial_mem,
+            limits,
+            registry,
+        )?;
+        Ok((val, out_slice))
+    }
+
+    /// Instantiate a module with `allow_memory`, copy `initial_mem` into offset 0, invoke `export`
+    /// with typed [`WasmScalar`] arguments, and return `(result_scalar, memory_prefix, fuel_used)`.
+    pub fn invoke_scalar_with_memory_and_fuel_used(
+        &self,
+        export: &str,
+        args: &[WasmScalar],
+        initial_mem: &[u8],
+        limits: Limits,
+        registry: Option<&HostRegistry>,
+    ) -> Result<(WasmScalar, Vec<u8>, u64)> {
+        let (mut store, instance) = instantiate_store(&self.engine, &self.module, registry)?;
         let mem = instance
             .get_memory(&mut store, "memory")
             .context("module does not export linear memory `memory`")?;
@@ -501,8 +491,10 @@ impl CompiledModule {
         let val = with_wall_watchdog(&self.engine, limits.max_wall_ms, || {
             invoke_scalar_on_func(&mut store, &func, args, limits.fuel, limits.max_wall_ms)
         })?;
+        let rem = store.get_fuel().unwrap_or(0);
+        let used = limits.fuel.saturating_sub(rem);
         let out_slice = mem.data(&store)[..initial_mem.len()].to_vec();
-        Ok((val, out_slice))
+        Ok((val, out_slice, used))
     }
 
     /// Instantiate fresh store linked with `registry`, invoke `export(...) -> i32` under [`Limits`].
@@ -614,6 +606,24 @@ fn release_compile_worker_slot() {
 }
 
 const EPOCH_TICK_MS: u64 = 5;
+
+fn instantiate_store(
+    engine: &Engine,
+    module: &Module,
+    registry: Option<&HostRegistry>,
+) -> Result<(Store<()>, Instance)> {
+    let mut store = Store::new(engine, ());
+    store.epoch_deadline_trap();
+    store.set_epoch_deadline(EPOCH_DEADLINE_FAR_TICKS);
+    let instance = match registry {
+        Some(reg) => {
+            let linker = reg.build_linker(engine)?;
+            linker.instantiate(&mut store, module)?
+        }
+        None => Instance::new(&mut store, module, &[])?,
+    };
+    Ok((store, instance))
+}
 
 fn shared_engine() -> Result<&'static Engine> {
     static ENGINE: OnceLock<std::result::Result<Engine, String>> = OnceLock::new();

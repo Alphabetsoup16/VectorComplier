@@ -9,8 +9,10 @@
 mod decoder;
 pub mod encoder;
 pub mod flow;
+pub mod intact;
 pub mod latent_adapter;
 pub mod prng;
+pub mod root_lts;
 pub mod safetensors;
 pub mod transformer;
 pub mod typed_decoder;
@@ -20,10 +22,16 @@ pub mod value;
 pub use decoder::{GoldenLatentDecoder, LatentDecoder, StubLatentDecoder, EMBEDDING_DIM};
 pub use encoder::{SafetensorsSpecEncoder, SpecEncodingWithParts};
 pub use flow::{FlowConfig, SafetensorsLatentFlow};
+pub use intact::{IntactJumpOperator, IntactJumpPrediction, INTACT_ARCH};
 pub use latent_adapter::{
     LatentProjector, ProjectedLatent, PromptLatentBridge, ADAPTER_ARCH, BRIDGE_ARCH, NL_VOCAB_SIZE,
 };
 pub use prng::SplitMix64;
+pub use root_lts::{
+    apply_robust_normalization, search_typed_root_lts, search_typed_root_lts_with_trace,
+    RootLtsConfig, RootLtsRerooter, RootLtsResult, RootLtsStepRecord, RootLtsTrace, BETA_MAX,
+    CONTEXT_DIM,
+};
 pub use safetensors::SafeTensors;
 pub use transformer::{SafetensorsLatentDecoder, TransformerConfig};
 pub use typed_decoder::{

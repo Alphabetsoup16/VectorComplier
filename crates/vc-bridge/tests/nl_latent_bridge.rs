@@ -19,6 +19,8 @@ struct ParitySample {
     sig_logits: Vec<f32>,
     z_whole: Vec<f32>,
     parts: Vec<Vec<f32>>,
+    context_z_io: Option<Vec<f32>>,
+    context_parts: Option<Vec<Vec<f32>>>,
 }
 
 #[test]
@@ -82,6 +84,22 @@ fn nl_latent_bridge_matches_mlx_parity() -> Result<()> {
             "parts parity diff {max_part_diff} >= 1e-3 on `{}`",
             sample.category
         );
+
+        if let (Some(cz), Some(cp)) = (&sample.context_z_io, &sample.context_parts) {
+            let ctx_proj = bridge.encode_prompt_with_context(&sample.prompt, Some(cz))?;
+            assert_eq!(ctx_proj.parts.len(), cp.len());
+            let mut max_ctx_diff = 0.0f32;
+            for (rp, mp) in ctx_proj.parts.iter().zip(cp.iter()) {
+                for (&a, &b) in rp.iter().zip(mp.iter()) {
+                    max_ctx_diff = max_ctx_diff.max((a - b).abs());
+                }
+            }
+            assert!(
+                max_ctx_diff < 1e-3,
+                "REMORY context_parts parity diff {max_ctx_diff} >= 1e-3 on `{}`",
+                sample.category
+            );
+        }
     }
 
     Ok(())

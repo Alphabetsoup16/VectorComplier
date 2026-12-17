@@ -2,6 +2,30 @@
 
 All notable changes to VectorCompiler (`manifold` + `vectorc` + `vectorcompiler` Python SDK) are documented in this file.
 
+## [1.5.0] - 2026-12-17
+
+### Added
+- **INTACT Direct Latent Jump + Prior-Guided Local CEM (`arXiv:2607.26056`, `crates/vc-bridge/src/intact.rs`, `mlx/train_intact_jump.py`):**
+  - Implemented pure-Rust & MLX `IntactJumpOperator` (`models/intact_jump_v1.safetensors`, `0.78 MB` hybrid `F16`, `< 1e-3` MLX/Rust CPU parity via `crates/vc-bridge/tests/intact_jump.rs`) predicting residual latent jumps `delta_mu` and per-dimension scales `sigma` from `(z_cur, z_goal - z_cur, z_cur * (z_goal - z_cur), sig_id)`.
+  - Wired `intact_jump` (`default: true`) into `manifold_synth` (`schema.rs`, `cli.rs`, `ops/synth.rs`, `ManifoldClient.synth`) after √LTS (`link_strategy: "typed_intact_jump"`) and as prior-guided seed `(mu = z_jump, sigma)` for local CEM while preserving original `round_z`.
+  - **Measured ablation ([`intact_jump_v1_results.json`](benchmarks/results/intact_jump_v1_results.json), `TypedBench_v2` `80` tasks):** Fast SMC-16 **`58/80` (`72.5%`, hidden `62.5%`) → `61/80` (`76.2%`, hidden `66.2%`)** (`4` direct INTACT jumps, `214.04 ms` mean); Full Neural+CEM **`62/80` (`77.5%`, hidden `68.8%`) → `63/80` (`78.8%`, hidden `70.0%`)**. [`TypedBench_v2`](benchmarks/results/typed_bench_v2_v150.json) (`457.02 ms` full mean, `neural: 70.0%`, `rust_kernels: 13/23`); [`TypedBench_v1`](benchmarks/results/typed_bench_v1_v150.json) (`60` tasks) Fast SMC-16 **`38/60` (`63.3%`, hidden `36.7%`)**, Full Neural+CEM **`43/60` (`71.7%`, `rust_kernels: 14/16`)**.
+- **REMORY I/O-Conditioned Prompt Memory Head (`arXiv:2610.11287`) & Code2Skill Corpus Filtering (`arXiv:2609.05571`, `crates/vc-bridge/src/latent_adapter.rs`, `mlx/train_latent_bridge.py`):**
+  - Added backward-compatible `RemoryMemoryHead` (`remory.*` byte cross-attention conditioned on optional `z_io` summary + `PromptLatentBridge::encode_prompt_with_context`), hybrid `[round_parts[..2], remory_parts[..2]]` fusion in `op_synth_typed`, deterministic MLX seeding + 2-epoch linear LR warmup, colliding-prompt pre-filtering (`2,298` ambiguous rows dropped), and epoch-6 outlier-capped (`mean + 2σ`, `<= 5%`, skipping `< 2,000`-row categories) blind pruning (`536` rows dropped, `loop_i32=0`).
+  - **Measured grounding ([`nl_bridge_grounding_control_v1.json`](benchmarks/results/nl_bridge_grounding_control_v1.json)):** `val` (`n=929`) **`tok=0.6495`**, **`sig=1.0000`**, `cos=0.7008`, **`wc_top1=0.2045`** (`15.9×` vs scrambled `0.0129`, `delta_l2=-27.99%`); [`PromptLatentBench_v1`](benchmarks/results/prompt_latent_v1_v150.json) Zero-Shot (`40` tasks): **`40/40` (`100.0%`)** valid Wasm, **`4/40` (`10.0%`)** hidden pass, **`2/40`** exact IR, **`0.7318`** mean opcode Jaccard (`45.28 ms` median), **`97.5%`** bench `sig_acc`; **Ambiguous-I/O Disambiguation (`10` tasks):** `IO-only=3/10 (30.0%)` → **`Prompt+IO=9/10 (90.0%)`**.
+- **Nanolize Frozen 16-Probe Behavioral & Fuel Firewall (`arXiv:2612.10354`, `crates/vc-verify/src/lib.rs`, `crates/vc-manifold/src/certify.rs`, `ops/link.rs`):**
+  - Added `invoke_scalar_return_with_fuel_used` & `invoke_scalar_with_memory_and_fuel_used` in `vc-verify`, plus `run_nanolize_firewall` (`freeze_firewall`, default `true` in `manifold_superopt` & `certify_wasm_file`) freezing 16 deterministic `i32`/`i64`/`f32`/`f64`/memory probe outputs & fuel counts on the original binary first before asserting bit-for-bit agreement on every non-trapping probe and recording `fuel_ratio` & `orig/opt_bytes`.
+  - Certified [`OSS_Crates_v1`](benchmarks/results/oss_crates_v1_results.json) with Nanolize firewall enabled by default (`6/18` pure scalar exports certified & Z3-proven, `6/6` DSSE Ed25519 receipts verified, `0` failures).
+- **Freehand (`arXiv:2612.02442`) + TokenEconomizer (`arXiv:2610.22732`) Wall-Clock `budget_ms`, `"meter"` Telemetry, & Contradiction Guard (`crates/vc-manifold/src/ops/synth.rs`):**
+  - Added fail-closed duplicate-input contradiction checks (`validate_no_contradictory_i32_cases` / `validate_no_contradictory_typed_cases`) and `budget_ms` (`10..=60000`) enforcement + `"meter"` telemetry (`phase_stop`, `evaluations`, `intact_jump_used`, `budget_ms`, `budget_exhausted`, and non-null `elapsed_ms` when budgeted so default CLI/MCP parity stays deterministic).
+
+## [1.4.0] - 2026-12-17
+
+### Added
+- **Norm-Layer Weight-Space Sampling (`wss_scale`, `arXiv:2612.27227`) & Rerooting Levin Tree Search (`RootLtsRerooter`, `root_lts_budget`, `arXiv:2612.27053`):**
+  - Added pure-Rust + MLX `wss_scale` decoding over transformer RMS/LayerNorm weights (`vc-bridge`), `RootLtsRerooter` structural prior (`models/root_lts_rerooter_v1.json`), and additive hybrid WSS + √LTS search into `manifold_synth`, lifting `TypedBench_v2` to **`58/80` (`72.5%`)** fast and **`62/80` (`77.5%`, hidden `68.8%`)** full.
+- **Semantic Behavioral Grounding & Scrambled-Semantics Control (`arXiv:2612.26993`):**
+  - Upgraded `PromptLatentBridge` pooling (`mean_last`) and `--run-scrambled-control` validation in `mlx/train_latent_bridge.py`, lifting `PromptLatentBench_v1` to `4/40` zero-shot, `0.6018` opcode Jaccard, `0.825` sig accuracy, and `7/10` Ambiguous-I/O Disambiguation.
+
 ## [1.3.0] - 2026-12-17
 
 ### Added

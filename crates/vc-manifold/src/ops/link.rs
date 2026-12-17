@@ -486,6 +486,10 @@ impl ManifoldEngine {
             .get("key_file")
             .and_then(Value::as_str)
             .map(std::path::PathBuf::from);
+        let freeze_firewall = args
+            .get("freeze_firewall")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
 
         if all_exports || !exports_list.is_empty() || out_dir.is_some() || receipts {
             let wp = args
@@ -517,6 +521,7 @@ impl ManifoldEngine {
                 key_file,
                 signing_key_file,
                 fuel,
+                freeze_firewall,
             };
             let summary = crate::certify::certify_wasm_file(&cfg).map_err(|e| {
                 OpError::new(
@@ -573,6 +578,7 @@ impl ManifoldEngine {
                     "receipt_digest": Value::Null,
                     "ir_sha256": ir_sha256,
                     "certify_summary": summary_val,
+                    "firewall": Value::Null,
                     "decompiled": Value::Null,
                     "module": Value::Null,
                 }),
@@ -743,6 +749,45 @@ impl ManifoldEngine {
             }
         }
 
+        let firewall_report =
+            if freeze_firewall
+                && patched_mod.func.sig.results.len() == 1
+                && (patched_mod.imports.is_empty() || reg_opt.is_some())
+            {
+                let fw = crate::certify::run_nanolize_firewall(
+                    &patched_mod,
+                    &orig_wasm,
+                    &opt_wasm,
+                    &patched_mod.export_name,
+                    fuel,
+                    reg_opt.as_ref(),
+                )
+                .map_err(|e| {
+                    OpError::new(
+                        format!("nanolize firewall execution failed: {e:#}"),
+                        "Verify sample probe execution or pass `freeze_firewall: false`.",
+                    )
+                })?;
+                if !fw.passed {
+                    return Err(OpError::new(
+                        format!(
+                        "nanolize firewall rejected superoptimization ({}/{} probes agreed): {}",
+                        fw.probes_agreed,
+                        fw.probes_run,
+                        fw.first_mismatch.as_deref().unwrap_or("behavioral mismatch")
+                    ),
+                        "Report unsound rewrite rule or inspect `freeze_firewall` probe mismatch.",
+                    ));
+                }
+                Some(fw)
+            } else {
+                None
+            };
+        let firewall_val = match firewall_report {
+            Some(ref fw) => serde_json::to_value(fw).map_err(ir_err)?,
+            None => Value::Null,
+        };
+
         let want_prove = args.get("prove").and_then(Value::as_bool).unwrap_or(true);
         let solver = parse_solver(args.get("solver").and_then(Value::as_str))?;
         let mut formal_equivalent = None;
@@ -866,6 +911,7 @@ impl ManifoldEngine {
                 "receipt_digest": receipt_digest,
                 "ir_sha256": ir_sha256,
                 "certify_summary": Value::Null,
+                "firewall": firewall_val,
                 "decompiled": decompiled,
                 "module": mod_val,
             }),

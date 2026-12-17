@@ -169,6 +169,15 @@ impl Linear {
     }
 }
 
+/// Compute Root-Mean-Square (`sqrt(mean(x_i^2))`) of a slice.
+pub(crate) fn rms_f32(slice: &[f32]) -> f32 {
+    if slice.is_empty() {
+        return 0.0;
+    }
+    let sum_sq: f32 = slice.iter().map(|&v| v * v).sum();
+    (sum_sq / (slice.len() as f32)).sqrt()
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct LayerNorm {
     pub(crate) dim: usize,
@@ -181,6 +190,37 @@ impl LayerNorm {
         let weight = st.tensor_f32(&format!("{prefix}.weight"), &[dim])?;
         let bias = st.tensor_f32(&format!("{prefix}.bias"), &[dim])?;
         Ok(Self { dim, weight, bias })
+    }
+
+    fn perturb_slice(slice: &[f32], scale: f32, rng: &mut SplitMix64) -> Vec<f32> {
+        let rms = rms_f32(slice);
+        if scale <= 0.0 || rms <= 0.0 {
+            return slice.to_vec();
+        }
+        let sigma = scale * rms;
+        let mut out = Vec::with_capacity(slice.len());
+        let mut i = 0usize;
+        while i < slice.len() {
+            let (n0, n1) = rng.next_norm_pair();
+            out.push(slice[i] + sigma * n0);
+            if i + 1 < slice.len() {
+                out.push(slice[i + 1] + sigma * n1);
+            }
+            i += 2;
+        }
+        out
+    }
+
+    /// Sample an RMS-scaled isotropic Gaussian perturbation (`W + scale * RMS(W) * eps`).
+    pub(crate) fn perturbed(&self, scale: f32, rng: &mut SplitMix64) -> Self {
+        if scale <= 0.0 {
+            return self.clone();
+        }
+        Self {
+            dim: self.dim,
+            weight: Self::perturb_slice(&self.weight, scale, rng),
+            bias: Self::perturb_slice(&self.bias, scale, rng),
+        }
     }
 
     pub(crate) fn forward(&self, x: &[f32]) -> Vec<f32> {
@@ -247,6 +287,55 @@ impl FlatKvCache {
     pub(crate) fn layer_v(&self, layer: usize, t_len: usize) -> &[f32] {
         let start = layer * self.max_steps * self.d_model;
         &self.v[start..start + t_len * self.d_model]
+    }
+
+    pub(crate) fn current_len(&self) -> usize {
+        self.lens.first().copied().unwrap_or(0)
+    }
+
+    pub(crate) fn copy_from_prefix(&mut self, src: &Self) {
+        debug_assert_eq!(self.lens.len(), src.lens.len());
+        debug_assert_eq!(self.d_model, src.d_model);
+        for (layer, &t_len) in src.lens.iter().enumerate() {
+            let copy_len = t_len.min(self.max_steps);
+            let n_floats = copy_len * self.d_model;
+            let dst_start = layer * self.max_steps * self.d_model;
+            let src_start = layer * src.max_steps * src.d_model;
+            self.k[dst_start..dst_start + n_floats]
+                .copy_from_slice(&src.k[src_start..src_start + n_floats]);
+            self.v[dst_start..dst_start + n_floats]
+                .copy_from_slice(&src.v[src_start..src_start + n_floats]);
+            self.lens[layer] = copy_len;
+        }
+    }
+
+    pub(crate) fn push_step_all_layers(&mut self, step_k: &[f32], step_v: &[f32]) {
+        let d = self.d_model;
+        for (layer, len_slot) in self.lens.iter_mut().enumerate() {
+            let t = *len_slot;
+            debug_assert!(t < self.max_steps);
+            let dst = (layer * self.max_steps + t) * d;
+            let src = layer * d;
+            self.k[dst..dst + d].copy_from_slice(&step_k[src..src + d]);
+            self.v[dst..dst + d].copy_from_slice(&step_v[src..src + d]);
+            *len_slot = t + 1;
+        }
+    }
+
+    pub(crate) fn read_step_all_layers(
+        &self,
+        step_idx: usize,
+        step_k_out: &mut [f32],
+        step_v_out: &mut [f32],
+    ) {
+        let d = self.d_model;
+        for layer in 0..self.lens.len() {
+            debug_assert!(step_idx < self.lens[layer]);
+            let src = (layer * self.max_steps + step_idx) * d;
+            let dst = layer * d;
+            step_k_out[dst..dst + d].copy_from_slice(&self.k[src..src + d]);
+            step_v_out[dst..dst + d].copy_from_slice(&self.v[src..src + d]);
+        }
     }
 }
 
@@ -347,6 +436,39 @@ pub struct SafetensorsLatentDecoder {
     adv_embed: Option<Vec<f32>>, // optional [2 * z_dim] advantage conditioning
 }
 
+/// Parameter-efficient Norm-Layer Weight-Space Sampling overrides (`arXiv:2612.27227`).
+///
+/// Copies only normalization affine weights (~11 KB) while sharing all projection and
+/// embedding matrices read-only across perturbed top-1 trajectories.
+#[derive(Clone, Debug)]
+pub(crate) struct TransformerNormOverrides {
+    pub(crate) z_ln: LayerNorm,
+    pub(crate) part_ln: Option<LayerNorm>,
+    pub(crate) block_lns: Vec<(LayerNorm, LayerNorm)>,
+    pub(crate) ln_f: LayerNorm,
+}
+
+impl TransformerNormOverrides {
+    pub(crate) fn sample(
+        z_ln: &LayerNorm,
+        part_ln: Option<&LayerNorm>,
+        blocks: &[TransformerBlock],
+        ln_f: &LayerNorm,
+        scale: f32,
+        rng: &mut SplitMix64,
+    ) -> Self {
+        Self {
+            z_ln: z_ln.perturbed(scale, rng),
+            part_ln: part_ln.map(|ln| ln.perturbed(scale, rng)),
+            block_lns: blocks
+                .iter()
+                .map(|b| (b.ln1.perturbed(scale, rng), b.ln2.perturbed(scale, rng)))
+                .collect(),
+            ln_f: ln_f.perturbed(scale, rng),
+        }
+    }
+}
+
 /// Run one zero-allocation causal transformer step through `blocks` + `ln_f` into `scratch.h1`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn transformer_step_hidden_into(
@@ -357,13 +479,33 @@ pub(crate) fn transformer_step_hidden_into(
     scratch: &mut StepScratch,
     kv: &mut FlatKvCache,
 ) {
+    transformer_step_hidden_with_norms_into(blocks, ln_f, d_model, n_heads, scratch, kv, None);
+}
+
+/// Zero-allocation causal transformer step with optional Norm-Layer WSS overrides.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn transformer_step_hidden_with_norms_into(
+    blocks: &[TransformerBlock],
+    ln_f: &LayerNorm,
+    d_model: usize,
+    n_heads: usize,
+    scratch: &mut StepScratch,
+    kv: &mut FlatKvCache,
+    norm_overrides: Option<&TransformerNormOverrides>,
+) {
     let d = d_model;
     let h = n_heads;
     let hd = d / h;
     let scale = 1.0 / (hd as f32).sqrt();
 
     for (layer_idx, block) in blocks.iter().enumerate() {
-        block.ln1.forward_into(&scratch.x, &mut scratch.h1);
+        let ln1 = norm_overrides
+            .and_then(|o| o.block_lns.get(layer_idx).map(|pair| &pair.0))
+            .unwrap_or(&block.ln1);
+        let ln2 = norm_overrides
+            .and_then(|o| o.block_lns.get(layer_idx).map(|pair| &pair.1))
+            .unwrap_or(&block.ln2);
+        ln1.forward_into(&scratch.x, &mut scratch.h1);
         block.qkv.forward_into(&scratch.h1, &mut scratch.qkv);
         let q = &scratch.qkv[0..d];
         let k = &scratch.qkv[d..2 * d];
@@ -415,7 +557,7 @@ pub(crate) fn transformer_step_hidden_into(
             *xi += ai;
         }
 
-        block.ln2.forward_into(&scratch.x, &mut scratch.h2);
+        ln2.forward_into(&scratch.x, &mut scratch.h2);
         block.fc1.forward_into(&scratch.h2, &mut scratch.hidden);
         for val in &mut scratch.hidden {
             *val = gelu_tanh(*val);
@@ -426,12 +568,13 @@ pub(crate) fn transformer_step_hidden_into(
         }
     }
 
-    ln_f.forward_into(&scratch.x, &mut scratch.h1);
+    let out_ln = norm_overrides.map_or(ln_f, |o| &o.ln_f);
+    out_ln.forward_into(&scratch.x, &mut scratch.h1);
 }
 
-/// Run one zero-allocation incremental KV-cached causal transformer step into `scratch.logits`.
+/// Zero-allocation causal transformer step with optional Norm-Layer WSS overrides.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn transformer_step_logits_into(
+pub(crate) fn transformer_step_logits_with_norms_into(
     blocks: &[TransformerBlock],
     ln_f: &LayerNorm,
     lm_head: &Linear,
@@ -439,8 +582,17 @@ pub(crate) fn transformer_step_logits_into(
     n_heads: usize,
     scratch: &mut StepScratch,
     kv: &mut FlatKvCache,
+    norm_overrides: Option<&TransformerNormOverrides>,
 ) {
-    transformer_step_hidden_into(blocks, ln_f, d_model, n_heads, scratch, kv);
+    transformer_step_hidden_with_norms_into(
+        blocks,
+        ln_f,
+        d_model,
+        n_heads,
+        scratch,
+        kv,
+        norm_overrides,
+    );
     lm_head.forward_into(&scratch.h1, &mut scratch.logits);
 }
 
@@ -542,13 +694,20 @@ impl SafetensorsLatentDecoder {
         &table[start..start + d]
     }
 
-    fn fill_z_prefix_embedding(&self, z: &[f32], num_params: usize, scratch: &mut StepScratch) {
+    fn fill_z_prefix_embedding_with_norms(
+        &self,
+        z: &[f32],
+        num_params: usize,
+        scratch: &mut StepScratch,
+        norm_overrides: Option<&TransformerNormOverrides>,
+    ) {
         self.z_proj.forward_into(z, &mut scratch.proj);
         let p_emb = self.embedding_row(&self.param_emb, num_params);
         for (h, &pe) in scratch.proj.iter_mut().zip(p_emb.iter()) {
             *h += pe;
         }
-        self.z_ln.forward_into(&scratch.proj, &mut scratch.x);
+        let z_ln = norm_overrides.map_or(&self.z_ln, |o| &o.z_ln);
+        z_ln.forward_into(&scratch.proj, &mut scratch.x);
         let pos0 = self.embedding_row(&self.pos_emb, 0);
         for (dst, &pe) in scratch.x.iter_mut().zip(pos0.iter()) {
             *dst += pe;
@@ -565,7 +724,7 @@ impl SafetensorsLatentDecoder {
 
     /// Run one zero-allocation incremental KV-cached transformer step into `scratch.logits`.
     fn step_logits_into(&self, scratch: &mut StepScratch, kv: &mut FlatKvCache) {
-        transformer_step_logits_into(
+        transformer_step_logits_with_norms_into(
             &self.blocks,
             &self.ln_f,
             &self.lm_head,
@@ -573,17 +732,22 @@ impl SafetensorsLatentDecoder {
             self.cfg.n_heads,
             scratch,
             kv,
+            None,
         );
     }
 
-    fn fill_part_prefix_embedding(
+    fn fill_part_prefix_embedding_with_norms(
         &self,
         part: &[f32],
         pos: usize,
         scratch: &mut StepScratch,
+        norm_overrides: Option<&TransformerNormOverrides>,
     ) -> Result<()> {
         let proj = self.part_proj.as_ref().context("missing part_proj")?;
-        let ln = self.part_ln.as_ref().context("missing part_ln")?;
+        let ln = norm_overrides
+            .and_then(|o| o.part_ln.as_ref())
+            .or(self.part_ln.as_ref())
+            .context("missing part_ln")?;
         ensure!(
             part.len() == self.cfg.z_dim,
             "part embedding len ({}) != z_dim ({})",
@@ -608,15 +772,55 @@ impl SafetensorsLatentDecoder {
         scratch: &mut StepScratch,
         kv: &mut FlatKvCache,
     ) -> Result<()> {
+        self.prime_prefix_into_kv_with_norms(
+            z,
+            parts,
+            num_params,
+            high_advantage,
+            scratch,
+            kv,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn prime_prefix_into_kv_with_norms(
+        &self,
+        z: &[f32],
+        parts: &[&[f32]],
+        num_params: usize,
+        high_advantage: bool,
+        scratch: &mut StepScratch,
+        kv: &mut FlatKvCache,
+        norm_overrides: Option<&TransformerNormOverrides>,
+    ) -> Result<()> {
         let z_eff = self.apply_advantage(z, high_advantage);
-        self.fill_z_prefix_embedding(&z_eff, num_params, scratch);
-        self.step_logits_into(scratch, kv);
+        self.fill_z_prefix_embedding_with_norms(&z_eff, num_params, scratch, norm_overrides);
+        transformer_step_logits_with_norms_into(
+            &self.blocks,
+            &self.ln_f,
+            &self.lm_head,
+            self.cfg.d_model,
+            self.cfg.n_heads,
+            scratch,
+            kv,
+            norm_overrides,
+        );
 
         if self.has_part_prefix() {
             let p_count = parts.len().min(self.cfg.max_part_tokens);
             for (idx, part) in parts.iter().take(p_count).enumerate() {
-                self.fill_part_prefix_embedding(part, 1 + idx, scratch)?;
-                self.step_logits_into(scratch, kv);
+                self.fill_part_prefix_embedding_with_norms(part, 1 + idx, scratch, norm_overrides)?;
+                transformer_step_logits_with_norms_into(
+                    &self.blocks,
+                    &self.ln_f,
+                    &self.lm_head,
+                    self.cfg.d_model,
+                    self.cfg.n_heads,
+                    scratch,
+                    kv,
+                    norm_overrides,
+                );
             }
         }
         Ok(())
@@ -932,6 +1136,162 @@ impl SafetensorsLatentDecoder {
         }
         let mut out: Vec<(Vec<usize>, f32)> = by_seq.into_iter().collect();
         out.sort_by(|a, b| b.1.total_cmp(&a.1));
+        Ok(out)
+    }
+
+    fn decode_tokens_greedy_with_norms(
+        &self,
+        z: &[f32],
+        parts: &[&[f32]],
+        num_params: usize,
+        high_advantage: bool,
+        norm_overrides: Option<&TransformerNormOverrides>,
+    ) -> Result<(Vec<usize>, f32)> {
+        let p_count = if self.has_part_prefix() {
+            parts.len().min(self.cfg.max_part_tokens)
+        } else {
+            0
+        };
+        let max_steps = self.cfg.max_seq_len + 1 + p_count;
+        let mut scratch = StepScratch::new(&self.cfg, max_steps);
+        let mut kv = FlatKvCache::new(self.cfg.n_layers, max_steps, self.cfg.d_model);
+
+        self.prime_prefix_into_kv_with_norms(
+            z,
+            parts,
+            num_params,
+            high_advantage,
+            &mut scratch,
+            &mut kv,
+            norm_overrides,
+        )?;
+
+        let mut mask_state = StackMaskState::new(num_params, self.cfg.max_seq_len)
+            .context("initialize StackMaskState")?;
+        let mut prev_tok = BOS_ID;
+        let mut body_tokens = Vec::with_capacity(self.cfg.max_seq_len);
+        let mut logp_sum = 0.0f32;
+        let tok_pos_base = 1 + self.cfg.max_part_tokens;
+
+        for step in 0..self.cfg.max_seq_len {
+            let pos = tok_pos_base + step;
+            self.fill_token_embedding(prev_tok, pos, &mut scratch.x);
+            transformer_step_logits_with_norms_into(
+                &self.blocks,
+                &self.ln_f,
+                &self.lm_head,
+                self.cfg.d_model,
+                self.cfg.n_heads,
+                &mut scratch,
+                &mut kv,
+                norm_overrides,
+            );
+            let mask = mask_state.valid_mask();
+
+            let mut max_l = f32::NEG_INFINITY;
+            let mut best_id: Option<usize> = None;
+            let mut best_score = f32::NEG_INFINITY;
+            for (id, (&logit, &allowed)) in scratch.logits.iter().zip(mask.iter()).enumerate() {
+                if allowed {
+                    max_l = max_l.max(logit);
+                    if logit > best_score {
+                        best_score = logit;
+                        best_id = Some(id);
+                    }
+                }
+            }
+            let Some(chosen) = best_id else {
+                bail!("StackMaskState produced no valid token at step {step}");
+            };
+            let sum_e: f32 = scratch
+                .logits
+                .iter()
+                .zip(mask.iter())
+                .filter(|(_, &allowed)| allowed)
+                .map(|(&logit, _)| (logit - max_l).exp())
+                .sum();
+            logp_sum += best_score - (max_l + sum_e.max(1e-12).ln());
+            body_tokens.push(chosen);
+            let done = mask_state.step(chosen)?;
+            if done {
+                break;
+            }
+            prev_tok = chosen;
+        }
+
+        ensure!(
+            body_tokens.last().copied() == Some(RETURN_ID),
+            "decoded token sequence did not terminate with `return`"
+        );
+        let avg_logp = logp_sum / (body_tokens.len().max(1) as f32);
+        Ok((body_tokens, avg_logp))
+    }
+
+    /// Parameter-efficient Norm-Layer Weight-Space Sampling (`arXiv:2612.27227`) for `i32_core`.
+    ///
+    /// Includes unperturbed greedy decoding first, followed by `n_samples` deterministic
+    /// normalization-perturbed top-1 trajectories under [`StackMaskState`], deduplicated by token sequence.
+    pub fn decode_tokens_wss_with_parts(
+        &self,
+        z: &[f32],
+        parts: &[&[f32]],
+        num_params: usize,
+        n_samples: usize,
+        wss_scale: f32,
+        seed: u64,
+    ) -> Result<Vec<(Vec<usize>, f32)>> {
+        ensure!(
+            z.len() == self.cfg.z_dim,
+            "expected z.len() == {}, got {}",
+            self.cfg.z_dim,
+            z.len()
+        );
+        ensure!(
+            z.iter().all(|v| v.is_finite()),
+            "latent vector z contains non-finite values"
+        );
+        ensure!(
+            num_params <= self.cfg.max_params,
+            "num_params ({num_params}) exceeds model max_params ({})",
+            self.cfg.max_params
+        );
+
+        let high_adv = self.adv_embed.is_some();
+        let mut out: Vec<(Vec<usize>, f32)> = Vec::new();
+        if let Ok(greedy) =
+            self.decode_tokens_greedy_with_norms(z, parts, num_params, high_adv, None)
+        {
+            out.push(greedy);
+        }
+
+        if n_samples == 0 || wss_scale <= 0.0 {
+            return Ok(out);
+        }
+
+        for idx in 0..n_samples {
+            let sample_seed =
+                seed.wrapping_add((idx as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            let mut rng = SplitMix64::from_seed(sample_seed, 0x5753_5331_2026_0001);
+            let overrides = TransformerNormOverrides::sample(
+                &self.z_ln,
+                self.part_ln.as_ref(),
+                &self.blocks,
+                &self.ln_f,
+                wss_scale,
+                &mut rng,
+            );
+            if let Ok((toks, avg_lp)) = self.decode_tokens_greedy_with_norms(
+                z,
+                parts,
+                num_params,
+                high_adv,
+                Some(&overrides),
+            ) {
+                if !out.iter().any(|(existing, _)| existing == &toks) {
+                    out.push((toks, avg_lp));
+                }
+            }
+        }
         Ok(out)
     }
 
@@ -1357,5 +1717,40 @@ mod tests {
             .decode_z_smc_with_parts(&z, &[&p0], 2, 4, 1.0, 9)
             .unwrap();
         assert_ne!(smc.len(), 0);
+    }
+
+    #[test]
+    fn rms_and_wss_i32_decoding_are_valid_and_deterministic() {
+        let rms = rms_f32(&[3.0, 4.0]);
+        assert!((rms - (12.5f32).sqrt()).abs() < 1e-5);
+        assert_eq!(rms_f32(&[]), 0.0);
+
+        let bytes = build_synthetic_model_bytes(16, 2, 2, 32, 16);
+        let dec = SafetensorsLatentDecoder::from_bytes(&bytes).unwrap();
+        let z = vec![0.2f32; EMBEDDING_DIM];
+
+        let greedy = dec.decode_tokens_with_parts(&z, &[], 2).unwrap();
+        let wss_zero = dec
+            .decode_tokens_wss_with_parts(&z, &[], 2, 4, 0.0, 77)
+            .unwrap();
+        assert_eq!(wss_zero.len(), 1);
+        assert_eq!(wss_zero[0].0, greedy);
+
+        let w1 = dec
+            .decode_tokens_wss_with_parts(&z, &[], 2, 12, 0.12, 77)
+            .unwrap();
+        let w2 = dec
+            .decode_tokens_wss_with_parts(&z, &[], 2, 12, 0.12, 77)
+            .unwrap();
+        assert_eq!(w1, w2);
+        assert!(
+            w1.len() >= 2,
+            "expected WSS to produce diverse trajectories"
+        );
+        for (toks, avg_lp) in w1 {
+            assert!(avg_lp.is_finite() && avg_lp <= 0.0);
+            let m = decode_tokens(&toks, 2, "run").unwrap();
+            vc_ir::validate_module(&m).unwrap();
+        }
     }
 }

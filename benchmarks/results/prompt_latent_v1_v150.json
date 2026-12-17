@@ -1,0 +1,523 @@
+{
+  "schema_version": 1,
+  "suite": "PromptLatentBench_v1",
+  "bridge_model": "models/nl_latent_bridge_v1.safetensors",
+  "zero_shot": {
+    "tasks": 40,
+    "valid_wasm": 40,
+    "valid_wasm_rate": 1.0,
+    "hidden_pass": 4,
+    "hidden_pass_rate": 0.1,
+    "exact_ir": 2,
+    "mean_op_jaccard": 0.7318,
+    "median_latency_ms": 45.28,
+    "per_category": {
+      "i32_core": {
+        "count": 8,
+        "valid_rate": 1.0,
+        "hidden_pass_rate": 0.125
+      },
+      "typed_i64": {
+        "count": 8,
+        "valid_rate": 1.0,
+        "hidden_pass_rate": 0.125
+      },
+      "typed_f32": {
+        "count": 8,
+        "valid_rate": 1.0,
+        "hidden_pass_rate": 0.0
+      },
+      "memory_i32": {
+        "count": 8,
+        "valid_rate": 1.0,
+        "hidden_pass_rate": 0.0
+      },
+      "loop_i32": {
+        "count": 8,
+        "valid_rate": 1.0,
+        "hidden_pass_rate": 0.25
+      }
+    },
+    "outcomes": [
+      {
+        "id": "nl_i32_add_9",
+        "category": "i32_core",
+        "valid_wasm": true,
+        "hidden_ok": false,
+        "exact_ir": false,
+        "op_jaccard": 1.0,
+        "link_strategy": "nl_latent_bridge",
+        "latency_ms": 249.96
+      },
+      {
+        "id": "nl_i32_sub_2",
+        "category": "i32_core",
+        "valid_wasm": true,
+        "hidden_ok": false,
+        "exact_ir": false,
+        "op_jaccard": 1.0,
+        "link_strategy": "nl_latent_bridge",
+        "latency_ms": 38.61
+      },
+      {
+        "id": "nl_i32_mul_4",
+        "category": "i32_core",
+        "valid_wasm": true,
+        "hidden_ok": false,
+        "exact_ir": false,
+        "op_jaccard": 0.8,
+        "link_strategy": "nl_latent_bridge",
+        "latency_ms": 40.07
+      },
+      {
+        "id": "nl_i32_sum_plus_1",
+        "category": "i32_core",
+        "valid_wasm": true,
+        "hidden_ok": false,
+        "exact_ir": false,
+        "op_jaccard": 0.5,
+        "link_strategy": "nl_latent_bridge",
+        "latency_ms": 44.02
+      },
+      {
+        "id": "nl_i32_diff",
+        "category": "i32_core",
+        "valid_wasm": true,
+        "hidden_ok": false,
+        "exact_ir": false,
+        "op_jaccard": 0.5,
+        "link_strategy": "nl_latent_bridge",
+        "latency_ms": 37.26
+      },
+      {
+        "id": "nl_i32_mask_7",
+        "category": "i32_core",
+        "valid_wasm": true,
+        "hidden_ok": false,
+        "exact_ir": false,
+        "op_jaccard": 0.8,
+        "link_strategy": "nl_latent_bridge",
+        "latency_ms": 42.96
+      },
+      {
+        "id": "nl_i32_shl_2",
+        "category": "i32_core",
+        "valid_wasm": true,
+        "hidden_ok": true,
+        "exact_ir": true,
+        "op_jaccard": 1.0,
+        "link_strategy": "nl_latent_bridge",
+        "latency_ms": 32.51
+      },
+      {
+        "id": "nl_i32_relu",
+        "category": "i32_core",
+        "valid_wasm": true,
+        "hidden_ok": false,
+        "exact_ir": false,
+        "op_jaccard": 0.4,
+        "link_strategy": "nl_latent_bridge",
+        "latency_ms": 63.67
+      },
+      {
+        "id": "nl_i64_widen_sum",
+        "category": "typed_i64",
+        "valid_wasm": true,
+        "hidden_ok": false,
+        "exact_ir": false,
+        "op_jaccard": 0.75,
+        "link_strategy": "nl_latent_bridge",
+        "latency_ms": 36.28
+      },
+      {
+        "id": "nl_i64_add_2",
+        "category": "typed_i64",
+        "valid_wasm": true,
+        "hidden_ok": false,
+        "exact_ir": false,
+        "op_jaccard": 0.8,
+        "link_strategy": "nl_latent_bridge",
+        "latency_ms": 90.83
+      },
+      {
+        "id": "nl_i64_sub",
+        "category": "typed_i64",
+        "valid_wasm": true,
+        "hidden_ok": false,
+        "exact_ir": false,
+        "op_jaccard": 0.5,
+        "link_strategy": "nl_latent_bridge",
+        "latency_ms": 60.61
+      },
+      {
+        "id": "nl_i64_widen_diff",
+        "category": "typed_i64",
+        "valid_wasm": true,
+        "hidden_ok": false,
+        "exact_ir": false,
+        "op_jaccard": 0.1667,
+        "link_strategy": "nl_latent_bridge",
+        "latency_ms": 125.32
+      },
+      {
+        "id": "nl_i64_double",
+        "category": "typed_i64",
+        "valid_wasm": true,
+        "hidden_ok": true,
+        "exact_ir": true,
+        "op_jaccard": 1.0,
+        "link_strategy": "nl_latent_bridge",
+        "latency_ms": 112.39
+      },
+      {
+        "id": "nl_i64_xor",
+        "category": "typed_i64",
+        "valid_wasm": true,
+        "hidden_ok": false,
+        "exact_ir": false,
+        "op_jaccard": 0.5,
+        "link_strategy": "nl_latent_bridge",
+        "latency_ms": 41.73
+      },
+      {
+        "id": "nl_i64_and_1",
+        "category": "typed_i64",
+        "valid_wasm": true,
+        "hidden_ok": false,
+        "exact_ir": false,
+        "op_jaccard": 0.3333,
+        "link_strategy": "nl_latent_bridge",
+        "latency_ms": 93.66
+      },
+      {
+        "id": "nl_i64_mul_add_1",
+        "category": "typed_i64",
+        "valid_wasm": true,
+        "hidden_ok": false,
+        "exact_ir": false,
+        "op_jaccard": 0.6,
+        "link_strategy": "nl_latent_bridge",
+        "latency_ms": 54.92
+      },
+      {
+        "id": "nl_f32_add_1",
+        "category": "typed_f32",
+        "valid_wasm": true,
+        "hidden_ok": false,
+        "exact_ir": false,
+        "op_jaccard": 0.6,
+        "link_strategy": "nl_latent_bridge",
+        "latency_ms": 48.0
+      },
+      {
+        "id": "nl_f32_mul_2",
+        "category": "typed_f32",
+        "valid_wasm": true,
+        "hidden_ok": false,
+        "exact_ir": false,
+        "op_jaccard": 0.5,
+        "link_strategy": "nl_latent_bridge",
+        "latency_ms": 44.84
+      },
+      {
+        "id": "nl_f32_sum",
+        "category": "typed_f32",
+        "valid_wasm": true,
+        "hidden_ok": false,
+        "exact_ir": false,
+        "op_jaccard": 0.75,
+        "link_strategy": "nl_latent_bridge",
+        "latency_ms": 43.5
+      },
+      {
+        "id": "nl_f32_sub",
+        "category": "typed_f32",
+        "valid_wasm": true,
+        "hidden_ok": false,
+        "exact_ir": false,
+        "op_jaccard": 0.0,
+        "link_strategy": "nl_latent_bridge",
+        "latency_ms": 144.28
+      },
+      {
+        "id": "nl_f32_square",
+        "category": "typed_f32",
+        "valid_wasm": true,
+        "hidden_ok": false,
+        "exact_ir": false,
+        "op_jaccard": 1.0,
+        "link_strategy": "nl_latent_bridge",
+        "latency_ms": 39.2
+      },
+      {
+        "id": "nl_f32_abs",
+        "category": "typed_f32",
+        "valid_wasm": true,
+        "hidden_ok": false,
+        "exact_ir": false,
+        "op_jaccard": 0.6,
+        "link_strategy": "nl_latent_bridge",
+        "latency_ms": 39.05
+      },
+      {
+        "id": "nl_f32_neg",
+        "category": "typed_f32",
+        "valid_wasm": true,
+        "hidden_ok": false,
+        "exact_ir": false,
+        "op_jaccard": 0.5,
+        "link_strategy": "nl_latent_bridge",
+        "latency_ms": 38.86
+      },
+      {
+        "id": "nl_f32_abs_diff",
+        "category": "typed_f32",
+        "valid_wasm": true,
+        "hidden_ok": false,
+        "exact_ir": false,
+        "op_jaccard": 1.0,
+        "link_strategy": "nl_latent_bridge",
+        "latency_ms": 45.72
+      },
+      {
+        "id": "nl_mem_load_0",
+        "category": "memory_i32",
+        "valid_wasm": true,
+        "hidden_ok": false,
+        "exact_ir": false,
+        "op_jaccard": 0.6,
+        "link_strategy": "nl_latent_bridge",
+        "latency_ms": 44.48
+      },
+      {
+        "id": "nl_mem_load_inc",
+        "category": "memory_i32",
+        "valid_wasm": true,
+        "hidden_ok": false,
+        "exact_ir": false,
+        "op_jaccard": 1.0,
+        "link_strategy": "nl_latent_bridge",
+        "latency_ms": 40.84
+      },
+      {
+        "id": "nl_mem_sum_pair",
+        "category": "memory_i32",
+        "valid_wasm": true,
+        "hidden_ok": false,
+        "exact_ir": false,
+        "op_jaccard": 0.8,
+        "link_strategy": "nl_latent_bridge",
+        "latency_ms": 42.65
+      },
+      {
+        "id": "nl_mem_diff_pair",
+        "category": "memory_i32",
+        "valid_wasm": true,
+        "hidden_ok": false,
+        "exact_ir": false,
+        "op_jaccard": 0.5,
+        "link_strategy": "nl_latent_bridge",
+        "latency_ms": 44.35
+      },
+      {
+        "id": "nl_mem_load_8",
+        "category": "memory_i32",
+        "valid_wasm": true,
+        "hidden_ok": false,
+        "exact_ir": false,
+        "op_jaccard": 0.6,
+        "link_strategy": "nl_latent_bridge",
+        "latency_ms": 43.34
+      },
+      {
+        "id": "nl_mem_store_and_reload",
+        "category": "memory_i32",
+        "valid_wasm": true,
+        "hidden_ok": false,
+        "exact_ir": false,
+        "op_jaccard": 0.5714,
+        "link_strategy": "nl_latent_bridge",
+        "latency_ms": 51.99
+      },
+      {
+        "id": "nl_mem_load_add_arg",
+        "category": "memory_i32",
+        "valid_wasm": true,
+        "hidden_ok": false,
+        "exact_ir": false,
+        "op_jaccard": 0.6,
+        "link_strategy": "nl_latent_bridge",
+        "latency_ms": 39.38
+      },
+      {
+        "id": "nl_mem_dot2",
+        "category": "memory_i32",
+        "valid_wasm": true,
+        "hidden_ok": false,
+        "exact_ir": false,
+        "op_jaccard": 1.0,
+        "link_strategy": "nl_latent_bridge",
+        "latency_ms": 44.09
+      },
+      {
+        "id": "nl_loop_add_1_twice",
+        "category": "loop_i32",
+        "valid_wasm": true,
+        "hidden_ok": false,
+        "exact_ir": false,
+        "op_jaccard": 1.0,
+        "link_strategy": "nl_latent_bridge",
+        "latency_ms": 77.77
+      },
+      {
+        "id": "nl_loop_add_y_4steps",
+        "category": "loop_i32",
+        "valid_wasm": true,
+        "hidden_ok": false,
+        "exact_ir": false,
+        "op_jaccard": 1.0,
+        "link_strategy": "nl_latent_bridge",
+        "latency_ms": 99.91
+      },
+      {
+        "id": "nl_loop_shl_2steps",
+        "category": "loop_i32",
+        "valid_wasm": true,
+        "hidden_ok": false,
+        "exact_ir": false,
+        "op_jaccard": 1.0,
+        "link_strategy": "nl_latent_bridge",
+        "latency_ms": 73.07
+      },
+      {
+        "id": "nl_loop_sub_2_4steps",
+        "category": "loop_i32",
+        "valid_wasm": true,
+        "hidden_ok": false,
+        "exact_ir": false,
+        "op_jaccard": 1.0,
+        "link_strategy": "nl_latent_bridge",
+        "latency_ms": 72.47
+      },
+      {
+        "id": "nl_loop_mul_2_4steps",
+        "category": "loop_i32",
+        "valid_wasm": true,
+        "hidden_ok": true,
+        "exact_ir": false,
+        "op_jaccard": 1.0,
+        "link_strategy": "nl_latent_bridge",
+        "latency_ms": 79.69
+      },
+      {
+        "id": "nl_loop_add_4_2steps",
+        "category": "loop_i32",
+        "valid_wasm": true,
+        "hidden_ok": false,
+        "exact_ir": false,
+        "op_jaccard": 1.0,
+        "link_strategy": "nl_latent_bridge",
+        "latency_ms": 71.49
+      },
+      {
+        "id": "nl_loop_inc_1_4steps",
+        "category": "loop_i32",
+        "valid_wasm": true,
+        "hidden_ok": true,
+        "exact_ir": false,
+        "op_jaccard": 1.0,
+        "link_strategy": "nl_latent_bridge",
+        "latency_ms": 67.57
+      },
+      {
+        "id": "nl_loop_sub_y_2steps",
+        "category": "loop_i32",
+        "valid_wasm": true,
+        "hidden_ok": false,
+        "exact_ir": false,
+        "op_jaccard": 1.0,
+        "link_strategy": "nl_latent_bridge",
+        "latency_ms": 76.23
+      }
+    ]
+  },
+  "ambiguous_io_disambiguation": {
+    "tasks": 10,
+    "io_only_hidden_pass": 3,
+    "io_only_hidden_pass_rate": 0.3,
+    "prompt_plus_io_hidden_pass": 9,
+    "prompt_plus_io_hidden_pass_rate": 0.9,
+    "outcomes": [
+      {
+        "id": "ambig_square_vs_double_i32",
+        "category": "i32_core",
+        "io_only_hidden_ok": false,
+        "prompt_plus_io_hidden_ok": true,
+        "hybrid_strategy": "nl_hybrid_fusion"
+      },
+      {
+        "id": "ambig_double_vs_square_i32",
+        "category": "i32_core",
+        "io_only_hidden_ok": true,
+        "prompt_plus_io_hidden_ok": true,
+        "hybrid_strategy": "nl_hybrid_fusion"
+      },
+      {
+        "id": "ambig_parity_vs_square_i32",
+        "category": "i32_core",
+        "io_only_hidden_ok": false,
+        "prompt_plus_io_hidden_ok": true,
+        "hybrid_strategy": "nl_hybrid_fusion"
+      },
+      {
+        "id": "ambig_relu_vs_identity_i32",
+        "category": "i32_core",
+        "io_only_hidden_ok": false,
+        "prompt_plus_io_hidden_ok": false,
+        "hybrid_strategy": "nl_hybrid_fusion"
+      },
+      {
+        "id": "ambig_identity_vs_relu_i32",
+        "category": "i32_core",
+        "io_only_hidden_ok": true,
+        "prompt_plus_io_hidden_ok": true,
+        "hybrid_strategy": "nl_hybrid_fusion"
+      },
+      {
+        "id": "ambig_square_vs_double_i64",
+        "category": "typed_i64",
+        "io_only_hidden_ok": false,
+        "prompt_plus_io_hidden_ok": true,
+        "hybrid_strategy": "nl_hybrid_fusion"
+      },
+      {
+        "id": "ambig_double_vs_square_i64",
+        "category": "typed_i64",
+        "io_only_hidden_ok": false,
+        "prompt_plus_io_hidden_ok": true,
+        "hybrid_strategy": "nl_hybrid_fusion"
+      },
+      {
+        "id": "ambig_f32_abs_vs_identity",
+        "category": "typed_f32",
+        "io_only_hidden_ok": true,
+        "prompt_plus_io_hidden_ok": true,
+        "hybrid_strategy": "nl_hybrid_fusion"
+      },
+      {
+        "id": "ambig_f32_square_vs_double",
+        "category": "typed_f32",
+        "io_only_hidden_ok": false,
+        "prompt_plus_io_hidden_ok": true,
+        "hybrid_strategy": "nl_hybrid_fusion"
+      },
+      {
+        "id": "ambig_i64_and1_vs_mul_self",
+        "category": "typed_i64",
+        "io_only_hidden_ok": false,
+        "prompt_plus_io_hidden_ok": true,
+        "hybrid_strategy": "nl_hybrid_fusion"
+      }
+    ]
+  }
+}

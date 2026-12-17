@@ -1,0 +1,81 @@
+{
+  "schema_version": 1,
+  "paper_reference": "arXiv:2612.26993",
+  "control_epochs": 12,
+  "final_epochs": 30,
+  "real_matched_epochs": {
+    "epoch": 12,
+    "val": {
+      "n": 929,
+      "val_token_acc": 0.6098,
+      "val_sig_acc": 1.0,
+      "mean_cosine_to_z_beh": 0.6758,
+      "mean_l2_to_z_beh": 6.1557,
+      "random_baseline_l2": 8.0588,
+      "delta_l2_vs_random_pct": -23.61,
+      "within_category_retrieval_top1": 0.1442,
+      "within_category_retrieval_top5": 0.394
+    },
+    "prompt_latent_bench": {
+      "n": 40,
+      "val_token_acc": 0.7483,
+      "val_sig_acc": 0.95,
+      "mean_cosine_to_z_beh": 0.5965,
+      "mean_l2_to_z_beh": 7.19,
+      "random_baseline_l2": 8.9005,
+      "delta_l2_vs_random_pct": -19.22,
+      "within_category_retrieval_top1": 0.45,
+      "within_category_retrieval_top5": 0.95
+    }
+  },
+  "real_final": {
+    "epoch": 30,
+    "val": {
+      "n": 929,
+      "val_token_acc": 0.6495,
+      "val_sig_acc": 1.0,
+      "mean_cosine_to_z_beh": 0.7008,
+      "mean_l2_to_z_beh": 5.827,
+      "random_baseline_l2": 8.092,
+      "delta_l2_vs_random_pct": -27.99,
+      "within_category_retrieval_top1": 0.2045,
+      "within_category_retrieval_top5": 0.5135
+    },
+    "prompt_latent_bench": {
+      "n": 40,
+      "val_token_acc": 0.755,
+      "val_sig_acc": 0.975,
+      "mean_cosine_to_z_beh": 0.5698,
+      "mean_l2_to_z_beh": 7.3902,
+      "random_baseline_l2": 9.1951,
+      "delta_l2_vs_random_pct": -19.63,
+      "within_category_retrieval_top1": 0.525,
+      "within_category_retrieval_top5": 0.925
+    }
+  },
+  "scrambled_control": {
+    "epoch": 12,
+    "val": {
+      "n": 929,
+      "val_token_acc": 0.4844,
+      "val_sig_acc": 0.9989,
+      "mean_cosine_to_z_beh": 0.5857,
+      "mean_l2_to_z_beh": 6.7743,
+      "random_baseline_l2": 6.8762,
+      "delta_l2_vs_random_pct": -1.48,
+      "within_category_retrieval_top1": 0.0129,
+      "within_category_retrieval_top5": 0.0409
+    },
+    "prompt_latent_bench": {
+      "n": 40,
+      "val_token_acc": 0.6174,
+      "val_sig_acc": 0.875,
+      "mean_cosine_to_z_beh": 0.4911,
+      "mean_l2_to_z_beh": 8.0812,
+      "random_baseline_l2": 7.7936,
+      "delta_l2_vs_random_pct": 3.69,
+      "within_category_retrieval_top1": 0.175,
+      "within_category_retrieval_top5": 0.475
+    }
+  }
+}

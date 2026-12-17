@@ -4,8 +4,8 @@
 
 ```mermaid
 flowchart TB
-  CLI["manifold CLI<br/>synth · optimize · superopt · prove-equiv · decompile · run · link · mask"] --> DISPATCH["vc-manifold::ManifoldEngine::execute(tool_name, json)"]
-  MCP["MCP Client (Claude Code / Desktop / Cursor / Antigravity)<br/>stdio JSON-RPC 2.0: manifold mcp | vectorc serve-mcp"] --> DISPATCH
+  CLI["manifold CLI<br/>synth · superopt · verify · decompile · run · link · mask"] --> DISPATCH["vc-manifold::ManifoldEngine::execute(tool_name, json)"]
+  MCP["MCP Client (Claude Code / Desktop / Cursor / Antigravity)<br/>stdio JSON-RPC 2.0: manifold mcp"] --> DISPATCH
   CATALOG["Single Schema Catalog<br/>crates/vc-manifold/src/schema.rs"] -. "1:1 sync (inputSchema + outputSchema + annotations)" .-> CLI
   CATALOG -. "tools/list + runtime key guard" .-> MCP
   DISPATCH --> CORE["vc-link + vc-bridge + vc-refine (egg) + vc-smt (Z3) + vc-verify (Wasmtime)"]
@@ -15,7 +15,7 @@ flowchart TB
 
 ## Quick Setup for MCP Clients
 
-First, build the release binary (models in `models/` are auto-discovered relative to CWD or the binary path, or via `MANIFOLD_WEIGHTS` / `MANIFOLD_ENCODER`):
+First, build the release binary (all 8 hybrid-F16 checkpoints + `root_lts_rerooter_v1.json` in `models/` are auto-discovered relative to CWD or the binary path, or overridden via `MANIFOLD_*` env vars):
 
 ```bash
 cargo build --release --locked -p vc-manifold
@@ -34,34 +34,32 @@ claude mcp add manifold -- /path/to/VectorComplier/target/release/manifold mcp
   "mcpServers": {
     "manifold": {
       "command": "/path/to/VectorComplier/target/release/manifold",
-      "args": ["mcp"],
-      "env": {
-        "MANIFOLD_WEIGHTS": "/path/to/VectorComplier/models/decoder_v1.safetensors",
-        "MANIFOLD_ENCODER": "/path/to/VectorComplier/models/spec_encoder_v1.safetensors"
-      }
+      "args": ["mcp"]
     }
   }
 }
 ```
 
-*(You can equivalently run `vectorc serve-mcp` from the `vc-cli` binary.)*
-
 ---
 
 ## Exposed MCP Surface & CLI Parity
 
-Every MCP tool maps 1:1 to a `manifold <subcommand>` and enforces strict JSON Schemas (`additionalProperties: false`), MCP `annotations`, `outputSchema` + `structuredContent`, concise text summaries, and actionable `isError: true` recovery hints.
+Every MCP tool maps 1:1 to a `manifold <subcommand>` across **7 consolidated tools** and enforces strict JSON Schemas (`additionalProperties: false`), MCP `annotations`, `outputSchema` + `structuredContent`, concise text summaries, and actionable `isError: true` recovery hints.
 
 | MCP Tool | CLI Subcommand | What It Does | Annotations |
 |---|---|---|---|
-| `manifold_synth` | `manifold synth` | Synthesize minimal Wasm from `--io` (or structured `cases`), simplify with `egg`, prove with Z3 CEGIS, optionally link `std.*` / `.vlst.json`, optionally decompile | `idempotent` |
-| `manifold_optimize` | `manifold optimize` | Run sound 32-bit `egg` equality saturation on Program IR v2 (including `call_import` nodes) | `readOnly`, `idempotent` |
-| `manifold_prove_equiv` | `manifold prove-equiv` | Formally prove full-domain `QF_BV` / `QF_UFBV` equivalence via Z3/Bitwuzla or fuzzer | `readOnly`, `idempotent` |
-| `manifold_decompile` | `manifold decompile` | Render validated Program IR v2 lazily to `expr`, `rust`, `python`, or `c` | `readOnly`, `idempotent` |
-| `manifold_run` | `manifold run` | Run `.vcir` / inline IR / `.wasm` inside Wasmtime under hard fuel, wall-clock, bounded linear memory (`--memory-hex`), exact `eval_trace` (`--trace`), & `allow_only` caps | `readOnly`, `idempotent` |
-| `manifold_link` | `manifold link` | List `std.*` packs, search `.wasm`/`.wit`/`std.*` in $\mathbb{R}^{256}$, index `.vlst.json`, or `mine` frequent verified subroutines (LILO/Stitch) | `idempotent` |
-| `manifold_superopt` | `manifold superopt` | Lift core `.wasm` (or load IR), superoptimize via `egg` + Hacker's Delight rules, compare byte size & Wasmtime fuel, and formally prove Z3 equivalence | `idempotent` |
-| `manifold_mask` | `manifold mask` | Query valid next-token stack/type/branch/memory logit masks over `vc-ir` (`i32_core` or `typed_wasm`) or run persistent `manifold mask-server` | `readOnly`, `idempotent` |
+| `manifold_synth` | `manifold synth` | Synthesize minimal Wasm from `--io`/`cases`/`typed_cases` or zero-shot `--prompt`/`hidden_state`, search via CAFT + Norm-Layer WSS (`wss_scale`), √LTS (`root_lts_budget`), REMORY hybrid disambiguation, and INTACT jumps (`intact_jump`), enforce wall-clock `budget_ms` + `"meter"` telemetry, prove with Z3 CEGIS, and optionally link or decompile | `idempotent` |
+| `manifold_superopt` | `manifold superopt` | Lift core `.wasm` (`--all-exports`/`--exports` or single export) / load IR / shorthand, superoptimize via `egg`, run the 16-probe Nanolize behavioral + fuel firewall (`freeze_firewall` + `"firewall"` telemetry), prove Z3 equivalence, and optionally emit signed `DSSEv1`/HMAC receipts | `idempotent` |
+| `manifold_verify` | `manifold verify` | Formally prove full-domain `QF_BV`/`QF_UFBV`/`QF_FPBV`/`QF_ABV` equivalence via Z3/Bitwuzla/fuzzer, emit SMT-LIB2, or verify `.vcreceipt.json` against `.wasm` | `readOnly`, `idempotent` |
+| `manifold_decompile` | `manifold decompile` | Render validated Program IR v2 or lifted `.wasm` lazily to `expr`, `rust`, `python`, or `c` | `readOnly`, `idempotent` |
+| `manifold_run` | `manifold run` | Run `.vcir` / inline IR / `.wasm` / `ir_tokens` inside Wasmtime under hard fuel, wall-clock, bounded linear memory (`--memory-hex`), exact `eval_trace` (`--trace` / `predict_trace`), & `allow_only` caps | `readOnly`, `idempotent` |
+| `manifold_link` | `manifold link` | List `std.*` packs, search `.wasm`/`.wit`/`std.*` in $\mathbb{R}^{256}$, index `.vlst.json`, `mine` frequent verified subroutines, or `compose` verified typed DAGs | `idempotent` |
+| `manifold_mask` | `manifold mask` | Query valid next-token stack/type/branch/memory logit masks over `vc-ir` (`i32_core` or `typed_wasm`, including `helpers` / `emit_json_schema` / `prefix_names`) or run persistent `manifold mask-server` | `readOnly`, `idempotent` |
+
+### Key `v1.4.0`–`v1.5.0` Synthesis & Superopt Flags
+
+- **`manifold_synth` (`manifold synth`):** `prompt`, `hidden_state`, `adapter_weights`, `wss_scale` (`--wss-scale`, `0.0..=0.5`), `root_lts_budget` (`--root-lts-budget`, `0..=1024`), `intact_jump` (`--intact-jump`, default `true`), `budget_ms` (`--budget-ms`, `10..=60000`, returns `"meter"` telemetry with `phase_stop`, `evaluations`, `intact_jump_used`, and `budget_exhausted`). Duplicate conflicting inputs fail closed.
+- **`manifold_superopt` (`manifold superopt`):** `freeze_firewall` (`--freeze-firewall`, default `true`) runs original-first 16-probe Nanolize behavioral + fuel verification and emits `"firewall"` (`probes_run`, `probes_agreed`, `orig_fuel_total`, `opt_fuel_total`, `fuel_ratio`, `orig_bytes`, `opt_bytes`).
 
 ### MCP Resources & Prompts
 

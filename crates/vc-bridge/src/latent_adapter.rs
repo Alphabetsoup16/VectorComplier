@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use anyhow::{ensure, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 
 use crate::decoder::EMBEDDING_DIM;
 use crate::safetensors::SafeTensors;
@@ -173,20 +173,138 @@ impl LatentProjector {
             predicted_sig_id,
         })
     }
+
+    pub fn num_parts(&self) -> usize {
+        self.num_parts
+    }
+
+    pub fn z_dim(&self) -> usize {
+        self.z_dim
+    }
 }
 
-/// Compact 3-layer causal byte Transformer mapping NL intent -> residual state -> `(z_whole, parts, sig_id)`.
+#[derive(Clone, Debug)]
+struct RemoryMemoryHead {
+    num_parts: usize,
+    d_model: usize,
+    z_dim: usize,
+    queries: Vec<f32>,
+    cond_proj: Linear,
+    k_proj: Linear,
+    v_proj: Linear,
+    out_proj: Linear,
+    ln_out: LayerNorm,
+    gate: Linear,
+}
+
+impl RemoryMemoryHead {
+    fn load(st: &SafeTensors, num_parts: usize, d_model: usize, z_dim: usize) -> Result<Self> {
+        let queries = st.tensor_f32("remory.queries", &[num_parts, d_model])?;
+        let cond_proj = Linear::load(st, "remory.cond_proj", d_model, z_dim)?;
+        let k_proj = Linear::load(st, "remory.k_proj", d_model, d_model)?;
+        let v_proj = Linear::load(st, "remory.v_proj", d_model, d_model)?;
+        let out_proj = Linear::load(st, "remory.out_proj", z_dim, d_model)?;
+        let ln_out = LayerNorm::load(st, "remory.ln_out", z_dim)?;
+        let gate = Linear::load(st, "remory.gate", z_dim, z_dim)?;
+        Ok(Self {
+            num_parts,
+            d_model,
+            z_dim,
+            queries,
+            cond_proj,
+            k_proj,
+            v_proj,
+            out_proj,
+            ln_out,
+            gate,
+        })
+    }
+
+    fn refine_parts(
+        &self,
+        h_seq: &[f32],
+        seq_len: usize,
+        z_cond: &[f32],
+        base_parts: &[Vec<f32>],
+    ) -> Vec<Vec<f32>> {
+        let d = self.d_model;
+        let c = self.cond_proj.forward(z_cond);
+        let mut ks = Vec::with_capacity(seq_len);
+        let mut vs = Vec::with_capacity(seq_len);
+        for t in 0..seq_len {
+            let ht = &h_seq[t * d..(t + 1) * d];
+            ks.push(self.k_proj.forward(ht));
+            vs.push(self.v_proj.forward(ht));
+        }
+
+        let inv_sqrt_d = 1.0f32 / (d as f32).sqrt();
+        let mut out_parts = Vec::with_capacity(self.num_parts);
+        let mut scores = vec![0.0f32; seq_len];
+        for k in 0..self.num_parts {
+            let q_base = &self.queries[k * d..(k + 1) * d];
+            let mut max_s = f32::NEG_INFINITY;
+            for (t, kt) in ks.iter().enumerate() {
+                let mut dot = 0.0f32;
+                for j in 0..d {
+                    dot += (q_base[j] + c[j]) * kt[j];
+                }
+                let s = dot * inv_sqrt_d;
+                scores[t] = s;
+                if s > max_s {
+                    max_s = s;
+                }
+            }
+            let mut sum_w = 0.0f32;
+            for s in &mut scores {
+                let w = (*s - max_s).exp();
+                *s = w;
+                sum_w += w;
+            }
+            let inv_sum = 1.0f32 / sum_w.max(1e-12);
+            let mut ctx = vec![0.0f32; d];
+            for (&w, vt) in scores.iter().zip(vs.iter()) {
+                let aw = w * inv_sum;
+                for (dst, &v_val) in ctx.iter_mut().zip(vt.iter()) {
+                    *dst += aw * v_val;
+                }
+            }
+            let r = self.ln_out.forward(&self.out_proj.forward(&ctx));
+            let g = self.gate.forward(&r);
+            let mut part = vec![0.0f32; self.z_dim];
+            for j in 0..self.z_dim {
+                let sig = 1.0f32 / (1.0f32 + (-g[j]).exp());
+                let base_v = base_parts
+                    .get(k)
+                    .and_then(|bp| bp.get(j).copied())
+                    .unwrap_or(0.0);
+                part[j] = base_v + sig * r[j];
+            }
+            out_parts.push(part);
+        }
+        out_parts
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PoolMode {
+    Last,
+    MeanLast,
+}
+
+/// Compact causal byte Transformer mapping NL intent -> residual state -> `(z_whole, parts, sig_id)`.
 #[derive(Clone, Debug)]
 pub struct PromptLatentBridge {
     max_prompt_len: usize,
     d_model: usize,
     n_heads: usize,
     d_ff: usize,
+    pool: PoolMode,
     tok_emb: Vec<f32>,
     pos_emb: Vec<f32>,
     blocks: Vec<TransformerBlock>,
     ln_f: LayerNorm,
     projector: LatentProjector,
+    remory: Option<RemoryMemoryHead>,
 }
 
 impl PromptLatentBridge {
@@ -222,6 +340,11 @@ impl PromptLatentBridge {
         let n_heads = parse_usize("n_heads")?;
         let n_layers = parse_usize("n_layers")?;
         let d_ff = parse_usize("d_ff")?;
+        let pool = match meta.get("pool").map(String::as_str) {
+            None | Some("last") => PoolMode::Last,
+            Some("mean_last") => PoolMode::MeanLast,
+            Some(other) => bail!("unsupported bridge `pool`: `{other}`"),
+        };
         ensure!(vocab_size == NL_VOCAB_SIZE);
         ensure!(max_prompt_len >= 8 && d_model > 0 && d_model.is_multiple_of(n_heads));
 
@@ -233,20 +356,55 @@ impl PromptLatentBridge {
         }
         let ln_f = LayerNorm::load(st, "ln_f", d_model)?;
         let projector = LatentProjector::from_safetensors(st, "proj")?;
+        let remory = if st.contains("remory.queries") && projector.num_parts() > 0 {
+            Some(RemoryMemoryHead::load(
+                st,
+                projector.num_parts(),
+                d_model,
+                projector.z_dim(),
+            )?)
+        } else {
+            None
+        };
         Ok(Self {
             max_prompt_len,
             d_model,
             n_heads,
             d_ff,
+            pool,
             tok_emb,
             pos_emb,
             blocks,
             ln_f,
             projector,
+            remory,
         })
     }
 
     pub fn encode_prompt(&self, prompt: &str) -> Result<ProjectedLatent> {
+        self.encode_prompt_with_context(prompt, None)
+    }
+
+    /// Project a prompt into `(z_whole, parts, sig_logits)` with optional I/O summary conditioning
+    /// for REMORY cross-attention residual parts (`arXiv:2610.11287`).
+    pub fn encode_prompt_with_context(
+        &self,
+        prompt: &str,
+        z_io_opt: Option<&[f32]>,
+    ) -> Result<ProjectedLatent> {
+        if let Some(z_io) = z_io_opt {
+            ensure!(
+                z_io.len() == self.projector.z_dim(),
+                "z_io len ({}) != expected z_dim ({})",
+                z_io.len(),
+                self.projector.z_dim()
+            );
+            ensure!(
+                z_io.iter().all(|v| v.is_finite()),
+                "z_io contains non-finite values"
+            );
+        }
+
         let mut byte_ids: Vec<usize> = prompt
             .trim()
             .as_bytes()
@@ -261,6 +419,16 @@ impl PromptLatentBridge {
         let mut scratch = StepScratch::new_with_dims(self.d_model, self.d_ff, 1, seq_len);
         let mut kv = FlatKvCache::new(self.blocks.len(), seq_len, self.d_model);
         let d = self.d_model;
+        let mut sum_h = if self.pool == PoolMode::MeanLast {
+            vec![0.0f32; d]
+        } else {
+            Vec::new()
+        };
+        let mut h_seq = if self.remory.is_some() {
+            Vec::with_capacity(seq_len * d)
+        } else {
+            Vec::new()
+        };
         for (pos, &tok) in byte_ids.iter().enumerate() {
             let te = &self.tok_emb[tok * d..(tok + 1) * d];
             let pe = &self.pos_emb[pos * d..(pos + 1) * d];
@@ -275,8 +443,30 @@ impl PromptLatentBridge {
                 &mut scratch,
                 &mut kv,
             );
+            if self.pool == PoolMode::MeanLast {
+                for (acc, &val) in sum_h.iter_mut().zip(scratch.h1.iter()) {
+                    *acc += val;
+                }
+            }
+            if self.remory.is_some() {
+                h_seq.extend_from_slice(&scratch.h1);
+            }
         }
-        self.projector.project(&scratch.h1)
+        let mut proj = match self.pool {
+            PoolMode::Last => self.projector.project(&scratch.h1)?,
+            PoolMode::MeanLast => {
+                let inv_len = 1.0f32 / (seq_len as f32);
+                for (acc, &last_v) in sum_h.iter_mut().zip(scratch.h1.iter()) {
+                    *acc = 0.5 * (*acc * inv_len) + 0.5 * last_v;
+                }
+                self.projector.project(&sum_h)?
+            }
+        };
+        if let Some(ref rem) = self.remory {
+            let z_cond = z_io_opt.unwrap_or(&proj.z_whole);
+            proj.parts = rem.refine_parts(&h_seq, seq_len, z_cond, &proj.parts);
+        }
+        Ok(proj)
     }
 }
 
@@ -350,23 +540,28 @@ mod tests {
         b_meta.insert("z_dim".into(), z_dim.to_string());
         b_meta.insert("max_sigs".into(), MAX_TYPED_SIGS.to_string());
         b_meta.insert("num_parts".into(), "4".into());
+        let vary = |n: usize, scale: f32| -> Vec<f32> {
+            (0..n)
+                .map(|i| (((i * 7 + 3) % 19) as f32 - 9.0) * scale)
+                .collect()
+        };
         let b_tensors: Vec<(&str, Vec<usize>, Vec<f32>)> = vec![
             (
                 "tok_emb.weight",
                 vec![NL_VOCAB_SIZE, d_model],
-                vec![0.02; NL_VOCAB_SIZE * d_model],
+                vary(NL_VOCAB_SIZE * d_model, 0.02),
             ),
             (
                 "pos_emb.weight",
                 vec![max_prompt_len, d_model],
-                vec![0.01; max_prompt_len * d_model],
+                vary(max_prompt_len * d_model, 0.01),
             ),
             ("blocks.0.ln1.weight", vec![d_model], vec![1.0; d_model]),
             ("blocks.0.ln1.bias", vec![d_model], vec![0.0; d_model]),
             (
                 "blocks.0.qkv.weight",
                 vec![3 * d_model, d_model],
-                vec![0.01; 3 * d_model * d_model],
+                vary(3 * d_model * d_model, 0.01),
             ),
             (
                 "blocks.0.qkv.bias",
@@ -376,7 +571,7 @@ mod tests {
             (
                 "blocks.0.out_proj.weight",
                 vec![d_model, d_model],
-                vec![0.01; d_model * d_model],
+                vary(d_model * d_model, 0.01),
             ),
             ("blocks.0.out_proj.bias", vec![d_model], vec![0.0; d_model]),
             ("blocks.0.ln2.weight", vec![d_model], vec![1.0; d_model]),
@@ -384,13 +579,13 @@ mod tests {
             (
                 "blocks.0.fc1.weight",
                 vec![d_ff, d_model],
-                vec![0.01; d_ff * d_model],
+                vary(d_ff * d_model, 0.01),
             ),
             ("blocks.0.fc1.bias", vec![d_ff], vec![0.0; d_ff]),
             (
                 "blocks.0.fc2.weight",
                 vec![d_model, d_ff],
-                vec![0.01; d_model * d_ff],
+                vary(d_model * d_ff, 0.01),
             ),
             ("blocks.0.fc2.bias", vec![d_model], vec![0.0; d_model]),
             ("ln_f.weight", vec![d_model], vec![1.0; d_model]),
@@ -400,17 +595,17 @@ mod tests {
             (
                 "proj.fc1.weight",
                 vec![32, d_model],
-                vec![0.02; 32 * d_model],
+                vary(32 * d_model, 0.02),
             ),
             ("proj.fc1.bias", vec![32], vec![0.0; 32]),
-            ("proj.fc2.weight", vec![z_dim, 32], vec![0.01; z_dim * 32]),
+            ("proj.fc2.weight", vec![z_dim, 32], vary(z_dim * 32, 0.01)),
             ("proj.fc2.bias", vec![z_dim], vec![0.0; z_dim]),
             ("proj.ln_out.weight", vec![z_dim], vec![1.0; z_dim]),
             ("proj.ln_out.bias", vec![z_dim], vec![0.0; z_dim]),
             (
                 "proj.sig_head.weight",
                 vec![MAX_TYPED_SIGS, z_dim],
-                vec![0.01; MAX_TYPED_SIGS * z_dim],
+                vary(MAX_TYPED_SIGS * z_dim, 0.01),
             ),
             (
                 "proj.sig_head.bias",
@@ -420,7 +615,7 @@ mod tests {
             (
                 "proj.part_head.weight",
                 vec![4 * z_dim, z_dim],
-                vec![0.01; 4 * z_dim * z_dim],
+                vary(4 * z_dim * z_dim, 0.01),
             ),
             ("proj.part_head.bias", vec![4 * z_dim], vec![0.0; 4 * z_dim]),
         ];
@@ -435,5 +630,76 @@ mod tests {
         assert_eq!(proj_a, proj_b);
         assert_eq!(proj_a.z_whole.len(), EMBEDDING_DIM);
         assert_eq!(proj_a.parts.len(), 4);
+
+        // 3. Test PromptLatentBridge with `"pool": "mean_last"`
+        b_meta.insert("pool".into(), "mean_last".into());
+        let b_mean_bytes = encode_test_safetensors(&b_meta, &b_tensors);
+        let bridge_mean =
+            PromptLatentBridge::from_bytes(&b_mean_bytes).expect("load mean_last bridge");
+        let proj_m1 = bridge_mean
+            .encode_prompt("add two i64 integers")
+            .expect("encode prompt mean_last 1");
+        let proj_m2 = bridge_mean
+            .encode_prompt("add two i64 integers")
+            .expect("encode prompt mean_last 2");
+        assert_eq!(proj_m1, proj_m2);
+        assert_eq!(proj_m1.z_whole.len(), EMBEDDING_DIM);
+        assert_eq!(proj_m1.parts.len(), 4);
+        assert!(proj_m1.z_whole.iter().all(|v| v.is_finite()));
+        assert_ne!(proj_m1.z_whole, proj_a.z_whole);
+
+        // 4. Test REMORY cross-attention residual prefix head
+        let mut r_tensors = b_tensors;
+        r_tensors.extend(vec![
+            ("remory.queries", vec![4, d_model], vary(4 * d_model, 0.03)),
+            (
+                "remory.cond_proj.weight",
+                vec![d_model, z_dim],
+                vary(d_model * z_dim, 0.02),
+            ),
+            ("remory.cond_proj.bias", vec![d_model], vec![0.0; d_model]),
+            (
+                "remory.k_proj.weight",
+                vec![d_model, d_model],
+                vary(d_model * d_model, 0.02),
+            ),
+            ("remory.k_proj.bias", vec![d_model], vec![0.0; d_model]),
+            (
+                "remory.v_proj.weight",
+                vec![d_model, d_model],
+                vary(d_model * d_model, 0.02),
+            ),
+            ("remory.v_proj.bias", vec![d_model], vec![0.0; d_model]),
+            (
+                "remory.out_proj.weight",
+                vec![z_dim, d_model],
+                vary(z_dim * d_model, 0.02),
+            ),
+            ("remory.out_proj.bias", vec![z_dim], vec![0.0; z_dim]),
+            ("remory.ln_out.weight", vec![z_dim], vec![1.0; z_dim]),
+            ("remory.ln_out.bias", vec![z_dim], vec![0.0; z_dim]),
+            (
+                "remory.gate.weight",
+                vec![z_dim, z_dim],
+                vary(z_dim * z_dim, 0.01),
+            ),
+            ("remory.gate.bias", vec![z_dim], vec![0.0; z_dim]),
+        ]);
+        let r_bytes = encode_test_safetensors(&b_meta, &r_tensors);
+        let bridge_rem = PromptLatentBridge::from_bytes(&r_bytes).expect("load remory bridge");
+        let z_io: Vec<f32> = (0..z_dim).map(|i| ((i % 11) as f32 - 5.0) * 0.25).collect();
+        let rem_a = bridge_rem
+            .encode_prompt("add two i64 integers")
+            .expect("remory prompt zs");
+        let rem_b = bridge_rem
+            .encode_prompt_with_context("add two i64 integers", Some(&z_io))
+            .expect("remory prompt io");
+        let rem_c = bridge_rem
+            .encode_prompt_with_context("add two i64 integers", Some(&z_io))
+            .expect("remory prompt io repeat");
+        assert_eq!(rem_b, rem_c);
+        assert_eq!(rem_b.parts.len(), 4);
+        assert!(rem_b.parts.iter().flatten().all(|v| v.is_finite()));
+        assert_ne!(rem_a.parts, rem_b.parts);
     }
 }

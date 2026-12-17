@@ -361,7 +361,9 @@ class VectorCompilerSdkTest(unittest.TestCase):
                 seed=42,
             )
             self.assertTrue(res["ok"])
-            self.assertEqual(res["link_strategy"], "typed_wasm")
+            self.assertIn(
+                res["link_strategy"], ("typed_wasm", "typed_root_lts", "typed_intact_jump")
+            )
 
     def test_client_zero_shot_prompt_latent_bridge(self) -> None:
         with ManifoldClient() as client:
@@ -374,6 +376,65 @@ class VectorCompilerSdkTest(unittest.TestCase):
             self.assertEqual(res["link_strategy"], "nl_latent_bridge")
             self.assertGreater(res["wasm_bytes"], 0)
             self.assertIsNotNone(res["module"])
+
+    def test_client_typed_synthesis_with_wss_and_root_lts(self) -> None:
+        with ManifoldClient() as client:
+            res = client.synth(
+                typed_cases=[
+                    {
+                        "args": [{"type": "i32", "value": -13}, {"type": "i32", "value": 1}],
+                        "expect": {"type": "i64", "value": -12},
+                    },
+                    {
+                        "args": [{"type": "i32", "value": -1}, {"type": "i32", "value": 2}],
+                        "expect": {"type": "i64", "value": 1},
+                    },
+                    {
+                        "args": [{"type": "i32", "value": 0}, {"type": "i32", "value": 4}],
+                        "expect": {"type": "i64", "value": 4},
+                    },
+                    {
+                        "args": [{"type": "i32", "value": 4}, {"type": "i32", "value": 42}],
+                        "expect": {"type": "i64", "value": 46},
+                    },
+                ],
+                param_types=["i32", "i32"],
+                result_type="i64",
+                smc_particles=16,
+                pop_size=16,
+                max_iters=5,
+                wss_scale=0.1,
+                root_lts_budget=64,
+                seed=42,
+            )
+            self.assertTrue(res["ok"])
+            self.assertIn(
+                res["link_strategy"], ("typed_wasm", "typed_root_lts", "typed_intact_jump")
+            )
+            self.assertGreater(res["wasm_bytes"], 0)
+            self.assertIsNotNone(res["module"])
+            self.assertIsInstance(res.get("meter"), dict)
+
+    def test_client_budget_meter_and_nanolize_firewall(self) -> None:
+        with ManifoldClient() as client:
+            res = client.synth(
+                io="3,4->7; 10,-2->8",
+                budget_ms=5000,
+                intact_jump=True,
+            )
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["meter"]["budget_ms"], 5000)
+            self.assertFalse(res["meter"]["budget_exhausted"])
+
+            sup = client.superopt(
+                ir_tokens="arg0 0 + ret",
+                num_params=1,
+                freeze_firewall=True,
+            )
+            self.assertTrue(sup["ok"])
+            self.assertTrue(sup["firewall"]["passed"])
+            self.assertEqual(sup["firewall"]["probes_run"], 16)
+            self.assertEqual(sup["firewall"]["probes_agreed"], 16)
 
 
 if __name__ == "__main__":

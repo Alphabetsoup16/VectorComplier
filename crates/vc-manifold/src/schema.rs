@@ -191,6 +191,29 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "adapter_weights": {
                         "type": "string",
                         "description": "Optional Safetensors path for `llm_latent_adapter_v1` or `nl_latent_bridge_v1` override."
+                    },
+                    "wss_scale": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "maximum": 0.5,
+                        "description": "Optional RMS-scaled Norm-Layer Weight-Space Sampling scale (`arXiv:2612.27227`) during typed decoding."
+                    },
+                    "root_lts_budget": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1024,
+                        "description": "Optional expansion budget for Rerooting Levin Tree Search (`arXiv:2612.27053`) in typed synthesis."
+                    },
+                    "intact_jump": {
+                        "type": "boolean",
+                        "default": true,
+                        "description": "Enable INTACT direct latent jump + prior-guided local CEM (`arXiv:2607.26056`) in typed synthesis."
+                    },
+                    "budget_ms": {
+                        "type": "integer",
+                        "minimum": 10,
+                        "maximum": 60000,
+                        "description": "Optional wall-clock budget in milliseconds (`Freehand` + `TokenEconomizer`) with `meter` telemetry."
                     }
                 }
             }),
@@ -214,6 +237,7 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "z_init_norm": { "type": ["number", "null"] },
                     "z_best": { "type": ["array", "null"], "items": { "type": "number" } },
                     "z_delta_l2": { "type": ["number", "null"] },
+                    "meter": { "type": ["object", "null"] },
                     "module": { "type": ["object", "null"] }
                 }
             }),
@@ -259,6 +283,7 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "output_wasm": { "type": "string" },
                     "receipt_out": { "type": "string", "description": "Optional file path to write a detached signed `.vcreceipt.json`." },
                     "compact": { "type": "boolean", "default": false, "description": "When true, omit verbose `module` IR JSON in response (sets `module: null` and returns `ir_sha256`)." },
+                    "freeze_firewall": { "type": "boolean", "default": true, "description": "Run Nanolize (`arXiv:2612.10354`) frozen 16-probe original-first behavioral & fuel firewall verification." },
                     "patch": cas_patch_schema()
                 }
             }),
@@ -281,6 +306,7 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "receipt_digest": { "type": ["string", "null"] },
                     "ir_sha256": { "type": ["string", "null"] },
                     "certify_summary": { "type": ["object", "null"] },
+                    "firewall": { "type": ["object", "null"] },
                     "decompiled": { "type": ["string", "null"] },
                     "module": { "type": ["object", "null"] }
                 }
