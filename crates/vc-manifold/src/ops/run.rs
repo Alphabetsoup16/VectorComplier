@@ -4,81 +4,76 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 use vc_ir::decompile::decompile_module;
-use vc_lower_wasm::lower_module;
+use vc_lower_wasm::{lift_wasm_function, lower_module};
 use vc_refine::{canonicalize_module, EGraphConfig};
 use vc_smt::{
     check_equivalence_with_host, diff_trace_against_predicted, equivalence_query_smtlib,
     CompiledI32Ir,
 };
-use vc_verify::{CompileLimits, CompiledModule, HostRegistry, Limits, WasmPolicy, WasmScalar};
+use vc_verify::{
+    resolve_receipt_key, CompileLimits, CompiledModule, HostRegistry, Limits, VerificationReceipt,
+    WasmPolicy, WasmScalar,
+};
 
 use super::common::{
     decode_hex_bytes, encode_hex_bytes, load_link_context, load_single_module, parse_lang,
-    parse_module_path, parse_module_value, parse_opt_lang, parse_solver, read_bounded_bytes,
+    parse_module_path, parse_module_value, parse_solver, read_bounded_bytes,
     write_verification_receipt,
 };
 use super::{OpError, OpOutcome};
 
-pub(crate) fn op_optimize(args: &serde_json::Map<String, Value>) -> Result<OpOutcome, OpError> {
-    let module = load_single_module(args, "ir", "ir_path")?;
-    let token_vocab = args
-        .get("token_vocab")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let decompile_lang = parse_opt_lang(args.get("decompile").and_then(Value::as_str))?;
-
-    let orig_wasm = lower_module(&module).map_or(0, |w| w.len());
-    let rep = canonicalize_module(
-        &module,
-        EGraphConfig {
-            token_vocab_only: token_vocab,
-            ..EGraphConfig::default()
-        },
-    )
-    .map_err(|e| OpError::new(format!("optimize failed: {e:#}"), "e-graph canonicalization supports pure scalar i32 IR (including call_import); control flow blocks/floats are not rewritten."))?;
-    let opt_wasm = lower_module(&rep.module).map_err(|e| {
-        OpError::new(
-            format!("Wasm lowering failed: {e:#}"),
-            "Optimized module failed lowering.",
-        )
-    })?;
-    let decompiled = match decompile_lang {
-        Some(lang) => Some(
-            decompile_module(&rep.module, lang)
-                .map_err(|e| OpError::new(e.to_string(), "Decompiler error"))?,
-        ),
-        None => None,
-    };
-
-    let mut summary = format!(
-        "optimize: instrs {} -> {}, wasm {}B -> {}B (changed={})",
-        rep.orig_instrs,
-        rep.opt_instrs,
-        orig_wasm,
-        opt_wasm.len(),
-        rep.changed
-    );
-    if let Some(code) = &decompiled {
-        summary.push('\n');
-        summary.push_str(code);
+pub(crate) fn op_verify(args: &serde_json::Map<String, Value>) -> Result<OpOutcome, OpError> {
+    if let Some(rec_path) = args.get("receipt_path").and_then(Value::as_str) {
+        let rec = VerificationReceipt::load_json(Path::new(rec_path)).map_err(|e| {
+            OpError::new(
+                format!("load receipt `{rec_path}` failed: {e:#}"),
+                "Check `receipt_path` points to a valid `.vcreceipt.json`.",
+            )
+        })?;
+        let key_path = args.get("key_file").and_then(Value::as_str).map(Path::new);
+        let key = resolve_receipt_key(key_path, false).map_err(|e| {
+            OpError::new(
+                format!("resolve receipt verification key failed: {e:#}"),
+                "Pass `key_file` or set `VECTORC_RECEIPT_KEY_FILE` / `VECTORC_RECEIPT_KEY`.",
+            )
+        })?;
+        let wasm_bytes = match args.get("wasm_path").and_then(Value::as_str) {
+            Some(wp) => Some(read_bounded_bytes(Path::new(wp))?),
+            None => None,
+        };
+        rec.verify(&key, wasm_bytes.as_deref()).map_err(|e| {
+            OpError::new(
+                format!("receipt verification failed: {e:#}"),
+                "Ensure the `.vcreceipt.json`, optional `.wasm`, and signing key match cleanly.",
+            )
+        })?;
+        let summary = format!(
+            "VERIFIED receipt={} wasm={} equiv={:?}",
+            rec_path,
+            &rec.wasm_sha256[..12.min(rec.wasm_sha256.len())],
+            rec.formal_equivalent
+        );
+        return Ok(OpOutcome {
+            summary,
+            structured: json!({
+                "ok": true,
+                "mode": "receipt",
+                "equivalent": Value::Null,
+                "proven_formal": rec.formal_equivalent,
+                "solver": rec.solver,
+                "counterexample": Value::Null,
+                "cases_checked": Value::Null,
+                "smt2": Value::Null,
+                "receipt_digest": rec.hmac_sha256,
+                "schema_version": rec.schema_version,
+                "wasm_sha256": rec.wasm_sha256,
+                "ir_sha256": rec.ir_sha256,
+                "formal_equivalent": rec.formal_equivalent,
+                "hmac_sha256": rec.hmac_sha256,
+            }),
+        });
     }
-    let structured = json!({
-        "ok": true,
-        "changed": rep.changed,
-        "orig_instrs": rep.orig_instrs,
-        "opt_instrs": rep.opt_instrs,
-        "orig_wasm_bytes": orig_wasm,
-        "opt_wasm_bytes": opt_wasm.len(),
-        "decompiled": decompiled,
-        "module": rep.module,
-    });
-    Ok(OpOutcome {
-        summary,
-        structured,
-    })
-}
 
-pub(crate) fn op_prove_equiv(args: &serde_json::Map<String, Value>) -> Result<OpOutcome, OpError> {
     let spec_mod = load_single_module(args, "spec_ir", "spec_ir_path")?;
     let cand_mod = load_single_module(args, "cand_ir", "cand_ir_path")?;
     let solver = parse_solver(args.get("solver").and_then(Value::as_str))?;
@@ -102,6 +97,8 @@ pub(crate) fn op_prove_equiv(args: &serde_json::Map<String, Value>) -> Result<Op
         return Ok(OpOutcome {
             summary: smt.clone(),
             structured: json!({
+                "ok": true,
+                "mode": "smt2",
                 "equivalent": false,
                 "proven_formal": false,
                 "solver": "smt2",
@@ -109,6 +106,11 @@ pub(crate) fn op_prove_equiv(args: &serde_json::Map<String, Value>) -> Result<Op
                 "cases_checked": Value::Null,
                 "smt2": smt,
                 "receipt_digest": Value::Null,
+                "schema_version": Value::Null,
+                "wasm_sha256": Value::Null,
+                "ir_sha256": Value::Null,
+                "formal_equivalent": Value::Null,
+                "hmac_sha256": Value::Null,
             }),
         });
     }
@@ -171,6 +173,8 @@ pub(crate) fn op_prove_equiv(args: &serde_json::Map<String, Value>) -> Result<Op
     };
 
     let structured = json!({
+        "ok": true,
+        "mode": "equivalence",
         "equivalent": report.equivalent,
         "proven_formal": report.proven_formal,
         "solver": report.solver,
@@ -178,6 +182,11 @@ pub(crate) fn op_prove_equiv(args: &serde_json::Map<String, Value>) -> Result<Op
         "cases_checked": report.cases_checked,
         "smt2": Value::Null,
         "receipt_digest": receipt_digest,
+        "schema_version": Value::Null,
+        "wasm_sha256": Value::Null,
+        "ir_sha256": Value::Null,
+        "formal_equivalent": report.equivalent,
+        "hmac_sha256": Value::Null,
     });
     Ok(OpOutcome {
         summary,
@@ -186,7 +195,18 @@ pub(crate) fn op_prove_equiv(args: &serde_json::Map<String, Value>) -> Result<Op
 }
 
 pub(crate) fn op_decompile(args: &serde_json::Map<String, Value>) -> Result<OpOutcome, OpError> {
-    let mut module = load_single_module(args, "ir", "ir_path")?;
+    let mut module = if let Some(wp) = args.get("wasm_path").and_then(Value::as_str) {
+        let bytes = read_bounded_bytes(Path::new(wp))?;
+        let export_opt = args.get("export").and_then(Value::as_str);
+        lift_wasm_function(&bytes, export_opt).map_err(|e| {
+            OpError::new(
+                format!("lift `.wasm` `{wp}` failed: {e:#}"),
+                "Ensure the core Wasm export uses supported instructions.",
+            )
+        })?
+    } else {
+        load_single_module(args, "ir", "ir_path")?
+    };
     let lang_str = args.get("lang").and_then(Value::as_str).unwrap_or("rust");
     let lang = parse_lang(lang_str)?;
     let optimize = args
@@ -730,7 +750,7 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
         if matched_expect == Some(false) {
             return Err(OpError::new(
                 format!("execution returned {scalar_display}, expected {exp}"),
-                "Inspect inputs or use `manifold_prove_equiv` / `manifold_synth` to diagnose mismatch.",
+                "Inspect inputs or use `manifold_verify` / `manifold_synth` to diagnose mismatch.",
             ));
         }
     }

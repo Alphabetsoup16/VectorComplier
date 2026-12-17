@@ -3,6 +3,8 @@
 use std::io::{BufRead, Write};
 use std::path::Path;
 
+const EMBEDDING_DIM: usize = 256;
+
 /// Hard cap on files read via CLI (manifest / `.vcir` / `.wasm`).
 pub const MAX_CLI_FILE_BYTES: usize = 16 * 1024 * 1024;
 
@@ -428,7 +430,7 @@ fn handle_oracle_line(line: &str, max_wall_ms: Option<u64>) -> serde_json::Value
             "ok": true,
             "vocab_size": VOCAB_SIZE,
             "tokens": VOCAB_NAMES,
-            "embedding_dim": vc_bridge::EMBEDDING_DIM,
+            "embedding_dim": EMBEDDING_DIM,
         }),
         OracleRequest::EvalTokensBatch { items } => {
             let mut results = Vec::with_capacity(items.len());

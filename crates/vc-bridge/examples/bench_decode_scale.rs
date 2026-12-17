@@ -10,7 +10,7 @@ use vc_bridge::{SafetensorsLatentDecoder, EMBEDDING_DIM};
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let path = args.get(1).map_or_else(
-        || PathBuf::from("models/decoder_v1.safetensors"),
+        || PathBuf::from("models/decoder_v6_caft.safetensors"),
         PathBuf::from,
     );
     let iters: usize = args

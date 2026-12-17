@@ -159,7 +159,7 @@ def _run_gate3_trace_repair(
     tools = [
         t
         for t in _manifold_tool_specs()
-        if t["function"]["name"] in ("manifold_synth", "manifold_prove_equiv", "manifold_run")
+        if t["function"]["name"] in ("manifold_synth", "manifold_verify", "manifold_run")
     ]
     for t in tools:
         if t["function"]["name"] == "manifold_run":
@@ -300,33 +300,24 @@ def _run_gate4_contracts_and_receipts(
                         check=True,
                         capture_output=True,
                     )
-                    eq = mc.prove_equiv(
+                    eq = mc.verify(
                         task["spec_ir"],
                         task["cand_ir"],
                         solver="z3",
                         link_builtin=True,
                         receipt_out=str(rec_path),
                     )
-                    vr = subprocess.run(
-                        [
-                            str(vectorc_bin),
-                            "verify-receipt",
-                            "--receipt",
-                            str(rec_path),
-                            "--wasm",
-                            str(wasm_path),
-                            "--key-file",
-                            str(key_file),
-                        ],
-                        capture_output=True,
-                        text=True,
-                        check=False,
-                    )
-                    ok = (
-                        bool(eq.get("equivalent"))
-                        and bool(eq.get("proven_formal"))
-                        and vr.returncode == 0
-                    )
+                    verify_ok = False
+                    try:
+                        vr = mc.verify(
+                            receipt_path=str(rec_path),
+                            wasm_path=str(wasm_path),
+                            key_file=str(key_file),
+                        )
+                        verify_ok = bool(vr.get("ok"))
+                    except Exception:
+                        verify_ok = False
+                    ok = bool(eq.get("equivalent")) and bool(eq.get("proven_formal")) and verify_ok
                     if ok:
                         passed += 1
                     # Corrupt 1 byte in Wasm and verify fail-closed rejection on the first task
@@ -334,21 +325,13 @@ def _run_gate4_contracts_and_receipts(
                         raw = bytearray(wasm_path.read_bytes())
                         raw[-1] ^= 0x01
                         wasm_path.write_bytes(bytes(raw))
-                        bad_vr = subprocess.run(
-                            [
-                                str(vectorc_bin),
-                                "verify-receipt",
-                                "--receipt",
-                                str(rec_path),
-                                "--wasm",
-                                str(wasm_path),
-                                "--key-file",
-                                str(key_file),
-                            ],
-                            capture_output=True,
-                            check=False,
-                        )
-                        if bad_vr.returncode != 0:
+                        try:
+                            mc.verify(
+                                receipt_path=str(rec_path),
+                                wasm_path=str(wasm_path),
+                                key_file=str(key_file),
+                            )
+                        except Exception:
                             tamper_rejected += 1
                     details.append(
                         {
@@ -356,7 +339,7 @@ def _run_gate4_contracts_and_receipts(
                             "equivalent": eq.get("equivalent"),
                             "proven_formal": eq.get("proven_formal"),
                             "solver": eq.get("solver"),
-                            "receipt_verified": vr.returncode == 0,
+                            "receipt_verified": verify_ok,
                         }
                     )
         finally:

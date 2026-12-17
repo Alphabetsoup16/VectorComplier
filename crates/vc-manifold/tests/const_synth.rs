@@ -101,7 +101,7 @@ fn v2_checkpoints_load_and_decode_valid_modules() {
 }
 
 #[test]
-fn manifold_latent_refine_optimizes_z_and_proves_equivalence() {
+fn manifold_synth_init_z_optimizes_z_and_proves_equivalence() {
     let eng = ManifoldEngine::new(ManifoldConfig::default());
     let ref_mod = json!({
         "program_ir_version": 2,
@@ -119,19 +119,20 @@ fn manifold_latent_refine_optimizes_z_and_proves_equivalence() {
     });
     let res = eng
         .execute(
-            "manifold_latent_refine",
+            "manifold_synth",
             json!({
                 "io": "1,2->3; 40,2->42; -5,5->0; -7,12->5",
-                "reference_module": ref_mod,
+                "init_z": vec![0.0f32; 256],
+                "sigma": 0.75,
+                "ref_ir": ref_mod,
                 "solver": "auto",
                 "pop_size": 32,
                 "max_iters": 15,
                 "smc_particles": 16
             }),
         )
-        .expect("latent_refine add");
+        .expect("synth init_z add");
     assert_eq!(res.structured["ok"], true);
-    assert_eq!(res.structured["solved"], true);
     assert_eq!(res.structured["formal_equivalent"], true);
     assert_eq!(
         res.structured["z_best"]

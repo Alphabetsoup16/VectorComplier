@@ -660,22 +660,6 @@ def _manifold_tool_specs() -> list[dict[str, Any]]:
         {
             "type": "function",
             "function": {
-                "name": "manifold_latent_refine",
-                "description": "Refine directly in continuous R^256 latent space around SpecEncoderV2(io) with StackMask + egg + optional Z3 proof.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "io": {"type": "string"},
-                        "reference_module": {"type": "object"},
-                        "solver": {"type": "string", "enum": ["auto", "z3", "fuzz"]},
-                    },
-                    "required": ["io"],
-                },
-            },
-        },
-        {
-            "type": "function",
-            "function": {
                 "name": "manifold_superopt",
                 "description": "Superoptimize Program IR v2 via egg e-graph saturation and prove Z3 equivalence.",
                 "parameters": {
@@ -692,8 +676,8 @@ def _manifold_tool_specs() -> list[dict[str, Any]]:
         {
             "type": "function",
             "function": {
-                "name": "manifold_prove_equiv",
-                "description": "Prove Z3 QF_BV equivalence between spec_ir and cand_ir.",
+                "name": "manifold_verify",
+                "description": "Prove Z3 QF_BV equivalence between spec_ir and cand_ir, or verify a detached receipt.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -738,8 +722,8 @@ def _manifold_prompt(task: dict[str, Any]) -> str:
     cat = task["category"]
     if cat in ("bit_twiddling", "const_affine"):
         return (
-            f"Use `manifold_synth` (or `manifold_latent_refine`, or pass a `candidate_ir` Program IR v2 sketch to "
-            f"`manifold_synth`) with `io={json.dumps(task['io'])}`, verify edge cases in one call with batch "
+            f"Use `manifold_synth` (with optional `init_z`/`sigma` or `candidate_ir`) "
+            f"with `io={json.dumps(task['io'])}`, verify edge cases in one call with batch "
             "`manifold_run(cases=...)` if desired, then confirm in one sentence."
         )
     if cat == "superopt_proof":
@@ -809,15 +793,9 @@ def _eval_manifold_arm(
                 tool_calls_made.append(fn_name)
                 try:
                     fn_args = json.loads(tc["function"]["arguments"] or "{}")
-                    # Attach ref_ir / reference_module for formal proof if synthesizing against spec
+                    # Attach ref_ir for formal proof if synthesizing against spec
                     if fn_name == "manifold_synth" and "ref_ir" in task and "ref_ir" not in fn_args:
                         fn_args["ref_ir"] = task["ref_ir"]
-                    elif (
-                        fn_name == "manifold_latent_refine"
-                        and "ref_ir" in task
-                        and "reference_module" not in fn_args
-                    ):
-                        fn_args["reference_module"] = task["ref_ir"]
                     res = mc.call_tool(fn_name, fn_args)
                     if isinstance(res.get("module"), dict) and res.get("ok", True):
                         last_module = res["module"]

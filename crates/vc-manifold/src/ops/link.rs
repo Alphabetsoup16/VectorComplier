@@ -4,6 +4,7 @@ use std::fs;
 use std::path::Path;
 
 use serde_json::{json, Value};
+use vc_ir::decompile::decompile_module;
 use vc_ir::{apply_cas_patch, IrPatch, ValType};
 use vc_link::{
     compose_verified_dag, index_builtin_packs, index_wasm_library, index_wit_file,
@@ -17,7 +18,7 @@ use vc_verify::{sha256_hex, CompileLimits, CompiledModule, Limits, WasmPolicy};
 
 use super::common::{
     ir_err, load_link_context_cached, load_single_module, parse_inline_io, parse_module_path,
-    parse_solver, read_bounded_bytes, write_verification_receipt,
+    parse_opt_lang, parse_solver, read_bounded_bytes, write_verification_receipt,
 };
 use super::{ManifoldEngine, OpError, OpOutcome};
 
@@ -566,6 +567,7 @@ impl ManifoldEngine {
                     "receipt_digest": Value::Null,
                     "ir_sha256": ir_sha256,
                     "certify_summary": summary_val,
+                    "decompiled": Value::Null,
                     "module": Value::Null,
                 }),
             });
@@ -620,7 +622,20 @@ impl ManifoldEngine {
             (orig_mod.clone(), false)
         };
 
-        let rep = superoptimize_module(&patched_mod, EGraphConfig::default()).map_err(|e| {
+        let token_vocab = args
+            .get("token_vocab")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let decompile_lang = parse_opt_lang(args.get("decompile").and_then(Value::as_str))?;
+
+        let rep = superoptimize_module(
+            &patched_mod,
+            EGraphConfig {
+                token_vocab_only: token_vocab,
+                ..EGraphConfig::default()
+            },
+        )
+        .map_err(|e| {
             OpError::new(
                 format!("e-graph superoptimization unsupported/failed: {e:#}"),
                 "Ensure the target module is a scalar IR kernel supported by equality saturation.",
@@ -786,36 +801,48 @@ impl ManifoldEngine {
             .unwrap_or(false);
         let ir_bytes = serde_json::to_vec(&rep.module).map_err(ir_err)?;
         let ir_sha256 = sha256_hex(&ir_bytes);
+        let decompiled =
+            match decompile_lang {
+                Some(lang) => Some(decompile_module(&rep.module, lang).map_err(|e| {
+                    OpError::new(format!("decompile failed: {e}"), "Decompiler error")
+                })?),
+                None => None,
+            };
         let mod_val = if compact {
             Value::Null
         } else {
             serde_json::to_value(&rep.module).map_err(ir_err)?
         };
-        Ok(OpOutcome {
-            summary: format!(
-                "Superopt{} instrs {} -> {}, wasm {}B -> {}{} | equiv={}",
-                if lifted_from_wasm {
-                    " (lifted .wasm)"
+        let mut summary = format!(
+            "Superopt{} instrs {} -> {}, wasm {}B -> {}{} | equiv={}",
+            if lifted_from_wasm {
+                " (lifted .wasm)"
+            } else {
+                ""
+            },
+            rep.orig_instrs,
+            rep.opt_instrs,
+            orig_wasm.len(),
+            opt_wasm.len(),
+            match (orig_fuel_used, opt_fuel_used) {
+                (Some(a), Some(b)) => format!(", fuel {a} -> {b}"),
+                _ => String::new(),
+            },
+            formal_equivalent.map_or_else(
+                || "skipped".to_string(),
+                |b| if proven_formal == Some(true) {
+                    format!("{b} (Z3/formal)")
                 } else {
-                    ""
-                },
-                rep.orig_instrs,
-                rep.opt_instrs,
-                orig_wasm.len(),
-                opt_wasm.len(),
-                match (orig_fuel_used, opt_fuel_used) {
-                    (Some(a), Some(b)) => format!(", fuel {a} -> {b}"),
-                    _ => String::new(),
-                },
-                formal_equivalent.map_or_else(
-                    || "skipped".to_string(),
-                    |b| if proven_formal == Some(true) {
-                        format!("{b} (Z3/formal)")
-                    } else {
-                        format!("{b} (diff)")
-                    }
-                ),
+                    format!("{b} (diff)")
+                }
             ),
+        );
+        if let Some(code) = &decompiled {
+            summary.push('\n');
+            summary.push_str(code);
+        }
+        Ok(OpOutcome {
+            summary,
             structured: json!({
                 "ok": true,
                 "lifted_from_wasm": lifted_from_wasm,
@@ -831,6 +858,8 @@ impl ManifoldEngine {
                 "patch_applied": patch_applied,
                 "receipt_digest": receipt_digest,
                 "ir_sha256": ir_sha256,
+                "certify_summary": Value::Null,
+                "decompiled": decompiled,
                 "module": mod_val,
             }),
         })

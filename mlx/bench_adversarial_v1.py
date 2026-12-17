@@ -30,7 +30,7 @@ from oracle_client import repo_root
 ROOT = repo_root()
 sys.path.insert(0, str(ROOT / "sdk" / "python"))
 
-from vectorcompiler import ManifoldClient  # noqa: E402
+from vectorcompiler import ManifoldClient, ManifoldError  # noqa: E402
 
 
 def _vectorc_bin() -> str:
@@ -276,47 +276,37 @@ def _verify_wasm_and_receipt(
     if task.get("requires_receipt"):
         if not receipt_path.is_file():
             return False, False, "missing signed receipt"
-        env = {**os.environ, "VECTORC_RECEIPT_KEY_FILE": str(key_path)}
-        vbin = _vectorc_bin()
-        ok_proc = subprocess.run(
-            [
-                vbin,
-                "verify-receipt",
-                "--receipt",
-                str(receipt_path),
-                "--wasm",
-                str(wasm_path),
-                "--key-file",
-                str(key_path),
-            ],
-            capture_output=True,
-            text=True,
-            env=env,
-            check=False,
-        )
-        tamper = wasm_path.with_suffix(".tampered.wasm")
-        raw = bytearray(wasm_path.read_bytes())
-        if raw:
-            raw[-1] ^= 0x01
-        tamper.write_bytes(bytes(raw))
-        bad_proc = subprocess.run(
-            [
-                vbin,
-                "verify-receipt",
-                "--receipt",
-                str(receipt_path),
-                "--wasm",
-                str(tamper),
-                "--key-file",
-                str(key_path),
-            ],
-            capture_output=True,
-            text=True,
-            env=env,
-            check=False,
-        )
-        if ok_proc.returncode != 0 or bad_proc.returncode == 0:
-            return False, False, "receipt verification or tamper check failed"
+        old_key_env = os.environ.get("VECTORC_RECEIPT_KEY_FILE")
+        os.environ["VECTORC_RECEIPT_KEY_FILE"] = str(key_path)
+        try:
+            mc.verify(
+                receipt_path=str(receipt_path),
+                wasm_path=str(wasm_path),
+                key_file=str(key_path),
+            )
+            tamper = wasm_path.with_suffix(".tampered.wasm")
+            raw = bytearray(wasm_path.read_bytes())
+            if raw:
+                raw[-1] ^= 0x01
+            tamper.write_bytes(bytes(raw))
+            tamper_rejected = False
+            try:
+                mc.verify(
+                    receipt_path=str(receipt_path),
+                    wasm_path=str(tamper),
+                    key_file=str(key_path),
+                )
+            except ManifoldError:
+                tamper_rejected = True
+            if not tamper_rejected:
+                return False, False, "receipt tamper check failed"
+        except ManifoldError as exc:
+            return False, False, f"receipt verification failed: {exc}"
+        finally:
+            if old_key_env is None:
+                os.environ.pop("VECTORC_RECEIPT_KEY_FILE", None)
+            else:
+                os.environ["VECTORC_RECEIPT_KEY_FILE"] = old_key_env
 
     return True, True, None
 

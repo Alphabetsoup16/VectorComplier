@@ -1,14 +1,13 @@
 use anyhow::{Context, Result};
 use serde::Serialize;
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use vc_ir::{
-    instr_tree_node_count, max_control_nesting_depth, Instr, Module, ValType, PROGRAM_IR_VERSION,
+    instr_tree_node_count, max_control_nesting_depth, validate_report, Instr, Module, ValType,
+    PROGRAM_IR_VERSION,
 };
-use vc_refine::Spec;
 
-use crate::bench_cmd::{load_bench_manifest, load_check_cases, load_synthesize_spec};
-use crate::{read_bounded, repair, GuestWallClockArgs};
+use crate::read_bounded;
 
 fn valtype_label(t: ValType) -> &'static str {
     match t {
@@ -223,57 +222,41 @@ pub(crate) fn run_program_ir_inspect(path: &Path, json: bool) -> Result<()> {
     Ok(())
 }
 
-pub(crate) struct AgentRepairCliArgs {
-    pub(crate) input: PathBuf,
-    pub(crate) spec: Option<PathBuf>,
-    pub(crate) manifest: Option<PathBuf>,
-    pub(crate) export: Option<String>,
-    pub(crate) fuel: Option<u64>,
-    pub(crate) max_steps: usize,
-    pub(crate) synthesize: bool,
-    pub(crate) synthesize_steps: usize,
-    pub(crate) refiner_seed: u64,
-    pub(crate) output: Option<PathBuf>,
-    pub(crate) json: bool,
-    pub(crate) guest_wall: GuestWallClockArgs,
-}
-
-pub(crate) fn run_agent_repair_cmd(args: AgentRepairCliArgs) -> Result<()> {
-    let (default_export, default_fuel, cases) =
-        load_check_cases(args.spec.as_deref(), args.manifest.as_deref())?;
-    let export_name = args.export.as_deref().unwrap_or(&default_export);
-    let fuel_budget = args.fuel.unwrap_or(default_fuel);
-    let behavioral = if let Some(spec_path) = args.spec.as_deref() {
-        load_synthesize_spec(spec_path)?
-    } else if let Some(manifest_path) = args.manifest.as_deref() {
-        let m = load_bench_manifest(manifest_path)?;
-        Spec {
-            cases: m
-                .cases
-                .into_iter()
-                .map(|c| vc_refine::SpecCase {
-                    args: c.args,
-                    expect_i32: c.expect_i32,
-                })
-                .collect(),
+pub(crate) fn run_validate(path: &Path, bytes: &[u8], json: bool) -> Result<()> {
+    let module = match Module::parse_json_slice(bytes) {
+        Ok(m) => m,
+        Err(e) => {
+            if json {
+                let report = serde_json::json!({
+                    "ok": false,
+                    "parse_ok": false,
+                    "parse_error": e.to_string(),
+                });
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                eprintln!("parse error: {e:#}");
+            }
+            std::process::exit(1);
         }
-    } else {
-        anyhow::bail!("agent-repair requires --spec or --manifest");
     };
-    repair::run_agent_repair(
-        &args.input,
-        export_name,
-        &cases,
-        &behavioral,
-        repair::AgentRepairOptions {
-            max_steps: args.max_steps,
-            synthesize: args.synthesize,
-            synthesize_steps: args.synthesize_steps,
-            refiner_seed: args.refiner_seed,
-            fuel: fuel_budget,
-            max_wall_ms: args.guest_wall.wall_ms,
-            json: args.json,
-            write_output: args.output,
-        },
-    )
+    let report = validate_report(&module);
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).context("serialize validate report")?
+        );
+    } else if report.ok {
+        println!("validate: OK ({})", path.display());
+    } else if let Some(diags) = &report.diagnostics {
+        for d in diags {
+            println!("{}: {}", d.code, d.message);
+            println!("  expected: {}", d.expected);
+            println!("  actual: {}", d.actual);
+            println!("  repair: {} ({})", d.repair.id, d.repair.safety);
+        }
+    }
+    if !report.ok {
+        std::process::exit(1);
+    }
+    Ok(())
 }

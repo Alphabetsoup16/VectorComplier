@@ -147,7 +147,7 @@ pub fn get_prompt(name: &str, args: Option<&serde_json::Map<String, Value>>) -> 
                 "Task: Synthesize a verified WebAssembly kernel for `{goal}`.\n\
                  1. First call `manifold_link` (action=`search`, query=`{goal}` or io=`{io_ex}`) if specialized math/bits/hash/signal primitives may help.\n\
                  2. Call `manifold_synth` with `io=\"{io_ex}\"`, `decompile=\"{lang}\"`, and `link_builtin=true` if host capabilities apply.\n\
-                 3. Inspect `structuredContent.module` and verify edge inputs with `manifold_run` or formal proof via `manifold_prove_equiv`."
+                 3. Inspect `structuredContent.module` and verify edge inputs with `manifold_run` or formal proof via `manifold_verify`."
             );
             Ok(json!({
                 "description": "Guided verified kernel synthesis via Manifold",
@@ -161,7 +161,7 @@ pub fn get_prompt(name: &str, args: Option<&serde_json::Map<String, Value>>) -> 
             let ir_json = get_str("ir_json");
             let text = format!(
                 "Optimize and formally prove equivalence for:\n{ir_json}\n\
-                 1. Call `manifold_superopt` (supports `.wasm`, `ir_path`, or inline `ir`) — or `manifold_optimize` + `manifold_prove_equiv` (`solver=\"auto\"`)."
+                 1. Call `manifold_superopt` (supports `.wasm`, `ir_path`, or inline `ir`, with optional `prove` / `token_vocab` / `decompile`) or `manifold_verify` (`solver=\"auto\"`)."
             );
             Ok(json!({
                 "description": "E-graph superoptimization + formal SMT equivalence proof",

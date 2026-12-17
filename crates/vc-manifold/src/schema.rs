@@ -8,16 +8,14 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 /// Subcommands corresponding 1:1 with [`tool_catalog()`] (verified by integration tests).
-pub const CLI_SUBCOMMANDS: [&str; 9] = [
+pub const CLI_SUBCOMMANDS: [&str; 7] = [
     "synth",
-    "optimize",
-    "prove-equiv",
+    "superopt",
+    "verify",
     "decompile",
     "run",
     "link",
-    "superopt",
     "mask",
-    "latent-refine",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -111,7 +109,21 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "pop_size": { "type": "integer", "minimum": 8, "maximum": 256, "default": 48 },
                     "max_iters": { "type": "integer", "minimum": 1, "maximum": 100, "default": 25 },
                     "smc_particles": { "type": "integer", "minimum": 0, "maximum": 128, "default": 16 },
-                    "seed": { "type": "integer", "minimum": 0, "default": 0 }
+                    "seed": { "type": "integer", "minimum": 0, "default": 0 },
+                    "init_z": {
+                        "type": "array",
+                        "items": { "type": "number" },
+                        "minItems": 256,
+                        "maxItems": 256,
+                        "description": "Optional starting 256-d latent vector for direct continuous latent refinement (defaults to SpecEncoderV2)."
+                    },
+                    "sigma": {
+                        "type": "number",
+                        "minimum": 0.05,
+                        "maximum": 2.5,
+                        "default": 0.75,
+                        "description": "Initial Gaussian exploration scale when refining around `init_z` or encoder output."
+                    }
                 }
             }),
             output_schema: json!({
@@ -131,6 +143,9 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "receipt_digest": { "type": ["string", "null"] },
                     "ir_sha256": { "type": ["string", "null"] },
                     "decompiled": { "type": ["string", "null"] },
+                    "z_init_norm": { "type": ["number", "null"] },
+                    "z_best": { "type": ["array", "null"], "items": { "type": "number" } },
+                    "z_delta_l2": { "type": ["number", "null"] },
                     "module": { "type": ["object", "null"] }
                 }
             }),
@@ -142,49 +157,77 @@ pub fn tool_catalog() -> Vec<ToolDef> {
             },
         },
         ToolDef {
-            name: "manifold_optimize",
-            cli_subcommand: "optimize",
-            title: "E-Graph Superoptimize Program IR",
-            description: "Canonicalize and shrink a Program IR v2 module (including opaque call_import nodes) via \
-                          sound 32-bit wrapping `egg` equality saturation, returning instruction/byte reductions.",
+            name: "manifold_superopt",
+            cli_subcommand: "superopt",
+            title: "Lift, Superoptimize & Certify Program IR or Wasm",
+            description: "Lift a core `.wasm` binary (or load Program IR / token shorthand), run sound `egg` equality-saturation \
+                          superoptimization, compare instruction counts, `.wasm` byte sizes, and Wasmtime fuel consumed, and \
+                          optionally prove equivalence via Z3 (`QF_BV` / `QF_UFBV`) or emit signed receipts.",
             input_schema: json!({
                 "type": "object",
                 "additionalProperties": false,
                 "properties": {
-                    "ir": { "type": "object", "description": "Program IR v2 module JSON object (supply `ir` or `ir_path`)." },
-                    "ir_path": { "type": "string", "description": "Path to a `.vcir` Program IR JSON file." },
+                    "wasm_path": { "type": "string", "description": "Path to core `.wasm` file to lift into Program IR v2 and superoptimize." },
+                    "ir": { "type": "object", "description": "Inline Program IR v2 JSON object." },
+                    "ir_path": { "type": "string", "description": "Path to `.vcir` JSON file." },
+                    "ir_tokens": { "type": "string", "description": "Compact token shorthand Program IR (e.g. \"arg0 0 + ret\")." },
+                    "num_params": { "type": "integer", "minimum": 0, "maximum": 4, "description": "Optional i32 parameter count when using `ir_tokens` (inferred if omitted)." },
+                    "export": { "type": "string", "description": "Exported Wasm function name to lift/run (defaults to first export or `run`)." },
+                    "all_exports": { "type": "boolean", "default": false, "description": "Certify all supported exports in `wasm_path`." },
+                    "exports": { "type": "array", "items": { "type": "string" }, "description": "Specific export names in `wasm_path` to superoptimize and certify." },
+                    "out_dir": { "type": "string", "description": "Optional output directory to write certified `<export>.{vcir,wasm,vcreceipt.json}` artifacts." },
+                    "receipts": { "type": "boolean", "default": false, "description": "Emit fail-closed signed receipts alongside certified artifacts (requires `out_dir`)." },
+                    "key_file": { "type": "string", "description": "Optional HMAC receipt key file path when `receipts=true`." },
+                    "args": { "type": "array", "items": { "type": "integer" }, "description": "Optional sample i32 args to measure orig vs opt Wasmtime fuel." },
+                    "fuel": { "type": "integer", "minimum": 1, "default": 50000 },
+                    "prove": { "type": "boolean", "default": true, "description": "Prove full-domain equivalence between original and superoptimized IR (pass false for fast canonicalize-only mode)." },
                     "token_vocab": { "type": "boolean", "default": false, "description": "Restrict extracted constants to the 31-token neural vocabulary." },
-                    "decompile": { "type": "string", "enum": ["expr", "rust", "python", "c"], "description": "Optional lazy rendering of the optimized IR." }
+                    "decompile": { "type": "string", "enum": ["expr", "rust", "python", "c"], "description": "Optional lazy rendering of the optimized IR." },
+                    "solver": { "type": "string", "enum": ["auto", "z3", "bitwuzla", "fuzz"], "default": "auto" },
+                    "link_builtin": { "type": "boolean", "default": false },
+                    "link_table": { "type": "string" },
+                    "output_vcir": { "type": "string" },
+                    "output_wasm": { "type": "string" },
+                    "receipt_out": { "type": "string", "description": "Optional file path to write a detached signed `.vcreceipt.json`." },
+                    "compact": { "type": "boolean", "default": false, "description": "When true, omit verbose `module` IR JSON in response (sets `module: null` and returns `ir_sha256`)." },
+                    "patch": cas_patch_schema()
                 }
             }),
             output_schema: json!({
                 "type": "object",
-                "required": ["ok", "changed", "orig_instrs", "opt_instrs", "orig_wasm_bytes", "opt_wasm_bytes", "module"],
+                "required": ["ok", "lifted_from_wasm", "orig_instrs", "opt_instrs", "orig_wasm_bytes", "opt_wasm_bytes", "changed", "module"],
                 "properties": {
                     "ok": { "type": "boolean" },
-                    "changed": { "type": "boolean" },
+                    "lifted_from_wasm": { "type": "boolean" },
                     "orig_instrs": { "type": "integer" },
                     "opt_instrs": { "type": "integer" },
                     "orig_wasm_bytes": { "type": "integer" },
                     "opt_wasm_bytes": { "type": "integer" },
+                    "orig_fuel_used": { "type": ["integer", "null"] },
+                    "opt_fuel_used": { "type": ["integer", "null"] },
+                    "formal_equivalent": { "type": ["boolean", "null"] },
+                    "proven_formal": { "type": ["boolean", "null"] },
+                    "changed": { "type": "boolean" },
+                    "patch_applied": { "type": "boolean" },
+                    "receipt_digest": { "type": ["string", "null"] },
+                    "ir_sha256": { "type": ["string", "null"] },
+                    "certify_summary": { "type": ["object", "null"] },
                     "decompiled": { "type": ["string", "null"] },
-                    "module": { "type": "object" }
+                    "module": { "type": ["object", "null"] }
                 }
             }),
             annotations: ToolAnnotations {
-                read_only_hint: true,
+                read_only_hint: false,
                 destructive_hint: false,
                 idempotent_hint: true,
                 open_world_hint: false,
             },
         },
         ToolDef {
-            name: "manifold_prove_equiv",
-            cli_subcommand: "prove-equiv",
-            title: "Formally Prove Equivalence (SMT QF_BV / QF_UFBV)",
-            description: "Prove full-domain bitvector equivalence (or produce an exact distinguishing counterexample) \
-                          between two Program IR v2 modules using Z3, Bitwuzla, or differential fuzzing. Automatically \
-                          uses QF_UFBV when imports are present.",
+            name: "manifold_verify",
+            cli_subcommand: "verify",
+            title: "Formally Prove Equivalence or Verify Detached Receipts",
+            description: "Prove full-domain bitvector equivalence (`QF_BV` / `QF_UFBV`) between two Program IR v2 modules via Z3/Bitwuzla/fuzz (with optional SMT-LIB2 emission and signed receipt output), OR verify a detached `.vcreceipt.json` against `.wasm` bytes and HMAC/Ed25519 keys.",
             input_schema: json!({
                 "type": "object",
                 "additionalProperties": false,
@@ -197,20 +240,30 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "emit_smt2": { "type": "boolean", "default": false, "description": "If true, return the SMT-LIB2 query string without running the solver." },
                     "link_builtin": { "type": "boolean", "default": false, "description": "Supply std.* host implementations for QF_UFBV counterexample confirmation/fuzzing." },
                     "link_table": { "type": "string", "description": "Optional `.vlst.json` symbol table for QF_UFBV host confirmation." },
-                    "receipt_out": { "type": "string", "description": "Optional file path to write a detached HMAC-SHA256 signed `.vcreceipt.json`." }
+                    "receipt_out": { "type": "string", "description": "Optional file path to write a detached signed `.vcreceipt.json`." },
+                    "receipt_path": { "type": "string", "description": "Path to `.vcreceipt.json` when verifying an existing detached verification receipt." },
+                    "wasm_path": { "type": "string", "description": "Optional `.wasm` artifact path to check SHA-256 digest against the receipt." },
+                    "key_file": { "type": "string", "description": "Optional HMAC key file path for receipt verification." }
                 }
             }),
             output_schema: json!({
                 "type": "object",
-                "required": ["equivalent", "proven_formal", "solver"],
+                "required": ["ok", "mode"],
                 "properties": {
-                    "equivalent": { "type": "boolean" },
-                    "proven_formal": { "type": "boolean" },
-                    "solver": { "type": "string" },
+                    "ok": { "type": "boolean" },
+                    "mode": { "type": "string", "enum": ["equivalence", "smt2", "receipt"] },
+                    "equivalent": { "type": ["boolean", "null"] },
+                    "proven_formal": { "type": ["boolean", "null"] },
+                    "solver": { "type": ["string", "null"] },
                     "counterexample": { "type": ["object", "null"] },
                     "cases_checked": { "type": ["integer", "null"] },
                     "smt2": { "type": ["string", "null"] },
-                    "receipt_digest": { "type": ["string", "null"] }
+                    "receipt_digest": { "type": ["string", "null"] },
+                    "schema_version": { "type": ["integer", "null"] },
+                    "wasm_sha256": { "type": ["string", "null"] },
+                    "ir_sha256": { "type": ["string", "null"] },
+                    "formal_equivalent": { "type": ["boolean", "null"] },
+                    "hmac_sha256": { "type": ["string", "null"] }
                 }
             }),
             annotations: ToolAnnotations {
@@ -223,15 +276,17 @@ pub fn tool_catalog() -> Vec<ToolDef> {
         ToolDef {
             name: "manifold_decompile",
             cli_subcommand: "decompile",
-            title: "Decompile Program IR to Human View",
-            description: "Lazily render a validated Program IR v2 module (including imports and locals) into clean \
-                          infix expressions, Rust, Python, or C99 source code for human review.",
+            title: "Decompile Program IR or Wasm to Human View",
+            description: "Lazily lift `.wasm` (when `wasm_path` is provided) or validate Program IR v2 and render \
+                          clean infix expressions, Rust, Python, or C99 source code for human review.",
             input_schema: json!({
                 "type": "object",
                 "additionalProperties": false,
                 "properties": {
-                    "ir": { "type": "object", "description": "Program IR v2 module JSON object (supply `ir` or `ir_path`)." },
+                    "ir": { "type": "object", "description": "Program IR v2 module JSON object (supply `ir`, `ir_path`, or `wasm_path`)." },
                     "ir_path": { "type": "string", "description": "Path to `.vcir` JSON file." },
+                    "wasm_path": { "type": "string", "description": "Optional `.wasm` binary path to lift into Program IR v2 before decompiling." },
+                    "export": { "type": "string", "description": "Exported function name when lifting from `wasm_path` (defaults to first export)." },
                     "lang": { "type": "string", "enum": ["expr", "rust", "python", "c"], "default": "rust" },
                     "optimize": { "type": "boolean", "default": true, "description": "Simplify with `egg` e-graphs before rendering." }
                 }
@@ -416,70 +471,6 @@ pub fn tool_catalog() -> Vec<ToolDef> {
             },
         },
         ToolDef {
-            name: "manifold_superopt",
-            cli_subcommand: "superopt",
-            title: "Lift Wasm and Formally Superoptimize with Z3 Proof",
-            description: "Lift a core `.wasm` binary (or load Program IR), run equality-saturation superoptimization \
-                          via `egg`, compare instruction counts, `.wasm` byte sizes, and Wasmtime fuel consumed, and \
-                          formally prove equivalence via Z3 (`QF_BV` / `QF_UFBV`).",
-            input_schema: json!({
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                    "wasm_path": { "type": "string", "description": "Path to core `.wasm` file to lift into Program IR v2 and superoptimize." },
-                    "ir": { "type": "object", "description": "Inline Program IR v2 JSON object." },
-                    "ir_path": { "type": "string", "description": "Path to `.vcir` JSON file." },
-                    "ir_tokens": { "type": "string", "description": "Compact token shorthand Program IR (e.g. \"arg0 0 + ret\")." },
-                    "num_params": { "type": "integer", "minimum": 0, "maximum": 4, "description": "Optional i32 parameter count when using `ir_tokens` (inferred if omitted)." },
-                    "export": { "type": "string", "description": "Exported Wasm function name to lift/run (defaults to first export or `run`)." },
-                    "all_exports": { "type": "boolean", "default": false, "description": "Certify all supported exports in `wasm_path` via `certify_wasm_file`." },
-                    "exports": { "type": "array", "items": { "type": "string" }, "description": "Specific export names in `wasm_path` to superoptimize and certify." },
-                    "out_dir": { "type": "string", "description": "Optional output directory to write certified `<export>.{vcir,wasm,vcreceipt.json}` artifacts." },
-                    "receipts": { "type": "boolean", "default": false, "description": "Emit fail-closed HMAC-SHA256 receipts alongside certified artifacts (requires `out_dir`)." },
-                    "key_file": { "type": "string", "description": "Optional HMAC receipt key file path when `receipts=true`." },
-                    "args": { "type": "array", "items": { "type": "integer" }, "description": "Optional sample i32 args to measure orig vs opt Wasmtime fuel." },
-                    "fuel": { "type": "integer", "minimum": 1, "default": 50000 },
-                    "prove": { "type": "boolean", "default": true, "description": "Prove full-domain equivalence between original and superoptimized IR." },
-                    "solver": { "type": "string", "enum": ["auto", "z3", "bitwuzla", "fuzz"], "default": "auto" },
-                    "link_builtin": { "type": "boolean", "default": false },
-                    "link_table": { "type": "string" },
-                    "output_vcir": { "type": "string" },
-                    "output_wasm": { "type": "string" },
-                    "receipt_out": { "type": "string", "description": "Optional file path to write a detached HMAC-SHA256 signed `.vcreceipt.json`." },
-                    "compact": { "type": "boolean", "default": false, "description": "When true, omit verbose `module` IR JSON in response (sets `module: null` and returns `ir_sha256`)." },
-                    "patch": cas_patch_schema()
-                }
-            }),
-            output_schema: json!({
-                "type": "object",
-                "required": ["ok", "lifted_from_wasm", "orig_instrs", "opt_instrs", "orig_wasm_bytes", "opt_wasm_bytes", "changed", "module"],
-                "properties": {
-                    "ok": { "type": "boolean" },
-                    "lifted_from_wasm": { "type": "boolean" },
-                    "orig_instrs": { "type": "integer" },
-                    "opt_instrs": { "type": "integer" },
-                    "orig_wasm_bytes": { "type": "integer" },
-                    "opt_wasm_bytes": { "type": "integer" },
-                    "orig_fuel_used": { "type": ["integer", "null"] },
-                    "opt_fuel_used": { "type": ["integer", "null"] },
-                    "formal_equivalent": { "type": ["boolean", "null"] },
-                    "proven_formal": { "type": ["boolean", "null"] },
-                    "changed": { "type": "boolean" },
-                    "patch_applied": { "type": "boolean" },
-                    "receipt_digest": { "type": ["string", "null"] },
-                    "ir_sha256": { "type": ["string", "null"] },
-                    "certify_summary": { "type": ["object", "null"] },
-                    "module": { "type": ["object", "null"] }
-                }
-            }),
-            annotations: ToolAnnotations {
-                read_only_hint: false,
-                destructive_hint: false,
-                idempotent_hint: true,
-                open_world_hint: false,
-            },
-        },
-        ToolDef {
             name: "manifold_mask",
             cli_subcommand: "mask",
             title: "Constrained Logit-Mask Oracle for Latent & LLM Decoding",
@@ -573,80 +564,6 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "mask": { "type": "array", "items": { "type": "boolean" } },
                     "json_schema": { "type": ["object", "null"] },
                     "module": { "type": ["object", "null"] }
-                }
-            }),
-            annotations: ToolAnnotations {
-                read_only_hint: true,
-                destructive_hint: false,
-                idempotent_hint: true,
-                open_world_hint: false,
-            },
-        },
-        ToolDef {
-            name: "manifold_latent_refine",
-            cli_subcommand: "latent-refine",
-            title: "Continuous Latent-Space Refinement",
-            description: "Refine directly in continuous latent vector space z in R^256 (CMA/CEM evolutionary search \
-                          around SpecEncoderV2(io) or explicit `init_z`), decode through StackMaskState, canonicalize \
-                          with egg, verify in Wasmtime, and optionally prove equivalence via Z3.",
-            input_schema: json!({
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                    "io": {
-                        "type": "string",
-                        "description": "Inline I/O examples, e.g. \"1,2->3; 40,2->42\". Provide `io` or `cases`."
-                    },
-                    "cases": {
-                        "type": "array",
-                        "items": {
-                            "type": "object",
-                            "additionalProperties": false,
-                            "required": ["args", "expect_i32"],
-                            "properties": {
-                                "args": { "type": "array", "items": { "type": "integer" } },
-                                "expect_i32": { "type": "integer" }
-                            }
-                        }
-                    },
-                    "init_z": {
-                        "type": "array",
-                        "items": { "type": "number" },
-                        "minItems": 256,
-                        "maxItems": 256,
-                        "description": "Optional starting 256-d latent vector (defaults to SpecEncoderV2 encoding)."
-                    },
-                    "sigma": { "type": "number", "minimum": 0.05, "maximum": 2.5, "default": 0.75 },
-                    "pop_size": { "type": "integer", "minimum": 8, "maximum": 256, "default": 48 },
-                    "max_iters": { "type": "integer", "minimum": 1, "maximum": 100, "default": 25 },
-                    "smc_particles": { "type": "integer", "minimum": 0, "maximum": 128, "default": 16 },
-                    "seed": { "type": "integer", "minimum": 0, "default": 0 },
-                    "reference_module": { "type": "object", "description": "Optional reference Program IR v2 module for SMT equivalence proof." },
-                    "ref_ir": { "type": "object" },
-                    "ref_ir_path": { "type": "string" },
-                    "solver": { "type": "string", "enum": ["auto", "z3", "bitwuzla", "fuzz"], "default": "auto" },
-                    "decompile": { "type": "string", "enum": ["expr", "rust", "python", "c"] }
-                }
-            }),
-            output_schema: json!({
-                "type": "object",
-                "required": ["ok", "solved", "z_init_norm", "z_best", "z_delta_l2", "cases_passed", "cases_total", "evaluations", "wasm_bytes", "module"],
-                "properties": {
-                    "ok": { "type": "boolean" },
-                    "solved": { "type": "boolean" },
-                    "z_init_norm": { "type": "number" },
-                    "z_best": { "type": "array", "items": { "type": "number" } },
-                    "z_delta_l2": { "type": "number" },
-                    "cases_passed": { "type": "integer" },
-                    "cases_total": { "type": "integer" },
-                    "evaluations": { "type": "integer" },
-                    "wasm_bytes": { "type": "integer" },
-                    "formal_equivalent": { "type": ["boolean", "null"] },
-                    "solver": { "type": ["string", "null"] },
-                    "cegis_rounds": { "type": "integer" },
-                    "counterexamples": { "type": "array" },
-                    "decompiled": { "type": ["string", "null"] },
-                    "module": { "type": "object" }
                 }
             }),
             annotations: ToolAnnotations {

@@ -25,7 +25,7 @@ fn repo_root() -> PathBuf {
 #[test]
 fn cli_and_mcp_catalog_stay_in_strict_sync() {
     let tools = tool_catalog();
-    assert_eq!(tools.len(), 9);
+    assert_eq!(tools.len(), 7);
     assert_eq!(tools.len(), CLI_SUBCOMMANDS.len());
     for (idx, tool) in tools.iter().enumerate() {
         assert!(
@@ -114,7 +114,7 @@ fn mcp_stdio_lifecycle_tools_resources_prompts_and_cli_parity() {
         &mut stdout,
         json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/list" }),
     );
-    assert_eq!(tlist["result"]["tools"].as_array().unwrap().len(), 9);
+    assert_eq!(tlist["result"]["tools"].as_array().unwrap().len(), 7);
 
     // 4. resources/list & resources/read
     let rlist = send_rpc(
@@ -206,7 +206,7 @@ fn mcp_stdio_lifecycle_tools_resources_prompts_and_cli_parity() {
     let cli_sc: Value = serde_json::from_slice(&cli_out.stdout).unwrap();
     assert_eq!(cli_sc, mcp_sc);
 
-    // 7. Chain optimize -> prove_equiv -> run using the synthesized module
+    // 7. Chain superopt -> verify -> decompile -> run using the synthesized module
     let opt = send_rpc(
         &mut stdin,
         &mut stdout,
@@ -215,12 +215,17 @@ fn mcp_stdio_lifecycle_tools_resources_prompts_and_cli_parity() {
             "id": 9,
             "method": "tools/call",
             "params": {
-                "name": "manifold_optimize",
-                "arguments": { "ir": mcp_sc["module"].clone(), "decompile": "expr" }
+                "name": "manifold_superopt",
+                "arguments": {
+                    "ir": mcp_sc["module"].clone(),
+                    "prove": false,
+                    "decompile": "expr"
+                }
             }
         }),
     );
     assert_eq!(opt["result"]["isError"], false);
+    assert!(opt["result"]["structuredContent"]["decompiled"].is_string());
 
     let eq = send_rpc(
         &mut stdin,
@@ -230,7 +235,7 @@ fn mcp_stdio_lifecycle_tools_resources_prompts_and_cli_parity() {
             "id": 10,
             "method": "tools/call",
             "params": {
-                "name": "manifold_prove_equiv",
+                "name": "manifold_verify",
                 "arguments": {
                     "spec_ir": mcp_sc["module"].clone(),
                     "cand_ir": opt["result"]["structuredContent"]["module"].clone(),
@@ -240,6 +245,8 @@ fn mcp_stdio_lifecycle_tools_resources_prompts_and_cli_parity() {
         }),
     );
     assert_eq!(eq["result"]["isError"], false);
+    assert_eq!(eq["result"]["structuredContent"]["ok"], true);
+    assert_eq!(eq["result"]["structuredContent"]["mode"], "equivalence");
     assert_eq!(eq["result"]["structuredContent"]["equivalent"], true);
 
     let run = send_rpc(
@@ -983,6 +990,142 @@ fn shorthand_token_ir_and_unified_superopt_certify_wasm() {
     assert_eq!(cert_val["certify_summary"]["certified"], 1);
     assert!(out_dir.join("run.wasm").is_file());
     assert!(out_dir.join("run.vcir").is_file());
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn manifold_superopt_certify_and_verify_receipt_with_wasm_decompile() {
+    let tmp = std::env::temp_dir().join(format!("vc-manifold-certify-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).expect("create temp dir");
+
+    let key_path = tmp.join("receipt.key");
+    std::fs::write(&key_path, "0123456789abcdef0123456789abcdef\n").expect("write key");
+
+    let f64_mod = vc_ir::Module {
+        program_ir_version: vc_ir::PROGRAM_IR_VERSION,
+        export_name: "f64_soft_clip".into(),
+        imports: vec![],
+        memory_pages: None,
+        helpers: vec![],
+        func: vc_ir::Func {
+            sig: vc_ir::FuncSig {
+                params: vec![vc_ir::ValType::F64],
+                results: vec![vc_ir::ValType::F64],
+            },
+            locals: vec![],
+            body: vec![
+                vc_ir::Instr::LocalGet { index: 0 },
+                vc_ir::Instr::LocalGet { index: 0 },
+                vc_ir::Instr::F64Abs,
+                vc_ir::Instr::F64Neg,
+                vc_ir::Instr::F64Neg,
+                vc_ir::Instr::F64Const { value: 1.0 },
+                vc_ir::Instr::F64Add,
+                vc_ir::Instr::F64Div,
+                vc_ir::Instr::Return,
+            ],
+        },
+    };
+    let f64_wasm_in = tmp.join("f64_soft_clip_in.wasm");
+    let f64_wasm_bytes = vc_lower_wasm::lower_module(&f64_mod).expect("lower f64 mod");
+    std::fs::write(&f64_wasm_in, &f64_wasm_bytes).expect("write f64 wasm");
+
+    let out_dir = tmp.join("certified");
+    let cert_out = Command::new(manifold_bin())
+        .env("VECTORC_RECEIPT_KEY_FILE", &key_path)
+        .args([
+            "--json",
+            "superopt",
+            "--wasm",
+            f64_wasm_in.to_str().unwrap(),
+            "--all-exports",
+            "--out-dir",
+            out_dir.to_str().unwrap(),
+            "--solver",
+            "z3",
+            "--receipts",
+        ])
+        .output()
+        .expect("run manifold superopt certify");
+    assert!(
+        cert_out.status.success(),
+        "superopt certify failed: stderr={}",
+        String::from_utf8_lossy(&cert_out.stderr)
+    );
+    let report: Value = serde_json::from_slice(&cert_out.stdout).expect("parse superopt json");
+    assert_eq!(report["ok"], true);
+    assert_eq!(report["certify_summary"]["certified"], 1);
+    assert_eq!(report["certify_summary"]["formal_proven"], 1);
+
+    let cert_wasm = out_dir.join("f64_soft_clip.wasm");
+    let cert_receipt = out_dir.join("f64_soft_clip.vcreceipt.json");
+    assert!(cert_wasm.is_file());
+    assert!(cert_receipt.is_file());
+
+    let verify_ok = Command::new(manifold_bin())
+        .args([
+            "--json",
+            "verify",
+            "--receipt",
+            cert_receipt.to_str().unwrap(),
+            "--wasm",
+            cert_wasm.to_str().unwrap(),
+            "--key-file",
+            key_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run manifold verify --receipt");
+    assert!(
+        verify_ok.status.success(),
+        "verify failed: stderr={}",
+        String::from_utf8_lossy(&verify_ok.stderr)
+    );
+    let ver_json: Value = serde_json::from_slice(&verify_ok.stdout).expect("parse verify json");
+    assert_eq!(ver_json["ok"], true);
+    assert_eq!(ver_json["mode"], "receipt");
+
+    // Verify `manifold decompile --wasm` lifts and renders `.wasm` cleanly.
+    let dec_out = Command::new(manifold_bin())
+        .args([
+            "--json",
+            "decompile",
+            "--wasm",
+            cert_wasm.to_str().unwrap(),
+            "--lang",
+            "rust",
+        ])
+        .output()
+        .expect("run manifold decompile --wasm");
+    assert!(dec_out.status.success());
+    let dec_json: Value = serde_json::from_slice(&dec_out.stdout).expect("parse decompile json");
+    assert_eq!(dec_json["ok"], true);
+    assert!(dec_json["code"]
+        .as_str()
+        .unwrap()
+        .contains("fn f64_soft_clip"));
+
+    // Tamper 1 byte in certified wasm -> verify must fail closed.
+    let mut tampered = std::fs::read(&cert_wasm).expect("read certified wasm");
+    if let Some(last) = tampered.last_mut() {
+        *last ^= 0x01;
+    }
+    let tampered_wasm = tmp.join("tampered.wasm");
+    std::fs::write(&tampered_wasm, &tampered).expect("write tampered wasm");
+    let verify_bad = Command::new(manifold_bin())
+        .args([
+            "verify",
+            "--receipt",
+            cert_receipt.to_str().unwrap(),
+            "--wasm",
+            tampered_wasm.to_str().unwrap(),
+            "--key-file",
+            key_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run manifold verify on tampered wasm");
+    assert!(!verify_bad.status.success());
 
     let _ = std::fs::remove_dir_all(&tmp);
 }

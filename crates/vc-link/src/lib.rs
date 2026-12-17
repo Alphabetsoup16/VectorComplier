@@ -44,10 +44,12 @@ mod tests {
     ) {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
         let dec =
-            SafetensorsLatentDecoder::from_file(&root.join("models/decoder_v1.safetensors")).ok();
-        let enc =
-            SafetensorsSpecEncoder::from_file(&root.join("models/spec_encoder_v1.safetensors"))
+            SafetensorsLatentDecoder::from_file(&root.join("models/decoder_v6_caft.safetensors"))
                 .ok();
+        let enc = SafetensorsSpecEncoder::from_file(
+            &root.join("models/spec_encoder_caft_v2.safetensors"),
+        )
+        .ok();
         (dec, enc)
     }
 

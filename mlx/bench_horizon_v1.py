@@ -63,11 +63,11 @@ def _horizon_tool_specs() -> list[dict[str, Any]]:
     return specs
 
 
-def _vectorc_bin() -> str:
-    release = ROOT / "target" / "release" / "vectorc"
+def _manifold_bin() -> str:
+    release = ROOT / "target" / "release" / "manifold"
     if release.is_file():
         return str(release)
-    return "vectorc"
+    return "manifold"
 
 
 def _verify_receipt_and_tamper(
@@ -83,12 +83,12 @@ def _verify_receipt_and_tamper(
             "verify_ok": False,
             "tamper_rejected": False,
         }
-    vbin = _vectorc_bin()
+    mbin = _manifold_bin()
     env = {**os.environ, "VECTORC_RECEIPT_KEY_FILE": str(key_path)}
     ok_proc = subprocess.run(
         [
-            vbin,
-            "verify-receipt",
+            mbin,
+            "verify",
             "--receipt",
             str(receipt_path),
             "--wasm",
@@ -108,8 +108,8 @@ def _verify_receipt_and_tamper(
     tamper_wasm.write_bytes(bytes(raw))
     tamper_proc = subprocess.run(
         [
-            vbin,
-            "verify-receipt",
+            mbin,
+            "verify",
             "--receipt",
             str(receipt_path),
             "--wasm",

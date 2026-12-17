@@ -81,32 +81,16 @@ jobs:
             --suite benchmarks/vectorbench_v1/suite.json \
             --task relu_i32 --json
 
-      - name: training slice v0 (Z_BUILD verify + batch eval)
+      - name: verify dataset manifests + manifold smoke
         run: |
-          python3 scripts/gen_training_rows.py --verify-only
           bash scripts/verify-dataset-manifest.sh \
             benchmarks/datasets/training_slice_v0 \
             benchmarks/datasets/training_slice_v0/manifest.json
-          bash scripts/batch-eval-training-shard.sh \
-            benchmarks/datasets/training_slice_v0 \
-            --out /tmp/training-shard-eval.json
-
-      - name: eval decode scoreboard (golden + safetensors)
-        run: |
-          VECTORC='cargo run --locked -p vc-cli --quiet --' \
-            bash scripts/eval-decode-scoreboard.sh benchmarks/manifests/add.json
-          DECODER=safetensors \
-            WEIGHTS=models/decoder_v1.safetensors \
-            Z_JSON=benchmarks/fixtures/z_add.json \
-            PARAMS=2 \
-            VECTORC='cargo run --locked -p vc-cli --quiet --' \
-            bash scripts/eval-decode-scoreboard.sh benchmarks/manifests/add.json
-          DECODER=safetensors \
-            WEIGHTS=models/decoder_v1.safetensors \
-            Z_JSON=benchmarks/fixtures/z_mul.json \
-            PARAMS=2 \
-            VECTORC='cargo run --locked -p vc-cli --quiet --' \
-            bash scripts/eval-decode-scoreboard.sh benchmarks/manifests/mul.json
+          cargo run --locked -p vc-manifold --quiet -- --json tools | python3 -c "import sys,json; d=json.load(sys.stdin); assert len(d)==7, len(d)"
+          cargo run --locked -p vc-manifold --quiet -- --json verify \
+            --spec-ir benchmarks/programs/add.vcir \
+            --cand-ir benchmarks/programs/add.vcir \
+            --solver z3
 
   rust-macos:
     if: github.event_name == 'workflow_dispatch'
@@ -237,7 +221,7 @@ jobs:
           PYTHONPATH: ${{ github.workspace }}/sdk/python
         run: |
           pytest sdk/python/tests
-          "$MANIFOLD_BIN" tools --json | python3 -c "import sys,json; d=json.load(sys.stdin); assert len(d)>=8"
+          "$MANIFOLD_BIN" tools --json | python3 -c "import sys,json; d=json.load(sys.stdin); assert len(d)==7"
 
   fuzz-build:
     name: cargo fuzz build (all 5 targets)

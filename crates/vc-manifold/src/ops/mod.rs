@@ -77,51 +77,23 @@ impl ManifoldEngine {
     #[allow(clippy::needless_pass_by_value)]
     pub fn new(cfg: ManifoldConfig) -> Self {
         // Strict promotion gate (`benchmarks/results/caft_v2_joint_results.json`):
-        // Joint multi-part `spec_encoder_caft_v2` + `decoder_v6_caft` (`27.2%` greedy / `53.0%` SMC)
-        // strictly beats `spec_encoder_v3` + `decoder_v3` (`23.6%` greedy / `46.0%` SMC).
+        // Joint multi-part `spec_encoder_caft_v2` + `decoder_v6_caft` (`27.2%` greedy / `53.0%` SMC).
         let weights_path = resolve_model_file(
             cfg.weights_path.as_deref(),
             "MANIFOLD_WEIGHTS",
             "models/decoder_v6_caft.safetensors",
-        )
-        .or_else(|| resolve_model_file(None, "MANIFOLD_WEIGHTS", "models/decoder_v3.safetensors"))
-        .or_else(|| resolve_model_file(None, "MANIFOLD_WEIGHTS", "models/decoder_v2.safetensors"))
-        .or_else(|| resolve_model_file(None, "MANIFOLD_WEIGHTS", "models/decoder_v1.safetensors"));
+        );
         let encoder_path = resolve_model_file(
             cfg.encoder_path.as_deref(),
             "MANIFOLD_ENCODER",
             "models/spec_encoder_caft_v2.safetensors",
-        )
-        .or_else(|| {
-            resolve_model_file(
-                None,
-                "MANIFOLD_ENCODER",
-                "models/spec_encoder_v3.safetensors",
-            )
-        })
-        .or_else(|| {
-            resolve_model_file(
-                None,
-                "MANIFOLD_ENCODER",
-                "models/spec_encoder_v2.safetensors",
-            )
-        })
-        .or_else(|| {
-            resolve_model_file(
-                None,
-                "MANIFOLD_ENCODER",
-                "models/spec_encoder_v1.safetensors",
-            )
-        });
+        );
         let flow_path =
             resolve_model_file(None, "MANIFOLD_FLOW", "models/latent_flow_v1.safetensors");
         // Strict promotion gate (`benchmarks/results/recap_v5_results.json`):
-        // `value_expert_v2` (0.8659 ROC-AUC / 0.5886 Spearman) strictly beats `v1` (0.7906 / 0.5537).
+        // `value_expert_v2` (0.8659 ROC-AUC / 0.5886 Spearman).
         let value_path =
-            resolve_model_file(None, "MANIFOLD_VALUE", "models/value_expert_v2.safetensors")
-                .or_else(|| {
-                    resolve_model_file(None, "MANIFOLD_VALUE", "models/value_expert_v1.safetensors")
-                });
+            resolve_model_file(None, "MANIFOLD_VALUE", "models/value_expert_v2.safetensors");
         Self {
             weights_path,
             encoder_cache: OnceLock::new(),
@@ -146,17 +118,15 @@ impl ManifoldEngine {
         })?;
         match tool_name {
             "manifold_synth" => self.op_synth(obj),
-            "manifold_optimize" => run::op_optimize(obj),
-            "manifold_prove_equiv" => run::op_prove_equiv(obj),
+            "manifold_superopt" => self.op_superopt(obj),
+            "manifold_verify" => run::op_verify(obj),
             "manifold_decompile" => run::op_decompile(obj),
             "manifold_run" => run::op_run(obj),
             "manifold_link" => self.op_link(obj),
-            "manifold_superopt" => self.op_superopt(obj),
             "manifold_mask" => mask::op_mask(obj),
-            "manifold_latent_refine" => self.op_latent_refine(obj),
             other => Err(OpError::new(
                 format!("unknown manifold tool `{other}`"),
-                "Call tools/list (or `manifold tools`) for available tools: manifold_synth, manifold_optimize, manifold_prove_equiv, manifold_decompile, manifold_run, manifold_link, manifold_superopt, manifold_mask, manifold_latent_refine.",
+                "Call tools/list (or `manifold tools`) for available tools: manifold_synth, manifold_superopt, manifold_verify, manifold_decompile, manifold_run, manifold_link, manifold_mask.",
             )),
         }
     }
@@ -166,8 +136,8 @@ impl ManifoldEngine {
             .get_or_init(|| {
                 let p = self.weights_path.as_ref().ok_or_else(|| {
                     OpError::new(
-                        "decoder checkpoint `models/decoder_v1.safetensors` not found",
-                        "Pass `--weights <path>` or set `MANIFOLD_WEIGHTS=/path/to/decoder_v1.safetensors`.",
+                        "decoder checkpoint `models/decoder_v6_caft.safetensors` not found",
+                        "Pass `--weights <path>` or set `MANIFOLD_WEIGHTS=/path/to/decoder_v6_caft.safetensors`.",
                     )
                 })?;
                 SafetensorsLatentDecoder::from_file(p).map_err(|e| {

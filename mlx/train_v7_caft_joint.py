@@ -27,8 +27,8 @@ from model import (
     load_encoder_safetensors,
 )
 from oracle_client import OracleClient, repo_root
-from train_v3_rlvr import MAX_SEQ_LEN_V3, prepare_datasets
 from vc_mlx import Z_DIM, SpecEncoderCaftV1, save_caft_encoder, save_safetensors
+from vc_mlx.data import MAX_SEQ_LEN_V3, prepare_datasets
 from vocab import BOS_ID, MAX_TOKEN_PARAMS, PAD_ID, VOCAB_SIZE, StackMaskState
 
 MAX_PART_TOKENS = MAX_SPEC_PAIRS  # 16

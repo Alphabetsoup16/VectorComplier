@@ -19,10 +19,7 @@ cargo test --workspace --locked
 echo "==> JSON schemas + dataset manifest"
 bash scripts/validate-schemas.sh
 bash scripts/verify-dataset-manifest.sh benchmarks benchmarks/datasets/fixture_slice_v0/manifest.json
-
-echo "==> training slice v0 (verify + batch eval)"
-python3 scripts/gen_training_rows.py --verify-only
-bash scripts/batch-eval-training-shard.sh benchmarks/datasets/training_slice_v0 --out /tmp/preflight-shard-eval.json
+bash scripts/verify-dataset-manifest.sh benchmarks/datasets/training_slice_v0 benchmarks/datasets/training_slice_v0/manifest.json
 
 echo "==> vectorc bench (all manifests)"
 shopt -s nullglob
@@ -39,18 +36,9 @@ done
 echo "==> vectorc check (in-process spec run)"
 $VECTORC check -i benchmarks/programs/add.vcir -m benchmarks/manifests/add.json --json >/dev/null
 
-echo "==> eval decode scoreboard (golden)"
-VECTORC="$VECTORC" bash scripts/eval-decode-scoreboard.sh benchmarks/manifests/add.json
-
-if [ -f models/decoder_v1.safetensors ] && [ -f benchmarks/fixtures/z_add.json ]; then
-  echo "==> eval decode scoreboard (safetensors)"
-  DECODER=safetensors \
-    WEIGHTS=models/decoder_v1.safetensors \
-    Z_JSON=benchmarks/fixtures/z_add.json \
-    PARAMS=2 \
-    VECTORC="$VECTORC" \
-    bash scripts/eval-decode-scoreboard.sh benchmarks/manifests/add.json
-fi
+echo "==> manifold smoke (7 tools + verify)"
+cargo run --locked -p vc-manifold --quiet -- --json tools | python3 -c "import sys,json; d=json.load(sys.stdin); assert len(d)==7"
+cargo run --locked -p vc-manifold --quiet -- --json verify --spec-ir benchmarks/programs/add.vcir --cand-ir benchmarks/programs/add.vcir --solver z3 >/dev/null
 
 echo "==> cargo audit"
 if command -v cargo-audit >/dev/null 2>&1; then

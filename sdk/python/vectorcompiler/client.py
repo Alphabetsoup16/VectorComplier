@@ -294,6 +294,8 @@ class ManifoldClient:
         link_builtin: bool = False,
         decompile: str | None = None,
         compact: bool = False,
+        init_z: list[float] | None = None,
+        sigma: float | None = None,
         **extra: Any,
     ) -> dict[str, Any]:
         args: dict[str, Any] = {
@@ -322,49 +324,65 @@ class ManifoldClient:
             args["receipt_out"] = receipt_out
         if decompile is not None:
             args["decompile"] = decompile
+        if init_z is not None:
+            args["init_z"] = init_z
+        if sigma is not None:
+            args["sigma"] = sigma
         return self.call_tool("manifold_synth", args)
 
-    def optimize(
+    def verify(
         self,
-        ir: dict[str, Any],
-        *,
-        token_vocab: bool = False,
-        decompile: str | None = None,
-    ) -> dict[str, Any]:
-        args: dict[str, Any] = {"ir": ir, "token_vocab": token_vocab}
-        if decompile is not None:
-            args["decompile"] = decompile
-        return self.call_tool("manifold_optimize", args)
-
-    def prove_equiv(
-        self,
-        spec_ir: dict[str, Any],
-        cand_ir: dict[str, Any],
+        spec_ir: dict[str, Any] | None = None,
+        cand_ir: dict[str, Any] | None = None,
         *,
         solver: str = "auto",
         emit_smt2: bool = False,
         link_builtin: bool = False,
         receipt_out: str | None = None,
+        receipt_path: str | Path | None = None,
+        wasm_path: str | Path | None = None,
+        key_file: str | Path | None = None,
     ) -> dict[str, Any]:
-        payload: dict[str, Any] = {
-            "spec_ir": spec_ir,
-            "cand_ir": cand_ir,
-            "solver": solver,
-            "emit_smt2": emit_smt2,
-            "link_builtin": link_builtin,
-        }
+        payload: dict[str, Any] = {}
+        if receipt_path is not None:
+            payload["receipt_path"] = str(receipt_path)
+            if wasm_path is not None:
+                payload["wasm_path"] = str(wasm_path)
+            if key_file is not None:
+                payload["key_file"] = str(key_file)
+            return self.call_tool("manifold_verify", payload)
+        if spec_ir is None or cand_ir is None:
+            raise ManifoldError("verify requires `spec_ir` & `cand_ir` or `receipt_path`")
+        payload.update(
+            {
+                "spec_ir": spec_ir,
+                "cand_ir": cand_ir,
+                "solver": solver,
+                "emit_smt2": emit_smt2,
+                "link_builtin": link_builtin,
+            }
+        )
         if receipt_out is not None:
             payload["receipt_out"] = receipt_out
-        return self.call_tool("manifold_prove_equiv", payload)
+        return self.call_tool("manifold_verify", payload)
 
     def decompile(
         self,
-        ir: dict[str, Any],
+        ir: dict[str, Any] | None = None,
         *,
+        wasm_path: str | Path | None = None,
+        export: str | None = None,
         lang: str = "rust",
         optimize: bool = True,
     ) -> dict[str, Any]:
-        return self.call_tool("manifold_decompile", {"ir": ir, "lang": lang, "optimize": optimize})
+        payload: dict[str, Any] = {"lang": lang, "optimize": optimize}
+        if wasm_path is not None:
+            payload["wasm_path"] = str(wasm_path)
+        if export is not None:
+            payload["export"] = export
+        if ir is not None:
+            payload["ir"] = ir
+        return self.call_tool("manifold_decompile", payload)
 
     def run(
         self,
@@ -573,40 +591,3 @@ class ManifoldClient:
                 f"valid_next={res.get('valid_token_names')})"
             )
         return cast(dict[str, Any], res["module"])
-
-    def latent_refine(
-        self,
-        io_or_cases: str | list[dict[str, Any]],
-        *,
-        init_z: list[float] | None = None,
-        sigma: float = 0.75,
-        pop_size: int = 48,
-        max_iters: int = 25,
-        smc_particles: int = 16,
-        seed: int = 0,
-        reference_module: dict[str, Any] | None = None,
-        solver: str = "auto",
-        decompile: str | None = None,
-        **extra: Any,
-    ) -> dict[str, Any]:
-        """Optimize directly in continuous R^256 latent space using CMA/CEM + StackMask + egg."""
-        args: dict[str, Any] = {
-            "sigma": sigma,
-            "pop_size": pop_size,
-            "max_iters": max_iters,
-            "smc_particles": smc_particles,
-            "seed": seed,
-            "solver": solver,
-            **extra,
-        }
-        if isinstance(io_or_cases, str):
-            args["io"] = io_or_cases
-        else:
-            args["cases"] = io_or_cases
-        if init_z is not None:
-            args["init_z"] = init_z
-        if reference_module is not None:
-            args["reference_module"] = reference_module
-        if decompile is not None:
-            args["decompile"] = decompile
-        return self.call_tool("manifold_latent_refine", args)

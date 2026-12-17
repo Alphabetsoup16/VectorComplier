@@ -607,6 +607,7 @@ def save_encoder_safetensors(encoder: SpecEncoder | SpecEncoderV2, path: str) ->
     flat = _flatten_params(encoder.parameters())
     mx.eval(*flat.values())
     arch = "spec_encoder_v2" if isinstance(encoder, SpecEncoderV2) else "spec_encoder_v1"
+    # Keep Safetensors encoder metadata explicit; v1.0.0 uses spec_encoder_v2 / spec_encoder_caft_v1.
     meta = {"arch": arch, "z_dim": str(encoder.z_dim)}
     mx.save_safetensors(path, flat, metadata=meta)
 

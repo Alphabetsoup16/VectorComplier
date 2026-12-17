@@ -148,22 +148,17 @@ pub enum ManifoldCommand {
         smc_particles: usize,
         #[arg(long, default_value_t = 0)]
         seed: u64,
-    },
-    /// Simplify and canonicalize Program IR v2 via Rust `egg` equality saturation.
-    Optimize {
-        #[arg(short = 'i', long = "ir")]
-        ir_path: PathBuf,
+        #[arg(long = "init-z", value_delimiter = ',')]
+        init_z: Option<Vec<f32>>,
         #[arg(long)]
-        token_vocab: bool,
-        #[arg(long, value_enum)]
-        decompile: Option<LangArg>,
+        sigma: Option<f32>,
     },
-    /// Formally prove bitvector equivalence (`QF_BV` / `QF_UFBV`) via Z3, Bitwuzla, or fuzzing.
-    ProveEquiv {
+    /// Formally prove bitvector equivalence (`QF_BV` / `QF_UFBV`) or verify a detached `.vcreceipt.json`.
+    Verify {
         #[arg(long = "spec-ir")]
-        spec_ir: PathBuf,
+        spec_ir: Option<PathBuf>,
         #[arg(long = "cand-ir")]
-        cand_ir: PathBuf,
+        cand_ir: Option<PathBuf>,
         #[arg(long, value_enum, default_value_t = SolverArg::Auto)]
         solver: SolverArg,
         #[arg(long = "emit-smt2")]
@@ -174,14 +169,24 @@ pub enum ManifoldCommand {
         link_table: Option<PathBuf>,
         #[arg(long = "receipt-out")]
         receipt_out: Option<PathBuf>,
+        #[arg(short = 'r', long = "receipt")]
+        receipt_path: Option<PathBuf>,
+        #[arg(short = 'w', long = "wasm")]
+        wasm_path: Option<PathBuf>,
+        #[arg(long = "key-file")]
+        key_file: Option<PathBuf>,
     },
-    /// Lazily decompile Program IR v2 into human-readable expressions, Rust, Python, or C99.
+    /// Lazily lift `.wasm` or load Program IR v2 and decompile into infix expressions, Rust, Python, or C99.
     Decompile {
-        #[arg(short = 'i', long = "ir")]
-        ir_path: PathBuf,
+        #[arg(short = 'i', long = "ir", conflicts_with = "wasm_path")]
+        ir_path: Option<PathBuf>,
+        #[arg(long = "wasm", conflicts_with = "ir_path")]
+        wasm_path: Option<PathBuf>,
+        #[arg(short = 'e', long)]
+        export: Option<String>,
         #[arg(long, value_enum, default_value_t = LangArg::Rust)]
         lang: LangArg,
-        #[arg(long, default_value_t = true)]
+        #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
         optimize: bool,
     },
     /// Execute Program IR v2 or compiled `.wasm` in fuel-metered Wasmtime sandbox.
@@ -310,6 +315,10 @@ pub enum ManifoldCommand {
         fuel: u64,
         #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
         prove: bool,
+        #[arg(long)]
+        token_vocab: bool,
+        #[arg(long, value_enum)]
+        decompile: Option<LangArg>,
         #[arg(long, value_enum, default_value_t = SolverArg::Auto)]
         solver: SolverArg,
         #[arg(long = "link-builtin")]
@@ -345,29 +354,6 @@ pub enum ManifoldCommand {
         prefix_tokens: Vec<usize>,
         #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
         decode: bool,
-    },
-    /// Optimize directly in continuous latent vector space z in R^256 (CEM + `SpecEncoderV2`).
-    LatentRefine {
-        #[arg(long, allow_hyphen_values = true)]
-        io: String,
-        #[arg(long = "init-z", value_delimiter = ',')]
-        init_z: Option<Vec<f32>>,
-        #[arg(long, default_value_t = 0.75)]
-        sigma: f32,
-        #[arg(long, default_value_t = 48)]
-        pop_size: usize,
-        #[arg(long, default_value_t = 25)]
-        max_iters: usize,
-        #[arg(long, default_value_t = 16)]
-        smc_particles: usize,
-        #[arg(long, default_value_t = 0)]
-        seed: u64,
-        #[arg(long = "ref-ir")]
-        ref_ir: Option<PathBuf>,
-        #[arg(long, value_enum, default_value_t = SolverArg::Auto)]
-        solver: SolverArg,
-        #[arg(long, value_enum)]
-        decompile: Option<LangArg>,
     },
     /// Run a persistent NDJSON constrained logit-mask oracle over stdio (`stdin` -> `stdout`).
     MaskServer,
@@ -438,6 +424,8 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             max_iters,
             smc_particles,
             seed,
+            init_z,
+            sigma,
         } => {
             m.insert("io".into(), Value::String(io));
             if let Some(p) = ref_ir {
@@ -477,21 +465,15 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             m.insert("max_iters".into(), json!(max_iters));
             m.insert("smc_particles".into(), json!(smc_particles));
             m.insert("seed".into(), json!(seed));
+            if let Some(z) = init_z {
+                m.insert("init_z".into(), json!(z));
+            }
+            if let Some(s) = sigma {
+                m.insert("sigma".into(), json!(s));
+            }
             ("manifold_synth", Value::Object(m))
         }
-        ManifoldCommand::Optimize {
-            ir_path,
-            token_vocab,
-            decompile,
-        } => {
-            m.insert("ir_path".into(), Value::String(path_str(&ir_path)));
-            m.insert("token_vocab".into(), Value::Bool(token_vocab));
-            if let Some(l) = decompile {
-                m.insert("decompile".into(), Value::String(l.as_str().into()));
-            }
-            ("manifold_optimize", Value::Object(m))
-        }
-        ManifoldCommand::ProveEquiv {
+        ManifoldCommand::Verify {
             spec_ir,
             cand_ir,
             solver,
@@ -499,26 +481,53 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             link_builtin,
             link_table,
             receipt_out,
+            receipt_path,
+            wasm_path,
+            key_file,
         } => {
-            m.insert("spec_ir_path".into(), Value::String(path_str(&spec_ir)));
-            m.insert("cand_ir_path".into(), Value::String(path_str(&cand_ir)));
-            m.insert("solver".into(), Value::String(solver.as_str().into()));
-            m.insert("emit_smt2".into(), Value::Bool(emit_smt2));
-            m.insert("link_builtin".into(), Value::Bool(link_builtin));
-            if let Some(p) = link_table {
-                m.insert("link_table".into(), Value::String(path_str(&p)));
+            if let Some(rp) = receipt_path {
+                m.insert("receipt_path".into(), Value::String(path_str(&rp)));
+                if let Some(wp) = wasm_path {
+                    m.insert("wasm_path".into(), Value::String(path_str(&wp)));
+                }
+                if let Some(kf) = key_file {
+                    m.insert("key_file".into(), Value::String(path_str(&kf)));
+                }
+            } else {
+                if let Some(p) = spec_ir {
+                    m.insert("spec_ir_path".into(), Value::String(path_str(&p)));
+                }
+                if let Some(p) = cand_ir {
+                    m.insert("cand_ir_path".into(), Value::String(path_str(&p)));
+                }
+                m.insert("solver".into(), Value::String(solver.as_str().into()));
+                m.insert("emit_smt2".into(), Value::Bool(emit_smt2));
+                m.insert("link_builtin".into(), Value::Bool(link_builtin));
+                if let Some(p) = link_table {
+                    m.insert("link_table".into(), Value::String(path_str(&p)));
+                }
+                if let Some(p) = receipt_out {
+                    m.insert("receipt_out".into(), Value::String(path_str(&p)));
+                }
             }
-            if let Some(p) = receipt_out {
-                m.insert("receipt_out".into(), Value::String(path_str(&p)));
-            }
-            ("manifold_prove_equiv", Value::Object(m))
+            ("manifold_verify", Value::Object(m))
         }
         ManifoldCommand::Decompile {
             ir_path,
+            wasm_path,
+            export,
             lang,
             optimize,
         } => {
-            m.insert("ir_path".into(), Value::String(path_str(&ir_path)));
+            if let Some(p) = ir_path {
+                m.insert("ir_path".into(), Value::String(path_str(&p)));
+            }
+            if let Some(p) = wasm_path {
+                m.insert("wasm_path".into(), Value::String(path_str(&p)));
+            }
+            if let Some(e) = export {
+                m.insert("export".into(), Value::String(e));
+            }
             m.insert("lang".into(), Value::String(lang.as_str().into()));
             m.insert("optimize".into(), Value::Bool(optimize));
             ("manifold_decompile", Value::Object(m))
@@ -681,6 +690,8 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             args,
             fuel,
             prove,
+            token_vocab,
+            decompile,
             solver,
             link_builtin,
             link_table,
@@ -721,6 +732,12 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             }
             m.insert("fuel".into(), json!(fuel));
             m.insert("prove".into(), Value::Bool(prove));
+            if token_vocab {
+                m.insert("token_vocab".into(), Value::Bool(true));
+            }
+            if let Some(l) = decompile {
+                m.insert("decompile".into(), Value::String(l.as_str().into()));
+            }
             m.insert("solver".into(), Value::String(solver.as_str().into()));
             m.insert("link_builtin".into(), Value::Bool(link_builtin));
             if let Some(p) = link_table {
@@ -765,36 +782,6 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             m.insert("prefix_tokens".into(), json!(prefix_tokens));
             m.insert("decode".into(), Value::Bool(decode));
             ("manifold_mask", Value::Object(m))
-        }
-        ManifoldCommand::LatentRefine {
-            io,
-            init_z,
-            sigma,
-            pop_size,
-            max_iters,
-            smc_particles,
-            seed,
-            ref_ir,
-            solver,
-            decompile,
-        } => {
-            m.insert("io".into(), Value::String(io));
-            if let Some(z) = init_z {
-                m.insert("init_z".into(), json!(z));
-            }
-            m.insert("sigma".into(), json!(sigma));
-            m.insert("pop_size".into(), json!(pop_size));
-            m.insert("max_iters".into(), json!(max_iters));
-            m.insert("smc_particles".into(), json!(smc_particles));
-            m.insert("seed".into(), json!(seed));
-            if let Some(p) = ref_ir {
-                m.insert("ref_ir_path".into(), Value::String(path_str(&p)));
-            }
-            m.insert("solver".into(), Value::String(solver.as_str().into()));
-            if let Some(l) = decompile {
-                m.insert("decompile".into(), Value::String(l.as_str().into()));
-            }
-            ("manifold_latent_refine", Value::Object(m))
         }
         ManifoldCommand::MaskServer | ManifoldCommand::Mcp | ManifoldCommand::Tools => {
             unreachable!()

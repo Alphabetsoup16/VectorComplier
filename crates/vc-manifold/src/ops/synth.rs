@@ -324,6 +324,48 @@ impl ManifoldEngine {
             .unwrap_or(16)
             .clamp(0, 128) as usize;
         let seed = args.get("seed").and_then(Value::as_u64).unwrap_or(0);
+        let init_z_opt: Option<Vec<f32>> = match args.get("init_z") {
+            Some(v) => {
+                let arr = v.as_array().ok_or_else(|| {
+                    OpError::new(
+                        "`init_z` must be a 256-float array",
+                        "Pass a 256-float array for `init_z` or omit it to use SpecEncoderV2.",
+                    )
+                })?;
+                if arr.len() != EMBEDDING_DIM {
+                    return Err(OpError::new(
+                        format!(
+                            "`init_z` length {} != EMBEDDING_DIM ({EMBEDDING_DIM})",
+                            arr.len()
+                        ),
+                        "Omit `init_z` to auto-encode with SpecEncoderV2, or pass a 256-float vector.",
+                    ));
+                }
+                let mut out = Vec::with_capacity(EMBEDDING_DIM);
+                for (i, item) in arr.iter().enumerate() {
+                    let f = item.as_f64().ok_or_else(|| {
+                        OpError::new(
+                            format!("`init_z[{i}]` must be a number"),
+                            "Pass finite floating-point numbers in `init_z`.",
+                        )
+                    })?;
+                    if !f.is_finite() {
+                        return Err(OpError::new(
+                            format!("`init_z[{i}]` is non-finite"),
+                            "All `init_z` coordinates must be finite.",
+                        ));
+                    }
+                    out.push(f as f32);
+                }
+                Some(out)
+            }
+            None => None,
+        };
+        let base_sigma = args
+            .get("sigma")
+            .and_then(Value::as_f64)
+            .map(|s| (s as f32).clamp(0.05, 2.5));
+        let want_z_telemetry = init_z_opt.is_some() || base_sigma.is_some();
         let fuel = 100_000u64;
         let export_name = "run".to_string();
 
@@ -349,14 +391,20 @@ impl ManifoldEngine {
         let mut cegis_rounds = 0usize;
         let mut counterexamples = Vec::new();
         let mut seen_args: HashSet<Vec<i32>> = cases.iter().map(|c| c.args.clone()).collect();
-        let z_enc_with_parts = spec_encoder.and_then(|enc| {
-            let pairs: Vec<(&[i32], i32)> = cases
-                .iter()
-                .map(|c| (c.args.as_slice(), c.expect_i32))
-                .collect();
-            enc.encode_cases_with_parts(num_params, &pairs).ok()
-        });
-        let z_public = z_enc_with_parts.as_ref().map(|e| e.z_whole.clone());
+        let z_enc_with_parts = if init_z_opt.is_some() {
+            None
+        } else {
+            spec_encoder.and_then(|enc| {
+                let pairs: Vec<(&[i32], i32)> = cases
+                    .iter()
+                    .map(|c| (c.args.as_slice(), c.expect_i32))
+                    .collect();
+                enc.encode_cases_with_parts(num_params, &pairs).ok()
+            })
+        };
+        let z_public = init_z_opt
+            .clone()
+            .or_else(|| z_enc_with_parts.as_ref().map(|e| e.z_whole.clone()));
         let mut cur_mu = z_public.clone();
         let mut final_module: Option<Module> = None;
         let mut formal_equiv: Option<bool> = None;
@@ -366,7 +414,17 @@ impl ManifoldEngine {
 
         for rnd in 1..=max_rounds {
             cegis_rounds = rnd;
-            let sigma = if rnd == 1 { 0.85 } else { 0.95 };
+            let sigma = if let Some(s) = base_sigma {
+                if rnd == 1 {
+                    s
+                } else {
+                    (s * 1.15).clamp(0.05, 2.5)
+                }
+            } else if rnd == 1 {
+                0.85
+            } else {
+                0.95
+            };
             let round_init: Option<Vec<f32>> = if rnd == 1 || (rnd >= 3 && rnd % 2 == 1) {
                 z_public.clone()
             } else {
@@ -702,6 +760,38 @@ impl ManifoldEngine {
         } else {
             serde_json::to_value(&module).map_err(ir_err)?
         };
+        let (z_init_norm_val, z_best_val, z_delta_l2_val) = if want_z_telemetry {
+            let z0 = z_public
+                .as_deref()
+                .unwrap_or(&[0.0f32; EMBEDDING_DIM])
+                .to_vec();
+            let z1 = cur_mu.unwrap_or_else(|| z0.clone());
+            let z_init_norm = z0
+                .iter()
+                .map(|&v| f64::from(v) * f64::from(v))
+                .sum::<f64>()
+                .sqrt();
+            let z_delta_l2 = z0
+                .iter()
+                .zip(z1.iter())
+                .map(|(&a, &b)| {
+                    let d = f64::from(b) - f64::from(a);
+                    d * d
+                })
+                .sum::<f64>()
+                .sqrt();
+            let z_best: Vec<f64> = z1
+                .iter()
+                .map(|&v| (f64::from(v) * 1e6).round() / 1e6)
+                .collect();
+            (
+                json!((z_init_norm * 1e6).round() / 1e6),
+                json!(z_best),
+                json!((z_delta_l2 * 1e6).round() / 1e6),
+            )
+        } else {
+            (Value::Null, Value::Null, Value::Null)
+        };
         let structured = json!({
             "ok": all_ok,
             "solved_cases": solved_cases,
@@ -717,6 +807,9 @@ impl ManifoldEngine {
             "receipt_digest": receipt_digest,
             "ir_sha256": ir_sha256,
             "decompiled": decompiled,
+            "z_init_norm": z_init_norm_val,
+            "z_best": z_best_val,
+            "z_delta_l2": z_delta_l2_val,
             "module": module_val,
         });
 
@@ -737,280 +830,6 @@ impl ManifoldEngine {
             summary.push_str(code);
         }
 
-        Ok(OpOutcome {
-            summary,
-            structured,
-        })
-    }
-
-    pub(crate) fn op_latent_refine(
-        &self,
-        args: &serde_json::Map<String, Value>,
-    ) -> Result<OpOutcome, OpError> {
-        let mut cases = parse_synth_cases(args)?;
-        let num_params = cases[0].args.len();
-        let decoder = self.load_decoder()?;
-        let spec_encoder = self.load_encoder();
-
-        let z_init: Vec<f32> = if let Some(arr) = args.get("init_z").and_then(Value::as_array) {
-            if arr.len() != EMBEDDING_DIM {
-                return Err(OpError::new(
-                    format!(
-                        "`init_z` length {} != EMBEDDING_DIM ({EMBEDDING_DIM})",
-                        arr.len()
-                    ),
-                    "Omit `init_z` to auto-encode with SpecEncoderV2, or pass a 256-float vector.",
-                ));
-            }
-            let mut out = Vec::with_capacity(EMBEDDING_DIM);
-            for (i, v) in arr.iter().enumerate() {
-                let f = v.as_f64().ok_or_else(|| {
-                    OpError::new(
-                        format!("`init_z[{i}]` must be a number"),
-                        "Pass finite floating-point numbers in `init_z`.",
-                    )
-                })?;
-                if !f.is_finite() {
-                    return Err(OpError::new(
-                        format!("`init_z[{i}]` is non-finite"),
-                        "All `init_z` coordinates must be finite.",
-                    ));
-                }
-                out.push(f as f32);
-            }
-            out
-        } else if let Some(enc) = spec_encoder {
-            let pairs: Vec<(&[i32], i32)> = cases
-                .iter()
-                .map(|c| (c.args.as_slice(), c.expect_i32))
-                .collect();
-            enc.encode_cases(num_params, &pairs)
-                .unwrap_or_else(|_| vec![0.0f32; EMBEDDING_DIM])
-        } else {
-            vec![0.0f32; EMBEDDING_DIM]
-        };
-
-        let sigma = args
-            .get("sigma")
-            .and_then(Value::as_f64)
-            .map_or(0.75f32, |s| (s as f32).clamp(0.05, 2.5));
-        let pop_size = args
-            .get("pop_size")
-            .and_then(Value::as_u64)
-            .unwrap_or(48)
-            .clamp(8, 256) as usize;
-        let max_iters = args
-            .get("max_iters")
-            .and_then(Value::as_u64)
-            .unwrap_or(25)
-            .clamp(1, 100) as usize;
-        let smc_particles = args
-            .get("smc_particles")
-            .and_then(Value::as_u64)
-            .unwrap_or(16)
-            .clamp(0, 128) as usize;
-        let seed = args.get("seed").and_then(Value::as_u64).unwrap_or(0);
-        let solver = parse_solver(args.get("solver").and_then(Value::as_str))?;
-        let decompile_lang = parse_opt_lang(args.get("decompile").and_then(Value::as_str))?;
-        let ref_mod = match (
-            args.get("reference_module").or_else(|| args.get("ref_ir")),
-            args.get("ref_ir_path").and_then(Value::as_str),
-        ) {
-            (Some(v), _) => Some(parse_module_value(v)?),
-            (None, Some(p)) => Some(parse_module_path(p)?),
-            (None, None) => None,
-        };
-
-        let max_rounds = if ref_mod.is_some() { 5 } else { 1 };
-        let mut cegis_rounds = 0usize;
-        let mut total_evals = 0usize;
-        let mut counterexamples = Vec::new();
-        let mut seen_args: HashSet<Vec<i32>> = cases.iter().map(|c| c.args.clone()).collect();
-        let mut cur_z = z_init.clone();
-        let mut final_module: Option<Module> = None;
-        let mut solved_cases = false;
-        let mut formal_equiv: Option<bool> = None;
-        let mut solver_used: Option<String> = None;
-
-        for rnd in 1..=max_rounds {
-            cegis_rounds = rnd;
-            let round_init = if rnd == 1 {
-                z_init.clone()
-            } else if let Some(enc) = spec_encoder {
-                let pairs: Vec<(&[i32], i32)> = cases
-                    .iter()
-                    .map(|c| (c.args.as_slice(), c.expect_i32))
-                    .collect();
-                let z_enc = enc
-                    .encode_cases(num_params, &pairs)
-                    .unwrap_or_else(|_| z_init.clone());
-                if rnd % 2 == 1 {
-                    z_enc
-                } else {
-                    cur_z
-                        .iter()
-                        .zip(z_enc.iter())
-                        .map(|(&a, &b)| 0.5 * a + 0.5 * b)
-                        .collect()
-                }
-            } else {
-                cur_z.clone()
-            };
-            let round_sigma = if rnd == 1 {
-                sigma
-            } else {
-                (sigma * 1.15).clamp(0.05, 2.5)
-            };
-
-            let search = cem_search(
-                decoder,
-                num_params,
-                &cases,
-                Some(&round_init),
-                round_sigma,
-                pop_size,
-                max_iters,
-                smc_particles,
-                seed.wrapping_add((rnd as u64) * 31),
-            )
-            .map_err(|e| {
-                OpError::new(format!("latent CEM search failed: {e:#}"), "Check inputs.")
-            })?;
-
-            total_evals += search.evaluations;
-            cur_z = search.z;
-            let decoded = decode_tokens(&search.tokens, num_params, "run").map_err(ir_err)?;
-            let canon = canonicalize_module(&decoded, EGraphConfig::default())
-                .map_or(decoded, |r| r.module);
-            if search.solved {
-                final_module = Some(canon);
-                solved_cases = true;
-            } else {
-                let case_refs: Vec<(&[i32], i32)> = cases
-                    .iter()
-                    .map(|c| (c.args.as_slice(), c.expect_i32))
-                    .collect();
-                if let Some(flex) = synthesize_with_flexible_constants(
-                    num_params,
-                    std::slice::from_ref(&canon),
-                    &case_refs,
-                    "run",
-                ) {
-                    final_module = Some(flex);
-                    solved_cases = true;
-                } else {
-                    final_module = Some(canon);
-                    solved_cases = false;
-                }
-            }
-
-            if !solved_cases {
-                break;
-            }
-            let Some(ref spec_m) = ref_mod else {
-                break;
-            };
-            let Some(ref cand_m) = final_module else {
-                break;
-            };
-            let eq = check_equivalence_with_host(spec_m, cand_m, solver, None).map_err(|e| {
-                OpError::new(
-                    format!("formal proof check failed: {e:#}"),
-                    "Ensure solver (`z3` / `bitwuzla`) is installed or pass `solver: \"fuzz\"`.",
-                )
-            })?;
-            formal_equiv = Some(eq.equivalent);
-            solver_used = Some(eq.solver);
-            if eq.equivalent {
-                break;
-            }
-            let Some(cx) = eq.counterexample else {
-                break;
-            };
-            if !seen_args.insert(cx.args.clone()) {
-                break;
-            }
-            counterexamples.push(json!({
-                "args": cx.args,
-                "expect_i32": cx.spec_output,
-                "got_i32": cx.candidate_output,
-            }));
-            cases.push(CasePair {
-                args: cx.args,
-                expect_i32: cx.spec_output,
-            });
-        }
-
-        let module = final_module.ok_or_else(|| {
-            OpError::new(
-                "latent refinement produced no candidate",
-                "Check I/O cases or increase `pop_size`/`max_iters`.",
-            )
-        })?;
-        let wasm = lower_module(&module).map_err(|e| {
-            OpError::new(
-                format!("Wasm lowering failed: {e:#}"),
-                "Inspect synthesized Program IR.",
-            )
-        })?;
-        let passed = verify_wasm_cases(&module, &wasm, &cases, 100_000, None)?;
-
-        let z_init_norm = z_init
-            .iter()
-            .map(|&v| f64::from(v) * f64::from(v))
-            .sum::<f64>()
-            .sqrt();
-        let z_delta_l2 = z_init
-            .iter()
-            .zip(cur_z.iter())
-            .map(|(&a, &b)| {
-                let d = f64::from(b) - f64::from(a);
-                d * d
-            })
-            .sum::<f64>()
-            .sqrt();
-
-        let decompiled = match decompile_lang {
-            Some(lang) => Some(decompile_module(&module, lang).map_err(|e| {
-                OpError::new(
-                    format!("decompile failed: {e}"),
-                    "Synthesized IR outside decompiler subset.",
-                )
-            })?),
-            None => None,
-        };
-
-        let all_ok = solved_cases && passed == cases.len() && formal_equiv.unwrap_or(true);
-        let z_best: Vec<f64> = cur_z
-            .iter()
-            .map(|&v| (f64::from(v) * 1e6).round() / 1e6)
-            .collect();
-        let structured = json!({
-            "ok": all_ok,
-            "solved": solved_cases && passed == cases.len(),
-            "z_init_norm": (z_init_norm * 1e6).round() / 1e6,
-            "z_best": z_best,
-            "z_delta_l2": (z_delta_l2 * 1e6).round() / 1e6,
-            "cases_passed": passed,
-            "cases_total": cases.len(),
-            "evaluations": total_evals,
-            "wasm_bytes": wasm.len(),
-            "formal_equivalent": formal_equiv,
-            "solver": solver_used,
-            "cegis_rounds": cegis_rounds,
-            "counterexamples": counterexamples,
-            "decompiled": decompiled,
-            "module": module,
-        });
-
-        let summary = format!(
-            "latent-refine: ok={all_ok} cases={passed}/{} evals={total_evals} z_delta_l2={z_delta_l2:.4} wasm={}B{}",
-            cases.len(),
-            wasm.len(),
-            formal_equiv
-                .map(|eq| format!(" equiv={eq}"))
-                .unwrap_or_default()
-        );
         Ok(OpOutcome {
             summary,
             structured,
