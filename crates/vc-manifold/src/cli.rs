@@ -164,6 +164,10 @@ pub enum ManifoldCommand {
         init_z: Option<Vec<f32>>,
         #[arg(long)]
         sigma: Option<f32>,
+        #[arg(long)]
+        prompt: Option<String>,
+        #[arg(long = "adapter-weights")]
+        adapter_weights: Option<PathBuf>,
     },
     /// Formally prove bitvector equivalence (`QF_BV` / `QF_UFBV`) or verify a detached `.vcreceipt.json`.
     Verify {
@@ -452,6 +456,8 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             seed,
             init_z,
             sigma,
+            prompt,
+            adapter_weights,
         } => {
             if let Some(io_s) = io {
                 m.insert("io".into(), Value::String(io_s));
@@ -518,6 +524,12 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             }
             if let Some(s) = sigma {
                 m.insert("sigma".into(), json!(s));
+            }
+            if let Some(p) = prompt {
+                m.insert("prompt".into(), Value::String(p));
+            }
+            if let Some(aw) = adapter_weights {
+                m.insert("adapter_weights".into(), Value::String(path_str(&aw)));
             }
             ("manifold_synth", Value::Object(m))
         }

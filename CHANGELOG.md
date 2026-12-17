@@ -2,6 +2,22 @@
 
 All notable changes to VectorCompiler (`manifold` + `vectorc` + `vectorcompiler` Python SDK) are documented in this file.
 
+## [1.3.0] - 2026-12-17
+
+### Added
+- **Multi-Part Typed CAFT Architecture (`typed_spec_encoder_caft_v2` + `typed_program_transformer_caft_v2`) (`vc-bridge`, `vc-manifold`):**
+  - Extended [`TypedIoCase`](crates/vc-bridge/src/typed_encoder.rs) (`with_memory`, 56-dim memory-word feature encoding) and added multi-part KV prefix projection (`CaftPartAdapter`) + cross-attended typed transformer decoding (`decode_typed_module_candidates_with_parts_scored`) with exact `< 1e-3` MLX/Rust CPU parity (`crates/vc-bridge/tests/typed_wasm_v2.rs`).
+  - Wired behavioral 8-probe consensus + probability-mass winner selection and Top-4 near-miss structural/constant repair into `op_synth_typed` (`crates/vc-manifold/src/ops/synth.rs`).
+- **Typed Synthesis v3 Promotion (`88,312`-Program Corpus v5):** Trained 24-epoch multi-part typed CAFT on clean `typed_corpus_v5` (with branchless `min`/`max`/`clamp`/`hinge`/blend and multi-word memory templates in `crates/vc-cli/src/gen_corpus.rs`), improving [`TypedBench_v2`](benchmarks/results/typed_bench_v2_v130.json) (`80` tasks) Fast SMC-16 **`48.8%` → `68.8%` (`55/80`, `hidden: 42.5% → 60.0%`)**, Full Neural+CEM **`75.0%` → `76.2%` (`61/80`, `hidden: 66.2% → 68.8%`, `neural: 66.2%`, `Rust kernels: 13/23`)**, held-out clean val token accuracy **`0.6912 → 0.7008`**, frozen [`TypedBench_v1`](benchmarks/results/typed_bench_v1_v130.json) Fast SMC-16 **`40.0% → 53.3%`** (`41/60` Full), and [`RepairBench_v1`](benchmarks/results/repair_bench_v1_v130.json) at **`20 / 20` (`100.0%`)** (`20/20` Z3-proven, `9.55 ms` median).
+- **107 / 109 Lifted `#![no_std]` Rust→Wasm Kernels (`vc-lower-wasm`, `vc-smt`):** Added bit-exact lifting for `I32Extend8S`, `I32Extend16S`, `I32TruncSatF32S`, and `BrTable` (`<= 32` targets) in `crates/vc-lower-wasm/src/lift.rs`, plus forward-exit `Block` SMT lowering in `crates/vc-smt/src/smtlib.rs`, lifting & Wasmtime-verifying **`107 / 109`** kernels and Z3-certifying **`107 / 109`** exports (`0` failed, `2` unbounded loop skips, [`certify_kernels_v130.json`](benchmarks/results/certify_kernels_v130.json)).
+- **Typed Multi-Function DAGs & Offline `#![no_std]` OSS Crates Certifier (`vc-link`, `mlx/bench_oss_crates.py`):**
+  - Extended `compose_verified_dag` (`crates/vc-link/src/compose.rs`) with `TypedComposeVal` / `TypedComposeCase` (`i32`/`i64`/`f32`/linear memory), typed CEGIS stage repair, mixed-type root wiring, and `DSSEv1` Ed25519 receipt signing (`manifold_link compose`).
+  - Added [`bench_oss_crates.py`](mlx/bench_oss_crates.py) compiling real offline `#![no_std]` upstream crates (`subtle-2.6.1`, `fnv-1.0.7`, `adler2-2.0.1`, `crc32fast-1.5.6`, `libm-0.2.16`) to `wasm32-unknown-unknown`, certifying & Z3-proving **`6 / 18`** pure scalar exports (`3/3 fnv`, `1/1 crc32fast`, `2/8 libm::fabs/fabsf`; `12` fail-closed unsupported skips, `0` failures) with **`6 / 6`** `DSSEv1` Ed25519 receipts verified ([`oss_crates_v1_results.json`](benchmarks/results/oss_crates_v1_results.json)).
+- **Residual-Stream & Natural-Language Latent Bridge (`nl_latent_bridge_v1` & `llm_latent_adapter_v1`, [`latent_adapter.rs`](crates/vc-bridge/src/latent_adapter.rs)):**
+  - Implemented zero-FFI pure-Rust `LatentProjector` and 4-layer causal `PromptLatentBridge` (`models/nl_latent_bridge_v1.safetensors`, `2.38 MB` hybrid `F16`, total `models/` **`15M`**) with `< 1e-3` MLX/Rust CPU parity (`crates/vc-bridge/tests/nl_latent_bridge.rs`).
+  - Wired optional `prompt`, `hidden_state`, and `adapter_weights` into `manifold_synth` (`schema.rs`, `cli.rs`, `ops/synth.rs`, `ManifoldClient.synth`) for zero-shot `prompt -> Wasm` projection (`40/40 = 100%` valid compiled Wasm on [`PromptLatentBench_v1`](benchmarks/results/prompt_latent_bench_v1_results.json), `0.4377` opcode Jaccard, `2/40` exact held-out hidden pass) and hybrid **Ambiguous-I/O Disambiguation** (`2/10 = 20.0%` I/O-only → **`6/10 = 60.0%`** Prompt+I/O).
+- **Live `local/qwen4-nvfp4` `AgentBench v5` ([`bench_agent_v5.py`](mlx/bench_agent_v5.py), [`agent_bench_v5_results.json`](benchmarks/results/agent_bench_v5_results.json)):** On 8 hard typed `i64`/`f32`/memory, repair, mixed typed DAG compose, superopt, NL+I/O disambiguation, and conditional tasks, `qwen4_plus_manifold` reaches **`8 / 8` (`100.0%`) passed & `7` Z3-proven** vs `raw_qwen4` **`2 / 8` (`25.0%`, `0` Z3)**.
+
 ## [1.2.0] - 2026-12-17
 
 ### Added

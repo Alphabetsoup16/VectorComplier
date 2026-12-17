@@ -1,0 +1,194 @@
+{
+  "schema_version": 1,
+  "name": "AgentBench_v5",
+  "model": "local/qwen4-nvfp4",
+  "tasks_total": 8,
+  "summary": {
+    "raw_qwen4": {
+      "passed": 2,
+      "pass_rate": 0.25,
+      "z3_proven": 0,
+      "mean_latency_sec": 5.81
+    },
+    "qwen4_plus_manifold": {
+      "passed": 8,
+      "pass_rate": 1.0,
+      "z3_proven": 7,
+      "mean_latency_sec": 13.98
+    }
+  },
+  "tasks": [
+    {
+      "id": "v5_01_widen_i64_sum",
+      "category": "typed_i64",
+      "raw_qwen4": {
+        "ok": false,
+        "z3_proven": false,
+        "completion_tokens": 1024,
+        "latency_sec": 5.77,
+        "error": "int() argument must be a string, a bytes-like object or a real number, not 'NoneType'"
+      },
+      "qwen4_plus_manifold": {
+        "ok": true,
+        "z3_proven": true,
+        "completion_tokens": 2526,
+        "latency_sec": 16.2,
+        "tool_calls": [
+          "manifold_synth",
+          "manifold_superopt",
+          "manifold_synth",
+          "manifold_decompile"
+        ],
+        "wasm_bytes": 44
+      }
+    },
+    {
+      "id": "v5_02_f32_affine_const",
+      "category": "typed_f32",
+      "raw_qwen4": {
+        "ok": false,
+        "z3_proven": false,
+        "completion_tokens": 1024,
+        "latency_sec": 5.41,
+        "error": "no python def solve found"
+      },
+      "qwen4_plus_manifold": {
+        "ok": true,
+        "z3_proven": false,
+        "completion_tokens": 729,
+        "latency_sec": 5.92,
+        "tool_calls": [
+          "manifold_synth"
+        ],
+        "wasm_bytes": 50
+      }
+    },
+    {
+      "id": "v5_03_memory_pair_sum",
+      "category": "memory_i32",
+      "raw_qwen4": {
+        "ok": true,
+        "z3_proven": false,
+        "completion_tokens": 871,
+        "latency_sec": 4.68
+      },
+      "qwen4_plus_manifold": {
+        "ok": true,
+        "z3_proven": true,
+        "completion_tokens": 2975,
+        "latency_sec": 55.97,
+        "tool_calls": [
+          "manifold_synth",
+          "manifold_synth",
+          "manifold_synth"
+        ],
+        "wasm_bytes": 62
+      }
+    },
+    {
+      "id": "v5_04_repair_typed_widen",
+      "category": "typed_repair",
+      "raw_qwen4": {
+        "ok": false,
+        "z3_proven": false,
+        "completion_tokens": 1024,
+        "latency_sec": 5.91,
+        "error": "int() argument must be a string, a bytes-like object or a real number, not 'NoneType'"
+      },
+      "qwen4_plus_manifold": {
+        "ok": true,
+        "z3_proven": true,
+        "completion_tokens": 1059,
+        "latency_sec": 5.58,
+        "tool_calls": [
+          "manifold_synth"
+        ],
+        "wasm_bytes": 44
+      }
+    },
+    {
+      "id": "v5_05_mixed_typed_dag",
+      "category": "typed_dag",
+      "raw_qwen4": {
+        "ok": false,
+        "z3_proven": false,
+        "completion_tokens": 1024,
+        "latency_sec": 7.17,
+        "error": "no python def solve found"
+      },
+      "qwen4_plus_manifold": {
+        "ok": true,
+        "z3_proven": true,
+        "completion_tokens": 2179,
+        "latency_sec": 10.72,
+        "tool_calls": [
+          "manifold_link",
+          "manifold_decompile"
+        ],
+        "wasm_bytes": 89
+      }
+    },
+    {
+      "id": "v5_06_superopt_prove",
+      "category": "superopt",
+      "raw_qwen4": {
+        "ok": false,
+        "z3_proven": false,
+        "completion_tokens": 1024,
+        "latency_sec": 6.8,
+        "error": "unterminated triple-quoted string literal (detected at line 17) (<string>, line 2)"
+      },
+      "qwen4_plus_manifold": {
+        "ok": true,
+        "z3_proven": true,
+        "completion_tokens": 736,
+        "latency_sec": 4.49,
+        "tool_calls": [
+          "manifold_superopt"
+        ],
+        "wasm_bytes": 42
+      }
+    },
+    {
+      "id": "v5_07_nl_disambig_square",
+      "category": "nl_hybrid",
+      "raw_qwen4": {
+        "ok": true,
+        "z3_proven": false,
+        "completion_tokens": 394,
+        "latency_sec": 2.5
+      },
+      "qwen4_plus_manifold": {
+        "ok": true,
+        "z3_proven": true,
+        "completion_tokens": 756,
+        "latency_sec": 5.22,
+        "tool_calls": [
+          "manifold_synth"
+        ],
+        "wasm_bytes": 41
+      }
+    },
+    {
+      "id": "v5_08_relu_select_prove",
+      "category": "i32_core",
+      "raw_qwen4": {
+        "ok": false,
+        "z3_proven": false,
+        "completion_tokens": 1024,
+        "latency_sec": 8.25,
+        "error": "no python def solve found"
+      },
+      "qwen4_plus_manifold": {
+        "ok": true,
+        "z3_proven": true,
+        "completion_tokens": 1021,
+        "latency_sec": 7.75,
+        "tool_calls": [
+          "manifold_synth"
+        ],
+        "wasm_bytes": 44
+      }
+    }
+  ]
+}

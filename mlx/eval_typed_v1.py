@@ -25,15 +25,20 @@ if str(ROOT / "mlx") not in sys.path:
 
 from train_typed_v2 import (  # noqa: E402
     CAT_TO_SIG,
+    MAX_TYPED_PREFIX_PARTS,
     MAX_TYPED_SEQ_LEN,
     TYPED_BOS_ID,
     TYPED_NAME_TO_ID,
     TYPED_PAD_ID,
     TYPED_VOCAB_NAMES,
+    TypedProgramTransformerCaftV2,
     TypedProgramTransformerV2,
     TypedSpecEncoder,
+    TypedSpecEncoderCaftV2,
     _ir_body_to_typed_ids,
     encode_typed_pairs_np,
+    encode_typed_pairs_v2_np,
+    load_typed_models,
 )
 from vectorcompiler import ManifoldClient, ManifoldError  # noqa: E402
 
@@ -82,6 +87,8 @@ def _scalar_matches(got: dict[str, Any], want: dict[str, Any]) -> bool:
     ty = want.get("type")
     gv = got.get("value")
     wv = want.get("value")
+    if gv is None or wv is None:
+        return False
     if ty in ("i32", "i64"):
         return int(gv) == int(wv)
     gf = float(gv)
@@ -268,20 +275,13 @@ def build_suite(
 
 def load_typed_pair(
     enc_path: Path, dec_path: Path
-) -> tuple[TypedSpecEncoder, TypedProgramTransformerV2]:
-    enc = TypedSpecEncoder()
-    enc_w = mx.load(str(enc_path))
-    enc.load_weights([(k, v.astype(mx.float32)) for k, v in enc_w.items()])
-    dec = TypedProgramTransformerV2()
-    dec_w = mx.load(str(dec_path))
-    dec.load_weights([(k, v.astype(mx.float32)) for k, v in dec_w.items()])
-    mx.eval(enc.parameters(), dec.parameters())
-    return enc, dec
+) -> tuple[TypedSpecEncoder | TypedSpecEncoderCaftV2, TypedProgramTransformerV2 | TypedProgramTransformerCaftV2]:
+    return load_typed_models(enc_path, dec_path)
 
 
 def eval_teacher_forced_tokens(
-    enc: TypedSpecEncoder,
-    dec: TypedProgramTransformerV2,
+    enc: TypedSpecEncoder | TypedSpecEncoderCaftV2,
+    dec: TypedProgramTransformerV2 | TypedProgramTransformerCaftV2,
     items: list[dict[str, Any]],
 ) -> tuple[float, dict[str, float]]:
     if not items:
@@ -289,6 +289,12 @@ def eval_teacher_forced_tokens(
     by_cat_hit: dict[str, int] = {c: 0 for c in CATEGORIES}
     by_cat_tot: dict[str, int] = {c: 0 for c in CATEGORIES}
 
+    is_caft = isinstance(enc, TypedSpecEncoderCaftV2) and isinstance(
+        dec, TypedProgramTransformerCaftV2
+    )
+    feat_fn = (
+        encode_typed_pairs_v2_np if isinstance(enc, TypedSpecEncoderCaftV2) else encode_typed_pairs_np
+    )
     feats_list = []
     masks_list = []
     sigs_list = []
@@ -300,7 +306,7 @@ def eval_teacher_forced_tokens(
             f, m = t["feats"], t["mask"]
         else:
             cases = t.get("public_cases") or t.get("cases") or []
-            f, m = encode_typed_pairs_np(
+            f, m = feat_fn(
                 len(t["param_types"]),
                 t["result_type"],
                 cases,
@@ -321,8 +327,20 @@ def eval_teacher_forced_tokens(
 
     for s in range(0, len(items), 128):
         e = min(s + 128, len(items))
-        z = enc(mx.array(f_np[s:e]), mx.array(m_np[s:e]), mx.array(s_np[s:e]))
-        lg = dec.forward_logits(z, mx.array(s_np[s:e]), mx.array(inps[s:e]))
+        fb = mx.array(f_np[s:e])
+        mb = mx.array(m_np[s:e])
+        sb = mx.array(s_np[s:e])
+        ib = mx.array(inps[s:e])
+        if is_caft:
+            assert isinstance(enc, TypedSpecEncoderCaftV2)
+            assert isinstance(dec, TypedProgramTransformerCaftV2)
+            z, parts = enc.encode_with_parts(fb, mb, sb)
+            lg = dec.forward_logits(
+                z, sb, ib, parts=parts, part_mask=mb[:, :MAX_TYPED_PREFIX_PARTS]
+            )
+        else:
+            z = enc(fb, mb, sb)
+            lg = dec.forward_logits(z, sb, ib)
         preds = mx.argmax(lg, axis=-1)
         mx.eval(preds)
         preds_np = np.asarray(preds.tolist(), dtype=np.int32)

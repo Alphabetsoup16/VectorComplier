@@ -6,7 +6,8 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 use vc_bridge::{
-    typed_sig_id, SafetensorsLatentDecoder, SplitMix64, TypedIoCase, TypedScalar, EMBEDDING_DIM,
+    typed_sig_id, LatentProjector, ProjectedLatent, PromptLatentBridge, SafetensorsLatentDecoder,
+    SplitMix64, TypedIoCase, TypedScalar, TypedSpecEncoder, EMBEDDING_DIM,
 };
 use vc_ir::decompile::decompile_module;
 use vc_ir::eval_tokens_i32_fast;
@@ -255,6 +256,17 @@ pub fn cem_search_with_parts(
     })
 }
 
+struct DisambigCluster {
+    sig_bits: Vec<u64>,
+    from_nl: bool,
+    best_logp: f32,
+    best_nodes: usize,
+    best_mod: Module,
+    io_cases: Vec<TypedIoCase>,
+}
+
+type NlSampleSource<'a> = (&'a [f32], &'a [&'a [f32]], u64, bool);
+
 impl ManifoldEngine {
     pub(crate) fn op_synth(
         &self,
@@ -262,6 +274,36 @@ impl ManifoldEngine {
     ) -> Result<OpOutcome, OpError> {
         if args.contains_key("typed_cases") {
             return self.op_synth_typed(args);
+        }
+        let has_latent_intent = args.contains_key("prompt") || args.contains_key("hidden_state");
+        let has_io = args.contains_key("io") || args.contains_key("cases");
+        if !has_io && has_latent_intent {
+            return self.op_synth_latent_zero_shot(args);
+        }
+        if has_latent_intent
+            && has_io
+            && !args
+                .get("link_builtin")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+            && !args.contains_key("link_table")
+            && !args.contains_key("candidate_ir")
+            && !args.contains_key("candidate_tokens")
+            && !args.contains_key("patch")
+        {
+            let scalar_cases = parse_synth_cases(args)?;
+            let mut synthetic_args = args.clone();
+            let tc_val: Vec<Value> = scalar_cases
+                .iter()
+                .map(|c| {
+                    json!({
+                        "args": c.args.iter().map(|&v| json!({"type": "i32", "value": v})).collect::<Vec<_>>(),
+                        "expect": {"type": "i32", "value": c.expect_i32},
+                    })
+                })
+                .collect();
+            synthetic_args.insert("typed_cases".into(), Value::Array(tc_val));
+            return self.op_synth_typed(&synthetic_args);
         }
         let mut cases = parse_synth_cases(args)?;
         let num_params = cases[0].args.len();
@@ -849,6 +891,560 @@ impl ManifoldEngine {
         })
     }
 
+    fn consensus_probe_inputs(sig: &FuncSig, has_memory: bool) -> (Vec<Vec<ConcreteVal>>, Vec<u8>) {
+        const I32_P: [i32; 8] = [-17, 0, 1, 7, -256, 1024, 65535, -3];
+        const I64_P: [i64; 8] = [
+            -17,
+            0,
+            1,
+            1_000_000_007,
+            -99,
+            123_456_789,
+            2_147_483_660,
+            -7,
+        ];
+        const F32_P: [f32; 8] = [-2.5, 0.0, 1.5, 3.25, -0.5, 7.0, 12.5, -1.25];
+
+        let mut mem = Vec::new();
+        if has_memory {
+            for word in [5i32, -9, 12, 3, 7, -4, 1, 2] {
+                mem.extend_from_slice(&word.to_le_bytes());
+            }
+        }
+        let mut probes = Vec::with_capacity(8);
+        for p_idx in 0..8 {
+            let mut args = Vec::with_capacity(sig.params.len());
+            for (slot, &vt) in sig.params.iter().enumerate() {
+                let pick = (p_idx + slot * 3) % 8;
+                args.push(match vt {
+                    ValType::I32 => ConcreteVal::I32(I32_P[pick]),
+                    ValType::I64 => ConcreteVal::I64(I64_P[pick]),
+                    ValType::F32 => ConcreteVal::F32(F32_P[pick]),
+                    ValType::F64 => ConcreteVal::F64(f64::from(F32_P[pick])),
+                });
+            }
+            probes.push(args);
+        }
+        (probes, mem)
+    }
+
+    fn concrete_val_bits(v: ConcreteVal) -> u64 {
+        match v {
+            ConcreteVal::I32(x) => u64::from(x as u32),
+            ConcreteVal::I64(x) => x as u64,
+            ConcreteVal::F32(x) => u64::from(if x == 0.0 {
+                0.0f32.to_bits()
+            } else {
+                x.to_bits()
+            }),
+            ConcreteVal::F64(x) => {
+                if x == 0.0 {
+                    0.0f64.to_bits()
+                } else {
+                    x.to_bits()
+                }
+            }
+        }
+    }
+
+    fn resolve_latent_prior(
+        &self,
+        args: &serde_json::Map<String, Value>,
+    ) -> Result<Option<(ProjectedLatent, &'static str)>, OpError> {
+        let adapter_path = args.get("adapter_weights").and_then(Value::as_str);
+        if let Some(hs_val) = args.get("hidden_state") {
+            let arr = hs_val.as_array().ok_or_else(|| {
+                OpError::new(
+                    "`hidden_state` must be a float array",
+                    "Pass an LLM residual-stream float vector in `hidden_state`.",
+                )
+            })?;
+            let mut hidden = Vec::with_capacity(arr.len());
+            for (i, v) in arr.iter().enumerate() {
+                let f = v.as_f64().ok_or_else(|| {
+                    OpError::new(
+                        format!("`hidden_state[{i}]` must be numeric"),
+                        "Pass finite floating-point numbers.",
+                    )
+                })?;
+                if !f.is_finite() {
+                    return Err(OpError::new(
+                        format!("`hidden_state[{i}]` is non-finite"),
+                        "Pass finite floating-point numbers.",
+                    ));
+                }
+                hidden.push(f as f32);
+            }
+            let p = adapter_path.ok_or_else(|| {
+                OpError::new(
+                    "`hidden_state` requires `adapter_weights` path",
+                    "Pass `adapter_weights: \"/path/to/llm_latent_adapter_v1.safetensors\"`.",
+                )
+            })?;
+            let projector = LatentProjector::from_file(Path::new(p)).map_err(|e| {
+                OpError::new(
+                    format!("load adapter_weights `{p}` failed: {e:#}"),
+                    "Provide a valid `llm_latent_adapter_v1` Safetensors checkpoint.",
+                )
+            })?;
+            let proj = projector.project(&hidden).map_err(|e| {
+                OpError::new(
+                    format!("hidden_state projection failed: {e:#}"),
+                    "Ensure `hidden_state` length matches adapter `d_in`.",
+                )
+            })?;
+            return Ok(Some((proj, "llm_latent_adapter")));
+        }
+
+        if let Some(prompt) = args.get("prompt").and_then(Value::as_str) {
+            if let Some(p) = adapter_path {
+                let bridge = PromptLatentBridge::from_file(Path::new(p)).map_err(|e| {
+                    OpError::new(
+                        format!("load prompt bridge `{p}` failed: {e:#}"),
+                        "Provide a valid `nl_latent_bridge_v1` Safetensors checkpoint.",
+                    )
+                })?;
+                let proj = bridge.encode_prompt(prompt).map_err(|e| {
+                    OpError::new(
+                        format!("prompt projection failed: {e:#}"),
+                        "Provide a valid UTF-8 intent prompt.",
+                    )
+                })?;
+                return Ok(Some((proj, "nl_latent_bridge")));
+            }
+            let bridge = self.load_nl_bridge().ok_or_else(|| {
+                OpError::new(
+                    "NL latent bridge `models/nl_latent_bridge_v1.safetensors` not found",
+                    "Set `MANIFOLD_NL_BRIDGE=/path/to/nl_latent_bridge_v1.safetensors` or pass `adapter_weights`.",
+                )
+            })?;
+            let proj = bridge.encode_prompt(prompt).map_err(|e| {
+                OpError::new(
+                    format!("prompt projection failed: {e:#}"),
+                    "Provide a valid UTF-8 intent prompt.",
+                )
+            })?;
+            return Ok(Some((proj, "nl_latent_bridge")));
+        }
+
+        Ok(None)
+    }
+
+    fn op_synth_latent_zero_shot(
+        &self,
+        args: &serde_json::Map<String, Value>,
+    ) -> Result<OpOutcome, OpError> {
+        let Some((proj, link_strategy)) = self.resolve_latent_prior(args)? else {
+            return Err(OpError::new(
+                "missing synthesis specification",
+                "Provide `io`/`cases`/`typed_cases`, or `prompt`/`hidden_state` for zero-shot latent synthesis.",
+            ));
+        };
+        let typed_dec = self.load_typed_decoder()?;
+        let explicit_params = parse_val_types_opt(args.get("param_types"))?;
+        let explicit_result = match args.get("result_type").and_then(Value::as_str) {
+            Some(s) => Some(parse_val_type_str(s)?),
+            None => None,
+        };
+        let explicit_locals = parse_val_types_opt(args.get("locals"))?;
+        let explicit_mem_pages = args
+            .get("memory_pages")
+            .and_then(Value::as_u64)
+            .map(|n| (n as u32).clamp(1, 4));
+
+        let (def_params, def_res, def_locs, def_mem) = match proj.predicted_sig_id {
+            1 => (
+                vec![ValType::I64, ValType::I64],
+                ValType::I64,
+                Vec::new(),
+                None,
+            ),
+            2 => (
+                vec![ValType::F32, ValType::F32],
+                ValType::F32,
+                Vec::new(),
+                None,
+            ),
+            3 => (
+                vec![ValType::I32, ValType::I32],
+                ValType::I32,
+                Vec::new(),
+                Some(1),
+            ),
+            4 => (vec![ValType::I32], ValType::I32, vec![ValType::I32], None),
+            _ => (
+                vec![ValType::I32, ValType::I32],
+                ValType::I32,
+                Vec::new(),
+                None,
+            ),
+        };
+        let param_types = explicit_params.unwrap_or(def_params);
+        let result_type = explicit_result.unwrap_or(def_res);
+        let locals = explicit_locals.unwrap_or(def_locs);
+        let memory_pages = explicit_mem_pages.or(def_mem);
+
+        let sig = FuncSig {
+            params: param_types.clone(),
+            results: vec![result_type],
+        };
+        let sig_id = typed_sig_id(&sig, memory_pages.is_some(), !locals.is_empty());
+        let typed_cfg = TypedValConfig {
+            params: param_types,
+            result: result_type,
+            locals: locals.clone(),
+            memory_pages,
+            imports: Vec::new(),
+            helpers: Vec::new(),
+            max_tokens: typed_dec.config().max_seq_len,
+            max_control_depth: 2,
+        };
+        let part_refs: Vec<&[f32]> = proj.parts.iter().map(Vec::as_slice).collect();
+        let export_name = "run";
+        let (_toks, mut greedy_mod, greedy_logp) = typed_dec
+            .decode_typed_module_with_parts(
+                &proj.z_whole,
+                &part_refs,
+                sig_id,
+                typed_cfg.clone(),
+                export_name,
+            )
+            .map_err(|e| {
+                OpError::new(
+                    format!("zero-shot latent decode failed: {e:#}"),
+                    "Check `param_types`, `result_type`, and `adapter_weights`.",
+                )
+            })?;
+        if memory_pages.is_none() && locals.is_empty() {
+            if let Ok(rep) = canonicalize_module(&greedy_mod, EGraphConfig::default()) {
+                greedy_mod = rep.module;
+            }
+        }
+        let mut pool = vec![(greedy_mod.clone(), greedy_logp + 0.1)];
+        if let Ok(samples) = typed_dec.decode_typed_module_candidates_with_parts_scored(
+            &proj.z_whole,
+            &part_refs,
+            sig_id,
+            typed_cfg,
+            export_name,
+            8,
+            0,
+        ) {
+            for (_toks, mut cand_m, avg_logp) in samples {
+                if memory_pages.is_none() && locals.is_empty() {
+                    if let Ok(rep) = canonicalize_module(&cand_m, EGraphConfig::default()) {
+                        cand_m = rep.module;
+                    }
+                }
+                pool.push((cand_m, avg_logp));
+            }
+        }
+        let module = Self::select_consensus_typed_winner(pool, &sig, memory_pages.is_some())
+            .unwrap_or(greedy_mod);
+        let wasm = lower_module(&module).map_err(|e| {
+            OpError::new(
+                format!("zero-shot Wasm lowering failed: {e:#}"),
+                "Try providing explicit `param_types`/`result_type` or I/O examples.",
+            )
+        })?;
+        let policy = WasmPolicy {
+            allow_imports: false,
+            allow_memory: module.memory_pages.is_some(),
+            allow_tables: false,
+        };
+        CompiledModule::new_with_policy(&wasm, policy, CompileLimits::default()).map_err(|e| {
+            OpError::new(
+                format!("zero-shot Wasmtime compile failed: {e:#}"),
+                "Add clarifying `typed_cases` alongside `prompt`.",
+            )
+        })?;
+
+        if let Some(vcir_out) = args.get("output_vcir").and_then(Value::as_str) {
+            let txt = serde_json::to_string_pretty(&module)
+                .map_err(|e| OpError::new(e.to_string(), "Failed to serialize IR"))?;
+            fs::write(vcir_out, format!("{txt}\n")).map_err(|e| {
+                OpError::new(
+                    format!("write `{vcir_out}` failed: {e}"),
+                    "Check output directory permissions.",
+                )
+            })?;
+        }
+        if let Some(wasm_out) = args.get("output_wasm").and_then(Value::as_str) {
+            fs::write(wasm_out, &wasm).map_err(|e| {
+                OpError::new(
+                    format!("write `{wasm_out}` failed: {e}"),
+                    "Check output directory permissions.",
+                )
+            })?;
+        }
+
+        let decompiled = match parse_opt_lang(args.get("decompile").and_then(Value::as_str))? {
+            Some(lang) => decompile_module(&module, lang).ok(),
+            None => None,
+        };
+        let receipt_digest = write_verification_receipt(
+            args.get("receipt_out").and_then(Value::as_str),
+            &wasm,
+            &module,
+            None,
+            None,
+            None,
+            0,
+            0,
+            100_000,
+            args.get("signing_key_file").and_then(Value::as_str),
+        )?;
+        let compact = args
+            .get("compact")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let ir_bytes = serde_json::to_vec(&module).map_err(ir_err)?;
+        let ir_sha256 = sha256_hex(&ir_bytes);
+        let module_val = if compact {
+            Value::Null
+        } else {
+            serde_json::to_value(&module).map_err(ir_err)?
+        };
+        let z_best: Vec<f64> = proj
+            .z_whole
+            .iter()
+            .map(|&v| (f64::from(v) * 1e6).round() / 1e6)
+            .collect();
+        let z_norm = (proj
+            .z_whole
+            .iter()
+            .map(|&v| f64::from(v) * f64::from(v))
+            .sum::<f64>()
+            .sqrt()
+            * 1e6)
+            .round()
+            / 1e6;
+
+        let mut summary = format!(
+            "synth(zero-shot): ok=true wasm={}B link={link_strategy} sig_id={sig_id}",
+            wasm.len()
+        );
+        if let Some(code) = &decompiled {
+            summary.push('\n');
+            summary.push_str(code);
+        }
+
+        Ok(OpOutcome {
+            summary,
+            structured: json!({
+                "ok": true,
+                "solved_cases": false,
+                "link_strategy": link_strategy,
+                "formal_equivalent": Value::Null,
+                "solver": Value::Null,
+                "cegis_rounds": 0,
+                "counterexamples": [],
+                "evaluations": 1,
+                "cases_passed": 0,
+                "cases_total": 0,
+                "wasm_bytes": wasm.len(),
+                "receipt_digest": receipt_digest,
+                "ir_sha256": ir_sha256,
+                "decompiled": decompiled,
+                "z_init_norm": z_norm,
+                "z_best": z_best,
+                "z_delta_l2": 0.0,
+                "module": module_val,
+            }),
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn select_nl_disambiguated_winner(
+        passing_pool: Vec<(Module, f32, bool)>,
+        z_nl: &[f32],
+        typed_enc: Option<&TypedSpecEncoder>,
+        sig: &FuncSig,
+        sig_id: usize,
+        has_memory: bool,
+        has_locals: bool,
+    ) -> Option<Module> {
+        if passing_pool.len() <= 1 {
+            return passing_pool.into_iter().next().map(|(m, _, _)| m);
+        }
+        let (probes, init_mem) = Self::consensus_probe_inputs(sig, has_memory);
+        let mut clusters: Vec<DisambigCluster> = Vec::new();
+        for (m, avg_logp, from_nl) in passing_pool {
+            let mut sig_bits = Vec::with_capacity(probes.len() + usize::from(has_memory));
+            let mut io_cases = Vec::with_capacity(probes.len());
+            let mut trapped = false;
+            let mut last_mem: Vec<u8> = Vec::new();
+            for p_args in &probes {
+                if let Some((out, mem_after)) = eval_concrete_module(&m, p_args, &init_mem) {
+                    sig_bits.push(Self::concrete_val_bits(out));
+                    if has_memory {
+                        last_mem = mem_after;
+                    }
+                    if let (Some(targs), Some(tout)) = (
+                        p_args
+                            .iter()
+                            .copied()
+                            .map(concrete_to_typed_scalar)
+                            .collect::<Option<Vec<_>>>(),
+                        concrete_to_typed_scalar(out),
+                    ) {
+                        io_cases.push(
+                            TypedIoCase {
+                                args: targs,
+                                expect: tout,
+                                has_memory,
+                                mem_in_nonzero_frac: 0.0,
+                                mem_out_delta_frac: 0.0,
+                                mem_words: [0; 4],
+                            }
+                            .with_memory(&init_mem),
+                        );
+                    }
+                } else {
+                    trapped = true;
+                    break;
+                }
+            }
+            if trapped {
+                sig_bits.push(0xDEAD_BEEF_CAFE_0001);
+            } else if has_memory {
+                let mem_hash = last_mem.iter().take(32).fold(0u64, |acc, &b| {
+                    acc.wrapping_mul(131).wrapping_add(u64::from(b))
+                });
+                sig_bits.push(mem_hash);
+            }
+            let nodes = instr_tree_node_count(&m.func.body);
+            if let Some(cls) = clusters.iter_mut().find(|c| c.sig_bits == sig_bits) {
+                cls.from_nl |= from_nl;
+                if avg_logp > cls.best_logp {
+                    cls.best_logp = avg_logp;
+                }
+                if nodes < cls.best_nodes {
+                    cls.best_nodes = nodes;
+                    cls.best_mod = m;
+                }
+            } else {
+                clusters.push(DisambigCluster {
+                    sig_bits,
+                    from_nl,
+                    best_logp: avg_logp,
+                    best_nodes: nodes,
+                    best_mod: m,
+                    io_cases,
+                });
+            }
+        }
+
+        let z_nl_norm = z_nl
+            .iter()
+            .map(|&v| f64::from(v) * f64::from(v))
+            .sum::<f64>()
+            .sqrt()
+            .max(1e-6);
+
+        clusters
+            .into_iter()
+            .max_by(|a, b| {
+                let cos_for = |io_c: &[TypedIoCase]| -> f64 {
+                    let Some(enc) = typed_enc else {
+                        return 0.0;
+                    };
+                    if io_c.is_empty() {
+                        return 0.0;
+                    }
+                    let Ok(enc_res) = enc
+                        .encode_typed_cases_with_parts(sig, sig_id, io_c, has_memory, has_locals)
+                    else {
+                        return 0.0;
+                    };
+                    let dot: f64 = enc_res
+                        .z_whole
+                        .iter()
+                        .zip(z_nl.iter())
+                        .map(|(&x, &y)| f64::from(x) * f64::from(y))
+                        .sum();
+                    let z_norm = enc_res
+                        .z_whole
+                        .iter()
+                        .map(|&v| f64::from(v) * f64::from(v))
+                        .sum::<f64>()
+                        .sqrt()
+                        .max(1e-6);
+                    dot / (z_norm * z_nl_norm)
+                };
+                let sa = cos_for(&a.io_cases) + if a.from_nl { 0.08 } else { 0.0 }
+                    - 0.035 * (a.best_nodes as f64)
+                    + 0.01 * f64::from(a.best_logp);
+                let sb = cos_for(&b.io_cases) + if b.from_nl { 0.08 } else { 0.0 }
+                    - 0.035 * (b.best_nodes as f64)
+                    + 0.01 * f64::from(b.best_logp);
+                sa.total_cmp(&sb)
+                    .then_with(|| b.best_nodes.cmp(&a.best_nodes))
+            })
+            .map(|c| c.best_mod)
+    }
+
+    fn select_consensus_typed_winner(
+        passing_pool: Vec<(Module, f32)>,
+        sig: &FuncSig,
+        has_memory: bool,
+    ) -> Option<Module> {
+        if passing_pool.len() <= 1 {
+            return passing_pool.into_iter().next().map(|(m, _)| m);
+        }
+        let (probes, init_mem) = Self::consensus_probe_inputs(sig, has_memory);
+        // Group identical 8-probe behavioral signatures, accumulating probability mass `sum(exp(logp))`.
+        let mut clusters: Vec<(Vec<u64>, f64, f32, usize, Module)> = Vec::new();
+        for (m, avg_logp) in passing_pool {
+            let mut sig_bits = Vec::with_capacity(probes.len() + usize::from(has_memory));
+            let mut trapped = false;
+            let mut last_mem: Vec<u8> = Vec::new();
+            for p_args in &probes {
+                if let Some((out, mem_after)) = eval_concrete_module(&m, p_args, &init_mem) {
+                    sig_bits.push(Self::concrete_val_bits(out));
+                    if has_memory {
+                        last_mem = mem_after;
+                    }
+                } else {
+                    trapped = true;
+                    break;
+                }
+            }
+            if trapped {
+                sig_bits.push(0xDEAD_BEEF_CAFE_0001);
+            } else if has_memory {
+                let mem_hash = last_mem.iter().take(32).fold(0u64, |acc, &b| {
+                    acc.wrapping_mul(131).wrapping_add(u64::from(b))
+                });
+                sig_bits.push(mem_hash);
+            }
+            let weight = f64::from(avg_logp.clamp(-20.0, 0.0)).exp();
+            let nodes = instr_tree_node_count(&m.func.body);
+            if let Some((_, w_sum, best_lp, best_nodes, best_m)) =
+                clusters.iter_mut().find(|(k, _, _, _, _)| *k == sig_bits)
+            {
+                *w_sum += weight;
+                if avg_logp > *best_lp {
+                    *best_lp = avg_logp;
+                }
+                if nodes < *best_nodes {
+                    *best_nodes = nodes;
+                    *best_m = m;
+                }
+            } else {
+                clusters.push((sig_bits, weight, avg_logp, nodes, m));
+            }
+        }
+        clusters
+            .into_iter()
+            .max_by(|a, b| {
+                a.1.total_cmp(&b.1)
+                    .then_with(|| a.2.total_cmp(&b.2))
+                    .then_with(|| b.3.cmp(&a.3))
+            })
+            .map(|(_, _, _, _, m)| m)
+    }
+
     fn op_synth_typed(&self, args: &serde_json::Map<String, Value>) -> Result<OpOutcome, OpError> {
         let mut cases = parse_typed_synth_cases(args)?;
         let param_types = parse_val_types_opt(args.get("param_types"))?
@@ -946,6 +1542,7 @@ impl ManifoldEngine {
         let fuel = 100_000u64;
         let export_name = "run".to_string();
 
+        let nl_prior = self.resolve_latent_prior(args)?;
         let typed_dec = self.load_typed_decoder()?;
         let typed_enc = self.load_typed_encoder();
         let sig_id = typed_sig_id(&sig, memory_pages.is_some(), !locals.is_empty());
@@ -991,36 +1588,53 @@ impl ManifoldEngine {
                         has_memory: memory_pages.is_some(),
                         mem_in_nonzero_frac: nz,
                         mem_out_delta_frac: 0.0,
+                        mem_words: [0; 4],
                     }
+                    .with_memory(&c.init_mem)
                 })
                 .collect();
-            let round_z = if round == 1 {
+            let enc_out = if round == 1 {
                 if let Some(ref iz) = init_z_opt {
-                    iz.clone()
-                } else if let Some(enc) = typed_enc {
-                    enc.encode_typed_cases(
+                    Some(vc_bridge::SpecEncodingWithParts {
+                        z_whole: iz.clone(),
+                        parts: Vec::new(),
+                    })
+                } else {
+                    typed_enc.and_then(|enc| {
+                        enc.encode_typed_cases_with_parts(
+                            &sig,
+                            sig_id,
+                            &io_cases,
+                            memory_pages.is_some(),
+                            !locals.is_empty(),
+                        )
+                        .ok()
+                    })
+                }
+            } else {
+                typed_enc.and_then(|enc| {
+                    enc.encode_typed_cases_with_parts(
                         &sig,
                         sig_id,
                         &io_cases,
                         memory_pages.is_some(),
                         !locals.is_empty(),
                     )
-                    .unwrap_or_else(|_| vec![0.0f32; EMBEDDING_DIM])
-                } else {
-                    vec![0.0f32; EMBEDDING_DIM]
-                }
-            } else if let Some(enc) = typed_enc {
-                enc.encode_typed_cases(
-                    &sig,
-                    sig_id,
-                    &io_cases,
-                    memory_pages.is_some(),
-                    !locals.is_empty(),
-                )
-                .unwrap_or_else(|_| cur_mu.clone())
-            } else {
-                cur_mu.clone()
+                    .ok()
+                })
             };
+            let (round_z, round_parts) = match enc_out {
+                Some(e) => (e.z_whole, e.parts),
+                None => (
+                    if round == 1 {
+                        vec![0.0f32; EMBEDDING_DIM]
+                    } else {
+                        cur_mu.clone()
+                    },
+                    Vec::new(),
+                ),
+            };
+            let part_refs: Vec<&[f32]> = round_parts.iter().map(Vec::as_slice).collect();
             if round == 1 {
                 z_init.clone_from(&round_z);
             }
@@ -1038,6 +1652,26 @@ impl ManifoldEngine {
             let mut best_module: Option<Module> = None;
             let mut best_score = (-1.0f64, -1e9f64, isize::MIN);
             let mut link_strategy = "typed_wasm".to_string();
+            let mut near_misses: Vec<((f64, f64, isize), Module)> = Vec::new();
+            let record_near_miss =
+                |pool: &mut Vec<((f64, f64, isize), Module)>, sc: (f64, f64, isize), m: &Module| {
+                    if sc.0 < 0.5 || sc.0 >= 1.0 {
+                        return;
+                    }
+                    if pool.iter().any(|(_, ex)| ex.func.body == m.func.body) {
+                        return;
+                    }
+                    pool.push((sc, m.clone()));
+                    pool.sort_by(|a, b| {
+                        b.0 .0
+                            .total_cmp(&a.0 .0)
+                            .then_with(|| b.0 .1.total_cmp(&a.0 .1))
+                            .then_with(|| b.0 .2.cmp(&a.0 .2))
+                    });
+                    if pool.len() > 4 {
+                        pool.truncate(4);
+                    }
+                };
 
             if let Some(ref cand) = candidate_mod {
                 total_evals += 1;
@@ -1056,44 +1690,187 @@ impl ManifoldEngine {
                 }
             }
 
-            if best_score.0 < 1.0 && memory_pages.is_none() {
-                if let Some((m, evals)) = probe_typed_tier0_templates(&sig, &export_name, &cases) {
-                    total_evals += evals;
-                    best_score = (1.0, 0.0, -(m.func.body.len() as isize));
-                    best_module = Some(m);
-                    link_strategy = "typed_tier0".to_string();
+            if let Some((ref nlp, _)) = nl_prior {
+                let nlp_parts: Vec<&[f32]> = nlp.parts.iter().map(Vec::as_slice).collect();
+                let mut passing_pool: Vec<(Module, f32, bool)> = Vec::new();
+                if memory_pages.is_none() {
+                    for (m, evals) in collect_typed_tier0_matches(&sig, &export_name, &cases) {
+                        total_evals += evals.min(1);
+                        passing_pool.push((m, -0.5, false));
+                    }
                 }
-            }
-
-            // Evaluate ALL SMC particles and pick the shortest / MDL passing program.
-            if best_score.0 < 1.0 && smc_particles > 0 {
-                if let Ok(cands) = typed_dec.decode_typed_module_candidates(
-                    &round_z,
+                if let Ok((_, mut nl_greedy, lp)) = typed_dec.decode_typed_module_with_parts(
+                    &nlp.z_whole,
+                    &nlp_parts,
                     sig_id,
                     typed_cfg.clone(),
                     &export_name,
-                    smc_particles,
-                    seed.wrapping_add((round as u64 - 1).wrapping_mul(10_007)),
                 ) {
-                    for (_toks, mut mod_cand) in cands {
-                        total_evals += 1;
-                        let mut sc = score_typed_module(&mod_cand, &cases);
-                        if sc.0 >= 1.0 && memory_pages.is_none() && locals.is_empty() {
-                            if let Ok(rep) = canonicalize_module(&mod_cand, EGraphConfig::default())
+                    total_evals += 1;
+                    let mut sc = score_typed_module(&nl_greedy, &cases);
+                    if sc.0 >= 1.0 && memory_pages.is_none() && locals.is_empty() {
+                        if let Ok(rep) = canonicalize_module(&nl_greedy, EGraphConfig::default()) {
+                            if score_typed_module(&rep.module, &cases).0 >= 1.0
+                                && instr_tree_node_count(&rep.module.func.body)
+                                    < instr_tree_node_count(&nl_greedy.func.body)
                             {
-                                let canon_sc = score_typed_module(&rep.module, &cases);
-                                if canon_sc.0 >= 1.0
-                                    && instr_tree_node_count(&rep.module.func.body)
-                                        < instr_tree_node_count(&mod_cand.func.body)
+                                nl_greedy = rep.module;
+                            }
+                        }
+                    }
+                    sc.2 = -(instr_tree_node_count(&nl_greedy.func.body) as isize);
+                    if sc.0 >= 1.0 {
+                        passing_pool.push((nl_greedy, lp, true));
+                    } else {
+                        record_near_miss(&mut near_misses, sc, &nl_greedy);
+                    }
+                }
+                let blend_z: Vec<f32> = nlp
+                    .z_whole
+                    .iter()
+                    .zip(round_z.iter())
+                    .map(|(&a, &b)| 0.5 * a + 0.5 * b)
+                    .collect();
+                let blend_parts: Vec<Vec<f32>> = if !nlp.parts.is_empty() && !round_parts.is_empty()
+                {
+                    nlp.parts
+                        .iter()
+                        .zip(round_parts.iter())
+                        .map(|(ap, bp)| {
+                            ap.iter()
+                                .zip(bp.iter())
+                                .map(|(&a, &b)| 0.5 * a + 0.5 * b)
+                                .collect()
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                let blend_refs: Vec<&[f32]> = blend_parts.iter().map(Vec::as_slice).collect();
+                let n_p = smc_particles.max(16);
+                let sample_sources: [NlSampleSource<'_>; 3] = [
+                    (&nlp.z_whole, &nlp_parts, 13_337, false),
+                    (&blend_z, &blend_refs, 23_337, false),
+                    (&round_z, &part_refs, 0, false),
+                ];
+                for (src_z, src_parts, salt, from_nl) in sample_sources {
+                    if let Ok(cands) = typed_dec.decode_typed_module_candidates_with_parts_scored(
+                        src_z,
+                        src_parts,
+                        sig_id,
+                        typed_cfg.clone(),
+                        &export_name,
+                        n_p,
+                        seed.wrapping_add((round as u64 - 1).wrapping_mul(10_007))
+                            .wrapping_add(salt),
+                    ) {
+                        for (_toks, mut mod_cand, avg_logp) in cands {
+                            total_evals += 1;
+                            let mut sc = score_typed_module(&mod_cand, &cases);
+                            if sc.0 >= 1.0 && memory_pages.is_none() && locals.is_empty() {
+                                if let Ok(rep) =
+                                    canonicalize_module(&mod_cand, EGraphConfig::default())
                                 {
-                                    mod_cand = rep.module;
+                                    if score_typed_module(&rep.module, &cases).0 >= 1.0
+                                        && instr_tree_node_count(&rep.module.func.body)
+                                            < instr_tree_node_count(&mod_cand.func.body)
+                                    {
+                                        mod_cand = rep.module;
+                                    }
+                                }
+                            }
+                            sc.2 = -(instr_tree_node_count(&mod_cand.func.body) as isize);
+                            if sc.0 >= 1.0 {
+                                passing_pool.push((mod_cand, avg_logp, from_nl));
+                            } else {
+                                record_near_miss(&mut near_misses, sc, &mod_cand);
+                                if sc > best_score {
+                                    best_score = sc;
+                                    best_module = Some(mod_cand);
                                 }
                             }
                         }
-                        sc.2 = -(instr_tree_node_count(&mod_cand.func.body) as isize);
-                        if sc > best_score {
-                            best_score = sc;
-                            best_module = Some(mod_cand);
+                    }
+                }
+                if let Some(winner) = Self::select_nl_disambiguated_winner(
+                    passing_pool,
+                    &nlp.z_whole,
+                    typed_enc,
+                    &sig,
+                    sig_id,
+                    memory_pages.is_some(),
+                    !locals.is_empty(),
+                ) {
+                    best_score = (
+                        1.0,
+                        0.0,
+                        -(instr_tree_node_count(&winner.func.body) as isize),
+                    );
+                    best_module = Some(winner);
+                    link_strategy = "nl_hybrid_fusion".to_string();
+                }
+            } else {
+                if best_score.0 < 1.0 && memory_pages.is_none() {
+                    if let Some((m, evals)) =
+                        probe_typed_tier0_templates(&sig, &export_name, &cases)
+                    {
+                        total_evals += evals;
+                        best_score = (1.0, 0.0, -(m.func.body.len() as isize));
+                        best_module = Some(m);
+                        link_strategy = "typed_tier0".to_string();
+                    }
+                }
+
+                // Evaluate ALL SMC particles, apply consensus weighting + MDL on passing candidates.
+                if best_score.0 < 1.0 && smc_particles > 0 {
+                    if let Ok(cands) = typed_dec.decode_typed_module_candidates_with_parts_scored(
+                        &round_z,
+                        &part_refs,
+                        sig_id,
+                        typed_cfg.clone(),
+                        &export_name,
+                        smc_particles,
+                        seed.wrapping_add((round as u64 - 1).wrapping_mul(10_007)),
+                    ) {
+                        let mut passing_pool: Vec<(Module, f32)> = Vec::new();
+                        for (_toks, mut mod_cand, avg_logp) in cands {
+                            total_evals += 1;
+                            let mut sc = score_typed_module(&mod_cand, &cases);
+                            if sc.0 >= 1.0 && memory_pages.is_none() && locals.is_empty() {
+                                if let Ok(rep) =
+                                    canonicalize_module(&mod_cand, EGraphConfig::default())
+                                {
+                                    let canon_sc = score_typed_module(&rep.module, &cases);
+                                    if canon_sc.0 >= 1.0
+                                        && instr_tree_node_count(&rep.module.func.body)
+                                            < instr_tree_node_count(&mod_cand.func.body)
+                                    {
+                                        mod_cand = rep.module;
+                                    }
+                                }
+                            }
+                            sc.2 = -(instr_tree_node_count(&mod_cand.func.body) as isize);
+                            if sc.0 >= 1.0 {
+                                passing_pool.push((mod_cand, avg_logp));
+                            } else {
+                                record_near_miss(&mut near_misses, sc, &mod_cand);
+                                if sc > best_score {
+                                    best_score = sc;
+                                    best_module = Some(mod_cand);
+                                }
+                            }
+                        }
+                        if let Some(winner) = Self::select_consensus_typed_winner(
+                            passing_pool,
+                            &sig,
+                            memory_pages.is_some(),
+                        ) {
+                            best_score = (
+                                1.0,
+                                0.0,
+                                -(instr_tree_node_count(&winner.func.body) as isize),
+                            );
+                            best_module = Some(winner);
                         }
                     }
                 }
@@ -1138,16 +1915,36 @@ impl ManifoldEngine {
                             let cfg_c = typed_cfg.clone();
                             let sig_c = sig.clone();
                             let cases_r = &cases;
+                            let parts_r = &part_refs;
+                            let exp_r = export_name.as_str();
+                            let no_locals = locals.is_empty();
                             handles.push(scope.spawn(move || {
                                 let mut local = Vec::with_capacity(chunk.len());
                                 for z in chunk {
-                                    if let Ok((toks, m)) = typed_dec.decode_typed_module(
-                                        z,
-                                        sig_id,
-                                        cfg_c.clone(),
-                                        "run",
-                                    ) {
+                                    if let Ok((toks, mut m, _logp)) = typed_dec
+                                        .decode_typed_module_with_parts(
+                                            z,
+                                            parts_r,
+                                            sig_id,
+                                            cfg_c.clone(),
+                                            exp_r,
+                                        )
+                                    {
                                         let mut sc = score_typed_module(&m, cases_r);
+                                        if sc.0 >= 1.0 && memory_pages.is_none() && no_locals {
+                                            if let Ok(rep) =
+                                                canonicalize_module(&m, EGraphConfig::default())
+                                            {
+                                                let canon_sc =
+                                                    score_typed_module(&rep.module, cases_r);
+                                                if canon_sc.0 >= 1.0
+                                                    && instr_tree_node_count(&rep.module.func.body)
+                                                        < instr_tree_node_count(&m.func.body)
+                                                {
+                                                    m = rep.module;
+                                                }
+                                            }
+                                        }
                                         sc.2 = -(instr_tree_node_count(&m.func.body) as isize);
                                         local.push((toks, m, sc));
                                     } else {
@@ -1155,7 +1952,7 @@ impl ManifoldEngine {
                                             Vec::new(),
                                             Module {
                                                 program_ir_version: vc_ir::PROGRAM_IR_VERSION,
-                                                export_name: "run".into(),
+                                                export_name: exp_r.to_string(),
                                                 imports: vec![],
                                                 memory_pages: None,
                                                 helpers: vec![],
@@ -1185,6 +1982,7 @@ impl ManifoldEngine {
                             if !toks.is_empty() && seen.insert(toks) {
                                 total_evals += 1;
                             }
+                            record_near_miss(&mut near_misses, sc, &m);
                             if sc > best_score && sc.1 > -1e8 {
                                 best_score = sc;
                                 best_module = Some(m);
@@ -1229,10 +2027,13 @@ impl ManifoldEngine {
                 }
             }
 
-            // Near-miss constant repair and flexible typed constant fallback (when CEM enabled)
-            if best_score.0 >= 0.5 && best_score.0 < 1.0 {
+            // Top-K near-miss structural + constant repair across best neural candidates
+            if best_score.0 < 1.0 {
                 if let Some(ref bm) = best_module {
-                    if let Some(repaired) = repair_typed_candidate_constants(bm, &repair_cases) {
+                    record_near_miss(&mut near_misses, best_score, bm);
+                }
+                for (_, nm) in &near_misses {
+                    if let Some(repaired) = repair_typed_candidate_structural(nm, &repair_cases) {
                         best_score = (
                             1.0,
                             0.0,
@@ -1240,6 +2041,17 @@ impl ManifoldEngine {
                         );
                         best_module = Some(repaired);
                         link_strategy = "typed_repair".to_string();
+                        break;
+                    }
+                    if let Some(repaired) = repair_typed_candidate_constants(nm, &repair_cases) {
+                        best_score = (
+                            1.0,
+                            0.0,
+                            -(instr_tree_node_count(&repaired.func.body) as isize),
+                        );
+                        best_module = Some(repaired);
+                        link_strategy = "typed_repair".to_string();
+                        break;
                     }
                 }
             }
@@ -1697,16 +2509,146 @@ fn score_typed_module(module: &Module, cases: &[TypedSynthCase]) -> (f64, f64, i
     )
 }
 
-fn probe_typed_tier0_templates(
+fn collect_typed_tier0_matches(
     sig: &FuncSig,
     export_name: &str,
     cases: &[TypedSynthCase],
-) -> Option<(Module, usize)> {
+) -> Vec<(Module, usize)> {
+    use vc_ir::Instr as I;
+    use vc_ir::ValType as V;
+
+    let mut out = Vec::new();
+    let Some(res_t) = sig.results.first().copied() else {
+        return out;
+    };
+    let unary_bodies: Vec<Vec<I>> = match (sig.params.as_slice(), res_t) {
+        ([V::I32], V::I32) => vec![
+            vec![I::LocalGet { index: 0 }, I::Return],
+            vec![
+                I::LocalGet { index: 0 },
+                I::LocalGet { index: 0 },
+                I::I32Add,
+                I::Return,
+            ],
+            vec![
+                I::LocalGet { index: 0 },
+                I::LocalGet { index: 0 },
+                I::I32Mul,
+                I::Return,
+            ],
+            vec![
+                I::LocalGet { index: 0 },
+                I::I32Const { value: 1 },
+                I::I32And,
+                I::Return,
+            ],
+            vec![
+                I::LocalGet { index: 0 },
+                I::I32Const { value: 0 },
+                I::LocalGet { index: 0 },
+                I::I32Const { value: 0 },
+                I::I32GtS,
+                I::Select,
+                I::Return,
+            ],
+            vec![I::LocalGet { index: 0 }, I::I32Eqz, I::Return],
+        ],
+        ([V::I64], V::I64) => vec![
+            vec![I::LocalGet { index: 0 }, I::Return],
+            vec![
+                I::LocalGet { index: 0 },
+                I::LocalGet { index: 0 },
+                I::I64Add,
+                I::Return,
+            ],
+            vec![
+                I::LocalGet { index: 0 },
+                I::LocalGet { index: 0 },
+                I::I64Mul,
+                I::Return,
+            ],
+            vec![
+                I::LocalGet { index: 0 },
+                I::I64Const { value: 1 },
+                I::I64And,
+                I::Return,
+            ],
+        ],
+        ([V::F32], V::F32) => vec![
+            vec![I::LocalGet { index: 0 }, I::Return],
+            vec![I::LocalGet { index: 0 }, I::F32Neg, I::Return],
+            vec![I::LocalGet { index: 0 }, I::F32Abs, I::Return],
+            vec![
+                I::LocalGet { index: 0 },
+                I::LocalGet { index: 0 },
+                I::F32Add,
+                I::Return,
+            ],
+            vec![
+                I::LocalGet { index: 0 },
+                I::LocalGet { index: 0 },
+                I::F32Mul,
+                I::Return,
+            ],
+        ],
+        _ => Vec::new(),
+    };
+    let mut evals = 0usize;
+    for body in unary_bodies {
+        let m = Module {
+            program_ir_version: vc_ir::PROGRAM_IR_VERSION,
+            export_name: export_name.to_string(),
+            imports: Vec::new(),
+            memory_pages: None,
+            helpers: Vec::new(),
+            func: vc_ir::Func {
+                sig: sig.clone(),
+                locals: Vec::new(),
+                body,
+            },
+        };
+        evals += 1;
+        if score_typed_module(&m, cases).0 >= 1.0 {
+            out.push((m, evals));
+        }
+    }
+    if let Some((ops, orderings)) = typed_tier0_ops(sig) {
+        for ord in orderings {
+            for op in ops {
+                let mut body = Vec::with_capacity(ord.len() + 2);
+                for &idx in *ord {
+                    body.push(I::LocalGet { index: idx });
+                }
+                body.push(op.clone());
+                body.push(I::Return);
+                let m = Module {
+                    program_ir_version: vc_ir::PROGRAM_IR_VERSION,
+                    export_name: export_name.to_string(),
+                    imports: Vec::new(),
+                    memory_pages: None,
+                    helpers: Vec::new(),
+                    func: vc_ir::Func {
+                        sig: sig.clone(),
+                        locals: Vec::new(),
+                        body,
+                    },
+                };
+                evals += 1;
+                if score_typed_module(&m, cases).0 >= 1.0 {
+                    out.push((m, evals));
+                }
+            }
+        }
+    }
+    out
+}
+
+fn typed_tier0_ops(sig: &FuncSig) -> Option<(&'static [vc_ir::Instr], &'static [&'static [u32]])> {
     use vc_ir::Instr as I;
     use vc_ir::ValType as V;
 
     let res_t = sig.results.first().copied()?;
-    let ops: &[I] = match (sig.params.as_slice(), res_t) {
+    let ops: &'static [I] = match (sig.params.as_slice(), res_t) {
         ([V::I32], V::I32) => &[I::I32Eqz],
         ([V::I64], V::I32) => &[I::I32WrapI64],
         ([V::F32], V::I32) => &[I::I32TruncF32S],
@@ -1745,25 +2687,29 @@ fn probe_typed_tier0_templates(
         ([V::F32, V::F32], V::I32) => &[I::F32Gt, I::F32Lt],
         _ => return None,
     };
-
-    let mut evals = 0usize;
-    let arity = sig.params.len();
-    let orderings: &[&[u32]] = if arity == 1 {
-        &[&[0]]
-    } else if arity == 2 {
-        &[&[0, 1], &[1, 0]]
-    } else {
-        return None;
+    let orderings: &'static [&'static [u32]] = match sig.params.len() {
+        1 => &[&[0]],
+        2 => &[&[0, 1], &[1, 0]],
+        _ => return None,
     };
+    Some((ops, orderings))
+}
 
+fn probe_typed_tier0_templates(
+    sig: &FuncSig,
+    export_name: &str,
+    cases: &[TypedSynthCase],
+) -> Option<(Module, usize)> {
+    let (ops, orderings) = typed_tier0_ops(sig)?;
+    let mut evals = 0usize;
     for ord in orderings {
         for op in ops {
             let mut body = Vec::with_capacity(ord.len() + 2);
             for &idx in *ord {
-                body.push(I::LocalGet { index: idx });
+                body.push(vc_ir::Instr::LocalGet { index: idx });
             }
             body.push(op.clone());
-            body.push(I::Return);
+            body.push(vc_ir::Instr::Return);
             let m = Module {
                 program_ir_version: vc_ir::PROGRAM_IR_VERSION,
                 export_name: export_name.to_string(),

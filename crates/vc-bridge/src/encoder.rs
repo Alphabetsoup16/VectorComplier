@@ -165,12 +165,45 @@ pub struct SpecEncodingWithParts {
 }
 
 #[derive(Clone, Debug)]
-struct CaftPartAdapter {
-    sub_fc: Linear,
-    sub_ln: LayerNorm,
-    adapter_fc1: Linear,
-    adapter_fc2: Linear,
-    adapter_ln: LayerNorm,
+pub(crate) struct CaftPartAdapter {
+    pub(crate) sub_fc: Linear,
+    pub(crate) sub_ln: LayerNorm,
+    pub(crate) adapter_fc1: Linear,
+    pub(crate) adapter_fc2: Linear,
+    pub(crate) adapter_ln: LayerNorm,
+}
+
+impl CaftPartAdapter {
+    pub(crate) fn load(st: &SafeTensors, hidden: usize) -> Result<Self> {
+        Ok(Self {
+            sub_fc: Linear::load(st, "sub_fc", hidden, hidden)?,
+            sub_ln: LayerNorm::load(st, "sub_ln", hidden)?,
+            adapter_fc1: Linear::load(st, "adapter_fc1", hidden, hidden)?,
+            adapter_fc2: Linear::load(st, "adapter_fc2", hidden, hidden)?,
+            adapter_ln: LayerNorm::load(st, "adapter_ln", hidden)?,
+        })
+    }
+
+    pub(crate) fn forward_pair(&self, h0: &[f32], hidden: usize) -> (Vec<f32>, [f32; HIDDEN]) {
+        let mut s_sub = self.sub_fc.forward(h0);
+        for v in &mut s_sub {
+            *v = gelu_tanh(*v);
+        }
+        let s_sub = self.sub_ln.forward(&s_sub);
+        let mut ad1 = self.adapter_fc1.forward(&s_sub);
+        for v in &mut ad1 {
+            *v = gelu_tanh(*v);
+        }
+        let ad2 = self.adapter_fc2.forward(&ad1);
+        let mut sum = vec![0.0f32; hidden];
+        for d in 0..hidden {
+            sum[d] = s_sub[d] + ad2[d];
+        }
+        let ln = self.adapter_ln.forward(&sum);
+        let mut arr = [0.0f32; HIDDEN];
+        arr.copy_from_slice(&ln);
+        (s_sub, arr)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -341,13 +374,7 @@ impl SafetensorsSpecEncoder {
             "spec_encoder_caft_v1" => EncoderImpl::CaftV1 {
                 pair_fc1: Linear::load(st, "pair_fc1", HIDDEN, PAIR_FEAT_DIM)?,
                 pair_ln: LayerNorm::load(st, "pair_ln", HIDDEN)?,
-                adapter: Box::new(CaftPartAdapter {
-                    sub_fc: Linear::load(st, "sub_fc", HIDDEN, HIDDEN)?,
-                    sub_ln: LayerNorm::load(st, "sub_ln", HIDDEN)?,
-                    adapter_fc1: Linear::load(st, "adapter_fc1", HIDDEN, HIDDEN)?,
-                    adapter_fc2: Linear::load(st, "adapter_fc2", HIDDEN, HIDDEN)?,
-                    adapter_ln: LayerNorm::load(st, "adapter_ln", HIDDEN)?,
-                }),
+                adapter: Box::new(CaftPartAdapter::load(st, HIDDEN)?),
                 whole: Box::new(WholeTransformerHead::load(st, param_emb, z_dim)?),
             },
             other => bail!("unsupported spec encoder arch `{other}`"),
@@ -460,26 +487,10 @@ impl SafetensorsSpecEncoder {
                         *v = gelu_tanh(*v);
                     }
                     let h0 = pair_ln.forward(&h0);
-                    let mut s_sub = adapter.sub_fc.forward(&h0);
-                    for v in &mut s_sub {
-                        *v = gelu_tanh(*v);
-                    }
-                    let s_sub = adapter.sub_ln.forward(&s_sub);
+                    let (s_sub, arr) = adapter.forward_pair(&h0, HIDDEN);
                     if ok {
-                        parts.push(s_sub.clone());
+                        parts.push(s_sub);
                     }
-                    let mut ad1 = adapter.adapter_fc1.forward(&s_sub);
-                    for v in &mut ad1 {
-                        *v = gelu_tanh(*v);
-                    }
-                    let ad2 = adapter.adapter_fc2.forward(&ad1);
-                    let mut sum = vec![0.0f32; HIDDEN];
-                    for d in 0..HIDDEN {
-                        sum[d] = s_sub[d] + ad2[d];
-                    }
-                    let ln = adapter.adapter_ln.forward(&sum);
-                    let mut arr = [0.0f32; HIDDEN];
-                    arr.copy_from_slice(&ln);
                     s_tilde_seq.push(arr);
                 }
                 let (z_whole, _) =

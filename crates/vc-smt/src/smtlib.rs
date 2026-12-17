@@ -216,6 +216,151 @@ struct SmtEnv<'a> {
     uf_names: &'a BTreeMap<(String, String), String>,
 }
 
+fn lower_forward_exit_block(
+    body: &[Instr],
+    env: &SmtEnv<'_>,
+    locals: &mut Vec<String>,
+    const_locals: &mut BTreeMap<u32, i32>,
+    stack: &mut Vec<String>,
+    ctx: &mut SmtCtx,
+) -> Result<()> {
+    let entry_stack_len = stack.len();
+    let pre_locals = locals.clone();
+    let mut exit_locals = locals.clone();
+    let mut exit_mem = ctx.mem.clone();
+    let mut exited: Option<String> = None;
+
+    let mut fall_locals = locals.clone();
+    let mut fall_consts = const_locals.clone();
+    let mut fall_stack = stack.clone();
+    let mut seg_start = 0usize;
+
+    for (i, instr) in body.iter().enumerate() {
+        match instr {
+            Instr::BrIf { depth: 0 } => {
+                lower_instr_list(
+                    &body[seg_start..i],
+                    env,
+                    &mut fall_locals,
+                    &mut fall_consts,
+                    &mut fall_stack,
+                    ctx,
+                )?;
+                let cond = fall_stack
+                    .pop()
+                    .ok_or_else(|| anyhow!("stack underflow at block br_if"))?;
+                ensure!(
+                    fall_stack.len() == entry_stack_len,
+                    "forward-exit block stack mismatch at br_if"
+                );
+                let cond_nz = ctx.fresh(format!("(not (= {cond} #x00000000))"));
+                let fall_mem = ctx.mem.clone();
+                if let Some(prev) = exited {
+                    let take_exit = ctx.fresh(format!("(and (not {prev}) {cond_nz})"));
+                    for (ex_l, fl_l) in exit_locals.iter_mut().zip(fall_locals.iter()) {
+                        if ex_l != fl_l {
+                            *ex_l = ctx.fresh(format!("(ite {take_exit} {fl_l} {ex_l})"));
+                        }
+                    }
+                    if exit_mem != fall_mem {
+                        exit_mem = ctx.fresh(format!("(ite {take_exit} {fall_mem} {exit_mem})"));
+                    }
+                    exited = Some(ctx.fresh(format!("(or {prev} {cond_nz})")));
+                } else {
+                    exit_locals.clone_from(&fall_locals);
+                    exit_mem = fall_mem;
+                    exited = Some(cond_nz);
+                }
+                seg_start = i + 1;
+            }
+            Instr::Br { depth: 0 } => {
+                lower_instr_list(
+                    &body[seg_start..i],
+                    env,
+                    &mut fall_locals,
+                    &mut fall_consts,
+                    &mut fall_stack,
+                    ctx,
+                )?;
+                ensure!(
+                    fall_stack.len() == entry_stack_len,
+                    "forward-exit block stack mismatch at br"
+                );
+                let fall_mem = ctx.mem.clone();
+                if let Some(ref prev) = exited {
+                    for (slot, (ex_l, fl_l)) in locals
+                        .iter_mut()
+                        .zip(exit_locals.iter().zip(fall_locals.iter()))
+                    {
+                        if ex_l == fl_l {
+                            slot.clone_from(fl_l);
+                        } else {
+                            *slot = ctx.fresh(format!("(ite {prev} {ex_l} {fl_l})"));
+                        }
+                    }
+                    ctx.mem = if exit_mem == fall_mem {
+                        fall_mem
+                    } else {
+                        ctx.fresh(format!("(ite {prev} {exit_mem} {fall_mem})"))
+                    };
+                } else {
+                    *locals = fall_locals;
+                    ctx.mem = fall_mem;
+                }
+                *stack = fall_stack;
+                for (idx, (before, after)) in pre_locals.iter().zip(locals.iter()).enumerate() {
+                    if before != after {
+                        const_locals.remove(&(idx as u32));
+                    }
+                }
+                return Ok(());
+            }
+            _ => {}
+        }
+    }
+
+    lower_instr_list(
+        &body[seg_start..],
+        env,
+        &mut fall_locals,
+        &mut fall_consts,
+        &mut fall_stack,
+        ctx,
+    )?;
+    ensure!(
+        fall_stack.len() == entry_stack_len,
+        "forward-exit block left mismatched stack depth"
+    );
+    let fall_mem = ctx.mem.clone();
+    if let Some(all_exited) = exited {
+        for (slot, (ex_l, fl_l)) in locals
+            .iter_mut()
+            .zip(exit_locals.iter().zip(fall_locals.iter()))
+        {
+            if ex_l == fl_l {
+                slot.clone_from(fl_l);
+            } else {
+                *slot = ctx.fresh(format!("(ite {all_exited} {ex_l} {fl_l})"));
+            }
+        }
+        ctx.mem = if exit_mem == fall_mem {
+            fall_mem
+        } else {
+            ctx.fresh(format!("(ite {all_exited} {exit_mem} {fall_mem})"))
+        };
+    } else {
+        *locals = fall_locals;
+    }
+    *stack = fall_stack;
+
+    for (idx, (before, after)) in pre_locals.iter().zip(locals.iter()).enumerate() {
+        if before != after {
+            const_locals.remove(&(idx as u32));
+        }
+    }
+    Ok(())
+}
+
 fn lower_instr_list(
     instrs: &[Instr],
     env: &SmtEnv<'_>,
@@ -568,6 +713,12 @@ fn lower_instr_list(
                         lower_instr_list(slice, env, locals, const_locals, stack, ctx)?;
                     }
                     const_locals.insert(info.induction_local, info.final_value);
+                } else if result.is_none()
+                    && body
+                        .iter()
+                        .any(|ins| matches!(ins, Instr::BrIf { depth: 0 } | Instr::Br { depth: 0 }))
+                {
+                    lower_forward_exit_block(body, env, locals, const_locals, stack, ctx)?;
                 } else {
                     lower_instr_list(body, env, locals, const_locals, stack, ctx)?;
                 }
@@ -1071,4 +1222,92 @@ pub fn equivalence_query_smtlib_with_options(
         let _ = writeln!(smt, "(get-value ({params_call}))");
     }
     Ok(smt)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{check_equivalence, SolverBackend};
+    use vc_ir::{Func, FuncSig, Instr, Module, ValType, PROGRAM_IR_VERSION};
+
+    fn make_mod(body: Vec<Instr>) -> Module {
+        Module {
+            program_ir_version: PROGRAM_IR_VERSION,
+            export_name: "run".to_string(),
+            imports: vec![],
+            memory_pages: None,
+            helpers: vec![],
+            func: Func {
+                sig: FuncSig {
+                    params: vec![ValType::I32, ValType::I32],
+                    results: vec![ValType::I32],
+                },
+                locals: vec![],
+                body,
+            },
+        }
+    }
+
+    #[test]
+    fn forward_exit_block_smt_proves_equiv_and_rejects_one_off() {
+        let block_mod = make_mod(vec![
+            Instr::Block {
+                result: None,
+                body: vec![
+                    Instr::LocalGet { index: 1 },
+                    Instr::I32Eqz,
+                    Instr::BrIf { depth: 0 },
+                    Instr::LocalGet { index: 0 },
+                    Instr::I32Const { value: 1 },
+                    Instr::I32Add,
+                    Instr::LocalSet { index: 0 },
+                    Instr::LocalGet { index: 1 },
+                    Instr::I32Const { value: 1 },
+                    Instr::I32Eq,
+                    Instr::BrIf { depth: 0 },
+                    Instr::LocalGet { index: 0 },
+                    Instr::I32Const { value: 2 },
+                    Instr::I32Add,
+                    Instr::LocalSet { index: 0 },
+                ],
+            },
+            Instr::LocalGet { index: 0 },
+            Instr::Return,
+        ]);
+
+        // Equivalent closed-form: a + (b == 0 ? 0 : (b == 1 ? 1 : 3))
+        let ref_mod = make_mod(vec![
+            Instr::LocalGet { index: 0 },
+            Instr::LocalGet { index: 1 },
+            Instr::I32Eqz,
+            Instr::IfElse {
+                result: Some(ValType::I32),
+                then_body: vec![Instr::I32Const { value: 0 }],
+                else_body: vec![
+                    Instr::I32Const { value: 1 },
+                    Instr::I32Const { value: 3 },
+                    Instr::LocalGet { index: 1 },
+                    Instr::I32Const { value: 1 },
+                    Instr::I32Eq,
+                    Instr::Select,
+                ],
+            },
+            Instr::I32Add,
+            Instr::Return,
+        ]);
+
+        let eq = check_equivalence(&ref_mod, &block_mod, SolverBackend::Z3).expect("z3 eq");
+        assert!(eq.equivalent);
+        assert!(eq.proven_formal);
+
+        // 1-off buggy closed form must be rejected by Z3
+        let buggy_mod = make_mod(vec![
+            Instr::LocalGet { index: 0 },
+            Instr::I32Const { value: 3 },
+            Instr::I32Add,
+            Instr::Return,
+        ]);
+        let neq = check_equivalence(&buggy_mod, &block_mod, SolverBackend::Z3).expect("z3 neq");
+        assert!(!neq.equivalent);
+        assert!(neq.proven_formal);
+    }
 }

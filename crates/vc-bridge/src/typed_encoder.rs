@@ -5,19 +5,25 @@
 
 use std::path::Path;
 
-use anyhow::{ensure, Result};
+use anyhow::{bail, ensure, Result};
 use vc_ir::{FuncSig, ValType};
 
 use crate::decoder::EMBEDDING_DIM;
-use crate::encoder::{pool_transformer_to_latent, WholeTransformerHead, HIDDEN};
+use crate::encoder::{
+    pool_transformer_to_latent, CaftPartAdapter, SpecEncodingWithParts, WholeTransformerHead,
+    HIDDEN,
+};
 use crate::safetensors::SafeTensors;
 use crate::transformer::{gelu_tanh, LayerNorm, Linear};
 
 pub const MAX_TYPED_PAIRS: usize = 16;
+pub const MAX_TYPED_PREFIX_PARTS: usize = 8;
 pub const TYPED_PAIR_FEAT_DIM: usize = 48;
+pub const TYPED_PAIR_FEAT_DIM_V2: usize = 56;
 pub const MAX_TYPED_SIGS: usize = 8;
 
-const TYPED_ENCODER_ARCH: &str = "typed_spec_encoder_v1";
+const TYPED_ENCODER_ARCH_V1: &str = "typed_spec_encoder_v1";
+const TYPED_ENCODER_ARCH_CAFT_V2: &str = "typed_spec_encoder_caft_v2";
 
 /// Typed scalar value used in behavioral I/O specifications.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -45,6 +51,7 @@ pub struct TypedIoCase {
     pub has_memory: bool,
     pub mem_in_nonzero_frac: f32,
     pub mem_out_delta_frac: f32,
+    pub mem_words: [u32; 4],
 }
 
 impl TypedIoCase {
@@ -55,7 +62,24 @@ impl TypedIoCase {
             has_memory: false,
             mem_in_nonzero_frac: 0.0,
             mem_out_delta_frac: 0.0,
+            mem_words: [0; 4],
         }
+    }
+
+    /// Populate first-4 linear-memory word summary features (`offsets 0, 4, 8, 12`) from bytes.
+    #[must_use]
+    pub fn with_memory(mut self, init_mem: &[u8]) -> Self {
+        self.has_memory = !init_mem.is_empty();
+        for (w, dst) in self.mem_words.iter_mut().enumerate() {
+            let off = w * 4;
+            let mut b = [0u8; 4];
+            if off < init_mem.len() {
+                let take = (init_mem.len() - off).min(4);
+                b[..take].copy_from_slice(&init_mem[off..off + take]);
+            }
+            *dst = u32::from_le_bytes(b);
+        }
+        self
     }
 }
 
@@ -159,13 +183,59 @@ pub fn encode_typed_pairs(
     (feats, mask)
 }
 
-/// Pure-Rust typed specification Set-Transformer mapping typed I/O pairs -> `z ∈ R^256`.
+/// Featurize up to `MAX_TYPED_PAIRS` typed I/O cases with 4-word linear memory content (`56` dims).
+pub fn encode_typed_pairs_v2(
+    sig: &FuncSig,
+    cases: &[TypedIoCase],
+    has_memory: bool,
+    has_locals: bool,
+) -> (Vec<[f32; TYPED_PAIR_FEAT_DIM_V2]>, Vec<bool>) {
+    let (base, mask) = encode_typed_pairs(sig, cases, has_memory, has_locals);
+    let mut feats = vec![[0.0f32; TYPED_PAIR_FEAT_DIM_V2]; MAX_TYPED_PAIRS];
+    for (idx, (b_row, &ok)) in base.iter().zip(mask.iter()).enumerate() {
+        feats[idx][..TYPED_PAIR_FEAT_DIM].copy_from_slice(b_row);
+        if ok && idx < cases.len() {
+            for (w, &bits) in cases[idx].mem_words.iter().enumerate() {
+                let xi = bits as i32;
+                let xf = f64::from(xi);
+                feats[idx][48 + w] = if xi == 0 {
+                    0.0
+                } else {
+                    (xf.signum() * xf.abs().ln_1p() / 25.0) as f32
+                };
+                let ff = f32::from_bits(bits);
+                feats[idx][52 + w] = if ff.is_finite() && ff != 0.0 {
+                    let fd = f64::from(ff);
+                    (fd.signum() * fd.abs().ln_1p() / 25.0) as f32
+                } else {
+                    0.0
+                };
+            }
+        }
+    }
+    (feats, mask)
+}
+
+#[derive(Clone, Debug)]
+enum TypedEncoderImpl {
+    V1 {
+        pair_fc1: Linear,
+        pair_ln: LayerNorm,
+        whole: Box<WholeTransformerHead>,
+    },
+    CaftV2 {
+        pair_fc1: Linear,
+        pair_ln: LayerNorm,
+        adapter: Box<CaftPartAdapter>,
+        whole: Box<WholeTransformerHead>,
+    },
+}
+
+/// Pure-Rust typed specification Set-Transformer mapping typed I/O pairs -> `z ∈ R^256` (+ parts).
 #[derive(Clone, Debug)]
 pub struct TypedSpecEncoder {
     z_dim: usize,
-    pair_fc1: Linear,
-    pair_ln: LayerNorm,
-    whole: WholeTransformerHead,
+    inner: TypedEncoderImpl,
 }
 
 impl TypedSpecEncoder {
@@ -181,11 +251,9 @@ impl TypedSpecEncoder {
 
     pub fn from_safetensors(st: &SafeTensors) -> Result<Self> {
         let meta = st.metadata();
-        let arch = meta.get("arch").map_or(TYPED_ENCODER_ARCH, String::as_str);
-        ensure!(
-            arch == TYPED_ENCODER_ARCH,
-            "expected `{TYPED_ENCODER_ARCH}`, got `{arch}`"
-        );
+        let arch = meta
+            .get("arch")
+            .map_or(TYPED_ENCODER_ARCH_V1, String::as_str);
         let z_dim = meta
             .get("z_dim")
             .and_then(|s| s.parse::<usize>().ok())
@@ -195,12 +263,25 @@ impl TypedSpecEncoder {
             "typed encoder z_dim ({z_dim}) != EMBEDDING_DIM ({EMBEDDING_DIM})"
         );
         let sig_emb = st.tensor_f32("sig_emb.weight", &[MAX_TYPED_SIGS, HIDDEN])?;
-        Ok(Self {
-            z_dim,
-            pair_fc1: Linear::load(st, "pair_fc1", HIDDEN, TYPED_PAIR_FEAT_DIM)?,
-            pair_ln: LayerNorm::load(st, "pair_ln", HIDDEN)?,
-            whole: WholeTransformerHead::load(st, sig_emb, z_dim)?,
-        })
+        let inner = match arch {
+            TYPED_ENCODER_ARCH_V1 => TypedEncoderImpl::V1 {
+                pair_fc1: Linear::load(st, "pair_fc1", HIDDEN, TYPED_PAIR_FEAT_DIM)?,
+                pair_ln: LayerNorm::load(st, "pair_ln", HIDDEN)?,
+                whole: Box::new(WholeTransformerHead::load(st, sig_emb, z_dim)?),
+            },
+            TYPED_ENCODER_ARCH_CAFT_V2 => TypedEncoderImpl::CaftV2 {
+                pair_fc1: Linear::load(st, "pair_fc1", HIDDEN, TYPED_PAIR_FEAT_DIM_V2)?,
+                pair_ln: LayerNorm::load(st, "pair_ln", HIDDEN)?,
+                adapter: Box::new(CaftPartAdapter::load(st, HIDDEN)?),
+                whole: Box::new(WholeTransformerHead::load(st, sig_emb, z_dim)?),
+            },
+            other => bail!("unsupported typed encoder arch `{other}`"),
+        };
+        Ok(Self { z_dim, inner })
+    }
+
+    pub fn has_caft_parts(&self) -> bool {
+        matches!(self.inner, TypedEncoderImpl::CaftV2 { .. })
     }
 
     pub fn encode_typed_cases(
@@ -211,24 +292,75 @@ impl TypedSpecEncoder {
         has_memory: bool,
         has_locals: bool,
     ) -> Result<Vec<f32>> {
+        Ok(self
+            .encode_typed_cases_with_parts(sig, sig_id, cases, has_memory, has_locals)?
+            .z_whole)
+    }
+
+    /// Encode typed cases into global latent `z_whole ∈ R^256` and active per-case CAFT parts.
+    pub fn encode_typed_cases_with_parts(
+        &self,
+        sig: &FuncSig,
+        sig_id: usize,
+        cases: &[TypedIoCase],
+        has_memory: bool,
+        has_locals: bool,
+    ) -> Result<SpecEncodingWithParts> {
         ensure!(
             sig_id < MAX_TYPED_SIGS,
             "sig_id ({sig_id}) >= MAX_TYPED_SIGS ({MAX_TYPED_SIGS})"
         );
-        let (feats, mask) = encode_typed_pairs(sig, cases, has_memory, has_locals);
-        let mut seq0 = Vec::with_capacity(MAX_TYPED_PAIRS);
-        for row in &feats {
-            let mut h = self.pair_fc1.forward(row);
-            for v in &mut h {
-                *v = gelu_tanh(*v);
+        match &self.inner {
+            TypedEncoderImpl::V1 {
+                pair_fc1,
+                pair_ln,
+                whole,
+            } => {
+                let (feats, mask) = encode_typed_pairs(sig, cases, has_memory, has_locals);
+                let mut seq0 = Vec::with_capacity(MAX_TYPED_PAIRS);
+                for row in &feats {
+                    let mut h = pair_fc1.forward(row);
+                    for v in &mut h {
+                        *v = gelu_tanh(*v);
+                    }
+                    let h = pair_ln.forward(&h);
+                    let mut arr = [0.0f32; HIDDEN];
+                    arr.copy_from_slice(&h);
+                    seq0.push(arr);
+                }
+                let (z_whole, _) =
+                    pool_transformer_to_latent(&seq0, &mask, sig_id, self.z_dim, whole)?;
+                Ok(SpecEncodingWithParts {
+                    z_whole,
+                    parts: Vec::new(),
+                })
             }
-            let h = self.pair_ln.forward(&h);
-            let mut arr = [0.0f32; HIDDEN];
-            arr.copy_from_slice(&h);
-            seq0.push(arr);
+            TypedEncoderImpl::CaftV2 {
+                pair_fc1,
+                pair_ln,
+                adapter,
+                whole,
+            } => {
+                let (feats, mask) = encode_typed_pairs_v2(sig, cases, has_memory, has_locals);
+                let mut s_tilde_seq = Vec::with_capacity(MAX_TYPED_PAIRS);
+                let mut parts = Vec::new();
+                for (row, &ok) in feats.iter().zip(mask.iter()) {
+                    let mut h0 = pair_fc1.forward(row);
+                    for v in &mut h0 {
+                        *v = gelu_tanh(*v);
+                    }
+                    let h0 = pair_ln.forward(&h0);
+                    let (s_sub, arr) = adapter.forward_pair(&h0, HIDDEN);
+                    if ok && parts.len() < MAX_TYPED_PREFIX_PARTS {
+                        parts.push(s_sub);
+                    }
+                    s_tilde_seq.push(arr);
+                }
+                let (z_whole, _) =
+                    pool_transformer_to_latent(&s_tilde_seq, &mask, sig_id, self.z_dim, whole)?;
+                Ok(SpecEncodingWithParts { z_whole, parts })
+            }
         }
-        let (z, _) = pool_transformer_to_latent(&seq0, &mask, sig_id, self.z_dim, &self.whole)?;
-        Ok(z)
     }
 }
 

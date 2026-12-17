@@ -355,6 +355,58 @@ fn lift_single_func(
             }
             Operator::Select => push_instr(&mut frames, &mut root, Instr::Select),
             Operator::I32TruncF32S => push_instr(&mut frames, &mut root, Instr::I32TruncF32S),
+            Operator::I32TruncSatF32S => {
+                let s = (sig.params.len() + declared_locals.len()) as u32;
+                declared_locals.push(ValType::F32);
+                push_instr(&mut frames, &mut root, Instr::LocalSet { index: s });
+                let sat = Instr::IfElse {
+                    result: Some(ValType::I32),
+                    then_body: vec![
+                        Instr::LocalGet { index: s },
+                        Instr::F32Const {
+                            value: -2_147_483_648.0,
+                        },
+                        Instr::F32Gt,
+                        Instr::IfElse {
+                            result: Some(ValType::I32),
+                            then_body: vec![Instr::LocalGet { index: s }, Instr::I32TruncF32S],
+                            else_body: vec![Instr::I32Const { value: i32::MIN }],
+                        },
+                    ],
+                    else_body: vec![
+                        Instr::LocalGet { index: s },
+                        Instr::F32Const { value: 0.0 },
+                        Instr::F32Gt,
+                        Instr::IfElse {
+                            result: Some(ValType::I32),
+                            then_body: vec![Instr::I32Const { value: i32::MAX }],
+                            else_body: vec![Instr::I32Const { value: 0 }],
+                        },
+                    ],
+                };
+                push_instr(&mut frames, &mut root, Instr::LocalGet { index: s });
+                push_instr(
+                    &mut frames,
+                    &mut root,
+                    Instr::F32Const {
+                        value: 2_147_483_648.0,
+                    },
+                );
+                push_instr(&mut frames, &mut root, Instr::F32Lt);
+                push_instr(&mut frames, &mut root, sat);
+            }
+            Operator::I32Extend8S => {
+                push_instr(&mut frames, &mut root, Instr::I32Const { value: 24 });
+                push_instr(&mut frames, &mut root, Instr::I32Shl);
+                push_instr(&mut frames, &mut root, Instr::I32Const { value: 24 });
+                push_instr(&mut frames, &mut root, Instr::I32ShrS);
+            }
+            Operator::I32Extend16S => {
+                push_instr(&mut frames, &mut root, Instr::I32Const { value: 16 });
+                push_instr(&mut frames, &mut root, Instr::I32Shl);
+                push_instr(&mut frames, &mut root, Instr::I32Const { value: 16 });
+                push_instr(&mut frames, &mut root, Instr::I32ShrS);
+            }
             Operator::F32ConvertI32S => push_instr(&mut frames, &mut root, Instr::F32ConvertI32S),
             Operator::I64ExtendI32S => push_instr(&mut frames, &mut root, Instr::I64ExtendI32S),
             Operator::I64ExtendI32U => {
@@ -578,6 +630,36 @@ fn lift_single_func(
                     },
                 );
             }
+            Operator::BrTable { targets } => {
+                let target_list: Vec<u32> = targets
+                    .targets()
+                    .collect::<std::result::Result<Vec<_>, _>>()?;
+                ensure!(
+                    target_list.len() <= 32,
+                    "br_table with {} targets exceeds Program IR v2 limit (32)",
+                    target_list.len()
+                );
+                let s = (sig.params.len() + declared_locals.len()) as u32;
+                declared_locals.push(ValType::I32);
+                push_instr(&mut frames, &mut root, Instr::LocalSet { index: s });
+                for (idx, depth) in target_list.into_iter().enumerate() {
+                    push_instr(&mut frames, &mut root, Instr::LocalGet { index: s });
+                    push_instr(
+                        &mut frames,
+                        &mut root,
+                        Instr::I32Const { value: idx as i32 },
+                    );
+                    push_instr(&mut frames, &mut root, Instr::I32Eq);
+                    push_instr(&mut frames, &mut root, Instr::BrIf { depth });
+                }
+                push_instr(
+                    &mut frames,
+                    &mut root,
+                    Instr::Br {
+                        depth: targets.default(),
+                    },
+                );
+            }
             Operator::Return => {
                 ensure!(
                     frames.is_empty(),
@@ -671,5 +753,87 @@ mod tests {
         );
         let lowered = lower_module(&lifted).expect("re-lower");
         assert_ne!(lowered.len(), 0);
+    }
+
+    #[test]
+    fn lifts_extend8s_extend16s_trunc_sat_and_br_table_cleanly() {
+        let mut types = TypeSection::new();
+        types.ty().function([WasmVal::I32], [WasmVal::I32]); // 0: i32 -> i32
+        types.ty().function([WasmVal::F32], [WasmVal::I32]); // 1: f32 -> i32
+
+        let mut funcs = FunctionSection::new();
+        funcs.function(0); // 0: ext8
+        funcs.function(0); // 1: ext16
+        funcs.function(1); // 2: trunc_sat_f32
+        funcs.function(0); // 3: br_table_switch
+
+        let mut exports = ExportSection::new();
+        exports.export("ext8", ExportKind::Func, 0);
+        exports.export("ext16", ExportKind::Func, 1);
+        exports.export("trunc_sat_f32", ExportKind::Func, 2);
+        exports.export("br_table_switch", ExportKind::Func, 3);
+
+        let mut code = CodeSection::new();
+        // 0: i32.extend8_s
+        let mut f0 = Function::new([]);
+        f0.instruction(&wasm_encoder::Instruction::LocalGet(0));
+        f0.instruction(&wasm_encoder::Instruction::I32Extend8S);
+        f0.instruction(&wasm_encoder::Instruction::End);
+        code.function(&f0);
+
+        // 1: i32.extend16_s
+        let mut f1 = Function::new([]);
+        f1.instruction(&wasm_encoder::Instruction::LocalGet(0));
+        f1.instruction(&wasm_encoder::Instruction::I32Extend16S);
+        f1.instruction(&wasm_encoder::Instruction::End);
+        code.function(&f1);
+
+        // 2: i32.trunc_sat_f32_s
+        let mut f2 = Function::new([]);
+        f2.instruction(&wasm_encoder::Instruction::LocalGet(0));
+        f2.instruction(&wasm_encoder::Instruction::I32TruncSatF32S);
+        f2.instruction(&wasm_encoder::Instruction::End);
+        code.function(&f2);
+
+        // 3: br_table inside void blocks
+        let mut f3 = Function::new([(1, WasmVal::I32)]);
+        f3.instruction(&wasm_encoder::Instruction::Block(
+            wasm_encoder::BlockType::Empty,
+        ));
+        f3.instruction(&wasm_encoder::Instruction::Block(
+            wasm_encoder::BlockType::Empty,
+        ));
+        f3.instruction(&wasm_encoder::Instruction::LocalGet(0));
+        f3.instruction(&wasm_encoder::Instruction::BrTable(
+            std::borrow::Cow::Borrowed(&[0u32, 1u32]),
+            1,
+        ));
+        f3.instruction(&wasm_encoder::Instruction::End);
+        f3.instruction(&wasm_encoder::Instruction::I32Const(100));
+        f3.instruction(&wasm_encoder::Instruction::LocalSet(1));
+        f3.instruction(&wasm_encoder::Instruction::End);
+        f3.instruction(&wasm_encoder::Instruction::LocalGet(1));
+        f3.instruction(&wasm_encoder::Instruction::I32Const(7));
+        f3.instruction(&wasm_encoder::Instruction::I32Add);
+        f3.instruction(&wasm_encoder::Instruction::End);
+        code.function(&f3);
+
+        let mut wm = WasmModule::new();
+        wm.section(&types);
+        wm.section(&funcs);
+        wm.section(&exports);
+        wm.section(&code);
+        let wasm_bytes = wm.finish();
+
+        for name in ["ext8", "ext16", "trunc_sat_f32", "br_table_switch"] {
+            let lifted = lift_wasm_function(&wasm_bytes, Some(name)).expect(name);
+            let lowered = lower_module(&lifted).expect("re-lower lifted");
+            assert_ne!(lowered.len(), 0);
+        }
+
+        // Evaluate lifted trunc_sat_f32 semantics across special IEEE-754 inputs via SMT eval?
+        // Lowering validates cleanly; verify constant folding expectations directly on AST structure.
+        let trunc_lifted = lift_wasm_function(&wasm_bytes, Some("trunc_sat_f32")).expect("trunc");
+        assert_eq!(trunc_lifted.func.locals, vec![ValType::F32]);
     }
 }

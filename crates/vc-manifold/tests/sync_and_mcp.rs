@@ -1407,3 +1407,213 @@ fn manifold_synth_typed_arbitrary_f32_constants() {
         "expected ~4.05 for 0.35*8 + 1.25, got {out}"
     );
 }
+
+#[test]
+fn manifold_synth_zero_shot_prompt_and_hybrid_disambiguation() {
+    let eng = vc_manifold::ManifoldEngine::new(vc_manifold::ManifoldConfig::default());
+
+    // 1. 0-shot natural-language prompt -> executable Wasm module with zero I/O cases
+    let zs = eng
+        .execute(
+            "manifold_synth",
+            json!({
+                "prompt": "Sign-extend two i32 arguments to i64 and return their 64-bit sum.",
+                "param_types": ["i32", "i32"],
+                "result_type": "i64"
+            }),
+        )
+        .expect("0-shot prompt synth");
+    assert_eq!(zs.structured["ok"], true);
+    assert_eq!(zs.structured["link_strategy"], "nl_latent_bridge");
+    assert!(zs.structured["wasm_bytes"].as_u64().unwrap_or(0) > 0);
+    let zs_run = eng
+        .execute(
+            "manifold_run",
+            json!({
+                "ir": zs.structured["module"],
+                "typed_args": [{"type": "i32", "value": 7}, {"type": "i32", "value": 5}]
+            }),
+        )
+        .expect("run zero-shot decoded module");
+    assert_eq!(zs_run.structured["ok"], true);
+
+    // 2. Hybrid Ambiguous-I/O Disambiguation: {0->0, 2->4} fits BOTH x*x and x+x
+    let ambig_cases = json!([
+        {"args": [{"type": "i32", "value": 0}], "expect": {"type": "i32", "value": 0}},
+        {"args": [{"type": "i32", "value": 2}], "expect": {"type": "i32", "value": 4}}
+    ]);
+    let sq = eng
+        .execute(
+            "manifold_synth",
+            json!({
+                "typed_cases": ambig_cases,
+                "param_types": ["i32"],
+                "result_type": "i32",
+                "prompt": "Compute the square x * x of signed 32-bit integer x.",
+                "smc_particles": 24,
+                "pop_size": 32,
+                "max_iters": 6,
+                "seed": 42
+            }),
+        )
+        .expect("hybrid square synth");
+    assert_eq!(sq.structured["ok"], true);
+    assert_eq!(sq.structured["link_strategy"], "nl_hybrid_fusion");
+    let sq_hid = eng
+        .execute(
+            "manifold_run",
+            json!({
+                "ir": sq.structured["module"],
+                "typed_args": [{"type": "i32", "value": 3}]
+            }),
+        )
+        .expect("eval disambiguated square on x=3");
+    assert_eq!(sq_hid.structured["result_scalar"]["value"], 9);
+
+    let dbl = eng
+        .execute(
+            "manifold_synth",
+            json!({
+                "typed_cases": ambig_cases,
+                "param_types": ["i32"],
+                "result_type": "i32",
+                "prompt": "Compute double x (x + x) for 32-bit integer x.",
+                "smc_particles": 24,
+                "pop_size": 32,
+                "max_iters": 6,
+                "seed": 42
+            }),
+        )
+        .expect("hybrid double synth");
+    assert_eq!(dbl.structured["ok"], true);
+    assert_eq!(dbl.structured["link_strategy"], "nl_hybrid_fusion");
+    let dbl_hid = eng
+        .execute(
+            "manifold_run",
+            json!({
+                "ir": dbl.structured["module"],
+                "typed_args": [{"type": "i32", "value": 3}]
+            }),
+        )
+        .expect("eval disambiguated double on x=3");
+    assert_eq!(dbl_hid.structured["result_scalar"]["value"], 6);
+}
+
+#[test]
+fn manifold_link_compose_typed_mixed_i64_f32_with_dsse_receipt() {
+    let eng = vc_manifold::ManifoldEngine::new(vc_manifold::ManifoldConfig::default());
+    let tmp = std::env::temp_dir().join(format!("vc-typed-dag-mcp-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp).expect("create temp dir");
+    let key_path = tmp.join("ed25519.key");
+    let wasm_path = tmp.join("dag.wasm");
+    let receipt_path = tmp.join("dag.vcreceipt.json");
+    let (sk_hex, pk_hex) = vc_verify::generate_ed25519_keypair().expect("generate ed25519 keypair");
+    std::fs::write(&key_path, format!("{sk_hex}\n")).expect("write signing key");
+
+    let s0_ref = json!({
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+            "sig": {"params": ["i32", "i32"], "results": ["i64"]},
+            "locals": [],
+            "body": [
+                {"op": "local_get", "index": 0},
+                {"op": "i64_extend_i32_s"},
+                {"op": "local_get", "index": 1},
+                {"op": "i64_extend_i32_s"},
+                {"op": "i64_sub"},
+                {"op": "return"}
+            ]
+        }
+    });
+    let s1_ref = json!({
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+            "sig": {"params": ["f32"], "results": ["f32"]},
+            "locals": [],
+            "body": [
+                {"op": "local_get", "index": 0},
+                {"op": "f32_const", "value": 0.5},
+                {"op": "f32_mul"},
+                {"op": "f32_const", "value": 1.25},
+                {"op": "f32_add"},
+                {"op": "return"}
+            ]
+        }
+    });
+    let out = eng
+        .execute(
+            "manifold_link",
+            json!({
+                "action": "compose",
+                "solver": "z3",
+                "output_wasm": wasm_path.to_str().unwrap(),
+                "receipt_out": receipt_path.to_str().unwrap(),
+                "signing_key_file": key_path.to_str().unwrap(),
+                "dag": {
+                    "export_name": "run",
+                    "stages": [
+                        {
+                            "name": "s0_widen_diff",
+                            "params": ["i32", "i32"],
+                            "result": "i64",
+                            "ir": s0_ref,
+                            "ref_ir": s0_ref,
+                            "depends_on": [],
+                            "effect": "pure"
+                        },
+                        {
+                            "name": "s1_f32_affine",
+                            "params": ["f32"],
+                            "result": "f32",
+                            "ir": s1_ref,
+                            "ref_ir": s1_ref,
+                            "depends_on": ["s0_widen_diff"],
+                            "effect": "pure"
+                        }
+                    ],
+                    "root_params": ["i32", "i32"],
+                    "root_result": "f32",
+                    "root_body": [
+                        {"op": "local_get", "index": 0},
+                        {"op": "local_get", "index": 1},
+                        {"op": "call_local", "index": 0},
+                        {"op": "i32_wrap_i64"},
+                        {"op": "f32_convert_i32_s"},
+                        {"op": "call_local", "index": 1},
+                        {"op": "return"}
+                    ],
+                    "end_to_end_typed_cases": [
+                        {
+                            "args": [{"type": "i32", "value": 10}, {"type": "i32", "value": 4}],
+                            "expect": {"type": "f32", "value": 4.25}
+                        },
+                        {
+                            "args": [{"type": "i32", "value": -3}, {"type": "i32", "value": 5}],
+                            "expect": {"type": "f32", "value": -2.75}
+                        }
+                    ]
+                }
+            }),
+        )
+        .expect("compose mixed typed DAG via manifold_link");
+    assert_eq!(out.structured["ok"], true);
+    assert_eq!(out.structured["e2e_passed"], 2);
+    assert_eq!(out.structured["e2e_total"], 2);
+    assert_eq!(out.structured["all_stages_z3_proven"], true);
+    assert!(receipt_path.is_file());
+
+    let ver = eng
+        .execute(
+            "manifold_verify",
+            json!({
+                "receipt_path": receipt_path.to_str().unwrap(),
+                "wasm_path": wasm_path.to_str().unwrap(),
+                "public_key": pk_hex
+            }),
+        )
+        .expect("verify composed typed DAG DSSE receipt");
+    assert_eq!(ver.structured["ok"], true);
+    let _ = std::fs::remove_dir_all(&tmp);
+}

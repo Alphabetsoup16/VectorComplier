@@ -30,6 +30,8 @@ struct TypedParityCase {
     cfg: TypedCfgFixture,
     io_cases: Vec<TypedIoCaseFixture>,
     z: Vec<f32>,
+    #[serde(default)]
+    parts: Vec<Vec<f32>>,
     mlx_step0_logits: Vec<f32>,
 }
 
@@ -91,6 +93,7 @@ fn typed_encoder_and_decoder_v2_match_mlx_parity_and_emit_100pct_valid_wasm() ->
     anyhow::ensure!(!fixture.cases.is_empty());
 
     let mut max_z_diff = 0.0f32;
+    let mut max_part_diff = 0.0f32;
     let mut max_logit_diff = 0.0f32;
     for case in &fixture.cases {
         let params: Vec<ValType> = case
@@ -124,19 +127,29 @@ fn typed_encoder_and_decoder_v2_match_mlx_parity_and_emit_100pct_valid_wasm() ->
             results: vec![result],
         };
 
-        let rust_z = enc.encode_typed_cases(
+        let encoded = enc.encode_typed_cases_with_parts(
             &sig,
             case.sig_id,
             &io_cases,
             case.cfg.memory_pages.is_some(),
             !locals.is_empty(),
         )?;
+        let rust_z = encoded.z_whole;
         anyhow::ensure!(rust_z.len() == case.z.len());
         for (&a, &b) in rust_z.iter().zip(case.z.iter()) {
             max_z_diff = max_z_diff.max((a - b).abs());
         }
+        if !case.parts.is_empty() {
+            anyhow::ensure!(encoded.parts.len() == case.parts.len());
+            for (rp, mp) in encoded.parts.iter().zip(case.parts.iter()) {
+                for (&a, &b) in rp.iter().zip(mp.iter()) {
+                    max_part_diff = max_part_diff.max((a - b).abs());
+                }
+            }
+        }
 
-        let logits = dec.first_step_logits(&case.z, case.sig_id)?;
+        let part_refs: Vec<&[f32]> = case.parts.iter().map(Vec::as_slice).collect();
+        let logits = dec.first_step_logits_with_parts(&case.z, &part_refs, case.sig_id)?;
         anyhow::ensure!(logits.len() == case.mlx_step0_logits.len());
         for (&a, &b) in logits.iter().zip(case.mlx_step0_logits.iter()) {
             max_logit_diff = max_logit_diff.max((a - b).abs());
@@ -152,7 +165,9 @@ fn typed_encoder_and_decoder_v2_match_mlx_parity_and_emit_100pct_valid_wasm() ->
             max_tokens: dec.config().max_seq_len,
             max_control_depth: case.cfg.max_control_depth,
         };
-        let (toks, module) = dec.decode_typed_module(&rust_z, case.sig_id, cfg, "run")?;
+        let rust_part_refs: Vec<&[f32]> = encoded.parts.iter().map(Vec::as_slice).collect();
+        let (toks, module, _) =
+            dec.decode_typed_module_with_parts(&rust_z, &rust_part_refs, case.sig_id, cfg, "run")?;
         anyhow::ensure!(!toks.is_empty(), "{}: empty decode", case.category);
         vc_ir::validate_module(&module)?;
         let wasm = vc_lower_wasm::lower_module(&module)?;
@@ -161,11 +176,15 @@ fn typed_encoder_and_decoder_v2_match_mlx_parity_and_emit_100pct_valid_wasm() ->
 
     anyhow::ensure!(
         max_z_diff < 1e-3,
-        "typed_spec_encoder_v1 max_z_diff {max_z_diff} >= 1e-3"
+        "typed_spec_encoder max_z_diff {max_z_diff} >= 1e-3"
+    );
+    anyhow::ensure!(
+        max_part_diff < 1e-3,
+        "typed_spec_encoder max_part_diff {max_part_diff} >= 1e-3"
     );
     anyhow::ensure!(
         max_logit_diff < 1e-2,
-        "typed_decoder_v2 step0 max_logit_diff {max_logit_diff} >= 1e-2"
+        "typed_decoder step0 max_logit_diff {max_logit_diff} >= 1e-2"
     );
 
     // Fuzz 50 random z vectors across all 5 typed categories -> 100% valid Wasm

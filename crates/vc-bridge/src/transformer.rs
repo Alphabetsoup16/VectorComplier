@@ -347,12 +347,11 @@ pub struct SafetensorsLatentDecoder {
     adv_embed: Option<Vec<f32>>, // optional [2 * z_dim] advantage conditioning
 }
 
-/// Run one zero-allocation incremental KV-cached causal transformer step into `scratch.logits`.
+/// Run one zero-allocation causal transformer step through `blocks` + `ln_f` into `scratch.h1`.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn transformer_step_logits_into(
+pub(crate) fn transformer_step_hidden_into(
     blocks: &[TransformerBlock],
     ln_f: &LayerNorm,
-    lm_head: &Linear,
     d_model: usize,
     n_heads: usize,
     scratch: &mut StepScratch,
@@ -428,6 +427,20 @@ pub(crate) fn transformer_step_logits_into(
     }
 
     ln_f.forward_into(&scratch.x, &mut scratch.h1);
+}
+
+/// Run one zero-allocation incremental KV-cached causal transformer step into `scratch.logits`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn transformer_step_logits_into(
+    blocks: &[TransformerBlock],
+    ln_f: &LayerNorm,
+    lm_head: &Linear,
+    d_model: usize,
+    n_heads: usize,
+    scratch: &mut StepScratch,
+    kv: &mut FlatKvCache,
+) {
+    transformer_step_hidden_into(blocks, ln_f, d_model, n_heads, scratch, kv);
     lm_head.forward_into(&scratch.h1, &mut scratch.logits);
 }
 

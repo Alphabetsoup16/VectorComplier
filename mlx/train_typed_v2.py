@@ -23,6 +23,7 @@ import hashlib
 import json
 import math
 import queue
+import struct
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -50,7 +51,9 @@ TYPED_PAD_ID = 0
 TYPED_BOS_ID = 1
 MAX_TYPED_SEQ_LEN = 48
 MAX_TYPED_PAIRS = 16
+MAX_TYPED_PREFIX_PARTS = 8
 TYPED_PAIR_FEAT_DIM = 48
+TYPED_PAIR_FEAT_DIM_V2 = 56
 MAX_TYPED_SIGS = 8
 
 TYPED_VOCAB_NAMES: tuple[str, ...] = (
@@ -241,6 +244,46 @@ def encode_typed_pairs_np(
     return feats, mask
 
 
+def _memory_words_from_hex(mem_hex: str | None) -> list[bytes]:
+    raw = bytes.fromhex((mem_hex or "")[:32])
+    if len(raw) < 16:
+        raw = raw + bytes(16 - len(raw))
+    return [raw[i * 4 : (i + 1) * 4] for i in range(4)]
+
+
+def encode_typed_pairs_v2_np(
+    num_params: int,
+    result_type: str,
+    cases: list[dict[str, Any]],
+    *,
+    has_memory: bool = False,
+    has_locals: bool = False,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Match `crates/vc-bridge/src/typed_encoder.rs::encode_typed_pairs_v2` (56 dims) bit-for-bit."""
+    base, mask = encode_typed_pairs_np(
+        num_params, result_type, cases, has_memory=has_memory, has_locals=has_locals
+    )
+    feats = np.zeros((MAX_TYPED_PAIRS, TYPED_PAIR_FEAT_DIM_V2), dtype=np.float32)
+    feats[:, :TYPED_PAIR_FEAT_DIM] = base
+    for idx, c in enumerate(cases[:MAX_TYPED_PAIRS]):
+        mem_hex = c.get("memory_hex")
+        if not mem_hex:
+            continue
+        words = _memory_words_from_hex(str(mem_hex))
+        for w, wb in enumerate(words):
+            xi = struct.unpack("<i", wb)[0]
+            feats[idx, 48 + w] = (
+                math.copysign(math.log1p(abs(xi)), xi) / 25.0 if xi != 0 else 0.0
+            )
+            ff = struct.unpack("<f", wb)[0]
+            feats[idx, 52 + w] = (
+                math.copysign(math.log1p(abs(ff)), ff) / 25.0
+                if (math.isfinite(ff) and ff != 0.0)
+                else 0.0
+            )
+    return feats, mask
+
+
 class TypedSpecEncoder(nn.Module):
     """Set-Transformer encoder for typed `(args -> expect)` pairs -> `z in R^256`."""
 
@@ -292,6 +335,79 @@ class TypedSpecEncoder(nn.Module):
         cat = mx.concatenate([attn_pool, mean_pool, max_pool, s_emb], axis=-1)
         z = self.out_ln1(gelu_tanh(self.out_fc1(cat)))
         return self.out_ln2(self.out_fc2(z))
+
+
+class TypedSpecEncoderCaftV2(nn.Module):
+    """Hierarchical typed CAFT Set-Transformer encoder -> `(z_whole, parts[:8])`."""
+
+    def __init__(
+        self,
+        z_dim: int = Z_DIM,
+        hidden: int = 256,
+        max_sigs: int = MAX_TYPED_SIGS,
+        feat_dim: int = TYPED_PAIR_FEAT_DIM_V2,
+    ) -> None:
+        super().__init__()
+        self.cfg: dict[str, Any] = {
+            "arch": "typed_spec_encoder_caft_v2",
+            "z_dim": z_dim,
+            "hidden": hidden,
+            "max_sigs": max_sigs,
+            "pair_feat_dim": feat_dim,
+        }
+        self.pair_fc1 = nn.Linear(feat_dim, hidden)
+        self.pair_ln = nn.LayerNorm(hidden, eps=1e-5)
+        self.sub_fc = nn.Linear(hidden, hidden)
+        self.sub_ln = nn.LayerNorm(hidden, eps=1e-5)
+        self.adapter_fc1 = nn.Linear(hidden, hidden)
+        self.adapter_fc2 = nn.Linear(hidden, hidden)
+        self.adapter_ln = nn.LayerNorm(hidden, eps=1e-5)
+        self.attn1 = TransformerBlock(hidden, 4, hidden * 2)
+        self.attn2 = TransformerBlock(hidden, 4, hidden * 2)
+        self.attn_pool = nn.Linear(hidden, 1)
+        self.sig_emb = nn.Embedding(max_sigs, hidden)
+        self.out_fc1 = nn.Linear(hidden * 4, hidden)
+        self.out_ln1 = nn.LayerNorm(hidden, eps=1e-5)
+        self.out_fc2 = nn.Linear(hidden, z_dim)
+        self.out_ln2 = nn.LayerNorm(z_dim, eps=1e-5)
+
+    def encode_with_parts(
+        self,
+        pair_feats: mx.array,
+        pair_mask: mx.array,
+        sig_id: mx.array,
+    ) -> tuple[mx.array, mx.array]:
+        h0 = self.pair_ln(gelu_tanh(self.pair_fc1(pair_feats)))
+        s_sub = self.sub_ln(gelu_tanh(self.sub_fc(h0)))
+        ad = self.adapter_fc2(gelu_tanh(self.adapter_fc1(s_sub)))
+        h = self.adapter_ln(s_sub + ad)
+
+        key_mask = (1.0 - pair_mask)[:, None, None, :] * -1e9
+        h = self.attn1(h, key_mask)
+        h = self.attn2(h, key_mask)
+
+        m = pair_mask[..., None]
+        mean_pool = (h * m).sum(axis=1) / mx.maximum(m.sum(axis=1), 1.0)
+        very_neg = mx.full(h.shape, -1e9, dtype=h.dtype)
+        max_pool = mx.where(m > 0.5, h, very_neg).max(axis=1)
+
+        gate_logits = self.attn_pool(h) + (1.0 - m) * -1e9
+        attn_w = mx.softmax(gate_logits, axis=1)
+        attn_pool = (h * attn_w).sum(axis=1)
+
+        s_emb = self.sig_emb(sig_id)
+        cat = mx.concatenate([attn_pool, mean_pool, max_pool, s_emb], axis=-1)
+        z = self.out_ln1(gelu_tanh(self.out_fc1(cat)))
+        return self.out_ln2(self.out_fc2(z)), s_sub[:, :MAX_TYPED_PREFIX_PARTS, :]
+
+    def __call__(
+        self,
+        pair_feats: mx.array,
+        pair_mask: mx.array,
+        sig_id: mx.array,
+    ) -> mx.array:
+        z_whole, _ = self.encode_with_parts(pair_feats, pair_mask, sig_id)
+        return z_whole
 
 
 class TypedProgramTransformerV2(nn.Module):
@@ -347,11 +463,101 @@ class TypedProgramTransformerV2(nn.Module):
         return self.lm_head(x[:, 1:, :])
 
 
-class JointTypedCompiler(nn.Module):
-    def __init__(self) -> None:
+class TypedProgramTransformerCaftV2(nn.Module):
+    """Multi-part CAFT causal Transformer for `typed_wasm` matching Rust `TypedLatentDecoder`."""
+
+    def __init__(
+        self,
+        z_dim: int = Z_DIM,
+        vocab_size: int = TYPED_VOCAB_SIZE,
+        max_seq_len: int = MAX_TYPED_SEQ_LEN,
+        max_part_tokens: int = MAX_TYPED_PREFIX_PARTS,
+        d_model: int = 192,
+        n_heads: int = 4,
+        n_layers: int = 4,
+        d_ff: int = 384,
+        max_sigs: int = MAX_TYPED_SIGS,
+    ) -> None:
         super().__init__()
-        self.encoder = TypedSpecEncoder()
-        self.decoder = TypedProgramTransformerV2()
+        self.max_part_tokens = max_part_tokens
+        self.cfg: dict[str, Any] = {
+            "arch": "typed_program_transformer_caft_v2",
+            "z_dim": z_dim,
+            "vocab_size": vocab_size,
+            "max_seq_len": max_seq_len,
+            "max_part_tokens": max_part_tokens,
+            "d_model": d_model,
+            "n_heads": n_heads,
+            "n_layers": n_layers,
+            "d_ff": d_ff,
+            "max_sigs": max_sigs,
+        }
+        self.z_proj = nn.Linear(z_dim, d_model)
+        self.part_proj = nn.Linear(z_dim, d_model)
+        self.part_ln = nn.LayerNorm(d_model, eps=1e-5)
+        self.sig_emb = nn.Embedding(max_sigs, d_model)
+        self.z_ln = nn.LayerNorm(d_model, eps=1e-5)
+        self.tok_emb = nn.Embedding(vocab_size, d_model)
+        self.pos_emb = nn.Embedding(max_seq_len + 1 + max_part_tokens, d_model)
+        self.blocks = [TransformerBlock(d_model, n_heads, d_ff) for _ in range(n_layers)]
+        self.ln_f = nn.LayerNorm(d_model, eps=1e-5)
+        self.lm_head = nn.Linear(d_model, vocab_size)
+
+    def forward_logits(
+        self,
+        z: mx.array,
+        sig_id: mx.array,
+        input_tokens: mx.array,
+        parts: mx.array | None = None,
+        part_mask: mx.array | None = None,
+    ) -> mx.array:
+        b = z.shape[0]
+        p_max = self.max_part_tokens
+        t_len = input_tokens.shape[1]
+        z_tok = (self.z_ln(self.z_proj(z) + self.sig_emb(sig_id)))[:, None, :] + self.pos_emb(
+            mx.array([0])
+        )[None, :, :]
+        if parts is None:
+            parts = mx.zeros((b, p_max, z.shape[1]), dtype=mx.float32)
+        if part_mask is None:
+            part_mask = mx.zeros((b, p_max), dtype=mx.float32)
+        p_tok = self.part_ln(self.part_proj(parts)) + self.pos_emb(mx.arange(1, 1 + p_max))[
+            None, :, :
+        ]
+        t_tok = self.tok_emb(input_tokens) + self.pos_emb(
+            mx.arange(1 + p_max, 1 + p_max + t_len)
+        )[None, :, :]
+        x = mx.concatenate([z_tok, p_tok, t_tok], axis=1)
+        total_len = 1 + p_max + t_len
+        causal = mx.triu(mx.full((total_len, total_len), -1e9, dtype=mx.float32), k=1)[
+            None, None, :, :
+        ]
+        key_valid = mx.concatenate(
+            [
+                mx.ones((b, 1), dtype=mx.float32),
+                part_mask,
+                mx.ones((b, t_len), dtype=mx.float32),
+            ],
+            axis=1,
+        )
+        key_pad = (1.0 - key_valid)[:, None, None, :] * -1e9
+        attn_mask = causal + key_pad
+        for blk in self.blocks:
+            x = blk(x, attn_mask)
+        x = self.ln_f(x)
+        return self.lm_head(x[:, 1 + p_max :, :])
+
+
+class JointTypedCompiler(nn.Module):
+    def __init__(self, arch: str = "v1") -> None:
+        super().__init__()
+        self.arch = arch
+        if arch == "caft_v2":
+            self.encoder: Any = TypedSpecEncoderCaftV2()
+            self.decoder: Any = TypedProgramTransformerCaftV2()
+        else:
+            self.encoder = TypedSpecEncoder()
+            self.decoder = TypedProgramTransformerV2()
 
 
 def _ir_body_to_typed_ids(instrs: list[dict[str, Any]], out: list[int]) -> bool:
@@ -435,9 +641,12 @@ def _load_datasets(
     val_dir: Path | None,
     suite_paths: list[Path],
     kernel_upweight: int = 10,
+    *,
+    use_v2_feats: bool = False,
 ) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, Any]]]:
     heldout_names, heldout_digests = _load_anti_leakage_sets(suite_paths)
     train_by_cat: dict[str, list[dict[str, Any]]] = {c: [] for c in CATEGORIES}
+    feat_fn = encode_typed_pairs_v2_np if use_v2_feats else encode_typed_pairs_np
 
     # 1. Real #![no_std] Rust -> Wasm kernels (non-heldout only)
     lk_path = root / "benchmarks" / "typed_kernels" / "lifted_kernels.json"
@@ -464,7 +673,7 @@ def _load_datasets(
                 continue
             has_mem = bool(k.get("has_memory"))
             has_loc = bool(mod["func"].get("locals")) or bool(k.get("has_locals"))
-            feats, mask = encode_typed_pairs_np(
+            feats, mask = feat_fn(
                 len(k["param_types"]),
                 str(k["result_type"]),
                 cases,
@@ -515,7 +724,7 @@ def _load_datasets(
                 locals_list = list(func.get("locals") or [])
                 has_mem = bool(r["has_memory"])
                 has_loc = bool(r["has_locals"]) or bool(locals_list)
-                feats, mask = encode_typed_pairs_np(
+                feats, mask = feat_fn(
                     int(r["num_params"]),
                     str(r["result_type"]),
                     cases,
@@ -555,7 +764,7 @@ def _load_datasets(
                     cases = r["cases"]
                     if (sid, _canonical_behavior_digest(sid, cases)) in heldout_digests:
                         continue
-                    feats, mask = encode_typed_pairs_np(
+                    feats, mask = feat_fn(
                         int(r["num_params"]),
                         str(r["result_type"]),
                         cases,
@@ -659,8 +868,17 @@ def _eval_token_accuracy(
     by_cat_tot: dict[str, int] = {c: 0 for c in CATEGORIES}
     for s in range(0, len(va_cats), 128):
         e = min(s + 128, len(va_cats))
-        z = joint.encoder(mx.array(va_f[s:e]), mx.array(va_m[s:e]), mx.array(va_s[s:e]))
-        lg = joint.decoder.forward_logits(z, mx.array(va_s[s:e]), mx.array(va_i[s:e]))
+        fb = mx.array(va_f[s:e])
+        mb = mx.array(va_m[s:e])
+        sb = mx.array(va_s[s:e])
+        ib = mx.array(va_i[s:e])
+        if joint.arch == "caft_v2":
+            z, parts = joint.encoder.encode_with_parts(fb, mb, sb)
+            p_mask = mb[:, :MAX_TYPED_PREFIX_PARTS]
+            lg = joint.decoder.forward_logits(z, sb, ib, parts=parts, part_mask=p_mask)
+        else:
+            z = joint.encoder(fb, mb, sb)
+            lg = joint.decoder.forward_logits(z, sb, ib)
         preds = mx.argmax(lg, axis=-1)
         mx.eval(preds)
         preds_np = np.asarray(preds.tolist(), dtype=np.int32)
@@ -829,12 +1047,33 @@ def _collect_rlvr_winners(
     return winners
 
 
+def load_typed_models(
+    enc_path: Path, dec_path: Path
+) -> tuple[TypedSpecEncoder | TypedSpecEncoderCaftV2, TypedProgramTransformerV2 | TypedProgramTransformerCaftV2]:
+    enc_w = mx.load(str(enc_path))
+    dec_w = mx.load(str(dec_path))
+    enc: TypedSpecEncoder | TypedSpecEncoderCaftV2 = (
+        TypedSpecEncoderCaftV2() if "sub_fc.weight" in enc_w else TypedSpecEncoder()
+    )
+    dec: TypedProgramTransformerV2 | TypedProgramTransformerCaftV2 = (
+        TypedProgramTransformerCaftV2() if "part_proj.weight" in dec_w else TypedProgramTransformerV2()
+    )
+    enc.load_weights([(k, v.astype(mx.float32)) for k, v in enc_w.items()])
+    dec.load_weights([(k, v.astype(mx.float32)) for k, v in dec_w.items()])
+    mx.eval(enc.parameters(), dec.parameters())
+    return enc, dec
+
+
 def emit_parity_fixture(
     root: Path,
-    enc: TypedSpecEncoder,
-    dec: TypedProgramTransformerV2,
+    enc: TypedSpecEncoder | TypedSpecEncoderCaftV2,
+    dec: TypedProgramTransformerV2 | TypedProgramTransformerCaftV2,
 ) -> Path:
     parity_path = root / "benchmarks" / "fixtures" / "typed_v2_parity.json"
+    is_caft = isinstance(enc, TypedSpecEncoderCaftV2) and isinstance(
+        dec, TypedProgramTransformerCaftV2
+    )
+    feat_fn = encode_typed_pairs_v2_np if isinstance(enc, TypedSpecEncoderCaftV2) else encode_typed_pairs_np
     prev_dev = mx.default_device()
     mx.set_default_device(mx.cpu)
     try:
@@ -931,34 +1170,58 @@ def emit_parity_fixture(
         for cat, sid in CAT_TO_SIG.items():
             cfg = cat_configs[cat]
             cases = sample_cases_by_cat[cat]
-            feats_np, mask_np = encode_typed_pairs_np(
+            feats_np, mask_np = feat_fn(
                 len(cfg["params"]),
                 cfg["result"],
                 cases,
                 has_memory=cfg["memory_pages"] is not None,
                 has_locals=bool(cfg["locals"]),
             )
-            z_vec = enc(
-                mx.array(feats_np[None, :, :]),
-                mx.array(mask_np[None, :]),
-                mx.array([sid], dtype=mx.int32),
-            )[0]
-            lg = dec.forward_logits(
-                z_vec[None, :],
-                mx.array([sid], dtype=mx.int32),
-                mx.full((1, 1), TYPED_BOS_ID, dtype=mx.int32),
-            )[0, 0]
-            mx.eval(z_vec, lg)
-            parity_cases.append(
-                {
-                    "category": cat,
-                    "sig_id": sid,
-                    "cfg": cfg,
-                    "io_cases": cases,
-                    "z": [round(float(v), 7) for v in z_vec.tolist()],
-                    "mlx_step0_logits": [round(float(v), 7) for v in lg.tolist()],
-                }
-            )
+            if is_caft:
+                z_all, parts_all = enc.encode_with_parts(
+                    mx.array(feats_np[None, :, :]),
+                    mx.array(mask_np[None, :]),
+                    mx.array([sid], dtype=mx.int32),
+                )
+                z_vec = z_all[0]
+                p_mask = mx.array(mask_np[None, :MAX_TYPED_PREFIX_PARTS])
+                lg = dec.forward_logits(
+                    z_vec[None, :],
+                    mx.array([sid], dtype=mx.int32),
+                    mx.full((1, 1), TYPED_BOS_ID, dtype=mx.int32),
+                    parts=parts_all,
+                    part_mask=p_mask,
+                )[0, 0]
+                mx.eval(z_vec, parts_all, lg)
+                n_act = min(len(cases), MAX_TYPED_PREFIX_PARTS)
+                parts_out = [
+                    [round(float(v), 7) for v in row]
+                    for row in parts_all[0, :n_act].tolist()
+                ]
+            else:
+                z_vec = enc(
+                    mx.array(feats_np[None, :, :]),
+                    mx.array(mask_np[None, :]),
+                    mx.array([sid], dtype=mx.int32),
+                )[0]
+                lg = dec.forward_logits(
+                    z_vec[None, :],
+                    mx.array([sid], dtype=mx.int32),
+                    mx.full((1, 1), TYPED_BOS_ID, dtype=mx.int32),
+                )[0, 0]
+                mx.eval(z_vec, lg)
+                parts_out = []
+            entry: dict[str, Any] = {
+                "category": cat,
+                "sig_id": sid,
+                "cfg": cfg,
+                "io_cases": cases,
+                "z": [round(float(v), 7) for v in z_vec.tolist()],
+                "mlx_step0_logits": [round(float(v), 7) for v in lg.tolist()],
+            }
+            if parts_out:
+                entry["parts"] = parts_out
+            parity_cases.append(entry)
     finally:
         mx.set_default_device(prev_dev)
 
@@ -1019,6 +1282,7 @@ def main() -> None:
     parser.add_argument("--kl-beta", type=float, default=0.05)
     parser.add_argument("--workers", type=int, default=6)
     parser.add_argument("--binary", type=Path, default=ROOT / "target" / "release" / "manifold")
+    parser.add_argument("--arch", choices=["v1", "caft_v2"], default="caft_v2")
     parser.add_argument("--sft-dir", type=Path, default=Path("/tmp/vc-typed-sft"))
     parser.add_argument("--candidate-dir", type=Path, default=Path("/tmp/vc-typed-cand"))
     parser.add_argument("--emit-parity-only", action="store_true")
@@ -1026,26 +1290,26 @@ def main() -> None:
 
     root = repo_root()
     if args.emit_parity_only:
-        enc = TypedSpecEncoder()
-        dec = TypedProgramTransformerV2()
-        enc_w = mx.load(str(root / "models" / "typed_spec_encoder_v1.safetensors"))
-        dec_w = mx.load(str(root / "models" / "typed_decoder_v2.safetensors"))
-        enc.load_weights([(k, v.astype(mx.float32)) for k, v in enc_w.items()])
-        dec.load_weights([(k, v.astype(mx.float32)) for k, v in dec_w.items()])
-        mx.eval(enc.parameters(), dec.parameters())
+        enc, dec = load_typed_models(
+            root / "models" / "typed_spec_encoder_v1.safetensors",
+            root / "models" / "typed_decoder_v2.safetensors",
+        )
         pp = emit_parity_fixture(root, enc, dec)
         mp = update_model_manifest(root)
         print(f"Updated parity fixture -> {pp} and manifest -> {mp}")
         return
 
     t0 = time.perf_counter()
+    use_caft = args.arch == "caft_v2"
     suite_paths = [p for p in [args.suite, *args.extra_suite] if p is not None]
-    train_by_cat, val_rows = _load_datasets(root, args.corpus_dir, args.val_dir, suite_paths)
+    train_by_cat, val_rows = _load_datasets(
+        root, args.corpus_dir, args.val_dir, suite_paths, use_v2_feats=use_caft
+    )
     va_f, va_m, va_s, va_i, va_t, _ = _pack_rows(val_rows)
     va_cats = [str(r["category"]) for r in val_rows]
 
     mx.random.seed(42)
-    joint = JointTypedCompiler()
+    joint = JointTypedCompiler(arch=args.arch)
     mx.eval(joint.parameters())
 
     steps_per_ep = max(1, (args.per_cat_epoch * len(CATEGORIES)) // args.batch_size)
@@ -1062,8 +1326,13 @@ def main() -> None:
         ib: mx.array,
         tb: mx.array,
     ) -> mx.array:
-        z = m.encoder(fb, mb, sb)
-        logits = m.decoder.forward_logits(z, sb, ib)
+        if m.arch == "caft_v2":
+            z, parts = m.encoder.encode_with_parts(fb, mb, sb)
+            p_mask = mb[:, :MAX_TYPED_PREFIX_PARTS]
+            logits = m.decoder.forward_logits(z, sb, ib, parts=parts, part_mask=p_mask)
+        else:
+            z = m.encoder(fb, mb, sb)
+            logits = m.decoder.forward_logits(z, sb, ib)
         log_probs = logits - mx.logsumexp(logits, axis=-1, keepdims=True)
         target_lp = mx.take_along_axis(log_probs, tb[..., None], axis=-1).squeeze(-1)
         nll = -target_lp
@@ -1148,7 +1417,7 @@ def main() -> None:
             args.workers,
         )
         if len(rlvr_winners) >= 20:
-            ref_compiler = JointTypedCompiler()
+            ref_compiler = JointTypedCompiler(arch=args.arch)
             ref_compiler.encoder.load_weights(_snapshot_weights(joint.encoder))
             ref_compiler.decoder.load_weights(_snapshot_weights(joint.decoder))
             mx.eval(ref_compiler.parameters())
@@ -1167,16 +1436,29 @@ def main() -> None:
                 tb: mx.array,
                 wb: mx.array,
             ) -> mx.array:
-                z = m.encoder(fb, mb, sb)
-                logits = m.decoder.forward_logits(z, sb, ib)
+                if m.arch == "caft_v2":
+                    z, parts = m.encoder.encode_with_parts(fb, mb, sb)
+                    p_mask = mb[:, :MAX_TYPED_PREFIX_PARTS]
+                    logits = m.decoder.forward_logits(z, sb, ib, parts=parts, part_mask=p_mask)
+                else:
+                    z = m.encoder(fb, mb, sb)
+                    logits = m.decoder.forward_logits(z, sb, ib)
                 log_p_new = logits - mx.logsumexp(logits, axis=-1, keepdims=True)
                 target_lp = mx.take_along_axis(log_p_new, tb[..., None], axis=-1).squeeze(-1)
                 mask = (tb != TYPED_PAD_ID).astype(mx.float32)
                 nll = -target_lp * wb[:, None]
                 ce = mx.sum(nll * mask) / mx.maximum(mx.sum(mask), 1.0)
 
-                z_ref = mx.stop_gradient(ref_compiler.encoder(fb, mb, sb))
-                ref_logits = mx.stop_gradient(ref_compiler.decoder.forward_logits(z_ref, sb, ib))
+                if ref_compiler.arch == "caft_v2":
+                    zr, pr = ref_compiler.encoder.encode_with_parts(fb, mb, sb)
+                    ref_logits = mx.stop_gradient(
+                        ref_compiler.decoder.forward_logits(
+                            zr, sb, ib, parts=pr, part_mask=mb[:, :MAX_TYPED_PREFIX_PARTS]
+                        )
+                    )
+                else:
+                    z_ref = mx.stop_gradient(ref_compiler.encoder(fb, mb, sb))
+                    ref_logits = mx.stop_gradient(ref_compiler.decoder.forward_logits(z_ref, sb, ib))
                 log_p_ref = ref_logits - mx.logsumexp(ref_logits, axis=-1, keepdims=True)
                 p_ref = mx.exp(log_p_ref)
                 kl_tok = mx.sum(p_ref * (log_p_ref - log_p_new), axis=-1)

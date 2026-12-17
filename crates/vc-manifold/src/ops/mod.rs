@@ -15,7 +15,7 @@ use std::sync::OnceLock;
 
 use serde_json::Value;
 use vc_bridge::{
-    SafetensorsLatentDecoder, SafetensorsLatentFlow, SafetensorsSpecEncoder,
+    PromptLatentBridge, SafetensorsLatentDecoder, SafetensorsLatentFlow, SafetensorsSpecEncoder,
     SafetensorsValueExpert, TypedLatentDecoder, TypedSpecEncoder,
 };
 use vc_link::{index_builtin_packs, LatentSymbolTable};
@@ -69,12 +69,14 @@ pub struct ManifoldEngine {
     value_path: Option<PathBuf>,
     typed_weights_path: Option<PathBuf>,
     typed_encoder_path: Option<PathBuf>,
+    nl_bridge_path: Option<PathBuf>,
     decoder_cache: OnceLock<std::result::Result<SafetensorsLatentDecoder, OpError>>,
     encoder_cache: OnceLock<Option<SafetensorsSpecEncoder>>,
     flow_cache: OnceLock<Option<SafetensorsLatentFlow>>,
     value_cache: OnceLock<Option<SafetensorsValueExpert>>,
     typed_decoder_cache: OnceLock<std::result::Result<TypedLatentDecoder, OpError>>,
     typed_encoder_cache: OnceLock<Option<TypedSpecEncoder>>,
+    nl_bridge_cache: OnceLock<Option<PromptLatentBridge>>,
     builtin_table_cache: OnceLock<LatentSymbolTable>,
 }
 
@@ -109,6 +111,11 @@ impl ManifoldEngine {
             "MANIFOLD_TYPED_ENCODER",
             "models/typed_spec_encoder_v1.safetensors",
         );
+        let nl_bridge_path = resolve_model_file(
+            None,
+            "MANIFOLD_NL_BRIDGE",
+            "models/nl_latent_bridge_v1.safetensors",
+        );
         Self {
             weights_path,
             encoder_cache: OnceLock::new(),
@@ -117,10 +124,12 @@ impl ManifoldEngine {
             value_path,
             typed_weights_path,
             typed_encoder_path,
+            nl_bridge_path,
             flow_cache: OnceLock::new(),
             value_cache: OnceLock::new(),
             typed_decoder_cache: OnceLock::new(),
             typed_encoder_cache: OnceLock::new(),
+            nl_bridge_cache: OnceLock::new(),
             encoder_path,
             builtin_table_cache: OnceLock::new(),
         }
@@ -226,6 +235,16 @@ impl ManifoldEngine {
                 self.typed_encoder_path
                     .as_ref()
                     .and_then(|p| TypedSpecEncoder::from_file(p).ok())
+            })
+            .as_ref()
+    }
+
+    pub(crate) fn load_nl_bridge(&self) -> Option<&PromptLatentBridge> {
+        self.nl_bridge_cache
+            .get_or_init(|| {
+                self.nl_bridge_path
+                    .as_ref()
+                    .and_then(|p| PromptLatentBridge::from_file(p).ok())
             })
             .as_ref()
     }

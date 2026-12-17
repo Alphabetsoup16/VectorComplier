@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "source": "benchmarks/typed_kernels/kernels.rs",
-  "count": 105,
+  "count": 107,
   "kernels": [
     {
       "name": "clear_lowest_set_bit",
@@ -6372,6 +6372,202 @@
             },
             {
               "op": "i32_shr_u"
+            },
+            {
+              "op": "return"
+            }
+          ],
+          "locals": [],
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          }
+        },
+        "program_ir_version": 2
+      }
+    },
+    {
+      "name": "sign_extend_8",
+      "category": "i32_core",
+      "param_types": [
+        "i32"
+      ],
+      "result_type": "i32",
+      "has_memory": false,
+      "has_locals": false,
+      "orig_instrs": 6,
+      "opt_instrs": 6,
+      "cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -13
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": -13
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 16
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 16
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 4
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 2000000000
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": -5
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 8
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 8
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -42
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": -42
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 42
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 42
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 137
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": -119
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 2
+          }
+        }
+      ],
+      "module": {
+        "export_name": "sign_extend_8",
+        "func": {
+          "body": [
+            {
+              "index": 0,
+              "op": "local_get"
+            },
+            {
+              "op": "i32_const",
+              "value": 24
+            },
+            {
+              "op": "i32_shl"
+            },
+            {
+              "op": "i32_const",
+              "value": 24
+            },
+            {
+              "op": "i32_shr_s"
             },
             {
               "op": "return"
@@ -16401,6 +16597,333 @@
             ],
             "results": [
               "f32"
+            ]
+          }
+        },
+        "program_ir_version": 2
+      }
+    },
+    {
+      "name": "f32_trunc_to_i32",
+      "category": "typed_f32",
+      "param_types": [
+        "f32"
+      ],
+      "result_type": "i32",
+      "has_memory": false,
+      "has_locals": true,
+      "orig_instrs": 36,
+      "opt_instrs": 36,
+      "cases": [
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": -3.5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": -3
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 6.0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 6
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 1.0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 0.0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 10.0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 10
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": -0.25
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 0.5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 1.5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": -4.0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": -4
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 3.5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 3
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 8.0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 8
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 0.25
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        }
+      ],
+      "module": {
+        "export_name": "f32_trunc_to_i32",
+        "func": {
+          "body": [
+            {
+              "op": "f32_const",
+              "value": -1000.0
+            },
+            {
+              "index": 1,
+              "op": "local_set"
+            },
+            {
+              "body": [
+                {
+                  "index": 0,
+                  "op": "local_get"
+                },
+                {
+                  "op": "f32_const",
+                  "value": -1000.0
+                },
+                {
+                  "op": "f32_lt"
+                },
+                {
+                  "depth": 0,
+                  "op": "br_if"
+                },
+                {
+                  "index": 0,
+                  "op": "local_get"
+                },
+                {
+                  "index": 1,
+                  "op": "local_set"
+                },
+                {
+                  "index": 0,
+                  "op": "local_get"
+                },
+                {
+                  "op": "f32_const",
+                  "value": 1000.0
+                },
+                {
+                  "op": "f32_gt"
+                },
+                {
+                  "op": "i32_eqz"
+                },
+                {
+                  "depth": 0,
+                  "op": "br_if"
+                },
+                {
+                  "op": "f32_const",
+                  "value": 1000.0
+                },
+                {
+                  "index": 1,
+                  "op": "local_set"
+                }
+              ],
+              "op": "block"
+            },
+            {
+              "index": 1,
+              "op": "local_get"
+            },
+            {
+              "index": 2,
+              "op": "local_set"
+            },
+            {
+              "index": 2,
+              "op": "local_get"
+            },
+            {
+              "op": "f32_const",
+              "value": 2147483648.0
+            },
+            {
+              "op": "f32_lt"
+            },
+            {
+              "else_body": [
+                {
+                  "index": 2,
+                  "op": "local_get"
+                },
+                {
+                  "op": "f32_const",
+                  "value": 0.0
+                },
+                {
+                  "op": "f32_gt"
+                },
+                {
+                  "else_body": [
+                    {
+                      "op": "i32_const",
+                      "value": 0
+                    }
+                  ],
+                  "op": "if_else",
+                  "result": "i32",
+                  "then_body": [
+                    {
+                      "op": "i32_const",
+                      "value": 2147483647
+                    }
+                  ]
+                }
+              ],
+              "op": "if_else",
+              "result": "i32",
+              "then_body": [
+                {
+                  "index": 2,
+                  "op": "local_get"
+                },
+                {
+                  "op": "f32_const",
+                  "value": -2147483648.0
+                },
+                {
+                  "op": "f32_gt"
+                },
+                {
+                  "else_body": [
+                    {
+                      "op": "i32_const",
+                      "value": -2147483648
+                    }
+                  ],
+                  "op": "if_else",
+                  "result": "i32",
+                  "then_body": [
+                    {
+                      "index": 2,
+                      "op": "local_get"
+                    },
+                    {
+                      "op": "i32_trunc_f32_s"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "op": "return"
+            }
+          ],
+          "locals": [
+            "f32",
+            "f32"
+          ],
+          "sig": {
+            "params": [
+              "f32"
+            ],
+            "results": [
+              "i32"
             ]
           }
         },

@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, cast
 
 DEFAULT_RELEASE_BASE_URL = "https://github.com/Alphabetsoup16/VectorComplier/releases"
-SDK_VERSION = "1.2.0"
+SDK_VERSION = "1.3.0"
 
 
 class ManifoldError(RuntimeError):
@@ -164,6 +164,7 @@ class ManifoldClient:
         encoder: str | Path | None = None,
         typed_weights: str | Path | None = None,
         typed_encoder: str | Path | None = None,
+        nl_bridge: str | Path | None = None,
         cwd: str | Path | None = None,
     ) -> None:
         cmd = [*find_manifold_binary(binary)]
@@ -178,6 +179,8 @@ class ManifoldClient:
             env["MANIFOLD_TYPED_WEIGHTS"] = str(typed_weights)
         if typed_encoder is not None:
             env["MANIFOLD_TYPED_ENCODER"] = str(typed_encoder)
+        if nl_bridge is not None:
+            env["MANIFOLD_NL_BRIDGE"] = str(nl_bridge)
         self._proc = subprocess.Popen(
             cmd,
             cwd=str(cwd) if cwd is not None else None,
@@ -307,6 +310,9 @@ class ManifoldClient:
         compact: bool = False,
         init_z: list[float] | None = None,
         sigma: float | None = None,
+        prompt: str | None = None,
+        hidden_state: list[float] | None = None,
+        adapter_weights: str | Path | None = None,
         **extra: Any,
     ) -> dict[str, Any]:
         args: dict[str, Any] = {
@@ -352,6 +358,12 @@ class ManifoldClient:
             args["init_z"] = init_z
         if sigma is not None:
             args["sigma"] = sigma
+        if prompt is not None:
+            args["prompt"] = prompt
+        if hidden_state is not None:
+            args["hidden_state"] = hidden_state
+        if adapter_weights is not None:
+            args["adapter_weights"] = str(adapter_weights)
         return self.call_tool("manifold_synth", args)
 
     def verify(

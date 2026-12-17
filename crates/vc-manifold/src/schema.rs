@@ -178,6 +178,19 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                         "maximum": 2.5,
                         "default": 0.75,
                         "description": "Initial Gaussian exploration scale when refining around `init_z` or encoder output."
+                    },
+                    "prompt": {
+                        "type": "string",
+                        "description": "Optional natural-language intent prompt projected through `nl_latent_bridge_v1` for 0-shot synthesis or ambiguous-I/O disambiguation."
+                    },
+                    "hidden_state": {
+                        "type": "array",
+                        "items": { "type": "number" },
+                        "description": "Optional continuous LLM residual-stream vector projected through `llm_latent_adapter_v1` (via `adapter_weights`)."
+                    },
+                    "adapter_weights": {
+                        "type": "string",
+                        "description": "Optional Safetensors path for `llm_latent_adapter_v1` or `nl_latent_bridge_v1` override."
                     }
                 }
             }),

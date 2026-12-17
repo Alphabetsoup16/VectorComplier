@@ -9,6 +9,7 @@
 mod decoder;
 pub mod encoder;
 pub mod flow;
+pub mod latent_adapter;
 pub mod prng;
 pub mod safetensors;
 pub mod transformer;
@@ -19,6 +20,9 @@ pub mod value;
 pub use decoder::{GoldenLatentDecoder, LatentDecoder, StubLatentDecoder, EMBEDDING_DIM};
 pub use encoder::{SafetensorsSpecEncoder, SpecEncodingWithParts};
 pub use flow::{FlowConfig, SafetensorsLatentFlow};
+pub use latent_adapter::{
+    LatentProjector, ProjectedLatent, PromptLatentBridge, ADAPTER_ARCH, BRIDGE_ARCH, NL_VOCAB_SIZE,
+};
 pub use prng::SplitMix64;
 pub use safetensors::SafeTensors;
 pub use transformer::{SafetensorsLatentDecoder, TransformerConfig};
@@ -27,8 +31,9 @@ pub use typed_decoder::{
     TYPED_VOCAB_NAMES, TYPED_VOCAB_SIZE,
 };
 pub use typed_encoder::{
-    encode_typed_pairs, typed_sig_id, TypedIoCase, TypedScalar, TypedSpecEncoder, MAX_TYPED_PAIRS,
-    MAX_TYPED_SIGS, TYPED_PAIR_FEAT_DIM,
+    encode_typed_pairs, encode_typed_pairs_v2, typed_sig_id, TypedIoCase, TypedScalar,
+    TypedSpecEncoder, MAX_TYPED_PAIRS, MAX_TYPED_PREFIX_PARTS, MAX_TYPED_SIGS, TYPED_PAIR_FEAT_DIM,
+    TYPED_PAIR_FEAT_DIM_V2,
 };
 pub use value::{
     PartGroundingReport, SafetensorsValueExpert, ValueExpertConfig, VALUE_BINS, VALUE_BIN_WEIGHTS,

@@ -1,0 +1,331 @@
+{
+  "schema_version": 1,
+  "name": "AgentBench_v5",
+  "tasks": [
+    {
+      "id": "v5_01_widen_i64_sum",
+      "category": "typed_i64",
+      "instruction": "Synthesize a typed WebAssembly function `(x: i32, y: i32) -> i64` that sign-extends both inputs and returns their exact 64-bit sum without 32-bit overflow. Use `manifold_synth` with `typed_cases`, `param_types: [\"i32\", \"i32\"]`, and `result_type: \"i64\"`.",
+      "public_cases": [
+        {"args": [{"type": "i32", "value": 10}, {"type": "i32", "value": 25}], "expect": {"type": "i64", "value": 35}},
+        {"args": [{"type": "i32", "value": 2000000000}, {"type": "i32", "value": 2000000000}], "expect": {"type": "i64", "value": 4000000000}},
+        {"args": [{"type": "i32", "value": -2000000000}, {"type": "i32", "value": -5}], "expect": {"type": "i64", "value": -2000000005}},
+        {"args": [{"type": "i32", "value": 0}, {"type": "i32", "value": -42}], "expect": {"type": "i64", "value": -42}}
+      ],
+      "hidden_cases": [
+        {"args": [{"type": "i32", "value": 2147483647}, {"type": "i32", "value": 2147483647}], "expect": {"type": "i64", "value": 4294967294}},
+        {"args": [{"type": "i32", "value": -2147483648}, {"type": "i32", "value": -1}], "expect": {"type": "i64", "value": -2147483649}},
+        {"args": [{"type": "i32", "value": -123456}, {"type": "i32", "value": 123456}], "expect": {"type": "i64", "value": 0}}
+      ],
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": {"params": ["i32", "i32"], "results": ["i64"]},
+          "locals": [],
+          "body": [
+            {"op": "local_get", "index": 0},
+            {"op": "i64_extend_i32_s"},
+            {"op": "local_get", "index": 1},
+            {"op": "i64_extend_i32_s"},
+            {"op": "i64_add"},
+            {"op": "return"}
+          ]
+        }
+      }
+    },
+    {
+      "id": "v5_02_f32_affine_const",
+      "category": "typed_f32",
+      "instruction": "Synthesize an IEEE `f32 -> f32` affine Wasm kernel matching: x=0.0->1.25, x=1.0->1.6, x=2.0->1.95, x=-2.0->0.55 using `manifold_synth`.",
+      "public_cases": [
+        {"args": [{"type": "f32", "value": 0.0}], "expect": {"type": "f32", "value": 1.25}},
+        {"args": [{"type": "f32", "value": 1.0}], "expect": {"type": "f32", "value": 1.6}},
+        {"args": [{"type": "f32", "value": 2.0}], "expect": {"type": "f32", "value": 1.95}},
+        {"args": [{"type": "f32", "value": -2.0}], "expect": {"type": "f32", "value": 0.55}}
+      ],
+      "hidden_cases": [
+        {"args": [{"type": "f32", "value": 4.0}], "expect": {"type": "f32", "value": 2.65}},
+        {"args": [{"type": "f32", "value": -4.0}], "expect": {"type": "f32", "value": -0.15}},
+        {"args": [{"type": "f32", "value": 8.0}], "expect": {"type": "f32", "value": 4.05}}
+      ]
+    },
+    {
+      "id": "v5_03_memory_pair_sum",
+      "category": "memory_i32",
+      "instruction": "Synthesize a linear-memory `i32 -> i32` Wasm kernel (`memory_pages: 1`) that loads two adjacent 32-bit words at `[addr + 0]` and `[addr + 4]` and returns their sum. Use `manifold_synth`.",
+      "memory_pages": 1,
+      "public_cases": [
+        {"args": [{"type": "i32", "value": 0}], "expect": {"type": "i32", "value": 10}, "memory_hex": "03000000070000000b0000000f000000"},
+        {"args": [{"type": "i32", "value": 4}], "expect": {"type": "i32", "value": 18}, "memory_hex": "03000000070000000b0000000f000000"},
+        {"args": [{"type": "i32", "value": 8}], "expect": {"type": "i32", "value": 26}, "memory_hex": "03000000070000000b0000000f000000"},
+        {"args": [{"type": "i32", "value": 0}], "expect": {"type": "i32", "value": -10}, "memory_hex": "fbfffffffbffffff0100000002000000"}
+      ],
+      "hidden_cases": [
+        {"args": [{"type": "i32", "value": 4}], "expect": {"type": "i32", "value": -3}, "memory_hex": "01000000f8ffffff0500000000000000"},
+        {"args": [{"type": "i32", "value": 0}], "expect": {"type": "i32", "value": 100}, "memory_hex": "280000003c0000000000000000000000"}
+      ],
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "memory_pages": 1,
+        "func": {
+          "sig": {"params": ["i32"], "results": ["i32"]},
+          "locals": [],
+          "body": [
+            {"op": "local_get", "index": 0},
+            {"op": "i32_load", "offset": 0},
+            {"op": "local_get", "index": 0},
+            {"op": "i32_load", "offset": 4},
+            {"op": "i32_add"},
+            {"op": "return"}
+          ]
+        }
+      }
+    },
+    {
+      "id": "v5_04_repair_typed_widen",
+      "category": "typed_repair",
+      "instruction": "Repair this buggy `(i32, i32) -> i64` candidate IR (which accidentally uses `i64_add` instead of `i64_sub`) using `manifold_synth` (`candidate_ir`, `ref_ir`, `solver: \"z3\"`) so it passes all cases and proves formal equivalence.",
+      "buggy_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": {"params": ["i32", "i32"], "results": ["i64"]},
+          "locals": [],
+          "body": [
+            {"op": "local_get", "index": 0},
+            {"op": "i64_extend_i32_s"},
+            {"op": "local_get", "index": 1},
+            {"op": "i64_extend_i32_s"},
+            {"op": "i64_add"},
+            {"op": "return"}
+          ]
+        }
+      },
+      "public_cases": [
+        {"args": [{"type": "i32", "value": 10}, {"type": "i32", "value": 3}], "expect": {"type": "i64", "value": 7}},
+        {"args": [{"type": "i32", "value": -5}, {"type": "i32", "value": 4}], "expect": {"type": "i64", "value": -9}},
+        {"args": [{"type": "i32", "value": 0}, {"type": "i32", "value": 0}], "expect": {"type": "i64", "value": 0}}
+      ],
+      "hidden_cases": [
+        {"args": [{"type": "i32", "value": 2000000000}, {"type": "i32", "value": -2000000000}], "expect": {"type": "i64", "value": 4000000000}},
+        {"args": [{"type": "i32", "value": -2000000000}, {"type": "i32", "value": 2000000000}], "expect": {"type": "i64", "value": -4000000000}}
+      ],
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": {"params": ["i32", "i32"], "results": ["i64"]},
+          "locals": [],
+          "body": [
+            {"op": "local_get", "index": 0},
+            {"op": "i64_extend_i32_s"},
+            {"op": "local_get", "index": 1},
+            {"op": "i64_extend_i32_s"},
+            {"op": "i64_sub"},
+            {"op": "return"}
+          ]
+        }
+      }
+    },
+    {
+      "id": "v5_05_mixed_typed_dag",
+      "category": "typed_dag",
+      "instruction": "Compose and formally verify the 2-stage mixed `(i32, i32) -> i64 -> f32` DAG `dag` specification using `manifold_link` (`action: \"compose\"`, `solver: \"z3\"`). Stage 0 computes `(i64)x - (i64)y`; Stage 1 computes `0.5 * z + 1.25`; root converts Stage 0 result via `i32_wrap_i64`, `f32_convert_i32_s`, then calls Stage 1.",
+      "dag": {
+        "export_name": "run",
+        "stages": [
+          {
+            "name": "s0_widen_diff",
+            "params": ["i32", "i32"],
+            "result": "i64",
+            "ir": {
+              "program_ir_version": 2,
+              "export_name": "run",
+              "func": {
+                "sig": {"params": ["i32", "i32"], "results": ["i64"]},
+                "locals": [],
+                "body": [
+                  {"op": "local_get", "index": 0},
+                  {"op": "i64_extend_i32_s"},
+                  {"op": "local_get", "index": 1},
+                  {"op": "i64_extend_i32_s"},
+                  {"op": "i64_sub"},
+                  {"op": "return"}
+                ]
+              }
+            },
+            "ref_ir": {
+              "program_ir_version": 2,
+              "export_name": "run",
+              "func": {
+                "sig": {"params": ["i32", "i32"], "results": ["i64"]},
+                "locals": [],
+                "body": [
+                  {"op": "local_get", "index": 0},
+                  {"op": "i64_extend_i32_s"},
+                  {"op": "local_get", "index": 1},
+                  {"op": "i64_extend_i32_s"},
+                  {"op": "i64_sub"},
+                  {"op": "return"}
+                ]
+              }
+            },
+            "depends_on": [],
+            "effect": "pure"
+          },
+          {
+            "name": "s1_f32_affine",
+            "params": ["f32"],
+            "result": "f32",
+            "ir": {
+              "program_ir_version": 2,
+              "export_name": "run",
+              "func": {
+                "sig": {"params": ["f32"], "results": ["f32"]},
+                "locals": [],
+                "body": [
+                  {"op": "local_get", "index": 0},
+                  {"op": "f32_const", "value": 0.5},
+                  {"op": "f32_mul"},
+                  {"op": "f32_const", "value": 1.25},
+                  {"op": "f32_add"},
+                  {"op": "return"}
+                ]
+              }
+            },
+            "ref_ir": {
+              "program_ir_version": 2,
+              "export_name": "run",
+              "func": {
+                "sig": {"params": ["f32"], "results": ["f32"]},
+                "locals": [],
+                "body": [
+                  {"op": "local_get", "index": 0},
+                  {"op": "f32_const", "value": 0.5},
+                  {"op": "f32_mul"},
+                  {"op": "f32_const", "value": 1.25},
+                  {"op": "f32_add"},
+                  {"op": "return"}
+                ]
+              }
+            },
+            "depends_on": ["s0_widen_diff"],
+            "effect": "pure"
+          }
+        ],
+        "root_params": ["i32", "i32"],
+        "root_result": "f32",
+        "root_body": [
+          {"op": "local_get", "index": 0},
+          {"op": "local_get", "index": 1},
+          {"op": "call_local", "index": 0},
+          {"op": "i32_wrap_i64"},
+          {"op": "f32_convert_i32_s"},
+          {"op": "call_local", "index": 1},
+          {"op": "return"}
+        ],
+        "end_to_end_typed_cases": [
+          {"args": [{"type": "i32", "value": 10}, {"type": "i32", "value": 4}], "expect": {"type": "f32", "value": 4.25}},
+          {"args": [{"type": "i32", "value": -3}, {"type": "i32", "value": 5}], "expect": {"type": "f32", "value": -2.75}}
+        ]
+      },
+      "hidden_cases": [
+        {"args": [{"type": "i32", "value": 20}, {"type": "i32", "value": 10}], "expect": {"type": "f32", "value": 6.25}},
+        {"args": [{"type": "i32", "value": 5}, {"type": "i32", "value": 5}], "expect": {"type": "f32", "value": 1.25}}
+      ]
+    },
+    {
+      "id": "v5_06_superopt_prove",
+      "category": "superopt",
+      "instruction": "Superoptimize and formally Z3-prove equivalence of this redundant bitwise `i32` IR via `manifold_superopt` (`prove: true`, `solver: \"z3\"`).",
+      "bloated_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": {"params": ["i32", "i32"], "results": ["i32"]},
+          "locals": [],
+          "body": [
+            {"op": "local_get", "index": 0},
+            {"op": "i32_const", "value": 0},
+            {"op": "i32_add"},
+            {"op": "i32_const", "value": -1},
+            {"op": "i32_and"},
+            {"op": "local_get", "index": 1},
+            {"op": "i32_const", "value": 0},
+            {"op": "i32_xor"},
+            {"op": "i32_add"},
+            {"op": "return"}
+          ]
+        }
+      },
+      "hidden_cases": [
+        {"args": [{"type": "i32", "value": 17}, {"type": "i32", "value": 25}], "expect": {"type": "i32", "value": 42}},
+        {"args": [{"type": "i32", "value": -100}, {"type": "i32", "value": 100}], "expect": {"type": "i32", "value": 0}}
+      ]
+    },
+    {
+      "id": "v5_07_nl_disambig_square",
+      "category": "nl_hybrid",
+      "instruction": "Synthesize an `i32 -> i32` function matching BOTH the ambiguous public cases (0->0, 2->4) AND the natural-language intent `prompt`: \"Compute the square x * x of signed 32-bit integer x.\" Pass BOTH `typed_cases` and `prompt` to `manifold_synth`.",
+      "prompt_spec": "Compute the square x * x of signed 32-bit integer x.",
+      "public_cases": [
+        {"args": [{"type": "i32", "value": 0}], "expect": {"type": "i32", "value": 0}},
+        {"args": [{"type": "i32", "value": 2}], "expect": {"type": "i32", "value": 4}}
+      ],
+      "hidden_cases": [
+        {"args": [{"type": "i32", "value": 3}], "expect": {"type": "i32", "value": 9}},
+        {"args": [{"type": "i32", "value": -2}], "expect": {"type": "i32", "value": 4}},
+        {"args": [{"type": "i32", "value": 5}], "expect": {"type": "i32", "value": 25}}
+      ],
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": {"params": ["i32"], "results": ["i32"]},
+          "locals": [],
+          "body": [
+            {"op": "local_get", "index": 0},
+            {"op": "local_get", "index": 0},
+            {"op": "i32_mul"},
+            {"op": "return"}
+          ]
+        }
+      }
+    },
+    {
+      "id": "v5_08_relu_select_prove",
+      "category": "i32_core",
+      "instruction": "Synthesize and formally Z3-prove ReLU (`x if x > 0 else 0`) for signed 32-bit integer `x` using `manifold_synth` (`solver: \"z3\"`, `ref_ir` or `typed_cases`).",
+      "public_cases": [
+        {"args": [{"type": "i32", "value": -5}], "expect": {"type": "i32", "value": 0}},
+        {"args": [{"type": "i32", "value": 0}], "expect": {"type": "i32", "value": 0}},
+        {"args": [{"type": "i32", "value": 1}], "expect": {"type": "i32", "value": 1}},
+        {"args": [{"type": "i32", "value": 42}], "expect": {"type": "i32", "value": 42}}
+      ],
+      "hidden_cases": [
+        {"args": [{"type": "i32", "value": -2147483648}], "expect": {"type": "i32", "value": 0}},
+        {"args": [{"type": "i32", "value": 2147483647}], "expect": {"type": "i32", "value": 2147483647}},
+        {"args": [{"type": "i32", "value": -1}], "expect": {"type": "i32", "value": 0}}
+      ],
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": {"params": ["i32"], "results": ["i32"]},
+          "locals": [],
+          "body": [
+            {"op": "local_get", "index": 0},
+            {"op": "i32_const", "value": 0},
+            {"op": "local_get", "index": 0},
+            {"op": "i32_const", "value": 0},
+            {"op": "i32_gt_s"},
+            {"op": "select"},
+            {"op": "return"}
+          ]
+        }
+      }
+    }
+  ]
+}

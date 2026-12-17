@@ -12,7 +12,7 @@ pub mod wit;
 
 pub use compose::{
     compose_verified_dag, localize_dag_stage_caft, topological_stage_order, ComposeOutcome,
-    DagComposeSpec, DagStageSpec, StageGrounding, StageReport,
+    DagComposeSpec, DagStageSpec, StageGrounding, StageReport, TypedComposeCase, TypedComposeVal,
 };
 pub use embed::{
     caft_attn_pool_similarity, compute_behavioral_embedding, compute_behavioral_part_embeddings,
@@ -423,6 +423,7 @@ interface filter {
                     result: vc_ir::ValType::I32,
                     io: None,
                     cases: None,
+                    typed_cases: None,
                     ir: Some(add1_good.clone()),
                     ref_ir: Some(add1_good.clone()),
                     depends_on: vec![],
@@ -434,6 +435,7 @@ interface filter {
                     result: vc_ir::ValType::I32,
                     io: None,
                     cases: None,
+                    typed_cases: None,
                     ir: Some(mul2_buggy.clone()),
                     ref_ir: Some(mul2_ref),
                     depends_on: vec!["s0_add1".into()],
@@ -445,6 +447,7 @@ interface filter {
                     result: vc_ir::ValType::I32,
                     io: None,
                     cases: None,
+                    typed_cases: None,
                     ir: Some(sub5_good.clone()),
                     ref_ir: Some(sub5_good.clone()),
                     depends_on: vec!["s1_mul2".into()],
@@ -455,6 +458,7 @@ interface filter {
             root_params: None,
             root_result: None,
             end_to_end_cases: vec![(vec![4], 5)],
+            end_to_end_typed_cases: vec![],
         };
         let stage_mods = vec![
             ("s0_add1".to_string(), add1_good),

@@ -1,0 +1,7912 @@
+{
+  "schema_version": 1,
+  "name": "PromptLatentBench_v1",
+  "zero_shot_count": 40,
+  "disambiguation_count": 10,
+  "zero_shot_tasks": [
+    {
+      "id": "nl_i32_add_9",
+      "kind": "zero_shot",
+      "category": "i32_core",
+      "sig_id": 0,
+      "param_types": [
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [],
+      "memory_pages": null,
+      "prompt": "Add 9 to signed 32-bit integer x using 8 + 1 arithmetic and return i32.",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_const",
+              "value": 8
+            },
+            {
+              "op": "i32_add"
+            },
+            {
+              "op": "i32_const",
+              "value": 1
+            },
+            {
+              "op": "i32_add"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "local_get_0",
+        "i32_const_8",
+        "i32_add",
+        "i32_const_1",
+        "i32_add",
+        "return"
+      ],
+      "behavior_digest": "5e0e1f63c9783d20a5c3b259841ebc03086d5f17ebc143997ec2f4b30c84f16d",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 9
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 14
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -10
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": -1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 100
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 109
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 8
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 42
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 51
+          }
+        }
+      ]
+    },
+    {
+      "id": "nl_i32_sub_2",
+      "kind": "zero_shot",
+      "category": "i32_core",
+      "sig_id": 0,
+      "param_types": [
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [],
+      "memory_pages": null,
+      "prompt": "Subtract 2 from 32-bit integer x and return x - 2.",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_const",
+              "value": 2
+            },
+            {
+              "op": "i32_sub"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "local_get_0",
+        "i32_const_2",
+        "i32_sub",
+        "return"
+      ],
+      "behavior_digest": "9e338710c212e8a1762524a1d8a89d5f8c3bf4c6459e97a926d3096ec8a786cb",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": -2
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 3
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -7
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": -9
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 100
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 98
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -10
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": -12
+          }
+        }
+      ]
+    },
+    {
+      "id": "nl_i32_mul_4",
+      "kind": "zero_shot",
+      "category": "i32_core",
+      "sig_id": 0,
+      "param_types": [
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [],
+      "memory_pages": null,
+      "prompt": "Multiply signed 32-bit integer x by 4 and return i32.",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_const",
+              "value": 4
+            },
+            {
+              "op": "i32_mul"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "local_get_0",
+        "i32_const_4",
+        "i32_mul",
+        "return"
+      ],
+      "behavior_digest": "cba70c479806d450f5a32ce72850a051aa542d297eb32e181f901a419fc61877",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 4
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -3
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": -12
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 28
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 12
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 48
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -8
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": -32
+          }
+        }
+      ]
+    },
+    {
+      "id": "nl_i32_sum_plus_1",
+      "kind": "zero_shot",
+      "category": "i32_core",
+      "sig_id": 0,
+      "param_types": [
+        "i32",
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [],
+      "memory_pages": null,
+      "prompt": "Compute the sum of two 32-bit integers x and y plus 1.",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i32",
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 1
+            },
+            {
+              "op": "i32_add"
+            },
+            {
+              "op": "i32_const",
+              "value": 1
+            },
+            {
+              "op": "i32_add"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "local_get_0",
+        "local_get_1",
+        "i32_add",
+        "i32_const_1",
+        "i32_add",
+        "return"
+      ],
+      "behavior_digest": "3dd82a40b674eb1f51edcbbf70f9e1825734395d93a31c7a7321b202e81724ce",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 3
+            },
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 8
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -2
+            },
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 4
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 10
+            },
+            {
+              "type": "i32",
+              "value": -3
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 8
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 7
+            },
+            {
+              "type": "i32",
+              "value": 8
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 16
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -5
+            },
+            {
+              "type": "i32",
+              "value": -6
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": -10
+          }
+        }
+      ]
+    },
+    {
+      "id": "nl_i32_diff",
+      "kind": "zero_shot",
+      "category": "i32_core",
+      "sig_id": 0,
+      "param_types": [
+        "i32",
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [],
+      "memory_pages": null,
+      "prompt": "Return the 32-bit signed difference x minus y.",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i32",
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 1
+            },
+            {
+              "op": "i32_sub"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "local_get_0",
+        "local_get_1",
+        "i32_sub",
+        "return"
+      ],
+      "behavior_digest": "81d237e617dc9327bc8736f78d667c7d499b750a8726b1d8d4be7099e8aebbfd",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 10
+            },
+            {
+              "type": "i32",
+              "value": 3
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 7
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": -5
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -4
+            },
+            {
+              "type": "i32",
+              "value": -4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 7
+            },
+            {
+              "type": "i32",
+              "value": -2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 9
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 100
+            },
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 99
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -8
+            },
+            {
+              "type": "i32",
+              "value": 3
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": -11
+          }
+        }
+      ]
+    },
+    {
+      "id": "nl_i32_mask_7",
+      "kind": "zero_shot",
+      "category": "i32_core",
+      "sig_id": 0,
+      "param_types": [
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [],
+      "memory_pages": null,
+      "prompt": "Compute bitwise AND of 32-bit integer x with mask 8 - 1.",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_const",
+              "value": 8
+            },
+            {
+              "op": "i32_const",
+              "value": 1
+            },
+            {
+              "op": "i32_sub"
+            },
+            {
+              "op": "i32_and"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "local_get_0",
+        "i32_const_8",
+        "i32_const_1",
+        "i32_sub",
+        "i32_and",
+        "return"
+      ],
+      "behavior_digest": "2854e9e7ce6cab716feb4215920cb5c39deb24b29066a1f683435c3fb1ca7552",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 7
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 15
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 7
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 255
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 7
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 13
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 5
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 7
+          }
+        }
+      ]
+    },
+    {
+      "id": "nl_i32_shl_2",
+      "kind": "zero_shot",
+      "category": "i32_core",
+      "sig_id": 0,
+      "param_types": [
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [],
+      "memory_pages": null,
+      "prompt": "Shift 32-bit integer x left by 2 bits.",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_const",
+              "value": 2
+            },
+            {
+              "op": "i32_shl"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "local_get_0",
+        "i32_const_2",
+        "i32_shl",
+        "return"
+      ],
+      "behavior_digest": "3f7acc465e4e7e485ff0a3274b0bf101e1eead51f66d30bbd963995715790b5a",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 4
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 3
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 12
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 20
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": -8
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 11
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 44
+          }
+        }
+      ]
+    },
+    {
+      "id": "nl_i32_relu",
+      "kind": "zero_shot",
+      "category": "i32_core",
+      "sig_id": 0,
+      "param_types": [
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [],
+      "memory_pages": null,
+      "prompt": "Compute ReLU(x): return x if x > 0 else 0 as i32.",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_const",
+              "value": 0
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_const",
+              "value": 0
+            },
+            {
+              "op": "i32_gt_s"
+            },
+            {
+              "op": "select"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "local_get_0",
+        "i32_const_0",
+        "local_get_0",
+        "i32_const_0",
+        "i32_gt_s",
+        "select",
+        "return"
+      ],
+      "behavior_digest": "a7654c640d1f20e11aa6dff9625c7e9ea815526228f544238e1a7ec752bd67ab",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 12
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 12
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -100
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 42
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 42
+          }
+        }
+      ]
+    },
+    {
+      "id": "nl_i64_widen_sum",
+      "kind": "zero_shot",
+      "category": "typed_i64",
+      "sig_id": 1,
+      "param_types": [
+        "i32",
+        "i32"
+      ],
+      "result_type": "i64",
+      "locals": [],
+      "memory_pages": null,
+      "prompt": "Sign-extend two i32 arguments to i64 and return their 64-bit sum.",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i32",
+              "i32"
+            ],
+            "results": [
+              "i64"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i64_extend_i32_s"
+            },
+            {
+              "op": "local_get",
+              "index": 1
+            },
+            {
+              "op": "i64_extend_i32_s"
+            },
+            {
+              "op": "i64_add"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "local_get_0",
+        "i64_extend_i32_s",
+        "local_get_1",
+        "i64_extend_i32_s",
+        "i64_add",
+        "return"
+      ],
+      "behavior_digest": "0e15fbfb1ac498e3f5348de0f131f0ada236e14b6aa164955c1a0b029651f49e",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            },
+            {
+              "type": "i32",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 3
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -5
+            },
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 2000000000
+            },
+            {
+              "type": "i32",
+              "value": 2000000000
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 4000000000
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -10
+            },
+            {
+              "type": "i32",
+              "value": -20
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": -30
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 42
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 42
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 123
+            },
+            {
+              "type": "i32",
+              "value": -23
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 100
+          }
+        }
+      ]
+    },
+    {
+      "id": "nl_i64_add_2",
+      "kind": "zero_shot",
+      "category": "typed_i64",
+      "sig_id": 1,
+      "param_types": [
+        "i64"
+      ],
+      "result_type": "i64",
+      "locals": [],
+      "memory_pages": null,
+      "prompt": "Add 2 (as 1 + 1) to a 64-bit signed integer x and return i64.",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i64"
+            ],
+            "results": [
+              "i64"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i64_const",
+              "value": 1
+            },
+            {
+              "op": "i64_const",
+              "value": 1
+            },
+            {
+              "op": "i64_add"
+            },
+            {
+              "op": "i64_add"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "local_get_0",
+        "i64_const_1",
+        "i64_const_1",
+        "i64_add",
+        "i64_add",
+        "return"
+      ],
+      "behavior_digest": "ade38f223866eea9d8fed875f4cb50fd3ca98a2fd4190b7ed3b2fb2874f013f8",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 2
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 10
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 12
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": -5
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": -3
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 10000000000
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 10000000002
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": -2
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 99
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 101
+          }
+        }
+      ]
+    },
+    {
+      "id": "nl_i64_sub",
+      "kind": "zero_shot",
+      "category": "typed_i64",
+      "sig_id": 1,
+      "param_types": [
+        "i64",
+        "i64"
+      ],
+      "result_type": "i64",
+      "locals": [],
+      "memory_pages": null,
+      "prompt": "Subtract 64-bit integer y from x and return i64.",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i64",
+              "i64"
+            ],
+            "results": [
+              "i64"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 1
+            },
+            {
+              "op": "i64_sub"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "local_get_0",
+        "local_get_1",
+        "i64_sub",
+        "return"
+      ],
+      "behavior_digest": "456941382625982eeb9c8454159dab81b59a87cc41520107c53a4e6a3f06a43e",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 10
+            },
+            {
+              "type": "i64",
+              "value": 3
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 7
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 0
+            },
+            {
+              "type": "i64",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": -7
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": -5
+            },
+            {
+              "type": "i64",
+              "value": -5
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 5000000000
+            },
+            {
+              "type": "i64",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 4999999999
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": -100
+            },
+            {
+              "type": "i64",
+              "value": 50
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": -150
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 42
+            },
+            {
+              "type": "i64",
+              "value": -8
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 50
+          }
+        }
+      ]
+    },
+    {
+      "id": "nl_i64_widen_diff",
+      "kind": "zero_shot",
+      "category": "typed_i64",
+      "sig_id": 1,
+      "param_types": [
+        "i32",
+        "i32"
+      ],
+      "result_type": "i64",
+      "locals": [],
+      "memory_pages": null,
+      "prompt": "Widen i32 arguments x and y to i64 and return x minus y without 32-bit overflow.",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i32",
+              "i32"
+            ],
+            "results": [
+              "i64"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i64_extend_i32_s"
+            },
+            {
+              "op": "local_get",
+              "index": 1
+            },
+            {
+              "op": "i64_extend_i32_s"
+            },
+            {
+              "op": "i64_sub"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "local_get_0",
+        "i64_extend_i32_s",
+        "local_get_1",
+        "i64_extend_i32_s",
+        "i64_sub",
+        "return"
+      ],
+      "behavior_digest": "89ababc976a48128371b7e91526aea28dd1306e0edb21329e2a5d71b041c791f",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 10
+            },
+            {
+              "type": "i32",
+              "value": 3
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 7
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 2000000000
+            },
+            {
+              "type": "i32",
+              "value": -2000000000
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 4000000000
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -2000000000
+            },
+            {
+              "type": "i32",
+              "value": 2000000000
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": -4000000000
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 5
+            },
+            {
+              "type": "i32",
+              "value": 9
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": -4
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -1
+            },
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": -2
+          }
+        }
+      ]
+    },
+    {
+      "id": "nl_i64_double",
+      "kind": "zero_shot",
+      "category": "typed_i64",
+      "sig_id": 1,
+      "param_types": [
+        "i64"
+      ],
+      "result_type": "i64",
+      "locals": [],
+      "memory_pages": null,
+      "prompt": "Double a 64-bit integer x by adding x + x in i64 arithmetic.",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i64"
+            ],
+            "results": [
+              "i64"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i64_add"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "local_get_0",
+        "local_get_0",
+        "i64_add",
+        "return"
+      ],
+      "behavior_digest": "b08fe6179c562dba08e4b637c1641e97c36e34fdb04a753d1db72eb6ecc7a4b2",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 2
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": -4
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": -8
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 3000000000
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 6000000000
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 14
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": -100
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": -200
+          }
+        }
+      ]
+    },
+    {
+      "id": "nl_i64_xor",
+      "kind": "zero_shot",
+      "category": "typed_i64",
+      "sig_id": 1,
+      "param_types": [
+        "i64",
+        "i64"
+      ],
+      "result_type": "i64",
+      "locals": [],
+      "memory_pages": null,
+      "prompt": "Compute bitwise XOR of two 64-bit integers x and y.",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i64",
+              "i64"
+            ],
+            "results": [
+              "i64"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 1
+            },
+            {
+              "op": "i64_xor"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "local_get_0",
+        "local_get_1",
+        "i64_xor",
+        "return"
+      ],
+      "behavior_digest": "2215ee67396f9722b8403c93803468c3ee7e7f25e303b3b724efd5dd72964554",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 0
+            },
+            {
+              "type": "i64",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 5
+            },
+            {
+              "type": "i64",
+              "value": 3
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 6
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 15
+            },
+            {
+              "type": "i64",
+              "value": 15
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 255
+            },
+            {
+              "type": "i64",
+              "value": 15
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 240
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 1024
+            },
+            {
+              "type": "i64",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 1025
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": -1
+            },
+            {
+              "type": "i64",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": -2
+          }
+        }
+      ]
+    },
+    {
+      "id": "nl_i64_and_1",
+      "kind": "zero_shot",
+      "category": "typed_i64",
+      "sig_id": 1,
+      "param_types": [
+        "i64"
+      ],
+      "result_type": "i64",
+      "locals": [],
+      "memory_pages": null,
+      "prompt": "Compute parity bit (x & 1) of a 64-bit integer x.",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i64"
+            ],
+            "results": [
+              "i64"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i64_const",
+              "value": 1
+            },
+            {
+              "op": "i64_and"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "local_get_0",
+        "i64_const_1",
+        "i64_and",
+        "return"
+      ],
+      "behavior_digest": "0725f5a0ae9af7ef89c1292c2a5f8a5c6a9599f5cbf04f4b17ea1d48de2cd752",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 10000000001
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": -3
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "nl_i64_mul_add_1",
+      "kind": "zero_shot",
+      "category": "typed_i64",
+      "sig_id": 1,
+      "param_types": [
+        "i64",
+        "i64"
+      ],
+      "result_type": "i64",
+      "locals": [],
+      "memory_pages": null,
+      "prompt": "Multiply two 64-bit integers x and y and add 1.",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i64",
+              "i64"
+            ],
+            "results": [
+              "i64"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 1
+            },
+            {
+              "op": "i64_mul"
+            },
+            {
+              "op": "i64_const",
+              "value": 1
+            },
+            {
+              "op": "i64_add"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "local_get_0",
+        "local_get_1",
+        "i64_mul",
+        "i64_const_1",
+        "i64_add",
+        "return"
+      ],
+      "behavior_digest": "a1420d79c43890136db992ffdc4353d4de62aa93b3a541102cb1399d5e22aa4d",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 0
+            },
+            {
+              "type": "i64",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 2
+            },
+            {
+              "type": "i64",
+              "value": 3
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 7
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": -4
+            },
+            {
+              "type": "i64",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": -19
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 100000
+            },
+            {
+              "type": "i64",
+              "value": 100000
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 10000000001
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 1
+            },
+            {
+              "type": "i64",
+              "value": -1
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 7
+            },
+            {
+              "type": "i64",
+              "value": 6
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 43
+          }
+        }
+      ]
+    },
+    {
+      "id": "nl_f32_add_1",
+      "kind": "zero_shot",
+      "category": "typed_f32",
+      "sig_id": 2,
+      "param_types": [
+        "f32"
+      ],
+      "result_type": "f32",
+      "locals": [],
+      "memory_pages": null,
+      "prompt": "Add 1.0 to an f32 floating-point input x.",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "f32"
+            ],
+            "results": [
+              "f32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "f32_const",
+              "value": 1.0
+            },
+            {
+              "op": "f32_add"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "local_get_0",
+        "f32_const_1",
+        "f32_add",
+        "return"
+      ],
+      "behavior_digest": "e7f5d4460d0dfecd153994ee4118c73e51b850239020549aa2811fd01854578b",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 0.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 1.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 1.5
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 2.5
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": -2.5
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": -1.5
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 10.25
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 11.25
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": -1.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 0.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 3.5
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 4.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "nl_f32_mul_2",
+      "kind": "zero_shot",
+      "category": "typed_f32",
+      "sig_id": 2,
+      "param_types": [
+        "f32"
+      ],
+      "result_type": "f32",
+      "locals": [],
+      "memory_pages": null,
+      "prompt": "Double an f32 floating-point number x using x + x.",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "f32"
+            ],
+            "results": [
+              "f32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "f32_add"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "local_get_0",
+        "local_get_0",
+        "f32_add",
+        "return"
+      ],
+      "behavior_digest": "2d23f7105f3fd620f7d2bd81eeaacf4dfda7a092a634a8e0a98cf95220890d2f",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 0.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 0.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 1.25
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 2.5
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": -3.5
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": -7.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 4.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 8.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": -0.5
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": -1.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 10.5
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 21.0
+          }
+        }
+      ]
+    },
+    {
+      "id": "nl_f32_sum",
+      "kind": "zero_shot",
+      "category": "typed_f32",
+      "sig_id": 2,
+      "param_types": [
+        "f32",
+        "f32"
+      ],
+      "result_type": "f32",
+      "locals": [],
+      "memory_pages": null,
+      "prompt": "Compute the floating-point sum x + y of two f32 arguments.",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "f32",
+              "f32"
+            ],
+            "results": [
+              "f32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 1
+            },
+            {
+              "op": "f32_add"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "local_get_0",
+        "local_get_1",
+        "f32_add",
+        "return"
+      ],
+      "behavior_digest": "dd4eed107c02487377c8ec7d2b4c918b4423970552e1dfa4ef09d91582b1aab8",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 1.0
+            },
+            {
+              "type": "f32",
+              "value": 2.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 3.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": -1.5
+            },
+            {
+              "type": "f32",
+              "value": 3.5
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 2.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 0.25
+            },
+            {
+              "type": "f32",
+              "value": 0.75
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 1.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": -2.0
+            },
+            {
+              "type": "f32",
+              "value": -3.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": -5.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 4.5
+            },
+            {
+              "type": "f32",
+              "value": 0.5
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 5.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 10.0
+            },
+            {
+              "type": "f32",
+              "value": -2.5
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 7.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "nl_f32_sub",
+      "kind": "zero_shot",
+      "category": "typed_f32",
+      "sig_id": 2,
+      "param_types": [
+        "f32",
+        "f32"
+      ],
+      "result_type": "f32",
+      "locals": [],
+      "memory_pages": null,
+      "prompt": "Subtract f32 argument y from x.",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "f32",
+              "f32"
+            ],
+            "results": [
+              "f32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 1
+            },
+            {
+              "op": "f32_sub"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "local_get_0",
+        "local_get_1",
+        "f32_sub",
+        "return"
+      ],
+      "behavior_digest": "5a8780d1b5b94e1053cd2759a078384279749f20c3acefa615fcaeea38c49844",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 5.0
+            },
+            {
+              "type": "f32",
+              "value": 2.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 3.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 1.5
+            },
+            {
+              "type": "f32",
+              "value": 3.5
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": -2.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 0.0
+            },
+            {
+              "type": "f32",
+              "value": 1.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": -1.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": -2.0
+            },
+            {
+              "type": "f32",
+              "value": -5.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 3.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 7.5
+            },
+            {
+              "type": "f32",
+              "value": 0.5
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 7.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 4.0
+            },
+            {
+              "type": "f32",
+              "value": 4.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "id": "nl_f32_square",
+      "kind": "zero_shot",
+      "category": "typed_f32",
+      "sig_id": 2,
+      "param_types": [
+        "f32"
+      ],
+      "result_type": "f32",
+      "locals": [],
+      "memory_pages": null,
+      "prompt": "Compute the square x * x of an f32 input.",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "f32"
+            ],
+            "results": [
+              "f32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "f32_mul"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "local_get_0",
+        "local_get_0",
+        "f32_mul",
+        "return"
+      ],
+      "behavior_digest": "bd635a547dc8ad5a880e9519465d75d3ddc805c5a42ffc713bbdecb176cdd095",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 0.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 0.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 1.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 1.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": -2.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 4.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 3.5
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 12.25
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": -0.5
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 0.25
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 4.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 16.0
+          }
+        }
+      ]
+    },
+    {
+      "id": "nl_f32_abs",
+      "kind": "zero_shot",
+      "category": "typed_f32",
+      "sig_id": 2,
+      "param_types": [
+        "f32"
+      ],
+      "result_type": "f32",
+      "locals": [],
+      "memory_pages": null,
+      "prompt": "Return the floating-point absolute value |x| of an f32 input.",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "f32"
+            ],
+            "results": [
+              "f32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "f32_abs"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "local_get_0",
+        "f32_abs",
+        "return"
+      ],
+      "behavior_digest": "4c2074125d3f4d7f4902b56651ac14840c98f1d0a6070906882c87e78a1af900",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 0.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 0.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 2.5
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 2.5
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": -3.75
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 3.75
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": -0.25
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 0.25
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 9.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 9.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": -12.5
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 12.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "nl_f32_neg",
+      "kind": "zero_shot",
+      "category": "typed_f32",
+      "sig_id": 2,
+      "param_types": [
+        "f32"
+      ],
+      "result_type": "f32",
+      "locals": [],
+      "memory_pages": null,
+      "prompt": "Negate an f32 floating-point number returning -x.",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "f32"
+            ],
+            "results": [
+              "f32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "f32_neg"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "local_get_0",
+        "f32_neg",
+        "return"
+      ],
+      "behavior_digest": "30509ef2a29b67cd5d80b42bf484295a786a0867431d0a468a509a54be643ebe",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 0.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": -0.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 1.5
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": -1.5
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": -4.25
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 4.25
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 7.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": -7.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": -0.5
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 0.5
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 10.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": -10.0
+          }
+        }
+      ]
+    },
+    {
+      "id": "nl_f32_abs_diff",
+      "kind": "zero_shot",
+      "category": "typed_f32",
+      "sig_id": 2,
+      "param_types": [
+        "f32",
+        "f32"
+      ],
+      "result_type": "f32",
+      "locals": [],
+      "memory_pages": null,
+      "prompt": "Compute the absolute difference |x - y| between two f32 numbers.",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "f32",
+              "f32"
+            ],
+            "results": [
+              "f32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 1
+            },
+            {
+              "op": "f32_sub"
+            },
+            {
+              "op": "f32_abs"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "local_get_0",
+        "local_get_1",
+        "f32_sub",
+        "f32_abs",
+        "return"
+      ],
+      "behavior_digest": "7b82671e21f23af6179bfc3f96ccc513d6aa54f888ab692f97a063233f733488",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 5.0
+            },
+            {
+              "type": "f32",
+              "value": 2.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 3.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 2.0
+            },
+            {
+              "type": "f32",
+              "value": 5.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 3.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": -1.5
+            },
+            {
+              "type": "f32",
+              "value": 2.5
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 4.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 0.0
+            },
+            {
+              "type": "f32",
+              "value": 0.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 0.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": -3.0
+            },
+            {
+              "type": "f32",
+              "value": -1.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 2.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 7.5
+            },
+            {
+              "type": "f32",
+              "value": 7.5
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "id": "nl_mem_load_0",
+      "kind": "zero_shot",
+      "category": "memory_i32",
+      "sig_id": 3,
+      "param_types": [
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [],
+      "memory_pages": 1,
+      "prompt": "Load the 32-bit integer stored at linear memory byte address base + 0.",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": 1,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_load",
+              "offset": 0
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "local_get_0",
+        "i32_load_0",
+        "return"
+      ],
+      "behavior_digest": "44e1e70fdfe71d2999dbef2917abfd69a5a879c851d10b885e1c6b9495ea2cdb",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 10
+          },
+          "memory_hex": "0a000000140000001e00000028000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 20
+          },
+          "memory_hex": "0a000000140000001e00000028000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 8
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 30
+          },
+          "memory_hex": "0a000000140000001e00000028000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 12
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 40
+          },
+          "memory_hex": "0a000000140000001e00000028000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 2147483647
+          },
+          "memory_hex": "ffffff7f010000000000000005000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": -2
+          },
+          "memory_hex": "01000000feffffff0200000003000000"
+        }
+      ]
+    },
+    {
+      "id": "nl_mem_load_inc",
+      "kind": "zero_shot",
+      "category": "memory_i32",
+      "sig_id": 3,
+      "param_types": [
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [],
+      "memory_pages": 1,
+      "prompt": "Load an i32 word from memory address base + 0 and add 1.",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": 1,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_load",
+              "offset": 0
+            },
+            {
+              "op": "i32_const",
+              "value": 1
+            },
+            {
+              "op": "i32_add"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "local_get_0",
+        "i32_load_0",
+        "i32_const_1",
+        "i32_add",
+        "return"
+      ],
+      "behavior_digest": "4a1166d5a83a9c43fbbe6edb4f12d7c0c6d8c009d5939e0214716fb5d07b8cc5",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 6
+          },
+          "memory_hex": "05000000090000000d00000011000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 10
+          },
+          "memory_hex": "05000000090000000d00000011000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 8
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 14
+          },
+          "memory_hex": "05000000090000000d00000011000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 12
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 18
+          },
+          "memory_hex": "05000000090000000d00000011000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          },
+          "memory_hex": "ffffffff000000000200000003000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 43
+          },
+          "memory_hex": "000000002a0000000100000002000000"
+        }
+      ]
+    },
+    {
+      "id": "nl_mem_sum_pair",
+      "kind": "zero_shot",
+      "category": "memory_i32",
+      "sig_id": 3,
+      "param_types": [
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [],
+      "memory_pages": 1,
+      "prompt": "Load two adjacent i32 integers at base + 0 and base + 4 and return their sum.",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": 1,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_load",
+              "offset": 0
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_load",
+              "offset": 4
+            },
+            {
+              "op": "i32_add"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "local_get_0",
+        "i32_load_0",
+        "local_get_0",
+        "i32_load_4",
+        "i32_add",
+        "return"
+      ],
+      "behavior_digest": "44194423f38df46410be95a496c709977038a58971652f901b297c57ac6799b3",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 10
+          },
+          "memory_hex": "03000000070000000b0000000f000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 18
+          },
+          "memory_hex": "03000000070000000b0000000f000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 8
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 26
+          },
+          "memory_hex": "03000000070000000b0000000f000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": -10
+          },
+          "memory_hex": "fbfffffffbffffff0100000002000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 12
+          },
+          "memory_hex": "0100000010000000fcffffff00000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 100
+          },
+          "memory_hex": "00000000640000000100000001000000"
+        }
+      ]
+    },
+    {
+      "id": "nl_mem_diff_pair",
+      "kind": "zero_shot",
+      "category": "memory_i32",
+      "sig_id": 3,
+      "param_types": [
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [],
+      "memory_pages": 1,
+      "prompt": "Load the i32 values at base + 0 and base + 4 and return word0 minus word1.",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": 1,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_load",
+              "offset": 0
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_load",
+              "offset": 4
+            },
+            {
+              "op": "i32_sub"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "local_get_0",
+        "i32_load_0",
+        "local_get_0",
+        "i32_load_4",
+        "i32_sub",
+        "return"
+      ],
+      "behavior_digest": "8e0388094c3f180287fa1d5115a97a33979842e40647d6abaead9615185e001a",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 7
+          },
+          "memory_hex": "0a000000030000000100000009000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 2
+          },
+          "memory_hex": "0a000000030000000100000009000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 8
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": -8
+          },
+          "memory_hex": "0a000000030000000100000009000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": -10
+          },
+          "memory_hex": "050000000f0000000000000000000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": -4
+          },
+          "memory_hex": "00000000feffffff0200000000000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 24
+          },
+          "memory_hex": "20000000080000000100000002000000"
+        }
+      ]
+    },
+    {
+      "id": "nl_mem_load_8",
+      "kind": "zero_shot",
+      "category": "memory_i32",
+      "sig_id": 3,
+      "param_types": [
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [],
+      "memory_pages": 1,
+      "prompt": "Load the i32 element at byte offset base + 8 from linear memory.",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": 1,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_load",
+              "offset": 8
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "local_get_0",
+        "i32_load_8",
+        "return"
+      ],
+      "behavior_digest": "a73bcf9a9a051efa8a4be4afa0d443c6ede031cb85ef8506fdab93c620b1ba78",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 42
+          },
+          "memory_hex": "01000000020000002a00000004000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 4
+          },
+          "memory_hex": "01000000020000002a00000004000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": -10
+          },
+          "memory_hex": "0000000000000000f6ffffff01000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 8
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 99
+          },
+          "memory_hex": "0000000001000000020000000300000063000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 7
+          },
+          "memory_hex": "00000000010000000200000007000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 8
+          },
+          "memory_hex": "05000000060000000800000009000000"
+        }
+      ]
+    },
+    {
+      "id": "nl_mem_store_and_reload",
+      "kind": "zero_shot",
+      "category": "memory_i32",
+      "sig_id": 3,
+      "param_types": [
+        "i32",
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [],
+      "memory_pages": 1,
+      "prompt": "Store i32 value v at linear memory address base + 0 and return v + 1.",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": 1,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i32",
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 1
+            },
+            {
+              "op": "i32_store",
+              "offset": 0
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_load",
+              "offset": 0
+            },
+            {
+              "op": "i32_const",
+              "value": 1
+            },
+            {
+              "op": "i32_add"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "local_get_0",
+        "local_get_1",
+        "i32_store_0",
+        "local_get_0",
+        "i32_load_0",
+        "i32_const_1",
+        "i32_add",
+        "return"
+      ],
+      "behavior_digest": "0a2b3f4fd28b013f4b159af8e1e59a0e953deff53592716dd9221249459332da",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 10
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 11
+          },
+          "memory_hex": "00000000000000000000000000000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 4
+            },
+            {
+              "type": "i32",
+              "value": -5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": -4
+          },
+          "memory_hex": "00000000000000000000000000000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 8
+            },
+            {
+              "type": "i32",
+              "value": 41
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 42
+          },
+          "memory_hex": "00000000000000000000000000000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          },
+          "memory_hex": "ffffffff000000000000000000000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 12
+            },
+            {
+              "type": "i32",
+              "value": 99
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 100
+          },
+          "memory_hex": "00000000000000000000000000000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 4
+            },
+            {
+              "type": "i32",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 8
+          },
+          "memory_hex": "01000000020000000300000004000000"
+        }
+      ]
+    },
+    {
+      "id": "nl_mem_load_add_arg",
+      "kind": "zero_shot",
+      "category": "memory_i32",
+      "sig_id": 3,
+      "param_types": [
+        "i32",
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [],
+      "memory_pages": 1,
+      "prompt": "Load the i32 at memory address base + 0 and add argument y to it.",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": 1,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i32",
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_load",
+              "offset": 0
+            },
+            {
+              "op": "local_get",
+              "index": 1
+            },
+            {
+              "op": "i32_add"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "local_get_0",
+        "i32_load_0",
+        "local_get_1",
+        "i32_add",
+        "return"
+      ],
+      "behavior_digest": "6e48fdfd8dbf1aa870f588fd38a086b1f3b114157f3d8d601115885c22ef5e16",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 15
+          },
+          "memory_hex": "0a000000140000001e00000028000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 4
+            },
+            {
+              "type": "i32",
+              "value": -3
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 17
+          },
+          "memory_hex": "0a000000140000001e00000028000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 8
+            },
+            {
+              "type": "i32",
+              "value": 10
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 40
+          },
+          "memory_hex": "0a000000140000001e00000028000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 12
+            },
+            {
+              "type": "i32",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 42
+          },
+          "memory_hex": "0a000000140000001e00000028000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": -1
+          },
+          "memory_hex": "feffffff000000000000000000000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 4
+            },
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 9
+          },
+          "memory_hex": "01000000090000000000000000000000"
+        }
+      ]
+    },
+    {
+      "id": "nl_mem_dot2",
+      "kind": "zero_shot",
+      "category": "memory_i32",
+      "sig_id": 3,
+      "param_types": [
+        "i32",
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [],
+      "memory_pages": 1,
+      "prompt": "Multiply loaded i32 words at base + 0 and arg1 + 0.",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": 1,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i32",
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_load",
+              "offset": 0
+            },
+            {
+              "op": "local_get",
+              "index": 1
+            },
+            {
+              "op": "i32_load",
+              "offset": 0
+            },
+            {
+              "op": "i32_mul"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "local_get_0",
+        "i32_load_0",
+        "local_get_1",
+        "i32_load_0",
+        "i32_mul",
+        "return"
+      ],
+      "behavior_digest": "f0ea14bca836dcf97590d08e46ed96be731963f70ca031255f8229d47d95a576",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 15
+          },
+          "memory_hex": "03000000050000000700000002000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 4
+            },
+            {
+              "type": "i32",
+              "value": 8
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 35
+          },
+          "memory_hex": "03000000050000000700000002000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 8
+            },
+            {
+              "type": "i32",
+              "value": 12
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 14
+          },
+          "memory_hex": "03000000050000000700000002000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 16
+          },
+          "memory_hex": "04000000020000000300000001000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 12
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": -24
+          },
+          "memory_hex": "fcffffff020000000300000006000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 4
+            },
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 9
+          },
+          "memory_hex": "01000000fdffffff0000000000000000"
+        }
+      ]
+    },
+    {
+      "id": "nl_loop_add_1_twice",
+      "kind": "zero_shot",
+      "category": "loop_i32",
+      "sig_id": 4,
+      "param_types": [
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [
+        "i32"
+      ],
+      "memory_pages": null,
+      "prompt": "Run a 2-step counted loop adding 1 to x on each iteration (returns x + 2).",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [
+            "i32"
+          ],
+          "body": [
+            {
+              "op": "i32_const",
+              "value": 2
+            },
+            {
+              "op": "local_set",
+              "index": 1
+            },
+            {
+              "op": "loop",
+              "result": null,
+              "body": [
+                {
+                  "op": "local_get",
+                  "index": 0
+                },
+                {
+                  "op": "i32_const",
+                  "value": 1
+                },
+                {
+                  "op": "i32_add"
+                },
+                {
+                  "op": "local_set",
+                  "index": 0
+                },
+                {
+                  "op": "local_get",
+                  "index": 1
+                },
+                {
+                  "op": "i32_const",
+                  "value": 1
+                },
+                {
+                  "op": "i32_sub"
+                },
+                {
+                  "op": "local_set",
+                  "index": 1
+                },
+                {
+                  "op": "local_get",
+                  "index": 1
+                },
+                {
+                  "op": "i32_const",
+                  "value": 0
+                },
+                {
+                  "op": "i32_gt_s"
+                },
+                {
+                  "op": "br_if",
+                  "depth": 0
+                }
+              ]
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "i32_const_2",
+        "local_set_1",
+        "loop_void",
+        "local_get_0",
+        "i32_const_1",
+        "i32_add",
+        "local_set_0",
+        "local_get_1",
+        "i32_const_1",
+        "i32_sub",
+        "local_set_1",
+        "local_get_1",
+        "i32_const_0",
+        "i32_gt_s",
+        "br_if_0",
+        "end",
+        "local_get_0",
+        "return"
+      ],
+      "behavior_digest": "5fa8143c5972993bcf047ee6e56364bf0bfd4569fa78996a1fdd8ff45c0168c2",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 2
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 7
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -3
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": -1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 10
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 12
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 100
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 102
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "nl_loop_add_y_4steps",
+      "kind": "zero_shot",
+      "category": "loop_i32",
+      "sig_id": 4,
+      "param_types": [
+        "i32",
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [
+        "i32"
+      ],
+      "memory_pages": null,
+      "prompt": "Run a 4-iteration loop adding y into accumulator x each iteration (returns x + 4 * y).",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i32",
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [
+            "i32"
+          ],
+          "body": [
+            {
+              "op": "i32_const",
+              "value": 4
+            },
+            {
+              "op": "local_set",
+              "index": 2
+            },
+            {
+              "op": "loop",
+              "result": null,
+              "body": [
+                {
+                  "op": "local_get",
+                  "index": 0
+                },
+                {
+                  "op": "local_get",
+                  "index": 1
+                },
+                {
+                  "op": "i32_add"
+                },
+                {
+                  "op": "local_set",
+                  "index": 0
+                },
+                {
+                  "op": "local_get",
+                  "index": 2
+                },
+                {
+                  "op": "i32_const",
+                  "value": 1
+                },
+                {
+                  "op": "i32_sub"
+                },
+                {
+                  "op": "local_set",
+                  "index": 2
+                },
+                {
+                  "op": "local_get",
+                  "index": 2
+                },
+                {
+                  "op": "i32_const",
+                  "value": 0
+                },
+                {
+                  "op": "i32_gt_s"
+                },
+                {
+                  "op": "br_if",
+                  "depth": 0
+                }
+              ]
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "i32_const_4",
+        "local_set_2",
+        "loop_void",
+        "local_get_0",
+        "local_get_1",
+        "i32_add",
+        "local_set_0",
+        "local_get_2",
+        "i32_const_1",
+        "i32_sub",
+        "local_set_2",
+        "local_get_2",
+        "i32_const_0",
+        "i32_gt_s",
+        "br_if_0",
+        "end",
+        "local_get_0",
+        "return"
+      ],
+      "behavior_digest": "d9c43e81eb1e2be54162d4b5982b764f79e6b77cbfb830ad05c8d7400cd5cbbb",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 8
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            },
+            {
+              "type": "i32",
+              "value": 3
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 13
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 10
+            },
+            {
+              "type": "i32",
+              "value": -2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 2
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -5
+            },
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 15
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 7
+            },
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 7
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 3
+            },
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 19
+          }
+        }
+      ]
+    },
+    {
+      "id": "nl_loop_shl_2steps",
+      "kind": "zero_shot",
+      "category": "loop_i32",
+      "sig_id": 4,
+      "param_types": [
+        "i32",
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [
+        "i32"
+      ],
+      "memory_pages": null,
+      "prompt": "Run a 2-step loop shifting x left by y on each iteration.",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i32",
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [
+            "i32"
+          ],
+          "body": [
+            {
+              "op": "i32_const",
+              "value": 2
+            },
+            {
+              "op": "local_set",
+              "index": 2
+            },
+            {
+              "op": "loop",
+              "result": null,
+              "body": [
+                {
+                  "op": "local_get",
+                  "index": 0
+                },
+                {
+                  "op": "local_get",
+                  "index": 1
+                },
+                {
+                  "op": "i32_shl"
+                },
+                {
+                  "op": "local_set",
+                  "index": 0
+                },
+                {
+                  "op": "local_get",
+                  "index": 2
+                },
+                {
+                  "op": "i32_const",
+                  "value": 1
+                },
+                {
+                  "op": "i32_sub"
+                },
+                {
+                  "op": "local_set",
+                  "index": 2
+                },
+                {
+                  "op": "local_get",
+                  "index": 2
+                },
+                {
+                  "op": "i32_const",
+                  "value": 0
+                },
+                {
+                  "op": "i32_gt_s"
+                },
+                {
+                  "op": "br_if",
+                  "depth": 0
+                }
+              ]
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "i32_const_2",
+        "local_set_2",
+        "loop_void",
+        "local_get_0",
+        "local_get_1",
+        "i32_shl",
+        "local_set_0",
+        "local_get_2",
+        "i32_const_1",
+        "i32_sub",
+        "local_set_2",
+        "local_get_2",
+        "i32_const_0",
+        "i32_gt_s",
+        "br_if_0",
+        "end",
+        "local_get_0",
+        "return"
+      ],
+      "behavior_digest": "0509a6103e6d8fb55154122422404fdcc4fd3d92ce44a31813ab1b41564ffafd",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            },
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 4
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 3
+            },
+            {
+              "type": "i32",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 48
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -2
+            },
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": -8
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 5
+            },
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 5
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 2
+            },
+            {
+              "type": "i32",
+              "value": 3
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 128
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 7
+            },
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 28
+          }
+        }
+      ]
+    },
+    {
+      "id": "nl_loop_sub_2_4steps",
+      "kind": "zero_shot",
+      "category": "loop_i32",
+      "sig_id": 4,
+      "param_types": [
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [
+        "i32"
+      ],
+      "memory_pages": null,
+      "prompt": "Run a 4-iteration loop subtracting 2 from x each step (returns x - 8).",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [
+            "i32"
+          ],
+          "body": [
+            {
+              "op": "i32_const",
+              "value": 4
+            },
+            {
+              "op": "local_set",
+              "index": 1
+            },
+            {
+              "op": "loop",
+              "result": null,
+              "body": [
+                {
+                  "op": "local_get",
+                  "index": 0
+                },
+                {
+                  "op": "i32_const",
+                  "value": 2
+                },
+                {
+                  "op": "i32_sub"
+                },
+                {
+                  "op": "local_set",
+                  "index": 0
+                },
+                {
+                  "op": "local_get",
+                  "index": 1
+                },
+                {
+                  "op": "i32_const",
+                  "value": 1
+                },
+                {
+                  "op": "i32_sub"
+                },
+                {
+                  "op": "local_set",
+                  "index": 1
+                },
+                {
+                  "op": "local_get",
+                  "index": 1
+                },
+                {
+                  "op": "i32_const",
+                  "value": 0
+                },
+                {
+                  "op": "i32_gt_s"
+                },
+                {
+                  "op": "br_if",
+                  "depth": 0
+                }
+              ]
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "i32_const_4",
+        "local_set_1",
+        "loop_void",
+        "local_get_0",
+        "i32_const_2",
+        "i32_sub",
+        "local_set_0",
+        "local_get_1",
+        "i32_const_1",
+        "i32_sub",
+        "local_set_1",
+        "local_get_1",
+        "i32_const_0",
+        "i32_gt_s",
+        "br_if_0",
+        "end",
+        "local_get_0",
+        "return"
+      ],
+      "behavior_digest": "104efb92a2c4801dd34e95b829c77915a1dbde62484d6d47a44bdf3b71455b06",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 8
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 10
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 2
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": -8
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": -12
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 25
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 17
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 100
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 92
+          }
+        }
+      ]
+    },
+    {
+      "id": "nl_loop_mul_2_4steps",
+      "kind": "zero_shot",
+      "category": "loop_i32",
+      "sig_id": 4,
+      "param_types": [
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [
+        "i32"
+      ],
+      "memory_pages": null,
+      "prompt": "Double x repeatedly in a 4-step loop (returns x * 16).",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [
+            "i32"
+          ],
+          "body": [
+            {
+              "op": "i32_const",
+              "value": 4
+            },
+            {
+              "op": "local_set",
+              "index": 1
+            },
+            {
+              "op": "loop",
+              "result": null,
+              "body": [
+                {
+                  "op": "local_get",
+                  "index": 0
+                },
+                {
+                  "op": "local_get",
+                  "index": 0
+                },
+                {
+                  "op": "i32_add"
+                },
+                {
+                  "op": "local_set",
+                  "index": 0
+                },
+                {
+                  "op": "local_get",
+                  "index": 1
+                },
+                {
+                  "op": "i32_const",
+                  "value": 1
+                },
+                {
+                  "op": "i32_sub"
+                },
+                {
+                  "op": "local_set",
+                  "index": 1
+                },
+                {
+                  "op": "local_get",
+                  "index": 1
+                },
+                {
+                  "op": "i32_const",
+                  "value": 0
+                },
+                {
+                  "op": "i32_gt_s"
+                },
+                {
+                  "op": "br_if",
+                  "depth": 0
+                }
+              ]
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "i32_const_4",
+        "local_set_1",
+        "loop_void",
+        "local_get_0",
+        "local_get_0",
+        "i32_add",
+        "local_set_0",
+        "local_get_1",
+        "i32_const_1",
+        "i32_sub",
+        "local_set_1",
+        "local_get_1",
+        "i32_const_0",
+        "i32_gt_s",
+        "br_if_0",
+        "end",
+        "local_get_0",
+        "return"
+      ],
+      "behavior_digest": "42697eb12ce3f46bd1c3c09180a36d8bd8d1c3c3ad22efd285cde5d576f3735a",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 16
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 32
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -3
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": -48
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 80
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 10
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 160
+          }
+        }
+      ]
+    },
+    {
+      "id": "nl_loop_add_4_2steps",
+      "kind": "zero_shot",
+      "category": "loop_i32",
+      "sig_id": 4,
+      "param_types": [
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [
+        "i32"
+      ],
+      "memory_pages": null,
+      "prompt": "Loop 2 iterations adding 4 to x each step (returns x + 8).",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [
+            "i32"
+          ],
+          "body": [
+            {
+              "op": "i32_const",
+              "value": 2
+            },
+            {
+              "op": "local_set",
+              "index": 1
+            },
+            {
+              "op": "loop",
+              "result": null,
+              "body": [
+                {
+                  "op": "local_get",
+                  "index": 0
+                },
+                {
+                  "op": "i32_const",
+                  "value": 4
+                },
+                {
+                  "op": "i32_add"
+                },
+                {
+                  "op": "local_set",
+                  "index": 0
+                },
+                {
+                  "op": "local_get",
+                  "index": 1
+                },
+                {
+                  "op": "i32_const",
+                  "value": 1
+                },
+                {
+                  "op": "i32_sub"
+                },
+                {
+                  "op": "local_set",
+                  "index": 1
+                },
+                {
+                  "op": "local_get",
+                  "index": 1
+                },
+                {
+                  "op": "i32_const",
+                  "value": 0
+                },
+                {
+                  "op": "i32_gt_s"
+                },
+                {
+                  "op": "br_if",
+                  "depth": 0
+                }
+              ]
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "i32_const_2",
+        "local_set_1",
+        "loop_void",
+        "local_get_0",
+        "i32_const_4",
+        "i32_add",
+        "local_set_0",
+        "local_get_1",
+        "i32_const_1",
+        "i32_sub",
+        "local_set_1",
+        "local_get_1",
+        "i32_const_0",
+        "i32_gt_s",
+        "br_if_0",
+        "end",
+        "local_get_0",
+        "return"
+      ],
+      "behavior_digest": "c005ab6dc41b0092b68e28685c1a7c88148d21281105d18d8f87c227c0a946a9",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 8
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 10
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -8
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 10
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 18
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 42
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 50
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 7
+          }
+        }
+      ]
+    },
+    {
+      "id": "nl_loop_inc_1_4steps",
+      "kind": "zero_shot",
+      "category": "loop_i32",
+      "sig_id": 4,
+      "param_types": [
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [
+        "i32"
+      ],
+      "memory_pages": null,
+      "prompt": "Increment x by 1 across 4 loop iterations (returns x + 4).",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [
+            "i32"
+          ],
+          "body": [
+            {
+              "op": "i32_const",
+              "value": 4
+            },
+            {
+              "op": "local_set",
+              "index": 1
+            },
+            {
+              "op": "loop",
+              "result": null,
+              "body": [
+                {
+                  "op": "local_get",
+                  "index": 0
+                },
+                {
+                  "op": "i32_const",
+                  "value": 1
+                },
+                {
+                  "op": "i32_add"
+                },
+                {
+                  "op": "local_set",
+                  "index": 0
+                },
+                {
+                  "op": "local_get",
+                  "index": 1
+                },
+                {
+                  "op": "i32_const",
+                  "value": 1
+                },
+                {
+                  "op": "i32_sub"
+                },
+                {
+                  "op": "local_set",
+                  "index": 1
+                },
+                {
+                  "op": "local_get",
+                  "index": 1
+                },
+                {
+                  "op": "i32_const",
+                  "value": 0
+                },
+                {
+                  "op": "i32_gt_s"
+                },
+                {
+                  "op": "br_if",
+                  "depth": 0
+                }
+              ]
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "i32_const_4",
+        "local_set_1",
+        "loop_void",
+        "local_get_0",
+        "i32_const_1",
+        "i32_add",
+        "local_set_0",
+        "local_get_1",
+        "i32_const_1",
+        "i32_sub",
+        "local_set_1",
+        "local_get_1",
+        "i32_const_0",
+        "i32_gt_s",
+        "br_if_0",
+        "end",
+        "local_get_0",
+        "return"
+      ],
+      "behavior_digest": "5624ae493aa20dcd87d5c7edc144af15cc72022b1233ed77a3a9a029bf56ed61",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 4
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 5
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 6
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 11
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 42
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 46
+          }
+        }
+      ]
+    },
+    {
+      "id": "nl_loop_sub_y_2steps",
+      "kind": "zero_shot",
+      "category": "loop_i32",
+      "sig_id": 4,
+      "param_types": [
+        "i32",
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [
+        "i32"
+      ],
+      "memory_pages": null,
+      "prompt": "Run a 2-step loop subtracting y from x each iteration (returns x - 2 * y).",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i32",
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [
+            "i32"
+          ],
+          "body": [
+            {
+              "op": "i32_const",
+              "value": 2
+            },
+            {
+              "op": "local_set",
+              "index": 2
+            },
+            {
+              "op": "loop",
+              "result": null,
+              "body": [
+                {
+                  "op": "local_get",
+                  "index": 0
+                },
+                {
+                  "op": "local_get",
+                  "index": 1
+                },
+                {
+                  "op": "i32_sub"
+                },
+                {
+                  "op": "local_set",
+                  "index": 0
+                },
+                {
+                  "op": "local_get",
+                  "index": 2
+                },
+                {
+                  "op": "i32_const",
+                  "value": 1
+                },
+                {
+                  "op": "i32_sub"
+                },
+                {
+                  "op": "local_set",
+                  "index": 2
+                },
+                {
+                  "op": "local_get",
+                  "index": 2
+                },
+                {
+                  "op": "i32_const",
+                  "value": 0
+                },
+                {
+                  "op": "i32_gt_s"
+                },
+                {
+                  "op": "br_if",
+                  "depth": 0
+                }
+              ]
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "i32_const_2",
+        "local_set_2",
+        "loop_void",
+        "local_get_0",
+        "local_get_1",
+        "i32_sub",
+        "local_set_0",
+        "local_get_2",
+        "i32_const_1",
+        "i32_sub",
+        "local_set_2",
+        "local_get_2",
+        "i32_const_0",
+        "i32_gt_s",
+        "br_if_0",
+        "end",
+        "local_get_0",
+        "return"
+      ],
+      "behavior_digest": "fcc8cf264b1aa5a37463ccdea9869de86bf09280cba493bcb4f7182099dd6a93",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 10
+            },
+            {
+              "type": "i32",
+              "value": 3
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 4
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": -10
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 7
+            },
+            {
+              "type": "i32",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": -7
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -4
+            },
+            {
+              "type": "i32",
+              "value": -2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 20
+            },
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 18
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 3
+            },
+            {
+              "type": "i32",
+              "value": -6
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 15
+          }
+        }
+      ]
+    }
+  ],
+  "disambiguation_tasks": [
+    {
+      "id": "ambig_square_vs_double_i32",
+      "kind": "ambiguous_io_disambiguation",
+      "category": "i32_core",
+      "sig_id": 0,
+      "param_types": [
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [],
+      "memory_pages": null,
+      "prompt": "Compute the square x * x of signed 32-bit integer x.",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_mul"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "distractor_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_add"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "local_get_0",
+        "local_get_0",
+        "i32_mul",
+        "return"
+      ],
+      "behavior_digest": "4e54b4b036e2490928a4814eb180cd49e6811f078fb72697d321a8ba999f61c9",
+      "public_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 4
+          }
+        }
+      ],
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 3
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 9
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 4
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 25
+          }
+        }
+      ]
+    },
+    {
+      "id": "ambig_double_vs_square_i32",
+      "kind": "ambiguous_io_disambiguation",
+      "category": "i32_core",
+      "sig_id": 0,
+      "param_types": [
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [],
+      "memory_pages": null,
+      "prompt": "Compute double x (x + x) for 32-bit integer x.",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_add"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "distractor_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_mul"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "local_get_0",
+        "local_get_0",
+        "i32_add",
+        "return"
+      ],
+      "behavior_digest": "c48d4a2f09a6282fa2ecbfa3e6a758cae582a1e5156cecb8c4592d7485e08e1f",
+      "public_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 4
+          }
+        }
+      ],
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 2
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 3
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 6
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": -4
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 10
+          }
+        }
+      ]
+    },
+    {
+      "id": "ambig_parity_vs_square_i32",
+      "kind": "ambiguous_io_disambiguation",
+      "category": "i32_core",
+      "sig_id": 0,
+      "param_types": [
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [],
+      "memory_pages": null,
+      "prompt": "Return the low parity bit x & 1 of 32-bit integer x.",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_const",
+              "value": 1
+            },
+            {
+              "op": "i32_and"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "distractor_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_mul"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "local_get_0",
+        "i32_const_1",
+        "i32_and",
+        "return"
+      ],
+      "behavior_digest": "f64c1a26a2ad6db16b4dd5e561cdf18e278ef16b6b0ff5928a9b7fa7f81f73e4",
+      "public_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        }
+      ],
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 3
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ambig_relu_vs_identity_i32",
+      "kind": "ambiguous_io_disambiguation",
+      "category": "i32_core",
+      "sig_id": 0,
+      "param_types": [
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [],
+      "memory_pages": null,
+      "prompt": "Compute ReLU(x): return x if x > 0 else 0 as i32.",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_const",
+              "value": 0
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_const",
+              "value": 0
+            },
+            {
+              "op": "i32_gt_s"
+            },
+            {
+              "op": "select"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "distractor_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "local_get_0",
+        "i32_const_0",
+        "local_get_0",
+        "i32_const_0",
+        "i32_gt_s",
+        "select",
+        "return"
+      ],
+      "behavior_digest": "e744eaaf8a63ecc228fb6f15192677904bd6f55e16cde32034c8b1fefaa13bde",
+      "public_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 5
+          }
+        }
+      ],
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -10
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 12
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 12
+          }
+        }
+      ]
+    },
+    {
+      "id": "ambig_identity_vs_relu_i32",
+      "kind": "ambiguous_io_disambiguation",
+      "category": "i32_core",
+      "sig_id": 0,
+      "param_types": [
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [],
+      "memory_pages": null,
+      "prompt": "Return the 32-bit input x unchanged as the identity function.",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "distractor_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_const",
+              "value": 0
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_const",
+              "value": 0
+            },
+            {
+              "op": "i32_gt_s"
+            },
+            {
+              "op": "select"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "local_get_0",
+        "return"
+      ],
+      "behavior_digest": "3aa3ca9f721788fc7827e73c13adb369b7b1b3d46f9c5ea76599770a1504fc40",
+      "public_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 5
+          }
+        }
+      ],
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": -1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -10
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": -10
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 2
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 42
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 42
+          }
+        }
+      ]
+    },
+    {
+      "id": "ambig_square_vs_double_i64",
+      "kind": "ambiguous_io_disambiguation",
+      "category": "typed_i64",
+      "sig_id": 1,
+      "param_types": [
+        "i64"
+      ],
+      "result_type": "i64",
+      "locals": [],
+      "memory_pages": null,
+      "prompt": "Multiply 64-bit integer x by itself returning x * x as i64.",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i64"
+            ],
+            "results": [
+              "i64"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i64_mul"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "distractor_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i64"
+            ],
+            "results": [
+              "i64"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i64_add"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "local_get_0",
+        "local_get_0",
+        "i64_mul",
+        "return"
+      ],
+      "behavior_digest": "567c50d07f5c5e5bf5ba7846f18649b5945a6ee059c6971c80670e5b75dba8b7",
+      "public_cases": [
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 4
+          }
+        }
+      ],
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 3
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 9
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": -4
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 16
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 10
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 100
+          }
+        }
+      ]
+    },
+    {
+      "id": "ambig_double_vs_square_i64",
+      "kind": "ambiguous_io_disambiguation",
+      "category": "typed_i64",
+      "sig_id": 1,
+      "param_types": [
+        "i64"
+      ],
+      "result_type": "i64",
+      "locals": [],
+      "memory_pages": null,
+      "prompt": "Double a 64-bit signed integer returning x + x as i64.",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i64"
+            ],
+            "results": [
+              "i64"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i64_add"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "distractor_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i64"
+            ],
+            "results": [
+              "i64"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i64_mul"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "local_get_0",
+        "local_get_0",
+        "i64_add",
+        "return"
+      ],
+      "behavior_digest": "1bea78af719e9ea12d789219999b0b003d9e4ee446d23a38529fad7c48bef98a",
+      "public_cases": [
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 4
+          }
+        }
+      ],
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 2
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 3
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 6
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": -4
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": -8
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 1000000
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 2000000
+          }
+        }
+      ]
+    },
+    {
+      "id": "ambig_f32_abs_vs_identity",
+      "kind": "ambiguous_io_disambiguation",
+      "category": "typed_f32",
+      "sig_id": 2,
+      "param_types": [
+        "f32"
+      ],
+      "result_type": "f32",
+      "locals": [],
+      "memory_pages": null,
+      "prompt": "Return the floating-point absolute value |x| of an f32 number.",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "f32"
+            ],
+            "results": [
+              "f32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "f32_abs"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "distractor_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "f32"
+            ],
+            "results": [
+              "f32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "local_get_0",
+        "f32_abs",
+        "return"
+      ],
+      "behavior_digest": "fbb36317a63b9835c04fa3b0eb05d034e37bd0d526bb37e4dffad4f7b480a2bf",
+      "public_cases": [
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 0.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 0.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 3.5
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 3.5
+          }
+        }
+      ],
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": -1.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 1.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": -4.5
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 4.5
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 2.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 2.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": -0.25
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 0.25
+          }
+        }
+      ]
+    },
+    {
+      "id": "ambig_f32_square_vs_double",
+      "kind": "ambiguous_io_disambiguation",
+      "category": "typed_f32",
+      "sig_id": 2,
+      "param_types": [
+        "f32"
+      ],
+      "result_type": "f32",
+      "locals": [],
+      "memory_pages": null,
+      "prompt": "Compute the square x * x of floating-point f32 input x.",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "f32"
+            ],
+            "results": [
+              "f32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "f32_mul"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "distractor_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "f32"
+            ],
+            "results": [
+              "f32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "f32_add"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "local_get_0",
+        "local_get_0",
+        "f32_mul",
+        "return"
+      ],
+      "behavior_digest": "3e02b809220064d91075592eda73ab6df6b96bb79509705d8da2b68d801ac091",
+      "public_cases": [
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 0.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 0.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 2.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 4.0
+          }
+        }
+      ],
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 1.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 1.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 3.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 9.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": -2.5
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 6.25
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 4.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 16.0
+          }
+        }
+      ]
+    },
+    {
+      "id": "ambig_i64_and1_vs_mul_self",
+      "kind": "ambiguous_io_disambiguation",
+      "category": "typed_i64",
+      "sig_id": 1,
+      "param_types": [
+        "i64"
+      ],
+      "result_type": "i64",
+      "locals": [],
+      "memory_pages": null,
+      "prompt": "Mask 64-bit integer x with bitwise AND 1 returning x & 1.",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i64"
+            ],
+            "results": [
+              "i64"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i64_const",
+              "value": 1
+            },
+            {
+              "op": "i64_and"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "distractor_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "imports": [],
+        "memory_pages": null,
+        "helpers": [],
+        "func": {
+          "sig": {
+            "params": [
+              "i64"
+            ],
+            "results": [
+              "i64"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i64_mul"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "ref_tokens": [
+        "local_get_0",
+        "i64_const_1",
+        "i64_and",
+        "return"
+      ],
+      "behavior_digest": "8e7c6fab89eae2c5ca9af4c4d7c394164506fcc5695a62006ff256a4106d025f",
+      "public_cases": [
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 1
+          }
+        }
+      ],
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 3
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 8
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 0
+          }
+        }
+      ]
+    }
+  ]
+}

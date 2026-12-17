@@ -363,6 +363,18 @@ class VectorCompilerSdkTest(unittest.TestCase):
             self.assertTrue(res["ok"])
             self.assertEqual(res["link_strategy"], "typed_wasm")
 
+    def test_client_zero_shot_prompt_latent_bridge(self) -> None:
+        with ManifoldClient() as client:
+            res = client.synth(
+                prompt="Compute x + y for two i32 arguments.",
+                param_types=["i32", "i32"],
+                result_type="i32",
+            )
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["link_strategy"], "nl_latent_bridge")
+            self.assertGreater(res["wasm_bytes"], 0)
+            self.assertIsNotNone(res["module"])
+
 
 if __name__ == "__main__":
     unittest.main()
