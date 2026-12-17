@@ -1,0 +1,236 @@
+{
+  "schema_version": 1,
+  "name": "AgentBench_v6",
+  "model": "local/qwen4-nvfp4",
+  "tasks_total": 10,
+  "summary": {
+    "raw_qwen4": {
+      "passed": 5,
+      "pass_rate": 0.5,
+      "z3_proven": 0,
+      "mean_latency_sec": 5.59
+    },
+    "qwen4_plus_manifold": {
+      "passed": 10,
+      "pass_rate": 1.0,
+      "z3_proven": 9,
+      "mean_latency_sec": 11.03
+    }
+  },
+  "tasks": [
+    {
+      "id": "v6_01_swar_mask_i32",
+      "category": "i32_core",
+      "raw_qwen4": {
+        "ok": true,
+        "z3_proven": false,
+        "completion_tokens": 951,
+        "latency_sec": 6.77
+      },
+      "qwen4_plus_manifold": {
+        "ok": true,
+        "z3_proven": true,
+        "completion_tokens": 3527,
+        "latency_sec": 26.39,
+        "tool_calls": [
+          "manifold_synth",
+          "manifold_synth",
+          "manifold_synth"
+        ],
+        "wasm_bytes": 51
+      }
+    },
+    {
+      "id": "v6_02_widen_i64_mul_sub",
+      "category": "typed_i64",
+      "raw_qwen4": {
+        "ok": false,
+        "z3_proven": false,
+        "completion_tokens": 1024,
+        "latency_sec": 5.57,
+        "error": "no python def solve found"
+      },
+      "qwen4_plus_manifold": {
+        "ok": true,
+        "z3_proven": true,
+        "completion_tokens": 1271,
+        "latency_sec": 7.85,
+        "tool_calls": [
+          "manifold_synth",
+          "manifold_decompile"
+        ],
+        "wasm_bytes": 47
+      }
+    },
+    {
+      "id": "v6_03_f32_affine_const",
+      "category": "typed_f32",
+      "raw_qwen4": {
+        "ok": true,
+        "z3_proven": false,
+        "completion_tokens": 1021,
+        "latency_sec": 5.96
+      },
+      "qwen4_plus_manifold": {
+        "ok": true,
+        "z3_proven": false,
+        "completion_tokens": 1072,
+        "latency_sec": 8.31,
+        "tool_calls": [
+          "manifold_synth",
+          "manifold_decompile"
+        ],
+        "wasm_bytes": 50
+      }
+    },
+    {
+      "id": "v6_04_memory_store_reload_postop",
+      "category": "memory_i32",
+      "raw_qwen4": {
+        "ok": false,
+        "z3_proven": false,
+        "completion_tokens": 1024,
+        "latency_sec": 5.73,
+        "error": "no python def solve found"
+      },
+      "qwen4_plus_manifold": {
+        "ok": true,
+        "z3_proven": true,
+        "completion_tokens": 2719,
+        "latency_sec": 18.1,
+        "tool_calls": [
+          "manifold_synth",
+          "manifold_synth",
+          "manifold_decompile"
+        ],
+        "wasm_bytes": 73
+      }
+    },
+    {
+      "id": "v6_05_loop_accum_step",
+      "category": "loop_i32",
+      "raw_qwen4": {
+        "ok": true,
+        "z3_proven": false,
+        "completion_tokens": 930,
+        "latency_sec": 5.13
+      },
+      "qwen4_plus_manifold": {
+        "ok": true,
+        "z3_proven": true,
+        "completion_tokens": 1650,
+        "latency_sec": 9.46,
+        "tool_calls": [
+          "manifold_synth",
+          "manifold_decompile"
+        ],
+        "wasm_bytes": 68
+      }
+    },
+    {
+      "id": "v6_06_repair_f32_abs_diff",
+      "category": "typed_repair",
+      "raw_qwen4": {
+        "ok": false,
+        "z3_proven": false,
+        "completion_tokens": 1024,
+        "latency_sec": 8.01,
+        "error": "no python def solve found"
+      },
+      "qwen4_plus_manifold": {
+        "ok": true,
+        "z3_proven": true,
+        "completion_tokens": 1123,
+        "latency_sec": 7.0,
+        "tool_calls": [
+          "manifold_synth"
+        ],
+        "wasm_bytes": 43
+      }
+    },
+    {
+      "id": "v6_07_superopt_rotl_crypto_prove",
+      "category": "superopt",
+      "raw_qwen4": {
+        "ok": false,
+        "z3_proven": false,
+        "completion_tokens": 856,
+        "latency_sec": 5.22,
+        "error": "hidden mismatch: got 3111465213, want -1183502083"
+      },
+      "qwen4_plus_manifold": {
+        "ok": true,
+        "z3_proven": true,
+        "completion_tokens": 1133,
+        "latency_sec": 6.97,
+        "tool_calls": [
+          "manifold_superopt"
+        ],
+        "wasm_bytes": 51
+      }
+    },
+    {
+      "id": "v6_08_nl_disambig_cube",
+      "category": "nl_hybrid",
+      "raw_qwen4": {
+        "ok": true,
+        "z3_proven": false,
+        "completion_tokens": 305,
+        "latency_sec": 1.94
+      },
+      "qwen4_plus_manifold": {
+        "ok": true,
+        "z3_proven": true,
+        "completion_tokens": 1091,
+        "latency_sec": 7.92,
+        "tool_calls": [
+          "manifold_synth",
+          "manifold_decompile"
+        ],
+        "wasm_bytes": 44
+      }
+    },
+    {
+      "id": "v6_09_mixed_typed_dag",
+      "category": "typed_dag",
+      "raw_qwen4": {
+        "ok": false,
+        "z3_proven": false,
+        "completion_tokens": 1024,
+        "latency_sec": 6.63,
+        "error": "no python def solve found"
+      },
+      "qwen4_plus_manifold": {
+        "ok": true,
+        "z3_proven": true,
+        "completion_tokens": 1471,
+        "latency_sec": 7.42,
+        "tool_calls": [
+          "manifold_link"
+        ],
+        "wasm_bytes": 89
+      }
+    },
+    {
+      "id": "v6_10_mem_f32_blend",
+      "category": "memory_f32",
+      "raw_qwen4": {
+        "ok": true,
+        "z3_proven": false,
+        "completion_tokens": 946,
+        "latency_sec": 4.96
+      },
+      "qwen4_plus_manifold": {
+        "ok": true,
+        "z3_proven": true,
+        "completion_tokens": 1459,
+        "latency_sec": 10.84,
+        "tool_calls": [
+          "manifold_synth",
+          "manifold_decompile"
+        ],
+        "wasm_bytes": 66
+      }
+    }
+  ]
+}

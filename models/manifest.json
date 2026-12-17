@@ -30,6 +30,13 @@
       "role": "default"
     },
     {
+      "path": "models/qwen4_latent_adapter_v1.safetensors",
+      "sha256": "da4521d6402d569ac9986f29bd29bca081dfcb620933a03412a1fae6fe67cc30",
+      "bytes": 1733789,
+      "arch": "llm_latent_adapter_v1",
+      "role": "default"
+    },
+    {
       "path": "models/spec_encoder_caft_v2.safetensors",
       "sha256": "f3f92701d0b5fc76e3c814eec61daa31e8a372ac22d1e40579918f0bd3c89bcc",
       "bytes": 3212746,

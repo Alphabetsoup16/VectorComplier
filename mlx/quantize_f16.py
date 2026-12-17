@@ -16,6 +16,7 @@ ACTIVE_CHECKPOINTS: tuple[str, ...] = (
     "latent_flow_v1.safetensors",
     "intact_jump_v1.safetensors",
     "nl_latent_bridge_v1.safetensors",
+    "qwen4_latent_adapter_v1.safetensors",
     "value_expert_v2.safetensors",
     "typed_spec_encoder_v1.safetensors",
     "typed_decoder_v2.safetensors",
