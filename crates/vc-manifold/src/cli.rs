@@ -136,6 +136,8 @@ pub enum ManifoldCommand {
         output_wasm: Option<PathBuf>,
         #[arg(long = "receipt-out")]
         receipt_out: Option<PathBuf>,
+        #[arg(long)]
+        compact: bool,
         #[arg(long, default_value_t = 48)]
         pop_size: usize,
         #[arg(long, default_value_t = 25)]
@@ -245,6 +247,8 @@ pub enum ManifoldCommand {
         output_wasm: Option<PathBuf>,
         #[arg(long = "receipt-out")]
         receipt_out: Option<PathBuf>,
+        #[arg(long)]
+        compact: bool,
         #[arg(long, default_value_t = 50_000)]
         fuel: u64,
         #[arg(long = "top", default_value_t = 5)]
@@ -276,6 +280,8 @@ pub enum ManifoldCommand {
         output_wasm: Option<PathBuf>,
         #[arg(long = "receipt-out")]
         receipt_out: Option<PathBuf>,
+        #[arg(long)]
+        compact: bool,
     },
     /// Query constrained next-token logit masks over `vc-ir` (`i32_core` or `typed_wasm`).
     Mask {
@@ -382,6 +388,7 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             output_vcir,
             output_wasm,
             receipt_out,
+            compact,
             pop_size,
             max_iters,
             smc_particles,
@@ -414,6 +421,9 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             }
             if let Some(p) = receipt_out {
                 m.insert("receipt_out".into(), Value::String(path_str(&p)));
+            }
+            if compact {
+                m.insert("compact".into(), Value::Bool(true));
             }
             m.insert("pop_size".into(), json!(pop_size));
             m.insert("max_iters".into(), json!(max_iters));
@@ -536,6 +546,7 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             output_vcir,
             output_wasm,
             receipt_out,
+            compact,
             fuel,
             top_k,
         } => {
@@ -590,6 +601,9 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             if let Some(p) = receipt_out {
                 m.insert("receipt_out".into(), Value::String(path_str(&p)));
             }
+            if compact {
+                m.insert("compact".into(), Value::Bool(true));
+            }
             m.insert("fuel".into(), json!(fuel));
             m.insert("top_k".into(), json!(top_k));
             ("manifold_link", Value::Object(m))
@@ -607,6 +621,7 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             output_vcir,
             output_wasm,
             receipt_out,
+            compact,
         } => {
             if let Some(p) = wasm_path {
                 m.insert("wasm_path".into(), Value::String(path_str(&p)));
@@ -635,6 +650,9 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             }
             if let Some(p) = receipt_out {
                 m.insert("receipt_out".into(), Value::String(path_str(&p)));
+            }
+            if compact {
+                m.insert("compact".into(), Value::Bool(true));
             }
             ("manifold_superopt", Value::Object(m))
         }

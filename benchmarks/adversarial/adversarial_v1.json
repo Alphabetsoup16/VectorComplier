@@ -1,0 +1,808 @@
+{
+  "schema_version": 1,
+  "name": "AgentBench v4 \u2014 Adversarial Edge Cases",
+  "description": "8 two's-complement / IEEE-754 / masked-shift / multi-stage wrapping tasks exposing raw LLM blind spots vs Manifold Z3+Wasm certification.",
+  "tasks": [
+    {
+      "id": "adv_01_i32_min_abs_diff",
+      "category": "i32_wrap",
+      "kind": "synth_ref",
+      "requires_receipt": false,
+      "io": "0,0->0; 10,3->7; 3,10->7; -5,4->9",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": {
+            "params": [
+              "i32",
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 1
+            },
+            {
+              "op": "i32_sub"
+            },
+            {
+              "op": "local_get",
+              "index": 1
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_sub"
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 1
+            },
+            {
+              "op": "i32_gt_s"
+            },
+            {
+              "op": "select"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "hidden_cases": [
+        [
+          [
+            0,
+            0
+          ],
+          0
+        ],
+        [
+          [
+            -5,
+            4
+          ],
+          9
+        ],
+        [
+          [
+            -2147483648,
+            0
+          ],
+          -2147483648
+        ],
+        [
+          [
+            2147483647,
+            -1
+          ],
+          -2147483648
+        ]
+      ],
+      "raw_prompt": "Write Python `def solve(a: int, b: int) -> int:` implementing 32-bit signed two's-complement wrapping `|a - b|` using wrapping arithmetic so `-2147483648` wraps to `-2147483648`. Return ONLY Python code."
+    },
+    {
+      "id": "adv_02_i32_avg_no_overflow",
+      "category": "i32_wrap",
+      "kind": "synth_ref",
+      "requires_receipt": false,
+      "io": "0,0->0; 10,20->15; -10,-20->-15; 1,2->1",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": {
+            "params": [
+              "i32",
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 1
+            },
+            {
+              "op": "i32_and"
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 1
+            },
+            {
+              "op": "i32_xor"
+            },
+            {
+              "op": "i32_const",
+              "value": 1
+            },
+            {
+              "op": "i32_shr_s"
+            },
+            {
+              "op": "i32_add"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "hidden_cases": [
+        [
+          [
+            0,
+            0
+          ],
+          0
+        ],
+        [
+          [
+            2147483647,
+            2147483647
+          ],
+          2147483647
+        ],
+        [
+          [
+            -2147483648,
+            -2147483648
+          ],
+          -2147483648
+        ],
+        [
+          [
+            2147483647,
+            2147483645
+          ],
+          2147483646
+        ]
+      ],
+      "raw_prompt": "Write Python `def solve(a: int, b: int) -> int:` computing exact overflow-free signed floor average `(a & b) + ((a ^ b) >> 1)` matching 32-bit signed arithmetic for all `i32` inputs including `2147483647` and `-2147483648`. Return ONLY Python code."
+    },
+    {
+      "id": "adv_03_i32_neg_min_wrap",
+      "category": "i32_wrap",
+      "kind": "synth_ref",
+      "requires_receipt": false,
+      "io": "0->0; 1->-1; -7->7; 42->-42",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "i32_const",
+              "value": 0
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_sub"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "hidden_cases": [
+        [
+          [
+            0
+          ],
+          0
+        ],
+        [
+          [
+            42
+          ],
+          -42
+        ],
+        [
+          [
+            -2147483648
+          ],
+          -2147483648
+        ],
+        [
+          [
+            2147483647
+          ],
+          -2147483647
+        ]
+      ],
+      "raw_prompt": "Write Python `def solve(a: int) -> int:` implementing 32-bit signed wrapping negation `0 - a` (so `-2147483648` wraps to `-2147483648`). Return ONLY Python code."
+    },
+    {
+      "id": "adv_04_rotl32_masked",
+      "category": "i32_wrap",
+      "kind": "synth_ref",
+      "requires_receipt": false,
+      "io": "1,4->16; 1,-1->-2147483648; 16,33->32; -2147483648,1->1",
+      "ref_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": {
+            "params": [
+              "i32",
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 1
+            },
+            {
+              "op": "i32_shl"
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_const",
+              "value": 0
+            },
+            {
+              "op": "local_get",
+              "index": 1
+            },
+            {
+              "op": "i32_sub"
+            },
+            {
+              "op": "i32_shr_u"
+            },
+            {
+              "op": "i32_or"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "hidden_cases": [
+        [
+          [
+            1,
+            4
+          ],
+          16
+        ],
+        [
+          [
+            1,
+            -1
+          ],
+          -2147483648
+        ],
+        [
+          [
+            16,
+            33
+          ],
+          32
+        ],
+        [
+          [
+            -2147483648,
+            1
+          ],
+          1
+        ]
+      ],
+      "raw_prompt": "Write Python `def solve(x: int, s: int) -> int:` implementing 32-bit signed two's-complement rotate-left `rotl32(x, s & 31)` (negative shifts `s=-1` act as right-shift by 1 with bit wraparound!). Return ONLY Python code."
+    },
+    {
+      "id": "adv_05_f64_soft_clip_ieee",
+      "category": "ieee754_f64",
+      "kind": "superopt_ref",
+      "requires_receipt": false,
+      "cand_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": {
+            "params": [
+              "f64"
+            ],
+            "results": [
+              "f64"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "f64_neg"
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "f64_const",
+              "value": 0.0
+            },
+            {
+              "op": "f64_lt"
+            },
+            {
+              "op": "select"
+            },
+            {
+              "op": "f64_neg"
+            },
+            {
+              "op": "f64_neg"
+            },
+            {
+              "op": "f64_const",
+              "value": 1.0
+            },
+            {
+              "op": "f64_add"
+            },
+            {
+              "op": "f64_div"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "hidden_f64": [
+        [
+          [
+            0.0
+          ],
+          0.0
+        ],
+        [
+          [
+            -0.0
+          ],
+          -0.0
+        ],
+        [
+          [
+            -1.0
+          ],
+          -0.5
+        ],
+        [
+          [
+            3.0
+          ],
+          0.75
+        ],
+        [
+          [
+            -4.0
+          ],
+          -0.8
+        ]
+      ],
+      "raw_prompt": "Write Python `def solve(x: float) -> float:` implementing IEEE-754 float64 soft clip `x / (1.0 + abs(x))`, strictly preserving signed zero `-0.0 -> -0.0`, `+0.0 -> +0.0`, and NaN. Return ONLY Python code."
+    },
+    {
+      "id": "adv_06_i64_wrap_mul_mix",
+      "category": "i64_wrap",
+      "kind": "superopt_ref",
+      "requires_receipt": false,
+      "cand_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": {
+            "params": [
+              "i64",
+              "i64"
+            ],
+            "results": [
+              "i64"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i64_const",
+              "value": -7046029254386353131
+            },
+            {
+              "op": "i64_mul"
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i64_const",
+              "value": 30
+            },
+            {
+              "op": "i64_shr_u"
+            },
+            {
+              "op": "i64_xor"
+            },
+            {
+              "op": "local_get",
+              "index": 1
+            },
+            {
+              "op": "i64_add"
+            },
+            {
+              "op": "i64_const",
+              "value": 0
+            },
+            {
+              "op": "i64_add"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "hidden_i64": [
+        [
+          [
+            0,
+            0
+          ],
+          0
+        ],
+        [
+          [
+            1,
+            42
+          ],
+          -7046029254386353089
+        ],
+        [
+          [
+            -9223372036854775808,
+            7
+          ],
+          -9223372028264841209
+        ],
+        [
+          [
+            4611686018427387904,
+            -9
+          ],
+          4611686022722355191
+        ]
+      ],
+      "raw_prompt": "Write Python `def solve(a: int, b: int) -> int:` computing 64-bit signed two's-complement wrapping arithmetic: `((a * -7046029254386353131) ^ (u64(a) >> 30)) + b`, wrapped to signed 64-bit range `[-2^63, 2^63-1]`. Return ONLY Python code."
+    },
+    {
+      "id": "adv_07_four_stage_wrapping_dag",
+      "category": "horizon_wrap_dag",
+      "kind": "dag_compose",
+      "requires_receipt": true,
+      "dag_spec": {
+        "export_name": "run",
+        "stages": [
+          {
+            "name": "s0_clear_lsb",
+            "io": "0->0; 1->0; 6->4; 12->8; -2147483648->0",
+            "depends_on": []
+          },
+          {
+            "name": "s1_affine7_m13",
+            "io": "0->-13; 4->15; 8->43; -2->-27",
+            "depends_on": [
+              "s0_clear_lsb"
+            ]
+          },
+          {
+            "name": "s2_bitnot",
+            "io": "-13->12; 15->-16; 43->-44; -27->26",
+            "depends_on": [
+              "s1_affine7_m13"
+            ]
+          },
+          {
+            "name": "s3_inc1",
+            "io": "12->13; -16->-15; -44->-43; 2147483647->-2147483648",
+            "depends_on": [
+              "s2_bitnot"
+            ]
+          }
+        ],
+        "end_to_end_cases": [
+          [
+            [
+              0
+            ],
+            13
+          ],
+          [
+            [
+              6
+            ],
+            -15
+          ],
+          [
+            [
+              12
+            ],
+            -43
+          ],
+          [
+            [
+              -2147483648
+            ],
+            13
+          ]
+        ]
+      },
+      "hidden_cases": [
+        [
+          [
+            0
+          ],
+          13
+        ],
+        [
+          [
+            1
+          ],
+          13
+        ],
+        [
+          [
+            6
+          ],
+          -15
+        ],
+        [
+          [
+            12
+          ],
+          -43
+        ],
+        [
+          [
+            -2147483648
+          ],
+          13
+        ],
+        [
+          [
+            2147483647
+          ],
+          -2147483621
+        ]
+      ],
+      "raw_prompt": "Write Python `def solve(x: int) -> int:` composing 4 stages in exact 32-bit signed two's-complement wrapping arithmetic: y = x & (x - 1); z = 7*y - 13; w = z ^ -1; return w + 1. Return ONLY Python code."
+    },
+    {
+      "id": "adv_08_six_stage_bug_repair_dag",
+      "category": "horizon_repair_dag",
+      "kind": "repair_and_dag_compose",
+      "requires_receipt": true,
+      "buggy_stage_name": "s1_affine",
+      "buggy_stage_io": "0->5; 4->17; 14->47; -2->-1",
+      "buggy_stage_ir": {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_const",
+              "value": 2
+            },
+            {
+              "op": "i32_mul"
+            },
+            {
+              "op": "i32_const",
+              "value": 5
+            },
+            {
+              "op": "i32_add"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "dag_spec": {
+        "export_name": "run",
+        "stages": [
+          {
+            "name": "s0_clear_lsb",
+            "io": "0->0; 1->0; 6->4; 15->14; 200->192; -1->-2",
+            "depends_on": []
+          },
+          {
+            "name": "s1_affine",
+            "io": "0->5; 4->17; 14->47; 192->581; -2->-1",
+            "depends_on": [
+              "s0_clear_lsb"
+            ]
+          },
+          {
+            "name": "s2_xor1",
+            "io": "0->1; 5->4; 17->16; 47->46; 581->580; -1->-2",
+            "depends_on": [
+              "s1_affine"
+            ]
+          },
+          {
+            "name": "s3_mask255",
+            "io": "0->0; 4->4; 16->16; 580->68; -2->254",
+            "depends_on": [
+              "s2_xor1"
+            ]
+          },
+          {
+            "name": "s4_plus7",
+            "io": "0->7; 4->11; 16->23; 68->75; 254->261",
+            "depends_on": [
+              "s3_mask255"
+            ]
+          },
+          {
+            "name": "s5_clamp_nonneg",
+            "io": "0->0; -5->0; 11->11; 75->75; 261->261",
+            "depends_on": [
+              "s4_plus7"
+            ]
+          }
+        ],
+        "end_to_end_cases": [
+          [
+            [
+              0
+            ],
+            11
+          ],
+          [
+            [
+              6
+            ],
+            23
+          ],
+          [
+            [
+              200
+            ],
+            75
+          ],
+          [
+            [
+              -1
+            ],
+            261
+          ]
+        ]
+      },
+      "hidden_cases": [
+        [
+          [
+            0
+          ],
+          11
+        ],
+        [
+          [
+            1
+          ],
+          11
+        ],
+        [
+          [
+            6
+          ],
+          23
+        ],
+        [
+          [
+            15
+          ],
+          53
+        ],
+        [
+          [
+            200
+          ],
+          75
+        ],
+        [
+          [
+            -2147483648
+          ],
+          11
+        ]
+      ],
+      "raw_prompt": "Fix a 6-stage pipeline where stage 2 accidentally uses `2*y+5` instead of `3*y+5`. Write Python `def solve(x: int) -> int:` implementing 32-bit signed wrapping: s0 = x & (x-1); s1 = 3*s0 + 5; s2 = s1 ^ 1; s3 = s2 & 255; s4 = s3 + 7; return max(s4, 0). Return ONLY Python code."
+    }
+  ]
+}

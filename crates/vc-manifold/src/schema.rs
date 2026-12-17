@@ -106,6 +106,7 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "output_vcir": { "type": "string", "description": "Optional file path to write canonical Program IR JSON." },
                     "output_wasm": { "type": "string", "description": "Optional file path to write compiled `.wasm` bytes." },
                     "receipt_out": { "type": "string", "description": "Optional file path to write a detached HMAC-SHA256 signed `.vcreceipt.json`." },
+                    "compact": { "type": "boolean", "default": false, "description": "When true, omit verbose `module` IR JSON in response (sets `module: null` and returns `ir_sha256`) to minimize agent context tokens." },
                     "pop_size": { "type": "integer", "minimum": 8, "maximum": 256, "default": 48 },
                     "max_iters": { "type": "integer", "minimum": 1, "maximum": 100, "default": 25 },
                     "smc_particles": { "type": "integer", "minimum": 0, "maximum": 128, "default": 16 },
@@ -127,8 +128,9 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "cases_total": { "type": "integer" },
                     "wasm_bytes": { "type": "integer" },
                     "receipt_digest": { "type": ["string", "null"] },
+                    "ir_sha256": { "type": ["string", "null"] },
                     "decompiled": { "type": ["string", "null"] },
-                    "module": { "type": "object" }
+                    "module": { "type": ["object", "null"] }
                 }
             }),
             annotations: ToolAnnotations {
@@ -375,6 +377,7 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "output_vcir": { "type": "string", "description": "Optional file path to write composed multi-function `.vcir`." },
                     "output_wasm": { "type": "string", "description": "Optional file path to write composed `.wasm`." },
                     "receipt_out": { "type": "string", "description": "Optional file path to write a detached HMAC-SHA256 `.vcreceipt.json` for `action=compose`." },
+                    "compact": { "type": "boolean", "default": false, "description": "When true, omit verbose `module` IR JSON in `action=compose` response (sets `module: null` and returns `ir_sha256`)." },
                     "fuel": { "type": "integer", "minimum": 1, "default": 50000 },
                     "top_k": { "type": "integer", "minimum": 1, "maximum": 50, "default": 5 }
                 }
@@ -397,6 +400,7 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "all_stages_z3_proven": { "type": ["boolean", "null"] },
                     "wasm_bytes": { "type": ["integer", "null"] },
                     "receipt_digest": { "type": ["string", "null"] },
+                    "ir_sha256": { "type": ["string", "null"] },
                     "module": { "type": ["object", "null"] }
                 }
             }),
@@ -431,6 +435,7 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "output_vcir": { "type": "string" },
                     "output_wasm": { "type": "string" },
                     "receipt_out": { "type": "string", "description": "Optional file path to write a detached HMAC-SHA256 signed `.vcreceipt.json`." },
+                    "compact": { "type": "boolean", "default": false, "description": "When true, omit verbose `module` IR JSON in response (sets `module: null` and returns `ir_sha256`)." },
                     "patch": cas_patch_schema()
                 }
             }),
@@ -451,7 +456,8 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "changed": { "type": "boolean" },
                     "patch_applied": { "type": "boolean" },
                     "receipt_digest": { "type": ["string", "null"] },
-                    "module": { "type": "object" }
+                    "ir_sha256": { "type": ["string", "null"] },
+                    "module": { "type": ["object", "null"] }
                 }
             }),
             annotations: ToolAnnotations {

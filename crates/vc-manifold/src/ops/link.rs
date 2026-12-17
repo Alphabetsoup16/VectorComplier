@@ -13,7 +13,7 @@ use vc_link::{
 use vc_lower_wasm::{lift_wasm_function, lower_module};
 use vc_refine::{superoptimize_module, EGraphConfig};
 use vc_smt::check_equivalence_with_host;
-use vc_verify::{CompileLimits, CompiledModule, Limits, WasmPolicy};
+use vc_verify::{sha256_hex, CompileLimits, CompiledModule, Limits, WasmPolicy};
 
 use super::common::{
     ir_err, load_link_context_cached, load_single_module, parse_inline_io, parse_module_path,
@@ -397,6 +397,18 @@ impl ManifoldEngine {
                     fuel,
                 )?;
 
+                let compact = args
+                    .get("compact")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let ir_bytes = serde_json::to_vec(&outcome.module).map_err(ir_err)?;
+                let ir_sha256 = sha256_hex(&ir_bytes);
+                let module_val = if compact {
+                    Value::Null
+                } else {
+                    serde_json::to_value(&outcome.module).map_err(ir_err)?
+                };
+
                 Ok(OpOutcome {
                     summary: format!(
                         "Composed {} stages ({} helpers), e2e {}/{}, wasm={}B, all_z3={}",
@@ -417,7 +429,8 @@ impl ManifoldEngine {
                         "all_stages_z3_proven": outcome.all_stages_z3_proven,
                         "wasm_bytes": outcome.wasm.len(),
                         "receipt_digest": receipt_digest,
-                        "module": outcome.module,
+                        "ir_sha256": ir_sha256,
+                        "module": module_val,
                         "total_symbols": Value::Null,
                         "out_path": Value::Null,
                         "matches": Value::Null,
@@ -632,7 +645,17 @@ impl ManifoldEngine {
             usize::from(opt_fuel_used.is_some()),
             fuel,
         )?;
-        let mod_val = serde_json::to_value(&rep.module).map_err(ir_err)?;
+        let compact = args
+            .get("compact")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let ir_bytes = serde_json::to_vec(&rep.module).map_err(ir_err)?;
+        let ir_sha256 = sha256_hex(&ir_bytes);
+        let mod_val = if compact {
+            Value::Null
+        } else {
+            serde_json::to_value(&rep.module).map_err(ir_err)?
+        };
         Ok(OpOutcome {
             summary: format!(
                 "Superopt{} instrs {} -> {}, wasm {}B -> {}{} | equiv={}",
@@ -672,6 +695,7 @@ impl ManifoldEngine {
                 "changed": rep.changed,
                 "patch_applied": patch_applied,
                 "receipt_digest": receipt_digest,
+                "ir_sha256": ir_sha256,
                 "module": mod_val,
             }),
         })

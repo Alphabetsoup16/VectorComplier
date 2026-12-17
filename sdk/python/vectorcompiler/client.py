@@ -291,9 +291,15 @@ class ManifoldClient:
         solver: str = "auto",
         link_builtin: bool = False,
         decompile: str | None = None,
+        compact: bool = False,
         **extra: Any,
     ) -> dict[str, Any]:
-        args: dict[str, Any] = {"solver": solver, "link_builtin": link_builtin, **extra}
+        args: dict[str, Any] = {
+            "solver": solver,
+            "link_builtin": link_builtin,
+            "compact": compact,
+            **extra,
+        }
         if io is not None:
             args["io"] = io
         if cases is not None:
@@ -403,12 +409,14 @@ class ManifoldClient:
         output_vcir: str | None = None,
         output_wasm: str | None = None,
         receipt_out: str | None = None,
+        compact: bool = False,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "action": "compose",
             "dag": dag,
             "solver": solver,
             "fuel": fuel,
+            "compact": compact,
         }
         if output_vcir is not None:
             payload["output_vcir"] = output_vcir
@@ -429,12 +437,14 @@ class ManifoldClient:
         prove: bool = True,
         solver: str = "auto",
         link_builtin: bool = False,
+        compact: bool = False,
         **extra: Any,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "prove": prove,
             "solver": solver,
             "link_builtin": link_builtin,
+            "compact": compact,
             **extra,
         }
         if ir is not None:

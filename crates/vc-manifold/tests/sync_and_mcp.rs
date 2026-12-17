@@ -824,6 +824,49 @@ fn cli_and_mcp_link_compose_builds_verified_multi_function_wasm_and_receipt() {
     );
     assert_eq!(mcp_cycle["result"]["isError"], true);
 
+    // 3. Compact mode on `manifold_synth`, `manifold_link compose`, and `manifold_superopt`
+    let mcp_synth_compact = send_rpc(
+        &mut stdin,
+        &mut stdout,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {
+                "name": "manifold_synth",
+                "arguments": { "io": "1,2->3; 40,2->42", "compact": true }
+            }
+        }),
+    );
+    assert_eq!(mcp_synth_compact["result"]["isError"], false);
+    assert!(mcp_synth_compact["result"]["structuredContent"]["module"].is_null());
+    assert!(
+        mcp_synth_compact["result"]["structuredContent"]["ir_sha256"]
+            .as_str()
+            .is_some_and(|s| s.len() == 64),
+        "compact synth must include 64-hex `ir_sha256`"
+    );
+
+    let mcp_compose_compact = send_rpc(
+        &mut stdin,
+        &mut stdout,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": {
+                "name": "manifold_link",
+                "arguments": { "action": "compose", "dag": dag, "compact": true }
+            }
+        }),
+    );
+    assert_eq!(mcp_compose_compact["result"]["isError"], false);
+    assert!(mcp_compose_compact["result"]["structuredContent"]["module"].is_null());
+    assert_eq!(
+        mcp_compose_compact["result"]["structuredContent"]["e2e_passed"],
+        4
+    );
+
     drop(stdin);
     assert!(child.wait().expect("wait mcp").success());
     let _ = std::fs::remove_dir_all(&tmp);

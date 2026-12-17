@@ -7,15 +7,15 @@
       "passed": 15,
       "pass_rate": 0.9375,
       "z3_proven": 0,
-      "total_completion_tokens": 4075,
-      "mean_latency_sec": 1.74
+      "total_completion_tokens": 3566,
+      "mean_latency_sec": 1.59
     },
     "qwen4_plus_manifold": {
       "passed": 14,
       "pass_rate": 0.875,
       "z3_proven": 14,
-      "total_completion_tokens": 22022,
-      "mean_latency_sec": 9.64
+      "total_completion_tokens": 22734,
+      "mean_latency_sec": 9.67
     }
   },
   "tasks": [
@@ -26,13 +26,37 @@
         "ok": true,
         "z3_proven": false,
         "completion_tokens": 463,
-        "latency_sec": 2.37
+        "latency_sec": 2.36
+      },
+      "qwen4_plus_manifold": {
+        "ok": true,
+        "z3_proven": true,
+        "completion_tokens": 1890,
+        "latency_sec": 18.92,
+        "tool_calls": [
+          "manifold_synth",
+          "manifold_synth",
+          "manifold_latent_refine",
+          "manifold_run"
+        ],
+        "wasm_bytes": 44,
+        "opt_instrs": 6
+      }
+    },
+    {
+      "id": "bit_02_is_pow2_or_zero",
+      "category": "bit_twiddling",
+      "raw_qwen4": {
+        "ok": true,
+        "z3_proven": false,
+        "completion_tokens": 512,
+        "latency_sec": 2.64
       },
       "qwen4_plus_manifold": {
         "ok": false,
         "z3_proven": false,
-        "completion_tokens": 1554,
-        "latency_sec": 10.07,
+        "completion_tokens": 1888,
+        "latency_sec": 11.87,
         "tool_calls": [
           "manifold_synth",
           "manifold_synth",
@@ -43,45 +67,23 @@
       }
     },
     {
-      "id": "bit_02_is_pow2_or_zero",
-      "category": "bit_twiddling",
-      "raw_qwen4": {
-        "ok": true,
-        "z3_proven": false,
-        "completion_tokens": 713,
-        "latency_sec": 3.81
-      },
-      "qwen4_plus_manifold": {
-        "ok": true,
-        "z3_proven": true,
-        "completion_tokens": 1785,
-        "latency_sec": 13.01,
-        "tool_calls": [
-          "manifold_synth",
-          "manifold_synth",
-          "manifold_run"
-        ],
-        "wasm_bytes": 45,
-        "opt_instrs": 7
-      }
-    },
-    {
       "id": "bit_03_sign_mask",
       "category": "bit_twiddling",
       "raw_qwen4": {
         "ok": true,
         "z3_proven": false,
-        "completion_tokens": 188,
-        "latency_sec": 1.09
+        "completion_tokens": 107,
+        "latency_sec": 0.64
       },
       "qwen4_plus_manifold": {
         "ok": true,
         "z3_proven": true,
-        "completion_tokens": 1257,
-        "latency_sec": 10.01,
+        "completion_tokens": 1467,
+        "latency_sec": 8.93,
         "tool_calls": [
           "manifold_synth",
-          "manifold_latent_refine",
+          "manifold_synth",
+          "manifold_run",
           "manifold_run"
         ],
         "wasm_bytes": 41,
@@ -94,17 +96,17 @@
       "raw_qwen4": {
         "ok": true,
         "z3_proven": false,
-        "completion_tokens": 339,
-        "latency_sec": 1.91
+        "completion_tokens": 297,
+        "latency_sec": 1.46
       },
       "qwen4_plus_manifold": {
         "ok": true,
         "z3_proven": true,
-        "completion_tokens": 1137,
-        "latency_sec": 13.94,
+        "completion_tokens": 1449,
+        "latency_sec": 12.64,
         "tool_calls": [
           "manifold_synth",
-          "manifold_latent_refine",
+          "manifold_synth",
           "manifold_run"
         ],
         "wasm_bytes": 53,
@@ -117,14 +119,14 @@
       "raw_qwen4": {
         "ok": true,
         "z3_proven": false,
-        "completion_tokens": 234,
-        "latency_sec": 1.03
+        "completion_tokens": 301,
+        "latency_sec": 1.27
       },
       "qwen4_plus_manifold": {
         "ok": true,
         "z3_proven": true,
-        "completion_tokens": 1261,
-        "latency_sec": 8.35,
+        "completion_tokens": 1264,
+        "latency_sec": 8.34,
         "tool_calls": [
           "manifold_synth",
           "manifold_run"
@@ -140,18 +142,15 @@
         "ok": false,
         "z3_proven": false,
         "completion_tokens": 0,
-        "latency_sec": 7.21,
+        "latency_sec": 7.22,
         "error": "missing `solve` function"
       },
       "qwen4_plus_manifold": {
         "ok": false,
         "z3_proven": false,
-        "completion_tokens": 4345,
-        "latency_sec": 28.3,
-        "tool_calls": [
-          "manifold_synth",
-          "manifold_latent_refine"
-        ],
+        "completion_tokens": 2048,
+        "latency_sec": 11.53,
+        "tool_calls": [],
         "error": "agent produced no synthesized/optimized module"
       }
     },
@@ -161,14 +160,14 @@
       "raw_qwen4": {
         "ok": true,
         "z3_proven": false,
-        "completion_tokens": 219,
-        "latency_sec": 0.98
+        "completion_tokens": 237,
+        "latency_sec": 1.03
       },
       "qwen4_plus_manifold": {
         "ok": true,
         "z3_proven": true,
-        "completion_tokens": 1423,
-        "latency_sec": 8.9,
+        "completion_tokens": 1995,
+        "latency_sec": 12.34,
         "tool_calls": [
           "manifold_synth",
           "manifold_run"
@@ -189,11 +188,12 @@
       "qwen4_plus_manifold": {
         "ok": true,
         "z3_proven": true,
-        "completion_tokens": 1254,
-        "latency_sec": 14.83,
+        "completion_tokens": 1891,
+        "latency_sec": 18.7,
         "tool_calls": [
           "manifold_synth",
           "manifold_latent_refine",
+          "manifold_synth",
           "manifold_run"
         ],
         "wasm_bytes": 50,
@@ -206,14 +206,14 @@
       "raw_qwen4": {
         "ok": true,
         "z3_proven": false,
-        "completion_tokens": 300,
-        "latency_sec": 1.44
+        "completion_tokens": 253,
+        "latency_sec": 1.09
       },
       "qwen4_plus_manifold": {
         "ok": true,
         "z3_proven": true,
-        "completion_tokens": 750,
-        "latency_sec": 4.16,
+        "completion_tokens": 772,
+        "latency_sec": 4.69,
         "tool_calls": [
           "manifold_superopt"
         ],
@@ -227,14 +227,14 @@
       "raw_qwen4": {
         "ok": true,
         "z3_proven": false,
-        "completion_tokens": 263,
-        "latency_sec": 1.35
+        "completion_tokens": 178,
+        "latency_sec": 1.18
       },
       "qwen4_plus_manifold": {
         "ok": true,
         "z3_proven": true,
-        "completion_tokens": 631,
-        "latency_sec": 3.64,
+        "completion_tokens": 746,
+        "latency_sec": 4.18,
         "tool_calls": [
           "manifold_superopt"
         ],
@@ -249,13 +249,13 @@
         "ok": true,
         "z3_proven": false,
         "completion_tokens": 288,
-        "latency_sec": 1.34
+        "latency_sec": 1.33
       },
       "qwen4_plus_manifold": {
         "ok": true,
         "z3_proven": true,
-        "completion_tokens": 627,
-        "latency_sec": 3.71,
+        "completion_tokens": 675,
+        "latency_sec": 4.2,
         "tool_calls": [
           "manifold_superopt"
         ],
@@ -269,14 +269,14 @@
       "raw_qwen4": {
         "ok": true,
         "z3_proven": false,
-        "completion_tokens": 242,
-        "latency_sec": 1.18
+        "completion_tokens": 219,
+        "latency_sec": 1.59
       },
       "qwen4_plus_manifold": {
         "ok": true,
         "z3_proven": true,
-        "completion_tokens": 707,
-        "latency_sec": 4.34,
+        "completion_tokens": 633,
+        "latency_sec": 3.74,
         "tool_calls": [
           "manifold_superopt"
         ],
@@ -291,15 +291,16 @@
         "ok": true,
         "z3_proven": false,
         "completion_tokens": 159,
-        "latency_sec": 0.75
+        "latency_sec": 0.73
       },
       "qwen4_plus_manifold": {
         "ok": true,
         "z3_proven": true,
-        "completion_tokens": 1204,
-        "latency_sec": 7.61,
+        "completion_tokens": 1550,
+        "latency_sec": 8.73,
         "tool_calls": [
           "manifold_superopt",
+          "manifold_run",
           "manifold_run",
           "manifold_run"
         ],
@@ -313,14 +314,14 @@
       "raw_qwen4": {
         "ok": true,
         "z3_proven": false,
-        "completion_tokens": 322,
-        "latency_sec": 1.55
+        "completion_tokens": 295,
+        "latency_sec": 1.4
       },
       "qwen4_plus_manifold": {
         "ok": true,
         "z3_proven": true,
-        "completion_tokens": 979,
-        "latency_sec": 6.11,
+        "completion_tokens": 1123,
+        "latency_sec": 6.29,
         "tool_calls": [
           "manifold_superopt"
         ],
@@ -335,13 +336,13 @@
         "ok": true,
         "z3_proven": false,
         "completion_tokens": 29,
-        "latency_sec": 0.18
+        "latency_sec": 0.17
       },
       "qwen4_plus_manifold": {
         "ok": true,
         "z3_proven": true,
-        "completion_tokens": 1236,
-        "latency_sec": 6.99,
+        "completion_tokens": 1586,
+        "latency_sec": 9.97,
         "tool_calls": [
           "manifold_superopt",
           "manifold_run"
@@ -356,14 +357,14 @@
       "raw_qwen4": {
         "ok": true,
         "z3_proven": false,
-        "completion_tokens": 277,
-        "latency_sec": 1.35
+        "completion_tokens": 189,
+        "latency_sec": 1.09
       },
       "qwen4_plus_manifold": {
         "ok": true,
         "z3_proven": true,
-        "completion_tokens": 1872,
-        "latency_sec": 10.26,
+        "completion_tokens": 1757,
+        "latency_sec": 9.7,
         "tool_calls": [
           "manifold_superopt",
           "manifold_run"

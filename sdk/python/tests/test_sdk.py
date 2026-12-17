@@ -129,6 +129,16 @@ class VectorCompilerSdkTest(unittest.TestCase):
             self.assertTrue(comp["all_stages_z3_proven"])
             self.assertEqual(len(comp["module"]["helpers"]), 2)
 
+            compact_synth = mc.synth("1,2->3; 40,2->42", compact=True, decompile="rust")
+            self.assertTrue(compact_synth["ok"])
+            self.assertIsNone(compact_synth["module"])
+            self.assertEqual(len(compact_synth["ir_sha256"]), 64)
+
+            compact_superopt = mc.superopt(ir=opt["module"], prove=True, compact=True)
+            self.assertTrue(compact_superopt["ok"])
+            self.assertIsNone(compact_superopt["module"])
+            self.assertEqual(len(compact_superopt["ir_sha256"]), 64)
+
             # Compact token-stream JSON Schema + prefix_names decode + typed i64 execution
             rf = mc.compact_token_schema(
                 mode="typed_wasm",

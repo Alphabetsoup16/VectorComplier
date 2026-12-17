@@ -68,15 +68,31 @@ def _run_gate2_cas(
         ]
         mod: dict[str, Any] | None = None
         patch_applied = False
-        for _ in range(3):
-            resp = _chat(
-                model,
-                splash_key,
-                messages,
-                tools=tools,
-                max_tokens=1536,
-                reasoning_effort="low",
-            )
+        for turn in range(3):
+            tool_choice = "required" if turn == 0 else "auto"
+            try:
+                resp = _chat(
+                    model,
+                    splash_key,
+                    messages,
+                    tools=tools,
+                    tool_choice=tool_choice,
+                    max_tokens=1536,
+                    reasoning_effort="low",
+                )
+            except Exception as exc:
+                if tool_choice == "required" and "400" in str(exc):
+                    resp = _chat(
+                        model,
+                        splash_key,
+                        messages,
+                        tools=tools,
+                        tool_choice="auto",
+                        max_tokens=1536,
+                        reasoning_effort="low",
+                    )
+                else:
+                    raise
             msg = resp["choices"][0]["message"]
             tcalls = msg.get("tool_calls") or []
             if not tcalls:
@@ -182,15 +198,31 @@ def _run_gate3_trace_repair(
         mod: dict[str, Any] | None = None
         z3_ok = False
         tool_calls_made: list[str] = []
-        for _ in range(3):
-            resp = _chat(
-                model,
-                splash_key,
-                messages,
-                tools=tools,
-                max_tokens=1536,
-                reasoning_effort="low",
-            )
+        for turn in range(3):
+            tool_choice = "required" if turn == 0 else "auto"
+            try:
+                resp = _chat(
+                    model,
+                    splash_key,
+                    messages,
+                    tools=tools,
+                    tool_choice=tool_choice,
+                    max_tokens=1536,
+                    reasoning_effort="low",
+                )
+            except Exception as exc:
+                if tool_choice == "required" and "400" in str(exc):
+                    resp = _chat(
+                        model,
+                        splash_key,
+                        messages,
+                        tools=tools,
+                        tool_choice="auto",
+                        max_tokens=1536,
+                        reasoning_effort="low",
+                    )
+                else:
+                    raise
             msg = resp["choices"][0]["message"]
             tcalls = msg.get("tool_calls") or []
             if not tcalls:

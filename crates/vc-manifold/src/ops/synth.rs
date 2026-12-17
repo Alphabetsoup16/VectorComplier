@@ -14,6 +14,7 @@ use vc_lower_wasm::lower_module;
 use vc_refine::const_opt::{repair_candidate_constants, synthesize_with_flexible_constants};
 use vc_refine::{canonicalize_module, EGraphConfig};
 use vc_smt::{check_equivalence_with_host, CompiledI32Ir};
+use vc_verify::sha256_hex;
 
 use super::common::{
     ir_err, load_link_context_cached, parse_module_path, parse_module_value, parse_opt_lang,
@@ -624,6 +625,17 @@ impl ManifoldEngine {
             cases.len(),
             fuel,
         )?;
+        let compact = args
+            .get("compact")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let ir_bytes = serde_json::to_vec(&module).map_err(ir_err)?;
+        let ir_sha256 = sha256_hex(&ir_bytes);
+        let module_val = if compact {
+            Value::Null
+        } else {
+            serde_json::to_value(&module).map_err(ir_err)?
+        };
         let structured = json!({
             "ok": all_ok,
             "solved_cases": solved_cases,
@@ -637,8 +649,9 @@ impl ManifoldEngine {
             "cases_total": cases.len(),
             "wasm_bytes": wasm.len(),
             "receipt_digest": receipt_digest,
+            "ir_sha256": ir_sha256,
             "decompiled": decompiled,
-            "module": module,
+            "module": module_val,
         });
 
         let mut summary = format!(
