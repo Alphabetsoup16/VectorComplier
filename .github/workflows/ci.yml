@@ -6,9 +6,13 @@ on:
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  rust:
-    name: Rust (ubuntu-latest)
+  rust-and-sdk:
+    name: Rust & Python SDK (ubuntu-latest)
     runs-on: ubuntu-latest
     timeout-minutes: 25
 
@@ -26,8 +30,14 @@ jobs:
       - name: Cache cargo home
         uses: Swatinem/rust-cache@v2
 
-      - name: Install Z3 SMT solver (Ubuntu)
-        run: sudo apt-get update && sudo apt-get install -y z3
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Z3 & Python test tooling
+        run: |
+          sudo apt-get update && sudo apt-get install -y z3
+          pip install pytest hypothesis
 
       - name: cargo fmt
         run: cargo fmt --all --check
@@ -38,9 +48,14 @@ jobs:
       - name: cargo test
         run: cargo test --workspace --locked
 
-      - name: vectorc benchmark smoke (all manifests)
+      - name: Build vectorc & manifold once for smoke/SDK/demo
+        run: cargo build --locked --bin vectorc --bin manifold
+
+      - name: vectorc benchmark manifests, check, eval & manifold smoke
         run: |
           shopt -s nullglob
+          VECTORC="./target/debug/vectorc"
+          MANIFOLD="./target/debug/manifold"
           manifests=(benchmarks/manifests/*.json)
           if [ ${#manifests[@]} -eq 0 ]; then
             echo "No benchmark manifests found under benchmarks/manifests/"
@@ -48,55 +63,111 @@ jobs:
           fi
           for manifest in "${manifests[@]}"; do
             echo "==> $manifest"
-            cargo run --locked -p vc-cli --quiet -- bench -m "$manifest"
+            "$VECTORC" bench -m "$manifest"
           done
+          "$VECTORC" check -i benchmarks/programs/add.vcir -m benchmarks/manifests/add.json --json
+          "$VECTORC" eval -i benchmarks/programs/add.vcir --suite benchmarks/vectorbench_v0/suite.json --task add_i32 --json
+          "$VECTORC" eval -i benchmarks/programs/mul.vcir --suite benchmarks/vectorbench_v0/suite.json --task mul_i32 --json
+          "$VECTORC" eval -i benchmarks/programs/max_i32.vcir --suite benchmarks/vectorbench_v1/suite.json --task max_i32 --json
+          "$VECTORC" eval -i benchmarks/programs/abs_i32.vcir --suite benchmarks/vectorbench_v1/suite.json --task abs_i32 --json
+          "$VECTORC" eval -i benchmarks/programs/relu_i32.vcir --suite benchmarks/vectorbench_v1/suite.json --task relu_i32 --json
+          "$MANIFOLD" --json tools | python3 -c "import sys,json; d=json.load(sys.stdin); assert len(d)==7, len(d)"
+          "$MANIFOLD" --json verify --spec-ir benchmarks/programs/add.vcir --cand-ir benchmarks/programs/add.vcir --solver z3
 
-      - name: vectorc check (in-process spec)
+      - name: Python SDK + Hypothesis property tests & interactive demo
+        env:
+          MANIFOLD_BIN: ${{ github.workspace }}/target/debug/manifold
+          PYTHONPATH: ${{ github.workspace }}/sdk/python
         run: |
-          cargo run --locked -p vc-cli --quiet -- check \
-            -i benchmarks/programs/add.vcir \
-            -m benchmarks/manifests/add.json \
-            --json
+          pytest sdk/python/tests
+          bash scripts/demo.sh
 
-      - name: vectorc eval (VectorBench v0 + v1)
-        run: |
-          cargo run --locked -p vc-cli --quiet -- eval \
-            -i benchmarks/programs/add.vcir \
-            --suite benchmarks/vectorbench_v0/suite.json \
-            --task add_i32 --json
-          cargo run --locked -p vc-cli --quiet -- eval \
-            -i benchmarks/programs/mul.vcir \
-            --suite benchmarks/vectorbench_v0/suite.json \
-            --task mul_i32 --json
-          cargo run --locked -p vc-cli --quiet -- eval \
-            -i benchmarks/programs/max_i32.vcir \
-            --suite benchmarks/vectorbench_v1/suite.json \
-            --task max_i32 --json
-          cargo run --locked -p vc-cli --quiet -- eval \
-            -i benchmarks/programs/abs_i32.vcir \
-            --suite benchmarks/vectorbench_v1/suite.json \
-            --task abs_i32 --json
-          cargo run --locked -p vc-cli --quiet -- eval \
-            -i benchmarks/programs/relu_i32.vcir \
-            --suite benchmarks/vectorbench_v1/suite.json \
-            --task relu_i32 --json
+  lint-and-schema:
+    name: Python Lint & JSON Schema
+    runs-on: ubuntu-latest
 
-      - name: verify dataset manifests + manifold smoke
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install lint & schema tooling
+        run: pip install ruff mypy check-jsonschema
+
+      - name: Ruff lint, format, & mypy checks
         run: |
-          bash scripts/verify-dataset-manifest.sh \
-            benchmarks/datasets/training_slice_v0 \
-            benchmarks/datasets/training_slice_v0/manifest.json
-          cargo run --locked -p vc-manifold --quiet -- --json tools | python3 -c "import sys,json; d=json.load(sys.stdin); assert len(d)==7, len(d)"
-          cargo run --locked -p vc-manifold --quiet -- --json verify \
-            --spec-ir benchmarks/programs/add.vcir \
-            --cand-ir benchmarks/programs/add.vcir \
-            --solver z3
+          ruff check sdk/python mlx
+          ruff format --check sdk/python mlx
+          mypy sdk/python/vectorcompiler
+
+      - name: Validate schemas & dataset manifests
+        run: |
+          bash scripts/validate-schemas.sh
+          bash scripts/verify-dataset-manifest.sh benchmarks benchmarks/datasets/fixture_slice_v0/manifest.json
+          bash scripts/verify-dataset-manifest.sh benchmarks/datasets/training_slice_v0 benchmarks/datasets/training_slice_v0/manifest.json
+
+  security:
+    name: Security (cargo-audit & cargo-deny)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: "1.100.1"
+
+      - name: Install prebuilt cargo-audit & cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit,cargo-deny@0.18.3
+
+      - name: Run cargo audit & cargo deny (licenses + bans)
+        run: |
+          cargo audit
+          cargo deny check licenses bans
+
+  fuzz-build:
+    name: cargo fuzz build (all 5 targets)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install nightly (cargo-fuzz)
+        uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: nightly
+          components: rust-src
+
+      - name: Cache cargo home
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install prebuilt cargo-fuzz
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz
+
+      - name: Build fuzz targets
+        working-directory: fuzz
+        env:
+          RUSTUP_TOOLCHAIN: nightly
+        run: |
+          cargo fuzz build vc_ir_parse_validate
+          cargo fuzz build wasm_lift_verify
+          cargo fuzz build safetensors_parse
+          cargo fuzz build manifold_mcp_rpc
+          cargo fuzz build wasm_third_decoder_roundtrip
 
   rust-macos:
     if: github.event_name == 'workflow_dispatch'
     name: Rust (macos-15, manual)
     runs-on: macos-15
     timeout-minutes: 25
+
     steps:
       - uses: actions/checkout@v4
       - name: Install Rust toolchain
@@ -113,143 +184,3 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: cargo test
         run: cargo test --workspace --locked
-
-  audit:
-    name: cargo audit
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@v1
-        with:
-          toolchain: stable
-
-      - name: Cache cargo home
-        uses: Swatinem/rust-cache@v2
-
-      - name: Install cargo-audit
-        env:
-          RUSTUP_TOOLCHAIN: stable
-        run: cargo install cargo-audit --locked
-
-      # Advisories: workspace pins wasmtime 51.x; audit fails CI on new findings.
-      - name: cargo audit
-        env:
-          RUSTUP_TOOLCHAIN: stable
-        run: cargo audit
-
-  json-schema:
-    name: JSON Schema fixtures
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install check-jsonschema
-        run: pip install check-jsonschema
-
-      - name: Validate schemas
-        run: bash scripts/validate-schemas.sh
-
-      - name: Verify dataset manifest checksums (fixture slice v0)
-        run: bash scripts/verify-dataset-manifest.sh benchmarks benchmarks/datasets/fixture_slice_v0/manifest.json
-
-  deny:
-    name: cargo deny
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@v1
-        with:
-          toolchain: "1.100.1"
-
-      - name: Cache cargo home
-        uses: Swatinem/rust-cache@v2
-
-      - name: Install cargo-deny
-        # Pin to a release compatible with MSRV 1.97 (newer cargo-deny may require newer rustc).
-        run: cargo install cargo-deny --locked --version 0.18.3
-
-      # Licenses + duplicate crate bans (not RustSec advisories — use `cargo audit` job).
-      - name: cargo deny check (licenses + bans)
-        run: cargo deny check licenses bans
-
-  python-sdk:
-    name: Python SDK & Lint (ruff + mypy + hypothesis)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@v1
-        with:
-          toolchain: "1.100.1"
-
-      - name: Cache cargo home
-        uses: Swatinem/rust-cache@v2
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install Python test & lint tooling
-        run: pip install ruff mypy pytest hypothesis
-
-      - name: Install Z3 SMT solver (Ubuntu)
-        run: sudo apt-get update && sudo apt-get install -y z3
-
-      - name: Build manifold binary
-        run: cargo build --locked -p vc-manifold
-
-      - name: Ruff lint & format check
-        run: |
-          ruff check sdk/python mlx
-          ruff format --check sdk/python mlx
-
-      - name: Mypy strict check (sdk/python)
-        run: mypy sdk/python/vectorcompiler
-
-      - name: Python SDK + Hypothesis property tests + manifold smoke
-        env:
-          MANIFOLD_BIN: ${{ github.workspace }}/target/debug/manifold
-          PYTHONPATH: ${{ github.workspace }}/sdk/python
-        run: |
-          pytest sdk/python/tests
-          "$MANIFOLD_BIN" tools --json | python3 -c "import sys,json; d=json.load(sys.stdin); assert len(d)==7"
-
-  fuzz-build:
-    name: cargo fuzz build (all 5 targets)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install nightly (cargo-fuzz)
-        uses: dtolnay/rust-toolchain@v1
-        with:
-          toolchain: nightly
-          components: rust-src
-
-      - name: Cache cargo home
-        uses: Swatinem/rust-cache@v2
-
-      - name: Install cargo-fuzz
-        env:
-          RUSTUP_TOOLCHAIN: nightly
-        run: cargo install cargo-fuzz --locked
-
-      - name: Build fuzz targets
-        working-directory: fuzz
-        env:
-          RUSTUP_TOOLCHAIN: nightly
-        run: |
-          cargo fuzz build vc_ir_parse_validate
-          cargo fuzz build wasm_lift_verify
-          cargo fuzz build safetensors_parse
-          cargo fuzz build manifold_mcp_rpc
-          cargo fuzz build wasm_third_decoder_roundtrip
