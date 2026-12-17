@@ -23,6 +23,13 @@
       "role": "default"
     },
     {
+      "path": "models/llm_contextual_adapter_v1.safetensors",
+      "sha256": "97af1b1e7ca08a0b8f745ca8ce04ce234766b972f6db02c986b433d57cd5db17",
+      "bytes": 1134752,
+      "arch": "llm_latent_adapter_v1",
+      "role": "default"
+    },
+    {
       "path": "models/nl_latent_bridge_v1.safetensors",
       "sha256": "f1005c4c0080e0ea1f21ed44f9ee0ef251e317a9f43e06ea95db4d4916a67271",
       "bytes": 2901760,
