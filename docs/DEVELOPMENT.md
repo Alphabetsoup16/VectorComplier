@@ -28,7 +28,7 @@ make preflight
 bash scripts/demo.sh
 
 # Release packaging sync (updates Homebrew SHA-256 digests & installer default version)
-bash scripts/sync-packaging.sh v1.6.0
+bash scripts/sync-packaging.sh v1.8.0
 
 # JSON Schema validation (requires jq + check-jsonschema)
 ./scripts/validate-schemas.sh
@@ -48,8 +48,7 @@ Wasmtime + Cranelift debug artifacts typically use ~0.5–1.5 GiB in `target/`. 
 
 | Job | Checks |
 |---|---|
-| `rust` (`ubuntu-latest`, `macos-latest`) | `cargo fmt`, `cargo clippy -D warnings`, `cargo test --workspace --locked`, all `benchmarks/manifests/*.json`, VectorBench v0 + v1 `eval`, `training_slice_v0` integrity, `golden` + `safetensors` (`decoder_v1.safetensors`) decode scoreboards |
-| `audit` | `cargo audit` (RustSec advisories) |
-| `deny` | `cargo deny check licenses bans` |
-| `json-schema` | `scripts/validate-schemas.sh` + dataset manifest checksums |
+| `rust-and-sdk` (`ubuntu-latest`) + manual `rust-macos` | `cargo fmt`, `cargo clippy -D warnings`, `cargo test --workspace --locked`, single release build (`manifold`, `vectorc`), `benchmarks/manifests/*.json`, VectorBench v0 + v1 `eval`, `training_slice_v0`, `golden`/`safetensors` parity, `pytest`, `demo.sh` |
+| `lint-and-schema` | `ruff format --check`, `ruff check`, `mypy sdk/python/vectorcompiler`, `scripts/validate-schemas.sh`, dataset manifest checksums |
+| `security` | `cargo audit` + `cargo deny check licenses bans` |
 | `fuzz-build` | `cargo fuzz build vc_ir_parse_validate` on nightly |

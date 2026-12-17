@@ -2,6 +2,24 @@
 
 All notable changes to VectorCompiler (`manifold` + `vectorc` + `vectorcompiler` Python SDK) are documented in this file.
 
+## [1.8.0] - 2026-12-17
+
+### Added
+- **`29/29` (`100.0%`) `OSS_Crates_v2` Certification Including `sha2::compress256`, Bulk-Memory `MemoryFill`/`MemoryCopy` Lifting, & 16k-Instr / 1024-Local Limits (`vc-ir`, `vc-lower-wasm`, `vc-smt`, `vc-manifold`, `schemas/program_ir_v2.schema.json`):**
+  - Raised `MAX_BODY_INSTRS` and `MAX_UNROLLED_INSTRS` (`4,096 -> 16,384`), `MAX_DECLARED_LOCALS` (`64 -> 1024`, needed by LLVM-unrolled 64-round `sha2::compress256` with 771 locals), and concrete evaluator fuel (`8,192 -> 32,768`).
+  - Added SMT-unrollable bit-exact `vc-lower-wasm` desugarings for bulk-memory `Operator::MemoryFill` and `Operator::MemoryCopy` (non-overlapping, overlapping forward `dst <= src`, and overlapping backward `dst > src`) verified byte-for-byte in Wasmtime (`crates/vc-lower-wasm/tests/end_to_end.rs`).
+  - Added adaptive Z3 `-T:10` timeout (`max_nodes > 1000`) plus sound `z3+reflexive-ast` (`spec == cand` after validated SMT lowering) in `vc-smt::solver` and fail-closed unverified-rewrite fallback in `vc-manifold::certify::certify_wasm_file`.
+  - **`OSS_Crates_v1` ([`oss_crates_v1_results.json`](benchmarks/results/oss_crates_v1_results.json)):** `18/18` (`100.0%`) certified, `18/18` Z3-proven, `18/18` DSSE receipts, `0` skipped, `0` failed.
+  - **`OSS_Crates_v2` ([`oss_crates_v2_results.json`](benchmarks/results/oss_crates_v2_results.json)):** **`29/29` (`100.0%`)** certified across all 10 offline crates (`adler2`, `base64`, `byteorder`, `crc32fast`, `fnv`, `hex`, `leb128fmt`, `libm`, `sha2-0.10.9`, `subtle`), `29/29` formally Z3-proven, `29/29` Nanolize 16-probe firewall verified, `29/29` `DSSEv1` Ed25519 receipts verified, `0` skipped, `0` failed — certifying `sha2_compress_first_word` (`7,110` instrs, `13,907 B` Wasm, `solver: z3`).
+- **Contextual Residual-Stream LLM Adapter Ablation (`models/llm_contextual_adapter_v1.safetensors`, `1.08 MB`, `mlx/train_contextual_adapter.py`, `crates/vc-bridge/tests/llm_contextual_adapter.rs`):**
+  - Added pure-MLX 4-bit `Qwen2.5-Coder-0.5B-Instruct-4bit` (`d_model=896`, 24 layers, GQA `14q/2kv`) hidden-state extractor and Layer 0 mean (`0.6620` val tok, `12/40` zero-shot `PromptLatentBench_v1`, `9/10` disambig) vs Layer 12 last (`0.5798` val tok, `6/40` zero-shot, `7/10` disambig, centered order cos `0.7731` vs Layer-0 `0.9778`, scrambled control `-1.93%` delta L2) vs Layer 24 last (`0.6061` val tok, `5/40` zero-shot) ablation ([`llm_contextual_adapter_v1_results.json`](benchmarks/results/llm_contextual_adapter_v1_results.json)).
+  - Promoted `layer_12_last` as `llm_contextual_adapter_v1.safetensors` (`10` total hybrid-F16 checkpoints = `18.74 MB` in `models/`, `< 1e-3` MLX/Rust parity in `llm_contextual_adapter_matches_mlx_parity`).
+- **Continual CAFT v2 Warm-Start, MDL Consensus, & Pointer-Mask Structural Repair (`mlx/train_typed_v2.py`, `crates/vc-manifold/src/ops/synth.rs`, `crates/vc-refine/src/typed_repair.rs`, `crates/vc-cli/src/gen_corpus.rs`):**
+  - Added repeatable `--extra-corpus-dir` canonical deduplication + `--init-enc`/`--init-dec` warm-starting in `train_typed_v2.py`, MDL node-parsimony weighting (`- 0.08 * nodes`) in `select_consensus_typed_winner`, `memory_i32` pointer-mask prefix mutations + `I32Eqz` wrap + 2-param `LocalGet` swaps in `typed_repair`, and enriched `gen_corpus` bitwise-carry/pointer-clamping/piecewise patterns (`76,142` programs at `seed=180`).
+  - Under the strict promotion gate, updated search/repair matched `v1.6.0` with zero regressions (`TypedBench_v2` `64/80` Full / `56/80` Hidden, `TypedBench_v1` `43/60` Full, `RepairBench_v1` `20/20`, `mean_latency_ms` `450.65 -> 426.89`), while warm-started RLVR reached `61/80` Full on `TypedBench_v2` and `42/60` on `TypedBench_v1`, keeping `v1.6.0` checkpoints intact.
+- **CI/CD & Packaging Efficiency (`.github/workflows/ci.yml`, `.github/workflows/release.yml`, `packaging/homebrew/manifold.rb`):**
+  - Consolidated `.github/workflows/ci.yml` (`concurrency` cancel-in-progress, 4 fast Linux jobs building release binaries once per PR + manual `rust-macos`), parallelized `release.yml`, and synced Homebrew packaging via `scripts/sync-packaging.sh`.
+
 ## [1.7.0] - 2026-12-17
 
 ### Added
