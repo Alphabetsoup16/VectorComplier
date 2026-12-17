@@ -599,13 +599,16 @@ fn eval_concrete_list(
                 };
                 stack.push(ConcreteVal::I64(r));
             }
-            Instr::I64Eq | Instr::I64LtS => {
+            Instr::I64Eq | Instr::I64LtS | Instr::I64LtU | Instr::I64GtS | Instr::I64GtU => {
                 let b = stack.pop()?.as_i64()?;
                 let a = stack.pop()?.as_i64()?;
-                let r = if matches!(instr, Instr::I64Eq) {
-                    i32::from(a == b)
-                } else {
-                    i32::from(a < b)
+                let r = match instr {
+                    Instr::I64Eq => i32::from(a == b),
+                    Instr::I64LtS => i32::from(a < b),
+                    Instr::I64LtU => i32::from((a as u64) < (b as u64)),
+                    Instr::I64GtS => i32::from(a > b),
+                    Instr::I64GtU => i32::from((a as u64) > (b as u64)),
+                    _ => unreachable!(),
                 };
                 stack.push(ConcreteVal::I32(r));
             }
@@ -670,6 +673,24 @@ fn eval_concrete_list(
                 };
                 stack.push(ConcreteVal::F64(r));
             }
+            Instr::F64Neg => {
+                let a = stack.pop()?.as_f64()?;
+                stack.push(ConcreteVal::F64(-a));
+            }
+            Instr::F64Abs => {
+                let a = stack.pop()?.as_f64()?;
+                stack.push(ConcreteVal::F64(a.abs()));
+            }
+            Instr::F64Gt | Instr::F64Lt => {
+                let b = stack.pop()?.as_f64()?;
+                let a = stack.pop()?.as_f64()?;
+                let r = if matches!(instr, Instr::F64Gt) {
+                    i32::from(a > b)
+                } else {
+                    i32::from(a < b)
+                };
+                stack.push(ConcreteVal::I32(r));
+            }
             Instr::I32Load8U { offset } => {
                 let base = u32::try_from(stack.pop()?.as_i32()?).ok()? as usize;
                 let ea = base.checked_add(*offset as usize)?;
@@ -705,6 +726,30 @@ fn eval_concrete_list(
                 let base = u32::try_from(stack.pop()?.as_i32()?).ok()? as usize;
                 let ea = base.checked_add(*offset as usize)?;
                 mem.get_mut(ea..ea + 4)?.copy_from_slice(&val.to_le_bytes());
+            }
+            Instr::I64Load { offset } => {
+                let base = u32::try_from(stack.pop()?.as_i32()?).ok()? as usize;
+                let ea = base.checked_add(*offset as usize)?;
+                let bytes: [u8; 8] = mem.get(ea..ea + 8)?.try_into().ok()?;
+                stack.push(ConcreteVal::I64(i64::from_le_bytes(bytes)));
+            }
+            Instr::I64Store { offset } => {
+                let val = stack.pop()?.as_i64()?;
+                let base = u32::try_from(stack.pop()?.as_i32()?).ok()? as usize;
+                let ea = base.checked_add(*offset as usize)?;
+                mem.get_mut(ea..ea + 8)?.copy_from_slice(&val.to_le_bytes());
+            }
+            Instr::F64Load { offset } => {
+                let base = u32::try_from(stack.pop()?.as_i32()?).ok()? as usize;
+                let ea = base.checked_add(*offset as usize)?;
+                let bytes: [u8; 8] = mem.get(ea..ea + 8)?.try_into().ok()?;
+                stack.push(ConcreteVal::F64(f64::from_le_bytes(bytes)));
+            }
+            Instr::F64Store { offset } => {
+                let val = stack.pop()?.as_f64()?;
+                let base = u32::try_from(stack.pop()?.as_i32()?).ok()? as usize;
+                let ea = base.checked_add(*offset as usize)?;
+                mem.get_mut(ea..ea + 8)?.copy_from_slice(&val.to_le_bytes());
             }
             Instr::Block { body, .. } => {
                 match eval_concrete_list(body, locals, stack, mem, fuel)? {

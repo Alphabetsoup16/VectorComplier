@@ -135,6 +135,9 @@
         { "$ref": "#/$defs/instr_i64_xor" },
         { "$ref": "#/$defs/instr_i64_eq" },
         { "$ref": "#/$defs/instr_i64_lt_s" },
+        { "$ref": "#/$defs/instr_i64_lt_u" },
+        { "$ref": "#/$defs/instr_i64_gt_s" },
+        { "$ref": "#/$defs/instr_i64_gt_u" },
         { "$ref": "#/$defs/instr_i64_shl" },
         { "$ref": "#/$defs/instr_i64_shr_s" },
         { "$ref": "#/$defs/instr_i64_shr_u" },
@@ -142,8 +145,12 @@
         { "$ref": "#/$defs/instr_i32_store" },
         { "$ref": "#/$defs/instr_i32_load8_u" },
         { "$ref": "#/$defs/instr_i32_store8" },
+        { "$ref": "#/$defs/instr_i64_load" },
+        { "$ref": "#/$defs/instr_i64_store" },
         { "$ref": "#/$defs/instr_f32_load" },
         { "$ref": "#/$defs/instr_f32_store" },
+        { "$ref": "#/$defs/instr_f64_load" },
+        { "$ref": "#/$defs/instr_f64_store" },
         { "$ref": "#/$defs/instr_f32_add" },
         { "$ref": "#/$defs/instr_f32_sub" },
         { "$ref": "#/$defs/instr_f32_mul" },
@@ -156,6 +163,10 @@
         { "$ref": "#/$defs/instr_f64_sub" },
         { "$ref": "#/$defs/instr_f64_mul" },
         { "$ref": "#/$defs/instr_f64_div" },
+        { "$ref": "#/$defs/instr_f64_neg" },
+        { "$ref": "#/$defs/instr_f64_abs" },
+        { "$ref": "#/$defs/instr_f64_gt" },
+        { "$ref": "#/$defs/instr_f64_lt" },
         { "$ref": "#/$defs/instr_drop" },
         { "$ref": "#/$defs/instr_local_get" },
         { "$ref": "#/$defs/instr_local_set" },
@@ -544,6 +555,84 @@
       "additionalProperties": false,
       "required": ["op"],
       "properties": { "op": { "const": "f64_div" } }
+    },
+    "instr_i64_lt_u": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": { "op": { "const": "i64_lt_u" } }
+    },
+    "instr_i64_gt_s": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": { "op": { "const": "i64_gt_s" } }
+    },
+    "instr_i64_gt_u": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": { "op": { "const": "i64_gt_u" } }
+    },
+    "instr_i64_load": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "offset"],
+      "properties": {
+        "op": { "const": "i64_load" },
+        "offset": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "instr_i64_store": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "offset"],
+      "properties": {
+        "op": { "const": "i64_store" },
+        "offset": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "instr_f64_load": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "offset"],
+      "properties": {
+        "op": { "const": "f64_load" },
+        "offset": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "instr_f64_store": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "offset"],
+      "properties": {
+        "op": { "const": "f64_store" },
+        "offset": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "instr_f64_neg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": { "op": { "const": "f64_neg" } }
+    },
+    "instr_f64_abs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": { "op": { "const": "f64_abs" } }
+    },
+    "instr_f64_gt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": { "op": { "const": "f64_gt" } }
+    },
+    "instr_f64_lt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": { "op": { "const": "f64_lt" } }
     },
     "instr_drop": {
       "type": "object",

@@ -1,4 +1,5 @@
 mod agent;
+mod certify;
 mod gen_corpus;
 mod isolate;
 mod link;
@@ -349,6 +350,8 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Lift, superoptimize, formally verify via Z3/Wasmtime, and emit signed `.vcreceipt.json` certificates for exports in a `.wasm` module.
+    CertifyWasm(certify::CertifyWasmArgs),
 }
 
 #[derive(Clone, Copy, Debug, Default, ValueEnum)]
@@ -942,6 +945,9 @@ fn walk_op_histogram(instrs: &[Instr], counts: &mut BTreeMap<&'static str, usize
             Instr::I64Xor => "i64_xor",
             Instr::I64Eq => "i64_eq",
             Instr::I64LtS => "i64_lt_s",
+            Instr::I64LtU => "i64_lt_u",
+            Instr::I64GtS => "i64_gt_s",
+            Instr::I64GtU => "i64_gt_u",
             Instr::I64Shl => "i64_shl",
             Instr::I64ShrS => "i64_shr_s",
             Instr::I64ShrU => "i64_shr_u",
@@ -949,8 +955,12 @@ fn walk_op_histogram(instrs: &[Instr], counts: &mut BTreeMap<&'static str, usize
             Instr::I32Store { .. } => "i32_store",
             Instr::I32Load8U { .. } => "i32_load8_u",
             Instr::I32Store8 { .. } => "i32_store8",
+            Instr::I64Load { .. } => "i64_load",
+            Instr::I64Store { .. } => "i64_store",
             Instr::F32Load { .. } => "f32_load",
             Instr::F32Store { .. } => "f32_store",
+            Instr::F64Load { .. } => "f64_load",
+            Instr::F64Store { .. } => "f64_store",
             Instr::Select => "select",
             Instr::I32TruncF32S => "i32_trunc_f32_s",
             Instr::F32ConvertI32S => "f32_convert_i32_s",
@@ -966,6 +976,10 @@ fn walk_op_histogram(instrs: &[Instr], counts: &mut BTreeMap<&'static str, usize
             Instr::F64Sub => "f64_sub",
             Instr::F64Mul => "f64_mul",
             Instr::F64Div => "f64_div",
+            Instr::F64Neg => "f64_neg",
+            Instr::F64Abs => "f64_abs",
+            Instr::F64Gt => "f64_gt",
+            Instr::F64Lt => "f64_lt",
             Instr::Drop => "drop",
             Instr::LocalGet { .. } => "local_get",
             Instr::LocalSet { .. } => "local_set",
@@ -1583,6 +1597,7 @@ fn main() -> Result<()> {
                 );
             }
         }
+        Command::CertifyWasm(certify_args) => certify::run_certify_wasm(&certify_args)?,
     }
 
     Ok(())

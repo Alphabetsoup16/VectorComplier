@@ -323,3 +323,75 @@ proptest! {
         assert_four_decoder_agreement(&m, &[sample], &[0u8; 64]);
     }
 }
+
+#[test]
+fn f64_and_i64_memory_compare_ops_agree_across_four_decoders() {
+    let f64_mod = Module {
+        program_ir_version: PROGRAM_IR_VERSION,
+        export_name: "f64_clip".into(),
+        imports: vec![],
+        memory_pages: Some(1),
+        helpers: vec![],
+        func: Func {
+            sig: FuncSig {
+                params: vec![ValType::F64],
+                results: vec![ValType::F64],
+            },
+            locals: vec![],
+            body: vec![
+                Instr::I32Const { value: 0 },
+                Instr::LocalGet { index: 0 },
+                Instr::F64Neg,
+                Instr::F64Abs,
+                Instr::F64Store { offset: 8 },
+                Instr::LocalGet { index: 0 },
+                Instr::I32Const { value: 0 },
+                Instr::F64Load { offset: 8 },
+                Instr::F64Const { value: 1.0 },
+                Instr::F64Add,
+                Instr::F64Div,
+                Instr::Return,
+            ],
+        },
+    };
+    assert_four_decoder_agreement(
+        &f64_mod,
+        &[vec![WasmScalar::F64(-2.5)], vec![WasmScalar::F64(0.0)]],
+        &[0u8; 64],
+    );
+
+    let i64_mod = Module {
+        program_ir_version: PROGRAM_IR_VERSION,
+        export_name: "i64_cmp_mem".into(),
+        imports: vec![],
+        memory_pages: Some(1),
+        helpers: vec![],
+        func: Func {
+            sig: FuncSig {
+                params: vec![ValType::I64, ValType::I64],
+                results: vec![ValType::I64],
+            },
+            locals: vec![],
+            body: vec![
+                Instr::I32Const { value: 0 },
+                Instr::LocalGet { index: 0 },
+                Instr::I64Store { offset: 0 },
+                Instr::I32Const { value: 0 },
+                Instr::I64Load { offset: 0 },
+                Instr::LocalGet { index: 1 },
+                Instr::I64GtU,
+                Instr::IfElse {
+                    result: Some(ValType::I64),
+                    then_body: vec![Instr::LocalGet { index: 0 }],
+                    else_body: vec![Instr::LocalGet { index: 1 }],
+                },
+                Instr::Return,
+            ],
+        },
+    };
+    assert_four_decoder_agreement(
+        &i64_mod,
+        &[vec![WasmScalar::I64(-1), WasmScalar::I64(5)]],
+        &[0u8; 64],
+    );
+}

@@ -287,6 +287,10 @@ impl Token {
             | Instr::F64Sub
             | Instr::F64Mul
             | Instr::F64Div
+            | Instr::F64Neg
+            | Instr::F64Abs
+            | Instr::F64Gt
+            | Instr::F64Lt
             | Instr::LocalSet { .. }
             | Instr::Block { .. }
             | Instr::Loop { .. }
@@ -303,12 +307,19 @@ impl Token {
             | Instr::I64Xor
             | Instr::I64Eq
             | Instr::I64LtS
+            | Instr::I64LtU
+            | Instr::I64GtS
+            | Instr::I64GtU
             | Instr::I32Load { .. }
             | Instr::I32Store { .. }
             | Instr::I32Load8U { .. }
             | Instr::I32Store8 { .. }
+            | Instr::I64Load { .. }
+            | Instr::I64Store { .. }
             | Instr::F32Load { .. }
             | Instr::F32Store { .. }
+            | Instr::F64Load { .. }
+            | Instr::F64Store { .. }
             | Instr::CallImport { .. }
             | Instr::CallLocal { .. } => {
                 return Err(TokenError::UnsupportedInstr("non-i32-token-op"))

@@ -18,8 +18,12 @@ fn instrs_use_memory(instrs: &[Instr]) -> bool {
         | Instr::I32Store { .. }
         | Instr::I32Load8U { .. }
         | Instr::I32Store8 { .. }
+        | Instr::I64Load { .. }
+        | Instr::I64Store { .. }
         | Instr::F32Load { .. }
-        | Instr::F32Store { .. } => true,
+        | Instr::F32Store { .. }
+        | Instr::F64Load { .. }
+        | Instr::F64Store { .. } => true,
         Instr::Block { body, .. } | Instr::Loop { body, .. } => instrs_use_memory(body),
         Instr::IfElse {
             then_body,
@@ -109,6 +113,22 @@ fn map_func_sig(rg: RecGroup) -> Vec<Option<FuncSig>> {
         out.push(sig);
     }
     out
+}
+
+/// List all exported function names declared in a core WebAssembly module.
+pub fn list_wasm_exports(wasm: &[u8]) -> Result<Vec<String>> {
+    let mut exports = Vec::new();
+    for payload in Parser::new(0).parse_all(wasm) {
+        if let Payload::ExportSection(reader) = payload? {
+            for exp in reader {
+                let exp = exp?;
+                if exp.kind == ExternalKind::Func {
+                    exports.push(exp.name.to_string());
+                }
+            }
+        }
+    }
+    Ok(exports)
 }
 
 /// Lift an exported function from core WebAssembly bytes into a validated [`Module`].
@@ -345,13 +365,32 @@ fn lift_single_func(
             Operator::I64Or => push_instr(&mut frames, &mut root, Instr::I64Or),
             Operator::I64Xor => push_instr(&mut frames, &mut root, Instr::I64Xor),
             Operator::I64Eq => push_instr(&mut frames, &mut root, Instr::I64Eq),
+            Operator::I64Eqz => {
+                push_instr(&mut frames, &mut root, Instr::I64Const { value: 0 });
+                push_instr(&mut frames, &mut root, Instr::I64Eq);
+            }
             Operator::I64Ne => {
                 push_instr(&mut frames, &mut root, Instr::I64Eq);
                 push_instr(&mut frames, &mut root, Instr::I32Eqz);
             }
             Operator::I64LtS => push_instr(&mut frames, &mut root, Instr::I64LtS),
+            Operator::I64LtU => push_instr(&mut frames, &mut root, Instr::I64LtU),
+            Operator::I64GtS => push_instr(&mut frames, &mut root, Instr::I64GtS),
+            Operator::I64GtU => push_instr(&mut frames, &mut root, Instr::I64GtU),
+            Operator::I64LeS => {
+                push_instr(&mut frames, &mut root, Instr::I64GtS);
+                push_instr(&mut frames, &mut root, Instr::I32Eqz);
+            }
             Operator::I64GeS => {
                 push_instr(&mut frames, &mut root, Instr::I64LtS);
+                push_instr(&mut frames, &mut root, Instr::I32Eqz);
+            }
+            Operator::I64LeU => {
+                push_instr(&mut frames, &mut root, Instr::I64GtU);
+                push_instr(&mut frames, &mut root, Instr::I32Eqz);
+            }
+            Operator::I64GeU => {
+                push_instr(&mut frames, &mut root, Instr::I64LtU);
                 push_instr(&mut frames, &mut root, Instr::I32Eqz);
             }
             Operator::I64Shl => push_instr(&mut frames, &mut root, Instr::I64Shl),
@@ -387,6 +426,26 @@ fn lift_single_func(
                     .context("f32.store memory offset exceeds u32::MAX")?;
                 push_instr(&mut frames, &mut root, Instr::F32Store { offset });
             }
+            Operator::I64Load { memarg } => {
+                let offset = u32::try_from(memarg.offset)
+                    .context("i64.load memory offset exceeds u32::MAX")?;
+                push_instr(&mut frames, &mut root, Instr::I64Load { offset });
+            }
+            Operator::I64Store { memarg } => {
+                let offset = u32::try_from(memarg.offset)
+                    .context("i64.store memory offset exceeds u32::MAX")?;
+                push_instr(&mut frames, &mut root, Instr::I64Store { offset });
+            }
+            Operator::F64Load { memarg } => {
+                let offset = u32::try_from(memarg.offset)
+                    .context("f64.load memory offset exceeds u32::MAX")?;
+                push_instr(&mut frames, &mut root, Instr::F64Load { offset });
+            }
+            Operator::F64Store { memarg } => {
+                let offset = u32::try_from(memarg.offset)
+                    .context("f64.store memory offset exceeds u32::MAX")?;
+                push_instr(&mut frames, &mut root, Instr::F64Store { offset });
+            }
             Operator::F32Add => push_instr(&mut frames, &mut root, Instr::F32Add),
             Operator::F32Sub => push_instr(&mut frames, &mut root, Instr::F32Sub),
             Operator::F32Mul => push_instr(&mut frames, &mut root, Instr::F32Mul),
@@ -399,6 +458,10 @@ fn lift_single_func(
             Operator::F64Sub => push_instr(&mut frames, &mut root, Instr::F64Sub),
             Operator::F64Mul => push_instr(&mut frames, &mut root, Instr::F64Mul),
             Operator::F64Div => push_instr(&mut frames, &mut root, Instr::F64Div),
+            Operator::F64Neg => push_instr(&mut frames, &mut root, Instr::F64Neg),
+            Operator::F64Abs => push_instr(&mut frames, &mut root, Instr::F64Abs),
+            Operator::F64Gt => push_instr(&mut frames, &mut root, Instr::F64Gt),
+            Operator::F64Lt => push_instr(&mut frames, &mut root, Instr::F64Lt),
             Operator::Drop => push_instr(&mut frames, &mut root, Instr::Drop),
             Operator::LocalGet { local_index } => {
                 push_instr(

@@ -770,12 +770,12 @@ impl ImpCtx {
                 Instr::I32Shl | Instr::I64Shl => Self::bin_s(stack, "<<", "shl")?,
                 Instr::I32ShrS | Instr::I64ShrS => Self::bin_s(stack, ">>", "shr_s")?,
                 Instr::I32ShrU | Instr::I64ShrU => Self::bin_s(stack, ">>", "shr_u")?,
-                Instr::F32Neg => {
-                    let a = Self::pop_s(stack, "f32_neg")?;
+                Instr::F32Neg | Instr::F64Neg => {
+                    let a = Self::pop_s(stack, "float_neg")?;
                     stack.push(format!("(-{a})"));
                 }
-                Instr::F32Abs => {
-                    let a = Self::pop_s(stack, "f32_abs")?;
+                Instr::F32Abs | Instr::F64Abs => {
+                    let a = Self::pop_s(stack, "float_abs")?;
                     stack.push(format!("abs({a})"));
                 }
                 Instr::I32Eq | Instr::I64Eq => {
@@ -795,7 +795,12 @@ impl ImpCtx {
                         _ => format!("({a} == 0 ? 1 : 0)"),
                     });
                 }
-                Instr::I32LtS | Instr::I32LtU | Instr::I64LtS | Instr::F32Lt => {
+                Instr::I32LtS
+                | Instr::I32LtU
+                | Instr::I64LtS
+                | Instr::I64LtU
+                | Instr::F32Lt
+                | Instr::F64Lt => {
                     let b = Self::pop_s(stack, "lt rhs")?;
                     let a = Self::pop_s(stack, "lt lhs")?;
                     stack.push(match self.lang {
@@ -804,7 +809,12 @@ impl ImpCtx {
                         _ => format!("({a} < {b} ? 1 : 0)"),
                     });
                 }
-                Instr::I32GtS | Instr::I32GtU | Instr::F32Gt => {
+                Instr::I32GtS
+                | Instr::I32GtU
+                | Instr::I64GtS
+                | Instr::I64GtU
+                | Instr::F32Gt
+                | Instr::F64Gt => {
                     let b = Self::pop_s(stack, "gt rhs")?;
                     let a = Self::pop_s(stack, "gt lhs")?;
                     stack.push(match self.lang {
@@ -905,6 +915,50 @@ impl ImpCtx {
                     self.emit(
                         indent,
                         format!("mem_store_f32(&mut mem, {full_addr}, {val}){semi}"),
+                    );
+                }
+                Instr::I64Load { offset } => {
+                    let addr = Self::pop_s(stack, "i64_load")?;
+                    let full_addr = if *offset == 0 {
+                        addr
+                    } else {
+                        format!("({addr} + {offset})")
+                    };
+                    stack.push(format!("mem_load_i64(&mem, {full_addr})"));
+                }
+                Instr::I64Store { offset } => {
+                    let val = Self::pop_s(stack, "i64_store val")?;
+                    let addr = Self::pop_s(stack, "i64_store addr")?;
+                    let full_addr = if *offset == 0 {
+                        addr
+                    } else {
+                        format!("({addr} + {offset})")
+                    };
+                    self.emit(
+                        indent,
+                        format!("mem_store_i64(&mut mem, {full_addr}, {val}){semi}"),
+                    );
+                }
+                Instr::F64Load { offset } => {
+                    let addr = Self::pop_s(stack, "f64_load")?;
+                    let full_addr = if *offset == 0 {
+                        addr
+                    } else {
+                        format!("({addr} + {offset})")
+                    };
+                    stack.push(format!("mem_load_f64(&mem, {full_addr})"));
+                }
+                Instr::F64Store { offset } => {
+                    let val = Self::pop_s(stack, "f64_store val")?;
+                    let addr = Self::pop_s(stack, "f64_store addr")?;
+                    let full_addr = if *offset == 0 {
+                        addr
+                    } else {
+                        format!("({addr} + {offset})")
+                    };
+                    self.emit(
+                        indent,
+                        format!("mem_store_f64(&mut mem, {full_addr}, {val}){semi}"),
                     );
                 }
                 Instr::I32Load8U { offset } => {

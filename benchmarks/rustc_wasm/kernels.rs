@@ -90,3 +90,37 @@ pub extern "C" fn masked_shift_mix_i32(x: i32, s: i32) -> i32 {
 pub extern "C" fn redundant_mask_blend_i32(a: i32, b: i32, mask: i32) -> i32 {
     ((a & mask) & mask) | ((b & !mask) & !mask)
 }
+
+#[no_mangle]
+pub extern "C" fn f64_soft_clip(x: f64) -> f64 {
+    let ax = if x < 0.0 { -x } else { x };
+    x / (1.0 + ax)
+}
+
+#[no_mangle]
+pub extern "C" fn f64_abs_diff(a: f64, b: f64) -> f64 {
+    let d = a - b;
+    if d < 0.0 { -d } else { d }
+}
+
+#[no_mangle]
+pub extern "C" fn u64_mix_shift(mut x: u64, rot: u64) -> u64 {
+    let r = rot & 31;
+    let mixed = x.wrapping_shl(r as u32) ^ x.wrapping_shr((32 - r) as u32);
+    if mixed > 0x00ff_ffff_ffff_ffff {
+        mixed ^ 0x9e37_79b9_7f4a_7c15
+    } else {
+        mixed.wrapping_add(17)
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn i64_mem_xor_sum(ptr: i32, a: i64, b: i64) -> i64 {
+    let base = (ptr & 0x0FF8) as usize as *mut i64;
+    // Safety: bounded aligned scratch pointer inside linear memory page 0.
+    unsafe {
+        base.write(a ^ 0x5555_5555);
+        base.add(1).write(b.wrapping_add(7));
+        base.read() ^ base.add(1).read()
+    }
+}

@@ -879,4 +879,154 @@ mod tests {
         assert!(!bad_fir.equivalent);
         assert!(bad_fir.proven_formal);
     }
+
+    #[test]
+    fn z3_proves_f64_soft_clip_and_i64_f64_memory_ops_and_rejects_mismatch() {
+        let mk_f64_mod = |body: Vec<Instr>, memory_pages: Option<u32>| Module {
+            program_ir_version: PROGRAM_IR_VERSION,
+            export_name: "run".into(),
+            imports: vec![],
+            memory_pages,
+            helpers: vec![],
+            func: Func {
+                sig: FuncSig {
+                    params: vec![ValType::F64],
+                    results: vec![ValType::F64],
+                },
+                locals: vec![],
+                body,
+            },
+        };
+        let clip_branch = mk_f64_mod(
+            vec![
+                Instr::LocalGet { index: 0 },
+                Instr::LocalGet { index: 0 },
+                Instr::F64Neg,
+                Instr::LocalGet { index: 0 },
+                Instr::LocalGet { index: 0 },
+                Instr::F64Const { value: 0.0 },
+                Instr::F64Lt,
+                Instr::Select,
+                Instr::F64Const { value: 1.0 },
+                Instr::F64Add,
+                Instr::F64Div,
+                Instr::Return,
+            ],
+            None,
+        );
+        let clip_abs = mk_f64_mod(
+            vec![
+                Instr::LocalGet { index: 0 },
+                Instr::LocalGet { index: 0 },
+                Instr::F64Abs,
+                Instr::F64Const { value: 1.0 },
+                Instr::F64Add,
+                Instr::F64Div,
+                Instr::Return,
+            ],
+            None,
+        );
+        let eq_f64 =
+            check_equivalence(&clip_branch, &clip_abs, SolverBackend::Z3).expect("f64 soft clip");
+        assert!(eq_f64.equivalent);
+        assert!(eq_f64.proven_formal);
+
+        // Buggy variant (`+ 2.0`) caught cleanly before/by Z3
+        let clip_bad = mk_f64_mod(
+            vec![
+                Instr::LocalGet { index: 0 },
+                Instr::LocalGet { index: 0 },
+                Instr::F64Abs,
+                Instr::F64Const { value: 2.0 },
+                Instr::F64Add,
+                Instr::F64Div,
+                Instr::Return,
+            ],
+            None,
+        );
+        let bad_f64 = check_equivalence(&clip_abs, &clip_bad, SolverBackend::Z3).expect("bad f64");
+        assert!(!bad_f64.equivalent);
+        assert!(bad_f64.proven_formal);
+
+        // 8-byte i64 & f64 memory + i64 unsigned/signed compare equivalence + mismatch rejection
+        let mk_i64_mem = |cmp: Instr| Module {
+            program_ir_version: PROGRAM_IR_VERSION,
+            export_name: "run".into(),
+            imports: vec![],
+            memory_pages: Some(1),
+            helpers: vec![],
+            func: Func {
+                sig: FuncSig {
+                    params: vec![ValType::I32, ValType::I64],
+                    results: vec![ValType::I64],
+                },
+                locals: vec![],
+                body: vec![
+                    Instr::LocalGet { index: 0 },
+                    Instr::LocalGet { index: 1 },
+                    Instr::I64Store { offset: 0 },
+                    Instr::LocalGet { index: 0 },
+                    Instr::I64Load { offset: 0 },
+                    Instr::I64Const { value: 0 },
+                    cmp,
+                    Instr::IfElse {
+                        result: Some(ValType::I64),
+                        then_body: vec![
+                            Instr::LocalGet { index: 0 },
+                            Instr::I64Load { offset: 0 },
+                            Instr::I64Const { value: 1 },
+                            Instr::I64Add,
+                        ],
+                        else_body: vec![Instr::I64Const { value: 0 }],
+                    },
+                    Instr::Return,
+                ],
+            },
+        };
+        let eq_i64_self = check_equivalence(
+            &mk_i64_mem(Instr::I64GtU),
+            &mk_i64_mem(Instr::I64GtU),
+            SolverBackend::Z3,
+        )
+        .expect("i64 mem self");
+        assert!(eq_i64_self.equivalent && eq_i64_self.proven_formal);
+
+        let bad_i64_cmp = check_equivalence(
+            &mk_i64_mem(Instr::I64GtU),
+            &mk_i64_mem(Instr::I64GtS),
+            SolverBackend::Z3,
+        )
+        .expect("i64 signed vs unsigned mismatch");
+        assert!(!bad_i64_cmp.equivalent);
+        assert!(bad_i64_cmp.proven_formal);
+
+        // f64 8-byte memory load/store roundtrip
+        let f64_mem_a = mk_f64_mod(
+            vec![
+                Instr::I32Const { value: 0 },
+                Instr::LocalGet { index: 0 },
+                Instr::F64Store { offset: 8 },
+                Instr::I32Const { value: 0 },
+                Instr::F64Load { offset: 8 },
+                Instr::F64Neg,
+                Instr::F64Neg,
+                Instr::Return,
+            ],
+            Some(1),
+        );
+        let f64_mem_b = mk_f64_mod(
+            vec![
+                Instr::I32Const { value: 0 },
+                Instr::LocalGet { index: 0 },
+                Instr::F64Store { offset: 8 },
+                Instr::I32Const { value: 0 },
+                Instr::F64Load { offset: 8 },
+                Instr::Return,
+            ],
+            Some(1),
+        );
+        let eq_f64_mem = check_equivalence(&f64_mem_a, &f64_mem_b, SolverBackend::Z3)
+            .expect("f64 mem roundtrip");
+        assert!(eq_f64_mem.equivalent && eq_f64_mem.proven_formal);
+    }
 }

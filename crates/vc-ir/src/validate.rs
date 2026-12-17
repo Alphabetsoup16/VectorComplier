@@ -634,7 +634,7 @@ fn validate_instr_list(
                 stack_pop(stack, ValType::I64, instr)?;
                 stack.push(ValType::I64);
             }
-            Instr::I64Eq | Instr::I64LtS => {
+            Instr::I64Eq | Instr::I64LtS | Instr::I64LtU | Instr::I64GtS | Instr::I64GtU => {
                 stack_pop(stack, ValType::I64, instr)?;
                 stack_pop(stack, ValType::I64, instr)?;
                 stack.push(ValType::I32);
@@ -653,6 +653,20 @@ fn validate_instr_list(
                 stack_pop(stack, ValType::I32, instr)?;
                 stack_pop(stack, ValType::I32, instr)?;
             }
+            Instr::I64Load { .. } => {
+                if !has_memory {
+                    return Err(ValidationError::MemoryRequired);
+                }
+                stack_pop(stack, ValType::I32, instr)?;
+                stack.push(ValType::I64);
+            }
+            Instr::I64Store { .. } => {
+                if !has_memory {
+                    return Err(ValidationError::MemoryRequired);
+                }
+                stack_pop(stack, ValType::I64, instr)?;
+                stack_pop(stack, ValType::I32, instr)?;
+            }
             Instr::F32Load { .. } => {
                 if !has_memory {
                     return Err(ValidationError::MemoryRequired);
@@ -665,6 +679,20 @@ fn validate_instr_list(
                     return Err(ValidationError::MemoryRequired);
                 }
                 stack_pop(stack, ValType::F32, instr)?;
+                stack_pop(stack, ValType::I32, instr)?;
+            }
+            Instr::F64Load { .. } => {
+                if !has_memory {
+                    return Err(ValidationError::MemoryRequired);
+                }
+                stack_pop(stack, ValType::I32, instr)?;
+                stack.push(ValType::F64);
+            }
+            Instr::F64Store { .. } => {
+                if !has_memory {
+                    return Err(ValidationError::MemoryRequired);
+                }
+                stack_pop(stack, ValType::F64, instr)?;
                 stack_pop(stack, ValType::I32, instr)?;
             }
             Instr::F32Add | Instr::F32Sub | Instr::F32Mul | Instr::F32Div => {
@@ -685,6 +713,15 @@ fn validate_instr_list(
                 stack_pop(stack, ValType::F64, instr)?;
                 stack_pop(stack, ValType::F64, instr)?;
                 stack.push(ValType::F64);
+            }
+            Instr::F64Neg | Instr::F64Abs => {
+                stack_pop(stack, ValType::F64, instr)?;
+                stack.push(ValType::F64);
+            }
+            Instr::F64Gt | Instr::F64Lt => {
+                stack_pop(stack, ValType::F64, instr)?;
+                stack_pop(stack, ValType::F64, instr)?;
+                stack.push(ValType::I32);
             }
             Instr::Drop => {
                 stack.pop().ok_or_else(|| ValidationError::StackUnderflow {

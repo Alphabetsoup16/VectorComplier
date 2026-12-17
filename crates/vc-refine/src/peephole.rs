@@ -187,7 +187,9 @@ pub fn forward_byte_loads(module: &Module) -> Option<Module> {
             | Instr::CallImport { .. }
             | Instr::CallLocal { .. }
             | Instr::I32Store { .. }
-            | Instr::F32Store { .. } => {
+            | Instr::I64Store { .. }
+            | Instr::F32Store { .. }
+            | Instr::F64Store { .. } => {
                 byte_stores.clear();
                 sym_stack.clear();
                 new_body.push(instr.clone());

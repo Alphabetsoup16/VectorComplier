@@ -154,22 +154,19 @@ fn mem_addr(addr: &str, offset: u32) -> String {
     }
 }
 
-fn emit_le32_load(ctx: &mut SmtCtx, base_addr: &str) -> String {
+fn emit_le_load(ctx: &mut SmtCtx, base_addr: &str, width_bytes: u32) -> String {
     let a0 = ctx.fresh(base_addr.to_string());
     let mut expr = format!("(select {} {a0})", ctx.mem);
-    for byte_idx in 1..=3 {
-        let b = format!(
-            "(select {} (bvadd {a0} #x{:08x}))",
-            ctx.mem, byte_idx as u32
-        );
+    for byte_idx in 1..width_bytes {
+        let b = format!("(select {} (bvadd {a0} #x{byte_idx:08x}))", ctx.mem);
         expr = format!("(concat {b} {expr})");
     }
     ctx.fresh(expr)
 }
 
-fn emit_le32_store(ctx: &mut SmtCtx, base_addr: &str, bv32_val: &str) {
+fn emit_le_store(ctx: &mut SmtCtx, base_addr: &str, bv_val: &str, width_bytes: u32) {
     let a0 = ctx.fresh(base_addr.to_string());
-    for byte_idx in 0..4u32 {
+    for byte_idx in 0..width_bytes {
         let lo = byte_idx * 8;
         let hi = lo + 7;
         let ea = if byte_idx == 0 {
@@ -177,10 +174,26 @@ fn emit_le32_store(ctx: &mut SmtCtx, base_addr: &str, bv32_val: &str) {
         } else {
             format!("(bvadd {a0} #x{byte_idx:08x})")
         };
-        let byte_term = format!("((_ extract {hi} {lo}) {bv32_val})");
+        let byte_term = format!("((_ extract {hi} {lo}) {bv_val})");
         let next_mem = ctx.fresh(format!("(store {} {ea} {byte_term})", ctx.mem));
         ctx.mem = next_mem;
     }
+}
+
+fn emit_le32_load(ctx: &mut SmtCtx, base_addr: &str) -> String {
+    emit_le_load(ctx, base_addr, 4)
+}
+
+fn emit_le32_store(ctx: &mut SmtCtx, base_addr: &str, bv32_val: &str) {
+    emit_le_store(ctx, base_addr, bv32_val, 4);
+}
+
+fn emit_le64_load(ctx: &mut SmtCtx, base_addr: &str) -> String {
+    emit_le_load(ctx, base_addr, 8)
+}
+
+fn emit_le64_store(ctx: &mut SmtCtx, base_addr: &str, bv64_val: &str) {
+    emit_le_store(ctx, base_addr, bv64_val, 8);
 }
 
 fn sanitize_smt_ident(s: &str) -> String {
@@ -313,6 +326,15 @@ fn lower_instr_list(
             Instr::I64LtS => emit_bin(stack, ctx, |a, b| {
                 format!("(ite (bvslt {a} {b}) #x00000001 #x00000000)")
             })?,
+            Instr::I64LtU => emit_bin(stack, ctx, |a, b| {
+                format!("(ite (bvult {a} {b}) #x00000001 #x00000000)")
+            })?,
+            Instr::I64GtS => emit_bin(stack, ctx, |a, b| {
+                format!("(ite (bvsgt {a} {b}) #x00000001 #x00000000)")
+            })?,
+            Instr::I64GtU => emit_bin(stack, ctx, |a, b| {
+                format!("(ite (bvugt {a} {b}) #x00000001 #x00000000)")
+            })?,
             Instr::I64ExtendI32S => {
                 let a = stack
                     .pop()
@@ -357,29 +379,29 @@ fn lower_instr_list(
                     emit_bin(stack, ctx, |a, b| format!("(fp.div RNE {a} {b})"))?;
                 }
             }
-            Instr::F32Neg => {
+            Instr::F32Neg | Instr::F64Neg => {
                 ctx.uses_fp = true;
                 let a = stack
                     .pop()
-                    .ok_or_else(|| anyhow!("stack underflow at f32_neg"))?;
+                    .ok_or_else(|| anyhow!("stack underflow at float neg"))?;
                 let res = ctx.fresh(format!("(fp.neg {a})"));
                 stack.push(res);
             }
-            Instr::F32Abs => {
+            Instr::F32Abs | Instr::F64Abs => {
                 ctx.uses_fp = true;
                 let a = stack
                     .pop()
-                    .ok_or_else(|| anyhow!("stack underflow at f32_abs"))?;
+                    .ok_or_else(|| anyhow!("stack underflow at float abs"))?;
                 let res = ctx.fresh(format!("(fp.abs {a})"));
                 stack.push(res);
             }
-            Instr::F32Gt => {
+            Instr::F32Gt | Instr::F64Gt => {
                 ctx.uses_fp = true;
                 emit_bin(stack, ctx, |a, b| {
                     format!("(ite (fp.gt {a} {b}) #x00000001 #x00000000)")
                 })?;
             }
-            Instr::F32Lt => {
+            Instr::F32Lt | Instr::F64Lt => {
                 ctx.uses_fp = true;
                 emit_bin(stack, ctx, |a, b| {
                     format!("(ite (fp.lt {a} {b}) #x00000001 #x00000000)")
@@ -466,6 +488,50 @@ fn lower_instr_list(
                 let bv = ctx.fresh(format!("(fp.to_ieee_bv {val})"));
                 let ea = mem_addr(&addr, *offset);
                 emit_le32_store(ctx, &ea, &bv);
+            }
+            Instr::I64Load { offset } => {
+                ctx.uses_mem = true;
+                let addr = stack
+                    .pop()
+                    .ok_or_else(|| anyhow!("stack underflow at i64_load"))?;
+                let ea = mem_addr(&addr, *offset);
+                let res = emit_le64_load(ctx, &ea);
+                stack.push(res);
+            }
+            Instr::I64Store { offset } => {
+                ctx.uses_mem = true;
+                let val = stack
+                    .pop()
+                    .ok_or_else(|| anyhow!("stack underflow at i64_store val"))?;
+                let addr = stack
+                    .pop()
+                    .ok_or_else(|| anyhow!("stack underflow at i64_store addr"))?;
+                let ea = mem_addr(&addr, *offset);
+                emit_le64_store(ctx, &ea, &val);
+            }
+            Instr::F64Load { offset } => {
+                ctx.uses_mem = true;
+                ctx.uses_fp = true;
+                let addr = stack
+                    .pop()
+                    .ok_or_else(|| anyhow!("stack underflow at f64_load"))?;
+                let ea = mem_addr(&addr, *offset);
+                let bv = emit_le64_load(ctx, &ea);
+                let res = ctx.fresh(format!("((_ to_fp 11 53) {bv})"));
+                stack.push(res);
+            }
+            Instr::F64Store { offset } => {
+                ctx.uses_mem = true;
+                ctx.uses_fp = true;
+                let val = stack
+                    .pop()
+                    .ok_or_else(|| anyhow!("stack underflow at f64_store val"))?;
+                let addr = stack
+                    .pop()
+                    .ok_or_else(|| anyhow!("stack underflow at f64_store addr"))?;
+                let bv = ctx.fresh(format!("(fp.to_ieee_bv {val})"));
+                let ea = mem_addr(&addr, *offset);
+                emit_le64_store(ctx, &ea, &bv);
             }
             Instr::Select => {
                 let cond = stack

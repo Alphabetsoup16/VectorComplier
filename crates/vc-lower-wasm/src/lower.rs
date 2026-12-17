@@ -154,6 +154,15 @@ fn lower_instr_list(
             IrInstr::I64LtS => {
                 func.instruction(&WasmInstr::I64LtS);
             }
+            IrInstr::I64LtU => {
+                func.instruction(&WasmInstr::I64LtU);
+            }
+            IrInstr::I64GtS => {
+                func.instruction(&WasmInstr::I64GtS);
+            }
+            IrInstr::I64GtU => {
+                func.instruction(&WasmInstr::I64GtU);
+            }
             IrInstr::I64Shl => {
                 func.instruction(&WasmInstr::I64Shl);
             }
@@ -205,6 +214,34 @@ fn lower_instr_list(
                     memory_index: 0,
                 }));
             }
+            IrInstr::I64Load { offset } => {
+                func.instruction(&WasmInstr::I64Load(MemArg {
+                    offset: u64::from(*offset),
+                    align: 3,
+                    memory_index: 0,
+                }));
+            }
+            IrInstr::I64Store { offset } => {
+                func.instruction(&WasmInstr::I64Store(MemArg {
+                    offset: u64::from(*offset),
+                    align: 3,
+                    memory_index: 0,
+                }));
+            }
+            IrInstr::F64Load { offset } => {
+                func.instruction(&WasmInstr::F64Load(MemArg {
+                    offset: u64::from(*offset),
+                    align: 3,
+                    memory_index: 0,
+                }));
+            }
+            IrInstr::F64Store { offset } => {
+                func.instruction(&WasmInstr::F64Store(MemArg {
+                    offset: u64::from(*offset),
+                    align: 3,
+                    memory_index: 0,
+                }));
+            }
             IrInstr::F32Add => {
                 func.instruction(&WasmInstr::F32Add);
             }
@@ -240,6 +277,18 @@ fn lower_instr_list(
             }
             IrInstr::F64Div => {
                 func.instruction(&WasmInstr::F64Div);
+            }
+            IrInstr::F64Neg => {
+                func.instruction(&WasmInstr::F64Neg);
+            }
+            IrInstr::F64Abs => {
+                func.instruction(&WasmInstr::F64Abs);
+            }
+            IrInstr::F64Gt => {
+                func.instruction(&WasmInstr::F64Gt);
+            }
+            IrInstr::F64Lt => {
+                func.instruction(&WasmInstr::F64Lt);
             }
             IrInstr::Drop => {
                 func.instruction(&WasmInstr::Drop);

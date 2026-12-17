@@ -80,6 +80,9 @@ pub enum Instr {
     I64Xor,
     I64Eq,
     I64LtS,
+    I64LtU,
+    I64GtS,
+    I64GtU,
     I64Shl,
     I64ShrS,
     I64ShrU,
@@ -95,10 +98,22 @@ pub enum Instr {
     I32Store8 {
         offset: u32,
     },
+    I64Load {
+        offset: u32,
+    },
+    I64Store {
+        offset: u32,
+    },
     F32Load {
         offset: u32,
     },
     F32Store {
+        offset: u32,
+    },
+    F64Load {
+        offset: u32,
+    },
+    F64Store {
         offset: u32,
     },
     F32Add,
@@ -115,6 +130,10 @@ pub enum Instr {
     F64Sub,
     F64Mul,
     F64Div,
+    F64Neg,
+    F64Abs,
+    F64Gt,
+    F64Lt,
     /// Drop top stack value.
     Drop,
     LocalGet {
