@@ -636,6 +636,106 @@ fn generate_one_edit_neighbors(module: &Module) -> Vec<Module> {
         }
     }
 
+    // 3. Suffix-combine and wrap mutations for memory_i32 and f32 near-misses.
+    if body.len() >= 2 && body.last() == Some(&Instr::Return) {
+        let core = &body[..body.len() - 1];
+        let push_suffix = |prefix: Option<Instr>,
+                           suffix: &[Instr],
+                           extra_local: Option<ValType>,
+                           out: &mut Vec<Module>| {
+            let mut cand = module.clone();
+            if let Some(vt) = extra_local {
+                cand.func.locals.push(vt);
+            }
+            let mut new_body = Vec::with_capacity(core.len() + suffix.len() + 2);
+            if let Some(p) = prefix {
+                new_body.push(p);
+            }
+            new_body.extend_from_slice(core);
+            new_body.extend_from_slice(suffix);
+            new_body.push(Instr::Return);
+            cand.func.body = new_body;
+            if is_valid_lowerable(&cand) {
+                out.push(cand);
+            }
+        };
+
+        if module.memory_pages.is_some() && module.func.sig.results == [ValType::I32] {
+            for offset in [0u32, 4, 8] {
+                for op in [Instr::I32Add, Instr::I32Sub] {
+                    push_suffix(
+                        None,
+                        &[Instr::LocalGet { index: 0 }, Instr::I32Load { offset }, op],
+                        None,
+                        &mut neighbors,
+                    );
+                }
+            }
+            for op in [Instr::I32Add, Instr::I32Sub] {
+                push_suffix(
+                    None,
+                    &[Instr::I32Const { value: 1 }, op],
+                    None,
+                    &mut neighbors,
+                );
+            }
+            if np >= 2 && module.func.sig.params.get(1) == Some(&ValType::I32) {
+                for op in [Instr::I32Add, Instr::I32Sub, Instr::I32Mul] {
+                    push_suffix(
+                        None,
+                        &[Instr::LocalGet { index: 1 }, op],
+                        None,
+                        &mut neighbors,
+                    );
+                }
+            }
+        }
+
+        if module.func.sig.results == [ValType::F32] {
+            push_suffix(None, &[Instr::F32Abs], None, &mut neighbors);
+            push_suffix(None, &[Instr::F32Neg], None, &mut neighbors);
+            let tmp = (np + module.func.locals.len()) as u32;
+            push_suffix(
+                None,
+                &[
+                    Instr::LocalSet { index: tmp },
+                    Instr::LocalGet { index: tmp },
+                    Instr::F32Const { value: 0.0 },
+                    Instr::LocalGet { index: tmp },
+                    Instr::F32Const { value: 0.0 },
+                    Instr::F32Gt,
+                    Instr::Select,
+                ],
+                Some(ValType::F32),
+                &mut neighbors,
+            );
+            push_suffix(
+                Some(Instr::F32Const { value: 1.0 }),
+                &[Instr::F32Sub],
+                None,
+                &mut neighbors,
+            );
+            if np >= 2 && module.func.sig.params.get(1) == Some(&ValType::F32) {
+                for op in [Instr::F32Add, Instr::F32Sub, Instr::F32Mul] {
+                    push_suffix(
+                        None,
+                        &[Instr::LocalGet { index: 1 }, op],
+                        None,
+                        &mut neighbors,
+                    );
+                }
+                for op in [Instr::F32Add, Instr::F32Sub] {
+                    push_suffix(
+                        None,
+                        &[Instr::LocalGet { index: 1 }, Instr::F32Abs, op],
+                        None,
+                        &mut neighbors,
+                    );
+                }
+            }
+        }
+    }
+
     neighbors
 }
 
@@ -1044,5 +1144,75 @@ mod tests {
                 init_mem: Vec::new(),
             }]
         ));
+    }
+
+    #[test]
+    fn repairs_memory_i32_suffix_and_f32_clamp_abs_wraps() {
+        // mem[0] + mem[4] missing `+ mem[4]` suffix
+        let buggy_mem = mod_with(
+            vec![ValType::I32],
+            ValType::I32,
+            Some(1),
+            vec![
+                Instr::LocalGet { index: 0 },
+                Instr::I32Load { offset: 0 },
+                Instr::Return,
+            ],
+        );
+        let mut mem = vec![0u8; 32];
+        mem[0..4].copy_from_slice(&10i32.to_le_bytes());
+        mem[4..8].copy_from_slice(&25i32.to_le_bytes());
+        let mem_cases = vec![TypedRepairCase {
+            args: vec![ConcreteVal::I32(0)],
+            expect: ConcreteVal::I32(35),
+            init_mem: mem,
+        }];
+        let repaired_mem =
+            repair_typed_candidate_structural(&buggy_mem, &mem_cases).expect("repair mem suffix");
+        assert!(matches_all_cases(&repaired_mem, &mem_cases));
+
+        // abs(a - b) missing F32Abs wrap, and max(0.0, a - b) zero-clamp wrap
+        let buggy_f32 = mod_with(
+            vec![ValType::F32, ValType::F32],
+            ValType::F32,
+            None,
+            vec![
+                Instr::LocalGet { index: 0 },
+                Instr::LocalGet { index: 1 },
+                Instr::F32Sub,
+                Instr::Return,
+            ],
+        );
+        let abs_cases = vec![
+            TypedRepairCase {
+                args: vec![ConcreteVal::F32(1.0), ConcreteVal::F32(4.0)],
+                expect: ConcreteVal::F32(3.0),
+                init_mem: Vec::new(),
+            },
+            TypedRepairCase {
+                args: vec![ConcreteVal::F32(5.0), ConcreteVal::F32(2.0)],
+                expect: ConcreteVal::F32(3.0),
+                init_mem: Vec::new(),
+            },
+        ];
+        let repaired_abs =
+            repair_typed_candidate_structural(&buggy_f32, &abs_cases).expect("repair f32 abs");
+        assert!(matches_all_cases(&repaired_abs, &abs_cases));
+
+        let clamp_cases = vec![
+            TypedRepairCase {
+                args: vec![ConcreteVal::F32(1.0), ConcreteVal::F32(4.0)],
+                expect: ConcreteVal::F32(0.0),
+                init_mem: Vec::new(),
+            },
+            TypedRepairCase {
+                args: vec![ConcreteVal::F32(5.0), ConcreteVal::F32(2.0)],
+                expect: ConcreteVal::F32(3.0),
+                init_mem: Vec::new(),
+            },
+        ];
+        let repaired_clamp =
+            repair_typed_candidate_structural(&buggy_f32, &clamp_cases).expect("repair f32 clamp");
+        assert!(matches_all_cases(&repaired_clamp, &clamp_cases));
     }
 }

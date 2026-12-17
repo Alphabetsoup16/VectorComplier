@@ -21,8 +21,8 @@ use vc_link::{synthesize_linked, SynthLinkedConfig};
 use vc_lower_wasm::lower_module;
 use vc_refine::const_opt::{repair_candidate_constants, synthesize_with_flexible_constants};
 use vc_refine::{
-    canonicalize_module, repair_typed_candidate_constants, repair_typed_candidate_structural,
-    synthesize_typed_flexible_constants, EGraphConfig, TypedRepairCase,
+    canonicalize_module, repair_typed_candidate_structural, synthesize_typed_flexible_constants,
+    EGraphConfig, TypedRepairCase,
 };
 use vc_smt::eval::{eval_concrete_module, ConcreteVal};
 use vc_smt::{check_equivalence_with_host, find_typed_counterexample};
@@ -1080,6 +1080,11 @@ impl ManifoldEngine {
     ) -> Result<OpOutcome, OpError> {
         let t0 = Instant::now();
         let budget_ms = parse_budget_ms(args)?;
+        let (prompt_ints, prompt_floats) = args
+            .get("prompt")
+            .and_then(Value::as_str)
+            .map(extract_prompt_literals)
+            .unwrap_or_default();
         let Some((proj, link_strategy)) = self.resolve_latent_prior(args)? else {
             return Err(OpError::new(
                 "missing synthesis specification",
@@ -1173,7 +1178,8 @@ impl ManifoldEngine {
         let mut seen_toks: HashSet<Vec<usize>> = HashSet::new();
         seen_toks.insert(greedy_toks);
         let mut total_evals = 1usize;
-        let mut pool = vec![(greedy_mod.clone(), greedy_logp + 0.1)];
+        let greedy_bonus = literal_match_bonus(&greedy_mod, &prompt_ints, &prompt_floats);
+        let mut pool = vec![(greedy_mod.clone(), greedy_logp + 0.1 + greedy_bonus)];
         let mut hit_budget = budget_exhausted_now(&t0, budget_ms);
         if wss_s > 0.0 && !hit_budget {
             if let Ok(wss_samples) = typed_dec.decode_typed_module_wss_with_parts_scored(
@@ -1197,7 +1203,8 @@ impl ManifoldEngine {
                             cand_m = rep.module;
                         }
                     }
-                    pool.push((cand_m, avg_logp));
+                    let bonus = literal_match_bonus(&cand_m, &prompt_ints, &prompt_floats);
+                    pool.push((cand_m, avg_logp + bonus));
                 }
             }
         }
@@ -1223,7 +1230,8 @@ impl ManifoldEngine {
                             cand_m = rep.module;
                         }
                     }
-                    pool.push((cand_m, avg_logp));
+                    let bonus = literal_match_bonus(&cand_m, &prompt_ints, &prompt_floats);
+                    pool.push((cand_m, avg_logp + bonus));
                 }
             }
         } else if wss_s > 0.0 {
@@ -1521,7 +1529,7 @@ impl ManifoldEngine {
                 });
                 sig_bits.push(mem_hash);
             }
-            let weight = f64::from(avg_logp.clamp(-20.0, 0.0)).exp();
+            let weight = f64::from(avg_logp.clamp(-20.0, 4.0)).exp();
             let nodes = instr_tree_node_count(&m.func.body);
             if let Some((_, w_sum, best_lp, best_nodes, best_m)) =
                 clusters.iter_mut().find(|(k, _, _, _, _)| *k == sig_bits)
@@ -1790,8 +1798,8 @@ impl ManifoldEngine {
                             .then_with(|| b.0 .1.total_cmp(&a.0 .1))
                             .then_with(|| b.0 .2.cmp(&a.0 .2))
                     });
-                    if pool.len() > 12 {
-                        pool.truncate(12);
+                    if pool.len() > 16 {
+                        pool.truncate(16);
                     }
                 };
 
@@ -2198,7 +2206,7 @@ impl ManifoldEngine {
                             handles.push(scope.spawn(move || {
                                 let mut local = Vec::with_capacity(chunk.len());
                                 for z in chunk {
-                                    if let Ok((toks, mut m, _logp)) = typed_dec
+                                    if let Ok((toks, mut m, logp)) = typed_dec
                                         .decode_typed_module_with_parts(
                                             z,
                                             parts_r,
@@ -2223,7 +2231,7 @@ impl ManifoldEngine {
                                             }
                                         }
                                         sc.2 = -(instr_tree_node_count(&m.func.body) as isize);
-                                        local.push((toks, m, sc));
+                                        local.push((toks, m, sc, logp));
                                     } else {
                                         local.push((
                                             Vec::new(),
@@ -2240,6 +2248,7 @@ impl ManifoldEngine {
                                                 },
                                             },
                                             (0.0, -1e9, isize::MIN),
+                                            0.0f32,
                                         ));
                                     }
                                 }
@@ -2253,13 +2262,17 @@ impl ManifoldEngine {
                     });
 
                     let mut scored = Vec::with_capacity(pop_n);
+                    let mut cem_passing: Vec<(Module, f32, usize)> = Vec::new();
                     let mut idx = 0usize;
                     for batch in chunk_res {
-                        for (toks, m, sc) in batch {
+                        for (toks, m, sc, logp) in batch {
                             if !toks.is_empty() && seen.insert(toks) {
                                 total_evals += 1;
                             }
                             record_near_miss(&mut near_misses, sc, &m);
+                            if sc.0 >= 1.0 {
+                                cem_passing.push((m.clone(), logp, idx));
+                            }
                             if sc > best_score && sc.1 > -1e8 {
                                 best_score = sc;
                                 best_module = Some(m);
@@ -2269,7 +2282,28 @@ impl ManifoldEngine {
                             idx += 1;
                         }
                     }
-                    if best_score.0 >= 1.0 {
+                    if !cem_passing.is_empty() {
+                        let win_m = if cem_passing.len() == 1 {
+                            cem_passing[0].0.clone()
+                        } else {
+                            let pool = cem_passing
+                                .iter()
+                                .map(|(m, lp, _)| (m.clone(), *lp))
+                                .collect::<Vec<_>>();
+                            Self::select_consensus_typed_winner(pool, &sig, memory_pages.is_some())
+                                .unwrap_or_else(|| cem_passing[0].0.clone())
+                        };
+                        let win_idx = cem_passing
+                            .iter()
+                            .find(|(m, _, _)| m.func.body == win_m.func.body)
+                            .map_or(cem_passing[0].2, |(_, _, wi)| *wi);
+                        best_score = (
+                            1.0,
+                            0.0,
+                            -(instr_tree_node_count(&win_m.func.body) as isize),
+                        );
+                        best_module = Some(win_m);
+                        cur_mu.clone_from(&pop[win_idx]);
                         phase_stop = "typed_cem";
                         break;
                     }
@@ -2310,29 +2344,39 @@ impl ManifoldEngine {
                 if let Some(ref bm) = best_module {
                     record_near_miss(&mut near_misses, best_score, bm);
                 }
+                let mut best_repair: Option<(usize, Module)> = None;
+                let mut extra_checks = 0usize;
                 for (_, nm) in &near_misses {
-                    if let Some(repaired) = repair_typed_candidate_structural(nm, &repair_cases) {
-                        best_score = (
-                            1.0,
-                            0.0,
-                            -(instr_tree_node_count(&repaired.func.body) as isize),
-                        );
-                        best_module = Some(repaired);
-                        link_strategy = "typed_repair".to_string();
-                        phase_stop = "typed_repair";
-                        break;
+                    if best_repair.is_some() {
+                        if extra_checks >= 2 {
+                            break;
+                        }
+                        extra_checks += 1;
                     }
-                    if let Some(repaired) = repair_typed_candidate_constants(nm, &repair_cases) {
-                        best_score = (
-                            1.0,
-                            0.0,
-                            -(instr_tree_node_count(&repaired.func.body) as isize),
-                        );
-                        best_module = Some(repaired);
-                        link_strategy = "typed_repair".to_string();
-                        phase_stop = "typed_repair";
-                        break;
+                    if let Some(mut repaired) = repair_typed_candidate_structural(nm, &repair_cases)
+                    {
+                        if memory_pages.is_none() && locals.is_empty() {
+                            if let Ok(rep) = canonicalize_module(&repaired, EGraphConfig::default())
+                            {
+                                if score_typed_module(&rep.module, &cases).0 >= 1.0
+                                    && instr_tree_node_count(&rep.module.func.body)
+                                        < instr_tree_node_count(&repaired.func.body)
+                                {
+                                    repaired = rep.module;
+                                }
+                            }
+                        }
+                        let cost = instr_tree_node_count(&repaired.func.body);
+                        if best_repair.as_ref().is_none_or(|(bc, _)| cost < *bc) {
+                            best_repair = Some((cost, repaired));
+                        }
                     }
+                }
+                if let Some((cost, repaired)) = best_repair {
+                    best_score = (1.0, 0.0, -(cost as isize));
+                    best_module = Some(repaired);
+                    link_strategy = "typed_repair".to_string();
+                    phase_stop = "typed_repair";
                 }
             }
             if best_score.0 < 1.0 && memory_pages.is_none() && locals.is_empty() && max_iters > 0 {
@@ -2744,22 +2788,18 @@ fn probe_intact_jump(
     let z_cur = encode_candidate_behavior(
         seed_cand, cases, typed_enc, sig, sig_id, !no_memory, !no_locals,
     )?;
-    let pred = intact.predict(&z_cur, round_z, sig_id).ok()?;
-    let z_jump: Vec<f32> = z_cur
-        .iter()
-        .zip(pred.delta_mu.iter())
-        .map(|(&a, &d)| (a + d).clamp(-4.0, 4.0))
-        .collect();
-    let jump_sigma: Vec<f32> = pred.sigma.iter().map(|&s| s.clamp(0.15, 0.85)).collect();
 
     let mut evals = 0usize;
     let mut cur_best_sc = best_score;
     let mut cur_best_mod: Option<Module> = None;
 
-    let mut eval_cand = |mut m: Module,
-                         nm_pool: &mut Vec<((f64, f64, isize), Module)>|
+    let eval_cand = |mut m: Module,
+                     evals: &mut usize,
+                     cur_best_sc: &mut (f64, f64, isize),
+                     cur_best_mod: &mut Option<Module>,
+                     nm_pool: &mut Vec<((f64, f64, isize), Module)>|
      -> Option<(Module, (f64, f64, isize))> {
-        evals += 1;
+        *evals += 1;
         let mut sc = score_typed_module(&m, cases);
         if sc.0 >= 1.0 && no_memory && no_locals {
             if let Ok(rep) = canonicalize_module(&m, EGraphConfig::default()) {
@@ -2783,51 +2823,104 @@ fn probe_intact_jump(
                     .then_with(|| b.0 .1.total_cmp(&a.0 .1))
                     .then_with(|| b.0 .2.cmp(&a.0 .2))
             });
-            nm_pool.truncate(12);
+            nm_pool.truncate(16);
         }
-        if sc > cur_best_sc {
-            cur_best_sc = sc;
-            cur_best_mod = Some(m);
+        if sc > *cur_best_sc {
+            *cur_best_sc = sc;
+            *cur_best_mod = Some(m);
         }
         None
     };
 
-    if let Ok((_, jm, _)) = typed_dec.decode_typed_module_with_parts(
-        &z_jump,
-        part_refs,
-        sig_id,
-        typed_cfg.clone(),
-        export_name,
+    let decode_jump_target =
+        |z_target: &[f32],
+         salt: u64,
+         evals: &mut usize,
+         cur_best_sc: &mut (f64, f64, isize),
+         cur_best_mod: &mut Option<Module>,
+         nm_pool: &mut Vec<((f64, f64, isize), Module)>| {
+            if let Ok((_, jm, _)) = typed_dec.decode_typed_module_with_parts(
+                z_target,
+                part_refs,
+                sig_id,
+                typed_cfg.clone(),
+                export_name,
+            ) {
+                if let Some(win) = eval_cand(jm, evals, cur_best_sc, cur_best_mod, nm_pool) {
+                    return Some(win);
+                }
+            }
+            let cands = collect_additive_typed_candidates(
+                typed_dec,
+                z_target,
+                part_refs,
+                sig_id,
+                typed_cfg,
+                export_name,
+                6,
+                wss_s * 0.5,
+                seed.wrapping_add(salt),
+            );
+            let mut passing: Vec<(Module, f32)> = Vec::new();
+            for (_toks, mod_cand, avg_logp) in cands {
+                if let Some((win_m, _)) =
+                    eval_cand(mod_cand, evals, cur_best_sc, cur_best_mod, nm_pool)
+                {
+                    passing.push((win_m, avg_logp));
+                }
+            }
+            ManifoldEngine::select_consensus_typed_winner(passing, sig, !no_memory).map(|win| {
+                let sc = (1.0, 0.0, -(instr_tree_node_count(&win.func.body) as isize));
+                (win, sc)
+            })
+        };
+
+    let pred1 = intact.predict(&z_cur, round_z, sig_id).ok()?;
+    let z_jump1: Vec<f32> = z_cur
+        .iter()
+        .zip(pred1.delta_mu.iter())
+        .map(|(&a, &d)| (a + d).clamp(-4.0, 4.0))
+        .collect();
+    let jump_sigma1: Vec<f32> = pred1.sigma.iter().map(|&s| s.clamp(0.15, 0.85)).collect();
+
+    if let Some(win1) = decode_jump_target(
+        &z_jump1,
+        77_773,
+        &mut evals,
+        &mut cur_best_sc,
+        &mut cur_best_mod,
+        near_misses,
     ) {
-        if let Some(win) = eval_cand(jm, near_misses) {
-            return Some((z_jump, jump_sigma, evals, Some(win), None));
-        }
+        return Some((z_jump1, jump_sigma1, evals, Some(win1), None));
     }
 
-    let cands = collect_additive_typed_candidates(
-        typed_dec,
-        &z_jump,
-        part_refs,
-        sig_id,
-        typed_cfg,
-        export_name,
-        6,
-        wss_s * 0.5,
-        seed.wrapping_add(77_773),
-    );
-    let mut passing: Vec<(Module, f32)> = Vec::new();
-    for (_toks, mod_cand, avg_logp) in cands {
-        if let Some((win_m, _win_sc)) = eval_cand(mod_cand, near_misses) {
-            passing.push((win_m, avg_logp));
+    let z_step2_in = cur_best_mod
+        .as_ref()
+        .and_then(|m| {
+            encode_candidate_behavior(m, cases, typed_enc, sig, sig_id, !no_memory, !no_locals)
+        })
+        .unwrap_or_else(|| z_jump1.clone());
+    if let Ok(pred2) = intact.predict(&z_step2_in, round_z, sig_id) {
+        let z_jump2: Vec<f32> = z_step2_in
+            .iter()
+            .zip(pred2.delta_mu.iter())
+            .map(|(&a, &d)| (a + d).clamp(-4.0, 4.0))
+            .collect();
+        let jump_sigma2: Vec<f32> = pred2.sigma.iter().map(|&s| s.clamp(0.15, 0.85)).collect();
+        if let Some(win2) = decode_jump_target(
+            &z_jump2,
+            88_887,
+            &mut evals,
+            &mut cur_best_sc,
+            &mut cur_best_mod,
+            near_misses,
+        ) {
+            return Some((z_jump2, jump_sigma2, evals, Some(win2), None));
         }
-    }
-    if let Some(win) = ManifoldEngine::select_consensus_typed_winner(passing, sig, !no_memory) {
-        let sc = (1.0, 0.0, -(instr_tree_node_count(&win.func.body) as isize));
-        return Some((z_jump, jump_sigma, evals, Some((win, sc)), None));
     }
 
     let improved = cur_best_mod.map(|m| (m, cur_best_sc));
-    Some((z_jump, jump_sigma, evals, None, improved))
+    Some((z_jump1, jump_sigma1, evals, None, improved))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3391,4 +3484,215 @@ fn verify_typed_wasm_cases(
         }
     }
     Ok(passed)
+}
+
+fn extract_prompt_literals(prompt: &str) -> (Vec<i64>, Vec<f32>) {
+    let mut ints = Vec::new();
+    let mut floats = Vec::new();
+    let mut float_bits = Vec::new();
+
+    let push_int =
+        |v: i64, ints: &mut Vec<i64>, floats: &mut Vec<f32>, float_bits: &mut Vec<u32>| {
+            if !ints.contains(&v) {
+                ints.push(v);
+            }
+            if v.abs() <= 1_000_000 {
+                let fv = v as f32;
+                let b = fv.to_bits();
+                if !float_bits.contains(&b) {
+                    float_bits.push(b);
+                    floats.push(fv);
+                }
+            }
+        };
+
+    for raw in prompt.split(|c: char| {
+        c.is_whitespace()
+            || matches!(
+                c,
+                ',' | ';'
+                    | '('
+                    | ')'
+                    | '['
+                    | ']'
+                    | '{'
+                    | '}'
+                    | ':'
+                    | '='
+                    | '+'
+                    | '/'
+                    | '*'
+                    | '<'
+                    | '>'
+                    | '!'
+                    | '?'
+                    | '"'
+                    | '\''
+            )
+    }) {
+        let tok = raw
+            .trim_start_matches(['(', '[', '{', '"', '\''])
+            .trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '}', '"', '\'']);
+        if tok.is_empty() {
+            continue;
+        }
+        if let Some(hex_body) = tok.strip_prefix("0x").or_else(|| tok.strip_prefix("0X")) {
+            if let Ok(u) = u64::from_str_radix(hex_body, 16) {
+                if let Ok(s64) = i64::try_from(u) {
+                    push_int(s64, &mut ints, &mut floats, &mut float_bits);
+                }
+                if let Ok(u32v) = u32::try_from(u) {
+                    push_int(
+                        i64::from(u32v as i32),
+                        &mut ints,
+                        &mut floats,
+                        &mut float_bits,
+                    );
+                }
+            }
+            continue;
+        }
+        if let Some(neg_hex) = tok.strip_prefix("-0x").or_else(|| tok.strip_prefix("-0X")) {
+            if let Ok(u) = i64::from_str_radix(neg_hex, 16) {
+                push_int(-u, &mut ints, &mut floats, &mut float_bits);
+            }
+            continue;
+        }
+        if tok.contains('.') || tok.contains('e') || tok.contains('E') {
+            if let Ok(fv) = tok.parse::<f32>() {
+                if fv.is_finite() {
+                    let b = fv.to_bits();
+                    if !float_bits.contains(&b) {
+                        float_bits.push(b);
+                        floats.push(fv);
+                    }
+                }
+            }
+            continue;
+        }
+        if let Ok(iv) = tok.parse::<i64>() {
+            push_int(iv, &mut ints, &mut floats, &mut float_bits);
+        }
+    }
+    (ints, floats)
+}
+
+fn collect_body_literals(body: &[vc_ir::Instr], ints: &mut Vec<i64>, float_bits: &mut Vec<u32>) {
+    for ins in body {
+        match ins {
+            vc_ir::Instr::I32Const { value } => {
+                let v = i64::from(*value);
+                if !ints.contains(&v) {
+                    ints.push(v);
+                }
+            }
+            vc_ir::Instr::I64Const { value } => {
+                if !ints.contains(value) {
+                    ints.push(*value);
+                }
+            }
+            vc_ir::Instr::F32Const { value } => {
+                if value.is_finite() {
+                    let b = value.to_bits();
+                    if !float_bits.contains(&b) {
+                        float_bits.push(b);
+                    }
+                }
+            }
+            vc_ir::Instr::Block { body, .. } | vc_ir::Instr::Loop { body, .. } => {
+                collect_body_literals(body, ints, float_bits);
+            }
+            vc_ir::Instr::IfElse {
+                then_body,
+                else_body,
+                ..
+            } => {
+                collect_body_literals(then_body, ints, float_bits);
+                collect_body_literals(else_body, ints, float_bits);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn literal_match_bonus(module: &Module, prompt_ints: &[i64], prompt_floats: &[f32]) -> f32 {
+    let mut mod_ints = Vec::new();
+    let mut mod_float_bits = Vec::new();
+    collect_body_literals(&module.func.body, &mut mod_ints, &mut mod_float_bits);
+
+    let mut score = 0.0f32;
+    for v in mod_ints {
+        if prompt_ints.contains(&v) {
+            score += if v == 0 || v == 1 { 0.05 } else { 0.45 };
+        } else if v != 0 && v != 1 {
+            score -= 0.15;
+        }
+    }
+    for b in mod_float_bits {
+        let fv = f32::from_bits(b);
+        let is_triv = (fv - 0.0).abs() < 1e-6 || (fv - 1.0).abs() < 1e-6;
+        if prompt_floats.iter().any(|&pf| (fv - pf).abs() <= 1e-4) {
+            score += if is_triv { 0.05 } else { 0.45 };
+        } else if !is_triv {
+            score -= 0.15;
+        }
+    }
+    score.clamp(-0.6, 1.5)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vc_ir::{Func, FuncSig, Instr, PROGRAM_IR_VERSION};
+
+    fn mk_test_mod(body: Vec<Instr>) -> Module {
+        Module {
+            program_ir_version: PROGRAM_IR_VERSION,
+            export_name: "run".to_string(),
+            imports: Vec::new(),
+            memory_pages: None,
+            helpers: Vec::new(),
+            func: Func {
+                sig: FuncSig {
+                    params: vec![ValType::I32],
+                    results: vec![ValType::I32],
+                },
+                locals: Vec::new(),
+                body,
+            },
+        }
+    }
+
+    #[test]
+    fn extract_prompt_literals_handles_signed_hex_and_floats() {
+        let (ints, floats) =
+            extract_prompt_literals("Return (x & 0xff) + -5 or clamp to 2.5 and 1.0.");
+        assert!(ints.contains(&255));
+        assert!(ints.contains(&-5));
+        assert!(floats.iter().any(|&f| (f - 2.5).abs() < 1e-5));
+        assert!(floats.iter().any(|&f| (f - 1.0).abs() < 1e-5));
+        // Identifier words like `i32` or `arg0` must never produce spurious numbers.
+        let (clean_i, clean_f) = extract_prompt_literals("Take i32 arg0 and compute abs_diff.");
+        assert_eq!(clean_i, Vec::<i64>::new());
+        assert_eq!(clean_f, Vec::<f32>::new());
+    }
+
+    #[test]
+    fn literal_match_bonus_rewards_prompt_constants_and_penalizes_spurious() {
+        let (ints, floats) = extract_prompt_literals("Return x + 42.");
+        let good = mk_test_mod(vec![
+            Instr::LocalGet { index: 0 },
+            Instr::I32Const { value: 42 },
+            Instr::I32Add,
+            Instr::Return,
+        ]);
+        let wrong = mk_test_mod(vec![
+            Instr::LocalGet { index: 0 },
+            Instr::I32Const { value: 99 },
+            Instr::I32Add,
+            Instr::Return,
+        ]);
+        assert!((literal_match_bonus(&good, &ints, &floats) - 0.45).abs() < 1e-5);
+        assert!((literal_match_bonus(&wrong, &ints, &floats) + 0.15).abs() < 1e-5);
+    }
 }

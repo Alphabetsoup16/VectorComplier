@@ -2,6 +2,23 @@
 
 All notable changes to VectorCompiler (`manifold` + `vectorc` + `vectorcompiler` Python SDK) are documented in this file.
 
+## [1.6.0] - 2026-12-17
+
+### Added
+- **5 Wasm Scalar Instructions, IEEE-754 Compare Desugarings, & Leaf Shadow-Stack Lifting (`vc-ir`, `vc-lower-wasm`, `vc-smt`, `vc-refine`, `vc-cli`, `schemas/program_ir_v2.schema.json`):**
+  - Added `I32RemU`, `F32Eq`, `F32Copysign`, `I32ReinterpretF32`, and `F32ReinterpretI32` cleanly across Program IR v2 AST/validator/decompiler/diagnostics/JSON schema, Wasm lowering & lifting, concrete evaluator, Z3 SMT-LIB2 (`bvurem`, `fp.eq`, `fp.to_ieee_bv`, `(_ to_fp 8 24)`), and `egg` e-graph IR (keeping `TYPED_VOCAB_SIZE = 85` unchanged).
+  - Added bit-exact Wasm lifter desugarings for `F32Ne`, `F32Le`, and `F32Ge` plus leaf mutable `i32` `GlobalGet(0)` / `GlobalSet(0)` shadow-stack frame lifting (`Payload::GlobalSection` initializer check, transitive call-safety guard, entry SP initialization, and page-count floor).
+  - **OSS Crates Certification (`OSS_Crates_v1`, [`oss_crates_v1_results.json`](benchmarks/results/oss_crates_v1_results.json)):** Lifts certified offline `#![no_std]` upstream exports from **`6/18` → `16/18` (`88.9%`)** (`adler2-2.0.1` `2/2`, `crc32fast-1.5.6` `1/1`, `fnv-1.0.7` `3/3`, `libm-0.2.16` `6/8`, `subtle-2.6.1` `4/4`), with **`16/16`** formal Z3 proofs, **`16/16`** `DSSEv1` Ed25519 receipts verified, `0` failed, and `2` clean skips (`libm_ceilf`/`libm_floorf` nested `return`).
+- **2-Step Chained INTACT Jump, CEM-Batch Behavioral Consensus, Lexical Literal Grounding, & Typed Suffix/Wrap Repair (`crates/vc-manifold/src/ops/synth.rs`, `crates/vc-refine/src/typed_repair.rs`):**
+  - Added Step 2 chained INTACT probe in `probe_intact_jump` (retaining calibrated `(z_jump1, jump_sigma1)` as CEM seed when Step 2 does not directly solve), CEM-batch 8-probe behavioral consensus (`select_consensus_typed_winner`), 16-entry near-miss pool + shortest canonical repair selection, and general lexical numeric-literal grounding (`extract_prompt_literals` + `literal_match_bonus`) in `op_synth_latent_zero_shot`.
+  - Extended `generate_one_edit_neighbors` (`vc-refine/src/typed_repair.rs`) with `memory_i32` suffix-combine loads/arithmetic and `f32` `abs`/`neg`/zero-clamp/`1.0 - v` wrap mutations.
+  - **Measured synthesis & repair (`target/release/manifold`):**
+    - [`TypedBench_v2`](benchmarks/results/typed_bench_v2_v160.json) (`80` tasks): Full Neural+CEM **`63/80` (`78.8%`) → `64/80` (`80.0%`, `neural: 71.2%`, `hidden: 56/80 = 70.0%`, `rust_kernels: 14/23`, `formal: 37/62`)**; Fast SMC-16 **`61/80` (`76.2%`, `hidden: 53/80 = 66.2%`)**.
+    - [`TypedBench_v1`](benchmarks/results/typed_bench_v1_v160.json) (`60` tasks): Fast SMC-16 **`38/60` → `39/60` (`65.0%`)**, Full Neural+CEM **`43/60` (`71.7%`, `14/16` Rust kernels)**.
+    - [`intact_jump_v160_results.json`](benchmarks/results/intact_jump_v160_results.json): `fast_intact_on` `61/80` (`164.84 ms -> 221.22 ms`), `full_intact_on` **`64/80` (`80.0%`, `hidden: 70.0%`, `458.08 ms` mean)**.
+    - [`PromptLatentBench_v1`](benchmarks/results/prompt_latent_v1_v160.json): Zero-shot **`40/40` (`100.0%`)** valid Wasm, **`4/40` → `5/40` (`12.5%`)** hidden pass, `0.7234` opcode Jaccard, `2/40` exact IR (`43.63 ms` median); Ambiguous-I/O Disambiguation `3/10 → 9/10 (90.0%)`.
+    - [`RepairBench_v1`](benchmarks/results/repair_bench_v1_v160.json): **`20/20` (`100.0%`)** solved, **`20/20`** hidden, **`20/20`** Z3-proven (`10.56 ms` median).
+
 ## [1.5.0] - 2026-12-17
 
 ### Added

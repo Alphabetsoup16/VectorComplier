@@ -56,10 +56,10 @@ Every MCP tool maps 1:1 to a `manifold <subcommand>` across **7 consolidated too
 | `manifold_link` | `manifold link` | List `std.*` packs, search `.wasm`/`.wit`/`std.*` in $\mathbb{R}^{256}$, index `.vlst.json`, `mine` frequent verified subroutines, or `compose` verified typed DAGs | `idempotent` |
 | `manifold_mask` | `manifold mask` | Query valid next-token stack/type/branch/memory logit masks over `vc-ir` (`i32_core` or `typed_wasm`, including `helpers` / `emit_json_schema` / `prefix_names`) or run persistent `manifold mask-server` | `readOnly`, `idempotent` |
 
-### Key `v1.4.0`–`v1.5.0` Synthesis & Superopt Flags
+### Key `v1.4.0`–`v1.6.0` Synthesis & Superopt Behavior
 
-- **`manifold_synth` (`manifold synth`):** `prompt`, `hidden_state`, `adapter_weights`, `wss_scale` (`--wss-scale`, `0.0..=0.5`), `root_lts_budget` (`--root-lts-budget`, `0..=1024`), `intact_jump` (`--intact-jump`, default `true`), `budget_ms` (`--budget-ms`, `10..=60000`, returns `"meter"` telemetry with `phase_stop`, `evaluations`, `intact_jump_used`, and `budget_exhausted`). Duplicate conflicting inputs fail closed.
-- **`manifold_superopt` (`manifold superopt`):** `freeze_firewall` (`--freeze-firewall`, default `true`) runs original-first 16-probe Nanolize behavioral + fuel verification and emits `"firewall"` (`probes_run`, `probes_agreed`, `orig_fuel_total`, `opt_fuel_total`, `fuel_ratio`, `orig_bytes`, `opt_bytes`).
+- **`manifold_synth` (`manifold synth`):** `prompt`, `hidden_state`, `adapter_weights`, `wss_scale` (`--wss-scale`, `0.0..=0.5`), `root_lts_budget` (`--root-lts-budget`, `0..=1024`), `intact_jump` (`--intact-jump`, default `true`, with Step 2 chained probe + `z_jump1` CEM seed fallback), `budget_ms` (`--budget-ms`, `10..=60000`, returns `"meter"` telemetry with `phase_stop`, `evaluations`, `intact_jump_used`, and `budget_exhausted`), lexical numeric-literal grounding on zero-shot prompts, and CEM-batch behavioral consensus + shortest canonical repair. Duplicate conflicting inputs fail closed.
+- **`manifold_superopt` (`manifold superopt`):** `freeze_firewall` (`--freeze-firewall`, default `true`) runs original-first 16-probe Nanolize behavioral + fuel verification and emits `"firewall"` (`probes_run`, `probes_agreed`, `orig_fuel_total`, `opt_fuel_total`, `fuel_ratio`, `orig_bytes`, `opt_bytes`), alongside expanded Wasm lifting for `I32RemU`, `F32Eq`/`F32Ne`/`F32Le`/`F32Ge`, `F32Copysign`, `I32ReinterpretF32`/`F32ReinterpretI32`, and leaf `GlobalGet/Set(0)` shadow stacks.
 
 ### MCP Resources & Prompts
 
