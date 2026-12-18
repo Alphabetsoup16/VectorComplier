@@ -411,13 +411,14 @@ def extract_mid_sequences(
                 h8_batch = h
         return h8_batch, h
 
-    compiled_mid = mx.compile(_run_mid_layers, shapeless=True)
+    compiled_mid = mx.compile(_run_mid_layers)
 
     for s in range(0, len(prompts), batch_size):
         sub = prompts[s : s + batch_size]
         seqs = [extractor.tok.encode(p)[-max_seq_len:] for p in sub]
         lens = [len(x) for x in seqs]
-        max_t = max(lens)
+        raw_t = max(lens)
+        max_t = min(max_seq_len, 32 if raw_t <= 32 else max_seq_len)
         bsz = len(seqs)
         tok_arr = np.full((bsz, max_t), extractor.tok.pad_id, dtype=np.int32)
         for i, seq in enumerate(seqs):
@@ -429,7 +430,7 @@ def extract_mid_sequences(
             mask_np[i, :ln] = 1.0
         causal = mx.triu(mx.full((max_t, max_t), -60000.0, dtype=mx.float16), k=1)[None, None, :, :]
         pad_mask = (1.0 - mx.array(mask_np))[:, None, None, :] * -60000.0
-        mask_4d = causal + pad_mask
+        mask_4d = (causal + pad_mask).astype(extractor.act_dtype)
 
         h8_batch, h12_batch = compiled_mid(tok_mx, mask_4d)
         h8_f16 = h8_batch.astype(mx.float16)
