@@ -7,9 +7,9 @@ use std::time::Instant;
 
 use serde_json::{json, Value};
 use vc_bridge::{
-    search_typed_root_lts, typed_sig_id, IntactJumpOperator, LatentProjector, ProjectedLatent,
-    PromptLatentBridge, RootLtsConfig, SafetensorsLatentDecoder, SplitMix64, TypedIoCase,
-    TypedLatentDecoder, TypedScalar, TypedSpecEncoder, EMBEDDING_DIM,
+    search_typed_root_lts, typed_sig_id, IntactJumpOperator, LatentProjector, LatentResampler,
+    ProjectedLatent, PromptLatentBridge, RootLtsConfig, SafetensorsLatentDecoder, SplitMix64,
+    TypedIoCase, TypedLatentDecoder, TypedScalar, TypedSpecEncoder, EMBEDDING_DIM,
 };
 use vc_ir::decompile::decompile_module;
 use vc_ir::eval_tokens_i32_fast;
@@ -278,7 +278,9 @@ impl ManifoldEngine {
         if args.contains_key("typed_cases") {
             return self.op_synth_typed(args);
         }
-        let has_latent_intent = args.contains_key("prompt") || args.contains_key("hidden_state");
+        let has_latent_intent = args.contains_key("prompt")
+            || args.contains_key("hidden_state")
+            || args.contains_key("hidden_states");
         let has_io = args.contains_key("io") || args.contains_key("cases");
         if !has_io && has_latent_intent {
             return self.op_synth_latent_zero_shot(args);
@@ -930,6 +932,71 @@ impl ManifoldEngine {
         args: &serde_json::Map<String, Value>,
     ) -> Result<Option<(ProjectedLatent, &'static str)>, OpError> {
         let adapter_path = args.get("adapter_weights").and_then(Value::as_str);
+        if let Some(hss_val) = args.get("hidden_states") {
+            let seq_arr = hss_val.as_array().ok_or_else(|| {
+                OpError::new(
+                    "`hidden_states` must be a non-empty 2D float array",
+                    "Pass a T x d_in matrix of LLM residual-stream vectors in `hidden_states`.",
+                )
+            })?;
+            if seq_arr.is_empty() {
+                return Err(OpError::new(
+                    "`hidden_states` must not be empty",
+                    "Provide at least one hidden-state token vector in `hidden_states`.",
+                ));
+            }
+            let mut seq_vecs: Vec<Vec<f32>> = Vec::with_capacity(seq_arr.len());
+            for (t, row_v) in seq_arr.iter().enumerate() {
+                let row_arr = row_v.as_array().ok_or_else(|| {
+                    OpError::new(
+                        format!("`hidden_states[{t}]` must be a float array"),
+                        "Each entry in `hidden_states` must be a finite numeric vector.",
+                    )
+                })?;
+                let mut row = Vec::with_capacity(row_arr.len());
+                for (i, item) in row_arr.iter().enumerate() {
+                    let f = item.as_f64().ok_or_else(|| {
+                        OpError::new(
+                            format!("`hidden_states[{t}][{i}]` must be numeric"),
+                            "Pass finite floating-point numbers in `hidden_states`.",
+                        )
+                    })?;
+                    if !f.is_finite() {
+                        return Err(OpError::new(
+                            format!("`hidden_states[{t}][{i}]` is non-finite"),
+                            "Pass finite floating-point numbers in `hidden_states`.",
+                        ));
+                    }
+                    row.push(f as f32);
+                }
+                seq_vecs.push(row);
+            }
+            let refs: Vec<&[f32]> = seq_vecs.iter().map(Vec::as_slice).collect();
+            let proj = if let Some(p) = adapter_path {
+                let resampler = LatentResampler::from_file(Path::new(p)).map_err(|e| {
+                    OpError::new(
+                        format!("load resampler `adapter_weights` `{p}` failed: {e:#}"),
+                        "Provide a valid `latent_resampler_v1` Safetensors checkpoint.",
+                    )
+                })?;
+                resampler.project_sequence(&refs)
+            } else {
+                let resampler = self.load_resampler().ok_or_else(|| {
+                    OpError::new(
+                        "latent resampler `models/latent_resampler_v1.safetensors` not found",
+                        "Set `MANIFOLD_RESAMPLER=/path/to/latent_resampler_v1.safetensors` or pass `adapter_weights`.",
+                    )
+                })?;
+                resampler.project_sequence(&refs)
+            }
+            .map_err(|e| {
+                OpError::new(
+                    format!("hidden_states resampler projection failed: {e:#}"),
+                    "Ensure every `hidden_states[t]` vector matches the resampler `d_in`.",
+                )
+            })?;
+            return Ok(Some((proj, "latent_resampler")));
+        }
         if let Some(hs_val) = args.get("hidden_state") {
             let arr = hs_val.as_array().ok_or_else(|| {
                 OpError::new(

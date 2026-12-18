@@ -28,7 +28,7 @@ make preflight
 bash scripts/demo.sh
 
 # Release packaging sync (updates Homebrew SHA-256 digests & installer default version)
-bash scripts/sync-packaging.sh v2.0.0
+bash scripts/sync-packaging.sh v2.1.0
 
 # JSON Schema validation (requires jq + check-jsonschema)
 ./scripts/validate-schemas.sh

@@ -16,6 +16,13 @@
       "role": "default"
     },
     {
+      "path": "models/latent_resampler_v1.safetensors",
+      "sha256": "3637063acc30aa9048101162b2da906d729eb0dd84538027c16f4f85eb787caf",
+      "bytes": 3962896,
+      "arch": "latent_resampler_v1",
+      "role": "default"
+    },
+    {
       "path": "models/llm_contextual_adapter_v1.safetensors",
       "sha256": "930c70254399877f771539106f59b905299a72f9a8faf98a52f398e205331d27",
       "bytes": 1430203,
@@ -27,6 +34,13 @@
       "sha256": "f1005c4c0080e0ea1f21ed44f9ee0ef251e317a9f43e06ea95db4d4916a67271",
       "bytes": 2901760,
       "arch": "nl_latent_bridge_v1",
+      "role": "default"
+    },
+    {
+      "path": "models/qwen25_latent_lora_v1.safetensors",
+      "sha256": "23089dab0eb0014c33214b05d27b40d3a0c14a44ba65a836062df5feb483abc8",
+      "bytes": 297395,
+      "arch": "qwen25_mid_lora_v1",
       "role": "default"
     },
     {

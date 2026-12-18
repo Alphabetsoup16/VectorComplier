@@ -15,7 +15,7 @@ flowchart TB
 
 ## Quick Setup for MCP Clients
 
-First, build the release binary (the 8 hybrid-F16 checkpoints including `qwen4_latent_adapter_v1` & `llm_contextual_adapter_v1` + `root_lts_rerooter_v1.json` in `models/` are auto-discovered relative to CWD or the binary path, or overridden via `MANIFOLD_*` env vars / `adapter_weights`):
+First, build the release binary (the 10 hybrid-F16 checkpoints including `latent_resampler_v1`, `qwen25_latent_lora_v1`, `qwen4_latent_adapter_v1`, & `llm_contextual_adapter_v1` + `root_lts_rerooter_v1.json` in `models/` are auto-discovered relative to CWD or the binary path, or overridden via `MANIFOLD_*` env vars / `adapter_weights`):
 
 ```bash
 cargo build --release --locked -p vc-manifold
@@ -56,9 +56,9 @@ Every MCP tool maps 1:1 to a `manifold <subcommand>` across **7 consolidated too
 | `manifold_link` | `manifold link` | List `std.*` packs, search `.wasm`/`.wit`/`std.*` in $\mathbb{R}^{256}$, index `.vlst.json`, `mine` frequent verified subroutines, or `compose` verified typed DAGs | `idempotent` |
 | `manifold_mask` | `manifold mask` | Query valid next-token stack/type/branch/memory logit masks over `vc-ir` (`i32_core` or `typed_wasm`, including `helpers` / `emit_json_schema` / `prefix_names`) or run persistent `manifold mask-server` | `readOnly`, `idempotent` |
 
-### Unified `v2.0.0` Compiler Controls & Execution Pipeline
+### Unified `v2.1.0` Compiler Controls & Execution Pipeline
 
-- **`manifold_synth` (`manifold synth`):** Accepts `--effort fast|balanced|thorough` (plus optional overrides `wss_scale`, `root_lts_budget`, `intact_jump`, `pop_size`, `max_iters`, `smc_particles`), `prompt`, `hidden_state`, multi-token `hidden_states`, `adapter_weights` (tested with `models/qwen4_latent_adapter_v1.safetensors` and `models/llm_contextual_adapter_v1.safetensors` for `Qwen2.5-Coder-0.5B` `layer_12_mean` in `< 1e-3` Rust/MLX parity), `budget_ms` (`10..=60000`, returning `"meter"` telemetry), lexical numeric-literal grounding, behavioral consensus (`- 0.08 * nodes`), bounded 2-edit structural/constant repair, and budgeted MDL typed enumeration. Duplicate conflicting inputs fail closed.
+- **`manifold_synth` (`manifold synth`):** Accepts `--effort fast|balanced|thorough` (plus optional overrides `wss_scale`, `root_lts_budget`, `intact_jump`, `pop_size`, `max_iters`, `smc_particles`), `prompt`, `hidden_state`, multi-token `hidden_states` (`LatentResampler` `models/latent_resampler_v1.safetensors` / `MANIFOLD_RESAMPLER` + co-trained `qwen25_latent_lora_v1.safetensors`), `adapter_weights` (tested with `models/latent_resampler_v1.safetensors`, `models/qwen4_latent_adapter_v1.safetensors`, and `models/llm_contextual_adapter_v1.safetensors` in `< 1e-3` Rust/MLX parity), `budget_ms` (`10..=60000`, returning `"meter"` telemetry), lexical numeric-literal grounding, behavioral consensus (`- 0.08 * nodes`), bounded 2-edit structural/constant repair, and budgeted MDL typed enumeration. Duplicate conflicting inputs fail closed.
 - **`manifold_superopt` (`manifold superopt`):** `verify_probes` (`--verify-probes`, default `true`; alias `freeze_firewall`) runs the 16-probe Behavioral Firewall and emits `"firewall"` (`probes_run`, `probes_agreed`, `orig_fuel_total`, `opt_fuel_total`, `fuel_ratio`, `orig_bytes`, `opt_bytes`), alongside expanded Wasm lifting (`MAX_BODY_INSTRS = 16_384`, `MAX_DECLARED_LOCALS = 1024`, bulk-memory `MemoryFill`/`MemoryCopy` desugaring, adaptive Z3 `-T:10`, and `29/29` `OSS_Crates_v2` certification).
 
 ### MCP Resources & Prompts

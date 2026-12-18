@@ -24,7 +24,8 @@ pub use encoder::{SafetensorsSpecEncoder, SpecEncodingWithParts};
 pub use flow::{FlowConfig, SafetensorsLatentFlow};
 pub use intact::{IntactJumpOperator, IntactJumpPrediction, INTACT_ARCH};
 pub use latent_adapter::{
-    LatentProjector, ProjectedLatent, PromptLatentBridge, ADAPTER_ARCH, BRIDGE_ARCH, NL_VOCAB_SIZE,
+    LatentProjector, LatentResampler, ProjectedLatent, PromptLatentBridge, ADAPTER_ARCH,
+    BRIDGE_ARCH, NL_VOCAB_SIZE, RESAMPLER_ARCH,
 };
 pub use prng::SplitMix64;
 pub use root_lts::{

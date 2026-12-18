@@ -15,8 +15,8 @@ use std::sync::OnceLock;
 
 use serde_json::Value;
 use vc_bridge::{
-    IntactJumpOperator, PromptLatentBridge, RootLtsRerooter, SafetensorsLatentDecoder,
-    SafetensorsSpecEncoder, TypedLatentDecoder, TypedSpecEncoder,
+    IntactJumpOperator, LatentResampler, PromptLatentBridge, RootLtsRerooter,
+    SafetensorsLatentDecoder, SafetensorsSpecEncoder, TypedLatentDecoder, TypedSpecEncoder,
 };
 use vc_link::{index_builtin_packs, LatentSymbolTable};
 
@@ -68,6 +68,7 @@ pub struct ManifoldEngine {
     typed_weights_path: Option<PathBuf>,
     typed_encoder_path: Option<PathBuf>,
     nl_bridge_path: Option<PathBuf>,
+    resampler_path: Option<PathBuf>,
     rerooter_path: Option<PathBuf>,
     intact_path: Option<PathBuf>,
     decoder_cache: OnceLock<std::result::Result<SafetensorsLatentDecoder, OpError>>,
@@ -75,6 +76,7 @@ pub struct ManifoldEngine {
     typed_decoder_cache: OnceLock<std::result::Result<TypedLatentDecoder, OpError>>,
     typed_encoder_cache: OnceLock<Option<TypedSpecEncoder>>,
     nl_bridge_cache: OnceLock<Option<PromptLatentBridge>>,
+    resampler_cache: OnceLock<Option<LatentResampler>>,
     rerooter_cache: OnceLock<RootLtsRerooter>,
     intact_cache: OnceLock<Option<IntactJumpOperator>>,
     builtin_table_cache: OnceLock<LatentSymbolTable>,
@@ -110,6 +112,11 @@ impl ManifoldEngine {
             "MANIFOLD_NL_BRIDGE",
             "models/nl_latent_bridge_v1.safetensors",
         );
+        let resampler_path = resolve_model_file(
+            None,
+            "MANIFOLD_RESAMPLER",
+            "models/latent_resampler_v1.safetensors",
+        );
         let rerooter_path = resolve_model_file(
             None,
             "MANIFOLD_REROOTER",
@@ -124,11 +131,13 @@ impl ManifoldEngine {
             typed_weights_path,
             typed_encoder_path,
             nl_bridge_path,
+            resampler_path,
             rerooter_path,
             intact_path,
             typed_decoder_cache: OnceLock::new(),
             typed_encoder_cache: OnceLock::new(),
             nl_bridge_cache: OnceLock::new(),
+            resampler_cache: OnceLock::new(),
             rerooter_cache: OnceLock::new(),
             intact_cache: OnceLock::new(),
             encoder_path,
@@ -226,6 +235,16 @@ impl ManifoldEngine {
                 self.nl_bridge_path
                     .as_ref()
                     .and_then(|p| PromptLatentBridge::from_file(p).ok())
+            })
+            .as_ref()
+    }
+
+    pub(crate) fn load_resampler(&self) -> Option<&LatentResampler> {
+        self.resampler_cache
+            .get_or_init(|| {
+                self.resampler_path
+                    .as_ref()
+                    .and_then(|p| LatentResampler::from_file(p).ok())
             })
             .as_ref()
     }

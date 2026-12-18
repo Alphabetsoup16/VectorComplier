@@ -2,6 +2,17 @@
 
 All notable changes to VectorCompiler (`manifold` + `vectorc` + `vectorcompiler` Python SDK) are documented in this file.
 
+## [2.1.0] - 2026-12-18
+
+### Added
+- **Multi-Token `LatentResampler` & Co-Trained Qwen2.5 Mid-Layer LoRA (`crates/vc-bridge/src/latent_adapter.rs`, `crates/vc-manifold/src/ops/`, `mlx/train_latent_channel.py`):**
+  - Implemented pure-Rust `LatentResampler` (`RESAMPLER_ARCH = "latent_resampler_v1"`, cross-attention + slot self-attention over `<= 64` residual tokens into `8` part slots + `z_whole` + 8-way signature logits) and wired multi-token `hidden_states` + `MANIFOLD_RESAMPLER` / `models/latent_resampler_v1.safetensors` end-to-end into `ManifoldEngine` (`op_synth_latent_zero_shot` & `op_synth_typed`).
+  - Trained controlled ablations across `12,361` leak-free Qwen2.5-Coder-0.5B-Instruct-4bit sequences (`layers 8..11` LoRA `r=8, alpha=16`, `147,456` params, **co-trained end-to-end into `LatentResampler` -> frozen `TypedLatentDecoder`**):
+    - **Ablation B (Co-Trained Qwen Layers `8..11` LoRA + `LatentResampler`) vs Ablation A (Frozen `H_12` + `LatentResampler`) vs Scrambled Control:**
+      - Val token acc **`0.7332`** (`0.7345` ep 25) / cosine **`0.8422`** / retrieval@1 **`0.4040`** (vs frozen `H_12`: `0.7231` / `0.8312` / `0.3693`; scrambled control: `0.5343` / `0.6418` / `0.0093`).
+      - **`PromptLatentBench_v1` Zero-Shot Wasm:** **`11 / 40` (`27.5%`, `+57%` over frozen `H_12` `7/40`)**, `40 / 40` (`100%`) valid Wasm, `8 / 10` (`80%`) disambiguation, `2 / 20` order sensitivity, **`0` code tokens emitted**, **`57.72 ms` median latency** — compared against unmodified Qwen2.5-Coder-0.5B-Instruct-4bit greedy Python codegen (`20/40 = 50.0%` solved, `37/40` valid Python, **`41.27` mean code tokens**, **`87.71 ms` median**, `9/10` disambiguation, `18/20` order sensitivity).
+    - Promoted `models/latent_resampler_v1.safetensors` (`3.78 MB`) and `models/qwen25_latent_lora_v1.safetensors` (`0.28 MB`) into [`models/manifest.json`](models/manifest.json) (`10` active checkpoints, **`20.51 MB`** total), with `< 1e-3` MLX-CPU / Rust parity and lowered Wasm validation verified in `latent_resampler_matches_mlx_parity_and_decodes_valid_wasm`.
+
 ## [2.0.0] - 2026-12-18
 
 ### Changed & Unified

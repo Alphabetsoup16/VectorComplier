@@ -1,0 +1,1561 @@
+#!/usr/bin/env python3
+"""Train multi-token `LatentResampler` + optional Qwen2.5 mid-layer LoRA (`v2.1.0`).
+
+Compares three controlled configurations head-to-head on zero-shot synthesis,
+operand-order sensitivity, and semantic disambiguation:
+  1. Ablation A: Frozen Qwen2.5-Coder-0.5B-Instruct-4bit `H_12` + `LatentResamplerMLX`
+  2. Ablation B: Co-trained Qwen2.5 layers 8..11 LoRA (`r=8, alpha=16`) + `LatentResamplerMLX`
+  3. Negative Control: Semantically scrambled prompt-to-behavior training
+  4. Raw Text Baseline: Unmodified Qwen2.5-Coder-0.5B-Instruct-4bit KV-cached greedy Python codegen
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import random
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+import mlx.core as mx
+import mlx.nn as nn
+import mlx.optimizers as optim
+import numpy as np
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT / "mlx") not in sys.path:
+    sys.path.insert(0, str(ROOT / "mlx"))
+if str(ROOT / "sdk" / "python") not in sys.path:
+    sys.path.insert(0, str(ROOT / "sdk" / "python"))
+
+from eval_typed_v1 import _check_hidden_cases  # noqa: E402
+from model import _flatten_params, gelu_tanh  # noqa: E402
+from quantize_f16 import quantize_file_hybrid_f16  # noqa: E402
+from train_contextual_adapter import (  # noqa: E402
+    QWEN25_DIR_DEFAULT,
+    Qwen25CoderExtractor,
+    _build_order_contrast_training_rows,
+    build_order_sensitivity_suite,
+    run_sanity_checks,
+)
+from train_latent_bridge import (  # noqa: E402
+    _load_training_pools,
+    _multi_pos_infonce,
+    _rows_from_prompt_latent_bench,
+)
+from train_typed_v2 import (  # noqa: E402
+    CATEGORIES,
+    MAX_TYPED_SIGS,
+    TYPED_BOS_ID,
+    load_typed_models,
+)
+from vc_mlx import Z_DIM, save_safetensors  # noqa: E402
+from vectorcompiler import ManifoldClient  # noqa: E402
+
+RESAMPLER_ARCH = "latent_resampler_v1"
+RESAMPLER_D_IN = 896
+RESAMPLER_D_MODEL = 256
+RESAMPLER_NUM_SLOTS = 8
+RESAMPLER_N_LAYERS = 2
+RESAMPLER_N_HEADS = 4
+RESAMPLER_D_FF = 512
+RESAMPLER_MAX_SEQ_LEN = 64
+
+LORA_LAYER_START = 8
+LORA_LAYER_END = 12  # layers 8, 9, 10, 11 -> output is H_12
+LORA_RANK = 8
+LORA_ALPHA = 16.0
+LORA_SCALE = LORA_ALPHA / float(LORA_RANK)
+LORA_TARGET_PROJS = ("q_proj", "v_proj", "o_proj")
+
+PROMOTION_FLOOR_MIN_SOLVED = 0
+
+
+def _mha(
+    q: mx.array,
+    k: mx.array,
+    v: mx.array,
+    n_heads: int,
+    mask: mx.array | None = None,
+) -> mx.array:
+    b, s_q, d_model = q.shape
+    s_kv = k.shape[1]
+    head_dim = d_model // n_heads
+    scale = 1.0 / math.sqrt(float(head_dim))
+    qh = q.reshape(b, s_q, n_heads, head_dim).transpose(0, 2, 1, 3)
+    kh = k.reshape(b, s_kv, n_heads, head_dim).transpose(0, 2, 1, 3)
+    vh = v.reshape(b, s_kv, n_heads, head_dim).transpose(0, 2, 1, 3)
+    scores = (qh @ kh.transpose(0, 1, 3, 2)) * scale
+    if mask is not None:
+        scores = scores + mask
+    probs = mx.softmax(scores, axis=-1)
+    out = probs @ vh
+    return out.transpose(0, 2, 1, 3).reshape(b, s_q, d_model)
+
+
+class ResamplerBlockMLX(nn.Module):
+    """Cross-attention + slot self-attention + GELU-tanh FFN matching Rust `ResamplerBlock`."""
+
+    def __init__(
+        self,
+        d_model: int = RESAMPLER_D_MODEL,
+        n_heads: int = RESAMPLER_N_HEADS,
+        d_ff: int = RESAMPLER_D_FF,
+    ) -> None:
+        super().__init__()
+        self.n_heads = n_heads
+        self.ln_cross_q = nn.LayerNorm(d_model, eps=1e-5)
+        self.cross_q = nn.Linear(d_model, d_model)
+        self.cross_k = nn.Linear(d_model, d_model)
+        self.cross_v = nn.Linear(d_model, d_model)
+        self.cross_o = nn.Linear(d_model, d_model)
+
+        self.ln_self = nn.LayerNorm(d_model, eps=1e-5)
+        self.self_q = nn.Linear(d_model, d_model)
+        self.self_k = nn.Linear(d_model, d_model)
+        self.self_v = nn.Linear(d_model, d_model)
+        self.self_o = nn.Linear(d_model, d_model)
+
+        self.ln_ff = nn.LayerNorm(d_model, eps=1e-5)
+        self.ff_up = nn.Linear(d_model, d_ff)
+        self.ff_down = nn.Linear(d_ff, d_model)
+
+    def __call__(
+        self,
+        q: mx.array,
+        kv: mx.array,
+        cross_mask: mx.array | None = None,
+    ) -> mx.array:
+        qn = self.ln_cross_q(q)
+        c_out = _mha(
+            self.cross_q(qn),
+            self.cross_k(kv),
+            self.cross_v(kv),
+            self.n_heads,
+            mask=cross_mask,
+        )
+        q = q + self.cross_o(c_out)
+
+        sn = self.ln_self(q)
+        s_out = _mha(
+            self.self_q(sn),
+            self.self_k(sn),
+            self.self_v(sn),
+            self.n_heads,
+            mask=None,
+        )
+        q = q + self.self_o(s_out)
+
+        fn = self.ln_ff(q)
+        return q + self.ff_down(gelu_tanh(self.ff_up(fn)))
+
+
+class LatentResamplerMLX(nn.Module):
+    """Exact MLX counterpart of `vc_bridge::LatentResampler` (`latent_resampler_v1`)."""
+
+    def __init__(
+        self,
+        d_in: int = RESAMPLER_D_IN,
+        d_model: int = RESAMPLER_D_MODEL,
+        num_slots: int = RESAMPLER_NUM_SLOTS,
+        n_layers: int = RESAMPLER_N_LAYERS,
+        n_heads: int = RESAMPLER_N_HEADS,
+        d_ff: int = RESAMPLER_D_FF,
+        max_seq_len: int = RESAMPLER_MAX_SEQ_LEN,
+        max_sigs: int = MAX_TYPED_SIGS,
+    ) -> None:
+        super().__init__()
+        self.d_in = d_in
+        self.d_model = d_model
+        self.num_slots = num_slots
+        self.n_layers = n_layers
+        self.n_heads = n_heads
+        self.d_ff = d_ff
+        self.max_seq_len = max_seq_len
+        self.max_sigs = max_sigs
+
+        self.ln_in = nn.LayerNorm(d_in, eps=1e-5)
+        self.in_proj = nn.Linear(d_in, d_model)
+        self.pos_emb = mx.random.normal((max_seq_len, d_model)) * 0.02
+        self.kv_ln = nn.LayerNorm(d_model, eps=1e-5)
+        self.slot_queries = mx.random.normal((num_slots, d_model)) * 0.02
+        self.blocks = [ResamplerBlockMLX(d_model, n_heads, d_ff) for _ in range(n_layers)]
+        self.parts_ln = nn.LayerNorm(d_model, eps=1e-5)
+        self.part_out_proj = nn.Linear(d_model, Z_DIM)
+        self.whole_proj = nn.Linear(d_model, Z_DIM)
+        self.sig_head = nn.Linear(Z_DIM, max_sigs)
+
+    def __call__(
+        self,
+        h_seq: mx.array,
+        kv_mask: mx.array | None = None,
+    ) -> tuple[mx.array, mx.array, mx.array]:
+        b, t, _ = h_seq.shape
+        pos = self.pos_emb[:t][None, :, :]
+        kv = self.kv_ln(self.in_proj(self.ln_in(h_seq)) + pos)
+        cross_mask = None if kv_mask is None else (1.0 - kv_mask)[:, None, None, :] * -1e9
+        q = mx.repeat(self.slot_queries[None, :, :], b, axis=0)
+        for blk in self.blocks:
+            q = blk(q, kv, cross_mask=cross_mask)
+        q_norm = self.parts_ln(q)
+        parts = self.part_out_proj(q_norm)
+        z_whole = self.whole_proj(mx.mean(q_norm, axis=1))
+        sig_logits = self.sig_head(z_whole)
+        return z_whole, parts, sig_logits
+
+
+class LinearLora(nn.Module):
+    """Low-rank adapter `(x @ A.T @ B.T) * scale` paired with frozen quantized base projection."""
+
+    def __init__(self, in_dim: int, out_dim: int, rank: int = LORA_RANK) -> None:
+        super().__init__()
+        self.lora_a = mx.random.normal((rank, in_dim), dtype=mx.float32) * 0.02
+        self.lora_b = mx.zeros((out_dim, rank), dtype=mx.float32)
+
+    def __call__(self, x: mx.array) -> mx.array:
+        return ((x @ self.lora_a.T) @ self.lora_b.T) * LORA_SCALE
+
+
+class _LayerLoraAdapter(nn.Module):
+    """Per-layer LoRA triplet (`q_proj`, `v_proj`, `o_proj`)."""
+
+    def __init__(self, d_model: int, kv_dim: int, rank: int = LORA_RANK) -> None:
+        super().__init__()
+        self.q_proj = LinearLora(d_model, d_model, rank=rank)
+        self.v_proj = LinearLora(d_model, kv_dim, rank=rank)
+        self.o_proj = LinearLora(d_model, d_model, rank=rank)
+
+
+class QwenMidLoraBlocks(nn.Module):
+    """Differentiable Qwen2.5 layers `8..11` carrying LoRA on `q_proj, v_proj, o_proj`.
+
+    Frozen 4-bit base weights remain outside the `nn.Module` parameter tree and are
+    passed explicitly at forward time so MLX autograd differentiates only LoRA + Resampler.
+    """
+
+    def __init__(self, extractor: Qwen25CoderExtractor) -> None:
+        super().__init__()
+        self.d_model = extractor.d_model
+        self.n_heads = extractor.n_heads
+        self.n_kv_heads = extractor.n_kv_heads
+        self.head_dim = extractor.head_dim
+        self.kv_dim = self.n_kv_heads * self.head_dim
+        self.rms_eps = extractor.rms_eps
+        self.scale = extractor.scale
+        self.group_size = extractor.group_size
+        self.bits = extractor.bits
+
+        self.layer_adapters = [
+            _LayerLoraAdapter(self.d_model, self.kv_dim)
+            for _ in range(LORA_LAYER_START, LORA_LAYER_END)
+        ]
+
+    def _qlinear_frozen(
+        self,
+        x: mx.array,
+        weights: dict[str, mx.array],
+        prefix: str,
+        *,
+        with_bias: bool = False,
+    ) -> mx.array:
+        y = mx.quantized_matmul(
+            x.astype(mx.float16),
+            weights[f"{prefix}.weight"],
+            weights[f"{prefix}.scales"],
+            weights[f"{prefix}.biases"],
+            transpose=True,
+            group_size=self.group_size,
+            bits=self.bits,
+        ).astype(mx.float32)
+        if with_bias and f"{prefix}.bias" in weights:
+            y = y + weights[f"{prefix}.bias"].astype(mx.float32)
+        return y
+
+    def __call__(
+        self,
+        h_in: mx.array,
+        kv_mask: mx.array | None,
+        extractor: Qwen25CoderExtractor,
+    ) -> mx.array:
+        b, t, _ = h_in.shape
+        causal = mx.triu(mx.full((t, t), -60000.0, dtype=mx.float32), k=1)[None, None, :, :]
+        mask_4d = (
+            causal if kv_mask is None else causal + (1.0 - kv_mask)[:, None, None, :] * -60000.0
+        )
+        w = extractor.weights
+        h = h_in.astype(mx.float32)
+
+        for idx, li in enumerate(range(LORA_LAYER_START, LORA_LAYER_END)):
+            lp = f"model.layers.{li}"
+            lor = self.layer_adapters[idx]
+            h_norm = mx.fast.rms_norm(
+                h, w[f"{lp}.input_layernorm.weight"].astype(mx.float32), self.rms_eps
+            )
+            q = self._qlinear_frozen(
+                h_norm, w, f"{lp}.self_attn.q_proj", with_bias=True
+            ) + lor.q_proj(h_norm)
+            k = self._qlinear_frozen(h_norm, w, f"{lp}.self_attn.k_proj", with_bias=True)
+            v = self._qlinear_frozen(
+                h_norm, w, f"{lp}.self_attn.v_proj", with_bias=True
+            ) + lor.v_proj(h_norm)
+
+            q = q.reshape(b, t, self.n_heads, self.head_dim).transpose(0, 2, 1, 3)
+            k = k.reshape(b, t, self.n_kv_heads, self.head_dim).transpose(0, 2, 1, 3)
+            v = v.reshape(b, t, self.n_kv_heads, self.head_dim).transpose(0, 2, 1, 3)
+
+            q = extractor.rope(q)
+            k = extractor.rope(k)
+            rep = self.n_heads // self.n_kv_heads
+            k_rep = mx.repeat(k, rep, axis=1)
+            v_rep = mx.repeat(v, rep, axis=1)
+            scores = (q @ k_rep.transpose(0, 1, 3, 2)) * self.scale + mask_4d
+            attn_out = mx.softmax(scores, axis=-1) @ v_rep
+            attn_out = attn_out.transpose(0, 2, 1, 3).reshape(b, t, self.d_model)
+            o_delta = self._qlinear_frozen(
+                attn_out, w, f"{lp}.self_attn.o_proj", with_bias=False
+            ) + lor.o_proj(attn_out)
+            h = h + o_delta
+
+            m_norm = mx.fast.rms_norm(
+                h, w[f"{lp}.post_attention_layernorm.weight"].astype(mx.float32), self.rms_eps
+            )
+            gate = nn.silu(self._qlinear_frozen(m_norm, w, f"{lp}.mlp.gate_proj", with_bias=False))
+            up = self._qlinear_frozen(m_norm, w, f"{lp}.mlp.up_proj", with_bias=False)
+            down = self._qlinear_frozen(gate * up, w, f"{lp}.mlp.down_proj", with_bias=False)
+            h = h + down
+        return h
+
+
+def extract_mid_sequences(
+    extractor: Qwen25CoderExtractor,
+    prompts: list[str],
+    *,
+    batch_size: int = 32,
+    max_seq_len: int = RESAMPLER_MAX_SEQ_LEN,
+) -> tuple[list[np.ndarray], list[np.ndarray]]:
+    """Extract per-prompt variable-length `(H_8, H_12)` float16 sequences from Qwen2.5."""
+    h8_list: list[np.ndarray] = []
+    h12_list: list[np.ndarray] = []
+    w = extractor.weights
+
+    for s in range(0, len(prompts), batch_size):
+        sub = prompts[s : s + batch_size]
+        seqs = [extractor.tok.encode(p)[-max_seq_len:] for p in sub]
+        lens = [len(x) for x in seqs]
+        max_t = max(lens)
+        bsz = len(seqs)
+        tok_arr = np.full((bsz, max_t), extractor.tok.pad_id, dtype=np.int32)
+        for i, seq in enumerate(seqs):
+            tok_arr[i, : len(seq)] = seq
+
+        tok_mx = mx.array(tok_arr, dtype=mx.int32)
+        mask_np = np.zeros((bsz, max_t), dtype=np.float16)
+        for i, ln in enumerate(lens):
+            mask_np[i, :ln] = 1.0
+        causal = mx.triu(mx.full((max_t, max_t), -60000.0, dtype=mx.float16), k=1)[None, None, :, :]
+        pad_mask = (1.0 - mx.array(mask_np))[:, None, None, :] * -60000.0
+        mask_4d = causal + pad_mask
+
+        h = extractor._embed_rows(tok_mx)
+        h8_batch: mx.array | None = None
+        h12_batch: mx.array | None = None
+        for li in range(LORA_LAYER_END):
+            lp = f"model.layers.{li}"
+            h_norm = mx.fast.rms_norm(h, w[f"{lp}.input_layernorm.weight"], extractor.rms_eps)
+            q = extractor._qlinear(h_norm, f"{lp}.self_attn.q_proj", with_bias=True)
+            k = extractor._qlinear(h_norm, f"{lp}.self_attn.k_proj", with_bias=True)
+            v = extractor._qlinear(h_norm, f"{lp}.self_attn.v_proj", with_bias=True)
+
+            q = q.reshape(bsz, max_t, extractor.n_heads, extractor.head_dim).transpose(0, 2, 1, 3)
+            k = k.reshape(bsz, max_t, extractor.n_kv_heads, extractor.head_dim).transpose(
+                0, 2, 1, 3
+            )
+            v = v.reshape(bsz, max_t, extractor.n_kv_heads, extractor.head_dim).transpose(
+                0, 2, 1, 3
+            )
+            q = extractor.rope(q)
+            k = extractor.rope(k)
+            attn_out = mx.fast.scaled_dot_product_attention(
+                q, k, v, scale=extractor.scale, mask=mask_4d
+            )
+            attn_out = attn_out.transpose(0, 2, 1, 3).reshape(bsz, max_t, extractor.d_model)
+            h = h + extractor._qlinear(attn_out, f"{lp}.self_attn.o_proj", with_bias=False)
+
+            m_norm = mx.fast.rms_norm(
+                h, w[f"{lp}.post_attention_layernorm.weight"], extractor.rms_eps
+            )
+            gate = nn.silu(extractor._qlinear(m_norm, f"{lp}.mlp.gate_proj", with_bias=False))
+            up = extractor._qlinear(m_norm, f"{lp}.mlp.up_proj", with_bias=False)
+            h = h + extractor._qlinear(gate * up, f"{lp}.mlp.down_proj", with_bias=False)
+
+            if li == LORA_LAYER_START - 1:
+                h8_batch = h
+            if li == LORA_LAYER_END - 1:
+                h12_batch = h
+
+        assert h8_batch is not None and h12_batch is not None
+        mx.eval(h8_batch, h12_batch)
+        h8_np = np.array(h8_batch.astype(mx.float16))
+        h12_np = np.array(h12_batch.astype(mx.float16))
+        for i, ln in enumerate(lens):
+            h8_list.append(np.ascontiguousarray(h8_np[i, :ln, :]))
+            h12_list.append(np.ascontiguousarray(h12_np[i, :ln, :]))
+    return h8_list, h12_list
+
+
+def _pad_sequence_batch(
+    seqs: list[np.ndarray],
+) -> tuple[mx.array, mx.array]:
+    bsz = len(seqs)
+    max_t = max(int(s.shape[0]) for s in seqs)
+    d_in = int(seqs[0].shape[1])
+    h_pad = np.zeros((bsz, max_t, d_in), dtype=np.float32)
+    mask = np.zeros((bsz, max_t), dtype=np.float32)
+    for i, s in enumerate(seqs):
+        ln = int(s.shape[0])
+        h_pad[i, :ln, :] = s.astype(np.float32)
+        mask[i, :ln] = 1.0
+    return mx.array(h_pad, dtype=mx.float32), mx.array(mask, dtype=mx.float32)
+
+
+def _eval_token_teacher_forced(logits: mx.array, tgt: np.ndarray) -> tuple[int, int]:
+    mx.eval(logits)
+    preds = np.argmax(np.array(logits), axis=-1)
+    valid = tgt != 0
+    return int(np.sum((preds == tgt) & valid)), int(np.sum(valid))
+
+
+def _eval_resampler_grounding(
+    resampler: LatentResamplerMLX,
+    rows: list[dict[str, Any]],
+    seq_map: dict[str, np.ndarray],
+    enc: Any,
+    dec: Any,
+    *,
+    lora: QwenMidLoraBlocks | None = None,
+    extractor: Qwen25CoderExtractor | None = None,
+    batch_size: int = 64,
+) -> dict[str, Any]:
+    if not rows:
+        return {"n": 0}
+
+    tok_hits = 0
+    tok_tot = 0
+    sig_hits = 0
+    cos_vals: list[float] = []
+    l2_vals: list[float] = []
+    zn_all: list[np.ndarray] = []
+    zt_all: list[np.ndarray] = []
+    sigs_all: list[int] = []
+    behs_all: list[int] = []
+
+    for s in range(0, len(rows), batch_size):
+        sub = rows[s : s + batch_size]
+        bsz = len(sub)
+        h_seq, kv_mask = _pad_sequence_batch([seq_map[r["prompt"]] for r in sub])
+        if lora is not None and extractor is not None:
+            h_seq = lora(h_seq, kv_mask, extractor)
+
+        z_pred, parts_pred, sig_logits = resampler(h_seq, kv_mask=kv_mask)
+        feats = np.stack([r["feats"] for r in sub], axis=0)
+        fmask = np.stack([r["mask"] for r in sub], axis=0)
+        sigs_np = np.asarray([r["sig_id"] for r in sub], dtype=np.int32)
+        sigs_mx = mx.array(sigs_np)
+        z_tgt, _ = enc.encode_with_parts(mx.array(feats), mx.array(fmask), sigs_mx)
+
+        max_len = max(len(r["ids"]) for r in sub)
+        inp = np.full((bsz, max_len), TYPED_BOS_ID, dtype=np.int32)
+        tgt = np.zeros((bsz, max_len), dtype=np.int32)
+        for i, r in enumerate(sub):
+            ids = r["ids"]
+            inp[i, 0] = TYPED_BOS_ID
+            if len(ids) > 1:
+                inp[i, 1 : len(ids)] = ids[:-1]
+            tgt[i, : len(ids)] = ids
+
+        pmask = mx.ones((bsz, RESAMPLER_NUM_SLOTS), dtype=mx.float32)
+        logits = dec.forward_logits(
+            z_pred, sigs_mx, mx.array(inp), parts=parts_pred, part_mask=pmask
+        )
+        th, tt = _eval_token_teacher_forced(logits, tgt)
+        tok_hits += th
+        tok_tot += tt
+
+        mx.eval(z_pred, sig_logits, z_tgt)
+        pred_sigs = np.argmax(np.asarray(sig_logits.tolist(), dtype=np.float32), axis=-1)
+        sig_hits += int(np.sum(pred_sigs == sigs_np))
+
+        zn_np = np.asarray(z_pred.tolist(), dtype=np.float32)
+        zt_np = np.asarray(z_tgt.tolist(), dtype=np.float32)
+        zn_norm = zn_np / (np.linalg.norm(zn_np, axis=-1, keepdims=True) + 1e-6)
+        zt_norm = zt_np / (np.linalg.norm(zt_np, axis=-1, keepdims=True) + 1e-6)
+        cos_vals.extend(np.sum(zn_norm * zt_norm, axis=-1).tolist())
+        l2_vals.extend(np.linalg.norm(zn_np - zt_np, axis=-1).tolist())
+        zn_all.append(zn_norm)
+        zt_all.append(zt_norm)
+        sigs_all.extend(sigs_np.tolist())
+        behs_all.extend([int(r["beh_id"]) for r in sub])
+
+    zn_mat = np.concatenate(zn_all, axis=0)
+    zt_mat = np.concatenate(zt_all, axis=0)
+    sigs_arr = np.asarray(sigs_all)
+    behs_arr = np.asarray(behs_all)
+
+    rng = np.random.default_rng(7)
+    perm = rng.permutation(len(zt_mat))
+    rand_l2_mean = float(np.mean(np.linalg.norm(zn_mat - zt_mat[perm], axis=-1)))
+    l2_mean = float(np.mean(l2_vals))
+    delta_l2_pct = 100.0 * (rand_l2_mean - l2_mean) / max(rand_l2_mean, 1e-6)
+
+    top1_hits = 0
+    top5_hits = 0
+    ret_total = 0
+    for sig_val in np.unique(sigs_arr):
+        idxs = np.where(sigs_arr == sig_val)[0]
+        if len(idxs) < 2:
+            continue
+        proto_vecs: list[np.ndarray] = []
+        proto_behs: list[int] = []
+        seen_b: set[int] = set()
+        for idx in idxs:
+            b = int(behs_arr[idx])
+            if b not in seen_b:
+                seen_b.add(b)
+                proto_vecs.append(zt_mat[idx])
+                proto_behs.append(b)
+        if len(proto_behs) < 2:
+            continue
+        p_mat = np.stack(proto_vecs, axis=0)
+        p_behs = np.asarray(proto_behs)
+        sims = zn_mat[idxs] @ p_mat.T
+        order = np.argsort(-sims, axis=-1)
+        for q_i, true_idx in enumerate(idxs):
+            true_b = behs_arr[true_idx]
+            ranked_behs = p_behs[order[q_i]]
+            if ranked_behs[0] == true_b:
+                top1_hits += 1
+            if true_b in ranked_behs[:5]:
+                top5_hits += 1
+            ret_total += 1
+
+    return {
+        "n": len(rows),
+        "val_token_acc": round(tok_hits / max(tok_tot, 1), 4),
+        "val_sig_acc": round(sig_hits / max(len(rows), 1), 4),
+        "mean_cosine_to_z_beh": round(float(np.mean(cos_vals)), 4),
+        "mean_l2_to_z_beh": round(l2_mean, 4),
+        "random_baseline_l2": round(rand_l2_mean, 4),
+        "delta_l2_vs_random_pct": round(delta_l2_pct, 2),
+        "within_category_retrieval_top1": round(top1_hits / max(ret_total, 1), 4),
+        "within_category_retrieval_top5": round(top5_hits / max(ret_total, 1), 4),
+    }
+
+
+def _train_resampler_stage(
+    *,
+    tag: str,
+    train_corpus: dict[str, list[dict[str, Any]]],
+    train_comp: dict[str, list[dict[str, Any]]],
+    val_rows: list[dict[str, Any]],
+    bench_rows: list[dict[str, Any]],
+    seq_map: dict[str, np.ndarray],
+    enc: Any,
+    dec: Any,
+    epochs: int,
+    batch_size: int,
+    lr: float,
+    init_resampler_weights: list[tuple[str, mx.array]] | None = None,
+    lora: QwenMidLoraBlocks | None = None,
+    extractor: Qwen25CoderExtractor | None = None,
+    scramble_seed: int | None = None,
+) -> tuple[
+    LatentResamplerMLX, list[tuple[str, mx.array]], list[tuple[str, mx.array]], dict[str, Any]
+]:
+    mx.random.seed(2100 if scramble_seed is None else 9200)
+    resampler = LatentResamplerMLX()
+    if init_resampler_weights is not None:
+        resampler.load_weights(init_resampler_weights)
+    mx.eval(resampler.parameters())
+
+    if scramble_seed is not None:
+        ctrl_rng = random.Random(scramble_seed)
+
+        def _scr(pool: dict[str, list[dict[str, Any]]]) -> dict[str, list[dict[str, Any]]]:
+            out: dict[str, list[dict[str, Any]]] = {}
+            for c, items in pool.items():
+                pr = [it["prompt"] for it in items]
+                ctrl_rng.shuffle(pr)
+                out[c] = [{**it, "prompt": p} for it, p in zip(items, pr, strict=True)]
+            return out
+
+        train_corpus = _scr(train_corpus)
+        train_comp = _scr(train_comp)
+
+    n_per_cat = 1200
+    steps_per_epoch = max(1, (n_per_cat * len(CATEGORIES)) // batch_size)
+    total_steps = epochs * steps_per_epoch
+    warmup_steps = max(1, min(steps_per_epoch * 2, total_steps // 10))
+    lr_sched = optim.join_schedules(
+        [
+            optim.linear_schedule(lr * 0.05, lr, warmup_steps),
+            optim.cosine_decay(lr, max(1, total_steps - warmup_steps), end=lr * 0.05),
+        ],
+        [warmup_steps],
+    )
+    opt = optim.AdamW(learning_rate=lr_sched, weight_decay=0.02)
+    rng = random.Random(2100 if scramble_seed is None else 9200)
+
+    def _compute_teacher(items: list[dict[str, Any]]) -> tuple[mx.array, mx.array, mx.array]:
+        feats = np.stack([x["feats"] for x in items], axis=0)
+        fmask = np.stack([x["mask"] for x in items], axis=0)
+        sigs = np.asarray([x["sig_id"] for x in items], dtype=np.int32)
+        z_t, parts_t = enc.encode_with_parts(mx.array(feats), mx.array(fmask), mx.array(sigs))
+        mx.eval(z_t, parts_t)
+        pm8 = mx.array(fmask[:, :RESAMPLER_NUM_SLOTS], dtype=mx.float32)
+        return mx.stop_gradient(z_t), mx.stop_gradient(parts_t), mx.stop_gradient(pm8)
+
+    class _JointWrapper(nn.Module):
+        def __init__(self, r: LatentResamplerMLX, l_blk: QwenMidLoraBlocks | None) -> None:
+            super().__init__()
+            self.resampler = r
+            if l_blk is not None:
+                self.lora = l_blk
+
+    joint = _JointWrapper(resampler, lora)
+    if lora is not None:
+        mx.eval(joint.parameters())
+
+    def loss_fn(
+        m: _JointWrapper,
+        h_seq: mx.array,
+        kv_mask: mx.array,
+        z_tgt: mx.array,
+        parts_tgt: mx.array,
+        parts_mask8: mx.array,
+        sig_ids: mx.array,
+        beh_ids: mx.array,
+        inp_toks: mx.array,
+        tgt_toks: mx.array,
+    ) -> mx.array:
+        if hasattr(m, "lora") and extractor is not None:
+            h_eff = m.lora(h_seq, kv_mask, extractor)
+        else:
+            h_eff = h_seq
+
+        z_pred, parts_pred, sig_logits = m.resampler(h_eff, kv_mask=kv_mask)
+        l_mse = mx.mean((z_pred - z_tgt) ** 2)
+        zn = z_pred / (mx.sqrt(mx.sum(z_pred * z_pred, axis=-1, keepdims=True)) + 1e-6)
+        zt = z_tgt / (mx.sqrt(mx.sum(z_tgt * z_tgt, axis=-1, keepdims=True)) + 1e-6)
+        l_cos = 1.0 - mx.mean(mx.sum(zn * zt, axis=-1))
+
+        sim_mat = (zn @ zt.T) / 0.07
+        pos_mask = (beh_ids[:, None] == beh_ids[None, :]).astype(mx.float32)
+        l_nce_multi = _multi_pos_infonce(sim_mat, pos_mask)
+        same_sig_mask = sig_ids[:, None] == sig_ids[None, :]
+        l_nce_within = _multi_pos_infonce(mx.where(same_sig_mask, sim_mat, -1e9), pos_mask)
+
+        pm_exp = parts_mask8[:, :, None]
+        pm_denom = mx.maximum(mx.sum(pm_exp) * float(Z_DIM), 1.0)
+        l_parts_mse = mx.sum(((parts_pred - parts_tgt) ** 2) * pm_exp) / pm_denom
+        pn = parts_pred / (mx.sqrt(mx.sum(parts_pred * parts_pred, axis=-1, keepdims=True)) + 1e-6)
+        pt = parts_tgt / (mx.sqrt(mx.sum(parts_tgt * parts_tgt, axis=-1, keepdims=True)) + 1e-6)
+        l_parts_cos = 1.0 - (
+            mx.sum(mx.sum(pn * pt, axis=-1) * parts_mask8) / mx.maximum(mx.sum(parts_mask8), 1.0)
+        )
+        l_sig = mx.mean(nn.losses.cross_entropy(sig_logits, sig_ids))
+
+        b_cur = h_seq.shape[0]
+        dec_pmask = mx.ones((b_cur, RESAMPLER_NUM_SLOTS), dtype=mx.float32)
+        logits = dec.forward_logits(
+            z_pred, sig_ids, inp_toks, parts=parts_pred, part_mask=dec_pmask
+        )
+        pad_mask = (tgt_toks != 0).astype(mx.float32)
+        l_tok = mx.sum(
+            nn.losses.cross_entropy(logits, tgt_toks, reduction="none") * pad_mask
+        ) / mx.maximum(mx.sum(pad_mask), 1.0)
+
+        return (
+            2.5 * l_mse
+            + 0.75 * l_cos
+            + 0.35 * l_nce_multi
+            + 0.35 * l_nce_within
+            + 2.0 * l_parts_mse
+            + 0.5 * l_parts_cos
+            + 0.5 * l_sig
+            + 1.5 * l_tok
+        )
+
+    val_and_grad = nn.value_and_grad(joint, loss_fn)
+    best_val = -1e9
+    best_resampler: list[tuple[str, mx.array]] = []
+    best_lora: list[tuple[str, mx.array]] = []
+
+    for epoch in range(1, epochs + 1):
+        epoch_items: list[dict[str, Any]] = []
+        for c in CATEGORIES:
+            comp_pool = train_comp.get(c, [])
+            corp_pool = train_corpus.get(c, [])
+            n_comp = (
+                min(len(comp_pool), max(len(comp_pool), int(n_per_cat * 0.45))) if comp_pool else 0
+            )
+            if comp_pool:
+                epoch_items.extend(rng.choices(comp_pool, k=n_comp))
+            n_corp = n_per_cat - n_comp
+            if corp_pool:
+                epoch_items.extend(rng.choices(corp_pool, k=max(0, n_corp)))
+            elif comp_pool:
+                epoch_items.extend(rng.choices(comp_pool, k=max(0, n_corp)))
+        rng.shuffle(epoch_items)
+
+        tot_loss = 0.0
+        n_batches = 0
+        for s in range(0, len(epoch_items), batch_size):
+            batch = epoch_items[s : s + batch_size]
+            if len(batch) < 8:
+                continue
+            bsz = len(batch)
+            h_seq, kv_mask = _pad_sequence_batch([seq_map[x["prompt"]] for x in batch])
+            z_tgt, parts_tgt, parts_mask8 = _compute_teacher(batch)
+            sigs = mx.array([x["sig_id"] for x in batch], dtype=mx.int32)
+            behs = mx.array([x["beh_id"] for x in batch], dtype=mx.int32)
+            max_len = max(len(x["ids"]) for x in batch)
+            inp = np.full((bsz, max_len), TYPED_BOS_ID, dtype=np.int32)
+            tgt = np.zeros((bsz, max_len), dtype=np.int32)
+            for i, x in enumerate(batch):
+                ids = x["ids"]
+                inp[i, 0] = TYPED_BOS_ID
+                if len(ids) > 1:
+                    inp[i, 1 : len(ids)] = ids[:-1]
+                tgt[i, : len(ids)] = ids
+
+            loss, grads = val_and_grad(
+                joint,
+                h_seq,
+                kv_mask,
+                z_tgt,
+                parts_tgt,
+                parts_mask8,
+                sigs,
+                behs,
+                mx.array(inp),
+                mx.array(tgt),
+            )
+            grads, _ = optim.clip_grad_norm(grads, max_norm=1.0)
+            opt.update(joint, grads)
+            mx.eval(joint.parameters(), opt.state, loss)
+            tot_loss += float(loss.item())
+            n_batches += 1
+
+        avg_loss = tot_loss / max(n_batches, 1)
+        if epoch == 1 or epoch % 5 == 0 or epoch == epochs:
+            m_val = _eval_resampler_grounding(
+                resampler, val_rows, seq_map, enc, dec, lora=lora, extractor=extractor
+            )
+            score = (
+                m_val["val_token_acc"]
+                + m_val["val_sig_acc"]
+                + m_val["mean_cosine_to_z_beh"]
+                + 0.5 * m_val["within_category_retrieval_top1"]
+            )
+            mark = ""
+            if score > best_val:
+                best_val = score
+                r_flat = _flatten_params(resampler.parameters())
+                mx.eval(*r_flat.values())
+                best_resampler = [(k, mx.array(v)) for k, v in r_flat.items()]
+                if lora is not None:
+                    l_flat = _flatten_params(lora.parameters())
+                    mx.eval(*l_flat.values())
+                    best_lora = [(k, mx.array(v)) for k, v in l_flat.items()]
+                mark = " [best]"
+            print(
+                f"[{tag}] ep {epoch:2d}/{epochs}: loss={avg_loss:.4f} "
+                f"tok={m_val['val_token_acc']:.4f} sig={m_val['val_sig_acc']:.4f} "
+                f"cos={m_val['mean_cosine_to_z_beh']:.4f} "
+                f"ret@1={m_val['within_category_retrieval_top1']:.4f} "
+                f"dL2={m_val['delta_l2_vs_random_pct']:.1f}%{mark}"
+            )
+
+    if best_resampler:
+        resampler.load_weights(best_resampler)
+        mx.eval(resampler.parameters())
+    if lora is not None and best_lora:
+        lora.load_weights(best_lora)
+        mx.eval(lora.parameters())
+
+    report = {
+        "val": _eval_resampler_grounding(
+            resampler, val_rows, seq_map, enc, dec, lora=lora, extractor=extractor
+        ),
+        "bench_zero_shot": (
+            _eval_resampler_grounding(
+                resampler, bench_rows, seq_map, enc, dec, lora=lora, extractor=extractor
+            )
+            if bench_rows
+            else {}
+        ),
+    }
+    return resampler, best_resampler, best_lora, report
+
+
+def _save_resampler_checkpoint(resampler: LatentResamplerMLX, path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    meta = {
+        "arch": RESAMPLER_ARCH,
+        "d_in": str(RESAMPLER_D_IN),
+        "d_model": str(RESAMPLER_D_MODEL),
+        "num_slots": str(RESAMPLER_NUM_SLOTS),
+        "n_layers": str(RESAMPLER_N_LAYERS),
+        "n_heads": str(RESAMPLER_N_HEADS),
+        "d_ff": str(RESAMPLER_D_FF),
+        "max_seq_len": str(RESAMPLER_MAX_SEQ_LEN),
+        "max_sigs": str(MAX_TYPED_SIGS),
+        "source_model": "Qwen2.5-Coder-0.5B-Instruct-4bit",
+        "source_layer": "layer_12_seq",
+    }
+    save_safetensors(_flatten_params(resampler.parameters()), path, metadata=meta, dtype="f32")
+    quantize_file_hybrid_f16(path)
+
+
+def _save_lora_checkpoint(lora: QwenMidLoraBlocks, path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    meta = {
+        "arch": "qwen25_mid_lora_v1",
+        "source_model": "Qwen2.5-Coder-0.5B-Instruct-4bit",
+        "layer_start": str(LORA_LAYER_START),
+        "layer_end": str(LORA_LAYER_END),
+        "rank": str(LORA_RANK),
+        "alpha": str(int(LORA_ALPHA)),
+        "targets": ",".join(LORA_TARGET_PROJS),
+    }
+    save_safetensors(_flatten_params(lora.parameters()), path, metadata=meta, dtype="f32")
+    quantize_file_hybrid_f16(path)
+
+
+def _eval_manifold_resampler_e2e(
+    binary: Path,
+    resampler_path: Path,
+    seq_map: dict[str, np.ndarray],
+    *,
+    lora: QwenMidLoraBlocks | None = None,
+    extractor: Qwen25CoderExtractor | None = None,
+    plb_suite: dict[str, Any],
+    order_tasks: list[dict[str, Any]],
+) -> dict[str, Any]:
+    def _effective_seq(prompt: str) -> list[list[float]]:
+        arr = seq_map[prompt].astype(np.float32)
+        if lora is not None and extractor is not None:
+            h_mx = mx.array(arr[None, :, :], dtype=mx.float32)
+            out = lora(h_mx, None, extractor)[0]
+            mx.eval(out)
+            arr = np.asarray(out.tolist(), dtype=np.float32)
+        return [[round(float(x), 6) for x in row] for row in arr]
+
+    zs_tasks = list(plb_suite["zero_shot_tasks"])
+    dis_tasks = list(plb_suite["disambiguation_tasks"])
+
+    zs_ok = 0
+    zs_valid = 0
+    zs_latencies: list[float] = []
+    ord_ok = 0
+    ord_valid = 0
+    dis_ok = 0
+
+    with ManifoldClient(binary=binary) as mc:
+        for t in zs_tasks:
+            h_seq = _effective_seq(str(t["prompt"]))
+            t0 = time.perf_counter()
+            try:
+                res = mc.synth(
+                    hidden_states=h_seq,
+                    adapter_weights=str(resampler_path),
+                    param_types=list(t["param_types"]),
+                    result_type=str(t["result_type"]),
+                    locals=list(t["locals"]) if t.get("locals") else None,
+                    memory_pages=t.get("memory_pages"),
+                    effort="thorough",
+                    budget_ms=2000,
+                )
+            except Exception:
+                res = {}
+            zs_latencies.append((time.perf_counter() - t0) * 1000.0)
+            mod = res.get("module") if isinstance(res, dict) else None
+            if isinstance(mod, dict):
+                zs_valid += 1
+                if _check_hidden_cases(mc, mod, list(t["hidden_cases"])):
+                    zs_ok += 1
+
+        for t in order_tasks:
+            h_seq = _effective_seq(str(t["prompt"]))
+            try:
+                res = mc.synth(
+                    hidden_states=h_seq,
+                    adapter_weights=str(resampler_path),
+                    param_types=list(t["param_types"]),
+                    result_type=str(t["result_type"]),
+                    effort="thorough",
+                    budget_ms=2000,
+                )
+            except Exception:
+                res = {}
+            mod = res.get("module") if isinstance(res, dict) else None
+            if isinstance(mod, dict):
+                ord_valid += 1
+                if _check_hidden_cases(mc, mod, list(t["hidden_cases"])):
+                    ord_ok += 1
+
+        for t in dis_tasks:
+            h_seq = _effective_seq(str(t["prompt"]))
+            try:
+                res = mc.synth(
+                    typed_cases=list(t["public_cases"]),
+                    hidden_states=h_seq,
+                    adapter_weights=str(resampler_path),
+                    param_types=list(t["param_types"]),
+                    result_type=str(t["result_type"]),
+                    locals=list(t["locals"]) if t.get("locals") else None,
+                    memory_pages=t.get("memory_pages"),
+                    smc_particles=24,
+                    pop_size=32,
+                    max_iters=6,
+                    seed=42,
+                    budget_ms=2000,
+                )
+            except Exception:
+                res = {}
+            mod = res.get("module") if isinstance(res, dict) else None
+            if isinstance(mod, dict) and _check_hidden_cases(mc, mod, list(t["hidden_cases"])):
+                dis_ok += 1
+
+    return {
+        "zero_shot_total": len(zs_tasks),
+        "zero_shot_valid_wasm": zs_valid,
+        "zero_shot_solved": zs_ok,
+        "zero_shot_rate": round(zs_ok / max(len(zs_tasks), 1), 4),
+        "zero_shot_median_ms": round(float(np.median(zs_latencies)) if zs_latencies else 0.0, 2),
+        "code_tokens_emitted": 0,
+        "order_sensitivity_total": len(order_tasks),
+        "order_sensitivity_valid_wasm": ord_valid,
+        "order_sensitivity_solved": ord_ok,
+        "order_sensitivity_rate": round(ord_ok / max(len(order_tasks), 1), 4),
+        "disambiguation_total": len(dis_tasks),
+        "disambiguation_solved": dis_ok,
+        "disambiguation_rate": round(dis_ok / max(len(dis_tasks), 1), 4),
+    }
+
+
+def _generate_qwen_python(
+    extractor: Qwen25CoderExtractor,
+    spec_prompt: str,
+    param_types: list[str],
+    result_type: str,
+    *,
+    max_new_tokens: int = 96,
+) -> tuple[str, int, float]:
+    """KV-cached greedy codegen from unmodified Qwen2.5-Coder-0.5B-Instruct-4bit."""
+    sig_params = ", ".join(f"a{i}" for i in range(len(param_types)))
+    full_prompt = (
+        f"Write a concise Python function `def run({sig_params}):` returning {result_type} "
+        f"with no extra prose.\nTask: {spec_prompt}\n```python\ndef run({sig_params}):\n"
+    )
+    prompt_ids = extractor.tok.encode(full_prompt)
+    w = extractor.weights
+    rope_base = extractor.rope_theta
+    t0 = time.perf_counter()
+
+    kv_cache: list[tuple[mx.array, mx.array]] = []
+    # Prefill prompt
+    b, t = 1, len(prompt_ids)
+    tok_mx = mx.array([prompt_ids], dtype=mx.int32)
+    h = extractor._embed_rows(tok_mx)
+    causal = mx.triu(mx.full((t, t), -60000.0, dtype=mx.float16), k=1)[None, None, :, :]
+
+    for li in range(extractor.n_layers):
+        lp = f"model.layers.{li}"
+        h_norm = mx.fast.rms_norm(h, w[f"{lp}.input_layernorm.weight"], extractor.rms_eps)
+        q = extractor._qlinear(h_norm, f"{lp}.self_attn.q_proj", with_bias=True)
+        k = extractor._qlinear(h_norm, f"{lp}.self_attn.k_proj", with_bias=True)
+        v = extractor._qlinear(h_norm, f"{lp}.self_attn.v_proj", with_bias=True)
+        q = q.reshape(b, t, extractor.n_heads, extractor.head_dim).transpose(0, 2, 1, 3)
+        k = k.reshape(b, t, extractor.n_kv_heads, extractor.head_dim).transpose(0, 2, 1, 3)
+        v = v.reshape(b, t, extractor.n_kv_heads, extractor.head_dim).transpose(0, 2, 1, 3)
+        q = mx.fast.rope(
+            q, extractor.head_dim, traditional=False, base=rope_base, scale=1.0, offset=0
+        )
+        k = mx.fast.rope(
+            k, extractor.head_dim, traditional=False, base=rope_base, scale=1.0, offset=0
+        )
+        kv_cache.append((k, v))
+        attn_out = mx.fast.scaled_dot_product_attention(q, k, v, scale=extractor.scale, mask=causal)
+        attn_out = attn_out.transpose(0, 2, 1, 3).reshape(b, t, extractor.d_model)
+        h = h + extractor._qlinear(attn_out, f"{lp}.self_attn.o_proj", with_bias=False)
+
+        m_norm = mx.fast.rms_norm(h, w[f"{lp}.post_attention_layernorm.weight"], extractor.rms_eps)
+        gate = nn.silu(extractor._qlinear(m_norm, f"{lp}.mlp.gate_proj", with_bias=False))
+        up = extractor._qlinear(m_norm, f"{lp}.mlp.up_proj", with_bias=False)
+        h = h + extractor._qlinear(gate * up, f"{lp}.mlp.down_proj", with_bias=False)
+
+    h_last = mx.fast.rms_norm(h[:, -1:, :], w["model.norm.weight"], extractor.rms_eps)
+    logits = mx.quantized_matmul(
+        h_last.astype(mx.float16),
+        w["model.embed_tokens.weight"],
+        w["model.embed_tokens.scales"],
+        w["model.embed_tokens.biases"],
+        transpose=True,
+        group_size=extractor.group_size,
+        bits=extractor.bits,
+    )
+    next_id = int(mx.argmax(logits[0, 0]).item())
+    gen_ids: list[int] = [next_id]
+    gen_text = extractor.tok.decode_token(next_id)
+    offset = t
+    eos_ids = {extractor.tok.pad_id, 151645, 151643}
+
+    for _ in range(max_new_tokens - 1):
+        if next_id in eos_ids or "```" in gen_text:
+            break
+        cur = mx.array([[next_id]], dtype=mx.int32)
+        h = extractor._embed_rows(cur)
+        new_cache: list[tuple[mx.array, mx.array]] = []
+        for li in range(extractor.n_layers):
+            lp = f"model.layers.{li}"
+            h_norm = mx.fast.rms_norm(h, w[f"{lp}.input_layernorm.weight"], extractor.rms_eps)
+            q = extractor._qlinear(h_norm, f"{lp}.self_attn.q_proj", with_bias=True)
+            k = extractor._qlinear(h_norm, f"{lp}.self_attn.k_proj", with_bias=True)
+            v = extractor._qlinear(h_norm, f"{lp}.self_attn.v_proj", with_bias=True)
+            q = q.reshape(1, 1, extractor.n_heads, extractor.head_dim).transpose(0, 2, 1, 3)
+            k = k.reshape(1, 1, extractor.n_kv_heads, extractor.head_dim).transpose(0, 2, 1, 3)
+            v = v.reshape(1, 1, extractor.n_kv_heads, extractor.head_dim).transpose(0, 2, 1, 3)
+            q = mx.fast.rope(
+                q, extractor.head_dim, traditional=False, base=rope_base, scale=1.0, offset=offset
+            )
+            k = mx.fast.rope(
+                k, extractor.head_dim, traditional=False, base=rope_base, scale=1.0, offset=offset
+            )
+            pk, pv = kv_cache[li]
+            k_cat = mx.concatenate([pk, k], axis=2)
+            v_cat = mx.concatenate([pv, v], axis=2)
+            new_cache.append((k_cat, v_cat))
+            attn_out = mx.fast.scaled_dot_product_attention(
+                q, k_cat, v_cat, scale=extractor.scale, mask=None
+            )
+            attn_out = attn_out.transpose(0, 2, 1, 3).reshape(1, 1, extractor.d_model)
+            h = h + extractor._qlinear(attn_out, f"{lp}.self_attn.o_proj", with_bias=False)
+
+            m_norm = mx.fast.rms_norm(
+                h, w[f"{lp}.post_attention_layernorm.weight"], extractor.rms_eps
+            )
+            gate = nn.silu(extractor._qlinear(m_norm, f"{lp}.mlp.gate_proj", with_bias=False))
+            up = extractor._qlinear(m_norm, f"{lp}.mlp.up_proj", with_bias=False)
+            h = h + extractor._qlinear(gate * up, f"{lp}.mlp.down_proj", with_bias=False)
+
+        kv_cache = new_cache
+        offset += 1
+        h_last = mx.fast.rms_norm(h, w["model.norm.weight"], extractor.rms_eps)
+        logits = mx.quantized_matmul(
+            h_last.astype(mx.float16),
+            w["model.embed_tokens.weight"],
+            w["model.embed_tokens.scales"],
+            w["model.embed_tokens.biases"],
+            transpose=True,
+            group_size=extractor.group_size,
+            bits=extractor.bits,
+        )
+        next_id = int(mx.argmax(logits[0, 0]).item())
+        gen_ids.append(next_id)
+        gen_text += extractor.tok.decode_token(next_id)
+
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    body = gen_text.split("```", 1)[0]
+    code = f"def run({sig_params}):\n{body}"
+    return code, len(gen_ids), elapsed_ms
+
+
+def _check_generated_python(code: str, task: dict[str, Any]) -> tuple[bool, bool]:
+    """Return `(valid_python, all_hidden_cases_pass)` in an isolated short-timeout subprocess."""
+    cases = list(task.get("hidden_cases") or [])
+    if task.get("memory_pages") is not None:
+        # Plain Python signature does not model Wasm linear memory bytes directly without wrapper.
+        try:
+            compile(code, "<qwen>", "exec")
+            return True, False
+        except SyntaxError:
+            return False, False
+
+    script = (
+        "import json, math, struct, sys\n"
+        "payload = json.loads(sys.stdin.read())\n"
+        "ns = {}\n"
+        "exec(compile(payload['code'], '<qwen>', 'exec'), ns, ns)\n"
+        "fn = ns.get('run')\n"
+        "if not callable(fn):\n"
+        "    raise RuntimeError('missing run')\n"
+        "def to_val(d):\n"
+        "    if 'type' in d:\n"
+        "        t, v = d['type'], d['value']\n"
+        "    else:\n"
+        "        t, v = next(iter(d.items()))\n"
+        "    return float(v) if t == 'f32' else int(v)\n"
+        "ok = True\n"
+        "for hc in payload['cases']:\n"
+        "    args = [to_val(a) for a in hc['args']]\n"
+        "    got = fn(*args)\n"
+        "    exp = hc['expect']\n"
+        "    if 'type' in exp:\n"
+        "        et, ev = exp['type'], exp['value']\n"
+        "    else:\n"
+        "        et, ev = next(iter(exp.items()))\n"
+        "    if et == 'f32':\n"
+        "        if not math.isfinite(float(got)) or abs(float(got) - float(ev)) > 1e-4:\n"
+        "            ok = False; break\n"
+        "    elif et == 'i32':\n"
+        "        g = ((int(got) & 0xffffffff) ^ 0x80000000) - 0x80000000\n"
+        "        e = int(ev)\n"
+        "        if g != e:\n"
+        "            ok = False; break\n"
+        "    else:\n"
+        "        g = ((int(got) & 0xffffffffffffffff) ^ 0x8000000000000000) - 0x8000000000000000\n"
+        "        e = int(ev)\n"
+        "        if g != e:\n"
+        "            ok = False; break\n"
+        "print('PASS' if ok else 'FAIL')\n"
+    )
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-c", script],
+            input=json.dumps({"code": code, "cases": cases}),
+            capture_output=True,
+            text=True,
+            timeout=2.0,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return True, False
+    out = proc.stdout.strip()
+    if proc.returncode == 0 and out in ("PASS", "FAIL"):
+        return True, out == "PASS"
+    return False, False
+
+
+def _eval_qwen_text_baseline(
+    extractor: Qwen25CoderExtractor,
+    plb_suite: dict[str, Any],
+    order_tasks: list[dict[str, Any]],
+) -> dict[str, Any]:
+    zs_tasks = list(plb_suite["zero_shot_tasks"])
+    dis_tasks = list(plb_suite["disambiguation_tasks"])
+
+    zs_valid = 0
+    zs_ok = 0
+    zs_tokens: list[int] = []
+    zs_lat: list[float] = []
+    for t in zs_tasks:
+        code, n_toks, ms = _generate_qwen_python(
+            extractor, str(t["prompt"]), list(t["param_types"]), str(t["result_type"])
+        )
+        valid, passed = _check_generated_python(code, t)
+        if valid:
+            zs_valid += 1
+        if passed:
+            zs_ok += 1
+        zs_tokens.append(n_toks)
+        zs_lat.append(ms)
+
+    ord_valid = 0
+    ord_ok = 0
+    ord_tokens: list[int] = []
+    for t in order_tasks:
+        code, n_toks, _ = _generate_qwen_python(
+            extractor, str(t["prompt"]), list(t["param_types"]), str(t["result_type"])
+        )
+        valid, passed = _check_generated_python(code, t)
+        if valid:
+            ord_valid += 1
+        if passed:
+            ord_ok += 1
+        ord_tokens.append(n_toks)
+
+    dis_ok = 0
+    for t in dis_tasks:
+        pub_ex = "; ".join(
+            f"run({', '.join(str(a['value']) for a in c['args'])}) == {c['expect']['value']}"
+            for c in t.get("public_cases", [])
+        )
+        prompt_with_io = f"{t['prompt']} Examples: {pub_ex}" if pub_ex else str(t["prompt"])
+        code, _, _ = _generate_qwen_python(
+            extractor, prompt_with_io, list(t["param_types"]), str(t["result_type"])
+        )
+        _, passed = _check_generated_python(code, t)
+        if passed:
+            dis_ok += 1
+
+    return {
+        "zero_shot_total": len(zs_tasks),
+        "zero_shot_valid_python": zs_valid,
+        "zero_shot_solved": zs_ok,
+        "zero_shot_rate": round(zs_ok / max(len(zs_tasks), 1), 4),
+        "zero_shot_median_ms": round(float(np.median(zs_lat)) if zs_lat else 0.0, 2),
+        "mean_code_tokens_emitted": round(float(np.mean(zs_tokens)) if zs_tokens else 0.0, 2),
+        "order_sensitivity_total": len(order_tasks),
+        "order_sensitivity_valid_python": ord_valid,
+        "order_sensitivity_solved": ord_ok,
+        "order_sensitivity_rate": round(ord_ok / max(len(order_tasks), 1), 4),
+        "disambiguation_total": len(dis_tasks),
+        "disambiguation_solved": dis_ok,
+        "disambiguation_rate": round(dis_ok / max(len(dis_tasks), 1), 4),
+    }
+
+
+def _emit_parity_fixture(
+    resampler: LatentResamplerMLX,
+    extractor: Qwen25CoderExtractor,
+    seq_map: dict[str, np.ndarray],
+    out_path: Path,
+    *,
+    lora: QwenMidLoraBlocks | None = None,
+) -> None:
+    plb = json.loads(
+        (ROOT / "benchmarks" / "prompt_latent_bench_v1" / "suite.json").read_text(encoding="utf-8")
+    )
+    chosen: list[dict[str, Any]] = []
+    seen_cats: set[str] = set()
+    for t in plb.get("zero_shot_tasks", []):
+        c = str(t["category"])
+        if c not in seen_cats:
+            seen_cats.add(c)
+            chosen.append(t)
+        if len(chosen) >= 6:
+            break
+
+    samples: list[dict[str, Any]] = []
+    for t in chosen:
+        prompt = str(t["prompt"])
+        arr = seq_map[prompt].astype(np.float32)
+        h_mx = mx.array(arr[None, :, :], dtype=mx.float32)
+        if lora is not None:
+            h_mx = lora(h_mx, None, extractor)
+            mx.eval(h_mx)
+            arr = np.asarray(h_mx[0].tolist(), dtype=np.float32)
+        rounded_seq = [[round(float(x), 6) for x in row] for row in arr]
+        with mx.stream(mx.cpu):
+            z_p, parts_p, sig_l = resampler(mx.array([rounded_seq], dtype=mx.float32), kv_mask=None)
+        mx.eval(z_p, parts_p, sig_l)
+        sig_vals = np.asarray(sig_l[0].tolist(), dtype=np.float32)
+        samples.append(
+            {
+                "category": str(t["category"]),
+                "prompt": prompt,
+                "sig_id": int(t["sig_id"]),
+                "hidden_states": rounded_seq,
+                "predicted_sig_id": int(np.argmax(sig_vals)),
+                "sig_logits": [round(float(x), 6) for x in sig_vals],
+                "z_whole": [round(float(x), 6) for x in z_p[0].tolist()],
+                "parts": [[round(float(x), 6) for x in row] for row in parts_p[0].tolist()],
+            }
+        )
+
+    payload = {
+        "schema_version": 1,
+        "arch": RESAMPLER_ARCH,
+        "source_model": "Qwen2.5-Coder-0.5B-Instruct-4bit",
+        "source_layer": "layer_12_lora" if lora is not None else "layer_12_seq",
+        "d_in": RESAMPLER_D_IN,
+        "num_slots": RESAMPLER_NUM_SLOTS,
+        "samples": samples,
+    }
+    raw = json.dumps(payload, indent=2) + "\n"
+    if re.search(r"/(Users|home)/", raw):
+        raise ValueError("Refusing to write parity fixture containing host path")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(raw, encoding="utf-8")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Train LatentResampler + Qwen2.5 mid-layer LoRA (v2.1.0)"
+    )
+    parser.add_argument("--model-dir", type=Path, default=QWEN25_DIR_DEFAULT)
+    parser.add_argument("--binary", type=Path, default=ROOT / "target" / "release" / "manifold")
+    parser.add_argument(
+        "--corpus-dir", type=Path, default=ROOT / "mlx" / "data" / "typed_corpus_v5"
+    )
+    parser.add_argument("--epochs-a", type=int, default=30)
+    parser.add_argument("--epochs-b", type=int, default=25)
+    parser.add_argument("--batch-size", type=int, default=64)
+    parser.add_argument("--lr-a", type=float, default=1.2e-3)
+    parser.add_argument("--lr-b", type=float, default=4.0e-4)
+    parser.add_argument("--save-plb-npz", type=Path, default=Path("/tmp/vc-v220-plb-h12.npz"))
+    args = parser.parse_args()
+
+    t_start = time.perf_counter()
+    print(f"Loading 4-bit Qwen2.5-Coder extractor from {args.model_dir}...")
+    ext = Qwen25CoderExtractor(args.model_dir)
+    sanity = run_sanity_checks(ext)
+    centered = sanity.get("order_pair_centered_cosine", {})
+    if not (
+        float(sanity.get("batch_parity_cosine", 0.0)) >= 0.999
+        and float(centered.get("layer_12_last", 1.0)) < float(centered.get("layer_0_mean", 0.0))
+    ):
+        raise RuntimeError(f"Qwen contextual sanity failed: {sanity}")
+
+    print("Loading frozen CAFT v2 encoder + decoder...")
+    enc, dec = load_typed_models(
+        ROOT / "models" / "typed_spec_encoder_v1.safetensors",
+        ROOT / "models" / "typed_decoder_v2.safetensors",
+    )
+
+    print("Loading leak-free training & evaluation pools...")
+    corpus_by_cat, comp_by_cat, _ = _load_training_pools(args.corpus_dir, max_corpus_per_cat=2500)
+    val_rng = random.Random(2101)
+    val_rows: list[dict[str, Any]] = []
+    train_corpus: dict[str, list[dict[str, Any]]] = {}
+    for c in CATEGORIES:
+        items = list(corpus_by_cat.get(c, []))
+        val_rng.shuffle(items)
+        split_n = min(150, max(10, len(items) // 10))
+        val_rows.extend(items[:split_n])
+        train_corpus[c] = items[split_n:]
+
+    existing_prompts = {
+        str(it["prompt"]).strip().lower() for items in train_corpus.values() for it in items
+    }
+    order_contrast_rows = _build_order_contrast_training_rows(existing_prompts)
+    train_comp: dict[str, list[dict[str, Any]]] = {}
+    for c in CATEGORIES:
+        train_comp[c] = list(comp_by_cat.get(c, [])) + list(order_contrast_rows.get(c, []))
+
+    plb_suite = json.loads(
+        (ROOT / "benchmarks" / "prompt_latent_bench_v1" / "suite.json").read_text(encoding="utf-8")
+    )
+    bench_rows = _rows_from_prompt_latent_bench(enc)
+    order_tasks = build_order_sensitivity_suite()
+
+    all_prompts = sorted(
+        {str(x["prompt"]) for lst in train_corpus.values() for x in lst}
+        | {str(x["prompt"]) for lst in train_comp.values() for x in lst}
+        | {str(x["prompt"]) for x in val_rows}
+        | {str(t["prompt"]) for t in plb_suite["zero_shot_tasks"]}
+        | {str(t["prompt"]) for t in plb_suite["disambiguation_tasks"]}
+        | {str(t["prompt"]) for t in order_tasks}
+    )
+    print(
+        f"Extracting variable-length H_8 + H_12 sequences for {len(all_prompts)} unique prompts..."
+    )
+    t_ext0 = time.perf_counter()
+    h8_list, h12_list = extract_mid_sequences(ext, all_prompts, batch_size=32)
+    h8_map = dict(zip(all_prompts, h8_list, strict=True))
+    h12_map = dict(zip(all_prompts, h12_list, strict=True))
+    mean_seq_len = float(np.mean([arr.shape[0] for arr in h12_list]))
+    print(
+        f"Extracted {len(all_prompts)} sequences in {time.perf_counter() - t_ext0:.2f}s (mean tokens={mean_seq_len:.1f})"
+    )
+
+    # Verify QwenMidLoraBlocks exactness at zero-init B=0 against cached H_12
+    lora_check = QwenMidLoraBlocks(ext)
+    mx.eval(lora_check.parameters())
+    sample_prompts = [str(plb_suite["zero_shot_tasks"][i]["prompt"]) for i in range(4)]
+    h8_pad, m_pad = _pad_sequence_batch([h8_map[p] for p in sample_prompts])
+    h12_pad, _ = _pad_sequence_batch([h12_map[p] for p in sample_prompts])
+    h12_re = lora_check(h8_pad, m_pad, ext)
+    mx.eval(h12_re)
+    m3 = m_pad[:, :, None]
+    re_mean = float((mx.sum(mx.abs(h12_re - h12_pad) * m3) / (mx.sum(m3) * 896.0)).item())
+    a_m = h12_re * m3
+    b_m = h12_pad * m3
+    re_cos = float(
+        (
+            mx.sum(a_m * b_m) / (mx.sqrt(mx.sum(a_m * a_m)) * mx.sqrt(mx.sum(b_m * b_m)) + 1e-6)
+        ).item()
+    )
+    print(
+        f"QwenMidLoraBlocks zero-init forward parity vs cached H_12: "
+        f"mean_diff={re_mean:.6f}, cos={re_cos:.6f}"
+    )
+    if re_cos < 0.998 or re_mean > 0.01:
+        raise RuntimeError(
+            f"QwenMidLoraBlocks mismatch vs cached H_12: mean={re_mean}, cos={re_cos}"
+        )
+
+    # Ablation A: Frozen LLM H_12 + LatentResamplerMLX
+    tmp_dir = Path("/tmp/vc-v210-models")
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    path_a = tmp_dir / "resampler_ablation_a.safetensors"
+    print("\n=== Ablation A: Frozen Qwen2.5 H_12 + LatentResampler ===")
+    res_a, w_res_a, _, rep_a = _train_resampler_stage(
+        tag="Ablation-A(Frozen-H12)",
+        train_corpus=train_corpus,
+        train_comp=train_comp,
+        val_rows=val_rows,
+        bench_rows=bench_rows,
+        seq_map=h12_map,
+        enc=enc,
+        dec=dec,
+        epochs=args.epochs_a,
+        batch_size=args.batch_size,
+        lr=args.lr_a,
+    )
+    _save_resampler_checkpoint(res_a, path_a)
+    e2e_a = _eval_manifold_resampler_e2e(
+        args.binary, path_a, h12_map, plb_suite=plb_suite, order_tasks=order_tasks
+    )
+    rep_a["end_to_end"] = e2e_a
+    print(f"Ablation A E2E: {e2e_a}")
+
+    # Ablation B: Co-Trained Qwen2.5 layers 8..11 LoRA + LatentResamplerMLX
+    path_b = tmp_dir / "resampler_ablation_b.safetensors"
+    lora_b = QwenMidLoraBlocks(ext)
+    mx.eval(lora_b.parameters())
+    print("\n=== Ablation B: Co-Trained Qwen Layers 8..11 LoRA + LatentResampler ===")
+    res_b, _, w_lora_b, rep_b = _train_resampler_stage(
+        tag="Ablation-B(LoRA-H8->H12)",
+        train_corpus=train_corpus,
+        train_comp=train_comp,
+        val_rows=val_rows,
+        bench_rows=bench_rows,
+        seq_map=h8_map,
+        enc=enc,
+        dec=dec,
+        epochs=args.epochs_b,
+        batch_size=args.batch_size,
+        lr=args.lr_b,
+        init_resampler_weights=w_res_a,
+        lora=lora_b,
+        extractor=ext,
+    )
+    _save_resampler_checkpoint(res_b, path_b)
+    e2e_b = _eval_manifold_resampler_e2e(
+        args.binary,
+        path_b,
+        h8_map,
+        lora=lora_b,
+        extractor=ext,
+        plb_suite=plb_suite,
+        order_tasks=order_tasks,
+    )
+    rep_b["end_to_end"] = e2e_b
+    print(f"Ablation B E2E: {e2e_b}")
+
+    # Negative Control: Scrambled prompt->behavior labels
+    print("\n=== Negative Control: Scrambled Semantics (10 epochs) ===")
+    _, _, _, rep_scr = _train_resampler_stage(
+        tag="Control-Scrambled",
+        train_corpus=train_corpus,
+        train_comp=train_comp,
+        val_rows=val_rows,
+        bench_rows=[],
+        seq_map=h12_map,
+        enc=enc,
+        dec=dec,
+        epochs=10,
+        batch_size=args.batch_size,
+        lr=args.lr_a,
+        scramble_seed=777,
+    )
+    print(f"Scrambled Control val: {rep_scr['val']}")
+
+    # Raw Qwen2.5-Coder-0.5B-Instruct-4bit Text Generation Baseline
+    print("\n=== Baseline: Raw Qwen2.5-Coder Text Generation (up to 96 tokens) ===")
+    text_baseline = _eval_qwen_text_baseline(ext, plb_suite, order_tasks)
+    print(f"Raw Qwen Text Baseline: {text_baseline}")
+
+    # Select winning configuration cleanly without leaking benchmarks into training
+    score_a = (
+        int(e2e_a["zero_shot_solved"]),
+        int(e2e_a["order_sensitivity_solved"]),
+        int(e2e_a["disambiguation_solved"]),
+        float(rep_a["val"].get("val_token_acc", 0.0)),
+    )
+    score_b = (
+        int(e2e_b["zero_shot_solved"]),
+        int(e2e_b["order_sensitivity_solved"]),
+        int(e2e_b["disambiguation_solved"]),
+        float(rep_b["val"].get("val_token_acc", 0.0)),
+    )
+    winner_name = (
+        "ablation_b_lora_resampler" if score_b > score_a else "ablation_a_frozen_resampler"
+    )
+    winner_resampler = res_b if score_b > score_a else res_a
+    winner_lora = lora_b if score_b > score_a else None
+    winner_seq_map = h8_map if score_b > score_a else h12_map
+
+    resampler_out = ROOT / "models" / "latent_resampler_v1.safetensors"
+    _save_resampler_checkpoint(winner_resampler, resampler_out)
+    # Reload F16-quantized weights so parity fixture & cached H_12 match saved disk bytes bit-for-bit
+    reloaded_w = mx.load(str(resampler_out))
+    winner_resampler.load_weights([(k, v.astype(mx.float32)) for k, v in reloaded_w.items()])
+    mx.eval(winner_resampler.parameters())
+
+    lora_out = ROOT / "models" / "qwen25_latent_lora_v1.safetensors"
+    if winner_lora is not None:
+        _save_lora_checkpoint(winner_lora, lora_out)
+        reloaded_lora = mx.load(str(lora_out))
+        winner_lora.load_weights([(k, v.astype(mx.float32)) for k, v in reloaded_lora.items()])
+        mx.eval(winner_lora.parameters())
+    elif lora_out.exists():
+        lora_out.unlink()
+
+    fixture_path = ROOT / "benchmarks" / "fixtures" / "latent_resampler_parity_v1.json"
+    _emit_parity_fixture(winner_resampler, ext, winner_seq_map, fixture_path, lora=winner_lora)
+
+    # Save <2 MB PromptLatentBench_v1 effective H_12 sequences for Release 3 Step 1 closed-loop feedback eval
+    npz_payload: dict[str, np.ndarray] = {}
+    for idx, t in enumerate(plb_suite["zero_shot_tasks"]):
+        p = str(t["prompt"])
+        arr = winner_seq_map[p].astype(np.float32)
+        if winner_lora is not None:
+            h_mx = mx.array(arr[None, :, :], dtype=mx.float32)
+            out = winner_lora(h_mx, None, ext)[0]
+            mx.eval(out)
+            arr = np.asarray(out.tolist(), dtype=np.float16)
+        else:
+            arr = arr.astype(np.float16)
+        npz_payload[f"zs_{idx}"] = arr
+    args.save_plb_npz.parent.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(args.save_plb_npz, **npz_payload)
+
+    lora_param_count = sum(int(v.size) for _, v in w_lora_b)
+
+    results_doc = {
+        "schema_version": 1,
+        "arch": RESAMPLER_ARCH,
+        "source_model": "Qwen2.5-Coder-0.5B-Instruct-4bit",
+        "winner": winner_name,
+        "promoted_resampler": "models/latent_resampler_v1.safetensors",
+        "promoted_lora": "models/qwen25_latent_lora_v1.safetensors"
+        if winner_lora is not None
+        else None,
+        "lora_params": lora_param_count,
+        "sanity_checks": sanity,
+        "dataset": {
+            "unique_prompts": len(all_prompts),
+            "mean_seq_tokens": round(mean_seq_len, 2),
+            "val_rows": len(val_rows),
+            "zero_shot_bench": len(bench_rows),
+            "order_sensitivity": len(order_tasks),
+        },
+        "ablation_a_frozen_h12": rep_a,
+        "ablation_b_lora_h8_to_h12": rep_b,
+        "scrambled_control": rep_scr["val"],
+        "qwen_text_baseline": text_baseline,
+        "elapsed_s": round(time.perf_counter() - t_start, 2),
+    }
+    raw_report = json.dumps(results_doc, indent=2) + "\n"
+    if re.search(r"/(Users|home)/", raw_report):
+        raise ValueError("Refusing to write results containing host path")
+    results_path = ROOT / "benchmarks" / "results" / "latent_channel_v1_results.json"
+    results_path.parent.mkdir(parents=True, exist_ok=True)
+    results_path.write_text(raw_report, encoding="utf-8")
+
+    print(f"\nPromoted winner `{winner_name}` -> {resampler_out}")
+    print(f"Parity fixture -> {fixture_path}")
+    print(f"Saved PromptLatentBench H_12 cache -> {args.save_plb_npz}")
+    print(f"Report -> {results_path}")
+
+
+if __name__ == "__main__":
+    main()

@@ -17,6 +17,7 @@ use crate::transformer::{
 use crate::typed_encoder::MAX_TYPED_SIGS;
 
 pub const ADAPTER_ARCH: &str = "llm_latent_adapter_v1";
+pub const RESAMPLER_ARCH: &str = "latent_resampler_v1";
 pub const BRIDGE_ARCH: &str = "nl_latent_bridge_v1";
 pub const NL_VOCAB_SIZE: usize = 128;
 
@@ -470,6 +471,350 @@ impl PromptLatentBridge {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn resampler_mha(
+    q_seqs: &[Vec<f32>],
+    kv_seqs: &[Vec<f32>],
+    n_heads: usize,
+    d_model: usize,
+    q_proj: &Linear,
+    k_proj: &Linear,
+    v_proj: &Linear,
+    o_proj: &Linear,
+) -> Vec<Vec<f32>> {
+    let q_len = q_seqs.len();
+    let kv_len = kv_seqs.len();
+    let d_head = d_model / n_heads;
+    let scale = 1.0f32 / (d_head as f32).sqrt();
+
+    let qs: Vec<Vec<f32>> = q_seqs.iter().map(|x| q_proj.forward(x)).collect();
+    let ks: Vec<Vec<f32>> = kv_seqs.iter().map(|x| k_proj.forward(x)).collect();
+    let vs: Vec<Vec<f32>> = kv_seqs.iter().map(|x| v_proj.forward(x)).collect();
+
+    let mut out = Vec::with_capacity(q_len);
+    for q_row in &qs {
+        let mut cat = vec![0.0f32; d_model];
+        for head in 0..n_heads {
+            let off = head * d_head;
+            let q_h = &q_row[off..off + d_head];
+            let mut weights = Vec::with_capacity(kv_len);
+            let mut max_s = f32::NEG_INFINITY;
+            for k_row in &ks {
+                let k_h = &k_row[off..off + d_head];
+                let mut dot = 0.0f32;
+                for m in 0..d_head {
+                    dot += q_h[m] * k_h[m];
+                }
+                let s = dot * scale;
+                if s > max_s {
+                    max_s = s;
+                }
+                weights.push(s);
+            }
+            let mut sum_e = 0.0f32;
+            for w in &mut weights {
+                *w = (*w - max_s).exp();
+                sum_e += *w;
+            }
+            let inv = 1.0 / sum_e.max(1e-12);
+            for (w, v_row) in weights.iter().zip(vs.iter()) {
+                let p = *w * inv;
+                let v_h = &v_row[off..off + d_head];
+                for m in 0..d_head {
+                    cat[off + m] += p * v_h[m];
+                }
+            }
+        }
+        out.push(o_proj.forward(&cat));
+    }
+    out
+}
+
+#[derive(Clone, Debug)]
+struct ResamplerBlock {
+    ln_cross_q: LayerNorm,
+    cross_q: Linear,
+    cross_k: Linear,
+    cross_v: Linear,
+    cross_o: Linear,
+    ln_self: LayerNorm,
+    self_q: Linear,
+    self_k: Linear,
+    self_v: Linear,
+    self_o: Linear,
+    ln_ff: LayerNorm,
+    ff_up: Linear,
+    ff_down: Linear,
+}
+
+impl ResamplerBlock {
+    fn load(st: &SafeTensors, prefix: &str, d_model: usize, d_ff: usize) -> Result<Self> {
+        Ok(Self {
+            ln_cross_q: LayerNorm::load(st, &format!("{prefix}.ln_cross_q"), d_model)?,
+            cross_q: Linear::load(st, &format!("{prefix}.cross_q"), d_model, d_model)?,
+            cross_k: Linear::load(st, &format!("{prefix}.cross_k"), d_model, d_model)?,
+            cross_v: Linear::load(st, &format!("{prefix}.cross_v"), d_model, d_model)?,
+            cross_o: Linear::load(st, &format!("{prefix}.cross_o"), d_model, d_model)?,
+            ln_self: LayerNorm::load(st, &format!("{prefix}.ln_self"), d_model)?,
+            self_q: Linear::load(st, &format!("{prefix}.self_q"), d_model, d_model)?,
+            self_k: Linear::load(st, &format!("{prefix}.self_k"), d_model, d_model)?,
+            self_v: Linear::load(st, &format!("{prefix}.self_v"), d_model, d_model)?,
+            self_o: Linear::load(st, &format!("{prefix}.self_o"), d_model, d_model)?,
+            ln_ff: LayerNorm::load(st, &format!("{prefix}.ln_ff"), d_model)?,
+            ff_up: Linear::load(st, &format!("{prefix}.ff_up"), d_ff, d_model)?,
+            ff_down: Linear::load(st, &format!("{prefix}.ff_down"), d_model, d_ff)?,
+        })
+    }
+}
+
+/// Multi-token cross-attention resampler mapping `H[0..T] ∈ R^{T × d_in}` into `(z_whole, parts[K], sig)`.
+#[derive(Clone, Debug)]
+pub struct LatentResampler {
+    d_in: usize,
+    d_model: usize,
+    num_slots: usize,
+    n_heads: usize,
+    max_seq_len: usize,
+    max_sigs: usize,
+    ln_in: LayerNorm,
+    in_proj: Linear,
+    pos_emb: Vec<f32>,
+    kv_ln: LayerNorm,
+    slot_queries: Vec<f32>,
+    blocks: Vec<ResamplerBlock>,
+    parts_ln: LayerNorm,
+    part_out_proj: Linear,
+    whole_proj: Linear,
+    sig_head: Linear,
+}
+
+impl LatentResampler {
+    pub fn from_file(path: &Path) -> Result<Self> {
+        let st = SafeTensors::from_file(path)?;
+        Self::from_safetensors(&st)
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        let st = SafeTensors::from_bytes(bytes)?;
+        Self::from_safetensors(&st)
+    }
+
+    pub fn from_safetensors(st: &SafeTensors) -> Result<Self> {
+        let meta = st.metadata();
+        let arch = meta
+            .get("arch")
+            .context("resampler safetensors missing `arch`")?;
+        ensure!(
+            arch == RESAMPLER_ARCH,
+            "unsupported resampler `arch`: expected `{RESAMPLER_ARCH}`, got `{arch}`"
+        );
+        let parse_usize = |key: &str, default: Option<usize>| -> Result<usize> {
+            match meta.get(key) {
+                Some(raw) => raw
+                    .parse::<usize>()
+                    .with_context(|| format!("invalid integer in metadata `{key}`: `{raw}`")),
+                None => default.with_context(|| format!("safetensors missing `{key}`")),
+            }
+        };
+        let d_in = parse_usize("d_in", None)?;
+        let d_model = parse_usize("d_model", Some(EMBEDDING_DIM))?;
+        let num_slots = parse_usize("num_slots", Some(8))?;
+        let n_layers = parse_usize("n_layers", Some(2))?;
+        let n_heads = parse_usize("n_heads", Some(4))?;
+        let d_ff = parse_usize("d_ff", Some(512))?;
+        let max_seq_len = parse_usize("max_seq_len", Some(64))?;
+        let max_sigs = parse_usize("max_sigs", Some(MAX_TYPED_SIGS))?;
+
+        ensure!(
+            d_model == EMBEDDING_DIM,
+            "resampler d_model ({d_model}) != EMBEDDING_DIM ({EMBEDDING_DIM})"
+        );
+        ensure!(
+            n_heads > 0 && d_model.is_multiple_of(n_heads),
+            "d_model ({d_model}) must be divisible by n_heads ({n_heads})"
+        );
+        ensure!(
+            (1..=32).contains(&num_slots),
+            "num_slots ({num_slots}) out of bounds (1..=32)"
+        );
+        ensure!(
+            (1..=8).contains(&n_layers),
+            "n_layers ({n_layers}) out of bounds (1..=8)"
+        );
+        ensure!(
+            (1..=512).contains(&max_seq_len),
+            "max_seq_len ({max_seq_len}) out of bounds (1..=512)"
+        );
+        ensure!(
+            max_sigs == MAX_TYPED_SIGS,
+            "resampler max_sigs ({max_sigs}) != MAX_TYPED_SIGS ({MAX_TYPED_SIGS})"
+        );
+
+        let ln_in = LayerNorm::load(st, "ln_in", d_in)?;
+        let in_proj = Linear::load(st, "in_proj", d_model, d_in)?;
+        let pos_emb = st.tensor_f32("pos_emb", &[max_seq_len, d_model])?;
+        let kv_ln = LayerNorm::load(st, "kv_ln", d_model)?;
+        let slot_queries = st.tensor_f32("slot_queries", &[num_slots, d_model])?;
+        let mut blocks = Vec::with_capacity(n_layers);
+        for li in 0..n_layers {
+            blocks.push(ResamplerBlock::load(
+                st,
+                &format!("blocks.{li}"),
+                d_model,
+                d_ff,
+            )?);
+        }
+        let parts_ln = LayerNorm::load(st, "parts_ln", d_model)?;
+        let part_out_proj = Linear::load(st, "part_out_proj", d_model, d_model)?;
+        let whole_proj = Linear::load(st, "whole_proj", d_model, d_model)?;
+        let sig_head = Linear::load(st, "sig_head", max_sigs, d_model)?;
+
+        Ok(Self {
+            d_in,
+            d_model,
+            num_slots,
+            n_heads,
+            max_seq_len,
+            max_sigs,
+            ln_in,
+            in_proj,
+            pos_emb,
+            kv_ln,
+            slot_queries,
+            blocks,
+            parts_ln,
+            part_out_proj,
+            whole_proj,
+            sig_head,
+        })
+    }
+
+    pub fn d_in(&self) -> usize {
+        self.d_in
+    }
+
+    pub fn num_slots(&self) -> usize {
+        self.num_slots
+    }
+
+    pub fn max_seq_len(&self) -> usize {
+        self.max_seq_len
+    }
+
+    /// Project a multi-token sequence `hidden_seq[0..T]` (`R^{d_in}`) into `(z_whole, parts, sig)`.
+    pub fn project_sequence(&self, hidden_seq: &[&[f32]]) -> Result<ProjectedLatent> {
+        ensure!(
+            !hidden_seq.is_empty(),
+            "hidden_states sequence must be non-empty"
+        );
+        let seq_len = hidden_seq.len().min(self.max_seq_len);
+        let d_model = self.d_model;
+        let mut kv = Vec::with_capacity(seq_len);
+        for (t, &tok) in hidden_seq.iter().take(seq_len).enumerate() {
+            ensure!(
+                tok.len() == self.d_in,
+                "hidden_states[{t}] len ({}) != expected d_in ({})",
+                tok.len(),
+                self.d_in
+            );
+            ensure!(
+                tok.iter().all(|v| v.is_finite()),
+                "hidden_states[{t}] contains non-finite values"
+            );
+            let h_n = self.ln_in.forward(tok);
+            let mut proj = self.in_proj.forward(&h_n);
+            let pos = &self.pos_emb[t * d_model..(t + 1) * d_model];
+            for (dst, &pe) in proj.iter_mut().zip(pos.iter()) {
+                *dst += pe;
+            }
+            kv.push(self.kv_ln.forward(&proj));
+        }
+
+        let mut q: Vec<Vec<f32>> = self
+            .slot_queries
+            .chunks_exact(d_model)
+            .map(<[f32]>::to_vec)
+            .collect();
+
+        for block in &self.blocks {
+            let qn: Vec<Vec<f32>> = q.iter().map(|s| block.ln_cross_q.forward(s)).collect();
+            let cross_delta = resampler_mha(
+                &qn,
+                &kv,
+                self.n_heads,
+                d_model,
+                &block.cross_q,
+                &block.cross_k,
+                &block.cross_v,
+                &block.cross_o,
+            );
+            for (dst, delta) in q.iter_mut().zip(cross_delta.iter()) {
+                for (a, &b) in dst.iter_mut().zip(delta.iter()) {
+                    *a += b;
+                }
+            }
+
+            let qs: Vec<Vec<f32>> = q.iter().map(|s| block.ln_self.forward(s)).collect();
+            let self_delta = resampler_mha(
+                &qs,
+                &qs,
+                self.n_heads,
+                d_model,
+                &block.self_q,
+                &block.self_k,
+                &block.self_v,
+                &block.self_o,
+            );
+            for (dst, delta) in q.iter_mut().zip(self_delta.iter()) {
+                for (a, &b) in dst.iter_mut().zip(delta.iter()) {
+                    *a += b;
+                }
+            }
+
+            for slot in &mut q {
+                let fn_in = block.ln_ff.forward(slot);
+                let mut mid = block.ff_up.forward(&fn_in);
+                for v in &mut mid {
+                    *v = gelu_tanh(*v);
+                }
+                let ff_delta = block.ff_down.forward(&mid);
+                for (a, &b) in slot.iter_mut().zip(ff_delta.iter()) {
+                    *a += b;
+                }
+            }
+        }
+
+        let q_norm: Vec<Vec<f32>> = q.iter().map(|s| self.parts_ln.forward(s)).collect();
+        let parts: Vec<Vec<f32>> = q_norm
+            .iter()
+            .map(|s| self.part_out_proj.forward(s))
+            .collect();
+        let mut mean_q = vec![0.0f32; d_model];
+        let inv_slots = 1.0f32 / (self.num_slots as f32);
+        for slot in &q_norm {
+            for (dst, &v) in mean_q.iter_mut().zip(slot.iter()) {
+                *dst += v * inv_slots;
+            }
+        }
+        let z_whole = self.whole_proj.forward(&mean_q);
+        let s_vec = self.sig_head.forward(&z_whole);
+        let mut sig_logits = [0.0f32; MAX_TYPED_SIGS];
+        sig_logits.copy_from_slice(&s_vec[..MAX_TYPED_SIGS]);
+        let predicted_sig_id = sig_logits
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .map_or(0, |(idx, _)| idx.min(self.max_sigs - 1));
+
+        Ok(ProjectedLatent {
+            z_whole,
+            parts,
+            sig_logits,
+            predicted_sig_id,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -701,5 +1046,176 @@ mod tests {
         assert_eq!(rem_b.parts.len(), 4);
         assert!(rem_b.parts.iter().flatten().all(|v| v.is_finite()));
         assert_ne!(rem_a.parts, rem_b.parts);
+    }
+
+    #[test]
+    fn synthetic_latent_resampler_projects_variable_length_sequences_deterministically() {
+        let d_in = 16usize;
+        let d_model = EMBEDDING_DIM;
+        let num_slots = 8usize;
+        let n_heads = 4usize;
+        let d_ff = 64usize;
+        let max_seq_len = 12usize;
+        let mut meta = BTreeMap::new();
+        meta.insert("arch".into(), RESAMPLER_ARCH.into());
+        meta.insert("d_in".into(), d_in.to_string());
+        meta.insert("d_model".into(), d_model.to_string());
+        meta.insert("num_slots".into(), num_slots.to_string());
+        meta.insert("n_layers".into(), "1".into());
+        meta.insert("n_heads".into(), n_heads.to_string());
+        meta.insert("d_ff".into(), d_ff.to_string());
+        meta.insert("max_seq_len".into(), max_seq_len.to_string());
+        meta.insert("max_sigs".into(), MAX_TYPED_SIGS.to_string());
+
+        let vary = |n: usize, scale: f32| -> Vec<f32> {
+            (0..n)
+                .map(|i| (((i * 11 + 5) % 23) as f32 - 11.0) * scale)
+                .collect()
+        };
+        let tensors: Vec<(&str, Vec<usize>, Vec<f32>)> = vec![
+            ("ln_in.weight", vec![d_in], vec![1.0; d_in]),
+            ("ln_in.bias", vec![d_in], vec![0.0; d_in]),
+            (
+                "in_proj.weight",
+                vec![d_model, d_in],
+                vary(d_model * d_in, 0.02),
+            ),
+            ("in_proj.bias", vec![d_model], vec![0.0; d_model]),
+            (
+                "pos_emb",
+                vec![max_seq_len, d_model],
+                vary(max_seq_len * d_model, 0.01),
+            ),
+            ("kv_ln.weight", vec![d_model], vec![1.0; d_model]),
+            ("kv_ln.bias", vec![d_model], vec![0.0; d_model]),
+            (
+                "slot_queries",
+                vec![num_slots, d_model],
+                vary(num_slots * d_model, 0.03),
+            ),
+            (
+                "blocks.0.ln_cross_q.weight",
+                vec![d_model],
+                vec![1.0; d_model],
+            ),
+            (
+                "blocks.0.ln_cross_q.bias",
+                vec![d_model],
+                vec![0.0; d_model],
+            ),
+            (
+                "blocks.0.cross_q.weight",
+                vec![d_model, d_model],
+                vary(d_model * d_model, 0.01),
+            ),
+            ("blocks.0.cross_q.bias", vec![d_model], vec![0.0; d_model]),
+            (
+                "blocks.0.cross_k.weight",
+                vec![d_model, d_model],
+                vary(d_model * d_model, 0.01),
+            ),
+            ("blocks.0.cross_k.bias", vec![d_model], vec![0.0; d_model]),
+            (
+                "blocks.0.cross_v.weight",
+                vec![d_model, d_model],
+                vary(d_model * d_model, 0.01),
+            ),
+            ("blocks.0.cross_v.bias", vec![d_model], vec![0.0; d_model]),
+            (
+                "blocks.0.cross_o.weight",
+                vec![d_model, d_model],
+                vary(d_model * d_model, 0.01),
+            ),
+            ("blocks.0.cross_o.bias", vec![d_model], vec![0.0; d_model]),
+            ("blocks.0.ln_self.weight", vec![d_model], vec![1.0; d_model]),
+            ("blocks.0.ln_self.bias", vec![d_model], vec![0.0; d_model]),
+            (
+                "blocks.0.self_q.weight",
+                vec![d_model, d_model],
+                vary(d_model * d_model, 0.01),
+            ),
+            ("blocks.0.self_q.bias", vec![d_model], vec![0.0; d_model]),
+            (
+                "blocks.0.self_k.weight",
+                vec![d_model, d_model],
+                vary(d_model * d_model, 0.01),
+            ),
+            ("blocks.0.self_k.bias", vec![d_model], vec![0.0; d_model]),
+            (
+                "blocks.0.self_v.weight",
+                vec![d_model, d_model],
+                vary(d_model * d_model, 0.01),
+            ),
+            ("blocks.0.self_v.bias", vec![d_model], vec![0.0; d_model]),
+            (
+                "blocks.0.self_o.weight",
+                vec![d_model, d_model],
+                vary(d_model * d_model, 0.01),
+            ),
+            ("blocks.0.self_o.bias", vec![d_model], vec![0.0; d_model]),
+            ("blocks.0.ln_ff.weight", vec![d_model], vec![1.0; d_model]),
+            ("blocks.0.ln_ff.bias", vec![d_model], vec![0.0; d_model]),
+            (
+                "blocks.0.ff_up.weight",
+                vec![d_ff, d_model],
+                vary(d_ff * d_model, 0.01),
+            ),
+            ("blocks.0.ff_up.bias", vec![d_ff], vec![0.0; d_ff]),
+            (
+                "blocks.0.ff_down.weight",
+                vec![d_model, d_ff],
+                vary(d_model * d_ff, 0.01),
+            ),
+            ("blocks.0.ff_down.bias", vec![d_model], vec![0.0; d_model]),
+            ("parts_ln.weight", vec![d_model], vec![1.0; d_model]),
+            ("parts_ln.bias", vec![d_model], vec![0.0; d_model]),
+            (
+                "part_out_proj.weight",
+                vec![d_model, d_model],
+                vary(d_model * d_model, 0.01),
+            ),
+            ("part_out_proj.bias", vec![d_model], vec![0.0; d_model]),
+            (
+                "whole_proj.weight",
+                vec![d_model, d_model],
+                vary(d_model * d_model, 0.01),
+            ),
+            ("whole_proj.bias", vec![d_model], vec![0.0; d_model]),
+            (
+                "sig_head.weight",
+                vec![MAX_TYPED_SIGS, d_model],
+                vary(MAX_TYPED_SIGS * d_model, 0.02),
+            ),
+            (
+                "sig_head.bias",
+                vec![MAX_TYPED_SIGS],
+                vec![0.0; MAX_TYPED_SIGS],
+            ),
+        ];
+
+        let bytes = encode_test_safetensors(&meta, &tensors);
+        let resampler = LatentResampler::from_bytes(&bytes).expect("load resampler");
+        assert_eq!(resampler.d_in(), d_in);
+        assert_eq!(resampler.num_slots(), num_slots);
+        assert_eq!(resampler.max_seq_len(), max_seq_len);
+
+        let tok0 = vec![0.3f32; d_in];
+        let tok1 = (0..d_in).map(|i| (i as f32) * 0.05).collect::<Vec<_>>();
+        let out_a = resampler
+            .project_sequence(&[tok0.as_slice(), tok1.as_slice()])
+            .expect("project seq a");
+        let out_b = resampler
+            .project_sequence(&[tok0.as_slice(), tok1.as_slice()])
+            .expect("project seq b");
+        assert_eq!(out_a, out_b);
+        assert_eq!(out_a.z_whole.len(), d_model);
+        assert_eq!(out_a.parts.len(), num_slots);
+        assert!(out_a.z_whole.iter().all(|v| v.is_finite()));
+
+        // Reversing tokens must change output because pos_emb + attention are order-sensitive
+        let out_rev = resampler
+            .project_sequence(&[tok1.as_slice(), tok0.as_slice()])
+            .expect("project rev");
+        assert_ne!(out_a.z_whole, out_rev.z_whole);
     }
 }
