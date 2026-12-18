@@ -1,0 +1,137 @@
+{
+  "schema_version": 1,
+  "arch": "controlled_text_baselines_v7",
+  "backbone": "Qwen2.5-Coder-1.5B-Instruct-4bit",
+  "corpus_unique_prompts": 14983,
+  "lora_config": {
+    "layers": [
+      14,
+      28
+    ],
+    "rank": 16,
+    "alpha": 32,
+    "targets": [
+      "q_proj",
+      "k_proj",
+      "v_proj",
+      "o_proj"
+    ],
+    "steps": 800
+  },
+  "arms": {
+    "raw_15b_python": {
+      "turn1": {
+        "zero_shot_total": 40,
+        "zero_shot_valid_python": 40,
+        "zero_shot_solved": 24,
+        "zero_shot_rate": 0.6,
+        "zero_shot_median_ms": 50.5,
+        "mean_code_tokens_emitted": 15.82,
+        "order_sensitivity_total": 20,
+        "order_sensitivity_valid_python": 20,
+        "order_sensitivity_solved": 19,
+        "order_sensitivity_rate": 0.95,
+        "disambiguation_total": 10,
+        "disambiguation_solved": 10,
+        "disambiguation_rate": 1.0
+      },
+      "turn2_n4": {
+        "mode": "qwen25_python_2turn_n4",
+        "tasks": 40,
+        "turn1_solved": 24,
+        "turn2_solved": 24,
+        "turn2_rate": 0.6,
+        "mean_total_code_tokens": 25.23,
+        "median_ms": 66.26
+      }
+    },
+    "lora_python_controlled": {
+      "training": {
+        "steps": 800,
+        "train_examples": 9490,
+        "val_examples": 578,
+        "final_val_token_acc": 0.9943,
+        "train_seconds": 498.93
+      },
+      "plb_turn1_solved": 20,
+      "plb_turn1_rate": 0.5,
+      "plb_turn1_valid_python": 28,
+      "plb_turn1_median_ms": 328.97,
+      "plb_turn1_p95_ms": 546.09,
+      "plb_turn1_mean_tokens": 60.02,
+      "plb_turn2_n4_solved": 21,
+      "plb_turn2_n4_rate": 0.525,
+      "plb_turn2_median_ms": 521.46,
+      "plb_turn2_mean_total_tokens": 103.25,
+      "order_sensitivity_solved": 19,
+      "disambiguation_solved": 9,
+      "note_memory_i32_incompatible": 8
+    },
+    "lora_wasm_text_unconstrained": {
+      "training": {
+        "steps": 800,
+        "train_examples": 14692,
+        "val_examples": 750,
+        "final_val_token_acc": 0.972,
+        "train_seconds": 500.45
+      },
+      "plb_turn1_solved": 28,
+      "plb_turn1_rate": 0.7,
+      "plb_turn1_valid_wasm": 31,
+      "plb_turn1_valid_rate": 0.775,
+      "plb_turn1_median_ms": 192.39,
+      "plb_turn1_p95_ms": 530.59,
+      "plb_turn1_mean_tokens": 43.65,
+      "plb_turn2_n4_solved": 28,
+      "plb_turn2_n4_rate": 0.7,
+      "plb_turn2_median_ms": 197.33,
+      "plb_turn2_mean_total_tokens": 66.2,
+      "order_sensitivity_solved": 18,
+      "slice_valid": 12,
+      "slice_solved": 11,
+      "comp_valid": 15,
+      "comp_solved": 15
+    },
+    "lora_wasm_text_grammar_constrained": {
+      "training": {
+        "steps": 800,
+        "train_examples": 14692,
+        "val_examples": 750,
+        "final_val_token_acc": 0.972,
+        "train_seconds": 500.45
+      },
+      "plb_turn1_solved": 30,
+      "plb_turn1_rate": 0.75,
+      "plb_turn1_valid_wasm": 40,
+      "plb_turn1_valid_rate": 1.0,
+      "plb_turn1_median_ms": 146.21,
+      "plb_turn1_p95_ms": 521.41,
+      "plb_turn1_mean_tokens": 53.85,
+      "plb_turn2_n4_solved": 31,
+      "plb_turn2_n4_rate": 0.775,
+      "plb_turn2_median_ms": 150.38,
+      "plb_turn2_mean_total_tokens": 88.75,
+      "order_sensitivity_solved": 18,
+      "slice_valid": 16,
+      "slice_solved": 12,
+      "comp_valid": 20,
+      "comp_solved": 16
+    },
+    "direct_latent_decoder_v3_warm_live": {
+      "plb_turn1_fast_solved": 32,
+      "plb_turn1_fast_rate": 0.8,
+      "plb_turn1_valid_wasm": 40,
+      "plb_turn1_median_ms": 22.79,
+      "plb_turn1_p95_ms": 53.44,
+      "code_tokens_emitted": 0,
+      "order_sensitivity_solved": 14,
+      "slice_valid": 16,
+      "slice_solved": 4,
+      "comp_valid": 20,
+      "comp_solved": 9,
+      "reference_v600_in_llm_t2_pure_neural": 33,
+      "reference_v600_in_llm_t2_closed_loop": 38
+    }
+  },
+  "total_seconds": 1121.85
+}
