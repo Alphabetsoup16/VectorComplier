@@ -1871,3 +1871,96 @@ fn manifold_superopt_runs_nanolize_firewall_single_and_multi_export() {
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn manifold_synth_hidden_states_feedback_and_typed_link_builtin() {
+    let eng = vc_manifold::ManifoldEngine::new(vc_manifold::ManifoldConfig::default());
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|p| p.parent())
+        .expect("locate repo root")
+        .to_path_buf();
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(root.join("benchmarks/fixtures/latent_resampler_parity_v1.json"))
+            .expect("read resampler parity fixture"),
+    )
+    .expect("parse resampler parity fixture");
+    let hs0 = fixture["samples"][0]["hidden_states"].clone();
+
+    // 1. Multi-token `hidden_states` zero-shot synthesis via auto-discovered LatentResampler
+    let zs = eng
+        .execute(
+            "manifold_synth",
+            json!({
+                "hidden_states": hs0.clone(),
+                "param_types": ["i32"],
+                "result_type": "i32",
+                "effort": "fast"
+            }),
+        )
+        .expect("hidden_states zero-shot synth");
+    assert_eq!(zs.structured["ok"], true);
+    assert_eq!(zs.structured["link_strategy"], "latent_resampler");
+    assert!(zs.structured["wasm_bytes"].as_u64().unwrap_or(0) > 0);
+    let zs_run = eng
+        .execute(
+            "manifold_run",
+            json!({
+                "ir": zs.structured["module"],
+                "typed_args": [{"type": "i32", "value": 10}]
+            }),
+        )
+        .expect("run zero-shot resampler module");
+    assert_eq!(zs_run.structured["ok"], true);
+
+    // 2. Closed-loop latent feedback (`hidden_states` + `typed_cases` on a shifted target)
+    let fb = eng
+        .execute(
+            "manifold_synth",
+            json!({
+                "hidden_states": hs0,
+                "typed_cases": [
+                    {"args": [{"type": "i32", "value": 0}], "expect": {"type": "i32", "value": 3}},
+                    {"args": [{"type": "i32", "value": 5}], "expect": {"type": "i32", "value": 8}},
+                    {"args": [{"type": "i32", "value": -4}], "expect": {"type": "i32", "value": -1}}
+                ],
+                "param_types": ["i32"],
+                "result_type": "i32",
+                "effort": "balanced"
+            }),
+        )
+        .expect("closed-loop latent feedback synth");
+    assert_eq!(fb.structured["ok"], true);
+    assert_eq!(fb.structured["solved_cases"], true);
+    let fb_run = eng
+        .execute(
+            "manifold_run",
+            json!({
+                "ir": fb.structured["module"],
+                "typed_args": [{"type": "i32", "value": 100}]
+            }),
+        )
+        .expect("run closed-loop feedback module");
+    assert_eq!(fb_run.structured["result_scalar"]["value"], 103);
+
+    // 3. Typed `link_builtin: true` (`std.math::gcd`)
+    let linked = eng
+        .execute(
+            "manifold_synth",
+            json!({
+                "typed_cases": [
+                    {"args": [{"type": "i32", "value": 48}, {"type": "i32", "value": 18}], "expect": {"type": "i32", "value": 6}},
+                    {"args": [{"type": "i32", "value": 35}, {"type": "i32", "value": 14}], "expect": {"type": "i32", "value": 7}},
+                    {"args": [{"type": "i32", "value": 27}, {"type": "i32", "value": 0}], "expect": {"type": "i32", "value": 27}}
+                ],
+                "param_types": ["i32", "i32"],
+                "result_type": "i32",
+                "link_builtin": true,
+                "effort": "balanced"
+            }),
+        )
+        .expect("typed link_builtin gcd");
+    assert_eq!(linked.structured["ok"], true);
+    assert_eq!(linked.structured["solved_cases"], true);
+    assert!(linked.structured["wasm_bytes"].as_u64().unwrap_or(0) > 0);
+}

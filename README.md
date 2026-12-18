@@ -40,16 +40,17 @@ VectorCompiler (`manifold` + `vectorc` + `vectorcompiler` Python SDK) separates 
 
 ---
 
-## Headline Verified Benchmarks (`v2.1.0`)
+## Headline Verified Benchmarks (`v2.2.0`)
 
 | Benchmark | Result | Details | Report |
 |---|---:|---|---|
 | **Typed Wasm Synthesis (`TypedBench_v2`, 80 tasks)** | **74 / 80 (92.5%)** | **66 / 80 (82.5%) hidden pass**, `21/23` Rust kernels, `overfit: 8`, `383.48 ms` mean | [`typed_bench_v2_v190.json`](benchmarks/results/typed_bench_v2_v190.json) |
 | **Typed Wasm Synthesis (`TypedBench_v1`, 60 tasks)** | **50 / 60 (83.3%)** | `34/60` (`56.7%`) hidden pass, **`16/16` Rust kernels** | [`typed_bench_v1_v190.json`](benchmarks/results/typed_bench_v1_v190.json) |
+| **Closed-Loop Latent Channel (`PromptLatentBench_v1`)** | **29/40 (+2 I/O) · 35/40 (+4 I/O)** | **`87.5%` held-out with 4 cases (`0` code tokens)**; `+27.5 pp` vs 2-case I/O alone (`18/40`) | [`latent_feedback_v1_results.json`](benchmarks/results/latent_feedback_v1_results.json) |
+| **Co-Trained Multi-Token Latent Zero-Shot (`PromptLatentBench_v1`)** | **11 / 40 (27.5%)** | `+57%` vs frozen `H_12` (`7/40`), `40/40` valid Wasm, `8/10` disambig, **`0` code tokens / `57.72 ms`** | [`latent_channel_v1_results.json`](benchmarks/results/latent_channel_v1_results.json) |
 | **Buggy IR Repair (`RepairBench_v1`, 20 tasks)** | **20 / 20 (100.0%)** | `20/20` hidden pass, **`20/20` Z3-proven**, `9.43 ms` median | [`repair_bench_v1_v190.json`](benchmarks/results/repair_bench_v1_v190.json) |
 | **Real Offline Rust Crate Certification (`OSS_Crates_v2`)** | **29 / 29 (100.0%)** | `sha2::compress256` (`7,110` instrs), `libm`, `adler2`, `base64`, `crc32fast`, `subtle`, etc. (`29/29` Z3 + `DSSEv1`) | [`oss_crates_v2_results.json`](benchmarks/results/oss_crates_v2_results.json) |
 | **Live Agent Benchmark (`AgentBench v6`, Qwen4-35B + Manifold)** | **10 / 10 (100.0%)** | `9/10` formally Z3-proven vs raw Qwen4 `5/10` (`0` Z3) | [`agent_bench_v6_results.json`](benchmarks/results/agent_bench_v6_results.json) |
-| **Co-Trained Multi-Token Latent Channel (`PromptLatentBench_v1`)** | **11 / 40 (27.5%)** | `+57%` vs frozen `H_12` (`7/40`), `40/40` valid Wasm, `8/10` disambig, **`0` code tokens / `57.72 ms`** (vs raw Qwen text `20/40` / `41.3` tokens / `87.71 ms`) | [`latent_channel_v1_results.json`](benchmarks/results/latent_channel_v1_results.json) |
 | **Mean-Pooled LLM Adapter (`PromptLatentBench_v1`)** | **12 / 40 (30.0%)** | `9/40` exact IR, `40/40` valid Wasm, `8/10` disambig, `Qwen2.5-Coder` `layer_12_mean` (`1.36 MB`) | [`llm_contextual_adapter_v1_results.json`](benchmarks/results/llm_contextual_adapter_v1_results.json) |
 | **Release Engine Throughput** | **5,506.9 compiles/s** | `88,110.8` Wasmtime invokes/s, `38,977.5` mask queries/s, `0.24 ms` median MCP `run` | [`crates/vc-verify`](crates/vc-verify) |
 
@@ -109,6 +110,6 @@ with ManifoldClient() as mc:
 
 - [**Vision & Mission**](docs/VISION.md) · [**`manifold` CLI & MCP Guide**](docs/MANIFOLD_MCP.md) · [**Latent Dynamic Linking**](docs/LATENT_DYNAMIC_LINKING.md) · [**Architecture**](docs/ARCHITECTURE.md)
 - [**Program IR v2 & Masking**](docs/PROGRAM_IR.md) · [**MLX & Latent Search**](docs/MLX_AND_LATENT_SEARCH.md) · [**Security & Sandboxing**](docs/SECURITY.md) · [**Development & CI**](docs/DEVELOPMENT.md)
-- [**Research Bibliography**](docs/REFERENCES.md) · [**Full Changelog (`v0.1.0`–`v2.1.0`)**](CHANGELOG.md)
+- [**Research Bibliography**](docs/REFERENCES.md) · [**Full Changelog (`v0.1.0`–`v2.2.0`)**](CHANGELOG.md)
 
 Licensed under the [Apache License, Version 2.0](LICENSE) ([`NOTICE`](NOTICE)).

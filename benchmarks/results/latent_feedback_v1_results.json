@@ -1,0 +1,81 @@
+{
+  "schema_version": 1,
+  "suite": "PromptLatentBench_v1",
+  "resampler": "models/latent_resampler_v1.safetensors",
+  "results": [
+    {
+      "mode": "zero_shot_hidden_states",
+      "tasks": 40,
+      "public_cases": 0,
+      "heldout_cases": 6,
+      "valid_wasm": 40,
+      "solved_public": null,
+      "solved_heldout": 11,
+      "heldout_rate": 0.275,
+      "median_ms": 55.71,
+      "mean_ms": 66.64,
+      "code_tokens_emitted": 0,
+      "strategies": {
+        "latent_resampler": 40
+      }
+    },
+    {
+      "mode": "closed_loop_hidden_states_plus_2cases",
+      "tasks": 40,
+      "public_cases": 2,
+      "heldout_cases": 4,
+      "valid_wasm": 37,
+      "solved_public": 37,
+      "solved_heldout": 29,
+      "heldout_rate": 0.725,
+      "median_ms": 920.87,
+      "mean_ms": 1037.62,
+      "code_tokens_emitted": 0,
+      "strategies": {
+        "latent_feedback": 27,
+        "latent_zero_shot": 5,
+        "nl_hybrid_fusion": 3,
+        "typed_root_lts": 1,
+        "typed_repair": 1
+      }
+    },
+    {
+      "mode": "closed_loop_hidden_states_plus_4cases",
+      "tasks": 40,
+      "public_cases": 4,
+      "heldout_cases": 2,
+      "valid_wasm": 35,
+      "solved_public": 35,
+      "solved_heldout": 35,
+      "heldout_rate": 0.875,
+      "median_ms": 1007.87,
+      "mean_ms": 1162.84,
+      "code_tokens_emitted": 0,
+      "strategies": {
+        "latent_feedback": 29,
+        "latent_zero_shot": 5,
+        "typed_repair": 1
+      }
+    },
+    {
+      "mode": "io_only_2cases_control",
+      "tasks": 40,
+      "public_cases": 2,
+      "heldout_cases": 4,
+      "valid_wasm": 36,
+      "solved_public": 36,
+      "solved_heldout": 18,
+      "heldout_rate": 0.45,
+      "median_ms": 154.65,
+      "mean_ms": 426.56,
+      "code_tokens_emitted": 0,
+      "strategies": {
+        "typed_wasm": 18,
+        "typed_tier0": 8,
+        "typed_oe_bu": 5,
+        "typed_repair": 3,
+        "typed_root_lts": 2
+      }
+    }
+  ]
+}

@@ -2,6 +2,21 @@
 
 All notable changes to VectorCompiler (`manifold` + `vectorc` + `vectorcompiler` Python SDK) are documented in this file.
 
+## [2.2.0] - 2026-12-18
+
+### Added & Verified
+- **Closed-Loop Latent Execution Feedback (`crates/vc-manifold/src/ops/synth.rs`, `mlx/eval_latent_feedback.py`):**
+  - When a zero-shot candidate decoded from `hidden_states` / `hidden_state` / `prompt` fails any constraint, `op_synth_typed` now executes the failing module in Wasmtime to encode its observed behavior `z_obs`, computes residual-extrapolated corrective latent `z_corr = z_spec + 0.5 * (z_spec - z_obs)`, invokes `intact_jump_v1` toward `z_spec`, forms 8-slot split parts (`[nlp.parts[..4], spec_parts[..4]]`), and logs `"latent_zero_shot"` vs `"latent_feedback"` telemetry while preserving `"nl_hybrid_fusion"` compatibility for prompt priors.
+  - **`PromptLatentBench_v1` Held-Out Generalization ([`latent_feedback_v1_results.json`](benchmarks/results/latent_feedback_v1_results.json), `40` tasks, `0` code tokens):**
+    - `0-shot hidden_states` (`0` cases): **`11 / 40` (`27.5%`)**, `55.7 ms` median (`40/40` valid Wasm).
+    - `I/O-only control` (`2` cases, no latent prior): `18 / 40` (`45.0%`), `154.7 ms` median.
+    - **`Closed-loop hidden_states + 2 cases`**: **`29 / 40` (`72.5%`)** held-out pass (**`+45.0 pp`** over 0-shot, **`+27.5 pp`** over 2-case I/O alone).
+    - **`Closed-loop hidden_states + 4 cases`**: **`35 / 40` (`87.5%`)** held-out pass (`latent_feedback: 29`, `latent_zero_shot: 5`, `typed_repair: 1`).
+- **Typed Library Linking (`crates/vc-manifold/src/ops/synth.rs`, `crates/vc-manifold/tests/sync_and_mcp.rs`):**
+  - Added `link_builtin` / `link_table` (`vc_link::synthesize_linked`) support inside `op_synth_typed` and upgraded `verify_typed_wasm_cases` + SMT equivalence checks with least-privilege `HostRegistry` import verification (tested `std.math::gcd` in `manifold_synth_hidden_states_feedback_and_typed_link_builtin`).
+- **Merged `typed_corpus_v5 + v9` Distillation Ablation ([`typed_v220_ablation.json`](benchmarks/results/typed_v220_ablation.json)):**
+  - Generated `102,445` new typed programs (`typed_corpus_v9`) and trained 14-epoch warm-started SFT + 600-prompt RLVR (`148,558` deduplicated rows, `sft_val=0.7009`, `rlvr_verified=253/600`). Lifted `TypedBench_v1` `50/60 → 53/60` (`88.3%`, hidden `34/60 → 37/60`), while `TypedBench_v2` scored `73/80` (`91.2%`) / `63.7%` neural-only below the `74/80` / `71.25%` gate; retained `v1.6.0` checkpoints cleanly under the strict non-regression policy.
+
 ## [2.1.0] - 2026-12-18
 
 ### Added
