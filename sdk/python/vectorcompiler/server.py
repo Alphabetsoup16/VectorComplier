@@ -13,6 +13,12 @@ from typing import Any
 
 from .client import ManifoldError, ensure_model_asset
 from .mlx_runtime import LocalLatentRuntime, MlxQwenResidualBackend, configure_mlx_metal_env
+from .router import (
+    UpstreamForwarder,
+    build_verdict_assumptions,
+    classify_request,
+    extract_last_user_prompt,
+)
 
 MODEL_ID = "vectorcompiler/local-latent"
 
@@ -89,31 +95,16 @@ def resolve_server_assets(
     return resolved
 
 
-def _extract_last_user_prompt(messages: Any) -> str:
-    if not isinstance(messages, list):
-        raise ValueError("`messages` must be a non-empty list")
-    for msg in reversed(messages):
-        if isinstance(msg, dict) and msg.get("role") == "user":
-            content = msg.get("content")
-            if isinstance(content, str) and content.strip():
-                return content.strip()
-            if isinstance(content, list):
-                parts = [
-                    str(item.get("text", ""))
-                    for item in content
-                    if isinstance(item, dict) and item.get("type") in ("text", "input_text")
-                ]
-                joined = "\n".join(p for p in parts if p.strip()).strip()
-                if joined:
-                    return joined
-    raise ValueError("`messages` must contain a user message with non-empty text")
+_extract_last_user_prompt = extract_last_user_prompt
 
 
 def _render_compile_text(res: dict[str, Any]) -> str:
+    sha = str(res.get("ir_sha256") or "")[:16]
+    wasm_b = res.get("wasm_bytes") or 0
+    strat = res.get("link_strategy") or "none"
     return (
-        f"// VectorCompiler Direct Latent Wasm ({res['wasm_bytes']}B, "
-        f"sha256={res['ir_sha256'][:16]}, link={res['link_strategy']}, code_tokens=0)\n"
-        + (res.get("decompile") or "")
+        f"// VectorCompiler Direct Latent Wasm ({wasm_b}B, "
+        f"sha256={sha}, link={strat}, code_tokens=0)\n" + (res.get("decompile") or "")
     )
 
 
@@ -121,23 +112,67 @@ def create_latent_http_server(
     runtime: LocalLatentRuntime,
     host: str = "127.0.0.1",
     port: int = 8787,
+    *,
+    route_mode: str = "latent_only",
+    upstream_url: str | None = None,
+    upstream_api_key: str | None = None,
+    upstream_model: str | None = None,
 ) -> ThreadingHTTPServer:
     """Create a thread-safe OpenAI & Anthropic-compatible HTTP server backed by `LocalLatentRuntime`."""
+    norm_mode = route_mode.strip().lower()
+    if norm_mode not in ("latent_only", "hybrid", "auto"):
+        raise ValueError(
+            f"Unsupported route_mode {route_mode!r}; expected latent_only, hybrid, auto"
+        )
+    effective_mode = (
+        "hybrid"
+        if (norm_mode == "auto" and upstream_url)
+        else ("latent_only" if norm_mode == "auto" else norm_mode)
+    )
+    forwarder = (
+        UpstreamForwarder(
+            upstream_url,
+            api_key=upstream_api_key,
+            model_override=upstream_model,
+        )
+        if upstream_url
+        else None
+    )
     lock = threading.Lock()
+    counts_lock = threading.Lock()
+    route_counts: dict[str, int] = {"latent": 0, "upstream": 0, "upstream_fallback": 0}
+
+    def _bump_route(key: str) -> None:
+        with counts_lock:
+            route_counts[key] = route_counts.get(key, 0) + 1
 
     class _Handler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: object) -> None:
             del format, args
 
-        def _send_json(self, status: HTTPStatus, payload: dict[str, Any]) -> None:
+        def _send_json(
+            self,
+            status: HTTPStatus | int,
+            payload: dict[str, Any],
+            *,
+            extra_headers: dict[str, str] | None = None,
+        ) -> None:
             body = (json.dumps(payload) + "\n").encode("utf-8")
             self.send_response(int(status))
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
+            if extra_headers:
+                for hk, hv in extra_headers.items():
+                    self.send_header(hk, hv)
             self.end_headers()
             self.wfile.write(body)
 
-        def _send_sse_events(self, events: list[tuple[str, dict[str, Any]]]) -> None:
+        def _send_sse_events(
+            self,
+            events: list[tuple[str, dict[str, Any]]],
+            *,
+            extra_headers: dict[str, str] | None = None,
+        ) -> None:
             chunks = [
                 f"event: {event_name}\ndata: {json.dumps(payload)}\n\n".encode()
                 for event_name, payload in events
@@ -147,21 +182,66 @@ def create_latent_http_server(
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
             self.send_header("Cache-Control", "no-cache")
             self.send_header("Content-Length", str(len(body)))
+            if extra_headers:
+                for hk, hv in extra_headers.items():
+                    self.send_header(hk, hv)
             self.end_headers()
             self.wfile.write(body)
             self.wfile.flush()
 
-        def _read_json_body(self) -> dict[str, Any]:
+        def _read_json_body(self) -> tuple[dict[str, Any], bytes]:
             raw_len = self.headers.get("Content-Length")
             if raw_len is None:
                 raise ValueError("missing Content-Length header")
             length = int(raw_len)
             if length <= 0 or length > 8 * 1024 * 1024:
                 raise ValueError("invalid Content-Length")
-            parsed = json.loads(self.rfile.read(length).decode("utf-8"))
+            raw_body = self.rfile.read(length)
+            parsed = json.loads(raw_body.decode("utf-8"))
             if not isinstance(parsed, dict):
                 raise ValueError("JSON request body must be an object")
-            return parsed
+            return parsed, raw_body
+
+        def _forward_upstream(self, raw_body: bytes, route_label: str) -> None:
+            if forwarder is None:
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {
+                        "ok": False,
+                        "error": "upstream route requested but --upstream-url is not set",
+                    },
+                    extra_headers={"X-VectorCompiler-Route": route_label},
+                )
+                return
+
+            def _on_resp(status: int, ctype: str, stream: Any) -> None:
+                is_sse = "text/event-stream" in ctype.lower()
+                if is_sse:
+                    self.send_response(status)
+                    self.send_header("Content-Type", ctype)
+                    self.send_header("Cache-Control", "no-cache")
+                    self.send_header("X-VectorCompiler-Route", route_label)
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    self.close_connection = True
+                    while True:
+                        chunk = stream.read(4096)
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                        self.wfile.flush()
+                else:
+                    data = stream.read()
+                    self.send_response(status)
+                    self.send_header("Content-Type", ctype)
+                    self.send_header("Content-Length", str(len(data)))
+                    self.send_header("X-VectorCompiler-Route", route_label)
+                    self.end_headers()
+                    self.wfile.write(data)
+
+            _bump_route(route_label)
+            incoming = dict(self.headers.items())
+            forwarder.forward_stream(self.path, raw_body, incoming, _on_resp)
 
         def _compile_message_request(self, req: dict[str, Any]) -> tuple[dict[str, Any], str]:
             prompt = _extract_last_user_prompt(req.get("messages"))
@@ -182,17 +262,27 @@ def create_latent_http_server(
                     verify_component=bool(req.get("verify_component", False)),
                     slice_params=req.get("slice_params"),
                 )
+            res["verdict_assumptions"] = build_verdict_assumptions(
+                res,
+                typed_cases=req.get("typed_cases"),
+                imports=req.get("imports"),
+            )
             return res, _render_compile_text(res)
 
         def do_GET(self) -> None:
             path = self.path.split("?", 1)[0]
             if path == "/health":
+                with counts_lock:
+                    counts_copy = dict(route_counts)
                 self._send_json(
                     HTTPStatus.OK,
                     {
                         "ok": True,
                         "runtime": "vectorcompiler-local-latent",
                         "model": MODEL_ID,
+                        "route_mode": effective_mode,
+                        "upstream_configured": forwarder is not None,
+                        "route_counts": counts_copy,
                     },
                 )
             elif path == "/v1/models":
@@ -215,7 +305,7 @@ def create_latent_http_server(
         def do_POST(self) -> None:
             path = self.path.split("?", 1)[0]
             try:
-                req = self._read_json_body()
+                req, raw_body = self._read_json_body()
             except Exception as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
                 return
@@ -244,52 +334,84 @@ def create_latent_http_server(
                             verify_component=bool(req.get("verify_component", False)),
                             slice_params=req.get("slice_params"),
                         )
-                    self._send_json(HTTPStatus.OK, res)
+                    res["verdict_assumptions"] = build_verdict_assumptions(
+                        res,
+                        typed_cases=req.get("typed_cases"),
+                        imports=req.get("imports"),
+                    )
+                    _bump_route("latent")
+                    self._send_json(
+                        HTTPStatus.OK, res, extra_headers={"X-VectorCompiler-Route": "latent"}
+                    )
                 except (ManifoldError, ValueError) as exc:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
                 return
 
-            if path == "/v1/chat/completions":
-                try:
-                    res, rendered = self._compile_message_request(req)
-                except (ManifoldError, ValueError) as exc:
-                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+            if path in ("/v1/chat/completions", "/v1/messages"):
+                is_anthropic = path == "/v1/messages"
+                decision = classify_request(
+                    req, route_mode=effective_mode, headers=dict(self.headers.items())
+                )
+                if decision.target == "upstream":
+                    self._forward_upstream(raw_body, "upstream")
                     return
 
-                self._send_json(
-                    HTTPStatus.OK,
-                    {
-                        "id": f"chatcmpl-vc-{int(time.time() * 1000)}",
-                        "object": "chat.completion",
-                        "created": int(time.time()),
-                        "model": str(req.get("model") or MODEL_ID),
-                        "choices": [
-                            {
-                                "index": 0,
-                                "message": {"role": "assistant", "content": rendered},
-                                "finish_reason": "stop",
-                            }
-                        ],
-                        "usage": {
-                            "prompt_tokens": 0,
-                            "completion_tokens": 0,
-                            "total_tokens": 0,
-                        },
-                        "vectorcompiler": res,
-                    },
-                )
-                return
-
-            if path == "/v1/messages":
                 try:
                     res, rendered = self._compile_message_request(req)
                 except (ManifoldError, ValueError) as exc:
+                    if effective_mode == "hybrid" and forwarder is not None:
+                        self._forward_upstream(raw_body, "upstream_fallback")
+                        return
+                    if is_anthropic:
+                        self._send_json(
+                            HTTPStatus.BAD_REQUEST,
+                            {
+                                "type": "error",
+                                "error": {"type": "invalid_request_error", "message": str(exc)},
+                            },
+                            extra_headers={"X-VectorCompiler-Route": "latent"},
+                        )
+                    else:
+                        self._send_json(
+                            HTTPStatus.BAD_REQUEST,
+                            {"ok": False, "error": str(exc)},
+                            extra_headers={"X-VectorCompiler-Route": "latent"},
+                        )
+                    return
+
+                failed_contract = (not res.get("ok")) or (
+                    bool(req.get("typed_cases")) and not bool(res.get("solved_cases"))
+                )
+                if failed_contract and effective_mode == "hybrid" and forwarder is not None:
+                    self._forward_upstream(raw_body, "upstream_fallback")
+                    return
+
+                _bump_route("latent")
+                assumptions = res["verdict_assumptions"]
+                if not is_anthropic:
                     self._send_json(
-                        HTTPStatus.BAD_REQUEST,
+                        HTTPStatus.OK,
                         {
-                            "type": "error",
-                            "error": {"type": "invalid_request_error", "message": str(exc)},
+                            "id": f"chatcmpl-vc-{int(time.time() * 1000)}",
+                            "object": "chat.completion",
+                            "created": int(time.time()),
+                            "model": str(req.get("model") or MODEL_ID),
+                            "choices": [
+                                {
+                                    "index": 0,
+                                    "message": {"role": "assistant", "content": rendered},
+                                    "finish_reason": "stop",
+                                }
+                            ],
+                            "usage": {
+                                "prompt_tokens": 0,
+                                "completion_tokens": 0,
+                                "total_tokens": 0,
+                            },
+                            "vectorcompiler": res,
+                            "verdict_assumptions": assumptions,
                         },
+                        extra_headers={"X-VectorCompiler-Route": "latent"},
                     )
                     return
 
@@ -340,7 +462,8 @@ def create_latent_http_server(
                                 },
                             ),
                             ("message_stop", {"type": "message_stop"}),
-                        ]
+                        ],
+                        extra_headers={"X-VectorCompiler-Route": "latent"},
                     )
                     return
 
@@ -356,7 +479,9 @@ def create_latent_http_server(
                         "stop_sequence": None,
                         "usage": {"input_tokens": 0, "output_tokens": 0},
                         "vectorcompiler": res,
+                        "verdict_assumptions": assumptions,
                     },
+                    extra_headers={"X-VectorCompiler-Route": "latent"},
                 )
                 return
 
@@ -399,6 +524,27 @@ def main() -> None:
     parser.add_argument(
         "--auto-download", action="store_true", help="Auto-fetch release model assets"
     )
+    parser.add_argument(
+        "--route-mode",
+        choices=("latent_only", "hybrid", "auto"),
+        default="auto",
+        help="Routing strategy (`auto` enables `hybrid` when `--upstream-url` is provided)",
+    )
+    parser.add_argument(
+        "--upstream-url",
+        default=None,
+        help="Upstream OpenAI/Anthropic base URL for hybrid chat/tool_use pass-through",
+    )
+    parser.add_argument(
+        "--upstream-api-key",
+        default=None,
+        help="Optional API key for `--upstream-url`",
+    )
+    parser.add_argument(
+        "--upstream-model",
+        default=None,
+        help="Optional model override when forwarding to `--upstream-url`",
+    )
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8787)
     parser.add_argument(
@@ -434,7 +580,15 @@ def main() -> None:
     ) as runtime:
         if not args.no_warmup:
             runtime.warmup()
-        srv = create_latent_http_server(runtime, host=args.host, port=args.port)
+        srv = create_latent_http_server(
+            runtime,
+            host=args.host,
+            port=args.port,
+            route_mode=args.route_mode,
+            upstream_url=args.upstream_url,
+            upstream_api_key=args.upstream_api_key,
+            upstream_model=args.upstream_model,
+        )
         print(f"VectorCompiler local latent server listening on http://{args.host}:{args.port}")
         try:
             srv.serve_forever()

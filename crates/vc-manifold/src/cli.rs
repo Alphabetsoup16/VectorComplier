@@ -460,6 +460,18 @@ pub enum ManifoldCommand {
         /// Auto-fetch missing release model checkpoints when serving via `--model-dir`.
         #[arg(long = "auto-download")]
         auto_download: bool,
+        /// Server routing strategy (`auto`, `latent_only`, `hybrid`).
+        #[arg(long = "route-mode", default_value = "auto")]
+        route_mode: String,
+        /// Upstream OpenAI/Anthropic base URL when serving in hybrid mode.
+        #[arg(long = "upstream-url")]
+        upstream_url: Option<String>,
+        /// Optional upstream API key forwarded when serving in hybrid mode.
+        #[arg(long = "upstream-api-key")]
+        upstream_api_key: Option<String>,
+        /// Optional upstream model override when forwarding.
+        #[arg(long = "upstream-model")]
+        upstream_model: Option<String>,
         /// Print resolved environment exports and command without executing.
         #[arg(long = "dry-run")]
         dry_run: bool,
@@ -571,6 +583,10 @@ fn run_launch_command(
     host: &str,
     port: u16,
     auto_download: bool,
+    route_mode: &str,
+    upstream_url: Option<&str>,
+    upstream_api_key: Option<&str>,
+    upstream_model: Option<&str>,
     dry_run: bool,
     agent_args: &[String],
     json_out: bool,
@@ -622,7 +638,18 @@ fn run_launch_command(
             host,
             "--port",
             &port.to_string(),
+            "--route-mode",
+            route_mode,
         ]);
+        if let Some(up) = upstream_url {
+            cmd.args(["--upstream-url", up]);
+        }
+        if let Some(key) = upstream_api_key {
+            cmd.args(["--upstream-api-key", key]);
+        }
+        if let Some(um) = upstream_model {
+            cmd.args(["--upstream-model", um]);
+        }
         if auto_download {
             cmd.arg("--auto-download");
         }
@@ -681,6 +708,10 @@ pub fn run_cli_with(cli: ManifoldCli) -> Result<()> {
             host,
             port,
             auto_download,
+            route_mode,
+            upstream_url,
+            upstream_api_key,
+            upstream_model,
             dry_run,
             agent_args,
         } => {
@@ -691,6 +722,10 @@ pub fn run_cli_with(cli: ManifoldCli) -> Result<()> {
                 &host,
                 port,
                 auto_download,
+                &route_mode,
+                upstream_url.as_deref(),
+                upstream_api_key.as_deref(),
+                upstream_model.as_deref(),
                 dry_run,
                 &agent_args,
                 cli.json,
@@ -1270,6 +1305,47 @@ mod tests {
                 assert_eq!(url.as_deref(), Some("http://127.0.0.1:8787"));
                 assert!(dry_run);
                 assert_eq!(agent_args, vec!["-p", "test"]);
+            }
+            _ => panic!("expected Launch variant"),
+        }
+        assert_eq!(tool_catalog().len(), 7);
+    }
+
+    #[test]
+    fn launch_cli_parses_hybrid_upstream_options_with_frozen_catalog() {
+        let cli = ManifoldCli::try_parse_from([
+            "manifold",
+            "launch",
+            "claude",
+            "--model-dir",
+            "qwen7b",
+            "--route-mode",
+            "hybrid",
+            "--upstream-url",
+            "http://127.0.0.1:9999",
+            "--upstream-model",
+            "claude-sonnet",
+            "--",
+            "-p",
+            "review",
+        ])
+        .expect("parse hybrid manifold launch");
+        match cli.command {
+            ManifoldCommand::Launch {
+                agent,
+                model_dir,
+                route_mode,
+                upstream_url,
+                upstream_model,
+                agent_args,
+                ..
+            } => {
+                assert_eq!(agent, LaunchAgentArg::Claude);
+                assert_eq!(model_dir.as_deref(), Some(Path::new("qwen7b")));
+                assert_eq!(route_mode, "hybrid");
+                assert_eq!(upstream_url.as_deref(), Some("http://127.0.0.1:9999"));
+                assert_eq!(upstream_model.as_deref(), Some("claude-sonnet"));
+                assert_eq!(agent_args, vec!["-p", "review"]);
             }
             _ => panic!("expected Launch variant"),
         }

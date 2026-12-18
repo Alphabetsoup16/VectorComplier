@@ -20,6 +20,12 @@ from .mlx_runtime import (
     configure_mlx_metal_env,
     load_safetensors_selective,
 )
+from .router import (
+    RouteDecision,
+    UpstreamForwarder,
+    build_verdict_assumptions,
+    classify_request,
+)
 from .server import create_latent_http_server, detect_model_profile, resolve_server_assets
 
 __all__ = [
@@ -32,8 +38,12 @@ __all__ = [
     "MaskOracle",
     "MlxQwenResidualBackend",
     "ResidualExtractor",
+    "RouteDecision",
+    "UpstreamForwarder",
     "apply_mask_to_logits",
     "build_agent_launch_env",
+    "build_verdict_assumptions",
+    "classify_request",
     "configure_mlx_metal_env",
     "create_latent_http_server",
     "detect_model_profile",

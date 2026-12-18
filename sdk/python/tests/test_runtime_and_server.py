@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import http.server
 import io
 import json
 import sys
@@ -21,6 +22,8 @@ from vectorcompiler import (
     LocalLatentRuntime,
     MlxQwenResidualBackend,
     build_agent_launch_env,
+    build_verdict_assumptions,
+    classify_request,
     create_latent_http_server,
     detect_model_profile,
     load_safetensors_selective,
@@ -695,6 +698,301 @@ class RuntimeAndServerTest(unittest.TestCase):
                     self.assertEqual(fb_backend.projected, [0.25])
                 finally:
                     rt._latent.synth = orig_synth  # type: ignore[method-assign]
+
+    def test_hybrid_router_verdict_assumptions_and_upstream_proxy(self) -> None:
+        # 1. Pure classifier & Rattle-style verdict_assumptions unit checks
+        self.assertEqual(
+            classify_request(
+                {"messages": [{"role": "user", "content": "Return i32 xor of a and b"}]},
+                route_mode="hybrid",
+            ).target,
+            "latent",
+        )
+        self.assertEqual(
+            classify_request(
+                {
+                    "messages": [
+                        {"role": "user", "content": "Review git diff in crates/vc-ir/src/lib.rs"}
+                    ]
+                },
+                route_mode="hybrid",
+            ).target,
+            "upstream",
+        )
+        self.assertEqual(
+            classify_request(
+                {
+                    "tools": [{"name": "bash", "input_schema": {"type": "object"}}],
+                    "messages": [{"role": "user", "content": "Return i32 a + b"}],
+                },
+                route_mode="hybrid",
+            ).target,
+            "upstream",
+        )
+        self.assertEqual(
+            classify_request(
+                {"messages": [{"role": "user", "content": "Return i32 a + b"}]},
+                route_mode="hybrid",
+                headers={"X-VectorCompiler-Route": "upstream"},
+            ).target,
+            "upstream",
+        )
+
+        va = build_verdict_assumptions(
+            {
+                "ok": True,
+                "wasm_bytes": 42,
+                "formal_equivalent": None,
+                "solved_cases": True,
+                "cases_passed": 3,
+                "cases_total": 3,
+                "module": {"imports": [{"module": "env", "name": "log_i32"}]},
+            },
+            typed_cases=[{"args": [], "expect": {"type": "i32", "value": 0}}],
+        )
+        self.assertEqual(va["tier"], "verified_cases_bounded")
+        self.assertEqual(va["host_import_axioms"], ["env.log_i32"])
+        self.assertTrue(va["anti_gaming"])
+        self.assertTrue(va["resource_bounds"]["fuel_bounded"])
+
+        # 2. End-to-end hybrid HTTP/SSE server + fail-closed upstream fallback
+        upstream_hits: list[dict[str, Any]] = []
+
+        class _MockUpstream(http.server.BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: object) -> None:
+                del format, args
+
+            def do_POST(self) -> None:
+                raw_len = int(self.headers.get("Content-Length") or "0")
+                raw = self.rfile.read(raw_len)
+                body = json.loads(raw.decode("utf-8"))
+                upstream_hits.append(
+                    {
+                        "path": self.path,
+                        "auth": self.headers.get("Authorization"),
+                        "x_api_key": self.headers.get("x-api-key"),
+                        "body": body,
+                    }
+                )
+                if self.path.startswith("/v1/messages") and body.get("stream"):
+                    sse = (
+                        b'event: message_start\ndata: {"type":"message_start","message":{"id":"up_1"}}\n\n'
+                        b'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"upstream sse ok"}}\n\n'
+                        b'event: message_stop\ndata: {"type":"message_stop"}\n\n'
+                    )
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                    self.send_header("Content-Length", str(len(sse)))
+                    self.end_headers()
+                    self.wfile.write(sse)
+                    self.wfile.flush()
+                    return
+                if self.path.startswith("/v1/messages"):
+                    payload = {
+                        "id": "up_msg",
+                        "type": "message",
+                        "role": "assistant",
+                        "content": [{"type": "text", "text": "upstream anthropic"}],
+                    }
+                else:
+                    payload = {
+                        "id": "up_chat",
+                        "object": "chat.completion",
+                        "choices": [
+                            {
+                                "index": 0,
+                                "message": {"role": "assistant", "content": "upstream openai"},
+                                "finish_reason": "stop",
+                            }
+                        ],
+                    }
+                encoded = json.dumps(payload).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(encoded)))
+                self.end_headers()
+                self.wfile.write(encoded)
+
+        up_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _MockUpstream)
+        up_port = up_srv.server_address[1]
+        up_thr = threading.Thread(target=up_srv.serve_forever, daemon=True)
+        up_thr.start()
+
+        try:
+            with tempfile.TemporaryDirectory() as tmpd:
+                dec_path = Path(tmpd) / "synth_direct.safetensors"
+                _write_synthetic_direct_decoder(dec_path, d_in=64)
+                hs = [[0.5] * 64, [-0.25] * 64, [0.1] * 64]
+                backend = _FakeBackend(hs)
+
+                with LocalLatentRuntime(backend, decoder_weights=dec_path) as rt:
+                    srv = create_latent_http_server(
+                        rt,
+                        host="127.0.0.1",
+                        port=0,
+                        route_mode="auto",
+                        upstream_url=f"http://127.0.0.1:{up_port}",
+                        upstream_api_key="sk-test",
+                        upstream_model="claude-mock",
+                    )
+                    port = srv.server_address[1]
+                    thr = threading.Thread(target=srv.serve_forever, daemon=True)
+                    thr.start()
+                    try:
+                        base = f"http://127.0.0.1:{port}"
+
+                        # (a) Tool-use turn routes directly to upstream with rewritten model + auth
+                        tool_req = urllib.request.Request(
+                            f"{base}/v1/chat/completions",
+                            data=json.dumps(
+                                {
+                                    "model": "vectorcompiler/local-latent",
+                                    "tools": [{"type": "function", "function": {"name": "bash"}}],
+                                    "messages": [{"role": "user", "content": "Run pytest"}],
+                                }
+                            ).encode("utf-8"),
+                            headers={"Content-Type": "application/json"},
+                            method="POST",
+                        )
+                        with urllib.request.urlopen(tool_req, timeout=10) as resp:
+                            self.assertEqual(resp.headers.get("X-VectorCompiler-Route"), "upstream")
+                            up_chat = json.loads(resp.read().decode("utf-8"))
+                        self.assertEqual(
+                            up_chat["choices"][0]["message"]["content"], "upstream openai"
+                        )
+                        self.assertEqual(upstream_hits[-1]["auth"], "Bearer sk-test")
+                        self.assertEqual(upstream_hits[-1]["body"]["model"], "claude-mock")
+
+                        # (b) Explicit pure kernel spec routes to latent & returns verdict_assumptions
+                        ker_req = urllib.request.Request(
+                            f"{base}/v1/chat/completions",
+                            data=json.dumps(
+                                {
+                                    "model": "vectorcompiler/local-latent",
+                                    "messages": [
+                                        {"role": "user", "content": "Return i32 argument"}
+                                    ],
+                                    "param_types": ["i32"],
+                                    "result_type": "i32",
+                                }
+                            ).encode("utf-8"),
+                            headers={"Content-Type": "application/json"},
+                            method="POST",
+                        )
+                        with urllib.request.urlopen(ker_req, timeout=10) as resp:
+                            self.assertEqual(resp.headers.get("X-VectorCompiler-Route"), "latent")
+                            ker = json.loads(resp.read().decode("utf-8"))
+                        self.assertEqual(
+                            ker["verdict_assumptions"]["tier"],
+                            "valid_wasm_unverified_zero_shot",
+                        )
+
+                        # (c) Anthropic SSE stream passthrough preserves ?beta=true and x-api-key
+                        sse_req = urllib.request.Request(
+                            f"{base}/v1/messages?beta=true",
+                            data=json.dumps(
+                                {
+                                    "model": "vectorcompiler/local-latent",
+                                    "stream": True,
+                                    "messages": [
+                                        {
+                                            "role": "user",
+                                            "content": [
+                                                {
+                                                    "type": "tool_result",
+                                                    "tool_use_id": "t1",
+                                                    "content": "ok",
+                                                }
+                                            ],
+                                        }
+                                    ],
+                                }
+                            ).encode("utf-8"),
+                            headers={"Content-Type": "application/json"},
+                            method="POST",
+                        )
+                        with urllib.request.urlopen(sse_req, timeout=10) as resp:
+                            self.assertEqual(resp.headers.get("X-VectorCompiler-Route"), "upstream")
+                            self.assertIn("text/event-stream", resp.headers.get("Content-Type", ""))
+                            sse_out = resp.read().decode("utf-8")
+                        self.assertIn("upstream sse ok", sse_out)
+                        self.assertEqual(upstream_hits[-1]["path"], "/v1/messages?beta=true")
+                        self.assertEqual(upstream_hits[-1]["x_api_key"], "sk-test")
+
+                        # (d) Header override forces upstream even on pure kernel prompt
+                        hdr_req = urllib.request.Request(
+                            f"{base}/v1/messages",
+                            data=json.dumps(
+                                {
+                                    "model": "vectorcompiler/local-latent",
+                                    "messages": [
+                                        {"role": "user", "content": "Return i32 argument"}
+                                    ],
+                                    "param_types": ["i32"],
+                                    "result_type": "i32",
+                                }
+                            ).encode("utf-8"),
+                            headers={
+                                "Content-Type": "application/json",
+                                "X-VectorCompiler-Route": "upstream",
+                            },
+                            method="POST",
+                        )
+                        with urllib.request.urlopen(hdr_req, timeout=10) as resp:
+                            self.assertEqual(resp.headers.get("X-VectorCompiler-Route"), "upstream")
+                            hdr_out = json.loads(resp.read().decode("utf-8"))
+                        self.assertEqual(hdr_out["content"][0]["text"], "upstream anthropic")
+
+                        # (e) Fail-closed anti-gaming fallback when latent misses typed_cases
+                        orig_synth = rt._latent.synth
+                        rt._latent.synth = lambda *_a, **_kw: {  # type: ignore[method-assign]
+                            "ok": True,
+                            "result": {"ok": True, "solved_cases": False},
+                        }
+                        try:
+                            fb_req = urllib.request.Request(
+                                f"{base}/v1/chat/completions",
+                                data=json.dumps(
+                                    {
+                                        "model": "vectorcompiler/local-latent",
+                                        "messages": [{"role": "user", "content": "Compute f(a)"}],
+                                        "param_types": ["i32"],
+                                        "result_type": "i32",
+                                        "typed_cases": [
+                                            {
+                                                "args": [{"type": "i32", "value": 1}],
+                                                "expect": {"type": "i32", "value": 99},
+                                            }
+                                        ],
+                                    }
+                                ).encode("utf-8"),
+                                headers={"Content-Type": "application/json"},
+                                method="POST",
+                            )
+                            with urllib.request.urlopen(fb_req, timeout=10) as resp:
+                                self.assertEqual(
+                                    resp.headers.get("X-VectorCompiler-Route"),
+                                    "upstream_fallback",
+                                )
+                        finally:
+                            rt._latent.synth = orig_synth  # type: ignore[method-assign]
+
+                        with urllib.request.urlopen(f"{base}/health", timeout=5) as resp:
+                            health = json.loads(resp.read().decode("utf-8"))
+                        self.assertEqual(health["route_mode"], "hybrid")
+                        self.assertTrue(health["upstream_configured"])
+                        self.assertEqual(
+                            health["route_counts"],
+                            {"latent": 1, "upstream": 3, "upstream_fallback": 1},
+                        )
+                    finally:
+                        srv.shutdown()
+                        srv.server_close()
+                        thr.join(timeout=2)
+        finally:
+            up_srv.shutdown()
+            up_srv.server_close()
+            up_thr.join(timeout=2)
 
 
 if __name__ == "__main__":

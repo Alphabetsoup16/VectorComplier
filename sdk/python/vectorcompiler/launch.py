@@ -243,6 +243,27 @@ def _build_parser() -> argparse.ArgumentParser:
         "--auto-download", action="store_true", help="Auto-download release weights when serving"
     )
     parser.add_argument(
+        "--route-mode",
+        choices=("latent_only", "hybrid", "auto"),
+        default="auto",
+        help="Server routing mode (`auto` activates `hybrid` when `--upstream-url` is passed)",
+    )
+    parser.add_argument(
+        "--upstream-url",
+        default=None,
+        help="Upstream OpenAI/Anthropic base URL when serving in hybrid mode",
+    )
+    parser.add_argument(
+        "--upstream-api-key",
+        default=None,
+        help="Optional upstream API key forwarded by hybrid server",
+    )
+    parser.add_argument(
+        "--upstream-model",
+        default=None,
+        help="Optional upstream model name override when forwarding",
+    )
+    parser.add_argument(
         "--startup-timeout", type=float, default=120.0, help="Seconds to wait for /health"
     )
     parser.add_argument(
@@ -305,7 +326,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.host,
                 "--port",
                 str(port),
+                "--route-mode",
+                args.route_mode,
             ]
+            if args.upstream_url is not None:
+                server_cmd.extend(["--upstream-url", args.upstream_url])
+            if args.upstream_api_key is not None:
+                server_cmd.extend(["--upstream-api-key", args.upstream_api_key])
+            if args.upstream_model is not None:
+                server_cmd.extend(["--upstream-model", args.upstream_model])
             if args.auto_download:
                 server_cmd.append("--auto-download")
             server_proc = subprocess.Popen(server_cmd, stdout=sys.stderr, stderr=sys.stderr)
