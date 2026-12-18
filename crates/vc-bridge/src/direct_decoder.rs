@@ -15,6 +15,7 @@ use crate::safetensors::SafeTensors;
 use crate::transformer::{gelu_tanh, FlatKvCache, LayerNorm, Linear};
 use crate::typed_decoder::{
     map_local_by_canon, TYPED_BOS_ID, TYPED_VOCAB_SIZE, TYPED_VOCAB_SIZE_V2, TYPED_VOCAB_SIZE_V3,
+    TYPED_VOCAB_SIZE_V4,
 };
 
 pub const DIRECT_DECODER_ARCH: &str = "direct_latent_decoder_v1";
@@ -81,13 +82,13 @@ impl DirectDecoderConfig {
         ensure!(
             matches!(
                 cfg.vocab_size,
-                TYPED_VOCAB_SIZE_V2 | TYPED_VOCAB_SIZE_V3 | TYPED_VOCAB_SIZE
+                TYPED_VOCAB_SIZE_V2 | TYPED_VOCAB_SIZE_V3 | TYPED_VOCAB_SIZE_V4 | TYPED_VOCAB_SIZE
             ),
             "unexpected vocab_size {} for direct decoder",
             cfg.vocab_size
         );
         ensure!(
-            cfg.max_seq_len >= 4 && cfg.max_seq_len <= 128,
+            cfg.max_seq_len >= 4 && cfg.max_seq_len <= 256,
             "max_seq_len {} out of bounds",
             cfg.max_seq_len
         );
@@ -939,5 +940,165 @@ mod tests {
         for (_, m, _) in cands {
             validate_module(&m).unwrap();
         }
+    }
+
+    #[test]
+    fn direct_latent_decoder_supports_7b_3584_and_128_tokens() {
+        let d_in = 3584usize;
+        let d = 16usize;
+        let n_layers = 1usize;
+        let n_heads = 2usize;
+        let d_ff = 32usize;
+        let vocab = TYPED_VOCAB_SIZE;
+        let max_seq = 128usize;
+        let max_enc = 8usize;
+        let max_sigs = 5usize;
+
+        let mut lm_bias = vec![0.0f32; vocab];
+        if let Some(id) = typed_token_id_by_name("i32_const_10") {
+            lm_bias[id] = 5.0;
+        }
+        if let Some(id) = typed_token_id_by_name("return") {
+            lm_bias[id] = 1.0;
+        }
+
+        let tensors = vec![
+            ("ln_in.weight".into(), vec![d_in], vec![1.0; d_in]),
+            ("ln_in.bias".into(), vec![d_in], vec![0.0; d_in]),
+            (
+                "in_proj.weight".into(),
+                vec![d, d_in],
+                vec![0.005; d * d_in],
+            ),
+            ("in_proj.bias".into(), vec![d], vec![0.0; d]),
+            (
+                "enc_pos_emb".into(),
+                vec![max_enc, d],
+                vec![0.0; max_enc * d],
+            ),
+            ("kv_ln.weight".into(), vec![d], vec![1.0; d]),
+            ("kv_ln.bias".into(), vec![d], vec![0.0; d]),
+            (
+                "sig_head.weight".into(),
+                vec![max_sigs, d],
+                vec![0.0; max_sigs * d],
+            ),
+            (
+                "sig_head.bias".into(),
+                vec![max_sigs],
+                vec![2.0, 0.0, 0.0, 0.0, 0.0],
+            ),
+            (
+                "tok_emb.weight".into(),
+                vec![vocab, d],
+                vec![0.01; vocab * d],
+            ),
+            (
+                "dec_pos_emb.weight".into(),
+                vec![max_seq + 1, d],
+                vec![0.01; (max_seq + 1) * d],
+            ),
+            (
+                "sig_emb.weight".into(),
+                vec![max_sigs, d],
+                vec![0.01; max_sigs * d],
+            ),
+            ("blocks.0.ln1.weight".into(), vec![d], vec![1.0; d]),
+            ("blocks.0.ln1.bias".into(), vec![d], vec![0.0; d]),
+            (
+                "blocks.0.self_qkv.weight".into(),
+                vec![3 * d, d],
+                vec![0.01; 3 * d * d],
+            ),
+            (
+                "blocks.0.self_qkv.bias".into(),
+                vec![3 * d],
+                vec![0.0; 3 * d],
+            ),
+            (
+                "blocks.0.self_out.weight".into(),
+                vec![d, d],
+                vec![0.01; d * d],
+            ),
+            ("blocks.0.self_out.bias".into(), vec![d], vec![0.0; d]),
+            ("blocks.0.ln_cross.weight".into(), vec![d], vec![1.0; d]),
+            ("blocks.0.ln_cross.bias".into(), vec![d], vec![0.0; d]),
+            (
+                "blocks.0.cross_q.weight".into(),
+                vec![d, d],
+                vec![0.01; d * d],
+            ),
+            ("blocks.0.cross_q.bias".into(), vec![d], vec![0.0; d]),
+            (
+                "blocks.0.cross_kv.weight".into(),
+                vec![2 * d, d],
+                vec![0.01; 2 * d * d],
+            ),
+            (
+                "blocks.0.cross_kv.bias".into(),
+                vec![2 * d],
+                vec![0.0; 2 * d],
+            ),
+            (
+                "blocks.0.cross_out.weight".into(),
+                vec![d, d],
+                vec![0.01; d * d],
+            ),
+            ("blocks.0.cross_out.bias".into(), vec![d], vec![0.0; d]),
+            ("blocks.0.ln2.weight".into(), vec![d], vec![1.0; d]),
+            ("blocks.0.ln2.bias".into(), vec![d], vec![0.0; d]),
+            (
+                "blocks.0.fc1.weight".into(),
+                vec![d_ff, d],
+                vec![0.01; d_ff * d],
+            ),
+            ("blocks.0.fc1.bias".into(), vec![d_ff], vec![0.0; d_ff]),
+            (
+                "blocks.0.fc2.weight".into(),
+                vec![d, d_ff],
+                vec![0.01; d * d_ff],
+            ),
+            ("blocks.0.fc2.bias".into(), vec![d], vec![0.0; d]),
+            ("ln_f.weight".into(), vec![d], vec![1.0; d]),
+            ("ln_f.bias".into(), vec![d], vec![0.0; d]),
+            (
+                "lm_head.weight".into(),
+                vec![vocab, d],
+                vec![0.0; vocab * d],
+            ),
+            ("lm_head.bias".into(), vec![vocab], lm_bias),
+        ];
+        let raw = encode_test_safetensors(
+            vec![
+                ("arch", DIRECT_DECODER_ARCH.into()),
+                ("d_in", d_in.to_string()),
+                ("d_model", d.to_string()),
+                ("n_layers", n_layers.to_string()),
+                ("n_heads", n_heads.to_string()),
+                ("d_ff", d_ff.to_string()),
+                ("vocab_size", vocab.to_string()),
+                ("max_seq_len", max_seq.to_string()),
+                ("max_enc_len", max_enc.to_string()),
+                ("max_sigs", max_sigs.to_string()),
+            ],
+            tensors,
+        );
+        let st = SafeTensors::from_bytes(&raw).unwrap();
+        let dec = DirectLatentWasmDecoder::from_safetensors(&st).unwrap();
+        let seq = vec![vec![0.1f32; d_in], vec![-0.1f32; d_in]];
+        let cfg = TypedValConfig {
+            params: vec![vc_ir::ValType::I32],
+            result: vc_ir::ValType::I32,
+            locals: vec![vc_ir::ValType::I32; 4],
+            memory_pages: None,
+            imports: vec![],
+            helpers: vec![],
+            max_tokens: 128,
+            max_control_depth: 4,
+        };
+        let (toks, module, _lp, _sig) = dec.decode_module(&seq, None, cfg, "run").unwrap();
+        assert_ne!(toks, [] as [usize; 0]);
+        validate_module(&module).unwrap();
+        assert_ne!(lower_module(&module).unwrap(), [] as [u8; 0]);
     }
 }

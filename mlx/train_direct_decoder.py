@@ -485,7 +485,8 @@ def _pack_decoder_batch(
         kv_mask = kv_mask[:, -max_enc_len:]
     bsz = len(batch)
     raw_len = max(min(len(r["ids"]), max_seq_len) for r in batch)
-    seq_len = min(max_seq_len, ((raw_len + 7) // 8) * 8)
+    step = 16 if max_seq_len > 64 else 8
+    seq_len = min(max_seq_len, ((raw_len + step - 1) // step) * step)
     sigs = np.asarray([int(r["sig_id"]) for r in batch], dtype=np.int32)
     inp = np.full((bsz, seq_len), TYPED_BOS_ID, dtype=np.int32)
     tgt = np.zeros((bsz, seq_len), dtype=np.int32)

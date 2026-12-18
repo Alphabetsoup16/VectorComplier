@@ -81,6 +81,7 @@ pub enum TypedToken {
     I32Shl,
     I32ShrS,
     I32ShrU,
+    I32RemU,
     I32Eq,
     I32Eqz,
     I32LtS,
@@ -153,6 +154,7 @@ impl TypedToken {
             Self::I32Shl => "i32_shl".into(),
             Self::I32ShrS => "i32_shr_s".into(),
             Self::I32ShrU => "i32_shr_u".into(),
+            Self::I32RemU => "i32_rem_u".into(),
             Self::I32Eq => "i32_eq".into(),
             Self::I32Eqz => "i32_eqz".into(),
             Self::I32LtS => "i32_lt_s".into(),
@@ -235,9 +237,12 @@ impl TypedStackMaskState {
             TypedToken::I32Const(0),
             TypedToken::I32Const(1),
             TypedToken::I32Const(2),
+            TypedToken::I32Const(3),
             TypedToken::I32Const(4),
             TypedToken::I32Const(8),
+            TypedToken::I32Const(10),
             TypedToken::I32Const(16),
+            TypedToken::I32Const(255),
             TypedToken::I32Const(-1),
             TypedToken::I64Const(0),
             TypedToken::I64Const(1),
@@ -252,6 +257,7 @@ impl TypedStackMaskState {
             TypedToken::I32Shl,
             TypedToken::I32ShrS,
             TypedToken::I32ShrU,
+            TypedToken::I32RemU,
             TypedToken::I32Eq,
             TypedToken::I32Eqz,
             TypedToken::I32LtS,
@@ -416,7 +422,7 @@ impl TypedStackMaskState {
             }
             TypedToken::End => {
                 let top = fr.pop()?;
-                if top.kind == TypedControlKind::If && !top.in_else {
+                if top.kind == TypedControlKind::If && !top.in_else && top.result.is_some() {
                     return None;
                 }
                 if !excess_matches(&st[top.base_len..], top.result) {
@@ -508,6 +514,7 @@ impl TypedStackMaskState {
             | TypedToken::I32Shl
             | TypedToken::I32ShrS
             | TypedToken::I32ShrU
+            | TypedToken::I32RemU
             | TypedToken::I32Eq
             | TypedToken::I32LtS
             | TypedToken::I32LtU
@@ -670,11 +677,21 @@ impl TypedStackMaskState {
                         result: closed.result,
                         body: closed.body,
                     },
-                    TypedControlKind::If => Instr::IfElse {
-                        result: closed.result,
-                        then_body: closed.then_body,
-                        else_body: closed.body,
-                    },
+                    TypedControlKind::If => {
+                        if closed.in_else {
+                            Instr::IfElse {
+                                result: closed.result,
+                                then_body: closed.then_body,
+                                else_body: closed.body,
+                            }
+                        } else {
+                            Instr::IfElse {
+                                result: closed.result,
+                                then_body: closed.body,
+                                else_body: Vec::new(),
+                            }
+                        }
+                    }
                 };
                 if let Some(parent) = self.frames.last_mut() {
                     parent.body.push(instr);
@@ -802,8 +819,8 @@ fn simulate_min_close(
         if let Some(t) = f.result {
             st.push(t);
         }
-        if f.kind == TypedControlKind::If && !f.in_else {
-            cost += 1 + usize::from(f.result.is_some());
+        if f.kind == TypedControlKind::If && !f.in_else && f.result.is_some() {
+            cost += 2;
         }
         cost += 1;
     }
@@ -828,6 +845,7 @@ fn typed_token_to_instr(tok: &TypedToken) -> Result<Instr, TokenError> {
         TypedToken::I32Shl => Instr::I32Shl,
         TypedToken::I32ShrS => Instr::I32ShrS,
         TypedToken::I32ShrU => Instr::I32ShrU,
+        TypedToken::I32RemU => Instr::I32RemU,
         TypedToken::I32Eq => Instr::I32Eq,
         TypedToken::I32Eqz => Instr::I32Eqz,
         TypedToken::I32LtS => Instr::I32LtS,
@@ -878,9 +896,11 @@ fn typed_token_to_instr(tok: &TypedToken) -> Result<Instr, TokenError> {
 fn push_body_vocab_names(body: &[Instr], out: &mut Vec<String>) -> Option<()> {
     for ins in body {
         let name: String = match ins {
-            Instr::LocalGet { index } if *index <= 3 => format!("local_get_{index}"),
-            Instr::LocalSet { index } if *index <= 3 => format!("local_set_{index}"),
-            Instr::I32Const { value } if matches!(*value, 0 | 1 | 2 | 4 | 8 | 16 | -1) => {
+            Instr::LocalGet { index } if *index <= 5 => format!("local_get_{index}"),
+            Instr::LocalSet { index } if *index <= 5 => format!("local_set_{index}"),
+            Instr::I32Const { value }
+                if matches!(*value, 0 | 1 | 2 | 3 | 4 | 8 | 10 | 16 | 255 | -1) =>
+            {
                 format!("i32_const_{value}")
             }
             Instr::I64Const { value } if matches!(*value, 0 | 1) => format!("i64_const_{value}"),
@@ -957,6 +977,7 @@ fn push_body_vocab_names(body: &[Instr], out: &mut Vec<String>) -> Option<()> {
             Instr::I32Shl => "i32_shl".to_string(),
             Instr::I32ShrS => "i32_shr_s".to_string(),
             Instr::I32ShrU => "i32_shr_u".to_string(),
+            Instr::I32RemU => "i32_rem_u".to_string(),
             Instr::I32Eq => "i32_eq".to_string(),
             Instr::I32Eqz => "i32_eqz".to_string(),
             Instr::I32LtS => "i32_lt_s".to_string(),
@@ -1177,5 +1198,107 @@ mod tests {
                 "return",
             ]
         );
+    }
+
+    #[test]
+    fn nested_multi_loop_gt_64_tokens_and_rem_u_validate_and_decode() {
+        let cfg = TypedValConfig {
+            params: vec![ValType::I32, ValType::I32],
+            result: ValType::I32,
+            locals: vec![ValType::I32; 4],
+            memory_pages: Some(1),
+            imports: vec![],
+            helpers: vec![],
+            max_tokens: 128,
+            max_control_depth: 4,
+        };
+        let mut st = TypedStackMaskState::new(cfg.clone()).unwrap();
+        let names: Vec<String> = st.vocab().iter().map(TypedToken::name).collect();
+        let idx = |name: &str| {
+            names
+                .iter()
+                .position(|n| n == name)
+                .unwrap_or_else(|| panic!("missing token {name}"))
+        };
+        // Outer loop over bytes, inner modulo-10 reduction with locals 4 & 5 (>64 tokens, depth=3).
+        let mut seq_names = vec![
+            "i32_const_0",
+            "local_set_2",
+            "i32_const_0",
+            "local_set_3",
+            "loop_void",
+            "local_get_3",
+            "local_get_1",
+            "i32_lt_s",
+            "if_void",
+            "local_get_0",
+            "local_get_3",
+            "i32_add",
+            "i32_load8_u_0",
+            "i32_const_255",
+            "i32_and",
+            "local_set_4",
+            "i32_const_0",
+            "local_set_5",
+            "loop_void",
+            "local_get_4",
+            "i32_const_0",
+            "i32_gt_s",
+            "if_void",
+            "local_get_5",
+            "local_get_4",
+            "i32_const_10",
+            "i32_rem_u",
+            "i32_add",
+            "local_set_5",
+            "local_get_4",
+            "i32_const_1",
+            "i32_shr_u",
+            "local_set_4",
+            "i32_const_1",
+            "br_if_1",
+            "end",
+            "end",
+            "local_get_2",
+            "local_get_5",
+            "i32_add",
+            "local_set_2",
+            "local_get_3",
+            "i32_const_1",
+            "i32_add",
+            "local_set_3",
+            "i32_const_1",
+            "br_if_1",
+            "end",
+            "end",
+        ];
+        // Pad with a harmless arithmetic accumulation to comfortably exceed 64 tokens.
+        for _ in 0..4 {
+            seq_names.extend_from_slice(&[
+                "local_get_2",
+                "local_get_2",
+                "i32_const_3",
+                "i32_rem_u",
+                "i32_add",
+                "local_set_2",
+            ]);
+        }
+        seq_names.extend_from_slice(&["local_get_2", "return"]);
+        assert!(seq_names.len() > 64);
+
+        let mut seq = Vec::with_capacity(seq_names.len());
+        for tok in &seq_names {
+            let tid = idx(tok);
+            assert!(st.valid_mask()[tid], "token `{tok}` masked unexpectedly");
+            st.step(tid).unwrap();
+            seq.push(tid);
+        }
+        let m = st.into_module("run").expect("nested multi-loop module");
+        validate_module(&m).expect("nested multi-loop validates");
+        let dec = decode_typed_tokens(cfg, &seq, "run").expect("decode roundtrip");
+        assert_eq!(dec, m);
+        let rt = ir_body_to_typed_token_names(&m.func.body).expect("ir->token roundtrip");
+        let expected: Vec<String> = seq_names.iter().map(|s| (*s).to_string()).collect();
+        assert_eq!(rt, expected);
     }
 }

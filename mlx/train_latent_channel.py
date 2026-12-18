@@ -271,6 +271,7 @@ class QwenMidLoraBlocks(nn.Module):
         self.scale = extractor.scale
         self.group_size = extractor.group_size
         self.bits = extractor.bits
+        self.act_dtype = extractor.act_dtype
         self.layer_end = layer_end if layer_end is not None else (extractor.n_layers // 2)
         self.layer_start = layer_start if layer_start is not None else max(0, self.layer_end - 4)
 
@@ -288,7 +289,7 @@ class QwenMidLoraBlocks(nn.Module):
         with_bias: bool = False,
     ) -> mx.array:
         y = mx.quantized_matmul(
-            x.astype(mx.float16),
+            x.astype(self.act_dtype),
             weights[f"{prefix}.weight"],
             weights[f"{prefix}.scales"],
             weights[f"{prefix}.biases"],
