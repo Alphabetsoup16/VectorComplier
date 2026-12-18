@@ -486,9 +486,8 @@ impl ManifoldEngine {
             .get("key_file")
             .and_then(Value::as_str)
             .map(std::path::PathBuf::from);
-        let freeze_firewall = args
+        let verify_probes = args
             .get("verify_probes")
-            .or_else(|| args.get("freeze_firewall"))
             .and_then(Value::as_bool)
             .unwrap_or(true);
 
@@ -522,7 +521,7 @@ impl ManifoldEngine {
                 key_file,
                 signing_key_file,
                 fuel,
-                freeze_firewall,
+                verify_probes,
             };
             let summary = crate::certify::certify_wasm_file(&cfg).map_err(|e| {
                 OpError::new(
@@ -751,11 +750,11 @@ impl ManifoldEngine {
         }
 
         let firewall_report =
-            if freeze_firewall
+            if verify_probes
                 && patched_mod.func.sig.results.len() == 1
                 && (patched_mod.imports.is_empty() || reg_opt.is_some())
             {
-                let fw = crate::certify::run_nanolize_firewall(
+                let fw = crate::certify::run_probe_firewall(
                     &patched_mod,
                     &orig_wasm,
                     &opt_wasm,

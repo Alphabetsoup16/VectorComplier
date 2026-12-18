@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, cast
 
 DEFAULT_RELEASE_BASE_URL = "https://github.com/Alphabetsoup16/VectorComplier/releases"
-SDK_VERSION = "2.2.0"
+SDK_VERSION = "2.3.0"
 
 
 class ManifoldError(RuntimeError):
@@ -558,7 +558,6 @@ class ManifoldClient:
         link_builtin: bool = False,
         compact: bool = False,
         verify_probes: bool | None = None,
-        freeze_firewall: bool | None = None,
         **extra: Any,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -570,8 +569,6 @@ class ManifoldClient:
         }
         if verify_probes is not None:
             payload["verify_probes"] = verify_probes
-        if freeze_firewall is not None:
-            payload["freeze_firewall"] = freeze_firewall
         if ir is not None:
             payload["ir"] = ir
         if ir_tokens is not None:
@@ -601,7 +598,6 @@ class ManifoldClient:
         fuel: int = 100_000,
         compact: bool = True,
         verify_probes: bool | None = None,
-        freeze_firewall: bool | None = None,
     ) -> dict[str, Any]:
         """Lift, superoptimize, and formally certify `.wasm` exports via `manifold_superopt`."""
         extra: dict[str, Any] = {
@@ -611,8 +607,6 @@ class ManifoldClient:
         }
         if verify_probes is not None:
             extra["verify_probes"] = verify_probes
-        if freeze_firewall is not None:
-            extra["freeze_firewall"] = freeze_firewall
         if exports is not None:
             extra["exports"] = list(exports)
         if out_dir is not None:

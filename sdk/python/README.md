@@ -6,13 +6,13 @@ Thin zero-dependency Python client over the `manifold` Rust MCP server and const
 from vectorcompiler import ManifoldClient, MaskOracle, apply_mask_to_logits
 
 with ManifoldClient() as mc:
-    synth = mc.synth("1,2->3; 40,2->42", decompile="rust", budget_ms=5000, intact_jump=True)
-    opt = mc.superopt(ir=synth["module"], freeze_firewall=True)
+    synth = mc.synth("1,2->3; 40,2->42", decompile="rust", effort="balanced", budget_ms=5000)
+    opt = mc.superopt(ir=synth["module"], verify_probes=True)
     assert opt["firewall"]["passed"]
     proof = mc.verify(synth["module"], opt["module"])
     assert proof["equivalent"]
 
-    # Hybrid REMORY NL + I/O disambiguation
+    # Hybrid natural-language + I/O disambiguation
     hyb = mc.synth(prompt="Compute x + x for 32-bit integer x.", io="0->0; 2->4")
     assert hyb["ok"]
 

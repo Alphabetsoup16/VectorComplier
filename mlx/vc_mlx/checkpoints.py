@@ -11,14 +11,7 @@ from typing import Literal
 import mlx.core as mx
 from model import LatentProgramTransformer, _flatten_params
 
-from .models import (
-    VALUE_BINS,
-    Z_DIM,
-    LatentFlowV1,
-    SpecEncoderCaftV1,
-    ValueExpertCaftV1,
-    ValueExpertV1,
-)
+from .models import SpecEncoderCaftV1
 
 DEFAULT_MODEL_ROLES: dict[str, str] = {
     "decoder_v6_caft.safetensors": "default",
@@ -87,50 +80,6 @@ def save_safetensors(
     mx.save_safetensors(str(path), casted, metadata=metadata)
 
 
-def save_value_safetensors(
-    model: ValueExpertV1, path: Path, *, dtype: Literal["f32", "f16"] = "f32"
-) -> None:
-    meta = {
-        "arch": "value_expert_v1",
-        "z_dim": str(model.z_dim),
-        "hidden_dim": str(model.hidden_dim),
-        "num_bins": str(model.num_bins),
-    }
-    save_safetensors(_flatten_params(model.parameters()), path, metadata=meta, dtype=dtype)
-
-
-def load_value_safetensors(path: Path) -> ValueExpertV1:
-    w, meta = mx.load(str(path), return_metadata=True)
-    hidden = int(meta.get("hidden_dim", "256"))
-    critic = ValueExpertV1(z_dim=Z_DIM, hidden_dim=hidden, num_bins=VALUE_BINS)
-    critic.load_weights([(k, v.astype(mx.float32)) for k, v in w.items()])
-    mx.eval(critic.parameters())
-    return critic
-
-
-def save_flow_safetensors(
-    model: LatentFlowV1, path: Path, *, dtype: Literal["f32", "f16"] = "f32"
-) -> None:
-    meta = {
-        "arch": "latent_flow_v1",
-        "z_dim": str(model.z_dim),
-        "t_dim": str(model.t_dim),
-        "hidden_dim": str(model.hidden_dim),
-        "n_steps": str(model.n_steps),
-    }
-    save_safetensors(_flatten_params(model.parameters()), path, metadata=meta, dtype=dtype)
-
-
-def load_flow_safetensors(path: Path) -> LatentFlowV1:
-    w, meta = mx.load(str(path), return_metadata=True)
-    hidden = int(meta.get("hidden_dim", "384"))
-    steps = int(meta.get("n_steps", "8"))
-    flow = LatentFlowV1(z_dim=Z_DIM, t_dim=16, hidden_dim=hidden, n_steps=steps)
-    flow.load_weights([(k, v.astype(mx.float32)) for k, v in w.items()])
-    mx.eval(flow.parameters())
-    return flow
-
-
 def save_decoder_v4_safetensors(
     decoder: LatentProgramTransformer,
     adv_embed: mx.array,
@@ -149,17 +98,3 @@ def save_caft_encoder(
 ) -> None:
     meta = {"arch": "spec_encoder_caft_v1", "z_dim": str(enc.z_dim)}
     save_safetensors(_flatten_params(enc.parameters()), path, metadata=meta, dtype=dtype)
-
-
-def save_caft_value(
-    model: ValueExpertCaftV1, path: Path, *, dtype: Literal["f32", "f16"] = "f32"
-) -> None:
-    meta = {
-        "arch": "value_expert_caft_v1",
-        "z_dim": str(model.z_dim),
-        "hidden_dim": str(model.hidden_dim),
-        "num_bins": str(model.num_bins),
-        "num_prog_slots": str(model.num_prog_slots),
-        "part_dim": str(model.part_dim),
-    }
-    save_safetensors(_flatten_params(model.parameters()), path, metadata=meta, dtype=dtype)

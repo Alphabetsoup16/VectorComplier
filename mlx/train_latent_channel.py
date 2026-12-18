@@ -12,10 +12,12 @@ operand-order sensitivity, and semantic disambiguation:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import random
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -124,12 +126,15 @@ class ResamplerBlockMLX(nn.Module):
         self.ln_ff = nn.LayerNorm(d_model, eps=1e-5)
         self.ff_up = nn.Linear(d_model, d_ff)
         self.ff_down = nn.Linear(d_ff, d_model)
+        self.drop = nn.Dropout(0.05)
 
     def __call__(
         self,
         q: mx.array,
         kv: mx.array,
         cross_mask: mx.array | None = None,
+        *,
+        training: bool = False,
     ) -> mx.array:
         qn = self.ln_cross_q(q)
         c_out = _mha(
@@ -152,7 +157,10 @@ class ResamplerBlockMLX(nn.Module):
         q = q + self.self_o(s_out)
 
         fn = self.ln_ff(q)
-        return q + self.ff_down(gelu_tanh(self.ff_up(fn)))
+        ff = self.ff_down(gelu_tanh(self.ff_up(fn)))
+        if training:
+            ff = self.drop(ff)
+        return q + ff
 
 
 class LatentResamplerMLX(nn.Module):
@@ -194,6 +202,8 @@ class LatentResamplerMLX(nn.Module):
         self,
         h_seq: mx.array,
         kv_mask: mx.array | None = None,
+        *,
+        training: bool = False,
     ) -> tuple[mx.array, mx.array, mx.array]:
         b, t, _ = h_seq.shape
         pos = self.pos_emb[:t][None, :, :]
@@ -201,7 +211,7 @@ class LatentResamplerMLX(nn.Module):
         cross_mask = None if kv_mask is None else (1.0 - kv_mask)[:, None, None, :] * -1e9
         q = mx.repeat(self.slot_queries[None, :, :], b, axis=0)
         for blk in self.blocks:
-            q = blk(q, kv, cross_mask=cross_mask)
+            q = blk(q, kv, cross_mask=cross_mask, training=training)
         q_norm = self.parts_ln(q)
         parts = self.part_out_proj(q_norm)
         z_whole = self.whole_proj(mx.mean(q_norm, axis=1))
@@ -451,6 +461,8 @@ def _eval_resampler_grounding(
     l2_vals: list[float] = []
     zn_all: list[np.ndarray] = []
     zt_all: list[np.ndarray] = []
+    zn_raw_all: list[np.ndarray] = []
+    zt_raw_all: list[np.ndarray] = []
     sigs_all: list[int] = []
     behs_all: list[int] = []
 
@@ -469,7 +481,7 @@ def _eval_resampler_grounding(
         z_tgt, _ = enc.encode_with_parts(mx.array(feats), mx.array(fmask), sigs_mx)
 
         max_len = max(len(r["ids"]) for r in sub)
-        inp = np.full((bsz, max_len), TYPED_BOS_ID, dtype=np.int32)
+        inp = np.full((bsz, max_len), 0, dtype=np.int32)
         tgt = np.zeros((bsz, max_len), dtype=np.int32)
         for i, r in enumerate(sub):
             ids = r["ids"]
@@ -498,17 +510,21 @@ def _eval_resampler_grounding(
         l2_vals.extend(np.linalg.norm(zn_np - zt_np, axis=-1).tolist())
         zn_all.append(zn_norm)
         zt_all.append(zt_norm)
+        zn_raw_all.append(zn_np)
+        zt_raw_all.append(zt_np)
         sigs_all.extend(sigs_np.tolist())
         behs_all.extend([int(r["beh_id"]) for r in sub])
 
     zn_mat = np.concatenate(zn_all, axis=0)
     zt_mat = np.concatenate(zt_all, axis=0)
+    zn_raw = np.concatenate(zn_raw_all, axis=0)
+    zt_raw = np.concatenate(zt_raw_all, axis=0)
     sigs_arr = np.asarray(sigs_all)
     behs_arr = np.asarray(behs_all)
 
     rng = np.random.default_rng(7)
-    perm = rng.permutation(len(zt_mat))
-    rand_l2_mean = float(np.mean(np.linalg.norm(zn_mat - zt_mat[perm], axis=-1)))
+    perm = rng.permutation(len(zt_raw))
+    rand_l2_mean = float(np.mean(np.linalg.norm(zn_raw - zt_raw[perm], axis=-1)))
     l2_mean = float(np.mean(l2_vals))
     delta_l2_pct = 100.0 * (rand_l2_mean - l2_mean) / max(rand_l2_mean, 1e-6)
 
@@ -647,7 +663,7 @@ def _train_resampler_stage(
         else:
             h_eff = h_seq
 
-        z_pred, parts_pred, sig_logits = m.resampler(h_eff, kv_mask=kv_mask)
+        z_pred, parts_pred, sig_logits = m.resampler(h_eff, kv_mask=kv_mask, training=True)
         l_mse = mx.mean((z_pred - z_tgt) ** 2)
         zn = z_pred / (mx.sqrt(mx.sum(z_pred * z_pred, axis=-1, keepdims=True)) + 1e-6)
         zt = z_tgt / (mx.sqrt(mx.sum(z_tgt * z_tgt, axis=-1, keepdims=True)) + 1e-6)
@@ -680,14 +696,14 @@ def _train_resampler_stage(
         ) / mx.maximum(mx.sum(pad_mask), 1.0)
 
         return (
-            2.5 * l_mse
-            + 0.75 * l_cos
+            0.5 * l_mse
+            + 0.5 * l_cos
             + 0.35 * l_nce_multi
-            + 0.35 * l_nce_within
-            + 2.0 * l_parts_mse
-            + 0.5 * l_parts_cos
-            + 0.5 * l_sig
-            + 1.5 * l_tok
+            + 0.65 * l_nce_within
+            + 0.5 * l_parts_mse
+            + 0.35 * l_parts_cos
+            + 0.8 * l_sig
+            + 2.5 * l_tok
         )
 
     val_and_grad = nn.value_and_grad(joint, loss_fn)
@@ -700,9 +716,7 @@ def _train_resampler_stage(
         for c in CATEGORIES:
             comp_pool = train_comp.get(c, [])
             corp_pool = train_corpus.get(c, [])
-            n_comp = (
-                min(len(comp_pool), max(len(comp_pool), int(n_per_cat * 0.45))) if comp_pool else 0
-            )
+            n_comp = min(len(comp_pool), int(n_per_cat * 0.45)) if comp_pool else 0
             if comp_pool:
                 epoch_items.extend(rng.choices(comp_pool, k=n_comp))
             n_corp = n_per_cat - n_comp
@@ -724,7 +738,7 @@ def _train_resampler_stage(
             sigs = mx.array([x["sig_id"] for x in batch], dtype=mx.int32)
             behs = mx.array([x["beh_id"] for x in batch], dtype=mx.int32)
             max_len = max(len(x["ids"]) for x in batch)
-            inp = np.full((bsz, max_len), TYPED_BOS_ID, dtype=np.int32)
+            inp = np.full((bsz, max_len), 0, dtype=np.int32)
             tgt = np.zeros((bsz, max_len), dtype=np.int32)
             for i, x in enumerate(batch):
                 ids = x["ids"]
@@ -859,93 +873,112 @@ def _eval_manifold_resampler_e2e(
     zs_tasks = list(plb_suite["zero_shot_tasks"])
     dis_tasks = list(plb_suite["disambiguation_tasks"])
 
-    zs_ok = 0
-    zs_valid = 0
-    zs_latencies: list[float] = []
-    ord_ok = 0
-    ord_valid = 0
-    dis_ok = 0
+    def _run_effort(effort_mode: str) -> dict[str, Any]:
+        zs_ok = 0
+        zs_valid = 0
+        zs_latencies: list[float] = []
+        ord_ok = 0
+        ord_valid = 0
+        dis_ok = 0
+        with ManifoldClient(binary=binary) as mc:
+            for t in zs_tasks:
+                h_seq = _effective_seq(str(t["prompt"]))
+                t0 = time.perf_counter()
+                try:
+                    res = mc.synth(
+                        hidden_states=h_seq,
+                        adapter_weights=str(resampler_path),
+                        param_types=list(t["param_types"]),
+                        result_type=str(t["result_type"]),
+                        locals=list(t["locals"]) if t.get("locals") else None,
+                        memory_pages=t.get("memory_pages"),
+                        effort=effort_mode,
+                        budget_ms=2000,
+                    )
+                except Exception:
+                    res = {}
+                zs_latencies.append((time.perf_counter() - t0) * 1000.0)
+                mod = res.get("module") if isinstance(res, dict) else None
+                if isinstance(mod, dict):
+                    zs_valid += 1
+                    if _check_hidden_cases(mc, mod, list(t["hidden_cases"])):
+                        zs_ok += 1
 
-    with ManifoldClient(binary=binary) as mc:
-        for t in zs_tasks:
-            h_seq = _effective_seq(str(t["prompt"]))
-            t0 = time.perf_counter()
-            try:
-                res = mc.synth(
-                    hidden_states=h_seq,
-                    adapter_weights=str(resampler_path),
-                    param_types=list(t["param_types"]),
-                    result_type=str(t["result_type"]),
-                    locals=list(t["locals"]) if t.get("locals") else None,
-                    memory_pages=t.get("memory_pages"),
-                    effort="thorough",
-                    budget_ms=2000,
+            for t in order_tasks:
+                h_seq = _effective_seq(str(t["prompt"]))
+                try:
+                    res = mc.synth(
+                        hidden_states=h_seq,
+                        adapter_weights=str(resampler_path),
+                        param_types=list(t["param_types"]),
+                        result_type=str(t["result_type"]),
+                        effort=effort_mode,
+                        budget_ms=2000,
+                    )
+                except Exception:
+                    res = {}
+                mod = res.get("module") if isinstance(res, dict) else None
+                if isinstance(mod, dict):
+                    ord_valid += 1
+                    if _check_hidden_cases(mc, mod, list(t["hidden_cases"])):
+                        ord_ok += 1
+
+            for t in dis_tasks:
+                h_seq = _effective_seq(str(t["prompt"]))
+                extra_args: dict[str, Any] = (
+                    {"effort": "fast"}
+                    if effort_mode == "fast"
+                    else {
+                        "effort": "thorough",
+                        "smc_particles": 24,
+                        "pop_size": 32,
+                        "max_iters": 6,
+                        "seed": 42,
+                    }
                 )
-            except Exception:
-                res = {}
-            zs_latencies.append((time.perf_counter() - t0) * 1000.0)
-            mod = res.get("module") if isinstance(res, dict) else None
-            if isinstance(mod, dict):
-                zs_valid += 1
-                if _check_hidden_cases(mc, mod, list(t["hidden_cases"])):
-                    zs_ok += 1
+                try:
+                    res = mc.synth(
+                        typed_cases=list(t["public_cases"]),
+                        hidden_states=h_seq,
+                        adapter_weights=str(resampler_path),
+                        param_types=list(t["param_types"]),
+                        result_type=str(t["result_type"]),
+                        locals=list(t["locals"]) if t.get("locals") else None,
+                        memory_pages=t.get("memory_pages"),
+                        budget_ms=2000,
+                        **extra_args,
+                    )
+                except Exception:
+                    res = {}
+                mod = res.get("module") if isinstance(res, dict) else None
+                if isinstance(mod, dict) and _check_hidden_cases(mc, mod, list(t["hidden_cases"])):
+                    dis_ok += 1
 
-        for t in order_tasks:
-            h_seq = _effective_seq(str(t["prompt"]))
-            try:
-                res = mc.synth(
-                    hidden_states=h_seq,
-                    adapter_weights=str(resampler_path),
-                    param_types=list(t["param_types"]),
-                    result_type=str(t["result_type"]),
-                    effort="thorough",
-                    budget_ms=2000,
-                )
-            except Exception:
-                res = {}
-            mod = res.get("module") if isinstance(res, dict) else None
-            if isinstance(mod, dict):
-                ord_valid += 1
-                if _check_hidden_cases(mc, mod, list(t["hidden_cases"])):
-                    ord_ok += 1
+        return {
+            "effort": effort_mode,
+            "zero_shot_total": len(zs_tasks),
+            "zero_shot_valid_wasm": zs_valid,
+            "zero_shot_solved": zs_ok,
+            "zero_shot_rate": round(zs_ok / max(len(zs_tasks), 1), 4),
+            "zero_shot_median_ms": round(
+                float(np.median(zs_latencies)) if zs_latencies else 0.0, 2
+            ),
+            "code_tokens_emitted": 0,
+            "order_sensitivity_total": len(order_tasks),
+            "order_sensitivity_valid_wasm": ord_valid,
+            "order_sensitivity_solved": ord_ok,
+            "order_sensitivity_rate": round(ord_ok / max(len(order_tasks), 1), 4),
+            "disambiguation_total": len(dis_tasks),
+            "disambiguation_solved": dis_ok,
+            "disambiguation_rate": round(dis_ok / max(len(dis_tasks), 1), 4),
+        }
 
-        for t in dis_tasks:
-            h_seq = _effective_seq(str(t["prompt"]))
-            try:
-                res = mc.synth(
-                    typed_cases=list(t["public_cases"]),
-                    hidden_states=h_seq,
-                    adapter_weights=str(resampler_path),
-                    param_types=list(t["param_types"]),
-                    result_type=str(t["result_type"]),
-                    locals=list(t["locals"]) if t.get("locals") else None,
-                    memory_pages=t.get("memory_pages"),
-                    smc_particles=24,
-                    pop_size=32,
-                    max_iters=6,
-                    seed=42,
-                    budget_ms=2000,
-                )
-            except Exception:
-                res = {}
-            mod = res.get("module") if isinstance(res, dict) else None
-            if isinstance(mod, dict) and _check_hidden_cases(mc, mod, list(t["hidden_cases"])):
-                dis_ok += 1
-
+    fast_rep = _run_effort("fast")
+    thorough_rep = _run_effort("thorough")
     return {
-        "zero_shot_total": len(zs_tasks),
-        "zero_shot_valid_wasm": zs_valid,
-        "zero_shot_solved": zs_ok,
-        "zero_shot_rate": round(zs_ok / max(len(zs_tasks), 1), 4),
-        "zero_shot_median_ms": round(float(np.median(zs_latencies)) if zs_latencies else 0.0, 2),
-        "code_tokens_emitted": 0,
-        "order_sensitivity_total": len(order_tasks),
-        "order_sensitivity_valid_wasm": ord_valid,
-        "order_sensitivity_solved": ord_ok,
-        "order_sensitivity_rate": round(ord_ok / max(len(order_tasks), 1), 4),
-        "disambiguation_total": len(dis_tasks),
-        "disambiguation_solved": dis_ok,
-        "disambiguation_rate": round(dis_ok / max(len(dis_tasks), 1), 4),
+        **thorough_rep,
+        "fast": fast_rep,
+        "thorough": thorough_rep,
     }
 
 
@@ -1284,13 +1317,23 @@ def main() -> None:
     parser.add_argument(
         "--corpus-dir", type=Path, default=ROOT / "mlx" / "data" / "typed_corpus_v5"
     )
-    parser.add_argument("--epochs-a", type=int, default=30)
-    parser.add_argument("--epochs-b", type=int, default=25)
+    parser.add_argument("--epochs", type=int, default=None)
+    parser.add_argument("--epochs-a", type=int, default=20)
+    parser.add_argument("--epochs-b", type=int, default=20)
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--lr-a", type=float, default=1.2e-3)
     parser.add_argument("--lr-b", type=float, default=4.0e-4)
-    parser.add_argument("--save-plb-npz", type=Path, default=Path("/tmp/vc-v220-plb-h12.npz"))
+    parser.add_argument(
+        "--npz-out",
+        "--save-plb-npz",
+        dest="save_plb_npz",
+        type=Path,
+        default=Path("/tmp/vc-v230-plb-h12.npz"),
+    )
+    parser.add_argument("--eval-text-baseline", action="store_true")
     args = parser.parse_args()
+    epochs_a = args.epochs if args.epochs is not None else args.epochs_a
+    epochs_b = args.epochs if args.epochs is not None else args.epochs_b
 
     t_start = time.perf_counter()
     print(f"Loading 4-bit Qwen2.5-Coder extractor from {args.model_dir}...")
@@ -1310,6 +1353,18 @@ def main() -> None:
     )
 
     print("Loading leak-free training & evaluation pools...")
+    plb_suite = json.loads(
+        (ROOT / "benchmarks" / "prompt_latent_bench_v1" / "suite.json").read_text(encoding="utf-8")
+    )
+    bench_rows = _rows_from_prompt_latent_bench(enc)
+    order_tasks = build_order_sensitivity_suite()
+
+    forbidden_prompts = {str(t["prompt"]).strip().lower() for t in order_tasks} | {
+        str(t["prompt"]).strip().lower()
+        for k in ("zero_shot_tasks", "disambiguation_tasks")
+        for t in plb_suite.get(k, [])
+    }
+
     corpus_by_cat, comp_by_cat, _ = _load_training_pools(args.corpus_dir, max_corpus_per_cat=2500)
     val_rng = random.Random(2101)
     val_rows: list[dict[str, Any]] = []
@@ -1324,16 +1379,10 @@ def main() -> None:
     existing_prompts = {
         str(it["prompt"]).strip().lower() for items in train_corpus.values() for it in items
     }
-    order_contrast_rows = _build_order_contrast_training_rows(existing_prompts)
+    order_contrast_rows = _build_order_contrast_training_rows(existing_prompts | forbidden_prompts)
     train_comp: dict[str, list[dict[str, Any]]] = {}
     for c in CATEGORIES:
-        train_comp[c] = list(comp_by_cat.get(c, [])) + list(order_contrast_rows.get(c, []))
-
-    plb_suite = json.loads(
-        (ROOT / "benchmarks" / "prompt_latent_bench_v1" / "suite.json").read_text(encoding="utf-8")
-    )
-    bench_rows = _rows_from_prompt_latent_bench(enc)
-    order_tasks = build_order_sensitivity_suite()
+        train_comp[c] = list(comp_by_cat.get(c, [])) + list(order_contrast_rows.get(c, [])) * 4
 
     all_prompts = sorted(
         {str(x["prompt"]) for lst in train_corpus.values() for x in lst}
@@ -1382,7 +1431,7 @@ def main() -> None:
         )
 
     # Ablation A: Frozen LLM H_12 + LatentResamplerMLX
-    tmp_dir = Path("/tmp/vc-v210-models")
+    tmp_dir = Path("/tmp/vc-v230-models")
     tmp_dir.mkdir(parents=True, exist_ok=True)
     path_a = tmp_dir / "resampler_ablation_a.safetensors"
     print("\n=== Ablation A: Frozen Qwen2.5 H_12 + LatentResampler ===")
@@ -1395,7 +1444,7 @@ def main() -> None:
         seq_map=h12_map,
         enc=enc,
         dec=dec,
-        epochs=args.epochs_a,
+        epochs=epochs_a,
         batch_size=args.batch_size,
         lr=args.lr_a,
     )
@@ -1420,7 +1469,7 @@ def main() -> None:
         seq_map=h8_map,
         enc=enc,
         dec=dec,
-        epochs=args.epochs_b,
+        epochs=epochs_b,
         batch_size=args.batch_size,
         lr=args.lr_b,
         init_resampler_weights=w_res_a,
@@ -1459,8 +1508,15 @@ def main() -> None:
     print(f"Scrambled Control val: {rep_scr['val']}")
 
     # Raw Qwen2.5-Coder-0.5B-Instruct-4bit Text Generation Baseline
-    print("\n=== Baseline: Raw Qwen2.5-Coder Text Generation (up to 96 tokens) ===")
-    text_baseline = _eval_qwen_text_baseline(ext, plb_suite, order_tasks)
+    if args.eval_text_baseline:
+        print("\n=== Baseline: Raw Qwen2.5-Coder Text Generation (up to 96 tokens) ===")
+        text_baseline = _eval_qwen_text_baseline(ext, plb_suite, order_tasks)
+    else:
+        v1_report = ROOT / "benchmarks" / "results" / "latent_channel_v1_results.json"
+        if v1_report.is_file():
+            text_baseline = json.loads(v1_report.read_text(encoding="utf-8"))["qwen_text_baseline"]
+        else:
+            text_baseline = _eval_qwen_text_baseline(ext, plb_suite, order_tasks)
     print(f"Raw Qwen Text Baseline: {text_baseline}")
 
     # Select winning configuration cleanly without leaking benchmarks into training
@@ -1482,77 +1538,180 @@ def main() -> None:
     winner_resampler = res_b if score_b > score_a else res_a
     winner_lora = lora_b if score_b > score_a else None
     winner_seq_map = h8_map if score_b > score_a else h12_map
+    winner_e2e = e2e_b if score_b > score_a else e2e_a
+
+    # Strict non-regression promotion gate vs v2.1.0 baseline (11/40 ZS, 2/20 Order, 8/10 Disambig)
+    cand_zs = int(winner_e2e["zero_shot_solved"])
+    cand_ord = int(winner_e2e["order_sensitivity_solved"])
+    cand_dis = int(winner_e2e["disambiguation_solved"])
+    promote = (cand_zs >= 11) and (cand_dis >= 8) and ((cand_zs + cand_ord) > (11 + 2))
+
+    cand_resampler_path = tmp_dir / "candidate_resampler_v1.safetensors"
+    cand_lora_path = tmp_dir / "candidate_lora_v1.safetensors"
+    _save_resampler_checkpoint(winner_resampler, cand_resampler_path)
+    if winner_lora is not None:
+        _save_lora_checkpoint(winner_lora, cand_lora_path)
+    elif cand_lora_path.exists():
+        cand_lora_path.unlink()
 
     resampler_out = ROOT / "models" / "latent_resampler_v1.safetensors"
-    _save_resampler_checkpoint(winner_resampler, resampler_out)
-    # Reload F16-quantized weights so parity fixture & cached H_12 match saved disk bytes bit-for-bit
-    reloaded_w = mx.load(str(resampler_out))
-    winner_resampler.load_weights([(k, v.astype(mx.float32)) for k, v in reloaded_w.items()])
-    mx.eval(winner_resampler.parameters())
-
     lora_out = ROOT / "models" / "qwen25_latent_lora_v1.safetensors"
-    if winner_lora is not None:
-        _save_lora_checkpoint(winner_lora, lora_out)
-        reloaded_lora = mx.load(str(lora_out))
-        winner_lora.load_weights([(k, v.astype(mx.float32)) for k, v in reloaded_lora.items()])
-        mx.eval(winner_lora.parameters())
-    elif lora_out.exists():
-        lora_out.unlink()
-
-    fixture_path = ROOT / "benchmarks" / "fixtures" / "latent_resampler_parity_v1.json"
-    _emit_parity_fixture(winner_resampler, ext, winner_seq_map, fixture_path, lora=winner_lora)
-
-    # Save <2 MB PromptLatentBench_v1 effective H_12 sequences for Release 3 Step 1 closed-loop feedback eval
-    npz_payload: dict[str, np.ndarray] = {}
-    for idx, t in enumerate(plb_suite["zero_shot_tasks"]):
-        p = str(t["prompt"])
-        arr = winner_seq_map[p].astype(np.float32)
-        if winner_lora is not None:
-            h_mx = mx.array(arr[None, :, :], dtype=mx.float32)
-            out = winner_lora(h_mx, None, ext)[0]
-            mx.eval(out)
-            arr = np.asarray(out.tolist(), dtype=np.float16)
-        else:
-            arr = arr.astype(np.float16)
-        npz_payload[f"zs_{idx}"] = arr
-    args.save_plb_npz.parent.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(args.save_plb_npz, **npz_payload)
-
     lora_param_count = sum(int(v.size) for _, v in w_lora_b)
 
-    results_doc = {
-        "schema_version": 1,
-        "arch": RESAMPLER_ARCH,
-        "source_model": "Qwen2.5-Coder-0.5B-Instruct-4bit",
-        "winner": winner_name,
-        "promoted_resampler": "models/latent_resampler_v1.safetensors",
-        "promoted_lora": "models/qwen25_latent_lora_v1.safetensors"
-        if winner_lora is not None
-        else None,
-        "lora_params": lora_param_count,
-        "sanity_checks": sanity,
-        "dataset": {
-            "unique_prompts": len(all_prompts),
-            "mean_seq_tokens": round(mean_seq_len, 2),
-            "val_rows": len(val_rows),
-            "zero_shot_bench": len(bench_rows),
-            "order_sensitivity": len(order_tasks),
-        },
-        "ablation_a_frozen_h12": rep_a,
-        "ablation_b_lora_h8_to_h12": rep_b,
-        "scrambled_control": rep_scr["val"],
-        "qwen_text_baseline": text_baseline,
-        "elapsed_s": round(time.perf_counter() - t_start, 2),
-    }
+    if promote:
+        shutil.copyfile(cand_resampler_path, resampler_out)
+        # Reload F16 weights so parity fixture & cached H_12 match saved disk bytes bit-for-bit
+        reloaded_w = mx.load(str(resampler_out))
+        winner_resampler.load_weights([(k, v.astype(mx.float32)) for k, v in reloaded_w.items()])
+        mx.eval(winner_resampler.parameters())
+
+        if winner_lora is not None:
+            shutil.copyfile(cand_lora_path, lora_out)
+            reloaded_lora = mx.load(str(lora_out))
+            winner_lora.load_weights([(k, v.astype(mx.float32)) for k, v in reloaded_lora.items()])
+            mx.eval(winner_lora.parameters())
+        elif lora_out.exists():
+            lora_out.unlink()
+
+        fixture_path = ROOT / "benchmarks" / "fixtures" / "latent_resampler_parity_v1.json"
+        _emit_parity_fixture(winner_resampler, ext, winner_seq_map, fixture_path, lora=winner_lora)
+
+        # Update sha256 + bytes in models/manifest.json for promoted checkpoints
+        manifest_path = ROOT / "models" / "manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        for entry in manifest.get("models", []):
+            p_rel = entry.get("path")
+            if p_rel in (
+                "models/latent_resampler_v1.safetensors",
+                "models/qwen25_latent_lora_v1.safetensors",
+            ):
+                fp = ROOT / str(p_rel)
+                if fp.is_file():
+                    raw_bytes = fp.read_bytes()
+                    entry["sha256"] = hashlib.sha256(raw_bytes).hexdigest()
+                    entry["bytes"] = len(raw_bytes)
+        manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
+        # Save <2 MB PromptLatentBench_v1 effective H_12 sequences for closed-loop feedback eval
+        npz_payload: dict[str, np.ndarray] = {}
+        for idx, t in enumerate(plb_suite["zero_shot_tasks"]):
+            p = str(t["prompt"])
+            arr = winner_seq_map[p].astype(np.float32)
+            if winner_lora is not None:
+                h_mx = mx.array(arr[None, :, :], dtype=mx.float32)
+                out = winner_lora(h_mx, None, ext)[0]
+                mx.eval(out)
+                arr = np.asarray(out.tolist(), dtype=np.float16)
+            else:
+                arr = arr.astype(np.float16)
+            npz_payload[f"zs_{idx}"] = arr
+        args.save_plb_npz.parent.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(args.save_plb_npz, **npz_payload)
+
+        results_doc = {
+            "schema_version": 1,
+            "arch": RESAMPLER_ARCH,
+            "source_model": "Qwen2.5-Coder-0.5B-Instruct-4bit",
+            "winner": winner_name,
+            "promoted": True,
+            "promoted_resampler": "models/latent_resampler_v1.safetensors",
+            "promoted_lora": "models/qwen25_latent_lora_v1.safetensors"
+            if winner_lora is not None
+            else None,
+            "lora_params": lora_param_count,
+            "sanity_checks": sanity,
+            "dataset": {
+                "unique_prompts": len(all_prompts),
+                "mean_seq_tokens": round(mean_seq_len, 2),
+                "val_rows": len(val_rows),
+                "zero_shot_bench": len(bench_rows),
+                "order_sensitivity": len(order_tasks),
+            },
+            "ablation_a_frozen_h12": rep_a,
+            "ablation_b_lora_h8_to_h12": rep_b,
+            "scrambled_control": rep_scr["val"],
+            "qwen_text_baseline": text_baseline,
+            "elapsed_s": round(time.perf_counter() - t_start, 2),
+        }
+        results_path = ROOT / "benchmarks" / "results" / "latent_channel_v1_results.json"
+        print(
+            f"\nPromoted winner `{winner_name}` ({cand_zs}/40 ZS, {cand_ord}/20 Ord) -> {resampler_out}"
+        )
+        print(f"Parity fixture -> {fixture_path}")
+    else:
+        # Preserve promoted v1 checkpoints on disk; emit H_12 cache from promoted LoRA for Step 4 eval
+        promoted_lora: QwenMidLoraBlocks | None = None
+        if lora_out.is_file():
+            promoted_lora = QwenMidLoraBlocks(ext)
+            reloaded_lora = mx.load(str(lora_out))
+            promoted_lora.load_weights(
+                [(k, v.astype(mx.float32)) for k, v in reloaded_lora.items()]
+            )
+            mx.eval(promoted_lora.parameters())
+        npz_payload = {}
+        for idx, t in enumerate(plb_suite["zero_shot_tasks"]):
+            p = str(t["prompt"])
+            if promoted_lora is not None:
+                arr = h8_map[p].astype(np.float32)
+                h_mx = mx.array(arr[None, :, :], dtype=mx.float32)
+                out = promoted_lora(h_mx, None, ext)[0]
+                mx.eval(out)
+                arr_f16 = np.asarray(out.tolist(), dtype=np.float16)
+            else:
+                arr_f16 = h12_map[p].astype(np.float16)
+            npz_payload[f"zs_{idx}"] = arr_f16
+        args.save_plb_npz.parent.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(args.save_plb_npz, **npz_payload)
+
+        results_doc = {
+            "schema_version": 1,
+            "arch": RESAMPLER_ARCH,
+            "source_model": "Qwen2.5-Coder-0.5B-Instruct-4bit",
+            "winner": winner_name,
+            "promoted": False,
+            "retained_resampler": "models/latent_resampler_v1.safetensors",
+            "retained_lora": "models/qwen25_latent_lora_v1.safetensors",
+            "baseline_v1": {
+                "zero_shot_solved": 11,
+                "order_sensitivity_solved": 2,
+                "disambiguation_solved": 8,
+            },
+            "prior_v2_output_ln_ablation": {
+                "arch": "latent_resampler_v2",
+                "ablation_a_zero_shot_solved": 4,
+                "ablation_b_zero_shot_solved": 6,
+                "order_sensitivity_solved": 2,
+                "disambiguation_solved": 8,
+                "val_token_acc": 0.728,
+                "finding": "Output LayerNorms (z_ln/parts_out_ln) on 256-d latent heads forced a fixed sqrt(256) norm sphere conflicting with unnormalized TypedSpecEncoderCaftV2 targets.",
+            },
+            "lora_params": lora_param_count,
+            "sanity_checks": sanity,
+            "dataset": {
+                "unique_prompts": len(all_prompts),
+                "mean_seq_tokens": round(mean_seq_len, 2),
+                "val_rows": len(val_rows),
+                "zero_shot_bench": len(bench_rows),
+                "order_sensitivity": len(order_tasks),
+            },
+            "ablation_a_frozen_h12": rep_a,
+            "ablation_b_lora_h8_to_h12": rep_b,
+            "scrambled_control": rep_scr["val"],
+            "qwen_text_baseline": text_baseline,
+            "elapsed_s": round(time.perf_counter() - t_start, 2),
+        }
+        results_path = ROOT / "benchmarks" / "results" / "latent_channel_v230_ablation.json"
+        print(
+            f"\nGate rejected candidate `{winner_name}` ({cand_zs}/40 ZS, {cand_ord}/20 Ord, {cand_dis}/10 Disambig); "
+            f"retained promoted {resampler_out} (11/40 ZS)."
+        )
+
     raw_report = json.dumps(results_doc, indent=2) + "\n"
     if re.search(r"/(Users|home)/", raw_report):
         raise ValueError("Refusing to write results containing host path")
-    results_path = ROOT / "benchmarks" / "results" / "latent_channel_v1_results.json"
     results_path.parent.mkdir(parents=True, exist_ok=True)
     results_path.write_text(raw_report, encoding="utf-8")
 
-    print(f"\nPromoted winner `{winner_name}` -> {resampler_out}")
-    print(f"Parity fixture -> {fixture_path}")
     print(f"Saved PromptLatentBench H_12 cache -> {args.save_plb_npz}")
     print(f"Report -> {results_path}")
 

@@ -4,7 +4,7 @@ set -euo pipefail
 # End-to-end 30-second interactive VectorCompiler (`manifold`) demo:
 #   1. Synthesize a typed Wasm kernel from I/O examples (`manifold synth`)
 #   2. Formally prove full-domain equivalence against a spec via Z3 (`manifold verify`)
-#   3. Superoptimize via `egg` + Nanolize 16-probe firewall + sign an Ed25519 DSSE receipt (`manifold superopt`)
+#   3. Superoptimize via `egg` + 16-probe behavioral firewall + sign an Ed25519 DSSE receipt (`manifold superopt`)
 #   4. Verify the signed DSSE receipt offline (`manifold verify --receipt ...`)
 #   5. Execute the verified Wasm module in Wasmtime (`manifold run`)
 
@@ -80,7 +80,7 @@ print("  equivalent:", d.get("equivalent"), "| solver:", d.get("solver"))
 assert d.get("equivalent") is True
 PY
 
-printf '\n[3/5] Superoptimizing bloated spec + Nanolize 16-probe firewall + DSSE Ed25519 signing...\n'
+printf '\n[3/5] Superoptimizing bloated spec + 16-probe behavioral firewall + DSSE Ed25519 signing...\n'
 "$MANIFOLD" superopt \
   -i "${WORK}/spec.vcir" \
   --output-wasm "${WORK}/opt.wasm" \

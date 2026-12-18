@@ -2,6 +2,24 @@
 
 All notable changes to VectorCompiler (`manifold` + `vectorc` + `vectorcompiler` Python SDK) are documented in this file.
 
+## [2.3.0] - 2026-12-18
+
+### Changed & Improved
+- **Zero-Shot Latent Resampler Rebalance & LoRA Co-Training ([`latent_channel_v1_results.json`](benchmarks/results/latent_channel_v1_results.json), `mlx/train_latent_channel.py`):**
+  - Rebalanced the `LatentResampler v1` + Qwen2.5 layers `8..11` LoRA (`r=8`, `147,456` params) objective toward frozen-decoder token cross-entropy (`2.5 * l_tok`, `0.65 * l_nce_within`, `0.5 * l_mse`), added training-only FFN `Dropout(0.05)`, fixed pad-token masking, fixed raw-L2 vs shuffled-target grounding telemetry, and upsampled order-contrast pairs `4x` behind a strict non-regression promotion gate (after an intermediate output-`LayerNorm` `v2` test regressed to `6/40`).
+  - **Ablation A (Frozen `H_12` + `LatentResampler v1`):** `0.7366` val tok acc, **`14 / 40` (`35.0%`)** zero-shot Wasm (`2x` `v2.1.0`'s `7/40`), **`7 / 20` (`35.0%`)** `OrderSensitivity` (`10 / 20` `fast`), **`9 / 10`** disambiguation, `51.7 ms` median.
+  - **Promoted Ablation B (Co-Trained Qwen2.5 Layers `8..11` LoRA + `LatentResampler v1`):** **`0.7634`** val tok acc (`ret@1=0.4013`, `dL2=41.65%` vs scrambled control `0.5422` / `0.0093` / `14.12%`), **`20 / 40` (`50.0%`)** zero-shot Wasm (`40 / 40` valid Wasm, **`52.77 ms` median**, **`0` code tokens** — matching raw Qwen2.5-Coder-0.5B-Instruct-4bit greedy Python codegen `20 / 40` at `87.71 ms` & `41.27` mean code tokens), **`6 / 20` (`30.0%`)** `OrderSensitivity` (**`3x`** `v2.1.0`'s `2/20`), and **`8 / 10` (`80.0%`)** disambiguation. Verified `< 1e-3` Rust/MLX CPU parity (`latent_resampler_matches_mlx_parity_and_decodes_valid_wasm`) and `20 / 20` (`9.0 ms` median) non-regression on `RepairBench_v1`.
+- **4.3x–9.8x Faster Closed-Loop Latent Execution Feedback (`crates/vc-manifold/src/ops/synth.rs`, [`latent_feedback_v2_results.json`](benchmarks/results/latent_feedback_v2_results.json)):**
+  - Added unambiguous (`>= 3` cases) greedy fast-paths, separate `neural_passes` tracking so Tier-0 hits never prematurely halt neural SMC, feedback-first sample ordering (`blend_z`, `z_corr`, `z_jump`) when zero-shot misses, a `60%` `nl_budget_ms` cap, compact `smc_particles.clamp(8, 12)`, secondary `0.5x` WSS only when needed, and high-confidence zero-shot WSS skipping (`greedy_logp >= -0.25` with no prompt literals).
+  - **`PromptLatentBench_v1` Held-Out Latency & Rescue (`0` code tokens):**
+    - `0-shot hidden_states` (`0` cases): **`20 / 40` (`50.0%`)**, **`53.0 ms` median** (`40/40` valid Wasm).
+    - `Closed-loop hidden_states + 2 cases`: **`29 / 40` (`72.5%`)** at **`215.77 ms` median** (**`4.27x` faster** than `v2.2.0`'s `920.87 ms`; **`+25.0 pp`** over `io_only_2cases_control` `19 / 40` = `47.5%`).
+    - `Closed-loop hidden_states + 4 cases`: **`37 / 40` (`92.5%`, up from `35/40`)** at **`103.29 ms` median** (**`9.76x` faster** than `v2.2.0`'s `1007.87 ms`).
+
+### Removed
+- **Legacy Module, Script & Alias Cleanup:**
+  - Deleted retired `crates/vc-bridge/src/{flow.rs,value.rs}`, removed dead `ValueExpertV1` / `LatentFlowV1` / `ValueExpertCaftV1` helpers in `mlx/vc_mlx/`, renamed internal `NanolizeFirewallReport` -> `ProbeFirewallReport` & `run_nanolize_firewall` -> `run_probe_firewall`, removed deprecated `freeze_firewall` schema/SDK alias (standardized on `verify_probes`), deleted 8 superseded `mlx/` scripts (`bench_agent_v5.py`, `bench_oss_crates.py`, `bench_adversarial_v1.py`, `bench_gates_v1.py`, `bench_horizon_v1.py`, `cegis.py`, `gen_dataset.py`, `train_v7_caft_joint.py`), and fixed stale documentation links.
+
 ## [2.2.0] - 2026-12-18
 
 ### Added & Verified

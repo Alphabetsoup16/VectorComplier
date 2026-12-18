@@ -298,7 +298,6 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "receipt_out": { "type": "string", "description": "Optional file path to write a detached signed `.vcreceipt.json`." },
                     "compact": { "type": "boolean", "default": false, "description": "When true, omit verbose `module` IR JSON in response (sets `module: null` and returns `ir_sha256`)." },
                     "verify_probes": { "type": "boolean", "default": true, "description": "Behavioral Firewall: run 16 original-first behavioral & fuel verification probes across original and optimized Wasm." },
-                    "freeze_firewall": { "type": "boolean", "default": true, "description": "Deprecated alias for `verify_probes`." },
                     "patch": cas_patch_schema()
                 }
             }),

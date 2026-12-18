@@ -107,11 +107,11 @@ def main() -> None:
         type=Path,
         default=ROOT / "models" / "latent_resampler_v1.safetensors",
     )
-    parser.add_argument("--npz", type=Path, default=Path("/tmp/vc-v220-plb-h12.npz"))
+    parser.add_argument("--npz", type=Path, default=Path("/tmp/vc-v230-plb-h12.npz"))
     parser.add_argument(
         "--out",
         type=Path,
-        default=ROOT / "benchmarks" / "results" / "latent_feedback_v1_results.json",
+        default=ROOT / "benchmarks" / "results" / "latent_feedback_v2_results.json",
     )
     args = parser.parse_args()
 
@@ -165,10 +165,15 @@ def main() -> None:
             ),
         ]
 
+    resampler_label = str(
+        args.resampler.resolve().relative_to(ROOT.resolve())
+        if args.resampler.resolve().is_relative_to(ROOT.resolve())
+        else args.resampler.name
+    )
     payload = {
         "schema_version": 1,
         "suite": "PromptLatentBench_v1",
-        "resampler": "models/latent_resampler_v1.safetensors",
+        "resampler": resampler_label,
         "results": reports,
     }
     raw = json.dumps(payload, indent=2) + "\n"

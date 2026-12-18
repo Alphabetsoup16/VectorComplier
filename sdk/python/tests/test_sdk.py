@@ -415,7 +415,7 @@ class VectorCompilerSdkTest(unittest.TestCase):
             self.assertIsNotNone(res["module"])
             self.assertIsInstance(res.get("meter"), dict)
 
-    def test_client_budget_meter_and_nanolize_firewall(self) -> None:
+    def test_client_budget_meter_and_probe_firewall(self) -> None:
         with ManifoldClient() as client:
             res = client.synth(
                 io="3,4->7; 10,-2->8",

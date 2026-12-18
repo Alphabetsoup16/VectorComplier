@@ -26,12 +26,12 @@ pub struct CertifyWasmConfig {
     pub key_file: Option<PathBuf>,
     pub signing_key_file: Option<PathBuf>,
     pub fuel: u64,
-    pub freeze_firewall: bool,
+    pub verify_probes: bool,
 }
 
-/// Nanolize (`arXiv:2612.10354`) frozen 16-probe behavioral and Wasmtime fuel verification report.
+/// Frozen 16-probe behavioral and Wasmtime fuel verification report.
 #[derive(Clone, Debug, Serialize)]
-pub struct NanolizeFirewallReport {
+pub struct ProbeFirewallReport {
     pub passed: bool,
     pub probes_run: usize,
     pub probes_agreed: usize,
@@ -70,7 +70,7 @@ pub struct ExportCertReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub firewall: Option<NanolizeFirewallReport>,
+    pub firewall: Option<ProbeFirewallReport>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -123,7 +123,7 @@ fn skipped_report(export: String, reason: String) -> ExportCertReport {
     }
 }
 
-fn nanolize_scalar_bits(v: &WasmScalar) -> u64 {
+fn probe_scalar_bits(v: &WasmScalar) -> u64 {
     match v {
         WasmScalar::I32(x) => u64::from(*x as u32),
         WasmScalar::I64(x) => *x as u64,
@@ -138,7 +138,7 @@ fn nanolize_scalar_bits(v: &WasmScalar) -> u64 {
     }
 }
 
-fn build_nanolize_probes(
+fn build_probe_inputs(
     orig_mod: &Module,
     count: usize,
 ) -> (Vec<Vec<WasmScalar>>, Option<Vec<Vec<u8>>>) {
@@ -213,7 +213,7 @@ fn build_nanolize_probes(
     (arg_rows, mem_rows)
 }
 
-fn eval_nanolize_probe(
+fn eval_firewall_probe(
     compiled: &CompiledModule,
     export_name: &str,
     args: &[WasmScalar],
@@ -229,27 +229,27 @@ fn eval_nanolize_probe(
             limits,
             registry,
         )?;
-        Ok((nanolize_scalar_bits(&val), out_mem, used))
+        Ok((probe_scalar_bits(&val), out_mem, used))
     } else {
         let (val, used) =
             compiled.invoke_scalar_return_with_fuel_used(export_name, args, limits, registry)?;
-        Ok((nanolize_scalar_bits(&val), Vec::new(), used))
+        Ok((probe_scalar_bits(&val), Vec::new(), used))
     }
 }
 
-/// Run Nanolize (`arXiv:2612.10354`) frozen 16-probe original-first verification & fuel/size comparison.
-pub fn run_nanolize_firewall(
+/// Run frozen 16-probe original-first behavioral firewall verification & fuel/size comparison.
+pub fn run_probe_firewall(
     orig_mod: &Module,
     orig_wasm: &[u8],
     opt_wasm: &[u8],
     export_name: &str,
     fuel: u64,
     registry: Option<&HostRegistry>,
-) -> Result<NanolizeFirewallReport> {
+) -> Result<ProbeFirewallReport> {
     const PROBES_RUN: usize = 16;
     ensure!(
         orig_mod.func.sig.results.len() == 1,
-        "nanolize firewall requires single-result export (got {})",
+        "behavioral firewall requires single-result export (got {})",
         orig_mod.func.sig.results.len()
     );
     let policy = WasmPolicy {
@@ -269,7 +269,7 @@ pub fn run_nanolize_firewall(
         }
         None => CompiledModule::new_with_policy(opt_wasm, policy, CompileLimits::default())?,
     };
-    let (arg_rows, mem_rows) = build_nanolize_probes(orig_mod, PROBES_RUN);
+    let (arg_rows, mem_rows) = build_probe_inputs(orig_mod, PROBES_RUN);
     let lim = Limits {
         fuel: fuel.max(1),
         max_wall_ms: None,
@@ -279,7 +279,7 @@ pub fn run_nanolize_firewall(
     let mut frozen: Vec<Option<(u64, Vec<u8>, u64)>> = Vec::with_capacity(PROBES_RUN);
     for (p_idx, args) in arg_rows.iter().enumerate() {
         let imem = mem_rows.as_ref().map(|rows| rows[p_idx].as_slice());
-        frozen.push(eval_nanolize_probe(&c_orig, export_name, args, imem, lim, registry).ok());
+        frozen.push(eval_firewall_probe(&c_orig, export_name, args, imem, lim, registry).ok());
     }
 
     let mut probes_agreed = 0usize;
@@ -295,7 +295,7 @@ pub fn run_nanolize_firewall(
             probes_trapped += 1;
             continue;
         };
-        match eval_nanolize_probe(&c_opt, export_name, args, imem, lim, registry) {
+        match eval_firewall_probe(&c_opt, export_name, args, imem, lim, registry) {
             Ok((p_bits, p_mem, p_fuel)) => {
                 if p_bits == *o_bits && p_mem == *o_mem {
                     probes_agreed += 1;
@@ -327,7 +327,7 @@ pub fn run_nanolize_firewall(
     let fuel_ratio = ((opt_f / orig_f) * 10_000.0).round() / 10_000.0;
     let passed = mismatches == 0 && (probes_agreed > 0 || probes_trapped == PROBES_RUN);
 
-    Ok(NanolizeFirewallReport {
+    Ok(ProbeFirewallReport {
         passed,
         probes_run: PROBES_RUN,
         probes_agreed,
@@ -467,22 +467,21 @@ pub fn certify_wasm_file(cfg: &CertifyWasmConfig) -> Result<CertifyWasmSummary> 
             || format!("Wasmtime verify failed for certified export `{export_name}`"),
         )?;
 
-        let firewall_report = if cfg.freeze_firewall
-            && lifted.func.sig.results.len() == 1
-            && lifted.imports.is_empty()
-        {
-            let orig_wasm = lower_module(&lifted)?;
-            Some(run_nanolize_firewall(
-                &lifted,
-                &orig_wasm,
-                &opt_wasm,
-                &export_name,
-                cfg.fuel,
-                None,
-            )?)
-        } else {
-            None
-        };
+        let firewall_report =
+            if cfg.verify_probes && lifted.func.sig.results.len() == 1 && lifted.imports.is_empty()
+            {
+                let orig_wasm = lower_module(&lifted)?;
+                Some(run_probe_firewall(
+                    &lifted,
+                    &orig_wasm,
+                    &opt_wasm,
+                    &export_name,
+                    cfg.fuel,
+                    None,
+                )?)
+            } else {
+                None
+            };
         let fw_passed = firewall_report.as_ref().is_none_or(|fw| fw.passed);
         let export_ok = eq.equivalent && fw_passed;
 
@@ -595,13 +594,13 @@ mod tests {
     use vc_ir::parse_token_shorthand;
 
     #[test]
-    fn nanolize_firewall_accepts_sound_opt_and_rejects_corrupted_opt() {
+    fn probe_firewall_accepts_sound_opt_and_rejects_corrupted_opt() {
         let orig = parse_token_shorthand("arg0 0 + ret", 1).expect("parse orig");
         let sound_opt = parse_token_shorthand("arg0 ret", 1).expect("parse opt");
         let orig_wasm = lower_module(&orig).expect("lower orig");
         let sound_wasm = lower_module(&sound_opt).expect("lower sound opt");
 
-        let ok_rep = run_nanolize_firewall(&orig, &orig_wasm, &sound_wasm, "run", 50_000, None)
+        let ok_rep = run_probe_firewall(&orig, &orig_wasm, &sound_wasm, "run", 50_000, None)
             .expect("run sound firewall");
         assert!(ok_rep.passed);
         assert_eq!(ok_rep.probes_run, 16);
@@ -614,7 +613,7 @@ mod tests {
         let w1 = lower_module(&m1).expect("lower w1");
         let w2 = lower_module(&m2).expect("lower w2");
         let bad_rep =
-            run_nanolize_firewall(&m1, &w1, &w2, "run", 50_000, None).expect("run bad firewall");
+            run_probe_firewall(&m1, &w1, &w2, "run", 50_000, None).expect("run bad firewall");
         assert!(!bad_rep.passed);
         assert_eq!(bad_rep.probes_agreed, 0);
         assert!(bad_rep.first_mismatch.is_some());

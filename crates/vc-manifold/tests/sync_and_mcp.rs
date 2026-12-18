@@ -1801,7 +1801,7 @@ fn manifold_synth_rejects_contradictory_io_and_reports_budget_meter() {
 }
 
 #[test]
-fn manifold_superopt_runs_nanolize_firewall_single_and_multi_export() {
+fn manifold_superopt_runs_probe_firewall_single_and_multi_export() {
     let eng = vc_manifold::ManifoldEngine::new(vc_manifold::ManifoldConfig::default());
 
     let single = eng
@@ -1838,7 +1838,7 @@ fn manifold_superopt_runs_nanolize_firewall_single_and_multi_export() {
             <= fw["orig_fuel_total"].as_u64().unwrap_or(0)
     );
 
-    let tmp = std::env::temp_dir().join(format!("vc-nanolize-cert-{}", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("vc-probe-fw-cert-{}", std::process::id()));
     std::fs::create_dir_all(&tmp).expect("create tmp dir");
     let wasm_path = tmp.join("mod.wasm");
     let emit = eng
@@ -1859,10 +1859,10 @@ fn manifold_superopt_runs_nanolize_firewall_single_and_multi_export() {
             json!({
                 "wasm_path": wasm_path.to_str().unwrap(),
                 "all_exports": true,
-                "freeze_firewall": true
+                "verify_probes": true
             }),
         )
-        .expect("multi-export certify with nanolize firewall");
+        .expect("multi-export certify with probe firewall");
     assert_eq!(cert.structured["ok"], true);
     let exp0 = &cert.structured["certify_summary"]["exports"][0];
     assert_eq!(exp0["status"], "certified");

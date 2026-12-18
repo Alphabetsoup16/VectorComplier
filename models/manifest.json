@@ -17,7 +17,7 @@
     },
     {
       "path": "models/latent_resampler_v1.safetensors",
-      "sha256": "3637063acc30aa9048101162b2da906d729eb0dd84538027c16f4f85eb787caf",
+      "sha256": "40dfe87326c4139629e19976c6f5ae4c081a204be178872cd78a3a6888b3a4fb",
       "bytes": 3962896,
       "arch": "latent_resampler_v1",
       "role": "default"
@@ -38,7 +38,7 @@
     },
     {
       "path": "models/qwen25_latent_lora_v1.safetensors",
-      "sha256": "23089dab0eb0014c33214b05d27b40d3a0c14a44ba65a836062df5feb483abc8",
+      "sha256": "7df3442e4f706dff159b90765be21eb4a964c4adabe479e28f2767c98436e943",
       "bytes": 297395,
       "arch": "qwen25_mid_lora_v1",
       "role": "default"

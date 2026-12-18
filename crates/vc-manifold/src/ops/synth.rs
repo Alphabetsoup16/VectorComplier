@@ -1180,9 +1180,11 @@ impl ManifoldEngine {
         seen_toks.insert(greedy_toks);
         let mut total_evals = 1usize;
         let greedy_bonus = literal_match_bonus(&greedy_mod, &prompt_ints, &prompt_floats);
-        let mut pool = vec![(greedy_mod.clone(), greedy_logp + 0.1 + greedy_bonus)];
+        let mut pool = vec![(greedy_mod.clone(), greedy_logp + 0.25 + greedy_bonus)];
+        let run_wss = wss_s > 0.0
+            && !(greedy_logp >= -0.25 && prompt_ints.is_empty() && prompt_floats.is_empty());
         let mut hit_budget = budget_exhausted_now(&t0, budget_ms);
-        if wss_s > 0.0 && !hit_budget {
+        if run_wss && !hit_budget {
             if let Ok(wss_samples) = typed_dec.decode_typed_module_wss_with_parts_scored(
                 &proj.z_whole,
                 &part_refs,
@@ -1210,7 +1212,7 @@ impl ManifoldEngine {
             }
         }
         hit_budget = hit_budget || budget_exhausted_now(&t0, budget_ms);
-        let n_gumbel = if wss_s > 0.0 { 4 } else { 8 };
+        let n_gumbel = if run_wss { 4 } else { 8 };
         if !hit_budget {
             if let Ok(samples) = typed_dec.decode_typed_module_candidates_with_parts_scored(
                 &proj.z_whole,
@@ -1887,8 +1889,12 @@ impl ManifoldEngine {
 
             if best_score.0 < 1.0 {
                 if let Some((ref nlp, prior_src)) = nl_prior {
+                    let is_latent_sensor =
+                        matches!(prior_src, "latent_resampler" | "llm_latent_adapter");
+                    let unambiguous_io = cases.len() >= 3;
                     let nlp_parts: Vec<&[f32]> = nlp.parts.iter().map(Vec::as_slice).collect();
                     let mut passing_pool: Vec<(Module, f32, bool)> = Vec::new();
+                    let mut neural_passes: usize = 0;
                     if memory_pages.is_none() {
                         for (m, evals) in collect_typed_tier0_matches(&sig, &export_name, &cases) {
                             total_evals += evals.min(1);
@@ -1921,6 +1927,7 @@ impl ManifoldEngine {
                         sc.2 = -(instr_tree_node_count(&nl_greedy.func.body) as isize);
                         if sc.0 >= 1.0 {
                             nl_greedy_body = Some(nl_greedy.func.body.clone());
+                            neural_passes += 1;
                             passing_pool.push((nl_greedy, lp, true));
                         } else {
                             record_near_miss(&mut near_misses, sc, &nl_greedy);
@@ -1931,235 +1938,329 @@ impl ManifoldEngine {
                             nl_failed_mod = Some(nl_greedy);
                         }
                     }
-                    let blend_z: Vec<f32> = nlp
-                        .z_whole
-                        .iter()
-                        .zip(round_z.iter())
-                        .map(|(&a, &b)| 0.5 * a + 0.5 * b)
-                        .collect();
-                    let blend_parts: Vec<Vec<f32>> =
-                        if !nlp.parts.is_empty() && !round_parts.is_empty() {
-                            nlp.parts
-                                .iter()
-                                .zip(round_parts.iter())
-                                .map(|(ap, bp)| {
-                                    ap.iter()
-                                        .zip(bp.iter())
-                                        .map(|(&a, &b)| 0.5 * a + 0.5 * b)
-                                        .collect()
-                                })
-                                .collect()
-                        } else {
-                            Vec::new()
-                        };
-                    // Closed-loop latent execution feedback when 0-shot decode failed
-                    let mut z_corr: Vec<f32> = Vec::new();
-                    let mut z_jump: Vec<f32> = Vec::new();
-                    let mut concat_parts: Vec<Vec<f32>> = Vec::new();
-                    if let (Some(fail_m), Some(tenc)) = (nl_failed_mod.as_ref(), typed_enc) {
-                        if nlp.parts.len() >= 4 && round_parts.len() >= 4 {
-                            concat_parts.extend(nlp.parts.iter().take(4).cloned());
-                            concat_parts.extend(round_parts.iter().take(4).cloned());
-                        }
-                        if let Some(z_obs) = encode_candidate_behavior(
-                            fail_m,
-                            &cases,
-                            tenc,
+
+                    let mut fast_resolved = false;
+                    if unambiguous_io && nl_greedy_body.is_some() {
+                        if let Some(winner) = Self::select_nl_disambiguated_winner(
+                            std::mem::take(&mut passing_pool),
+                            &nlp.z_whole,
+                            typed_enc,
                             &sig,
                             sig_id,
                             memory_pages.is_some(),
                             !locals.is_empty(),
                         ) {
-                            z_corr = round_z
-                                .iter()
-                                .zip(z_obs.iter())
-                                .map(|(&target, &obs)| {
-                                    (target + 0.5 * (target - obs)).clamp(-4.0, 4.0)
-                                })
-                                .collect();
-                            if use_intact_jump {
-                                if let Some(intact) = self.load_intact_jump() {
-                                    if let Ok(pred) = intact.predict(&z_obs, &round_z, sig_id) {
-                                        intact_jump_used = true;
-                                        z_jump = z_obs
-                                            .iter()
-                                            .zip(pred.delta_mu.iter())
-                                            .map(|(&a, &d)| (a + d).clamp(-4.0, 4.0))
-                                            .collect();
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    let remory_proj: Option<ProjectedLatent> = if prior_src == "nl_latent_bridge" {
-                        args.get("prompt").and_then(Value::as_str).and_then(|pr| {
-                            if let Some(p) = args.get("adapter_weights").and_then(Value::as_str) {
-                                PromptLatentBridge::from_file(Path::new(p))
-                                    .ok()
-                                    .and_then(|b| {
-                                        b.encode_prompt_with_context(pr, Some(&round_z)).ok()
-                                    })
+                            best_score = (
+                                1.0,
+                                0.0,
+                                -(instr_tree_node_count(&winner.func.body) as isize),
+                            );
+                            let strat = if is_latent_sensor {
+                                "latent_zero_shot"
                             } else {
-                                self.load_nl_bridge().and_then(|b| {
-                                    b.encode_prompt_with_context(pr, Some(&round_z)).ok()
-                                })
-                            }
-                        })
-                    } else {
-                        None
-                    };
-                    let mut hybrid_parts: Vec<Vec<f32>> = Vec::new();
-                    if let Some(ref rem_p) = remory_proj {
-                        if round_parts.len() >= 2 && rem_p.parts.len() >= 2 {
-                            hybrid_parts.push(round_parts[0].clone());
-                            hybrid_parts.push(round_parts[1].clone());
-                            hybrid_parts.push(rem_p.parts[0].clone());
-                            hybrid_parts.push(rem_p.parts[1].clone());
-                        }
-                    }
-                    let blend_refs: Vec<&[f32]> = blend_parts.iter().map(Vec::as_slice).collect();
-                    let concat_refs: Vec<&[f32]> = if concat_parts.is_empty() {
-                        blend_refs.clone()
-                    } else {
-                        concat_parts.iter().map(Vec::as_slice).collect()
-                    };
-                    let hybrid_refs: Vec<&[f32]> = hybrid_parts.iter().map(Vec::as_slice).collect();
-                    let mut feedback_solved = false;
-                    for (fb_z, fb_parts) in [(&z_corr, &concat_refs), (&z_jump, &blend_refs)] {
-                        if fb_z.is_empty() {
-                            continue;
-                        }
-                        if let Ok((_, mut fb_mod, fb_lp)) = typed_dec
-                            .decode_typed_module_with_parts(
-                                fb_z,
-                                fb_parts,
-                                sig_id,
-                                typed_cfg.clone(),
-                                &export_name,
-                            )
-                        {
-                            total_evals += 1;
-                            let mut sc = score_typed_module(&fb_mod, &cases);
-                            if sc.0 >= 1.0 && memory_pages.is_none() && locals.is_empty() {
-                                if let Ok(rep) =
-                                    canonicalize_module(&fb_mod, EGraphConfig::default())
-                                {
-                                    if score_typed_module(&rep.module, &cases).0 >= 1.0
-                                        && instr_tree_node_count(&rep.module.func.body)
-                                            < instr_tree_node_count(&fb_mod.func.body)
-                                    {
-                                        fb_mod = rep.module;
-                                    }
-                                }
-                            }
-                            sc.2 = -(instr_tree_node_count(&fb_mod.func.body) as isize);
-                            if sc.0 >= 1.0 {
-                                feedback_solved = true;
-                                passing_pool.push((fb_mod, fb_lp, true));
-                            } else {
-                                record_near_miss(&mut near_misses, sc, &fb_mod);
-                                if sc > best_score {
-                                    best_score = sc;
-                                    best_module = Some(fb_mod);
-                                }
-                            }
+                                "nl_hybrid_fusion"
+                            };
+                            link_strategy = strat.to_string();
+                            phase_stop = strat;
+                            best_module = Some(winner);
+                            fast_resolved = true;
                         }
                     }
 
-                    let n_p = smc_particles.max(16);
-                    let mut sample_sources: Vec<NlSampleSource<'_>> = vec![
-                        (&nlp.z_whole, &nlp_parts, 13_337, false),
-                        (&blend_z, &blend_refs, 23_337, false),
-                        (&round_z, &part_refs, 0, false),
-                    ];
-                    if !hybrid_refs.is_empty() {
-                        sample_sources.push((&blend_z, &hybrid_refs, 33_337, false));
-                    }
-                    if !z_corr.is_empty() {
-                        sample_sources.push((&z_corr, &concat_refs, 43_337, true));
-                    }
-                    if !z_jump.is_empty() {
-                        sample_sources.push((&z_jump, &blend_refs, 53_337, true));
-                    }
-                    for (src_z, src_parts, salt, from_nl) in sample_sources {
-                        if budget_exhausted_now(&t0, budget_ms) && !passing_pool.is_empty() {
-                            break;
-                        }
-                        let s_seed = seed
-                            .wrapping_add((round as u64 - 1).wrapping_mul(10_007))
-                            .wrapping_add(salt);
-                        let combined_cands = collect_additive_typed_candidates(
-                            typed_dec,
-                            src_z,
-                            src_parts,
-                            sig_id,
-                            &typed_cfg,
-                            &export_name,
-                            n_p,
-                            wss_s,
-                            s_seed,
-                        );
-                        for (_toks, mut mod_cand, avg_logp) in combined_cands {
-                            total_evals += 1;
-                            let mut sc = score_typed_module(&mod_cand, &cases);
-                            if sc.0 >= 1.0 && memory_pages.is_none() && locals.is_empty() {
-                                if let Ok(rep) =
-                                    canonicalize_module(&mod_cand, EGraphConfig::default())
-                                {
-                                    if score_typed_module(&rep.module, &cases).0 >= 1.0
-                                        && instr_tree_node_count(&rep.module.func.body)
-                                            < instr_tree_node_count(&mod_cand.func.body)
-                                    {
-                                        mod_cand = rep.module;
+                    if !fast_resolved {
+                        let blend_z: Vec<f32> = nlp
+                            .z_whole
+                            .iter()
+                            .zip(round_z.iter())
+                            .map(|(&a, &b)| 0.5 * a + 0.5 * b)
+                            .collect();
+                        let blend_parts: Vec<Vec<f32>> =
+                            if !nlp.parts.is_empty() && !round_parts.is_empty() {
+                                nlp.parts
+                                    .iter()
+                                    .zip(round_parts.iter())
+                                    .map(|(ap, bp)| {
+                                        ap.iter()
+                                            .zip(bp.iter())
+                                            .map(|(&a, &b)| 0.5 * a + 0.5 * b)
+                                            .collect()
+                                    })
+                                    .collect()
+                            } else {
+                                Vec::new()
+                            };
+                        // Closed-loop latent execution feedback when 0-shot decode failed
+                        let mut z_corr: Vec<f32> = Vec::new();
+                        let mut z_jump: Vec<f32> = Vec::new();
+                        let mut concat_parts: Vec<Vec<f32>> = Vec::new();
+                        if let (Some(fail_m), Some(tenc)) = (nl_failed_mod.as_ref(), typed_enc) {
+                            if nlp.parts.len() >= 4 && round_parts.len() >= 4 {
+                                concat_parts.extend(nlp.parts.iter().take(4).cloned());
+                                concat_parts.extend(round_parts.iter().take(4).cloned());
+                            }
+                            if let Some(z_obs) = encode_candidate_behavior(
+                                fail_m,
+                                &cases,
+                                tenc,
+                                &sig,
+                                sig_id,
+                                memory_pages.is_some(),
+                                !locals.is_empty(),
+                            ) {
+                                z_corr = round_z
+                                    .iter()
+                                    .zip(z_obs.iter())
+                                    .map(|(&target, &obs)| {
+                                        (target + 0.5 * (target - obs)).clamp(-4.0, 4.0)
+                                    })
+                                    .collect();
+                                if use_intact_jump {
+                                    if let Some(intact) = self.load_intact_jump() {
+                                        if let Ok(pred) = intact.predict(&z_obs, &round_z, sig_id) {
+                                            intact_jump_used = true;
+                                            z_jump = z_obs
+                                                .iter()
+                                                .zip(pred.delta_mu.iter())
+                                                .map(|(&a, &d)| (a + d).clamp(-4.0, 4.0))
+                                                .collect();
+                                        }
                                     }
                                 }
                             }
-                            sc.2 = -(instr_tree_node_count(&mod_cand.func.body) as isize);
-                            if sc.0 >= 1.0 {
-                                if from_nl && nl_failed_mod.is_some() {
-                                    feedback_solved = true;
+                        }
+                        let blend_refs: Vec<&[f32]> =
+                            blend_parts.iter().map(Vec::as_slice).collect();
+                        let concat_refs: Vec<&[f32]> = if concat_parts.is_empty() {
+                            blend_refs.clone()
+                        } else {
+                            concat_parts.iter().map(Vec::as_slice).collect()
+                        };
+                        let mut feedback_solved = false;
+                        for (fb_z, fb_parts) in [(&z_corr, &concat_refs), (&z_jump, &blend_refs)] {
+                            if fb_z.is_empty() {
+                                continue;
+                            }
+                            if let Ok((_, mut fb_mod, fb_lp)) = typed_dec
+                                .decode_typed_module_with_parts(
+                                    fb_z,
+                                    fb_parts,
+                                    sig_id,
+                                    typed_cfg.clone(),
+                                    &export_name,
+                                )
+                            {
+                                total_evals += 1;
+                                let mut sc = score_typed_module(&fb_mod, &cases);
+                                if sc.0 >= 1.0 && memory_pages.is_none() && locals.is_empty() {
+                                    if let Ok(rep) =
+                                        canonicalize_module(&fb_mod, EGraphConfig::default())
+                                    {
+                                        if score_typed_module(&rep.module, &cases).0 >= 1.0
+                                            && instr_tree_node_count(&rep.module.func.body)
+                                                < instr_tree_node_count(&fb_mod.func.body)
+                                        {
+                                            fb_mod = rep.module;
+                                        }
+                                    }
                                 }
-                                passing_pool.push((mod_cand, avg_logp, from_nl));
-                            } else {
-                                record_near_miss(&mut near_misses, sc, &mod_cand);
-                                if sc > best_score {
-                                    best_score = sc;
-                                    best_module = Some(mod_cand);
+                                sc.2 = -(instr_tree_node_count(&fb_mod.func.body) as isize);
+                                if sc.0 >= 1.0 {
+                                    feedback_solved = true;
+                                    neural_passes += 1;
+                                    passing_pool.push((fb_mod, fb_lp, true));
+                                } else {
+                                    record_near_miss(&mut near_misses, sc, &fb_mod);
+                                    if sc > best_score {
+                                        best_score = sc;
+                                        best_module = Some(fb_mod);
+                                    }
                                 }
                             }
                         }
-                    }
-                    if let Some(winner) = Self::select_nl_disambiguated_winner(
-                        passing_pool,
-                        &nlp.z_whole,
-                        typed_enc,
-                        &sig,
-                        sig_id,
-                        memory_pages.is_some(),
-                        !locals.is_empty(),
-                    ) {
-                        best_score = (
-                            1.0,
-                            0.0,
-                            -(instr_tree_node_count(&winner.func.body) as isize),
-                        );
-                        let is_latent_sensor =
-                            matches!(prior_src, "latent_resampler" | "llm_latent_adapter");
-                        if is_latent_sensor
-                            && nl_greedy_body
-                                .as_ref()
-                                .is_some_and(|b| *b == winner.func.body)
-                        {
-                            link_strategy = "latent_zero_shot".to_string();
-                            phase_stop = "latent_zero_shot";
-                        } else if is_latent_sensor && (feedback_solved || nl_failed_mod.is_some()) {
-                            link_strategy = "latent_feedback".to_string();
-                            phase_stop = "latent_feedback";
+
+                        if unambiguous_io && feedback_solved {
+                            if let Some(winner) = Self::select_nl_disambiguated_winner(
+                                passing_pool,
+                                &nlp.z_whole,
+                                typed_enc,
+                                &sig,
+                                sig_id,
+                                memory_pages.is_some(),
+                                !locals.is_empty(),
+                            ) {
+                                best_score = (
+                                    1.0,
+                                    0.0,
+                                    -(instr_tree_node_count(&winner.func.body) as isize),
+                                );
+                                let strat = if is_latent_sensor {
+                                    "latent_feedback"
+                                } else {
+                                    "nl_hybrid_fusion"
+                                };
+                                link_strategy = strat.to_string();
+                                phase_stop = strat;
+                                best_module = Some(winner);
+                            }
                         } else {
-                            link_strategy = "nl_hybrid_fusion".to_string();
-                            phase_stop = "nl_hybrid_fusion";
+                            let remory_proj: Option<ProjectedLatent> = if prior_src
+                                == "nl_latent_bridge"
+                            {
+                                args.get("prompt").and_then(Value::as_str).and_then(|pr| {
+                                    if let Some(p) =
+                                        args.get("adapter_weights").and_then(Value::as_str)
+                                    {
+                                        PromptLatentBridge::from_file(Path::new(p)).ok().and_then(
+                                            |b| {
+                                                b.encode_prompt_with_context(pr, Some(&round_z))
+                                                    .ok()
+                                            },
+                                        )
+                                    } else {
+                                        self.load_nl_bridge().and_then(|b| {
+                                            b.encode_prompt_with_context(pr, Some(&round_z)).ok()
+                                        })
+                                    }
+                                })
+                            } else {
+                                None
+                            };
+                            let mut hybrid_parts: Vec<Vec<f32>> = Vec::new();
+                            if let Some(ref rem_p) = remory_proj {
+                                if round_parts.len() >= 2 && rem_p.parts.len() >= 2 {
+                                    hybrid_parts.push(round_parts[0].clone());
+                                    hybrid_parts.push(round_parts[1].clone());
+                                    hybrid_parts.push(rem_p.parts[0].clone());
+                                    hybrid_parts.push(rem_p.parts[1].clone());
+                                }
+                            }
+                            let hybrid_refs: Vec<&[f32]> =
+                                hybrid_parts.iter().map(Vec::as_slice).collect();
+                            let nl_budget_ms = budget_ms.map(|ms| (ms * 60 / 100).max(150));
+                            let n_p = smc_particles.clamp(8, 12);
+                            let mut sample_sources: Vec<NlSampleSource<'_>> =
+                                if nl_failed_mod.is_some() {
+                                    let mut srcs: Vec<NlSampleSource<'_>> =
+                                        vec![(&blend_z, &blend_refs, 23_337, false)];
+                                    if !z_corr.is_empty() {
+                                        srcs.push((&z_corr, &concat_refs, 43_337, true));
+                                    }
+                                    if !z_jump.is_empty() {
+                                        srcs.push((&z_jump, &blend_refs, 53_337, true));
+                                    }
+                                    srcs.push((&nlp.z_whole, &nlp_parts, 13_337, false));
+                                    srcs.push((&round_z, &part_refs, 0, false));
+                                    if !hybrid_refs.is_empty() {
+                                        srcs.push((&blend_z, &hybrid_refs, 33_337, false));
+                                    }
+                                    srcs
+                                } else {
+                                    let mut srcs: Vec<NlSampleSource<'_>> = vec![
+                                        (&nlp.z_whole, &nlp_parts, 13_337, false),
+                                        (&blend_z, &blend_refs, 23_337, false),
+                                        (&round_z, &part_refs, 0, false),
+                                    ];
+                                    if !hybrid_refs.is_empty() {
+                                        srcs.push((&blend_z, &hybrid_refs, 33_337, false));
+                                    }
+                                    srcs
+                                };
+                            for (src_idx, (src_z, src_parts, salt, from_nl)) in
+                                sample_sources.drain(..).enumerate()
+                            {
+                                let have_enough = if unambiguous_io {
+                                    neural_passes >= 1 || (!passing_pool.is_empty() && src_idx >= 1)
+                                } else {
+                                    neural_passes >= 3 && passing_pool.len() >= 4
+                                };
+                                if have_enough || budget_exhausted_now(&t0, nl_budget_ms) {
+                                    break;
+                                }
+                                let s_seed = seed
+                                    .wrapping_add((round as u64 - 1).wrapping_mul(10_007))
+                                    .wrapping_add(salt);
+                                let eff_wss = if salt == 0 {
+                                    wss_s
+                                } else if neural_passes == 0 {
+                                    wss_s * 0.5
+                                } else {
+                                    0.0
+                                };
+                                let combined_cands = collect_additive_typed_candidates(
+                                    typed_dec,
+                                    src_z,
+                                    src_parts,
+                                    sig_id,
+                                    &typed_cfg,
+                                    &export_name,
+                                    n_p,
+                                    eff_wss,
+                                    s_seed,
+                                );
+                                for (_toks, mut mod_cand, avg_logp) in combined_cands {
+                                    total_evals += 1;
+                                    let mut sc = score_typed_module(&mod_cand, &cases);
+                                    if sc.0 >= 1.0 && memory_pages.is_none() && locals.is_empty() {
+                                        if let Ok(rep) =
+                                            canonicalize_module(&mod_cand, EGraphConfig::default())
+                                        {
+                                            if score_typed_module(&rep.module, &cases).0 >= 1.0
+                                                && instr_tree_node_count(&rep.module.func.body)
+                                                    < instr_tree_node_count(&mod_cand.func.body)
+                                            {
+                                                mod_cand = rep.module;
+                                            }
+                                        }
+                                    }
+                                    sc.2 = -(instr_tree_node_count(&mod_cand.func.body) as isize);
+                                    if sc.0 >= 1.0 {
+                                        if from_nl && nl_failed_mod.is_some() {
+                                            feedback_solved = true;
+                                        }
+                                        neural_passes += 1;
+                                        passing_pool.push((mod_cand, avg_logp, from_nl));
+                                    } else {
+                                        record_near_miss(&mut near_misses, sc, &mod_cand);
+                                        if sc > best_score {
+                                            best_score = sc;
+                                            best_module = Some(mod_cand);
+                                        }
+                                    }
+                                }
+                            }
+                            if let Some(winner) = Self::select_nl_disambiguated_winner(
+                                passing_pool,
+                                &nlp.z_whole,
+                                typed_enc,
+                                &sig,
+                                sig_id,
+                                memory_pages.is_some(),
+                                !locals.is_empty(),
+                            ) {
+                                best_score = (
+                                    1.0,
+                                    0.0,
+                                    -(instr_tree_node_count(&winner.func.body) as isize),
+                                );
+                                if is_latent_sensor
+                                    && nl_greedy_body
+                                        .as_ref()
+                                        .is_some_and(|b| *b == winner.func.body)
+                                {
+                                    link_strategy = "latent_zero_shot".to_string();
+                                    phase_stop = "latent_zero_shot";
+                                } else if is_latent_sensor
+                                    && (feedback_solved || nl_failed_mod.is_some())
+                                {
+                                    link_strategy = "latent_feedback".to_string();
+                                    phase_stop = "latent_feedback";
+                                } else {
+                                    link_strategy = "nl_hybrid_fusion".to_string();
+                                    phase_stop = "nl_hybrid_fusion";
+                                }
+                                best_module = Some(winner);
+                            }
                         }
-                        best_module = Some(winner);
                     }
                 } else {
                     if best_score.0 < 1.0 && memory_pages.is_none() {

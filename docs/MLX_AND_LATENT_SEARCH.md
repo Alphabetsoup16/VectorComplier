@@ -12,21 +12,18 @@ VectorCompiler uses **Apple Silicon MLX** (`mlx/`) for dataset generation, joint
 
 ---
 
-## 1. Semantically Deduplicated Dataset (`mlx/gen_dataset.py`)
+## 1. Deduplicated Typed Corpus Generation (`vectorc gen-corpus`)
 
-`mlx/gen_dataset.py` enumerates canonical benchmarks, systematic depth-1/2 expressions, `select` templates, and short stack-masked rollouts across `num_params ∈ {0, 1, 2}`, evaluates every candidate through `vectorc serve-oracle` on 16 fixed probe inputs, and deduplicates by `(num_params, tuple(outputs))` keeping the shortest program per behavior:
-
-- **60,553** unique syntactic candidates evaluated in **11.86s** via `serve-oracle`
-- **12,732** semantically distinct behavioral programs (`train: 10,851`, `val: 642`, `test: 1,239`)
+`vectorc gen-corpus` enumerates canonical benchmarks, systematic expressions, control flow, linear-memory ops, and bounded loops across typed signatures (`i32`, `i64`, `f32`, `memory_i32`, `loop_i32`), evaluates every candidate in pure-Rust Wasmtime, and deduplicates by `(sig_id, behavior_digest)` keeping the shortest canonical IR per behavior:
 
 ```bash
-cargo build --release -p vc-cli --locked
-mlx/.venv/bin/python mlx/gen_dataset.py
+cargo build --release --locked --bin vectorc
+target/release/vectorc gen-corpus --mode typed --target 120000 --seed 220 --out mlx/data/typed_corpus_v9
 ```
 
 ---
 
-## 2. Joint VAE + `SpecEncoder` Training (`mlx/model.py`, `mlx/train_mlx.py`)
+## 2. Joint Encoder + Stack-Masked Decoder Training (`mlx/train_typed_v2.py`, `mlx/model.py`)
 
 Training solely `SpecEncoder → z → Decoder` on 1-to-16 I/O pairs risks collapsing `z`-space. Instead, `train_mlx.py` optimizes a **three-term joint objective**:
 
@@ -35,7 +32,7 @@ Training solely `SpecEncoder → z → Decoder` on 1-to-16 I/O pairs risks colla
 3. **End-to-End Spec Decoding:** `LatentProgramTransformer(z_spec + 0.04 ε)` cross-entropy loss ($\mathcal{L}_{\text{spec}}$).
 
 ```bash
-mlx/.venv/bin/python mlx/train_mlx.py --epochs 90 --batch-size 128
+mlx/.venv/bin/python mlx/train_typed_v2.py --corpus-dir mlx/data/typed_corpus_v5 --val-dir mlx/data/typed_eval_raw_v3 --arch caft_v2
 ```
 
 This produces:
@@ -64,12 +61,12 @@ Given an I/O spec `cases` at inference time:
 - **`SpecEncoderV2` (`spec_encoder_v2`, [`mlx/model.py`](../mlx/model.py) & [`crates/vc-bridge/src/encoder.rs`](../crates/vc-bridge/src/encoder.rs)):** Replaces DeepSets mean+max pooling with a 2-layer permutation-invariant Set-Transformer over I/O pairs + attention pooling, jumping 1-shot validation accuracy from `16/659` (`0.3057`) to **`146/659` (`0.6259`)** and 150-task held-out exact accuracy from `6/150` (`31.4%`) to **`50/150` (`68.42%`)**.
 - **SMC Particle Decoding (`decode_smc_masked` / `decode_tokens_smc`):** Reweights $N=32$ parallel masked trajectories by the exact unmasked-vs-proposal log-probability ratio with systematic resampling when $\text{ESS} < N/2$, reaching **`109/150` (`89.50%`)** exact unseen solves with zero CEM iterations.
 - **Differentiable Execution Surrogate $E_\phi(z, x)$ + Hybrid Search (`mlx/hybrid_search.py`):** Predicts signed-log scalar outputs and 10 bit/sign logits directly from $(z, \text{args})$. Running 20–24 LPN-style Adam gradient steps on $z$ before SMC + CEM cuts mean oracle evaluations by **41%** (`81.4 → 47.8` evals on 150 unseen tasks, solving `94/150` before CEM even starts).
-- **Neural CEGIS & SOAR Replay:** [`mlx/cegis.py`](../mlx/cegis.py) pairs latent search with `egg` canonicalization and `vc-smt` (Z3) counterexamples; Stage-2 unbounded GRPO in [`train_phase2.py`](../mlx/train_phase2.py) dipped against Stage-1 (`0.3675` vs. `0.6259`), so the validation gate automatically retained the stronger Stage-1 Set-Transformer weights.
+- **Latent Search & Closed-Loop Execution:** [`crates/vc-manifold/src/ops/synth.rs`](../crates/vc-manifold/src/ops/synth.rs) combines neural SMC + Norm-Layer WSS draws, `intact_jump_v1` trajectory jumps, residual closed-loop feedback from failing Wasmtime traces, and SMT counterexample-guided synthesis.
 
-## 5. Verifying Parity & Benchmarks (`eval_mlx.py`, `eval_phase1.py`, `eval_phase2.py`)
+## 5. Verifying Parity & Benchmarks (`eval_typed_v1.py`, `eval_latent_feedback.py`, `train_latent_channel.py`)
 
 ```bash
-mlx/.venv/bin/python mlx/eval_mlx.py --dataset mlx/data/dataset_v2.json
-mlx/.venv/bin/python mlx/eval_phase1.py --dataset mlx/data/dataset_v2.json
-mlx/.venv/bin/python mlx/eval_phase2.py --dataset mlx/data/dataset_v2.json
+mlx/.venv/bin/python mlx/eval_typed_v1.py --suite benchmarks/typed_bench_v2/suite.json --raw-dir mlx/data/typed_eval_raw_v3
+mlx/.venv/bin/python mlx/train_latent_channel.py --binary target/release/manifold
+mlx/.venv/bin/python mlx/eval_latent_feedback.py --binary target/release/manifold
 ```
