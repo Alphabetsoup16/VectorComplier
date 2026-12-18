@@ -1024,6 +1024,40 @@ class RuntimeAndServerTest(unittest.TestCase):
             backend.close()
             self.assertIsNone(backend._mlx_executor)
 
+    def test_native_wasm_head_metadata_validation(self) -> None:
+        from vectorcompiler.mlx_runtime import load_native_wasm_head_metadata
+
+        with tempfile.TemporaryDirectory() as tmpd:
+            good_p = Path(tmpd) / "good.safetensors"
+            hdr = json.dumps(
+                {
+                    "__metadata__": {
+                        "arch": "qwen25_native_wasm_head_v1",
+                        "backbone_family": "qwen2",
+                        "d_model": "3584",
+                        "layer_split": "20",
+                        "n_layers": "28",
+                        "vocab_size": "120",
+                        "max_sigs": "8",
+                        "lora_rank": "16",
+                        "lora_alpha": "32.0",
+                    }
+                }
+            ).encode("utf-8")
+            good_p.write_bytes(len(hdr).to_bytes(8, "little") + hdr)
+            meta = load_native_wasm_head_metadata(good_p)
+            self.assertEqual(meta["arch"], "qwen25_native_wasm_head_v1")
+            self.assertEqual(meta["vocab_size"], 120)
+            self.assertEqual(meta["layer_split"], 20)
+            backend = MlxQwenResidualBackend(tmpd, native_wasm_head_weights=good_p)
+            self.assertEqual(backend.native_head_metadata, meta)
+
+            bad_p = Path(tmpd) / "bad.safetensors"
+            bad_hdr = json.dumps({"__metadata__": {"arch": "wrong_arch"}}).encode("utf-8")
+            bad_p.write_bytes(len(bad_hdr).to_bytes(8, "little") + bad_hdr)
+            with self.assertRaises(ValueError):
+                load_native_wasm_head_metadata(bad_p)
+
 
 if __name__ == "__main__":
     unittest.main()

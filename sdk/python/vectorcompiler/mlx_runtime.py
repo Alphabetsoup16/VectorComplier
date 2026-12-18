@@ -115,6 +115,35 @@ class ResidualExtractor(Protocol):
         ...
 
 
+def load_native_wasm_head_metadata(path: str | Path) -> dict[str, Any]:
+    """Read and validate `qwen25_native_wasm_head_v1` safetensors header metadata without MLX."""
+    p = Path(path)
+    if not p.is_file():
+        raise FileNotFoundError(f"missing native Wasm head weights: {p}")
+    with p.open("rb") as fh:
+        raw_len = fh.read(8)
+        if len(raw_len) != 8:
+            raise ValueError(f"truncated safetensors header: {p}")
+        hdr_len = int.from_bytes(raw_len, "little")
+        hdr = json.loads(fh.read(hdr_len).decode("utf-8"))
+    meta = dict(hdr.get("__metadata__") or {})
+    if meta.get("arch") != "qwen25_native_wasm_head_v1":
+        raise ValueError(
+            f"unexpected native Wasm head arch: {meta.get('arch')!r} (expected 'qwen25_native_wasm_head_v1')"
+        )
+    return {
+        "arch": str(meta["arch"]),
+        "backbone_family": str(meta.get("backbone_family", "qwen2")),
+        "d_model": int(meta["d_model"]),
+        "layer_split": int(meta["layer_split"]),
+        "n_layers": int(meta["n_layers"]),
+        "vocab_size": int(meta["vocab_size"]),
+        "max_sigs": int(meta.get("max_sigs", 8)),
+        "lora_rank": int(meta.get("lora_rank", 16)),
+        "lora_alpha": float(meta.get("lora_alpha", 32.0)),
+    }
+
+
 class MlxQwenResidualBackend:
     """Lazy-loading pure-MLX backend for Qwen2.5-Coder 4-bit residual extraction (+ Mid/Turn-2 LoRA)."""
 
@@ -128,6 +157,7 @@ class MlxQwenResidualBackend:
         feedback_proj_weights: str | Path | None = None,
         lora_weights: str | Path | None = None,
         feedback_lora_weights: str | Path | None = None,
+        native_wasm_head_weights: str | Path | None = None,
     ) -> None:
         self.model_dir = Path(model_dir)
         self.max_enc_len = max_enc_len
@@ -137,6 +167,14 @@ class MlxQwenResidualBackend:
         self.lora_weights = Path(lora_weights) if lora_weights is not None else None
         self.feedback_lora_weights = (
             Path(feedback_lora_weights) if feedback_lora_weights is not None else None
+        )
+        self.native_wasm_head_weights = (
+            Path(native_wasm_head_weights) if native_wasm_head_weights is not None else None
+        )
+        self._native_head_meta: dict[str, Any] | None = (
+            load_native_wasm_head_metadata(self.native_wasm_head_weights)
+            if self.native_wasm_head_weights is not None
+            else None
         )
         self._layer_start = layer_start
         self._layer_end = layer_end
@@ -692,6 +730,11 @@ class MlxQwenResidualBackend:
     def warmup(self) -> None:
         """Load partial weights once and compile shapeless Metal kernels."""
         self._run_on_mlx_thread(self._warmup_on_thread)
+
+    @property
+    def native_head_metadata(self) -> dict[str, Any] | None:
+        """Return validated `qwen25_native_wasm_head_v1` metadata when configured."""
+        return dict(self._native_head_meta) if self._native_head_meta is not None else None
 
     def _warmup_on_thread(self) -> None:
         self._ensure_loaded_on_thread()
