@@ -1,6 +1,6 @@
-# Local-LLM Latent Runtime & OpenAI-Compatible Server
+# Local-LLM Latent Runtime & OpenAI / Anthropic Server
 
-VectorCompiler ships **local-LLM-first** on Apple Silicon MLX and open-weight coding backbones (`Qwen2.5-Coder-1.5B-Instruct-4bit`), letting local agents compile natural-language requests from continuous hidden states (`H_14`) directly into verified WebAssembly modules and Canonical-ABI **Component Model `.component.wasm`** binaries with **`0` code tokens emitted**.
+VectorCompiler ships **local-LLM-first** on Apple Silicon MLX and open-weight coding backbones (`Qwen2.5-Coder-7B-Instruct-4bit` flagship & `Qwen2.5-Coder-1.5B-Instruct-4bit`), letting local agents compile natural-language requests from continuous hidden states (`H_14`) directly into verified WebAssembly modules and Canonical-ABI **Component Model `.component.wasm`** binaries with **`0` code tokens emitted**.
 
 ---
 
@@ -8,9 +8,9 @@ VectorCompiler ships **local-LLM-first** on Apple Silicon MLX and open-weight co
 
 ```mermaid
 flowchart LR
-  APP["Local Agent / IDE / curl<br/>OpenAI API or Python SDK"] --> SRV["vectorcompiler.server<br/>/v1/chat/completions & /v1/latent/compile"]
+  APP["Local Agent (Claude/Codex/Hermes/Aider)<br/>manifold launch / Anthropic & OpenAI HTTP"] --> SRV["vectorcompiler.server<br/>/v1/messages, /v1/chat/completions, /v1/latent/compile"]
   SRV --> RT["LocalLatentRuntime<br/>sdk/python/vectorcompiler/mlx_runtime.py"]
-  RT --> MLX["MlxQwenResidualBackend<br/>Qwen2.5-Coder 1.5B 4-bit H_14 (f16)"]
+  RT --> MLX["MlxQwenResidualBackend<br/>Qwen2.5-Coder 7B / 1.5B 4-bit H_14 (f16)"]
   MLX -- "latent_bin_v1 binary stdio (0.01 ms ping)" --> MAN["manifold latent-server<br/>DirectLatentWasmDecoder + Wasmtime + Z3"]
   MAN --> OUT["Verified .wasm + Component (.component.wasm)<br/>+ optional Rust decompilation"]
 ```
@@ -48,20 +48,24 @@ with LocalLatentRuntime(backend, auto_download_models=True) as rt:
 
 ---
 
-## 2. OpenAI-Compatible Local HTTP Server
+## 2. OpenAI & Anthropic Local HTTP Server (`server.py`) & Agent Launcher (`launch.py`)
 
-Start the zero-dependency HTTP bridge on localhost:
+Start the zero-dependency HTTP bridge on localhost (`detect_model_profile` automatically selects `7B` when `config.json` has `hidden_size >= 3072` vs `1.5B` checkpoints via `resolve_server_assets`):
 
 ```bash
-# Pre-fetch release-hosted 1.5B checkpoints into ~/.cache/vectorcompiler/models
+# Pre-fetch SHA-256-verified 1.5B + Flagship 7B v9 checkpoints (`models-v7.0.0`)
 python3 scripts/dev.py fetch-models
 
-# Start the server
+# Start the server (supports /v1/messages JSON+SSE, /v1/chat/completions, /v1/latent/compile)
 PYTHONPATH=sdk/python python3 -m vectorcompiler.server \
-  --model-dir /path/to/Qwen2.5-Coder-1.5B-Instruct-4bit \
+  --model-dir /path/to/Qwen2.5-Coder-7B-Instruct-4bit \
   --auto-download \
   --host 127.0.0.1 \
   --port 8787
+
+# Or one-command launch any coding agent preset (claude | codex | hermes | aider | openai)
+manifold launch claude --model-dir /path/to/Qwen2.5-Coder-7B-Instruct-4bit -- -p "Return i32 a + b"
+manifold launch codex --url http://127.0.0.1:8787 --dry-run
 ```
 
 ### Endpoints
@@ -72,24 +76,25 @@ PYTHONPATH=sdk/python python3 -m vectorcompiler.server \
 | `GET /v1/models` | OpenAI `/v1/models` listing `vectorcompiler/local-latent` |
 | `POST /v1/latent/compile` | Direct JSON latent compilation + optional `.component.wasm` emission |
 | `POST /v1/chat/completions` | OpenAI Chat Completions wrapper compiling the latest user prompt via `H_14`, returning `usage.completion_tokens = 0` + `vectorcompiler` metadata |
+| `POST /v1/messages` | Anthropic Messages wrapper (handles JSON & `stream: true` SSE `text/event-stream` events, plus `?beta=true` query strings) |
 
 ### Example Request (`curl`)
 
 ```bash
-curl -s http://127.0.0.1:8787/v1/chat/completions \
+curl -s http://127.0.0.1:8787/v1/messages \
   -H "Content-Type: application/json" \
   -d '{
     "model": "vectorcompiler/local-latent",
+    "max_tokens": 128,
     "messages": [{"role": "user", "content": "Return the greater of i32 x and y"}],
     "param_types": ["i32", "i32"],
-    "result_type": "i32",
-    "emit_component": true,
-    "verify_component": true
+    "result_type": "i32"
   }'
 ```
 
 - **`--warmup` / `--no-warmup`:** `python3 -m vectorcompiler.server` (and `LocalLatentRuntime.warmup()`) pre-warms Metal shaders and pings `manifold latent-server` before serving requests (pass `--no-warmup` to skip startup warmup).
-- **Mid-LoRA & `H_10` Turn-2 Refinement:** `MlxQwenResidualBackend` accepts optional `lora_weights`, `feedback_proj_weights`, and `feedback_lora_weights` checkpoints (`layer_start..layer_end` metadata inferred automatically), applies Turn-1 LoRA inside the compiled `_forward_layers` slice, retains `H_{layer_start}` via `extract_mid_pair()` / `cached_h_start()`, and provides `project_feedback_tokens()` + `refine_turn2_hidden()` for in-LLM soft-token refinement.
+- **Mid-LoRA, `H_10` Turn-2 Refinement & Automatic Feedback:** `MlxQwenResidualBackend` accepts optional `lora_weights`, `feedback_proj_weights`, and `feedback_lora_weights` checkpoints (`layer_start..layer_end` metadata inferred automatically), and `LocalLatentRuntime.compile_from_prompt` automatically invokes `project_feedback_tokens()` + `refine_turn2_hidden()` when Turn-1 misses supplied `typed_cases`.
+- **MLX Metal Assumptions & Buffer Tuning:** `mx.compile(..., shapeless=True)` is automatically gated on `head_dim >= 64` (verified in [`test_mlx_assumptions.py`](../sdk/python/tests/test_mlx_assumptions.py) for `mlx 0.32.5` compiled SDPA). `configure_mlx_metal_env()` exposes opt-in `MLX_MAX_OPS_PER_BUFFER` / `MLX_MAX_MB_PER_BUFFER` tuning (`--max-ops-per-buffer`, `--max-mb-per-buffer`), while [`mlx_buffer_tuning_v81_results.json`](../benchmarks/results/mlx_buffer_tuning_v81_results.json) confirms MLX defaults already saturate single-pass 14-layer `7B` prefill (`1.0019x` delta: `12.305 ms -> 12.282 ms`, `0.0` numerical diff).
 
 ---
 

@@ -19,8 +19,8 @@
 
 Traditional AI coding loops force a neural network to dump rich continuous hidden states into verbose Python or Rust text, parse it back into an AST, and run untrusted code in containers. **VectorCompiler eliminates the text roundtrip — starting with local open-weight models today, and designed as a drop-in compiler sidecar for frontier inference engines:**
 
-- **Local-LLM-First Live Runtime ([`docs/LOCAL_LLM_RUNTIME.md`](docs/LOCAL_LLM_RUNTIME.md)):** Run `python -m vectorcompiler.server` (`OpenAI /v1/chat/completions` + `/v1/latent/compile`) or `LocalLatentRuntime` on Apple Silicon MLX (`Qwen2.5-Coder-7B-Instruct-4bit` flagship or `1.5B`) with selective half-model loading (`50–62.5%` RAM saved), row-only embedding lookup, compiled shapeless 14-layer extraction (**`11.8–15.2 ms`** on `7B`, **`2.6–3.4 ms`** on `1.5B`), live Mid-LoRA / Turn-2 soft-token refinement, and single-pass cached Rust decoding (**`~28 ms`**, **`0` completion tokens**).
-- **Direct Latent Compilation (`128`-token / `105`-vocab Grammar) + True In-LLM Turn-2:** Cross-attends directly over variable-length `H_14` (`T × 3584` on `7B` flagship, `T × 1536` on `1.5B`) into a **`105`-token / `128`-step** stack/type/memory-masked WebAssembly grammar — hitting **`33/40` (`82.5%`) In-LLM `7B` Turn-2 (`0` search)** and **`37/40` (`92.5%`)** closed-loop on `PLB` (vs. `Raw 7B Python` `30/40` T1 / `32/40` T2 at `207.24 ms`), **`17/20` (`85%`) `OrderSensitivity`**, **`12/16` (`75%`) `SliceBench_v1`**, **`13–15/20` (`65–75%`) `CompositionalBench_v1`**, and **`23–33/160`** on external `AlgoBench_v1`.
+- **Local-LLM-First Live Runtime ([`docs/LOCAL_LLM_RUNTIME.md`](docs/LOCAL_LLM_RUNTIME.md)):** Run `python -m vectorcompiler.server` (`Anthropic /v1/messages` JSON/SSE + `OpenAI /v1/chat/completions` + `/v1/latent/compile`), `LocalLatentRuntime`, or one-command `manifold launch <claude|codex|hermes|aider|openai>` (`vectorcompiler-launch`) with automatic `7B` vs `1.5B` checkpoint discovery, selective half-model loading (`50–62.5%` RAM saved), row-only embedding lookup, compiled shapeless 14-layer extraction (**`11.8–15.2 ms`** on `7B`, **`2.6–3.4 ms`** on `1.5B`, `head_dim >= 64`-guarded), live Turn-2 soft-token refinement, and single-pass cached Rust decoding (**`26.54 ms`** fast `PLB` on `7B v9`, **`0` completion tokens**).
+- **Direct Latent Compilation (`128`-token / `105`-vocab Grammar) + True In-LLM Turn-2 (`7B v9`):** Cross-attends directly over variable-length `H_14` (`T × 3584` on `7B` flagship, `T × 1536` on `1.5B`) into a **`105`-token / `128`-step** stack/type/memory-masked WebAssembly grammar — **`7B v9`** hits **`31/40` fast (`26.54 ms`) `PLB`** and **`40/40` (`100.0%`)** Turn-2 closed-loop (`n=4`, vs `Raw 7B Python` `30/40` T1 / `32/40` T2 at `207.24 ms`), **`16/20` (`80%`) `OrderSensitivity`**, **`14/20` (`70%`) `CompositionalBench_v1`**, **`6/16` (`8/16` Stage 2 vs `12/16` in `v8`) `SliceBench_v1`**, and **`30/160` T1 / `34/160` pure T2 / `46/160` (`28.75%`) T2 closed-loop** on external `AlgoBench_v1`.
 - **Guaranteed Valid & Live Canonical-ABI Execution:** `TypedStackMaskState` enforces stack types, control frames, bounded linear memory slices, and helper DAGs (`100.0%` valid Wasm); **`CompiledComponent`** executes emitted `.component.wasm` (`cabi_realloc` + `list<T>`/`string`) live in Wasmtime alongside `egg` optimization, full-domain **Z3 SMT**, and signed **`DSSEv1` Ed25519** receipts — all in **`#![forbid(unsafe_code)]`** Rust.
 - **Lazy Human Audit + Publish Roadmap ([Issue #8](https://github.com/Alphabetsoup16/VectorComplier/issues/8)):** Render any module to `rust`, `python`, `c`, or `expr` *only* when a human wants to read it, while [`docs/ROADMAP.md`](docs/ROADMAP.md) and [Issue #8](https://github.com/Alphabetsoup16/VectorComplier/issues/8) track controlled LoRA-text baselines, `7B+`/cross-family scaling, multi-loop Wasm complexity, and `vLLM` / `SGLang` / `llama.cpp` serving hooks.
 
@@ -43,8 +43,8 @@ Traditional AI coding loops force a neural network to dump rich continuous hidde
 | **Buggy IR Repair (`RepairBench_v1`, 20 tasks)** | **20 / 20 (100.0%)** | `20/20` hidden pass, **`20/20` Z3-proven**, `9.00 ms` median | [`repair_bench_v1_results.json`](benchmarks/results/repair_bench_v1_results.json) |
 | **Offline Rust Crate Certification (`OSS_Crates_v2`, 29)** | **29 / 29 (100.0%)** | `sha2::compress256` (`7,110` instrs), `libm`, `adler2`, `base64`, `crc32fast`, `subtle` (`29/29` Z3 + `DSSEv1`) | [`oss_crates_v2_results.json`](benchmarks/results/oss_crates_v2_results.json) |
 | **Controlled Text & Grammar Baselines (`1.5B` Same Corpus)** | **32/40 vs 30/40** | Warm `Direct v3` (`22.79 ms` med, `53.44 ms` p95, `0` tok) beats **Grammar-Constrained `LoRA-Wasm`** (`30/40`, `146.21 ms`, `53.85` BPE tok — **6.4x** faster) & **`LoRA-Python`** (`20/40`) on PLB Turn-1; 28-layer LoRA leads `Slice`/`Comp` (`12/16`, `16/20`) | [`controlled_text_baselines_v7_results.json`](benchmarks/results/controlled_text_baselines_v7_results.json) |
-| **Flagship `7B` Stack (`128`-tok, `105`-vocab, `d=3584`)** | **17/20 Ord · 12/16 Slice · 33/40 T2** | Mid-LoRA `7B` (`layers 10..14`) hits **`31/40` fast (`27.98 ms`) / `32/40` (`80%`) thorough `PLB`**, **`17/20` (`85%`) `Ord`**, **`12/16` (`75%`) `Slice`**, **`13/20` (`65%`) `Comp`** (`15/20` Stage-1); In-LLM `7B` Turn-2 hits **`33/40` (`82.5%`)** pure / **`37/40` (`92.5%`)** closed-loop (`0` tok vs `Raw 7B Python` `32/40`, `207.24 ms`) | [`flagship_7b_v8_results.json`](benchmarks/results/flagship_7b_v8_results.json) |
-| **External `AlgoBench_v1` (`160` tasks, `23` `>48` tok)** | **24/160 T1 · 33/160 T2 · 100% Valid** | **`160`-task (`8 × 20`)** MBPP/loop/slice/DAG suite (`24/160` T1 `1.0` valid; `27/160` Stage-1; **`33/160`** `7B` T2 closed-loop at `0` tok) vs `Raw 7B Python` `87/100` T1 / `91/100` T2 scalar (`404.11 ms`, `39.05` tok); motivates real Rust/C->Wasm distillation | [`algo_bench_v1/suite.json`](benchmarks/algo_bench_v1/suite.json) |
+| **Flagship `7B v9` Stack (`128`-tok, `105`-vocab, `d=3584`)** | **31/40 T1 · 40/40 T2** | Frozen-`H_14` Stage-1 + In-LLM `7B` Turn-2 (`models-v7.0.0`) hits **`31/40` fast (`26.54 ms`) `PLB`**, **`32/40` (`4.64 ms`)** T2 pure / **`40/40` (`100%`)** T2 closed-loop (`n=4`), **`36/40`** (`n=2`), **`16/20` `Ord`**, **`14/20` `Comp`**, **`6/16` `Slice`** (`8/16` S2 vs `11–12/16` in `v8`) at `0` code tok vs `Raw 7B Python` `32/40` (`207.24 ms`) | [`flagship_7b_v9_results.json`](benchmarks/results/flagship_7b_v9_results.json) |
+| **External `AlgoBench_v1` (`160` tasks, `23` `>48` tok)** | **30/160 T1 · 34/160 T2 · 46/160 Closed** | Real `#![no_std]` Rust->Wasm distillation + consensus probe/parsimony fixes (`v9`) lift `7B` to **`30/160`** thorough T1 (`+6`, cracking `iter_loops_classic 1/20`, `slice_byte_scan 3/20`, `slice_i32_i64_algo 3/20`), **`34/160`** T2 pure (`+6`), **`46/160` (`28.75%`)** T2 closed (`+13` vs `v8`), `100%` valid | [`flagship_7b_v9_results.json`](benchmarks/results/flagship_7b_v9_results.json) |
 | **Model Scaling (`Qwen2.5-Coder-7B-4bit` Initial S1/S2)** | **16/20 Comp · 18/20 Ord** | Half-model `7B` (`2,044 MB` active, `11.83 ms` extract) lifts frozen-`H_14` zero-shot `Comp` `9/20 -> 16/20` (`80%`, `+7`) & `OrderSensitivity` `14/20 -> 18/20` (`90%`, `+4`) | [`qwen7b_scaling_v7_results.json`](benchmarks/results/qwen7b_scaling_v7_results.json) |
 | **Live Agent Benchmark (`AgentBench v6`, Qwen4 + Manifold)** | **10 / 10 (100.0%)** | `9/10` formally Z3-proven vs unmodified Qwen4 `5/10` (`0` Z3) | [`agent_bench_v6_results.json`](benchmarks/results/agent_bench_v6_results.json) |
 | **Binary Latent Tensor Transport (`latent_bin_v1`)** | **4.69x smaller** | `37,756 B` vs `177,045 B` JSON, **`0.01 ms`** `ping`, `5/5` (`100%`) exact IR parity | [`latent_transport_v1_results.json`](benchmarks/results/latent_transport_v1_results.json) |
@@ -90,14 +90,17 @@ manifold link --action emit_wit --ir-path module.vcir --package vectorcompiler:k
 manifold link --action emit_component --ir-path slice.vcir --package vectorcompiler:kernel@0.5.0 --interface codec --output-component slice.component.wasm
 ```
 
-### 3. Local-LLM Live Serving (`mlx_runtime` + OpenAI HTTP) & Python SDK (`sdk/python/`)
+### 3. Local-LLM Live Serving (`mlx_runtime` + OpenAI/Anthropic HTTP) & Agent Launcher
 
 ```bash
-# Fetch SHA-256-verified 1.5B checkpoints (~12 MB git checkout stays tiny)
+# Fetch SHA-256-verified 1.5B + Flagship 7B v9 checkpoints (~12 MB git checkout stays tiny)
 python3 scripts/dev.py fetch-models
 
-# Serve local Qwen2.5-Coder-1.5B via Apple Silicon MLX -> latent_bin_v1 -> verified Component Model Wasm
-PYTHONPATH=sdk/python python3 -m vectorcompiler.server --model-dir /path/to/Qwen2.5-Coder-1.5B-Instruct-4bit --port 8787
+# Serve local Qwen2.5-Coder (7B flagship or 1.5B) with automatic checkpoint profile discovery
+PYTHONPATH=sdk/python python3 -m vectorcompiler.server --model-dir /path/to/Qwen2.5-Coder-7B-Instruct-4bit --port 8787
+
+# Or one-command launch any coding agent against localhost server (/v1/messages or /v1/chat/completions)
+manifold launch claude --model-dir /path/to/Qwen2.5-Coder-7B-Instruct-4bit -- -p "Return i32 a + b"
 ```
 
 ```python
@@ -135,11 +138,11 @@ One schema source of truth powers **7 strictly validated tools** (`manifold_synt
 | **Formal SMT Prover** | [`crates/vc-smt`](crates/vc-smt) | Zero-FFI `QF_BV` / `QF_UFBV` / `QF_FPBV` / `QF_ABV` Z3 verification & trace interpreter |
 | **Wasmtime & Receipts** | [`crates/vc-verify`](crates/vc-verify) | Fuel/epoch/memory-isolated execution with `invoke_scalar_with_memory_readback` & `DSSEv1` receipts |
 | **Dynamic Linker & WIT** | [`crates/vc-link`](crates/vc-link) | Behavioral/semantic symbol search, DAG composition, & Component Model WIT parser/emitter (`record`/`list`/`string`) |
-| **Unified CLI & MCP** | [`crates/vc-manifold`](crates/vc-manifold) | `manifold`: 7-tool CLI, MCP stdio server, `mask-server`, & binary `latent-server` (`latent_bin_v1`) |
+| **Unified CLI & MCP** | [`crates/vc-manifold`](crates/vc-manifold) | `manifold`: 7-tool CLI/MCP (`mcp`), `mask-server`, binary `latent-server` (`latent_bin_v1`), & agent `launch` presets |
 | **Oracle & Corpus CLI** | [`crates/vc-cli`](crates/vc-cli) | `vectorc`: batch NDJSON `serve-oracle` & parallel `gen-corpus` |
-| **Python SDK & Server** | [`sdk/python/`](sdk/python/README.md) | `vectorcompiler`: `LocalLatentRuntime`, OpenAI HTTP `server.py`, `ManifoldClient`, `LatentSession`, `MaskOracle`, `encode_slice_memory` |
-| **Apple Silicon MLX** | [`mlx/`](mlx/) | MLX GPU trainers & scaling/baseline harnesses (`train_direct_v3_and_in_llm_feedback.py`, `eval_controlled_text_baselines_v7.py`, `train_direct_7b_scaling.py`, `train_compositional_v3.py`, `train_typed_v2.py`) |
-| **Checkpoints** | [`models/`](models/manifest.json) | **`schema_version: 2`:** `5` lean local checkpoints (`~12 MB` in git) + `4` release-hosted checkpoints (`models-v6.0.0`, SHA-256 auto-fetched to `~/.cache/vectorcompiler/models`) |
+| **Python SDK & Server** | [`sdk/python/`](sdk/python/README.md) | `vectorcompiler`: `LocalLatentRuntime`, `OpenAI`/`Anthropic` `server.py`, `launch.py`, `ManifoldClient`, `LatentSession`, `MaskOracle`, `encode_slice_memory` |
+| **Apple Silicon MLX** | [`mlx/`](mlx/) | MLX GPU trainers, `#![no_std]` Rust->Wasm distillation & Metal buffer sweep (`train_flagship_7b.py`, `distill_rust_wasm_corpus.py`, `bench_mlx_buffer_tuning.py`, `eval_controlled_text_baselines_v7.py`) |
+| **Checkpoints** | [`models/`](models/manifest.json) | **`schema_version: 2`:** `5` lean local checkpoints (`~12 MB` in git) + `7` release-hosted checkpoints (`models-v7.0.0`: `4` `1.5B` + `3` `7B` `v9` SHA-256 auto-fetched to `~/.cache/vectorcompiler/models`) |
 
 ---
 
