@@ -2,6 +2,22 @@
 
 All notable changes to VectorCompiler (`manifold` + `vectorc` + `vectorcompiler` Python SDK) are documented in this file.
 
+## [1.9.0] - 2026-12-18
+
+### Added
+- **Typed OE-BU Synthesis, STUN Bitmask `Select`, Smooth 2-Edit Repair, & `92.5%` `TypedBench_v2` (`crates/vc-refine/src/typed_enum.rs`, `typed_repair.rs`, `crates/vc-manifold/src/ops/synth.rs`):**
+  - Added budgeted MDL-ordered Observational-Equivalence Bottom-Up synthesis (`synthesize_typed_bottom_up`) with semantic AST cost, round-robin `diverse_top` bucket sampling, bounded `p0`/`p1` linear-memory load atoms, zero-allocation Depth-2/3 check-only expansion (`expand_check_only`), and **STUN bitmask-unified `Select` synthesis** (`try_select_stun`, prioritizing canonical `max`/`min` self-comparisons before general condition masks).
+  - Upgraded `vc-refine::typed_repair` with smooth log-distance near-miss scoring, 2-value swaps before `Select`, wall-clock bounds (`MAX_REPAIR_WALL_MS = 45 ms` release / `200 ms` debug), and restored `>= half` 2-hop generalization guards; wired flexible `i32` constant optimization (`synthesize_with_flexible_constants`), a `120 ms` / `sc.0 >= 0.5` repair cap, and post-repair MDL simplification (`ref_mod.is_none() && memory_pages.is_none()`) in `op_synth_typed`.
+  - **`TypedBench_v2` ([`typed_bench_v2_v190.json`](benchmarks/results/typed_bench_v2_v190.json), `80` tasks):** Full Neural+CEM jumps **`64/80` (`80.0%`) → `74/80` (`92.5%`)** and hidden pass **`56/80` (`70.0%`) → `66/80` (`82.5%`, `overfit: 8`, `neural_only: 71.25%`, `oe_bu: 9`, `repair: 4`, `const_opt: 3`, `rust_kernels: 21/23`, `formal: 40/72`)**, while cutting mean latency **`450.65 ms → 383.48 ms`** (`fast_smc16: 61/80 = 76.2%`, `hidden: 53/80`, `200.15 ms` mean).
+  - **`TypedBench_v1` ([`typed_bench_v1_v190.json`](benchmarks/results/typed_bench_v1_v190.json), `60` tasks):** Full Neural+CEM jumps **`43/60` (`71.7%`) → `50/60` (`83.3%`, `hidden: 34/60 = 56.7%`, `overfit: 16`, `rust_kernels: 16/16`)**; Fast SMC-16 `39/60` (`65.0%`, `272.64 ms`).
+  - **`RepairBench_v1` ([`repair_bench_v1_v190.json`](benchmarks/results/repair_bench_v1_v190.json), `20` tasks):** **`20/20` (`100.0%`)** solved, **`20/20`** hidden, **`20/20`** Z3-proven, **`9.43 ms`** median latency.
+- **`layer_12_mean` Contextual Residual-Stream Adapter (`models/llm_contextual_adapter_v1.safetensors`, `1.36 MB`, `mlx/train_contextual_adapter.py`, `crates/vc-bridge/tests/llm_contextual_adapter.rs`):**
+  - Expanded `train_contextual_adapter.py` into a 5-representation 35-epoch ablation across `Qwen2.5-Coder-0.5B-Instruct-4bit` (`12,303` unique prompts extracted, `1,625` leaks filtered; `layer_0_mean`, `layer_12_last`, `layer_12_mean`, `layer_12_mean_last` `1792-d`, `layer_0_12_mean_last` `2688-d`, with dynamic `d_in` support in `vc-bridge`).
+  - Promoted **`layer_12_mean`** ([`llm_contextual_adapter_v1_results.json`](benchmarks/results/llm_contextual_adapter_v1_results.json)): **`0.7119`** val token acc, **`1.0000`** val sig acc, **`0.6846`** mean cosine to `z_beh`, **`-28.84%`** delta L2 vs random (`0.2868` ret@1 vs scrambled `-2.58%` / `0.0124`), **`12/40` (`30.0%`)** zero-shot hidden (`9/40` exact IR), **`8/10` (`80.0%`)** disambiguation, **`8/20` (`40.0%`)** order sensitivity, `< 1e-3` MLX/Rust parity (`llm_contextual_adapter_matches_mlx_parity`).
+- **STaR Replay-Mixed CAFT v2 Trainer (`mlx/train_typed_v2.py`) & CI Fix:**
+  - Added `--star-replay-ratio` (`0.75`) balanced winner/replay batching + Stage-2 best-val snapshot protection in `train_typed_v2.py` and `oe_bu_count` telemetry in `eval_typed_v1.py`. On `76,000`-program `typed_corpus_v8`, Stage 1 SFT reached `0.7065` held-out token acc (`74/80` Full / `64/80` hidden / `59/80` Fast on `TypedBench_v2`; `52/60` Full / `33/60` Fast on `TypedBench_v1`), cleanly retaining `v1.6.0` neural weights (`19.03 MB` across 10 checkpoints) under the strict non-regression gate.
+  - Added explicit `--target x86_64-unknown-linux-gnu` to `fuzz-build` in `.github/workflows/ci.yml`.
+
 ## [1.8.0] - 2026-12-17
 
 ### Added
