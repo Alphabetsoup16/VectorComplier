@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import itertools
 import json
 import math
 import os
 import re
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Protocol, TypeVar
 
 from .client import ManifoldClient, ManifoldError, encode_slice_memory, ensure_model_asset
 from .latent import LatentSession
@@ -102,6 +104,9 @@ def load_safetensors_selective(
     return merged
 
 
+_T = TypeVar("_T")
+
+
 class ResidualExtractor(Protocol):
     """Protocol implemented by local LLM backends exposing hidden-state sequences."""
 
@@ -146,6 +151,35 @@ class MlxQwenResidualBackend:
         self._fb_proj: dict[str, Any] | None = None
         self._last_prompt: str | None = None
         self._last_h_start: Any = None
+        self._executor_lock = threading.Lock()
+        self._mlx_executor: concurrent.futures.ThreadPoolExecutor | None = None
+        self._mlx_thread_id: int | None = None
+
+    def _run_on_mlx_thread(self, fn: Callable[[], _T]) -> _T:
+        """Pin MLX graph compilation and Metal evals to one dedicated thread so HTTP threads share streams."""
+        if self._mlx_thread_id is not None and threading.get_ident() == self._mlx_thread_id:
+            return fn()
+        with self._executor_lock:
+            if self._mlx_executor is None:
+                self._mlx_executor = concurrent.futures.ThreadPoolExecutor(
+                    max_workers=1, thread_name_prefix="vc-mlx"
+                )
+            executor = self._mlx_executor
+
+        def _invoke() -> _T:
+            self._mlx_thread_id = threading.get_ident()
+            return fn()
+
+        return executor.submit(_invoke).result()
+
+    def close(self) -> None:
+        """Release the dedicated MLX worker thread cleanly."""
+        with self._executor_lock:
+            executor = self._mlx_executor
+            self._mlx_executor = None
+            self._mlx_thread_id = None
+        if executor is not None:
+            executor.shutdown(wait=True)
 
     @staticmethod
     def _load_mid_lora_state(
@@ -215,6 +249,11 @@ class MlxQwenResidualBackend:
         return 0.5 * x * (1.0 + mx.tanh(k * (x + 0.044715 * (x * x * x))))
 
     def _ensure_loaded(self) -> None:
+        if self._loaded:
+            return
+        self._run_on_mlx_thread(self._ensure_loaded_on_thread)
+
+    def _ensure_loaded_on_thread(self) -> None:
         if self._loaded:
             return
         import mlx.core as mx
@@ -331,6 +370,17 @@ class MlxQwenResidualBackend:
             if self.feedback_proj_weights is not None
             else None
         )
+
+        to_eval: list[Any] = list(weights_map.values())
+        for adp_map, _ in (self._turn1_lora, self._turn2_lora):
+            for layer_projs in adp_map.values():
+                for la, lb in layer_projs.values():
+                    to_eval.extend((la, lb))
+        if self._fb_proj is not None:
+            for k, v in self._fb_proj.items():
+                if not k.startswith("_"):
+                    to_eval.append(v)
+        mx.eval(to_eval)
 
         self._mx = mx
         self._nn = nn
@@ -547,7 +597,10 @@ class MlxQwenResidualBackend:
 
     def extract_mid_pair(self, prompt: str) -> tuple[Any, Any]:
         """Extract `(H_{layer_start}, H_{layer_end})` float16 `[T, d_model]` sequences via compiled Metal."""
-        self._ensure_loaded()
+        return self._run_on_mlx_thread(lambda: self._extract_mid_pair_on_thread(prompt))
+
+    def _extract_mid_pair_on_thread(self, prompt: str) -> tuple[Any, Any]:
+        self._ensure_loaded_on_thread()
         mx = self._mx
         np = self._np
         ids = self._encode_prompt(prompt)
@@ -573,7 +626,17 @@ class MlxQwenResidualBackend:
         pass_rate: float,
     ) -> Any:
         """Project `(z_obs, z_spec, pass_rate)` into `[num_tokens, d_out]` float32 soft tokens."""
-        self._ensure_loaded()
+        return self._run_on_mlx_thread(
+            lambda: self._project_feedback_tokens_on_thread(z_obs, z_spec, pass_rate)
+        )
+
+    def _project_feedback_tokens_on_thread(
+        self,
+        z_obs: Any,
+        z_spec: Any,
+        pass_rate: float,
+    ) -> Any:
+        self._ensure_loaded_on_thread()
         if self._fb_proj is None:
             raise ValueError("`feedback_proj_weights` was not configured on MlxQwenResidualBackend")
         mx = self._mx
@@ -595,12 +658,17 @@ class MlxQwenResidualBackend:
 
     def refine_turn2_hidden(self, prompt: str, soft_tokens: Any) -> Any:
         """Append `soft_tokens` after `H_{layer_start}` and re-run layers `[layer_start, layer_end)`."""
-        self._ensure_loaded()
+        return self._run_on_mlx_thread(
+            lambda: self._refine_turn2_hidden_on_thread(prompt, soft_tokens)
+        )
+
+    def _refine_turn2_hidden_on_thread(self, prompt: str, soft_tokens: Any) -> Any:
+        self._ensure_loaded_on_thread()
         mx = self._mx
         np = self._np
         h_start = self.cached_h_start(prompt)
         if h_start is None:
-            h_start, _ = self.extract_mid_pair(prompt)
+            h_start, _ = self._extract_mid_pair_on_thread(prompt)
         soft_np = np.asarray(soft_tokens, dtype=np.float32)
         if soft_np.ndim == 3:
             soft_np = soft_np[0]
@@ -623,9 +691,12 @@ class MlxQwenResidualBackend:
 
     def warmup(self) -> None:
         """Load partial weights once and compile shapeless Metal kernels."""
-        self._ensure_loaded()
-        self.extract_hidden_states("warmup prompt")
-        self.extract_hidden_states("warmup")
+        self._run_on_mlx_thread(self._warmup_on_thread)
+
+    def _warmup_on_thread(self) -> None:
+        self._ensure_loaded_on_thread()
+        self._extract_mid_pair_on_thread("warmup prompt")
+        self._extract_mid_pair_on_thread("warmup")
 
 
 class LocalLatentRuntime:
@@ -675,10 +746,16 @@ class LocalLatentRuntime:
     def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
         self._latent.__exit__(exc_type, exc, tb)
         self._mcp.__exit__(exc_type, exc, tb)
+        close_fn = getattr(self.backend, "close", None)
+        if callable(close_fn):
+            close_fn()
 
     def close(self) -> None:
         self._latent.close()
         self._mcp.close()
+        close_fn = getattr(self.backend, "close", None)
+        if callable(close_fn):
+            close_fn()
 
     def compile_from_prompt(
         self,
@@ -793,6 +870,9 @@ class LocalLatentRuntime:
             "ir_sha256": res.get("ir_sha256"),
             "link_strategy": res.get("link_strategy"),
             "solved_cases": res.get("solved_cases"),
+            "cases_passed": res.get("cases_passed"),
+            "cases_total": res.get("cases_total"),
+            "formal_equivalent": res.get("formal_equivalent"),
             "decompile": res.get("decompiled"),
             "telemetry": {
                 "llm_ms": llm_ms,

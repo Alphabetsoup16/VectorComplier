@@ -309,11 +309,33 @@ pub fn serve_latent_stream<R: Read, W: Write>(
                     }
                 }
             }
+            "rollout" => {
+                let args = req.args.unwrap_or_default();
+                match engine.op_rollout_with_raw_hidden_states(&args, raw_seq.as_deref()) {
+                    Ok(res) => {
+                        let resp = json!({
+                            "ok": true,
+                            "result": res,
+                            "server_ms": (t0.elapsed().as_secs_f64() * 1000.0 * 1000.0).round() / 1000.0,
+                        });
+                        write_response_frame(&mut wtr, &resp, &[])?;
+                    }
+                    Err(e) => {
+                        let resp = json!({
+                            "ok": false,
+                            "error": e.message,
+                            "hint": e.hint,
+                            "server_ms": (t0.elapsed().as_secs_f64() * 1000.0 * 1000.0).round() / 1000.0,
+                        });
+                        write_response_frame(&mut wtr, &resp, &[])?;
+                    }
+                }
+            }
             other => {
                 let resp = json!({
                     "ok": false,
                     "error": format!("unsupported latent-server op `{other}`"),
-                    "hint": "Supported ops are `ping` and `synth`.",
+                    "hint": "Supported ops are `ping`, `synth`, and `rollout`.",
                 });
                 write_response_frame(&mut wtr, &resp, &[])?;
             }

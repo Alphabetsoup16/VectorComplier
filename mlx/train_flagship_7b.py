@@ -112,6 +112,10 @@ FLAGSHIP_LAYER_END = 14
 FLAGSHIP_MAX_SEQ_LEN = 128
 FLAGSHIP_MAX_ENC_LEN = DIRECT_MAX_ENC_LEN  # 64
 FLAGSHIP_VOCAB_SIZE = TYPED_VOCAB_SIZE  # 105
+FLAGSHIP_DEFAULT_D_MODEL = 384
+FLAGSHIP_DEFAULT_N_LAYERS = 8
+FLAGSHIP_DEFAULT_N_HEADS = 6
+FLAGSHIP_DEFAULT_D_FF = 1280
 
 
 def _load_typed_spec_encoder(enc_path: Path) -> TypedSpecEncoder | TypedSpecEncoderCaftV2:
@@ -516,8 +520,8 @@ def _train_direct_stage_7b(
             comp_c = train_comp.get(c, [])
             algo_c = train_algo.get(c, [])
             if enriched_algo:
-                n_algo = min(len(algo_c) * 4, round(n_per_cat * 0.55)) if algo_c else 0
-                n_comp = min(len(comp_c), round(n_per_cat * 0.25)) if comp_c else 0
+                n_algo = min(len(algo_c) * 4, round(n_per_cat * 0.42)) if algo_c else 0
+                n_comp = min(len(comp_c) * 3, round(n_per_cat * 0.25)) if comp_c else 0
             else:
                 n_algo = round(n_per_cat * 0.35) if algo_c else 0
                 n_comp = min(len(comp_c), round(n_per_cat * 0.30)) if comp_c else 0
@@ -538,7 +542,11 @@ def _train_direct_stage_7b(
                 batch, seq_map, dec.max_enc_len, dec.max_seq_len
             )
             long_w = mx.array(
-                [1.35 if len(r["ids"]) > 24 else 1.0 for r in batch], dtype=mx.float32
+                [
+                    1.50 if len(r["ids"]) > 48 else (1.35 if len(r["ids"]) > 24 else 1.0)
+                    for r in batch
+                ],
+                dtype=mx.float32,
             )[:, None]
             tmask = tmask * long_w
             if prev_loss is not None:
@@ -753,6 +761,575 @@ def _train_in_llm_feedback_stage_7b(
         mx.clear_cache()
 
     return {"train_seconds": round(time.perf_counter() - t0, 2), "epochs": epochs}
+
+
+def _score_candidate_cases_wasmtime(
+    client: ManifoldClient,
+    mod: dict[str, Any],
+    cases: list[dict[str, Any]],
+) -> tuple[int, int, bool]:
+    """Execute up to 12 Rattle-style twin oracle cases in Wasmtime and return `(passed, total, any_ok)`."""
+    eval_cases = cases[:12]
+    total = len(eval_cases)
+    if total == 0:
+        return 0, 0, False
+    has_imports = bool(mod.get("imports"))
+    has_memory = any(
+        c.get("memory_hex") is not None or c.get("expect_memory_hex") is not None
+        for c in eval_cases
+    )
+    if not has_memory:
+        try:
+            res = client.run(
+                ir=mod,
+                cases=[{"typed_args": c["args"]} for c in eval_cases],
+                fuel=200_000,
+                link_builtin=has_imports,
+            )
+        except Exception:
+            res = None
+        if isinstance(res, dict) and isinstance(res.get("batch_results"), list):
+            br = res["batch_results"]
+            if len(br) == total:
+                passed = 0
+                for c, item in zip(eval_cases, br, strict=True):
+                    got = item.get("result_scalar")
+                    if isinstance(got, dict) and _scalar_matches(got, c["expect"]):
+                        passed += 1
+                return passed, total, True
+
+    passed = 0
+    any_ok = False
+    for c in eval_cases:
+        exp_mem = c.get("expect_memory_hex")
+        run_kwargs: dict[str, Any] = {
+            "ir": mod,
+            "typed_args": c["args"],
+            "memory_hex": c.get("memory_hex"),
+            "fuel": 200_000,
+        }
+        if has_imports:
+            run_kwargs["link_builtin"] = True
+        if exp_mem is not None:
+            run_kwargs["expect_memory_hex"] = exp_mem
+            run_kwargs["read_memory_len"] = max(8, len(str(exp_mem)) // 2)
+        try:
+            res = client.run(**run_kwargs)
+        except Exception:
+            continue
+        if not res.get("ok"):
+            continue
+        any_ok = True
+        got = res.get("result_scalar")
+        mem_ok = True if exp_mem is None else bool(res.get("matched_expect", False))
+        if isinstance(got, dict) and _scalar_matches(got, c["expect"]) and mem_ok:
+            passed += 1
+    return passed, total, any_ok
+
+
+def _normalize_rl_entry(
+    row: dict[str, Any],
+    cases_idx: dict[tuple[int, str], tuple[list[dict[str, Any]], list[str], int | None]],
+) -> dict[str, Any] | None:
+    """Resolve explicit execution spec + >=4 twin oracle cases for RL sampling."""
+    inline = row.get("cases")
+    if isinstance(inline, list) and len(inline) >= 4:
+        cases = list(inline)
+        locs = list(row.get("locals") or [])
+        mp = row.get("memory_pages")
+    else:
+        entry = cases_idx.get((int(row["sig_id"]), str(row.get("digest", ""))))
+        if entry is None or len(entry[0]) < 4:
+            return None
+        cases, locs, mp = list(entry[0]), list(entry[1]), entry[2]
+    ptypes = list(row.get("param_types") or [str(a["type"]) for a in cases[0]["args"]])
+    rtype = str(row.get("result_type") or cases[0]["expect"]["type"])
+    helpers = list(row["helpers"]) if row.get("helpers") else None
+    imports = list(row["imports"]) if row.get("imports") else None
+    return {
+        "row": row,
+        "cases": cases,
+        "param_types": ptypes,
+        "result_type": rtype,
+        "locals": locs,
+        "memory_pages": mp,
+        "helpers": helpers,
+        "imports": imports,
+    }
+
+
+def _train_rl_wasmtime_grpo_stage(
+    *,
+    binary: Path,
+    dec: Any,
+    source_model: str,
+    cache_dir: Path,
+    train_corpus: dict[str, list[dict[str, Any]]],
+    train_comp: dict[str, list[dict[str, Any]]],
+    train_algo: dict[str, list[dict[str, Any]]],
+    val_rows: list[dict[str, Any]],
+    long_val_rows: list[dict[str, Any]],
+    h14_map: dict[str, np.ndarray],
+    cases_idx: dict[tuple[int, str], tuple[list[dict[str, Any]], list[str], int | None]],
+    rl_rounds: int,
+    rl_prompts: int,
+    rl_group_size: int,
+    rl_temp: float,
+    rl_beta_kl: float,
+    rl_lr: float,
+    seed: int = 9100,
+) -> dict[str, Any]:
+    """Stage 1.5 Wasmtime Twin-Oracle Online RL (GRPO + exact forward KL + ReST-EM)."""
+    ref_dec = DirectLatentWasmDecoderMLX(
+        d_in=int(dec.d_in),
+        d_model=int(dec.d_model),
+        n_layers=int(dec.n_layers),
+        n_heads=int(dec.n_heads),
+        d_ff=int(dec.d_ff),
+        vocab_size=int(dec.vocab_size),
+        max_seq_len=int(dec.max_seq_len),
+        max_enc_len=int(dec.max_enc_len),
+        max_sigs=int(dec.max_sigs),
+        dropout=0.0,
+    )
+    ref_dec.load_weights([(k, mx.array(v)) for k, v in _flatten_params(dec.parameters()).items()])
+    mx.eval(ref_dec.parameters())
+
+    strata: dict[str, list[dict[str, Any]]] = {
+        "long_loops": [],
+        "classic_and_mem": [],
+        "comp_dag": [],
+        "anchors": [],
+    }
+    seen_rl_keys: set[tuple[str, tuple[int, ...]]] = set()
+    all_candidates = (
+        [r for lst in train_algo.values() for r in lst]
+        + [r for lst in train_comp.values() for r in lst]
+        + [r for lst in train_corpus.values() for r in lst]
+    )
+    for r in all_candidates:
+        p = str(r.get("prompt", ""))
+        if p not in h14_map:
+            continue
+        k = (p, tuple(int(x) for x in r["ids"]))
+        if k in seen_rl_keys:
+            continue
+        entry = _normalize_rl_entry(r, cases_idx)
+        if entry is None:
+            continue
+        seen_rl_keys.add(k)
+        cat = str(r.get("category", ""))
+        has_dag = bool(entry["helpers"]) or bool(entry["imports"])
+        if cat == "loop_i32" and len(r["ids"]) > 48:
+            strata["long_loops"].append(entry)
+        elif has_dag:
+            strata["comp_dag"].append(entry)
+        elif cat in ("loop_i32", "memory_i32"):
+            strata["classic_and_mem"].append(entry)
+        else:
+            strata["anchors"].append(entry)
+
+    anchor_pool: list[dict[str, Any]] = (
+        [r for lst in train_algo.values() for r in lst]
+        + [r for lst in train_comp.values() for r in lst]
+        + [r for lst in train_corpus.values() for r in lst]
+    )
+    strata_counts = {k: len(v) for k, v in strata.items()}
+    print(f"Stage 1.5 RL strata ready (twin-verified): {strata_counts}")
+
+    opt = optim.AdamW(learning_rate=rl_lr, weight_decay=0.01)
+    rng = random.Random(seed)
+    rest_em_rows: list[dict[str, Any]] = []
+    seen_rest_em: set[tuple[str, tuple[int, ...]]] = set()
+
+    def loss_fn(
+        m: Any,
+        g_h: mx.array,
+        g_km: mx.array,
+        g_sig: mx.array,
+        g_inp: mx.array,
+        g_tgt: mx.array,
+        g_tmask: mx.array,
+        g_old: mx.array,
+        g_ref_p: mx.array,
+        g_adv: mx.array,
+        a_h: mx.array,
+        a_km: mx.array,
+        a_sig: mx.array,
+        a_inp: mx.array,
+        a_tgt: mx.array,
+        a_tmask: mx.array,
+    ) -> mx.array:
+        cur_logits, _ = m(g_h, g_km, g_sig, g_inp, training=True)
+        cur_lp = cur_logits - mx.logsumexp(cur_logits, axis=-1, keepdims=True)
+        cur_tok_lp = mx.take_along_axis(cur_lp, g_tgt[:, :, None], axis=-1).squeeze(-1)
+        ratio = mx.exp(mx.clip(cur_tok_lp - g_old, -5.0, 5.0))
+        adv_2d = g_adv[:, None]
+        pg1 = ratio * adv_2d
+        pg2 = mx.clip(ratio, 0.8, 1.2) * adv_2d
+        tok_denom = mx.maximum(mx.sum(g_tmask), 1.0)
+        pg_loss = -mx.sum(mx.minimum(pg1, pg2) * g_tmask) / tok_denom
+
+        p_ref = g_ref_p.astype(mx.float32)
+        log_p_ref = mx.log(mx.maximum(p_ref, 1e-8))
+        kl_tok = mx.sum(p_ref * (log_p_ref - cur_lp), axis=-1)
+        kl_loss = mx.sum(kl_tok * g_tmask) / tok_denom
+
+        a_logits, a_sig_logits = m(a_h, a_km, a_sig, a_inp, training=True)
+        a_lp = a_logits - mx.logsumexp(a_logits, axis=-1, keepdims=True)
+        a_nll = -mx.take_along_axis(a_lp, a_tgt[:, :, None], axis=-1).squeeze(-1)
+        a_smooth = -mx.mean(a_lp, axis=-1)
+        a_tok_loss = mx.sum((0.98 * a_nll + 0.02 * a_smooth) * a_tmask) / mx.maximum(
+            mx.sum(a_tmask), 1.0
+        )
+        a_sig_ce = nn.losses.cross_entropy(a_sig_logits, a_sig, reduction="mean")
+        anchor_ce = a_tok_loss + 0.25 * a_sig_ce
+        return pg_loss + rl_beta_kl * kl_loss + 0.35 * anchor_ce
+
+    loss_and_grad = nn.value_and_grad(dec, loss_fn)
+    state = [dec.state, opt.state]
+
+    def step_fn(
+        g_h: mx.array,
+        g_km: mx.array,
+        g_sig: mx.array,
+        g_inp: mx.array,
+        g_tgt: mx.array,
+        g_tmask: mx.array,
+        g_old: mx.array,
+        g_ref_p: mx.array,
+        g_adv: mx.array,
+        a_h: mx.array,
+        a_km: mx.array,
+        a_sig: mx.array,
+        a_inp: mx.array,
+        a_tgt: mx.array,
+        a_tmask: mx.array,
+    ) -> mx.array:
+        loss, grads = loss_and_grad(
+            dec,
+            g_h,
+            g_km,
+            g_sig,
+            g_inp,
+            g_tgt,
+            g_tmask,
+            g_old,
+            g_ref_p,
+            g_adv,
+            a_h,
+            a_km,
+            a_sig,
+            a_inp,
+            a_tgt,
+            a_tmask,
+        )
+        grads, _ = optim.clip_grad_norm(grads, max_norm=1.0)
+        opt.update(dec, grads)
+        return loss
+
+    round_logs: list[dict[str, Any]] = []
+    t_rl_start = time.perf_counter()
+
+    for rnd in range(1, rl_rounds + 1):
+        t_rnd = time.perf_counter()
+        round_ckpt = cache_dir / f"direct_latent_decoder_7b_rl_r{rnd}.safetensors"
+        _save_direct_checkpoint(
+            dec,
+            round_ckpt,
+            source_model=source_model,
+            source_layer=f"layer_{FLAGSHIP_LAYER_END}_rl_r{rnd}",
+        )
+
+        weights_map = {
+            "long_loops": 0.30,
+            "classic_and_mem": 0.30,
+            "comp_dag": 0.25,
+            "anchors": 0.15,
+        }
+        sampled: list[tuple[str, dict[str, Any]]] = []
+        for s_name, frac in weights_map.items():
+            s_pool = strata[s_name]
+            if not s_pool:
+                continue
+            k_take = max(1, round(rl_prompts * frac))
+            if k_take <= len(s_pool):
+                chosen = rng.sample(s_pool, k=k_take)
+            else:
+                chosen = rng.choices(s_pool, k=k_take)
+            for item in chosen:
+                sampled.append((s_name, item))
+        rng.shuffle(sampled)
+
+        def _rollout_one(
+            dc: _DualEvalClient,
+            idx: int,
+            pair: tuple[str, dict[str, Any]],
+            _ckpt: Path = round_ckpt,
+            _rnd: int = rnd,
+        ) -> dict[str, Any]:
+            s_name, entry = pair
+            row = entry["row"]
+            p = str(row["prompt"])
+            h_f16 = h14_map[p][-FLAGSHIP_MAX_ENC_LEN:]
+            try:
+                out = dc._latent.rollout(
+                    h_f16,
+                    dtype="f16",
+                    adapter_weights=str(_ckpt),
+                    param_types=entry["param_types"],
+                    result_type=entry["result_type"],
+                    locals=entry["locals"],
+                    memory_pages=entry["memory_pages"],
+                    helpers=entry["helpers"],
+                    imports=entry["imports"],
+                    n_particles=max(0, rl_group_size - 1),
+                    temperature=rl_temp,
+                    seed=seed + _rnd * 10000 + idx,
+                ).get("result")
+            except Exception:
+                out = {}
+            cands = out.get("candidates") if isinstance(out, dict) else None
+            if not isinstance(cands, list) or not cands:
+                return {
+                    "stratum": s_name,
+                    "entry": entry,
+                    "sig_id": int(row["sig_id"]),
+                    "rewards": [],
+                    "trajs": [],
+                    "exact_hits": 0,
+                    "any_exact": False,
+                    "self_passes": [],
+                }
+            sig_id = int(out.get("sig_id", row["sig_id"]))
+            ref_len = max(1, len(row["ids"]))
+            eval_cache: dict[tuple[int, ...], tuple[float, bool, list[int]]] = {}
+            rewards: list[float] = []
+            cand_records: list[tuple[list[int], float]] = []
+            self_passes: list[list[int]] = []
+            seen_sp: set[tuple[int, ...]] = set()
+            exact_hits = 0
+            any_exact = False
+            for c in cands:
+                toks = [int(t) for t in (c.get("tokens") or [])]
+                if not toks or len(toks) > FLAGSHIP_MAX_SEQ_LEN:
+                    continue
+                tkey = tuple(toks)
+                if tkey not in eval_cache:
+                    mod = c.get("module")
+                    if not isinstance(mod, dict):
+                        eval_cache[tkey] = (0.0, False, toks)
+                    else:
+                        passed, total, any_ok = _score_candidate_cases_wasmtime(
+                            dc._mcp, mod, entry["cases"]
+                        )
+                        if not any_ok or total == 0:
+                            rw = 0.0
+                            is_ex = False
+                        else:
+                            pr = float(passed) / float(total)
+                            is_ex = passed == total
+                            if is_ex:
+                                compact = len(toks) <= max(ref_len + 4, int(1.25 * ref_len))
+                                rw = 1.0 + (0.10 if compact else 0.03)
+                            else:
+                                rw = pr
+                        eval_cache[tkey] = (rw, is_ex, toks)
+                rw, is_ex, _ = eval_cache[tkey]
+                rewards.append(rw)
+                cand_records.append((toks, rw))
+                if is_ex:
+                    exact_hits += 1
+                    any_exact = True
+                    if tkey not in seen_sp:
+                        seen_sp.add(tkey)
+                        self_passes.append(toks)
+            trajs: list[dict[str, Any]] = []
+            if len(rewards) >= 2:
+                r_arr = np.asarray(rewards, dtype=np.float32)
+                std_r = float(np.std(r_arr))
+                if std_r >= 1e-4:
+                    mean_r = float(np.mean(r_arr))
+                    for toks, rw in cand_records:
+                        adv = float(np.clip((rw - mean_r) / (std_r + 1e-4), -3.0, 3.0))
+                        trajs.append(
+                            {
+                                "prompt": p,
+                                "sig_id": sig_id,
+                                "ids": toks,
+                                "adv": adv,
+                            }
+                        )
+            return {
+                "stratum": s_name,
+                "entry": entry,
+                "sig_id": sig_id,
+                "rewards": rewards,
+                "trajs": trajs,
+                "exact_hits": exact_hits,
+                "any_exact": any_exact,
+                "self_passes": self_passes,
+            }
+
+        roll_out = parallel_eval_tasks(
+            sampled, _rollout_one, client_factory=lambda: _DualEvalClient(binary), max_workers=6
+        )
+
+        round_trajs: list[dict[str, Any]] = []
+        all_rewards: list[float] = []
+        tot_exact = 0
+        tot_cands = 0
+        stratum_exact: dict[str, list[int]] = collections.defaultdict(lambda: [0, 0])
+        new_rest = 0
+        for rec in roll_out:
+            s_name = str(rec["stratum"])
+            stratum_exact[s_name][1] += 1
+            if rec["any_exact"]:
+                stratum_exact[s_name][0] += 1
+            all_rewards.extend(rec["rewards"])
+            tot_exact += int(rec["exact_hits"])
+            tot_cands += len(rec["rewards"])
+            round_trajs.extend(rec["trajs"])
+            base_row = rec["entry"]["row"]
+            p = str(base_row["prompt"])
+            for sp_toks in rec["self_passes"]:
+                sk = (p, tuple(sp_toks))
+                if sk not in seen_rest_em:
+                    seen_rest_em.add(sk)
+                    sp_copy = dict(base_row)
+                    sp_copy["ids"] = list(sp_toks)
+                    sp_copy["sig_id"] = int(rec["sig_id"])
+                    rest_em_rows.append(sp_copy)
+                    new_rest += 1
+
+        if round_trajs:
+            for s in range(0, len(round_trajs), 32):
+                chunk = round_trajs[s : s + 32]
+                c_h, c_km, c_sig, c_inp, c_tgt, _ = _pack_decoder_batch(
+                    chunk, h14_map, dec.max_enc_len, dec.max_seq_len
+                )
+                old_logits, _ = dec(c_h, c_km, c_sig, c_inp, training=False)
+                old_lp_all = old_logits - mx.logsumexp(old_logits, axis=-1, keepdims=True)
+                old_tok_lp = mx.take_along_axis(old_lp_all, c_tgt[:, :, None], axis=-1).squeeze(-1)
+                ref_logits, _ = ref_dec(c_h, c_km, c_sig, c_inp, training=False)
+                ref_p_all = mx.softmax(ref_logits, axis=-1).astype(mx.float16)
+                mx.eval(old_tok_lp, ref_p_all)
+                old_np = np.asarray(old_tok_lp, dtype=np.float32)
+                ref_np = np.asarray(ref_p_all, dtype=np.float16)
+                for j, item in enumerate(chunk):
+                    ln = len(item["ids"])
+                    item["old_lp"] = old_np[j, :ln].copy()
+                    item["ref_probs"] = ref_np[j, :ln, :].copy()
+
+            rl_batch = min(32, len(round_trajs))
+            rl_losses: list[float] = []
+            for _ep in range(2):
+                shuf = list(round_trajs)
+                rng.shuffle(shuf)
+                prev_loss: mx.array | None = None
+                for s in range(0, len(shuf) - rl_batch + 1, rl_batch):
+                    g_batch = shuf[s : s + rl_batch]
+                    a_batch: list[dict[str, Any]] = []
+                    for _ in range(len(g_batch)):
+                        if rest_em_rows and rng.random() < 0.5:
+                            a_batch.append(rng.choice(rest_em_rows))
+                        else:
+                            a_batch.append(rng.choice(anchor_pool))
+                    g_h, g_km, g_sig, g_inp, g_tgt, g_tmask = _pack_decoder_batch(
+                        g_batch, h14_map, dec.max_enc_len, dec.max_seq_len
+                    )
+                    g_seq_len = int(g_tgt.shape[1])
+                    g_old_np = np.zeros((len(g_batch), g_seq_len), dtype=np.float32)
+                    g_ref_np = np.full(
+                        (len(g_batch), g_seq_len, int(dec.vocab_size)),
+                        1.0 / float(dec.vocab_size),
+                        dtype=np.float16,
+                    )
+                    for i, item in enumerate(g_batch):
+                        ln = min(len(item["ids"]), g_seq_len)
+                        g_old_np[i, :ln] = item["old_lp"][:ln]
+                        g_ref_np[i, :ln, :] = item["ref_probs"][:ln, :]
+                    g_adv = mx.array([float(item["adv"]) for item in g_batch], dtype=mx.float32)
+                    a_h, a_km, a_sig, a_inp, a_tgt, a_tmask = _pack_decoder_batch(
+                        a_batch, h14_map, dec.max_enc_len, dec.max_seq_len
+                    )
+                    if prev_loss is not None:
+                        rl_losses.append(float(prev_loss.item()))
+                    loss = step_fn(
+                        g_h,
+                        g_km,
+                        g_sig,
+                        g_inp,
+                        g_tgt,
+                        g_tmask,
+                        mx.array(g_old_np, dtype=mx.float32),
+                        mx.array(g_ref_np, dtype=mx.float16),
+                        g_adv,
+                        a_h,
+                        a_km,
+                        a_sig,
+                        a_inp,
+                        a_tgt,
+                        a_tmask,
+                    )
+                    mx.async_eval(state, loss)
+                    prev_loss = loss
+                if prev_loss is not None:
+                    rl_losses.append(float(prev_loss.item()))
+            mean_loss = float(np.mean(rl_losses)) if rl_losses else 0.0
+        else:
+            mean_loss = 0.0
+
+        for item in round_trajs:
+            item.pop("old_lp", None)
+            item.pop("ref_probs", None)
+        if round_ckpt.is_file():
+            round_ckpt.unlink()
+        mx.clear_cache()
+
+        vm = _eval_validation_teacher_forced(dec, val_rows, h14_map)
+        lvm = (
+            _eval_validation_teacher_forced(dec, long_val_rows, h14_map)
+            if long_val_rows
+            else {"val_token_acc": 0.0}
+        )
+        mean_rw = float(np.mean(all_rewards)) if all_rewards else 0.0
+        exact_rate = tot_exact / max(tot_cands, 1)
+        long_ex = stratum_exact["long_loops"][0] / max(stratum_exact["long_loops"][1], 1)
+        comp_ex = stratum_exact["comp_dag"][0] / max(stratum_exact["comp_dag"][1], 1)
+        rnd_sec = time.perf_counter() - t_rnd
+        print(
+            f"  [stage1.5_rl] rnd={rnd}/{rl_rounds} loss={mean_loss:.4f} "
+            f"mean_rw={mean_rw:.3f} cand_exact={exact_rate:.3f} "
+            f"long_any={long_ex:.3f} comp_any={comp_ex:.3f} "
+            f"trajs={len(round_trajs)} rest_em={len(rest_em_rows)} (+{new_rest}) "
+            f"val_tok={vm['val_token_acc']:.4f} val_long={lvm['val_token_acc']:.4f} ({rnd_sec:.1f}s)"
+        )
+        round_logs.append(
+            {
+                "round": rnd,
+                "loss": round(mean_loss, 4),
+                "mean_reward": round(mean_rw, 4),
+                "candidate_exact_rate": round(exact_rate, 4),
+                "long_prompt_any_exact": round(long_ex, 4),
+                "comp_prompt_any_exact": round(comp_ex, 4),
+                "grpo_trajectories": len(round_trajs),
+                "unique_rest_em_total": len(rest_em_rows),
+                "val_token_acc": vm["val_token_acc"],
+                "val_long_token_acc": lvm["val_token_acc"],
+                "round_seconds": round(rnd_sec, 2),
+            }
+        )
+
+    del ref_dec
+    gc.collect()
+    mx.clear_cache()
+    return {
+        "strata_counts": strata_counts,
+        "rounds": round_logs,
+        "unique_rest_em_total": len(rest_em_rows),
+        "train_seconds": round(time.perf_counter() - t_rl_start, 2),
+    }
 
 
 def _evaluate_turn1_feedback_general(
@@ -1102,20 +1679,33 @@ def main() -> None:
     parser.add_argument("--binary", type=Path, default=ROOT / "target" / "release" / "manifold")
     parser.add_argument("--corpus-dir", type=Path, default=DEFAULT_CORPUS_DIR)
     parser.add_argument("--cache-dir", type=Path, default=DEFAULT_CACHE_DIR)
-    parser.add_argument("--epochs-stage1", type=int, default=28)
+    parser.add_argument("--d-model", type=int, default=FLAGSHIP_DEFAULT_D_MODEL)
+    parser.add_argument("--n-layers", type=int, default=FLAGSHIP_DEFAULT_N_LAYERS)
+    parser.add_argument("--n-heads", type=int, default=FLAGSHIP_DEFAULT_N_HEADS)
+    parser.add_argument("--d-ff", type=int, default=FLAGSHIP_DEFAULT_D_FF)
+    parser.add_argument("--batch-size-s1", type=int, default=48)
+    parser.add_argument("--epochs-stage1", type=int, default=32)
     parser.add_argument("--epochs-stage2", type=int, default=8)
-    parser.add_argument("--epochs-stage3", type=int, default=12)
+    parser.add_argument("--epochs-stage3", type=int, default=14)
     parser.add_argument("--lr-stage1", type=float, default=8e-4)
     parser.add_argument("--lr-stage2", type=float, default=1.8e-4)
     parser.add_argument("--lr-stage3", type=float, default=3e-4)
+    parser.add_argument("--rl-rounds", type=int, default=3)
+    parser.add_argument("--rl-prompts", type=int, default=360)
+    parser.add_argument("--rl-group-size", type=int, default=8)
+    parser.add_argument("--rl-temp", type=float, default=0.65)
+    parser.add_argument("--rl-beta-kl", type=float, default=0.04)
+    parser.add_argument("--rl-lr", type=float, default=1.2e-4)
+    parser.add_argument("--skip-rl", action="store_true")
+    parser.add_argument("--run-stage2", action="store_true")
     parser.add_argument("--python-baseline-json", type=Path, default=None)
     parser.add_argument("--distilled-corpus", type=Path, default=None)
     parser.add_argument(
         "--out-results",
         type=Path,
-        default=ROOT / "benchmarks" / "results" / "flagship_7b_v9_results.json",
+        default=ROOT / "benchmarks" / "results" / "flagship_7b_v10_results.json",
     )
-    parser.add_argument("--n-per-cat-s1", type=int, default=3500)
+    parser.add_argument("--n-per-cat-s1", type=int, default=4000)
     parser.add_argument("--n-per-cat-s2", type=int, default=1800)
     parser.add_argument("--resume-stage12", action="store_true")
     parser.add_argument("--skip-python-baseline", action="store_true")
@@ -1183,12 +1773,31 @@ def main() -> None:
     raw_algo_by_cat = build_algorithmic_and_long_corpus(
         args.binary, all_forbidden_prompts, all_forbidden_tokens
     )
+    raw_dist_comp_by_cat: dict[str, list[dict[str, Any]]] = {c: [] for c in CATEGORIES}
     distilled_added = 0
+    distilled_algo_added = 0
+    distilled_comp_added = 0
     if args.distilled_corpus is not None and args.distilled_corpus.is_file():
-        seen_algo_p = {
-            str(r["prompt"]).strip().lower() for lst in raw_algo_by_cat.values() for r in lst
+
+        def _prog_key(r: dict[str, Any]) -> tuple[tuple[str, ...], str, str]:
+            return (
+                tuple(r.get("tok_names") or []),
+                json.dumps(r.get("helpers") or [], sort_keys=True),
+                json.dumps(r.get("imports") or [], sort_keys=True),
+            )
+
+        seen_dist_p = {
+            str(r["prompt"]).strip().lower()
+            for pool_dict in (raw_algo_by_cat, train_comp)
+            for lst in pool_dict.values()
+            for r in lst
         }
-        seen_algo_t = {tuple(r["tok_names"]) for lst in raw_algo_by_cat.values() for r in lst}
+        seen_dist_prog = {
+            _prog_key(r)
+            for pool_dict in (raw_algo_by_cat, train_comp)
+            for lst in pool_dict.values()
+            for r in lst
+        }
         with args.distilled_corpus.open("r", encoding="utf-8") as fh:
             for line in fh:
                 if not line.strip():
@@ -1206,16 +1815,25 @@ def main() -> None:
                 ):
                     filtered_algo_leaks += 1
                     continue
-                if pl in seen_algo_p or tt in seen_algo_t:
+                pk = _prog_key(row)
+                if pl in seen_dist_p or pk in seen_dist_prog:
                     continue
                 cat = str(row["category"])
                 if cat not in raw_algo_by_cat:
                     continue
-                seen_algo_p.add(pl)
-                seen_algo_t.add(tt)
-                raw_algo_by_cat[cat].append(row)
+                seen_dist_p.add(pl)
+                seen_dist_prog.add(pk)
+                if row.get("helpers") or row.get("imports"):
+                    raw_dist_comp_by_cat[cat].append(row)
+                    distilled_comp_added += 1
+                else:
+                    raw_algo_by_cat[cat].append(row)
+                    distilled_algo_added += 1
                 distilled_added += 1
-        print(f"Merged {distilled_added} leak-free rows from {args.distilled_corpus}")
+        print(
+            f"Merged {distilled_added} leak-free rows from {args.distilled_corpus} "
+            f"(standalone_algo={distilled_algo_added}, comp_dag={distilled_comp_added})"
+        )
 
     algo_rng = random.Random(8088)
     train_algo: dict[str, list[dict[str, Any]]] = {c: [] for c in CATEGORIES}
@@ -1226,8 +1844,20 @@ def main() -> None:
         val_n = min(15, max(3, len(items) // 18))
         algo_val_rows.extend(items[:val_n])
         train_algo[c] = items[val_n:]
+
+    comp_val_rows: list[dict[str, Any]] = []
+    for c, lst in raw_dist_comp_by_cat.items():
+        if not lst:
+            continue
+        items = list(lst)
+        algo_rng.shuffle(items)
+        val_n = min(15, max(3, len(items) // 20)) if len(items) > 6 else 1
+        comp_val_rows.extend(items[:val_n])
+        train_comp[c].extend(items[val_n:])
+
     val_rows.extend(algo_val_rows)
-    long_val_rows = [r for r in algo_val_rows if len(r["ids"]) > 48]
+    val_rows.extend(comp_val_rows)
+    long_val_rows = [r for r in algo_val_rows + comp_val_rows if len(r["ids"]) > 48]
 
     all_algo_flat = [r for lst in raw_algo_by_cat.values() for r in lst]
     algo_cat_counts = {c: len(lst) for c, lst in raw_algo_by_cat.items()}
@@ -1317,7 +1947,10 @@ def main() -> None:
     gc.collect()
 
     s1_ckpt = args.cache_dir / "direct_latent_decoder_7b_s1.safetensors"
-    print("\n=== Stage 1: DirectLatentWasmDecoder 7B (d_in=3584, max_seq_len=128, vocab=105) ===")
+    print(
+        f"\n=== Stage 1: DirectLatentWasmDecoder 7B (d_in=3584, d={args.d_model}, "
+        f"L={args.n_layers}, H={args.n_heads}, ff={args.d_ff}, max_seq_len=128, vocab=105) ==="
+    )
     if args.resume_stage12 and s1_ckpt.is_file():
         print(f"Resuming Stage 1 from existing checkpoint {s1_ckpt.name}...")
         dec_s1 = _load_direct_weights_cpu(s1_ckpt)
@@ -1333,6 +1966,10 @@ def main() -> None:
         mx.random.seed(8100)
         dec_s1 = DirectLatentWasmDecoderMLX(
             d_in=FLAGSHIP_D_IN,
+            d_model=args.d_model,
+            n_layers=args.n_layers,
+            n_heads=args.n_heads,
+            d_ff=args.d_ff,
             vocab_size=FLAGSHIP_VOCAB_SIZE,
             max_seq_len=FLAGSHIP_MAX_SEQ_LEN,
             max_enc_len=FLAGSHIP_MAX_ENC_LEN,
@@ -1352,7 +1989,7 @@ def main() -> None:
             seq_map=h14_map,
             epochs=args.epochs_stage1,
             n_per_cat=args.n_per_cat_s1,
-            batch_size=64,
+            batch_size=args.batch_size_s1,
             lr=args.lr_stage1,
             seed=8101,
         )
@@ -1376,11 +2013,59 @@ def main() -> None:
     )
     _save_stage12_summary("Stage 1 E2E", s1_eval)
 
+    cases_idx = _load_cases_index(args.corpus_dir)
+    s15_ckpt = args.cache_dir / "direct_latent_decoder_7b_s15_rl.safetensors"
+    s15_train: dict[str, Any] = {"skipped": True}
+    s15_eval: dict[str, Any] | None = None
+    if not args.skip_rl and args.rl_rounds > 0:
+        print(
+            f"\n=== Stage 1.5: Wasmtime Twin-Oracle Online RL "
+            f"(rounds={args.rl_rounds}, prompts={args.rl_prompts}, G={args.rl_group_size}, beta_kl={args.rl_beta_kl}) ==="
+        )
+        s15_train = _train_rl_wasmtime_grpo_stage(
+            binary=args.binary,
+            dec=dec_s1,
+            source_model=args.model_name,
+            cache_dir=args.cache_dir,
+            train_corpus=train_corpus,
+            train_comp=train_comp,
+            train_algo=train_algo,
+            val_rows=val_rows,
+            long_val_rows=long_val_rows,
+            h14_map=h14_map,
+            cases_idx=cases_idx,
+            rl_rounds=args.rl_rounds,
+            rl_prompts=args.rl_prompts,
+            rl_group_size=args.rl_group_size,
+            rl_temp=args.rl_temp,
+            rl_beta_kl=args.rl_beta_kl,
+            rl_lr=args.rl_lr,
+        )
+        _save_direct_checkpoint(
+            dec_s1,
+            s15_ckpt,
+            source_model=args.model_name,
+            source_layer=f"layer_{FLAGSHIP_LAYER_END}_rl_grpo",
+        )
+        s15_eval = _eval_all_5_suites(
+            args.binary,
+            s15_ckpt,
+            h14_map,
+            lora=None,
+            extractor=None,
+            plb_suite=plb_suite,
+            order_tasks=order_tasks,
+            slice_pairs=slice_pairs,
+            comp_pairs=comp_pairs,
+            algo_suite=algo_suite,
+        )
+        _save_stage12_summary("Stage 1.5 RL E2E", s15_eval)
+
     del h14_map, dec_s1
     gc.collect()
     mx.clear_cache()
 
-    print(f"\nLoading H_{FLAGSHIP_LAYER_START} sequences for Stage 2 Mid-LoRA co-training...")
+    print(f"\nLoading H_{FLAGSHIP_LAYER_START} sequences for Stage 3 In-LLM Turn-2...")
     h10_list = load_packed_sequence_cache(seq_cache_st, ("hs",))["hs"]
     h10_map = dict(zip(all_prompts, h10_list, strict=True))
     del h10_list
@@ -1388,90 +2073,115 @@ def main() -> None:
 
     s2_ckpt = args.cache_dir / "direct_latent_decoder_7b_s2.safetensors"
     s2_lora_ckpt = args.cache_dir / "qwen25_7b_mid_lora_v1.safetensors"
-    print("\n=== Stage 2: Co-Trained QwenMidLoraBlocks(layers 10..14) + Decoder ===")
-    lora_s2 = QwenMidLoraBlocks(ext, layer_start=FLAGSHIP_LAYER_START, layer_end=FLAGSHIP_LAYER_END)
-    if args.resume_stage12 and s2_ckpt.is_file() and s2_lora_ckpt.is_file():
-        print(f"Resuming Stage 2 from existing checkpoints {s2_ckpt.name} + {s2_lora_ckpt.name}...")
-        dec_s2 = _load_direct_weights_cpu(s2_ckpt)
-        lw_s2 = mx.load(str(s2_lora_ckpt))
-        lora_s2.load_weights([(k, v.astype(mx.float32)) for k, v in lw_s2.items()])
-        mx.eval(dec_s2.parameters(), lora_s2.parameters())
-        s2_train = {
-            "resumed": True,
-            "val": _eval_validation_teacher_forced(
-                dec_s2, val_rows, h10_map, lora=lora_s2, extractor=ext
-            ),
-            "long_val": _eval_validation_teacher_forced(
-                dec_s2, long_val_rows, h10_map, lora=lora_s2, extractor=ext
+    s2_train: dict[str, Any] = {"skipped": True}
+    s2_eval: dict[str, Any] | None = None
+    lora_s2: QwenMidLoraBlocks | None = None
+    if args.run_stage2:
+        base_s2_src = (
+            s15_ckpt
+            if s15_eval is not None
+            and _suite_combined_score(s15_eval) > _suite_combined_score(s1_eval)
+            else s1_ckpt
+        )
+        print("\n=== Stage 2: Co-Trained QwenMidLoraBlocks(layers 10..14) + Decoder ===")
+        lora_s2 = QwenMidLoraBlocks(
+            ext, layer_start=FLAGSHIP_LAYER_START, layer_end=FLAGSHIP_LAYER_END
+        )
+        if args.resume_stage12 and s2_ckpt.is_file() and s2_lora_ckpt.is_file():
+            print(
+                f"Resuming Stage 2 from existing checkpoints {s2_ckpt.name} + {s2_lora_ckpt.name}..."
             )
-            if long_val_rows
-            else None,
-        }
-    else:
-        dec_s2 = _load_direct_weights_cpu(s1_ckpt)
-        mx.eval(dec_s2.parameters(), lora_s2.parameters())
-        s2_train = _train_direct_stage_7b(
-            tag="stage2_7b_lora",
-            dec=dec_s2,
+            dec_s2 = _load_direct_weights_cpu(s2_ckpt)
+            lw_s2 = mx.load(str(s2_lora_ckpt))
+            lora_s2.load_weights([(k, v.astype(mx.float32)) for k, v in lw_s2.items()])
+            mx.eval(dec_s2.parameters(), lora_s2.parameters())
+            s2_train = {
+                "resumed": True,
+                "val": _eval_validation_teacher_forced(
+                    dec_s2, val_rows, h10_map, lora=lora_s2, extractor=ext
+                ),
+                "long_val": _eval_validation_teacher_forced(
+                    dec_s2, long_val_rows, h10_map, lora=lora_s2, extractor=ext
+                )
+                if long_val_rows
+                else None,
+            }
+        else:
+            dec_s2 = _load_direct_weights_cpu(base_s2_src)
+            mx.eval(dec_s2.parameters(), lora_s2.parameters())
+            s2_train = _train_direct_stage_7b(
+                tag="stage2_7b_lora",
+                dec=dec_s2,
+                lora=lora_s2,
+                extractor=ext,
+                train_corpus=train_corpus,
+                train_comp=train_comp,
+                train_algo=train_algo,
+                val_rows=val_rows,
+                long_val_rows=long_val_rows,
+                seq_map=h10_map,
+                epochs=args.epochs_stage2,
+                n_per_cat=args.n_per_cat_s2,
+                batch_size=24,
+                lr=args.lr_stage2,
+                seed=8201,
+            )
+            _save_direct_checkpoint(
+                dec_s2,
+                s2_ckpt,
+                source_model=args.model_name,
+                source_layer=f"layer_{FLAGSHIP_LAYER_END}_lora",
+            )
+            _save_lora_checkpoint(lora_s2, s2_lora_ckpt, source_model=args.model_name)
+
+        s2_eval = _eval_all_5_suites(
+            args.binary,
+            s2_ckpt,
+            h10_map,
             lora=lora_s2,
             extractor=ext,
-            train_corpus=train_corpus,
-            train_comp=train_comp,
-            train_algo=train_algo,
-            val_rows=val_rows,
-            long_val_rows=long_val_rows,
-            seq_map=h10_map,
-            epochs=args.epochs_stage2,
-            n_per_cat=args.n_per_cat_s2,
-            batch_size=24,
-            lr=args.lr_stage2,
-            seed=8201,
+            plb_suite=plb_suite,
+            order_tasks=order_tasks,
+            slice_pairs=slice_pairs,
+            comp_pairs=comp_pairs,
+            algo_suite=algo_suite,
         )
-        _save_direct_checkpoint(
-            dec_s2,
-            s2_ckpt,
-            source_model=args.model_name,
-            source_layer=f"layer_{FLAGSHIP_LAYER_END}_lora",
-        )
-        _save_lora_checkpoint(lora_s2, s2_lora_ckpt, source_model=args.model_name)
+        _save_stage12_summary("Stage 2 E2E", s2_eval)
+        del dec_s2
+        gc.collect()
+        mx.clear_cache()
 
-    s2_eval = _eval_all_5_suites(
-        args.binary,
-        s2_ckpt,
-        h10_map,
-        lora=lora_s2,
-        extractor=ext,
-        plb_suite=plb_suite,
-        order_tasks=order_tasks,
-        slice_pairs=slice_pairs,
-        comp_pairs=comp_pairs,
-        algo_suite=algo_suite,
+    turn1_candidates: list[tuple[str, Path, dict[str, Any]]] = [
+        ("stage1_frozen_h14", s1_ckpt, s1_eval),
+    ]
+    if s15_eval is not None:
+        turn1_candidates.append(("stage15_rl_grpo", s15_ckpt, s15_eval))
+    if s2_eval is not None:
+        turn1_candidates.append(("stage2_lora", s2_ckpt, s2_eval))
+
+    winner_stage, winner_dec_src, winner_eval = max(
+        turn1_candidates, key=lambda item: _suite_combined_score(item[2])
     )
-    _save_stage12_summary("Stage 2 E2E", s2_eval)
-
-    stage2_wins = _suite_combined_score(s2_eval) > _suite_combined_score(s1_eval)
-    winner_stage = "stage2_lora" if stage2_wins else "stage1_frozen_h14"
-    winner_dec_src = s2_ckpt if stage2_wins else s1_ckpt
-    winner_eval = s2_eval if stage2_wins else s1_eval
+    stage2_wins = winner_stage == "stage2_lora"
     print(
-        f"\nTurn-1 Winner: {winner_stage} "
-        f"(s1_score={_suite_combined_score(s1_eval)} vs s2_score={_suite_combined_score(s2_eval)})"
+        "\nTurn-1 Winner: "
+        + f"{winner_stage} ("
+        + ", ".join(f"{n}={_suite_combined_score(e)}" for n, _, e in turn1_candidates)
+        + ")"
     )
 
-    del dec_s2
-    gc.collect()
-    mx.clear_cache()
-
-    # Non-regression promotion gate vs prior flagship_7b_v8_results.json if present
-    v8_res_path = ROOT / "benchmarks" / "results" / "flagship_7b_v8_results.json"
-    v8_score = (0, 0, 0, 0, 0)
-    if v8_res_path.is_file():
-        v8_prev = json.loads(v8_res_path.read_text(encoding="utf-8"))
-        if isinstance(v8_prev.get("promoted_turn1"), dict):
-            v8_score = _suite_combined_score(v8_prev["promoted_turn1"])
+    # Non-regression promotion gate vs prior flagship_7b_v9_results.json (or v8 fallback)
+    prev_res_path = ROOT / "benchmarks" / "results" / "flagship_7b_v9_results.json"
+    if not prev_res_path.is_file():
+        prev_res_path = ROOT / "benchmarks" / "results" / "flagship_7b_v8_results.json"
+    prev_score = (0, 0, 0, 0, 0)
+    if prev_res_path.is_file():
+        prev_json = json.loads(prev_res_path.read_text(encoding="utf-8"))
+        if isinstance(prev_json.get("promoted_turn1"), dict):
+            prev_score = _suite_combined_score(prev_json["promoted_turn1"])
     cand_plb_t1 = int(winner_eval["plb_and_order"]["fast"]["zero_shot_solved"])
     cand_score = _suite_combined_score(winner_eval)
-    turn1_promoted = cand_plb_t1 >= 30 and cand_score >= v8_score
+    turn1_promoted = cand_plb_t1 >= 30 and cand_score >= prev_score
 
     CACHE_MODELS_DIR.mkdir(parents=True, exist_ok=True)
     promoted_dec_path = CACHE_MODELS_DIR / "direct_latent_decoder_7b_v1.safetensors"
@@ -1485,15 +2195,15 @@ def main() -> None:
         elif stale_mid_lora_path.is_file():
             stale_mid_lora_path.unlink()
         print(
-            f"Promoted Turn-1 7B winner ({winner_stage}) {cand_score} >= v8 {v8_score} -> {CACHE_MODELS_DIR}"
+            f"Promoted Turn-1 7B winner ({winner_stage}) {cand_score} >= {prev_res_path.name} {prev_score} -> {CACHE_MODELS_DIR}"
         )
     else:
         print(
-            f"Retained existing v8 Turn-1 checkpoint (cand={cand_score}, plb={cand_plb_t1}/40 < gate v8={v8_score})"
+            f"Retained existing Turn-1 checkpoint (cand={cand_score}, plb={cand_plb_t1}/40 < gate {prev_res_path.name}={prev_score})"
         )
 
     active_dec_for_t2 = winner_dec_src
-    if stage2_wins:
+    if stage2_wins and lora_s2 is not None:
         plb_zs_prompts = [str(t["prompt"]) for t in plb_suite["zero_shot_tasks"]]
         fixture_seq_map = _stage_to_eff_map(h10_map, plb_zs_prompts, lora_s2, ext)
         if turn1_promoted or not promoted_dec_path.is_file():
@@ -1526,7 +2236,6 @@ def main() -> None:
     enc_typed = _load_typed_spec_encoder(ROOT / "models" / "typed_spec_encoder_v1.safetensors")
     frozen_dec = _load_direct_weights_cpu(active_dec_for_t2)
     mx.eval(frozen_dec.parameters())
-    cases_idx = _load_cases_index(args.corpus_dir)
 
     mine_pool = (
         [r for lst in train_algo.values() for r in lst]
@@ -1538,7 +2247,7 @@ def main() -> None:
         | {str(t["prompt"]) for t in plb_suite["zero_shot_tasks"]}
         | {str(t["prompt"]) for t in algo_tasks}
     )
-    if stage2_wins:
+    if stage2_wins and lora_s2 is not None:
         h14_for_t1 = _stage_to_eff_map(h10_map, mine_prompts, lora_s2, ext)
     else:
         h14_all = load_packed_sequence_cache(seq_cache_st, ("he",))["he"]
@@ -1562,7 +2271,7 @@ def main() -> None:
         z_dim=Z_DIM, d_hid=FEEDBACK_D_HID, d_out=FLAGSHIP_D_IN, num_tokens=FEEDBACK_NUM_TOKENS
     )
     t2_lora = QwenMidLoraBlocks(ext, layer_start=FLAGSHIP_LAYER_START, layer_end=FLAGSHIP_LAYER_END)
-    if stage2_wins:
+    if stage2_wins and lora_s2 is not None:
         t2_lora.load_weights(
             [(k, mx.array(v)) for k, v in _flatten_params(lora_s2.parameters()).items()]
         )
@@ -1642,13 +2351,38 @@ def main() -> None:
             source_model=args.model_name,
         )
 
+    stage1_vs_stage15_delta: dict[str, Any] = {}
+    if s15_eval is not None:
+        stage1_vs_stage15_delta = {
+            "plb_fast_delta": int(s15_eval["plb_and_order"]["fast"]["zero_shot_solved"])
+            - int(s1_eval["plb_and_order"]["fast"]["zero_shot_solved"]),
+            "plb_thorough_delta": int(s15_eval["plb_and_order"]["thorough"]["zero_shot_solved"])
+            - int(s1_eval["plb_and_order"]["thorough"]["zero_shot_solved"]),
+            "slice_fast_delta": int(s15_eval["slice_comp_fast"]["slice_solved"])
+            - int(s1_eval["slice_comp_fast"]["slice_solved"]),
+            "comp_fast_delta": int(s15_eval["slice_comp_fast"]["comp_solved"])
+            - int(s1_eval["slice_comp_fast"]["comp_solved"]),
+            "algo_fast_delta": int(s15_eval["algo_fast"]["solved"])
+            - int(s1_eval["algo_fast"]["solved"]),
+            "algo_thorough_delta": int(s15_eval["algo_thorough"]["solved"])
+            - int(s1_eval["algo_thorough"]["solved"]),
+            "long_gt_48_thorough_delta": int(s15_eval["algo_thorough"]["long_gt_48"]["solved"])
+            - int(s1_eval["algo_thorough"]["long_gt_48"]["solved"]),
+        }
+
     payload = {
         "schema_version": 1,
-        "arch": "flagship_7b_v9",
+        "arch": "flagship_7b_v10",
         "source_model": args.model_name,
         "layer_start": FLAGSHIP_LAYER_START,
         "layer_end": FLAGSHIP_LAYER_END,
         "d_in": FLAGSHIP_D_IN,
+        "decoder_arch": {
+            "d_model": args.d_model,
+            "n_layers": args.n_layers,
+            "n_heads": args.n_heads,
+            "d_ff": args.d_ff,
+        },
         "max_seq_len": FLAGSHIP_MAX_SEQ_LEN,
         "vocab_size": FLAGSHIP_VOCAB_SIZE,
         "winner_turn1_stage": winner_stage,
@@ -1659,6 +2393,8 @@ def main() -> None:
             "unique_prompts": len(all_prompts),
             "filtered_algo_leaks": filtered_algo_leaks,
             "distilled_added": distilled_added,
+            "distilled_algo_added": distilled_algo_added,
+            "distilled_comp_added": distilled_comp_added,
             "certified_algo_rows": len(all_algo_flat),
             "certified_algo_by_cat": algo_cat_counts,
             "certified_algo_long_gt_48": algo_long_count,
@@ -1669,6 +2405,8 @@ def main() -> None:
         },
         "raw_7b_python_baseline": py_baseline,
         "stage1_frozen_h14": {"train": s1_train, "eval": s1_eval},
+        "stage15_rl_grpo": {"train": s15_train, "eval": s15_eval},
+        "stage1_vs_stage15_delta": stage1_vs_stage15_delta,
         "stage2_mid_lora": {"train": s2_train, "eval": s2_eval},
         "promoted_turn1": winner_eval,
         "stage3_in_llm_turn2": {

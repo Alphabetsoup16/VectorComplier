@@ -622,6 +622,181 @@ impl ManifoldEngine {
             feedback,
         ))
     }
+}
+
+struct ParsedDirectSpec {
+    explicit_params: Option<Vec<ValType>>,
+    explicit_result: Option<ValType>,
+    explicit_locals: Option<Vec<ValType>>,
+    explicit_mem_pages: Option<u32>,
+    helpers: Vec<Func>,
+    imports: Vec<ImportDecl>,
+}
+
+struct ResolvedDirectCfg {
+    sig: FuncSig,
+    sig_id: usize,
+    locals: Vec<ValType>,
+    memory_pages: Option<u32>,
+    typed_cfg: TypedValConfig,
+}
+
+fn parse_direct_spec_args(
+    args: &serde_json::Map<String, Value>,
+) -> Result<ParsedDirectSpec, OpError> {
+    let explicit_params = parse_val_types_opt(args.get("param_types"))?;
+    let explicit_result = match args.get("result_type").and_then(Value::as_str) {
+        Some(s) => Some(parse_val_type_str(s)?),
+        None => None,
+    };
+    let explicit_locals = parse_val_types_opt(args.get("locals"))?;
+    let explicit_mem_pages = args
+        .get("memory_pages")
+        .and_then(Value::as_u64)
+        .map(|n| (n as u32).clamp(1, 4));
+    let helpers: Vec<Func> = match args.get("helpers") {
+        Some(v) => serde_json::from_value(v.clone()).map_err(|e| {
+            OpError::new(
+                format!("invalid `helpers` array: {e}"),
+                "Pass `helpers` as an array of `{sig, locals, body}` objects.",
+            )
+        })?,
+        None => Vec::new(),
+    };
+    let imports: Vec<ImportDecl> = match args.get("imports") {
+        Some(v) => serde_json::from_value(v.clone()).map_err(|e| {
+            OpError::new(
+                format!("invalid `imports` array: {e}"),
+                "Pass `imports` as an array of `{module, name, sig}` objects.",
+            )
+        })?,
+        None => Vec::new(),
+    };
+    Ok(ParsedDirectSpec {
+        explicit_params,
+        explicit_result,
+        explicit_locals,
+        explicit_mem_pages,
+        helpers,
+        imports,
+    })
+}
+
+fn build_resolved_direct_cfg(
+    spec: &ParsedDirectSpec,
+    pred_sig_id: usize,
+    max_tokens: usize,
+) -> ResolvedDirectCfg {
+    let (def_params, def_res, def_locs, def_mem) = default_sig_layout(pred_sig_id);
+    let param_types = spec.explicit_params.clone().unwrap_or(def_params);
+    let result_type = spec.explicit_result.unwrap_or(def_res);
+    let locals = spec.explicit_locals.clone().unwrap_or(def_locs);
+    let memory_pages = spec.explicit_mem_pages.or(def_mem);
+    let sig = FuncSig {
+        params: param_types.clone(),
+        results: vec![result_type],
+    };
+    let sig_id = typed_sig_id(&sig, memory_pages.is_some(), !locals.is_empty());
+    let typed_cfg = TypedValConfig {
+        params: param_types,
+        result: result_type,
+        locals: locals.clone(),
+        memory_pages,
+        imports: spec.imports.clone(),
+        helpers: spec.helpers.iter().map(|h| h.sig.clone()).collect(),
+        max_tokens,
+        max_control_depth: 6,
+    };
+    ResolvedDirectCfg {
+        sig,
+        sig_id,
+        locals,
+        memory_pages,
+        typed_cfg,
+    }
+}
+
+impl ManifoldEngine {
+    /// Sample raw candidate trajectories (without deduplication) for online GRPO / ReST-EM.
+    pub(crate) fn op_rollout_with_raw_hidden_states(
+        &self,
+        args: &serde_json::Map<String, Value>,
+        raw_hidden_states: Option<&[Vec<f32>]>,
+    ) -> Result<Value, OpError> {
+        let seq_vecs =
+            extract_hidden_states_sequence(args, raw_hidden_states)?.ok_or_else(|| {
+                OpError::new(
+                    "missing hidden states for `rollout`",
+                    "Stream raw binary `hidden_states` or pass `hidden_states_f16_b64`.",
+                )
+            })?;
+        let direct_handle = self
+            .resolve_direct_decoder_for_seq(args, &seq_vecs)?
+            .ok_or_else(|| {
+                OpError::new(
+                    "direct latent decoder not available for `rollout`",
+                    "Pass `adapter_weights` pointing to a `direct_latent_decoder_v1` checkpoint matching `d_in`.",
+                )
+            })?;
+        let direct_dec = direct_handle.as_decoder();
+        let spec = parse_direct_spec_args(args)?;
+        let n_particles = args
+            .get("n_particles")
+            .and_then(Value::as_u64)
+            .unwrap_or(7)
+            .min(31) as usize;
+        let temperature = args
+            .get("temperature")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.65)
+            .clamp(0.05, 2.0) as f32;
+        let seed = args.get("seed").and_then(Value::as_u64).unwrap_or(0);
+
+        let encoded_mem = direct_dec.encode_sequence(&seq_vecs).map_err(|e| {
+            OpError::new(
+                format!("direct latent decoder encoding failed: {e:#}"),
+                "Ensure every `hidden_states[t]` vector matches the direct decoder `d_in`.",
+            )
+        })?;
+        let cfg =
+            build_resolved_direct_cfg(&spec, encoded_mem.sig_id(), direct_dec.config().max_seq_len);
+        let (cands, _) = direct_dec
+            .decode_candidates_from_encoded(
+                &encoded_mem,
+                Some(cfg.sig_id),
+                cfg.typed_cfg,
+                "run",
+                n_particles,
+                temperature,
+                seed,
+            )
+            .map_err(|e| {
+                OpError::new(
+                    format!("direct rollout decode failed: {e:#}"),
+                    "Check `param_types`, `result_type`, and `adapter_weights`.",
+                )
+            })?;
+
+        let mut out_cands = Vec::with_capacity(cands.len());
+        for (toks, mut cand_m, avg_logp) in cands {
+            if !spec.helpers.is_empty() {
+                cand_m.helpers.clone_from(&spec.helpers);
+            }
+            if !spec.imports.is_empty() {
+                cand_m.imports.clone_from(&spec.imports);
+            }
+            let module_val = serde_json::to_value(&cand_m).map_err(ir_err)?;
+            out_cands.push(json!({
+                "tokens": toks,
+                "avg_logp": avg_logp,
+                "module": module_val,
+            }));
+        }
+        Ok(json!({
+            "sig_id": cfg.sig_id,
+            "candidates": out_cands,
+        }))
+    }
 
     #[allow(clippy::too_many_arguments)]
     fn try_op_synth_direct_decoder(
@@ -640,35 +815,8 @@ impl ManifoldEngine {
             return Ok(None);
         };
         let direct_dec = direct_handle.as_decoder();
-        let explicit_params = parse_val_types_opt(args.get("param_types"))?;
-        let explicit_result = match args.get("result_type").and_then(Value::as_str) {
-            Some(s) => Some(parse_val_type_str(s)?),
-            None => None,
-        };
-        let explicit_locals = parse_val_types_opt(args.get("locals"))?;
-        let explicit_mem_pages = args
-            .get("memory_pages")
-            .and_then(Value::as_u64)
-            .map(|n| (n as u32).clamp(1, 4));
-        let parsed_helpers: Vec<Func> = match args.get("helpers") {
-            Some(v) => serde_json::from_value(v.clone()).map_err(|e| {
-                OpError::new(
-                    format!("invalid `helpers` array: {e}"),
-                    "Pass `helpers` as an array of `{sig, locals, body}` objects.",
-                )
-            })?,
-            None => Vec::new(),
-        };
-        let parsed_imports: Vec<ImportDecl> = match args.get("imports") {
-            Some(v) => serde_json::from_value(v.clone()).map_err(|e| {
-                OpError::new(
-                    format!("invalid `imports` array: {e}"),
-                    "Pass `imports` as an array of `{module, name, sig}` objects.",
-                )
-            })?,
-            None => Vec::new(),
-        };
-        let is_compositional = !parsed_helpers.is_empty() || !parsed_imports.is_empty();
+        let spec = parse_direct_spec_args(args)?;
+        let is_compositional = !spec.helpers.is_empty() || !spec.imports.is_empty();
         let eff = resolve_effort_params(args, 0.15)?;
         let encoded_mem = direct_dec.encode_sequence(&seq_vecs).map_err(|e| {
             OpError::new(
@@ -676,35 +824,15 @@ impl ManifoldEngine {
                 "Ensure every `hidden_states[t]` vector matches the direct decoder `d_in`.",
             )
         })?;
-        let pred_sig_id = encoded_mem.sig_id();
-        let (def_params, def_res, def_locs, def_mem) = default_sig_layout(pred_sig_id);
-        let param_types = explicit_params.unwrap_or(def_params);
-        let result_type = explicit_result.unwrap_or(def_res);
-        let locals = explicit_locals.unwrap_or(def_locs);
-        let memory_pages = explicit_mem_pages.or(def_mem);
-
-        let sig = FuncSig {
-            params: param_types.clone(),
-            results: vec![result_type],
-        };
-        let sig_id = typed_sig_id(&sig, memory_pages.is_some(), !locals.is_empty());
-        let typed_cfg = TypedValConfig {
-            params: param_types,
-            result: result_type,
-            locals: locals.clone(),
-            memory_pages,
-            imports: parsed_imports.clone(),
-            helpers: parsed_helpers.iter().map(|h| h.sig.clone()).collect(),
-            max_tokens: direct_dec.config().max_seq_len,
-            max_control_depth: 6,
-        };
+        let cfg =
+            build_resolved_direct_cfg(&spec, encoded_mem.sig_id(), direct_dec.config().max_seq_len);
         let export_name = "run";
         let n_particles = if eff.wss_scale > 0.0 { 10 } else { 0 };
         let (cands, _) = direct_dec
             .decode_candidates_from_encoded(
                 &encoded_mem,
-                Some(sig_id),
-                typed_cfg,
+                Some(cfg.sig_id),
+                cfg.typed_cfg,
                 export_name,
                 n_particles,
                 0.35,
@@ -731,14 +859,14 @@ impl ManifoldEngine {
             if !seen_toks.insert(toks) {
                 continue;
             }
-            if !parsed_helpers.is_empty() {
-                cand_m.helpers.clone_from(&parsed_helpers);
+            if !spec.helpers.is_empty() {
+                cand_m.helpers.clone_from(&spec.helpers);
             }
-            if !parsed_imports.is_empty() {
-                cand_m.imports.clone_from(&parsed_imports);
+            if !spec.imports.is_empty() {
+                cand_m.imports.clone_from(&spec.imports);
             }
             total_evals += 1;
-            if memory_pages.is_none() && locals.is_empty() && !is_compositional {
+            if cfg.memory_pages.is_none() && cfg.locals.is_empty() && !is_compositional {
                 if let Ok(rep) = canonicalize_module(&cand_m, EGraphConfig::default()) {
                     cand_m = rep.module;
                 }
@@ -774,9 +902,9 @@ impl ManifoldEngine {
             args,
             pool,
             fallback,
-            &sig,
-            sig_id,
-            memory_pages,
+            &cfg.sig,
+            cfg.sig_id,
+            cfg.memory_pages,
             "direct_latent_zero_shot",
             phase_stop,
             total_evals,

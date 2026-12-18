@@ -292,3 +292,63 @@ class LatentSession:
             "server_ms": resp_meta.get("server_ms"),
             "client_ms": round(client_ms, 3),
         }
+
+    def rollout(
+        self,
+        hidden_states: Any = None,
+        *,
+        dtype: str = "f16",
+        shape: tuple[int, int] | None = None,
+        param_types: list[str] | None = None,
+        result_type: str | None = None,
+        locals: list[str] | None = None,
+        memory_pages: int | None = None,
+        helpers: list[dict[str, Any]] | None = None,
+        imports: list[dict[str, Any]] | None = None,
+        adapter_weights: str | Path | None = None,
+        n_particles: int = 7,
+        temperature: float = 0.65,
+        seed: int = 0,
+        **extra: Any,
+    ) -> dict[str, Any]:
+        """Sample un-deduplicated candidate trajectories via Rust KV-cached direct decoder."""
+        args: dict[str, Any] = {k: v for k, v in extra.items() if v is not None}
+        args["n_particles"] = int(n_particles)
+        args["temperature"] = float(temperature)
+        args["seed"] = int(seed)
+        if param_types is not None:
+            args["param_types"] = list(param_types)
+        if result_type is not None:
+            args["result_type"] = result_type
+        if locals is not None:
+            args["locals"] = list(locals)
+        if memory_pages is not None:
+            args["memory_pages"] = memory_pages
+        if helpers is not None:
+            args["helpers"] = list(helpers)
+        if imports is not None:
+            args["imports"] = list(imports)
+        if adapter_weights is not None:
+            args["adapter_weights"] = str(adapter_weights)
+
+        meta: dict[str, Any] = {"op": "rollout", "args": args}
+        tensor_buf: bytes | memoryview = b""
+        if hidden_states is not None:
+            tensor_buf, dims, norm_dtype = _pack_hidden_states_buffer(
+                hidden_states, dtype=dtype, shape=shape
+            )
+            meta["shape"] = dims
+            meta["dtype"] = norm_dtype
+
+        resp_meta, _, client_ms = self._roundtrip(meta, tensor_buf)
+        if not resp_meta.get("ok"):
+            err = resp_meta.get("error", "latent-server rollout failed")
+            hint = resp_meta.get("hint", "")
+            raise ManifoldError(f"{err}\nHint: {hint}" if hint else str(err))
+
+        return {
+            "ok": True,
+            "result": resp_meta.get("result"),
+            "server_ms": resp_meta.get("server_ms"),
+            "client_ms": round(client_ms, 3),
+        }

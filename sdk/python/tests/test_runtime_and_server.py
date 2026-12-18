@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import contextlib
 import hashlib
 import http.server
@@ -533,6 +534,8 @@ class RuntimeAndServerTest(unittest.TestCase):
             h_s_abc = lora_backend.cached_h_start("abc")
             assert h_s_abc is not None
             self.assertEqual(h_t2.shape, (h_s_abc.shape[0] + num_toks, d_m))
+            lora_backend.close()
+            backend.close()
 
     def test_7b_asset_discovery_launch_presets_and_builtin_turn2(self) -> None:
         with tempfile.TemporaryDirectory() as tmpd:
@@ -993,6 +996,33 @@ class RuntimeAndServerTest(unittest.TestCase):
             up_srv.shutdown()
             up_srv.server_close()
             up_thr.join(timeout=2)
+
+    def test_mlx_backend_thread_affinity_and_close(self) -> None:
+        backend = MlxQwenResidualBackend(Path("/nonexistent/model"))
+        observed_threads: list[int] = []
+
+        def record_nested() -> tuple[int, int]:
+            outer = threading.get_ident()
+            inner = backend._run_on_mlx_thread(threading.get_ident)
+            return outer, inner
+
+        try:
+            t_main_out, t_main_in = backend._run_on_mlx_thread(record_nested)
+            self.assertEqual(t_main_out, t_main_in)
+            observed_threads.append(t_main_out)
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                futs = [pool.submit(backend._run_on_mlx_thread, record_nested) for _ in range(4)]
+                for f in futs:
+                    o, i = f.result(timeout=5)
+                    self.assertEqual(o, i)
+                    observed_threads.append(o)
+
+            self.assertEqual(len(set(observed_threads)), 1)
+            self.assertNotEqual(observed_threads[0], threading.get_ident())
+        finally:
+            backend.close()
+            self.assertIsNone(backend._mlx_executor)
 
 
 if __name__ == "__main__":

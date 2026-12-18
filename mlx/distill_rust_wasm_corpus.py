@@ -467,6 +467,36 @@ def canonicalize_lifted_module(
     return None
 
 
+def _format_mask_helpers(helpers: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for h in helpers or []:
+        if "sig" in h and isinstance(h["sig"], dict):
+            out.append(h["sig"])
+        else:
+            out.append(h)
+    return out
+
+
+def _format_mask_imports(imports: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for imp in imports or []:
+        if "params" in imp and isinstance(imp["params"], int):
+            out.append(imp)
+        else:
+            sig = imp.get("sig") or {}
+            params_list = sig.get("params") or []
+            res_list = sig.get("results") or ["i32"]
+            out.append(
+                {
+                    "module": imp["module"],
+                    "name": imp["name"],
+                    "params": len(params_list),
+                    "result": str(res_list[0]) if res_list else "i32",
+                }
+            )
+    return out
+
+
 def _verify_tokens_with_oracle(
     oracle: MaskOracle,
     toks: list[str],
@@ -488,8 +518,8 @@ def _verify_tokens_with_oracle(
         "allow_memory": allow_memory,
         "max_body_tokens": MAX_SEQ_LEN,
         "max_control_depth": MAX_CONTROL_DEPTH,
-        "imports": imports or [],
-        "helpers": helpers or [],
+        "imports": _format_mask_imports(imports),
+        "helpers": _format_mask_helpers(helpers),
         "prefix_names": toks,
         "decode": True,
     }
@@ -714,21 +744,225 @@ def _probe_cases_for_sig(
             9,
             10,
         ],
+        [
+            4,
+            12,
+            8,
+            16,
+            20,
+            24,
+            28,
+            32,
+            -4,
+            -8,
+            -12,
+            -16,
+            0,
+            1,
+            2,
+            3,
+            7,
+            14,
+            21,
+            28,
+            5,
+            10,
+            15,
+            20,
+            255,
+            128,
+            64,
+            32,
+            16,
+            8,
+            4,
+            2,
+        ],
+        [
+            99,
+            3,
+            45,
+            12,
+            77,
+            8,
+            19,
+            0,
+            -5,
+            62,
+            11,
+            33,
+            4,
+            18,
+            -1,
+            29,
+            7,
+            88,
+            2,
+            14,
+            25,
+            6,
+            0,
+            15,
+            30,
+            -7,
+            41,
+            9,
+            13,
+            20,
+            5,
+            1,
+        ],
+        [
+            1,
+            1,
+            2,
+            3,
+            5,
+            8,
+            13,
+            21,
+            34,
+            55,
+            89,
+            144,
+            0,
+            -1,
+            1,
+            -2,
+            2,
+            -3,
+            3,
+            -4,
+            4,
+            10,
+            20,
+            30,
+            15,
+            10,
+            5,
+            0,
+            7,
+            7,
+            14,
+            21,
+        ],
+        [
+            200,
+            150,
+            100,
+            50,
+            0,
+            50,
+            100,
+            150,
+            200,
+            250,
+            10,
+            20,
+            30,
+            40,
+            -20,
+            -10,
+            5,
+            15,
+            25,
+            35,
+            45,
+            55,
+            65,
+            75,
+            3,
+            6,
+            9,
+            12,
+            15,
+            18,
+            21,
+            24,
+        ],
+        [
+            11,
+            22,
+            33,
+            44,
+            33,
+            22,
+            11,
+            0,
+            9,
+            18,
+            27,
+            36,
+            27,
+            18,
+            9,
+            0,
+            -6,
+            -12,
+            6,
+            12,
+            1,
+            3,
+            5,
+            7,
+            9,
+            11,
+            13,
+            15,
+            2,
+            4,
+            6,
+            8,
+        ],
+        [
+            255,
+            254,
+            253,
+            127,
+            128,
+            0,
+            1,
+            2,
+            -1,
+            -128,
+            42,
+            17,
+            8,
+            9,
+            10,
+            11,
+            19,
+            28,
+            37,
+            46,
+            5,
+            4,
+            3,
+            2,
+            1,
+            0,
+            6,
+            12,
+            18,
+            24,
+            30,
+            36,
+        ],
     ]
     mem_hexes = [b"".join(struct.pack("<i", w) for w in mw).hex() for mw in mem_words_list]
 
-    i32_scalar = [-5, 0, 1, 7, 18, -13]
-    i32_loop = [0, 1, 3, 5, 6, 8]
-    i64_vals = [-5, 0, 1, 7, 100003, -99]
-    f32_vals = [-2.5, 0.0, 1.25, 3.5, -0.5, 6.0]
+    i32_scalar = [-5, 0, 1, 7, 18, -13, 3, -2, 11, 24, -1, 15]
+    i32_loop = [0, 1, 3, 5, 6, 8, 2, 4, 7, 9, -1, 10]
+    i64_vals = [-5, 0, 1, 7, 100003, -99, 2, 19, -7, 42, 1024, -1]
+    f32_vals = [-2.5, 0.0, 1.25, 3.5, -0.5, 6.0, 1.0, -4.0, 2.25, 0.5, -1.5, 8.0]
 
     cases: list[dict[str, Any]] = []
-    for k in range(6):
+    for k in range(12):
         args: list[dict[str, Any]] = []
         if has_memory:
-            ptrs = [0, 0, 4, 0, 8, 0]
-            lens = [0, 3, 5, 6, 4, 2]
-            extras = [5, 3, 10, 0, 8, 1]
+            ptrs = [0, 0, 4, 0, 8, 0, 0, 4, 12, 0, 8, 0]
+            lens = [0, 3, 5, 6, 4, 2, 8, 4, 3, 7, 5, 1]
+            extras = [5, 3, 10, 0, 8, 1, 12, 2, 6, -1, 4, 15]
             for slot, pty in enumerate(param_types):
                 if pty == "i32":
                     if slot == 0:
@@ -738,7 +972,7 @@ def _probe_cases_for_sig(
                     elif slot == 2:
                         v = extras[k] if len(param_types) >= 3 else lens[k]
                     else:
-                        v = i32_loop[(k + slot) % 6]
+                        v = i32_loop[(k + slot) % len(i32_loop)]
                     args.append({"type": "i32", "value": v})
                 elif pty == "i64":
                     args.append({"type": "i64", "value": extras[k]})
@@ -747,13 +981,10 @@ def _probe_cases_for_sig(
             cases.append({"args": args, "memory_hex": mem_hexes[k]})
         else:
             for slot, pty in enumerate(param_types):
-                idx = (k + slot * 2) % 6
+                idx = (k + slot * 3) % len(i32_scalar)
                 if pty == "i32":
-                    v = (
-                        (i32_loop[idx] if slot == 0 else [2, 3, 5, 4, 7, 1][idx])
-                        if is_loop
-                        else i32_scalar[idx]
-                    )
+                    sec = [2, 3, 5, 4, 7, 1, 6, 8, 3, 2, 5, 9]
+                    v = (i32_loop[idx] if slot == 0 else sec[idx]) if is_loop else i32_scalar[idx]
                     args.append({"type": "i32", "value": v})
                 elif pty == "i64":
                     args.append({"type": "i64", "value": i64_vals[idx]})
@@ -773,9 +1004,35 @@ def _run_wasm_cases(
     has_memory: bool,
     has_imports: bool,
 ) -> list[dict[str, Any]] | None:
-    results: list[dict[str, Any]] = []
-    for c in probe_inputs:
+    if not has_memory and not any(c.get("memory_hex") for c in probe_inputs):
         kw: dict[str, Any] = {
+            "cases": [{"typed_args": c["args"]} for c in probe_inputs],
+            "fuel": 250_000,
+            "link_builtin": bool(has_imports),
+        }
+        if export is not None:
+            kw["export"] = export
+        if wasm_path is not None:
+            kw["wasm_path"] = wasm_path
+        else:
+            kw["ir"] = ir_mod
+        try:
+            r = mc.run(**kw)
+        except Exception:
+            return None
+        b_res = r.get("batch_results")
+        if not r.get("ok") or not isinstance(b_res, list) or len(b_res) != len(probe_inputs):
+            return None
+        results: list[dict[str, Any]] = []
+        for c, br in zip(probe_inputs, b_res, strict=True):
+            if not br.get("ok") or not isinstance(br.get("result_scalar"), dict):
+                return None
+            results.append({"args": c["args"], "expect": br["result_scalar"]})
+        return results
+
+    results = []
+    for c in probe_inputs:
+        kw = {
             "typed_args": c["args"],
             "fuel": 250_000,
         }
@@ -1431,24 +1688,177 @@ def _build_rustc_batch_programs() -> tuple[str, list[tuple[str, str, str]]]:
 
     _emit_variants()
 
-    # Scalar & i64/f32 Rust functions
-    for k in (2, 3, 5, 7, 10, 12):
+    # Extended Rust algorithms: radix/digit loops, nested matrix/triangular loops, and codecs
+    for base in (2, 8, 10, 16):
         idx += 1
         _emit(
-            f"rs_i32_mix_{idx}",
-            "i32_core",
-            f"Return (x * {k}) ^ (y + {k}) for two signed 32-bit integers.",
-            "(x: i32, y: i32) -> i32",
-            f"    x.wrapping_mul({k}) ^ y.wrapping_add({k})",
+            f"rs_digit_sum_b{base}_{idx}",
+            "loop_i32",
+            f"Count non-negative digits of unsigned x in base {base} and sum them.",
+            "(mut x: i32) -> i32",
+            f"    let mut ux: u32 = x as u32;\n    let mut s: u32 = 0;\n    while ux > 0 {{ s = s.wrapping_add(ux % {base}); ux /= {base}; }}\n    s as i32",
         )
         idx += 1
         _emit(
-            f"rs_i64_mix_{idx}",
-            "typed_i64",
-            f"Compute 64-bit ((a ^ {k}) + (b & {k})) iteratively-free.",
-            "(a: i64, b: i64) -> i64",
-            f"    (a ^ {k}).wrapping_add(b & {k})",
+            f"rs_digit_cnt_b{base}_{idx}",
+            "loop_i32",
+            f"Count how many base-{base} digits positive integer n has (0 if n <= 0).",
+            "(mut n: i32) -> i32",
+            f"    let mut c: i32 = 0;\n    while n > 0 {{ c = c.wrapping_add(1); n /= {base}; }}\n    c",
         )
+
+    for outer_bias in (1, 2, 3, 4, 5):
+        for inner_mask in (1, 3, 7, 15, 31):
+            for xor_k in (1, 2, 3, 4, 8, 16):
+                idx += 1
+                _emit(
+                    f"rs_nested_loop_{idx}",
+                    "loop_i32",
+                    f"Double nested loop i=0..n, j=0..i+1 adding (((i * {outer_bias}) ^ j ^ {xor_k}) & {inner_mask}).",
+                    "(n: i32) -> i32",
+                    f"    let mut acc: i32 = 0;\n    let mut i: i32 = 0;\n    while i < n {{\n        let mut j: i32 = 0;\n        while j <= i {{\n            acc = acc.wrapping_add(((i.wrapping_mul({outer_bias})) ^ j ^ {xor_k}) & {inner_mask});\n            j = j.wrapping_add(1);\n        }}\n        i = i.wrapping_add(1);\n    }}\n    acc",
+                )
+                idx += 1
+                _emit(
+                    f"rs_twophase_loop_{idx}",
+                    "loop_i32",
+                    f"Two sequential loops over 0..n: phase 1 sums (i & {inner_mask}) + {outer_bias}, phase 2 XORs (i ^ {xor_k}) into total.",
+                    "(n: i32) -> i32",
+                    f"    let mut acc: i32 = 0;\n    let mut i: i32 = 0;\n    while i < n {{ acc = acc.wrapping_add((i & {inner_mask}).wrapping_add({outer_bias})); i = i.wrapping_add(1); }}\n    let mut j: i32 = 0;\n    while j < n {{ acc ^= j ^ {xor_k}; j = j.wrapping_add(1); }}\n    acc",
+                )
+
+    for mul_k in (1, 2, 3, 4, 5, 7):
+        for add_c in (0, 1, 2, 3, 5, 8, 11, 15):
+            idx += 1
+            _emit(
+                f"rs_lcg_loop_{idx}",
+                "loop_i32",
+                f"Iterate n times updating state h = (h * {mul_k} + {add_c}) ^ i and return final accumulator.",
+                "(n: i32) -> i32",
+                f"    let mut h: i32 = 1;\n    let mut i: i32 = 0;\n    while i < n {{ h = h.wrapping_mul({mul_k}).wrapping_add({add_c}) ^ i; i = i.wrapping_add(1); }}\n    h",
+            )
+            idx += 1
+            _emit(
+                f"rs_u8_stride_acc_{idx}",
+                "memory_i32",
+                f"Over unsigned slice (ptr, len), sum ((byte * {mul_k}) ^ {add_c}) across all elements.",
+                "(ptr: *const u8, len: i32) -> i32",
+                f"    let mut acc: i32 = 0;\n    let mut i: i32 = 0;\n    while i < len {{ let b = unsafe {{ *ptr.add(i as usize) }} as i32; acc = acc.wrapping_add(b.wrapping_mul({mul_k}) ^ {add_c}); i = i.wrapping_add(1); }}\n    acc",
+            )
+            idx += 1
+            _emit(
+                f"rs_i32_filter_sum_{idx}",
+                "memory_i32",
+                f"Sum elements in i32 slice (ptr, len) where (x & {add_c}) == 0 scaled by {mul_k}.",
+                "(ptr: *const i32, len: i32) -> i32",
+                f"    let mut acc: i32 = 0;\n    let mut i: i32 = 0;\n    while i < len {{ let x = unsafe {{ *ptr.add(i as usize) }}; if (x & {add_c}) == 0 {{ acc = acc.wrapping_add(x.wrapping_mul({mul_k})); }} i = i.wrapping_add(1); }}\n    acc",
+            )
+
+    for key in (3, 5, 7, 11, 15, 31):
+        idx += 1
+        _emit(
+            f"rs_u8_xor_cipher_{idx}",
+            "memory_i32",
+            f"Encrypt u8 slice (ptr, len) in place with XOR key {key} and return byte checksum.",
+            "(ptr: *mut u8, len: i32) -> i32",
+            f"    let mut chk: i32 = 0;\n    let mut i: i32 = 0;\n    while i < len {{ unsafe {{ let p = ptr.add(i as usize); let v = (*p) ^ ({key} as u8); *p = v; chk = chk.wrapping_add(v as i32); }} i = i.wrapping_add(1); }}\n    chk",
+        )
+        idx += 1
+        _emit(
+            f"rs_u8_adler_step_{idx}",
+            "memory_i32",
+            f"Compute rolling byte checksum s1=(s1+b)&255, s2=(s2+s1+{key})&255 over u8 slice (ptr, len), returning (s2 << 8) | s1.",
+            "(ptr: *const u8, len: i32) -> i32",
+            f"    let mut s1: i32 = 1;\n    let mut s2: i32 = 0;\n    let mut i: i32 = 0;\n    while i < len {{ let b = unsafe {{ *ptr.add(i as usize) }} as i32; s1 = (s1.wrapping_add(b)) & 255; s2 = (s2.wrapping_add(s1).wrapping_add({key})) & 255; i = i.wrapping_add(1); }}\n    (s2 << 8) | s1",
+        )
+        idx += 1
+        _emit(
+            f"rs_i32_prefix_sum_{idx}",
+            "memory_i32",
+            f"Compute in-place running prefix sum shifted by {key} on i32 slice (ptr, len) and return final sum.",
+            "(ptr: *mut i32, len: i32) -> i32",
+            f"    let mut run: i32 = {key};\n    let mut i: i32 = 0;\n    while i < len {{ unsafe {{ let p = ptr.add(i as usize); run = run.wrapping_add(*p); *p = run; }} i = i.wrapping_add(1); }}\n    run",
+        )
+        idx += 1
+        _emit(
+            f"rs_i32_clamp_slice_{idx}",
+            "memory_i32",
+            f"Clamp elements of i32 slice (ptr, len) into [0, {key}] in place and return clamped sum.",
+            "(ptr: *mut i32, len: i32) -> i32",
+            f"    let mut acc: i32 = 0;\n    let mut i: i32 = 0;\n    while i < len {{ unsafe {{ let p = ptr.add(i as usize); let mut v = *p; if v < 0 {{ v = 0; }} else if v > {key} {{ v = {key}; }} *p = v; acc = acc.wrapping_add(v); }} i = i.wrapping_add(1); }}\n    acc",
+        )
+        idx += 1
+        _emit(
+            f"rs_u8_count_ge_{idx}",
+            "memory_i32",
+            f"Count unsigned bytes in slice (ptr, len) >= {key}.",
+            "(ptr: *const u8, len: i32) -> i32",
+            f"    let mut c: i32 = 0;\n    let mut i: i32 = 0;\n    while i < len {{ if (unsafe {{ *ptr.add(i as usize) }} as i32) >= {key} {{ c = c.wrapping_add(1); }} i = i.wrapping_add(1); }}\n    c",
+        )
+        idx += 1
+        _emit(
+            f"rs_i32_range_cnt_{idx}",
+            "memory_i32",
+            f"Count integers in i32 slice (ptr, len) strictly inside [0, {key}].",
+            "(ptr: *const i32, len: i32) -> i32",
+            f"    let mut c: i32 = 0;\n    let mut i: i32 = 0;\n    while i < len {{ let v = unsafe {{ *ptr.add(i as usize) }}; if v >= 0 && v <= {key} {{ c = c.wrapping_add(1); }} i = i.wrapping_add(1); }}\n    c",
+        )
+
+    # Scalar & i64/f32 Rust functions (broad real-rustc distillation)
+    for k in (2, 3, 5, 7, 10, 12, 15, 21, 33):
+        for b in (1, 3, 4, 6, 9, 13, 19, 27):
+            idx += 1
+            _emit(
+                f"rs_i32_mix_{idx}",
+                "i32_core",
+                f"Return (x * {k}) ^ (y + {b}) for two signed 32-bit integers.",
+                "(x: i32, y: i32) -> i32",
+                f"    x.wrapping_mul({k}) ^ y.wrapping_add({b})",
+            )
+            idx += 1
+            _emit(
+                f"rs_i32_branch_{idx}",
+                "i32_core",
+                f"If x > {b} return x * {k} + y, else return (x ^ {b}) - y.",
+                "(x: i32, y: i32) -> i32",
+                f"    if x > {b} {{ x.wrapping_mul({k}).wrapping_add(y) }} else {{ (x ^ {b}).wrapping_sub(y) }}",
+            )
+            idx += 1
+            _emit(
+                f"rs_i64_mix_{idx}",
+                "typed_i64",
+                f"Compute 64-bit ((a * {k}) ^ (b + {b})).",
+                "(a: i64, b: i64) -> i64",
+                f"    a.wrapping_mul({k}) ^ b.wrapping_add({b})",
+            )
+
+    # Multi-param & 4-local iterative Rust loops covering (2,1), (2,2), (1,4)
+    for c1 in (1, 2, 3, 4, 5, 7, 8, 12):
+        for c2 in (1, 2, 3, 4, 5, 8, 10):
+            idx += 1
+            _emit(
+                f"rs_range_weighted_{idx}",
+                "loop_i32",
+                f"Over i=a..b-1, accumulate ((i * {c1}) + {c2}) into total.",
+                "(mut a: i32, b: i32) -> i32",
+                f"    let mut acc: i32 = 0;\n    while a < b {{ acc = acc.wrapping_add(a.wrapping_mul({c1}).wrapping_add({c2})); a = a.wrapping_add(1); }}\n    acc",
+            )
+            idx += 1
+            _emit(
+                f"rs_u8_range_weighted_{idx}",
+                "memory_i32",
+                f"Over u8 slice (ptr, len), count bytes b where (b ^ {c1}) > {c2} and add b to sum when equal mod 2.",
+                "(ptr: *const u8, len: i32) -> i32",
+                f"    let mut acc: i32 = 0;\n    let mut i: i32 = 0;\n    while i < len {{ let b = unsafe {{ *ptr.add(i as usize) }} as i32; if (b ^ {c1}) > {c2} {{ acc = acc.wrapping_add(if (b & 1) == 0 {{ b }} else {{ 1 }}); }} i = i.wrapping_add(1); }}\n    acc",
+            )
+            idx += 1
+            _emit(
+                f"rs_i32_two_acc_loop_{idx}",
+                "loop_i32",
+                f"Loop i=0..n-1 tracking even_sum (add i+{c1}) and odd_xor (xor i*{c2}), returning even_sum ^ odd_xor.",
+                "(n: i32) -> i32",
+                f"    let mut ev: i32 = 0;\n    let mut od: i32 = 0;\n    let mut i: i32 = 0;\n    while i < n {{ if (i & 1) == 0 {{ ev = ev.wrapping_add(i.wrapping_add({c1})); }} else {{ od ^= i.wrapping_mul({c2}); }} i = i.wrapping_add(1); }}\n    ev ^ od",
+            )
     return "\n".join(lines) + "\n", specs
 
 
@@ -2739,6 +3149,593 @@ def _build_tight_canonical_specs() -> list[dict[str, Any]]:
             ],
         )
 
+    # 8. Balanced single-element tight slices (protects SliceBench_v1) + >48-tok nested loops + 1,200+ Compositional DAGs
+    for (cn, cs), (op, sym, verb) in itertools.product(
+        consts[:6], [("i32_add", "+", "add"), ("i32_xor", "^", "XOR"), ("i32_sub", "-", "subtract")]
+    ):
+        _add(
+            "memory_i32",
+            ["i32", "i32"],
+            "i32",
+            [],
+            [
+                f"Load unsigned byte at ptr[0] and {verb} arg1 {sym} {cs}.",
+                f"Given byte pointer ptr and scalar k, return (u8_load(ptr) {sym} k) + {cs}.",
+            ],
+            ["local_get_0", "i32_load8_u_0", "local_get_1", op, cn, "i32_add", "return"],
+            allow_mem=True,
+        )
+        _add(
+            "memory_i32",
+            ["i32", "i32"],
+            "i32",
+            [],
+            [
+                f"Store (u8(ptr[0]) {sym} {cs}) back to ptr[0] and return updated byte.",
+            ],
+            [
+                "local_get_0",
+                "local_get_0",
+                "i32_load8_u_0",
+                cn,
+                op,
+                "i32_const_255",
+                "i32_and",
+                "i32_store8_0",
+                "local_get_0",
+                "i32_load8_u_0",
+                "return",
+            ],
+            allow_mem=True,
+        )
+        _add(
+            "memory_i32",
+            ["i32", "i32"],
+            "i32",
+            [],
+            [f"Load i32 at ptr and {verb} (arg1 {sym} {cs})."],
+            ["local_get_0", "i32_load_0", "local_get_1", cn, op, op, "return"],
+            allow_mem=True,
+        )
+
+    # Nested 2-level bounded long loops (54..66 tokens, >48 tokens for multi_loop_long in (2,3) & (1,3))
+    for (c1, s1), (c2, s2), (c3, s3), (op, verb) in itertools.product(
+        consts[:5],
+        consts[1:6],
+        consts[:5],
+        [("i32_add", "sum"), ("i32_xor", "XOR"), ("i32_sub", "sub")],
+    ):
+        toks_nested_2_3 = [
+            "i32_const_0",
+            "local_set_2",
+            "i32_const_0",
+            "local_set_3",
+            *_while_blk(
+                ["local_get_3", "local_get_0", "i32_lt_s"],
+                [
+                    "i32_const_0",
+                    "local_set_4",
+                    *_while_blk(
+                        ["local_get_4", "local_get_1", "i32_lt_s"],
+                        [
+                            "local_get_2",
+                            "local_get_3",
+                            c1,
+                            "i32_mul",
+                            "local_get_4",
+                            c2,
+                            "i32_add",
+                            "i32_xor",
+                            op,
+                            c3,
+                            "i32_add",
+                            "local_set_2",
+                            "local_get_4",
+                            "i32_const_1",
+                            "i32_add",
+                            "local_set_4",
+                        ],
+                    ),
+                    "local_get_2",
+                    c3,
+                    "i32_xor",
+                    c1,
+                    "i32_add",
+                    "local_set_2",
+                    "local_get_3",
+                    "i32_const_1",
+                    "i32_add",
+                    "local_set_3",
+                ],
+            ),
+            "local_get_2",
+            "return",
+        ]
+        _add(
+            "loop_i32",
+            ["i32", "i32"],
+            "i32",
+            ["i32", "i32", "i32"],
+            [
+                f"Nested double loop over i=0..a-1, j=0..b-1 accumulating {verb} of ((i*{s1} ^ j^{s2}) + {s3}) with ({s3}, +{s1}) outer mix."
+            ],
+            toks_nested_2_3,
+        )
+
+        # (1, 3) triangular nested loop: acc=1, i=2, j=3 (55 tokens, j <= i via j < i + 1)
+        toks_tri_1_3 = [
+            "i32_const_0",
+            "local_set_1",
+            "i32_const_0",
+            "local_set_2",
+            *_while_blk(
+                ["local_get_2", "local_get_0", "i32_lt_s"],
+                [
+                    "i32_const_0",
+                    "local_set_3",
+                    *_while_blk(
+                        ["local_get_3", "local_get_2", "i32_const_1", "i32_add", "i32_lt_s"],
+                        [
+                            "local_get_1",
+                            "local_get_2",
+                            c1,
+                            "i32_mul",
+                            "local_get_3",
+                            c2,
+                            "i32_add",
+                            "i32_xor",
+                            op,
+                            c3,
+                            "i32_add",
+                            "local_set_1",
+                            "local_get_3",
+                            "i32_const_1",
+                            "i32_add",
+                            "local_set_3",
+                        ],
+                    ),
+                    "local_get_1",
+                    c3,
+                    "i32_add",
+                    "local_set_1",
+                    "local_get_2",
+                    "i32_const_1",
+                    "i32_add",
+                    "local_set_2",
+                ],
+            ),
+            "local_get_1",
+            "return",
+        ]
+        _add(
+            "loop_i32",
+            ["i32"],
+            "i32",
+            ["i32", "i32", "i32"],
+            [
+                f"Triangular nested loop i=0..n-1, j=0..=i accumulating {verb} of ((i*{s1} ^ j^{s2}) + {s3}) plus {s3} each row."
+            ],
+            toks_tri_1_3,
+        )
+
+    # Extra parametric memory_i32 scans & tight-local transformations (push memory_i32 >= 750)
+    for (c1, s1), (c2, s2), (op, sym) in itertools.product(
+        consts[:6], consts[1:7], [("i32_add", "+"), ("i32_xor", "^"), ("i32_sub", "-")]
+    ):
+        _add(
+            "memory_i32",
+            ["i32", "i32"],
+            "i32",
+            [],
+            [f"Load byte ptr[0], mix ((byte {sym} {s1}) & {s2}) with scalar k."],
+            [
+                "local_get_0",
+                "i32_load8_u_0",
+                c1,
+                op,
+                c2,
+                "i32_and",
+                "local_get_1",
+                "i32_add",
+                "return",
+            ],
+            allow_mem=True,
+        )
+        _add(
+            "memory_i32",
+            ["i32", "i32"],
+            "i32",
+            ["i32", "i32"],
+            [
+                f"Loop i=0..len-1 over u8 slice (ptr, len) accumulating (((byte {sym} {s1}) * {s2}) ^ i)."
+            ],
+            [
+                "i32_const_0",
+                "local_set_2",
+                "i32_const_0",
+                "local_set_3",
+                *_while_blk(
+                    ["local_get_3", "local_get_1", "i32_lt_s"],
+                    [
+                        "local_get_2",
+                        "local_get_0",
+                        "local_get_3",
+                        "i32_add",
+                        "i32_load8_u_0",
+                        c1,
+                        op,
+                        c2,
+                        "i32_mul",
+                        "local_get_3",
+                        "i32_xor",
+                        "i32_add",
+                        "local_set_2",
+                        "local_get_3",
+                        "i32_const_1",
+                        "i32_add",
+                        "local_set_3",
+                    ],
+                ),
+                "local_get_2",
+                "return",
+            ],
+            allow_mem=True,
+        )
+        _add(
+            "memory_i32",
+            ["i32", "i32"],
+            "i32",
+            ["i32", "i32", "i32"],
+            [
+                f"Count elements v in i32 slice (ptr, len) where ((v {sym} {s1}) & {s2}) == 0 into total."
+            ],
+            [
+                "i32_const_0",
+                "local_set_2",
+                "i32_const_0",
+                "local_set_3",
+                *_while_blk(
+                    ["local_get_3", "local_get_1", "i32_lt_s"],
+                    [
+                        "local_get_0",
+                        "local_get_3",
+                        "i32_const_2",
+                        "i32_shl",
+                        "i32_add",
+                        "i32_load_0",
+                        c1,
+                        op,
+                        c2,
+                        "i32_and",
+                        "local_set_4",
+                        "local_get_4",
+                        "i32_const_0",
+                        "i32_eq",
+                        "if_void",
+                        "local_get_2",
+                        "i32_const_1",
+                        "i32_add",
+                        "local_set_2",
+                        "end",
+                        "local_get_3",
+                        "i32_const_1",
+                        "i32_add",
+                        "local_set_3",
+                    ],
+                ),
+                "local_get_2",
+                "return",
+            ],
+            allow_mem=True,
+        )
+
+    # Rich Compositional DAG suite across helpers (1..3) and imports (0..2) with & without loops
+    helper_un_variants = [
+        (
+            "2*x+1",
+            [
+                {"op": "local_get", "index": 0},
+                {"op": "i32_const", "value": 2},
+                {"op": "i32_mul"},
+                {"op": "i32_const", "value": 1},
+                {"op": "i32_add"},
+                {"op": "return"},
+            ],
+        ),
+        (
+            "(x^5)+3",
+            [
+                {"op": "local_get", "index": 0},
+                {"op": "i32_const", "value": 5},
+                {"op": "i32_xor"},
+                {"op": "i32_const", "value": 3},
+                {"op": "i32_add"},
+                {"op": "return"},
+            ],
+        ),
+        (
+            "x*x+2",
+            [
+                {"op": "local_get", "index": 0},
+                {"op": "local_get", "index": 0},
+                {"op": "i32_mul"},
+                {"op": "i32_const", "value": 2},
+                {"op": "i32_add"},
+                {"op": "return"},
+            ],
+        ),
+        (
+            "(x&15)+7",
+            [
+                {"op": "local_get", "index": 0},
+                {"op": "i32_const", "value": 15},
+                {"op": "i32_and"},
+                {"op": "i32_const", "value": 7},
+                {"op": "i32_add"},
+                {"op": "return"},
+            ],
+        ),
+        (
+            "3*x-1",
+            [
+                {"op": "local_get", "index": 0},
+                {"op": "i32_const", "value": 3},
+                {"op": "i32_mul"},
+                {"op": "i32_const", "value": 1},
+                {"op": "i32_sub"},
+                {"op": "return"},
+            ],
+        ),
+        (
+            "(x>>1)^9",
+            [
+                {"op": "local_get", "index": 0},
+                {"op": "i32_const", "value": 1},
+                {"op": "i32_shr_u"},
+                {"op": "i32_const", "value": 9},
+                {"op": "i32_xor"},
+                {"op": "return"},
+            ],
+        ),
+    ]
+    helper_bin_variants = [
+        (
+            "(a^b)+3",
+            [
+                {"op": "local_get", "index": 0},
+                {"op": "local_get", "index": 1},
+                {"op": "i32_xor"},
+                {"op": "i32_const", "value": 3},
+                {"op": "i32_add"},
+                {"op": "return"},
+            ],
+        ),
+        (
+            "(a*3)+(b^1)",
+            [
+                {"op": "local_get", "index": 0},
+                {"op": "i32_const", "value": 3},
+                {"op": "i32_mul"},
+                {"op": "local_get", "index": 1},
+                {"op": "i32_const", "value": 1},
+                {"op": "i32_xor"},
+                {"op": "i32_add"},
+                {"op": "return"},
+            ],
+        ),
+    ]
+    builtin_un_imps = [
+        (
+            "popcnt",
+            {
+                "module": "std.bits",
+                "name": "popcnt",
+                "sig": {"params": ["i32"], "results": ["i32"]},
+            },
+        ),
+        (
+            "clz",
+            {"module": "std.bits", "name": "clz", "sig": {"params": ["i32"], "results": ["i32"]}},
+        ),
+        (
+            "ctz",
+            {"module": "std.bits", "name": "ctz", "sig": {"params": ["i32"], "results": ["i32"]}},
+        ),
+        (
+            "sign",
+            {"module": "std.math", "name": "sign", "sig": {"params": ["i32"], "results": ["i32"]}},
+        ),
+        (
+            "isqrt",
+            {"module": "std.math", "name": "isqrt", "sig": {"params": ["i32"], "results": ["i32"]}},
+        ),
+    ]
+    builtin_bin_imps = [
+        (
+            "gcd",
+            {
+                "module": "std.math",
+                "name": "gcd",
+                "sig": {"params": ["i32", "i32"], "results": ["i32"]},
+            },
+        ),
+    ]
+
+    def _mk_h1(body: list[dict[str, Any]]) -> dict[str, Any]:
+        return {"sig": {"params": ["i32"], "results": ["i32"]}, "locals": [], "body": body}
+
+    def _mk_h2(body: list[dict[str, Any]]) -> dict[str, Any]:
+        return {"sig": {"params": ["i32", "i32"], "results": ["i32"]}, "locals": [], "body": body}
+
+    # Leaf 2- & 3-helper DAGs (2,0), (3,0), and (1,0)
+    for (h0_d, h0_b), (h1_d, h1_b), (cn, cs), (op, sym) in itertools.product(
+        helper_un_variants,
+        helper_un_variants[:5],
+        consts[:6],
+        [("i32_add", "+"), ("i32_xor", "^"), ("i32_sub", "-")],
+    ):
+        _add(
+            "i32_core",
+            ["i32"],
+            "i32",
+            [],
+            [f"Chain helper0({h0_d}) and helper1({h1_d}) on x with offset {cs} via {sym}."],
+            [
+                "local_get_0",
+                "call_local_0",
+                "call_local_1",
+                cn,
+                op,
+                "return",
+            ],
+            helpers=[_mk_h1(h0_b), _mk_h1(h1_b)],
+        )
+        _add(
+            "i32_core",
+            ["i32", "i32"],
+            "i32",
+            [],
+            [f"Compose helper0({h0_d}) on a and helper1({h1_d}) on b via {sym} and offset {cs}."],
+            [
+                "local_get_0",
+                "call_local_0",
+                "local_get_1",
+                "call_local_1",
+                op,
+                cn,
+                "i32_add",
+                "return",
+            ],
+            helpers=[_mk_h1(h0_b), _mk_h1(h1_b)],
+        )
+        _add(
+            "i32_core",
+            ["i32", "i32", "i32"],
+            "i32",
+            [],
+            [
+                f"Chain 3 local helpers h0({h0_d}), h1({h1_d}), h2({h0_d}) on (a, b, c) combined via {sym} and +{cs}."
+            ],
+            [
+                "local_get_0",
+                "call_local_0",
+                "local_get_1",
+                "call_local_1",
+                op,
+                "local_get_2",
+                "call_local_2",
+                op,
+                cn,
+                "i32_add",
+                "return",
+            ],
+            helpers=[_mk_h1(h0_b), _mk_h1(h1_b), _mk_h1(h0_b)],
+        )
+
+    # Dual-import & helper+import DAGs across (1,0), (2,0), (1,2), (2,2)
+    for (imp_n, imp_obj), (h_d, h_b), (cn, cs), (op, sym) in itertools.product(
+        builtin_un_imps,
+        helper_un_variants[:5],
+        consts[:5],
+        [("i32_add", "+"), ("i32_xor", "^"), ("i32_sub", "-")],
+    ):
+        _add(
+            "i32_core",
+            ["i32", "i32"],
+            "i32",
+            [],
+            [f"Compute (import0_{imp_n}(a + {cs}) {sym} import1_popcnt(b))."],
+            [
+                "local_get_0",
+                cn,
+                "i32_add",
+                "call_import_0",
+                "local_get_1",
+                "call_import_1",
+                op,
+                "return",
+            ],
+            imports=[imp_obj, builtin_un_imps[0][1]],
+        )
+        _add(
+            "loop_i32",
+            ["i32"],
+            "i32",
+            ["i32", "i32"],
+            [f"Over i=0..n-1, accumulate helper0({h_d}, i+{cs}) {sym} import0_{imp_n}(i)."],
+            [
+                "i32_const_0",
+                "local_set_1",
+                "i32_const_0",
+                "local_set_2",
+                *_while_blk(
+                    ["local_get_2", "local_get_0", "i32_lt_s"],
+                    [
+                        "local_get_1",
+                        "local_get_2",
+                        cn,
+                        "i32_add",
+                        "call_local_0",
+                        "local_get_2",
+                        "call_import_0",
+                        op,
+                        "i32_add",
+                        "local_set_1",
+                        "local_get_2",
+                        "i32_const_1",
+                        "i32_add",
+                        "local_set_2",
+                    ],
+                ),
+                "local_get_1",
+                "return",
+            ],
+            helpers=[_mk_h1(h_b)],
+            imports=[imp_obj],
+        )
+
+    for (hb_d, hb_b), (_, gcd_imp), (cn, cs) in itertools.product(
+        helper_bin_variants, builtin_bin_imps, consts[:4]
+    ):
+        _add(
+            "loop_i32",
+            ["i32", "i32"],
+            "i32",
+            ["i32", "i32"],
+            [f"Loop i=0..a-1 accumulating binary helper0({hb_d})(i, b) + gcd(i+{cs}, b)."],
+            [
+                "i32_const_0",
+                "local_set_2",
+                "i32_const_0",
+                "local_set_3",
+                *_while_blk(
+                    ["local_get_3", "local_get_0", "i32_lt_s"],
+                    [
+                        "local_get_2",
+                        "local_get_3",
+                        "local_get_1",
+                        "call_local_0",
+                        "local_get_3",
+                        cn,
+                        "i32_add",
+                        "local_get_1",
+                        "call_import_0",
+                        "i32_add",
+                        "i32_add",
+                        "local_set_2",
+                        "local_get_3",
+                        "i32_const_1",
+                        "i32_add",
+                        "local_set_3",
+                    ],
+                ),
+                "local_get_2",
+                "return",
+            ],
+            helpers=[_mk_h2(hb_b)],
+            imports=[gcd_imp],
+        )
+
     return specs
 
 
@@ -3039,22 +4036,34 @@ def main() -> None:
     forb_prompts, forb_toks, forb_digests = _load_all_eval_exclusions()
 
     seen_prompts: set[str] = set()
-    seen_toks: set[tuple[str, ...]] = set()
+    seen_progs: set[tuple[tuple[str, ...], str, str]] = set()
     kept_rows: list[dict[str, Any]] = []
     leaks_blocked = 0
+
+    def _prog_key(
+        toks: tuple[str, ...] | list[str],
+        helpers: list[dict[str, Any]] | None,
+        imports: list[dict[str, Any]] | None,
+    ) -> tuple[tuple[str, ...], str, str]:
+        return (
+            tuple(toks),
+            json.dumps(helpers or [], sort_keys=True, separators=(",", ":")),
+            json.dumps(imports or [], sort_keys=True, separators=(",", ":")),
+        )
 
     def _try_accept(row: dict[str, Any]) -> bool:
         nonlocal leaks_blocked
         pl = str(row["prompt"]).strip().lower()
         tt = tuple(row["tok_names"])
+        pk = _prog_key(tt, row.get("helpers"), row.get("imports"))
         dig = (int(row["sig_id"]), str(row["digest"]))
         if pl in forb_prompts or tt in forb_toks or dig in forb_digests:
             leaks_blocked += 1
             return False
-        if pl in seen_prompts or tt in seen_toks:
+        if pl in seen_prompts or pk in seen_progs:
             return False
         seen_prompts.add(pl)
-        seen_toks.add(tt)
+        seen_progs.add(pk)
         kept_rows.append(row)
         return True
 
@@ -3134,7 +4143,8 @@ def main() -> None:
         for sp in tight_specs:
             pl = str(sp["prompt"]).strip().lower()
             tt = tuple(sp["tok_names"])
-            if pl in forb_prompts or pl in seen_prompts or tt in forb_toks or tt in seen_toks:
+            pk = _prog_key(tt, sp["helpers"], sp["imports"])
+            if pl in forb_prompts or pl in seen_prompts or tt in forb_toks or pk in seen_progs:
                 continue
             ir_mod = _verify_tokens_with_oracle(
                 oracle,
@@ -3206,8 +4216,12 @@ def main() -> None:
         (len(r["param_types"]), len(r["locals"])) for r in kept_rows if r["category"] == "loop_i32"
     )
     gt48 = sum(1 for r in kept_rows if len(r["tok_names"]) > 48)
+    with_helpers = sum(1 for r in kept_rows if r.get("helpers"))
+    with_imports = sum(1 for r in kept_rows if r.get("imports"))
+    single_mem = sum(1 for r in kept_rows if r["has_memory"] and len(r["locals"]) == 0)
     print(
         f"\nDistilled corpus saved -> {args.out} ({len(kept_rows)} rows, long>48={gt48}, "
+        f"with_helpers={with_helpers}, with_imports={with_imports}, single_mem={single_mem}, "
         f"leaks_blocked={leaks_blocked}, {time.perf_counter() - t0:.1f}s)"
     )
     print(f"  by_cat={dict(by_cat)}")
