@@ -1,0 +1,403 @@
+{
+  "schema_version": 1,
+  "name": "SliceBench_v1",
+  "task_count": 16,
+  "tasks": [
+    {
+      "id": "slice_01_byte_load_unsigned_highbit",
+      "category": "byte_slice_read",
+      "param_types": ["i32", "i32"],
+      "result_type": "i32",
+      "memory_pages": 1,
+      "token_names": ["local_get_0", "i32_load8_u_0", "return"],
+      "typed_cases": [
+        {
+          "args": [{"type": "i32", "value": 0}, {"type": "i32", "value": 0}],
+          "expect": {"type": "i32", "value": 255},
+          "memory_hex": "ff00",
+          "expect_memory_hex": "ff00"
+        },
+        {
+          "args": [{"type": "i32", "value": 1}, {"type": "i32", "value": 0}],
+          "expect": {"type": "i32", "value": 128},
+          "memory_hex": "1080",
+          "expect_memory_hex": "1080"
+        }
+      ]
+    },
+    {
+      "id": "slice_02_byte_load_add_offset",
+      "category": "byte_slice_read",
+      "param_types": ["i32", "i32"],
+      "result_type": "i32",
+      "memory_pages": 1,
+      "token_names": ["local_get_0", "i32_load8_u_0", "local_get_1", "i32_add", "return"],
+      "typed_cases": [
+        {
+          "args": [{"type": "i32", "value": 0}, {"type": "i32", "value": 5}],
+          "expect": {"type": "i32", "value": 47},
+          "memory_hex": "2a00"
+        },
+        {
+          "args": [{"type": "i32", "value": 2}, {"type": "i32", "value": -10}],
+          "expect": {"type": "i32", "value": 5},
+          "memory_hex": "01020f00"
+        }
+      ]
+    },
+    {
+      "id": "slice_03_byte_xor_mask",
+      "category": "byte_slice_read",
+      "param_types": ["i32", "i32"],
+      "result_type": "i32",
+      "memory_pages": 1,
+      "token_names": ["local_get_0", "i32_load8_u_0", "local_get_1", "i32_xor", "return"],
+      "typed_cases": [
+        {
+          "args": [{"type": "i32", "value": 0}, {"type": "i32", "value": 170}],
+          "expect": {"type": "i32", "value": 85},
+          "memory_hex": "ff"
+        },
+        {
+          "args": [{"type": "i32", "value": 1}, {"type": "i32", "value": 15}],
+          "expect": {"type": "i32", "value": 51},
+          "memory_hex": "003c"
+        }
+      ]
+    },
+    {
+      "id": "slice_04_byte_pair_sum",
+      "category": "byte_slice_read",
+      "param_types": ["i32", "i32"],
+      "result_type": "i32",
+      "memory_pages": 1,
+      "token_names": ["local_get_0", "i32_load8_u_0", "local_get_1", "i32_load8_u_0", "i32_add", "return"],
+      "typed_cases": [
+        {
+          "args": [{"type": "i32", "value": 0}, {"type": "i32", "value": 3}],
+          "expect": {"type": "i32", "value": 30},
+          "memory_hex": "0a000014"
+        },
+        {
+          "args": [{"type": "i32", "value": 1}, {"type": "i32", "value": 2}],
+          "expect": {"type": "i32", "value": 129},
+          "memory_hex": "ff8001"
+        }
+      ]
+    },
+    {
+      "id": "slice_05_byte_store_in_place",
+      "category": "byte_slice_mutate",
+      "param_types": ["i32", "i32"],
+      "result_type": "i32",
+      "memory_pages": 1,
+      "token_names": ["local_get_0", "local_get_1", "i32_store8_0", "local_get_0", "i32_load8_u_0", "return"],
+      "typed_cases": [
+        {
+          "args": [{"type": "i32", "value": 0}, {"type": "i32", "value": 42}],
+          "expect": {"type": "i32", "value": 42},
+          "memory_hex": "11223344",
+          "expect_memory_hex": "2a223344"
+        },
+        {
+          "args": [{"type": "i32", "value": 2}, {"type": "i32", "value": 255}],
+          "expect": {"type": "i32", "value": 255},
+          "memory_hex": "11223344",
+          "expect_memory_hex": "1122ff44"
+        }
+      ]
+    },
+    {
+      "id": "slice_06_byte_xor_mutate_in_place",
+      "category": "byte_slice_mutate",
+      "param_types": ["i32", "i32"],
+      "result_type": "i32",
+      "memory_pages": 1,
+      "token_names": [
+        "local_get_0",
+        "local_get_0",
+        "i32_load8_u_0",
+        "local_get_1",
+        "i32_xor",
+        "i32_store8_0",
+        "local_get_0",
+        "i32_load8_u_0",
+        "return"
+      ],
+      "typed_cases": [
+        {
+          "args": [{"type": "i32", "value": 1}, {"type": "i32", "value": 255}],
+          "expect": {"type": "i32", "value": 165},
+          "memory_hex": "005a00",
+          "expect_memory_hex": "00a500"
+        },
+        {
+          "args": [{"type": "i32", "value": 0}, {"type": "i32", "value": 15}],
+          "expect": {"type": "i32", "value": 164},
+          "memory_hex": "ab12",
+          "expect_memory_hex": "a412"
+        }
+      ]
+    },
+    {
+      "id": "slice_07_byte_increment_in_place",
+      "category": "byte_slice_mutate",
+      "param_types": ["i32", "i32"],
+      "result_type": "i32",
+      "memory_pages": 1,
+      "token_names": [
+        "local_get_0",
+        "local_get_0",
+        "i32_load8_u_0",
+        "i32_const_1",
+        "i32_add",
+        "i32_store8_0",
+        "local_get_0",
+        "i32_load8_u_0",
+        "return"
+      ],
+      "typed_cases": [
+        {
+          "args": [{"type": "i32", "value": 0}, {"type": "i32", "value": 0}],
+          "expect": {"type": "i32", "value": 255},
+          "memory_hex": "fe10",
+          "expect_memory_hex": "ff10"
+        },
+        {
+          "args": [{"type": "i32", "value": 0}, {"type": "i32", "value": 0}],
+          "expect": {"type": "i32", "value": 0},
+          "memory_hex": "ff10",
+          "expect_memory_hex": "0010"
+        }
+      ]
+    },
+    {
+      "id": "slice_08_byte_copy_elem",
+      "category": "byte_slice_mutate",
+      "param_types": ["i32", "i32"],
+      "result_type": "i32",
+      "memory_pages": 1,
+      "token_names": [
+        "local_get_0",
+        "local_get_1",
+        "i32_load8_u_0",
+        "i32_store8_0",
+        "local_get_0",
+        "i32_load8_u_0",
+        "return"
+      ],
+      "typed_cases": [
+        {
+          "args": [{"type": "i32", "value": 0}, {"type": "i32", "value": 2}],
+          "expect": {"type": "i32", "value": 153},
+          "memory_hex": "11229944",
+          "expect_memory_hex": "99229944"
+        },
+        {
+          "args": [{"type": "i32", "value": 3}, {"type": "i32", "value": 1}],
+          "expect": {"type": "i32", "value": 11},
+          "memory_hex": "0a0b0c0d",
+          "expect_memory_hex": "0a0b0c0b"
+        }
+      ]
+    },
+    {
+      "id": "slice_09_i64_load_direct",
+      "category": "i64_buffer",
+      "param_types": ["i32", "i32"],
+      "result_type": "i64",
+      "memory_pages": 1,
+      "token_names": ["local_get_0", "i64_load_0", "return"],
+      "typed_cases": [
+        {
+          "args": [{"type": "i32", "value": 0}, {"type": "i32", "value": 0}],
+          "expect": {"type": "i64", "value": 100000000000},
+          "memory_hex": "00e8764817000000",
+          "expect_memory_hex": "00e8764817000000"
+        },
+        {
+          "args": [{"type": "i32", "value": 0}, {"type": "i32", "value": 0}],
+          "expect": {"type": "i64", "value": -2},
+          "memory_hex": "feffffffffffffff",
+          "expect_memory_hex": "feffffffffffffff"
+        }
+      ]
+    },
+    {
+      "id": "slice_10_i64_load_wrap_low32",
+      "category": "i64_buffer",
+      "param_types": ["i32", "i32"],
+      "result_type": "i32",
+      "memory_pages": 1,
+      "token_names": ["local_get_0", "i64_load_0", "i32_wrap_i64", "local_get_1", "i32_add", "return"],
+      "typed_cases": [
+        {
+          "args": [{"type": "i32", "value": 0}, {"type": "i32", "value": 8}],
+          "expect": {"type": "i32", "value": 50},
+          "memory_hex": "2a00000005000000"
+        },
+        {
+          "args": [{"type": "i32", "value": 0}, {"type": "i32", "value": -2}],
+          "expect": {"type": "i32", "value": 8},
+          "memory_hex": "0a000000ff000000"
+        }
+      ]
+    },
+    {
+      "id": "slice_11_i64_buffer_pair_sum",
+      "category": "i64_buffer",
+      "param_types": ["i32", "i32"],
+      "result_type": "i64",
+      "memory_pages": 1,
+      "token_names": ["local_get_0", "i64_load_0", "local_get_1", "i64_load_0", "i64_add", "return"],
+      "typed_cases": [
+        {
+          "args": [{"type": "i32", "value": 0}, {"type": "i32", "value": 8}],
+          "expect": {"type": "i64", "value": 3},
+          "memory_hex": "01000000000000000200000000000000"
+        },
+        {
+          "args": [{"type": "i32", "value": 0}, {"type": "i32", "value": 8}],
+          "expect": {"type": "i64", "value": 100000000005},
+          "memory_hex": "00e87648170000000500000000000000"
+        }
+      ]
+    },
+    {
+      "id": "slice_12_i64_store_extended_in_place",
+      "category": "i64_buffer",
+      "param_types": ["i32", "i32"],
+      "result_type": "i64",
+      "memory_pages": 1,
+      "token_names": [
+        "local_get_0",
+        "local_get_1",
+        "i64_extend_i32_s",
+        "i64_store_0",
+        "local_get_0",
+        "i64_load_0",
+        "return"
+      ],
+      "typed_cases": [
+        {
+          "args": [{"type": "i32", "value": 0}, {"type": "i32", "value": -2}],
+          "expect": {"type": "i64", "value": -2},
+          "memory_hex": "0000000000000000",
+          "expect_memory_hex": "feffffffffffffff"
+        },
+        {
+          "args": [{"type": "i32", "value": 0}, {"type": "i32", "value": 256}],
+          "expect": {"type": "i64", "value": 256},
+          "memory_hex": "1111111111111111",
+          "expect_memory_hex": "0001000000000000"
+        }
+      ]
+    },
+    {
+      "id": "slice_13_i64_increment_in_place",
+      "category": "i64_buffer",
+      "param_types": ["i32", "i32"],
+      "result_type": "i64",
+      "memory_pages": 1,
+      "token_names": [
+        "local_get_0",
+        "local_get_0",
+        "i64_load_0",
+        "i64_const_1",
+        "i64_add",
+        "i64_store_0",
+        "local_get_0",
+        "i64_load_0",
+        "return"
+      ],
+      "typed_cases": [
+        {
+          "args": [{"type": "i32", "value": 0}, {"type": "i32", "value": 0}],
+          "expect": {"type": "i64", "value": 4294967296},
+          "memory_hex": "ffffffff00000000",
+          "expect_memory_hex": "0000000001000000"
+        },
+        {
+          "args": [{"type": "i32", "value": 0}, {"type": "i32", "value": 0}],
+          "expect": {"type": "i64", "value": -1},
+          "memory_hex": "feffffffffffffff",
+          "expect_memory_hex": "ffffffffffffffff"
+        }
+      ]
+    },
+    {
+      "id": "slice_14_compositional_byte_helper_xor",
+      "category": "compositional_slice",
+      "param_types": ["i32", "i32"],
+      "result_type": "i32",
+      "memory_pages": 1,
+      "helpers": [
+        {
+          "sig": {"params": ["i32", "i32"], "results": ["i32"]},
+          "locals": [],
+          "body": [
+            {"op": "local_get", "index": 0},
+            {"op": "local_get", "index": 1},
+            {"op": "i32_xor"},
+            {"op": "return"}
+          ]
+        }
+      ],
+      "token_names": ["local_get_0", "i32_load8_u_0", "local_get_1", "call_local_0", "return"],
+      "typed_cases": [
+        {
+          "args": [{"type": "i32", "value": 0}, {"type": "i32", "value": 255}],
+          "expect": {"type": "i32", "value": 90},
+          "memory_hex": "a5"
+        },
+        {
+          "args": [{"type": "i32", "value": 1}, {"type": "i32", "value": 15}],
+          "expect": {"type": "i32", "value": 240},
+          "memory_hex": "00ff"
+        }
+      ]
+    },
+    {
+      "id": "slice_15_wit_list_u8_byte_slice",
+      "category": "component_wit",
+      "param_types": ["i32", "i32"],
+      "result_type": "i32",
+      "memory_pages": 1,
+      "token_names": ["local_get_0", "i32_load8_u_0", "local_get_1", "i32_add", "return"],
+      "typed_cases": [
+        {
+          "args": [{"type": "i32", "value": 0}, {"type": "i32", "value": 4}],
+          "expect": {"type": "i32", "value": 14},
+          "memory_hex": "0a"
+        }
+      ],
+      "wit": {
+        "package": "vectorcompiler:slice@0.4.0",
+        "interface": "bytes",
+        "slice_params": [{"index": 0, "wit_type": "list<u8>"}],
+        "expect_substrings": ["package vectorcompiler:slice@0.4.0;", "interface bytes", "list<u8>", "-> s32;"]
+      }
+    },
+    {
+      "id": "slice_16_wit_list_s64_word_slice",
+      "category": "component_wit",
+      "param_types": ["i32", "i32"],
+      "result_type": "i64",
+      "memory_pages": 1,
+      "token_names": ["local_get_0", "i64_load_0", "return"],
+      "typed_cases": [
+        {
+          "args": [{"type": "i32", "value": 0}, {"type": "i32", "value": 1}],
+          "expect": {"type": "i64", "value": 7},
+          "memory_hex": "0700000000000000"
+        }
+      ],
+      "wit": {
+        "package": "vectorcompiler:slice@0.4.0",
+        "interface": "words",
+        "slice_params": [{"index": 0, "wit_type": "list<s64>"}],
+        "expect_substrings": ["package vectorcompiler:slice@0.4.0;", "interface words", "list<s64>", "-> s64;"]
+      }
+    }
+  ]
+}

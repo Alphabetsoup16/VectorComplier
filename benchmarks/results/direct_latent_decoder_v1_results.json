@@ -1,0 +1,151 @@
+{
+  "schema_version": 1,
+  "arch": "direct_latent_decoder_v1",
+  "source_model": "Qwen2.5-Coder-1.5B-Instruct-4bit",
+  "d_in": 1536,
+  "d_model": 320,
+  "n_layers": 6,
+  "n_heads": 8,
+  "d_ff": 1024,
+  "vocab_size": 97,
+  "layer_range": [
+    10,
+    14
+  ],
+  "lora_config": {
+    "rank": 8,
+    "alpha": 16,
+    "targets": [
+      "q_proj",
+      "v_proj",
+      "o_proj"
+    ]
+  },
+  "baseline_15b_bottleneck_v300": {
+    "zero_shot_solved": 15,
+    "order_sensitivity_solved": 8
+  },
+  "winner": "stage1_frozen_direct_decoder",
+  "promoted": true,
+  "promoted_decoder": "models/direct_latent_decoder_v1.safetensors",
+  "promoted_lora": null,
+  "dataset": {
+    "unique_prompts": 10653,
+    "filtered_leaks": 435,
+    "val_rows": 675,
+    "slice_rows": 14
+  },
+  "stage1_frozen_h14": {
+    "val": {
+      "n": 675,
+      "val_token_acc": 0.9206,
+      "val_sig_acc": 1.0
+    },
+    "train_seconds": 54.61,
+    "end_to_end": {
+      "effort": "thorough",
+      "zero_shot_total": 40,
+      "zero_shot_valid_wasm": 40,
+      "zero_shot_solved": 28,
+      "zero_shot_rate": 0.7,
+      "zero_shot_median_ms": 197.18,
+      "code_tokens_emitted": 0,
+      "order_sensitivity_total": 20,
+      "order_sensitivity_valid_wasm": 20,
+      "order_sensitivity_solved": 14,
+      "order_sensitivity_rate": 0.7,
+      "disambiguation_total": 10,
+      "disambiguation_solved": 9,
+      "disambiguation_rate": 0.9,
+      "fast": {
+        "effort": "fast",
+        "zero_shot_total": 40,
+        "zero_shot_valid_wasm": 40,
+        "zero_shot_solved": 29,
+        "zero_shot_rate": 0.725,
+        "zero_shot_median_ms": 56.92,
+        "code_tokens_emitted": 0,
+        "order_sensitivity_total": 20,
+        "order_sensitivity_valid_wasm": 20,
+        "order_sensitivity_solved": 13,
+        "order_sensitivity_rate": 0.65,
+        "disambiguation_total": 10,
+        "disambiguation_solved": 10,
+        "disambiguation_rate": 1.0
+      },
+      "thorough": {
+        "effort": "thorough",
+        "zero_shot_total": 40,
+        "zero_shot_valid_wasm": 40,
+        "zero_shot_solved": 28,
+        "zero_shot_rate": 0.7,
+        "zero_shot_median_ms": 197.18,
+        "code_tokens_emitted": 0,
+        "order_sensitivity_total": 20,
+        "order_sensitivity_valid_wasm": 20,
+        "order_sensitivity_solved": 14,
+        "order_sensitivity_rate": 0.7,
+        "disambiguation_total": 10,
+        "disambiguation_solved": 9,
+        "disambiguation_rate": 0.9
+      }
+    }
+  },
+  "stage2_lora_h10_14": {
+    "val": {
+      "n": 675,
+      "val_token_acc": 0.9404,
+      "val_sig_acc": 1.0
+    },
+    "train_seconds": 418.8,
+    "end_to_end": {
+      "effort": "thorough",
+      "zero_shot_total": 40,
+      "zero_shot_valid_wasm": 40,
+      "zero_shot_solved": 28,
+      "zero_shot_rate": 0.7,
+      "zero_shot_median_ms": 226.49,
+      "code_tokens_emitted": 0,
+      "order_sensitivity_total": 20,
+      "order_sensitivity_valid_wasm": 20,
+      "order_sensitivity_solved": 12,
+      "order_sensitivity_rate": 0.6,
+      "disambiguation_total": 10,
+      "disambiguation_solved": 9,
+      "disambiguation_rate": 0.9,
+      "fast": {
+        "effort": "fast",
+        "zero_shot_total": 40,
+        "zero_shot_valid_wasm": 40,
+        "zero_shot_solved": 29,
+        "zero_shot_rate": 0.725,
+        "zero_shot_median_ms": 50.52,
+        "code_tokens_emitted": 0,
+        "order_sensitivity_total": 20,
+        "order_sensitivity_valid_wasm": 20,
+        "order_sensitivity_solved": 11,
+        "order_sensitivity_rate": 0.55,
+        "disambiguation_total": 10,
+        "disambiguation_solved": 8,
+        "disambiguation_rate": 0.8
+      },
+      "thorough": {
+        "effort": "thorough",
+        "zero_shot_total": 40,
+        "zero_shot_valid_wasm": 40,
+        "zero_shot_solved": 28,
+        "zero_shot_rate": 0.7,
+        "zero_shot_median_ms": 226.49,
+        "code_tokens_emitted": 0,
+        "order_sensitivity_total": 20,
+        "order_sensitivity_valid_wasm": 20,
+        "order_sensitivity_solved": 12,
+        "order_sensitivity_rate": 0.6,
+        "disambiguation_total": 10,
+        "disambiguation_solved": 9,
+        "disambiguation_rate": 0.9
+      }
+    }
+  },
+  "total_seconds": 534.99
+}

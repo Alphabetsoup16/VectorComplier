@@ -2,6 +2,13 @@
   "schema_version": 1,
   "models": [
     {
+      "path": "models/direct_latent_decoder_v1.safetensors",
+      "sha256": "0b27fbf98c2fee7ca4e090c70bf10c1682dac69c0d215ec8a458d8bf631e91d3",
+      "bytes": 19055646,
+      "arch": "direct_latent_decoder_v1",
+      "role": "default"
+    },
+    {
       "path": "models/intact_jump_v1.safetensors",
       "sha256": "9804177a82acf9007f6e04e7da696bc2d2b932433eb610ff4bf0a439f7606261",
       "bytes": 819208,

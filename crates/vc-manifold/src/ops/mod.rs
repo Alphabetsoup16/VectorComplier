@@ -17,8 +17,8 @@ use std::sync::OnceLock;
 
 use serde_json::Value;
 use vc_bridge::{
-    IntactJumpOperator, LatentResampler, PromptLatentBridge, RootLtsRerooter, TypedLatentDecoder,
-    TypedSpecEncoder,
+    DirectLatentWasmDecoder, IntactJumpOperator, LatentResampler, PromptLatentBridge,
+    RootLtsRerooter, TypedLatentDecoder, TypedSpecEncoder,
 };
 use vc_link::{index_builtin_packs, LatentSymbolTable};
 
@@ -70,6 +70,7 @@ pub struct ManifoldEngine {
     typed_encoder_path: Option<PathBuf>,
     nl_bridge_path: Option<PathBuf>,
     resampler_path: Option<PathBuf>,
+    direct_decoder_path: Option<PathBuf>,
     rerooter_path: Option<PathBuf>,
     intact_path: Option<PathBuf>,
     typed_decoder_cache: OnceLock<std::result::Result<TypedLatentDecoder, OpError>>,
@@ -77,6 +78,7 @@ pub struct ManifoldEngine {
     typed_encoder_cache: OnceLock<Option<TypedSpecEncoder>>,
     nl_bridge_cache: OnceLock<Option<PromptLatentBridge>>,
     resampler_cache: OnceLock<Option<LatentResampler>>,
+    direct_decoder_cache: OnceLock<Option<DirectLatentWasmDecoder>>,
     rerooter_cache: OnceLock<RootLtsRerooter>,
     intact_cache: OnceLock<Option<IntactJumpOperator>>,
     builtin_table_cache: OnceLock<LatentSymbolTable>,
@@ -124,6 +126,11 @@ impl ManifoldEngine {
             "MANIFOLD_RESAMPLER",
             "models/latent_resampler_v1.safetensors",
         );
+        let direct_decoder_path = resolve_model_file(
+            None,
+            "MANIFOLD_DIRECT_DECODER",
+            "models/direct_latent_decoder_v1.safetensors",
+        );
         let rerooter_path = resolve_model_file(
             None,
             "MANIFOLD_REROOTER",
@@ -137,6 +144,7 @@ impl ManifoldEngine {
             typed_encoder_path,
             nl_bridge_path,
             resampler_path,
+            direct_decoder_path,
             rerooter_path,
             intact_path,
             typed_decoder_cache: OnceLock::new(),
@@ -144,6 +152,7 @@ impl ManifoldEngine {
             typed_encoder_cache: OnceLock::new(),
             nl_bridge_cache: OnceLock::new(),
             resampler_cache: OnceLock::new(),
+            direct_decoder_cache: OnceLock::new(),
             rerooter_cache: OnceLock::new(),
             intact_cache: OnceLock::new(),
             builtin_table_cache: OnceLock::new(),
@@ -240,6 +249,16 @@ impl ManifoldEngine {
                 self.resampler_path
                     .as_ref()
                     .and_then(|p| LatentResampler::from_file(p).ok())
+            })
+            .as_ref()
+    }
+
+    pub(crate) fn load_direct_decoder(&self) -> Option<&DirectLatentWasmDecoder> {
+        self.direct_decoder_cache
+            .get_or_init(|| {
+                self.direct_decoder_path
+                    .as_ref()
+                    .and_then(|p| DirectLatentWasmDecoder::from_file(p).ok())
             })
             .as_ref()
     }

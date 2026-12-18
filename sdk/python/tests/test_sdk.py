@@ -18,6 +18,7 @@ from vectorcompiler import (
     MaskOracle,
     apply_mask_to_logits,
     encode_f16_b64,
+    encode_slice_memory,
     ensure_manifold_binary,
 )
 
@@ -505,6 +506,47 @@ class VectorCompilerSdkTest(unittest.TestCase):
             self.assertEqual(len(fb["z_prior"]), 256)
             self.assertEqual(len(fb["z_spec"]), 256)
             self.assertEqual(len(fb["z_obs"]), 256)
+
+    def test_encode_slice_memory_and_emit_wit(self) -> None:
+        mem_u8, args_u8 = encode_slice_memory([10, 255, 42], "u8", ptr=4)
+        self.assertEqual(mem_u8, "000000000aff2a")
+        self.assertEqual(args_u8, [{"type": "i32", "value": 4}, {"type": "i32", "value": 3}])
+
+        mem_i64, args_i64 = encode_slice_memory([100_000_000_000, -2], "i64")
+        self.assertEqual(mem_i64, "00e8764817000000feffffffffffffff")
+        self.assertEqual(args_i64, [{"type": "i32", "value": 0}, {"type": "i32", "value": 2}])
+
+        mem_i32, _ = encode_slice_memory([256, -1], "i32")
+        self.assertEqual(mem_i32, "00010000ffffffff")
+
+        with ManifoldClient() as mc:
+            mod_bytes = mc.decode_compact_tokens(
+                ["local_get_0", "i32_load8_u_0", "local_get_1", "i32_add", "return"],
+                mode="typed_wasm",
+                param_types=["i32", "i32"],
+                result_type="i32",
+                allow_memory=True,
+            )
+            run_res = mc.run(
+                ir=mod_bytes,
+                typed_args=[{"type": "i32", "value": 1}, {"type": "i32", "value": 5}],
+                memory_hex=mem_u8[8:],
+                read_memory_len=3,
+                expect_memory_hex="0aff2a",
+            )
+            self.assertTrue(run_res["matched_expect"])
+            self.assertTrue(run_res["memory_out_hex"].startswith("0aff2a"))
+            self.assertEqual(run_res["result_scalar"]["value"], 260)
+
+            wit_res = mc.emit_wit(
+                ir=mod_bytes,
+                package="vectorcompiler:sdktest@0.4.0",
+                interface="codec",
+                slice_params=[{"index": 0, "wit_type": "list<u8>"}],
+            )
+            self.assertTrue(wit_res["ok"])
+            self.assertIn("package vectorcompiler:sdktest@0.4.0;", wit_res["wit"])
+            self.assertIn("list<u8>", wit_res["wit"])
 
 
 if __name__ == "__main__":

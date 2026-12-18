@@ -122,7 +122,8 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                                         "value": { "type": "number" }
                                     }
                                 },
-                                "memory_hex": { "type": "string" }
+                                "memory_hex": { "type": "string" },
+                                "expect_memory_hex": { "type": "string", "description": "Optional expected prefix of linear memory after execution (for in-place byte/slice mutations)." }
                             }
                         }
                     },
@@ -483,6 +484,8 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                         "items": { "type": ["integer", "null"] }
                     },
                     "memory_hex": { "type": "string", "description": "Optional hex-encoded initial linear memory bytes for bounded memory modules." },
+                    "read_memory_len": { "type": "integer", "minimum": 1, "maximum": 65536, "description": "Optional byte count to capture in `memory_out_hex` when executing memory-enabled modules." },
+                    "expect_memory_hex": { "type": "string", "description": "Optional expected prefix of linear memory after execution (fails closed on mismatch)." },
                     "cases": {
                         "type": "array",
                         "minItems": 1,
@@ -548,8 +551,8 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["list_builtin", "search", "index", "mine", "compose"],
-                        "description": "`list_builtin` lists compact docs/sigs; `search` retrieves top-k symbols; `index` builds `.vlst.json`; `mine` extracts repeated subroutines; `compose` synthesizes, Z3-verifies, and links a multi-stage DAG into one `.wasm`."
+                        "enum": ["list_builtin", "search", "index", "mine", "compose", "emit_wit"],
+                        "description": "`list_builtin` lists compact docs/sigs; `search` retrieves top-k symbols; `index` builds `.vlst.json`; `mine` extracts repeated subroutines; `compose` synthesizes, Z3-verifies, and links a multi-stage DAG into one `.wasm`; `emit_wit` generates a Component Model `.wit` interface from IR."
                     },
                     "query": { "type": "string", "description": "Natural-language intent query for `action=search`." },
                     "io": { "type": "string", "description": "Behavioral I/O spec (`48,18->6; 100,25->25`) for `action=search`." },
@@ -564,6 +567,23 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "max_extracts": { "type": "integer", "minimum": 1, "maximum": 32, "default": 5, "description": "Maximum mined subroutines to extract." },
                     "dag": { "type": "object", "description": "Multi-stage `DagComposeSpec` JSON object for `action=compose`." },
                     "dag_path": { "type": "string", "description": "Path to JSON `DagComposeSpec` file for `action=compose`." },
+                    "ir": { "type": "object", "description": "Inline Program IR v2 JSON object for `action=emit_wit`." },
+                    "ir_path": { "type": "string", "description": "Path to `.vcir` JSON file for `action=emit_wit`." },
+                    "package": { "type": "string", "default": "vectorcompiler:kernel@0.4.0", "description": "WIT package header for `action=emit_wit`." },
+                    "interface": { "type": "string", "default": "exports", "description": "WIT interface name for `action=emit_wit`." },
+                    "slice_params": {
+                        "type": "array",
+                        "description": "Optional `(ptr, len)` parameter pair annotations for `action=emit_wit` (e.g. `[{\"index\": 0, \"wit_type\": \"list<u8>\"}]`).",
+                        "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": ["index", "wit_type"],
+                            "properties": {
+                                "index": { "type": "integer", "minimum": 0 },
+                                "wit_type": { "type": "string" }
+                            }
+                        }
+                    },
                     "solver": { "type": "string", "enum": ["auto", "z3", "bitwuzla", "fuzz"], "default": "auto" },
                     "output_vcir": { "type": "string", "description": "Optional file path to write composed multi-function `.vcir`." },
                     "output_wasm": { "type": "string", "description": "Optional file path to write composed `.wasm`." },
@@ -594,6 +614,7 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "wasm_bytes": { "type": ["integer", "null"] },
                     "receipt_digest": { "type": ["string", "null"] },
                     "ir_sha256": { "type": ["string", "null"] },
+                    "wit": { "type": ["string", "null"] },
                     "module": { "type": ["object", "null"] }
                 }
             }),

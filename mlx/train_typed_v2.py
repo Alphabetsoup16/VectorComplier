@@ -150,8 +150,13 @@ TYPED_VOCAB_NAMES: tuple[str, ...] = (
     "call_local_1",
     "call_local_2",
     "call_local_3",
+    "i32_load8_u_0",
+    "i32_store8_0",
+    "i64_load_0",
+    "i64_store_0",
 )
 TYPED_VOCAB_SIZE_V2 = 85
+TYPED_VOCAB_SIZE_V3 = 93
 TYPED_VOCAB_SIZE = len(TYPED_VOCAB_NAMES)
 TYPED_NAME_TO_ID = {name: i for i, name in enumerate(TYPED_VOCAB_NAMES)}
 

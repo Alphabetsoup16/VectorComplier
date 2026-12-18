@@ -15,7 +15,7 @@ flowchart TB
 
 ## Quick Setup for MCP Clients
 
-First, build the release binary (the 9 hybrid-F16 checkpoints including `typed_decoder_v2`, `typed_decoder_v3`, `typed_spec_encoder_v1`, `latent_feedback_proj_v1`, `latent_resampler_v1`, `qwen25_latent_lora_v1`, & `qwen4_latent_adapter_v1` + `root_lts_rerooter_v1.json` in `models/` are auto-discovered relative to CWD or the binary path, or overridden via `MANIFOLD_*` env vars / `adapter_weights`):
+First, build the release binary (the 10 hybrid-F16 checkpoints including `direct_latent_decoder_v1`, `typed_decoder_v2`, `typed_decoder_v3`, `typed_spec_encoder_v1`, `latent_feedback_proj_v1`, `latent_resampler_v1`, `qwen25_latent_lora_v1`, & `qwen4_latent_adapter_v1` + `root_lts_rerooter_v1.json` in `models/` are auto-discovered relative to CWD or the binary path, or overridden via `MANIFOLD_*` env vars / `adapter_weights`):
 
 ```bash
 cargo build --release --locked -p vc-manifold
@@ -52,8 +52,8 @@ Every MCP tool maps 1:1 to a `manifold <subcommand>` across **7 consolidated too
 | `manifold_superopt` | `manifold superopt` | Lift core `.wasm` (`--all-exports`/`--exports` or single export) / load IR / shorthand, superoptimize via `egg`, run the 16-probe Behavioral Firewall (`--verify-probes` + `"firewall"` telemetry), prove Z3 equivalence, and optionally emit signed `DSSEv1`/HMAC receipts | `idempotent` |
 | `manifold_verify` | `manifold verify` | Formally prove full-domain `QF_BV`/`QF_UFBV`/`QF_FPBV`/`QF_ABV` equivalence via Z3/Bitwuzla/fuzzer, emit SMT-LIB2, or verify `.vcreceipt.json` against `.wasm` | `readOnly`, `idempotent` |
 | `manifold_decompile` | `manifold decompile` | Render validated Program IR v2 or lifted `.wasm` lazily to `expr`, `rust`, `python`, or `c` | `readOnly`, `idempotent` |
-| `manifold_run` | `manifold run` | Run `.vcir` / inline IR / `.wasm` / `ir_tokens` inside Wasmtime under hard fuel, wall-clock, bounded linear memory (`--memory-hex`), exact `eval_trace` (`--trace` / `predict_trace`), & `allow_only` caps | `readOnly`, `idempotent` |
-| `manifold_link` | `manifold link` | List `std.*` packs, search `.wasm`/`.wit`/`std.*` in $\mathbb{R}^{256}$, index `.vlst.json`, `mine` frequent verified subroutines, or `compose` verified typed DAGs | `idempotent` |
+| `manifold_run` | `manifold run` | Run `.vcir` / inline IR / `.wasm` / `ir_tokens` inside Wasmtime under hard fuel, wall-clock, bounded linear memory (`--memory-hex`), `read_memory_len` / fail-closed `expect_memory_hex` verification, exact `eval_trace` (`--trace` / `predict_trace`), & `allow_only` caps | `readOnly`, `idempotent` |
+| `manifold_link` | `manifold link` | List `std.*` packs, search `.wasm`/`.wit`/`std.*` in $\mathbb{R}^{256}$, index `.vlst.json`, `mine` frequent verified subroutines, `compose` verified typed DAGs, or `emit_wit` Component Model `.wit` interfaces | `idempotent` |
 | `manifold_mask` | `manifold mask` | Query valid next-token stack/type/branch/memory logit masks over `vc-ir` (`i32_core` or `typed_wasm`, including `helpers` / `emit_json_schema` / `prefix_names`) or run persistent `manifold mask-server` | `readOnly`, `idempotent` |
 
 ### Unified `v3.0.0` Compiler Controls & Execution Pipeline

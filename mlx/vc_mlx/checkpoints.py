@@ -14,6 +14,7 @@ from model import LatentProgramTransformer, _flatten_params
 from .models import SpecEncoderCaftV1
 
 DEFAULT_MODEL_ROLES: dict[str, str] = {
+    "direct_latent_decoder_v1.safetensors": "default",
     "intact_jump_v1.safetensors": "default",
     "latent_feedback_proj_v1.safetensors": "default",
     "latent_resampler_v1.safetensors": "default",

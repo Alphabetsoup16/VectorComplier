@@ -2,6 +2,21 @@
 
 All notable changes to VectorCompiler (`manifold` + `vectorc` + `vectorcompiler` Python SDK) are documented in this file.
 
+## [4.0.0] - 2026-12-18
+
+### Added & Changed
+- **Direct Cross-Attention Latent Wasm Decoder (`direct_latent_decoder_v1`, `crates/vc-bridge/src/direct_decoder.rs`, `mlx/train_direct_decoder.py`):**
+  - Eliminated the `256`-d single-vector compression bottleneck by cross-attending directly over variable-length `Qwen2.5-Coder-1.5B-Instruct-4bit` layer-`14` residual streams (`T × 1536`) in a `6L · 8H · d=320 · d_ff=1024 · vocab=97` pure-Rust Transformer (`models/direct_latent_decoder_v1.safetensors`, `18 MB` hybrid-F16, registered in [`models/manifest.json`](models/manifest.json) — `10` active checkpoints, `42.40 MB` total) with `< 1e-3` MLX-CPU / Rust parity verified in `crates/vc-bridge/tests/direct_latent_decoder.rs`.
+  - Automatically co-hosted in `crates/vc-manifold` (`ops/{mod.rs,synth/latent.rs,synth/typed.rs}`) alongside `0.5B` `LatentResampler` routing by `d_in` dimension or explicit `adapter_weights`.
+  - **Benchmarks ([`direct_latent_decoder_v1_results.json`](benchmarks/results/direct_latent_decoder_v1_results.json)):** Unmodified frozen `1.5B` `H_14` Stage 1 won the strict non-regression & promotion gate (`val_tok=0.9206`, `val_sig=1.0000`, NO LoRA needed at inference), leaping to **`29 / 40` (`72.5%`, `56.92 ms` median, `10/10` disambiguation, `0` code tokens)** zero-shot `fast` (**beating raw `1.5B` Python text `24 / 40`** and **`+35.0 pp`** over `v3.0.0`'s `15 / 40` `256`-d bottleneck) and **`14 / 20` (`70.0%`)** on `OrderSensitivity` (`thorough`, **`+30.0 pp`** vs `8 / 20`). Stage 2 LoRA co-training reached `29/40` fast / `28/40` thorough ZS with `12/20` order, leaving Stage 1 frozen as the clean winner.
+- **Expanded Byte/`i64` Slices, Memory Readback Verification & Component Model WIT (`SliceBench_v1`, `TYPED_VOCAB_SIZE = 97`):**
+  - Added `i32_load8_u_0`, `i32_store8_0`, `i64_load_0`, and `i64_store_0` across `vc-ir/src/typed_mask.rs`, `vc-bridge/src/typed_decoder.rs` (`85 | 93 | 97` vocab backward compatibility), and `mlx/train_typed_v2.py`.
+  - Added `CompiledModule::has_memory` and `invoke_scalar_with_memory_readback` in `crates/vc-verify/src/lib.rs`, fail-closed `expect_memory_hex` and `read_memory_len` in `manifold_run` & `typed_cases` (`crates/vc-manifold`), and Python `encode_slice_memory` (`u8`/`i32`/`i64`/`f32`).
+  - Upgraded `crates/vc-link/src/wit.rs` (`WitType`, `WitParam`, `WitRecordDecl`, `emit_wit_for_module`) with Component Model `record`, `list<T>`, and `string` support plus `manifold_link action=emit_wit` & `ManifoldClient.emit_wit`.
+  - **Verification:** **`16 / 16` (`100.0%`)** on [`SliceBench_v1`](benchmarks/slice_bench_v1/suite.json) (`crates/vc-manifold/tests/slice_and_wit.rs`) and **`9 / 9`** Python SDK tests passing.
+- **Documentation & Visual Overhaul:**
+  - Redesigned `docs/assets/{hero-banner,architecture-pipeline,benchmark-results,latent-vs-text}.svg`, rewrote `README.md`, and synchronized `CHANGELOG.md` and `docs/*.md` for `v4.0.0`.
+
 ## [3.0.0] - 2026-12-18
 
 ### Added & Changed

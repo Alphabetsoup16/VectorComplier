@@ -7,6 +7,7 @@ import json
 import os
 import platform
 import shutil
+import struct
 import subprocess
 import tarfile
 import tempfile
@@ -16,7 +17,7 @@ from pathlib import Path
 from typing import Any, cast
 
 DEFAULT_RELEASE_BASE_URL = "https://github.com/Alphabetsoup16/VectorComplier/releases"
-SDK_VERSION = "3.0.0"
+SDK_VERSION = "4.0.0"
 
 
 class ManifoldError(RuntimeError):
@@ -150,6 +151,36 @@ def find_manifold_binary(explicit: str | Path | None = None) -> list[str]:
         return [str(cached_bin)]
 
     return ["cargo", "run", "--locked", "-p", "vc-manifold", "--quiet", "--"]
+
+
+def encode_slice_memory(
+    values: Sequence[int | float],
+    elem_type: str = "u8",
+    *,
+    ptr: int = 0,
+) -> tuple[str, list[dict[str, Any]]]:
+    """Pack a typed slice (`u8`/`s8`/`i32`/`i64`/`f32`) into `(memory_hex, ptr_len_typed_args)`."""
+    fmt_map = {
+        "u8": "<B",
+        "s8": "<b",
+        "i8": "<b",
+        "i32": "<i",
+        "u32": "<I",
+        "i64": "<q",
+        "u64": "<Q",
+        "f32": "<f",
+    }
+    if elem_type not in fmt_map:
+        raise ValueError(f"unsupported slice elem_type {elem_type!r}")
+    fmt = fmt_map[elem_type]
+    raw = b"".join(struct.pack(fmt, float(v) if elem_type == "f32" else int(v)) for v in values)
+    prefix = ("00" * ptr) if ptr > 0 else ""
+    mem_hex = prefix + raw.hex()
+    typed_args: list[dict[str, Any]] = [
+        {"type": "i32", "value": int(ptr)},
+        {"type": "i32", "value": len(values)},
+    ]
+    return mem_hex, typed_args
 
 
 class ManifoldClient:
@@ -522,6 +553,28 @@ class ManifoldClient:
             payload["table_path"] = table_path
         if complementary:
             payload["complementary"] = True
+        return self.call_tool("manifold_link", payload)
+
+    def emit_wit(
+        self,
+        *,
+        ir: dict[str, Any] | None = None,
+        ir_path: str | None = None,
+        package: str = "vectorcompiler:kernel@0.4.0",
+        interface: str = "exports",
+        slice_params: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "action": "emit_wit",
+            "package": package,
+            "interface": interface,
+        }
+        if ir is not None:
+            payload["ir"] = ir
+        if ir_path is not None:
+            payload["ir_path"] = ir_path
+        if slice_params is not None:
+            payload["slice_params"] = slice_params
         return self.call_tool("manifold_link", payload)
 
     def compose_dag(

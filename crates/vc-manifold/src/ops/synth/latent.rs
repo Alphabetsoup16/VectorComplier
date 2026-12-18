@@ -8,8 +8,8 @@ use std::time::Instant;
 use base64::{engine::general_purpose::STANDARD as BASE64_STD, Engine as _};
 use serde_json::{json, Value};
 use vc_bridge::{
-    f16_to_f32, typed_sig_id, LatentProjector, LatentResampler, ProjectedLatent,
-    PromptLatentBridge, TypedIoCase, TypedSpecEncoder,
+    f16_to_f32, typed_sig_id, DirectLatentWasmDecoder, LatentProjector, LatentResampler,
+    ProjectedLatent, PromptLatentBridge, TypedIoCase, TypedSpecEncoder,
 };
 use vc_ir::decompile::decompile_module;
 use vc_ir::{instr_tree_node_count, Func, FuncSig, ImportDecl, Module, TypedValConfig, ValType};
@@ -382,6 +382,371 @@ impl ManifoldEngine {
         Ok(None)
     }
 
+    pub(super) fn resolve_direct_decoder_for_seq(
+        &self,
+        args: &serde_json::Map<String, Value>,
+        seq_vecs: &[Vec<f32>],
+    ) -> Result<Option<DirectDecoderHandle<'_>>, OpError> {
+        let adapter_path = args.get("adapter_weights").and_then(Value::as_str);
+        if let Some(p) = adapter_path {
+            match DirectLatentWasmDecoder::from_file(Path::new(p)) {
+                Ok(dec) => return Ok(Some(DirectDecoderHandle::Owned(Box::new(dec)))),
+                Err(e) => {
+                    let msg = format!("{e:#}");
+                    if msg.contains("unsupported safetensors `arch`") {
+                        return Ok(None);
+                    }
+                    return Err(OpError::new(
+                        format!("load direct decoder `adapter_weights` `{p}` failed: {msg}"),
+                        "Ensure `adapter_weights` is a valid `direct_latent_decoder_v1` or `latent_resampler_v1` Safetensors file.",
+                    ));
+                }
+            }
+        }
+        if let Some(dec) = self.load_direct_decoder() {
+            if seq_vecs
+                .first()
+                .is_some_and(|v| v.len() == dec.config().d_in)
+            {
+                return Ok(Some(DirectDecoderHandle::Borrowed(dec)));
+            }
+        }
+        Ok(None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finalize_zero_shot_synth(
+        &self,
+        args: &serde_json::Map<String, Value>,
+        pool: Vec<(Module, f32)>,
+        fallback_mod: Module,
+        sig: &FuncSig,
+        sig_id: usize,
+        memory_pages: Option<u32>,
+        link_strategy: &str,
+        phase_stop: &str,
+        total_evals: usize,
+        z_whole: Vec<f32>,
+        t0: Instant,
+        budget_ms: Option<u64>,
+    ) -> Result<(OpOutcome, LatentFeedbackTensors), OpError> {
+        let module = Self::select_consensus_typed_winner(pool, sig, memory_pages.is_some())
+            .unwrap_or(fallback_mod);
+        let wasm = lower_module(&module).map_err(|e| {
+            OpError::new(
+                format!("zero-shot Wasm lowering failed: {e:#}"),
+                "Try providing explicit `param_types`/`result_type` or I/O examples.",
+            )
+        })?;
+        let policy = WasmPolicy {
+            allow_imports: !module.imports.is_empty(),
+            allow_memory: module.memory_pages.is_some(),
+            allow_tables: false,
+        };
+        if module.imports.is_empty() {
+            CompiledModule::new_with_policy(&wasm, policy, CompileLimits::default()).map_err(
+                |e| {
+                    OpError::new(
+                        format!("zero-shot Wasmtime compile failed: {e:#}"),
+                        "Add clarifying `typed_cases` alongside `prompt`.",
+                    )
+                },
+            )?;
+        } else {
+            let (_tbl, host_reg) = load_link_context_cached(
+                args.get("link_table")
+                    .and_then(Value::as_str)
+                    .map(Path::new),
+                true,
+                self.load_typed_encoder(),
+                self.cached_builtin_table(),
+                100_000,
+            )
+            .map_err(|e| {
+                OpError::new(
+                    format!("zero-shot host link load failed: {e:#}"),
+                    "Check built-in host packs or `link_table`.",
+                )
+            })?;
+            let keys: Vec<(String, String)> = module
+                .imports
+                .iter()
+                .map(|i| (i.module.clone(), i.name.clone()))
+                .collect();
+            let least_priv = host_reg
+                .allow_only(&keys)
+                .map_err(|e| OpError::new(e.to_string(), "Host capability missing."))?;
+            CompiledModule::new_with_host(&wasm, policy, CompileLimits::default(), &least_priv)
+                .map_err(|e| {
+                    OpError::new(
+                        format!("zero-shot Wasmtime host compile failed: {e:#}"),
+                        "Check imported host signatures.",
+                    )
+                })?;
+        }
+
+        if let Some(vcir_out) = args.get("output_vcir").and_then(Value::as_str) {
+            let txt = serde_json::to_string_pretty(&module)
+                .map_err(|e| OpError::new(e.to_string(), "Failed to serialize IR"))?;
+            fs::write(vcir_out, format!("{txt}\n")).map_err(|e| {
+                OpError::new(
+                    format!("write `{vcir_out}` failed: {e}"),
+                    "Check output directory permissions.",
+                )
+            })?;
+        }
+        if let Some(wasm_out) = args.get("output_wasm").and_then(Value::as_str) {
+            fs::write(wasm_out, &wasm).map_err(|e| {
+                OpError::new(
+                    format!("write `{wasm_out}` failed: {e}"),
+                    "Check output directory permissions.",
+                )
+            })?;
+        }
+
+        let decompiled = match parse_opt_lang(args.get("decompile").and_then(Value::as_str))? {
+            Some(lang) => decompile_module(&module, lang).ok(),
+            None => None,
+        };
+        let receipt_digest = write_verification_receipt(
+            args.get("receipt_out").and_then(Value::as_str),
+            &wasm,
+            &module,
+            None,
+            None,
+            None,
+            0,
+            0,
+            100_000,
+            args.get("signing_key_file").and_then(Value::as_str),
+        )?;
+        let compact = args
+            .get("compact")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let ir_bytes = serde_json::to_vec(&module).map_err(ir_err)?;
+        let ir_sha256 = sha256_hex(&ir_bytes);
+        let module_val = if compact {
+            Value::Null
+        } else {
+            serde_json::to_value(&module).map_err(ir_err)?
+        };
+        let z_best: Vec<f64> = z_whole
+            .iter()
+            .map(|&v| (f64::from(v) * 1e6).round() / 1e6)
+            .collect();
+        let z_norm = (z_whole
+            .iter()
+            .map(|&v| f64::from(v) * f64::from(v))
+            .sum::<f64>()
+            .sqrt()
+            * 1e6)
+            .round()
+            / 1e6;
+
+        let mut summary = format!(
+            "synth(zero-shot): ok=true wasm={}B link={link_strategy} sig_id={sig_id}",
+            wasm.len()
+        );
+        if let Some(code) = &decompiled {
+            summary.push('\n');
+            summary.push_str(code);
+        }
+
+        let meter = build_meter_json(
+            budget_ms,
+            t0.elapsed().as_secs_f64() * 1000.0,
+            phase_stop,
+            total_evals,
+            false,
+        );
+        let feedback = LatentFeedbackTensors {
+            z_prior: z_whole,
+            z_spec: Vec::new(),
+            z_obs: Vec::new(),
+        };
+        Ok((
+            OpOutcome {
+                summary,
+                structured: json!({
+                    "ok": true,
+                    "solved_cases": false,
+                    "link_strategy": link_strategy,
+                    "formal_equivalent": Value::Null,
+                    "solver": Value::Null,
+                    "cegis_rounds": 0,
+                    "counterexamples": [],
+                    "evaluations": total_evals,
+                    "cases_passed": 0,
+                    "cases_total": 0,
+                    "wasm_bytes": wasm.len(),
+                    "receipt_digest": receipt_digest,
+                    "ir_sha256": ir_sha256,
+                    "decompiled": decompiled,
+                    "z_init_norm": z_norm,
+                    "z_best": z_best,
+                    "z_delta_l2": 0.0,
+                    "meter": meter,
+                    "module": module_val,
+                }),
+            },
+            feedback,
+        ))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn try_op_synth_direct_decoder(
+        &self,
+        args: &serde_json::Map<String, Value>,
+        raw_hidden_states: Option<&[Vec<f32>]>,
+        prompt_ints: &[i64],
+        prompt_floats: &[f32],
+        t0: Instant,
+        budget_ms: Option<u64>,
+    ) -> Result<Option<(OpOutcome, LatentFeedbackTensors)>, OpError> {
+        let Some(seq_vecs) = extract_hidden_states_sequence(args, raw_hidden_states)? else {
+            return Ok(None);
+        };
+        let Some(direct_handle) = self.resolve_direct_decoder_for_seq(args, &seq_vecs)? else {
+            return Ok(None);
+        };
+        let direct_dec = direct_handle.as_decoder();
+        let pred_sig_id = direct_dec.predict_sig_id(&seq_vecs).map_err(|e| {
+            OpError::new(
+                format!("direct latent decoder signature failed: {e:#}"),
+                "Ensure every `hidden_states[t]` vector matches the direct decoder `d_in`.",
+            )
+        })?;
+        let explicit_params = parse_val_types_opt(args.get("param_types"))?;
+        let explicit_result = match args.get("result_type").and_then(Value::as_str) {
+            Some(s) => Some(parse_val_type_str(s)?),
+            None => None,
+        };
+        let explicit_locals = parse_val_types_opt(args.get("locals"))?;
+        let explicit_mem_pages = args
+            .get("memory_pages")
+            .and_then(Value::as_u64)
+            .map(|n| (n as u32).clamp(1, 4));
+        let parsed_helpers: Vec<Func> = match args.get("helpers") {
+            Some(v) => serde_json::from_value(v.clone()).map_err(|e| {
+                OpError::new(
+                    format!("invalid `helpers` array: {e}"),
+                    "Pass `helpers` as an array of `{sig, locals, body}` objects.",
+                )
+            })?,
+            None => Vec::new(),
+        };
+        let parsed_imports: Vec<ImportDecl> = match args.get("imports") {
+            Some(v) => serde_json::from_value(v.clone()).map_err(|e| {
+                OpError::new(
+                    format!("invalid `imports` array: {e}"),
+                    "Pass `imports` as an array of `{module, name, sig}` objects.",
+                )
+            })?,
+            None => Vec::new(),
+        };
+        let is_compositional = !parsed_helpers.is_empty() || !parsed_imports.is_empty();
+        let eff = resolve_effort_params(args, 0.15)?;
+        let (def_params, def_res, def_locs, def_mem) = default_sig_layout(pred_sig_id);
+        let param_types = explicit_params.unwrap_or(def_params);
+        let result_type = explicit_result.unwrap_or(def_res);
+        let locals = explicit_locals.unwrap_or(def_locs);
+        let memory_pages = explicit_mem_pages.or(def_mem);
+
+        let sig = FuncSig {
+            params: param_types.clone(),
+            results: vec![result_type],
+        };
+        let sig_id = typed_sig_id(&sig, memory_pages.is_some(), !locals.is_empty());
+        let typed_cfg = TypedValConfig {
+            params: param_types,
+            result: result_type,
+            locals: locals.clone(),
+            memory_pages,
+            imports: parsed_imports.clone(),
+            helpers: parsed_helpers.iter().map(|h| h.sig.clone()).collect(),
+            max_tokens: direct_dec.config().max_seq_len,
+            max_control_depth: 2,
+        };
+        let export_name = "run";
+        let n_particles = if eff.wss_scale > 0.0 { 10 } else { 0 };
+        let (cands, _) = direct_dec
+            .decode_candidates(
+                &seq_vecs,
+                Some(sig_id),
+                typed_cfg,
+                export_name,
+                n_particles,
+                0,
+            )
+            .map_err(|e| {
+                OpError::new(
+                    format!("direct zero-shot decode failed: {e:#}"),
+                    "Check `param_types`, `result_type`, and `adapter_weights`.",
+                )
+            })?;
+        if cands.is_empty() {
+            return Err(OpError::new(
+                "direct zero-shot decode produced no valid candidates",
+                "Check `param_types`, `result_type`, and `adapter_weights`.",
+            ));
+        }
+
+        let mut seen_toks: HashSet<Vec<usize>> = HashSet::new();
+        let mut pool: Vec<(Module, f32)> = Vec::with_capacity(cands.len());
+        let mut fallback_mod: Option<Module> = None;
+        let mut total_evals = 0usize;
+        for (idx, (toks, mut cand_m, avg_logp)) in cands.into_iter().enumerate() {
+            if !seen_toks.insert(toks) {
+                continue;
+            }
+            if !parsed_helpers.is_empty() {
+                cand_m.helpers.clone_from(&parsed_helpers);
+            }
+            if !parsed_imports.is_empty() {
+                cand_m.imports.clone_from(&parsed_imports);
+            }
+            total_evals += 1;
+            if memory_pages.is_none() && locals.is_empty() && !is_compositional {
+                if let Ok(rep) = canonicalize_module(&cand_m, EGraphConfig::default()) {
+                    cand_m = rep.module;
+                }
+            }
+            if fallback_mod.is_none() {
+                fallback_mod = Some(cand_m.clone());
+            }
+            let bonus = literal_match_bonus(&cand_m, prompt_ints, prompt_floats);
+            let greedy_tie = if idx == 0 { 0.25 } else { 0.0 };
+            pool.push((cand_m, avg_logp + greedy_tie + bonus));
+        }
+        let Some(fallback) = fallback_mod else {
+            return Err(OpError::new(
+                "direct zero-shot decode produced empty pool",
+                "Check `param_types`, `result_type`, and `adapter_weights`.",
+            ));
+        };
+        let phase_stop = if budget_exhausted_now(&t0, budget_ms) {
+            "budget_exhausted"
+        } else {
+            "direct_latent_zero_shot"
+        };
+        let out = self.finalize_zero_shot_synth(
+            args,
+            pool,
+            fallback,
+            &sig,
+            sig_id,
+            memory_pages,
+            "direct_latent_zero_shot",
+            phase_stop,
+            total_evals,
+            Vec::new(),
+            t0,
+            budget_ms,
+        )?;
+        Ok(Some(out))
+    }
+
     pub(super) fn op_synth_latent_zero_shot(
         &self,
         args: &serde_json::Map<String, Value>,
@@ -394,6 +759,16 @@ impl ManifoldEngine {
             .and_then(Value::as_str)
             .map(extract_prompt_literals)
             .unwrap_or_default();
+        if let Some(direct_out) = self.try_op_synth_direct_decoder(
+            args,
+            raw_hidden_states,
+            &prompt_ints,
+            &prompt_floats,
+            t0,
+            budget_ms,
+        )? {
+            return Ok(direct_out);
+        }
         let Some((proj, link_strategy)) =
             self.resolve_latent_prior_with_raw(args, raw_hidden_states)?
         else {
@@ -435,33 +810,7 @@ impl ManifoldEngine {
         let eff = resolve_effort_params(args, 0.15)?;
         let wss_s = eff.wss_scale;
 
-        let (def_params, def_res, def_locs, def_mem) = match proj.predicted_sig_id {
-            1 => (
-                vec![ValType::I64, ValType::I64],
-                ValType::I64,
-                Vec::new(),
-                None,
-            ),
-            2 => (
-                vec![ValType::F32, ValType::F32],
-                ValType::F32,
-                Vec::new(),
-                None,
-            ),
-            3 => (
-                vec![ValType::I32, ValType::I32],
-                ValType::I32,
-                Vec::new(),
-                Some(1),
-            ),
-            4 => (vec![ValType::I32], ValType::I32, vec![ValType::I32], None),
-            _ => (
-                vec![ValType::I32, ValType::I32],
-                ValType::I32,
-                Vec::new(),
-                None,
-            ),
-        };
+        let (def_params, def_res, def_locs, def_mem) = default_sig_layout(proj.predicted_sig_id);
         let param_types = explicit_params.unwrap_or(def_params);
         let result_type = explicit_result.unwrap_or(def_res);
         let locals = explicit_locals.unwrap_or(def_locs);
@@ -590,170 +939,20 @@ impl ManifoldEngine {
         } else {
             link_strategy
         };
-        let module = Self::select_consensus_typed_winner(pool, &sig, memory_pages.is_some())
-            .unwrap_or(greedy_mod);
-        let wasm = lower_module(&module).map_err(|e| {
-            OpError::new(
-                format!("zero-shot Wasm lowering failed: {e:#}"),
-                "Try providing explicit `param_types`/`result_type` or I/O examples.",
-            )
-        })?;
-        let policy = WasmPolicy {
-            allow_imports: !module.imports.is_empty(),
-            allow_memory: module.memory_pages.is_some(),
-            allow_tables: false,
-        };
-        if module.imports.is_empty() {
-            CompiledModule::new_with_policy(&wasm, policy, CompileLimits::default()).map_err(
-                |e| {
-                    OpError::new(
-                        format!("zero-shot Wasmtime compile failed: {e:#}"),
-                        "Add clarifying `typed_cases` alongside `prompt`.",
-                    )
-                },
-            )?;
-        } else {
-            let (_tbl, host_reg) = load_link_context_cached(
-                args.get("link_table")
-                    .and_then(Value::as_str)
-                    .map(Path::new),
-                true,
-                self.load_typed_encoder(),
-                self.cached_builtin_table(),
-                100_000,
-            )
-            .map_err(|e| {
-                OpError::new(
-                    format!("zero-shot host link load failed: {e:#}"),
-                    "Check built-in host packs or `link_table`.",
-                )
-            })?;
-            let keys: Vec<(String, String)> = module
-                .imports
-                .iter()
-                .map(|i| (i.module.clone(), i.name.clone()))
-                .collect();
-            let least_priv = host_reg
-                .allow_only(&keys)
-                .map_err(|e| OpError::new(e.to_string(), "Host capability missing."))?;
-            CompiledModule::new_with_host(&wasm, policy, CompileLimits::default(), &least_priv)
-                .map_err(|e| {
-                    OpError::new(
-                        format!("zero-shot Wasmtime host compile failed: {e:#}"),
-                        "Check imported host signatures.",
-                    )
-                })?;
-        }
-
-        if let Some(vcir_out) = args.get("output_vcir").and_then(Value::as_str) {
-            let txt = serde_json::to_string_pretty(&module)
-                .map_err(|e| OpError::new(e.to_string(), "Failed to serialize IR"))?;
-            fs::write(vcir_out, format!("{txt}\n")).map_err(|e| {
-                OpError::new(
-                    format!("write `{vcir_out}` failed: {e}"),
-                    "Check output directory permissions.",
-                )
-            })?;
-        }
-        if let Some(wasm_out) = args.get("output_wasm").and_then(Value::as_str) {
-            fs::write(wasm_out, &wasm).map_err(|e| {
-                OpError::new(
-                    format!("write `{wasm_out}` failed: {e}"),
-                    "Check output directory permissions.",
-                )
-            })?;
-        }
-
-        let decompiled = match parse_opt_lang(args.get("decompile").and_then(Value::as_str))? {
-            Some(lang) => decompile_module(&module, lang).ok(),
-            None => None,
-        };
-        let receipt_digest = write_verification_receipt(
-            args.get("receipt_out").and_then(Value::as_str),
-            &wasm,
-            &module,
-            None,
-            None,
-            None,
-            0,
-            0,
-            100_000,
-            args.get("signing_key_file").and_then(Value::as_str),
-        )?;
-        let compact = args
-            .get("compact")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        let ir_bytes = serde_json::to_vec(&module).map_err(ir_err)?;
-        let ir_sha256 = sha256_hex(&ir_bytes);
-        let module_val = if compact {
-            Value::Null
-        } else {
-            serde_json::to_value(&module).map_err(ir_err)?
-        };
-        let z_best: Vec<f64> = proj
-            .z_whole
-            .iter()
-            .map(|&v| (f64::from(v) * 1e6).round() / 1e6)
-            .collect();
-        let z_norm = (proj
-            .z_whole
-            .iter()
-            .map(|&v| f64::from(v) * f64::from(v))
-            .sum::<f64>()
-            .sqrt()
-            * 1e6)
-            .round()
-            / 1e6;
-
-        let mut summary = format!(
-            "synth(zero-shot): ok=true wasm={}B link={link_strategy} sig_id={sig_id}",
-            wasm.len()
-        );
-        if let Some(code) = &decompiled {
-            summary.push('\n');
-            summary.push_str(code);
-        }
-
-        let meter = build_meter_json(
-            budget_ms,
-            t0.elapsed().as_secs_f64() * 1000.0,
+        self.finalize_zero_shot_synth(
+            args,
+            pool,
+            greedy_mod,
+            &sig,
+            sig_id,
+            memory_pages,
+            link_strategy,
             phase_stop,
             total_evals,
-            false,
-        );
-        let feedback = LatentFeedbackTensors {
-            z_prior: proj.z_whole,
-            z_spec: Vec::new(),
-            z_obs: Vec::new(),
-        };
-        Ok((
-            OpOutcome {
-                summary,
-                structured: json!({
-                    "ok": true,
-                    "solved_cases": false,
-                    "link_strategy": link_strategy,
-                    "formal_equivalent": Value::Null,
-                    "solver": Value::Null,
-                    "cegis_rounds": 0,
-                    "counterexamples": [],
-                    "evaluations": total_evals,
-                    "cases_passed": 0,
-                    "cases_total": 0,
-                    "wasm_bytes": wasm.len(),
-                    "receipt_digest": receipt_digest,
-                    "ir_sha256": ir_sha256,
-                    "decompiled": decompiled,
-                    "z_init_norm": z_norm,
-                    "z_best": z_best,
-                    "z_delta_l2": 0.0,
-                    "meter": meter,
-                    "module": module_val,
-                }),
-            },
-            feedback,
-        ))
+            proj.z_whole,
+            t0,
+            budget_ms,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -948,6 +1147,132 @@ impl ManifoldEngine {
                     .then_with(|| b.3.cmp(&a.3))
             })
             .map(|(_, _, _, _, m)| m)
+    }
+}
+
+pub(super) enum DirectDecoderHandle<'a> {
+    Borrowed(&'a DirectLatentWasmDecoder),
+    Owned(Box<DirectLatentWasmDecoder>),
+}
+
+impl DirectDecoderHandle<'_> {
+    pub(super) fn as_decoder(&self) -> &DirectLatentWasmDecoder {
+        match self {
+            Self::Borrowed(d) => d,
+            Self::Owned(d) => d,
+        }
+    }
+}
+
+pub(super) fn extract_hidden_states_sequence(
+    args: &serde_json::Map<String, Value>,
+    raw_hidden_states: Option<&[Vec<f32>]>,
+) -> Result<Option<Vec<Vec<f32>>>, OpError> {
+    if let Some(seq) = raw_hidden_states {
+        if args.contains_key("hidden_states")
+            || args.contains_key("hidden_states_f16_b64")
+            || args.contains_key("hidden_states_shape")
+            || args.contains_key("hidden_state")
+            || args.contains_key("prompt")
+        {
+            return Err(OpError::new(
+                "conflicting binary hidden_states and JSON specification",
+                "Omit JSON `hidden_states`/`hidden_states_f16_b64`/`hidden_state`/`prompt` when streaming raw hidden states.",
+            ));
+        }
+        return Ok(Some(seq.to_vec()));
+    }
+    if args.contains_key("hidden_states_f16_b64") {
+        if args.contains_key("hidden_states")
+            || args.contains_key("hidden_state")
+            || args.contains_key("prompt")
+        {
+            return Err(OpError::new(
+                "conflicting `hidden_states_f16_b64` and `hidden_states`/`hidden_state`/`prompt`",
+                "Pass only one of `hidden_states_f16_b64`, `hidden_states`, `hidden_state`, or `prompt`.",
+            ));
+        }
+        return Ok(Some(decode_f16_b64_from_args(args)?));
+    }
+    if let Some(hss_val) = args.get("hidden_states") {
+        if args.contains_key("hidden_state") || args.contains_key("prompt") {
+            return Err(OpError::new(
+                "conflicting `hidden_states` and `hidden_state`/`prompt`",
+                "Pass only one of `hidden_states`, `hidden_state`, or `prompt`.",
+            ));
+        }
+        let rows = hss_val.as_array().ok_or_else(|| {
+            OpError::new(
+                "`hidden_states` must be a non-empty 2D float array",
+                "Pass a T x d_in matrix of LLM residual-stream vectors in `hidden_states`.",
+            )
+        })?;
+        if rows.is_empty() {
+            return Err(OpError::new(
+                "`hidden_states` must not be empty",
+                "Provide at least one hidden-state token vector in `hidden_states`.",
+            ));
+        }
+        let mut seq_vecs = Vec::with_capacity(rows.len());
+        for (t, row_val) in rows.iter().enumerate() {
+            let arr = row_val.as_array().ok_or_else(|| {
+                OpError::new(
+                    format!("`hidden_states[{t}]` must be a float array"),
+                    "Each entry in `hidden_states` must be a finite numeric vector.",
+                )
+            })?;
+            let mut vec = Vec::with_capacity(arr.len());
+            for (i, item) in arr.iter().enumerate() {
+                let f = item.as_f64().ok_or_else(|| {
+                    OpError::new(
+                        format!("`hidden_states[{t}][{i}]` must be numeric"),
+                        "Pass finite floating-point numbers in `hidden_states`.",
+                    )
+                })? as f32;
+                if !f.is_finite() {
+                    return Err(OpError::new(
+                        format!("`hidden_states[{t}][{i}]` is non-finite"),
+                        "Pass finite floating-point numbers in `hidden_states`.",
+                    ));
+                }
+                vec.push(f);
+            }
+            seq_vecs.push(vec);
+        }
+        return Ok(Some(seq_vecs));
+    }
+    Ok(None)
+}
+
+fn default_sig_layout(
+    predicted_sig_id: usize,
+) -> (Vec<ValType>, ValType, Vec<ValType>, Option<u32>) {
+    match predicted_sig_id {
+        1 => (
+            vec![ValType::I64, ValType::I64],
+            ValType::I64,
+            Vec::new(),
+            None,
+        ),
+        2 => (
+            vec![ValType::F32, ValType::F32],
+            ValType::F32,
+            Vec::new(),
+            None,
+        ),
+        3 => (
+            vec![ValType::I32, ValType::I32],
+            ValType::I32,
+            Vec::new(),
+            Some(1),
+        ),
+        4 => (vec![ValType::I32], ValType::I32, vec![ValType::I32], None),
+        _ => (
+            vec![ValType::I32, ValType::I32],
+            ValType::I32,
+            Vec::new(),
+            None,
+        ),
     }
 }
 

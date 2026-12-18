@@ -356,29 +356,45 @@ fn scalar_to_display(scalar: &WasmScalar) -> String {
     }
 }
 
+type ExecuteCaseOutput = (WasmScalar, Option<u64>, Option<String>, Vec<u8>);
+
 fn execute_case(
     compiled: &CompiledModule,
     export: &str,
     spec: &RunCaseSpec,
     init_mem: Option<&[u8]>,
+    read_mem_len: usize,
     limits: Limits,
     reg_opt: Option<&HostRegistry>,
-) -> Result<(WasmScalar, Option<u64>, Option<String>), OpError> {
-    if let Some(mem_in) = init_mem {
+) -> Result<ExecuteCaseOutput, OpError> {
+    if init_mem.is_some() || compiled.has_memory() {
+        let mem_in = init_mem.unwrap_or(&[]);
         let sargs: Vec<WasmScalar> = match spec.typed_args {
             Some(ref v) => v.clone(),
             None => spec.arg_vals.iter().copied().map(WasmScalar::I32).collect(),
         };
-        let (val, mem_out) = compiled
-            .invoke_scalar_with_memory(export, &sargs, mem_in, limits, reg_opt)
+        let (val, used, mem_out) = compiled
+            .invoke_scalar_with_memory_readback(
+                export,
+                &sargs,
+                mem_in,
+                read_mem_len,
+                limits,
+                reg_opt,
+            )
             .map_err(|e| {
                 OpError::new(
                     format!("Wasm memory execution failed: {e:#}"),
                     "Check memory bounds, `export` name, or increase `fuel`.",
                 )
             })?;
-        let out_len = mem_in.len().max(64).min(mem_out.len());
-        Ok((val, None, Some(encode_hex_bytes(&mem_out[..out_len]))))
+        let out_len = mem_in.len().max(read_mem_len).min(mem_out.len());
+        Ok((
+            val,
+            Some(used),
+            Some(encode_hex_bytes(&mem_out[..out_len])),
+            mem_out,
+        ))
     } else if let Some(ref sargs) = spec.typed_args {
         let val = if let Some(reg) = reg_opt {
             compiled.invoke_scalar_return_with_host(export, sargs, limits, reg)
@@ -391,7 +407,7 @@ fn execute_case(
                 "Check `typed_args` types matching function signature.",
             )
         })?;
-        Ok((val, None, None))
+        Ok((val, None, None, Vec::new()))
     } else {
         let (val, used) = compiled
             .invoke_i32_return_with_fuel_used(export, &spec.arg_vals, limits, reg_opt)
@@ -401,7 +417,7 @@ fn execute_case(
                     "Check `export` name, `args` arity, or increase `fuel`.",
                 )
             })?;
-        Ok((WasmScalar::I32(val), Some(used), None))
+        Ok((WasmScalar::I32(val), Some(used), None, Vec::new()))
     }
 }
 
@@ -499,6 +515,17 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
         Some(h) => Some(decode_hex_bytes(h)?),
         None => None,
     };
+    let expect_mem = match args.get("expect_memory_hex").and_then(Value::as_str) {
+        Some(h) => Some(decode_hex_bytes(h)?),
+        None => None,
+    };
+    let read_mem_len = args
+        .get("read_memory_len")
+        .and_then(Value::as_u64)
+        .map_or_else(
+            || expect_mem.as_ref().map_or(64, Vec::len).max(64),
+            |n| (n as usize).clamp(1, 65_536),
+        );
 
     let (parsed_module, wasm_bytes) = match (
         args.get("ir"),
@@ -656,18 +683,25 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
         let mut first_mem_hex = None;
 
         for (index, spec) in specs.iter().enumerate() {
-            let (got_scalar, fuel_used, memory_out_hex) = execute_case(
+            let (got_scalar, fuel_used, memory_out_hex, raw_mem_out) = execute_case(
                 &compiled,
                 export,
                 spec,
                 init_mem.as_deref(),
+                read_mem_len,
                 limits,
                 reg_opt.as_ref(),
             )?;
+            let mem_ok = expect_mem.as_ref().is_none_or(|exp| {
+                raw_mem_out.len() >= exp.len() && &raw_mem_out[..exp.len()] == exp.as_slice()
+            });
             let got_i32 = scalar_i32_value(&got_scalar);
             let scalar_json = scalar_to_json(&got_scalar);
-            let matched = spec.expect.and_then(|e| got_i32.map(|g| g == e));
-            if spec.expect.is_some() {
+            let matched = spec
+                .expect
+                .and_then(|e| got_i32.map(|g| g == e && mem_ok))
+                .or_else(|| expect_mem.as_ref().map(|_| mem_ok));
+            if spec.expect.is_some() || expect_mem.is_some() {
                 any_expect = true;
                 if matched != Some(true) {
                     all_matched = false;
@@ -726,11 +760,12 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
             "Supply `args`, `typed_args`, or `cases`.",
         )
     })?;
-    let (got_scalar, fuel_used, memory_out_hex) = execute_case(
+    let (got_scalar, fuel_used, memory_out_hex, raw_mem_out) = execute_case(
         &compiled,
         export,
         &spec,
         init_mem.as_deref(),
+        read_mem_len,
         limits,
         reg_opt.as_ref(),
     )?;
@@ -738,8 +773,28 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
     let got_i32 = scalar_i32_value(&got_scalar);
     let scalar_json = scalar_to_json(&got_scalar);
     let scalar_display = scalar_to_display(&got_scalar);
+    let mem_ok = expect_mem.as_ref().is_none_or(|exp| {
+        raw_mem_out.len() >= exp.len() && &raw_mem_out[..exp.len()] == exp.as_slice()
+    });
+    if let Some(ref exp_bytes) = expect_mem {
+        if !mem_ok {
+            return Err(OpError::new(
+                format!(
+                    "linear memory prefix mismatch: expected {} byte(s) ({}), got {}",
+                    exp_bytes.len(),
+                    encode_hex_bytes(exp_bytes),
+                    memory_out_hex.as_deref().unwrap_or("<none>")
+                ),
+                "Inspect linear memory offsets or increase `read_memory_len`.",
+            ));
+        }
+    }
 
-    let matched_expect = spec.expect.and_then(|e| got_i32.map(|g| g == e));
+    let matched_expect = match (spec.expect, expect_mem.as_ref()) {
+        (Some(e), _) => got_i32.map(|g| g == e && mem_ok),
+        (None, Some(_)) => Some(mem_ok),
+        (None, None) => None,
+    };
     if let Some(exp) = spec.expect {
         if matched_expect == Some(false) {
             return Err(OpError::new(

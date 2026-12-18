@@ -111,6 +111,10 @@ pub enum TypedToken {
     I32Store(u32),
     F32Load(u32),
     F32Store(u32),
+    I32Load8U(u32),
+    I32Store8(u32),
+    I64Load(u32),
+    I64Store(u32),
     Select,
     Drop,
     CallImport(u32),
@@ -179,6 +183,10 @@ impl TypedToken {
             Self::I32Store(off) => format!("i32_store_{off}"),
             Self::F32Load(off) => format!("f32_load_{off}"),
             Self::F32Store(off) => format!("f32_store_{off}"),
+            Self::I32Load8U(off) => format!("i32_load8_u_{off}"),
+            Self::I32Store8(off) => format!("i32_store8_{off}"),
+            Self::I64Load(off) => format!("i64_load_{off}"),
+            Self::I64Store(off) => format!("i64_store_{off}"),
             Self::Select => "select".into(),
             Self::Drop => "drop".into(),
             Self::CallImport(i) => format!("call_import_{i}"),
@@ -293,6 +301,10 @@ impl TypedStackMaskState {
             vocab.push(TypedToken::F32Load(4));
             vocab.push(TypedToken::F32Store(0));
             vocab.push(TypedToken::F32Store(4));
+            vocab.push(TypedToken::I32Load8U(0));
+            vocab.push(TypedToken::I32Store8(0));
+            vocab.push(TypedToken::I64Load(0));
+            vocab.push(TypedToken::I64Store(0));
         }
         for i in 0..cfg.imports.len() {
             vocab.push(TypedToken::CallImport(i as u32));
@@ -554,12 +566,12 @@ impl TypedStackMaskState {
                 pop_typed(&mut st, base, ValType::F32)?;
                 st.push(ValType::F32);
             }
-            TypedToken::I32Load(_) => {
+            TypedToken::I32Load(_) | TypedToken::I32Load8U(_) => {
                 self.cfg.memory_pages?;
                 pop_typed(&mut st, base, ValType::I32)?;
                 st.push(ValType::I32);
             }
-            TypedToken::I32Store(_) => {
+            TypedToken::I32Store(_) | TypedToken::I32Store8(_) => {
                 self.cfg.memory_pages?;
                 pop_typed(&mut st, base, ValType::I32)?;
                 pop_typed(&mut st, base, ValType::I32)?;
@@ -572,6 +584,16 @@ impl TypedStackMaskState {
             TypedToken::F32Store(_) => {
                 self.cfg.memory_pages?;
                 pop_typed(&mut st, base, ValType::F32)?;
+                pop_typed(&mut st, base, ValType::I32)?;
+            }
+            TypedToken::I64Load(_) => {
+                self.cfg.memory_pages?;
+                pop_typed(&mut st, base, ValType::I32)?;
+                st.push(ValType::I64);
+            }
+            TypedToken::I64Store(_) => {
+                self.cfg.memory_pages?;
+                pop_typed(&mut st, base, ValType::I64)?;
                 pop_typed(&mut st, base, ValType::I32)?;
             }
             TypedToken::Select => {
@@ -836,6 +858,10 @@ fn typed_token_to_instr(tok: &TypedToken) -> Result<Instr, TokenError> {
         TypedToken::I32Store(offset) => Instr::I32Store { offset: *offset },
         TypedToken::F32Load(offset) => Instr::F32Load { offset: *offset },
         TypedToken::F32Store(offset) => Instr::F32Store { offset: *offset },
+        TypedToken::I32Load8U(offset) => Instr::I32Load8U { offset: *offset },
+        TypedToken::I32Store8(offset) => Instr::I32Store8 { offset: *offset },
+        TypedToken::I64Load(offset) => Instr::I64Load { offset: *offset },
+        TypedToken::I64Store(offset) => Instr::I64Store { offset: *offset },
         TypedToken::Select => Instr::Select,
         TypedToken::Drop => Instr::Drop,
         TypedToken::CallImport(index) => Instr::CallImport { index: *index },
@@ -877,6 +903,10 @@ fn push_body_vocab_names(body: &[Instr], out: &mut Vec<String>) -> Option<()> {
             Instr::F32Store { offset } if matches!(*offset, 0 | 4) => {
                 format!("f32_store_{offset}")
             }
+            Instr::I32Load8U { offset: 0 } => "i32_load8_u_0".to_string(),
+            Instr::I32Store8 { offset: 0 } => "i32_store8_0".to_string(),
+            Instr::I64Load { offset: 0 } => "i64_load_0".to_string(),
+            Instr::I64Store { offset: 0 } => "i64_store_0".to_string(),
             Instr::Block { result, body } => {
                 let tag = match result {
                     None => "block_void",
@@ -1102,5 +1132,50 @@ mod tests {
         ])
         .expect("call_import roundtrip");
         assert_eq!(imp_names, vec!["local_get_0", "call_import_1", "return"]);
+    }
+
+    #[test]
+    fn byte_slice_and_i64_memory_tokens_roundtrip_and_validate() {
+        let cfg = TypedValConfig {
+            params: vec![ValType::I32, ValType::I64],
+            result: ValType::I32,
+            locals: vec![],
+            memory_pages: Some(1),
+            imports: vec![],
+            helpers: vec![],
+            max_tokens: 16,
+            max_control_depth: 1,
+        };
+        let st = TypedStackMaskState::new(cfg.clone()).unwrap();
+        let names: Vec<String> = st.vocab().iter().map(TypedToken::name).collect();
+        let idx = |name: &str| names.iter().position(|n| n == name).unwrap();
+        let seq = [
+            idx("local_get_0"),
+            idx("local_get_1"),
+            idx("i64_store_0"),
+            idx("local_get_0"),
+            idx("i32_const_1"),
+            idx("i32_store8_0"),
+            idx("local_get_0"),
+            idx("i32_load8_u_0"),
+            idx("return"),
+        ];
+        let m = decode_typed_tokens(cfg, &seq, "run").expect("byte/i64 memory decode");
+        validate_module(&m).expect("byte/i64 memory validates");
+        let rt = ir_body_to_typed_token_names(&m.func.body).expect("roundtrip names");
+        assert_eq!(
+            rt,
+            vec![
+                "local_get_0",
+                "local_get_1",
+                "i64_store_0",
+                "local_get_0",
+                "i32_const_1",
+                "i32_store8_0",
+                "local_get_0",
+                "i32_load8_u_0",
+                "return",
+            ]
+        );
     }
 }

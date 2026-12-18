@@ -262,6 +262,7 @@ pub(super) struct TypedSynthCase {
     pub(super) args: Vec<TypedScalar>,
     pub(super) expect: TypedScalar,
     pub(super) init_mem: Vec<u8>,
+    pub(super) expect_mem: Option<Vec<u8>>,
 }
 
 pub(super) fn parse_opt_init_z(v: Option<&Value>) -> Result<Option<Vec<f32>>, OpError> {

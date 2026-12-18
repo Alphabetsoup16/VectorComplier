@@ -1,11 +1,12 @@
-# Roadmap to `v3.0.0`
+# Roadmap to `v4.0.0`
 
 VectorCompiler's mission is **true in-latent compilation**: letting models hypothesize, execute, debug, and link verified WebAssembly binaries inside continuous residual space with **0 code tokens emitted** unless a human explicitly requests decompilation.
 
 ```mermaid
 flowchart LR
-  P1["Phase 1: v2.4.0 (Done)<br/>Binary Latent Transport +<br/>Modular synth Engine"] --> P2["Phase 2: v2.5.0 (Done)<br/>True Multi-Turn In-Latent Loop +<br/>Order Contrast Ablation"]
-  P2 --> P3["Phase 3: v3.0.0 (Done)<br/>Multi-Function IR Calls +<br/>1.5B Gate + Unified Typed Stack"]
+  P1["Phase 1: v2.4.0 (Done)<br/>Binary Latent Transport"] --> P2["Phase 2: v2.5.0 (Done)<br/>Multi-Turn In-Latent Loop"]
+  P2 --> P3["Phase 3: v3.0.0 (Done)<br/>Multi-Function IR & Unified Stack"]
+  P3 --> P4["Phase 4: v4.0.0 (Done)<br/>Direct Cross-Attn + Slices + WIT"]
 ```
 
 ---
@@ -41,4 +42,18 @@ flowchart LR
 2. **Stronger Open-Weight Speaker (`Qwen2.5-Coder-1.5B-Instruct-4bit`, `d_in = 1536`, layers `10..14`):**
    - Dynamically generalized `mlx/train_latent_channel.py` and `mlx/train_in_latent_feedback.py` across speaker dims/depths. `1.5B` Ablation B scored `15 / 40` ZS (`8 / 20` order, `8 / 10` disambig, `76.72 ms`) vs raw `1.5B` Python (`24 / 40`); the strict non-regression gate cleanly retained promoted `0.5B` checkpoints (`20 / 40` ZS, `23 / 40` pure-neural Turn-2) and recorded honest results in [`latent_channel_v300_15b_ablation.json`](../benchmarks/results/latent_channel_v300_15b_ablation.json).
 3. **Full Typed Unification & Legacy Retirement:**
-   - Migrated `vc-link` (`embed`, `resolver`, `mine`, `compose`) onto `TypedSpecEncoder` + `TypedLatentDecoder`, routed all plain `io`/`cases` calls through `op_synth_typed`, deleted `crates/vc-manifold/src/ops/synth/i32_legacy.rs`, retired `i32`-only checkpoints (`decoder_v6_caft`, `spec_encoder_caft_v2`, `llm_contextual_adapter_v1`) (`9` active `.safetensors` checkpoints, `22.27 MB`), and released synchronized `v3.0.0`.
+   - Migrated `vc-link` (`embed`, `resolver`, `mine`, `compose`) onto `TypedSpecEncoder` + `TypedLatentDecoder`, routed all plain `io`/`cases` calls through `op_synth_typed`, deleted `crates/vc-manifold/src/ops/synth/i32_legacy.rs`, retired `i32`-only checkpoints (`decoder_v6_caft`, `spec_encoder_caft_v2`, `llm_contextual_adapter_v1`), and released `v3.0.0`.
+
+---
+
+## Phase 4 (`v4.0.0`) — Breaking the Latent Bottleneck + Memory Slices & Component WIT ✅
+
+**Goal:** Replace the `256`-d bottleneck on larger speakers with direct sequence cross-attention, expand linear-memory/Component-Model expressivity, and overhaul documentation & visuals.
+
+1. **Direct Cross-Attention Decoder (`DirectLatentWasmDecoder`, `models/direct_latent_decoder_v1.safetensors`):**
+   - Implemented pure-Rust [`DirectLatentWasmDecoder`](../crates/vc-bridge/src/direct_decoder.rs) (`6L · 8H · d=320 · d_ff=1024 · 97` tokens, `< 1e-3` MLX-CPU / Rust parity) cross-attending directly over variable-length `Qwen2.5-Coder-1.5B-Instruct-4bit` `H_14` sequences (`T × 1536`).
+   - Stage 1 frozen `H_14` won the promotion gate without requiring LoRA (`val_tok=0.9206`, `val_sig=1.0000`), leaping from `v3.0.0`'s `15 / 40` ZS / `8 / 20` Order to **`29 / 40` (`72.5%`, `56.92 ms` median, `10 / 10` disambiguation, `fast`)** zero-shot (**beating raw `1.5B` Python text `24 / 40`**) and **`14 / 20` (`70.0%`)** `OrderSensitivity` (`thorough`) — [`direct_latent_decoder_v1_results.json`](../benchmarks/results/direct_latent_decoder_v1_results.json).
+2. **Byte/`i64` Slices, Memory Readback & Component Model WIT (`TYPED_VOCAB_SIZE = 97`):**
+   - Added `i32_load8_u_0`, `i32_store8_0`, `i64_load_0`, `i64_store_0`, fail-closed `expect_memory_hex` / `read_memory_len` readback, `encode_slice_memory`, Component Model `record`/`list<T>`/`string` WIT parsing + `manifold_link action=emit_wit`, achieving **`16 / 16` (`100.0%`)** on [`SliceBench_v1`](../benchmarks/slice_bench_v1/suite.json).
+3. **Documentation & Visual Overhaul:**
+   - Redesigned `docs/assets/*.svg` (`hero-banner`, `architecture-pipeline`, `benchmark-results`, `latent-vs-text`), rewrote `README.md`, and shipped `v4.0.0` (`10` active hybrid-F16 checkpoints, `42.40 MB` total).

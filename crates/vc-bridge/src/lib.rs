@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 mod decoder;
+pub mod direct_decoder;
 pub mod encoder;
 pub mod intact;
 pub mod latent_adapter;
@@ -18,6 +19,7 @@ pub mod typed_decoder;
 pub mod typed_encoder;
 
 pub use decoder::{GoldenLatentDecoder, LatentDecoder, StubLatentDecoder, EMBEDDING_DIM};
+pub use direct_decoder::{DirectDecoderConfig, DirectLatentWasmDecoder, DIRECT_DECODER_ARCH};
 pub use encoder::{SafetensorsSpecEncoder, SpecEncodingWithParts};
 pub use intact::{IntactJumpOperator, IntactJumpPrediction, INTACT_ARCH};
 pub use latent_adapter::{

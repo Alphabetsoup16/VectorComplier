@@ -7,9 +7,9 @@ use serde_json::{json, Value};
 use vc_ir::decompile::decompile_module;
 use vc_ir::{apply_cas_patch, IrPatch, ValType};
 use vc_link::{
-    compose_verified_dag, index_builtin_packs, index_wasm_library, index_wit_file,
-    mine_verified_library, search_behavioral, search_complementary_semantic, search_semantic,
-    DagComposeSpec, LatentSymbolTable, SideEffectClass,
+    compose_verified_dag, emit_wit_for_module, index_builtin_packs, index_wasm_library,
+    index_wit_file, mine_verified_library, search_behavioral, search_complementary_semantic,
+    search_semantic, DagComposeSpec, LatentSymbolTable, SideEffectClass,
 };
 use vc_lower_wasm::{lift_wasm_function, lower_module};
 use vc_refine::{superoptimize_module, EGraphConfig};
@@ -18,7 +18,8 @@ use vc_verify::{sha256_hex, CompileLimits, CompiledModule, Limits, WasmPolicy};
 
 use super::common::{
     ir_err, load_link_context_cached, load_single_module, parse_inline_io, parse_module_path,
-    parse_opt_lang, parse_solver, read_bounded_bytes, write_verification_receipt,
+    parse_module_value, parse_opt_lang, parse_solver, read_bounded_bytes,
+    write_verification_receipt,
 };
 use super::{ManifoldEngine, OpError, OpOutcome};
 
@@ -449,9 +450,78 @@ impl ManifoldEngine {
                     }),
                 })
             }
+            "emit_wit" => {
+                let module = match (
+                    args.get("ir"),
+                    args.get("ir_path").and_then(Value::as_str),
+                ) {
+                    (Some(v), _) => parse_module_value(v)?,
+                    (None, Some(p)) => parse_module_path(p)?,
+                    (None, None) => {
+                        return Err(OpError::new(
+                            "`action=emit_wit` requires `ir` or `ir_path`",
+                            "Provide a Program IR v2 JSON object or file path.",
+                        ));
+                    }
+                };
+                let package = args
+                    .get("package")
+                    .and_then(Value::as_str)
+                    .unwrap_or("vectorcompiler:kernel@0.4.0");
+                let interface = args
+                    .get("interface")
+                    .and_then(Value::as_str)
+                    .unwrap_or("exports");
+                let mut owned_slices: Vec<(usize, String)> = Vec::new();
+                if let Some(arr) = args.get("slice_params").and_then(Value::as_array) {
+                    for item in arr {
+                        let idx = item
+                            .get("index")
+                            .and_then(Value::as_u64)
+                            .and_then(|n| usize::try_from(n).ok())
+                            .ok_or_else(|| {
+                                OpError::new(
+                                    "`slice_params[].index` must be a non-negative integer",
+                                    "Pass `[{\"index\": 0, \"wit_type\": \"list<u8>\"}]`.",
+                                )
+                            })?;
+                        let wit_ty = item
+                            .get("wit_type")
+                            .and_then(Value::as_str)
+                            .ok_or_else(|| {
+                                OpError::new(
+                                    "`slice_params[].wit_type` must be a string",
+                                    "Use `list<u8>`, `list<s32>`, or `string`.",
+                                )
+                            })?;
+                        owned_slices.push((idx, wit_ty.to_string()));
+                    }
+                }
+                let slice_refs: Vec<(usize, &str)> =
+                    owned_slices.iter().map(|(i, s)| (*i, s.as_str())).collect();
+                let wit = emit_wit_for_module(
+                    &module,
+                    package,
+                    interface,
+                    (!slice_refs.is_empty()).then_some(slice_refs.as_slice()),
+                );
+                Ok(OpOutcome {
+                    summary: wit.clone(),
+                    structured: json!({
+                        "ok": true,
+                        "action": "emit_wit",
+                        "wit": wit,
+                        "total_symbols": Value::Null,
+                        "out_path": Value::Null,
+                        "matches": Value::Null,
+                        "symbols": Value::Null,
+                        "mined": Value::Null,
+                    }),
+                })
+            }
             other => Err(OpError::new(
                 format!("unknown link action `{other}`"),
-                "Use `action`: `list_builtin`, `search`, `index`, `mine`, or `compose`.",
+                "Use `action`: `list_builtin`, `search`, `index`, `mine`, `compose`, or `emit_wit`.",
             )),
         }
     }

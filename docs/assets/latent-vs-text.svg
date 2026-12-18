@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 400" width="1200" height="400" role="img" aria-label="Text Code Generation vs Direct Latent WebAssembly Compilation">
+  <rect width="1200" height="400" rx="16" fill="#0B1120"/>
+  <rect x="1" y="1" width="1198" height="398" rx="15" fill="none" stroke="#1E293B" stroke-width="2"/>
+
+  <text x="40" y="44" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="22" font-weight="700" fill="#F8FAFC">Why Stay in Latent Space? Text Codegen vs. VectorCompiler</text>
+  <text x="40" y="68" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" fill="#94A3B8">LLMs only generate human source tokens as an expensive serialization step — VectorCompiler compiles hidden states directly to verified Wasm.</text>
+
+  <!-- Left card: Conventional Text Codegen -->
+  <rect x="36" y="92" width="548" height="276" rx="14" fill="#0F172A" stroke="#475569" stroke-width="1.5"/>
+  <rect x="54" y="108" width="268" height="26" rx="6" fill="#EF4444" fill-opacity="0.14"/>
+  <text x="66" y="125" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" font-weight="700" fill="#FCA5A5">CONVENTIONAL TEXT CODEGEN</text>
+
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12.5">
+    <rect x="54" y="148" width="512" height="36" rx="8" fill="#111C33" stroke="#334155"/>
+    <text x="70" y="171" fill="#CBD5E1">1. Compute LLM residual stream H_t</text>
+
+    <rect x="54" y="196" width="512" height="36" rx="8" fill="#111C33" stroke="#7F1D1D"/>
+    <text x="70" y="219" fill="#FCA5A5">2. Project to 151k BPE vocab &#215; N sequential tokens</text>
+
+    <rect x="54" y="244" width="512" height="36" rx="8" fill="#111C33" stroke="#7F1D1D"/>
+    <text x="70" y="267" fill="#FCA5A5">3. Parse / typecheck English/Python/Rust &#8594; syntax risk</text>
+
+    <rect x="54" y="292" width="512" height="36" rx="8" fill="#111C33" stroke="#334155"/>
+    <text x="70" y="315" fill="#94A3B8">4. Compile + ad-hoc test (no formal Z3 / DSSE receipt)</text>
+  </g>
+  <text x="54" y="352" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" fill="#F87171">High latency &#183; fragile grammar &#183; wasted human-token roundtrip</text>
+
+  <!-- Right card: VectorCompiler Direct Latent Pipeline -->
+  <rect x="616" y="92" width="548" height="276" rx="14" fill="#0F172A" stroke="#34D399" stroke-opacity="0.55" stroke-width="1.5"/>
+  <rect x="634" y="108" width="296" height="26" rx="6" fill="#10B981" fill-opacity="0.16"/>
+  <text x="646" y="125" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" font-weight="700" fill="#34D399">VECTORCOMPILER LATENT PIPELINE</text>
+
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12.5">
+    <rect x="634" y="148" width="512" height="36" rx="8" fill="#111C33" stroke="#334155"/>
+    <text x="650" y="171" fill="#A5B4FC">1. Tap mid-layer residual stream H_14 [T &#215; 1536]</text>
+
+    <rect x="634" y="196" width="512" height="36" rx="8" fill="#111C33" stroke="#0284C7"/>
+    <text x="650" y="219" fill="#38BDF8">2. Cross-attend directly into 97 typed Wasm tokens</text>
+
+    <rect x="634" y="244" width="512" height="36" rx="8" fill="#111C33" stroke="#059669"/>
+    <text x="650" y="267" fill="#6EE7B7">3. StackMaskState enforces 100% valid control + types</text>
+
+    <rect x="634" y="292" width="512" height="36" rx="8" fill="#111C33" stroke="#D97706"/>
+    <text x="650" y="315" fill="#FDE68A">4. Z3 + Wasmtime + DSSEv1 (decompile lazily if asked)</text>
+  </g>
+  <text x="634" y="352" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" fill="#34D399">0 code tokens emitted &#183; 100% valid Wasm &#183; mathematically certified</text>
+</svg>

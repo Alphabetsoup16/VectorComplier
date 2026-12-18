@@ -1,10 +1,35 @@
-//! Lightweight pure-Rust WIT (WebAssembly Interface Types) declaration parser.
+//! Pure-Rust Wasm Component Model WIT (WebAssembly Interface Types) parser and emitter.
 //!
-//! Extracts typed `func(...) -> ...` signatures, enclosing `interface <name>` namespaces,
-//! and adjacent `///` doc comments into `LatentSymbol` skeletons without external dependencies.
+//! Supports scalar primitives (`s32`/`u32`/`bool`/`char`/`s64`/`u64`/`f32`/`f64`),
+//! Canonical ABI linear-memory slices (`list<T>`, `string` -> `(ptr: i32, len: i32)`),
+//! and flat `record` declarations lowered to scalar Program IR v2 parameters.
+
+use std::collections::HashMap;
+use std::fmt::Write;
 
 use anyhow::{bail, Result};
-use vc_ir::{FuncSig, ValType};
+use vc_ir::{FuncSig, Module, ValType};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WitType {
+    Scalar(ValType),
+    List(ValType),
+    String,
+    Record(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WitParam {
+    pub name: String,
+    pub wit_type: WitType,
+    pub core_params: Vec<ValType>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WitRecordDecl {
+    pub name: String,
+    pub fields: Vec<(String, ValType)>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WitFuncDecl {
@@ -12,19 +37,44 @@ pub struct WitFuncDecl {
     pub name: String,
     pub sig: FuncSig,
     pub doc: String,
+    pub wit_params: Vec<WitParam>,
+    pub needs_memory: bool,
 }
 
-fn map_wit_type(raw: &str) -> Result<ValType> {
+fn map_wit_scalar(raw: &str) -> Result<ValType> {
     match raw.trim() {
-        "s32" | "u32" | "i32" | "bool" | "char" => Ok(ValType::I32),
+        "s8" | "u8" | "s16" | "u16" | "s32" | "u32" | "i32" | "bool" | "char" => Ok(ValType::I32),
         "s64" | "u64" | "i64" => Ok(ValType::I64),
         "f32" | "float32" => Ok(ValType::F32),
         "f64" | "float64" => Ok(ValType::F64),
-        other => bail!("unsupported non-scalar WIT type `{other}`"),
+        other => bail!("unsupported WIT scalar type `{other}`"),
     }
 }
 
-fn parse_func_sig_tail(after_colon: &str) -> Result<FuncSig> {
+fn map_wit_type(
+    raw: &str,
+    records: &HashMap<String, WitRecordDecl>,
+) -> Result<(WitType, Vec<ValType>, bool)> {
+    let t = raw.trim();
+    if t == "string" {
+        return Ok((WitType::String, vec![ValType::I32, ValType::I32], true));
+    }
+    if let Some(inner) = t.strip_prefix("list<").and_then(|s| s.strip_suffix('>')) {
+        let elem = map_wit_scalar(inner)?;
+        return Ok((WitType::List(elem), vec![ValType::I32, ValType::I32], true));
+    }
+    if let Some(rec) = records.get(t) {
+        let flat: Vec<ValType> = rec.fields.iter().map(|(_, vt)| *vt).collect();
+        return Ok((WitType::Record(rec.name.clone()), flat, false));
+    }
+    let vt = map_wit_scalar(t)?;
+    Ok((WitType::Scalar(vt), vec![vt], false))
+}
+
+fn parse_func_sig_tail(
+    after_colon: &str,
+    records: &HashMap<String, WitRecordDecl>,
+) -> Result<(FuncSig, Vec<WitParam>, bool)> {
     let rest = after_colon.trim();
     let after_func = rest
         .strip_prefix("func")
@@ -38,13 +88,24 @@ fn parse_func_sig_tail(after_colon: &str) -> Result<FuncSig> {
         .ok_or_else(|| anyhow::anyhow!("missing `)` in WIT func signature"))?;
     let params_str = after_func[open + 1..close].trim();
     let mut params = Vec::new();
+    let mut wit_params = Vec::new();
+    let mut needs_memory = false;
     if !params_str.is_empty() {
         for part in params_str.split(',') {
             let p = part.trim();
-            let (_pname, pty) = p
+            let (pname, pty) = p
                 .split_once(':')
                 .ok_or_else(|| anyhow::anyhow!("invalid WIT parameter `{p}`"))?;
-            params.push(map_wit_type(pty)?);
+            let (wit_type, core_params, p_mem) = map_wit_type(pty, records)?;
+            if p_mem {
+                needs_memory = true;
+            }
+            params.extend(core_params.iter().copied());
+            wit_params.push(WitParam {
+                name: pname.trim().to_string(),
+                wit_type,
+                core_params,
+            });
         }
     }
 
@@ -54,18 +115,22 @@ fn parse_func_sig_tail(after_colon: &str) -> Result<FuncSig> {
         if ty_str.starts_with('(') {
             bail!("tuple return types are unsupported in Program IR v2");
         }
-        vec![map_wit_type(ty_str)?]
+        vec![map_wit_scalar(ty_str)?]
     } else {
         bail!("WIT function must return a single scalar value");
     };
 
-    Ok(FuncSig { params, results })
+    Ok((FuncSig { params, results }, wit_params, needs_memory))
 }
 
-/// Parse scalar `interface` function signatures from a `.wit` source string.
+/// Parse Component Model `interface` declarations (`record`, `list<T>`, `string`, scalars) from `.wit`.
+type ActiveRecord = (String, Vec<(String, ValType)>, usize);
+
 pub fn parse_wit_str(src: &str, default_namespace: &str) -> Vec<WitFuncDecl> {
     let mut out = Vec::new();
+    let mut records: HashMap<String, WitRecordDecl> = HashMap::new();
     let mut current_iface: Option<String> = None;
+    let mut active_record: Option<ActiveRecord> = None;
     let mut brace_depth = 0usize;
     let mut iface_depth = 0usize;
     let mut doc_lines: Vec<String> = Vec::new();
@@ -84,7 +149,58 @@ pub fn parse_wit_str(src: &str, default_namespace: &str) -> Vec<WitFuncDecl> {
             continue;
         }
 
-        if let Some(rest) = line.strip_prefix("interface ") {
+        if let Some((ref rec_name, ref mut fields, rec_depth)) = active_record {
+            if line.contains('}')
+                && brace_depth.saturating_sub(line.matches('}').count()) < rec_depth
+            {
+                let completed = fields.clone();
+                let name = rec_name.clone();
+                records.insert(
+                    name.clone(),
+                    WitRecordDecl {
+                        name,
+                        fields: completed,
+                    },
+                );
+                active_record = None;
+            } else {
+                for seg in line.trim_end_matches(',').split(',') {
+                    let s = seg.trim();
+                    if let Some((fname, fty)) = s.split_once(':') {
+                        if let Ok(vt) = map_wit_scalar(fty) {
+                            fields.push((fname.trim().to_string(), vt));
+                        }
+                    }
+                }
+            }
+        } else if let Some(rest) = line.strip_prefix("record ") {
+            let name = rest
+                .split(['{', ' '])
+                .next()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("rec")
+                .to_string();
+            let rec_depth = brace_depth + line.matches('{').count();
+            let mut fields = Vec::new();
+            if let Some(after_brace) = line.split_once('{').map(|(_, b)| b) {
+                let inner = after_brace.split('}').next().unwrap_or(after_brace);
+                for seg in inner.split(',') {
+                    let s = seg.trim();
+                    if let Some((fname, fty)) = s.split_once(':') {
+                        if let Ok(vt) = map_wit_scalar(fty) {
+                            fields.push((fname.trim().to_string(), vt));
+                        }
+                    }
+                }
+            }
+            if line.contains('}') {
+                records.insert(name.clone(), WitRecordDecl { name, fields });
+            } else {
+                active_record = Some((name, fields, rec_depth));
+            }
+            doc_lines.clear();
+        } else if let Some(rest) = line.strip_prefix("interface ") {
             let name = rest
                 .split(['{', ' '])
                 .next()
@@ -101,7 +217,9 @@ pub fn parse_wit_str(src: &str, default_namespace: &str) -> Vec<WitFuncDecl> {
             if let Some((fn_name_raw, sig_raw)) = line.split_once(':') {
                 let fn_name = fn_name_raw.trim();
                 if !fn_name.is_empty() {
-                    if let Ok(sig) = parse_func_sig_tail(sig_raw) {
+                    if let Ok((sig, wit_params, needs_memory)) =
+                        parse_func_sig_tail(sig_raw, &records)
+                    {
                         let module = current_iface
                             .clone()
                             .unwrap_or_else(|| default_namespace.to_string());
@@ -115,6 +233,8 @@ pub fn parse_wit_str(src: &str, default_namespace: &str) -> Vec<WitFuncDecl> {
                             name: fn_name.to_string(),
                             sig,
                             doc,
+                            wit_params,
+                            needs_memory,
                         });
                     }
                 }
@@ -136,4 +256,136 @@ pub fn parse_wit_str(src: &str, default_namespace: &str) -> Vec<WitFuncDecl> {
     }
 
     out
+}
+
+fn val_type_to_wit(vt: ValType) -> &'static str {
+    match vt {
+        ValType::I32 => "s32",
+        ValType::I64 => "s64",
+        ValType::F32 => "f32",
+        ValType::F64 => "f64",
+    }
+}
+
+/// Emit a Component Model `.wit` interface for a validated [`Module`].
+///
+/// `slice_params` optionally annotates `(core_param_start_index, wit_type_str)` pairs
+/// (for example `(0, "list<u8>")`) that coalesce `(ptr: i32, len: i32)` arguments into
+/// Canonical ABI `list<T>` or `string` parameters.
+pub fn emit_wit_for_module(
+    module: &Module,
+    package: &str,
+    interface: &str,
+    slice_params: Option<&[(usize, &str)]>,
+) -> String {
+    let mut wit = String::new();
+    let _ = writeln!(wit, "package {package};");
+    let _ = writeln!(wit);
+    let _ = writeln!(wit, "interface {interface} {{");
+
+    let params = &module.func.sig.params;
+    let slice_map: HashMap<usize, &str> = slice_params
+        .map(|s| s.iter().copied().collect())
+        .unwrap_or_default();
+
+    let mut rendered_params = Vec::new();
+    let mut idx = 0usize;
+    let mut slice_idx = 0usize;
+    while idx < params.len() {
+        if let Some(&wit_ty) = slice_map.get(&idx) {
+            if idx + 1 < params.len()
+                && params[idx] == ValType::I32
+                && params[idx + 1] == ValType::I32
+            {
+                rendered_params.push(format!("buf{slice_idx}: {wit_ty}"));
+                slice_idx += 1;
+                idx += 2;
+                continue;
+            }
+        }
+        rendered_params.push(format!("a{idx}: {}", val_type_to_wit(params[idx])));
+        idx += 1;
+    }
+
+    let ret_str = module
+        .func
+        .sig
+        .results
+        .first()
+        .copied()
+        .map_or("s32", val_type_to_wit);
+    let export = if module.export_name.is_empty() {
+        "run"
+    } else {
+        module.export_name.as_str()
+    };
+    let _ = writeln!(
+        wit,
+        "    {export}: func({}) -> {ret_str};",
+        rendered_params.join(", ")
+    );
+    let _ = writeln!(wit, "}}");
+    wit
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vc_ir::{Func, Instr, PROGRAM_IR_VERSION};
+
+    #[test]
+    fn parses_component_model_records_lists_strings_and_emits_wit() {
+        let src = r"
+package demo:slice@0.2.0;
+
+interface codec {
+    record span {
+        offset: u32,
+        scale: f32,
+    }
+
+    /// Hash a byte slice under seed
+    fnv-hash: func(data: list<u8>, seed: s32) -> s32;
+    str-len: func(text: string) -> u32;
+    apply-span: func(s: span) -> f32;
+}
+";
+        let decls = parse_wit_str(src, "demo");
+        assert_eq!(decls.len(), 3);
+        assert_eq!(decls[0].name, "fnv-hash");
+        assert!(decls[0].needs_memory);
+        assert_eq!(
+            decls[0].sig.params,
+            vec![ValType::I32, ValType::I32, ValType::I32]
+        );
+        assert_eq!(decls[0].wit_params[0].wit_type, WitType::List(ValType::I32));
+        assert_eq!(decls[1].name, "str-len");
+        assert!(decls[1].needs_memory);
+        assert_eq!(decls[1].sig.params, vec![ValType::I32, ValType::I32]);
+        assert_eq!(decls[2].name, "apply-span");
+        assert!(!decls[2].needs_memory);
+        assert_eq!(decls[2].sig.params, vec![ValType::I32, ValType::F32]);
+
+        let m = Module {
+            program_ir_version: PROGRAM_IR_VERSION,
+            export_name: "sum_bytes".into(),
+            imports: vec![],
+            memory_pages: Some(1),
+            helpers: vec![],
+            func: Func {
+                sig: FuncSig {
+                    params: vec![ValType::I32, ValType::I32, ValType::I32],
+                    results: vec![ValType::I32],
+                },
+                locals: vec![],
+                body: vec![Instr::LocalGet { index: 2 }, Instr::Return],
+            },
+        };
+        let wit = emit_wit_for_module(&m, "vc:pkg@0.4.0", "slice-ops", Some(&[(0, "list<u8>")]));
+        assert!(wit.contains("package vc:pkg@0.4.0;"));
+        assert!(wit.contains("sum_bytes: func(buf0: list<u8>, a2: s32) -> s32;"));
+        let reparsed = parse_wit_str(&wit, "vc");
+        assert_eq!(reparsed.len(), 1);
+        assert_eq!(reparsed[0].sig, m.func.sig);
+    }
 }

@@ -34,7 +34,7 @@ use super::super::common::{
     parse_opt_lang, parse_solver, write_verification_receipt,
 };
 use super::super::{ManifoldEngine, OpError, OpOutcome};
-use super::latent::encode_candidate_behavior;
+use super::latent::{encode_candidate_behavior, extract_hidden_states_sequence};
 use super::{
     budget_exhausted_now, build_meter_json, concrete_to_typed_scalar, parse_budget_ms,
     parse_opt_init_z, parse_val_type_str, parse_val_types_opt, resolve_effort_params,
@@ -199,7 +199,17 @@ impl ManifoldEngine {
         };
         let host_reg = link_ctx.as_ref().map(|(_, r)| r);
 
-        let nl_prior = self.resolve_latent_prior_with_raw(args, raw_hidden_states)?;
+        let direct_prior = match extract_hidden_states_sequence(args, raw_hidden_states)? {
+            Some(seq_vecs) => self
+                .resolve_direct_decoder_for_seq(args, &seq_vecs)?
+                .map(|dec| (dec, seq_vecs)),
+            None => None,
+        };
+        let nl_prior = if direct_prior.is_none() {
+            self.resolve_latent_prior_with_raw(args, raw_hidden_states)?
+        } else {
+            None
+        };
         let z_prior = nl_prior
             .as_ref()
             .map(|(nlp, _)| nlp.z_whole.clone())
@@ -413,6 +423,64 @@ impl ManifoldEngine {
                                 best_module = Some(linked.module);
                                 link_strategy = linked.strategy;
                                 phase_stop = "latent_link";
+                            }
+                        }
+                    }
+                }
+            }
+
+            if best_score.0 < 1.0 && round == 1 {
+                if let Some((ref direct_handle, ref seq_vecs)) = direct_prior {
+                    let direct_dec = direct_handle.as_decoder();
+                    let mut direct_cfg = typed_cfg.clone();
+                    direct_cfg.max_tokens = direct_dec.config().max_seq_len;
+                    if let Ok((cands, _)) = direct_dec.decode_candidates(
+                        seq_vecs,
+                        Some(sig_id),
+                        direct_cfg,
+                        &export_name,
+                        16,
+                        seed,
+                    ) {
+                        let mut seen_toks: HashSet<Vec<usize>> = HashSet::new();
+                        for (toks, mut cand_m, _lp) in cands {
+                            if !seen_toks.insert(toks) {
+                                continue;
+                            }
+                            attach_comp(&mut cand_m, &parsed_helpers, &parsed_imports);
+                            total_evals += 1;
+                            let mut sc = score_typed_module_ctx(&cand_m, &cases, host_reg);
+                            if sc.0 >= 1.0
+                                && memory_pages.is_none()
+                                && locals.is_empty()
+                                && !is_compositional
+                            {
+                                if let Ok(rep) =
+                                    canonicalize_module(&cand_m, EGraphConfig::default())
+                                {
+                                    if score_typed_module_ctx(&rep.module, &cases, host_reg).0
+                                        >= 1.0
+                                        && instr_tree_node_count(&rep.module.func.body)
+                                            < instr_tree_node_count(&cand_m.func.body)
+                                    {
+                                        cand_m = rep.module;
+                                    }
+                                }
+                            }
+                            sc.2 = -(instr_tree_node_count(&cand_m.func.body) as isize);
+                            if sc.0 >= 1.0 {
+                                if sc > best_score {
+                                    best_score = sc;
+                                    best_module = Some(cand_m);
+                                    link_strategy = "direct_latent_zero_shot".to_string();
+                                    phase_stop = "direct_latent_zero_shot";
+                                }
+                            } else {
+                                record_near_miss(&mut near_misses, sc, &cand_m);
+                                if sc > best_score {
+                                    best_score = sc;
+                                    best_module = Some(cand_m);
+                                }
                             }
                         }
                     }
@@ -1420,6 +1488,7 @@ impl ManifoldEngine {
                         args: s_args,
                         expect: s_exp,
                         init_mem: init_mem_ref.to_vec(),
+                        expect_mem: None,
                     });
                     continue;
                 }
@@ -1890,10 +1959,15 @@ fn parse_typed_synth_cases(
             Some(mh) => decode_hex_bytes(mh)?,
             None => Vec::new(),
         };
+        let expect_mem = match item.get("expect_memory_hex").and_then(Value::as_str) {
+            Some(mh) => Some(decode_hex_bytes(mh)?),
+            None => None,
+        };
         out.push(TypedSynthCase {
             args: s_args,
             expect,
             init_mem,
+            expect_mem,
         });
     }
     Ok(out)
@@ -1973,16 +2047,22 @@ fn score_typed_module(module: &Module, cases: &[TypedSynthCase]) -> (f64, f64, i
     for c in cases {
         let cargs: Vec<ConcreteVal> = c.args.iter().copied().map(typed_to_concrete).collect();
         let want = typed_to_concrete(c.expect);
-        let Some((got, _)) = eval_concrete_module(module, &cargs, &c.init_mem) else {
+        let Some((got, out_mem)) = eval_concrete_module(module, &cargs, &c.init_mem) else {
             return (0.0, -1e9, -(module.func.body.len() as isize));
         };
         let Some((matched, e)) = concrete_match_error(got, want) else {
             return (0.0, -1e9, -(module.func.body.len() as isize));
         };
-        if matched {
+        let mem_ok = match c.expect_mem {
+            Some(ref exp_mem) => {
+                out_mem.len() >= exp_mem.len() && &out_mem[..exp_mem.len()] == exp_mem.as_slice()
+            }
+            None => true,
+        };
+        if matched && mem_ok {
             passed += 1;
         }
-        err += e;
+        err += e + if mem_ok { 0.0 } else { 10.0 };
     }
     let n = cases.len().max(1) as f64;
     (
@@ -2292,13 +2372,23 @@ fn verify_typed_wasm_cases(
     for c in cases {
         let wargs: Vec<WasmScalar> = c.args.iter().copied().map(typed_to_wasm).collect();
         let res = if module.memory_pages.is_some() {
+            let read_len = c.expect_mem.as_ref().map_or(c.init_mem.len(), Vec::len);
             compiled
-                .invoke_scalar_with_memory(&module.export_name, &wargs, &c.init_mem, limits, None)
-                .map(|(v, _)| v)
+                .invoke_scalar_with_memory_readback(
+                    &module.export_name,
+                    &wargs,
+                    &c.init_mem,
+                    read_len,
+                    limits,
+                    None,
+                )
+                .map(|(v, _, out_mem)| (v, Some(out_mem)))
         } else {
-            compiled.invoke_scalar_return(&module.export_name, &wargs, limits)
+            compiled
+                .invoke_scalar_return(&module.export_name, &wargs, limits)
+                .map(|v| (v, None))
         };
-        if let Ok(got) = res {
+        if let Ok((got, out_mem_opt)) = res {
             let ok = match (got, c.expect) {
                 (WasmScalar::I32(a), TypedScalar::I32(b)) => a == b,
                 (WasmScalar::I64(a), TypedScalar::I64(b)) => a == b,
@@ -2307,7 +2397,14 @@ fn verify_typed_wasm_cases(
                 }
                 _ => false,
             };
-            if ok {
+            let mem_ok = match (&c.expect_mem, out_mem_opt) {
+                (Some(exp), Some(got_mem)) => {
+                    got_mem.len() >= exp.len() && &got_mem[..exp.len()] == exp.as_slice()
+                }
+                (Some(_), None) => false,
+                (None, _) => true,
+            };
+            if ok && mem_ok {
                 passed += 1;
             }
         }

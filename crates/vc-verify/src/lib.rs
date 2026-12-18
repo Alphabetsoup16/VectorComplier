@@ -288,6 +288,13 @@ pub struct CompiledModule {
 }
 
 impl CompiledModule {
+    /// Returns `true` if the compiled Wasm module exports linear memory.
+    pub fn has_memory(&self) -> bool {
+        self.module
+            .exports()
+            .any(|e| matches!(e.ty(), wasmtime::ExternType::Memory(_)))
+    }
+
     /// Parse and compile Wasm under [`WasmPolicy::default`] and [`CompileLimits::default`].
     pub fn new(wasm: &[u8]) -> Result<Self> {
         Self::new_with_policy(wasm, WasmPolicy::default(), CompileLimits::default())
@@ -465,24 +472,26 @@ impl CompiledModule {
     }
 
     /// Instantiate a module with `allow_memory`, copy `initial_mem` into offset 0, invoke `export`
-    /// with typed [`WasmScalar`] arguments, and return `(result_scalar, memory_prefix, fuel_used)`.
-    pub fn invoke_scalar_with_memory_and_fuel_used(
+    /// with typed [`WasmScalar`] arguments, and return `(result_scalar, fuel_used, memory_prefix)`
+    /// covering `max(read_len, initial_mem.len())` bytes bounded by allocated linear memory.
+    pub fn invoke_scalar_with_memory_readback(
         &self,
         export: &str,
         args: &[WasmScalar],
         initial_mem: &[u8],
+        read_len: usize,
         limits: Limits,
         registry: Option<&HostRegistry>,
-    ) -> Result<(WasmScalar, Vec<u8>, u64)> {
+    ) -> Result<(WasmScalar, u64, Vec<u8>)> {
         let (mut store, instance) = instantiate_store(&self.engine, &self.module, registry)?;
         let mem = instance
             .get_memory(&mut store, "memory")
             .context("module does not export linear memory `memory`")?;
+        let total_mem = mem.data_size(&store);
         ensure!(
-            initial_mem.len() <= mem.data_size(&store),
-            "initial memory ({} bytes) exceeds allocated linear memory ({} bytes)",
-            initial_mem.len(),
-            mem.data_size(&store)
+            initial_mem.len() <= total_mem,
+            "initial memory ({} bytes) exceeds allocated linear memory ({total_mem} bytes)",
+            initial_mem.len()
         );
         mem.data_mut(&mut store)[..initial_mem.len()].copy_from_slice(initial_mem);
         let func = instance
@@ -493,7 +502,29 @@ impl CompiledModule {
         })?;
         let rem = store.get_fuel().unwrap_or(0);
         let used = limits.fuel.saturating_sub(rem);
-        let out_slice = mem.data(&store)[..initial_mem.len()].to_vec();
+        let capture_len = read_len.max(initial_mem.len()).min(total_mem);
+        let out_slice = mem.data(&store)[..capture_len].to_vec();
+        Ok((val, used, out_slice))
+    }
+
+    /// Instantiate a module with `allow_memory`, copy `initial_mem` into offset 0, invoke `export`
+    /// with typed [`WasmScalar`] arguments, and return `(result_scalar, memory_prefix, fuel_used)`.
+    pub fn invoke_scalar_with_memory_and_fuel_used(
+        &self,
+        export: &str,
+        args: &[WasmScalar],
+        initial_mem: &[u8],
+        limits: Limits,
+        registry: Option<&HostRegistry>,
+    ) -> Result<(WasmScalar, Vec<u8>, u64)> {
+        let (val, used, out_slice) = self.invoke_scalar_with_memory_readback(
+            export,
+            args,
+            initial_mem,
+            initial_mem.len(),
+            limits,
+            registry,
+        )?;
         Ok((val, out_slice, used))
     }
 
@@ -1042,5 +1073,36 @@ mod host_tests {
             .invoke_i32_with_memory("sum", &[0, 4], &init_mem, Limits::default(), None)
             .unwrap();
         assert_eq!(sum, 42);
+
+        let xor_wasm = wat::parse_str(
+            r#"(module
+                (memory (export "memory") 1 1)
+                (func (export "xor_byte") (param $ptr i32) (param $mask i32) (result i32)
+                    (i32.store8 (local.get $ptr) (i32.xor (i32.load8_u (local.get $ptr)) (local.get $mask)))
+                    (i32.load8_u (local.get $ptr))))"#,
+        )
+        .unwrap();
+        let xor_compiled = CompiledModule::new_with_policy(
+            &xor_wasm,
+            WasmPolicy {
+                allow_imports: false,
+                allow_memory: true,
+                allow_tables: false,
+            },
+            CompileLimits::default(),
+        )
+        .unwrap();
+        let (out_val, _fuel, mem_out) = xor_compiled
+            .invoke_scalar_with_memory_readback(
+                "xor_byte",
+                &[WasmScalar::I32(1), WasmScalar::I32(0xFF)],
+                &[0x10, 0xAB],
+                4,
+                Limits::default(),
+                None,
+            )
+            .unwrap();
+        assert_eq!(out_val, WasmScalar::I32(0x54));
+        assert_eq!(mem_out, vec![0x10, 0x54, 0x00, 0x00]);
     }
 }

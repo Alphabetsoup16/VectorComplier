@@ -29,7 +29,7 @@ pub use symbol::{
     default_builtin_contract, verify_contract_graph, LatentSymbol, LatentSymbolTable,
     RoutineContract, SideEffectClass, SymbolProvider, SYMBOL_TABLE_VERSION,
 };
-pub use wit::{parse_wit_str, WitFuncDecl};
+pub use wit::{emit_wit_for_module, parse_wit_str, WitFuncDecl, WitParam, WitRecordDecl, WitType};
 
 #[cfg(test)]
 mod tests {

@@ -38,7 +38,7 @@ A Program IR v2 module defines a single exported function (`export_name`) with s
 | **i64 & Conversions** | `i64_add`, `i64_sub`, `i64_mul`, `i64_and`, `i64_or`, `i64_xor`, `i64_eq`, `i64_lt_s`, `i64_extend_i32_s`, `i32_wrap_i64` | Wasm `i64`/conversion rules |
 | **Float & Conversions** | `f32_add/sub/mul/div`, `f32_gt`, `f64_add/sub/mul/div`, `i32_trunc_f32_s`, `f32_convert_i32_s` | Wasm scalar rules |
 | **Branchless Conditional** | `select` (returns `val1` if `cond != 0` else `val2`) | `T, T, i32 → T` |
-| **Locals, Calls & Memory** | `local_get`, `local_set`, `drop`, `call_import`, `call_local`, `i32_load`, `i32_store` (guarded by `memory_pages <= 4`, acyclic `helpers` DAG) | Wasm local/call/linear-memory rules |
+| **Locals, Calls & Memory** | `local_get`, `local_set`, `drop`, `call_import`, `call_local`, `i32_load`, `i32_load8_u`, `i32_store`, `i32_store8`, `i64_load`, `i64_store`, `f32_load`, `f32_store` (guarded by `memory_pages <= 4`, acyclic `helpers` DAG) | Wasm local/call/linear-memory rules |
 | **Structured Control** | `block`, `loop`, `if_else`, `br`, `br_if`, trailing top-level `return` | Type- & branch-label-checked stacks |
 
 ### Tier-1 Static Caps (`crates/vc-ir/src/limits.rs`)
@@ -84,6 +84,6 @@ Given parameter count `num_params` and remaining non-return token budget `rem_af
 
 **Why this guarantees termination:** Since every legal binary/ternary instruction reduces stack depth by at least 1, maintaining `depth - 1 <= rem_non_return` guarantees that when `rem_non_return == 0`, `stack_depth` **must equal `1`**, making `return` always legal and valid.
 
-In addition, [`TypedStackMaskState`](../crates/vc-ir/src/typed_mask.rs) generalizes finite-horizon reachability across **multi-type value stacks (`i32`, `i64`, `f32`)**, **nested `block`/`loop`/`if_else`/`else`/`end` control labels**, **`br_if` targets**, **bounded linear memory (`i32_load`/`i32_store`)**, and **host imports**—exposed to external LLMs and RL policies via `manifold_mask` (supporting both numeric `prefix_tokens`, compact `prefix_names`, and strict `emit_json_schema` for Splash/`llguidance`) and `manifold mask-server` (`38,977.5` queries/sec).
+In addition, [`TypedStackMaskState`](../crates/vc-ir/src/typed_mask.rs) generalizes finite-horizon reachability across **multi-type value stacks (`i32`, `i64`, `f32`)**, **nested `block`/`loop`/`if_else`/`else`/`end` control labels**, **`br_if` targets**, **bounded linear memory (`97`-token typed vocabulary including `i32_load8_u_0`, `i32_store8_0`, `i64_load_0`, `i64_store_0`)**, and **compositional helper/host calls**—exposed to external LLMs, `DirectLatentWasmDecoder`, and RL policies via `manifold_mask` (supporting both numeric `prefix_tokens`, compact `prefix_names`, and strict `emit_json_schema` for Splash/`llguidance`) and `manifold mask-server` (`38,977.5` queries/sec).
 
 Both `vc-ir::decompile` and `vc-refine::egraph` handle pure scalar DAGs **and** structured imperative modules (`locals`, `loop`/`br_if`/`if_else`, `i32_load`/`i32_store` with constant offset folding, `i64`/`f32`, and `helpers` DAGs).
