@@ -13,7 +13,8 @@ use vc_bridge::{
 };
 use vc_ir::decompile::decompile_module;
 use vc_ir::{
-    apply_cas_patch, instr_tree_node_count, FuncSig, IrPatch, Module, TypedValConfig, ValType,
+    apply_cas_patch, instr_tree_node_count, parse_token_shorthand, Func, FuncSig, ImportDecl,
+    IrPatch, Module, TypedValConfig, ValType,
 };
 use vc_link::{synthesize_linked, SynthLinkedConfig};
 use vc_lower_wasm::lower_module;
@@ -69,6 +70,25 @@ impl ManifoldEngine {
             .map(|n| (n as u32).clamp(1, 4));
         let has_mem_hex = cases.iter().any(|c| !c.init_mem.is_empty());
         let memory_pages = explicit_mem_pages.or(has_mem_hex.then_some(1));
+        let parsed_helpers: Vec<Func> = match args.get("helpers") {
+            Some(v) => serde_json::from_value(v.clone()).map_err(|e| {
+                OpError::new(
+                    format!("invalid `helpers` array: {e}"),
+                    "Pass `helpers` as an array of `{sig: {params, results}, locals, body}` Func objects.",
+                )
+            })?,
+            None => Vec::new(),
+        };
+        let parsed_imports: Vec<ImportDecl> = match args.get("imports") {
+            Some(v) => serde_json::from_value(v.clone()).map_err(|e| {
+                OpError::new(
+                    format!("invalid `imports` array: {e}"),
+                    "Pass `imports` as an array of `{module, name, sig}` objects.",
+                )
+            })?,
+            None => Vec::new(),
+        };
+        let is_compositional = !parsed_helpers.is_empty() || !parsed_imports.is_empty();
 
         let sig = FuncSig {
             params: param_types.clone(),
@@ -95,9 +115,21 @@ impl ManifoldEngine {
             (None, Some(p)) => Some(parse_module_path(p)?),
             (None, None) => None,
         };
-        let candidate_mod = match args.get("candidate_ir") {
-            Some(v) => Some(parse_module_value(v)?),
-            None => None,
+        let candidate_mod = match (
+            args.get("candidate_ir"),
+            args.get("candidate_tokens").and_then(Value::as_str),
+        ) {
+            (Some(v), _) => Some(parse_module_value(v)?),
+            (None, Some(toks)) => {
+                let m = parse_token_shorthand(toks, param_types.len()).map_err(|e| {
+                    OpError::new(
+                        format!("invalid `candidate_tokens` shorthand: {e}"),
+                        "Use space/comma-separated VOCAB_NAMES or aliases like `arg0 arg1 add ret`.",
+                    )
+                })?;
+                Some(m)
+            }
+            (None, None) => None,
         };
         let candidate_mod = match (candidate_mod, args.get("patch")) {
             (Some(cand_m), Some(patch_v)) => {
@@ -146,12 +178,12 @@ impl ManifoldEngine {
         let fuel = 100_000u64;
         let export_name = "run".to_string();
 
-        let link_ctx = if link_builtin || link_table.is_some() {
+        let link_ctx = if link_builtin || link_table.is_some() || !parsed_imports.is_empty() {
             Some(
                 load_link_context_cached(
                     link_table.map(Path::new),
-                    link_builtin,
-                    self.load_encoder(),
+                    link_builtin || !parsed_imports.is_empty(),
+                    self.load_typed_encoder(),
                     self.cached_builtin_table(),
                     fuel,
                 )
@@ -165,13 +197,14 @@ impl ManifoldEngine {
         } else {
             None
         };
+        let host_reg = link_ctx.as_ref().map(|(_, r)| r);
 
         let nl_prior = self.resolve_latent_prior_with_raw(args, raw_hidden_states)?;
         let z_prior = nl_prior
             .as_ref()
             .map(|(nlp, _)| nlp.z_whole.clone())
             .unwrap_or_default();
-        let typed_dec = self.load_typed_decoder()?;
+        let typed_dec = self.load_typed_decoder_for(is_compositional)?;
         let typed_enc = self.load_typed_encoder();
         let sig_id = typed_sig_id(&sig, memory_pages.is_some(), !locals.is_empty());
 
@@ -180,8 +213,8 @@ impl ManifoldEngine {
             result: result_type,
             locals: locals.clone(),
             memory_pages,
-            imports: Vec::new(),
-            helpers: Vec::new(),
+            imports: parsed_imports.clone(),
+            helpers: parsed_helpers.iter().map(|h| h.sig.clone()).collect(),
             max_tokens: typed_dec.config().max_seq_len,
             max_control_depth: 2,
         };
@@ -326,7 +359,11 @@ impl ManifoldEngine {
                 }
             }
 
-            if best_score.0 < 1.0 && memory_pages.is_none() && locals.is_empty() {
+            if best_score.0 < 1.0
+                && memory_pages.is_none()
+                && locals.is_empty()
+                && !is_compositional
+            {
                 if let Some((ref sym_table, ref host_reg)) = link_ctx {
                     let all_i32 = sig.params.iter().all(|&t| t == ValType::I32)
                         && sig.results.as_slice() == [ValType::I32];
@@ -362,8 +399,8 @@ impl ManifoldEngine {
                             if let Ok(linked) = synthesize_linked(
                                 sym_table,
                                 host_reg,
-                                self.load_decoder().ok(),
-                                self.load_encoder(),
+                                Some(typed_dec),
+                                typed_enc,
                                 &case_pairs,
                                 &lcfg,
                             ) {
@@ -390,7 +427,7 @@ impl ManifoldEngine {
                     let nlp_parts: Vec<&[f32]> = nlp.parts.iter().map(Vec::as_slice).collect();
                     let mut passing_pool: Vec<(Module, f32, bool)> = Vec::new();
                     let mut neural_passes: usize = 0;
-                    if memory_pages.is_none() {
+                    if memory_pages.is_none() && !is_compositional {
                         for (m, evals) in collect_typed_tier0_matches(&sig, &export_name, &cases) {
                             total_evals += evals.min(1);
                             passing_pool.push((m, -0.5, false));
@@ -405,13 +442,18 @@ impl ManifoldEngine {
                         typed_cfg.clone(),
                         &export_name,
                     ) {
+                        attach_comp(&mut nl_greedy, &parsed_helpers, &parsed_imports);
                         total_evals += 1;
-                        let mut sc = score_typed_module(&nl_greedy, &cases);
-                        if sc.0 >= 1.0 && memory_pages.is_none() && locals.is_empty() {
+                        let mut sc = score_typed_module_ctx(&nl_greedy, &cases, host_reg);
+                        if sc.0 >= 1.0
+                            && memory_pages.is_none()
+                            && locals.is_empty()
+                            && !is_compositional
+                        {
                             if let Ok(rep) =
                                 canonicalize_module(&nl_greedy, EGraphConfig::default())
                             {
-                                if score_typed_module(&rep.module, &cases).0 >= 1.0
+                                if score_typed_module_ctx(&rep.module, &cases, host_reg).0 >= 1.0
                                     && instr_tree_node_count(&rep.module.func.body)
                                         < instr_tree_node_count(&nl_greedy.func.body)
                                 {
@@ -544,13 +586,19 @@ impl ManifoldEngine {
                                     &export_name,
                                 )
                             {
+                                attach_comp(&mut fb_mod, &parsed_helpers, &parsed_imports);
                                 total_evals += 1;
-                                let mut sc = score_typed_module(&fb_mod, &cases);
-                                if sc.0 >= 1.0 && memory_pages.is_none() && locals.is_empty() {
+                                let mut sc = score_typed_module_ctx(&fb_mod, &cases, host_reg);
+                                if sc.0 >= 1.0
+                                    && memory_pages.is_none()
+                                    && locals.is_empty()
+                                    && !is_compositional
+                                {
                                     if let Ok(rep) =
                                         canonicalize_module(&fb_mod, EGraphConfig::default())
                                     {
-                                        if score_typed_module(&rep.module, &cases).0 >= 1.0
+                                        if score_typed_module_ctx(&rep.module, &cases, host_reg).0
+                                            >= 1.0
                                             && instr_tree_node_count(&rep.module.func.body)
                                                 < instr_tree_node_count(&fb_mod.func.body)
                                         {
@@ -693,13 +741,21 @@ impl ManifoldEngine {
                                     s_seed,
                                 );
                                 for (_toks, mut mod_cand, avg_logp) in combined_cands {
+                                    attach_comp(&mut mod_cand, &parsed_helpers, &parsed_imports);
                                     total_evals += 1;
-                                    let mut sc = score_typed_module(&mod_cand, &cases);
-                                    if sc.0 >= 1.0 && memory_pages.is_none() && locals.is_empty() {
+                                    let mut sc =
+                                        score_typed_module_ctx(&mod_cand, &cases, host_reg);
+                                    if sc.0 >= 1.0
+                                        && memory_pages.is_none()
+                                        && locals.is_empty()
+                                        && !is_compositional
+                                    {
                                         if let Ok(rep) =
                                             canonicalize_module(&mod_cand, EGraphConfig::default())
                                         {
-                                            if score_typed_module(&rep.module, &cases).0 >= 1.0
+                                            if score_typed_module_ctx(&rep.module, &cases, host_reg)
+                                                .0
+                                                >= 1.0
                                                 && instr_tree_node_count(&rep.module.func.body)
                                                     < instr_tree_node_count(&mod_cand.func.body)
                                             {
@@ -758,7 +814,7 @@ impl ManifoldEngine {
                         }
                     }
                 } else {
-                    if best_score.0 < 1.0 && memory_pages.is_none() {
+                    if best_score.0 < 1.0 && memory_pages.is_none() && !is_compositional {
                         if let Some((m, evals)) =
                             probe_typed_tier0_templates(&sig, &export_name, &cases)
                         {
@@ -790,13 +846,19 @@ impl ManifoldEngine {
                         if !combined_cands.is_empty() {
                             let mut passing_pool: Vec<(Module, f32)> = Vec::new();
                             for (_toks, mut mod_cand, avg_logp) in combined_cands {
+                                attach_comp(&mut mod_cand, &parsed_helpers, &parsed_imports);
                                 total_evals += 1;
-                                let mut sc = score_typed_module(&mod_cand, &cases);
-                                if sc.0 >= 1.0 && memory_pages.is_none() && locals.is_empty() {
+                                let mut sc = score_typed_module_ctx(&mod_cand, &cases, host_reg);
+                                if sc.0 >= 1.0
+                                    && memory_pages.is_none()
+                                    && locals.is_empty()
+                                    && !is_compositional
+                                {
                                     if let Ok(rep) =
                                         canonicalize_module(&mod_cand, EGraphConfig::default())
                                     {
-                                        let canon_sc = score_typed_module(&rep.module, &cases);
+                                        let canon_sc =
+                                            score_typed_module_ctx(&rep.module, &cases, host_reg);
                                         if canon_sc.0 >= 1.0
                                             && instr_tree_node_count(&rep.module.func.body)
                                                 < instr_tree_node_count(&mod_cand.func.body)
@@ -850,15 +912,22 @@ impl ManifoldEngine {
                         &export_name,
                         self.load_rerooter(),
                         &lts_cfg,
-                        |m| score_typed_module(m, &cases),
+                        |m| {
+                            let mut cloned = m.clone();
+                            attach_comp(&mut cloned, &parsed_helpers, &parsed_imports);
+                            score_typed_module_ctx(&cloned, &cases, host_reg)
+                        },
                     ) {
                         total_evals += lts_res.evaluations;
-                        for (sc, nm) in lts_res.near_misses {
+                        for (sc, mut nm) in lts_res.near_misses {
+                            attach_comp(&mut nm, &parsed_helpers, &parsed_imports);
                             record_near_miss(&mut near_misses, sc, &nm);
                         }
                         if lts_res.solved {
                             if let Some(mut m) = lts_res.module {
-                                if memory_pages.is_none() && locals.is_empty() {
+                                attach_comp(&mut m, &parsed_helpers, &parsed_imports);
+                                if memory_pages.is_none() && locals.is_empty() && !is_compositional
+                                {
                                     if let Ok(rep) =
                                         canonicalize_module(&m, EGraphConfig::default())
                                     {
@@ -991,6 +1060,9 @@ impl ManifoldEngine {
                             let parts_r = &part_refs;
                             let exp_r = export_name.as_str();
                             let no_locals = locals.is_empty();
+                            let helpers_r = &parsed_helpers;
+                            let imports_r = &parsed_imports;
+                            let hreg_r = host_reg;
                             handles.push(scope.spawn(move || {
                                 let mut local = Vec::with_capacity(chunk.len());
                                 for z in chunk {
@@ -1003,8 +1075,14 @@ impl ManifoldEngine {
                                             exp_r,
                                         )
                                     {
-                                        let mut sc = score_typed_module(&m, cases_r);
-                                        if sc.0 >= 1.0 && memory_pages.is_none() && no_locals {
+                                        attach_comp(&mut m, helpers_r, imports_r);
+                                        let mut sc = score_typed_module_ctx(&m, cases_r, hreg_r);
+                                        if sc.0 >= 1.0
+                                            && memory_pages.is_none()
+                                            && no_locals
+                                            && helpers_r.is_empty()
+                                            && imports_r.is_empty()
+                                        {
                                             if let Ok(rep) =
                                                 canonicalize_module(&m, EGraphConfig::default())
                                             {
@@ -1220,7 +1298,11 @@ impl ManifoldEngine {
                         }
                     }
                 }
-                if best_score.0 < 1.0 && memory_pages.is_none() && locals.is_empty() {
+                if best_score.0 < 1.0
+                    && memory_pages.is_none()
+                    && locals.is_empty()
+                    && !is_compositional
+                {
                     if let Some(m) =
                         synthesize_typed_flexible_constants(&sig, &repair_cases, &export_name)
                     {
@@ -1230,7 +1312,7 @@ impl ManifoldEngine {
                         phase_stop = "typed_const_opt";
                     }
                 }
-                if best_score.0 < 1.0 && locals.is_empty() {
+                if best_score.0 < 1.0 && locals.is_empty() && !is_compositional {
                     if let Some(m) =
                         synthesize_typed_bottom_up(&sig, memory_pages, &repair_cases, &export_name)
                     {
@@ -1245,6 +1327,7 @@ impl ManifoldEngine {
                 && ref_mod.is_none()
                 && memory_pages.is_none()
                 && locals.is_empty()
+                && !is_compositional
                 && max_iters > 0
                 && !budget_exhausted_now(&t0, budget_ms)
             {
@@ -1851,6 +1934,39 @@ fn concrete_match_error(got: ConcreteVal, want: ConcreteVal) -> Option<(bool, f6
     }
 }
 
+fn attach_comp(m: &mut Module, helpers: &[Func], imports: &[ImportDecl]) {
+    if !helpers.is_empty() {
+        m.helpers = helpers.to_vec();
+    }
+    if !imports.is_empty() {
+        m.imports = imports.to_vec();
+    }
+}
+
+fn score_typed_module_ctx(
+    module: &Module,
+    cases: &[TypedSynthCase],
+    host_reg: Option<&HostRegistry>,
+) -> (f64, f64, isize) {
+    if module.imports.is_empty() {
+        return score_typed_module(module, cases);
+    }
+    let Ok(wasm) = lower_module(module) else {
+        return (0.0, -1e9, -(module.func.body.len() as isize));
+    };
+    let Ok(passed) = verify_typed_wasm_cases(module, &wasm, cases, 50_000, host_reg) else {
+        return (0.0, -1e9, -(module.func.body.len() as isize));
+    };
+    let n = cases.len().max(1) as f64;
+    let rate = passed as f64 / n;
+    let err = if passed == cases.len() {
+        0.0
+    } else {
+        -10.0 * (1.0 - rate)
+    };
+    (rate, err, -(module.func.body.len() as isize))
+}
+
 fn score_typed_module(module: &Module, cases: &[TypedSynthCase]) -> (f64, f64, isize) {
     let mut passed = 0usize;
     let mut err = 0.0f64;
@@ -2147,19 +2263,17 @@ fn verify_typed_wasm_cases(
             })?;
         let mut passed = 0usize;
         for c in cases {
-            let mut i32_args = Vec::with_capacity(c.args.len());
-            for a in &c.args {
-                if let TypedScalar::I32(v) = *a {
-                    i32_args.push(v);
-                }
-            }
-            if i32_args.len() != c.args.len() {
-                continue;
-            }
-            if let (Ok(got), TypedScalar::I32(exp)) =
-                (sess.invoke_i32_return(&i32_args, limits), c.expect)
-            {
-                if got == exp {
+            let wargs: Vec<WasmScalar> = c.args.iter().copied().map(typed_to_wasm).collect();
+            if let Ok(got) = sess.invoke_scalar_return(&wargs, limits) {
+                let ok = match (got, c.expect) {
+                    (WasmScalar::I32(a), TypedScalar::I32(b)) => a == b,
+                    (WasmScalar::I64(a), TypedScalar::I64(b)) => a == b,
+                    (WasmScalar::F32(a), TypedScalar::F32(b)) => {
+                        (a.is_nan() && b.is_nan()) || (a - b).abs() <= 1e-5
+                    }
+                    _ => false,
+                };
+                if ok {
                     passed += 1;
                 }
             }

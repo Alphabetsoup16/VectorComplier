@@ -79,33 +79,88 @@ fn manifold_synth_proves_z3_equivalence_with_non_table_constants() {
 
 #[test]
 fn v1_active_f16_checkpoints_load_and_decode_valid_modules() {
-    let dec_path = repo_root().join("models/decoder_v6_caft.safetensors");
-    let enc_path = repo_root().join("models/spec_encoder_caft_v2.safetensors");
-    assert!(dec_path.is_file(), "missing {}", dec_path.display());
+    let dec_v2_path = repo_root().join("models/typed_decoder_v2.safetensors");
+    let dec_v3_path = repo_root().join("models/typed_decoder_v3.safetensors");
+    let enc_path = repo_root().join("models/typed_spec_encoder_v1.safetensors");
+    assert!(dec_v2_path.is_file(), "missing {}", dec_v2_path.display());
+    assert!(dec_v3_path.is_file(), "missing {}", dec_v3_path.display());
     assert!(enc_path.is_file(), "missing {}", enc_path.display());
 
     let enc =
-        vc_bridge::SafetensorsSpecEncoder::from_file(&enc_path).expect("load spec_encoder_caft_v2");
-    let dec =
-        vc_bridge::SafetensorsLatentDecoder::from_file(&dec_path).expect("load decoder_v6_caft");
-    assert_eq!(dec.config().max_seq_len, 24);
-    let cases: &[(&[i32], i32)] = &[(&[1, 2], 3), (&[40, 2], 42), (&[-1, 1], 0)];
+        vc_bridge::TypedSpecEncoder::from_file(&enc_path).expect("load typed_spec_encoder_v1");
+    let dec_v2 =
+        vc_bridge::TypedLatentDecoder::from_file(&dec_v2_path).expect("load typed_decoder_v2");
+    let dec_v3 =
+        vc_bridge::TypedLatentDecoder::from_file(&dec_v3_path).expect("load typed_decoder_v3");
+    assert!(dec_v2.has_part_prefix());
+    assert!(dec_v3.has_part_prefix());
+
+    let sig = vc_ir::FuncSig {
+        params: vec![vc_ir::ValType::I32, vc_ir::ValType::I32],
+        results: vec![vc_ir::ValType::I32],
+    };
+    let sig_id = vc_bridge::typed_sig_id(&sig, false, false);
+    let typed_cases = vec![
+        vc_bridge::TypedIoCase::new(
+            vec![
+                vc_bridge::TypedScalar::I32(1),
+                vc_bridge::TypedScalar::I32(2),
+            ],
+            vc_bridge::TypedScalar::I32(3),
+        ),
+        vc_bridge::TypedIoCase::new(
+            vec![
+                vc_bridge::TypedScalar::I32(40),
+                vc_bridge::TypedScalar::I32(2),
+            ],
+            vc_bridge::TypedScalar::I32(42),
+        ),
+        vc_bridge::TypedIoCase::new(
+            vec![
+                vc_bridge::TypedScalar::I32(-1),
+                vc_bridge::TypedScalar::I32(1),
+            ],
+            vc_bridge::TypedScalar::I32(0),
+        ),
+    ];
     let enc_parts = enc
-        .encode_cases_with_parts(2, cases)
-        .expect("encode cases with parts");
+        .encode_typed_cases_with_parts(&sig, sig_id, &typed_cases, false, false)
+        .expect("encode typed cases with parts");
     let part_slices: Vec<&[f32]> = enc_parts.parts.iter().map(Vec::as_slice).collect();
-    let toks = dec
-        .decode_tokens_with_parts(&enc_parts.z_whole, &part_slices, 2)
-        .expect("decode tokens with parts");
-    let module = vc_ir::tokens::decode_tokens(&toks, 2, "run").expect("decode valid module");
-    vc_ir::validate_module(&module).expect("v6_caft decoded module validates");
-    let particles = dec
-        .decode_tokens_smc(&enc_parts.z_whole, 2, 4, 0.8, 42)
+    let cfg = vc_ir::TypedValConfig {
+        params: sig.params.clone(),
+        result: vc_ir::ValType::I32,
+        locals: vec![],
+        memory_pages: None,
+        imports: vec![],
+        helpers: vec![],
+        max_tokens: dec_v2.config().max_seq_len,
+        max_control_depth: 2,
+    };
+    let (_, module, _) = dec_v2
+        .decode_typed_module_with_parts(
+            &enc_parts.z_whole,
+            &part_slices,
+            sig_id,
+            cfg.clone(),
+            "run",
+        )
+        .expect("decode valid module");
+    vc_ir::validate_module(&module).expect("typed_decoder_v2 decoded module validates");
+    let particles = dec_v2
+        .decode_typed_module_candidates_with_parts_scored(
+            &enc_parts.z_whole,
+            &part_slices,
+            sig_id,
+            cfg,
+            "run",
+            4,
+            42,
+        )
         .expect("smc decode particles");
     assert_ne!(particles.len(), 0);
-    for (ptoks, _) in &particles {
-        let m = vc_ir::tokens::decode_tokens(ptoks, 2, "run").expect("decode smc particle");
-        vc_ir::validate_module(&m).expect("smc particle validates");
+    for (_, m, _) in &particles {
+        vc_ir::validate_module(m).expect("smc particle validates");
     }
 }
 
@@ -201,7 +256,7 @@ fn manifold_synth_supports_candidate_ir_repair_and_general_bittwiddle_and_xor_ad
         )
         .expect("candidate_ir repair + z3");
     assert_eq!(res_cand.structured["ok"], true);
-    assert_eq!(res_cand.structured["link_strategy"], "candidate_ir");
+    assert_eq!(res_cand.structured["link_strategy"], "typed_repair");
     assert_eq!(res_cand.structured["formal_equivalent"], true);
 
     // 2. Masked XOR+add: ((x ^ 165) + 37) & 255

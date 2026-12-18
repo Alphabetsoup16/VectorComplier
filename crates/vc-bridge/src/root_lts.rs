@@ -816,7 +816,7 @@ where
         let local_mask = arena[node_id].mask_state.valid_mask();
         legal_logits.clear();
         let mut return_entry: Option<(usize, usize, f32)> = None;
-        for (canon_id, local_opt) in local_by_canon.iter().enumerate() {
+        for (canon_id, local_opt) in local_by_canon.iter().enumerate().take(scratch.logits.len()) {
             let Some(local_id) = *local_opt else {
                 continue;
             };

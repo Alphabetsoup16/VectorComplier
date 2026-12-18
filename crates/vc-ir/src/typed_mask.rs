@@ -955,6 +955,8 @@ fn push_body_vocab_names(body: &[Instr], out: &mut Vec<String>) -> Option<()> {
             Instr::F32Abs => "f32_abs".to_string(),
             Instr::Select => "select".to_string(),
             Instr::Drop => "drop".to_string(),
+            Instr::CallImport { index } if *index < 4 => format!("call_import_{index}"),
+            Instr::CallLocal { index } if *index < 4 => format!("call_local_{index}"),
             _ => return None,
         };
         out.push(name);
@@ -1088,5 +1090,17 @@ mod tests {
         assert!(m.func.body.contains(&Instr::CallLocal { index: 0 }));
         let dec = decode_typed_tokens(cfg, &[g0, g1, call0, ret], "run").unwrap();
         assert_eq!(dec, m);
+        let tok_names = ir_body_to_typed_token_names(&m.func.body).expect("call_local roundtrip");
+        assert_eq!(
+            tok_names,
+            vec!["local_get_0", "local_get_1", "call_local_0", "return"]
+        );
+        let imp_names = ir_body_to_typed_token_names(&[
+            Instr::LocalGet { index: 0 },
+            Instr::CallImport { index: 1 },
+            Instr::Return,
+        ])
+        .expect("call_import roundtrip");
+        assert_eq!(imp_names, vec!["local_get_0", "call_import_1", "return"]);
     }
 }

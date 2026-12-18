@@ -254,13 +254,18 @@ class _LayerLoraAdapter(nn.Module):
 
 
 class QwenMidLoraBlocks(nn.Module):
-    """Differentiable Qwen2.5 layers `8..11` carrying LoRA on `q_proj, v_proj, o_proj`.
+    """Differentiable mid-layer Qwen2.5 block slice carrying LoRA on `q_proj, v_proj, o_proj`.
 
     Frozen 4-bit base weights remain outside the `nn.Module` parameter tree and are
     passed explicitly at forward time so MLX autograd differentiates only LoRA + Resampler.
     """
 
-    def __init__(self, extractor: Qwen25CoderExtractor) -> None:
+    def __init__(
+        self,
+        extractor: Qwen25CoderExtractor,
+        layer_start: int | None = None,
+        layer_end: int | None = None,
+    ) -> None:
         super().__init__()
         self.d_model = extractor.d_model
         self.n_heads = extractor.n_heads
@@ -271,10 +276,12 @@ class QwenMidLoraBlocks(nn.Module):
         self.scale = extractor.scale
         self.group_size = extractor.group_size
         self.bits = extractor.bits
+        self.layer_end = layer_end if layer_end is not None else (extractor.n_layers // 2)
+        self.layer_start = layer_start if layer_start is not None else max(0, self.layer_end - 4)
 
         self.layer_adapters = [
             _LayerLoraAdapter(self.d_model, self.kv_dim)
-            for _ in range(LORA_LAYER_START, LORA_LAYER_END)
+            for _ in range(self.layer_start, self.layer_end)
         ]
 
     def _qlinear_frozen(
@@ -312,7 +319,7 @@ class QwenMidLoraBlocks(nn.Module):
         w = extractor.weights
         h = h_in.astype(mx.float32)
 
-        for idx, li in enumerate(range(LORA_LAYER_START, LORA_LAYER_END)):
+        for idx, li in enumerate(range(self.layer_start, self.layer_end)):
             lp = f"model.layers.{li}"
             lor = self.layer_adapters[idx]
             h_norm = mx.fast.rms_norm(
@@ -359,8 +366,12 @@ def extract_mid_sequences(
     *,
     batch_size: int = 32,
     max_seq_len: int = RESAMPLER_MAX_SEQ_LEN,
+    layer_start: int | None = None,
+    layer_end: int | None = None,
 ) -> tuple[list[np.ndarray], list[np.ndarray]]:
-    """Extract per-prompt variable-length `(H_8, H_12)` float16 sequences from Qwen2.5."""
+    """Extract per-prompt variable-length `(H_start, H_mid)` float16 sequences from Qwen2.5."""
+    l_end = layer_end if layer_end is not None else (extractor.n_layers // 2)
+    l_start = layer_start if layer_start is not None else max(0, l_end - 4)
     h8_list: list[np.ndarray] = []
     h12_list: list[np.ndarray] = []
     w = extractor.weights
@@ -386,7 +397,7 @@ def extract_mid_sequences(
         h = extractor._embed_rows(tok_mx)
         h8_batch: mx.array | None = None
         h12_batch: mx.array | None = None
-        for li in range(LORA_LAYER_END):
+        for li in range(l_end):
             lp = f"model.layers.{li}"
             h_norm = mx.fast.rms_norm(h, w[f"{lp}.input_layernorm.weight"], extractor.rms_eps)
             q = extractor._qlinear(h_norm, f"{lp}.self_attn.q_proj", with_bias=True)
@@ -415,9 +426,9 @@ def extract_mid_sequences(
             up = extractor._qlinear(m_norm, f"{lp}.mlp.up_proj", with_bias=False)
             h = h + extractor._qlinear(gate * up, f"{lp}.mlp.down_proj", with_bias=False)
 
-            if li == LORA_LAYER_START - 1:
+            if li == l_start - 1:
                 h8_batch = h
-            if li == LORA_LAYER_END - 1:
+            if li == l_end - 1:
                 h12_batch = h
 
         assert h8_batch is not None and h12_batch is not None
@@ -1056,13 +1067,14 @@ def _train_resampler_stage(
     lora: QwenMidLoraBlocks | None = None,
     extractor: Qwen25CoderExtractor | None = None,
     contrast_pairs: list[tuple[dict[str, Any], dict[str, Any]]] | None = None,
+    d_in: int = RESAMPLER_D_IN,
     use_compile: bool = True,
     scramble_seed: int | None = None,
 ) -> tuple[
     LatentResamplerMLX, list[tuple[str, mx.array]], list[tuple[str, mx.array]], dict[str, Any]
 ]:
     mx.random.seed(2100 if scramble_seed is None else 9200)
-    resampler = LatentResamplerMLX()
+    resampler = LatentResamplerMLX(d_in=d_in)
     if init_resampler_weights is not None:
         resampler.load_weights(init_resampler_weights)
     mx.eval(resampler.parameters())
@@ -1378,32 +1390,43 @@ def _train_resampler_stage(
     return resampler, best_resampler, best_lora, report
 
 
-def _save_resampler_checkpoint(resampler: LatentResamplerMLX, path: Path) -> None:
+def _save_resampler_checkpoint(
+    resampler: LatentResamplerMLX,
+    path: Path,
+    *,
+    source_model: str = "Qwen2.5-Coder-0.5B-Instruct-4bit",
+    source_layer: str = "layer_12_seq",
+) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     meta = {
         "arch": RESAMPLER_ARCH,
-        "d_in": str(RESAMPLER_D_IN),
-        "d_model": str(RESAMPLER_D_MODEL),
-        "num_slots": str(RESAMPLER_NUM_SLOTS),
-        "n_layers": str(RESAMPLER_N_LAYERS),
-        "n_heads": str(RESAMPLER_N_HEADS),
-        "d_ff": str(RESAMPLER_D_FF),
-        "max_seq_len": str(RESAMPLER_MAX_SEQ_LEN),
-        "max_sigs": str(MAX_TYPED_SIGS),
-        "source_model": "Qwen2.5-Coder-0.5B-Instruct-4bit",
-        "source_layer": "layer_12_seq",
+        "d_in": str(resampler.d_in),
+        "d_model": str(resampler.d_model),
+        "num_slots": str(resampler.num_slots),
+        "n_layers": str(resampler.n_layers),
+        "n_heads": str(resampler.n_heads),
+        "d_ff": str(resampler.d_ff),
+        "max_seq_len": str(resampler.max_seq_len),
+        "max_sigs": str(resampler.max_sigs),
+        "source_model": source_model,
+        "source_layer": source_layer,
     }
     save_safetensors(_flatten_params(resampler.parameters()), path, metadata=meta, dtype="f32")
     quantize_file_hybrid_f16(path)
 
 
-def _save_lora_checkpoint(lora: QwenMidLoraBlocks, path: Path) -> None:
+def _save_lora_checkpoint(
+    lora: QwenMidLoraBlocks,
+    path: Path,
+    *,
+    source_model: str = "Qwen2.5-Coder-0.5B-Instruct-4bit",
+) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     meta = {
         "arch": "qwen25_mid_lora_v1",
-        "source_model": "Qwen2.5-Coder-0.5B-Instruct-4bit",
-        "layer_start": str(LORA_LAYER_START),
-        "layer_end": str(LORA_LAYER_END),
+        "source_model": source_model,
+        "layer_start": str(lora.layer_start),
+        "layer_end": str(lora.layer_end),
         "rank": str(LORA_RANK),
         "alpha": str(int(LORA_ALPHA)),
         "targets": ",".join(LORA_TARGET_PROJS),
@@ -1852,6 +1875,8 @@ def _emit_parity_fixture(
     out_path: Path,
     *,
     lora: QwenMidLoraBlocks | None = None,
+    source_model: str = "Qwen2.5-Coder-0.5B-Instruct-4bit",
+    layer_end: int | None = None,
 ) -> None:
     plb = json.loads(
         (ROOT / "benchmarks" / "prompt_latent_bench_v1" / "suite.json").read_text(encoding="utf-8")
@@ -1893,13 +1918,14 @@ def _emit_parity_fixture(
             }
         )
 
+    l_end = layer_end if layer_end is not None else (extractor.n_layers // 2)
     payload = {
         "schema_version": 1,
         "arch": RESAMPLER_ARCH,
-        "source_model": "Qwen2.5-Coder-0.5B-Instruct-4bit",
-        "source_layer": "layer_12_lora" if lora is not None else "layer_12_seq",
-        "d_in": RESAMPLER_D_IN,
-        "num_slots": RESAMPLER_NUM_SLOTS,
+        "source_model": source_model,
+        "source_layer": f"layer_{l_end}_lora" if lora is not None else f"layer_{l_end}_seq",
+        "d_in": int(resampler.d_in),
+        "num_slots": int(resampler.num_slots),
         "samples": samples,
     }
     raw = json.dumps(payload, indent=2) + "\n"
@@ -1919,6 +1945,7 @@ def main() -> None:
         description="Train LatentResampler + Qwen2.5 mid-layer LoRA (v2.5.0)"
     )
     parser.add_argument("--model-dir", type=Path, default=default_qwen_dir)
+    parser.add_argument("--model-name", type=str, default="Qwen2.5-Coder-0.5B-Instruct-4bit")
     parser.add_argument("--binary", type=Path, default=ROOT / "target" / "release" / "manifold")
     parser.add_argument(
         "--corpus-dir", type=Path, default=ROOT / "mlx" / "data" / "typed_corpus_v5"
@@ -1944,8 +1971,14 @@ def main() -> None:
     epochs_b = args.epochs if args.epochs is not None else args.epochs_b
 
     t_start = time.perf_counter()
-    print(f"Loading 4-bit Qwen2.5-Coder extractor from {args.model_dir}...")
+    print(f"Loading 4-bit Qwen2.5-Coder extractor from {args.model_dir} ({args.model_name})...")
     ext = Qwen25CoderExtractor(args.model_dir)
+    d_in = int(ext.d_model)
+    layer_end = ext.n_layers // 2
+    layer_start = max(0, layer_end - 4)
+    print(
+        f"Speaker dims: d_model={d_in}, n_layers={ext.n_layers}, mid_slice={layer_start}..{layer_end}"
+    )
     sanity = run_sanity_checks(ext)
     centered = sanity.get("order_pair_centered_cosine", {})
     if not (
@@ -2012,20 +2045,26 @@ def main() -> None:
     prompt_sig = hashlib.sha256(
         (f"{args.model_dir.name}:{len(all_prompts)}\n" + "\n".join(all_prompts)).encode("utf-8")
     ).hexdigest()[:16]
-    seq_cache_path = args.cache_dir / f"seq_{prompt_sig}.npz"
+    seq_cache_path = args.cache_dir / f"seq_{prompt_sig}_l{layer_start}_{layer_end}_d{d_in}.npz"
     t_ext0 = time.perf_counter()
     if seq_cache_path.is_file():
         print(
-            f"Loading cached H_8 + H_12 sequences for {len(all_prompts)} prompts from {seq_cache_path}..."
+            f"Loading cached H_{layer_start} + H_{layer_end} sequences for {len(all_prompts)} prompts from {seq_cache_path}..."
         )
         with np.load(seq_cache_path) as data:
             h8_list = [data[f"h8_{i}"] for i in range(len(all_prompts))]
             h12_list = [data[f"h12_{i}"] for i in range(len(all_prompts))]
     else:
         print(
-            f"Extracting variable-length H_8 + H_12 sequences for {len(all_prompts)} unique prompts..."
+            f"Extracting variable-length H_{layer_start} + H_{layer_end} sequences for {len(all_prompts)} unique prompts..."
         )
-        h8_list, h12_list = extract_mid_sequences(ext, all_prompts, batch_size=32)
+        h8_list, h12_list = extract_mid_sequences(
+            ext,
+            all_prompts,
+            batch_size=32,
+            layer_start=layer_start,
+            layer_end=layer_end,
+        )
         seq_cache_path.parent.mkdir(parents=True, exist_ok=True)
         cache_payload: dict[str, np.ndarray] = {}
         for i, (h8_arr, h12_arr) in enumerate(zip(h8_list, h12_list, strict=True)):
@@ -2040,8 +2079,8 @@ def main() -> None:
         f"{time.perf_counter() - t_ext0:.2f}s (mean tokens={mean_seq_len:.1f})"
     )
 
-    # Verify QwenMidLoraBlocks exactness at zero-init B=0 against cached H_12
-    lora_check = QwenMidLoraBlocks(ext)
+    # Verify QwenMidLoraBlocks exactness at zero-init B=0 against cached H_mid
+    lora_check = QwenMidLoraBlocks(ext, layer_start=layer_start, layer_end=layer_end)
     mx.eval(lora_check.parameters())
     sample_prompts = [str(plb_suite["zero_shot_tasks"][i]["prompt"]) for i in range(4)]
     h8_pad, m_pad = _pad_sequence_batch([h8_map[p] for p in sample_prompts])
@@ -2049,7 +2088,7 @@ def main() -> None:
     h12_re = lora_check(h8_pad, m_pad, ext)
     mx.eval(h12_re)
     m3 = m_pad[:, :, None]
-    re_mean = float((mx.sum(mx.abs(h12_re - h12_pad) * m3) / (mx.sum(m3) * 896.0)).item())
+    re_mean = float((mx.sum(mx.abs(h12_re - h12_pad) * m3) / (mx.sum(m3) * float(d_in))).item())
     a_m = h12_re * m3
     b_m = h12_pad * m3
     re_cos = float(
@@ -2058,21 +2097,21 @@ def main() -> None:
         ).item()
     )
     print(
-        f"QwenMidLoraBlocks zero-init forward parity vs cached H_12: "
+        f"QwenMidLoraBlocks zero-init forward parity vs cached H_{layer_end}: "
         f"mean_diff={re_mean:.6f}, cos={re_cos:.6f}"
     )
     if re_cos < 0.998 or re_mean > 0.01:
         raise RuntimeError(
-            f"QwenMidLoraBlocks mismatch vs cached H_12: mean={re_mean}, cos={re_cos}"
+            f"QwenMidLoraBlocks mismatch vs cached H_{layer_end}: mean={re_mean}, cos={re_cos}"
         )
 
-    # Ablation A: Frozen LLM H_12 + LatentResamplerMLX
+    # Ablation A: Frozen LLM H_mid + LatentResamplerMLX
     tmp_dir = Path("/tmp/vc-v250-models")
     tmp_dir.mkdir(parents=True, exist_ok=True)
     path_a = tmp_dir / "resampler_ablation_a.safetensors"
-    print("\n=== Ablation A: Frozen Qwen2.5 H_12 + LatentResampler ===")
+    print(f"\n=== Ablation A: Frozen Qwen2.5 H_{layer_end} + LatentResampler ===")
     res_a, w_res_a, _, rep_a = _train_resampler_stage(
-        tag="Ablation-A(Frozen-H12)",
+        tag=f"Ablation-A(Frozen-H{layer_end})",
         train_corpus=train_corpus,
         train_comp=train_comp,
         val_rows=val_rows,
@@ -2084,21 +2123,26 @@ def main() -> None:
         batch_size=args.batch_size,
         lr=args.lr_a,
         contrast_pairs=contrast_pairs,
+        d_in=d_in,
     )
-    _save_resampler_checkpoint(res_a, path_a)
+    _save_resampler_checkpoint(
+        res_a, path_a, source_model=args.model_name, source_layer=f"layer_{layer_end}_seq"
+    )
     e2e_a = _eval_manifold_resampler_e2e(
         args.binary, path_a, h12_map, plb_suite=plb_suite, order_tasks=order_tasks
     )
     rep_a["end_to_end"] = e2e_a
     print(f"Ablation A E2E: {e2e_a}")
 
-    # Ablation B: Co-Trained Qwen2.5 layers 8..11 LoRA + LatentResamplerMLX
+    # Ablation B: Co-Trained Qwen2.5 mid layers LoRA + LatentResamplerMLX
     path_b = tmp_dir / "resampler_ablation_b.safetensors"
-    lora_b = QwenMidLoraBlocks(ext)
+    lora_b = QwenMidLoraBlocks(ext, layer_start=layer_start, layer_end=layer_end)
     mx.eval(lora_b.parameters())
-    print("\n=== Ablation B: Co-Trained Qwen Layers 8..11 LoRA + LatentResampler ===")
+    print(
+        f"\n=== Ablation B: Co-Trained Qwen Layers {layer_start}..{layer_end - 1} LoRA + LatentResampler ==="
+    )
     res_b, _, w_lora_b, rep_b = _train_resampler_stage(
-        tag="Ablation-B(LoRA-H8->H12)",
+        tag=f"Ablation-B(LoRA-H{layer_start}->H{layer_end})",
         train_corpus=train_corpus,
         train_comp=train_comp,
         val_rows=val_rows,
@@ -2113,8 +2157,11 @@ def main() -> None:
         lora=lora_b,
         extractor=ext,
         contrast_pairs=contrast_pairs,
+        d_in=d_in,
     )
-    _save_resampler_checkpoint(res_b, path_b)
+    _save_resampler_checkpoint(
+        res_b, path_b, source_model=args.model_name, source_layer=f"layer_{layer_end}_lora"
+    )
     e2e_b = _eval_manifold_resampler_e2e(
         args.binary,
         path_b,
@@ -2144,6 +2191,7 @@ def main() -> None:
             epochs=10,
             batch_size=args.batch_size,
             lr=args.lr_a,
+            d_in=d_in,
             scramble_seed=777,
         )
         print(f"Scrambled Control val: {rep_scr['val']}")
@@ -2189,9 +2237,16 @@ def main() -> None:
 
     cand_resampler_path = tmp_dir / "candidate_resampler_v1.safetensors"
     cand_lora_path = tmp_dir / "candidate_lora_v1.safetensors"
-    _save_resampler_checkpoint(winner_resampler, cand_resampler_path)
+    _save_resampler_checkpoint(
+        winner_resampler,
+        cand_resampler_path,
+        source_model=args.model_name,
+        source_layer=f"layer_{layer_end}_lora"
+        if winner_lora is not None
+        else f"layer_{layer_end}_seq",
+    )
     if winner_lora is not None:
-        _save_lora_checkpoint(winner_lora, cand_lora_path)
+        _save_lora_checkpoint(winner_lora, cand_lora_path, source_model=args.model_name)
     elif cand_lora_path.exists():
         cand_lora_path.unlink()
 
@@ -2214,7 +2269,15 @@ def main() -> None:
             lora_out.unlink()
 
         fixture_path = ROOT / "benchmarks" / "fixtures" / "latent_resampler_parity_v1.json"
-        _emit_parity_fixture(winner_resampler, ext, winner_seq_map, fixture_path, lora=winner_lora)
+        _emit_parity_fixture(
+            winner_resampler,
+            ext,
+            winner_seq_map,
+            fixture_path,
+            lora=winner_lora,
+            source_model=args.model_name,
+            layer_end=layer_end,
+        )
         update_model_manifest(ROOT)
 
         npz_payload: dict[str, np.ndarray] = {}
@@ -2235,7 +2298,9 @@ def main() -> None:
         results_doc = {
             "schema_version": 1,
             "arch": RESAMPLER_ARCH,
-            "source_model": "Qwen2.5-Coder-0.5B-Instruct-4bit",
+            "source_model": args.model_name,
+            "d_in": d_in,
+            "layer_range": [layer_start, layer_end],
             "winner": winner_name,
             "promoted": True,
             "promoted_resampler": "models/latent_resampler_v1.safetensors",
@@ -2264,14 +2329,17 @@ def main() -> None:
         )
         print(f"Parity fixture -> {fixture_path}")
     else:
+        # Guard against loading an incompatible-dimension promoted LoRA (e.g. 0.5B 896-d vs 1.5B 1536-d).
         promoted_lora: QwenMidLoraBlocks | None = None
         if lora_out.is_file():
-            promoted_lora = QwenMidLoraBlocks(ext)
             reloaded_lora = mx.load(str(lora_out))
-            promoted_lora.load_weights(
-                [(k, v.astype(mx.float32)) for k, v in reloaded_lora.items()]
-            )
-            mx.eval(promoted_lora.parameters())
+            probe_w = reloaded_lora.get("layer_adapters.0.q_proj.lora_a")
+            if probe_w is not None and int(probe_w.shape[1]) == d_in:
+                promoted_lora = QwenMidLoraBlocks(ext, layer_start=layer_start, layer_end=layer_end)
+                promoted_lora.load_weights(
+                    [(k, v.astype(mx.float32)) for k, v in reloaded_lora.items()]
+                )
+                mx.eval(promoted_lora.parameters())
         npz_payload = {}
         for idx, t in enumerate(plb_suite["zero_shot_tasks"]):
             p = str(t["prompt"])
@@ -2290,7 +2358,9 @@ def main() -> None:
         results_doc = {
             "schema_version": 1,
             "arch": RESAMPLER_ARCH,
-            "source_model": "Qwen2.5-Coder-0.5B-Instruct-4bit",
+            "source_model": args.model_name,
+            "d_in": d_in,
+            "layer_range": [layer_start, layer_end],
             "winner": winner_name,
             "promoted": False,
             "retained_resampler": "models/latent_resampler_v1.safetensors",
@@ -2316,7 +2386,12 @@ def main() -> None:
             "qwen_text_baseline": text_baseline,
             "elapsed_s": round(time.perf_counter() - t_start, 2),
         }
-        results_path = ROOT / "benchmarks" / "results" / "latent_channel_v250_ablation.json"
+        report_name = (
+            "latent_channel_v300_15b_ablation.json"
+            if d_in != 896
+            else "latent_channel_v250_ablation.json"
+        )
+        results_path = ROOT / "benchmarks" / "results" / report_name
         print(
             f"\nGate rejected candidate `{winner_name}` ({cand_zs}/40 ZS, {cand_ord}/20 Ord, {cand_dis}/10 Disambig); "
             f"retained promoted {resampler_out} (20/40 ZS)."

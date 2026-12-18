@@ -1,6 +1,5 @@
 //! Pure-Rust latent CEM + SMC program synthesis engine shared by `manifold`, `latent-server`, and `vectorc synth`.
 
-mod i32_legacy;
 mod latent;
 mod typed;
 
@@ -15,8 +14,6 @@ use vc_verify::WasmScalar;
 
 use super::common::{parse_synth_cases, CasePair};
 use super::{ManifoldEngine, OpError, OpOutcome};
-
-pub use i32_legacy::{cem_search, cem_search_with_parts, score_pure_tokens, CemSearchResult};
 
 /// Continuous latent specification/observation feedback returned by binary `latent-server` calls.
 #[derive(Clone, Debug, Default)]
@@ -40,7 +37,6 @@ impl ManifoldEngine {
         args: &serde_json::Map<String, Value>,
         raw_hidden_states: Option<&[Vec<f32>]>,
     ) -> Result<(OpOutcome, LatentFeedbackTensors), OpError> {
-        let t0 = Instant::now();
         if args.contains_key("hidden_states_shape") && !args.contains_key("hidden_states_f16_b64") {
             return Err(OpError::new(
                 "`hidden_states_shape` requires `hidden_states_f16_b64`",
@@ -59,33 +55,20 @@ impl ManifoldEngine {
         if !has_io && has_latent_intent {
             return self.op_synth_latent_zero_shot(args, raw_hidden_states);
         }
-        if has_latent_intent
-            && has_io
-            && !args
-                .get("link_builtin")
-                .and_then(Value::as_bool)
-                .unwrap_or(false)
-            && !args.contains_key("link_table")
-            && !args.contains_key("candidate_ir")
-            && !args.contains_key("candidate_tokens")
-            && !args.contains_key("patch")
-        {
-            let scalar_cases = parse_synth_cases(args)?;
-            validate_no_contradictory_i32_cases(&scalar_cases)?;
-            let mut synthetic_args = args.clone();
-            let tc_val: Vec<Value> = scalar_cases
-                .iter()
-                .map(|c| {
-                    json!({
-                        "args": c.args.iter().map(|&v| json!({"type": "i32", "value": v})).collect::<Vec<_>>(),
-                        "expect": {"type": "i32", "value": c.expect_i32},
-                    })
+        let scalar_cases = parse_synth_cases(args)?;
+        validate_no_contradictory_i32_cases(&scalar_cases)?;
+        let mut synthetic_args = args.clone();
+        let tc_val: Vec<Value> = scalar_cases
+            .iter()
+            .map(|c| {
+                json!({
+                    "args": c.args.iter().map(|&v| json!({"type": "i32", "value": v})).collect::<Vec<_>>(),
+                    "expect": {"type": "i32", "value": c.expect_i32},
                 })
-                .collect();
-            synthetic_args.insert("typed_cases".into(), Value::Array(tc_val));
-            return self.op_synth_typed(&synthetic_args, raw_hidden_states);
-        }
-        self.op_synth_i32(args, t0)
+            })
+            .collect();
+        synthetic_args.insert("typed_cases".into(), Value::Array(tc_val));
+        self.op_synth_typed(&synthetic_args, raw_hidden_states)
     }
 }
 

@@ -147,6 +147,16 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                         "maximum": 4,
                         "description": "Optional linear memory page count (64 KiB each) for `typed_wasm` synthesis."
                     },
+                    "helpers": {
+                        "type": "array",
+                        "description": "Optional compositional helper functions callable via `call_local_0..3`.",
+                        "items": { "type": "object" }
+                    },
+                    "imports": {
+                        "type": "array",
+                        "description": "Optional typed import declarations (`{module, name, sig}`) callable via `call_import_0..3`.",
+                        "items": { "type": "object" }
+                    },
                     "ref_ir": { "type": "object", "description": "Optional reference Program IR v2 JSON object to enforce formal CEGIS equivalence." },
                     "ref_ir_path": { "type": "string", "description": "Optional path to reference `.vcir` JSON file for formal CEGIS equivalence." },
                     "candidate_ir": { "type": "object", "description": "Optional candidate Program IR v2 JSON sketch to validate, repair constants if needed, e-graph simplify, and Z3-prove via CEGIS (falls back to CEM + constant solver if sketch cannot fit all cases)." },

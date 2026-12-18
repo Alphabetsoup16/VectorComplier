@@ -12,13 +12,15 @@ use vc_bridge::{
     PromptLatentBridge, TypedIoCase, TypedSpecEncoder,
 };
 use vc_ir::decompile::decompile_module;
-use vc_ir::{instr_tree_node_count, FuncSig, Module, TypedValConfig, ValType};
+use vc_ir::{instr_tree_node_count, Func, FuncSig, ImportDecl, Module, TypedValConfig, ValType};
 use vc_lower_wasm::lower_module;
 use vc_refine::{canonicalize_module, EGraphConfig};
 use vc_smt::eval::{eval_concrete_module, ConcreteVal};
 use vc_verify::{sha256_hex, CompileLimits, CompiledModule, WasmPolicy};
 
-use super::super::common::{ir_err, parse_opt_lang, write_verification_receipt};
+use super::super::common::{
+    ir_err, load_link_context_cached, parse_opt_lang, write_verification_receipt,
+};
 use super::super::{ManifoldEngine, OpError, OpOutcome};
 use super::{
     budget_exhausted_now, build_meter_json, concrete_to_typed_scalar, parse_budget_ms,
@@ -400,7 +402,6 @@ impl ManifoldEngine {
                 "Provide `io`/`cases`/`typed_cases`, or `prompt`/`hidden_state` for zero-shot latent synthesis.",
             ));
         };
-        let typed_dec = self.load_typed_decoder()?;
         let explicit_params = parse_val_types_opt(args.get("param_types"))?;
         let explicit_result = match args.get("result_type").and_then(Value::as_str) {
             Some(s) => Some(parse_val_type_str(s)?),
@@ -411,6 +412,26 @@ impl ManifoldEngine {
             .get("memory_pages")
             .and_then(Value::as_u64)
             .map(|n| (n as u32).clamp(1, 4));
+        let parsed_helpers: Vec<Func> = match args.get("helpers") {
+            Some(v) => serde_json::from_value(v.clone()).map_err(|e| {
+                OpError::new(
+                    format!("invalid `helpers` array: {e}"),
+                    "Pass `helpers` as an array of `{sig, locals, body}` objects.",
+                )
+            })?,
+            None => Vec::new(),
+        };
+        let parsed_imports: Vec<ImportDecl> = match args.get("imports") {
+            Some(v) => serde_json::from_value(v.clone()).map_err(|e| {
+                OpError::new(
+                    format!("invalid `imports` array: {e}"),
+                    "Pass `imports` as an array of `{module, name, sig}` objects.",
+                )
+            })?,
+            None => Vec::new(),
+        };
+        let is_compositional = !parsed_helpers.is_empty() || !parsed_imports.is_empty();
+        let typed_dec = self.load_typed_decoder_for(is_compositional)?;
         let eff = resolve_effort_params(args, 0.15)?;
         let wss_s = eff.wss_scale;
 
@@ -456,8 +477,8 @@ impl ManifoldEngine {
             result: result_type,
             locals: locals.clone(),
             memory_pages,
-            imports: Vec::new(),
-            helpers: Vec::new(),
+            imports: parsed_imports.clone(),
+            helpers: parsed_helpers.iter().map(|h| h.sig.clone()).collect(),
             max_tokens: typed_dec.config().max_seq_len,
             max_control_depth: 2,
         };
@@ -477,7 +498,13 @@ impl ManifoldEngine {
                     "Check `param_types`, `result_type`, and `adapter_weights`.",
                 )
             })?;
-        if memory_pages.is_none() && locals.is_empty() {
+        if !parsed_helpers.is_empty() {
+            greedy_mod.helpers.clone_from(&parsed_helpers);
+        }
+        if !parsed_imports.is_empty() {
+            greedy_mod.imports.clone_from(&parsed_imports);
+        }
+        if memory_pages.is_none() && locals.is_empty() && !is_compositional {
             if let Ok(rep) = canonicalize_module(&greedy_mod, EGraphConfig::default()) {
                 greedy_mod = rep.module;
             }
@@ -506,8 +533,14 @@ impl ManifoldEngine {
                     if !seen_toks.insert(toks) {
                         continue;
                     }
+                    if !parsed_helpers.is_empty() {
+                        cand_m.helpers.clone_from(&parsed_helpers);
+                    }
+                    if !parsed_imports.is_empty() {
+                        cand_m.imports.clone_from(&parsed_imports);
+                    }
                     total_evals += 1;
-                    if memory_pages.is_none() && locals.is_empty() {
+                    if memory_pages.is_none() && locals.is_empty() && !is_compositional {
                         if let Ok(rep) = canonicalize_module(&cand_m, EGraphConfig::default()) {
                             cand_m = rep.module;
                         }
@@ -533,8 +566,14 @@ impl ManifoldEngine {
                     if !seen_toks.insert(toks) {
                         continue;
                     }
+                    if !parsed_helpers.is_empty() {
+                        cand_m.helpers.clone_from(&parsed_helpers);
+                    }
+                    if !parsed_imports.is_empty() {
+                        cand_m.imports.clone_from(&parsed_imports);
+                    }
                     total_evals += 1;
-                    if memory_pages.is_none() && locals.is_empty() {
+                    if memory_pages.is_none() && locals.is_empty() && !is_compositional {
                         if let Ok(rep) = canonicalize_module(&cand_m, EGraphConfig::default()) {
                             cand_m = rep.module;
                         }
@@ -560,16 +599,51 @@ impl ManifoldEngine {
             )
         })?;
         let policy = WasmPolicy {
-            allow_imports: false,
+            allow_imports: !module.imports.is_empty(),
             allow_memory: module.memory_pages.is_some(),
             allow_tables: false,
         };
-        CompiledModule::new_with_policy(&wasm, policy, CompileLimits::default()).map_err(|e| {
-            OpError::new(
-                format!("zero-shot Wasmtime compile failed: {e:#}"),
-                "Add clarifying `typed_cases` alongside `prompt`.",
+        if module.imports.is_empty() {
+            CompiledModule::new_with_policy(&wasm, policy, CompileLimits::default()).map_err(
+                |e| {
+                    OpError::new(
+                        format!("zero-shot Wasmtime compile failed: {e:#}"),
+                        "Add clarifying `typed_cases` alongside `prompt`.",
+                    )
+                },
+            )?;
+        } else {
+            let (_tbl, host_reg) = load_link_context_cached(
+                args.get("link_table")
+                    .and_then(Value::as_str)
+                    .map(Path::new),
+                true,
+                self.load_typed_encoder(),
+                self.cached_builtin_table(),
+                100_000,
             )
-        })?;
+            .map_err(|e| {
+                OpError::new(
+                    format!("zero-shot host link load failed: {e:#}"),
+                    "Check built-in host packs or `link_table`.",
+                )
+            })?;
+            let keys: Vec<(String, String)> = module
+                .imports
+                .iter()
+                .map(|i| (i.module.clone(), i.name.clone()))
+                .collect();
+            let least_priv = host_reg
+                .allow_only(&keys)
+                .map_err(|e| OpError::new(e.to_string(), "Host capability missing."))?;
+            CompiledModule::new_with_host(&wasm, policy, CompileLimits::default(), &least_priv)
+                .map_err(|e| {
+                    OpError::new(
+                        format!("zero-shot Wasmtime host compile failed: {e:#}"),
+                        "Check imported host signatures.",
+                    )
+                })?;
+        }
 
         if let Some(vcir_out) = args.get("output_vcir").and_then(Value::as_str) {
             let txt = serde_json::to_string_pretty(&module)

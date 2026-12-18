@@ -33,7 +33,7 @@ impl ManifoldEngine {
                 "Use `action`: `list_builtin`, `search`, or `index`.",
             )
         })?;
-        let enc = self.load_encoder();
+        let enc = self.load_typed_encoder();
 
         match action {
             "list_builtin" => {
@@ -675,7 +675,7 @@ impl ManifoldEngine {
             let (_tbl, reg) = load_link_context_cached(
                 link_table.map(Path::new),
                 link_builtin,
-                self.load_encoder(),
+                self.load_typed_encoder(),
                 self.cached_builtin_table(),
                 fuel,
             )

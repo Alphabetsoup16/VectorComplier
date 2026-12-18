@@ -21,7 +21,8 @@ const EXPECTED_ARCH_CAFT_V2: &str = "typed_program_transformer_caft_v2";
 
 pub const TYPED_PAD_ID: usize = 0;
 pub const TYPED_BOS_ID: usize = 1;
-pub const TYPED_VOCAB_SIZE: usize = 85;
+pub const TYPED_VOCAB_SIZE_V2: usize = 85;
+pub const TYPED_VOCAB_SIZE: usize = 93;
 
 /// Canonical fixed typed-Wasm vocabulary aligned 1:1 with `mlx/train_typed_v2.py`.
 pub const TYPED_VOCAB_NAMES: [&str; TYPED_VOCAB_SIZE] = [
@@ -110,6 +111,14 @@ pub const TYPED_VOCAB_NAMES: [&str; TYPED_VOCAB_SIZE] = [
     "f32_load_4",
     "f32_store_0",
     "f32_store_4",
+    "call_import_0",
+    "call_import_1",
+    "call_import_2",
+    "call_import_3",
+    "call_local_0",
+    "call_local_1",
+    "call_local_2",
+    "call_local_3",
 ];
 
 /// Map a typed token canonical name to its ID in `0..TYPED_VOCAB_SIZE`.
@@ -168,8 +177,8 @@ impl TypedTransformerConfig {
             cfg.z_dim
         );
         ensure!(
-            cfg.vocab_size == TYPED_VOCAB_SIZE,
-            "model vocab_size ({}) != TYPED_VOCAB_SIZE ({TYPED_VOCAB_SIZE})",
+            cfg.vocab_size == TYPED_VOCAB_SIZE || cfg.vocab_size == TYPED_VOCAB_SIZE_V2,
+            "model vocab_size ({}) != expected {TYPED_VOCAB_SIZE_V2} or {TYPED_VOCAB_SIZE}",
             cfg.vocab_size
         );
         ensure!(
@@ -413,7 +422,7 @@ impl TypedLatentDecoder {
         chosen_canon: usize,
     ) -> f32 {
         let mut max_l = f32::NEG_INFINITY;
-        for (canon_id, local_opt) in local_by_canon.iter().enumerate() {
+        for (canon_id, local_opt) in local_by_canon.iter().enumerate().take(logits.len()) {
             if let Some(local_id) = *local_opt {
                 if local_mask.get(local_id).copied().unwrap_or(false) {
                     max_l = max_l.max(logits[canon_id]);
@@ -421,7 +430,7 @@ impl TypedLatentDecoder {
             }
         }
         let mut sum_e = 0.0f32;
-        for (canon_id, local_opt) in local_by_canon.iter().enumerate() {
+        for (canon_id, local_opt) in local_by_canon.iter().enumerate().take(logits.len()) {
             if let Some(local_id) = *local_opt {
                 if local_mask.get(local_id).copied().unwrap_or(false) {
                     sum_e += (logits[canon_id] - max_l).exp();
@@ -530,7 +539,8 @@ impl TypedLatentDecoder {
 
             let local_mask = mask_state.valid_mask();
             let mut best: Option<(usize, usize, f32)> = None;
-            for (canon_id, local_opt) in local_by_canon.iter().enumerate() {
+            for (canon_id, local_opt) in local_by_canon.iter().enumerate().take(self.cfg.vocab_size)
+            {
                 let Some(local_id) = *local_opt else {
                     continue;
                 };
@@ -693,7 +703,9 @@ impl TypedLatentDecoder {
                 );
                 let local_mask = st.valid_mask();
                 let mut best: Option<(usize, usize, f32)> = None;
-                for (canon_id, local_opt) in local_by_canon.iter().enumerate() {
+                for (canon_id, local_opt) in
+                    local_by_canon.iter().enumerate().take(self.cfg.vocab_size)
+                {
                     let Some(local_id) = *local_opt else {
                         continue;
                     };
@@ -1234,5 +1246,130 @@ mod tests {
             let wasm = vc_lower_wasm::lower_module(module).expect("WSS module lowers to Wasm");
             assert_ne!(wasm.len(), 0);
         }
+    }
+
+    #[test]
+    fn typed_decoder_v3_93_tokens_decodes_call_local_module() {
+        let z_dim = EMBEDDING_DIM;
+        let d_model = 16usize;
+        let d_ff = 32usize;
+        let n_heads = 2usize;
+        let max_seq_len = 16usize;
+        let max_sigs = 8usize;
+        let mut meta = BTreeMap::new();
+        meta.insert("arch".into(), EXPECTED_ARCH_CAFT_V2.into());
+        meta.insert("z_dim".into(), z_dim.to_string());
+        meta.insert("vocab_size".into(), TYPED_VOCAB_SIZE.to_string());
+        meta.insert("max_seq_len".into(), max_seq_len.to_string());
+        meta.insert("max_part_tokens".into(), "4".into());
+        meta.insert("d_model".into(), d_model.to_string());
+        meta.insert("n_heads".into(), n_heads.to_string());
+        meta.insert("n_layers".into(), "1".into());
+        meta.insert("d_ff".into(), d_ff.to_string());
+        meta.insert("max_sigs".into(), max_sigs.to_string());
+
+        let local_get_0 = typed_token_id_by_name("local_get_0").unwrap();
+        let call_local_0 = typed_token_id_by_name("call_local_0").unwrap();
+        let ret_id = typed_token_id_by_name("return").unwrap();
+        assert_eq!(call_local_0, 89);
+        let mut lm_bias = vec![0.0f32; TYPED_VOCAB_SIZE];
+        lm_bias[local_get_0] = 15.0;
+        lm_bias[call_local_0] = 20.0;
+        lm_bias[ret_id] = 5.0;
+
+        let tensors = vec![
+            (
+                "z_proj.weight",
+                vec![d_model, z_dim],
+                vec![0.0; d_model * z_dim],
+            ),
+            ("z_proj.bias", vec![d_model], vec![0.0; d_model]),
+            (
+                "part_proj.weight",
+                vec![d_model, z_dim],
+                vec![0.0; d_model * z_dim],
+            ),
+            ("part_proj.bias", vec![d_model], vec![0.0; d_model]),
+            ("part_ln.weight", vec![d_model], vec![1.0; d_model]),
+            ("part_ln.bias", vec![d_model], vec![0.0; d_model]),
+            (
+                "sig_emb.weight",
+                vec![max_sigs, d_model],
+                vec![0.0; max_sigs * d_model],
+            ),
+            ("z_ln.weight", vec![d_model], vec![1.0; d_model]),
+            ("z_ln.bias", vec![d_model], vec![0.0; d_model]),
+            (
+                "tok_emb.weight",
+                vec![TYPED_VOCAB_SIZE, d_model],
+                vec![0.0; TYPED_VOCAB_SIZE * d_model],
+            ),
+            (
+                "pos_emb.weight",
+                vec![max_seq_len + 5, d_model],
+                vec![0.0; (max_seq_len + 5) * d_model],
+            ),
+            ("blocks.0.ln1.weight", vec![d_model], vec![1.0; d_model]),
+            ("blocks.0.ln1.bias", vec![d_model], vec![0.0; d_model]),
+            (
+                "blocks.0.qkv.weight",
+                vec![3 * d_model, d_model],
+                vec![0.0; 3 * d_model * d_model],
+            ),
+            (
+                "blocks.0.qkv.bias",
+                vec![3 * d_model],
+                vec![0.0; 3 * d_model],
+            ),
+            (
+                "blocks.0.out_proj.weight",
+                vec![d_model, d_model],
+                vec![0.0; d_model * d_model],
+            ),
+            ("blocks.0.out_proj.bias", vec![d_model], vec![0.0; d_model]),
+            ("blocks.0.ln2.weight", vec![d_model], vec![1.0; d_model]),
+            ("blocks.0.ln2.bias", vec![d_model], vec![0.0; d_model]),
+            (
+                "blocks.0.fc1.weight",
+                vec![d_ff, d_model],
+                vec![0.0; d_ff * d_model],
+            ),
+            ("blocks.0.fc1.bias", vec![d_ff], vec![0.0; d_ff]),
+            (
+                "blocks.0.fc2.weight",
+                vec![d_model, d_ff],
+                vec![0.0; d_model * d_ff],
+            ),
+            ("blocks.0.fc2.bias", vec![d_model], vec![0.0; d_model]),
+            ("ln_f.weight", vec![d_model], vec![1.0; d_model]),
+            ("ln_f.bias", vec![d_model], vec![0.0; d_model]),
+            (
+                "lm_head.weight",
+                vec![TYPED_VOCAB_SIZE, d_model],
+                vec![0.0; TYPED_VOCAB_SIZE * d_model],
+            ),
+            ("lm_head.bias", vec![TYPED_VOCAB_SIZE], lm_bias),
+        ];
+        let bytes = encode_test_safetensors(&meta, &tensors);
+        let dec = TypedLatentDecoder::from_bytes(&bytes).expect("load 93-tok typed decoder");
+        let cfg = TypedValConfig {
+            params: vec![ValType::I32, ValType::I32],
+            result: ValType::I32,
+            locals: vec![],
+            memory_pages: None,
+            imports: vec![],
+            helpers: vec![vc_ir::FuncSig {
+                params: vec![ValType::I32, ValType::I32],
+                results: vec![ValType::I32],
+            }],
+            max_tokens: 4,
+            max_control_depth: 1,
+        };
+        let z = vec![0.0f32; EMBEDDING_DIM];
+        let (toks, m, _) = dec
+            .decode_typed_module_with_parts(&z, &[], 0, cfg, "run")
+            .unwrap();
+        assert!(toks.contains(&call_local_0));
+        vc_ir::validate_module(&m).unwrap();
     }
 }

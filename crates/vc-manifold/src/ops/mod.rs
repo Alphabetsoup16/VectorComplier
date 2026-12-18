@@ -10,15 +10,15 @@ pub mod mask;
 mod run;
 pub mod synth;
 
-pub use synth::{cem_search, cem_search_with_parts, score_pure_tokens, LatentFeedbackTensors};
+pub use synth::LatentFeedbackTensors;
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use serde_json::Value;
 use vc_bridge::{
-    IntactJumpOperator, LatentResampler, PromptLatentBridge, RootLtsRerooter,
-    SafetensorsLatentDecoder, SafetensorsSpecEncoder, TypedLatentDecoder, TypedSpecEncoder,
+    IntactJumpOperator, LatentResampler, PromptLatentBridge, RootLtsRerooter, TypedLatentDecoder,
+    TypedSpecEncoder,
 };
 use vc_link::{index_builtin_packs, LatentSymbolTable};
 
@@ -65,17 +65,15 @@ impl std::fmt::Display for OpError {
 impl std::error::Error for OpError {}
 
 pub struct ManifoldEngine {
-    weights_path: Option<PathBuf>,
-    encoder_path: Option<PathBuf>,
     typed_weights_path: Option<PathBuf>,
+    typed_comp_weights_path: Option<PathBuf>,
     typed_encoder_path: Option<PathBuf>,
     nl_bridge_path: Option<PathBuf>,
     resampler_path: Option<PathBuf>,
     rerooter_path: Option<PathBuf>,
     intact_path: Option<PathBuf>,
-    decoder_cache: OnceLock<std::result::Result<SafetensorsLatentDecoder, OpError>>,
-    encoder_cache: OnceLock<Option<SafetensorsSpecEncoder>>,
     typed_decoder_cache: OnceLock<std::result::Result<TypedLatentDecoder, OpError>>,
+    typed_comp_decoder_cache: OnceLock<Option<TypedLatentDecoder>>,
     typed_encoder_cache: OnceLock<Option<TypedSpecEncoder>>,
     nl_bridge_cache: OnceLock<Option<PromptLatentBridge>>,
     resampler_cache: OnceLock<Option<LatentResampler>>,
@@ -87,28 +85,35 @@ pub struct ManifoldEngine {
 impl ManifoldEngine {
     #[allow(clippy::needless_pass_by_value)]
     pub fn new(cfg: ManifoldConfig) -> Self {
-        // Strict promotion gate (`benchmarks/results/caft_v2_joint_results.json`):
-        // Joint multi-part `spec_encoder_caft_v2` + `decoder_v6_caft` (`27.2%` greedy / `53.0%` SMC).
-        let weights_path = resolve_model_file(
-            cfg.weights_path.as_deref(),
-            "MANIFOLD_WEIGHTS",
-            "models/decoder_v6_caft.safetensors",
-        );
-        let encoder_path = resolve_model_file(
-            cfg.encoder_path.as_deref(),
-            "MANIFOLD_ENCODER",
-            "models/spec_encoder_caft_v2.safetensors",
-        );
         let typed_weights_path = resolve_model_file(
-            None,
+            cfg.weights_path.as_deref(),
             "MANIFOLD_TYPED_WEIGHTS",
             "models/typed_decoder_v2.safetensors",
+        )
+        .or_else(|| {
+            resolve_model_file(
+                None,
+                "MANIFOLD_WEIGHTS",
+                "models/typed_decoder_v2.safetensors",
+            )
+        });
+        let typed_comp_weights_path = resolve_model_file(
+            None,
+            "MANIFOLD_TYPED_COMP_WEIGHTS",
+            "models/typed_decoder_v3.safetensors",
         );
         let typed_encoder_path = resolve_model_file(
-            None,
+            cfg.encoder_path.as_deref(),
             "MANIFOLD_TYPED_ENCODER",
             "models/typed_spec_encoder_v1.safetensors",
-        );
+        )
+        .or_else(|| {
+            resolve_model_file(
+                None,
+                "MANIFOLD_ENCODER",
+                "models/typed_spec_encoder_v1.safetensors",
+            )
+        });
         let nl_bridge_path = resolve_model_file(
             None,
             "MANIFOLD_NL_BRIDGE",
@@ -127,22 +132,20 @@ impl ManifoldEngine {
         let intact_path =
             resolve_model_file(None, "MANIFOLD_INTACT", "models/intact_jump_v1.safetensors");
         Self {
-            weights_path,
-            encoder_cache: OnceLock::new(),
-            decoder_cache: OnceLock::new(),
             typed_weights_path,
+            typed_comp_weights_path,
             typed_encoder_path,
             nl_bridge_path,
             resampler_path,
             rerooter_path,
             intact_path,
             typed_decoder_cache: OnceLock::new(),
+            typed_comp_decoder_cache: OnceLock::new(),
             typed_encoder_cache: OnceLock::new(),
             nl_bridge_cache: OnceLock::new(),
             resampler_cache: OnceLock::new(),
             rerooter_cache: OnceLock::new(),
             intact_cache: OnceLock::new(),
-            encoder_path,
             builtin_table_cache: OnceLock::new(),
         }
     }
@@ -171,42 +174,12 @@ impl ManifoldEngine {
         }
     }
 
-    pub(crate) fn load_decoder(&self) -> Result<&SafetensorsLatentDecoder, OpError> {
-        self.decoder_cache
-            .get_or_init(|| {
-                let p = self.weights_path.as_ref().ok_or_else(|| {
-                    OpError::new(
-                        "decoder checkpoint `models/decoder_v6_caft.safetensors` not found",
-                        "Pass `--weights <path>` or set `MANIFOLD_WEIGHTS=/path/to/decoder_v6_caft.safetensors`.",
-                    )
-                })?;
-                SafetensorsLatentDecoder::from_file(p).map_err(|e| {
-                    OpError::new(
-                        format!("failed to load decoder weights `{}`: {e:#}", p.display()),
-                        "Verify `--weights` / `MANIFOLD_WEIGHTS` points to a valid Safetensors decoder checkpoint.",
-                    )
-                })
-            })
-            .as_ref()
-            .map_err(Clone::clone)
-    }
-
-    pub(crate) fn load_encoder(&self) -> Option<&SafetensorsSpecEncoder> {
-        self.encoder_cache
-            .get_or_init(|| {
-                self.encoder_path
-                    .as_ref()
-                    .and_then(|p| SafetensorsSpecEncoder::from_file(p).ok())
-            })
-            .as_ref()
-    }
-
     pub(crate) fn load_typed_decoder(&self) -> Result<&TypedLatentDecoder, OpError> {
         self.typed_decoder_cache
             .get_or_init(|| {
                 let p = self.typed_weights_path.as_ref().ok_or_else(|| {
                     OpError::new(
-                        "typed decoder checkpoint `models/typed_decoder_v2.safetensors` not found",
+                        "typed decoder checkpoint (`models/typed_decoder_v2.safetensors`) not found",
                         "Set `MANIFOLD_TYPED_WEIGHTS=/path/to/typed_decoder_v2.safetensors`.",
                     )
                 })?;
@@ -219,6 +192,26 @@ impl ManifoldEngine {
             })
             .as_ref()
             .map_err(Clone::clone)
+    }
+
+    pub(crate) fn load_typed_decoder_for(
+        &self,
+        compositional: bool,
+    ) -> Result<&TypedLatentDecoder, OpError> {
+        if compositional {
+            let comp = self
+                .typed_comp_decoder_cache
+                .get_or_init(|| {
+                    self.typed_comp_weights_path
+                        .as_ref()
+                        .and_then(|p| TypedLatentDecoder::from_file(p).ok())
+                })
+                .as_ref();
+            if let Some(d) = comp {
+                return Ok(d);
+            }
+        }
+        self.load_typed_decoder()
     }
 
     pub(crate) fn load_typed_encoder(&self) -> Option<&TypedSpecEncoder> {
@@ -275,7 +268,7 @@ impl ManifoldEngine {
             return self.builtin_table_cache.get();
         }
         let mut table = LatentSymbolTable::new();
-        if index_builtin_packs(&mut table, self.load_encoder()).is_ok() {
+        if index_builtin_packs(&mut table, self.load_typed_encoder()).is_ok() {
             let _ = self.builtin_table_cache.set(table);
         }
         self.builtin_table_cache.get()

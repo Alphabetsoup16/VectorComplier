@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use serde_json::{json, Value};
-use vc_bridge::SafetensorsSpecEncoder;
+use vc_bridge::TypedSpecEncoder;
 use vc_ir::decompile::DecompileLang;
 use vc_ir::Module;
 use vc_link::{index_builtin_packs, LatentSymbolTable};
@@ -314,7 +314,7 @@ pub fn parse_synth_cases(args: &serde_json::Map<String, Value>) -> Result<Vec<Ca
 pub fn load_link_context(
     table_path: Option<&Path>,
     include_builtin: bool,
-    encoder: Option<&SafetensorsSpecEncoder>,
+    encoder: Option<&TypedSpecEncoder>,
     fuel_per_call: u64,
 ) -> anyhow::Result<(LatentSymbolTable, HostRegistry)> {
     load_link_context_cached(table_path, include_builtin, encoder, None, fuel_per_call)
@@ -323,7 +323,7 @@ pub fn load_link_context(
 pub fn load_link_context_cached(
     table_path: Option<&Path>,
     include_builtin: bool,
-    encoder: Option<&SafetensorsSpecEncoder>,
+    encoder: Option<&TypedSpecEncoder>,
     cached_builtins: Option<&LatentSymbolTable>,
     fuel_per_call: u64,
 ) -> anyhow::Result<(LatentSymbolTable, HostRegistry)> {

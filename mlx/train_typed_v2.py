@@ -142,7 +142,16 @@ TYPED_VOCAB_NAMES: tuple[str, ...] = (
     "f32_load_4",
     "f32_store_0",
     "f32_store_4",
+    "call_import_0",
+    "call_import_1",
+    "call_import_2",
+    "call_import_3",
+    "call_local_0",
+    "call_local_1",
+    "call_local_2",
+    "call_local_3",
 )
+TYPED_VOCAB_SIZE_V2 = 85
 TYPED_VOCAB_SIZE = len(TYPED_VOCAB_NAMES)
 TYPED_NAME_TO_ID = {name: i for i, name in enumerate(TYPED_VOCAB_NAMES)}
 
@@ -1068,10 +1077,11 @@ def load_typed_models(
     enc: TypedSpecEncoder | TypedSpecEncoderCaftV2 = (
         TypedSpecEncoderCaftV2() if "sub_fc.weight" in enc_w else TypedSpecEncoder()
     )
+    dec_vocab = int(dec_w["tok_emb.weight"].shape[0])
     dec: TypedProgramTransformerV2 | TypedProgramTransformerCaftV2 = (
-        TypedProgramTransformerCaftV2()
+        TypedProgramTransformerCaftV2(vocab_size=dec_vocab)
         if "part_proj.weight" in dec_w
-        else TypedProgramTransformerV2()
+        else TypedProgramTransformerV2(vocab_size=dec_vocab)
     )
     enc.load_weights([(k, v.astype(mx.float32)) for k, v in enc_w.items()])
     dec.load_weights([(k, v.astype(mx.float32)) for k, v in dec_w.items()])

@@ -5,7 +5,7 @@ VectorCompiler's mission is **true in-latent compilation**: letting models hypot
 ```mermaid
 flowchart LR
   P1["Phase 1: v2.4.0 (Done)<br/>Binary Latent Transport +<br/>Modular synth Engine"] --> P2["Phase 2: v2.5.0 (Done)<br/>True Multi-Turn In-Latent Loop +<br/>Order Contrast Ablation"]
-  P2 --> P3["Phase 3: v3.0.0 (Next)<br/>Multi-Function IR Calls +<br/>Stronger Speaker + Unified Typed Stack"]
+  P2 --> P3["Phase 3: v3.0.0 (Done)<br/>Multi-Function IR Calls +<br/>1.5B Gate + Unified Typed Stack"]
 ```
 
 ---
@@ -32,15 +32,13 @@ flowchart LR
 
 ---
 
-## Phase 3 (`v3.0.0`) — Compositional Multi-Function Neural Wasm & Unified Stack
+## Phase 3 (`v3.0.0`) — Compositional Multi-Function Neural Wasm & Unified Stack ✅
 
-**Goal:** Graduate from single leaf functions to full compositional `#![no_std]` Rust/Wasm programs generated from stronger open-weight models, and retire all `i32`-only legacy codepaths.
+**Goal:** Graduate from single leaf functions to compositional multi-function/imported Wasm programs, benchmark larger open-weight speakers under strict gates, and retire all `i32`-only legacy codepaths.
 
-1. **Multi-Function Compositional IR (`typed_decoder_v3`):**
-   - Activate `TYPED_VOCAB_SIZE = 93` (`call_import_0..3` + `call_local_0..3`), leveraging `vc-ir`'s `TypedValConfig.imports` / `helpers` stack-mask support.
-   - Curate a lifted `#![no_std]` Rust + `vc-link` mined subroutine training corpus and evaluate on a new `CompositionalBench_v1` suite.
-2. **Stronger Open-Weight Speaker (`Qwen2.5-Coder-1.5B` / `3B`):**
-   - Scale mid-layer LoRA + `LatentResampler` (dynamic `d_in`) co-training to generalize zero-shot synthesis across natural developer phrasing, keeping strict non-regression gates.
+1. **Multi-Function Compositional IR (`models/typed_decoder_v3.safetensors`):**
+   - Activated `TYPED_VOCAB_SIZE = 93` (`call_import_0..3` + `call_local_0..3` in `vc-ir` / `vc-bridge` / `mlx/train_compositional_v3.py`, `< 1e-3` MLX-CPU / Rust parity), solving **`14 / 20` (`70.0%`)** on `CompositionalBench_v1` (`call_local=8/10`, `call_import=6/10`, `611.53 ms` median) while preserving `74 / 80` (`82.5%` hidden) leaf accuracy via `typed_decoder_v2`.
+2. **Stronger Open-Weight Speaker (`Qwen2.5-Coder-1.5B-Instruct-4bit`, `d_in = 1536`, layers `10..14`):**
+   - Dynamically generalized `mlx/train_latent_channel.py` and `mlx/train_in_latent_feedback.py` across speaker dims/depths. `1.5B` Ablation B scored `15 / 40` ZS (`8 / 20` order, `8 / 10` disambig, `76.72 ms`) vs raw `1.5B` Python (`24 / 40`); the strict non-regression gate cleanly retained promoted `0.5B` checkpoints (`20 / 40` ZS, `23 / 40` pure-neural Turn-2) and recorded honest results in [`latent_channel_v300_15b_ablation.json`](../benchmarks/results/latent_channel_v300_15b_ablation.json).
 3. **Full Typed Unification & Legacy Retirement:**
-   - Migrate `vc-link::synthesize_linked` and legacy `i32` callers onto the typed encoder/decoder pipeline, retiring `i32`-only checkpoints (`decoder_v6_caft`, `spec_encoder_caft_v2`, `llm_contextual_adapter_v1`) and removing `crates/vc-manifold/src/ops/synth/i32_legacy.rs`.
-   - Ship synchronized `v3.0.0` Rust crates, Python SDK wheels (`vectorcompiler`), Homebrew formula, and installer scripts.
+   - Migrated `vc-link` (`embed`, `resolver`, `mine`, `compose`) onto `TypedSpecEncoder` + `TypedLatentDecoder`, routed all plain `io`/`cases` calls through `op_synth_typed`, deleted `crates/vc-manifold/src/ops/synth/i32_legacy.rs`, retired `i32`-only checkpoints (`decoder_v6_caft`, `spec_encoder_caft_v2`, `llm_contextual_adapter_v1`) (`9` active `.safetensors` checkpoints, `22.27 MB`), and released synchronized `v3.0.0`.

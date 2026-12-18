@@ -35,21 +35,16 @@ pub use wit::{parse_wit_str, WitFuncDecl};
 mod tests {
     use super::*;
     use std::path::PathBuf;
-    use vc_bridge::{SafetensorsLatentDecoder, SafetensorsSpecEncoder};
+    use vc_bridge::{TypedLatentDecoder, TypedSpecEncoder};
     use vc_smt::{check_equivalence_with_host, SolverBackend};
 
-    fn repo_models() -> (
-        Option<SafetensorsLatentDecoder>,
-        Option<SafetensorsSpecEncoder>,
-    ) {
+    fn repo_models() -> (Option<TypedLatentDecoder>, Option<TypedSpecEncoder>) {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
         let dec =
-            SafetensorsLatentDecoder::from_file(&root.join("models/decoder_v6_caft.safetensors"))
+            TypedLatentDecoder::from_file(&root.join("models/typed_decoder_v2.safetensors")).ok();
+        let enc =
+            TypedSpecEncoder::from_file(&root.join("models/typed_spec_encoder_v1.safetensors"))
                 .ok();
-        let enc = SafetensorsSpecEncoder::from_file(
-            &root.join("models/spec_encoder_caft_v2.safetensors"),
-        )
-        .ok();
         (dec, enc)
     }
 

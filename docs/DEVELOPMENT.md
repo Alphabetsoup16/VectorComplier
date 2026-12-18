@@ -19,7 +19,7 @@
 ```bash
 # Single zero-dependency Python task runner (replaces Make)
 ./scripts/dev.py check            # fmt, clippy, release tests, sync ~/.local/bin, schemas, ruff, mypy, pytest, demo, leak scan
-./scripts/dev.py bump 2.5.0       # atomically bump version across Cargo/SDK/installer/docs + Cargo.lock
+./scripts/dev.py bump 3.0.0       # atomically bump version across Cargo/SDK/installer/docs + Cargo.lock
 ./scripts/dev.py sync-bin         # build release `manifold` + `vectorc` and install to ~/.local/bin
 ./scripts/dev.py clean            # purge target/debug, pycache, and /tmp/vc-* (--all also wipes mlx/data)
 
@@ -29,7 +29,7 @@ bash scripts/preflight.sh
 bash scripts/demo.sh
 
 # Release packaging sync (updates Homebrew SHA-256 digests & installer default version)
-bash scripts/sync-packaging.sh v2.5.0
+bash scripts/sync-packaging.sh v3.0.0
 ```
 
 > **PyPI Publishing Note:** `.github/workflows/publish-pypi.yml` always builds, `twine`-checks, import-tests the Python wheel in an isolated venv, and attaches `sdist`/`wheel` assets on tag releases; OIDC upload to `pypi.org` runs when the repository variable `PYPI_TRUSTED_PUBLISHER_ENABLED` is set to `'true'`.

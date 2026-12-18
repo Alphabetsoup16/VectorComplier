@@ -23,7 +23,7 @@ use vc_verify::{CompileLimits, CompiledModule, Limits, WasmPolicy, WasmScalar};
 
 use crate::embed::{caft_attn_pool_similarity, encode_io_latent};
 use crate::symbol::SideEffectClass;
-use vc_bridge::SafetensorsSpecEncoder;
+use vc_bridge::TypedSpecEncoder;
 
 /// Typed scalar value serialized in DAG stage / e2e test cases (`{"type":"i64","value":...}`).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -211,7 +211,7 @@ pub fn localize_dag_stage_caft(
     stage_modules: &[(String, Module)],
     failing_args: &[i32],
     expected: i32,
-    encoder: Option<&SafetensorsSpecEncoder>,
+    encoder: Option<&TypedSpecEncoder>,
 ) -> Result<Vec<StageGrounding>> {
     let order = topological_stage_order(&spec.stages)?;
     let mod_map: HashMap<&str, &Module> = stage_modules

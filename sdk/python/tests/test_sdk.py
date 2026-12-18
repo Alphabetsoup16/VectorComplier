@@ -99,7 +99,7 @@ class VectorCompilerSdkTest(unittest.TestCase):
                 },
             )
             self.assertTrue(cand_synth["ok"])
-            self.assertEqual(cand_synth["link_strategy"], "candidate_ir")
+            self.assertEqual(cand_synth["link_strategy"], "typed_repair")
 
             # Trace divergence diffing + CAS patch in SDK
             mul_ir = {

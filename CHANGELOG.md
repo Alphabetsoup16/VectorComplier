@@ -2,6 +2,24 @@
 
 All notable changes to VectorCompiler (`manifold` + `vectorc` + `vectorcompiler` Python SDK) are documented in this file.
 
+## [3.0.0] - 2026-12-18
+
+### Added & Changed
+- **Compositional Multi-Function IR Decoding (`TYPED_VOCAB_SIZE = 93`, `models/typed_decoder_v3.safetensors`):**
+  - Activated `call_import_0..3` and `call_local_0..3` (`crates/vc-ir/src/typed_mask.rs`, `crates/vc-bridge/src/typed_decoder.rs`, `mlx/train_typed_v2.py`) plus concrete helper evaluation (`crates/vc-smt/src/eval.rs`) and `helpers`/`imports` synthesis in `vc-manifold` (`crates/vc-manifold/src/ops/synth/{typed.rs,latent.rs}` & `schema.rs`).
+  - Trained `models/typed_decoder_v3.safetensors` (`mlx/train_compositional_v3.py`, warm-started from `v2` with KL/MSE logit preservation) and verified `< 1e-3` MLX-CPU / Rust parity (`typed_decoder_v3_matches_mlx_parity_and_lowers_compositional_wasm`).
+  - **Benchmarks:** **`14 / 20` (`70.0%`)** hidden pass on **`CompositionalBench_v1`** (`call_local=8/10`, `call_import=6/10`, `comp_ops=11/20`, `611.53 ms` median — [`compositional_bench_v1_results.json`](benchmarks/results/compositional_bench_v1_results.json)), while routing leaf tasks to `typed_decoder_v2` preserves strict non-regression on **`TypedBench_v2`** (**`74 / 80` (`92.5%`, `82.5%` hidden)**).
+- **Dynamic Speaker Scaling & `Qwen2.5-Coder-1.5B` Ablation ([`latent_channel_v300_15b_ablation.json`](benchmarks/results/latent_channel_v300_15b_ablation.json)):**
+  - Dynamically generalized `mlx/train_latent_channel.py` and `mlx/train_in_latent_feedback.py` across model width/depth (`d_in = ext.d_model`, `mid_slice = [n_layers // 2 - 4, n_layers // 2]`, `--model-name`).
+  - Evaluated `Qwen2.5-Coder-1.5B-Instruct-4bit` (`1536`-d, layers `10..14`): Ablation B reached `15 / 40` (`37.5%`) zero-shot Wasm (`8 / 20` order sensitivity, `+2` vs 0.5B's `6 / 20`, `8 / 10` disambig, `76.72 ms` median, `0` code tokens) vs raw `1.5B` Python codegen (`24 / 40`, `19 / 20` order). Under the strict non-regression gate (`cand_zs >= 20`), promoted `0.5B` checkpoints (`20 / 40` ZS, **`23 / 40` pure-neural Turn-2**, **`37 / 40` closed-loop**) were cleanly retained while shipping the full `1.5B` ablation data.
+- **Full Typed Stack Unification (`vc-link` & `vc-manifold`):**
+  - Migrated `crates/vc-link` (`embed.rs`, `resolver.rs`, `mine.rs`, `compose.rs`) onto `TypedSpecEncoder` (`models/typed_spec_encoder_v1.safetensors`) + `TypedLatentDecoder` (`models/typed_decoder_v2.safetensors`), adding exact canonical probe tie-breaking and greedy all-candidate residual pre-scoring.
+  - Routed all plain `io`/`cases` synthesis requests in `crates/vc-manifold/src/ops/synth/mod.rs` through `op_synth_typed` and deleted legacy `crates/vc-manifold/src/ops/synth/i32_legacy.rs` along with legacy `decoder_cache` / `encoder_cache` fields in `ManifoldEngine`.
+
+### Removed
+- **Retired Legacy `i32`-Only Checkpoints (`models/` `11 -> 9` `.safetensors` checkpoints, `22.27 MB` total):**
+  - Removed obsolete `i32`-only `models/decoder_v6_caft.safetensors`, `models/spec_encoder_caft_v2.safetensors`, and `models/llm_contextual_adapter_v1.safetensors` alongside legacy parity tests (`caft_v2_parity.rs`, `v080_checkpoints.rs`, `llm_contextual_adapter.rs`), regenerating [`models/manifest.json`](models/manifest.json) and updating [`crates/vc-bridge/examples/bench_decode_scale.rs`](crates/vc-bridge/examples/bench_decode_scale.rs).
+
 ## [2.5.0] - 2026-12-18
 
 ### Added & Verified

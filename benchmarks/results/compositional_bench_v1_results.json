@@ -1,0 +1,176 @@
+{
+  "schema_version": 1,
+  "suite": "CompositionalBench_v1",
+  "tasks": 20,
+  "solved_public": 16,
+  "solved_hidden": 14,
+  "used_compositional_op": 11,
+  "call_local_solved": 8,
+  "call_local_total": 10,
+  "call_import_solved": 6,
+  "call_import_total": 10,
+  "median_ms": 611.53,
+  "per_task": [
+    {
+      "id": "comp_local_01",
+      "kind": "call_local",
+      "pub_ok": true,
+      "hid_ok": true,
+      "used_comp_op": true,
+      "ms": 160.36
+    },
+    {
+      "id": "comp_local_02",
+      "kind": "call_local",
+      "pub_ok": true,
+      "hid_ok": true,
+      "used_comp_op": true,
+      "ms": 200.13
+    },
+    {
+      "id": "comp_local_03",
+      "kind": "call_local",
+      "pub_ok": true,
+      "hid_ok": true,
+      "used_comp_op": true,
+      "ms": 1054.0
+    },
+    {
+      "id": "comp_local_04",
+      "kind": "call_local",
+      "pub_ok": true,
+      "hid_ok": true,
+      "used_comp_op": false,
+      "ms": 1031.4
+    },
+    {
+      "id": "comp_local_05",
+      "kind": "call_local",
+      "pub_ok": true,
+      "hid_ok": false,
+      "used_comp_op": true,
+      "ms": 168.54
+    },
+    {
+      "id": "comp_local_06",
+      "kind": "call_local",
+      "pub_ok": true,
+      "hid_ok": true,
+      "used_comp_op": false,
+      "ms": 1077.63
+    },
+    {
+      "id": "comp_local_07",
+      "kind": "call_local",
+      "pub_ok": true,
+      "hid_ok": true,
+      "used_comp_op": true,
+      "ms": 337.55
+    },
+    {
+      "id": "comp_local_08",
+      "kind": "call_local",
+      "pub_ok": true,
+      "hid_ok": true,
+      "used_comp_op": false,
+      "ms": 1165.62
+    },
+    {
+      "id": "comp_local_09",
+      "kind": "call_local",
+      "pub_ok": true,
+      "hid_ok": true,
+      "used_comp_op": false,
+      "ms": 241.34
+    },
+    {
+      "id": "comp_local_10",
+      "kind": "call_local",
+      "pub_ok": false,
+      "hid_ok": false,
+      "used_comp_op": false,
+      "ms": 1070.3
+    },
+    {
+      "id": "comp_imp_01",
+      "kind": "call_import",
+      "pub_ok": true,
+      "hid_ok": true,
+      "used_comp_op": true,
+      "ms": 695.6
+    },
+    {
+      "id": "comp_imp_02",
+      "kind": "call_import",
+      "pub_ok": false,
+      "hid_ok": false,
+      "used_comp_op": false,
+      "ms": 913.84
+    },
+    {
+      "id": "comp_imp_03",
+      "kind": "call_import",
+      "pub_ok": true,
+      "hid_ok": true,
+      "used_comp_op": true,
+      "ms": 453.76
+    },
+    {
+      "id": "comp_imp_04",
+      "kind": "call_import",
+      "pub_ok": true,
+      "hid_ok": false,
+      "used_comp_op": false,
+      "ms": 1004.69
+    },
+    {
+      "id": "comp_imp_05",
+      "kind": "call_import",
+      "pub_ok": true,
+      "hid_ok": true,
+      "used_comp_op": true,
+      "ms": 299.51
+    },
+    {
+      "id": "comp_imp_06",
+      "kind": "call_import",
+      "pub_ok": true,
+      "hid_ok": true,
+      "used_comp_op": true,
+      "ms": 551.55
+    },
+    {
+      "id": "comp_imp_07",
+      "kind": "call_import",
+      "pub_ok": true,
+      "hid_ok": true,
+      "used_comp_op": true,
+      "ms": 497.97
+    },
+    {
+      "id": "comp_imp_08",
+      "kind": "call_import",
+      "pub_ok": true,
+      "hid_ok": true,
+      "used_comp_op": true,
+      "ms": 457.13
+    },
+    {
+      "id": "comp_imp_09",
+      "kind": "call_import",
+      "pub_ok": false,
+      "hid_ok": false,
+      "used_comp_op": false,
+      "ms": 921.43
+    },
+    {
+      "id": "comp_imp_10",
+      "kind": "call_import",
+      "pub_ok": false,
+      "hid_ok": false,
+      "used_comp_op": false,
+      "ms": 671.52
+    }
+  ],
+  "elapsed_s": 2.95
+}

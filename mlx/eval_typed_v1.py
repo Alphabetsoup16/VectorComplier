@@ -368,13 +368,17 @@ def eval_teacher_forced_tokens(
 def _check_hidden_cases(
     client: ManifoldClient, mod: dict[str, Any], hidden_cases: list[dict[str, Any]]
 ) -> bool:
+    has_imports = bool(mod.get("imports"))
     for hc in hidden_cases:
-        res = client.run(
-            ir=mod,
-            typed_args=hc["args"],
-            memory_hex=hc.get("memory_hex"),
-            fuel=100_000,
-        )
+        run_kwargs: dict[str, Any] = {
+            "ir": mod,
+            "typed_args": hc["args"],
+            "memory_hex": hc.get("memory_hex"),
+            "fuel": 100_000,
+        }
+        if has_imports:
+            run_kwargs["link_builtin"] = True
+        res = client.run(**run_kwargs)
         if not res.get("ok"):
             return False
         got = res.get("result_scalar")

@@ -2,13 +2,6 @@
   "schema_version": 1,
   "models": [
     {
-      "path": "models/decoder_v6_caft.safetensors",
-      "sha256": "af36cea5a71b4fc3ec51cf7dc16025844679f7e6b02d1533f602f4360d53152e",
-      "bytes": 1239434,
-      "arch": "latent_program_transformer_v1",
-      "role": "default"
-    },
-    {
       "path": "models/intact_jump_v1.safetensors",
       "sha256": "9804177a82acf9007f6e04e7da696bc2d2b932433eb610ff4bf0a439f7606261",
       "bytes": 819208,
@@ -27,13 +20,6 @@
       "sha256": "40dfe87326c4139629e19976c6f5ae4c081a204be178872cd78a3a6888b3a4fb",
       "bytes": 3962896,
       "arch": "latent_resampler_v1",
-      "role": "default"
-    },
-    {
-      "path": "models/llm_contextual_adapter_v1.safetensors",
-      "sha256": "930c70254399877f771539106f59b905299a72f9a8faf98a52f398e205331d27",
-      "bytes": 1430203,
-      "arch": "llm_latent_adapter_v1",
       "role": "default"
     },
     {
@@ -58,16 +44,16 @@
       "role": "default"
     },
     {
-      "path": "models/spec_encoder_caft_v2.safetensors",
-      "sha256": "f3f92701d0b5fc76e3c814eec61daa31e8a372ac22d1e40579918f0bd3c89bcc",
-      "bytes": 3212746,
-      "arch": "spec_encoder_caft_v1",
-      "role": "default"
-    },
-    {
       "path": "models/typed_decoder_v2.safetensors",
       "sha256": "3eba601c1488f4f045f6cadec6bb7c232201f231ef6c2604666a27c90a1fdd8a",
       "bytes": 2691861,
+      "arch": "typed_program_transformer_caft_v2",
+      "role": "default"
+    },
+    {
+      "path": "models/typed_decoder_v3.safetensors",
+      "sha256": "505c84760b425e4710842d108019d9ec018ea535c9de612abb640f127848d46a",
+      "bytes": 2698037,
       "arch": "typed_program_transformer_caft_v2",
       "role": "default"
     },

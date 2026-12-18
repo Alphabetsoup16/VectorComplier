@@ -11,17 +11,15 @@ from vc_mlx.checkpoints import update_model_manifest
 ROOT = Path(__file__).resolve().parent.parent
 
 ACTIVE_CHECKPOINTS: tuple[str, ...] = (
-    "spec_encoder_caft_v2.safetensors",
-    "decoder_v6_caft.safetensors",
     "intact_jump_v1.safetensors",
     "latent_feedback_proj_v1.safetensors",
     "latent_resampler_v1.safetensors",
     "nl_latent_bridge_v1.safetensors",
     "qwen25_latent_lora_v1.safetensors",
     "qwen4_latent_adapter_v1.safetensors",
-    "llm_contextual_adapter_v1.safetensors",
     "typed_spec_encoder_v1.safetensors",
     "typed_decoder_v2.safetensors",
+    "typed_decoder_v3.safetensors",
 )
 
 

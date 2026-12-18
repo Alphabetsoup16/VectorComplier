@@ -11,7 +11,7 @@ use std::path::Path;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use vc_bridge::SafetensorsSpecEncoder;
+use vc_bridge::TypedSpecEncoder;
 use vc_ir::{validate_module, Func, FuncSig, Instr, Module, ValType, PROGRAM_IR_VERSION};
 use vc_lower_wasm::lower_module;
 use vc_verify::{CompileLimits, CompiledModule, Limits, WasmPolicy};
@@ -244,7 +244,7 @@ pub struct MineReport {
 pub fn mine_verified_library(
     modules: &[Module],
     out_wasm_dir: Option<&Path>,
-    encoder: Option<&SafetensorsSpecEncoder>,
+    encoder: Option<&TypedSpecEncoder>,
     min_freq: usize,
     max_extracts: usize,
 ) -> Result<MineReport> {

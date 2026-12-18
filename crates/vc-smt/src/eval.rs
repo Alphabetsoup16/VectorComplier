@@ -515,6 +515,7 @@ enum ConcreteFlow {
 
 fn eval_concrete_list(
     instrs: &[Instr],
+    helpers: &[vc_ir::Func],
     locals: &mut [ConcreteVal],
     stack: &mut Vec<ConcreteVal>,
     mem: &mut [u8],
@@ -791,7 +792,7 @@ fn eval_concrete_list(
             }
             Instr::Block { result, body } => {
                 let base_len = stack.len();
-                match eval_concrete_list(body, locals, stack, mem, fuel)? {
+                match eval_concrete_list(body, helpers, locals, stack, mem, fuel)? {
                     ConcreteFlow::Normal => {}
                     ConcreteFlow::Branch(0) => {
                         let arity = usize::from(result.is_some());
@@ -804,7 +805,7 @@ fn eval_concrete_list(
                 }
             }
             Instr::Loop { body, .. } => loop {
-                match eval_concrete_list(body, locals, stack, mem, fuel)? {
+                match eval_concrete_list(body, helpers, locals, stack, mem, fuel)? {
                     ConcreteFlow::Normal => break,
                     ConcreteFlow::Branch(0) => {}
                     ConcreteFlow::Branch(d) => return Some(ConcreteFlow::Branch(d - 1)),
@@ -819,7 +820,7 @@ fn eval_concrete_list(
                 let cond = stack.pop()?.as_i32()?;
                 let base_len = stack.len();
                 let branch = if cond != 0 { then_body } else { else_body };
-                match eval_concrete_list(branch, locals, stack, mem, fuel)? {
+                match eval_concrete_list(branch, helpers, locals, stack, mem, fuel)? {
                     ConcreteFlow::Normal => {}
                     ConcreteFlow::Branch(0) => {
                         let arity = usize::from(result.is_some());
@@ -839,7 +840,32 @@ fn eval_concrete_list(
                 }
             }
             Instr::Return => return Some(ConcreteFlow::Return),
-            Instr::CallImport { .. } | Instr::CallLocal { .. } => return None,
+            Instr::CallLocal { index } => {
+                let h = helpers.get(*index as usize)?;
+                let np = h.sig.params.len();
+                if stack.len() < np || h.sig.results.len() != 1 {
+                    return None;
+                }
+                let start = stack.len() - np;
+                let mut h_locals: Vec<ConcreteVal> = stack.drain(start..).collect();
+                for &lt in &h.locals {
+                    h_locals.push(ConcreteVal::zero(lt));
+                }
+                let mut h_stack = Vec::with_capacity(16);
+                let _ = eval_concrete_list(
+                    &h.body,
+                    &helpers[..*index as usize],
+                    &mut h_locals,
+                    &mut h_stack,
+                    mem,
+                    fuel,
+                )?;
+                if h_stack.len() != 1 {
+                    return None;
+                }
+                stack.push(h_stack[0]);
+            }
+            Instr::CallImport { .. } => return None,
         }
     }
     Some(ConcreteFlow::Normal)
@@ -852,7 +878,6 @@ pub fn eval_concrete_module(
     init_mem: &[u8],
 ) -> Option<(ConcreteVal, Vec<u8>)> {
     if !module.imports.is_empty()
-        || !module.helpers.is_empty()
         || args.len() != module.func.sig.params.len()
         || module.func.sig.results.len() != 1
     {
@@ -875,6 +900,7 @@ pub fn eval_concrete_module(
     let mut fuel = 32_768usize;
     let _ = eval_concrete_list(
         &module.func.body,
+        &module.helpers,
         &mut locals,
         &mut stack,
         &mut mem,

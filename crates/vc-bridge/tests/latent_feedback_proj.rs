@@ -38,7 +38,7 @@ fn latent_feedback_projector_matches_mlx_parity() -> Result<()> {
     assert_eq!(fixture.schema_version, 1);
     assert_eq!(fixture.arch, FEEDBACK_PROJ_ARCH);
     assert_eq!(fixture.z_dim, EMBEDDING_DIM);
-    assert_eq!(fixture.d_out, 896);
+    assert!(fixture.d_out >= 256);
     assert_eq!(fixture.num_tokens, 4);
     assert_ne!(fixture.samples.len(), 0);
 

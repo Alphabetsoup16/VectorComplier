@@ -3,10 +3,34 @@
 use crate::symbol::RoutineContract;
 use anyhow::Result;
 use std::fmt::Write;
-use vc_bridge::{SafetensorsSpecEncoder, EMBEDDING_DIM};
+use vc_bridge::{
+    typed_sig_id, SpecEncodingWithParts, TypedIoCase, TypedScalar, TypedSpecEncoder, EMBEDDING_DIM,
+};
 use vc_ir::tokens::MAX_TOKEN_PARAMS;
 use vc_ir::{FuncSig, ValType};
 use vc_verify::HostRegistry;
+
+pub(crate) fn encode_i32_cases_typed(
+    enc: &TypedSpecEncoder,
+    num_params: usize,
+    cases: &[(&[i32], i32)],
+) -> Result<SpecEncodingWithParts> {
+    let sig = FuncSig {
+        params: vec![ValType::I32; num_params],
+        results: vec![ValType::I32],
+    };
+    let sig_id = typed_sig_id(&sig, false, false);
+    let io_cases: Vec<TypedIoCase> = cases
+        .iter()
+        .map(|(args, y)| {
+            TypedIoCase::new(
+                args.iter().copied().map(TypedScalar::I32).collect(),
+                TypedScalar::I32(*y),
+            )
+        })
+        .collect();
+    enc.encode_typed_cases_with_parts(&sig, sig_id, &io_cases, false, false)
+}
 
 /// CAFT++ inference mixing weight (CAFT Table 4: `alpha = 0.3` whole+part blend).
 pub const DEFAULT_CAFT_ALPHA: f32 = 0.3;
@@ -103,14 +127,14 @@ pub fn cosine_sim(a: &[f32], b: &[f32]) -> f32 {
 }
 
 /// Evaluate `module::name` on canonical probes and encode the resulting I/O set into
-/// `R^256` using `SpecEncoderV2` (or deterministic fallback behavioral projection if no
+/// `R^256` using `TypedSpecEncoder` (or deterministic fallback behavioral projection if no
 /// `.safetensors` encoder checkpoint is available).
 pub fn compute_behavioral_embedding(
     registry: &HostRegistry,
     module: &str,
     name: &str,
     sig: &FuncSig,
-    encoder: Option<&SafetensorsSpecEncoder>,
+    encoder: Option<&TypedSpecEncoder>,
 ) -> Result<(Vec<i32>, Vec<f32>)> {
     if !sig.params.iter().all(|t| *t == ValType::I32) || sig.results != [ValType::I32] {
         return Ok((Vec::new(), Vec::new()));
@@ -128,7 +152,7 @@ pub fn compute_behavioral_embedding(
             .zip(outputs.iter().copied())
             .map(|(a, y)| (a.as_slice(), y))
             .collect();
-        let mut raw = enc.encode_cases(arity, &refs)?;
+        let mut raw = encode_i32_cases_typed(enc, arity, &refs)?.z_whole;
         l2_normalize(&mut raw);
         raw
     } else {
@@ -142,10 +166,10 @@ pub fn compute_behavioral_embedding(
 pub fn encode_io_latent(
     num_params: usize,
     cases: &[(&[i32], i32)],
-    encoder: Option<&SafetensorsSpecEncoder>,
+    encoder: Option<&TypedSpecEncoder>,
 ) -> Result<Vec<f32>> {
     if let Some(enc) = encoder.filter(|_| num_params <= MAX_TOKEN_PARAMS) {
-        let mut raw = enc.encode_cases(num_params, cases)?;
+        let mut raw = encode_i32_cases_typed(enc, num_params, cases)?.z_whole;
         l2_normalize(&mut raw);
         return Ok(raw);
     }
@@ -256,12 +280,12 @@ pub fn compute_semantic_part_embeddings(
     parts
 }
 
-/// Compute per-part behavioral embeddings from `SpecEncoder` parts or regime slices.
+/// Compute per-part behavioral embeddings from `TypedSpecEncoder` parts or regime slices.
 pub fn compute_behavioral_part_embeddings(
     arity: usize,
     probes: &[Vec<i32>],
     outputs: &[i32],
-    encoder: Option<&SafetensorsSpecEncoder>,
+    encoder: Option<&TypedSpecEncoder>,
 ) -> Result<Vec<Vec<f32>>> {
     if probes.is_empty() || probes.len() != outputs.len() {
         return Ok(Vec::new());
@@ -272,7 +296,7 @@ pub fn compute_behavioral_part_embeddings(
             .zip(outputs.iter().copied())
             .map(|(a, y)| (a.as_slice(), y))
             .collect();
-        let mut parts = enc.encode_cases_with_parts(arity, &refs)?.parts;
+        let mut parts = encode_i32_cases_typed(enc, arity, &refs)?.parts;
         for p in &mut parts {
             l2_normalize(p);
         }

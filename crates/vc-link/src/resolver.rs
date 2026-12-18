@@ -6,9 +6,11 @@ use std::fs;
 use std::path::Path;
 
 use anyhow::{bail, ensure, Context, Result};
-use vc_bridge::{SafetensorsLatentDecoder, SafetensorsSpecEncoder, EMBEDDING_DIM};
-use vc_ir::tokens::{decode_tokens, MAX_TOKEN_PARAMS};
-use vc_ir::{validate_module, Func, FuncSig, Instr, Module, ValType, PROGRAM_IR_VERSION};
+use vc_bridge::{typed_sig_id, TypedLatentDecoder, TypedSpecEncoder, EMBEDDING_DIM};
+use vc_ir::tokens::MAX_TOKEN_PARAMS;
+use vc_ir::{
+    validate_module, Func, FuncSig, Instr, Module, TypedValConfig, ValType, PROGRAM_IR_VERSION,
+};
 use vc_lower_wasm::lower_module;
 use vc_refine::{canonicalize_module, EGraphConfig};
 use vc_verify::{
@@ -18,9 +20,10 @@ use vc_verify::{
 
 use crate::embed::{
     caft_attn_pool_similarity, compute_behavioral_embedding, compute_behavioral_part_embeddings,
-    compute_semantic_embedding, compute_semantic_part_embeddings, cosine_sim, encode_io_latent,
-    encode_query_semantic, l2_normalize, probe_inputs_for_arity, split_semantic_clauses,
-    tokenize_identifier_or_text, DEFAULT_CAFT_ALPHA,
+    compute_semantic_embedding, compute_semantic_part_embeddings, cosine_sim,
+    encode_i32_cases_typed, encode_io_latent, encode_query_semantic, l2_normalize,
+    probe_inputs_for_arity, split_semantic_clauses, tokenize_identifier_or_text,
+    DEFAULT_CAFT_ALPHA,
 };
 use crate::symbol::{
     default_builtin_contract, provider_from_host_kind, sha256_hex, sig_from_host_meta,
@@ -75,7 +78,7 @@ pub struct SynthLinkedOutcome {
 /// `std.signal`) into `table`, computing both `z_behavior` and `z_semantic`.
 pub fn index_builtin_packs(
     table: &mut LatentSymbolTable,
-    encoder: Option<&SafetensorsSpecEncoder>,
+    encoder: Option<&TypedSpecEncoder>,
 ) -> Result<usize> {
     let reg = HostRegistry::builtin_std();
     let metas = reg.list_meta();
@@ -126,7 +129,7 @@ pub fn index_wasm_library(
     table: &mut LatentSymbolTable,
     wasm_path: &Path,
     namespace: &str,
-    encoder: Option<&SafetensorsSpecEncoder>,
+    encoder: Option<&TypedSpecEncoder>,
     fuel_per_call: u64,
 ) -> Result<usize> {
     let bytes = fs::read(wasm_path)
@@ -389,16 +392,16 @@ pub fn search_complementary_semantic(
 }
 
 /// Rank executable symbols in `table` for an `i32` behavioral `(args, expect_i32)` spec
-/// using CAFT++ whole + per-case `SpecEncoder` latent similarity + arity compatibility.
+/// using CAFT++ whole + per-case `TypedSpecEncoder` latent similarity + arity compatibility.
 pub fn search_behavioral(
     table: &LatentSymbolTable,
     num_params: usize,
     cases: &[(&[i32], i32)],
-    encoder: Option<&SafetensorsSpecEncoder>,
+    encoder: Option<&TypedSpecEncoder>,
     top_k: usize,
 ) -> Result<Vec<SymbolMatch>> {
     let (z_spec, q_parts) = if let Some(enc) = encoder.filter(|_| num_params <= MAX_TOKEN_PARAMS) {
-        let mut out = enc.encode_cases_with_parts(num_params, cases)?;
+        let mut out = encode_i32_cases_typed(enc, num_params, cases)?;
         l2_normalize(&mut out.z_whole);
         for p in &mut out.parts {
             l2_normalize(p);
@@ -411,6 +414,7 @@ pub fn search_behavioral(
         let parts = compute_behavioral_part_embeddings(num_params, &probes, &outputs, None)?;
         (z_whole, parts)
     };
+    let canonical_probes = probe_inputs_for_arity(num_params);
     let mut ranked = Vec::new();
     for sym in &table.symbols {
         if matches!(sym.provider, SymbolProvider::WitOnly { .. }) {
@@ -437,7 +441,30 @@ pub fn search_behavioral(
         } else {
             0.0
         };
-        let score = hybrid + arity_bonus;
+        let mut probe_bonus = 0.0f32;
+        if sym.sig.params.len() == num_params && !sym.probe_outputs.is_empty() {
+            let mut matched = 0usize;
+            let mut exact_hits = 0usize;
+            for (q_args, q_exp) in cases {
+                for (p_idx, p_args) in canonical_probes.iter().enumerate() {
+                    if *q_args == p_args.as_slice() {
+                        if let Some(&p_out) = sym.probe_outputs.get(p_idx) {
+                            matched += 1;
+                            if p_out == *q_exp {
+                                exact_hits += 1;
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+            if matched > 0 {
+                let m_f = matched as f32;
+                probe_bonus =
+                    0.35 * (exact_hits as f32 / m_f) - 0.10 * ((matched - exact_hits) as f32 / m_f);
+            }
+        }
+        let score = hybrid + arity_bonus + probe_bonus;
         ranked.push(SymbolMatch {
             symbol: sym.clone(),
             score,
@@ -606,10 +633,7 @@ impl CompactSplitMix {
     }
 }
 
-fn score_pure_tokens(toks: &[usize], num_params: usize, cases: &[(Vec<i32>, i32)]) -> (f64, f64) {
-    let Ok(m) = decode_tokens(toks, num_params, "run") else {
-        return (0.0, -1e9);
-    };
+fn score_pure_module(m: &Module, cases: &[(Vec<i32>, i32)]) -> (f64, f64) {
     let mut passed = 0usize;
     let mut err = 0.0f64;
     for (args, exp) in cases {
@@ -775,31 +799,56 @@ fn binary_post_ops() -> [BinaryPostOp; 7] {
 }
 
 fn solve_residual_glue(
-    decoder: &SafetensorsLatentDecoder,
-    encoder: Option<&SafetensorsSpecEncoder>,
+    decoder: &TypedLatentDecoder,
+    encoder: Option<&TypedSpecEncoder>,
     num_params: usize,
     cases: &[(Vec<i32>, i32)],
     cfg: &SynthLinkedConfig,
-) -> Result<(Vec<usize>, usize)> {
+) -> Result<(Module, usize)> {
     let mut evals = 0usize;
     let mut seen: HashSet<Vec<usize>> = HashSet::new();
-    let mut mu = if let Some(enc) = encoder.filter(|_| num_params <= MAX_TOKEN_PARAMS) {
-        let pairs: Vec<(&[i32], i32)> = cases.iter().map(|(a, y)| (a.as_slice(), *y)).collect();
-        enc.encode_cases(num_params, &pairs)?
-    } else {
-        vec![0.0f32; EMBEDDING_DIM]
+    let sig = FuncSig {
+        params: vec![ValType::I32; num_params],
+        results: vec![ValType::I32],
+    };
+    let sig_id = typed_sig_id(&sig, false, false);
+    let typed_cfg = TypedValConfig {
+        params: sig.params.clone(),
+        result: ValType::I32,
+        locals: Vec::new(),
+        memory_pages: None,
+        imports: Vec::new(),
+        helpers: Vec::new(),
+        max_tokens: decoder.config().max_seq_len,
+        max_control_depth: 2,
     };
 
+    let (mut mu, enc_parts) = if let Some(enc) = encoder.filter(|_| num_params <= MAX_TOKEN_PARAMS)
+    {
+        let pairs: Vec<(&[i32], i32)> = cases.iter().map(|(a, y)| (a.as_slice(), *y)).collect();
+        let out = encode_i32_cases_typed(enc, num_params, &pairs)?;
+        (out.z_whole, out.parts)
+    } else {
+        (vec![0.0f32; EMBEDDING_DIM], Vec::new())
+    };
+    let part_refs: Vec<&[f32]> = enc_parts.iter().map(Vec::as_slice).collect();
+
     if cfg.smc_particles > 0 {
-        if let Ok(particles) =
-            decoder.decode_tokens_smc(&mu, num_params, cfg.smc_particles, 1.0, cfg.seed)
-        {
-            for (toks, _) in particles {
-                if seen.insert(toks.clone()) {
+        if let Ok(particles) = decoder.decode_typed_module_candidates_with_parts_scored(
+            &mu,
+            &part_refs,
+            sig_id,
+            typed_cfg.clone(),
+            &cfg.export_name,
+            cfg.smc_particles,
+            cfg.seed,
+        ) {
+            for (toks, cand_mod, _) in particles {
+                if seen.insert(toks) {
                     evals += 1;
-                    let sc = score_pure_tokens(&toks, num_params, cases);
+                    let sc = score_pure_module(&cand_mod, cases);
                     if sc.0 >= 1.0 {
-                        return Ok((toks, evals));
+                        return Ok((cand_mod, evals));
                     }
                 }
             }
@@ -822,13 +871,19 @@ fn solve_residual_glue(
         }
         let mut scored = Vec::with_capacity(pop_n);
         for (idx, z) in pop.iter().enumerate() {
-            let toks = decoder.decode_tokens_with_params(z, num_params)?;
-            if seen.insert(toks.clone()) {
+            let (toks, cand_mod, _) = decoder.decode_typed_module_with_parts(
+                z,
+                &part_refs,
+                sig_id,
+                typed_cfg.clone(),
+                &cfg.export_name,
+            )?;
+            if seen.insert(toks) {
                 evals += 1;
             }
-            let sc = score_pure_tokens(&toks, num_params, cases);
+            let sc = score_pure_module(&cand_mod, cases);
             if sc.0 >= 1.0 {
-                return Ok((toks, evals));
+                return Ok((cand_mod, evals));
             }
             scored.push((sc, idx));
         }
@@ -870,13 +925,13 @@ fn solve_residual_glue(
 /// 1. Direct / argument-permuted linked calls (`f(a)`, `f(a, b)`, `f(b, a)`).
 /// 2. Pre-composed expressions (`f(a ^ b)`, `f(a + b)`, `f(-a)`, ... e.g. Hamming distance).
 /// 3. Post-composed algebraic residues (`f(x) & 1`, `f(x) * 2`, `a + f(x)`, ...).
-/// 4. Compositional Neural Residual Synthesis (`SpecEncoderV2` + `SafetensorsLatentDecoder`
+/// 4. Compositional Neural Residual Synthesis (`TypedSpecEncoder` + `TypedLatentDecoder`
 ///    generating glue `(args..., u) -> y` and splicing `CallImport` in place of `u`).
 pub fn synthesize_linked(
     table: &LatentSymbolTable,
     registry: &HostRegistry,
-    decoder: Option<&SafetensorsLatentDecoder>,
-    encoder: Option<&SafetensorsSpecEncoder>,
+    decoder: Option<&TypedLatentDecoder>,
+    encoder: Option<&TypedSpecEncoder>,
     cases: &[(Vec<i32>, i32)],
     cfg: &SynthLinkedConfig,
 ) -> Result<SynthLinkedOutcome> {
@@ -1088,17 +1143,95 @@ pub fn synthesize_linked(
         }
     }
 
-    // 4. Compositional Neural Residual Synthesis over top_k_residual latent symbols.
+    // 4. Compositional Neural Residual Synthesis over latent symbols.
+    // Run fast 1-shot greedy probes across all residual candidates first so any exact
+    // latent glue (like `a + popcnt(a)`) resolves immediately regardless of behavioral rank.
     if let Some(dec) = decoder {
-        for cand in residual_candidates
-            .into_iter()
-            .take(cfg.top_k_residual.max(1))
-        {
-            if let Ok((toks, used_evals)) =
-                solve_residual_glue(dec, encoder, num_params + 1, &cand.cases, cfg)
+        let res_arity = num_params + 1;
+        let res_sig = FuncSig {
+            params: vec![ValType::I32; res_arity],
+            results: vec![ValType::I32],
+        };
+        let res_sig_id = typed_sig_id(&res_sig, false, false);
+        let res_cfg = TypedValConfig {
+            params: res_sig.params.clone(),
+            result: ValType::I32,
+            locals: Vec::new(),
+            memory_pages: None,
+            imports: Vec::new(),
+            helpers: Vec::new(),
+            max_tokens: dec.config().max_seq_len,
+            max_control_depth: 2,
+        };
+        let mut greedy_ranked: Vec<((f64, f64), ResidualCandidate)> =
+            Vec::with_capacity(residual_candidates.len());
+        for cand in residual_candidates {
+            let mut g_score = (-1.0f64, -1e9f64);
+            let enc_opt = if let Some(enc) = encoder.filter(|_| res_arity <= MAX_TOKEN_PARAMS) {
+                let pairs: Vec<(&[i32], i32)> =
+                    cand.cases.iter().map(|(a, y)| (a.as_slice(), *y)).collect();
+                encode_i32_cases_typed(enc, res_arity, &pairs).ok()
+            } else {
+                None
+            };
+            let (z_init, parts_vec) = match enc_opt {
+                Some(o) => (o.z_whole, o.parts),
+                None => (vec![0.0f32; EMBEDDING_DIM], Vec::new()),
+            };
+            let p_refs: Vec<&[f32]> = parts_vec.iter().map(Vec::as_slice).collect();
+            if let Ok((_, glue_mod, _)) = dec.decode_typed_module_with_parts(
+                &z_init,
+                &p_refs,
+                res_sig_id,
+                res_cfg.clone(),
+                &cfg.export_name,
+            ) {
+                evals += 1;
+                let sc = score_pure_module(&glue_mod, &cand.cases);
+                if sc.0 >= 1.0 {
+                    let (locals, body) = splice_residual_body(
+                        &glue_mod.func.body,
+                        num_params as u32,
+                        &cand.call_seq,
+                    );
+                    let module = build_imported_module(
+                        &cand.sym,
+                        num_params,
+                        &cfg.export_name,
+                        locals,
+                        body,
+                    );
+                    if let Ok(outcome) = verify_and_finish(
+                        module,
+                        registry,
+                        cases,
+                        cfg.fuel,
+                        Some(cand.sym.clone()),
+                        format!(
+                            "neural_residual_glue({}::{})",
+                            cand.sym.module, cand.sym.name
+                        ),
+                        evals,
+                    ) {
+                        return Ok(outcome);
+                    }
+                }
+                g_score = sc;
+            }
+            greedy_ranked.push((g_score, cand));
+        }
+
+        greedy_ranked.sort_by(|a, b| {
+            b.0 .0
+                .total_cmp(&a.0 .0)
+                .then_with(|| b.0 .1.total_cmp(&a.0 .1))
+        });
+
+        for (_, cand) in greedy_ranked.into_iter().take(cfg.top_k_residual.max(1)) {
+            if let Ok((glue_mod, used_evals)) =
+                solve_residual_glue(dec, encoder, res_arity, &cand.cases, cfg)
             {
                 evals += used_evals;
-                let glue_mod = decode_tokens(&toks, num_params + 1, &cfg.export_name)?;
                 let (locals, body) =
                     splice_residual_body(&glue_mod.func.body, num_params as u32, &cand.call_seq);
                 let module =

@@ -15,7 +15,7 @@ flowchart TB
 
 ## Quick Setup for MCP Clients
 
-First, build the release binary (the 11 hybrid-F16 checkpoints including `latent_feedback_proj_v1`, `latent_resampler_v1`, `qwen25_latent_lora_v1`, `qwen4_latent_adapter_v1`, & `llm_contextual_adapter_v1` + `root_lts_rerooter_v1.json` in `models/` are auto-discovered relative to CWD or the binary path, or overridden via `MANIFOLD_*` env vars / `adapter_weights`):
+First, build the release binary (the 9 hybrid-F16 checkpoints including `typed_decoder_v2`, `typed_decoder_v3`, `typed_spec_encoder_v1`, `latent_feedback_proj_v1`, `latent_resampler_v1`, `qwen25_latent_lora_v1`, & `qwen4_latent_adapter_v1` + `root_lts_rerooter_v1.json` in `models/` are auto-discovered relative to CWD or the binary path, or overridden via `MANIFOLD_*` env vars / `adapter_weights`):
 
 ```bash
 cargo build --release --locked -p vc-manifold
@@ -56,7 +56,7 @@ Every MCP tool maps 1:1 to a `manifold <subcommand>` across **7 consolidated too
 | `manifold_link` | `manifold link` | List `std.*` packs, search `.wasm`/`.wit`/`std.*` in $\mathbb{R}^{256}$, index `.vlst.json`, `mine` frequent verified subroutines, or `compose` verified typed DAGs | `idempotent` |
 | `manifold_mask` | `manifold mask` | Query valid next-token stack/type/branch/memory logit masks over `vc-ir` (`i32_core` or `typed_wasm`, including `helpers` / `emit_json_schema` / `prefix_names`) or run persistent `manifold mask-server` | `readOnly`, `idempotent` |
 
-### Unified `v2.5.0` Compiler Controls & Execution Pipeline
+### Unified `v3.0.0` Compiler Controls & Execution Pipeline
 
 - **`manifold_synth` (`manifold synth`):** Accepts `--effort fast|balanced|thorough` (plus optional overrides `wss_scale`, `root_lts_budget`, `intact_jump`, `pop_size`, `max_iters`, `smc_particles`), `prompt`, `hidden_state`, multi-token `hidden_states` (`T x d_in` JSON) or compact **`hidden_states_f16_b64` + `hidden_states_shape`** (`3.51x` smaller wire payload), (`LatentResampler` `models/latent_resampler_v1.safetensors` / `MANIFOLD_RESAMPLER` + co-trained `qwen25_latent_lora_v1.safetensors`, **`20/40` 0-shot** at `52.8 ms` / `0` code tokens), closed-loop latent execution feedback (`z_corr` + `intact_jump_v1` + 8-slot parts, **`37/40 = 92.5%` at `231.9 ms`** with +4 I/O and **`29/40 = 72.5%` at `377.2 ms`** with +2 I/O via `LatentSession` + **`23/40 = 57.5%`** pure-neural Turn-2 via `latent_feedback_proj_v1`), typed `link_builtin` / `link_table` synthesis with least-privilege `HostRegistry` verification, `adapter_weights` (`< 1e-3` Rust/MLX parity), `budget_ms` (`10..=60000`, returning `"meter"` telemetry), lexical numeric-literal grounding, behavioral consensus (`- 0.08 * nodes`), bounded 2-edit structural/constant repair, and budgeted MDL typed enumeration. Duplicate conflicting inputs fail closed.
 - **`manifold latent-server` (`latent_bin_v1`):** Persistent binary stdio server bypassing JSON float serialization altogether (`[u32 meta_len][JSON meta][raw f16/f32 bytes]` -> `[u32 meta_len][u32 tensor_len][JSON meta][raw f32 z_prior/z_spec/z_obs]`), delivering `0.01 ms` ping roundtrips and **`4.69x`** smaller wire payloads vs JSON `hidden_states` with `100%` exact IR parity.

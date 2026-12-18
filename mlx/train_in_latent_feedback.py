@@ -262,15 +262,20 @@ def _load_or_extract_sequences(
     model_dir: Path,
     cache_dir: Path,
     prompts: list[str],
+    *,
+    layer_start: int | None = None,
+    layer_end: int | None = None,
 ) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray]]:
-    """Reuse any cached `seq_*.npz` in `cache_dir` before falling back to Qwen extraction."""
+    """Reuse any cached `fb_seq_*.npz` in `cache_dir` before falling back to Qwen extraction."""
     existing_h8: dict[str, np.ndarray] = {}
     existing_h12: dict[str, np.ndarray] = {}
-    # Match exact cache file when all_prompts matches train_latent_channel
+    l_end = layer_end if layer_end is not None else (ext.n_layers // 2)
+    l_start = layer_start if layer_start is not None else max(0, l_end - 4)
+    # Match exact cache file when all_prompts matches
     prompt_sig = hashlib.sha256(
         (f"{model_dir.name}:{len(prompts)}\n" + "\n".join(prompts)).encode("utf-8")
     ).hexdigest()[:16]
-    fb_cache = cache_dir / f"fb_seq_{prompt_sig}.npz"
+    fb_cache = cache_dir / f"fb_seq_{prompt_sig}_l{l_start}_{l_end}_d{ext.d_model}.npz"
     if fb_cache.is_file():
         with np.load(fb_cache) as data:
             for i, p in enumerate(prompts):
@@ -278,7 +283,9 @@ def _load_or_extract_sequences(
                 existing_h12[p] = data[f"h12_{i}"]
         return existing_h8, existing_h12
 
-    h8_list, h12_list = extract_mid_sequences(ext, prompts, batch_size=32)
+    h8_list, h12_list = extract_mid_sequences(
+        ext, prompts, batch_size=32, layer_start=l_start, layer_end=l_end
+    )
     fb_cache.parent.mkdir(parents=True, exist_ok=True)
     payload: dict[str, np.ndarray] = {}
     for i, (a8, a12) in enumerate(zip(h8_list, h12_list, strict=True)):
@@ -403,7 +410,12 @@ def _eval_feedback_val(
     }
 
 
-def _save_feedback_projector(proj: LatentFeedbackProjectorMLX, path: Path) -> None:
+def _save_feedback_projector(
+    proj: LatentFeedbackProjectorMLX,
+    path: Path,
+    *,
+    source_model: str = "Qwen2.5-Coder-0.5B-Instruct-4bit",
+) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     meta = {
         "arch": FEEDBACK_PROJ_ARCH,
@@ -411,7 +423,7 @@ def _save_feedback_projector(proj: LatentFeedbackProjectorMLX, path: Path) -> No
         "d_hid": str(proj.d_hid),
         "d_out": str(proj.d_out),
         "num_tokens": str(proj.num_tokens),
-        "source_model": "Qwen2.5-Coder-0.5B-Instruct-4bit",
+        "source_model": source_model,
     }
     save_safetensors(_flatten_params(proj.parameters()), path, metadata=meta, dtype="f32")
     quantize_file_hybrid_f16(path)
@@ -422,9 +434,12 @@ def _emit_parity_fixture(
     rng: random.Random,
     samples_in: list[dict[str, Any]],
     out_path: Path,
+    *,
+    d_out: int = FEEDBACK_D_OUT,
+    source_model: str = "Qwen2.5-Coder-0.5B-Instruct-4bit",
 ) -> None:
     # CPU evaluation against exact disk F16 weights guarantees bit-for-bit parity with Rust.
-    proj = LatentFeedbackProjectorMLX()
+    proj = LatentFeedbackProjectorMLX(d_out=d_out)
     raw_w = mx.load(str(ckpt_path))
     proj.load_weights([(k, v.astype(mx.float32)) for k, v in raw_w.items()])
     mx.eval(proj.parameters())
@@ -452,8 +467,9 @@ def _emit_parity_fixture(
         {
             "schema_version": 1,
             "arch": FEEDBACK_PROJ_ARCH,
+            "source_model": source_model,
             "z_dim": Z_DIM,
-            "d_out": FEEDBACK_D_OUT,
+            "d_out": int(d_out),
             "num_tokens": FEEDBACK_NUM_TOKENS,
             "samples": rows_out,
         },
@@ -780,6 +796,7 @@ def main() -> None:
         description="Train & benchmark LatentFeedbackProjector for multi-turn in-latent refinement"
     )
     parser.add_argument("--model-dir", type=Path, default=default_qwen)
+    parser.add_argument("--model-name", type=str, default="Qwen2.5-Coder-0.5B-Instruct-4bit")
     parser.add_argument("--binary", type=Path, default=ROOT / "target" / "release" / "manifold")
     parser.add_argument(
         "--corpus-dir", type=Path, default=ROOT / "mlx" / "data" / "typed_corpus_v5"
@@ -815,19 +832,22 @@ def main() -> None:
     args = parser.parse_args()
 
     t_start = time.perf_counter()
-    print(f"Loading 4-bit Qwen2.5-Coder extractor from {args.model_dir}...")
+    print(f"Loading 4-bit Qwen2.5-Coder extractor from {args.model_dir} ({args.model_name})...")
     ext = Qwen25CoderExtractor(args.model_dir)
+    d_in = int(ext.d_model)
+    layer_end = ext.n_layers // 2
+    layer_start = max(0, layer_end - 4)
     enc, dec = load_typed_models(
         ROOT / "models" / "typed_spec_encoder_v1.safetensors",
         ROOT / "models" / "typed_decoder_v2.safetensors",
     )
 
-    resampler = LatentResamplerMLX()
+    resampler = LatentResamplerMLX(d_in=d_in)
     res_w = mx.load(str(args.resampler))
     resampler.load_weights([(k, v.astype(mx.float32)) for k, v in res_w.items()])
     mx.eval(resampler.parameters())
 
-    lora = QwenMidLoraBlocks(ext)
+    lora = QwenMidLoraBlocks(ext, layer_start=layer_start, layer_end=layer_end)
     if args.lora.is_file():
         lora_w = mx.load(str(args.lora))
         lora.load_weights([(k, v.astype(mx.float32)) for k, v in lora_w.items()])
@@ -858,8 +878,10 @@ def main() -> None:
         {str(r["prompt"]) for r in mine_train_rows + mine_val_rows}
         | {str(t["prompt"]) for t in plb_suite["zero_shot_tasks"]}
     )
-    print(f"Loading/extracting H_8 sequences for {len(prompts)} prompts...")
-    h8_map, _ = _load_or_extract_sequences(ext, args.model_dir, args.cache_dir, prompts)
+    print(f"Loading/extracting H_{layer_start} sequences for {len(prompts)} prompts...")
+    h8_map, _ = _load_or_extract_sequences(
+        ext, args.model_dir, args.cache_dir, prompts, layer_start=layer_start, layer_end=layer_end
+    )
 
     def _mine_feedback(rows: list[dict[str, Any]], *, keep_all: bool) -> list[dict[str, Any]]:
         if not rows:
@@ -940,7 +962,7 @@ def main() -> None:
         f"val={len(val_fb)}"
     )
 
-    fb_proj = LatentFeedbackProjectorMLX()
+    fb_proj = LatentFeedbackProjectorMLX(d_out=d_in)
     mx.eval(fb_proj.parameters())
 
     steps_per_epoch = max(1, len(train_fb) // args.batch_size)
@@ -1078,12 +1100,19 @@ def main() -> None:
         fb_proj.load_weights(best_weights)
         mx.eval(fb_proj.parameters())
 
-    _save_feedback_projector(fb_proj, args.out_model)
+    _save_feedback_projector(fb_proj, args.out_model, source_model=args.model_name)
     reloaded = mx.load(str(args.out_model))
     fb_proj.load_weights([(k, v.astype(mx.float32)) for k, v in reloaded.items()])
     mx.eval(fb_proj.parameters())
 
-    _emit_parity_fixture(args.out_model, rng, val_fb, args.out_fixture)
+    _emit_parity_fixture(
+        args.out_model,
+        rng,
+        val_fb,
+        args.out_fixture,
+        d_out=d_in,
+        source_model=args.model_name,
+    )
     update_model_manifest(ROOT)
 
     print("\n=== Controlled 2-Turn Benchmark on PromptLatentBench_v1 (40 ZS tasks) ===")

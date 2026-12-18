@@ -5,12 +5,13 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use serde_json::json;
-use vc_bridge::{SafetensorsLatentDecoder, EMBEDDING_DIM};
+use vc_bridge::{typed_sig_id, TypedLatentDecoder, EMBEDDING_DIM};
+use vc_ir::{FuncSig, TypedValConfig, ValType};
 
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let path = args.get(1).map_or_else(
-        || PathBuf::from("models/decoder_v6_caft.safetensors"),
+        || PathBuf::from("models/typed_decoder_v2.safetensors"),
         PathBuf::from,
     );
     let iters: usize = args
@@ -19,8 +20,23 @@ fn main() -> anyhow::Result<()> {
         .unwrap_or(64)
         .max(1);
 
-    let decoder = SafetensorsLatentDecoder::from_file(&path)?;
+    let decoder = TypedLatentDecoder::from_file(&path)?;
     let cfg = decoder.config().clone();
+    let sig = FuncSig {
+        params: vec![ValType::I32, ValType::I32],
+        results: vec![ValType::I32],
+    };
+    let sig_id = typed_sig_id(&sig, false, false);
+    let typed_cfg = TypedValConfig {
+        params: sig.params,
+        result: ValType::I32,
+        locals: Vec::new(),
+        memory_pages: None,
+        imports: Vec::new(),
+        helpers: Vec::new(),
+        max_tokens: cfg.max_seq_len,
+        max_control_depth: 2,
+    };
 
     // Deterministic latent probe vectors + warmup
     let mut vectors = Vec::with_capacity(iters);
@@ -38,7 +54,7 @@ fn main() -> anyhow::Result<()> {
     }
 
     for z in vectors.iter().take(4) {
-        let _ = decoder.decode_tokens_with_params(z, 2)?;
+        let _ = decoder.decode_typed_module(z, sig_id, typed_cfg.clone(), "run")?;
     }
 
     let mut latencies_ms = Vec::with_capacity(iters);
@@ -46,7 +62,7 @@ fn main() -> anyhow::Result<()> {
     let t_start = Instant::now();
     for z in &vectors {
         let t0 = Instant::now();
-        let toks = decoder.decode_tokens_with_params(z, 2)?;
+        let (toks, _) = decoder.decode_typed_module(z, sig_id, typed_cfg.clone(), "run")?;
         total_tokens += toks.len();
         latencies_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
     }

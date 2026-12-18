@@ -1,0 +1,4118 @@
+{
+  "schema_version": 1,
+  "name": "CompositionalBench_v1",
+  "task_count": 20,
+  "tasks": [
+    {
+      "id": "comp_local_01",
+      "kind": "call_local",
+      "category": "i32_core",
+      "sig_id": 0,
+      "param_types": [
+        "i32",
+        "i32"
+      ],
+      "result_type": "i32",
+      "helpers": [
+        {
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_add"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      ],
+      "imports": [],
+      "ref_tokens": [
+        "local_get_0",
+        "call_local_0",
+        "local_get_1",
+        "i32_add",
+        "return"
+      ],
+      "behavior_digest": "5f066462d5f698c899d16e48cc28d5caaa1392ea82384b6622aad5e6d0196aca",
+      "public_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 6
+            },
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 16
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 12
+            },
+            {
+              "type": "i32",
+              "value": 18
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 42
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 5
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -3
+            },
+            {
+              "type": "i32",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 15
+            },
+            {
+              "type": "i32",
+              "value": 10
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 40
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 42
+            },
+            {
+              "type": "i32",
+              "value": 14
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 98
+          }
+        }
+      ],
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 9
+            },
+            {
+              "type": "i32",
+              "value": -2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 16
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            },
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 3
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 24
+            },
+            {
+              "type": "i32",
+              "value": 36
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 84
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 17
+            },
+            {
+              "type": "i32",
+              "value": 13
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 47
+          }
+        }
+      ]
+    },
+    {
+      "id": "comp_local_02",
+      "kind": "call_local",
+      "category": "i32_core",
+      "sig_id": 0,
+      "param_types": [
+        "i32",
+        "i32"
+      ],
+      "result_type": "i32",
+      "helpers": [
+        {
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_mul"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      ],
+      "imports": [],
+      "ref_tokens": [
+        "local_get_0",
+        "call_local_0",
+        "local_get_1",
+        "call_local_0",
+        "i32_add",
+        "return"
+      ],
+      "behavior_digest": "f27bd728fdfc756a1829ea16ec838df578d470d066879744cd51f244d0298e79",
+      "public_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 6
+            },
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 52
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 12
+            },
+            {
+              "type": "i32",
+              "value": 18
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 468
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 25
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -3
+            },
+            {
+              "type": "i32",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 58
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 15
+            },
+            {
+              "type": "i32",
+              "value": 10
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 325
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 42
+            },
+            {
+              "type": "i32",
+              "value": 14
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1960
+          }
+        }
+      ],
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 9
+            },
+            {
+              "type": "i32",
+              "value": -2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 85
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            },
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 2
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 24
+            },
+            {
+              "type": "i32",
+              "value": 36
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1872
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 17
+            },
+            {
+              "type": "i32",
+              "value": 13
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 458
+          }
+        }
+      ]
+    },
+    {
+      "id": "comp_local_03",
+      "kind": "call_local",
+      "category": "i32_core",
+      "sig_id": 0,
+      "param_types": [
+        "i32",
+        "i32"
+      ],
+      "result_type": "i32",
+      "helpers": [
+        {
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_mul"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      ],
+      "imports": [],
+      "ref_tokens": [
+        "local_get_0",
+        "local_get_1",
+        "i32_sub",
+        "call_local_0",
+        "return"
+      ],
+      "behavior_digest": "8a74b84c766c62b3bf1d17c85b29a6e65b4e98b6320ff1f4175f78a3428e1d24",
+      "public_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 6
+            },
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 4
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 12
+            },
+            {
+              "type": "i32",
+              "value": 18
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 36
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 25
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -3
+            },
+            {
+              "type": "i32",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 100
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 15
+            },
+            {
+              "type": "i32",
+              "value": 10
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 25
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 42
+            },
+            {
+              "type": "i32",
+              "value": 14
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 784
+          }
+        }
+      ],
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 9
+            },
+            {
+              "type": "i32",
+              "value": -2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 121
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            },
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 24
+            },
+            {
+              "type": "i32",
+              "value": 36
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 144
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 17
+            },
+            {
+              "type": "i32",
+              "value": 13
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 16
+          }
+        }
+      ]
+    },
+    {
+      "id": "comp_local_04",
+      "kind": "call_local",
+      "category": "i32_core",
+      "sig_id": 0,
+      "param_types": [
+        "i32",
+        "i32"
+      ],
+      "result_type": "i32",
+      "helpers": [
+        {
+          "sig": {
+            "params": [
+              "i32",
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 1
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 1
+            },
+            {
+              "op": "i32_gt_s"
+            },
+            {
+              "op": "select"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        },
+        {
+          "sig": {
+            "params": [
+              "i32",
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 1
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 1
+            },
+            {
+              "op": "i32_lt_s"
+            },
+            {
+              "op": "select"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      ],
+      "imports": [],
+      "ref_tokens": [
+        "local_get_0",
+        "local_get_1",
+        "call_local_0",
+        "local_get_0",
+        "local_get_1",
+        "call_local_1",
+        "i32_sub",
+        "return"
+      ],
+      "behavior_digest": "7a7e35592e9eda076cf7ec1995f16fd2656862476aadfa711e3d66dc45986630",
+      "public_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 6
+            },
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 2
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 12
+            },
+            {
+              "type": "i32",
+              "value": 18
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 6
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 5
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -3
+            },
+            {
+              "type": "i32",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 10
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 15
+            },
+            {
+              "type": "i32",
+              "value": 10
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 5
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 42
+            },
+            {
+              "type": "i32",
+              "value": 14
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 28
+          }
+        }
+      ],
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 9
+            },
+            {
+              "type": "i32",
+              "value": -2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 11
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            },
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 24
+            },
+            {
+              "type": "i32",
+              "value": 36
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 12
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 17
+            },
+            {
+              "type": "i32",
+              "value": 13
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "comp_local_05",
+      "kind": "call_local",
+      "category": "i32_core",
+      "sig_id": 0,
+      "param_types": [
+        "i32",
+        "i32"
+      ],
+      "result_type": "i32",
+      "helpers": [
+        {
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_const",
+              "value": 0
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_const",
+              "value": 0
+            },
+            {
+              "op": "i32_gt_s"
+            },
+            {
+              "op": "select"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      ],
+      "imports": [],
+      "ref_tokens": [
+        "local_get_0",
+        "call_local_0",
+        "local_get_1",
+        "call_local_0",
+        "i32_add",
+        "return"
+      ],
+      "behavior_digest": "de4e4f7657b473f3ee2ed8583ae0bbdda10f1e2e0fc4a4729eace7c74a3d71d3",
+      "public_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 6
+            },
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 10
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 12
+            },
+            {
+              "type": "i32",
+              "value": 18
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 30
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 5
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -3
+            },
+            {
+              "type": "i32",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 7
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 15
+            },
+            {
+              "type": "i32",
+              "value": 10
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 25
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 42
+            },
+            {
+              "type": "i32",
+              "value": 14
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 56
+          }
+        }
+      ],
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 9
+            },
+            {
+              "type": "i32",
+              "value": -2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 9
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            },
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 2
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 24
+            },
+            {
+              "type": "i32",
+              "value": 36
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 60
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 17
+            },
+            {
+              "type": "i32",
+              "value": 13
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 30
+          }
+        }
+      ]
+    },
+    {
+      "id": "comp_local_06",
+      "kind": "call_local",
+      "category": "i32_core",
+      "sig_id": 0,
+      "param_types": [
+        "i32",
+        "i32"
+      ],
+      "result_type": "i32",
+      "helpers": [
+        {
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_mul"
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_add"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      ],
+      "imports": [],
+      "ref_tokens": [
+        "local_get_0",
+        "call_local_0",
+        "local_get_1",
+        "i32_sub",
+        "return"
+      ],
+      "behavior_digest": "2deb100f69a9dad95a52209a2ad93af33324bee74335de6d7615840be3336283",
+      "public_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 6
+            },
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 38
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 12
+            },
+            {
+              "type": "i32",
+              "value": 18
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 138
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": -5
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -3
+            },
+            {
+              "type": "i32",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": -1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 15
+            },
+            {
+              "type": "i32",
+              "value": 10
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 230
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 42
+            },
+            {
+              "type": "i32",
+              "value": 14
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1792
+          }
+        }
+      ],
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 9
+            },
+            {
+              "type": "i32",
+              "value": -2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 92
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            },
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 24
+            },
+            {
+              "type": "i32",
+              "value": 36
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 564
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 17
+            },
+            {
+              "type": "i32",
+              "value": 13
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 293
+          }
+        }
+      ]
+    },
+    {
+      "id": "comp_local_07",
+      "kind": "call_local",
+      "category": "typed_i64",
+      "sig_id": 1,
+      "param_types": [
+        "i64",
+        "i64"
+      ],
+      "result_type": "i64",
+      "helpers": [
+        {
+          "sig": {
+            "params": [
+              "i64"
+            ],
+            "results": [
+              "i64"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i64_mul"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      ],
+      "imports": [],
+      "ref_tokens": [
+        "local_get_0",
+        "local_get_1",
+        "i64_add",
+        "call_local_0",
+        "return"
+      ],
+      "behavior_digest": "326d894e09f58373f38c4e618af6c4c93dae5cb395bf5d763069933fb4f86b59",
+      "public_cases": [
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 3
+            },
+            {
+              "type": "i64",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 64
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": -4
+            },
+            {
+              "type": "i64",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 9
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 10
+            },
+            {
+              "type": "i64",
+              "value": -2
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 64
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 15
+            },
+            {
+              "type": "i64",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 361
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 0
+            },
+            {
+              "type": "i64",
+              "value": 9
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 81
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 8
+            },
+            {
+              "type": "i64",
+              "value": 8
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 256
+          }
+        }
+      ],
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": -6
+            },
+            {
+              "type": "i64",
+              "value": -3
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 81
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 20
+            },
+            {
+              "type": "i64",
+              "value": 11
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 961
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 7
+            },
+            {
+              "type": "i64",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 64
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 12
+            },
+            {
+              "type": "i64",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 289
+          }
+        }
+      ]
+    },
+    {
+      "id": "comp_local_08",
+      "kind": "call_local",
+      "category": "typed_i64",
+      "sig_id": 1,
+      "param_types": [
+        "i64",
+        "i64"
+      ],
+      "result_type": "i64",
+      "helpers": [
+        {
+          "sig": {
+            "params": [
+              "i64",
+              "i64"
+            ],
+            "results": [
+              "i64"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 1
+            },
+            {
+              "op": "i64_xor"
+            },
+            {
+              "op": "i64_const",
+              "value": 1
+            },
+            {
+              "op": "i64_add"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      ],
+      "imports": [],
+      "ref_tokens": [
+        "local_get_0",
+        "local_get_1",
+        "call_local_0",
+        "local_get_0",
+        "i64_add",
+        "return"
+      ],
+      "behavior_digest": "813024dd65f3d5f1784afef818334646e5712abc7bacfbf25b0748ef8c5af798",
+      "public_cases": [
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 3
+            },
+            {
+              "type": "i64",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 10
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": -4
+            },
+            {
+              "type": "i64",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": -8
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 10
+            },
+            {
+              "type": "i64",
+              "value": -2
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": -1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 15
+            },
+            {
+              "type": "i64",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 27
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 0
+            },
+            {
+              "type": "i64",
+              "value": 9
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 10
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 8
+            },
+            {
+              "type": "i64",
+              "value": 8
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 9
+          }
+        }
+      ],
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": -6
+            },
+            {
+              "type": "i64",
+              "value": -3
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 2
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 20
+            },
+            {
+              "type": "i64",
+              "value": 11
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 52
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 7
+            },
+            {
+              "type": "i64",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 14
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 12
+            },
+            {
+              "type": "i64",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 22
+          }
+        }
+      ]
+    },
+    {
+      "id": "comp_local_09",
+      "kind": "call_local",
+      "category": "typed_f32",
+      "sig_id": 2,
+      "param_types": [
+        "f32",
+        "f32"
+      ],
+      "result_type": "f32",
+      "helpers": [
+        {
+          "sig": {
+            "params": [
+              "f32"
+            ],
+            "results": [
+              "f32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "f32_mul"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      ],
+      "imports": [],
+      "ref_tokens": [
+        "local_get_0",
+        "call_local_0",
+        "local_get_1",
+        "call_local_0",
+        "f32_add",
+        "return"
+      ],
+      "behavior_digest": "68a9f07f4498b91d2b3153ec41cc6feb801290db68ecfeb9ba42951d2a834abb",
+      "public_cases": [
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 2.0
+            },
+            {
+              "type": "f32",
+              "value": 3.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 13.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": -1.5
+            },
+            {
+              "type": "f32",
+              "value": 2.5
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 8.5
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 4.0
+            },
+            {
+              "type": "f32",
+              "value": 1.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 17.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 0.5
+            },
+            {
+              "type": "f32",
+              "value": 1.5
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 2.5
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 3.0
+            },
+            {
+              "type": "f32",
+              "value": -2.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 13.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 5.0
+            },
+            {
+              "type": "f32",
+              "value": 2.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 29.0
+          }
+        }
+      ],
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 1.0
+            },
+            {
+              "type": "f32",
+              "value": 0.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 1.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": -3.0
+            },
+            {
+              "type": "f32",
+              "value": 4.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 25.0
+          }
+        }
+      ]
+    },
+    {
+      "id": "comp_local_10",
+      "kind": "call_local",
+      "category": "typed_f32",
+      "sig_id": 2,
+      "param_types": [
+        "f32",
+        "f32"
+      ],
+      "result_type": "f32",
+      "helpers": [
+        {
+          "sig": {
+            "params": [
+              "f32"
+            ],
+            "results": [
+              "f32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "f32_mul"
+            },
+            {
+              "op": "f32_const",
+              "value": 1.0
+            },
+            {
+              "op": "f32_add"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      ],
+      "imports": [],
+      "ref_tokens": [
+        "local_get_0",
+        "call_local_0",
+        "local_get_1",
+        "call_local_0",
+        "f32_sub",
+        "return"
+      ],
+      "behavior_digest": "d78e8f05bd275ead0043eaf9a0b5a6a36209dcd99715d9e080452d466a6a2847",
+      "public_cases": [
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 2.0
+            },
+            {
+              "type": "f32",
+              "value": 3.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": -5.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": -1.5
+            },
+            {
+              "type": "f32",
+              "value": 2.5
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": -4.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 4.0
+            },
+            {
+              "type": "f32",
+              "value": 1.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 15.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 0.5
+            },
+            {
+              "type": "f32",
+              "value": 1.5
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": -2.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 3.0
+            },
+            {
+              "type": "f32",
+              "value": -2.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 5.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 5.0
+            },
+            {
+              "type": "f32",
+              "value": 2.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 21.0
+          }
+        }
+      ],
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 1.0
+            },
+            {
+              "type": "f32",
+              "value": 0.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 1.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": -3.0
+            },
+            {
+              "type": "f32",
+              "value": 4.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": -7.0
+          }
+        }
+      ]
+    },
+    {
+      "id": "comp_imp_01",
+      "kind": "call_import",
+      "category": "i32_core",
+      "sig_id": 0,
+      "param_types": [
+        "i32",
+        "i32"
+      ],
+      "result_type": "i32",
+      "helpers": [],
+      "imports": [
+        {
+          "module": "std.math",
+          "name": "gcd",
+          "sig": {
+            "params": [
+              "i32",
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          }
+        }
+      ],
+      "ref_tokens": [
+        "local_get_0",
+        "local_get_1",
+        "call_import_0",
+        "return"
+      ],
+      "behavior_digest": "d70985043963e3eb47dca39124c644ee7fac2199f4706df3bbb9339e8c919014",
+      "public_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 6
+            },
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 2
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 12
+            },
+            {
+              "type": "i32",
+              "value": 18
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 6
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 5
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -3
+            },
+            {
+              "type": "i32",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 15
+            },
+            {
+              "type": "i32",
+              "value": 10
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 5
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 42
+            },
+            {
+              "type": "i32",
+              "value": 14
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 14
+          }
+        }
+      ],
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 9
+            },
+            {
+              "type": "i32",
+              "value": -2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            },
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 24
+            },
+            {
+              "type": "i32",
+              "value": 36
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 12
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 17
+            },
+            {
+              "type": "i32",
+              "value": 13
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "comp_imp_02",
+      "kind": "call_import",
+      "category": "i32_core",
+      "sig_id": 0,
+      "param_types": [
+        "i32",
+        "i32"
+      ],
+      "result_type": "i32",
+      "helpers": [],
+      "imports": [
+        {
+          "module": "std.math",
+          "name": "gcd",
+          "sig": {
+            "params": [
+              "i32",
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          }
+        }
+      ],
+      "ref_tokens": [
+        "local_get_0",
+        "local_get_1",
+        "call_import_0",
+        "local_get_0",
+        "i32_add",
+        "return"
+      ],
+      "behavior_digest": "af0c7070feda009aed578714339386bd41dc66df9f609730cfcdc27145f07111",
+      "public_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 6
+            },
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 8
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 12
+            },
+            {
+              "type": "i32",
+              "value": 18
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 18
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 5
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -3
+            },
+            {
+              "type": "i32",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": -2
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 15
+            },
+            {
+              "type": "i32",
+              "value": 10
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 20
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 42
+            },
+            {
+              "type": "i32",
+              "value": 14
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 56
+          }
+        }
+      ],
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 9
+            },
+            {
+              "type": "i32",
+              "value": -2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 10
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            },
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 2
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 24
+            },
+            {
+              "type": "i32",
+              "value": 36
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 36
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 17
+            },
+            {
+              "type": "i32",
+              "value": 13
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 18
+          }
+        }
+      ]
+    },
+    {
+      "id": "comp_imp_03",
+      "kind": "call_import",
+      "category": "i32_core",
+      "sig_id": 0,
+      "param_types": [
+        "i32",
+        "i32"
+      ],
+      "result_type": "i32",
+      "helpers": [],
+      "imports": [
+        {
+          "module": "std.math",
+          "name": "lcm",
+          "sig": {
+            "params": [
+              "i32",
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          }
+        }
+      ],
+      "ref_tokens": [
+        "local_get_0",
+        "local_get_1",
+        "call_import_0",
+        "return"
+      ],
+      "behavior_digest": "609f71b92007b415fdc7790d3e6581d5ee050636d860344a970e692ef12bc532",
+      "public_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 6
+            },
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 12
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 12
+            },
+            {
+              "type": "i32",
+              "value": 18
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 36
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -3
+            },
+            {
+              "type": "i32",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 21
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 15
+            },
+            {
+              "type": "i32",
+              "value": 10
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 30
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 42
+            },
+            {
+              "type": "i32",
+              "value": 14
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 42
+          }
+        }
+      ],
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 9
+            },
+            {
+              "type": "i32",
+              "value": -2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 18
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            },
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 24
+            },
+            {
+              "type": "i32",
+              "value": 36
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 72
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 17
+            },
+            {
+              "type": "i32",
+              "value": 13
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 221
+          }
+        }
+      ]
+    },
+    {
+      "id": "comp_imp_04",
+      "kind": "call_import",
+      "category": "i32_core",
+      "sig_id": 0,
+      "param_types": [
+        "i32"
+      ],
+      "result_type": "i32",
+      "helpers": [],
+      "imports": [
+        {
+          "module": "std.math",
+          "name": "isqrt",
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          }
+        }
+      ],
+      "ref_tokens": [
+        "local_get_0",
+        "call_import_0",
+        "return"
+      ],
+      "behavior_digest": "129426b09c2c2b0e9cc8a296381783b34fc72a08d23135c8be9f07d8c5915052",
+      "public_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 2
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 12
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 3
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 25
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 5
+          }
+        }
+      ],
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 36
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 6
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 63
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 7
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -9
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 100
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 10
+          }
+        }
+      ]
+    },
+    {
+      "id": "comp_imp_05",
+      "kind": "call_import",
+      "category": "i32_core",
+      "sig_id": 0,
+      "param_types": [
+        "i32",
+        "i32"
+      ],
+      "result_type": "i32",
+      "helpers": [],
+      "imports": [
+        {
+          "module": "std.bits",
+          "name": "popcnt",
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          }
+        }
+      ],
+      "ref_tokens": [
+        "local_get_0",
+        "local_get_1",
+        "i32_xor",
+        "call_import_0",
+        "return"
+      ],
+      "behavior_digest": "d4f420db561370ad4b59c2e2679db63ec6e0254ea78adbc81559eb8f92509145",
+      "public_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 6
+            },
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 12
+            },
+            {
+              "type": "i32",
+              "value": 18
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 4
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 2
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -3
+            },
+            {
+              "type": "i32",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 30
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 15
+            },
+            {
+              "type": "i32",
+              "value": 10
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 2
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 42
+            },
+            {
+              "type": "i32",
+              "value": 14
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 2
+          }
+        }
+      ],
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 9
+            },
+            {
+              "type": "i32",
+              "value": -2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 31
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            },
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 24
+            },
+            {
+              "type": "i32",
+              "value": 36
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 4
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 17
+            },
+            {
+              "type": "i32",
+              "value": 13
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "comp_imp_06",
+      "kind": "call_import",
+      "category": "i32_core",
+      "sig_id": 0,
+      "param_types": [
+        "i32",
+        "i32"
+      ],
+      "result_type": "i32",
+      "helpers": [],
+      "imports": [
+        {
+          "module": "std.bits",
+          "name": "popcnt",
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          }
+        }
+      ],
+      "ref_tokens": [
+        "local_get_0",
+        "call_import_0",
+        "local_get_1",
+        "call_import_0",
+        "i32_add",
+        "return"
+      ],
+      "behavior_digest": "9ceef8e53803988a99e5bfffbe344c5f17e8ee0e02a9239b5655223fb414aee0",
+      "public_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 6
+            },
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 3
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 12
+            },
+            {
+              "type": "i32",
+              "value": 18
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 4
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 2
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -3
+            },
+            {
+              "type": "i32",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 34
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 15
+            },
+            {
+              "type": "i32",
+              "value": 10
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 6
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 42
+            },
+            {
+              "type": "i32",
+              "value": 14
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 6
+          }
+        }
+      ],
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 9
+            },
+            {
+              "type": "i32",
+              "value": -2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 33
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            },
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 2
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 24
+            },
+            {
+              "type": "i32",
+              "value": 36
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 4
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 17
+            },
+            {
+              "type": "i32",
+              "value": 13
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 5
+          }
+        }
+      ]
+    },
+    {
+      "id": "comp_imp_07",
+      "kind": "call_import",
+      "category": "i32_core",
+      "sig_id": 0,
+      "param_types": [
+        "i32",
+        "i32"
+      ],
+      "result_type": "i32",
+      "helpers": [],
+      "imports": [
+        {
+          "module": "std.bits",
+          "name": "clz",
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          }
+        }
+      ],
+      "ref_tokens": [
+        "local_get_0",
+        "local_get_1",
+        "i32_and",
+        "call_import_0",
+        "return"
+      ],
+      "behavior_digest": "9f9f4088dc731a7ef886b14b4eeffb76e517ef29eb93d49f6830e1aa3994f836",
+      "public_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 6
+            },
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 29
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 12
+            },
+            {
+              "type": "i32",
+              "value": 18
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 32
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 32
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -3
+            },
+            {
+              "type": "i32",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 29
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 15
+            },
+            {
+              "type": "i32",
+              "value": 10
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 28
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 42
+            },
+            {
+              "type": "i32",
+              "value": 14
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 28
+          }
+        }
+      ],
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 9
+            },
+            {
+              "type": "i32",
+              "value": -2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 28
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            },
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 31
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 24
+            },
+            {
+              "type": "i32",
+              "value": 36
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 32
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 17
+            },
+            {
+              "type": "i32",
+              "value": 13
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 31
+          }
+        }
+      ]
+    },
+    {
+      "id": "comp_imp_08",
+      "kind": "call_import",
+      "category": "i32_core",
+      "sig_id": 0,
+      "param_types": [
+        "i32",
+        "i32"
+      ],
+      "result_type": "i32",
+      "helpers": [],
+      "imports": [
+        {
+          "module": "std.bits",
+          "name": "ctz",
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          }
+        }
+      ],
+      "ref_tokens": [
+        "local_get_0",
+        "local_get_1",
+        "i32_or",
+        "call_import_0",
+        "return"
+      ],
+      "behavior_digest": "2015982f9601eab138d091a67ba15a220136893639c47bda9d1dd271fc74b1ad",
+      "public_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 6
+            },
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 12
+            },
+            {
+              "type": "i32",
+              "value": 18
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -3
+            },
+            {
+              "type": "i32",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 15
+            },
+            {
+              "type": "i32",
+              "value": 10
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 42
+            },
+            {
+              "type": "i32",
+              "value": 14
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        }
+      ],
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 9
+            },
+            {
+              "type": "i32",
+              "value": -2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            },
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 24
+            },
+            {
+              "type": "i32",
+              "value": 36
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 2
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 17
+            },
+            {
+              "type": "i32",
+              "value": 13
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "comp_imp_09",
+      "kind": "call_import",
+      "category": "i32_core",
+      "sig_id": 0,
+      "param_types": [
+        "i32",
+        "i32"
+      ],
+      "result_type": "i32",
+      "helpers": [],
+      "imports": [
+        {
+          "module": "std.math",
+          "name": "gcd",
+          "sig": {
+            "params": [
+              "i32",
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          }
+        },
+        {
+          "module": "std.bits",
+          "name": "popcnt",
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          }
+        }
+      ],
+      "ref_tokens": [
+        "local_get_0",
+        "local_get_1",
+        "call_import_0",
+        "call_import_1",
+        "return"
+      ],
+      "behavior_digest": "f15eaa10494ea52bb5c97f7384cec31c4b2841e5178aadac70e7bae18a757fb1",
+      "public_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 6
+            },
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 12
+            },
+            {
+              "type": "i32",
+              "value": 18
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 2
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 2
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -3
+            },
+            {
+              "type": "i32",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 15
+            },
+            {
+              "type": "i32",
+              "value": 10
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 2
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 42
+            },
+            {
+              "type": "i32",
+              "value": 14
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 3
+          }
+        }
+      ],
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 9
+            },
+            {
+              "type": "i32",
+              "value": -2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            },
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 24
+            },
+            {
+              "type": "i32",
+              "value": 36
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 2
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 17
+            },
+            {
+              "type": "i32",
+              "value": 13
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "comp_imp_10",
+      "kind": "call_import",
+      "category": "i32_core",
+      "sig_id": 0,
+      "param_types": [
+        "i32",
+        "i32"
+      ],
+      "result_type": "i32",
+      "helpers": [],
+      "imports": [
+        {
+          "module": "std.bits",
+          "name": "bswap32",
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          }
+        }
+      ],
+      "ref_tokens": [
+        "local_get_0",
+        "call_import_0",
+        "local_get_1",
+        "i32_xor",
+        "return"
+      ],
+      "behavior_digest": "6ebd3204d85e349382bb5c190d3607aef4d5454f54cdc8e39f40afdd9c1ff4aa",
+      "public_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 6
+            },
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 100663300
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 12
+            },
+            {
+              "type": "i32",
+              "value": 18
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 201326610
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 5
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -3
+            },
+            {
+              "type": "i32",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": -33554440
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 15
+            },
+            {
+              "type": "i32",
+              "value": 10
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 251658250
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 42
+            },
+            {
+              "type": "i32",
+              "value": 14
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 704643086
+          }
+        }
+      ],
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 9
+            },
+            {
+              "type": "i32",
+              "value": -2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": -150994946
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            },
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 16777217
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 24
+            },
+            {
+              "type": "i32",
+              "value": 36
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 402653220
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 17
+            },
+            {
+              "type": "i32",
+              "value": 13
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 285212685
+          }
+        }
+      ]
+    }
+  ]
+}
