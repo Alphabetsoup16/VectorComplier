@@ -65,18 +65,16 @@ fn resolve_cached_or_local(root: &std::path::Path, fname: &str) -> Option<PathBu
     cached.is_file().then_some(cached)
 }
 
-#[test]
-fn direct_latent_decoder_matches_mlx_parity_and_emits_valid_wasm() -> Result<()> {
+fn verify_direct_parity_fixture(weights_fname: &str, fixture_relpath: &str) -> Result<()> {
     let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let root = crate_dir
         .parent()
         .and_then(|p| p.parent())
         .context("locate repo root")?;
-    let fixture_path = root.join("benchmarks/fixtures/direct_latent_decoder_parity_v1.json");
-    let Some(weights_path) = resolve_cached_or_local(root, "direct_latent_decoder_v1.safetensors")
-    else {
+    let fixture_path = root.join(fixture_relpath);
+    let Some(weights_path) = resolve_cached_or_local(root, weights_fname) else {
         eprintln!(
-            "skipping direct_latent_decoder parity test (not present in models/ or ~/.cache/vectorcompiler/models/)"
+            "skipping direct_latent_decoder parity test ({weights_fname} not present in models/ or ~/.cache/vectorcompiler/models/)"
         );
         return Ok(());
     };
@@ -147,6 +145,22 @@ fn direct_latent_decoder_matches_mlx_parity_and_emits_valid_wasm() -> Result<()>
         }
     }
     Ok(())
+}
+
+#[test]
+fn direct_latent_decoder_matches_mlx_parity_and_emits_valid_wasm() -> Result<()> {
+    verify_direct_parity_fixture(
+        "direct_latent_decoder_v1.safetensors",
+        "benchmarks/fixtures/direct_latent_decoder_parity_v1.json",
+    )
+}
+
+#[test]
+fn direct_latent_decoder_7b_matches_mlx_parity_and_emits_valid_wasm() -> Result<()> {
+    verify_direct_parity_fixture(
+        "direct_latent_decoder_7b_v1.safetensors",
+        "benchmarks/fixtures/direct_latent_decoder_7b_parity_v1.json",
+    )
 }
 
 #[test]

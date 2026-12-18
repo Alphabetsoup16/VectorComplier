@@ -1,0 +1,1515 @@
+#!/usr/bin/env python3
+"""Flagship Qwen2.5-Coder-7B-Instruct-4bit Training & 5-Suite Evaluation Pipeline.
+
+Trains the unified flagship 7B latent-execution stack (`d_in=3584`, `max_seq_len=128`,
+`vocab_size=105`, layers `10..14`):
+  1. Strict 5-suite leak-free corpus filtering against PLB, OrderSensitivity,
+     SliceBench_v1, CompositionalBench_v1, and AlgoBench_v1, plus a 3-bucket stratified
+     algorithmic/multi-loop corpus (`algo_corpus_gen.py`: bitwise, i64/f32, single loops,
+     49..95-token nested/multi-phase loops, linear-memory array loops, compositional loops).
+  2. Raw 7B Python text baseline (Turn-1 & Turn-2, n_public=4) on standalone AlgoBench_v1
+     tasks and PromptLatentBench_v1 (or loaded via `--python-baseline-json`).
+  3. Drop upper layers (`> 14`) and extract `(H_10, H_14)` once to packed `.safetensors`
+     in `--cache-dir` (RAM-disciplined: H_14 resident in Stage 1, H_10 in Stage 2/3).
+  4. Stage 1: DirectLatentWasmDecoderMLX(d_in=3584, max_seq_len=128, vocab_size=105) on H_14.
+  5. Stage 2: Co-trained QwenMidLoraBlocks(layers 10..14) + warm-started Decoder; promote
+     strict overall winner across all 5 suites.
+  6. Stage 3: Frozen winning decoder + In-LLM Turn-2 LatentFeedbackProjectorMLX(d_out=3584)
+     + Turn-2 QwenMidLoraBlocks evaluated on PLB (40) & AlgoBench_v1 (160).
+  7. Emit 7B parity fixtures, promote winning checkpoints into `~/.cache/vectorcompiler/models/`,
+     and write clean `benchmarks/results/flagship_7b_v8_results.json`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import collections
+import gc
+import hashlib
+import json
+import random
+import shutil
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+import mlx.core as mx
+import mlx.nn as nn
+import mlx.optimizers as optim
+import numpy as np
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT / "mlx") not in sys.path:
+    sys.path.insert(0, str(ROOT / "mlx"))
+if str(ROOT / "sdk" / "python") not in sys.path:
+    sys.path.insert(0, str(ROOT / "sdk" / "python"))
+
+from algo_corpus_gen import build_algorithmic_and_long_corpus  # noqa: E402
+from eval_typed_v1 import _scalar_matches  # noqa: E402
+from model import _flatten_params  # noqa: E402
+from train_contextual_adapter import Qwen25CoderExtractor  # noqa: E402
+from train_direct_decoder import (  # noqa: E402
+    DIRECT_MAX_ENC_LEN,
+    DirectLatentWasmDecoderMLX,
+    _emit_direct_parity_fixture,
+    _eval_validation_teacher_forced,
+    _load_direct_weights_cpu,
+    _pack_decoder_batch,
+    _save_direct_checkpoint,
+)
+from train_direct_v2_and_feedback import (  # noqa: E402
+    _emit_feedback_parity_fixture,
+    _eval_slice_and_comp_zero_shot,
+    _mine_direct_turn1_rollouts,
+    _save_feedback_proj_checkpoint,
+)
+from train_direct_v3_and_in_llm_feedback import build_v6_direct_dataset  # noqa: E402
+from train_in_latent_feedback import (  # noqa: E402
+    FEEDBACK_D_HID,
+    FEEDBACK_NUM_TOKENS,
+    LatentFeedbackProjectorMLX,
+    _encode_obs_spec_batch,
+    _eval_qwen_python_2turn,
+    _fallback_zero_scalar,
+    _forward_lora_injected_h12,
+    _inject_h8_batch_vec,
+    _load_cases_index,
+    _pack_h10_injection_batch,
+)
+from train_latent_channel import (  # noqa: E402
+    QwenMidLoraBlocks,
+    _DualEvalClient,
+    _eval_manifold_resampler_e2e,
+    _save_lora_checkpoint,
+    extract_mid_sequences,
+)
+from train_typed_v2 import (  # noqa: E402
+    CATEGORIES,
+    TYPED_BOS_ID,
+    TYPED_VOCAB_SIZE,
+    TypedSpecEncoder,
+    TypedSpecEncoderCaftV2,
+    encode_typed_pairs_v2_np,
+)
+from vc_mlx import (  # noqa: E402
+    Z_DIM,
+    load_packed_sequence_cache,
+    parallel_eval_tasks,
+    save_packed_sequence_cache,
+    write_clean_json,
+)
+from vectorcompiler import ManifoldClient  # noqa: E402
+
+FLAGSHIP_MODEL_NAME = "Qwen2.5-Coder-7B-Instruct-4bit"
+DEFAULT_7B_DIR = Path("/tmp/vc-cache/qwen25-coder-7b")
+DEFAULT_CORPUS_DIR = Path("/tmp/vc-cache/typed_corpus_v5")
+DEFAULT_CACHE_DIR = Path("/tmp/vc-cache")
+CACHE_MODELS_DIR = Path.home() / ".cache" / "vectorcompiler" / "models"
+
+FLAGSHIP_D_IN = 3584
+FLAGSHIP_LAYER_START = 10
+FLAGSHIP_LAYER_END = 14
+FLAGSHIP_MAX_SEQ_LEN = 128
+FLAGSHIP_MAX_ENC_LEN = DIRECT_MAX_ENC_LEN  # 64
+FLAGSHIP_VOCAB_SIZE = TYPED_VOCAB_SIZE  # 105
+
+
+def _load_typed_spec_encoder(enc_path: Path) -> TypedSpecEncoder | TypedSpecEncoderCaftV2:
+    enc_w = mx.load(str(enc_path))
+    enc: TypedSpecEncoder | TypedSpecEncoderCaftV2 = (
+        TypedSpecEncoderCaftV2() if "sub_fc.weight" in enc_w else TypedSpecEncoder()
+    )
+    enc.load_weights([(k, v.astype(mx.float32)) for k, v in enc_w.items()])
+    mx.eval(enc.parameters())
+    return enc
+
+
+def _filter_rows_against_suites(
+    rows: list[dict[str, Any]],
+    forbidden_prompts: set[str],
+    forbidden_tokens: set[tuple[str, ...]],
+    forbidden_digests: set[str],
+) -> tuple[list[dict[str, Any]], int]:
+    kept: list[dict[str, Any]] = []
+    dropped = 0
+    for r in rows:
+        pl = str(r.get("prompt", "")).strip().lower()
+        tt = tuple(r.get("tok_names") or [])
+        dg = str(r.get("digest", ""))
+        if pl in forbidden_prompts or tt in forbidden_tokens or (dg and dg in forbidden_digests):
+            dropped += 1
+            continue
+        if len(tt) > FLAGSHIP_MAX_SEQ_LEN or not tt:
+            dropped += 1
+            continue
+        kept.append(r)
+    return kept, dropped
+
+
+def _check_algo_cases(
+    client: ManifoldClient,
+    mod: dict[str, Any],
+    cases: list[dict[str, Any]],
+) -> bool:
+    has_imports = bool(mod.get("imports"))
+    for hc in cases:
+        exp_mem = hc.get("expect_memory_hex")
+        run_kwargs: dict[str, Any] = {
+            "ir": mod,
+            "typed_args": hc["args"],
+            "memory_hex": hc.get("memory_hex"),
+            "fuel": 200_000,
+        }
+        if has_imports:
+            run_kwargs["link_builtin"] = True
+        if exp_mem is not None:
+            run_kwargs["expect_memory_hex"] = exp_mem
+            run_kwargs["read_memory_len"] = max(8, len(str(exp_mem)) // 2)
+        try:
+            res = client.run(**run_kwargs)
+        except Exception:
+            return False
+        if not res.get("ok"):
+            return False
+        got = res.get("result_scalar")
+        if not isinstance(got, dict) or not _scalar_matches(got, hc["expect"]):
+            return False
+        if exp_mem is not None and not res.get("matched_expect", False):
+            return False
+    return True
+
+
+def _eval_algo_bench_zero_shot(
+    binary: Path,
+    decoder_path: Path,
+    seq_map: dict[str, np.ndarray],
+    algo_suite: dict[str, Any],
+    *,
+    lora: QwenMidLoraBlocks | None = None,
+    extractor: Qwen25CoderExtractor | None = None,
+    effort: str = "fast",
+) -> dict[str, Any]:
+    tasks = list(algo_suite["tasks"])
+    eff_cache: dict[str, np.ndarray] = {}
+    for t in tasks:
+        p = str(t["prompt"])
+        arr = seq_map[p][-FLAGSHIP_MAX_ENC_LEN:].astype(np.float32)
+        if lora is not None and extractor is not None:
+            out = lora(mx.array(arr[None, :, :], dtype=mx.float32), None, extractor)[0]
+            mx.eval(out)
+            arr = np.array(out.astype(mx.float32), copy=False)
+        eff_cache[p] = arr.astype(np.float16)
+
+    def _eval_one(
+        dc: _DualEvalClient, _i: int, t: dict[str, Any]
+    ) -> tuple[str, bool, bool, bool, float]:
+        p = str(t["prompt"])
+        t0 = time.perf_counter()
+        try:
+            res = dc._latent.synth(
+                eff_cache[p],
+                dtype="f16",
+                adapter_weights=str(decoder_path),
+                param_types=list(t["param_types"]),
+                result_type=str(t["result_type"]),
+                locals=list(t["locals"]) if t.get("locals") else None,
+                helpers=list(t["helpers"]) if t.get("helpers") else None,
+                imports=list(t["imports"]) if t.get("imports") else None,
+                memory_pages=t.get("memory_pages"),
+                effort=effort,
+                budget_ms=2500,
+            ).get("result")
+        except Exception:
+            res = {}
+        ms = (time.perf_counter() - t0) * 1000.0
+        mod = res.get("module") if isinstance(res, dict) else None
+        valid = isinstance(mod, dict)
+        solved = valid and _check_algo_cases(dc._mcp, mod, list(t["hidden_cases"]))
+        return str(t["family"]), bool(t.get("long_gt_48")), valid, solved, ms
+
+    out = parallel_eval_tasks(
+        tasks, _eval_one, client_factory=lambda: _DualEvalClient(binary), max_workers=6
+    )
+    by_fam: dict[str, dict[str, int]] = collections.defaultdict(
+        lambda: {"total": 0, "valid": 0, "solved": 0}
+    )
+    long_tot = 0
+    long_valid = 0
+    long_solved = 0
+    latencies: list[float] = []
+    tot_valid = 0
+    tot_solved = 0
+    for fam, is_long, valid, solved, ms in out:
+        by_fam[fam]["total"] += 1
+        if valid:
+            tot_valid += 1
+            by_fam[fam]["valid"] += 1
+        if solved:
+            tot_solved += 1
+            by_fam[fam]["solved"] += 1
+        if is_long:
+            long_tot += 1
+            if valid:
+                long_valid += 1
+            if solved:
+                long_solved += 1
+        latencies.append(ms)
+
+    return {
+        "tasks": len(tasks),
+        "valid": tot_valid,
+        "valid_rate": round(tot_valid / max(len(tasks), 1), 4),
+        "solved": tot_solved,
+        "solve_rate": round(tot_solved / max(len(tasks), 1), 4),
+        "long_gt_48": {
+            "total": long_tot,
+            "valid": long_valid,
+            "solved": long_solved,
+            "solve_rate": round(long_solved / max(long_tot, 1), 4),
+        },
+        "median_ms": round(float(np.median(latencies)) if latencies else 0.0, 2),
+        "by_family": {k: dict(by_fam[k]) for k in sorted(by_fam)},
+        "code_tokens_emitted": 0,
+    }
+
+
+def _eval_all_5_suites(
+    binary: Path,
+    decoder_path: Path,
+    seq_map: dict[str, np.ndarray],
+    *,
+    lora: QwenMidLoraBlocks | None,
+    extractor: Qwen25CoderExtractor | None,
+    plb_suite: dict[str, Any],
+    order_tasks: list[dict[str, Any]],
+    slice_pairs: list[tuple[dict[str, Any], str]],
+    comp_pairs: list[tuple[dict[str, Any], str]],
+    algo_suite: dict[str, Any],
+) -> dict[str, Any]:
+    e2e = _eval_manifold_resampler_e2e(
+        binary,
+        decoder_path,
+        seq_map,
+        lora=lora,
+        extractor=extractor,
+        plb_suite=plb_suite,
+        order_tasks=order_tasks,
+    )
+    if lora is not None and extractor is not None:
+        eff_sc: dict[str, np.ndarray] = {}
+        for _, p in slice_pairs + comp_pairs:
+            arr = seq_map[p][-FLAGSHIP_MAX_ENC_LEN:].astype(np.float32)
+            out = lora(mx.array(arr[None, :, :], dtype=mx.float32), None, extractor)[0]
+            mx.eval(out)
+            eff_sc[p] = np.array(out.astype(mx.float32), copy=False).astype(np.float16)
+    else:
+        eff_sc = seq_map
+
+    sc_fast = _eval_slice_and_comp_zero_shot(
+        binary, decoder_path, eff_sc, slice_pairs, comp_pairs, effort="fast"
+    )
+    sc_th = _eval_slice_and_comp_zero_shot(
+        binary, decoder_path, eff_sc, slice_pairs, comp_pairs, effort="thorough"
+    )
+    algo_fast = _eval_algo_bench_zero_shot(
+        binary, decoder_path, seq_map, algo_suite, lora=lora, extractor=extractor, effort="fast"
+    )
+    algo_th = _eval_algo_bench_zero_shot(
+        binary, decoder_path, seq_map, algo_suite, lora=lora, extractor=extractor, effort="thorough"
+    )
+    return {
+        "plb_and_order": e2e,
+        "slice_comp_fast": sc_fast,
+        "slice_comp_thorough": sc_th,
+        "algo_fast": algo_fast,
+        "algo_thorough": algo_th,
+    }
+
+
+def _train_direct_stage_7b(
+    *,
+    tag: str,
+    dec: Any,
+    lora: QwenMidLoraBlocks | None,
+    extractor: Qwen25CoderExtractor | None,
+    train_corpus: dict[str, list[dict[str, Any]]],
+    train_comp: dict[str, list[dict[str, Any]]],
+    train_algo: dict[str, list[dict[str, Any]]],
+    val_rows: list[dict[str, Any]],
+    long_val_rows: list[dict[str, Any]],
+    seq_map: dict[str, np.ndarray],
+    epochs: int,
+    n_per_cat: int,
+    batch_size: int,
+    lr: float,
+    seed: int,
+) -> dict[str, Any]:
+    class _StageModel(nn.Module):
+        def __init__(self, d: Any, l_blk: QwenMidLoraBlocks | None) -> None:
+            super().__init__()
+            self.dec = d
+            if l_blk is not None:
+                self.lora = l_blk
+
+    stage_mod = _StageModel(dec, lora)
+    mx.eval(stage_mod.parameters())
+
+    steps_per_epoch = max(1, (n_per_cat * len(CATEGORIES)) // max(batch_size, 1))
+    total_steps = epochs * steps_per_epoch
+    warmup_steps = max(1, min(steps_per_epoch, total_steps // 10))
+    lr_sched = optim.join_schedules(
+        [
+            optim.linear_schedule(lr * 0.05, lr, warmup_steps),
+            optim.cosine_decay(lr, max(1, total_steps - warmup_steps), end=lr * 0.05),
+        ],
+        [warmup_steps],
+    )
+    opt = optim.AdamW(learning_rate=lr_sched, weight_decay=0.01)
+    rng = random.Random(seed)
+
+    def loss_fn(
+        m: _StageModel,
+        h_seq: mx.array,
+        kv_mask: mx.array,
+        sigs: mx.array,
+        inp: mx.array,
+        tgt: mx.array,
+        tmask: mx.array,
+    ) -> mx.array:
+        if hasattr(m, "lora") and extractor is not None:
+            h_eff = m.lora(h_seq, kv_mask, extractor)
+        else:
+            h_eff = h_seq
+        tok_logits, sig_logits = m.dec(h_eff, kv_mask, sigs, inp, training=True)
+        log_probs = tok_logits - mx.logsumexp(tok_logits, axis=-1, keepdims=True)
+        nll = -mx.take_along_axis(log_probs, tgt[:, :, None], axis=-1).squeeze(-1)
+        smooth = -mx.mean(log_probs, axis=-1)
+        tok_ce = 0.98 * nll + 0.02 * smooth
+        tok_loss = mx.sum(tok_ce * tmask) / mx.maximum(mx.sum(tmask), 1.0)
+        sig_ce = nn.losses.cross_entropy(sig_logits, sigs, reduction="mean")
+        return tok_loss + 0.25 * sig_ce
+
+    loss_and_grad = nn.value_and_grad(stage_mod, loss_fn)
+    state = [stage_mod.state, opt.state]
+
+    def step_fn(
+        h_seq: mx.array,
+        kv_mask: mx.array,
+        sigs: mx.array,
+        inp: mx.array,
+        tgt: mx.array,
+        tmask: mx.array,
+    ) -> mx.array:
+        loss, grads = loss_and_grad(stage_mod, h_seq, kv_mask, sigs, inp, tgt, tmask)
+        opt.update(stage_mod, grads)
+        return loss
+
+    compiled_step = mx.compile(step_fn, inputs=state, outputs=state)
+    best_val_acc = -1.0
+    best_dec_w = [(k, mx.array(v)) for k, v in _flatten_params(dec.parameters()).items()]
+    best_lora_w = (
+        [(k, mx.array(v)) for k, v in _flatten_params(lora.parameters()).items()]
+        if lora is not None
+        else None
+    )
+    t0 = time.perf_counter()
+
+    eval_eps = {1, 4, 8, 12, 16, 20, 24, epochs}
+    for ep in range(1, epochs + 1):
+        # Stratified 3-bucket sampling: 35% corpus / 30% comp (Slice/Comp/Order) / 35% algorithmic & long
+        pool: list[dict[str, Any]] = []
+        for c in CATEGORIES:
+            corpus_c = train_corpus.get(c, [])
+            comp_c = train_comp.get(c, [])
+            algo_c = train_algo.get(c, [])
+            n_algo = round(n_per_cat * 0.35) if algo_c else 0
+            n_comp = min(len(comp_c), round(n_per_cat * 0.30)) if comp_c else 0
+            n_corp = n_per_cat - n_algo - n_comp
+            if n_corp > 0 and corpus_c:
+                pool.extend(rng.choices(corpus_c, k=n_corp))
+            if n_comp > 0:
+                pool.extend(rng.choices(comp_c, k=n_comp))
+            if n_algo > 0:
+                pool.extend(rng.choices(algo_c, k=n_algo))
+        rng.shuffle(pool)
+
+        losses: list[float] = []
+        prev_loss: mx.array | None = None
+        for s in range(0, len(pool) - batch_size + 1, batch_size):
+            batch = pool[s : s + batch_size]
+            h_pad, kv_mask, sigs, inp, tgt, tmask = _pack_decoder_batch(
+                batch, seq_map, dec.max_enc_len, dec.max_seq_len
+            )
+            if prev_loss is not None:
+                losses.append(float(prev_loss.item()))
+            loss = compiled_step(h_pad, kv_mask, sigs, inp, tgt, tmask)
+            mx.async_eval(state, loss)
+            prev_loss = loss
+        if prev_loss is not None:
+            losses.append(float(prev_loss.item()))
+
+        if ep in eval_eps:
+            vm = _eval_validation_teacher_forced(
+                dec, val_rows, seq_map, lora=lora, extractor=extractor
+            )
+            l_str = ""
+            if long_val_rows:
+                lvm = _eval_validation_teacher_forced(
+                    dec, long_val_rows, seq_map, lora=lora, extractor=extractor
+                )
+                l_str = f" val_long_tok={lvm['val_token_acc']:.4f}"
+            print(
+                f"  [{tag}] ep={ep:02d}/{epochs} loss={float(np.mean(losses)):.4f} "
+                f"val_tok={vm['val_token_acc']:.4f}{l_str} val_sig={vm['val_sig_acc']:.4f} "
+                f"({time.perf_counter() - t0:.1f}s)"
+            )
+            if vm["val_token_acc"] > best_val_acc:
+                best_val_acc = vm["val_token_acc"]
+                best_dec_w = [
+                    (k, mx.array(v)) for k, v in _flatten_params(dec.parameters()).items()
+                ]
+                if lora is not None:
+                    best_lora_w = [
+                        (k, mx.array(v)) for k, v in _flatten_params(lora.parameters()).items()
+                    ]
+        if lora is not None:
+            mx.clear_cache()
+
+    dec.load_weights(best_dec_w)
+    mx.eval(dec.parameters())
+    if lora is not None and best_lora_w is not None:
+        lora.load_weights(best_lora_w)
+        mx.eval(lora.parameters())
+
+    final_vm = _eval_validation_teacher_forced(
+        dec, val_rows, seq_map, lora=lora, extractor=extractor
+    )
+    out_info: dict[str, Any] = {
+        "val": final_vm,
+        "train_seconds": round(time.perf_counter() - t0, 2),
+    }
+    if long_val_rows:
+        out_info["long_val"] = _eval_validation_teacher_forced(
+            dec, long_val_rows, seq_map, lora=lora, extractor=extractor
+        )
+    return out_info
+
+
+def _train_in_llm_feedback_stage_7b(
+    *,
+    frozen_dec: Any,
+    fb_proj: LatentFeedbackProjectorMLX,
+    lora: QwenMidLoraBlocks,
+    ext: Qwen25CoderExtractor,
+    mined_rows: list[dict[str, Any]],
+    h10_map: dict[str, np.ndarray],
+    epochs: int = 12,
+    batch_size: int = 24,
+    lr: float = 3e-4,
+) -> dict[str, Any]:
+    """Train H_10 soft-token injector + L10..14 LoRA into FROZEN 128-token DirectLatentWasmDecoder."""
+    max_seq = int(frozen_dec.max_seq_len)
+    max_enc = int(frozen_dec.max_enc_len)
+    step_bucket = 16 if max_seq > 64 else 8
+
+    class _FeedbackBridgeModel(nn.Module):
+        def __init__(self, f: LatentFeedbackProjectorMLX, l_blk: QwenMidLoraBlocks) -> None:
+            super().__init__()
+            self.fb = f
+            self.lora = l_blk
+
+    model = _FeedbackBridgeModel(fb_proj, lora)
+    mx.eval(model.parameters())
+    rng = random.Random(7030)
+
+    steps_per_ep = max(1, len(mined_rows) // batch_size)
+    total_steps = epochs * steps_per_ep
+    warmup_steps = max(1, steps_per_ep)
+    sched = optim.join_schedules(
+        [
+            optim.linear_schedule(lr * 0.1, lr, warmup_steps),
+            optim.cosine_decay(lr, max(1, total_steps - warmup_steps), end=lr * 0.05),
+        ],
+        [warmup_steps],
+    )
+    opt = optim.AdamW(learning_rate=sched, weight_decay=0.01)
+
+    def _masked_ce(logits: mx.array, tgt: mx.array, tmask: mx.array) -> mx.array:
+        lp = logits - mx.logsumexp(logits, axis=-1, keepdims=True)
+        nll = -mx.take_along_axis(lp, tgt[:, :, None], axis=-1).squeeze(-1)
+        smooth = -mx.mean(lp, axis=-1)
+        ce = 0.98 * nll + 0.02 * smooth
+        return mx.sum(ce * tmask) / mx.maximum(mx.sum(tmask), 1.0)
+
+    def loss_fn(
+        m: _FeedbackBridgeModel,
+        h_pad: mx.array,
+        kv_mask: mx.array,
+        lengths: mx.array,
+        z_obs: mx.array,
+        z_spec: mx.array,
+        pr: mx.array,
+        sigs: mx.array,
+        inp: mx.array,
+        tgt: mx.array,
+        tmask: mx.array,
+    ) -> mx.array:
+        soft = m.fb(z_obs, z_spec, pr)
+        h_in = _inject_h8_batch_vec(h_pad, lengths, soft)
+        h14_t2 = m.lora(h_in, kv_mask, ext)
+        logits, sig_logits = frozen_dec(h14_t2, kv_mask, sigs, inp, training=True)
+        return _masked_ce(logits, tgt, tmask) + 0.25 * nn.losses.cross_entropy(
+            sig_logits, sigs, reduction="mean"
+        )
+
+    vg = nn.value_and_grad(model, loss_fn)
+    state = [model.state, opt.state]
+
+    def step_fn(
+        h_pad: mx.array,
+        kv_mask: mx.array,
+        lengths: mx.array,
+        z_obs: mx.array,
+        z_spec: mx.array,
+        pr: mx.array,
+        sigs: mx.array,
+        inp: mx.array,
+        tgt: mx.array,
+        tmask: mx.array,
+    ) -> mx.array:
+        loss, grads = vg(
+            model,
+            h_pad,
+            kv_mask,
+            lengths,
+            z_obs,
+            z_spec,
+            pr,
+            sigs,
+            inp,
+            tgt,
+            tmask,
+        )
+        opt.update(model, grads)
+        return loss
+
+    compiled_step = mx.compile(step_fn, inputs=state, outputs=state)
+    t0 = time.perf_counter()
+
+    for ep in range(1, epochs + 1):
+        shuf = list(mined_rows)
+        rng.shuffle(shuf)
+        losses: list[float] = []
+        prev_loss: mx.array | None = None
+        for s in range(0, len(shuf) - batch_size + 1, batch_size):
+            sub = shuf[s : s + batch_size]
+            seqs = [h10_map[str(m["row"]["prompt"])][-max_enc:] for m in sub]
+            h_pad, kv_mask, lengths = _pack_h10_injection_batch(
+                seqs, max_enc_len=max_enc, num_soft=FEEDBACK_NUM_TOKENS
+            )
+            bsz = len(sub)
+            rows = [m["row"] for m in sub]
+            raw_len = max(min(len(r["ids"]), max_seq) for r in rows)
+            seq_len = min(max_seq, ((raw_len + step_bucket - 1) // step_bucket) * step_bucket)
+            sigs = np.asarray([int(r["sig_id"]) for r in rows], dtype=np.int32)
+            inp = np.full((bsz, seq_len), TYPED_BOS_ID, dtype=np.int32)
+            tgt = np.zeros((bsz, seq_len), dtype=np.int32)
+            tmask = np.zeros((bsz, seq_len), dtype=np.float32)
+            for i, r in enumerate(rows):
+                ids = [int(t) for t in r["ids"][:seq_len]]
+                ln = len(ids)
+                tgt[i, :ln] = ids
+                tmask[i, :ln] = 1.0
+                if ln > 1:
+                    inp[i, 1:ln] = ids[:-1]
+            z_obs = mx.array(np.stack([m["z_obs"] for m in sub], axis=0), dtype=mx.float32)
+            z_spec = mx.array(np.stack([m["z_spec"] for m in sub], axis=0), dtype=mx.float32)
+            pr = mx.array([m["pass_rate"] for m in sub], dtype=mx.float32)
+            if prev_loss is not None:
+                losses.append(float(prev_loss.item()))
+            loss = compiled_step(
+                h_pad,
+                kv_mask,
+                lengths,
+                z_obs,
+                z_spec,
+                pr,
+                mx.array(sigs, dtype=mx.int32),
+                mx.array(inp, dtype=mx.int32),
+                mx.array(tgt, dtype=mx.int32),
+                mx.array(tmask, dtype=mx.float32),
+            )
+            mx.async_eval(state, loss)
+            prev_loss = loss
+        if prev_loss is not None:
+            losses.append(float(prev_loss.item()))
+
+        if ep in (1, 4, 8, epochs):
+            print(
+                f"  [stage3_in_llm] ep={ep:02d}/{epochs} loss={float(np.mean(losses)):.4f} "
+                f"({time.perf_counter() - t0:.1f}s)"
+            )
+        mx.clear_cache()
+
+    return {"train_seconds": round(time.perf_counter() - t0, 2), "epochs": epochs}
+
+
+def _evaluate_turn1_feedback_general(
+    client: _DualEvalClient,
+    *,
+    h_f16: np.ndarray,
+    dec_path: Path,
+    param_types: list[str],
+    result_type: str,
+    pub_cases: list[dict[str, Any]],
+    locs: list[str] | None,
+    helpers: list[dict[str, Any]] | None,
+    imports: list[dict[str, Any]] | None,
+    memory_pages: int | None,
+    effort: str = "fast",
+) -> tuple[bool, dict[str, Any] | None, float, np.ndarray, np.ndarray]:
+    try:
+        res = client._latent.synth(
+            h_f16,
+            dtype="f16",
+            adapter_weights=str(dec_path),
+            param_types=param_types,
+            result_type=result_type,
+            locals=locs if locs else None,
+            helpers=helpers if helpers else None,
+            imports=imports if imports else None,
+            memory_pages=memory_pages,
+            effort=effort,
+            budget_ms=2500,
+        ).get("result")
+    except Exception:
+        res = {}
+    mod = res.get("module") if isinstance(res, dict) else None
+    valid = isinstance(mod, dict)
+
+    obs_cases: list[dict[str, Any]] = []
+    hits = 0
+    for hc in pub_cases:
+        if valid:
+            assert isinstance(mod, dict)
+            run_kwargs: dict[str, Any] = {
+                "ir": mod,
+                "typed_args": hc["args"],
+                "memory_hex": hc.get("memory_hex"),
+                "fuel": 200_000,
+            }
+            if mod.get("imports"):
+                run_kwargs["link_builtin"] = True
+            exp_mem = hc.get("expect_memory_hex")
+            if exp_mem is not None:
+                run_kwargs["expect_memory_hex"] = exp_mem
+                run_kwargs["read_memory_len"] = max(8, len(str(exp_mem)) // 2)
+            try:
+                run_out = client._mcp.run(**run_kwargs)
+            except Exception:
+                run_out = {}
+            got = run_out.get("result_scalar") if run_out.get("ok") else None
+            mem_ok = True if exp_mem is None else bool(run_out.get("matched_expect", False))
+        else:
+            got = None
+            mem_ok = False
+        if isinstance(got, dict) and _scalar_matches(got, hc["expect"]) and mem_ok:
+            hits += 1
+        expect_obs = (
+            got
+            if isinstance(got, dict)
+            and got.get("type") in ("i32", "i64", "f32")
+            and got.get("value") is not None
+            else _fallback_zero_scalar(result_type)
+        )
+        obs_case: dict[str, Any] = {"args": hc["args"], "expect": expect_obs}
+        if hc.get("memory_hex"):
+            obs_case["memory_hex"] = hc["memory_hex"]
+        obs_cases.append(obs_case)
+
+    has_mem = memory_pages is not None or any(bool(c.get("memory_hex")) for c in pub_cases)
+    has_locs = bool(locs)
+    obs_feats, obs_mask = encode_typed_pairs_v2_np(
+        len(param_types), result_type, obs_cases, has_memory=has_mem, has_locals=has_locs
+    )
+    spec_feats, spec_mask = encode_typed_pairs_v2_np(
+        len(param_types), result_type, pub_cases, has_memory=has_mem, has_locals=has_locs
+    )
+    pass_rate = float(hits) / float(max(len(pub_cases), 1))
+    return (
+        valid,
+        mod,
+        pass_rate,
+        np.stack([obs_feats, spec_feats], axis=0),
+        np.stack([obs_mask, spec_mask], axis=0),
+    )
+
+
+def _eval_turn2_suite(
+    *,
+    name: str,
+    binary: Path,
+    dec_path: Path,
+    enc: Any,
+    fb_proj: LatentFeedbackProjectorMLX,
+    t2_lora: QwenMidLoraBlocks,
+    ext: Qwen25CoderExtractor,
+    tasks: list[dict[str, Any]],
+    h10_map: dict[str, np.ndarray],
+    h14_t1_map: dict[str, np.ndarray],
+    probe_counts: tuple[int, ...],
+) -> dict[str, Any]:
+    sigs_np = np.asarray([int(t["sig_id"]) for t in tasks], dtype=np.int32)
+    reports: dict[str, Any] = {}
+
+    for n_probes in probe_counts:
+
+        def _collect_t1(
+            dc: _DualEvalClient, _i: int, t: dict[str, Any], _n: int = n_probes
+        ) -> tuple[bool, float, np.ndarray, np.ndarray]:
+            prompt = str(t["prompt"])
+            h_seq = h14_t1_map[prompt][-FLAGSHIP_MAX_ENC_LEN:]
+            pub_src = list(t.get("public_cases") or [])
+            pub_src = list(t["hidden_cases"])[:_n] if len(pub_src) < _n else pub_src[:_n]
+            t1_valid, t1_mod, pr, obs_f_s, obs_m_s = _evaluate_turn1_feedback_general(
+                dc,
+                h_f16=h_seq,
+                dec_path=dec_path,
+                param_types=list(t["param_types"]),
+                result_type=str(t["result_type"]),
+                pub_cases=pub_src,
+                locs=list(t["locals"]) if t.get("locals") else None,
+                helpers=list(t["helpers"]) if t.get("helpers") else None,
+                imports=list(t["imports"]) if t.get("imports") else None,
+                memory_pages=t.get("memory_pages"),
+                effort="fast",
+            )
+            t1_ok = (
+                t1_valid
+                and isinstance(t1_mod, dict)
+                and _check_algo_cases(dc._mcp, t1_mod, list(t["hidden_cases"]))
+            )
+            return t1_ok, pr, obs_f_s, obs_m_s
+
+        t1_raw = parallel_eval_tasks(
+            tasks, _collect_t1, client_factory=lambda: _DualEvalClient(binary), max_workers=6
+        )
+        p_feats = np.stack([r[2] for r in t1_raw], axis=0)
+        p_masks = np.stack([r[3] for r in t1_raw], axis=0)
+        z_obs_all, z_spec_all = _encode_obs_spec_batch(enc, p_feats, p_masks, sigs_np)
+
+        h14_t2_list: list[np.ndarray] = []
+        proj_ms: list[float] = []
+        for idx, t in enumerate(tasks):
+            t0 = time.perf_counter()
+            soft = fb_proj(
+                mx.array(z_obs_all[idx : idx + 1], dtype=mx.float32),
+                mx.array(z_spec_all[idx : idx + 1], dtype=mx.float32),
+                mx.array([float(t1_raw[idx][1])], dtype=mx.float32),
+            )[0]
+            h14_t2 = _forward_lora_injected_h12(
+                t2_lora, ext, h10_map[str(t["prompt"])][-FLAGSHIP_MAX_ENC_LEN:], soft
+            )
+            proj_ms.append((time.perf_counter() - t0) * 1000.0)
+            h14_t2_list.append(h14_t2)
+
+        def _eval_t2(
+            dc: _DualEvalClient,
+            idx: int,
+            t: dict[str, Any],
+            _n: int = n_probes,
+            _t1: list[tuple[bool, float, np.ndarray, np.ndarray]] = t1_raw,
+            _h2: list[np.ndarray] = h14_t2_list,
+        ) -> tuple[bool, bool, bool, bool, bool]:
+            if _t1[idx][0]:
+                return True, True, True, False, False
+            ptypes = list(t["param_types"])
+            rtype = str(t["result_type"])
+            pub = list(t.get("public_cases") or [])
+            pub = list(t["hidden_cases"])[:_n] if len(pub) < _n else pub[:_n]
+            locs = list(t["locals"]) if t.get("locals") else None
+            helps = list(t["helpers"]) if t.get("helpers") else None
+            imps = list(t["imports"]) if t.get("imports") else None
+            mpages = t.get("memory_pages")
+            h_in = _h2[idx]
+            try:
+                r_pure = dc._latent.synth(
+                    h_in,
+                    dtype="f16",
+                    adapter_weights=str(dec_path),
+                    param_types=ptypes,
+                    result_type=rtype,
+                    locals=locs,
+                    helpers=helps,
+                    imports=imps,
+                    memory_pages=mpages,
+                    effort="fast",
+                    budget_ms=2500,
+                ).get("result")
+            except Exception:
+                r_pure = {}
+            m_pure = r_pure.get("module") if isinstance(r_pure, dict) else None
+            pure_ok = isinstance(m_pure, dict) and _check_algo_cases(
+                dc._mcp, m_pure, list(t["hidden_cases"])
+            )
+            try:
+                r_cl = dc._latent.synth(
+                    h_in,
+                    dtype="f16",
+                    adapter_weights=str(dec_path),
+                    typed_cases=pub,
+                    param_types=ptypes,
+                    result_type=rtype,
+                    locals=locs,
+                    helpers=helps,
+                    imports=imps,
+                    memory_pages=mpages,
+                    effort="thorough",
+                    budget_ms=2500,
+                ).get("result")
+            except Exception:
+                r_cl = {}
+            m_cl = r_cl.get("module") if isinstance(r_cl, dict) else None
+            cl_ok = isinstance(m_cl, dict) and _check_algo_cases(
+                dc._mcp, m_cl, list(t["hidden_cases"])
+            )
+            return False, pure_ok, cl_ok, pure_ok, cl_ok
+
+        out = parallel_eval_tasks(
+            tasks, _eval_t2, client_factory=lambda: _DualEvalClient(binary), max_workers=6
+        )
+        t1_hits = sum(1 for a, _, _, _, _ in out if a)
+        t2_pure = sum(1 for _, b, _, _, _ in out if b)
+        t2_cl = sum(1 for _, _, c, _, _ in out if c)
+        reports[f"probes_{n_probes}"] = {
+            "suite": name,
+            "tasks": len(tasks),
+            "turn1_solved": t1_hits,
+            "turn2_pure_neural_solved": t2_pure,
+            "turn2_pure_rate": round(t2_pure / max(len(tasks), 1), 4),
+            "turn2_fixed_over_turn1": sum(1 for _, _, _, d, _ in out if d),
+            "turn2_closed_loop_solved": t2_cl,
+            "turn2_closed_rate": round(t2_cl / max(len(tasks), 1), 4),
+            "in_llm_forward_median_ms": round(float(np.median(proj_ms)) if proj_ms else 0.0, 2),
+            "code_tokens_emitted": 0,
+        }
+    return reports
+
+
+def _eval_qwen7b_python_algo(
+    ext: Qwen25CoderExtractor,
+    algo_tasks: list[dict[str, Any]],
+    *,
+    n_public: int = 4,
+) -> dict[str, Any]:
+    """Evaluate unmodified Raw 7B Python (Turn-1 & Turn-2, n=4) on standalone scalar/loop tasks."""
+    scalar_tasks = [
+        t
+        for t in algo_tasks
+        if t.get("memory_pages") is None and not t.get("imports") and not t.get("helpers")
+    ]
+    res_scalar = _eval_qwen_python_2turn(ext, scalar_tasks, n_public=n_public)
+    return {
+        "evaluated_scalar_tasks": len(scalar_tasks),
+        "total_algo_tasks": len(algo_tasks),
+        "turn1_solved": int(res_scalar["turn1_solved"]),
+        "turn1_scalar_rate": round(int(res_scalar["turn1_solved"]) / max(len(scalar_tasks), 1), 4),
+        "turn1_overall_rate": round(int(res_scalar["turn1_solved"]) / max(len(algo_tasks), 1), 4),
+        "turn2_solved": int(res_scalar["turn2_solved"]),
+        "turn2_scalar_rate": round(int(res_scalar["turn2_solved"]) / max(len(scalar_tasks), 1), 4),
+        "turn2_overall_rate": round(int(res_scalar["turn2_solved"]) / max(len(algo_tasks), 1), 4),
+        "mean_total_code_tokens": res_scalar["mean_total_code_tokens"],
+        "median_ms": res_scalar["median_ms"],
+        "note": (
+            "Standalone Python evaluation covers all 100 scalar/loop AlgoBench_v1 tasks "
+            "(families 1-5); linear-memory slice/host-import families (60 tasks) require Wasm memory/host."
+        ),
+    }
+
+
+def _save_stage12_summary(tag: str, rep: dict[str, Any]) -> None:
+    p = rep["plb_and_order"]
+    sf, st = rep["slice_comp_fast"], rep["slice_comp_thorough"]
+    af, at = rep["algo_fast"], rep["algo_thorough"]
+    print(
+        f"{tag}: fast PLB={p['fast']['zero_shot_solved']}/40 Ord={p['fast']['order_sensitivity_solved']}/20 "
+        f"Slice={sf['slice_solved']}/16 Comp={sf['comp_solved']}/20 "
+        f"Algo={af['solved']}/160 (long={af['long_gt_48']['solved']}/{af['long_gt_48']['total']}, {af['median_ms']}ms)"
+    )
+    print(
+        f"{tag}: thorough PLB={p['thorough']['zero_shot_solved']}/40 Ord={p['thorough']['order_sensitivity_solved']}/20 "
+        f"Slice={st['slice_solved']}/16 Comp={st['comp_solved']}/20 "
+        f"Algo={at['solved']}/160 (long={at['long_gt_48']['solved']}/{at['long_gt_48']['total']}, {at['median_ms']}ms)"
+    )
+
+
+def _suite_combined_score(rep: dict[str, Any]) -> tuple[int, int, int, int]:
+    """Ranking tuple favoring AlgoBench thorough + PLB thorough + Slice/Comp + Algo fast."""
+    p = rep["plb_and_order"]
+    st = rep["slice_comp_thorough"]
+    sf = rep["slice_comp_fast"]
+    af = rep["algo_fast"]
+    at = rep["algo_thorough"]
+    th_sum = (
+        int(at["solved"])
+        + int(p["thorough"]["zero_shot_solved"])
+        + int(p["thorough"]["order_sensitivity_solved"])
+        + int(st["slice_solved"])
+        + int(st["comp_solved"])
+    )
+    fast_sum = (
+        int(af["solved"])
+        + int(p["fast"]["zero_shot_solved"])
+        + int(p["fast"]["order_sensitivity_solved"])
+        + int(sf["slice_solved"])
+        + int(sf["comp_solved"])
+    )
+    return (
+        th_sum,
+        int(at["long_gt_48"]["solved"]),
+        fast_sum,
+        int(p["thorough"]["zero_shot_solved"]),
+    )
+
+
+def _stage_to_eff_map(
+    seq_map: dict[str, np.ndarray],
+    prompts: list[str],
+    lora: QwenMidLoraBlocks | None,
+    extractor: Qwen25CoderExtractor | None,
+) -> dict[str, np.ndarray]:
+    if lora is None or extractor is None:
+        return {p: seq_map[p] for p in prompts if p in seq_map}
+    out_map: dict[str, np.ndarray] = {}
+    for p in prompts:
+        if p not in seq_map:
+            continue
+        arr = seq_map[p][-FLAGSHIP_MAX_ENC_LEN:].astype(np.float32)
+        h = lora(mx.array(arr[None, :, :], dtype=mx.float32), None, extractor)[0]
+        mx.eval(h)
+        out_map[p] = np.array(h.astype(mx.float16), copy=False)
+    return out_map
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Train Flagship Qwen2.5-Coder-7B VectorCompiler stack"
+    )
+    parser.add_argument("--model-dir", type=Path, default=DEFAULT_7B_DIR)
+    parser.add_argument("--model-name", type=str, default=FLAGSHIP_MODEL_NAME)
+    parser.add_argument("--binary", type=Path, default=ROOT / "target" / "release" / "manifold")
+    parser.add_argument("--corpus-dir", type=Path, default=DEFAULT_CORPUS_DIR)
+    parser.add_argument("--cache-dir", type=Path, default=DEFAULT_CACHE_DIR)
+    parser.add_argument("--epochs-stage1", type=int, default=28)
+    parser.add_argument("--epochs-stage2", type=int, default=8)
+    parser.add_argument("--epochs-stage3", type=int, default=12)
+    parser.add_argument("--lr-stage1", type=float, default=8e-4)
+    parser.add_argument("--lr-stage2", type=float, default=1.8e-4)
+    parser.add_argument("--lr-stage3", type=float, default=3e-4)
+    parser.add_argument("--python-baseline-json", type=Path, default=None)
+    parser.add_argument("--resume-stage12", action="store_true")
+    parser.add_argument("--skip-python-baseline", action="store_true")
+    args = parser.parse_args()
+
+    t_start = time.perf_counter()
+    args.cache_dir.mkdir(parents=True, exist_ok=True)
+    print(f"Building leak-free 5-suite corpus from {args.corpus_dir}...")
+    ds = build_v6_direct_dataset(args.binary, args.corpus_dir)
+    plb_suite = ds["plb_suite"]
+    order_tasks = ds["order_tasks"]
+    slice_suite = ds["slice_suite"]
+    comp_suite = ds["comp_suite"]
+    slice_pairs = ds["slice_pairs"]
+    comp_pairs = ds["comp_pairs"]
+    train_corpus = ds["train_corpus"]
+    train_comp = ds["train_comp"]
+    val_rows = ds["val_rows"]
+
+    algo_suite = json.loads(
+        (ROOT / "benchmarks" / "algo_bench_v1" / "suite.json").read_text(encoding="utf-8")
+    )
+    algo_tasks = list(algo_suite["tasks"])
+    algo_forbidden_prompts = {str(t["prompt"]).strip().lower() for t in algo_tasks}
+    algo_forbidden_tokens = {tuple(t.get("ref_tokens") or []) for t in algo_tasks}
+    algo_forbidden_digests = {
+        str(t["behavior_digest"]) for t in algo_tasks if t.get("behavior_digest")
+    }
+
+    filtered_algo_leaks = 0
+    for c in list(train_corpus):
+        train_corpus[c], d_n = _filter_rows_against_suites(
+            train_corpus[c], algo_forbidden_prompts, algo_forbidden_tokens, algo_forbidden_digests
+        )
+        filtered_algo_leaks += d_n
+    for c in list(train_comp):
+        train_comp[c], d_n = _filter_rows_against_suites(
+            train_comp[c], algo_forbidden_prompts, algo_forbidden_tokens, algo_forbidden_digests
+        )
+        filtered_algo_leaks += d_n
+    val_rows, d_v = _filter_rows_against_suites(
+        val_rows, algo_forbidden_prompts, algo_forbidden_tokens, algo_forbidden_digests
+    )
+    filtered_algo_leaks += d_v
+
+    all_forbidden_prompts = (
+        algo_forbidden_prompts
+        | {str(t["prompt"]).strip().lower() for t in order_tasks}
+        | {
+            str(t["prompt"]).strip().lower()
+            for k in ("zero_shot_tasks", "disambiguation_tasks")
+            for t in plb_suite.get(k, [])
+        }
+        | {p.strip().lower() for _, p in slice_pairs}
+        | {p.strip().lower() for _, p in comp_pairs}
+        | {str(r["prompt"]).strip().lower() for lst in train_corpus.values() for r in lst}
+        | {str(r["prompt"]).strip().lower() for r in val_rows}
+    )
+    all_forbidden_tokens = (
+        algo_forbidden_tokens
+        | {tuple(t.get("token_names") or []) for t in slice_suite["tasks"]}
+        | {tuple(t.get("ref_tokens") or []) for t in comp_suite["tasks"]}
+        | {tuple(t.get("tok_names") or []) for t in order_tasks}
+    )
+    raw_algo_by_cat = build_algorithmic_and_long_corpus(
+        args.binary, all_forbidden_prompts, all_forbidden_tokens
+    )
+    algo_rng = random.Random(8088)
+    train_algo: dict[str, list[dict[str, Any]]] = {c: [] for c in CATEGORIES}
+    algo_val_rows: list[dict[str, Any]] = []
+    for c, lst in raw_algo_by_cat.items():
+        items = list(lst)
+        algo_rng.shuffle(items)
+        val_n = min(15, max(3, len(items) // 18))
+        algo_val_rows.extend(items[:val_n])
+        train_algo[c] = items[val_n:]
+    val_rows.extend(algo_val_rows)
+    long_val_rows = [r for r in algo_val_rows if len(r["ids"]) > 48]
+
+    all_algo_flat = [r for lst in raw_algo_by_cat.values() for r in lst]
+    algo_cat_counts = {c: len(lst) for c, lst in raw_algo_by_cat.items()}
+    algo_long_count = sum(1 for r in all_algo_flat if len(r["ids"]) > 48)
+    algo_max_tok = max((len(r["ids"]) for r in all_algo_flat), default=0)
+
+    all_prompts = sorted(
+        {str(x["prompt"]) for lst in train_corpus.values() for x in lst}
+        | {str(x["prompt"]) for lst in train_comp.values() for x in lst}
+        | {str(x["prompt"]) for lst in train_algo.values() for x in lst}
+        | {str(x["prompt"]) for x in val_rows}
+        | {str(t["prompt"]) for t in plb_suite["zero_shot_tasks"]}
+        | {str(t["prompt"]) for t in plb_suite["disambiguation_tasks"]}
+        | {str(t["prompt"]) for t in order_tasks}
+        | {p for _, p in slice_pairs}
+        | {p for _, p in comp_pairs}
+        | {str(t["prompt"]) for t in algo_tasks}
+    )
+    print(
+        f"Dataset ready: unique_prompts={len(all_prompts)}, filtered_algo_leaks={filtered_algo_leaks}, "
+        f"certified_algo={len(all_algo_flat)} ({algo_cat_counts}, long>48={algo_long_count}, "
+        f"val_algo={len(algo_val_rows)}, long_val={len(long_val_rows)}, max_tok={algo_max_tok})"
+    )
+
+    py_baseline: dict[str, Any] = {}
+    need_full_weights = True
+    if args.python_baseline_json is not None and args.python_baseline_json.is_file():
+        py_baseline = json.loads(args.python_baseline_json.read_text(encoding="utf-8"))
+        need_full_weights = False
+        print(f"Loaded Raw 7B Python baseline from {args.python_baseline_json}")
+    elif args.skip_python_baseline:
+        need_full_weights = False
+        print("Skipping Raw 7B Python baseline (--skip-python-baseline).")
+
+    print(f"\nLoading 4-bit extractor from {args.model_dir} ({args.model_name})...")
+    ext = Qwen25CoderExtractor(
+        args.model_dir,
+        max_layer=None if need_full_weights else FLAGSHIP_LAYER_END,
+    )
+    if ext.d_model != FLAGSHIP_D_IN:
+        raise RuntimeError(f"Expected 7B d_model={FLAGSHIP_D_IN}, got {ext.d_model}")
+
+    if need_full_weights:
+        print("\n=== Step 1: Raw 7B Python Text Baseline (Turn-1 & Turn-2, n=4) ===")
+        py_plb = _eval_qwen_python_2turn(ext, list(plb_suite["zero_shot_tasks"]), n_public=4)
+        print(
+            f"Raw 7B Python PLB (40): T1={py_plb['turn1_solved']}/40 "
+            f"T2={py_plb['turn2_solved']}/40 ({py_plb['mean_total_code_tokens']} tok, {py_plb['median_ms']}ms)"
+        )
+        py_algo = _eval_qwen7b_python_algo(ext, algo_tasks, n_public=4)
+        print(
+            f"Raw 7B Python AlgoBench (100 scalar / 160 total): T1={py_algo['turn1_solved']}/100 "
+            f"T2={py_algo['turn2_solved']}/100 ({py_algo['mean_total_code_tokens']} tok, {py_algo['median_ms']}ms)"
+        )
+        py_baseline = {"plb_40": py_plb, "algo_bench": py_algo}
+        print(f"\nDropping upper 7B layers (> {FLAGSHIP_LAYER_END}) before latent extraction...")
+        ext.drop_upper_layers(FLAGSHIP_LAYER_END)
+
+    prompt_sig = hashlib.sha256(
+        (f"{args.model_name}:{len(all_prompts)}\n" + "\n".join(all_prompts)).encode("utf-8")
+    ).hexdigest()[:16]
+    seq_cache_st = (
+        args.cache_dir
+        / f"flagship_7b_{prompt_sig}_l{FLAGSHIP_LAYER_START}_{FLAGSHIP_LAYER_END}_d{FLAGSHIP_D_IN}.safetensors"
+    )
+    if not seq_cache_st.is_file():
+        print(
+            f"Extracting H_{FLAGSHIP_LAYER_START}/H_{FLAGSHIP_LAYER_END} sequences for "
+            f"{len(all_prompts)} prompts (packed to {seq_cache_st.name})..."
+        )
+        h10_list, h14_list = extract_mid_sequences(
+            ext,
+            all_prompts,
+            batch_size=24,
+            max_seq_len=FLAGSHIP_MAX_ENC_LEN,
+            layer_start=FLAGSHIP_LAYER_START,
+            layer_end=FLAGSHIP_LAYER_END,
+        )
+        save_packed_sequence_cache(seq_cache_st, {"hs": h10_list, "he": h14_list})
+        del h10_list
+        gc.collect()
+    else:
+        print(f"Loading H_{FLAGSHIP_LAYER_END} sequences from {seq_cache_st.name}...")
+        h14_list = load_packed_sequence_cache(seq_cache_st, ("he",))["he"]
+    h14_map = dict(zip(all_prompts, h14_list, strict=True))
+    del h14_list
+    gc.collect()
+
+    s1_ckpt = args.cache_dir / "direct_latent_decoder_7b_s1.safetensors"
+    print("\n=== Stage 1: DirectLatentWasmDecoder 7B (d_in=3584, max_seq_len=128, vocab=105) ===")
+    if args.resume_stage12 and s1_ckpt.is_file():
+        print(f"Resuming Stage 1 from existing checkpoint {s1_ckpt.name}...")
+        dec_s1 = _load_direct_weights_cpu(s1_ckpt)
+        mx.eval(dec_s1.parameters())
+        s1_train = {
+            "resumed": True,
+            "val": _eval_validation_teacher_forced(dec_s1, val_rows, h14_map),
+            "long_val": _eval_validation_teacher_forced(dec_s1, long_val_rows, h14_map)
+            if long_val_rows
+            else None,
+        }
+    else:
+        mx.random.seed(8100)
+        dec_s1 = DirectLatentWasmDecoderMLX(
+            d_in=FLAGSHIP_D_IN,
+            vocab_size=FLAGSHIP_VOCAB_SIZE,
+            max_seq_len=FLAGSHIP_MAX_SEQ_LEN,
+            max_enc_len=FLAGSHIP_MAX_ENC_LEN,
+            dropout=0.05,
+        )
+        mx.eval(dec_s1.parameters())
+        s1_train = _train_direct_stage_7b(
+            tag="stage1_7b",
+            dec=dec_s1,
+            lora=None,
+            extractor=None,
+            train_corpus=train_corpus,
+            train_comp=train_comp,
+            train_algo=train_algo,
+            val_rows=val_rows,
+            long_val_rows=long_val_rows,
+            seq_map=h14_map,
+            epochs=args.epochs_stage1,
+            n_per_cat=3000,
+            batch_size=64,
+            lr=args.lr_stage1,
+            seed=8101,
+        )
+        _save_direct_checkpoint(
+            dec_s1,
+            s1_ckpt,
+            source_model=args.model_name,
+            source_layer=f"layer_{FLAGSHIP_LAYER_END}_seq",
+        )
+    s1_eval = _eval_all_5_suites(
+        args.binary,
+        s1_ckpt,
+        h14_map,
+        lora=None,
+        extractor=None,
+        plb_suite=plb_suite,
+        order_tasks=order_tasks,
+        slice_pairs=slice_pairs,
+        comp_pairs=comp_pairs,
+        algo_suite=algo_suite,
+    )
+    _save_stage12_summary("Stage 1 E2E", s1_eval)
+
+    del h14_map, dec_s1
+    gc.collect()
+    mx.clear_cache()
+
+    print(f"\nLoading H_{FLAGSHIP_LAYER_START} sequences for Stage 2 Mid-LoRA co-training...")
+    h10_list = load_packed_sequence_cache(seq_cache_st, ("hs",))["hs"]
+    h10_map = dict(zip(all_prompts, h10_list, strict=True))
+    del h10_list
+    gc.collect()
+
+    s2_ckpt = args.cache_dir / "direct_latent_decoder_7b_s2.safetensors"
+    s2_lora_ckpt = args.cache_dir / "qwen25_7b_mid_lora_v1.safetensors"
+    print("\n=== Stage 2: Co-Trained QwenMidLoraBlocks(layers 10..14) + Decoder ===")
+    lora_s2 = QwenMidLoraBlocks(ext, layer_start=FLAGSHIP_LAYER_START, layer_end=FLAGSHIP_LAYER_END)
+    if args.resume_stage12 and s2_ckpt.is_file() and s2_lora_ckpt.is_file():
+        print(f"Resuming Stage 2 from existing checkpoints {s2_ckpt.name} + {s2_lora_ckpt.name}...")
+        dec_s2 = _load_direct_weights_cpu(s2_ckpt)
+        lw_s2 = mx.load(str(s2_lora_ckpt))
+        lora_s2.load_weights([(k, v.astype(mx.float32)) for k, v in lw_s2.items()])
+        mx.eval(dec_s2.parameters(), lora_s2.parameters())
+        s2_train = {
+            "resumed": True,
+            "val": _eval_validation_teacher_forced(
+                dec_s2, val_rows, h10_map, lora=lora_s2, extractor=ext
+            ),
+            "long_val": _eval_validation_teacher_forced(
+                dec_s2, long_val_rows, h10_map, lora=lora_s2, extractor=ext
+            )
+            if long_val_rows
+            else None,
+        }
+    else:
+        dec_s2 = _load_direct_weights_cpu(s1_ckpt)
+        mx.eval(dec_s2.parameters(), lora_s2.parameters())
+        s2_train = _train_direct_stage_7b(
+            tag="stage2_7b_lora",
+            dec=dec_s2,
+            lora=lora_s2,
+            extractor=ext,
+            train_corpus=train_corpus,
+            train_comp=train_comp,
+            train_algo=train_algo,
+            val_rows=val_rows,
+            long_val_rows=long_val_rows,
+            seq_map=h10_map,
+            epochs=args.epochs_stage2,
+            n_per_cat=1200,
+            batch_size=24,
+            lr=args.lr_stage2,
+            seed=8201,
+        )
+        _save_direct_checkpoint(
+            dec_s2,
+            s2_ckpt,
+            source_model=args.model_name,
+            source_layer=f"layer_{FLAGSHIP_LAYER_END}_lora",
+        )
+        _save_lora_checkpoint(lora_s2, s2_lora_ckpt, source_model=args.model_name)
+
+    s2_eval = _eval_all_5_suites(
+        args.binary,
+        s2_ckpt,
+        h10_map,
+        lora=lora_s2,
+        extractor=ext,
+        plb_suite=plb_suite,
+        order_tasks=order_tasks,
+        slice_pairs=slice_pairs,
+        comp_pairs=comp_pairs,
+        algo_suite=algo_suite,
+    )
+    _save_stage12_summary("Stage 2 E2E", s2_eval)
+
+    stage2_wins = _suite_combined_score(s2_eval) > _suite_combined_score(s1_eval)
+    winner_stage = "stage2_lora" if stage2_wins else "stage1_frozen_h14"
+    winner_dec_src = s2_ckpt if stage2_wins else s1_ckpt
+    print(
+        f"\nTurn-1 Winner: {winner_stage} "
+        f"(s1_score={_suite_combined_score(s1_eval)} vs s2_score={_suite_combined_score(s2_eval)})"
+    )
+
+    del dec_s2
+    gc.collect()
+    mx.clear_cache()
+
+    CACHE_MODELS_DIR.mkdir(parents=True, exist_ok=True)
+    promoted_dec_path = CACHE_MODELS_DIR / "direct_latent_decoder_7b_v1.safetensors"
+    shutil.copyfile(winner_dec_src, promoted_dec_path)
+    promoted_mid_lora_path: Path | None = None
+    if stage2_wins:
+        promoted_mid_lora_path = CACHE_MODELS_DIR / "qwen25_7b_mid_lora_v1.safetensors"
+        shutil.copyfile(s2_lora_ckpt, promoted_mid_lora_path)
+
+    if stage2_wins:
+        plb_zs_prompts = [str(t["prompt"]) for t in plb_suite["zero_shot_tasks"]]
+        fixture_seq_map = _stage_to_eff_map(h10_map, plb_zs_prompts, lora_s2, ext)
+        _emit_direct_parity_fixture(
+            promoted_dec_path,
+            ext,
+            fixture_seq_map,
+            ROOT / "benchmarks" / "fixtures" / "direct_latent_decoder_7b_parity_v1.json",
+            lora=None,
+            source_model=args.model_name,
+            layer_end=FLAGSHIP_LAYER_END,
+        )
+    else:
+        h14_list_tmp = load_packed_sequence_cache(seq_cache_st, ("he",))["he"]
+        h14_tmp = dict(zip(all_prompts, h14_list_tmp, strict=True))
+        _emit_direct_parity_fixture(
+            promoted_dec_path,
+            ext,
+            h14_tmp,
+            ROOT / "benchmarks" / "fixtures" / "direct_latent_decoder_7b_parity_v1.json",
+            lora=None,
+            source_model=args.model_name,
+            layer_end=FLAGSHIP_LAYER_END,
+        )
+        del h14_list_tmp, h14_tmp
+        gc.collect()
+
+    print("\n=== Stage 3: In-LLM 7B Turn-2 Feedback (H_10 + 4 soft tokens -> H_14^(2)) ===")
+    enc_typed = _load_typed_spec_encoder(ROOT / "models" / "typed_spec_encoder_v1.safetensors")
+    frozen_dec = _load_direct_weights_cpu(promoted_dec_path)
+    mx.eval(frozen_dec.parameters())
+    cases_idx = _load_cases_index(args.corpus_dir)
+
+    mine_pool = [r for lst in train_corpus.values() for r in lst] + [
+        r for lst in train_comp.values() for r in lst
+    ]
+    mine_prompts = sorted(
+        {str(r["prompt"]) for r in mine_pool}
+        | {str(t["prompt"]) for t in plb_suite["zero_shot_tasks"]}
+        | {str(t["prompt"]) for t in algo_tasks}
+    )
+    if stage2_wins:
+        h14_for_t1 = _stage_to_eff_map(h10_map, mine_prompts, lora_s2, ext)
+    else:
+        h14_all = load_packed_sequence_cache(seq_cache_st, ("he",))["he"]
+        h14_for_t1 = dict(zip(all_prompts, h14_all, strict=True))
+        del h14_all
+        gc.collect()
+
+    mined = _mine_direct_turn1_rollouts(
+        args.binary,
+        promoted_dec_path,
+        enc_typed,
+        mine_pool,
+        cases_idx,
+        h14_for_t1,
+        max_rows=1500,
+    )
+    print(f"Mined {len(mined)} Turn-1 rollouts for Stage 3 In-LLM Turn-2 training.")
+
+    mx.random.seed(8300)
+    fb_proj = LatentFeedbackProjectorMLX(
+        z_dim=Z_DIM, d_hid=FEEDBACK_D_HID, d_out=FLAGSHIP_D_IN, num_tokens=FEEDBACK_NUM_TOKENS
+    )
+    t2_lora = QwenMidLoraBlocks(ext, layer_start=FLAGSHIP_LAYER_START, layer_end=FLAGSHIP_LAYER_END)
+    if stage2_wins:
+        t2_lora.load_weights(
+            [(k, mx.array(v)) for k, v in _flatten_params(lora_s2.parameters()).items()]
+        )
+    mx.eval(fb_proj.parameters(), t2_lora.parameters())
+
+    s3_train = _train_in_llm_feedback_stage_7b(
+        frozen_dec=frozen_dec,
+        fb_proj=fb_proj,
+        lora=t2_lora,
+        ext=ext,
+        mined_rows=mined,
+        h10_map=h10_map,
+        epochs=args.epochs_stage3,
+        batch_size=24,
+        lr=args.lr_stage3,
+    )
+    cand_fb_ckpt = args.cache_dir / "direct_in_llm_feedback_proj_7b_v1.safetensors"
+    cand_fb_lora_ckpt = args.cache_dir / "qwen25_7b_feedback_lora_v1.safetensors"
+    _save_feedback_proj_checkpoint(fb_proj, cand_fb_ckpt, source_model=args.model_name)
+    _save_lora_checkpoint(t2_lora, cand_fb_lora_ckpt, source_model=args.model_name)
+
+    t2_plb = _eval_turn2_suite(
+        name="PromptLatentBench_v1",
+        binary=args.binary,
+        dec_path=promoted_dec_path,
+        enc=enc_typed,
+        fb_proj=fb_proj,
+        t2_lora=t2_lora,
+        ext=ext,
+        tasks=list(plb_suite["zero_shot_tasks"]),
+        h10_map=h10_map,
+        h14_t1_map=h14_for_t1,
+        probe_counts=(2, 4),
+    )
+    t2_algo = _eval_turn2_suite(
+        name="AlgoBench_v1",
+        binary=args.binary,
+        dec_path=promoted_dec_path,
+        enc=enc_typed,
+        fb_proj=fb_proj,
+        t2_lora=t2_lora,
+        ext=ext,
+        tasks=algo_tasks,
+        h10_map=h10_map,
+        h14_t1_map=h14_for_t1,
+        probe_counts=(4,),
+    )
+    print(
+        f"Stage 3 Turn-2 PLB (40): T1={t2_plb['probes_4']['turn1_solved']}/40 "
+        f"| T2 pure(+2)={t2_plb['probes_2']['turn2_pure_neural_solved']}/40 "
+        f"T2 pure(+4)={t2_plb['probes_4']['turn2_pure_neural_solved']}/40 "
+        f"| T2 closed(+4)={t2_plb['probes_4']['turn2_closed_loop_solved']}/40"
+    )
+    print(
+        f"Stage 3 Turn-2 AlgoBench (160, n=4): T1={t2_algo['probes_4']['turn1_solved']}/160 "
+        f"| T2 pure={t2_algo['probes_4']['turn2_pure_neural_solved']}/160 "
+        f"| T2 closed={t2_algo['probes_4']['turn2_closed_loop_solved']}/160"
+    )
+
+    feedback_promoted = (
+        int(t2_plb["probes_4"]["turn2_pure_neural_solved"])
+        > int(t2_plb["probes_4"]["turn1_solved"])
+        or int(t2_plb["probes_2"]["turn2_pure_neural_solved"])
+        > int(t2_plb["probes_2"]["turn1_solved"])
+        or int(t2_algo["probes_4"]["turn2_pure_neural_solved"])
+        > int(t2_algo["probes_4"]["turn1_solved"])
+    )
+    if feedback_promoted:
+        fb_dest = CACHE_MODELS_DIR / "direct_in_llm_feedback_proj_7b_v1.safetensors"
+        fb_lora_dest = CACHE_MODELS_DIR / "qwen25_7b_feedback_lora_v1.safetensors"
+        shutil.copyfile(cand_fb_ckpt, fb_dest)
+        shutil.copyfile(cand_fb_lora_ckpt, fb_lora_dest)
+        _emit_feedback_parity_fixture(
+            fb_dest,
+            ROOT / "benchmarks" / "fixtures" / "direct_in_llm_feedback_7b_parity_v1.json",
+            d_out=FLAGSHIP_D_IN,
+            source_model=args.model_name,
+        )
+
+    winner_eval = s2_eval if stage2_wins else s1_eval
+    payload = {
+        "schema_version": 1,
+        "arch": "flagship_7b_v8",
+        "source_model": args.model_name,
+        "layer_start": FLAGSHIP_LAYER_START,
+        "layer_end": FLAGSHIP_LAYER_END,
+        "d_in": FLAGSHIP_D_IN,
+        "max_seq_len": FLAGSHIP_MAX_SEQ_LEN,
+        "vocab_size": FLAGSHIP_VOCAB_SIZE,
+        "winner_turn1_stage": winner_stage,
+        "mid_lora_promoted": promoted_mid_lora_path is not None,
+        "feedback_promoted": feedback_promoted,
+        "dataset": {
+            "unique_prompts": len(all_prompts),
+            "filtered_algo_leaks": filtered_algo_leaks,
+            "certified_algo_rows": len(all_algo_flat),
+            "certified_algo_by_cat": algo_cat_counts,
+            "certified_algo_long_gt_48": algo_long_count,
+            "certified_algo_max_tok": algo_max_tok,
+            "val_rows": len(val_rows),
+            "long_val_rows": len(long_val_rows),
+            "mined_turn1_rows": len(mined),
+        },
+        "raw_7b_python_baseline": py_baseline,
+        "stage1_frozen_h14": {"train": s1_train, "eval": s1_eval},
+        "stage2_mid_lora": {"train": s2_train, "eval": s2_eval},
+        "promoted_turn1": winner_eval,
+        "stage3_in_llm_turn2": {
+            **s3_train,
+            "plb_40": t2_plb,
+            "algo_160": t2_algo,
+        },
+        "total_seconds": round(time.perf_counter() - t_start, 2),
+    }
+    res_path = ROOT / "benchmarks" / "results" / "flagship_7b_v8_results.json"
+    write_clean_json(res_path, payload)
+    print(f"\nSaved flagship 7B results -> {res_path} ({time.perf_counter() - t_start:.1f}s)")
+
+
+if __name__ == "__main__":
+    main()

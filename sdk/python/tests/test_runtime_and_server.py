@@ -356,6 +356,110 @@ class RuntimeAndServerTest(unittest.TestCase):
                 self.assertLessEqual(diff_e, 1e-3)
                 self.assertLessEqual(diff_s, 1e-3)
 
+            # 3. Synthetic Turn-1 Mid-LoRA + Feedback Projector + Turn-2 LoRA refinement
+            d_m = 128
+            kv_d = 128
+            rank = 4
+            alpha = 8.0
+            scale = alpha / float(rank)
+
+            rng = np.random.default_rng(17)
+            qa = mx.array(rng.normal(0.0, 0.2, size=(rank, d_m)).astype(np.float32))
+            qb = mx.array(rng.normal(0.0, 0.2, size=(d_m, rank)).astype(np.float32))
+            va = mx.array(rng.normal(0.0, 0.2, size=(rank, d_m)).astype(np.float32))
+            vb = mx.array(rng.normal(0.0, 0.2, size=(kv_d, rank)).astype(np.float32))
+            oa = mx.array(rng.normal(0.0, 0.2, size=(rank, d_m)).astype(np.float32))
+            ob = mx.array(rng.normal(0.0, 0.2, size=(d_m, rank)).astype(np.float32))
+
+            lora_path = Path(tmpd) / "synth_mid_lora.safetensors"
+            mx.save_safetensors(
+                str(lora_path),
+                {
+                    "layer_adapters.0.q_proj.lora_a": qa.astype(mx.float16),
+                    "layer_adapters.0.q_proj.lora_b": qb.astype(mx.float16),
+                    "layer_adapters.0.v_proj.lora_a": va.astype(mx.float16),
+                    "layer_adapters.0.v_proj.lora_b": vb.astype(mx.float16),
+                    "layer_adapters.0.o_proj.lora_a": oa.astype(mx.float16),
+                    "layer_adapters.0.o_proj.lora_b": ob.astype(mx.float16),
+                },
+                metadata={
+                    "arch": "qwen25_mid_lora_v1",
+                    "layer_start": "1",
+                    "layer_end": "2",
+                    "rank": str(rank),
+                    "alpha": str(int(alpha)),
+                },
+            )
+
+            z_dim = 8
+            d_hid = 16
+            num_toks = 4
+            fb_in = 3 * z_dim + 1
+            fb_path = Path(tmpd) / "synth_fb_proj.safetensors"
+            fb_tensors = {
+                "ln_in.weight": mx.ones((fb_in,), dtype=mx.float32),
+                "ln_in.bias": mx.zeros((fb_in,), dtype=mx.float32),
+                "fc1.weight": mx.array(
+                    rng.normal(0.0, 0.1, size=(d_hid, fb_in)).astype(np.float32)
+                ),
+                "fc1.bias": mx.zeros((d_hid,), dtype=mx.float32),
+                "fc2.weight": mx.array(
+                    rng.normal(0.0, 0.1, size=(d_hid, d_hid)).astype(np.float32)
+                ),
+                "fc2.bias": mx.zeros((d_hid,), dtype=mx.float32),
+                "fc_out.weight": mx.array(
+                    rng.normal(0.0, 0.1, size=(num_toks * d_m, d_hid)).astype(np.float32)
+                ),
+                "fc_out.bias": mx.zeros((num_toks * d_m,), dtype=mx.float32),
+                "pos_emb": mx.zeros((num_toks, d_m), dtype=mx.float32),
+                "ln_out.weight": mx.ones((d_m,), dtype=mx.float32),
+                "ln_out.bias": mx.zeros((d_m,), dtype=mx.float32),
+            }
+            mx.save_safetensors(
+                str(fb_path),
+                fb_tensors,
+                metadata={
+                    "arch": "latent_feedback_proj_v1",
+                    "z_dim": str(z_dim),
+                    "d_hid": str(d_hid),
+                    "d_out": str(d_m),
+                    "num_tokens": str(num_toks),
+                },
+            )
+
+            # Metadata infers layer_start=1, layer_end=2 automatically when omitted.
+            lora_backend = MlxQwenResidualBackend(
+                shard_dir,
+                max_enc_len=32,
+                lora_weights=lora_path,
+                feedback_proj_weights=fb_path,
+                feedback_lora_weights=lora_path,
+            )
+            lora_backend.warmup()
+            self.assertEqual(lora_backend._layer_start, 1)
+            self.assertEqual(lora_backend._layer_end, 2)
+            self.assertAlmostEqual(lora_backend._turn1_lora[1], scale)
+
+            h_base = backend.extract_hidden_states("abc")
+            h_lora = lora_backend.extract_hidden_states("abc")
+            self.assertEqual(h_lora.shape, h_base.shape)
+            self.assertGreater(float(np.max(np.abs(h_lora - h_base))), 1e-3)
+
+            z_o = rng.normal(0.0, 0.5, size=(z_dim,)).astype(np.float32)
+            z_s = rng.normal(0.0, 0.5, size=(z_dim,)).astype(np.float32)
+            soft = lora_backend.project_feedback_tokens(z_o, z_s, 0.25)
+            self.assertEqual(soft.shape, (num_toks, d_m))
+            self.assertEqual(soft.dtype, np.float32)
+
+            # LayerNorm output has zero mean and unit std across d_m for each soft token
+            self.assertLess(float(np.max(np.abs(np.mean(soft, axis=-1)))), 1e-4)
+            h_t2 = lora_backend.refine_turn2_hidden("abc", soft)
+            self.assertEqual(h_t2.dtype, np.float16)
+            self.assertTrue(h_t2.flags["C_CONTIGUOUS"])
+            h_s_abc = lora_backend.cached_h_start("abc")
+            assert h_s_abc is not None
+            self.assertEqual(h_t2.shape, (h_s_abc.shape[0] + num_toks, d_m))
+
 
 if __name__ == "__main__":
     unittest.main()

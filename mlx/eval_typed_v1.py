@@ -378,7 +378,10 @@ def _check_hidden_cases(
         }
         if has_imports:
             run_kwargs["link_builtin"] = True
-        res = client.run(**run_kwargs)
+        try:
+            res = client.run(**run_kwargs)
+        except Exception:
+            return False
         if not res.get("ok"):
             return False
         got = res.get("result_scalar")

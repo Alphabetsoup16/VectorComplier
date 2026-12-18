@@ -83,7 +83,7 @@ class ResidualExtractor(Protocol):
 
 
 class MlxQwenResidualBackend:
-    """Lazy-loading pure-MLX backend for Qwen2.5-Coder 4-bit residual extraction (+ Turn-2 LoRA)."""
+    """Lazy-loading pure-MLX backend for Qwen2.5-Coder 4-bit residual extraction (+ Mid/Turn-2 LoRA)."""
 
     def __init__(
         self,
@@ -94,6 +94,7 @@ class MlxQwenResidualBackend:
         max_enc_len: int = 64,
         feedback_proj_weights: str | Path | None = None,
         lora_weights: str | Path | None = None,
+        feedback_lora_weights: str | Path | None = None,
     ) -> None:
         self.model_dir = Path(model_dir)
         self.max_enc_len = max_enc_len
@@ -101,6 +102,9 @@ class MlxQwenResidualBackend:
             Path(feedback_proj_weights) if feedback_proj_weights is not None else None
         )
         self.lora_weights = Path(lora_weights) if lora_weights is not None else None
+        self.feedback_lora_weights = (
+            Path(feedback_lora_weights) if feedback_lora_weights is not None else None
+        )
         self._layer_start = layer_start
         self._layer_end = layer_end
         self._loaded = False
@@ -108,8 +112,79 @@ class MlxQwenResidualBackend:
         self._mx: Any = None
         self._np: Any = None
         self._compiled_forward: Any = None
+        self._turn2_forward: Any = None
+        self._turn1_lora: tuple[dict[int, dict[str, tuple[Any, Any]]], float] = ({}, 1.0)
+        self._turn2_lora: tuple[dict[int, dict[str, tuple[Any, Any]]], float] = ({}, 1.0)
+        self._fb_proj: dict[str, Any] | None = None
         self._last_prompt: str | None = None
         self._last_h_start: Any = None
+
+    @staticmethod
+    def _load_mid_lora_state(
+        mx: Any,
+        path: Path,
+        *,
+        expected_start: int,
+        expected_end: int,
+    ) -> tuple[dict[int, dict[str, tuple[Any, Any]]], float]:
+        if not path.is_file():
+            raise FileNotFoundError(f"missing mid-LoRA weights: {path}")
+        raw = mx.load(str(path), return_metadata=True)
+        tensors, meta = raw if isinstance(raw, tuple) else (raw, {})
+        meta_dict = dict(meta or {})
+        ls = int(meta_dict.get("layer_start", expected_start))
+        le = int(meta_dict.get("layer_end", expected_end))
+        if ls != expected_start or le != expected_end:
+            raise ValueError(
+                f"LoRA layers [{ls}, {le}) do not match backend layers [{expected_start}, {expected_end})"
+            )
+        rank = max(1, int(meta_dict.get("rank", 8)))
+        alpha = float(meta_dict.get("alpha", 16.0))
+        scale = alpha / float(rank)
+
+        by_layer: dict[int, dict[str, tuple[Any, Any]]] = {}
+        prefix = "layer_adapters."
+        for offset in range(le - ls):
+            li = ls + offset
+            layer_projs: dict[str, tuple[Any, Any]] = {}
+            for proj in ("q_proj", "v_proj", "o_proj"):
+                ka = f"{prefix}{offset}.{proj}.lora_a"
+                kb = f"{prefix}{offset}.{proj}.lora_b"
+                if ka in tensors and kb in tensors:
+                    layer_projs[proj] = (
+                        tensors[ka].astype(mx.float32),
+                        tensors[kb].astype(mx.float32),
+                    )
+            if layer_projs:
+                by_layer[li] = layer_projs
+        return by_layer, scale
+
+    @staticmethod
+    def _load_feedback_proj_state(mx: Any, path: Path) -> dict[str, Any]:
+        if not path.is_file():
+            raise FileNotFoundError(f"missing feedback projector weights: {path}")
+        raw = mx.load(str(path), return_metadata=True)
+        tensors, meta = raw if isinstance(raw, tuple) else (raw, {})
+        meta_dict = dict(meta or {})
+        arch = meta_dict.get("arch")
+        if arch is not None and arch != "latent_feedback_proj_v1":
+            raise ValueError(f"unexpected feedback projector arch: {arch!r}")
+        state: dict[str, Any] = {k: v.astype(mx.float32) for k, v in tensors.items()}
+        pos_emb = state["pos_emb"]
+        state["_num_tokens"] = int(meta_dict.get("num_tokens", pos_emb.shape[0]))
+        state["_d_out"] = int(meta_dict.get("d_out", pos_emb.shape[1]))
+        return state
+
+    @staticmethod
+    def _layer_norm_f32(mx: Any, x: Any, w: Any, b: Any, eps: float = 1e-5) -> Any:
+        mean = mx.mean(x, axis=-1, keepdims=True)
+        var = mx.var(x, axis=-1, keepdims=True)
+        return ((x - mean) * mx.rsqrt(var + eps)) * w + b
+
+    @staticmethod
+    def _gelu_tanh(mx: Any, x: Any) -> Any:
+        k = math.sqrt(2.0 / math.pi)
+        return 0.5 * x * (1.0 + mx.tanh(k * (x + 0.044715 * (x * x * x))))
 
     def _ensure_loaded(self) -> None:
         if self._loaded:
@@ -128,6 +203,20 @@ class MlxQwenResidualBackend:
             raise FileNotFoundError(f"missing local MLX model artifact: {w_path}")
         if not tok_path.is_file():
             raise FileNotFoundError(f"missing local MLX model artifact: {tok_path}")
+
+        # Infer default layer bounds from Turn-1/Turn-2 LoRA metadata if not explicitly provided.
+        meta_lora_path = self.lora_weights or self.feedback_lora_weights
+        if (
+            (self._layer_start is None or self._layer_end is None)
+            and meta_lora_path is not None
+            and meta_lora_path.is_file()
+        ):
+            _, lmeta = mx.load(str(meta_lora_path), return_metadata=True)
+            lmeta_d = dict(lmeta or {})
+            if self._layer_start is None and "layer_start" in lmeta_d:
+                self._layer_start = int(lmeta_d["layer_start"])
+            if self._layer_end is None and "layer_end" in lmeta_d:
+                self._layer_end = int(lmeta_d["layer_end"])
 
         cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
         qcfg = cfg.get("quantization", {"group_size": 64, "bits": 4})
@@ -187,6 +276,32 @@ class MlxQwenResidualBackend:
             and "model.embed_tokens.biases" in weights_map
         )
 
+        self._turn1_lora = (
+            self._load_mid_lora_state(
+                mx,
+                self.lora_weights,
+                expected_start=self._layer_start,
+                expected_end=self._layer_end,
+            )
+            if self.lora_weights is not None
+            else ({}, 1.0)
+        )
+        self._turn2_lora = (
+            self._load_mid_lora_state(
+                mx,
+                self.feedback_lora_weights,
+                expected_start=self._layer_start,
+                expected_end=self._layer_end,
+            )
+            if self.feedback_lora_weights is not None
+            else ({}, 1.0)
+        )
+        self._fb_proj = (
+            self._load_feedback_proj_state(mx, self.feedback_proj_weights)
+            if self.feedback_proj_weights is not None
+            else None
+        )
+
         self._mx = mx
         self._nn = nn
         self._np = np
@@ -204,6 +319,8 @@ class MlxQwenResidualBackend:
         scale = self._scale
         layer_start = self._layer_start
         layer_end = self._layer_end
+        t1_lora_map, t1_lora_scale = self._turn1_lora
+        t2_lora_map, t2_lora_scale = self._turn2_lora
 
         def _qlinear_fn(x: Any, prefix: str, *, with_bias: bool = False) -> Any:
             y = mx.quantized_matmul(
@@ -219,6 +336,60 @@ class MlxQwenResidualBackend:
                 y = y + w_map[f"{prefix}.bias"]
             return y
 
+        def _proj_with_lora(
+            x: Any,
+            attn_prefix: str,
+            proj_name: str,
+            *,
+            with_bias: bool,
+            adp: dict[str, tuple[Any, Any]] | None,
+            l_scale: float,
+        ) -> Any:
+            y = _qlinear_fn(x, f"{attn_prefix}.{proj_name}", with_bias=with_bias)
+            if adp is not None and proj_name in adp:
+                la, lb = adp[proj_name]
+                delta = ((x.astype(mx.float32) @ la.T) @ lb.T) * l_scale
+                y = y + delta.astype(act_dtype)
+            return y
+
+        def _run_block(
+            h: Any,
+            li: int,
+            lora_map: dict[int, dict[str, tuple[Any, Any]]],
+            l_scale: float,
+        ) -> Any:
+            lp = f"model.layers.{li}"
+            adp = lora_map.get(li)
+            hn = mx.fast.rms_norm(h, w_map[f"{lp}.input_layernorm.weight"], rms_eps)
+            attn_p = f"{lp}.self_attn"
+            q = mx.unflatten(
+                _proj_with_lora(hn, attn_p, "q_proj", with_bias=True, adp=adp, l_scale=l_scale),
+                -1,
+                (n_heads, head_dim),
+            ).transpose(0, 2, 1, 3)
+            k = mx.unflatten(
+                _qlinear_fn(hn, f"{attn_p}.k_proj", with_bias=True),
+                -1,
+                (n_kv_heads, head_dim),
+            ).transpose(0, 2, 1, 3)
+            v = mx.unflatten(
+                _proj_with_lora(hn, attn_p, "v_proj", with_bias=True, adp=adp, l_scale=l_scale),
+                -1,
+                (n_kv_heads, head_dim),
+            ).transpose(0, 2, 1, 3)
+            q = rope(q)
+            k = rope(k)
+            att = mx.fast.scaled_dot_product_attention(q, k, v, scale=scale, mask="causal")
+            att = mx.flatten(att.transpose(0, 2, 1, 3), -2, -1)
+            h = h + _proj_with_lora(
+                att, attn_p, "o_proj", with_bias=False, adp=adp, l_scale=l_scale
+            )
+
+            mn = mx.fast.rms_norm(h, w_map[f"{lp}.post_attention_layernorm.weight"], rms_eps)
+            gate = nn.silu(_qlinear_fn(mn, f"{lp}.mlp.gate_proj", with_bias=False))
+            up = _qlinear_fn(mn, f"{lp}.mlp.up_proj", with_bias=False)
+            return h + _qlinear_fn(gate * up, f"{lp}.mlp.down_proj", with_bias=False)
+
         def _forward_layers(tok_ids: Any) -> tuple[Any, Any]:
             if embed_quantized:
                 h = mx.dequantize(
@@ -232,40 +403,23 @@ class MlxQwenResidualBackend:
                 h = w_map["model.embed_tokens.weight"][tok_ids].astype(act_dtype)
 
             h_start = h
-            for li in range(layer_end):
-                lp = f"model.layers.{li}"
-                hn = mx.fast.rms_norm(h, w_map[f"{lp}.input_layernorm.weight"], rms_eps)
-                q = mx.unflatten(
-                    _qlinear_fn(hn, f"{lp}.self_attn.q_proj", with_bias=True),
-                    -1,
-                    (n_heads, head_dim),
-                ).transpose(0, 2, 1, 3)
-                k = mx.unflatten(
-                    _qlinear_fn(hn, f"{lp}.self_attn.k_proj", with_bias=True),
-                    -1,
-                    (n_kv_heads, head_dim),
-                ).transpose(0, 2, 1, 3)
-                v = mx.unflatten(
-                    _qlinear_fn(hn, f"{lp}.self_attn.v_proj", with_bias=True),
-                    -1,
-                    (n_kv_heads, head_dim),
-                ).transpose(0, 2, 1, 3)
-                q = rope(q)
-                k = rope(k)
-                att = mx.fast.scaled_dot_product_attention(q, k, v, scale=scale, mask="causal")
-                att = mx.flatten(att.transpose(0, 2, 1, 3), -2, -1)
-                h = h + _qlinear_fn(att, f"{lp}.self_attn.o_proj", with_bias=False)
-
-                mn = mx.fast.rms_norm(h, w_map[f"{lp}.post_attention_layernorm.weight"], rms_eps)
-                gate = nn.silu(_qlinear_fn(mn, f"{lp}.mlp.gate_proj", with_bias=False))
-                up = _qlinear_fn(mn, f"{lp}.mlp.up_proj", with_bias=False)
-                h = h + _qlinear_fn(gate * up, f"{lp}.mlp.down_proj", with_bias=False)
-                if li == layer_start - 1:
-                    h_start = h
+            for li in range(layer_start):
+                h = _run_block(h, li, {}, 1.0)
+            if layer_start > 0:
+                h_start = h
+            for li in range(layer_start, layer_end):
+                h = _run_block(h, li, t1_lora_map, t1_lora_scale)
             return h_start, h
+
+        def _turn2_mid_slice(h_aug: Any) -> Any:
+            h = h_aug.astype(act_dtype)
+            for li in range(layer_start, layer_end):
+                h = _run_block(h, li, t2_lora_map, t2_lora_scale)
+            return h
 
         self._eager_forward = _forward_layers
         self._compiled_forward = mx.compile(_forward_layers, shapeless=True)
+        self._turn2_forward = mx.compile(_turn2_mid_slice, shapeless=True)
         self._loaded = True
 
     @staticmethod
@@ -376,6 +530,56 @@ class MlxQwenResidualBackend:
     def cached_h_start(self, prompt: str) -> Any | None:
         """Return cached `H_{layer_start}` float16 `[T, d_model]` when `prompt` was last extracted."""
         return self._last_h_start if self._last_prompt == prompt else None
+
+    def project_feedback_tokens(
+        self,
+        z_obs: Any,
+        z_spec: Any,
+        pass_rate: float,
+    ) -> Any:
+        """Project `(z_obs, z_spec, pass_rate)` into `[num_tokens, d_out]` float32 soft tokens."""
+        self._ensure_loaded()
+        if self._fb_proj is None:
+            raise ValueError("`feedback_proj_weights` was not configured on MlxQwenResidualBackend")
+        mx = self._mx
+        np = self._np
+        fb = self._fb_proj
+        zo = mx.array(np.asarray(z_obs, dtype=np.float32).reshape(1, -1), dtype=mx.float32)
+        zs = mx.array(np.asarray(z_spec, dtype=np.float32).reshape(1, -1), dtype=mx.float32)
+        pr = mx.array([[float(pass_rate)]], dtype=mx.float32)
+        x = mx.concatenate([zo, zs, zs - zo, pr], axis=-1)
+        x = self._layer_norm_f32(mx, x, fb["ln_in.weight"], fb["ln_in.bias"])
+        h = self._gelu_tanh(mx, x @ fb["fc1.weight"].T + fb["fc1.bias"])
+        h = self._gelu_tanh(mx, h @ fb["fc2.weight"].T + fb["fc2.bias"])
+        flat = (h @ fb["fc_out.weight"].T + fb["fc_out.bias"]).reshape(
+            fb["_num_tokens"], fb["_d_out"]
+        )
+        out = self._layer_norm_f32(mx, flat + fb["pos_emb"], fb["ln_out.weight"], fb["ln_out.bias"])
+        mx.eval(out)
+        return np.ascontiguousarray(np.array(out, copy=False), dtype=np.float32)
+
+    def refine_turn2_hidden(self, prompt: str, soft_tokens: Any) -> Any:
+        """Append `soft_tokens` after `H_{layer_start}` and re-run layers `[layer_start, layer_end)`."""
+        self._ensure_loaded()
+        mx = self._mx
+        np = self._np
+        h_start = self.cached_h_start(prompt)
+        if h_start is None:
+            h_start, _ = self.extract_mid_pair(prompt)
+        soft_np = np.asarray(soft_tokens, dtype=np.float32)
+        if soft_np.ndim == 3:
+            soft_np = soft_np[0]
+        if soft_np.ndim != 2 or int(soft_np.shape[1]) != self._d_model:
+            raise ValueError(
+                f"soft_tokens must have shape [num_tokens, {self._d_model}], got {soft_np.shape}"
+            )
+        max_keep = max(1, self.max_enc_len - int(soft_np.shape[0]))
+        h_trim = mx.array(np.asarray(h_start[:max_keep], dtype=np.float32), dtype=self._act_dtype)
+        soft_mx = mx.array(soft_np, dtype=self._act_dtype)
+        h_aug = mx.concatenate([h_trim, soft_mx], axis=0)[None, :, :]
+        h_t2 = self._turn2_forward(h_aug)[0].astype(mx.float16)
+        mx.eval(h_t2)
+        return np.ascontiguousarray(np.array(h_t2, copy=False), dtype=np.float16)
 
     def extract_hidden_states(self, prompt: str) -> Any:
         """Extract `H_{layer_end}` float16 sequence `[T, d_model]` cleanly via Metal."""
