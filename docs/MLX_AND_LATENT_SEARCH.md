@@ -77,12 +77,13 @@ All active trainers (`train_direct_decoder.py`, `train_direct_v3_and_in_llm_feed
 ## 6. Verifying Parity, Controlled Baselines & Model Scaling
 
 - **Controlled 5-Arm Baselines (`mlx/eval_controlled_text_baselines_v7.py`, [`controlled_text_baselines_v7_results.json`](../benchmarks/results/controlled_text_baselines_v7_results.json)):** Benchmarks `Raw 1.5B Python`, `LoRA-Python` (layers 14..27, `9,490` scalar/loop pairs), `LoRA-Wasm Unconstrained` (`14,692` pairs), `LoRA-Wasm Grammar-Constrained` (`MaskOracle` BPE Trie), and live warm `DirectLatentWasmDecoder v3` on `PromptLatentBench_v1`, `OrderSensitivity`, `SliceBench_v1`, and `CompositionalBench_v1`. `Direct v3` solves `32/40` (`22.79 ms` median, `0` tokens) vs Grammar-Constrained `LoRA-Wasm` `30/40` (`146.21 ms` median, `53.85` BPE tokens) while full 28-layer LoRA-Wasm leads `Slice`/`Comp` (`12/16`, `16/20`).
-- **7B Backbone Scaling (`mlx/train_direct_7b_scaling.py`, [`qwen7b_scaling_v7_results.json`](../benchmarks/results/qwen7b_scaling_v7_results.json)):** Scales `Qwen25CoderExtractor` (with `drop_upper_layers` and untied `lm_head_logits`) + 2-stage `DirectLatentWasmDecoder` (`d_in = 3584`) to `Qwen2.5-Coder-7B-Instruct-4bit` (`2,044.45 MB` active half-model RAM, `11.83 ms` extract), jumping frozen-`H_14` zero-shot `CompositionalBench_v1` to `16/20` (`80.0%`) and `OrderSensitivity` to `18/20` (`90.0%`).
+- **7B Backbone Scaling & Flagship `128`-Token Stack (`mlx/train_direct_7b_scaling.py`, `mlx/train_flagship_7b.py`, [`qwen7b_scaling_v7_results.json`](../benchmarks/results/qwen7b_scaling_v7_results.json), [`flagship_7b_v8_results.json`](../benchmarks/results/flagship_7b_v8_results.json)):** Scales `Qwen25CoderExtractor` (with `drop_upper_layers`, generalized `act_dtype` LoRA, and untied `lm_head_logits`) + `DirectLatentWasmDecoder` (`d_in = 3584`, `vocab_size = 105`, `max_seq_len = 128`, `max_control_depth = 6`) to `Qwen2.5-Coder-7B-Instruct-4bit`. Stage 2 Mid-LoRA (`layers 10..14`) hits `17/20` (`85%`) `OrderSensitivity`, `12/16` (`75%`) `SliceBench_v1`, `13/20` (`65%`) `Comp` (`15/20` Stage-1), `31/40` fast (`27.98 ms`) / `32/40` thorough `PLB`, and Stage 3 In-LLM Turn-2 hits `33/40` (`82.5%`, `4.72 ms`) pure-neural / `37/40` (`92.5%`) closed-loop (`24/160` -> `33/160` on external `AlgoBench_v1`, with OOD multi-loop `long_gt_48 = 0/23` Turn-1 motivating real Rust/C->Wasm distillation).
 
 ```bash
 mlx/.venv/bin/python mlx/eval_typed_v1.py --suite benchmarks/typed_bench_v2/suite.json --raw-dir mlx/data/typed_eval_raw_v3
 mlx/.venv/bin/python mlx/train_latent_channel.py --binary target/release/manifold
 mlx/.venv/bin/python mlx/bench_mlx_optimizations.py --binary target/release/manifold
 mlx/.venv/bin/python mlx/eval_controlled_text_baselines_v7.py --steps 800
-mlx/.venv/bin/python mlx/train_direct_7b_scaling.py
+mlx/.venv/bin/python mlx/build_algo_bench_v1.py
+mlx/.venv/bin/python mlx/train_flagship_7b.py
 ```

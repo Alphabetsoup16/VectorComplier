@@ -211,8 +211,10 @@ class MlxQwenResidualBackend:
             and meta_lora_path is not None
             and meta_lora_path.is_file()
         ):
-            _, lmeta = mx.load(str(meta_lora_path), return_metadata=True)
-            lmeta_d = dict(lmeta or {})
+            raw_l = mx.load(str(meta_lora_path), return_metadata=True)
+            lmeta_d: dict[str, Any] = (
+                dict(raw_l[1]) if isinstance(raw_l, tuple) and isinstance(raw_l[1], dict) else {}
+            )
             if self._layer_start is None and "layer_start" in lmeta_d:
                 self._layer_start = int(lmeta_d["layer_start"])
             if self._layer_end is None and "layer_end" in lmeta_d:

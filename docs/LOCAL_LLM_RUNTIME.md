@@ -89,21 +89,21 @@ curl -s http://127.0.0.1:8787/v1/chat/completions \
 ```
 
 - **`--warmup` / `--no-warmup`:** `python3 -m vectorcompiler.server` (and `LocalLatentRuntime.warmup()`) pre-warms Metal shaders and pings `manifold latent-server` before serving requests (pass `--no-warmup` to skip startup warmup).
-- **`H_10` Prefix Reuse:** `MlxQwenResidualBackend.extract_mid_pair()` / `cached_h_start(prompt)` retains the intermediate `H_{layer_start}` sequence alongside `H_{layer_end}` so Turn-2 LoRA refinement avoids re-running layers `0..layer_start-1`.
+- **Mid-LoRA & `H_10` Turn-2 Refinement:** `MlxQwenResidualBackend` accepts optional `lora_weights`, `feedback_proj_weights`, and `feedback_lora_weights` checkpoints (`layer_start..layer_end` metadata inferred automatically), applies Turn-1 LoRA inside the compiled `_forward_layers` slice, retains `H_{layer_start}` via `extract_mid_pair()` / `cached_h_start()`, and provides `project_feedback_tokens()` + `refine_turn2_hidden()` for in-LLM soft-token refinement.
 
 ---
 
 ## 3. Apple Silicon MLX + Rust Performance Profile
 
-Measured on Apple Silicon GPU (`mlx 0.32.5`, `Device(gpu, 0)`) against `Qwen2.5-1.5B-4bit` ([`mlx_optimizations_v610_results.json`](../benchmarks/results/mlx_optimizations_v610_results.json)) and `Qwen2.5-Coder-7B-Instruct-4bit` (`d_in = 3584`, `untied_lm_head = True`, [`qwen7b_scaling_v7_results.json`](../benchmarks/results/qwen7b_scaling_v7_results.json)):
+Measured on Apple Silicon GPU (`mlx 0.32.5`, `Device(gpu, 0)`) against `Qwen2.5-1.5B-4bit` ([`mlx_optimizations_v610_results.json`](../benchmarks/results/mlx_optimizations_v610_results.json)) and `Qwen2.5-Coder-7B-Instruct-4bit` (`d_in = 3584`, `untied_lm_head = True`, [`qwen7b_scaling_v7_results.json`](../benchmarks/results/qwen7b_scaling_v7_results.json), [`flagship_7b_v8_results.json`](../benchmarks/results/flagship_7b_v8_results.json)):
 
 | Stage | Before / Full | After / Selective Half | Gain / Parity |
 |---|---|---|---|
 | **1.5B Half-Model Load + Row Embed** | `26.80 ms` · `1,276.3 MB` | **`13.66 ms` · `478.2 MB`** | **`1.96x` load · `798.1 MB` saved (`62.5%`)**, `0.0` embed diff |
 | **1.5B 14-Layer Forward (`mx.compile` + `"causal"` SDPA)** | `3.30–4.85 ms` eager | **`2.59–3.39 ms`** | Up to **`1.43x`** faster (`T=32`), **`0.0`** f16 diff |
-| **7B Selective Half-Model (`367` tensors, `layers 0..13`)** | `4,089.84 MB` active (`173.12 ms` Python gen) | **`2,044.45 MB` active · `11.83 ms` median** | **`50.0%` RAM saved · `14.6x` faster extraction** (`13.80 ms` p95) |
-| **Rust Direct Decoder (`LatentSession` warm median)** | `33.90 ms` (`env`) / `+13 ms` reload | **`25.14 ms`** (`1.5B`) · **`31.06–32.78 ms`** (`7B`) | Single-pass `encode_sequence` + per-path cache (`0` code tokens) |
-| **Warm End-to-End Local Compile (MLX + Rust `fast`)** | ~`38+ ms` (`1.5B`) / `146.21 ms` LoRA-Wasm | **`22.79 ms` (`1.5B` live)** | **`6.4x` faster median** (`9.8x` p95) vs Grammar-Constrained `LoRA-Wasm` |
+| **7B Selective Half-Model (`367` tensors, `layers 0..13`)** | `4,089.84 MB` active (`173.12 ms` Python gen) | **`2,044.45 MB` active · `11.83–15.22 ms`** | **`50.0%` RAM saved · `11–14.6x` faster extraction** (incl. live Mid-LoRA) |
+| **Rust Direct Decoder (`LatentSession` warm median)** | `33.90 ms` (`env`) / `+13 ms` reload | **`25.14 ms`** (`1.5B`) · **`27.98 ms`** (`7B`, `105`-tok) | Single-pass `encode_sequence` + per-path cache (`0` code tokens) |
+| **Warm End-to-End Local Compile (MLX + Rust `fast`)** | ~`38+ ms` (`1.5B`) / `146.21 ms` LoRA-Wasm | **`22.79 ms` (`1.5B`) · `~32.9–43 ms` (`7B`)** | **`6.4x` faster median** (`9.8x` p95) vs Grammar-Constrained `LoRA-Wasm` |
 
 Key runtime optimizations in [`mlx_runtime.py`](../sdk/python/vectorcompiler/mlx_runtime.py), [`latent.py`](../sdk/python/vectorcompiler/latent.py), and [`crates/vc-manifold`](../crates/vc-manifold/src/ops/synth/latent.rs):
 - **Half-Model `load_safetensors_selective`:** Filters weights via native C++ `mx.load` mmap to load only `embed_tokens` + `layers.0..layer_end-1` (supporting both single-file and sharded `.safetensors.index.json` checkpoints).
