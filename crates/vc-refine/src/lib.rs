@@ -9,6 +9,7 @@ mod random;
 mod refiner;
 pub mod souper;
 mod spec;
+pub mod typed_enum;
 pub mod typed_repair;
 
 pub use egraph::{
@@ -19,6 +20,7 @@ pub use random::{wrong_sub_add_signature, RandomIrRefiner};
 pub use refiner::ProgramRefiner;
 pub use souper::superoptimize_module;
 pub use spec::{Spec, SpecCase};
+pub use typed_enum::synthesize_typed_bottom_up;
 pub use typed_repair::{
     repair_typed_candidate_constants, repair_typed_candidate_structural,
     synthesize_typed_flexible_constants, TypedRepairCase,

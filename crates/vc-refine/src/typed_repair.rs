@@ -5,6 +5,12 @@
 //! [`validate_module`] and [`lower_module`].
 
 use std::collections::BTreeSet;
+use std::time::Instant;
+
+#[cfg(debug_assertions)]
+const MAX_REPAIR_WALL_MS: u128 = 200;
+#[cfg(not(debug_assertions))]
+const MAX_REPAIR_WALL_MS: u128 = 45;
 
 use vc_ir::{
     instr_tree_node_count, validate_module, Func, FuncSig, Instr, Module, ValType,
@@ -38,7 +44,7 @@ struct ConstSlot {
     kind: ConstKind,
 }
 
-fn concrete_matches(got: ConcreteVal, want: ConcreteVal) -> bool {
+pub(crate) fn concrete_matches(got: ConcreteVal, want: ConcreteVal) -> bool {
     match (got, want) {
         (ConcreteVal::I32(a), ConcreteVal::I32(b)) => a == b,
         (ConcreteVal::I64(a), ConcreteVal::I64(b)) => a == b,
@@ -80,7 +86,7 @@ fn matches_all_cases(module: &Module, cases: &[TypedRepairCase]) -> bool {
     !cases.is_empty() && count_passing(module, cases) == cases.len()
 }
 
-fn is_valid_lowerable(module: &Module) -> bool {
+pub(crate) fn is_valid_lowerable(module: &Module) -> bool {
     validate_module(module).is_ok() && lower_module(module).is_ok()
 }
 
@@ -544,6 +550,42 @@ fn generate_one_edit_neighbors(module: &Module) -> Vec<Module> {
             if is_valid_lowerable(&cand) {
                 neighbors.push(cand);
             }
+
+            // General 2-value swap immediately before Select
+            let is_atom = |ins: &Instr| {
+                matches!(
+                    ins,
+                    Instr::LocalGet { .. }
+                        | Instr::I32Const { .. }
+                        | Instr::I64Const { .. }
+                        | Instr::F32Const { .. }
+                )
+            };
+            if i >= 3
+                && is_atom(&body[i - 3])
+                && is_atom(&body[i - 2])
+                && is_atom(&body[i - 1])
+                && body[i - 3] != body[i - 2]
+            {
+                let mut swapped = module.clone();
+                swapped.func.body.swap(i - 3, i - 2);
+                if is_valid_lowerable(&swapped) {
+                    neighbors.push(swapped);
+                }
+            }
+            if i >= 5
+                && is_atom(&body[i - 5])
+                && is_atom(&body[i - 4])
+                && body[i - 5] != body[i - 4]
+                && is_atom(&body[i - 3])
+                && is_atom(&body[i - 2])
+            {
+                let mut swapped = module.clone();
+                swapped.func.body.swap(i - 5, i - 4);
+                if is_valid_lowerable(&swapped) {
+                    neighbors.push(swapped);
+                }
+            }
         }
         if let Instr::IfElse {
             then_body,
@@ -815,6 +857,40 @@ fn generate_one_edit_neighbors(module: &Module) -> Vec<Module> {
     neighbors
 }
 
+fn score_repair_candidate(module: &Module, cases: &[TypedRepairCase]) -> (usize, f64, isize) {
+    let mut pass = 0usize;
+    let mut neg_dist = 0.0f64;
+    for c in cases {
+        let Some((got, _)) = eval_concrete_module(module, &c.args, &c.init_mem) else {
+            neg_dist -= 25.0;
+            continue;
+        };
+        if concrete_matches(got, c.expect) {
+            pass += 1;
+            continue;
+        }
+        let dist = match (got, c.expect) {
+            (ConcreteVal::I32(a), ConcreteVal::I32(b)) => (f64::from(a) - f64::from(b)).abs(),
+            (ConcreteVal::I64(a), ConcreteVal::I64(b)) => {
+                (i128::from(a) - i128::from(b)).abs() as f64
+            }
+            (ConcreteVal::F32(a), ConcreteVal::F32(b)) if a.is_finite() && b.is_finite() => {
+                f64::from((a - b).abs())
+            }
+            (ConcreteVal::F64(a), ConcreteVal::F64(b)) if a.is_finite() && b.is_finite() => {
+                (a - b).abs()
+            }
+            _ => 1e9,
+        };
+        neg_dist -= (1.0 + dist).ln().min(20.0);
+    }
+    (
+        pass,
+        neg_dist,
+        -(instr_tree_node_count(&module.func.body) as isize),
+    )
+}
+
 /// Repair a near-miss typed candidate via constant optimization and minimal structural edits.
 pub fn repair_typed_candidate_structural(
     candidate: &Module,
@@ -823,6 +899,7 @@ pub fn repair_typed_candidate_structural(
     if cases.is_empty() || validate_module(candidate).is_err() {
         return None;
     }
+    let t0 = Instant::now();
     if matches_all_cases(candidate, cases) && is_valid_lowerable(candidate) {
         return Some(candidate.clone());
     }
@@ -832,37 +909,90 @@ pub fn repair_typed_candidate_structural(
 
     let one_edits = generate_one_edit_neighbors(candidate);
     let mut best_full: Option<(usize, Module)> = None;
-    let mut near_misses: Vec<(usize, Module)> = Vec::new();
+    let mut near_misses: Vec<((usize, f64, isize), Module)> = Vec::new();
+    let mut smooth_fallback: Vec<((usize, f64, isize), Module)> = Vec::new();
     let half = cases.len().div_ceil(2);
+    let scalar_pure = candidate.memory_pages.is_none() && candidate.func.locals.is_empty();
 
     for cand in one_edits {
-        let p = count_passing(&cand, cases);
-        if p == cases.len() {
+        if t0.elapsed().as_millis() >= MAX_REPAIR_WALL_MS {
+            break;
+        }
+        let sc = score_repair_candidate(&cand, cases);
+        if sc.0 == cases.len() {
             let cost = instr_tree_node_count(&cand.func.body);
             if best_full.as_ref().is_none_or(|(bc, _)| cost < *bc) {
                 best_full = Some((cost, cand));
             }
-        } else if p >= half {
-            near_misses.push((p, cand));
+        } else if sc.0 >= half {
+            near_misses.push((sc, cand));
+        } else if scalar_pure {
+            smooth_fallback.push((sc, cand));
         }
     }
     if let Some((_, m)) = best_full {
         return Some(m);
     }
 
-    near_misses.sort_by_key(|a| std::cmp::Reverse(a.0));
-    for (_, nm) in near_misses.iter().take(12) {
-        if let Some(repaired) = repair_typed_candidate_constants(nm, cases) {
-            return Some(repaired);
-        }
-    }
+    let cmp_score = |a: &((usize, f64, isize), Module), b: &((usize, f64, isize), Module)| {
+        b.0 .0
+            .cmp(&a.0 .0)
+            .then_with(|| b.0 .1.total_cmp(&a.0 .1))
+            .then_with(|| b.0 .2.cmp(&a.0 .2))
+    };
+    near_misses.sort_by(cmp_score);
+    near_misses.truncate(12);
 
-    for (_, nm) in near_misses.iter().take(6) {
-        for cand2 in generate_one_edit_neighbors(nm) {
-            if matches_all_cases(&cand2, cases) {
-                return Some(cand2);
+    let mut best_const_pass: Option<(usize, Module)> = None;
+    for (_, nm) in near_misses.iter().take(8) {
+        if t0.elapsed().as_millis() >= MAX_REPAIR_WALL_MS {
+            break;
+        }
+        if let Some(repaired) = repair_typed_candidate_constants(nm, cases) {
+            let cost = instr_tree_node_count(&repaired.func.body);
+            if best_const_pass.as_ref().is_none_or(|(bc, _)| cost < *bc) {
+                best_const_pass = Some((cost, repaired));
             }
         }
+    }
+    if best_const_pass.is_none() && near_misses.is_empty() && !smooth_fallback.is_empty() {
+        smooth_fallback.sort_by(cmp_score);
+        smooth_fallback.truncate(4);
+        for (_, nm) in &smooth_fallback {
+            if t0.elapsed().as_millis() >= MAX_REPAIR_WALL_MS {
+                break;
+            }
+            if let Some(repaired) = repair_typed_candidate_constants(nm, cases) {
+                let cost = instr_tree_node_count(&repaired.func.body);
+                if best_const_pass.as_ref().is_none_or(|(bc, _)| cost < *bc) {
+                    best_const_pass = Some((cost, repaired));
+                }
+            }
+        }
+    }
+    if let Some((_, m)) = best_const_pass {
+        return Some(m);
+    }
+
+    let mut best_two_hop: Option<(usize, Module)> = None;
+    for (_, nm) in near_misses.iter().take(6) {
+        if t0.elapsed().as_millis() >= MAX_REPAIR_WALL_MS {
+            break;
+        }
+        for cand2 in generate_one_edit_neighbors(nm) {
+            if t0.elapsed().as_millis() >= MAX_REPAIR_WALL_MS {
+                break;
+            }
+            if matches_all_cases(&cand2, cases) {
+                let cost = instr_tree_node_count(&cand2.func.body);
+                if best_two_hop.as_ref().is_none_or(|(bc, _)| cost < *bc) {
+                    best_two_hop = Some((cost, cand2));
+                }
+            }
+        }
+    }
+    if let Some((_, m)) = best_two_hop {
+        return Some(m);
     }
 
     None

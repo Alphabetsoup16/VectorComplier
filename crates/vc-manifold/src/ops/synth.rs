@@ -21,8 +21,8 @@ use vc_link::{synthesize_linked, SynthLinkedConfig};
 use vc_lower_wasm::lower_module;
 use vc_refine::const_opt::{repair_candidate_constants, synthesize_with_flexible_constants};
 use vc_refine::{
-    canonicalize_module, repair_typed_candidate_structural, synthesize_typed_flexible_constants,
-    EGraphConfig, TypedRepairCase,
+    canonicalize_module, repair_typed_candidate_structural, synthesize_typed_bottom_up,
+    synthesize_typed_flexible_constants, EGraphConfig, TypedRepairCase,
 };
 use vc_smt::eval::{eval_concrete_module, ConcreteVal};
 use vc_smt::{check_equivalence_with_host, find_typed_counterexample};
@@ -1801,8 +1801,8 @@ impl ManifoldEngine {
                             .then_with(|| b.0 .1.total_cmp(&a.0 .1))
                             .then_with(|| b.0 .2.cmp(&a.0 .2))
                     });
-                    if pool.len() > 16 {
-                        pool.truncate(16);
+                    if pool.len() > 12 {
+                        pool.truncate(12);
                     }
                 };
 
@@ -2346,10 +2346,21 @@ impl ManifoldEngine {
             if best_score.0 < 1.0 {
                 if let Some(ref bm) = best_module {
                     record_near_miss(&mut near_misses, best_score, bm);
+                    if near_misses.is_empty()
+                        && memory_pages.is_none()
+                        && locals.is_empty()
+                        && best_score.1 > -1e8
+                    {
+                        near_misses.push((best_score, bm.clone()));
+                    }
                 }
                 let mut best_repair: Option<(usize, Module)> = None;
                 let mut extra_checks = 0usize;
+                let t_rep = Instant::now();
                 for (_, nm) in &near_misses {
+                    if t_rep.elapsed().as_millis() >= 120 || budget_exhausted_now(&t0, budget_ms) {
+                        break;
+                    }
                     if best_repair.is_some() {
                         if extra_checks >= 2 {
                             break;
@@ -2382,13 +2393,90 @@ impl ManifoldEngine {
                     phase_stop = "typed_repair";
                 }
             }
-            if best_score.0 < 1.0 && memory_pages.is_none() && locals.is_empty() && max_iters > 0 {
-                if let Some(m) =
-                    synthesize_typed_flexible_constants(&sig, &repair_cases, &export_name)
+            if best_score.0 < 1.0 && max_iters > 0 && !budget_exhausted_now(&t0, budget_ms) {
+                if memory_pages.is_none()
+                    && locals.is_empty()
+                    && sig.params.iter().all(|t| *t == ValType::I32)
+                    && sig.results == [ValType::I32]
                 {
-                    best_module = Some(m);
-                    link_strategy = "typed_const_opt".to_string();
-                    phase_stop = "typed_const_opt";
+                    let mut i32_cases: Vec<(Vec<i32>, i32)> = Vec::with_capacity(cases.len());
+                    let mut ok_i32 = true;
+                    for c in &cases {
+                        let mut row = Vec::with_capacity(c.args.len());
+                        for a in &c.args {
+                            if let TypedScalar::I32(v) = a {
+                                row.push(*v);
+                            } else {
+                                ok_i32 = false;
+                            }
+                        }
+                        if let TypedScalar::I32(exp) = c.expect {
+                            i32_cases.push((row, exp));
+                        } else {
+                            ok_i32 = false;
+                        }
+                    }
+                    if ok_i32 {
+                        let case_refs: Vec<(&[i32], i32)> =
+                            i32_cases.iter().map(|(a, e)| (a.as_slice(), *e)).collect();
+                        let skeletons: Vec<Module> =
+                            near_misses.iter().take(8).map(|(_, m)| m.clone()).collect();
+                        if let Some(m) = synthesize_with_flexible_constants(
+                            sig.params.len(),
+                            &skeletons,
+                            &case_refs,
+                            &export_name,
+                        ) {
+                            best_score =
+                                (1.0, 0.0, -(instr_tree_node_count(&m.func.body) as isize));
+                            best_module = Some(m);
+                            link_strategy = "typed_const_opt".to_string();
+                            phase_stop = "typed_const_opt";
+                        }
+                    }
+                }
+                if best_score.0 < 1.0 && memory_pages.is_none() && locals.is_empty() {
+                    if let Some(m) =
+                        synthesize_typed_flexible_constants(&sig, &repair_cases, &export_name)
+                    {
+                        best_score = (1.0, 0.0, -(instr_tree_node_count(&m.func.body) as isize));
+                        best_module = Some(m);
+                        link_strategy = "typed_const_opt".to_string();
+                        phase_stop = "typed_const_opt";
+                    }
+                }
+                if best_score.0 < 1.0 && locals.is_empty() {
+                    if let Some(m) =
+                        synthesize_typed_bottom_up(&sig, memory_pages, &repair_cases, &export_name)
+                    {
+                        best_module = Some(m);
+                        link_strategy = "typed_oe_bu".to_string();
+                        phase_stop = "typed_oe_bu";
+                    }
+                }
+            }
+            if best_score.0 >= 1.0
+                && link_strategy == "typed_repair"
+                && ref_mod.is_none()
+                && memory_pages.is_none()
+                && locals.is_empty()
+                && max_iters > 0
+                && !budget_exhausted_now(&t0, budget_ms)
+            {
+                let cur_cost = best_module
+                    .as_ref()
+                    .map_or(usize::MAX, |m| instr_tree_node_count(&m.func.body));
+                if cur_cost > 6 {
+                    if let Some(m) =
+                        synthesize_typed_bottom_up(&sig, memory_pages, &repair_cases, &export_name)
+                    {
+                        let oe_cost = instr_tree_node_count(&m.func.body);
+                        if oe_cost < cur_cost {
+                            best_module = Some(m);
+                            link_strategy = "typed_oe_bu".to_string();
+                            phase_stop = "typed_oe_bu";
+                        }
+                    }
                 }
             }
 

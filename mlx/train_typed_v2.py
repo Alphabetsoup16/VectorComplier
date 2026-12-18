@@ -1307,6 +1307,7 @@ def main() -> None:
     parser.add_argument("--rlvr-epochs", type=int, default=5)
     parser.add_argument("--rlvr-lr", type=float, default=8e-5)
     parser.add_argument("--kl-beta", type=float, default=0.05)
+    parser.add_argument("--star-replay-ratio", type=float, default=0.75)
     parser.add_argument("--workers", type=int, default=6)
     parser.add_argument("--binary", type=Path, default=ROOT / "target" / "release" / "manifold")
     parser.add_argument("--arch", choices=["v1", "caft_v2"], default="caft_v2")
@@ -1463,7 +1464,13 @@ def main() -> None:
             rw_f, rw_m, rw_s, rw_i, rw_t, rw_w = _pack_rows(rlvr_winners)
             rl_opt = optim.AdamW(learning_rate=args.rlvr_lr, weight_decay=1e-4)
             kl_beta = float(args.kl_beta)
-            half_bs = max(16, args.batch_size // 2)
+            replay_ratio = min(0.95, max(0.0, float(args.star_replay_ratio)))
+            win_bs = max(8, round(args.batch_size * (1.0 - replay_ratio)))
+            replay_bs = max(8, args.batch_size - win_bs)
+            per_cat_rp = max(
+                600,
+                ((len(rlvr_winners) * replay_bs) // max(1, win_bs)) // len(CATEGORIES) + 150,
+            )
 
             def rlvr_loss_fn(
                 m: JointTypedCompiler,
@@ -1506,28 +1513,30 @@ def main() -> None:
                 return ce + kl_beta * kl
 
             rlvr_loss_and_grad = nn.value_and_grad(joint, rlvr_loss_fn)
-            n_rl_steps = args.rlvr_epochs * max(1, (len(rlvr_winners) * 2) // args.batch_size)
+            n_rl_steps = args.rlvr_epochs * max(1, (len(rlvr_winners) + win_bs - 1) // win_bs)
             rl_step = 0
             best_rl_acc = best_val_acc
+            best_s2_enc = _snapshot_weights(joint.encoder)
+            best_s2_dec = _snapshot_weights(joint.decoder)
+            best_s2_acc = -1.0
 
             for rep in range(args.rlvr_epochs):
-                replay_rows = _sample_balanced_epoch(
-                    train_by_cat, max(500, len(rlvr_winners) // len(CATEGORIES) + 100), rng
-                )
+                replay_rows = _sample_balanced_epoch(train_by_cat, per_cat_rp, rng)
                 rp_f, rp_m, rp_s, rp_i, rp_t, rp_w = _pack_rows(replay_rows)
                 rw_perm = rng.permutation(len(rlvr_winners))
                 rp_perm = rng.permutation(len(replay_rows))
                 ep_losses = []
                 rp_cursor = 0
-                for start_w in range(0, len(rlvr_winners), half_bs):
-                    wi = rw_perm[start_w : start_w + half_bs]
+                for start_w in range(0, len(rlvr_winners), win_bs):
+                    wi = rw_perm[start_w : start_w + win_bs]
                     if len(wi) < 4:
                         continue
-                    if rp_cursor + len(wi) > len(rp_perm):
+                    rp_need = max(4, round(len(wi) * replay_bs / max(1, win_bs)))
+                    if rp_cursor + rp_need > len(rp_perm):
                         rp_perm = rng.permutation(len(replay_rows))
                         rp_cursor = 0
-                    ri = rp_perm[rp_cursor : rp_cursor + len(wi)]
-                    rp_cursor += len(wi)
+                    ri = rp_perm[rp_cursor : rp_cursor + rp_need]
+                    rp_cursor += rp_need
                     fb = np.concatenate([rw_f[wi], rp_f[ri]], axis=0)
                     mb = np.concatenate([rw_m[wi], rp_m[ri]], axis=0)
                     sb = np.concatenate([rw_s[wi], rp_s[ri]], axis=0)
@@ -1561,6 +1570,14 @@ def main() -> None:
                     f"val_acc={val_acc:.4f} {val_cats}"
                 )
                 best_rl_acc = max(best_rl_acc, val_acc)
+                if val_acc >= best_val_acc - 0.003 and val_acc > best_s2_acc:
+                    best_s2_acc = val_acc
+                    best_s2_enc = _snapshot_weights(joint.encoder)
+                    best_s2_dec = _snapshot_weights(joint.decoder)
+
+            joint.encoder.load_weights(best_s2_enc)
+            joint.decoder.load_weights(best_s2_dec)
+            mx.eval(joint.parameters())
         else:
             print("Stage 2 RLVR skipped (< 20 verified winners collected)")
 
