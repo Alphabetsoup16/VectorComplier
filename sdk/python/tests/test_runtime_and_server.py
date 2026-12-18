@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
+import io
 import json
+import sys
 import tempfile
 import threading
 import unittest
@@ -13,11 +17,16 @@ from typing import Any
 
 from test_sdk import _write_synthetic_direct_decoder  # type: ignore[import-not-found]
 from vectorcompiler import (
+    AGENT_PRESETS,
     LocalLatentRuntime,
     MlxQwenResidualBackend,
+    build_agent_launch_env,
     create_latent_http_server,
+    detect_model_profile,
     load_safetensors_selective,
+    resolve_server_assets,
 )
+from vectorcompiler import launch as launch_mod
 
 
 class _FakeBackend:
@@ -179,6 +188,68 @@ class RuntimeAndServerTest(unittest.TestCase):
                     self.assertEqual(chat["usage"]["completion_tokens"], 0)
                     self.assertTrue(chat["vectorcompiler"]["ok"])
                     self.assertIn("code_tokens=0", chat["choices"][0]["message"]["content"])
+
+                    # Anthropic /v1/messages JSON response
+                    anth_req = urllib.request.Request(
+                        f"{base}/v1/messages",
+                        data=json.dumps(
+                            {
+                                "model": "vectorcompiler/local-latent",
+                                "max_tokens": 128,
+                                "system": "compile in latent space",
+                                "messages": [
+                                    {
+                                        "role": "user",
+                                        "content": [
+                                            {"type": "text", "text": "Return i32 argument"}
+                                        ],
+                                    }
+                                ],
+                                "param_types": ["i32"],
+                                "result_type": "i32",
+                            }
+                        ).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(anth_req, timeout=10) as resp:
+                        anth = json.loads(resp.read().decode("utf-8"))
+                    self.assertEqual(anth["type"], "message")
+                    self.assertEqual(anth["role"], "assistant")
+                    self.assertEqual(anth["stop_reason"], "end_turn")
+                    self.assertEqual(anth["content"][0]["type"], "text")
+                    self.assertIn("code_tokens=0", anth["content"][0]["text"])
+                    self.assertTrue(anth["vectorcompiler"]["ok"])
+
+                    # Anthropic /v1/messages?beta=true SSE stream=true response
+                    anth_sse_req = urllib.request.Request(
+                        f"{base}/v1/messages?beta=true",
+                        data=json.dumps(
+                            {
+                                "model": "vectorcompiler/local-latent",
+                                "max_tokens": 128,
+                                "stream": True,
+                                "messages": [{"role": "user", "content": "Return i32 argument"}],
+                                "param_types": ["i32"],
+                                "result_type": "i32",
+                            }
+                        ).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(anth_sse_req, timeout=10) as resp:
+                        self.assertIn("text/event-stream", resp.headers.get("Content-Type", ""))
+                        sse_text = resp.read().decode("utf-8")
+                    for ev in (
+                        "event: message_start",
+                        "event: content_block_start",
+                        "event: content_block_delta",
+                        "event: content_block_stop",
+                        "event: message_delta",
+                        "event: message_stop",
+                    ):
+                        self.assertIn(ev, sse_text)
+                    self.assertIn("code_tokens=0", sse_text)
 
                     bad_req = urllib.request.Request(
                         f"{base}/v1/latent/compile",
@@ -459,6 +530,171 @@ class RuntimeAndServerTest(unittest.TestCase):
             h_s_abc = lora_backend.cached_h_start("abc")
             assert h_s_abc is not None
             self.assertEqual(h_t2.shape, (h_s_abc.shape[0] + num_toks, d_m))
+
+    def test_7b_asset_discovery_launch_presets_and_builtin_turn2(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpd:
+            root = Path(tmpd)
+            m7 = root / "model_7b"
+            m15 = root / "model_15b"
+            cache = root / "cache"
+            m7.mkdir()
+            m15.mkdir()
+            cache.mkdir()
+            (m7 / "config.json").write_text(json.dumps({"hidden_size": 3584}), encoding="utf-8")
+            (m15 / "config.json").write_text(json.dumps({"hidden_size": 1536}), encoding="utf-8")
+
+            self.assertEqual(detect_model_profile(m7), "7b")
+            self.assertEqual(detect_model_profile(m15), "1.5b")
+
+            test_bytes = b"TEST"
+            test_sha = hashlib.sha256(test_bytes).hexdigest()
+            manifest = {
+                "schema_version": 2,
+                "release_repo": "Alphabetsoup16/VectorComplier",
+                "release_tag": "models-v7.0.0",
+                "models": [
+                    {
+                        "path": f"models/{name}",
+                        "sha256": test_sha,
+                        "bytes": len(test_bytes),
+                        "arch": "test",
+                        "role": "default",
+                        "storage": "release",
+                        "asset": name,
+                    }
+                    for name in (
+                        "direct_latent_decoder_7b_v1.safetensors",
+                        "qwen25_7b_mid_lora_v1.safetensors",
+                        "direct_in_llm_feedback_proj_7b_v1.safetensors",
+                        "qwen25_7b_feedback_lora_v1.safetensors",
+                        "direct_latent_decoder_v1.safetensors",
+                        "direct_in_llm_feedback_proj_v1.safetensors",
+                        "qwen25_15b_feedback_lora_v1.safetensors",
+                    )
+                ],
+            }
+            for item in manifest["models"]:
+                (cache / item["asset"]).write_bytes(test_bytes)
+            manifest_path = root / "manifest.json"
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+            res7 = resolve_server_assets(m7, manifest_path=manifest_path, cache_dir=cache)
+            self.assertTrue(
+                str(res7["decoder"]).endswith("direct_latent_decoder_7b_v1.safetensors")
+            )
+            self.assertIsNone(res7["lora"])
+            self.assertTrue(
+                str(res7["feedback_proj"]).endswith("direct_in_llm_feedback_proj_7b_v1.safetensors")
+            )
+            self.assertTrue(
+                str(res7["feedback_lora"]).endswith("qwen25_7b_feedback_lora_v1.safetensors")
+            )
+            custom_lora = root / "custom_mid_lora.safetensors"
+            res7_override = resolve_server_assets(
+                m7,
+                lora_weights=custom_lora,
+                manifest_path=manifest_path,
+                cache_dir=cache,
+            )
+            self.assertEqual(res7_override["lora"], str(custom_lora))
+
+            res15 = resolve_server_assets(m15, manifest_path=manifest_path, cache_dir=cache)
+            self.assertTrue(str(res15["decoder"]).endswith("direct_latent_decoder_v1.safetensors"))
+            self.assertIsNone(res15["lora"])
+
+            # Launch preset env mapping + dry-run + live pass-through subprocess
+            self.assertEqual(set(AGENT_PRESETS), {"claude", "codex", "hermes", "aider", "openai"})
+            c_env = build_agent_launch_env("claude", "http://127.0.0.1:8787/v1/", base_env={})
+            self.assertEqual(c_env["ANTHROPIC_BASE_URL"], "http://127.0.0.1:8787")
+            self.assertEqual(c_env["ANTHROPIC_MODEL"], "vectorcompiler/local-latent")
+
+            x_env = build_agent_launch_env("codex", "http://127.0.0.1:8787", base_env={})
+            self.assertEqual(x_env["OPENAI_BASE_URL"], "http://127.0.0.1:8787/v1")
+
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = launch_mod.main(
+                    ["claude", "--url", "http://127.0.0.1:8787", "--dry-run", "--", "-p", "sum"]
+                )
+            self.assertEqual(rc, 0)
+            self.assertIn("ANTHROPIC_BASE_URL=http://127.0.0.1:8787", buf.getvalue())
+            self.assertIn("claude -p sum", buf.getvalue())
+
+            rc_live = launch_mod.main(
+                [
+                    "openai",
+                    "--url",
+                    "http://127.0.0.1:8787",
+                    "--",
+                    sys.executable,
+                    "-c",
+                    "import os, sys; sys.exit(0 if os.environ.get('OPENAI_BASE_URL') == 'http://127.0.0.1:8787/v1' else 3)",
+                ]
+            )
+            self.assertEqual(rc_live, 0)
+
+            # Built-in backend feedback projection Turn-2 path when turn2_fn is None
+            dec_path = root / "synth_direct.safetensors"
+            _write_synthetic_direct_decoder(dec_path, d_in=64)
+            hs = [[0.5] * 64, [-0.25] * 64, [0.1] * 64]
+
+            class _FbBackend(_FakeBackend):
+                _fb_proj = object()
+
+                def __init__(self, hidden: list[list[float]]) -> None:
+                    super().__init__(hidden)
+                    self.projected: list[float] = []
+
+                def project_feedback_tokens(
+                    self, _z_obs: Any, _z_spec: Any, pass_rate: float
+                ) -> list[list[float]]:
+                    self.projected.append(pass_rate)
+                    return [[0.2] * 64]
+
+                def refine_turn2_hidden(self, _prompt: str, _soft: Any) -> list[list[float]]:
+                    return self._hidden
+
+            fb_backend = _FbBackend(hs)
+            with LocalLatentRuntime(fb_backend, decoder_weights=dec_path) as rt:
+                orig_synth = rt._latent.synth
+                calls = {"n": 0}
+
+                def _fb_synth(*a: Any, **kw: Any) -> dict[str, Any]:
+                    calls["n"] += 1
+                    if calls["n"] == 1:
+                        return {
+                            "ok": True,
+                            "result": {
+                                "ok": True,
+                                "solved_cases": False,
+                                "cases_passed": 1,
+                                "cases_total": 4,
+                            },
+                            "z_obs": [0.1] * 8,
+                            "z_spec": [0.2] * 8,
+                        }
+                    return orig_synth(*a, **kw)
+
+                rt._latent.synth = _fb_synth  # type: ignore[method-assign]
+                try:
+                    out = rt.compile_from_prompt(
+                        "Add 3 to a",
+                        param_types=["i32"],
+                        result_type="i32",
+                        typed_cases=[
+                            {
+                                "args": [{"type": "i32", "value": 4}],
+                                "expect": {"type": "i32", "value": 7},
+                            }
+                        ],
+                        effort="balanced",
+                    )
+                    self.assertTrue(out["ok"])
+                    self.assertTrue(out["solved_cases"])
+                    self.assertTrue(out["telemetry"]["turn2_used"])
+                    self.assertEqual(fb_backend.projected, [0.25])
+                finally:
+                    rt._latent.synth = orig_synth  # type: ignore[method-assign]
 
 
 if __name__ == "__main__":

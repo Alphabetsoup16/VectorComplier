@@ -11,6 +11,7 @@ from .client import (
     find_manifold_binary,
 )
 from .latent import LatentSession, encode_f16_b64
+from .launch import AGENT_PRESETS, AgentPreset, build_agent_launch_env
 from .mask import MaskOracle, apply_mask_to_logits
 from .mlx_runtime import (
     LocalLatentRuntime,
@@ -19,9 +20,11 @@ from .mlx_runtime import (
     configure_mlx_metal_env,
     load_safetensors_selective,
 )
-from .server import create_latent_http_server
+from .server import create_latent_http_server, detect_model_profile, resolve_server_assets
 
 __all__ = [
+    "AGENT_PRESETS",
+    "AgentPreset",
     "LatentSession",
     "LocalLatentRuntime",
     "ManifoldClient",
@@ -30,14 +33,17 @@ __all__ = [
     "MlxQwenResidualBackend",
     "ResidualExtractor",
     "apply_mask_to_logits",
+    "build_agent_launch_env",
     "configure_mlx_metal_env",
     "create_latent_http_server",
+    "detect_model_profile",
     "encode_f16_b64",
     "encode_slice_memory",
     "ensure_manifold_binary",
     "ensure_model_asset",
     "find_manifold_binary",
     "load_safetensors_selective",
+    "resolve_server_assets",
 ]
 
 __version__ = "6.0.0"

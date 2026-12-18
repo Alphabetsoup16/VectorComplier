@@ -739,24 +739,40 @@ class LocalLatentRuntime:
         res = synth_resp.get("result") or {}
         turn2_used = False
 
-        # Optional custom in-LLM Turn-2 hook if Turn-1 missed public `typed_cases`.
-        if self._turn2_fn is not None and eff_cases and not res.get("solved_cases"):
-            turn2_used = True
-            h_turn2 = self._turn2_fn(prompt, hidden, res, eff_cases)
-            synth_resp = self._latent.synth(
-                h_turn2,
-                dtype="f16",
-                adapter_weights=eff_adapter,
-                param_types=param_types,
-                result_type=result_type,
-                typed_cases=eff_cases,
-                locals=locals,
-                memory_pages=memory_pages,
-                effort=effort,
-                budget_ms=budget_ms,
-                decompile=decompile,
-            )
-            res = synth_resp.get("result") or {}
+        # Optional in-LLM Turn-2 feedback loop when Turn-1 misses public `typed_cases`.
+        if eff_cases and not res.get("solved_cases"):
+            h_turn2: Any | None = None
+            if self._turn2_fn is not None:
+                h_turn2 = self._turn2_fn(prompt, hidden, res, eff_cases)
+            else:
+                z_obs = synth_resp.get("z_obs")
+                z_spec = synth_resp.get("z_spec")
+                has_obs = z_obs is not None and len(z_obs) > 0
+                has_spec = z_spec is not None and len(z_spec) > 0
+                proj_fn = getattr(self.backend, "project_feedback_tokens", None)
+                refine_fn = getattr(self.backend, "refine_turn2_hidden", None)
+                has_fb = getattr(self.backend, "_fb_proj", None) is not None
+                if has_fb and callable(proj_fn) and callable(refine_fn) and has_obs and has_spec:
+                    total = float(res.get("cases_total") or len(eff_cases) or 0)
+                    pass_rate = float(res.get("cases_passed", 0)) / total if total > 0 else 0.0
+                    soft_tokens = proj_fn(z_obs, z_spec, pass_rate)
+                    h_turn2 = refine_fn(prompt, soft_tokens)
+            if h_turn2 is not None:
+                turn2_used = True
+                synth_resp = self._latent.synth(
+                    h_turn2,
+                    dtype="f16",
+                    adapter_weights=eff_adapter,
+                    param_types=param_types,
+                    result_type=result_type,
+                    typed_cases=eff_cases,
+                    locals=locals,
+                    memory_pages=memory_pages,
+                    effort=effort,
+                    budget_ms=budget_ms,
+                    decompile=decompile,
+                )
+                res = synth_resp.get("result") or {}
 
         manifold_ms = round((time.perf_counter() - t1) * 1000.0, 2)
 

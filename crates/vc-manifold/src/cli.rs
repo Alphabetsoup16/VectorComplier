@@ -3,7 +3,9 @@
 //! Zero business logic lives here — every command builds a JSON payload matching
 //! [`crate::schema::tool_catalog`] and calls the exact same engine used by MCP.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand, ValueEnum};
@@ -32,6 +34,27 @@ pub struct ManifoldCli {
     pub json: bool,
     #[command(subcommand)]
     pub command: ManifoldCommand,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum LaunchAgentArg {
+    Claude,
+    Codex,
+    Hermes,
+    Aider,
+    Openai,
+}
+
+impl LaunchAgentArg {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+            Self::Hermes => "hermes",
+            Self::Aider => "aider",
+            Self::Openai => "openai",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -417,6 +440,224 @@ pub enum ManifoldCommand {
     Mcp,
     /// Print the synchronized CLI/MCP tool catalog and JSON schemas.
     Tools,
+    /// Launch an external AI coding agent wired to a local `VectorCompiler` HTTP server (CLI-only).
+    Launch {
+        /// Agent CLI preset (`claude`, `codex`, `hermes`, `aider`, `openai`).
+        #[arg(value_enum)]
+        agent: LaunchAgentArg,
+        /// Existing `VectorCompiler` server URL (`http://127.0.0.1:8787`).
+        #[arg(long, conflicts_with = "model_dir")]
+        url: Option<String>,
+        /// Local 4-bit MLX Qwen model directory (delegates server lifecycle to Python SDK).
+        #[arg(long = "model-dir", conflicts_with = "url")]
+        model_dir: Option<PathBuf>,
+        /// Server bind host when serving or constructing the default URL.
+        #[arg(long, default_value = "127.0.0.1")]
+        host: String,
+        /// Server bind port when serving or constructing the default URL.
+        #[arg(long, default_value_t = 8787)]
+        port: u16,
+        /// Auto-fetch missing release model checkpoints when serving via `--model-dir`.
+        #[arg(long = "auto-download")]
+        auto_download: bool,
+        /// Print resolved environment exports and command without executing.
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+        /// Trailing arguments forwarded to the agent executable.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        agent_args: Vec<String>,
+    },
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct LaunchPlan {
+    agent: &'static str,
+    url: String,
+    env: BTreeMap<String, String>,
+    command: Vec<String>,
+}
+
+fn normalize_launch_url(url: &str) -> String {
+    let trimmed = url.trim().trim_end_matches('/');
+    trimmed
+        .strip_suffix("/v1")
+        .unwrap_or(trimmed)
+        .trim_end_matches('/')
+        .to_string()
+}
+
+fn shell_quote(val: &str) -> String {
+    if val
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b':' | b'.' | b'-' | b'_' | b'='))
+    {
+        return val.to_string();
+    }
+    format!("'{}'", val.replace('\'', "'\"'\"'"))
+}
+
+fn build_launch_plan(agent: LaunchAgentArg, base_url: &str, agent_args: &[String]) -> LaunchPlan {
+    const MODEL_ID: &str = "vectorcompiler/local-latent";
+    const API_KEY: &str = "vc-local";
+
+    let root = normalize_launch_url(base_url);
+    let openai_base = format!("{root}/v1");
+
+    let mut env = BTreeMap::new();
+    env.insert("VECTORCOMPILER_URL".to_string(), root.clone());
+    env.insert("VECTORCOMPILER_MODEL".to_string(), MODEL_ID.to_string());
+
+    let default_bin: Option<&str> = match agent {
+        LaunchAgentArg::Claude => {
+            env.insert("ANTHROPIC_BASE_URL".to_string(), root.clone());
+            env.insert("ANTHROPIC_API_KEY".to_string(), API_KEY.to_string());
+            env.insert("ANTHROPIC_AUTH_TOKEN".to_string(), API_KEY.to_string());
+            env.insert("ANTHROPIC_MODEL".to_string(), MODEL_ID.to_string());
+            Some("claude")
+        }
+        LaunchAgentArg::Codex => {
+            env.insert("OPENAI_BASE_URL".to_string(), openai_base);
+            env.insert("OPENAI_API_KEY".to_string(), API_KEY.to_string());
+            env.insert("OPENAI_MODEL".to_string(), MODEL_ID.to_string());
+            Some("codex")
+        }
+        LaunchAgentArg::Hermes => {
+            env.insert("OPENAI_BASE_URL".to_string(), openai_base);
+            env.insert("OPENAI_API_KEY".to_string(), API_KEY.to_string());
+            env.insert("OPENAI_MODEL".to_string(), MODEL_ID.to_string());
+            env.insert("HERMES_MODEL".to_string(), MODEL_ID.to_string());
+            Some("hermes")
+        }
+        LaunchAgentArg::Aider => {
+            env.insert("OPENAI_API_BASE".to_string(), openai_base.clone());
+            env.insert("OPENAI_BASE_URL".to_string(), openai_base);
+            env.insert("OPENAI_API_KEY".to_string(), API_KEY.to_string());
+            env.insert("OPENAI_MODEL".to_string(), MODEL_ID.to_string());
+            env.insert("AIDER_MODEL".to_string(), format!("openai/{MODEL_ID}"));
+            Some("aider")
+        }
+        LaunchAgentArg::Openai => {
+            env.insert("OPENAI_BASE_URL".to_string(), openai_base);
+            env.insert("OPENAI_API_KEY".to_string(), API_KEY.to_string());
+            env.insert("OPENAI_MODEL".to_string(), MODEL_ID.to_string());
+            None
+        }
+    };
+
+    let extra = if agent_args.first().map(String::as_str) == Some("--") {
+        &agent_args[1..]
+    } else {
+        agent_args
+    };
+    let mut command = Vec::with_capacity(extra.len() + 1);
+    if let Some(bin) = default_bin {
+        command.push(bin.to_string());
+    }
+    command.extend(extra.iter().cloned());
+
+    LaunchPlan {
+        agent: agent.as_str(),
+        url: root,
+        env,
+        command,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_launch_command(
+    agent: LaunchAgentArg,
+    url: Option<String>,
+    model_dir: Option<&Path>,
+    host: &str,
+    port: u16,
+    auto_download: bool,
+    dry_run: bool,
+    agent_args: &[String],
+    json_out: bool,
+) -> Result<()> {
+    let base_url = url.unwrap_or_else(|| format!("http://{host}:{port}"));
+    let plan = build_launch_plan(agent, &base_url, agent_args);
+
+    if dry_run {
+        if json_out {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&json!({
+                    "ok": true,
+                    "dry_run": true,
+                    "agent": plan.agent,
+                    "url": plan.url,
+                    "env": plan.env,
+                    "command": plan.command,
+                }))?
+            );
+        } else {
+            println!("# Agent preset: {} -> {}", plan.agent, plan.url);
+            for (k, v) in &plan.env {
+                println!("export {k}={}", shell_quote(v));
+            }
+            if plan.command.is_empty() {
+                println!(
+                    "# No command specified; pass a command after `--` (e.g. -- python my_agent.py)"
+                );
+            } else {
+                let rendered: Vec<String> = plan.command.iter().map(|a| shell_quote(a)).collect();
+                println!("{}", rendered.join(" "));
+            }
+        }
+        return Ok(());
+    }
+
+    if let Some(dir) = model_dir {
+        let python_bin =
+            std::env::var("VECTORCOMPILER_PYTHON").unwrap_or_else(|_| "python3".to_string());
+        let mut cmd = Command::new(&python_bin);
+        cmd.args([
+            "-m",
+            "vectorcompiler.launch",
+            agent.as_str(),
+            "--model-dir",
+            &path_str(dir),
+            "--host",
+            host,
+            "--port",
+            &port.to_string(),
+        ]);
+        if auto_download {
+            cmd.arg("--auto-download");
+        }
+        if !agent_args.is_empty() {
+            cmd.arg("--");
+            cmd.args(agent_args);
+        }
+        let status = cmd.status().map_err(|e| {
+            anyhow::anyhow!("failed to launch `{python_bin} -m vectorcompiler.launch`: {e}")
+        })?;
+        if !status.success() {
+            anyhow::bail!("vectorcompiler.launch exited with status {status}");
+        }
+        return Ok(());
+    }
+
+    let Some((prog, rest)) = plan.command.split_first() else {
+        anyhow::bail!(
+            "no command specified for `manifold launch {}`; pass a command after `--` or use `--dry-run`",
+            plan.agent
+        );
+    };
+    let status = Command::new(prog)
+        .args(rest)
+        .envs(&plan.env)
+        .status()
+        .map_err(|e| {
+            anyhow::anyhow!(
+                "failed to spawn agent `{prog}` ({e}); run with `--dry-run` to inspect exports"
+            )
+        })?;
+    if !status.success() {
+        anyhow::bail!("agent `{prog}` exited with status {status}");
+    }
+    Ok(())
 }
 
 fn path_str(p: &Path) -> String {
@@ -433,6 +674,28 @@ pub fn run_cli_with(cli: ManifoldCli) -> Result<()> {
         ManifoldCommand::Mcp => return run_mcp_stdio(cfg),
         ManifoldCommand::MaskServer => return run_mask_server_stdio(),
         ManifoldCommand::LatentServer => return run_latent_server_stdio(cfg),
+        ManifoldCommand::Launch {
+            agent,
+            url,
+            model_dir,
+            host,
+            port,
+            auto_download,
+            dry_run,
+            agent_args,
+        } => {
+            return run_launch_command(
+                agent,
+                url,
+                model_dir.as_deref(),
+                &host,
+                port,
+                auto_download,
+                dry_run,
+                &agent_args,
+                cli.json,
+            );
+        }
         ManifoldCommand::Tools => {
             let catalog = tool_catalog();
             if cli.json {
@@ -925,9 +1188,91 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
         ManifoldCommand::MaskServer
         | ManifoldCommand::LatentServer
         | ManifoldCommand::Mcp
-        | ManifoldCommand::Tools => {
+        | ManifoldCommand::Tools
+        | ManifoldCommand::Launch { .. } => {
             unreachable!()
         }
     };
     Ok(res)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn launch_plan_matches_anthropic_and_openai_conventions() {
+        let claude = build_launch_plan(
+            LaunchAgentArg::Claude,
+            "http://127.0.0.1:8787/v1/",
+            &["--".into(), "-p".into(), "sum two ints".into()],
+        );
+        assert_eq!(claude.url, "http://127.0.0.1:8787");
+        assert_eq!(
+            claude.env.get("ANTHROPIC_BASE_URL").map(String::as_str),
+            Some("http://127.0.0.1:8787")
+        );
+        assert_eq!(
+            claude.env.get("ANTHROPIC_MODEL").map(String::as_str),
+            Some("vectorcompiler/local-latent")
+        );
+        assert_eq!(claude.command, vec!["claude", "-p", "sum two ints"]);
+
+        let codex = build_launch_plan(LaunchAgentArg::Codex, "http://127.0.0.1:9999", &[]);
+        assert_eq!(
+            codex.env.get("OPENAI_BASE_URL").map(String::as_str),
+            Some("http://127.0.0.1:9999/v1")
+        );
+        assert_eq!(codex.command, vec!["codex"]);
+
+        let aider = build_launch_plan(LaunchAgentArg::Aider, "http://127.0.0.1:8787", &[]);
+        assert_eq!(
+            aider.env.get("AIDER_MODEL").map(String::as_str),
+            Some("openai/vectorcompiler/local-latent")
+        );
+        assert_eq!(
+            aider.env.get("OPENAI_API_BASE").map(String::as_str),
+            Some("http://127.0.0.1:8787/v1")
+        );
+
+        let openai = build_launch_plan(
+            LaunchAgentArg::Openai,
+            "http://127.0.0.1:8787",
+            &["python3".into(), "bot.py".into()],
+        );
+        assert_eq!(openai.command, vec!["python3", "bot.py"]);
+    }
+
+    #[test]
+    fn launch_cli_parses_dry_run_without_altering_mcp_catalog() {
+        let cli = ManifoldCli::try_parse_from([
+            "manifold",
+            "--json",
+            "launch",
+            "claude",
+            "--url",
+            "http://127.0.0.1:8787",
+            "--dry-run",
+            "--",
+            "-p",
+            "test",
+        ])
+        .expect("parse manifold launch");
+        match cli.command {
+            ManifoldCommand::Launch {
+                agent,
+                url,
+                dry_run,
+                agent_args,
+                ..
+            } => {
+                assert_eq!(agent, LaunchAgentArg::Claude);
+                assert_eq!(url.as_deref(), Some("http://127.0.0.1:8787"));
+                assert!(dry_run);
+                assert_eq!(agent_args, vec!["-p", "test"]);
+            }
+            _ => panic!("expected Launch variant"),
+        }
+        assert_eq!(tool_catalog().len(), 7);
+    }
 }
