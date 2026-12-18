@@ -88,8 +88,30 @@ curl -s http://127.0.0.1:8787/v1/chat/completions \
   }'
 ```
 
+- **`--warmup` / `--no-warmup`:** `python3 -m vectorcompiler.server` (and `LocalLatentRuntime.warmup()`) pre-warms Metal shaders and pings `manifold latent-server` before serving requests (pass `--no-warmup` to skip startup warmup).
+- **`H_10` Prefix Reuse:** `MlxQwenResidualBackend.extract_mid_pair()` / `cached_h_start(prompt)` retains the intermediate `H_{layer_start}` sequence alongside `H_{layer_end}` so Turn-2 LoRA refinement avoids re-running layers `0..layer_start-1`.
+
 ---
 
-## 3. Custom Backends (`ResidualExtractor`)
+## 3. Apple Silicon MLX + Rust Performance Profile
+
+Measured on Apple Silicon GPU (`mlx 0.32.5`, `Device(gpu, 0)`) against `Qwen2.5-1.5B-4bit` geometry + `direct_latent_decoder_v1` ([`mlx_optimizations_v610_results.json`](../benchmarks/results/mlx_optimizations_v610_results.json)):
+
+| Stage | Before | After | Gain / Parity |
+|---|---|---|---|
+| **Half-Model Selective Load + Row Embed** | `26.80 ms` · `1,276.3 MB` | **`13.66 ms` · `478.2 MB`** | **`1.96x` load · `798.1 MB` saved (`62.5%`)**, `0.0` embed diff |
+| **14-Layer Forward (`mx.compile(shapeless=True)` + `"causal"` SDPA)** | `3.30–4.85 ms` eager | **`2.59–3.39 ms`** | Up to **`1.43x`** faster (`T=32`), **`0.0`** f16 diff |
+| **Rust Direct Decoder (`LatentSession` warm median)** | `33.90 ms` (`env`) / `+13 ms` reload | **`25.14 ms`** (`adapter_weights` & `env`) | Single-pass `encode_sequence` + per-path cache (`7.3e-6` MLX SDPA parity) |
+| **Warm End-to-End Local Compile (MLX + Rust `fast`)** | ~`38+ ms` (+ first-call cold load) | **~`28.3 ms` (`< 30 ms`)** | Zero-copy `np.array(..., copy=False)` + `memoryview` IPC, `0` code tokens |
+
+Key runtime optimizations in [`mlx_runtime.py`](../sdk/python/vectorcompiler/mlx_runtime.py), [`latent.py`](../sdk/python/vectorcompiler/latent.py), and [`crates/vc-manifold`](../crates/vc-manifold/src/ops/synth/latent.rs):
+- **Half-Model `load_safetensors_selective`:** Filters weights via native C++ `mx.load` mmap to load only `embed_tokens` + `layers.0..layer_end-1` (supporting both single-file and sharded `.safetensors.index.json` checkpoints).
+- **Row-Only Quantized Embedding Lookup:** Dequantizes only the `T` prompt token rows (`~100 KB`) rather than the entire `151,936 × d_model` vocabulary matrix.
+- **Compiled Shapeless FlashAttention:** Wraps all `layer_end` blocks in `mx.compile(..., shapeless=True)` with `mx.unflatten` / `mx.flatten` and `mx.fast.scaled_dot_product_attention(..., mask="causal")`.
+- **Single-Pass `DirectLatentWasmDecoder` & Path Cache:** Encodes `H_14` cross-attention K/V memory once per request (`encode_memory_prefix` / `encode_sequence`) and caches explicit `adapter_weights` paths on `ManifoldEngine`.
+
+---
+
+## 4. Custom Backends (`ResidualExtractor`)
 
 `LocalLatentRuntime` accepts any object implementing `extract_hidden_states(prompt: str) -> array[T, d_in]` (`Protocol` [`ResidualExtractor`](../sdk/python/vectorcompiler/mlx_runtime.py)). Plugging in custom `llama.cpp`, `vLLM`, `SGLang`, or frontier-model serving hooks requires no changes to the Rust `manifold` binary or `latent_bin_v1` wire protocol.

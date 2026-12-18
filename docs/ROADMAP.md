@@ -88,10 +88,11 @@ flowchart LR
 
 ---
 
-## Phase 7 (Next) — Frontier Lab & Serving-Engine Integration Path
+## Phase 7 (Next) — Publish Roadmap & Frontier Serving Path ([Issue #8](https://github.com/Alphabetsoup16/VectorComplier/issues/8))
 
-To scale from local Apple Silicon workstations into high-throughput production inference stacks (`vLLM`, `SGLang`, `llama.cpp`, and proprietary lab runtimes):
+To move from our verified `v6.0.0` technical proof-of-concept (+ MLX/`manifold` **`< 30 ms`** warm runtime optimization pass, [`mlx_optimizations_v610_results.json`](../benchmarks/results/mlx_optimizations_v610_results.json)) to a full top-tier research publication and production serving stacks (`vLLM`, `SGLang`, `llama.cpp`):
 
-1. **Zero-Copy Serving Hooks (`ResidualExtractor` -> C-ABI / SHM / gRPC Tensor Plane):** Add shared-memory / CUDA IPC hidden-state tapping hooks for `vLLM` / `SGLang` / `llama.cpp` server worker pools so frontier coding models can invoke `manifold` inline inside a `<latent_exec>` step without detokenizing.
-2. **Multi-Block / Multi-Function Component Synthesis:** Extend `DirectLatentWasmDecoder` context & max sequence budget (`48 -> 128+` tokens) with hierarchical local-helper sketching so larger data-processing pipelines compile directly to single `.component.wasm` DAGs.
-3. **Lab Dataset & RL Verifiable Rewards (Z3 + Wasmtime Oracle):** Expose `vectorc serve-oracle` + `CompiledComponent` as a zero-overhead verifiable reward environment for frontier RL post-training directly in Wasm IR space.
+1. **Controlled Fine-Tuned & Constrained-Grammar Text Baseline (Issue #8, P0):** LoRA fine-tune `Qwen2.5-Coder-1.5B` on the exact `11,899`-prompt training corpus to emit Python and grammar-constrained Wasm/WAT text (`llguidance`/Outlines), measuring Turn-1/Turn-2 accuracy, latency, token count, and validity head-to-head against direct latent compilation.
+2. **Model Scale & Cross-Family Generalization:** Scale direct latent compilation across `Qwen2.5-Coder` `1.5B -> 7B -> 14B` plus a second model family (`Llama-3` / `Gemma-3`), with extraction-depth, soft-token, and KL ablations.
+3. **External Benchmark Scale (150–500 Tasks) & Multi-Loop Program Complexity:** Evaluate multi-seed confidence intervals on an external MBPP/HumanEval/LiveCodeBench Wasm subset, and expand `DirectLatentWasmDecoder` (`max_seq_len`: `48 -> 128–256` tokens) for dynamic loops, string/byte parsing, sorting/DP, and multi-function DAGs (`SliceBench_v1` `25% -> 80%+`, `CompositionalBench_v1` `45% -> 80%+`).
+4. **Zero-Copy Serving Hooks & RL Verifiable Rewards:** Add shared-memory / CUDA IPC hidden-state tapping hooks for `vLLM` / `SGLang` / `llama.cpp` server worker pools and expose `vectorc serve-oracle` + `CompiledComponent` as a zero-overhead verifiable reward environment for frontier RL post-training directly in Wasm IR space.

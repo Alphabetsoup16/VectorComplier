@@ -63,10 +63,22 @@ Given an I/O spec `cases` at inference time:
 - **Differentiable Execution Surrogate $E_\phi(z, x)$ + Hybrid Search (`mlx/hybrid_search.py`):** Predicts signed-log scalar outputs and 10 bit/sign logits directly from $(z, \text{args})$. Running 20–24 LPN-style Adam gradient steps on $z$ before SMC + CEM cuts mean oracle evaluations by **41%** (`81.4 → 47.8` evals on 150 unseen tasks, solving `94/150` before CEM even starts).
 - **Latent Search & Closed-Loop Execution:** [`crates/vc-manifold/src/ops/synth.rs`](../crates/vc-manifold/src/ops/synth.rs) combines neural SMC + Norm-Layer WSS draws, `intact_jump_v1` trajectory jumps, residual closed-loop feedback from failing Wasmtime traces, and SMT counterexample-guided synthesis.
 
-## 5. Verifying Parity & Benchmarks (`eval_typed_v1.py`, `eval_latent_feedback.py`, `train_latent_channel.py`)
+## 5. MLX 0.32+ Training & Optimization Stack
+
+All active trainers (`train_direct_decoder.py`, `train_direct_v3_and_in_llm_feedback.py`, `train_latent_channel.py`, `train_in_latent_feedback.py`, `train_contextual_adapter.py`) use Apple Silicon Metal optimizations benchmarked in [`mlx/bench_mlx_optimizations.py`](../mlx/bench_mlx_optimizations.py) ([`mlx_optimizations_v610_results.json`](../benchmarks/results/mlx_optimizations_v610_results.json)):
+
+- **Packed `.safetensors` Sequence Caches (`save_packed_sequence_cache` / `load_packed_sequence_cache`):** Replaces 24,000-key `.npz` zip archives with contiguous offset-indexed `.safetensors` loaded via zero-copy `np.array(..., copy=False)` views (**`22.33x` faster loads**: `140.86 ms -> 6.31 ms` across 2,000 sequences, **`1.84x` faster saves**, `0.0` diff).
+- **Fused SDPA (`mx.fast.scaled_dot_product_attention`):** Used natively across `DirectLatentWasmDecoderMLX` (`mask="causal"`, `7.3e-6` fixture parity), `LatentResamplerMLX`, and GQA `QwenMidLoraBlocks` (eliminating `mx.repeat` copies).
+- **Vectorized Compiled Stage B + `mx.async_eval`:** Replaces Python list slicing inside `loss_fn` with `_inject_h8_batch_vec`, compiles the joint `fb_proj` + `QwenMidLoraBlocks` + frozen `DirectLatentWasmDecoderMLX` step (`1.29x` faster: `72.20 ms -> 55.92 ms/step` at `B=32, d=1536`, `5.2e-5` loss diff), and overlaps CPU batch packing with Metal GPU execution via `mx.async_eval`.
+- **GPU Validation Counts & Selective Extraction:** Evaluates teacher-forced token/sig accuracy directly on GPU with 3 scalar transfers per batch, and adds optional `max_layer` partial loading + `ensure_full_weights()` on `Qwen25CoderExtractor`.
+
+---
+
+## 6. Verifying Parity & Benchmarks (`eval_typed_v1.py`, `eval_latent_feedback.py`, `train_latent_channel.py`, `bench_mlx_optimizations.py`)
 
 ```bash
 mlx/.venv/bin/python mlx/eval_typed_v1.py --suite benchmarks/typed_bench_v2/suite.json --raw-dir mlx/data/typed_eval_raw_v3
 mlx/.venv/bin/python mlx/train_latent_channel.py --binary target/release/manifold
 mlx/.venv/bin/python mlx/eval_latent_feedback.py --binary target/release/manifold
+mlx/.venv/bin/python mlx/bench_mlx_optimizations.py --binary target/release/manifold
 ```
