@@ -115,8 +115,8 @@ Measured on Apple Silicon GPU (`mlx 0.32.5`, `Device(gpu, 0)`) against `Qwen2.5-
 | **1.5B Half-Model Load + Row Embed** | `26.80 ms` · `1,276.3 MB` | **`13.66 ms` · `478.2 MB`** | **`1.96x` load · `798.1 MB` saved (`62.5%`)**, `0.0` embed diff |
 | **1.5B 14-Layer Forward (`mx.compile` + `"causal"` SDPA)** | `3.30–4.85 ms` eager | **`2.59–3.39 ms`** | Up to **`1.43x`** faster (`T=32`), **`0.0`** f16 diff |
 | **7B Selective Half-Model (`367` tensors, `layers 0..13`)** | `4,089.84 MB` active (`173.12 ms` Python gen) | **`2,044.45 MB` active · `11.83–15.22 ms`** | **`50.0%` RAM saved · `11–14.6x` faster extraction** (incl. live Mid-LoRA) |
-| **Rust Direct Decoder (`LatentSession` warm median)** | `33.90 ms` (`env`) / `+13 ms` reload | **`25.14 ms`** (`1.5B`) · **`27.98 ms`** (`7B`, `105`-tok) | Single-pass `encode_sequence` + per-path cache (`0` code tokens) |
-| **Warm End-to-End Local Compile (MLX + Rust `fast`)** | ~`38+ ms` (`1.5B`) / `146.21 ms` LoRA-Wasm | **`22.79 ms` (`1.5B`) · `~32.9–43 ms` (`7B`)** | **`6.4x` faster median** (`9.8x` p95) vs Grammar-Constrained `LoRA-Wasm` |
+| **Rust Direct Decoder (`LatentSession` warm median)** | `44.68 ms` fast / `308.67 ms` thorough (`7B` pre-GEMM) | **`23.14 ms` (`1.93x`) fast · `121.14 ms` (`2.55x`) thorough** (`7B`) | `8/4/2/1` tiled `Linear::forward_batch_into` + 4-row unrolled MatVec + cached `encode_sequence` (`20.72 ms` solo parity) |
+| **Warm End-to-End Local Compile (MLX + Rust `fast`)** | ~`38+ ms` (`1.5B`) / `146.21 ms` LoRA-Wasm | **`22.79 ms` (`1.5B`) · `~35–38 ms` (`7B`)** | **`6.4x` faster median** (`9.8x` p95) vs Grammar-Constrained `LoRA-Wasm` |
 
 Key runtime optimizations in [`mlx_runtime.py`](../sdk/python/vectorcompiler/mlx_runtime.py), [`latent.py`](../sdk/python/vectorcompiler/latent.py), and [`crates/vc-manifold`](../crates/vc-manifold/src/ops/synth/latent.rs):
 - **Half-Model `load_safetensors_selective`:** Filters weights via native C++ `mx.load` mmap to load only `embed_tokens` + `layers.0..layer_end-1` (supporting both single-file and sharded `.safetensors.index.json` checkpoints).
