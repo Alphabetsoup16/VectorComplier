@@ -751,6 +751,10 @@ impl ManifoldEngine {
             .unwrap_or(0.65)
             .clamp(0.05, 2.0) as f32;
         let seed = args.get("seed").and_then(Value::as_u64).unwrap_or(0);
+        let include_masks = args
+            .get("include_masks")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
 
         let encoded_mem = direct_dec.encode_sequence(&seq_vecs).map_err(|e| {
             OpError::new(
@@ -761,7 +765,7 @@ impl ManifoldEngine {
         let cfg =
             build_resolved_direct_cfg(&spec, encoded_mem.sig_id(), direct_dec.config().max_seq_len);
         let (cands, _) = direct_dec
-            .decode_candidates_from_encoded(
+            .decode_candidates_with_masks_from_encoded(
                 &encoded_mem,
                 Some(cfg.sig_id),
                 cfg.typed_cfg,
@@ -769,6 +773,7 @@ impl ManifoldEngine {
                 n_particles,
                 temperature,
                 seed,
+                include_masks,
             )
             .map_err(|e| {
                 OpError::new(
@@ -778,7 +783,7 @@ impl ManifoldEngine {
             })?;
 
         let mut out_cands = Vec::with_capacity(cands.len());
-        for (toks, mut cand_m, avg_logp) in cands {
+        for (toks, mut cand_m, avg_logp, masks_u32) in cands {
             if !spec.helpers.is_empty() {
                 cand_m.helpers.clone_from(&spec.helpers);
             }
@@ -786,11 +791,20 @@ impl ManifoldEngine {
                 cand_m.imports.clone_from(&spec.imports);
             }
             let module_val = serde_json::to_value(&cand_m).map_err(ir_err)?;
-            out_cands.push(json!({
+            let mut item = json!({
                 "tokens": toks,
                 "avg_logp": avg_logp,
                 "module": module_val,
-            }));
+            });
+            if include_masks {
+                if let Some(obj) = item.as_object_mut() {
+                    obj.insert(
+                        "masks_u32".into(),
+                        serde_json::to_value(&masks_u32).map_err(ir_err)?,
+                    );
+                }
+            }
+            out_cands.push(item);
         }
         Ok(json!({
             "sig_id": cfg.sig_id,

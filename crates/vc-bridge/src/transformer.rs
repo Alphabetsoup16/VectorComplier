@@ -138,33 +138,164 @@ impl Linear {
         out
     }
 
+    #[inline]
+    fn dot_row_4acc(row: &[f32], bias: f32, x: &[f32]) -> f32 {
+        let mut s0 = 0.0f32;
+        let mut s1 = 0.0f32;
+        let mut s2 = 0.0f32;
+        let mut s3 = 0.0f32;
+        let (r_chunks, r_rem) = row.as_chunks::<4>();
+        let (x_chunks, x_rem) = x.as_chunks::<4>();
+        for (rc, xc) in r_chunks.iter().zip(x_chunks.iter()) {
+            s0 += rc[0] * xc[0];
+            s1 += rc[1] * xc[1];
+            s2 += rc[2] * xc[2];
+            s3 += rc[3] * xc[3];
+        }
+        let mut acc = bias + (s0 + s1) + (s2 + s3);
+        for (&w, &xi) in r_rem.iter().zip(x_rem.iter()) {
+            acc += w * xi;
+        }
+        acc
+    }
+
     pub(crate) fn forward_into(&self, x: &[f32], out: &mut [f32]) {
         debug_assert_eq!(x.len(), self.in_features);
         debug_assert_eq!(out.len(), self.out_features);
-        for ((row, &b), dst) in self
-            .weight
-            .chunks_exact(self.in_features)
-            .zip(self.bias.iter())
-            .zip(out.iter_mut())
+        let in_f = self.in_features;
+        let row_blocks = self.out_features / 4;
+        for rb in 0..row_blocks {
+            let base = rb * 4;
+            let r0 = &self.weight[base * in_f..(base + 1) * in_f];
+            let r1 = &self.weight[(base + 1) * in_f..(base + 2) * in_f];
+            let r2 = &self.weight[(base + 2) * in_f..(base + 3) * in_f];
+            let r3 = &self.weight[(base + 3) * in_f..(base + 4) * in_f];
+            let mut s0 = [0.0f32; 4];
+            let mut s1 = [0.0f32; 4];
+            let (xc, xr) = x.as_chunks::<4>();
+            let (r0c, r0r) = r0.as_chunks::<4>();
+            let (r1c, r1r) = r1.as_chunks::<4>();
+            let (r2c, r2r) = r2.as_chunks::<4>();
+            let (r3c, r3r) = r3.as_chunks::<4>();
+            for (i, xv) in xc.iter().enumerate() {
+                let c0 = r0c[i];
+                let c1 = r1c[i];
+                let c2 = r2c[i];
+                let c3 = r3c[i];
+                s0[0] += c0[0] * xv[0] + c0[1] * xv[1];
+                s1[0] += c0[2] * xv[2] + c0[3] * xv[3];
+                s0[1] += c1[0] * xv[0] + c1[1] * xv[1];
+                s1[1] += c1[2] * xv[2] + c1[3] * xv[3];
+                s0[2] += c2[0] * xv[0] + c2[1] * xv[1];
+                s1[2] += c2[2] * xv[2] + c2[3] * xv[3];
+                s0[3] += c3[0] * xv[0] + c3[1] * xv[1];
+                s1[3] += c3[2] * xv[2] + c3[3] * xv[3];
+            }
+            for o in 0..4 {
+                let mut acc = self.bias[base + o] + s0[o] + s1[o];
+                let rr = [r0r, r1r, r2r, r3r][o];
+                for (&w, &xi) in rr.iter().zip(xr.iter()) {
+                    acc += w * xi;
+                }
+                out[base + o] = acc;
+            }
+        }
+        let tail_start = row_blocks * 4;
+        for (o, (row, &b)) in self.weight[tail_start * in_f..]
+            .chunks_exact(in_f)
+            .zip(self.bias[tail_start..].iter())
+            .enumerate()
         {
-            // 4-way independent accumulators encourage LLVM SIMD auto-vectorization.
-            let mut s0 = 0.0f32;
-            let mut s1 = 0.0f32;
-            let mut s2 = 0.0f32;
-            let mut s3 = 0.0f32;
-            let (r_chunks, r_rem) = row.as_chunks::<4>();
-            let (x_chunks, x_rem) = x.as_chunks::<4>();
-            for (rc, xc) in r_chunks.iter().zip(x_chunks.iter()) {
-                s0 += rc[0] * xc[0];
-                s1 += rc[1] * xc[1];
-                s2 += rc[2] * xc[2];
-                s3 += rc[3] * xc[3];
+            out[tail_start + o] = Self::dot_row_4acc(row, b, x);
+        }
+    }
+
+    #[inline]
+    fn accumulate_tile<const K: usize>(&self, xs_tile: &[f32], outs_tile: &mut [f32]) {
+        let in_f = self.in_features;
+        let out_f = self.out_features;
+        debug_assert_eq!(xs_tile.len(), K * in_f);
+        debug_assert_eq!(outs_tile.len(), K * out_f);
+        let x_rows: [&[f32]; K] = std::array::from_fn(|k| &xs_tile[k * in_f..(k + 1) * in_f]);
+        let (xc, xr): ([&[[f32; 4]]; K], [&[f32]; K]) = {
+            let mut cs: [&[[f32; 4]]; K] = [&[]; K];
+            let mut rs: [&[f32]; K] = [&[]; K];
+            for k in 0..K {
+                let (c, r) = x_rows[k].as_chunks::<4>();
+                cs[k] = c;
+                rs[k] = r;
             }
-            let mut acc = b + (s0 + s1) + (s2 + s3);
-            for (&w, &xi) in r_rem.iter().zip(x_rem.iter()) {
-                acc += w * xi;
+            (cs, rs)
+        };
+
+        for (o, (row, &b)) in self
+            .weight
+            .chunks_exact(in_f)
+            .zip(self.bias.iter())
+            .enumerate()
+        {
+            let mut s0 = [0.0f32; K];
+            let mut s1 = [0.0f32; K];
+            let (rc, rr) = row.as_chunks::<4>();
+            for (i, &w4) in rc.iter().enumerate() {
+                for k in 0..K {
+                    let xv = xc[k][i];
+                    s0[k] += w4[0] * xv[0] + w4[1] * xv[1];
+                    s1[k] += w4[2] * xv[2] + w4[3] * xv[3];
+                }
             }
-            *dst = acc;
+            for k in 0..K {
+                let mut acc = b + s0[k] + s1[k];
+                for (&w, &xi) in rr.iter().zip(xr[k].iter()) {
+                    acc += w * xi;
+                }
+                outs_tile[k * out_f + o] = acc;
+            }
+        }
+    }
+
+    /// Multiply `[batch, in_features]` rows against weights into `[batch, out_features]`,
+    /// tiling across `batch` in chunks of 8/4/2/1 to reuse each weight row across L1 registers.
+    pub(crate) fn forward_batch_into(&self, xs: &[f32], batch: usize, outs: &mut [f32]) {
+        if batch == 0 {
+            return;
+        }
+        if batch == 1 {
+            self.forward_into(&xs[..self.in_features], &mut outs[..self.out_features]);
+            return;
+        }
+        let in_f = self.in_features;
+        let out_f = self.out_features;
+        debug_assert_eq!(xs.len(), batch * in_f);
+        debug_assert_eq!(outs.len(), batch * out_f);
+
+        let mut b = 0usize;
+        while b + 8 <= batch {
+            self.accumulate_tile::<8>(
+                &xs[b * in_f..(b + 8) * in_f],
+                &mut outs[b * out_f..(b + 8) * out_f],
+            );
+            b += 8;
+        }
+        while b + 4 <= batch {
+            self.accumulate_tile::<4>(
+                &xs[b * in_f..(b + 4) * in_f],
+                &mut outs[b * out_f..(b + 4) * out_f],
+            );
+            b += 4;
+        }
+        while b + 2 <= batch {
+            self.accumulate_tile::<2>(
+                &xs[b * in_f..(b + 2) * in_f],
+                &mut outs[b * out_f..(b + 2) * out_f],
+            );
+            b += 2;
+        }
+        if b < batch {
+            self.forward_into(
+                &xs[b * in_f..(b + 1) * in_f],
+                &mut outs[b * out_f..(b + 1) * out_f],
+            );
         }
     }
 }

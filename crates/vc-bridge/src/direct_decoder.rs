@@ -21,6 +21,7 @@ use crate::typed_decoder::{
 pub const DIRECT_DECODER_ARCH: &str = "direct_latent_decoder_v1";
 
 pub type DirectDecodedCandidate = (Vec<usize>, Module, f32);
+pub type DirectMaskedCandidate = (Vec<usize>, Module, f32, Vec<[u32; 4]>);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DirectDecoderConfig {
@@ -169,19 +170,15 @@ pub struct DirectLatentWasmDecoder {
 
 fn dot_f32(a: &[f32], b: &[f32]) -> f32 {
     debug_assert_eq!(a.len(), b.len());
-    let mut s0 = 0.0f32;
-    let mut s1 = 0.0f32;
-    let mut s2 = 0.0f32;
-    let mut s3 = 0.0f32;
-    let (ac, ar) = a.as_chunks::<4>();
-    let (bc, br) = b.as_chunks::<4>();
+    let mut s = [0.0f32; 8];
+    let (ac, ar) = a.as_chunks::<8>();
+    let (bc, br) = b.as_chunks::<8>();
     for (x, y) in ac.iter().zip(bc.iter()) {
-        s0 += x[0] * y[0];
-        s1 += x[1] * y[1];
-        s2 += x[2] * y[2];
-        s3 += x[3] * y[3];
+        for i in 0..8 {
+            s[i] += x[i] * y[i];
+        }
     }
-    let mut acc = (s0 + s1) + (s2 + s3);
+    let mut acc = ((s[0] + s[1]) + (s[2] + s[3])) + ((s[4] + s[5]) + (s[6] + s[7]));
     for (&x, &y) in ar.iter().zip(br.iter()) {
         acc += x * y;
     }
@@ -226,7 +223,15 @@ fn mha_single_query(
         for (t, &w_raw) in scores.iter().enumerate() {
             let w = w_raw * inv;
             let vt = &v_flat[t * d_model + off..t * d_model + off + head_dim];
-            for (d, &vv) in dst_h.iter_mut().zip(vt.iter()) {
+            let (dc, dr) = dst_h.as_chunks_mut::<4>();
+            let (vc, vr) = vt.as_chunks::<4>();
+            for (d4, &v4) in dc.iter_mut().zip(vc.iter()) {
+                d4[0] += w * v4[0];
+                d4[1] += w * v4[1];
+                d4[2] += w * v4[2];
+                d4[3] += w * v4[3];
+            }
+            for (d, &vv) in dr.iter_mut().zip(vr.iter()) {
                 *d += w * vv;
             }
         }
@@ -286,32 +291,38 @@ impl DirectLatentWasmDecoder {
         let start = hidden_states.len().saturating_sub(self.cfg.max_enc_len);
         let slice = &hidden_states[start..];
         let t_len = slice.len();
+        let d_in = self.cfg.d_in;
         let d = self.cfg.d_model;
 
-        let mut kv_mem = vec![0.0f32; t_len * d];
-        let mut mean_kv = vec![0.0f32; d];
-        let mut tmp_in = vec![0.0f32; self.cfg.d_in];
-        let mut tmp_d = vec![0.0f32; d];
-
+        let mut tmp_in_all = vec![0.0f32; t_len * d_in];
         for (t, row) in slice.iter().enumerate() {
             ensure!(
-                row.len() == self.cfg.d_in,
-                "hidden_states[{t}] width {} != d_in ({})",
+                row.len() == d_in,
+                "hidden_states[{t}] width {} != d_in ({d_in})",
                 row.len(),
-                self.cfg.d_in
             );
             ensure!(
                 row.iter().all(|v| v.is_finite()),
                 "hidden_states[{t}] contains non-finite values"
             );
-            self.ln_in.forward_into(row, &mut tmp_in);
-            self.in_proj.forward_into(&tmp_in, &mut tmp_d);
+            self.ln_in
+                .forward_into(row, &mut tmp_in_all[t * d_in..(t + 1) * d_in]);
+        }
+
+        let mut tmp_d_all = vec![0.0f32; t_len * d];
+        self.in_proj
+            .forward_batch_into(&tmp_in_all, t_len, &mut tmp_d_all);
+
+        let mut kv_mem = vec![0.0f32; t_len * d];
+        let mut mean_kv = vec![0.0f32; d];
+        for t in 0..t_len {
+            let td = &mut tmp_d_all[t * d..(t + 1) * d];
             let pos = &self.enc_pos_emb[t * d..(t + 1) * d];
-            for (dst, &p) in tmp_d.iter_mut().zip(pos.iter()) {
+            for (dst, &p) in td.iter_mut().zip(pos.iter()) {
                 *dst += p;
             }
             let out_row = &mut kv_mem[t * d..(t + 1) * d];
-            self.kv_ln.forward_into(&tmp_d, out_row);
+            self.kv_ln.forward_into(td, out_row);
             for (m, &v) in mean_kv.iter_mut().zip(out_row.iter()) {
                 *m += v;
             }
@@ -337,15 +348,16 @@ impl DirectLatentWasmDecoder {
         let (best_sig, t_len, kv_mem) = self.encode_memory_prefix(hidden_states)?;
         let d = self.cfg.d_model;
         let mut kv_per_block = Vec::with_capacity(self.cfg.n_layers);
-        let mut kv_2d = vec![0.0f32; 2 * d];
+        let mut kv_2d_all = vec![0.0f32; t_len * 2 * d];
         for blk in &self.blocks {
+            blk.cross_kv
+                .forward_batch_into(&kv_mem, t_len, &mut kv_2d_all);
             let mut ks = vec![0.0f32; t_len * d];
             let mut vs = vec![0.0f32; t_len * d];
             for t in 0..t_len {
-                let row = &kv_mem[t * d..(t + 1) * d];
-                blk.cross_kv.forward_into(row, &mut kv_2d);
-                ks[t * d..(t + 1) * d].copy_from_slice(&kv_2d[..d]);
-                vs[t * d..(t + 1) * d].copy_from_slice(&kv_2d[d..]);
+                let row = &kv_2d_all[t * 2 * d..(t + 1) * 2 * d];
+                ks[t * d..(t + 1) * d].copy_from_slice(&row[..d]);
+                vs[t * d..(t + 1) * d].copy_from_slice(&row[d..]);
             }
             kv_per_block.push((ks, vs));
         }
@@ -506,8 +518,176 @@ impl DirectLatentWasmDecoder {
         (logits[chosen_canon] - max_v) - sum_e.max(1e-12).ln()
     }
 
+    fn pack_valid_mask_u32(
+        vocab_size: usize,
+        local_by_canon: &[Option<usize>; TYPED_VOCAB_SIZE],
+        local_mask: &[bool],
+    ) -> [u32; 4] {
+        let mut words = [0u32; 4];
+        for (cid, loc_opt) in local_by_canon.iter().enumerate().take(vocab_size.min(128)) {
+            if let Some(lid) = *loc_opt {
+                if local_mask.get(lid).copied().unwrap_or(false) {
+                    words[cid / 32] |= 1u32 << (cid % 32);
+                }
+            }
+        }
+        words
+    }
+
+    fn select_masked_token(
+        logits: &[f32],
+        vocab_size: usize,
+        local_by_canon: &[Option<usize>; TYPED_VOCAB_SIZE],
+        local_mask: &[bool],
+        token_temp: f32,
+        mut rng: Option<&mut SplitMix64>,
+    ) -> Option<(usize, usize)> {
+        let mut best: Option<(usize, usize, f32)> = None;
+        for (canon_id, local_opt) in local_by_canon.iter().enumerate().take(vocab_size) {
+            let Some(local_id) = *local_opt else {
+                continue;
+            };
+            if !local_mask.get(local_id).copied().unwrap_or(false) {
+                continue;
+            }
+            let score = if token_temp > 0.0 {
+                if let Some(r) = rng.as_deref_mut() {
+                    let u = r.next_unit_f32().clamp(1e-6, 1.0 - 1e-6);
+                    let gumbel = -(-u.ln()).ln();
+                    logits[canon_id] + token_temp * gumbel
+                } else {
+                    logits[canon_id]
+                }
+            } else {
+                logits[canon_id]
+            };
+            if best.is_none_or(|(_, _, bs)| score > bs) {
+                best = Some((canon_id, local_id, score));
+            }
+        }
+        best.map(|(cid, lid, _)| (cid, lid))
+    }
+
     #[allow(clippy::too_many_arguments)]
-    fn decode_single(
+    fn step_batch_and_logits(
+        &self,
+        enc: &EncodedMemory,
+        x_batch: &mut [f32],
+        active_idxs: &[usize],
+        kv_caches: &mut [FlatKvCache],
+        scratch: &mut DirectBatchScratch,
+    ) {
+        let m = active_idxs.len();
+        let d = self.cfg.d_model;
+        let n_heads = self.cfg.n_heads;
+        let d_ff = self.cfg.d_ff;
+
+        for (li, blk) in self.blocks.iter().enumerate() {
+            for b in 0..m {
+                blk.ln1.forward_into(
+                    &x_batch[b * d..(b + 1) * d],
+                    &mut scratch.h1[b * d..(b + 1) * d],
+                );
+            }
+            blk.self_qkv
+                .forward_batch_into(&scratch.h1[..m * d], m, &mut scratch.qkv[..m * 3 * d]);
+            for (b, &pidx) in active_idxs.iter().enumerate() {
+                let qkv_b = &scratch.qkv[b * 3 * d..(b + 1) * 3 * d];
+                let q = &qkv_b[..d];
+                let k = &qkv_b[d..2 * d];
+                let v = &qkv_b[2 * d..3 * d];
+                let cache = &mut kv_caches[pidx];
+                let cur_len = cache.push_and_slices(li, k, v);
+                mha_single_query(
+                    q,
+                    cache.layer_k(li, cur_len),
+                    cache.layer_v(li, cur_len),
+                    cur_len,
+                    d,
+                    n_heads,
+                    &mut scratch.scores,
+                    &mut scratch.attn_out[b * d..(b + 1) * d],
+                );
+            }
+            blk.self_out.forward_batch_into(
+                &scratch.attn_out[..m * d],
+                m,
+                &mut scratch.proj[..m * d],
+            );
+            for (dst, &p) in x_batch[..m * d]
+                .iter_mut()
+                .zip(scratch.proj[..m * d].iter())
+            {
+                *dst += p;
+            }
+
+            for b in 0..m {
+                blk.ln_cross.forward_into(
+                    &x_batch[b * d..(b + 1) * d],
+                    &mut scratch.h1[b * d..(b + 1) * d],
+                );
+            }
+            blk.cross_q
+                .forward_batch_into(&scratch.h1[..m * d], m, &mut scratch.cq[..m * d]);
+            let (ref kc, ref vc) = enc.kv_per_block[li];
+            for b in 0..m {
+                mha_single_query(
+                    &scratch.cq[b * d..(b + 1) * d],
+                    kc,
+                    vc,
+                    enc.t_len,
+                    d,
+                    n_heads,
+                    &mut scratch.scores,
+                    &mut scratch.attn_out[b * d..(b + 1) * d],
+                );
+            }
+            blk.cross_out.forward_batch_into(
+                &scratch.attn_out[..m * d],
+                m,
+                &mut scratch.proj[..m * d],
+            );
+            for (dst, &p) in x_batch[..m * d]
+                .iter_mut()
+                .zip(scratch.proj[..m * d].iter())
+            {
+                *dst += p;
+            }
+
+            for b in 0..m {
+                blk.ln2.forward_into(
+                    &x_batch[b * d..(b + 1) * d],
+                    &mut scratch.h2[b * d..(b + 1) * d],
+                );
+            }
+            blk.fc1
+                .forward_batch_into(&scratch.h2[..m * d], m, &mut scratch.hidden[..m * d_ff]);
+            for v in &mut scratch.hidden[..m * d_ff] {
+                *v = gelu_tanh(*v);
+            }
+            blk.fc2
+                .forward_batch_into(&scratch.hidden[..m * d_ff], m, &mut scratch.proj[..m * d]);
+            for (dst, &p) in x_batch[..m * d]
+                .iter_mut()
+                .zip(scratch.proj[..m * d].iter())
+            {
+                *dst += p;
+            }
+        }
+
+        for b in 0..m {
+            self.ln_f.forward_into(
+                &x_batch[b * d..(b + 1) * d],
+                &mut scratch.h1[b * d..(b + 1) * d],
+            );
+        }
+        let vocab = self.cfg.vocab_size;
+        self.lm_head
+            .forward_batch_into(&scratch.h1[..m * d], m, &mut scratch.logits[..m * vocab]);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn decode_single_inner(
         &self,
         enc: &EncodedMemory,
         sig_id: usize,
@@ -516,7 +696,8 @@ impl DirectLatentWasmDecoder {
         export_name: &str,
         token_temp: f32,
         mut rng: Option<&mut SplitMix64>,
-    ) -> Result<(Vec<usize>, Module, f32)> {
+        capture_masks: bool,
+    ) -> Result<DirectMaskedCandidate> {
         let d = self.cfg.d_model;
         let mut mask_state = template_state.clone();
         let max_steps = self.cfg.max_seq_len + 1;
@@ -531,6 +712,11 @@ impl DirectLatentWasmDecoder {
 
         let mut prev_canon = TYPED_BOS_ID;
         let mut canon_tokens = Vec::with_capacity(self.cfg.max_seq_len);
+        let mut masks = if capture_masks {
+            Vec::with_capacity(self.cfg.max_seq_len)
+        } else {
+            Vec::new()
+        };
         let mut logp_sum = 0.0f32;
         let mut x = vec![0.0f32; d];
 
@@ -546,33 +732,23 @@ impl DirectLatentWasmDecoder {
             self.step_block_and_logits(enc, &mut x, &mut kv_self, &mut scratch, true);
 
             let local_mask = mask_state.valid_mask();
-            let mut best: Option<(usize, usize, f32)> = None;
-            for (canon_id, local_opt) in local_by_canon.iter().enumerate().take(self.cfg.vocab_size)
-            {
-                let Some(local_id) = *local_opt else {
-                    continue;
-                };
-                if !local_mask.get(local_id).copied().unwrap_or(false) {
-                    continue;
-                }
-                let score = if token_temp > 0.0 {
-                    if let Some(r) = rng.as_deref_mut() {
-                        let u = r.next_unit_f32().clamp(1e-6, 1.0 - 1e-6);
-                        let gumbel = -(-u.ln()).ln();
-                        scratch.logits[canon_id] + token_temp * gumbel
-                    } else {
-                        scratch.logits[canon_id]
-                    }
-                } else {
-                    scratch.logits[canon_id]
-                };
-                if best.is_none_or(|(_, _, bs)| score > bs) {
-                    best = Some((canon_id, local_id, score));
-                }
-            }
-            let Some((chosen_canon, chosen_local, _)) = best else {
+            let Some((chosen_canon, chosen_local)) = Self::select_masked_token(
+                &scratch.logits,
+                self.cfg.vocab_size,
+                local_by_canon,
+                &local_mask,
+                token_temp,
+                rng.as_deref_mut(),
+            ) else {
                 bail!("TypedStackMaskState produced no representable valid token at step {step}");
             };
+            if capture_masks {
+                masks.push(Self::pack_valid_mask_u32(
+                    self.cfg.vocab_size,
+                    local_by_canon,
+                    &local_mask,
+                ));
+            }
             logp_sum +=
                 Self::masked_log_prob(&scratch.logits, local_by_canon, &local_mask, chosen_canon);
             canon_tokens.push(chosen_canon);
@@ -580,7 +756,7 @@ impl DirectLatentWasmDecoder {
             if done {
                 let module = mask_state.into_module(export_name)?;
                 let avg_logp = logp_sum / (canon_tokens.len().max(1) as f32);
-                return Ok((canon_tokens, module, avg_logp));
+                return Ok((canon_tokens, module, avg_logp, masks));
             }
             prev_canon = chosen_canon;
         }
@@ -600,7 +776,7 @@ impl DirectLatentWasmDecoder {
         typed_cfg.max_tokens = typed_cfg.max_tokens.min(self.cfg.max_seq_len);
         let mask_state = TypedStackMaskState::new(typed_cfg)?;
         let local_by_canon = map_local_by_canon(&mask_state);
-        let (toks, module, lp) = self.decode_single(
+        let (toks, module, lp, _) = self.decode_single_inner(
             &enc,
             sid,
             &mask_state,
@@ -608,6 +784,7 @@ impl DirectLatentWasmDecoder {
             export_name,
             0.0,
             None,
+            false,
         )?;
         Ok((toks, module, lp, enc.sig_id))
     }
@@ -657,9 +834,36 @@ impl DirectLatentWasmDecoder {
         )
     }
 
-    /// Sample up to `n_particles` diverse valid Wasm modules from pre-encoded K/V memory.
+    /// Sample up to `n_particles` valid Wasm modules from pre-encoded K/V memory using batched GEMM.
     #[allow(clippy::too_many_arguments)]
     pub fn decode_candidates_from_encoded(
+        &self,
+        enc: &EncodedMemory,
+        sig_id_override: Option<usize>,
+        typed_cfg: TypedValConfig,
+        export_name: &str,
+        n_particles: usize,
+        token_temp: f32,
+        seed: u64,
+    ) -> Result<(Vec<DirectDecodedCandidate>, usize)> {
+        let (masked, sig) = self.decode_candidates_with_masks_from_encoded(
+            enc,
+            sig_id_override,
+            typed_cfg,
+            export_name,
+            n_particles,
+            token_temp,
+            seed,
+            false,
+        )?;
+        let out = masked.into_iter().map(|(t, m, lp, _)| (t, m, lp)).collect();
+        Ok((out, sig))
+    }
+
+    /// Sample `1 + n_particles` valid Wasm modules in parallel across active particles,
+    /// optionally capturing per-step `[u32; 4]` canonical valid-token bitmasks for on-policy RL.
+    #[allow(clippy::too_many_arguments)]
+    pub fn decode_candidates_with_masks_from_encoded(
         &self,
         enc: &EncodedMemory,
         sig_id_override: Option<usize>,
@@ -668,39 +872,261 @@ impl DirectLatentWasmDecoder {
         n_particles: usize,
         token_temp: f32,
         seed: u64,
-    ) -> Result<(Vec<DirectDecodedCandidate>, usize)> {
+        capture_masks: bool,
+    ) -> Result<(Vec<DirectMaskedCandidate>, usize)> {
         let sid = sig_id_override.unwrap_or(enc.sig_id);
         typed_cfg.max_tokens = typed_cfg.max_tokens.min(self.cfg.max_seq_len);
         let template_state = TypedStackMaskState::new(typed_cfg)?;
         let local_by_canon = map_local_by_canon(&template_state);
 
-        let mut out = Vec::with_capacity(n_particles + 1);
-        if let Ok(greedy) = self.decode_single(
-            enc,
-            sid,
-            &template_state,
-            &local_by_canon,
-            export_name,
-            0.0,
-            None,
-        ) {
-            out.push(greedy);
-        }
-        let mut rng = SplitMix64::from_seed(seed, 0xD1EC_7DE0_C0DE_4000);
-        for _ in 0..n_particles {
-            if let Ok(cand) = self.decode_single(
+        if n_particles == 0 {
+            let mut out = Vec::with_capacity(1);
+            if let Ok(greedy) = self.decode_single_inner(
                 enc,
                 sid,
                 &template_state,
                 &local_by_canon,
                 export_name,
-                token_temp,
-                Some(&mut rng),
+                0.0,
+                None,
+                capture_masks,
             ) {
-                out.push(cand);
+                out.push(greedy);
+            }
+            return Ok((out, enc.sig_id));
+        }
+
+        let total_k = 1 + n_particles;
+        let d = self.cfg.d_model;
+        let max_steps = self.cfg.max_seq_len + 1;
+
+        // Compute `prime_prefix` (pos=0) + `step=0` (BOS at pos=1) once across all K particles.
+        let mut s_scratch = DirectScratch::new(
+            d,
+            self.cfg.d_ff,
+            self.cfg.vocab_size,
+            enc.t_len.max(max_steps),
+        );
+        let mut base_kv = FlatKvCache::new(self.cfg.n_layers, max_steps, d);
+        self.prime_prefix(enc, sid, &mut base_kv, &mut s_scratch);
+        s_scratch
+            .x
+            .copy_from_slice(&self.tok_emb[TYPED_BOS_ID * d..(TYPED_BOS_ID + 1) * d]);
+        for (dst, &p) in s_scratch
+            .x
+            .iter_mut()
+            .zip(self.dec_pos_emb[d..2 * d].iter())
+        {
+            *dst += p;
+        }
+        let mut x0 = s_scratch.x.clone();
+        self.step_block_and_logits(enc, &mut x0, &mut base_kv, &mut s_scratch, true);
+
+        let template_valid0 = template_state.valid_mask();
+        let mask0_u32 = if capture_masks {
+            Some(Self::pack_valid_mask_u32(
+                self.cfg.vocab_size,
+                &local_by_canon,
+                &template_valid0,
+            ))
+        } else {
+            None
+        };
+
+        let mut kv_caches: Vec<FlatKvCache> = Vec::with_capacity(total_k);
+        let mut mask_states: Vec<TypedStackMaskState> = Vec::with_capacity(total_k);
+        let mut rngs: Vec<Option<SplitMix64>> = Vec::with_capacity(total_k);
+        let mut toks_all: Vec<Vec<usize>> = Vec::with_capacity(total_k);
+        let mut masks_all: Vec<Vec<[u32; 4]>> = Vec::with_capacity(total_k);
+        let mut logp_sums = vec![0.0f32; total_k];
+        let mut prev_canons = vec![TYPED_BOS_ID; total_k];
+        let mut active = vec![false; total_k];
+        let mut results: Vec<Option<DirectMaskedCandidate>> = (0..total_k).map(|_| None).collect();
+
+        for p in 0..total_k {
+            let mut kv = FlatKvCache::new(self.cfg.n_layers, max_steps, d);
+            kv.copy_from_prefix(&base_kv);
+            kv_caches.push(kv);
+            let mut ms = template_state.clone();
+            let mut rng = if p == 0 {
+                None
+            } else {
+                Some(SplitMix64::from_seed(
+                    seed,
+                    0xD1EC_7DE0_C0DE_4000 ^ ((p as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)),
+                ))
+            };
+            let temp = if p == 0 { 0.0 } else { token_temp };
+            let mut ptoks = Vec::with_capacity(self.cfg.max_seq_len);
+            let mut pmasks = if capture_masks {
+                Vec::with_capacity(self.cfg.max_seq_len)
+            } else {
+                Vec::new()
+            };
+            if let Some((cid, lid)) = Self::select_masked_token(
+                &s_scratch.logits,
+                self.cfg.vocab_size,
+                &local_by_canon,
+                &template_valid0,
+                temp,
+                rng.as_mut(),
+            ) {
+                logp_sums[p] += Self::masked_log_prob(
+                    &s_scratch.logits,
+                    &local_by_canon,
+                    &template_valid0,
+                    cid,
+                );
+                ptoks.push(cid);
+                if let Some(m0) = mask0_u32 {
+                    pmasks.push(m0);
+                }
+                if let Ok(done) = ms.step(lid) {
+                    if done {
+                        if let Ok(module) = std::mem::replace(&mut ms, template_state.clone())
+                            .into_module(export_name)
+                        {
+                            results[p] =
+                                Some((ptoks.clone(), module, logp_sums[p], pmasks.clone()));
+                        }
+                    } else {
+                        prev_canons[p] = cid;
+                        active[p] = true;
+                    }
+                }
+            }
+            mask_states.push(ms);
+            rngs.push(rng);
+            toks_all.push(ptoks);
+            masks_all.push(pmasks);
+        }
+
+        let mut batch_scratch = DirectBatchScratch::new(
+            total_k,
+            d,
+            self.cfg.d_ff,
+            self.cfg.vocab_size,
+            enc.t_len.max(max_steps),
+        );
+        let mut x_batch = vec![0.0f32; total_k * d];
+        let mut active_idxs = Vec::with_capacity(total_k);
+        let vocab = self.cfg.vocab_size;
+
+        for step in 1..self.cfg.max_seq_len {
+            active_idxs.clear();
+            for (p, &is_act) in active.iter().enumerate() {
+                if is_act {
+                    active_idxs.push(p);
+                }
+            }
+            if active_idxs.is_empty() {
+                break;
+            }
+            let pos = step + 1;
+            let pos_emb = &self.dec_pos_emb[pos * d..(pos + 1) * d];
+            for (b, &p) in active_idxs.iter().enumerate() {
+                let pc = prev_canons[p];
+                let dst = &mut x_batch[b * d..(b + 1) * d];
+                dst.copy_from_slice(&self.tok_emb[pc * d..(pc + 1) * d]);
+                for (di, &pe) in dst.iter_mut().zip(pos_emb.iter()) {
+                    *di += pe;
+                }
+            }
+
+            self.step_batch_and_logits(
+                enc,
+                &mut x_batch,
+                &active_idxs,
+                &mut kv_caches,
+                &mut batch_scratch,
+            );
+
+            for (b, &p) in active_idxs.iter().enumerate() {
+                let logits_b = &batch_scratch.logits[b * vocab..(b + 1) * vocab];
+                let local_mask = mask_states[p].valid_mask();
+                let temp = if p == 0 { 0.0 } else { token_temp };
+                let Some((cid, lid)) = Self::select_masked_token(
+                    logits_b,
+                    vocab,
+                    &local_by_canon,
+                    &local_mask,
+                    temp,
+                    rngs[p].as_mut(),
+                ) else {
+                    active[p] = false;
+                    continue;
+                };
+                logp_sums[p] += Self::masked_log_prob(logits_b, &local_by_canon, &local_mask, cid);
+                toks_all[p].push(cid);
+                if capture_masks {
+                    masks_all[p].push(Self::pack_valid_mask_u32(
+                        vocab,
+                        &local_by_canon,
+                        &local_mask,
+                    ));
+                }
+                match mask_states[p].step(lid) {
+                    Ok(true) => {
+                        active[p] = false;
+                        // Move finished state via clone-less swap by replacing with template clone only on finalize
+                        let finished_state =
+                            std::mem::replace(&mut mask_states[p], template_state.clone());
+                        if let Ok(module) = finished_state.into_module(export_name) {
+                            let avg_logp = logp_sums[p] / (toks_all[p].len().max(1) as f32);
+                            results[p] = Some((
+                                std::mem::take(&mut toks_all[p]),
+                                module,
+                                avg_logp,
+                                std::mem::take(&mut masks_all[p]),
+                            ));
+                        }
+                    }
+                    Ok(false) => {
+                        prev_canons[p] = cid;
+                    }
+                    Err(_) => {
+                        active[p] = false;
+                    }
+                }
             }
         }
+
+        let out: Vec<DirectMaskedCandidate> = results.into_iter().flatten().collect();
         Ok((out, enc.sig_id))
+    }
+}
+
+struct DirectBatchScratch {
+    h1: Vec<f32>,
+    qkv: Vec<f32>,
+    cq: Vec<f32>,
+    attn_out: Vec<f32>,
+    scores: Vec<f32>,
+    proj: Vec<f32>,
+    h2: Vec<f32>,
+    hidden: Vec<f32>,
+    logits: Vec<f32>,
+}
+
+impl DirectBatchScratch {
+    fn new(
+        max_batch: usize,
+        d_model: usize,
+        d_ff: usize,
+        vocab_size: usize,
+        max_scores: usize,
+    ) -> Self {
+        Self {
+            h1: vec![0.0f32; max_batch * d_model],
+            qkv: vec![0.0f32; max_batch * 3 * d_model],
+            cq: vec![0.0f32; max_batch * d_model],
+            attn_out: vec![0.0f32; max_batch * d_model],
+            scores: Vec::with_capacity(max_scores),
+            proj: vec![0.0f32; max_batch * d_model],
+            h2: vec![0.0f32; max_batch * d_model],
+            hidden: vec![0.0f32; max_batch * d_ff],
+            logits: vec![0.0f32; max_batch * vocab_size],
+        }
     }
 }
 
@@ -1096,9 +1522,56 @@ mod tests {
             max_tokens: 128,
             max_control_depth: 4,
         };
-        let (toks, module, _lp, _sig) = dec.decode_module(&seq, None, cfg, "run").unwrap();
+        let (toks, module, _lp, _sig) = dec.decode_module(&seq, None, cfg.clone(), "run").unwrap();
         assert_ne!(toks, [] as [usize; 0]);
         validate_module(&module).unwrap();
         assert_ne!(lower_module(&module).unwrap(), [] as [u8; 0]);
+
+        let (cands, _) = dec
+            .decode_candidates(&seq, None, cfg.clone(), "run", 10, 7)
+            .unwrap();
+        assert_ne!(cands.len(), 0);
+        assert_eq!(
+            cands[0].0, toks,
+            "particle 0 must match greedy decode_module"
+        );
+
+        let enc = dec.encode_sequence(&seq).unwrap();
+        let (mcands, _) = dec
+            .decode_candidates_with_masks_from_encoded(&enc, None, cfg, "run", 5, 0.5, 9, true)
+            .unwrap();
+        assert_ne!(mcands.len(), 0);
+        for (ctoks, _, _, cmasks) in &mcands {
+            assert_eq!(ctoks.len(), cmasks.len());
+            for (&cid, m) in ctoks.iter().zip(cmasks.iter()) {
+                assert_ne!(m[cid / 32] & (1u32 << (cid % 32)), 0);
+            }
+        }
+    }
+
+    #[test]
+    fn linear_forward_batch_into_matches_single_vector_parity() {
+        let lin = Linear {
+            out_features: 11,
+            in_features: 19,
+            weight: (0..(11 * 19))
+                .map(|i| ((i % 13) as f32 - 6.0) * 0.05)
+                .collect(),
+            bias: (0..11).map(|i| (i as f32) * 0.02 - 0.1).collect(),
+        };
+        for batch in [1usize, 2, 3, 4, 7, 8, 11] {
+            let xs: Vec<f32> = (0..(batch * 19))
+                .map(|i| ((i % 17) as f32 - 8.0) * 0.11)
+                .collect();
+            let mut batched_out = vec![0.0f32; batch * 11];
+            lin.forward_batch_into(&xs, batch, &mut batched_out);
+            for b in 0..batch {
+                let single = lin.forward(&xs[b * 19..(b + 1) * 19]);
+                for o in 0..11 {
+                    let diff = (batched_out[b * 11 + o] - single[o]).abs();
+                    assert!(diff < 1e-5, "batch={batch} b={b} o={o} diff={diff}");
+                }
+            }
+        }
     }
 }

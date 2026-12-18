@@ -20,7 +20,7 @@ pub mod typed_encoder;
 
 pub use decoder::{GoldenLatentDecoder, LatentDecoder, StubLatentDecoder, EMBEDDING_DIM};
 pub use direct_decoder::{
-    DirectDecodedCandidate, DirectDecoderConfig, DirectLatentWasmDecoder,
+    DirectDecodedCandidate, DirectDecoderConfig, DirectLatentWasmDecoder, DirectMaskedCandidate,
     EncodedMemory as DirectEncodedMemory, DIRECT_DECODER_ARCH,
 };
 pub use encoder::{SafetensorsSpecEncoder, SpecEncodingWithParts};

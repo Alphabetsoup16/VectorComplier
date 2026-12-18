@@ -309,6 +309,7 @@ class LatentSession:
         n_particles: int = 7,
         temperature: float = 0.65,
         seed: int = 0,
+        include_masks: bool = False,
         **extra: Any,
     ) -> dict[str, Any]:
         """Sample un-deduplicated candidate trajectories via Rust KV-cached direct decoder."""
@@ -316,6 +317,8 @@ class LatentSession:
         args["n_particles"] = int(n_particles)
         args["temperature"] = float(temperature)
         args["seed"] = int(seed)
+        if include_masks:
+            args["include_masks"] = True
         if param_types is not None:
             args["param_types"] = list(param_types)
         if result_type is not None:
