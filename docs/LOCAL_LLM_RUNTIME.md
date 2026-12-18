@@ -95,14 +95,15 @@ curl -s http://127.0.0.1:8787/v1/chat/completions \
 
 ## 3. Apple Silicon MLX + Rust Performance Profile
 
-Measured on Apple Silicon GPU (`mlx 0.32.5`, `Device(gpu, 0)`) against `Qwen2.5-1.5B-4bit` geometry + `direct_latent_decoder_v1` ([`mlx_optimizations_v610_results.json`](../benchmarks/results/mlx_optimizations_v610_results.json)):
+Measured on Apple Silicon GPU (`mlx 0.32.5`, `Device(gpu, 0)`) against `Qwen2.5-1.5B-4bit` ([`mlx_optimizations_v610_results.json`](../benchmarks/results/mlx_optimizations_v610_results.json)) and `Qwen2.5-Coder-7B-Instruct-4bit` (`d_in = 3584`, `untied_lm_head = True`, [`qwen7b_scaling_v7_results.json`](../benchmarks/results/qwen7b_scaling_v7_results.json)):
 
-| Stage | Before | After | Gain / Parity |
+| Stage | Before / Full | After / Selective Half | Gain / Parity |
 |---|---|---|---|
-| **Half-Model Selective Load + Row Embed** | `26.80 ms` · `1,276.3 MB` | **`13.66 ms` · `478.2 MB`** | **`1.96x` load · `798.1 MB` saved (`62.5%`)**, `0.0` embed diff |
-| **14-Layer Forward (`mx.compile(shapeless=True)` + `"causal"` SDPA)** | `3.30–4.85 ms` eager | **`2.59–3.39 ms`** | Up to **`1.43x`** faster (`T=32`), **`0.0`** f16 diff |
-| **Rust Direct Decoder (`LatentSession` warm median)** | `33.90 ms` (`env`) / `+13 ms` reload | **`25.14 ms`** (`adapter_weights` & `env`) | Single-pass `encode_sequence` + per-path cache (`7.3e-6` MLX SDPA parity) |
-| **Warm End-to-End Local Compile (MLX + Rust `fast`)** | ~`38+ ms` (+ first-call cold load) | **~`28.3 ms` (`< 30 ms`)** | Zero-copy `np.array(..., copy=False)` + `memoryview` IPC, `0` code tokens |
+| **1.5B Half-Model Load + Row Embed** | `26.80 ms` · `1,276.3 MB` | **`13.66 ms` · `478.2 MB`** | **`1.96x` load · `798.1 MB` saved (`62.5%`)**, `0.0` embed diff |
+| **1.5B 14-Layer Forward (`mx.compile` + `"causal"` SDPA)** | `3.30–4.85 ms` eager | **`2.59–3.39 ms`** | Up to **`1.43x`** faster (`T=32`), **`0.0`** f16 diff |
+| **7B Selective Half-Model (`367` tensors, `layers 0..13`)** | `4,089.84 MB` active (`173.12 ms` Python gen) | **`2,044.45 MB` active · `11.83 ms` median** | **`50.0%` RAM saved · `14.6x` faster extraction** (`13.80 ms` p95) |
+| **Rust Direct Decoder (`LatentSession` warm median)** | `33.90 ms` (`env`) / `+13 ms` reload | **`25.14 ms`** (`1.5B`) · **`31.06–32.78 ms`** (`7B`) | Single-pass `encode_sequence` + per-path cache (`0` code tokens) |
+| **Warm End-to-End Local Compile (MLX + Rust `fast`)** | ~`38+ ms` (`1.5B`) / `146.21 ms` LoRA-Wasm | **`22.79 ms` (`1.5B` live)** | **`6.4x` faster median** (`9.8x` p95) vs Grammar-Constrained `LoRA-Wasm` |
 
 Key runtime optimizations in [`mlx_runtime.py`](../sdk/python/vectorcompiler/mlx_runtime.py), [`latent.py`](../sdk/python/vectorcompiler/latent.py), and [`crates/vc-manifold`](../crates/vc-manifold/src/ops/synth/latent.rs):
 - **Half-Model `load_safetensors_selective`:** Filters weights via native C++ `mx.load` mmap to load only `embed_tokens` + `layers.0..layer_end-1` (supporting both single-file and sharded `.safetensors.index.json` checkpoints).
