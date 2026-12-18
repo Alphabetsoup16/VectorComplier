@@ -56,9 +56,10 @@ Every MCP tool maps 1:1 to a `manifold <subcommand>` across **7 consolidated too
 | `manifold_link` | `manifold link` | List `std.*` packs, search `.wasm`/`.wit`/`std.*` in $\mathbb{R}^{256}$, index `.vlst.json`, `mine` frequent verified subroutines, or `compose` verified typed DAGs | `idempotent` |
 | `manifold_mask` | `manifold mask` | Query valid next-token stack/type/branch/memory logit masks over `vc-ir` (`i32_core` or `typed_wasm`, including `helpers` / `emit_json_schema` / `prefix_names`) or run persistent `manifold mask-server` | `readOnly`, `idempotent` |
 
-### Unified `v2.3.0` Compiler Controls & Execution Pipeline
+### Unified `v2.4.0` Compiler Controls & Execution Pipeline
 
-- **`manifold_synth` (`manifold synth`):** Accepts `--effort fast|balanced|thorough` (plus optional overrides `wss_scale`, `root_lts_budget`, `intact_jump`, `pop_size`, `max_iters`, `smc_particles`), `prompt`, `hidden_state`, multi-token `hidden_states` (`LatentResampler` `models/latent_resampler_v1.safetensors` / `MANIFOLD_RESAMPLER` + co-trained `qwen25_latent_lora_v1.safetensors`, **`20/40` 0-shot** at `52.8 ms` / `0` code tokens), closed-loop latent execution feedback (`z_corr` + `intact_jump_v1` + 8-slot parts with greedy fast-paths and feedback-first prioritization, **`37/40 = 92.5%` at `103.3 ms`** with +4 I/O and **`29/40 = 72.5%` at `215.8 ms`** with +2 I/O), typed `link_builtin` / `link_table` synthesis with least-privilege `HostRegistry` verification, `adapter_weights` (`< 1e-3` Rust/MLX parity), `budget_ms` (`10..=60000`, returning `"meter"` telemetry), lexical numeric-literal grounding, behavioral consensus (`- 0.08 * nodes`), bounded 2-edit structural/constant repair, and budgeted MDL typed enumeration. Duplicate conflicting inputs fail closed.
+- **`manifold_synth` (`manifold synth`):** Accepts `--effort fast|balanced|thorough` (plus optional overrides `wss_scale`, `root_lts_budget`, `intact_jump`, `pop_size`, `max_iters`, `smc_particles`), `prompt`, `hidden_state`, multi-token `hidden_states` (`T x d_in` JSON) or compact **`hidden_states_f16_b64` + `hidden_states_shape`** (`3.51x` smaller wire payload), (`LatentResampler` `models/latent_resampler_v1.safetensors` / `MANIFOLD_RESAMPLER` + co-trained `qwen25_latent_lora_v1.safetensors`, **`20/40` 0-shot** at `52.8 ms` / `0` code tokens), closed-loop latent execution feedback (`z_corr` + `intact_jump_v1` + 8-slot parts with greedy fast-paths and feedback-first prioritization, **`37/40 = 92.5%` at `103.3 ms`** with +4 I/O and **`29/40 = 72.5%` at `215.8 ms`** with +2 I/O), typed `link_builtin` / `link_table` synthesis with least-privilege `HostRegistry` verification, `adapter_weights` (`< 1e-3` Rust/MLX parity), `budget_ms` (`10..=60000`, returning `"meter"` telemetry), lexical numeric-literal grounding, behavioral consensus (`- 0.08 * nodes`), bounded 2-edit structural/constant repair, and budgeted MDL typed enumeration. Duplicate conflicting inputs fail closed.
+- **`manifold latent-server` (`latent_bin_v1`):** Persistent binary stdio server bypassing JSON float serialization altogether (`[u32 meta_len][JSON meta][raw f16/f32 bytes]` -> `[u32 meta_len][u32 tensor_len][JSON meta][raw f32 z_prior/z_spec/z_obs]`), delivering `0.01 ms` ping roundtrips and **`4.69x`** smaller wire payloads vs JSON `hidden_states` with `100%` exact IR parity.
 - **`manifold_superopt` (`manifold superopt`):** `verify_probes` (`--verify-probes`, default `true`) runs the 16-probe behavioral firewall and emits `"firewall"` (`probes_run`, `probes_agreed`, `orig_fuel_total`, `opt_fuel_total`, `fuel_ratio`, `orig_bytes`, `opt_bytes`), alongside expanded Wasm lifting (`MAX_BODY_INSTRS = 16_384`, `MAX_DECLARED_LOCALS = 1024`, bulk-memory `MemoryFill`/`MemoryCopy` desugaring, adaptive Z3 `-T:10`, and `29/29` `OSS_Crates_v2` certification).
 
 ### MCP Resources & Prompts
@@ -85,14 +86,15 @@ Every MCP tool maps 1:1 to a `manifold <subcommand>` across **7 consolidated too
 ./target/release/manifold prove-equiv --spec-ir benchmarks/programs/add.vcir --cand-ir benchmarks/programs/add.vcir
 ./target/release/manifold run --ir benchmarks/programs/add.vcir -a 40,2 --expect 42 --trace
 ./target/release/manifold mask --mode typed-wasm --num-params 2 --allow-memory --json
-./target/release/manifold mask-server   # Persistent NDJSON logit-mask oracle for LLMs
+./target/release/manifold mask-server     # Persistent NDJSON logit-mask oracle for LLMs
+./target/release/manifold latent-server   # Persistent binary tensor server (`latent_bin_v1`)
 ```
 
 ---
 
 ## Python SDK, Homebrew Packaging, & Hermes Integration
 
-- **Thin Python SDK ([`sdk/python/`](../sdk/python/README.md)):** Pure-Python `ManifoldClient` (persistent `manifold mcp` JSON-RPC 2.0, including `compact_token_schema`, `decode_compact_tokens`, and `typed_args` for `i64`/`f32`/`f64`) and `MaskOracle` (`manifold mask-server` + `step_logits` / `apply_mask_to_logits`):
+- **Thin Python SDK ([`sdk/python/`](../sdk/python/README.md)):** Pure-Python `ManifoldClient` (persistent `manifold mcp` JSON-RPC 2.0, including `hidden_states_f16_b64`, `compact_token_schema`, `decode_compact_tokens`, and `typed_args` for `i64`/`f32`/`f64`), **`LatentSession` / `encode_f16_b64`** (`manifold latent-server` binary tensor session returning `z_prior`, `z_spec`, `z_obs`), and `MaskOracle` (`manifold mask-server` + `step_logits` / `apply_mask_to_logits`):
   ```bash
   pip install -e sdk/python
   python -m unittest discover -s sdk/python/tests -v

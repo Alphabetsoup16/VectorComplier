@@ -1,35 +1,28 @@
 # Scripts
 
-Operator and training helpers for VectorCompiler. Most training scripts use **stdlib Python only**; bash scripts source [`vectorc-prefix.sh`](vectorc-prefix.sh) so `cargo` uses the pinned Rust toolchain.
+Operator, verification, and release helpers for VectorCompiler.
 
-## Getting started
+## Quick Commands
 
 ```bash
-bash scripts/bootstrap-dev.sh    # check toolchain + optional tools
-bash scripts/preflight-lite.sh   # fast gate (~fmt/clippy/test/smokes)
-bash scripts/preflight.sh        # full gate (scoreboards, audit, deny)
+./scripts/dev.py check           # Full CI & hygiene verification suite + ~/.local/bin sync
+./scripts/dev.py bump 2.5.0      # Atomic semver bump across Rust, Python SDK, installer, docs
+./scripts/dev.py clean           # Purge target/debug, pycache, and /tmp/vc-* (--all adds mlx/data)
+bash scripts/demo.sh             # 30-second synth -> Z3 -> superopt + firewall -> DSSE -> Wasmtime demo
 ```
 
-Set **`VECTORC`** (exported by `vectorc-prefix.sh`) or **`VECTORCOMPILER_ROOT`** for Python helpers.
-
-## Script index
+## Script Index
 
 | Script | Purpose | Deps |
-|--------|---------|------|
-| [`bootstrap-dev.sh`](bootstrap-dev.sh) | Check rustup channel, jq, python, optional audit tools | bash |
-| [`preflight-lite.sh`](preflight-lite.sh) | Fast CI-like gate for PRs | Rust, optional jq + check-jsonschema |
-| [`preflight.sh`](preflight.sh) | Full local gate (scoreboards, audit, deny, safetensors) | + cargo-audit, cargo-deny |
-| [`vectorc-prefix.sh`](vectorc-prefix.sh) | Sets `VECTORC` to `rustup run <channel> cargo run -p vc-cli --` | rustup |
-| [`vectorc_invoke.py`](vectorc_invoke.py) | Python `vectorc_argv()` / `run_vectorc()` | stdlib |
-| [`gen_training_rows.py`](gen_training_rows.py) | Build/verify training shard + `z` rows | stdlib; eval uses `vectorc` |
-| [`rl_reward_execute_rate.py`](rl_reward_execute_rate.py) | Print `execute_rate` for RL rewards | stdlib + `vectorc_invoke` |
-| [`training-oracle.sh`](training-oracle.sh) | Shell wrapper for `vectorc eval` | bash |
-| [`vectorbench_oracle.py`](vectorbench_oracle.py) | Python eval wrapper | stdlib |
-| [`decode_rank_eval.sh`](decode_rank_eval.sh) | Rank `.vcir` candidates by `execute_rate` | bash + python3 |
-| [`eval-decode-scoreboard.sh`](eval-decode-scoreboard.sh) | Decode + score manifest cases | bash |
-| [`batch-eval-training-shard.sh`](batch-eval-training-shard.sh) | Eval all rows in a dataset shard | bash |
-| [`validate-schemas.sh`](validate-schemas.sh) | JSON Schema checks | jq, check-jsonschema |
-| [`verify-dataset-manifest.sh`](verify-dataset-manifest.sh) | Artifact checksums vs manifest | bash |
-| [`target-size.sh`](target-size.sh) / [`clean.sh`](clean.sh) | Disk hygiene | bash |
-
-Fixture generator (`generate_program_ir_fixtures.py`) uses stdlib Python only. See [`mlx/`](../mlx/) for Apple Silicon MLX training and CEM latent search.
+|---|---|---|
+| [`dev.py`](dev.py) | Unified zero-dependency dev runner (`check`, `bump`, `sync-bin`, `clean`) | Python 3 stdlib |
+| [`demo.sh`](demo.sh) | Interactive 5-stage end-to-end verification demo | bash + `manifold` |
+| [`install.sh`](install.sh) | SHA-256-verified GitHub Release binary installer (`manifold` + `vectorc`) | POSIX sh + curl + tar |
+| [`sync-packaging.sh`](sync-packaging.sh) | Sync Homebrew formula & installer SHA-256 digests from release assets | bash + python3 |
+| [`bootstrap-dev.sh`](bootstrap-dev.sh) | Check pinned Rust toolchain and optional local dev tools | bash |
+| [`preflight-lite.sh`](preflight-lite.sh) | Fast local PR gate (`fmt`, `clippy`, core tests) | Rust |
+| [`preflight.sh`](preflight.sh) | Extended local gate (`vectorc bench`, audit, deny) | Rust + optional audit/deny |
+| [`validate-schemas.sh`](validate-schemas.sh) | Validate `.vcir` fixtures, bench manifests, datasets, and receipts against `schemas/` | jq + `check-jsonschema` |
+| [`verify-dataset-manifest.sh`](verify-dataset-manifest.sh) | Verify SHA-256 checksums of dataset manifest artifacts | bash |
+| [`target-size.sh`](target-size.sh) / [`clean.sh`](clean.sh) | Cargo target size inspection & full `cargo clean` | bash |
+| [`vectorc-prefix.sh`](vectorc-prefix.sh) | Helper exporting `VECTORC` using the pinned toolchain | bash |

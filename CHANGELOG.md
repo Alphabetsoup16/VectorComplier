@@ -2,6 +2,21 @@
 
 All notable changes to VectorCompiler (`manifold` + `vectorc` + `vectorcompiler` Python SDK) are documented in this file.
 
+## [2.4.0] - 2026-12-18
+
+### Added & Changed
+- **Binary Latent Tensor Transport (`manifold latent-server` / `latent_bin_v1`, `crates/vc-manifold/src/latent_server.rs`, `sdk/python/vectorcompiler/latent.py`):**
+  - Added persistent length-prefixed binary stdio transport (`manifold latent-server`) accepting raw little-endian `f16`/`f32` `[T, d_in]` hidden states and returning binary `f32` `z_prior`, `z_spec`, and `z_obs` feedback tensors without JSON float arrays.
+  - Added compact `hidden_states_f16_b64` + `hidden_states_shape` (`3.51x` wire reduction) to `manifold_synth` schema (`crates/vc-manifold/src/schema.rs`) and `ManifoldClient.synth`, plus `LatentSession` and `encode_f16_b64` in the Python SDK (`14/14` SDK tests passing).
+  - **Transport Benchmark ([`latent_transport_v1_results.json`](benchmarks/results/latent_transport_v1_results.json), `5` real Qwen2.5 `H_12` sequences × `6` repeats):** **`0.01 ms` (`10 µs`)** median binary `ping`; **`4.69x`** wire reduction (`177,044.8 B → 37,756.0 B`) with `0.13 ms` IPC overhead (`46.10 ms` client / `45.97 ms` server vs `49.54 ms` JSON); **`5/5` (`100%`)** exact IR agreement across all three transports.
+- **Modular Synthesis Engine & `v3.0.0` Roadmap (`crates/vc-manifold/src/ops/synth/`, [`docs/ROADMAP.md`](docs/ROADMAP.md)):**
+  - Refactored monolithic 4,232-line `ops/synth.rs` into focused submodules (`mod.rs`, `latent.rs`, `typed.rs`, `i32_legacy.rs`) exposing `op_synth_with_raw_hidden_states`, `LatentFeedbackTensors`, and `vc_bridge::f16_to_f32`.
+  - Published the 3-phase [`docs/ROADMAP.md`](docs/ROADMAP.md) to `v3.0.0` and synchronized `docs/{VISION,ARCHITECTURE,MANIFOLD_MCP}.md` and `README.md`.
+
+### Removed & Consolidated
+- Deleted `Makefile` in favor of [`scripts/dev.py`](scripts/dev.py) (`check`, `bump`, `sync-bin`, `clean` — zero external deps) and added [`mlx/vc_mlx/experiment.py`](mlx/vc_mlx/experiment.py) (`precompute_typed_teacher`, `parallel_eval_tasks`, `write_clean_json`).
+- Deleted 4 superseded `mlx/` benchmark scripts (`bench_dsp_kernels.py`, `bench_rustc_wasm.py`, `bench_intact_v1.py`, `bench_search_wss_lts_v1.py`) and obsolete `docs/AGENT_INTERFACE.md` (updated `crates/{vc-ir,vc-cli}/README.md` to reference `docs/MANIFOLD_MCP.md` and refreshed `scripts/README.md` & `docs/DEVELOPMENT.md`).
+
 ## [2.3.0] - 2026-12-18
 
 ### Changed & Improved

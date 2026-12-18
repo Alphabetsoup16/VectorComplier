@@ -17,21 +17,19 @@
 ## Standard Verification Commands
 
 ```bash
-# Formatting, lints, and full Rust test suite (matches CI)
-cargo fmt --all --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
+# Single zero-dependency Python task runner (replaces Make)
+./scripts/dev.py check            # fmt, clippy, release tests, sync ~/.local/bin, schemas, ruff, mypy, pytest, demo, leak scan
+./scripts/dev.py bump 2.5.0       # atomically bump version across Cargo/SDK/installer/docs + Cargo.lock
+./scripts/dev.py sync-bin         # build release `manifold` + `vectorc` and install to ~/.local/bin
+./scripts/dev.py clean            # purge target/debug, pycache, and /tmp/vc-* (--all also wipes mlx/data)
 
 # Fast PR gate / full preflight / 30-second end-to-end interactive demo
-make preflight-lite
-make preflight
+bash scripts/preflight-lite.sh
+bash scripts/preflight.sh
 bash scripts/demo.sh
 
 # Release packaging sync (updates Homebrew SHA-256 digests & installer default version)
-bash scripts/sync-packaging.sh v2.3.0
-
-# JSON Schema validation (requires jq + check-jsonschema)
-./scripts/validate-schemas.sh
+bash scripts/sync-packaging.sh v2.4.0
 ```
 
 > **PyPI Publishing Note:** `.github/workflows/publish-pypi.yml` always builds, `twine`-checks, import-tests the Python wheel in an isolated venv, and attaches `sdist`/`wheel` assets on tag releases; OIDC upload to `pypi.org` runs when the repository variable `PYPI_TRUSTED_PUBLISHER_ENABLED` is set to `'true'`.

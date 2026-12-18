@@ -11,11 +11,12 @@ import subprocess
 import tarfile
 import tempfile
 import urllib.request
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, cast
 
 DEFAULT_RELEASE_BASE_URL = "https://github.com/Alphabetsoup16/VectorComplier/releases"
-SDK_VERSION = "2.3.0"
+SDK_VERSION = "2.4.0"
 
 
 class ManifoldError(RuntimeError):
@@ -313,6 +314,8 @@ class ManifoldClient:
         prompt: str | None = None,
         hidden_state: list[float] | None = None,
         hidden_states: list[list[float]] | None = None,
+        hidden_states_f16_b64: str | None = None,
+        hidden_states_shape: Sequence[int] | None = None,
         adapter_weights: str | Path | None = None,
         effort: str | None = None,
         wss_scale: float | None = None,
@@ -370,6 +373,10 @@ class ManifoldClient:
             args["hidden_state"] = hidden_state
         if hidden_states is not None:
             args["hidden_states"] = hidden_states
+        if hidden_states_f16_b64 is not None:
+            args["hidden_states_f16_b64"] = hidden_states_f16_b64
+        if hidden_states_shape is not None:
+            args["hidden_states_shape"] = [int(x) for x in hidden_states_shape]
         if adapter_weights is not None:
             args["adapter_weights"] = str(adapter_weights)
         if effort is not None:

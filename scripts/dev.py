@@ -1,0 +1,287 @@
+#!/usr/bin/env python3
+"""Zero-dependency developer task runner replacing Make for VectorCompiler.
+
+Subcommands:
+  ./scripts/dev.py check [--debug-tests] [--no-sync-bin]  Run all 11 CI & hygiene gates
+  ./scripts/dev.py bump X.Y.Z                            Bump version across all 6 files + Cargo.lock
+  ./scripts/dev.py sync-bin                              Build release binaries & sync ~/.local/bin
+  ./scripts/dev.py clean [--all]                         Purge build/temp caches (and mlx/data with --all)
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def _run(cmd: list[str], *, env: dict[str, str] | None = None, check: bool = True) -> int:
+    merged = os.environ.copy()
+    if env:
+        merged.update(env)
+    proc = subprocess.run(cmd, cwd=ROOT, env=merged, check=False)
+    if check and proc.returncode != 0:
+        raise SystemExit(proc.returncode)
+    return proc.returncode
+
+
+def _dir_bytes(path: Path) -> int:
+    if not path.exists():
+        return 0
+    if path.is_file() or path.is_symlink():
+        return path.lstat().st_size
+    total = 0
+    for root, _, files in os.walk(path):
+        for fname in files:
+            fp = Path(root) / fname
+            try:
+                total += fp.lstat().st_size
+            except OSError:
+                pass
+    return total
+
+
+def _fmt_bytes(n: int) -> str:
+    if n >= 1024**3:
+        return f"{n / (1024**3):.2f} GiB"
+    if n >= 1024**2:
+        return f"{n / (1024**2):.1f} MiB"
+    if n >= 1024:
+        return f"{n / 1024:.1f} KiB"
+    return f"{n} B"
+
+
+def cmd_sync_bin(_args: argparse.Namespace) -> None:
+    _run(["cargo", "build", "--release", "--locked", "--bin", "manifold", "--bin", "vectorc"])
+    dest = Path.home() / ".local" / "bin"
+    dest.mkdir(parents=True, exist_ok=True)
+    for name in ("manifold", "vectorc"):
+        src = ROOT / "target" / "release" / name
+        shutil.copy2(src, dest / name)
+        _run([str(dest / name), "--version"])
+
+
+def cmd_bump(args: argparse.Namespace) -> None:
+    ver = args.version.lstrip("v")
+    if not re.fullmatch(r"\d+\.\d+\.\d+", ver):
+        raise SystemExit(f"error: invalid semver '{args.version}' (expected X.Y.Z)")
+
+    edits: list[tuple[Path, str, str]] = [
+        (ROOT / "Cargo.toml", r'(?m)^version = "\d+\.\d+\.\d+"$', f'version = "{ver}"'),
+        (
+            ROOT / "sdk" / "python" / "pyproject.toml",
+            r'(?m)^version = "\d+\.\d+\.\d+"$',
+            f'version = "{ver}"',
+        ),
+        (
+            ROOT / "sdk" / "python" / "vectorcompiler" / "__init__.py",
+            r'(?m)^__version__ = "\d+\.\d+\.\d+"$',
+            f'__version__ = "{ver}"',
+        ),
+        (
+            ROOT / "sdk" / "python" / "vectorcompiler" / "client.py",
+            r'(?m)^SDK_VERSION = "\d+\.\d+\.\d+"$',
+            f'SDK_VERSION = "{ver}"',
+        ),
+        (
+            ROOT / "scripts" / "install.sh",
+            r'(?m)^(DEFAULT_VERSION=")\d+\.\d+\.\d+(")$',
+            rf"\g<1>{ver}\g<2>",
+        ),
+        (
+            ROOT / "scripts" / "install.sh",
+            r"(?m)(fallback )\d+\.\d+\.\d+(\))",
+            rf"\g<1>{ver}\g<2>",
+        ),
+        (
+            ROOT / "docs" / "DEVELOPMENT.md",
+            r"bash scripts/sync-packaging\.sh v\d+\.\d+\.\d+",
+            f"bash scripts/sync-packaging.sh v{ver}",
+        ),
+    ]
+    for path, pattern, repl in edits:
+        text = path.read_text(encoding="utf-8")
+        new_text, count = re.subn(pattern, repl, text, count=1)
+        if count != 1:
+            raise SystemExit(f"error: failed to update version in {path.relative_to(ROOT)}")
+        path.write_text(new_text, encoding="utf-8")
+    _run(["cargo", "update", "-w"])
+    print(f"Bumped workspace, Python SDK, installer, docs, and Cargo.lock -> {ver}")
+
+
+def cmd_clean(args: argparse.Namespace) -> None:
+    targets: list[Path] = [
+        ROOT / "target" / "debug",
+        ROOT / "mlx" / "__pycache__",
+        ROOT / "mlx" / "vc_mlx" / "__pycache__",
+        ROOT / "sdk" / "python" / "vectorcompiler" / "__pycache__",
+        ROOT / "sdk" / "python" / "tests" / "__pycache__",
+        ROOT / "sdk" / "python" / "build",
+        ROOT / "sdk" / "python" / ".pytest_cache",
+        ROOT / ".pytest_cache",
+    ]
+    for tmp_item in Path("/tmp").glob("vc-*"):
+        if not args.all and tmp_item.name == "vc-cache":
+            continue
+        targets.append(tmp_item)
+    if args.all:
+        targets.append(ROOT / "mlx" / "data")
+
+    freed = 0
+    for t in targets:
+        if not t.exists():
+            continue
+        sz = _dir_bytes(t)
+        if t.is_dir() and not t.is_symlink():
+            shutil.rmtree(t, ignore_errors=True)
+        else:
+            t.unlink(missing_ok=True)
+        freed += sz
+        print(f"  removed {t} ({_fmt_bytes(sz)})")
+    print(f"Cleaned local caches: freed {_fmt_bytes(freed)}")
+
+
+def cmd_check(args: argparse.Namespace) -> None:
+    venv_bin = ROOT / "mlx" / ".venv" / "bin"
+    path_env = {"PATH": f"{venv_bin}:{os.environ.get('PATH', '')}"}
+    t_total = time.perf_counter()
+
+    def _stage(label: str, fn: object) -> None:
+        t0 = time.perf_counter()
+        print(f"\n==> {label}")
+        if callable(fn):
+            fn()
+        print(f"    OK ({time.perf_counter() - t0:.2f}s)")
+
+    _stage("1. cargo fmt --check", lambda: _run(["cargo", "fmt", "--all", "--", "--check"]))
+    _stage(
+        "2. cargo clippy (-D warnings)",
+        lambda: _run(
+            ["cargo", "clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"]
+        ),
+    )
+    if args.debug_tests:
+        _stage("3. cargo test (debug)", lambda: _run(["cargo", "test", "--workspace", "--locked"]))
+    else:
+        _stage(
+            "3. cargo test (--release)",
+            lambda: _run(["cargo", "test", "--release", "--workspace", "--locked"]),
+        )
+    if not args.no_sync_bin:
+        _stage("4. build release + sync ~/.local/bin", lambda: cmd_sync_bin(args))
+    else:
+        _stage(
+            "4. build release binaries",
+            lambda: _run(
+                ["cargo", "build", "--release", "--locked", "--bin", "manifold", "--bin", "vectorc"]
+            ),
+        )
+    _stage(
+        "5. validate JSON schemas",
+        lambda: _run(["bash", "scripts/validate-schemas.sh"], env=path_env),
+    )
+    _stage(
+        "6. verify dataset manifests",
+        lambda: (
+            _run(
+                [
+                    "bash",
+                    "scripts/verify-dataset-manifest.sh",
+                    "benchmarks",
+                    "benchmarks/datasets/fixture_slice_v0/manifest.json",
+                ]
+            ),
+            _run(
+                [
+                    "bash",
+                    "scripts/verify-dataset-manifest.sh",
+                    "benchmarks/datasets/training_slice_v0",
+                    "benchmarks/datasets/training_slice_v0/manifest.json",
+                ]
+            ),
+        ),
+    )
+    _stage(
+        "7. ruff format + ruff check",
+        lambda: (
+            _run(
+                [str(venv_bin / "ruff"), "format", "--check", "mlx", "sdk/python", "scripts/dev.py"]
+            ),
+            _run([str(venv_bin / "ruff"), "check", "mlx", "sdk/python", "scripts/dev.py"]),
+        ),
+    )
+    _stage(
+        "8. mypy sdk/python/vectorcompiler",
+        lambda: _run([str(venv_bin / "mypy"), "sdk/python/vectorcompiler"]),
+    )
+    _stage(
+        "9. pytest sdk/python/tests",
+        lambda: _run(
+            [str(venv_bin / "pytest"), "sdk/python/tests", "-q"],
+            env={"MANIFOLD_BIN": str(ROOT / "target" / "release" / "manifold")},
+        ),
+    )
+    _stage("10. scripts/demo.sh", lambda: _run(["bash", "scripts/demo.sh"]))
+
+    def _leak_scan() -> None:
+        leak_pat = re.compile(r"/(Users|home)/")
+        hits: list[str] = []
+        for top in ("benchmarks", "models", "docs", "sdk", "crates"):
+            base = ROOT / top
+            for fp in base.rglob("*"):
+                if not fp.is_file() or "__pycache__" in fp.parts:
+                    continue
+                if fp.suffix in (".safetensors", ".wasm", ".png", ".pyc"):
+                    continue
+                try:
+                    txt = fp.read_text(encoding="utf-8")
+                except UnicodeDecodeError:
+                    continue
+                for lineno, line in enumerate(txt.splitlines(), start=1):
+                    if leak_pat.search(line):
+                        hits.append(f"{fp.relative_to(ROOT)}:{lineno}: {line.strip()[:120]}")
+        if hits:
+            for h in hits[:20]:
+                print(f"  LEAK: {h}")
+            raise SystemExit(f"error: found {len(hits)} host-path leak(s)")
+
+    _stage("11. host-path leak scan", _leak_scan)
+    print(f"\nALL CHECKS PASSED in {time.perf_counter() - t_total:.2f}s")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="VectorCompiler developer task runner")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_check = sub.add_parser("check", help="Run all Rust, schema, Python, demo, and leak gates")
+    p_check.add_argument(
+        "--debug-tests", action="store_true", help="Run cargo test in debug profile"
+    )
+    p_check.add_argument("--no-sync-bin", action="store_true", help="Skip copying to ~/.local/bin")
+    p_check.set_defaults(func=cmd_check)
+
+    p_bump = sub.add_parser("bump", help="Bump semver across workspace, SDK, installer, and docs")
+    p_bump.add_argument("version", help="New semver (e.g. 2.5.0)")
+    p_bump.set_defaults(func=cmd_bump)
+
+    p_sync = sub.add_parser("sync-bin", help="Build release binaries and copy to ~/.local/bin")
+    p_sync.set_defaults(func=cmd_sync_bin)
+
+    p_clean = sub.add_parser("clean", help="Clean target/debug, pycache, and /tmp/vc-*")
+    p_clean.add_argument(
+        "--all", action="store_true", help="Also delete mlx/data and /tmp/vc-cache"
+    )
+    p_clean.set_defaults(func=cmd_clean)
+
+    args = parser.parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()

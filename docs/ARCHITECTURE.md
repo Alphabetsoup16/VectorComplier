@@ -1,6 +1,6 @@
 # Architecture
 
-VectorCompiler splits **learning/search** from **verification/execution** around a single typed narrow waist (**Program IR v2**) and two clean, zero-FFI interchange contracts (`.safetensors` weights and the NDJSON `serve-oracle` protocol).
+VectorCompiler splits **learning/search** from **verification/execution** around a single typed narrow waist (**Program IR v2**) and three zero-FFI interchange contracts: `.safetensors` weights, the NDJSON `serve-oracle` protocol, and the length-prefixed binary `latent-server` (`latent_bin_v1`) tensor channel.
 
 ![Dual-Loop Architecture](assets/architecture-pipeline.svg)
 
@@ -57,7 +57,7 @@ flowchart BT
 | **`vc-refine`** | `egg` equality saturation (`egraph`, Hacker's Delight identities, `i64` & `f32` rules, `CallLocal` inlining, opaque `call_import` nodes) + `superopt_25` & `.wasm` corpus superopt | `canonicalize_module`, `ProgramRefiner`, `RandomIrRefiner`, `Spec` |
 | **`vc-smt`** | Zero-FFI `QF_BV` (32/64-bit) & `QF_UFBV` SMT-LIB2 lowering, Z3/Bitwuzla drivers, exact `eval_trace` interpreter (`TraceStep`, helper inlining), & host-confirmed fuzzer | `check_equivalence_with_host`, `CompiledI32Ir::eval_trace`, `TraceStep` |
 | **`vc-link`** | Latent Dynamic Linking: `.wasm`/`.wit`/`std.*` indexing, LILO/Stitch `mine_verified_library`, residual synthesis, & SHA-256 verification | `LatentSymbolTable`, `mine_verified_library`, `search_behavioral`, `synthesize_linked` |
-| **`vc-manifold`** | Single-source-of-truth **`manifold` CLI + MCP stdio server + `mask-server` oracle** unifying all 8 tools across strict synced schemas | `ManifoldEngine`, `tool_catalog`, `McpServer`, `run_mask_server_stdio` |
+| **`vc-manifold`** | Single-source-of-truth **`manifold` CLI, MCP stdio server, `mask-server`, & binary `latent-server` (`latent_bin_v1`)** backed by modular [`ops/synth/`](../crates/vc-manifold/src/ops/synth/mod.rs) (`mod`, `latent`, `typed`, `i32_legacy`) across 7 strict synced tools | `ManifoldEngine`, `tool_catalog`, `McpServer`, `run_mask_server_stdio`, `run_latent_server_stdio` |
 | **`vc-cli`** | Unified `vectorc` binary: `synth`, `link`, `decompile`, `serve-mcp`, `decode-z`, `compile`, `optimize`, `equiv`, `eval`, `check`, `run`, `serve-oracle` | `synth::run_synth`, `link::run_link`, `oracle::run_serve_oracle` |
 
 ---

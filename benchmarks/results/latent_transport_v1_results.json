@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "protocol": "latent_bin_v1",
+  "fixture": "benchmarks/fixtures/latent_resampler_parity_v1.json",
+  "samples": 5,
+  "repeats": 6,
+  "ir_exact_agreement": {
+    "f16_b64_vs_json": "5/5",
+    "binary_f16_vs_json": "5/5",
+    "f16_b64_rate": 1.0,
+    "binary_f16_rate": 1.0
+  },
+  "ipc_ping": {
+    "calls": 50,
+    "median_ms": 0.01,
+    "mean_ms": 0.01
+  },
+  "zero_shot_fast": {
+    "json_hidden_states": {
+      "median_ms": 49.54,
+      "mean_ms": 61.75,
+      "mean_request_bytes": 177044.8
+    },
+    "json_f16_b64": {
+      "median_ms": 46.16,
+      "mean_ms": 59.0,
+      "mean_request_bytes": 50397.4,
+      "wire_reduction_vs_json": 3.51,
+      "speedup_vs_json": 1.07
+    },
+    "binary_latent_server_f16": {
+      "median_ms": 46.1,
+      "mean_ms": 59.01,
+      "server_median_ms": 45.97,
+      "mean_request_bytes": 37756.0,
+      "wire_reduction_vs_json": 4.69,
+      "speedup_vs_json": 1.07
+    }
+  },
+  "closed_loop_2cases_balanced": {
+    "json_hidden_states": {
+      "median_ms": 344.6,
+      "mean_ms": 376.17
+    },
+    "binary_latent_server_f16": {
+      "median_ms": 343.2,
+      "mean_ms": 373.38,
+      "server_median_ms": 343.07,
+      "speedup_vs_json": 1.0
+    }
+  }
+}

@@ -1,0 +1,260 @@
+"""Persistent binary tensor transport (`manifold latent-server`) & compact f16 helpers."""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import struct
+import subprocess
+import time
+from pathlib import Path
+from typing import Any
+
+from .client import ManifoldError, find_manifold_binary
+
+try:
+    import numpy as _np
+except ImportError:  # pragma: no cover - optional dependency
+    _np = None  # type: ignore[assignment]
+
+
+def _pack_hidden_states_bytes(
+    hidden_states: Any,
+    *,
+    dtype: str = "f16",
+    shape: tuple[int, int] | None = None,
+) -> tuple[bytes, list[int], str]:
+    """Serialize `[T, d_in]` hidden states into compact little-endian binary bytes."""
+    norm_dtype = "f32" if dtype in ("f32", "float32") else "f16"
+    if isinstance(hidden_states, (bytes, bytearray, memoryview)):
+        if shape is None or len(shape) != 2:
+            raise ValueError(
+                "`shape=(T, d_in)` is required when passing raw buffer `hidden_states`"
+            )
+        t_dim, d_dim = int(shape[0]), int(shape[1])
+        elem_b = 4 if norm_dtype == "f32" else 2
+        raw = bytes(hidden_states)
+        if len(raw) != t_dim * d_dim * elem_b:
+            raise ValueError(
+                f"raw buffer byte length {len(raw)} != {t_dim}*{d_dim}*{elem_b} for dtype={norm_dtype}"
+            )
+        return raw, [t_dim, d_dim], norm_dtype
+
+    if _np is not None:
+        arr = _np.asarray(hidden_states)
+        if arr.ndim != 2:
+            raise ValueError(f"`hidden_states` must be 2D [T, d_in], got shape {arr.shape}")
+        np_dt = _np.dtype("<f4" if norm_dtype == "f32" else "<f2")
+        contig = _np.ascontiguousarray(arr, dtype=np_dt)
+        return contig.tobytes(), [int(arr.shape[0]), int(arr.shape[1])], norm_dtype
+
+    rows = list(hidden_states)
+    if not rows:
+        raise ValueError("`hidden_states` must be non-empty")
+    d_dim = len(rows[0])
+    fmt_code = "f" if norm_dtype == "f32" else "e"
+    flat: list[float] = []
+    for idx, row in enumerate(rows):
+        rlist = list(row)
+        if len(rlist) != d_dim:
+            raise ValueError(f"row {idx} length {len(rlist)} != {d_dim}")
+        flat.extend(float(x) for x in rlist)
+    raw = struct.pack(f"<{len(flat)}{fmt_code}", *flat)
+    return raw, [len(rows), d_dim], norm_dtype
+
+
+def encode_f16_b64(
+    hidden_states: Any,
+    *,
+    shape: tuple[int, int] | None = None,
+) -> tuple[str, list[int]]:
+    """Encode `[T, d_in]` hidden states as `(base64_f16_le, [T, d_in])` for `manifold_synth`."""
+    raw, dims, _ = _pack_hidden_states_bytes(hidden_states, dtype="f16", shape=shape)
+    return base64.b64encode(raw).decode("ascii"), dims
+
+
+def _read_exact(stream: Any, n: int) -> bytes:
+    buf = bytearray()
+    while len(buf) < n:
+        chunk = stream.read(n - len(buf))
+        if not chunk:
+            raise EOFError(f"unexpected EOF reading {n} bytes from `manifold latent-server`")
+        buf.extend(chunk)
+    return bytes(buf)
+
+
+def _unpack_f32_slice(raw: bytes) -> Any:
+    if _np is not None:
+        return _np.frombuffer(raw, dtype="<f4").copy()
+    count = len(raw) // 4
+    return list(struct.unpack(f"<{count}f", raw))
+
+
+class LatentSession:
+    """Zero-JSON-float persistent binary session backed by `manifold latent-server`."""
+
+    def __init__(
+        self,
+        *,
+        binary: str | Path | None = None,
+        weights: str | Path | None = None,
+        encoder: str | Path | None = None,
+        env: dict[str, str] | None = None,
+    ) -> None:
+        cmd = [*find_manifold_binary(binary), "latent-server"]
+        if weights is not None:
+            cmd.extend(["--weights", str(weights)])
+        if encoder is not None:
+            cmd.extend(["--encoder", str(encoder)])
+        merged_env = os.environ.copy()
+        if env:
+            merged_env.update(env)
+        self._proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=merged_env,
+            bufsize=0,
+        )
+        if self._proc.stdin is None or self._proc.stdout is None:
+            raise ManifoldError("failed to attach stdio pipes to `manifold latent-server`")
+
+    def close(self) -> None:
+        if self._proc.poll() is None:
+            try:
+                if self._proc.stdin is not None:
+                    self._proc.stdin.write(struct.pack("<I", 0))
+                    self._proc.stdin.flush()
+                    self._proc.stdin.close()
+            except OSError:
+                pass
+            try:
+                self._proc.wait(timeout=2.0)
+            except subprocess.TimeoutExpired:
+                self._proc.terminate()
+                self._proc.wait(timeout=2.0)
+
+    def __enter__(self) -> LatentSession:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
+
+    def _roundtrip(
+        self,
+        meta: dict[str, Any],
+        tensor_bytes: bytes = b"",
+    ) -> tuple[dict[str, Any], bytes, float]:
+        if self._proc.stdin is None or self._proc.stdout is None:
+            raise ManifoldError("`manifold latent-server` stdio is closed")
+        t0 = time.perf_counter()
+        meta_bytes = json.dumps(meta, separators=(",", ":")).encode("utf-8")
+        try:
+            self._proc.stdin.write(struct.pack("<I", len(meta_bytes)))
+            self._proc.stdin.write(meta_bytes)
+            if tensor_bytes:
+                self._proc.stdin.write(tensor_bytes)
+            self._proc.stdin.flush()
+
+            hdr = _read_exact(self._proc.stdout, 8)
+            resp_meta_len, resp_tensor_len = struct.unpack("<II", hdr)
+            resp_meta = json.loads(_read_exact(self._proc.stdout, resp_meta_len).decode("utf-8"))
+            resp_tensor = (
+                _read_exact(self._proc.stdout, resp_tensor_len) if resp_tensor_len else b""
+            )
+        except (OSError, EOFError, ValueError) as exc:
+            stderr_tail = ""
+            if self._proc.stderr is not None and self._proc.poll() is not None:
+                stderr_tail = self._proc.stderr.read().decode("utf-8", errors="replace").strip()
+            raise ManifoldError(
+                f"latent-server IPC failed: {exc}" + (f" ({stderr_tail})" if stderr_tail else "")
+            ) from exc
+        client_ms = (time.perf_counter() - t0) * 1000.0
+        return resp_meta, resp_tensor, client_ms
+
+    def ping(self) -> dict[str, Any]:
+        """Verify connection liveness and protocol version."""
+        meta, _, client_ms = self._roundtrip({"op": "ping"})
+        if not meta.get("ok"):
+            raise ManifoldError(f"latent-server ping failed: {meta}")
+        meta["client_ms"] = round(client_ms, 3)
+        return meta
+
+    def synth(
+        self,
+        hidden_states: Any = None,
+        *,
+        dtype: str = "f16",
+        shape: tuple[int, int] | None = None,
+        param_types: list[str] | None = None,
+        result_type: str | None = None,
+        typed_cases: list[dict[str, Any]] | None = None,
+        locals: list[str] | None = None,
+        memory_pages: int | None = None,
+        effort: str | None = None,
+        budget_ms: int | None = None,
+        adapter_weights: str | Path | None = None,
+        compact: bool = False,
+        decompile: str | None = None,
+        link_builtin: bool | None = None,
+        **extra: Any,
+    ) -> dict[str, Any]:
+        """Run zero-shot or closed-loop synthesis over raw binary hidden states and receive feedback tensors."""
+        args: dict[str, Any] = dict(extra)
+        if param_types is not None:
+            args["param_types"] = list(param_types)
+        if result_type is not None:
+            args["result_type"] = result_type
+        if typed_cases is not None:
+            args["typed_cases"] = list(typed_cases)
+        if locals is not None:
+            args["locals"] = list(locals)
+        if memory_pages is not None:
+            args["memory_pages"] = memory_pages
+        if effort is not None:
+            args["effort"] = effort
+        if budget_ms is not None:
+            args["budget_ms"] = budget_ms
+        if adapter_weights is not None:
+            args["adapter_weights"] = str(adapter_weights)
+        if compact:
+            args["compact"] = True
+        if decompile is not None:
+            args["decompile"] = decompile
+        if link_builtin is not None:
+            args["link_builtin"] = link_builtin
+
+        meta: dict[str, Any] = {"op": "synth", "args": args}
+        tensor_bytes = b""
+        if hidden_states is not None:
+            tensor_bytes, dims, norm_dtype = _pack_hidden_states_bytes(
+                hidden_states, dtype=dtype, shape=shape
+            )
+            meta["shape"] = dims
+            meta["dtype"] = norm_dtype
+
+        resp_meta, resp_tensor, client_ms = self._roundtrip(meta, tensor_bytes)
+        if not resp_meta.get("ok"):
+            err = resp_meta.get("error", "latent-server synth failed")
+            hint = resp_meta.get("hint", "")
+            raise ManifoldError(f"{err}\nHint: {hint}" if hint else str(err))
+
+        layout = resp_meta.get("feedback_layout") or {}
+        decoded_fb: dict[str, Any] = {"z_prior": None, "z_spec": None, "z_obs": None}
+        for key in ("z_prior", "z_spec", "z_obs"):
+            span = layout.get(key)
+            if isinstance(span, list) and len(span) == 2:
+                off, blen = int(span[0]), int(span[1])
+                decoded_fb[key] = _unpack_f32_slice(resp_tensor[off : off + blen])
+
+        return {
+            "ok": True,
+            "result": resp_meta.get("result"),
+            "z_prior": decoded_fb["z_prior"],
+            "z_spec": decoded_fb["z_spec"],
+            "z_obs": decoded_fb["z_obs"],
+            "server_ms": resp_meta.get("server_ms"),
+            "client_ms": round(client_ms, 3),
+        }

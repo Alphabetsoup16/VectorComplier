@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import tarfile
 import tempfile
@@ -11,10 +12,12 @@ from pathlib import Path
 from unittest import mock
 
 from vectorcompiler import (
+    LatentSession,
     ManifoldClient,
     ManifoldError,
     MaskOracle,
     apply_mask_to_logits,
+    encode_f16_b64,
     ensure_manifold_binary,
 )
 
@@ -435,6 +438,73 @@ class VectorCompilerSdkTest(unittest.TestCase):
             self.assertTrue(sup["firewall"]["passed"])
             self.assertEqual(sup["firewall"]["probes_run"], 16)
             self.assertEqual(sup["firewall"]["probes_agreed"], 16)
+
+    def test_latent_session_binary_and_f16_b64_transport(self) -> None:
+        repo_root = Path(__file__).resolve().parents[3]
+        fixture = json.loads(
+            (repo_root / "benchmarks" / "fixtures" / "latent_resampler_parity_v1.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        hs0 = fixture["samples"][0]["hidden_states"]
+        b64, shape = encode_f16_b64(hs0)
+        self.assertEqual(shape, [len(hs0), len(hs0[0])])
+
+        with ManifoldClient() as client:
+            res_json = client.synth(
+                hidden_states=hs0,
+                param_types=["i32"],
+                result_type="i32",
+                effort="fast",
+            )
+            res_b64 = client.synth(
+                hidden_states_f16_b64=b64,
+                hidden_states_shape=shape,
+                param_types=["i32"],
+                result_type="i32",
+                effort="fast",
+            )
+            self.assertTrue(res_b64["ok"])
+            self.assertEqual(res_b64["ir_sha256"], res_json["ir_sha256"])
+
+        with LatentSession() as ls:
+            pong = ls.ping()
+            self.assertTrue(pong["ok"])
+            self.assertEqual(pong["protocol"], "latent_bin_v1")
+
+            zs = ls.synth(
+                hs0,
+                dtype="f16",
+                param_types=["i32"],
+                result_type="i32",
+                effort="fast",
+            )
+            self.assertTrue(zs["ok"])
+            self.assertEqual(zs["result"]["ir_sha256"], res_json["ir_sha256"])
+            self.assertEqual(len(zs["z_prior"]), 256)
+            self.assertIsNone(zs["z_spec"])
+            self.assertIsNone(zs["z_obs"])
+
+            fb = ls.synth(
+                hs0,
+                dtype="f16",
+                typed_cases=[
+                    {"args": [{"type": "i32", "value": 0}], "expect": {"type": "i32", "value": 3}},
+                    {"args": [{"type": "i32", "value": 5}], "expect": {"type": "i32", "value": 8}},
+                    {
+                        "args": [{"type": "i32", "value": -4}],
+                        "expect": {"type": "i32", "value": -1},
+                    },
+                ],
+                param_types=["i32"],
+                result_type="i32",
+                effort="balanced",
+            )
+            self.assertTrue(fb["ok"])
+            self.assertTrue(fb["result"]["solved_cases"])
+            self.assertEqual(len(fb["z_prior"]), 256)
+            self.assertEqual(len(fb["z_spec"]), 256)
+            self.assertEqual(len(fb["z_obs"]), 256)
 
 
 if __name__ == "__main__":

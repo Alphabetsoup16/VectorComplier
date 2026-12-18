@@ -30,7 +30,7 @@ pub use root_lts::{
     RootLtsConfig, RootLtsRerooter, RootLtsResult, RootLtsStepRecord, RootLtsTrace, BETA_MAX,
     CONTEXT_DIM,
 };
-pub use safetensors::SafeTensors;
+pub use safetensors::{f16_to_f32, SafeTensors};
 pub use transformer::{SafetensorsLatentDecoder, TransformerConfig};
 pub use typed_decoder::{
     typed_token_id_by_name, TypedLatentDecoder, TypedTransformerConfig, TYPED_BOS_ID, TYPED_PAD_ID,

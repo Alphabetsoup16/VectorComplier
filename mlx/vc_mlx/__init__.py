@@ -7,6 +7,7 @@ from .checkpoints import (
     save_safetensors,
     update_model_manifest,
 )
+from .experiment import parallel_eval_tasks, precompute_typed_teacher, write_clean_json
 from .metrics import auc_binary, l2_norm, spearman_corr, time_sin_cos_np
 from .models import (
     PROG_FINE_SLOTS,
@@ -23,10 +24,13 @@ __all__ = [
     "auc_binary",
     "cast_weight_dict",
     "l2_norm",
+    "parallel_eval_tasks",
+    "precompute_typed_teacher",
     "save_caft_encoder",
     "save_decoder_v4_safetensors",
     "save_safetensors",
     "spearman_corr",
     "time_sin_cos_np",
     "update_model_manifest",
+    "write_clean_json",
 ]

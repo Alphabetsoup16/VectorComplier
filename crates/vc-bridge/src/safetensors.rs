@@ -36,7 +36,8 @@ pub struct SafeTensors {
 }
 
 /// Pure-Rust IEEE-754 binary16 (`F16`) to `f32` conversion.
-fn f16_to_f32(bits: u16) -> f32 {
+#[must_use]
+pub fn f16_to_f32(bits: u16) -> f32 {
     let sign = u32::from(bits & 0x8000) << 16;
     let exp = u32::from((bits >> 10) & 0x1F);
     let mant = u32::from(bits & 0x03FF);

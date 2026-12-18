@@ -22,5 +22,5 @@ Operator binary for the full **latent → IR → Wasm → verify** pipeline. Log
 
 - [ARCHITECTURE.md](../../docs/ARCHITECTURE.md)
 - [VECTORBENCH.md](../../docs/VECTORBENCH.md)
-- [AGENT_INTERFACE.md](../../docs/AGENT_INTERFACE.md)
+- [MANIFOLD_MCP.md](../../docs/MANIFOLD_MCP.md)
 - [DEVELOPMENT.md](../../docs/DEVELOPMENT.md)

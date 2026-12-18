@@ -2,8 +2,12 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{ChildStdin, ChildStdout, Command, Stdio};
 
+use base64::{engine::general_purpose::STANDARD as BASE64_STD, Engine as _};
 use serde_json::{json, Value};
-use vc_manifold::{tool_catalog, CLI_SUBCOMMANDS};
+use vc_manifold::{
+    serve_latent_stream, tool_catalog, ManifoldConfig, ManifoldEngine, CLI_SUBCOMMANDS,
+    LATENT_BIN_PROTOCOL,
+};
 
 #[allow(clippy::expect_used, clippy::needless_pass_by_value)]
 fn send_rpc(stdin: &mut ChildStdin, stdout: &mut BufReader<ChildStdout>, req: Value) -> Value {
@@ -1963,4 +1967,200 @@ fn manifold_synth_hidden_states_feedback_and_typed_link_builtin() {
     assert_eq!(linked.structured["ok"], true);
     assert_eq!(linked.structured["solved_cases"], true);
     assert!(linked.structured["wasm_bytes"].as_u64().unwrap_or(0) > 0);
+}
+
+#[allow(clippy::cast_possible_truncation)]
+fn f32_to_f16_le(v: f32) -> [u8; 2] {
+    let bits = v.to_bits();
+    let sign = ((bits >> 16) & 0x8000) as u16;
+    let exp = ((bits >> 23) & 0xFF) as i32 - 127 + 15;
+    let frac = bits & 0x007F_FFFF;
+    let h = if exp <= 0 {
+        sign
+    } else if exp >= 31 {
+        sign | 0x7BFF
+    } else {
+        let mut h_exp = (exp as u16) << 10;
+        let mut h_mant = (frac >> 13) as u16;
+        if (frac & 0x1000) != 0 && ((frac & 0x0FFF) != 0 || (h_mant & 1) != 0) {
+            h_mant = h_mant.saturating_add(1);
+            if h_mant >= 1024 {
+                h_mant = 0;
+                h_exp = h_exp.saturating_add(1 << 10);
+            }
+        }
+        sign | h_exp | h_mant
+    };
+    h.to_le_bytes()
+}
+
+#[test]
+fn f16_b64_and_binary_latent_server_match_json_and_return_feedback_tensors() {
+    use std::io::Cursor;
+
+    let eng = ManifoldEngine::new(ManifoldConfig::default());
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            repo_root().join("benchmarks/fixtures/latent_resampler_parity_v1.json"),
+        )
+        .expect("read resampler parity fixture"),
+    )
+    .expect("parse resampler parity fixture");
+    let hs0_arr = fixture["samples"][0]["hidden_states"]
+        .as_array()
+        .expect("samples[0].hidden_states");
+    let t_dim = hs0_arr.len();
+    let d_dim = hs0_arr[0].as_array().expect("row0").len();
+
+    let mut raw_f16 = Vec::with_capacity(t_dim * d_dim * 2);
+    let mut raw_f32 = Vec::with_capacity(t_dim * d_dim * 4);
+    for row in hs0_arr {
+        for cell in row.as_array().expect("row cells") {
+            let f = cell.as_f64().expect("float") as f32;
+            raw_f16.extend_from_slice(&f32_to_f16_le(f));
+            raw_f32.extend_from_slice(&f.to_le_bytes());
+        }
+    }
+    let b64 = BASE64_STD.encode(&raw_f16);
+
+    // 1. JSON `hidden_states` vs compact `hidden_states_f16_b64`
+    let json_res = eng
+        .execute(
+            "manifold_synth",
+            json!({
+                "hidden_states": fixture["samples"][0]["hidden_states"].clone(),
+                "param_types": ["i32"],
+                "result_type": "i32",
+                "effort": "fast"
+            }),
+        )
+        .expect("json zero-shot");
+    let b64_res = eng
+        .execute(
+            "manifold_synth",
+            json!({
+                "hidden_states_f16_b64": b64,
+                "hidden_states_shape": [t_dim, d_dim],
+                "param_types": ["i32"],
+                "result_type": "i32",
+                "effort": "fast"
+            }),
+        )
+        .expect("f16_b64 zero-shot");
+    assert_eq!(b64_res.structured["ok"], true);
+    assert_eq!(
+        b64_res.structured["ir_sha256"],
+        json_res.structured["ir_sha256"]
+    );
+
+    // Fail-closed validation checks
+    assert!(eng
+        .execute(
+            "manifold_synth",
+            json!({
+                "hidden_states_f16_b64": b64,
+                "hidden_states_shape": [t_dim + 1, d_dim],
+            }),
+        )
+        .is_err());
+    assert!(eng
+        .execute(
+            "manifold_synth",
+            json!({
+                "hidden_states_shape": [t_dim, d_dim],
+                "io": "1,2->3"
+            }),
+        )
+        .is_err());
+    assert!(eng
+        .execute(
+            "manifold_synth",
+            json!({
+                "hidden_states": fixture["samples"][0]["hidden_states"].clone(),
+                "hidden_states_f16_b64": b64,
+                "hidden_states_shape": [t_dim, d_dim],
+            }),
+        )
+        .is_err());
+
+    // 2. Binary `serve_latent_stream` protocol: ping + f32 zero-shot + f16 closed-loop feedback
+    let mut req_stream = Vec::new();
+    let push_frame = |buf: &mut Vec<u8>, meta: &Value, payload: &[u8]| {
+        let mb = serde_json::to_vec(meta).expect("serialize meta");
+        buf.extend_from_slice(&(mb.len() as u32).to_le_bytes());
+        buf.extend_from_slice(&mb);
+        buf.extend_from_slice(payload);
+    };
+    push_frame(&mut req_stream, &json!({"op": "ping"}), &[]);
+    push_frame(
+        &mut req_stream,
+        &json!({
+            "op": "synth",
+            "shape": [t_dim, d_dim],
+            "dtype": "f32",
+            "args": {"param_types": ["i32"], "result_type": "i32", "effort": "fast"}
+        }),
+        &raw_f32,
+    );
+    push_frame(
+        &mut req_stream,
+        &json!({
+            "op": "synth",
+            "shape": [t_dim, d_dim],
+            "dtype": "f16",
+            "args": {
+                "typed_cases": [
+                    {"args": [{"type": "i32", "value": 0}], "expect": {"type": "i32", "value": 3}},
+                    {"args": [{"type": "i32", "value": 5}], "expect": {"type": "i32", "value": 8}},
+                    {"args": [{"type": "i32", "value": -4}], "expect": {"type": "i32", "value": -1}}
+                ],
+                "param_types": ["i32"],
+                "result_type": "i32",
+                "effort": "balanced"
+            }
+        }),
+        &raw_f16,
+    );
+    req_stream.extend_from_slice(&0u32.to_le_bytes());
+
+    let mut resp_stream = Vec::new();
+    serve_latent_stream(&eng, Cursor::new(&req_stream), &mut resp_stream)
+        .expect("serve binary latent stream");
+
+    let mut off = 0usize;
+    let mut read_resp = || -> (Value, Vec<u8>) {
+        let mlen = u32::from_le_bytes(resp_stream[off..off + 4].try_into().expect("mlen")) as usize;
+        let tlen =
+            u32::from_le_bytes(resp_stream[off + 4..off + 8].try_into().expect("tlen")) as usize;
+        off += 8;
+        let meta: Value =
+            serde_json::from_slice(&resp_stream[off..off + mlen]).expect("parse resp meta");
+        off += mlen;
+        let tensors = resp_stream[off..off + tlen].to_vec();
+        off += tlen;
+        (meta, tensors)
+    };
+
+    let (ping_meta, ping_tensors) = read_resp();
+    assert_eq!(ping_meta["ok"], true);
+    assert_eq!(ping_meta["protocol"], LATENT_BIN_PROTOCOL);
+    assert_eq!(ping_tensors, [] as [u8; 0]);
+
+    let (zs_meta, zs_tensors) = read_resp();
+    assert_eq!(zs_meta["ok"], true);
+    assert_eq!(
+        zs_meta["result"]["ir_sha256"],
+        json_res.structured["ir_sha256"]
+    );
+    assert_eq!(zs_meta["feedback_layout"]["z_prior"], json!([0, 1024]));
+    assert_eq!(zs_tensors.len(), 1024);
+
+    let (fb_meta, fb_tensors) = read_resp();
+    assert_eq!(fb_meta["ok"], true);
+    assert_eq!(fb_meta["result"]["solved_cases"], true);
+    assert_eq!(fb_meta["feedback_layout"]["z_prior"], json!([0, 1024]));
+    assert_eq!(fb_meta["feedback_layout"]["z_spec"], json!([1024, 1024]));
+    assert_eq!(fb_meta["feedback_layout"]["z_obs"], json!([2048, 1024]));
+    assert_eq!(fb_tensors.len(), 3072);
+    assert_eq!(off, resp_stream.len());
 }

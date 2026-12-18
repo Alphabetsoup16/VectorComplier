@@ -16,4 +16,4 @@
 
 - [PROGRAM_IR.md](../../docs/PROGRAM_IR.md)
 - [ARCHITECTURE.md](../../docs/ARCHITECTURE.md)
-- [AGENT_INTERFACE.md](../../docs/AGENT_INTERFACE.md)
+- [MANIFOLD_MCP.md](../../docs/MANIFOLD_MCP.md)

@@ -202,6 +202,17 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                         },
                         "description": "Optional multi-token LLM residual-stream sequence (`T x d_in`) projected through the multi-slot latent resampler."
                     },
+                    "hidden_states_f16_b64": {
+                        "type": "string",
+                        "description": "Optional compact IEEE-754 little-endian binary16 (`f16`) base64-encoded tensor (`T x d_in`) paired with `hidden_states_shape` (alternative to JSON `hidden_states`)."
+                    },
+                    "hidden_states_shape": {
+                        "type": "array",
+                        "minItems": 2,
+                        "maxItems": 2,
+                        "items": { "type": "integer", "minimum": 1 },
+                        "description": "Two-element `[tokens, d_in]` dimensions required when passing `hidden_states_f16_b64`."
+                    },
                     "adapter_weights": {
                         "type": "string",
                         "description": "Optional Safetensors path overriding the default latent adapter, resampler, or prompt encoder checkpoint."

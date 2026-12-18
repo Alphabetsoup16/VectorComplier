@@ -10,6 +10,8 @@ pub mod mask;
 mod run;
 pub mod synth;
 
+pub use synth::{cem_search, cem_search_with_parts, score_pure_tokens, LatentFeedbackTensors};
+
 use std::path::PathBuf;
 use std::sync::OnceLock;
 

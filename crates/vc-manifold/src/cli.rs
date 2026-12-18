@@ -9,6 +9,7 @@ use anyhow::Result;
 use clap::{Parser, Subcommand, ValueEnum};
 use serde_json::{json, Map, Value};
 
+use crate::latent_server::run_latent_server_stdio;
 use crate::mcp::run_mcp_stdio;
 use crate::ops::{run_mask_server_stdio, ManifoldConfig, ManifoldEngine};
 use crate::schema::tool_catalog;
@@ -410,6 +411,8 @@ pub enum ManifoldCommand {
     },
     /// Run a persistent NDJSON constrained logit-mask oracle over stdio (`stdin` -> `stdout`).
     MaskServer,
+    /// Run the persistent binary tensor server (`latent_bin_v1`) over stdio (`stdin` -> `stdout`).
+    LatentServer,
     /// Run the Model Context Protocol (MCP) stdio JSON-RPC 2.0 server (`stdin` -> `stdout`).
     Mcp,
     /// Print the synchronized CLI/MCP tool catalog and JSON schemas.
@@ -429,6 +432,7 @@ pub fn run_cli_with(cli: ManifoldCli) -> Result<()> {
     match cli.command {
         ManifoldCommand::Mcp => return run_mcp_stdio(cfg),
         ManifoldCommand::MaskServer => return run_mask_server_stdio(),
+        ManifoldCommand::LatentServer => return run_latent_server_stdio(cfg),
         ManifoldCommand::Tools => {
             let catalog = tool_catalog();
             if cli.json {
@@ -918,7 +922,10 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             m.insert("decode".into(), Value::Bool(decode));
             ("manifold_mask", Value::Object(m))
         }
-        ManifoldCommand::MaskServer | ManifoldCommand::Mcp | ManifoldCommand::Tools => {
+        ManifoldCommand::MaskServer
+        | ManifoldCommand::LatentServer
+        | ManifoldCommand::Mcp
+        | ManifoldCommand::Tools => {
             unreachable!()
         }
     };
