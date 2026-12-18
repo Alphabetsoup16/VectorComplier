@@ -12,7 +12,12 @@ from .client import (
 )
 from .latent import LatentSession, encode_f16_b64
 from .mask import MaskOracle, apply_mask_to_logits
-from .mlx_runtime import LocalLatentRuntime, MlxQwenResidualBackend, ResidualExtractor
+from .mlx_runtime import (
+    LocalLatentRuntime,
+    MlxQwenResidualBackend,
+    ResidualExtractor,
+    load_safetensors_selective,
+)
 from .server import create_latent_http_server
 
 __all__ = [
@@ -30,6 +35,7 @@ __all__ = [
     "ensure_manifold_binary",
     "ensure_model_asset",
     "find_manifold_binary",
+    "load_safetensors_selective",
 ]
 
 __version__ = "6.0.0"

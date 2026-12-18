@@ -19,13 +19,13 @@ except ImportError:  # pragma: no cover - optional dependency
     _np = None  # type: ignore[assignment]
 
 
-def _pack_hidden_states_bytes(
+def _pack_hidden_states_buffer(
     hidden_states: Any,
     *,
     dtype: str = "f16",
     shape: tuple[int, int] | None = None,
-) -> tuple[bytes, list[int], str]:
-    """Serialize `[T, d_in]` hidden states into compact little-endian binary bytes."""
+) -> tuple[bytes | memoryview, list[int], str]:
+    """Pack `[T, d_in]` hidden states into little-endian bytes/memoryview without redundant copy."""
     norm_dtype = "f32" if dtype in ("f32", "float32") else "f16"
     if isinstance(hidden_states, (bytes, bytearray, memoryview)):
         if shape is None or len(shape) != 2:
@@ -34,20 +34,29 @@ def _pack_hidden_states_bytes(
             )
         t_dim, d_dim = int(shape[0]), int(shape[1])
         elem_b = 4 if norm_dtype == "f32" else 2
-        raw = bytes(hidden_states)
-        if len(raw) != t_dim * d_dim * elem_b:
+        mv = memoryview(hidden_states).cast("B")
+        if len(mv) != t_dim * d_dim * elem_b:
             raise ValueError(
-                f"raw buffer byte length {len(raw)} != {t_dim}*{d_dim}*{elem_b} for dtype={norm_dtype}"
+                f"raw buffer byte length {len(mv)} != {t_dim}*{d_dim}*{elem_b} for dtype={norm_dtype}"
             )
-        return raw, [t_dim, d_dim], norm_dtype
+        buf: bytes | memoryview = hidden_states if isinstance(hidden_states, bytes) else mv
+        return buf, [t_dim, d_dim], norm_dtype
 
     if _np is not None:
         arr = _np.asarray(hidden_states)
         if arr.ndim != 2:
             raise ValueError(f"`hidden_states` must be 2D [T, d_in], got shape {arr.shape}")
         np_dt = _np.dtype("<f4" if norm_dtype == "f32" else "<f2")
-        contig = _np.ascontiguousarray(arr, dtype=np_dt)
-        return contig.tobytes(), [int(arr.shape[0]), int(arr.shape[1])], norm_dtype
+        contig = (
+            arr
+            if (arr.dtype == np_dt and arr.flags["C_CONTIGUOUS"])
+            else _np.ascontiguousarray(arr, dtype=np_dt)
+        )
+        return (
+            memoryview(contig).cast("B"),
+            [int(arr.shape[0]), int(arr.shape[1])],
+            norm_dtype,
+        )
 
     rows = list(hidden_states)
     if not rows:
@@ -64,6 +73,17 @@ def _pack_hidden_states_bytes(
     return raw, [len(rows), d_dim], norm_dtype
 
 
+def _pack_hidden_states_bytes(
+    hidden_states: Any,
+    *,
+    dtype: str = "f16",
+    shape: tuple[int, int] | None = None,
+) -> tuple[bytes, list[int], str]:
+    """Serialize `[T, d_in]` hidden states into compact little-endian binary bytes."""
+    buf, dims, norm_dtype = _pack_hidden_states_buffer(hidden_states, dtype=dtype, shape=shape)
+    return (buf if isinstance(buf, bytes) else bytes(buf)), dims, norm_dtype
+
+
 def encode_f16_b64(
     hidden_states: Any,
     *,
@@ -72,6 +92,20 @@ def encode_f16_b64(
     """Encode `[T, d_in]` hidden states as `(base64_f16_le, [T, d_in])` for `manifold_synth`."""
     raw, dims, _ = _pack_hidden_states_bytes(hidden_states, dtype="f16", shape=shape)
     return base64.b64encode(raw).decode("ascii"), dims
+
+
+def _write_all(stream: Any, data: bytes | memoryview) -> None:
+    view = memoryview(data).cast("B")
+    total = len(view)
+    offset = 0
+    while offset < total:
+        written = stream.write(view[offset:])
+        if written is None:
+            offset = total
+        elif written <= 0:
+            raise OSError("short write (0 bytes) to `manifold latent-server` stdin")
+        else:
+            offset += int(written)
 
 
 def _read_exact(stream: Any, n: int) -> bytes:
@@ -145,17 +179,17 @@ class LatentSession:
     def _roundtrip(
         self,
         meta: dict[str, Any],
-        tensor_bytes: bytes = b"",
+        tensor_bytes: bytes | memoryview = b"",
     ) -> tuple[dict[str, Any], bytes, float]:
         if self._proc.stdin is None or self._proc.stdout is None:
             raise ManifoldError("`manifold latent-server` stdio is closed")
         t0 = time.perf_counter()
         meta_bytes = json.dumps(meta, separators=(",", ":")).encode("utf-8")
         try:
-            self._proc.stdin.write(struct.pack("<I", len(meta_bytes)))
-            self._proc.stdin.write(meta_bytes)
-            if tensor_bytes:
-                self._proc.stdin.write(tensor_bytes)
+            _write_all(self._proc.stdin, struct.pack("<I", len(meta_bytes)))
+            _write_all(self._proc.stdin, meta_bytes)
+            if len(tensor_bytes) > 0:
+                _write_all(self._proc.stdin, tensor_bytes)
             self._proc.stdin.flush()
 
             hdr = _read_exact(self._proc.stdout, 8)
@@ -227,15 +261,15 @@ class LatentSession:
             args["link_builtin"] = link_builtin
 
         meta: dict[str, Any] = {"op": "synth", "args": args}
-        tensor_bytes = b""
+        tensor_buf: bytes | memoryview = b""
         if hidden_states is not None:
-            tensor_bytes, dims, norm_dtype = _pack_hidden_states_bytes(
+            tensor_buf, dims, norm_dtype = _pack_hidden_states_buffer(
                 hidden_states, dtype=dtype, shape=shape
             )
             meta["shape"] = dims
             meta["dtype"] = norm_dtype
 
-        resp_meta, resp_tensor, client_ms = self._roundtrip(meta, tensor_bytes)
+        resp_meta, resp_tensor, client_ms = self._roundtrip(meta, tensor_buf)
         if not resp_meta.get("ok"):
             err = resp_meta.get("error", "latent-server synth failed")
             hint = resp_meta.get("hint", "")

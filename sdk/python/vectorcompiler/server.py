@@ -197,6 +197,11 @@ def main() -> None:
     )
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8787)
+    parser.add_argument(
+        "--no-warmup",
+        action="store_true",
+        help="Skip initial Metal compile & manifold latent-server warmup",
+    )
     args = parser.parse_args()
 
     backend = MlxQwenResidualBackend(args.model_dir)
@@ -205,6 +210,8 @@ def main() -> None:
         decoder_weights=args.decoder_weights,
         auto_download_models=args.auto_download,
     ) as runtime:
+        if not args.no_warmup:
+            runtime.warmup()
         srv = create_latent_http_server(runtime, host=args.host, port=args.port)
         print(f"VectorCompiler local latent server listening on http://{args.host}:{args.port}")
         try:

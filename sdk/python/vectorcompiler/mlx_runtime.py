@@ -5,13 +5,134 @@ from __future__ import annotations
 import itertools
 import json
 import math
+import mmap
 import re
+import struct
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol
 
 from .client import ManifoldClient, ManifoldError, encode_slice_memory, ensure_model_asset
 from .latent import LatentSession
+
+_QWEN_PRETOK_RE = re.compile(
+    r"'s|'t|'re|'ve|'m|'ll|'d| ?[A-Za-z]+| ?[0-9]+| ?[^\sA-Za-z0-9]+|\s+(?!\S)|\s+"
+)
+
+
+def _load_safetensors_file_selective(
+    file_path: Path,
+    *,
+    keep_keys: set[str] | None = None,
+    keep_predicate: Callable[[str], bool] | None = None,
+) -> dict[str, Any]:
+    import mlx.core as mx
+    import numpy as np
+
+    dtype_map: dict[str, tuple[str, Any]] = {
+        "F32": ("<f4", None),
+        "F16": ("<f2", None),
+        "BF16": ("<u2", mx.bfloat16),
+        "I64": ("<i8", None),
+        "U64": ("<u8", None),
+        "I32": ("<i4", None),
+        "U32": ("<u4", None),
+        "I16": ("<i2", None),
+        "U16": ("<u2", None),
+        "I8": ("|i1", None),
+        "U8": ("|u1", None),
+        "BOOL": ("|b1", None),
+    }
+
+    tensors: dict[str, Any] = {}
+    with file_path.open("rb") as fh:
+        file_size = fh.seek(0, 2)
+        fh.seek(0)
+        if file_size == 0:
+            return tensors
+        mm = mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ)
+        try:
+            if file_size < 8:
+                raise ValueError(f"truncated safetensors header in {file_path}")
+            hdr_len = int(struct.unpack("<Q", mm[:8])[0])
+            data_start = 8 + hdr_len
+            if data_start > file_size:
+                raise ValueError(f"invalid safetensors header length {hdr_len} in {file_path}")
+            hdr = json.loads(bytes(mm[8:data_start]).decode("utf-8"))
+            for key, info in hdr.items():
+                if key == "__metadata__":
+                    continue
+                if keep_keys is not None and key not in keep_keys:
+                    continue
+                if keep_predicate is not None and not keep_predicate(key):
+                    continue
+                dt_name = str(info["dtype"])
+                spec = dtype_map.get(dt_name)
+                if spec is None:
+                    raise ValueError(f"unsupported safetensors dtype `{dt_name}` for key `{key}`")
+                np_dt_str, mlx_view_dtype = spec
+                shape = tuple(int(s) for s in info["shape"])
+                begin, end = int(info["data_offsets"][0]), int(info["data_offsets"][1])
+                n_elem = math.prod(shape)
+                np_dt = np.dtype(np_dt_str)
+                expected_bytes = n_elem * np_dt.itemsize
+                if end - begin != expected_bytes:
+                    raise ValueError(
+                        f"safetensors offset mismatch for `{key}`: {end - begin} != {expected_bytes}"
+                    )
+                arr_np = (
+                    np.frombuffer(
+                        mm,
+                        dtype=np_dt,
+                        count=n_elem,
+                        offset=data_start + begin,
+                    )
+                    .reshape(shape)
+                    .copy()
+                )
+                arr_mx = mx.array(arr_np)
+                if mlx_view_dtype is not None:
+                    arr_mx = arr_mx.view(mlx_view_dtype)
+                tensors[key] = arr_mx
+            if tensors:
+                mx.eval(*tensors.values())
+        finally:
+            mm.close()
+    return tensors
+
+
+def load_safetensors_selective(
+    path_or_dir: str | Path,
+    *,
+    keep_predicate: Callable[[str], bool] | None = None,
+) -> dict[str, Any]:
+    """Load matching tensors via zero-dependency `mmap` from single or sharded `.safetensors`."""
+    p = Path(path_or_dir)
+    if p.is_file():
+        return _load_safetensors_file_selective(p, keep_predicate=keep_predicate)
+
+    single = p / "model.safetensors"
+    if single.is_file():
+        return _load_safetensors_file_selective(single, keep_predicate=keep_predicate)
+
+    index_path = p / "model.safetensors.index.json"
+    if not index_path.is_file():
+        raise FileNotFoundError(f"missing safetensors file or index at {p}")
+
+    index_data = json.loads(index_path.read_text(encoding="utf-8"))
+    weight_map: dict[str, str] = dict(index_data.get("weight_map") or {})
+    by_shard: dict[str, set[str]] = {}
+    for key, shard_name in weight_map.items():
+        if keep_predicate is not None and not keep_predicate(key):
+            continue
+        by_shard.setdefault(str(shard_name), set()).add(str(key))
+
+    merged: dict[str, Any] = {}
+    for shard_name, keys in sorted(by_shard.items()):
+        shard_path = p / shard_name
+        merged.update(_load_safetensors_file_selective(shard_path, keep_keys=keys))
+    return merged
 
 
 class ResidualExtractor(Protocol):
@@ -47,6 +168,9 @@ class MlxQwenResidualBackend:
         self._ext: Any = None
         self._mx: Any = None
         self._np: Any = None
+        self._compiled_forward: Any = None
+        self._last_prompt: str | None = None
+        self._last_h_start: Any = None
 
     def _ensure_loaded(self) -> None:
         if self._loaded:
@@ -57,10 +181,14 @@ class MlxQwenResidualBackend:
 
         cfg_path = self.model_dir / "config.json"
         w_path = self.model_dir / "model.safetensors"
+        w_index = self.model_dir / "model.safetensors.index.json"
         tok_path = self.model_dir / "tokenizer.json"
-        for p in (cfg_path, w_path, tok_path):
-            if not p.is_file():
-                raise FileNotFoundError(f"missing local MLX model artifact: {p}")
+        if not cfg_path.is_file():
+            raise FileNotFoundError(f"missing local MLX model artifact: {cfg_path}")
+        if not w_path.is_file() and not w_index.is_file():
+            raise FileNotFoundError(f"missing local MLX model artifact: {w_path}")
+        if not tok_path.is_file():
+            raise FileNotFoundError(f"missing local MLX model artifact: {tok_path}")
 
         cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
         qcfg = cfg.get("quantization", {"group_size": 64, "bits": 4})
@@ -74,6 +202,8 @@ class MlxQwenResidualBackend:
         self._rms_eps = float(cfg["rms_norm_eps"])
         self._scale = 1.0 / math.sqrt(float(self._head_dim))
         self._layer_end = self._layer_end if self._layer_end is not None else (self._n_layers // 2)
+        if self._layer_end < 1:
+            raise ValueError(f"layer_end must be >= 1, got {self._layer_end}")
         self._layer_start = (
             self._layer_start if self._layer_start is not None else max(0, self._layer_end - 4)
         )
@@ -90,22 +220,113 @@ class MlxQwenResidualBackend:
         self._byte_to_unicode = self._bytes_to_unicode()
         self._bpe_cache: dict[str, list[str]] = {}
 
-        loaded = mx.load(str(w_path))
-        weights_map = loaded[0] if isinstance(loaded, tuple) else loaded
-        assert isinstance(weights_map, dict)
+        max_layer = self._layer_end
+
+        def _keep_mid_key(key: str) -> bool:
+            if key.startswith("model.embed_tokens."):
+                return True
+            if key.startswith("model.layers."):
+                rest = key[len("model.layers.") :]
+                dot = rest.find(".")
+                if dot > 0 and rest[:dot].isdigit():
+                    return int(rest[:dot]) < max_layer
+            return False
+
+        weights_map = load_safetensors_selective(self.model_dir, keep_predicate=_keep_mid_key)
         self._weights: dict[str, Any] = weights_map
         self._rope = nn.RoPE(self._head_dim, traditional=False, base=float(cfg["rope_theta"]))
-        self._embed_dequant = mx.dequantize(
-            self._weights["model.embed_tokens.weight"],
-            self._weights["model.embed_tokens.scales"],
-            self._weights["model.embed_tokens.biases"],
-            group_size=self._group_size,
-            bits=self._bits,
-        ).astype(mx.float16)
-        mx.eval(self._embed_dequant)
+
+        # Match activation dtype cleanly to quantized scales (avoids f16/bf16 mixed upcast to f32).
+        ref_t = weights_map.get("model.embed_tokens.scales")
+        if ref_t is None:
+            ref_t = weights_map.get("model.layers.0.input_layernorm.weight")
+        if ref_t is None:
+            ref_t = weights_map["model.embed_tokens.weight"]
+        self._act_dtype = mx.bfloat16 if ref_t.dtype == mx.bfloat16 else mx.float16
+        self._embed_quantized = (
+            "model.embed_tokens.scales" in weights_map
+            and "model.embed_tokens.biases" in weights_map
+        )
+
         self._mx = mx
         self._nn = nn
         self._np = np
+
+        w_map = self._weights
+        rope = self._rope
+        act_dtype = self._act_dtype
+        embed_quantized = self._embed_quantized
+        group_size = self._group_size
+        bits = self._bits
+        n_heads = self._n_heads
+        n_kv_heads = self._n_kv_heads
+        head_dim = self._head_dim
+        rms_eps = self._rms_eps
+        scale = self._scale
+        layer_start = self._layer_start
+        layer_end = self._layer_end
+
+        def _qlinear_fn(x: Any, prefix: str, *, with_bias: bool = False) -> Any:
+            y = mx.quantized_matmul(
+                x,
+                w_map[f"{prefix}.weight"],
+                w_map[f"{prefix}.scales"],
+                w_map[f"{prefix}.biases"],
+                transpose=True,
+                group_size=group_size,
+                bits=bits,
+            )
+            if with_bias and f"{prefix}.bias" in w_map:
+                y = y + w_map[f"{prefix}.bias"]
+            return y
+
+        def _forward_layers(tok_ids: Any) -> tuple[Any, Any]:
+            if embed_quantized:
+                h = mx.dequantize(
+                    w_map["model.embed_tokens.weight"][tok_ids],
+                    w_map["model.embed_tokens.scales"][tok_ids],
+                    w_map["model.embed_tokens.biases"][tok_ids],
+                    group_size=group_size,
+                    bits=bits,
+                ).astype(act_dtype)
+            else:
+                h = w_map["model.embed_tokens.weight"][tok_ids].astype(act_dtype)
+
+            h_start = h
+            for li in range(layer_end):
+                lp = f"model.layers.{li}"
+                hn = mx.fast.rms_norm(h, w_map[f"{lp}.input_layernorm.weight"], rms_eps)
+                q = mx.unflatten(
+                    _qlinear_fn(hn, f"{lp}.self_attn.q_proj", with_bias=True),
+                    -1,
+                    (n_heads, head_dim),
+                ).transpose(0, 2, 1, 3)
+                k = mx.unflatten(
+                    _qlinear_fn(hn, f"{lp}.self_attn.k_proj", with_bias=True),
+                    -1,
+                    (n_kv_heads, head_dim),
+                ).transpose(0, 2, 1, 3)
+                v = mx.unflatten(
+                    _qlinear_fn(hn, f"{lp}.self_attn.v_proj", with_bias=True),
+                    -1,
+                    (n_kv_heads, head_dim),
+                ).transpose(0, 2, 1, 3)
+                q = rope(q)
+                k = rope(k)
+                att = mx.fast.scaled_dot_product_attention(q, k, v, scale=scale, mask="causal")
+                att = mx.flatten(att.transpose(0, 2, 1, 3), -2, -1)
+                h = h + _qlinear_fn(att, f"{lp}.self_attn.o_proj", with_bias=False)
+
+                mn = mx.fast.rms_norm(h, w_map[f"{lp}.post_attention_layernorm.weight"], rms_eps)
+                gate = nn.silu(_qlinear_fn(mn, f"{lp}.mlp.gate_proj", with_bias=False))
+                up = _qlinear_fn(mn, f"{lp}.mlp.up_proj", with_bias=False)
+                h = h + _qlinear_fn(gate * up, f"{lp}.mlp.down_proj", with_bias=False)
+                if li == layer_start - 1:
+                    h_start = h
+            return h_start, h
+
+        self._eager_forward = _forward_layers
+        self._compiled_forward = mx.compile(_forward_layers, shapeless=True)
         self._loaded = True
 
     @staticmethod
@@ -159,10 +380,7 @@ class MlxQwenResidualBackend:
 
     def _encode_prompt(self, text: str) -> list[int]:
         ids: list[int] = []
-        pat = re.compile(
-            r"'s|'t|'re|'ve|'m|'ll|'d| ?[A-Za-z]+| ?[0-9]+| ?[^\sA-Za-z0-9]+|\s+(?!\S)|\s+"
-        )
-        for piece in pat.findall(text):
+        for piece in _QWEN_PRETOK_RE.findall(text):
             encoded = "".join(self._byte_to_unicode[b] for b in piece.encode("utf-8"))
             for tok in self._bpe(encoded):
                 tid = self._vocab.get(tok)
@@ -171,6 +389,19 @@ class MlxQwenResidualBackend:
         if not ids:
             ids.append(0)
         return ids[-self.max_enc_len :]
+
+    def _embed_rows(self, tok_ids: Any) -> Any:
+        self._ensure_loaded()
+        mx = self._mx
+        if self._embed_quantized:
+            return mx.dequantize(
+                self._weights["model.embed_tokens.weight"][tok_ids],
+                self._weights["model.embed_tokens.scales"][tok_ids],
+                self._weights["model.embed_tokens.biases"][tok_ids],
+                group_size=self._group_size,
+                bits=self._bits,
+            ).astype(self._act_dtype)
+        return self._weights["model.embed_tokens.weight"][tok_ids].astype(self._act_dtype)
 
     def _qlinear(self, x: Any, prefix: str, *, with_bias: bool = False) -> Any:
         y = self._mx.quantized_matmul(
@@ -186,49 +417,37 @@ class MlxQwenResidualBackend:
             y = y + self._weights[f"{prefix}.bias"]
         return y
 
-    def extract_hidden_states(self, prompt: str) -> Any:
-        """Extract `H_{layer_end}` float16 sequence `[T, d_model]` cleanly via Metal."""
+    def extract_mid_pair(self, prompt: str) -> tuple[Any, Any]:
+        """Extract `(H_{layer_start}, H_{layer_end})` float16 `[T, d_model]` sequences via compiled Metal."""
         self._ensure_loaded()
         mx = self._mx
-        nn = self._nn
         np = self._np
         ids = self._encode_prompt(prompt)
-        t = len(ids)
-        causal = mx.triu(mx.full((t, t), -60000.0, dtype=mx.float16), k=1)[None, None, :, :]
-        h = self._embed_dequant[mx.array([ids], dtype=mx.int32)]
-        assert self._layer_end is not None
-        for li in range(self._layer_end):
-            lp = f"model.layers.{li}"
-            hn = mx.fast.rms_norm(h, self._weights[f"{lp}.input_layernorm.weight"], self._rms_eps)
-            q = (
-                self._qlinear(hn, f"{lp}.self_attn.q_proj", with_bias=True)
-                .reshape(1, t, self._n_heads, self._head_dim)
-                .transpose(0, 2, 1, 3)
-            )
-            k = (
-                self._qlinear(hn, f"{lp}.self_attn.k_proj", with_bias=True)
-                .reshape(1, t, self._n_kv_heads, self._head_dim)
-                .transpose(0, 2, 1, 3)
-            )
-            v = (
-                self._qlinear(hn, f"{lp}.self_attn.v_proj", with_bias=True)
-                .reshape(1, t, self._n_kv_heads, self._head_dim)
-                .transpose(0, 2, 1, 3)
-            )
-            q = self._rope(q)
-            k = self._rope(k)
-            att = mx.fast.scaled_dot_product_attention(q, k, v, scale=self._scale, mask=causal)
-            att = att.transpose(0, 2, 1, 3).reshape(1, t, self._d_model)
-            h = h + self._qlinear(att, f"{lp}.self_attn.o_proj", with_bias=False)
+        tok_mx = mx.array([ids], dtype=mx.int32)
+        h_start, h_end = self._compiled_forward(tok_mx)
+        hs_f16 = h_start[0].astype(mx.float16)
+        he_f16 = h_end[0].astype(mx.float16)
+        mx.eval(hs_f16, he_f16)
+        hs_np = np.array(hs_f16, copy=False)
+        he_np = np.array(he_f16, copy=False)
+        self._last_prompt = prompt
+        self._last_h_start = hs_np
+        return hs_np, he_np
 
-            mn = mx.fast.rms_norm(
-                h, self._weights[f"{lp}.post_attention_layernorm.weight"], self._rms_eps
-            )
-            gate = nn.silu(self._qlinear(mn, f"{lp}.mlp.gate_proj", with_bias=False))
-            up = self._qlinear(mn, f"{lp}.mlp.up_proj", with_bias=False)
-            h = h + self._qlinear(gate * up, f"{lp}.mlp.down_proj", with_bias=False)
-        mx.eval(h)
-        return np.asarray(h[0].tolist(), dtype=np.float16)
+    def cached_h_start(self, prompt: str) -> Any | None:
+        """Return cached `H_{layer_start}` float16 `[T, d_model]` when `prompt` was last extracted."""
+        return self._last_h_start if self._last_prompt == prompt else None
+
+    def extract_hidden_states(self, prompt: str) -> Any:
+        """Extract `H_{layer_end}` float16 sequence `[T, d_model]` cleanly via Metal."""
+        _, he_np = self.extract_mid_pair(prompt)
+        return he_np
+
+    def warmup(self) -> None:
+        """Load partial weights once and compile shapeless Metal kernels."""
+        self._ensure_loaded()
+        self.extract_hidden_states("warmup prompt")
+        self.extract_hidden_states("warmup")
 
 
 class LocalLatentRuntime:
@@ -253,8 +472,22 @@ class LocalLatentRuntime:
             )
         else:
             self.decoder_weights = None
-        self._latent = LatentSession(binary=manifold_bin)
+        self._session_decoder_weights = self.decoder_weights
+        session_env = (
+            {"MANIFOLD_DIRECT_DECODER": self.decoder_weights}
+            if self.decoder_weights is not None
+            else None
+        )
+        self._latent = LatentSession(binary=manifold_bin, env=session_env)
         self._mcp = ManifoldClient(binary=manifold_bin)
+
+    def warmup(self) -> dict[str, Any]:
+        """Warm local Metal kernels and persistent `manifold latent-server` before traffic."""
+        ping_info = self._latent.ping()
+        warm_fn = getattr(self.backend, "warmup", None)
+        if callable(warm_fn):
+            warm_fn()
+        return ping_info
 
     def __enter__(self) -> LocalLatentRuntime:
         self._latent.__enter__()
@@ -309,10 +542,13 @@ class LocalLatentRuntime:
             ]
 
         t1 = time.perf_counter()
+        eff_adapter = (
+            None if self.decoder_weights == self._session_decoder_weights else self.decoder_weights
+        )
         synth_resp = self._latent.synth(
             hidden,
             dtype="f16",
-            adapter_weights=self.decoder_weights,
+            adapter_weights=eff_adapter,
             param_types=param_types,
             result_type=result_type,
             typed_cases=eff_cases,
@@ -332,7 +568,7 @@ class LocalLatentRuntime:
             synth_resp = self._latent.synth(
                 h_turn2,
                 dtype="f16",
-                adapter_weights=self.decoder_weights,
+                adapter_weights=eff_adapter,
                 param_types=param_types,
                 result_type=result_type,
                 typed_cases=eff_cases,

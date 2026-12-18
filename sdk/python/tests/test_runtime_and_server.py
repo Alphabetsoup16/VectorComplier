@@ -12,7 +12,12 @@ from pathlib import Path
 from typing import Any
 
 from test_sdk import _write_synthetic_direct_decoder  # type: ignore[import-not-found]
-from vectorcompiler import LocalLatentRuntime, create_latent_http_server
+from vectorcompiler import (
+    LocalLatentRuntime,
+    MlxQwenResidualBackend,
+    create_latent_http_server,
+    load_safetensors_selective,
+)
 
 
 class _FakeBackend:
@@ -45,6 +50,8 @@ class RuntimeAndServerTest(unittest.TestCase):
                 return hs
 
             with LocalLatentRuntime(backend, decoder_weights=dec_path, turn2_fn=_turn2_hook) as rt:
+                ping_meta = rt.warmup()
+                self.assertTrue(ping_meta["ok"])
                 zs = rt.compile_from_prompt(
                     "Return i32 a",
                     param_types=["i32"],
@@ -186,6 +193,168 @@ class RuntimeAndServerTest(unittest.TestCase):
                     srv.shutdown()
                     srv.server_close()
                     thr.join(timeout=2)
+
+    def test_selective_mmap_and_compiled_shapeless_mlx_backend(self) -> None:
+        try:
+            import mlx.core as mx
+            import numpy as np
+        except ImportError:
+            self.skipTest("MLX not installed in active interpreter")
+
+        def _build_synthetic_4bit_qwen(
+            root: Path,
+            *,
+            sharded: bool = False,
+            dtype_name: str = "float16",
+        ) -> tuple[dict[str, Any], dict[str, str]]:
+            mx_dt = mx.bfloat16 if dtype_name == "bfloat16" else mx.float16
+            rng = np.random.default_rng(2026)
+            vocab_size = 64
+            d_model = 128
+            n_layers = 4
+            n_heads = 2
+            n_kv_heads = 2
+            inter = 256
+
+            def _quant(rows: int, cols: int) -> tuple[Any, Any, Any]:
+                w = mx.array(rng.normal(0.0, 0.05, size=(rows, cols))).astype(mx_dt)
+                return mx.quantize(w, group_size=64, bits=4)
+
+            tensors: dict[str, Any] = {}
+            ew, es, eb = _quant(vocab_size, d_model)
+            tensors["model.embed_tokens.weight"] = ew
+            tensors["model.embed_tokens.scales"] = es
+            tensors["model.embed_tokens.biases"] = eb
+
+            for li in range(n_layers):
+                p = f"model.layers.{li}"
+                tensors[f"{p}.input_layernorm.weight"] = mx.ones((d_model,), dtype=mx_dt)
+                tensors[f"{p}.post_attention_layernorm.weight"] = mx.ones((d_model,), dtype=mx_dt)
+                for proj, (r, c, bias) in (
+                    ("self_attn.q_proj", (d_model, d_model, True)),
+                    ("self_attn.k_proj", (d_model, d_model, True)),
+                    ("self_attn.v_proj", (d_model, d_model, True)),
+                    ("self_attn.o_proj", (d_model, d_model, False)),
+                    ("mlp.gate_proj", (inter, d_model, False)),
+                    ("mlp.up_proj", (inter, d_model, False)),
+                    ("mlp.down_proj", (d_model, inter, False)),
+                ):
+                    pw, ps, pb = _quant(r, c)
+                    tensors[f"{p}.{proj}.weight"] = pw
+                    tensors[f"{p}.{proj}.scales"] = ps
+                    tensors[f"{p}.{proj}.biases"] = pb
+                    if bias:
+                        tensors[f"{p}.{proj}.bias"] = mx.zeros((r,), dtype=mx_dt)
+
+            tensors["model.norm.weight"] = mx.ones((d_model,), dtype=mx_dt)
+            tensors["extra.i32"] = mx.array([1, -2, 3], dtype=mx.int32)
+            tensors["extra.f32"] = mx.array(2.5, dtype=mx.float32)
+
+            cfg = {
+                "hidden_size": d_model,
+                "num_hidden_layers": n_layers,
+                "num_attention_heads": n_heads,
+                "num_key_value_heads": n_kv_heads,
+                "rms_norm_eps": 1e-6,
+                "rope_theta": 1000000.0,
+                "quantization": {"group_size": 64, "bits": 4},
+            }
+            (root / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+
+            tokens = [chr(ord("a") + i) for i in range(26)] + [" ", "!", "0", "1", "a!", "ab"]
+            vocab = {tok: i for i, tok in enumerate(tokens)}
+            vocab.update({f"tok_{i}": i for i in range(len(vocab), vocab_size)})
+            (root / "tokenizer.json").write_text(
+                json.dumps({"model": {"vocab": vocab, "merges": []}}),
+                encoding="utf-8",
+            )
+
+            weight_map: dict[str, str] = {}
+            if sharded:
+                s0 = {k: v for k, v in tensors.items() if "layers.0." in k or "embed" in k}
+                s1 = {k: v for k, v in tensors.items() if k not in s0}
+                mx.save_safetensors(str(root / "model-00001-of-00002.safetensors"), s0)
+                mx.save_safetensors(str(root / "model-00002-of-00002.safetensors"), s1)
+                for k in s0:
+                    weight_map[k] = "model-00001-of-00002.safetensors"
+                for k in s1:
+                    weight_map[k] = "model-00002-of-00002.safetensors"
+                (root / "model.safetensors.index.json").write_text(
+                    json.dumps({"weight_map": weight_map}),
+                    encoding="utf-8",
+                )
+            else:
+                mx.save_safetensors(str(root / "model.safetensors"), tensors)
+                for k in tensors:
+                    weight_map[k] = "model.safetensors"
+            return tensors, weight_map
+
+        with tempfile.TemporaryDirectory() as tmpd:
+            # 1. Single-file selective mmap parity across F32/F16/BF16/I32/U32
+            single_dir = Path(tmpd) / "single"
+            single_dir.mkdir()
+            orig_t, _ = _build_synthetic_4bit_qwen(single_dir, sharded=False, dtype_name="bfloat16")
+            sel = load_safetensors_selective(
+                single_dir / "model.safetensors",
+                keep_predicate=lambda k: k.startswith("extra.") or "layers.0." in k,
+            )
+            self.assertIn("extra.i32", sel)
+            self.assertIn("extra.f32", sel)
+            self.assertFalse(any("layers.2." in k for k in sel))
+            for k, v in sel.items():
+                diff = float(
+                    mx.max(mx.abs(v.astype(mx.float32) - orig_t[k].astype(mx.float32))).item()
+                )
+                self.assertEqual(diff, 0.0, f"mismatch on key {k}")
+
+            # 2. Sharded directory + MlxQwenResidualBackend compiled shapeless & row dequant parity
+            shard_dir = Path(tmpd) / "sharded"
+            shard_dir.mkdir()
+            orig_f16, _ = _build_synthetic_4bit_qwen(shard_dir, sharded=True, dtype_name="float16")
+            backend = MlxQwenResidualBackend(shard_dir, layer_start=1, layer_end=2, max_enc_len=32)
+            backend.warmup()
+
+            self.assertTrue(any(k.startswith("model.layers.1.") for k in backend._weights))
+            self.assertFalse(any(k.startswith("model.layers.2.") for k in backend._weights))
+            self.assertFalse(any(k.startswith("model.layers.3.") for k in backend._weights))
+            self.assertNotIn("model.norm.weight", backend._weights)
+
+            # Row-only embedding parity vs full dequantization
+            full_emb = mx.dequantize(
+                orig_f16["model.embed_tokens.weight"],
+                orig_f16["model.embed_tokens.scales"],
+                orig_f16["model.embed_tokens.biases"],
+                group_size=64,
+                bits=4,
+            ).astype(mx.float16)
+            ids_mx = mx.array([[0, 5, 11, 2, 19]], dtype=mx.int32)
+            row_emb = backend._embed_rows(ids_mx)
+            mx.eval(full_emb, row_emb)
+            self.assertEqual(float(mx.max(mx.abs(full_emb[ids_mx] - row_emb)).item()), 0.0)
+
+            # Variable prompt lengths T in {1, 3, 12, 24}: compiled vs eager parity & H_start cache
+            prompts = ["a", "abc", "abacab abcda", "abcdefghijkl abcd efgh 01"]
+            for pr in prompts:
+                h_end = backend.extract_hidden_states(pr)
+                self.assertEqual(h_end.dtype, np.float16)
+                self.assertEqual(h_end.ndim, 2)
+                self.assertTrue(h_end.flags["C_CONTIGUOUS"])
+                h_start = backend.cached_h_start(pr)
+                self.assertIsNotNone(h_start)
+                assert h_start is not None
+                self.assertEqual(h_start.shape, h_end.shape)
+
+                ids = backend._encode_prompt(pr)
+                es, ee = backend._eager_forward(mx.array([ids], dtype=mx.int32))
+                mx.eval(es, ee)
+                diff_e = float(
+                    np.max(np.abs(np.array(ee[0].astype(mx.float16), copy=False) - h_end))
+                )
+                diff_s = float(
+                    np.max(np.abs(np.array(es[0].astype(mx.float16), copy=False) - h_start))
+                )
+                self.assertLessEqual(diff_e, 1e-3)
+                self.assertLessEqual(diff_s, 1e-3)
 
 
 if __name__ == "__main__":
