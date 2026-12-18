@@ -61,7 +61,6 @@ from train_direct_decoder import (  # noqa: E402
 from train_direct_v2_and_feedback import (  # noqa: E402
     _emit_feedback_parity_fixture,
     _eval_slice_and_comp_zero_shot,
-    _mine_direct_turn1_rollouts,
     _save_feedback_proj_checkpoint,
 )
 from train_direct_v3_and_in_llm_feedback import build_v6_direct_dataset  # noqa: E402
@@ -327,6 +326,98 @@ def _eval_all_5_suites(
     }
 
 
+def _mine_direct_turn1_rollouts_flagship(
+    binary: Path,
+    dec_path: Path,
+    enc: Any,
+    pool_rows: list[dict[str, Any]],
+    cases_idx: dict[tuple[int, str], tuple[list[dict[str, Any]], list[str], int | None]],
+    seq_map: dict[str, np.ndarray],
+    *,
+    max_rows: int = 2400,
+) -> list[dict[str, Any]]:
+    """Mine Turn-1 rollouts using inline verified `cases` (distilled) or `cases_idx`."""
+    rng = random.Random(8050)
+    eligible: list[tuple[dict[str, Any], list[dict[str, Any]], list[str], int | None]] = []
+    for r in pool_rows:
+        p = str(r.get("prompt", ""))
+        if p not in seq_map:
+            continue
+        inline = r.get("cases")
+        if isinstance(inline, list) and len(inline) >= 4:
+            locs = list(r.get("locals") or [])
+            mp = r.get("memory_pages")
+            eligible.append((r, inline, locs, mp))
+        else:
+            entry = cases_idx.get((int(r["sig_id"]), str(r.get("digest", ""))))
+            if entry is not None and len(entry[0]) >= 4:
+                eligible.append((r, entry[0], entry[1], entry[2]))
+
+    by_cat: dict[str, list[tuple[dict[str, Any], list[dict[str, Any]], list[str], int | None]]] = (
+        collections.defaultdict(list)
+    )
+    for item in eligible:
+        by_cat[str(item[0].get("category", "i32_core"))].append(item)
+    per_cat = max(1, max_rows // max(len(by_cat), 1))
+    sampled: list[tuple[dict[str, Any], list[dict[str, Any]], list[str], int | None]] = []
+    for lst in by_cat.values():
+        k = min(per_cat, len(lst))
+        sampled.extend(rng.sample(lst, k=k))
+    rng.shuffle(sampled)
+
+    def _mine_one(
+        dc: _DualEvalClient,
+        idx: int,
+        item: tuple[dict[str, Any], list[dict[str, Any]], list[str], int | None],
+    ) -> dict[str, Any] | None:
+        row, cases, locs, mem_pages = item
+        n_pub = 2 if (idx % 2 == 0) else 4
+        pub_cases = cases[:n_pub]
+        helpers = list(row["helpers"]) if row.get("helpers") else None
+        imports = list(row["imports"]) if row.get("imports") else None
+        valid, _mod, pass_rate, obs_f_s, obs_m_s = _evaluate_turn1_feedback_general(
+            dc,
+            h_f16=seq_map[str(row["prompt"])][-FLAGSHIP_MAX_ENC_LEN:],
+            dec_path=dec_path,
+            param_types=list(row["param_types"]),
+            result_type=str(row["result_type"]),
+            pub_cases=pub_cases,
+            locs=locs or None,
+            helpers=helpers,
+            imports=imports,
+            memory_pages=mem_pages,
+            effort="fast",
+        )
+        return {
+            "row": row,
+            "pass_rate": float(pass_rate),
+            "valid": bool(valid),
+            "pair_f": obs_f_s,
+            "pair_m": obs_m_s,
+        }
+
+    raw = parallel_eval_tasks(
+        sampled, _mine_one, client_factory=lambda: _DualEvalClient(binary), max_workers=6
+    )
+    mined = [r for r in raw if r is not None]
+    if not mined:
+        return []
+    pair_f = np.stack([m["pair_f"] for m in mined], axis=0)
+    pair_m = np.stack([m["pair_m"] for m in mined], axis=0)
+    sigs = np.asarray([int(m["row"]["sig_id"]) for m in mined], dtype=np.int32)
+    z_obs, z_spec = _encode_obs_spec_batch(enc, pair_f, pair_m, sigs)
+    for i, m in enumerate(mined):
+        m["z_obs"] = z_obs[i]
+        m["z_spec"] = z_spec[i]
+    fails = [m for m in mined if m["pass_rate"] < 0.999]
+    passes = [m for m in mined if m["pass_rate"] >= 0.999]
+    keep = fails + passes[: max(250, len(fails) // 2)]
+    print(
+        f"Mined {len(mined)} flagship Turn-1 rollouts (failures={len(fails)}, pass_anchors={len(keep) - len(fails)})"
+    )
+    return keep
+
+
 def _train_direct_stage_7b(
     *,
     tag: str,
@@ -415,16 +506,21 @@ def _train_direct_stage_7b(
     )
     t0 = time.perf_counter()
 
-    eval_eps = {1, 4, 8, 12, 16, 20, 24, epochs}
+    enriched_algo = sum(len(v) for v in train_algo.values()) >= 1800
+    eval_eps = {1, 4, 8, 12, 16, 20, 24, 28, epochs}
     for ep in range(1, epochs + 1):
-        # Stratified 3-bucket sampling: 35% corpus / 30% comp (Slice/Comp/Order) / 35% algorithmic & long
+        # Stratified 3-bucket sampling: 55% distilled+algo / 25% comp+slice / 20% base when enriched
         pool: list[dict[str, Any]] = []
         for c in CATEGORIES:
             corpus_c = train_corpus.get(c, [])
             comp_c = train_comp.get(c, [])
             algo_c = train_algo.get(c, [])
-            n_algo = round(n_per_cat * 0.35) if algo_c else 0
-            n_comp = min(len(comp_c), round(n_per_cat * 0.30)) if comp_c else 0
+            if enriched_algo:
+                n_algo = min(len(algo_c) * 4, round(n_per_cat * 0.55)) if algo_c else 0
+                n_comp = min(len(comp_c), round(n_per_cat * 0.25)) if comp_c else 0
+            else:
+                n_algo = round(n_per_cat * 0.35) if algo_c else 0
+                n_comp = min(len(comp_c), round(n_per_cat * 0.30)) if comp_c else 0
             n_corp = n_per_cat - n_algo - n_comp
             if n_corp > 0 and corpus_c:
                 pool.extend(rng.choices(corpus_c, k=n_corp))
@@ -441,6 +537,10 @@ def _train_direct_stage_7b(
             h_pad, kv_mask, sigs, inp, tgt, tmask = _pack_decoder_batch(
                 batch, seq_map, dec.max_enc_len, dec.max_seq_len
             )
+            long_w = mx.array(
+                [1.35 if len(r["ids"]) > 24 else 1.0 for r in batch], dtype=mx.float32
+            )[:, None]
+            tmask = tmask * long_w
             if prev_loss is not None:
                 losses.append(float(prev_loss.item()))
             loss = compiled_step(h_pad, kv_mask, sigs, inp, tgt, tmask)
@@ -944,8 +1044,8 @@ def _save_stage12_summary(tag: str, rep: dict[str, Any]) -> None:
     )
 
 
-def _suite_combined_score(rep: dict[str, Any]) -> tuple[int, int, int, int]:
-    """Ranking tuple favoring AlgoBench thorough + PLB thorough + Slice/Comp + Algo fast."""
+def _suite_combined_score(rep: dict[str, Any]) -> tuple[int, int, int, int, int]:
+    """Ranking tuple favoring thorough total + AlgoBench capability + fast total + PLB."""
     p = rep["plb_and_order"]
     st = rep["slice_comp_thorough"]
     sf = rep["slice_comp_fast"]
@@ -968,6 +1068,7 @@ def _suite_combined_score(rep: dict[str, Any]) -> tuple[int, int, int, int]:
     return (
         th_sum,
         int(at["long_gt_48"]["solved"]),
+        int(at["solved"]) + int(af["solved"]),
         fast_sum,
         int(p["thorough"]["zero_shot_solved"]),
     )
@@ -1008,6 +1109,14 @@ def main() -> None:
     parser.add_argument("--lr-stage2", type=float, default=1.8e-4)
     parser.add_argument("--lr-stage3", type=float, default=3e-4)
     parser.add_argument("--python-baseline-json", type=Path, default=None)
+    parser.add_argument("--distilled-corpus", type=Path, default=None)
+    parser.add_argument(
+        "--out-results",
+        type=Path,
+        default=ROOT / "benchmarks" / "results" / "flagship_7b_v9_results.json",
+    )
+    parser.add_argument("--n-per-cat-s1", type=int, default=3500)
+    parser.add_argument("--n-per-cat-s2", type=int, default=1800)
     parser.add_argument("--resume-stage12", action="store_true")
     parser.add_argument("--skip-python-baseline", action="store_true")
     args = parser.parse_args()
@@ -1074,6 +1183,40 @@ def main() -> None:
     raw_algo_by_cat = build_algorithmic_and_long_corpus(
         args.binary, all_forbidden_prompts, all_forbidden_tokens
     )
+    distilled_added = 0
+    if args.distilled_corpus is not None and args.distilled_corpus.is_file():
+        seen_algo_p = {
+            str(r["prompt"]).strip().lower() for lst in raw_algo_by_cat.values() for r in lst
+        }
+        seen_algo_t = {tuple(r["tok_names"]) for lst in raw_algo_by_cat.values() for r in lst}
+        with args.distilled_corpus.open("r", encoding="utf-8") as fh:
+            for line in fh:
+                if not line.strip():
+                    continue
+                row = json.loads(line)
+                pl = str(row.get("prompt", "")).strip().lower()
+                tt = tuple(row.get("tok_names") or [])
+                dg = str(row.get("digest", ""))
+                if not tt or len(tt) > FLAGSHIP_MAX_SEQ_LEN:
+                    continue
+                if (
+                    pl in all_forbidden_prompts
+                    or tt in all_forbidden_tokens
+                    or (dg and dg in algo_forbidden_digests)
+                ):
+                    filtered_algo_leaks += 1
+                    continue
+                if pl in seen_algo_p or tt in seen_algo_t:
+                    continue
+                cat = str(row["category"])
+                if cat not in raw_algo_by_cat:
+                    continue
+                seen_algo_p.add(pl)
+                seen_algo_t.add(tt)
+                raw_algo_by_cat[cat].append(row)
+                distilled_added += 1
+        print(f"Merged {distilled_added} leak-free rows from {args.distilled_corpus}")
+
     algo_rng = random.Random(8088)
     train_algo: dict[str, list[dict[str, Any]]] = {c: [] for c in CATEGORIES}
     algo_val_rows: list[dict[str, Any]] = []
@@ -1208,7 +1351,7 @@ def main() -> None:
             long_val_rows=long_val_rows,
             seq_map=h14_map,
             epochs=args.epochs_stage1,
-            n_per_cat=3000,
+            n_per_cat=args.n_per_cat_s1,
             batch_size=64,
             lr=args.lr_stage1,
             seed=8101,
@@ -1279,7 +1422,7 @@ def main() -> None:
             long_val_rows=long_val_rows,
             seq_map=h10_map,
             epochs=args.epochs_stage2,
-            n_per_cat=1200,
+            n_per_cat=args.n_per_cat_s2,
             batch_size=24,
             lr=args.lr_stage2,
             seed=8201,
@@ -1309,6 +1452,7 @@ def main() -> None:
     stage2_wins = _suite_combined_score(s2_eval) > _suite_combined_score(s1_eval)
     winner_stage = "stage2_lora" if stage2_wins else "stage1_frozen_h14"
     winner_dec_src = s2_ckpt if stage2_wins else s1_ckpt
+    winner_eval = s2_eval if stage2_wins else s1_eval
     print(
         f"\nTurn-1 Winner: {winner_stage} "
         f"(s1_score={_suite_combined_score(s1_eval)} vs s2_score={_suite_combined_score(s2_eval)})"
@@ -1318,50 +1462,77 @@ def main() -> None:
     gc.collect()
     mx.clear_cache()
 
+    # Non-regression promotion gate vs prior flagship_7b_v8_results.json if present
+    v8_res_path = ROOT / "benchmarks" / "results" / "flagship_7b_v8_results.json"
+    v8_score = (0, 0, 0, 0, 0)
+    if v8_res_path.is_file():
+        v8_prev = json.loads(v8_res_path.read_text(encoding="utf-8"))
+        if isinstance(v8_prev.get("promoted_turn1"), dict):
+            v8_score = _suite_combined_score(v8_prev["promoted_turn1"])
+    cand_plb_t1 = int(winner_eval["plb_and_order"]["fast"]["zero_shot_solved"])
+    cand_score = _suite_combined_score(winner_eval)
+    turn1_promoted = cand_plb_t1 >= 30 and cand_score >= v8_score
+
     CACHE_MODELS_DIR.mkdir(parents=True, exist_ok=True)
     promoted_dec_path = CACHE_MODELS_DIR / "direct_latent_decoder_7b_v1.safetensors"
-    shutil.copyfile(winner_dec_src, promoted_dec_path)
+    stale_mid_lora_path = CACHE_MODELS_DIR / "qwen25_7b_mid_lora_v1.safetensors"
     promoted_mid_lora_path: Path | None = None
-    if stage2_wins:
-        promoted_mid_lora_path = CACHE_MODELS_DIR / "qwen25_7b_mid_lora_v1.safetensors"
-        shutil.copyfile(s2_lora_ckpt, promoted_mid_lora_path)
+    if turn1_promoted or not promoted_dec_path.is_file():
+        shutil.copyfile(winner_dec_src, promoted_dec_path)
+        if stage2_wins:
+            promoted_mid_lora_path = stale_mid_lora_path
+            shutil.copyfile(s2_lora_ckpt, promoted_mid_lora_path)
+        elif stale_mid_lora_path.is_file():
+            stale_mid_lora_path.unlink()
+        print(
+            f"Promoted Turn-1 7B winner ({winner_stage}) {cand_score} >= v8 {v8_score} -> {CACHE_MODELS_DIR}"
+        )
+    else:
+        print(
+            f"Retained existing v8 Turn-1 checkpoint (cand={cand_score}, plb={cand_plb_t1}/40 < gate v8={v8_score})"
+        )
 
+    active_dec_for_t2 = winner_dec_src
     if stage2_wins:
         plb_zs_prompts = [str(t["prompt"]) for t in plb_suite["zero_shot_tasks"]]
         fixture_seq_map = _stage_to_eff_map(h10_map, plb_zs_prompts, lora_s2, ext)
-        _emit_direct_parity_fixture(
-            promoted_dec_path,
-            ext,
-            fixture_seq_map,
-            ROOT / "benchmarks" / "fixtures" / "direct_latent_decoder_7b_parity_v1.json",
-            lora=None,
-            source_model=args.model_name,
-            layer_end=FLAGSHIP_LAYER_END,
-        )
+        if turn1_promoted or not promoted_dec_path.is_file():
+            _emit_direct_parity_fixture(
+                promoted_dec_path,
+                ext,
+                fixture_seq_map,
+                ROOT / "benchmarks" / "fixtures" / "direct_latent_decoder_7b_parity_v1.json",
+                lora=None,
+                source_model=args.model_name,
+                layer_end=FLAGSHIP_LAYER_END,
+            )
     else:
         h14_list_tmp = load_packed_sequence_cache(seq_cache_st, ("he",))["he"]
         h14_tmp = dict(zip(all_prompts, h14_list_tmp, strict=True))
-        _emit_direct_parity_fixture(
-            promoted_dec_path,
-            ext,
-            h14_tmp,
-            ROOT / "benchmarks" / "fixtures" / "direct_latent_decoder_7b_parity_v1.json",
-            lora=None,
-            source_model=args.model_name,
-            layer_end=FLAGSHIP_LAYER_END,
-        )
+        if turn1_promoted or not promoted_dec_path.is_file():
+            _emit_direct_parity_fixture(
+                promoted_dec_path,
+                ext,
+                h14_tmp,
+                ROOT / "benchmarks" / "fixtures" / "direct_latent_decoder_7b_parity_v1.json",
+                lora=None,
+                source_model=args.model_name,
+                layer_end=FLAGSHIP_LAYER_END,
+            )
         del h14_list_tmp, h14_tmp
         gc.collect()
 
     print("\n=== Stage 3: In-LLM 7B Turn-2 Feedback (H_10 + 4 soft tokens -> H_14^(2)) ===")
     enc_typed = _load_typed_spec_encoder(ROOT / "models" / "typed_spec_encoder_v1.safetensors")
-    frozen_dec = _load_direct_weights_cpu(promoted_dec_path)
+    frozen_dec = _load_direct_weights_cpu(active_dec_for_t2)
     mx.eval(frozen_dec.parameters())
     cases_idx = _load_cases_index(args.corpus_dir)
 
-    mine_pool = [r for lst in train_corpus.values() for r in lst] + [
-        r for lst in train_comp.values() for r in lst
-    ]
+    mine_pool = (
+        [r for lst in train_algo.values() for r in lst]
+        + [r for lst in train_comp.values() for r in lst]
+        + [r for lst in train_corpus.values() for r in lst]
+    )
     mine_prompts = sorted(
         {str(r["prompt"]) for r in mine_pool}
         | {str(t["prompt"]) for t in plb_suite["zero_shot_tasks"]}
@@ -1375,14 +1546,14 @@ def main() -> None:
         del h14_all
         gc.collect()
 
-    mined = _mine_direct_turn1_rollouts(
+    mined = _mine_direct_turn1_rollouts_flagship(
         args.binary,
-        promoted_dec_path,
+        active_dec_for_t2,
         enc_typed,
         mine_pool,
         cases_idx,
         h14_for_t1,
-        max_rows=1500,
+        max_rows=2400,
     )
     print(f"Mined {len(mined)} Turn-1 rollouts for Stage 3 In-LLM Turn-2 training.")
 
@@ -1416,7 +1587,7 @@ def main() -> None:
     t2_plb = _eval_turn2_suite(
         name="PromptLatentBench_v1",
         binary=args.binary,
-        dec_path=promoted_dec_path,
+        dec_path=active_dec_for_t2,
         enc=enc_typed,
         fb_proj=fb_proj,
         t2_lora=t2_lora,
@@ -1429,7 +1600,7 @@ def main() -> None:
     t2_algo = _eval_turn2_suite(
         name="AlgoBench_v1",
         binary=args.binary,
-        dec_path=promoted_dec_path,
+        dec_path=active_dec_for_t2,
         enc=enc_typed,
         fb_proj=fb_proj,
         t2_lora=t2_lora,
@@ -1451,7 +1622,7 @@ def main() -> None:
         f"| T2 closed={t2_algo['probes_4']['turn2_closed_loop_solved']}/160"
     )
 
-    feedback_promoted = (
+    feedback_promoted = turn1_promoted and (
         int(t2_plb["probes_4"]["turn2_pure_neural_solved"])
         > int(t2_plb["probes_4"]["turn1_solved"])
         or int(t2_plb["probes_2"]["turn2_pure_neural_solved"])
@@ -1471,10 +1642,9 @@ def main() -> None:
             source_model=args.model_name,
         )
 
-    winner_eval = s2_eval if stage2_wins else s1_eval
     payload = {
         "schema_version": 1,
-        "arch": "flagship_7b_v8",
+        "arch": "flagship_7b_v9",
         "source_model": args.model_name,
         "layer_start": FLAGSHIP_LAYER_START,
         "layer_end": FLAGSHIP_LAYER_END,
@@ -1482,11 +1652,13 @@ def main() -> None:
         "max_seq_len": FLAGSHIP_MAX_SEQ_LEN,
         "vocab_size": FLAGSHIP_VOCAB_SIZE,
         "winner_turn1_stage": winner_stage,
+        "turn1_promoted": turn1_promoted,
         "mid_lora_promoted": promoted_mid_lora_path is not None,
         "feedback_promoted": feedback_promoted,
         "dataset": {
             "unique_prompts": len(all_prompts),
             "filtered_algo_leaks": filtered_algo_leaks,
+            "distilled_added": distilled_added,
             "certified_algo_rows": len(all_algo_flat),
             "certified_algo_by_cat": algo_cat_counts,
             "certified_algo_long_gt_48": algo_long_count,
@@ -1506,7 +1678,7 @@ def main() -> None:
         },
         "total_seconds": round(time.perf_counter() - t_start, 2),
     }
-    res_path = ROOT / "benchmarks" / "results" / "flagship_7b_v8_results.json"
+    res_path = args.out_results
     write_clean_json(res_path, payload)
     print(f"\nSaved flagship 7B results -> {res_path} ({time.perf_counter() - t_start:.1f}s)")
 
