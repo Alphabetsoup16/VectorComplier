@@ -133,11 +133,19 @@ impl DirectDecoderBlock {
     }
 }
 
-struct EncodedMemory {
+/// Pre-projected cross-attention memory and signature prediction for `DirectLatentWasmDecoder`.
+pub struct EncodedMemory {
     sig_id: usize,
     t_len: usize,
     // Per-block (k_mem [t_len * d_model], v_mem [t_len * d_model])
     kv_per_block: Vec<(Vec<f32>, Vec<f32>)>,
+}
+
+impl EncodedMemory {
+    /// Signature ID predicted from mean-pooled projected hidden states.
+    pub fn sig_id(&self) -> usize {
+        self.sig_id
+    }
 }
 
 /// Pure-Rust cross-attention Transformer mapping LLM hidden-state sequences `[T, d_in]`
@@ -272,7 +280,7 @@ impl DirectLatentWasmDecoder {
         &self.cfg
     }
 
-    fn encode_sequence(&self, hidden_states: &[Vec<f32>]) -> Result<EncodedMemory> {
+    fn encode_memory_prefix(&self, hidden_states: &[Vec<f32>]) -> Result<(usize, usize, Vec<f32>)> {
         ensure!(!hidden_states.is_empty(), "hidden_states must be non-empty");
         let start = hidden_states.len().saturating_sub(self.cfg.max_enc_len);
         let slice = &hidden_states[start..];
@@ -320,7 +328,13 @@ impl DirectLatentWasmDecoder {
                 best_sig = i;
             }
         }
+        Ok((best_sig, t_len, kv_mem))
+    }
 
+    /// Project variable-length LLM hidden states into reusable per-layer cross-attention K/V memory.
+    pub fn encode_sequence(&self, hidden_states: &[Vec<f32>]) -> Result<EncodedMemory> {
+        let (best_sig, t_len, kv_mem) = self.encode_memory_prefix(hidden_states)?;
+        let d = self.cfg.d_model;
         let mut kv_per_block = Vec::with_capacity(self.cfg.n_layers);
         let mut kv_2d = vec![0.0f32; 2 * d];
         for blk in &self.blocks {
@@ -342,9 +356,9 @@ impl DirectLatentWasmDecoder {
         })
     }
 
-    /// Predict the canonical signature ID (`0..max_sigs`) from LLM hidden states.
+    /// Predict the canonical signature ID (`0..max_sigs`) from LLM hidden states without projecting block K/Vs.
     pub fn predict_sig_id(&self, hidden_states: &[Vec<f32>]) -> Result<usize> {
-        Ok(self.encode_sequence(hidden_states)?.sig_id)
+        Ok(self.encode_memory_prefix(hidden_states)?.0)
     }
 
     fn step_block_and_logits(
@@ -517,10 +531,11 @@ impl DirectLatentWasmDecoder {
         let mut prev_canon = TYPED_BOS_ID;
         let mut canon_tokens = Vec::with_capacity(self.cfg.max_seq_len);
         let mut logp_sum = 0.0f32;
+        let mut x = vec![0.0f32; d];
 
         for step in 0..self.cfg.max_seq_len {
             let pos = step + 1;
-            let mut x = self.tok_emb[prev_canon * d..(prev_canon + 1) * d].to_vec();
+            x.copy_from_slice(&self.tok_emb[prev_canon * d..(prev_canon + 1) * d]);
             for (dst, &p) in x
                 .iter_mut()
                 .zip(self.dec_pos_emb[pos * d..(pos + 1) * d].iter())
@@ -623,13 +638,36 @@ impl DirectLatentWasmDecoder {
         &self,
         hidden_states: &[Vec<f32>],
         sig_id_override: Option<usize>,
-        mut typed_cfg: TypedValConfig,
+        typed_cfg: TypedValConfig,
         export_name: &str,
         n_particles: usize,
         token_temp: f32,
         seed: u64,
     ) -> Result<(Vec<DirectDecodedCandidate>, usize)> {
         let enc = self.encode_sequence(hidden_states)?;
+        self.decode_candidates_from_encoded(
+            &enc,
+            sig_id_override,
+            typed_cfg,
+            export_name,
+            n_particles,
+            token_temp,
+            seed,
+        )
+    }
+
+    /// Sample up to `n_particles` diverse valid Wasm modules from pre-encoded K/V memory.
+    #[allow(clippy::too_many_arguments)]
+    pub fn decode_candidates_from_encoded(
+        &self,
+        enc: &EncodedMemory,
+        sig_id_override: Option<usize>,
+        mut typed_cfg: TypedValConfig,
+        export_name: &str,
+        n_particles: usize,
+        token_temp: f32,
+        seed: u64,
+    ) -> Result<(Vec<DirectDecodedCandidate>, usize)> {
         let sid = sig_id_override.unwrap_or(enc.sig_id);
         typed_cfg.max_tokens = typed_cfg.max_tokens.min(self.cfg.max_seq_len);
         let template_state = TypedStackMaskState::new(typed_cfg)?;
@@ -637,7 +675,7 @@ impl DirectLatentWasmDecoder {
 
         let mut out = Vec::with_capacity(n_particles + 1);
         if let Ok(greedy) = self.decode_single(
-            &enc,
+            enc,
             sid,
             &template_state,
             &local_by_canon,
@@ -650,7 +688,7 @@ impl DirectLatentWasmDecoder {
         let mut rng = SplitMix64::from_seed(seed, 0xD1EC_7DE0_C0DE_4000);
         for _ in 0..n_particles {
             if let Ok(cand) = self.decode_single(
-                &enc,
+                enc,
                 sid,
                 &template_state,
                 &local_by_canon,

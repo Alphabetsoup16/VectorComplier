@@ -12,8 +12,9 @@ pub mod synth;
 
 pub use synth::LatentFeedbackTensors;
 
-use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::Value;
 use vc_bridge::{
@@ -80,6 +81,7 @@ pub struct ManifoldEngine {
     nl_bridge_cache: OnceLock<Option<PromptLatentBridge>>,
     resampler_cache: OnceLock<Option<LatentResampler>>,
     direct_decoder_cache: OnceLock<Option<DirectLatentWasmDecoder>>,
+    direct_decoder_by_path: Mutex<HashMap<PathBuf, Arc<DirectLatentWasmDecoder>>>,
     direct_feedback_cache: OnceLock<Option<LatentFeedbackProjector>>,
     rerooter_cache: OnceLock<RootLtsRerooter>,
     intact_cache: OnceLock<Option<IntactJumpOperator>>,
@@ -161,6 +163,7 @@ impl ManifoldEngine {
             nl_bridge_cache: OnceLock::new(),
             resampler_cache: OnceLock::new(),
             direct_decoder_cache: OnceLock::new(),
+            direct_decoder_by_path: Mutex::new(HashMap::new()),
             direct_feedback_cache: OnceLock::new(),
             rerooter_cache: OnceLock::new(),
             intact_cache: OnceLock::new(),
@@ -270,6 +273,55 @@ impl ManifoldEngine {
                     .and_then(|p| DirectLatentWasmDecoder::from_file(p).ok())
             })
             .as_ref()
+    }
+
+    pub(crate) fn direct_decoder_default_path(&self) -> Option<&Path> {
+        self.direct_decoder_path.as_deref()
+    }
+
+    /// Cache explicit `adapter_weights` `DirectLatentWasmDecoder` checkpoints per path (bounded at 8).
+    ///
+    /// Returns `Ok(None)` when the `.safetensors` `arch` is not `direct_latent_decoder_v1` so
+    /// resampler / NL-adapter fallbacks behave identically to uncached loading.
+    pub(crate) fn load_direct_decoder_cached(
+        &self,
+        path: &Path,
+    ) -> Result<Option<Arc<DirectLatentWasmDecoder>>, OpError> {
+        const MAX_CACHED_DIRECT_DECODERS: usize = 8;
+        let key = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        if let Ok(guard) = self.direct_decoder_by_path.lock() {
+            if let Some(hit) = guard.get(&key) {
+                return Ok(Some(Arc::clone(hit)));
+            }
+        }
+        match DirectLatentWasmDecoder::from_file(path) {
+            Ok(dec) => {
+                let arc = Arc::new(dec);
+                if let Ok(mut guard) = self.direct_decoder_by_path.lock() {
+                    if guard.len() >= MAX_CACHED_DIRECT_DECODERS {
+                        if let Some(evict_key) = guard.keys().next().cloned() {
+                            guard.remove(&evict_key);
+                        }
+                    }
+                    guard.insert(key, Arc::clone(&arc));
+                }
+                Ok(Some(arc))
+            }
+            Err(e) => {
+                let msg = format!("{e:#}");
+                if msg.contains("unsupported safetensors `arch`") {
+                    Ok(None)
+                } else {
+                    Err(OpError::new(
+                        format!(
+                            "load direct decoder `adapter_weights` `{}` failed: {msg}",
+                            path.display()
+                        ),
+                        "Ensure `adapter_weights` is a valid `direct_latent_decoder_v1` or `latent_resampler_v1` Safetensors file.",
+                    ))
+                }
+            }
+        }
     }
 
     pub(crate) fn load_direct_feedback_proj(&self) -> Option<&LatentFeedbackProjector> {

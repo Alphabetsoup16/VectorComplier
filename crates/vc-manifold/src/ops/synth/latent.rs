@@ -392,19 +392,18 @@ impl ManifoldEngine {
     ) -> Result<Option<DirectDecoderHandle<'_>>, OpError> {
         let adapter_path = args.get("adapter_weights").and_then(Value::as_str);
         if let Some(p) = adapter_path {
-            match DirectLatentWasmDecoder::from_file(Path::new(p)) {
-                Ok(dec) => return Ok(Some(DirectDecoderHandle::Owned(Box::new(dec)))),
-                Err(e) => {
-                    let msg = format!("{e:#}");
-                    if msg.contains("unsupported safetensors `arch`") {
-                        return Ok(None);
-                    }
-                    return Err(OpError::new(
-                        format!("load direct decoder `adapter_weights` `{p}` failed: {msg}"),
-                        "Ensure `adapter_weights` is a valid `direct_latent_decoder_v1` or `latent_resampler_v1` Safetensors file.",
-                    ));
+            let path = Path::new(p);
+            if self
+                .direct_decoder_default_path()
+                .is_some_and(|dp| dp == path)
+            {
+                if let Some(dec) = self.load_direct_decoder() {
+                    return Ok(Some(DirectDecoderHandle::Borrowed(dec)));
                 }
             }
+            return Ok(self
+                .load_direct_decoder_cached(path)?
+                .map(DirectDecoderHandle::Shared));
         }
         if let Some(dec) = self.load_direct_decoder() {
             if seq_vecs
@@ -614,12 +613,6 @@ impl ManifoldEngine {
             return Ok(None);
         };
         let direct_dec = direct_handle.as_decoder();
-        let pred_sig_id = direct_dec.predict_sig_id(&seq_vecs).map_err(|e| {
-            OpError::new(
-                format!("direct latent decoder signature failed: {e:#}"),
-                "Ensure every `hidden_states[t]` vector matches the direct decoder `d_in`.",
-            )
-        })?;
         let explicit_params = parse_val_types_opt(args.get("param_types"))?;
         let explicit_result = match args.get("result_type").and_then(Value::as_str) {
             Some(s) => Some(parse_val_type_str(s)?),
@@ -650,6 +643,13 @@ impl ManifoldEngine {
         };
         let is_compositional = !parsed_helpers.is_empty() || !parsed_imports.is_empty();
         let eff = resolve_effort_params(args, 0.15)?;
+        let encoded_mem = direct_dec.encode_sequence(&seq_vecs).map_err(|e| {
+            OpError::new(
+                format!("direct latent decoder encoding failed: {e:#}"),
+                "Ensure every `hidden_states[t]` vector matches the direct decoder `d_in`.",
+            )
+        })?;
+        let pred_sig_id = encoded_mem.sig_id();
         let (def_params, def_res, def_locs, def_mem) = default_sig_layout(pred_sig_id);
         let param_types = explicit_params.unwrap_or(def_params);
         let result_type = explicit_result.unwrap_or(def_res);
@@ -674,12 +674,13 @@ impl ManifoldEngine {
         let export_name = "run";
         let n_particles = if eff.wss_scale > 0.0 { 10 } else { 0 };
         let (cands, _) = direct_dec
-            .decode_candidates(
-                &seq_vecs,
+            .decode_candidates_from_encoded(
+                &encoded_mem,
                 Some(sig_id),
                 typed_cfg,
                 export_name,
                 n_particles,
+                0.35,
                 0,
             )
             .map_err(|e| {
@@ -1164,14 +1165,14 @@ impl ManifoldEngine {
 
 pub(super) enum DirectDecoderHandle<'a> {
     Borrowed(&'a DirectLatentWasmDecoder),
-    Owned(Box<DirectLatentWasmDecoder>),
+    Shared(std::sync::Arc<DirectLatentWasmDecoder>),
 }
 
 impl DirectDecoderHandle<'_> {
     pub(super) fn as_decoder(&self) -> &DirectLatentWasmDecoder {
         match self {
             Self::Borrowed(d) => d,
-            Self::Owned(d) => d,
+            Self::Shared(d) => d.as_ref(),
         }
     }
 }
