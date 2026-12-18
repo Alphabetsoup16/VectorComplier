@@ -16,8 +16,7 @@ use std::sync::OnceLock;
 use serde_json::Value;
 use vc_bridge::{
     IntactJumpOperator, PromptLatentBridge, RootLtsRerooter, SafetensorsLatentDecoder,
-    SafetensorsLatentFlow, SafetensorsSpecEncoder, SafetensorsValueExpert, TypedLatentDecoder,
-    TypedSpecEncoder,
+    SafetensorsSpecEncoder, TypedLatentDecoder, TypedSpecEncoder,
 };
 use vc_link::{index_builtin_packs, LatentSymbolTable};
 
@@ -66,8 +65,6 @@ impl std::error::Error for OpError {}
 pub struct ManifoldEngine {
     weights_path: Option<PathBuf>,
     encoder_path: Option<PathBuf>,
-    flow_path: Option<PathBuf>,
-    value_path: Option<PathBuf>,
     typed_weights_path: Option<PathBuf>,
     typed_encoder_path: Option<PathBuf>,
     nl_bridge_path: Option<PathBuf>,
@@ -75,8 +72,6 @@ pub struct ManifoldEngine {
     intact_path: Option<PathBuf>,
     decoder_cache: OnceLock<std::result::Result<SafetensorsLatentDecoder, OpError>>,
     encoder_cache: OnceLock<Option<SafetensorsSpecEncoder>>,
-    flow_cache: OnceLock<Option<SafetensorsLatentFlow>>,
-    value_cache: OnceLock<Option<SafetensorsValueExpert>>,
     typed_decoder_cache: OnceLock<std::result::Result<TypedLatentDecoder, OpError>>,
     typed_encoder_cache: OnceLock<Option<TypedSpecEncoder>>,
     nl_bridge_cache: OnceLock<Option<PromptLatentBridge>>,
@@ -100,12 +95,6 @@ impl ManifoldEngine {
             "MANIFOLD_ENCODER",
             "models/spec_encoder_caft_v2.safetensors",
         );
-        let flow_path =
-            resolve_model_file(None, "MANIFOLD_FLOW", "models/latent_flow_v1.safetensors");
-        // Strict promotion gate (`benchmarks/results/recap_v5_results.json`):
-        // `value_expert_v2` (0.8659 ROC-AUC / 0.5886 Spearman).
-        let value_path =
-            resolve_model_file(None, "MANIFOLD_VALUE", "models/value_expert_v2.safetensors");
         let typed_weights_path = resolve_model_file(
             None,
             "MANIFOLD_TYPED_WEIGHTS",
@@ -132,15 +121,11 @@ impl ManifoldEngine {
             weights_path,
             encoder_cache: OnceLock::new(),
             decoder_cache: OnceLock::new(),
-            flow_path,
-            value_path,
             typed_weights_path,
             typed_encoder_path,
             nl_bridge_path,
             rerooter_path,
             intact_path,
-            flow_cache: OnceLock::new(),
-            value_cache: OnceLock::new(),
             typed_decoder_cache: OnceLock::new(),
             typed_encoder_cache: OnceLock::new(),
             nl_bridge_cache: OnceLock::new(),
@@ -201,26 +186,6 @@ impl ManifoldEngine {
                 self.encoder_path
                     .as_ref()
                     .and_then(|p| SafetensorsSpecEncoder::from_file(p).ok())
-            })
-            .as_ref()
-    }
-
-    pub(crate) fn load_flow(&self) -> Option<&SafetensorsLatentFlow> {
-        self.flow_cache
-            .get_or_init(|| {
-                self.flow_path
-                    .as_ref()
-                    .and_then(|p| SafetensorsLatentFlow::load_file(p).ok())
-            })
-            .as_ref()
-    }
-
-    pub(crate) fn load_value_expert(&self) -> Option<&SafetensorsValueExpert> {
-        self.value_cache
-            .get_or_init(|| {
-                self.value_path
-                    .as_ref()
-                    .and_then(|p| SafetensorsValueExpert::load_file(p).ok())
             })
             .as_ref()
     }

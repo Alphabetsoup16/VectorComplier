@@ -23,14 +23,12 @@ from .models import (
 DEFAULT_MODEL_ROLES: dict[str, str] = {
     "decoder_v6_caft.safetensors": "default",
     "intact_jump_v1.safetensors": "default",
-    "latent_flow_v1.safetensors": "default",
     "llm_contextual_adapter_v1.safetensors": "default",
     "nl_latent_bridge_v1.safetensors": "default",
     "qwen4_latent_adapter_v1.safetensors": "default",
     "spec_encoder_caft_v2.safetensors": "default",
     "typed_decoder_v2.safetensors": "default",
     "typed_spec_encoder_v1.safetensors": "default",
-    "value_expert_v2.safetensors": "default",
 }
 
 

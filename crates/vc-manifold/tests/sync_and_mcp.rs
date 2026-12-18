@@ -1810,10 +1810,23 @@ fn manifold_superopt_runs_nanolize_firewall_single_and_multi_export() {
             json!({
                 "ir_tokens": "arg0 0 + ret",
                 "num_params": 1,
-                "freeze_firewall": true
+                "verify_probes": true
             }),
         )
-        .expect("single-export nanolize firewall");
+        .expect("single-export behavioral firewall");
+
+    let effort_res = eng
+        .execute(
+            "manifold_synth",
+            json!({
+                "io": "1,2->3; -4,9->5",
+                "effort": "balanced",
+                "budget_ms": 5000
+            }),
+        )
+        .expect("unified effort balanced preset");
+    assert_eq!(effort_res.structured["ok"], true);
+    assert_eq!(effort_res.structured["meter"]["budget_ms"], 5000);
     assert_eq!(single.structured["ok"], true);
     assert_eq!(single.structured["changed"], true);
     let fw = &single.structured["firewall"];

@@ -419,8 +419,8 @@ class VectorCompilerSdkTest(unittest.TestCase):
         with ManifoldClient() as client:
             res = client.synth(
                 io="3,4->7; 10,-2->8",
+                effort="fast",
                 budget_ms=5000,
-                intact_jump=True,
             )
             self.assertTrue(res["ok"])
             self.assertEqual(res["meter"]["budget_ms"], 5000)
@@ -429,7 +429,7 @@ class VectorCompilerSdkTest(unittest.TestCase):
             sup = client.superopt(
                 ir_tokens="arg0 0 + ret",
                 num_params=1,
-                freeze_firewall=True,
+                verify_probes=True,
             )
             self.assertTrue(sup["ok"])
             self.assertTrue(sup["firewall"]["passed"])

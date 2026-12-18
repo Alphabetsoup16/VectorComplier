@@ -2,6 +2,18 @@
 
 All notable changes to VectorCompiler (`manifold` + `vectorc` + `vectorcompiler` Python SDK) are documented in this file.
 
+## [2.0.0] - 2026-12-18
+
+### Changed & Unified
+- **Unified Compiler Surface (`--effort fast|balanced|thorough`, `--verify-probes`, `hidden_states`):**
+  - Added unified `effort` presets (`fast`, `balanced`, `thorough`) across `manifold_synth` MCP schema, `manifold synth` CLI, and `ManifoldClient.synth`, keeping low-level search knobs optional overrides.
+  - Added primary `verify_probes` (`--verify-probes`) Behavioral Firewall parameter to `manifold_superopt` / `superopt` / `certify_wasm` (retaining `freeze_firewall` as a deprecated compatibility alias) and added multi-token `hidden_states` schema support ahead of `v2.1.0`.
+  - Scrubbed research-paper jargon (`arXiv:...`, algorithm codenames) from MCP tool descriptions and schema help text.
+- **Retired Unused Legacy Checkpoints (`models/` `10 -> 8` checkpoints, `19.03 MB -> 16.45 MB`):**
+  - Removed unused `i32`-only `models/latent_flow_v1.safetensors` and `models/value_expert_v2.safetensors` plus legacy pre-CEM flow/value screening hooks in `vc-manifold` (`vc-bridge::flow` and `vc-bridge::value` library modules preserved), regenerating [`models/manifest.json`](models/manifest.json).
+- **Documentation Reorganization:**
+  - Refactored [`README.md`](README.md) around the 4-stage pipeline (`Encode → Synthesize → Certify → Link`), rewrote [`docs/VISION.md`](docs/VISION.md) around true in-latent compilation, cleaned [`docs/MANIFOLD_MCP.md`](docs/MANIFOLD_MCP.md), and consolidated all academic citations into [`docs/REFERENCES.md`](docs/REFERENCES.md).
+
 ## [1.9.0] - 2026-12-18
 
 ### Added

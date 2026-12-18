@@ -161,6 +161,11 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "receipt_out": { "type": "string", "description": "Optional file path to write a detached HMAC-SHA256 or Ed25519 DSSE `.vcreceipt.json`." },
                     "signing_key_file": { "type": "string", "description": "Optional Ed25519 private signing key file (32-byte hex/base64) to emit a `DSSEv1` envelope when `receipt_out` is set." },
                     "compact": { "type": "boolean", "default": false, "description": "When true, omit verbose `module` IR JSON in response (sets `module: null` and returns `ir_sha256`) to minimize agent context tokens." },
+                    "effort": {
+                        "type": "string",
+                        "enum": ["fast", "balanced", "thorough"],
+                        "description": "Unified synthesis search budget preset (`fast`, `balanced`, or `thorough`). Individual low-level knobs (`pop_size`, `max_iters`, `smc_particles`, `wss_scale`, `root_lts_budget`, `intact_jump`) override preset defaults when supplied."
+                    },
                     "pop_size": { "type": "integer", "minimum": 8, "maximum": 256, "default": 48 },
                     "max_iters": { "type": "integer", "minimum": 1, "maximum": 100, "default": 25 },
                     "smc_particles": { "type": "integer", "minimum": 0, "maximum": 128, "default": 16 },
@@ -170,7 +175,7 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                         "items": { "type": "number" },
                         "minItems": 256,
                         "maxItems": 256,
-                        "description": "Optional starting 256-d latent vector for direct continuous latent refinement (defaults to SpecEncoderV2)."
+                        "description": "Optional starting 256-d latent vector for direct continuous latent refinement (defaults to the specification encoder)."
                     },
                     "sigma": {
                         "type": "number",
@@ -181,39 +186,48 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     },
                     "prompt": {
                         "type": "string",
-                        "description": "Optional natural-language intent prompt projected through `nl_latent_bridge_v1` for 0-shot synthesis or ambiguous-I/O disambiguation."
+                        "description": "Optional natural-language intent prompt projected into latent space for zero-shot synthesis or ambiguous-I/O disambiguation."
                     },
                     "hidden_state": {
                         "type": "array",
                         "items": { "type": "number" },
-                        "description": "Optional continuous LLM residual-stream vector projected through `llm_latent_adapter_v1` (via `adapter_weights`)."
+                        "description": "Optional single-vector LLM residual-stream state projected through the configured latent adapter."
+                    },
+                    "hidden_states": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                            "type": "array",
+                            "items": { "type": "number" }
+                        },
+                        "description": "Optional multi-token LLM residual-stream sequence (`T x d_in`) projected through the multi-slot latent resampler."
                     },
                     "adapter_weights": {
                         "type": "string",
-                        "description": "Optional Safetensors path for `llm_latent_adapter_v1` or `nl_latent_bridge_v1` override."
+                        "description": "Optional Safetensors path overriding the default latent adapter, resampler, or prompt encoder checkpoint."
                     },
                     "wss_scale": {
                         "type": "number",
                         "minimum": 0.0,
                         "maximum": 0.5,
-                        "description": "Optional RMS-scaled Norm-Layer Weight-Space Sampling scale (`arXiv:2612.27227`) during typed decoding."
+                        "description": "Optional weight-perturbation scale during latent candidate sampling (prefer `--effort`)."
                     },
                     "root_lts_budget": {
                         "type": "integer",
                         "minimum": 0,
                         "maximum": 1024,
-                        "description": "Optional expansion budget for Rerooting Levin Tree Search (`arXiv:2612.27053`) in typed synthesis."
+                        "description": "Optional tree-search expansion budget for typed synthesis (prefer `--effort`)."
                     },
                     "intact_jump": {
                         "type": "boolean",
                         "default": true,
-                        "description": "Enable INTACT direct latent jump + prior-guided local CEM (`arXiv:2607.26056`) in typed synthesis."
+                        "description": "Enable one-step predictive latent jumping toward execution-satisfying states during typed synthesis (prefer `--effort`)."
                     },
                     "budget_ms": {
                         "type": "integer",
                         "minimum": 10,
                         "maximum": 60000,
-                        "description": "Optional wall-clock budget in milliseconds (`Freehand` + `TokenEconomizer`) with `meter` telemetry."
+                        "description": "Optional wall-clock budget in milliseconds returning `meter` telemetry (`elapsed_ms`, `phase_stop`, `evaluations`, `budget_exhausted`)."
                     }
                 }
             }),
@@ -283,7 +297,8 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "output_wasm": { "type": "string" },
                     "receipt_out": { "type": "string", "description": "Optional file path to write a detached signed `.vcreceipt.json`." },
                     "compact": { "type": "boolean", "default": false, "description": "When true, omit verbose `module` IR JSON in response (sets `module: null` and returns `ir_sha256`)." },
-                    "freeze_firewall": { "type": "boolean", "default": true, "description": "Run Nanolize (`arXiv:2612.10354`) frozen 16-probe original-first behavioral & fuel firewall verification." },
+                    "verify_probes": { "type": "boolean", "default": true, "description": "Behavioral Firewall: run 16 original-first behavioral & fuel verification probes across original and optimized Wasm." },
+                    "freeze_firewall": { "type": "boolean", "default": true, "description": "Deprecated alias for `verify_probes`." },
                     "patch": cas_patch_schema()
                 }
             }),
@@ -523,7 +538,7 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "builtin": { "type": "boolean", "default": true, "description": "Include std.* built-in packs." },
                     "wasms": { "type": "array", "items": { "type": "string" }, "description": "External Wasm specs formatted `NAMESPACE=PATH.wasm` for `action=index`." },
                     "wits": { "type": "array", "items": { "type": "string" }, "description": "Paths to `.wit` files for `action=index`." },
-                    "ir_paths": { "type": "array", "items": { "type": "string" }, "description": "Paths to `.vcir` files for `action=mine` (LILO/Stitch subroutine mining)." },
+                    "ir_paths": { "type": "array", "items": { "type": "string" }, "description": "Paths to `.vcir` files for `action=mine` (library subroutine mining)." },
                     "out_wasm_dir": { "type": "string", "description": "Optional directory to save mined `.wasm` files and `mined_library.vlst.json`." },
                     "min_freq": { "type": "integer", "minimum": 2, "default": 2, "description": "Minimum occurrence count for `action=mine`." },
                     "max_extracts": { "type": "integer", "minimum": 1, "maximum": 32, "default": 5, "description": "Maximum mined subroutines to extract." },
@@ -537,7 +552,7 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "compact": { "type": "boolean", "default": false, "description": "When true, omit verbose `module` IR JSON in `action=compose` response (sets `module: null` and returns `ir_sha256`)." },
                     "fuel": { "type": "integer", "minimum": 1, "default": 50000 },
                     "top_k": { "type": "integer", "minimum": 1, "maximum": 50, "default": 5 },
-                    "complementary": { "type": "boolean", "default": false, "description": "When true with `action=search` and `query`, select complementary symbols covering distinct query clauses (CAFT++)." }
+                    "complementary": { "type": "boolean", "default": false, "description": "When true with `action=search` and `query`, select complementary symbols covering distinct query clauses." }
                 }
             }),
             output_schema: json!({

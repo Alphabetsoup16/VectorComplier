@@ -369,21 +369,10 @@ impl ManifoldEngine {
             .unwrap_or(false);
         let link_table = args.get("link_table").and_then(Value::as_str);
         let decompile_lang = parse_opt_lang(args.get("decompile").and_then(Value::as_str))?;
-        let pop_size = args
-            .get("pop_size")
-            .and_then(Value::as_u64)
-            .unwrap_or(48)
-            .clamp(8, 256) as usize;
-        let max_iters = args
-            .get("max_iters")
-            .and_then(Value::as_u64)
-            .unwrap_or(25)
-            .clamp(0, 100) as usize;
-        let smc_particles = args
-            .get("smc_particles")
-            .and_then(Value::as_u64)
-            .unwrap_or(24)
-            .clamp(0, 128) as usize;
+        let eff = resolve_effort_params(args, 0.22)?;
+        let pop_size = eff.pop_size;
+        let max_iters = eff.max_iters;
+        let smc_particles = eff.smc_particles;
         let seed = args.get("seed").and_then(Value::as_u64).unwrap_or(0);
         let init_z_opt: Option<Vec<f32>> = match args.get("init_z") {
             Some(v) => {
@@ -583,126 +572,71 @@ impl ManifoldEngine {
                 }
             }
 
-            if !solved_via_link {
-                // π1 Flow+Value screen: sample 8 conditional rectified-flow latents, re-rank with
-                // the CAFT-enabled distributional value expert, and test top-4 greedily before CEM.
-                if let (Some(enc_out), Some(flow), Some(critic)) = (
-                    &z_enc_with_parts,
-                    self.load_flow(),
-                    self.load_value_expert(),
-                ) {
-                    if let Ok(props) = flow.sample_latents(
-                        &enc_out.z_whole,
-                        8,
-                        8,
-                        seed.wrapping_add((rnd as u64) * 97),
-                    ) {
-                        if let Ok(ranked) =
-                            critic.rank_latents_with_parts(&props, &enc_out.z_whole, &enc_out.parts)
-                        {
-                            for &(p_idx, _) in ranked.iter().take(4) {
-                                if let Ok(toks) = decoder.decode_tokens_with_parts(
-                                    &props[p_idx],
-                                    &part_slices,
-                                    num_params,
-                                ) {
-                                    total_evals += 1;
-                                    let sc = score_pure_tokens(&toks, num_params, &cases);
-                                    if sc.0 >= 1.0 {
-                                        let decoded =
-                                            decode_tokens(&toks, num_params, &export_name)
-                                                .map_err(ir_err)?;
-                                        let canon = canonicalize_module(
-                                            &decoded,
-                                            EGraphConfig {
-                                                token_vocab_only: true,
-                                                ..EGraphConfig::default()
-                                            },
-                                        )
-                                        .map_err(|e| {
-                                            OpError::new(
-                                                e.to_string(),
-                                                "e-graph optimization failed",
-                                            )
-                                        })?
-                                        .module;
-                                        cur_mu = Some(props[p_idx].clone());
-                                        final_module = Some(canon);
-                                        solved_cases = true;
-                                        link_strategy = Some("flow_value".to_string());
-                                        break;
-                                    }
-                                }
-                            }
-                        }
-                    }
+            if !solved_via_link && !solved_cases {
+                if budget_exhausted_now(&t0, budget_ms) {
+                    phase_stop = "budget_exhausted";
+                    break;
                 }
-                if !solved_cases {
-                    if budget_exhausted_now(&t0, budget_ms) {
-                        phase_stop = "budget_exhausted";
-                        break;
-                    }
-                    let cem_out = cem_search_with_parts(
-                        decoder,
-                        &part_slices,
+                let cem_out = cem_search_with_parts(
+                    decoder,
+                    &part_slices,
+                    num_params,
+                    &cases,
+                    round_init.as_deref(),
+                    sigma,
+                    pop_size,
+                    max_iters,
+                    smc_particles,
+                    seed.wrapping_add((rnd as u64) * 31),
+                )
+                .map_err(|e| {
+                    OpError::new(
+                        e.to_string(),
+                        "Try increasing pop_size/max_iters or adding clarifying I/O examples.",
+                    )
+                })?;
+                total_evals += cem_out.evaluations;
+                cur_mu = Some(cem_out.z);
+                let decoded =
+                    decode_tokens(&cem_out.tokens, num_params, &export_name).map_err(ir_err)?;
+                let canon = canonicalize_module(
+                    &decoded,
+                    EGraphConfig {
+                        token_vocab_only: true,
+                        ..EGraphConfig::default()
+                    },
+                )
+                .map_err(|e| OpError::new(e.to_string(), "e-graph optimization failed"))?
+                .module;
+                if cem_out.solved {
+                    final_module = Some(canon);
+                    solved_cases = true;
+                    link_strategy = None;
+                    phase_stop = "cem";
+                } else {
+                    let case_refs: Vec<(&[i32], i32)> = cases
+                        .iter()
+                        .map(|c| (c.args.as_slice(), c.expect_i32))
+                        .collect();
+                    if let Some(flex) = synthesize_with_flexible_constants(
                         num_params,
-                        &cases,
-                        round_init.as_deref(),
-                        sigma,
-                        pop_size,
-                        max_iters,
-                        smc_particles,
-                        seed.wrapping_add((rnd as u64) * 31),
-                    )
-                    .map_err(|e| {
-                        OpError::new(
-                            e.to_string(),
-                            "Try increasing pop_size/max_iters or adding clarifying I/O examples.",
-                        )
-                    })?;
-                    total_evals += cem_out.evaluations;
-                    cur_mu = Some(cem_out.z);
-                    let decoded =
-                        decode_tokens(&cem_out.tokens, num_params, &export_name).map_err(ir_err)?;
-                    let canon = canonicalize_module(
-                        &decoded,
-                        EGraphConfig {
-                            token_vocab_only: true,
-                            ..EGraphConfig::default()
-                        },
-                    )
-                    .map_err(|e| OpError::new(e.to_string(), "e-graph optimization failed"))?
-                    .module;
-                    if cem_out.solved {
-                        final_module = Some(canon);
+                        std::slice::from_ref(&canon),
+                        &case_refs,
+                        &export_name,
+                    ) {
+                        final_module = Some(flex);
                         solved_cases = true;
-                        link_strategy = None;
-                        phase_stop = "cem";
+                        link_strategy = Some("const_opt".to_string());
+                        phase_stop = "const_opt";
                     } else {
-                        let case_refs: Vec<(&[i32], i32)> = cases
-                            .iter()
-                            .map(|c| (c.args.as_slice(), c.expect_i32))
-                            .collect();
-                        if let Some(flex) = synthesize_with_flexible_constants(
-                            num_params,
-                            std::slice::from_ref(&canon),
-                            &case_refs,
-                            &export_name,
-                        ) {
-                            final_module = Some(flex);
-                            solved_cases = true;
-                            link_strategy = Some("const_opt".to_string());
-                            phase_stop = "const_opt";
+                        final_module = Some(canon);
+                        solved_cases = false;
+                        link_strategy = None;
+                        phase_stop = if budget_exhausted_now(&t0, budget_ms) {
+                            "budget_exhausted"
                         } else {
-                            final_module = Some(canon);
-                            solved_cases = false;
-                            link_strategy = None;
-                            phase_stop = if budget_exhausted_now(&t0, budget_ms) {
-                                "budget_exhausted"
-                            } else {
-                                "incomplete"
-                            };
-                        }
+                            "incomplete"
+                        };
                     }
                 }
             }
@@ -1102,10 +1036,8 @@ impl ManifoldEngine {
             .get("memory_pages")
             .and_then(Value::as_u64)
             .map(|n| (n as u32).clamp(1, 4));
-        let wss_s = args
-            .get("wss_scale")
-            .and_then(Value::as_f64)
-            .map_or(0.15, |v| (v as f32).clamp(0.0, 0.5));
+        let eff = resolve_effort_params(args, 0.15)?;
+        let wss_s = eff.wss_scale;
 
         let (def_params, def_res, def_locs, def_mem) = match proj.predicted_sig_id {
             1 => (
@@ -1562,10 +1494,8 @@ impl ManifoldEngine {
     fn op_synth_typed(&self, args: &serde_json::Map<String, Value>) -> Result<OpOutcome, OpError> {
         let t0 = Instant::now();
         let budget_ms = parse_budget_ms(args)?;
-        let use_intact_jump = args
-            .get("intact_jump")
-            .and_then(Value::as_bool)
-            .unwrap_or(true);
+        let eff = resolve_effort_params(args, 0.22)?;
+        let use_intact_jump = eff.intact_jump;
         let mut cases = parse_typed_synth_cases(args)?;
         validate_no_contradictory_typed_cases(&cases)?;
         let param_types = parse_val_types_opt(args.get("param_types"))?
@@ -1638,32 +1568,12 @@ impl ManifoldEngine {
 
         let solver = parse_solver(args.get("solver").and_then(Value::as_str))?;
         let decompile_lang = parse_opt_lang(args.get("decompile").and_then(Value::as_str))?;
-        let pop_size = args
-            .get("pop_size")
-            .and_then(Value::as_u64)
-            .unwrap_or(48)
-            .clamp(8, 256) as usize;
-        let max_iters = args
-            .get("max_iters")
-            .and_then(Value::as_u64)
-            .unwrap_or(25)
-            .clamp(0, 100) as usize;
-        let smc_particles = args
-            .get("smc_particles")
-            .and_then(Value::as_u64)
-            .unwrap_or(24)
-            .clamp(0, 128) as usize;
+        let pop_size = eff.pop_size;
+        let max_iters = eff.max_iters;
+        let smc_particles = eff.smc_particles;
         let seed = args.get("seed").and_then(Value::as_u64).unwrap_or(0);
-        let wss_s = args
-            .get("wss_scale")
-            .and_then(Value::as_f64)
-            .map_or(0.22, |v| (v as f32).clamp(0.0, 0.5));
-        let lts_budget = args
-            .get("root_lts_budget")
-            .and_then(Value::as_u64)
-            .map_or(if max_iters > 0 { 96 } else { 0 }, |v| {
-                (v as usize).clamp(0, 1024)
-            });
+        let wss_s = eff.wss_scale;
+        let lts_budget = eff.root_lts_budget;
         let init_z_opt = parse_opt_init_z(args.get("init_z"))?;
         let base_sigma = args
             .get("sigma")
@@ -2758,6 +2668,89 @@ fn validate_no_contradictory_typed_cases(cases: &[TypedSynthCase]) -> Result<(),
         }
     }
     Ok(())
+}
+
+struct EffortParams {
+    pop_size: usize,
+    max_iters: usize,
+    smc_particles: usize,
+    wss_scale: f32,
+    root_lts_budget: usize,
+    intact_jump: bool,
+}
+
+fn resolve_effort_params(
+    args: &serde_json::Map<String, Value>,
+    default_wss: f32,
+) -> Result<EffortParams, OpError> {
+    let (p_pop, p_iters, p_smc, p_wss, p_lts, p_jump) = match args.get("effort") {
+        None => (48usize, 25usize, 24usize, default_wss, usize::MAX, true),
+        Some(v) => {
+            let s = v.as_str().ok_or_else(|| {
+                OpError::new(
+                    "`effort` must be a string",
+                    "Use `fast`, `balanced`, or `thorough`.",
+                )
+            })?;
+            match s {
+                "fast" => (8, 0, 16, 0.0, 0, true),
+                "balanced" => (32, 6, 24, 0.15, 64, true),
+                "thorough" => (48, 12, 32, 0.20, 128, true),
+                other => {
+                    return Err(OpError::new(
+                        format!("unsupported `effort` preset `{other}`"),
+                        "Use `fast`, `balanced`, or `thorough`.",
+                    ));
+                }
+            }
+        }
+    };
+    let pop_size = args
+        .get("pop_size")
+        .and_then(Value::as_u64)
+        .map_or(p_pop, |v| v as usize)
+        .clamp(8, 256);
+    let max_iters = args
+        .get("max_iters")
+        .and_then(Value::as_u64)
+        .map_or(p_iters, |v| v as usize)
+        .clamp(0, 100);
+    let smc_particles = args
+        .get("smc_particles")
+        .and_then(Value::as_u64)
+        .map_or(p_smc, |v| v as usize)
+        .clamp(0, 128);
+    let wss_scale = args
+        .get("wss_scale")
+        .and_then(Value::as_f64)
+        .map_or(p_wss, |v| v as f32)
+        .clamp(0.0, 0.5);
+    let default_lts = if p_lts == usize::MAX {
+        if max_iters > 0 {
+            96
+        } else {
+            0
+        }
+    } else {
+        p_lts
+    };
+    let root_lts_budget = args
+        .get("root_lts_budget")
+        .and_then(Value::as_u64)
+        .map_or(default_lts, |v| v as usize)
+        .clamp(0, 1024);
+    let intact_jump = args
+        .get("intact_jump")
+        .and_then(Value::as_bool)
+        .unwrap_or(p_jump);
+    Ok(EffortParams {
+        pop_size,
+        max_iters,
+        smc_particles,
+        wss_scale,
+        root_lts_budget,
+        intact_jump,
+    })
 }
 
 fn parse_budget_ms(args: &serde_json::Map<String, Value>) -> Result<Option<u64>, OpError> {

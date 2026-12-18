@@ -52,6 +52,23 @@ impl LangArg {
     }
 }
 
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub enum EffortArg {
+    Fast,
+    Balanced,
+    Thorough,
+}
+
+impl EffortArg {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Fast => "fast",
+            Self::Balanced => "balanced",
+            Self::Thorough => "thorough",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, ValueEnum)]
 pub enum SolverArg {
     #[default]
@@ -152,12 +169,14 @@ pub enum ManifoldCommand {
         signing_key_file: Option<PathBuf>,
         #[arg(long)]
         compact: bool,
-        #[arg(long, default_value_t = 48)]
-        pop_size: usize,
-        #[arg(long, default_value_t = 25)]
-        max_iters: usize,
-        #[arg(long, default_value_t = 16)]
-        smc_particles: usize,
+        #[arg(long, value_enum)]
+        effort: Option<EffortArg>,
+        #[arg(long)]
+        pop_size: Option<usize>,
+        #[arg(long)]
+        max_iters: Option<usize>,
+        #[arg(long)]
+        smc_particles: Option<usize>,
         #[arg(long, default_value_t = 0)]
         seed: u64,
         #[arg(long = "init-z", value_delimiter = ',')]
@@ -365,8 +384,8 @@ pub enum ManifoldCommand {
         signing_key_file: Option<PathBuf>,
         #[arg(long)]
         compact: bool,
-        #[arg(long = "freeze-firewall")]
-        freeze_firewall: Option<bool>,
+        #[arg(long = "verify-probes", alias = "freeze-firewall")]
+        verify_probes: Option<bool>,
     },
     /// Query constrained next-token logit masks over `vc-ir` (`i32_core` or `typed_wasm`).
     Mask {
@@ -460,6 +479,7 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             receipt_out,
             signing_key_file,
             compact,
+            effort,
             pop_size,
             max_iters,
             smc_particles,
@@ -529,9 +549,18 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             if compact {
                 m.insert("compact".into(), Value::Bool(true));
             }
-            m.insert("pop_size".into(), json!(pop_size));
-            m.insert("max_iters".into(), json!(max_iters));
-            m.insert("smc_particles".into(), json!(smc_particles));
+            if let Some(e) = effort {
+                m.insert("effort".into(), Value::String(e.as_str().into()));
+            }
+            if let Some(ps) = pop_size {
+                m.insert("pop_size".into(), json!(ps));
+            }
+            if let Some(mi) = max_iters {
+                m.insert("max_iters".into(), json!(mi));
+            }
+            if let Some(sp) = smc_particles {
+                m.insert("smc_particles".into(), json!(sp));
+            }
             m.insert("seed".into(), json!(seed));
             if let Some(z) = init_z {
                 m.insert("init_z".into(), json!(z));
@@ -798,7 +827,7 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             receipt_out,
             signing_key_file,
             compact,
-            freeze_firewall,
+            verify_probes,
         } => {
             if let Some(p) = wasm_path {
                 m.insert("wasm_path".into(), Value::String(path_str(&p)));
@@ -858,8 +887,8 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             if compact {
                 m.insert("compact".into(), Value::Bool(true));
             }
-            if let Some(ff) = freeze_firewall {
-                m.insert("freeze_firewall".into(), Value::Bool(ff));
+            if let Some(vp) = verify_probes {
+                m.insert("verify_probes".into(), Value::Bool(vp));
             }
             ("manifold_superopt", Value::Object(m))
         }

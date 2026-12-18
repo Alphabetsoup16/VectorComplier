@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, cast
 
 DEFAULT_RELEASE_BASE_URL = "https://github.com/Alphabetsoup16/VectorComplier/releases"
-SDK_VERSION = "1.9.0"
+SDK_VERSION = "2.0.0"
 
 
 class ManifoldError(RuntimeError):
@@ -312,7 +312,9 @@ class ManifoldClient:
         sigma: float | None = None,
         prompt: str | None = None,
         hidden_state: list[float] | None = None,
+        hidden_states: list[list[float]] | None = None,
         adapter_weights: str | Path | None = None,
+        effort: str | None = None,
         wss_scale: float | None = None,
         root_lts_budget: int | None = None,
         intact_jump: bool | None = None,
@@ -366,8 +368,12 @@ class ManifoldClient:
             args["prompt"] = prompt
         if hidden_state is not None:
             args["hidden_state"] = hidden_state
+        if hidden_states is not None:
+            args["hidden_states"] = hidden_states
         if adapter_weights is not None:
             args["adapter_weights"] = str(adapter_weights)
+        if effort is not None:
+            args["effort"] = effort
         if wss_scale is not None:
             args["wss_scale"] = wss_scale
         if root_lts_budget is not None:
@@ -551,6 +557,7 @@ class ManifoldClient:
         solver: str = "auto",
         link_builtin: bool = False,
         compact: bool = False,
+        verify_probes: bool | None = None,
         freeze_firewall: bool | None = None,
         **extra: Any,
     ) -> dict[str, Any]:
@@ -561,6 +568,8 @@ class ManifoldClient:
             "compact": compact,
             **extra,
         }
+        if verify_probes is not None:
+            payload["verify_probes"] = verify_probes
         if freeze_firewall is not None:
             payload["freeze_firewall"] = freeze_firewall
         if ir is not None:
@@ -591,6 +600,7 @@ class ManifoldClient:
         solver: str = "auto",
         fuel: int = 100_000,
         compact: bool = True,
+        verify_probes: bool | None = None,
         freeze_firewall: bool | None = None,
     ) -> dict[str, Any]:
         """Lift, superoptimize, and formally certify `.wasm` exports via `manifold_superopt`."""
@@ -599,6 +609,8 @@ class ManifoldClient:
             "fuel": fuel,
             "receipts": receipts,
         }
+        if verify_probes is not None:
+            extra["verify_probes"] = verify_probes
         if freeze_firewall is not None:
             extra["freeze_firewall"] = freeze_firewall
         if exports is not None:

@@ -16,13 +16,6 @@
       "role": "default"
     },
     {
-      "path": "models/latent_flow_v1.safetensors",
-      "sha256": "fc88c03d657d964a408dd7d0c8b918cdfe4049f75aaacf45694175e134ff4a71",
-      "bytes": 1801180,
-      "arch": "latent_flow_v1",
-      "role": "default"
-    },
-    {
       "path": "models/llm_contextual_adapter_v1.safetensors",
       "sha256": "930c70254399877f771539106f59b905299a72f9a8faf98a52f398e205331d27",
       "bytes": 1430203,
@@ -62,13 +55,6 @@
       "sha256": "6b9907f806326b9b4403805df5e25ca05a6e4827bba59736d852efdda5597141",
       "bytes": 3222013,
       "arch": "typed_spec_encoder_caft_v2",
-      "role": "default"
-    },
-    {
-      "path": "models/value_expert_v2.safetensors",
-      "sha256": "c574be6f1f98a8cd475f0bc1a1215302c503e9cc0080e07430bb5be471b5e3f7",
-      "bytes": 898638,
-      "arch": "value_expert_v1",
       "role": "default"
     }
   ]

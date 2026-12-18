@@ -276,33 +276,4 @@ mod tests {
             .all(|s| s.len() == EMBEDDING_DIM && s.iter().all(|v| v.is_finite())));
         assert_ne!(samples[0], samples[1]);
     }
-
-    #[test]
-    fn trained_v4_flow_value_and_adv_decoder_checkpoints_load_and_decode() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let flow_p = root.join("models/latent_flow_v1.safetensors");
-        let val_p = root.join("models/value_expert_v2.safetensors");
-        let dec6_p = root.join("models/decoder_v6_caft.safetensors");
-        if !flow_p.is_file() || !val_p.is_file() || !dec6_p.is_file() {
-            return;
-        }
-        let flow = SafetensorsLatentFlow::load_file(&flow_p).expect("load latent_flow_v1");
-        let critic =
-            crate::SafetensorsValueExpert::load_file(&val_p).expect("load value_expert_v2");
-        let dec6 =
-            crate::SafetensorsLatentDecoder::from_file(&dec6_p).expect("load decoder_v6_caft");
-
-        let z_cond = vec![0.05f32; EMBEDDING_DIM];
-        let props = flow
-            .sample_latents(&z_cond, 8, 8, 42)
-            .expect("flow sample_latents");
-        let ranked = critic.rank_latents(&props, &z_cond).expect("rank latents");
-        assert_eq!(ranked.len(), 8);
-        assert!(ranked[0].1 >= ranked[7].1);
-
-        let top_z = &props[ranked[0].0];
-        let m = crate::decoder::LatentDecoder::decode_z_with_params(&dec6, top_z, 2)
-            .expect("decode top_z");
-        vc_ir::validate_module(&m).expect("decoded IR valid");
-    }
 }

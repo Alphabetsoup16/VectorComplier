@@ -487,7 +487,8 @@ impl ManifoldEngine {
             .and_then(Value::as_str)
             .map(std::path::PathBuf::from);
         let freeze_firewall = args
-            .get("freeze_firewall")
+            .get("verify_probes")
+            .or_else(|| args.get("freeze_firewall"))
             .and_then(Value::as_bool)
             .unwrap_or(true);
 
@@ -764,19 +765,19 @@ impl ManifoldEngine {
                 )
                 .map_err(|e| {
                     OpError::new(
-                        format!("nanolize firewall execution failed: {e:#}"),
-                        "Verify sample probe execution or pass `freeze_firewall: false`.",
+                        format!("behavioral firewall execution failed: {e:#}"),
+                        "Verify sample probe execution or pass `verify_probes: false`.",
                     )
                 })?;
                 if !fw.passed {
                     return Err(OpError::new(
                         format!(
-                        "nanolize firewall rejected superoptimization ({}/{} probes agreed): {}",
+                        "behavioral firewall rejected superoptimization ({}/{} probes agreed): {}",
                         fw.probes_agreed,
                         fw.probes_run,
                         fw.first_mismatch.as_deref().unwrap_or("behavioral mismatch")
                     ),
-                        "Report unsound rewrite rule or inspect `freeze_firewall` probe mismatch.",
+                        "Report unsound rewrite rule or inspect `verify_probes` probe mismatch.",
                     ));
                 }
                 Some(fw)
