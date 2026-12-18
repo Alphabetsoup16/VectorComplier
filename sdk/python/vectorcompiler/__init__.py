@@ -16,6 +16,7 @@ from .mlx_runtime import (
     LocalLatentRuntime,
     MlxQwenResidualBackend,
     ResidualExtractor,
+    configure_mlx_metal_env,
     load_safetensors_selective,
 )
 from .server import create_latent_http_server
@@ -29,6 +30,7 @@ __all__ = [
     "MlxQwenResidualBackend",
     "ResidualExtractor",
     "apply_mask_to_logits",
+    "configure_mlx_metal_env",
     "create_latent_http_server",
     "encode_f16_b64",
     "encode_slice_memory",
