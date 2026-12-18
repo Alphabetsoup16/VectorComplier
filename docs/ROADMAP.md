@@ -1,13 +1,12 @@
-# Roadmap (`v5.0.0`)
+# Roadmap (`v6.0.0` & Frontier Integration Path)
 
-VectorCompiler's mission is **true in-latent compilation**: letting models hypothesize, execute, debug, and link verified WebAssembly binaries inside continuous residual space with **0 code tokens emitted** unless a human explicitly requests decompilation.
+VectorCompiler's mission is **true in-latent compilation**: letting models hypothesize, execute, debug, and link verified WebAssembly binaries inside continuous residual space with **0 code tokens emitted** unless a human explicitly requests decompilation. We build **local-LLM-first** today while designing the binary ABI and Component Model verification layer for frontier lab serving stacks.
 
 ```mermaid
 flowchart LR
-  P1["Phase 1: v2.4.0 (Done)<br/>Binary Latent Transport"] --> P2["Phase 2: v2.5.0 (Done)<br/>Multi-Turn In-Latent Loop"]
-  P2 --> P3["Phase 3: v3.0.0 (Done)<br/>Multi-Function IR & Unified Stack"]
-  P3 --> P4["Phase 4: v4.0.0 (Done)<br/>Direct Cross-Attn + Slices + WIT"]
-  P4 --> P5["Phase 5: v5.0.0 (Done)<br/>Turn-2 Feedback + Component Binaries + Release Assets"]
+  P4["Phase 4: v4.0.0 (Done)<br/>Direct Cross-Attn + Slices"] --> P5["Phase 5: v5.0.0 (Done)<br/>Components + Release Assets"]
+  P5 --> P6["Phase 6: v6.0.0 (Done)<br/>Local LLM Runtime + In-LLM T2"]
+  P6 --> P7["Phase 7: Next / Frontier<br/>vLLM & Serving Engine Hooks"]
 ```
 
 ---
@@ -72,3 +71,27 @@ flowchart LR
    - Implemented `lower_module_with_cabi_realloc` (`WasmPolicy`-compliant linear-memory bump cursor at `4092`) + `lower_component` (`ComponentBuilder`, `CanonicalOption::{Memory, Realloc, UTF8}`, fail-closed `wasmparser` `COMPONENT_MODEL` validation) exposed via `manifold_link action=emit_component` & `ManifoldClient.emit_component`.
 3. **Lean Git Checkouts & SHA-256 Auto-Fetch (`schema_version: 2`, GitHub Release `models-v5.0.0`):**
    - Retired `4` superseded checkpoints (`qwen4_latent_adapter_v1`, `qwen25_latent_lora_v1`, `latent_resampler_v1`, `latent_feedback_proj_v1`), moved `direct_latent_decoder_v1` + `direct_feedback_proj_v1` to GitHub Release `models-v5.0.0` (`MANIFOLD_AUTO_DOWNLOAD=1`, `ensure_model_asset`, `./scripts/dev.py fetch-models`), shrank `models/` to `~12 MB` (`5` core files), and converted all transport tests to offline synthetic Safetensors fixtures.
+
+---
+
+## Phase 6 (`v6.0.0`) — Local-LLM Live Runtime, Component ABI Execution & Scaled Direct v3 ✅
+
+**Goal:** Deliver a real end-to-end local-LLM latent serving runtime, verify Component Model binaries live in Wasmtime, scale slice/compositional data by 100x, and keep Turn-1 frozen while teaching the 1.5B backbone Turn-2 soft-token refinement.
+
+1. **Local-LLM-First Live Runtime & HTTP Server ([`LOCAL_LLM_RUNTIME.md`](LOCAL_LLM_RUNTIME.md)):**
+   - Built [`mlx_runtime.py`](../sdk/python/vectorcompiler/mlx_runtime.py) (`LocalLatentRuntime`, `MlxQwenResidualBackend`, `ResidualExtractor`) and OpenAI-compatible [`server.py`](../sdk/python/vectorcompiler/server.py) (`POST /v1/chat/completions`, `/v1/latent/compile`), verified live on 4-bit `Qwen2.5-Coder-1.5B-Instruct` with `0` completion tokens and live verified Component Model output.
+2. **Live Wasmtime Component Execution & Arbitrary Literal Grounding (`vc-verify`, `vc-manifold`):**
+   - Added [`CompiledComponent`](../crates/vc-verify/src/component.rs) (`wasmtime::component::Component`, `verify_component`), proving live Canonical-ABI invocation (`cabi_realloc` + memory lifting) across scalar, `list<u8>`, `list<s64>`, and `string` components, plus `ground_prompt_literal_candidates` in `latent.rs`.
+3. **Scaled `DirectLatentWasmDecoder v3` + In-LLM `1.5B` Turn-2 ([`direct_v3_and_in_llm_feedback_v600_results.json`](../benchmarks/results/direct_v3_and_in_llm_feedback_v600_results.json)):**
+   - Added `1,509` slice + `783` compositional rows (`11,899` total `H_10/H_14` sequences) with `0.70 * KL` scalar anchoring (`val_tok=0.9292`): boosted `fast` zero-shot to **`32/40` (`80.0%`, `50.39 ms`)**, held `14/20` `OrderSensitivity`, and leaped **`1/20 -> 9/20` (`45.0%`) zero-shot compositional**.
+   - Kept the decoder frozen in Stage B (`0` Turn-1 regressions) and trained `direct_in_llm_feedback_proj_v1` + `qwen25_15b_feedback_lora_v1` (`H_10 -> H_14^(2)`): **Turn-2 Pure-Neural In-LLM** hits **`33/40` (`82.5%`, `0` search, `0` code tokens)** vs. `1.5B` 2-turn Python text retry **`24/40` (`60.0%`, `25.23` mean tokens)**, with **`38/40` (`95%`)** Turn-2 closed-loop, published on GitHub Release `models-v6.0.0`.
+
+---
+
+## Phase 7 (Next) — Frontier Lab & Serving-Engine Integration Path
+
+To scale from local Apple Silicon workstations into high-throughput production inference stacks (`vLLM`, `SGLang`, `llama.cpp`, and proprietary lab runtimes):
+
+1. **Zero-Copy Serving Hooks (`ResidualExtractor` -> C-ABI / SHM / gRPC Tensor Plane):** Add shared-memory / CUDA IPC hidden-state tapping hooks for `vLLM` / `SGLang` / `llama.cpp` server worker pools so frontier coding models can invoke `manifold` inline inside a `<latent_exec>` step without detokenizing.
+2. **Multi-Block / Multi-Function Component Synthesis:** Extend `DirectLatentWasmDecoder` context & max sequence budget (`48 -> 128+` tokens) with hierarchical local-helper sketching so larger data-processing pipelines compile directly to single `.component.wasm` DAGs.
+3. **Lab Dataset & RL Verifiable Rewards (Z3 + Wasmtime Oracle):** Expose `vectorc serve-oracle` + `CompiledComponent` as a zero-overhead verifiable reward environment for frontier RL post-training directly in Wasm IR space.

@@ -438,5 +438,13 @@ mod tests {
         ]);
         assert!((literal_match_bonus(&good, &ints, &floats) - 0.45).abs() < 1e-5);
         assert!((literal_match_bonus(&wrong, &ints, &floats) + 0.15).abs() < 1e-5);
+
+        let grounded = super::latent::ground_prompt_literal_candidates(&wrong, &ints)
+            .expect("substitute single non-vocab literal");
+        assert_eq!(grounded.func.body, good.func.body);
+
+        // Vocab constants like 8 must never override standard candidates via grounding.
+        let (vocab_i, _) = extract_prompt_literals("Return x + 8.");
+        assert!(super::latent::ground_prompt_literal_candidates(&wrong, &vocab_i).is_none());
     }
 }

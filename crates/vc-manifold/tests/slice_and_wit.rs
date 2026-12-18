@@ -5,6 +5,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use vc_link::{parse_wit_str, WitType};
 use vc_manifold::{ManifoldConfig, ManifoldEngine};
+use vc_verify::{CompiledComponent, ComponentArg, Limits, WasmScalar};
 
 #[derive(Debug, Deserialize)]
 struct SliceSuite {
@@ -225,60 +226,76 @@ fn slice_bench_v1_and_component_wit_roundtrip_all_16_tasks() {
     let parsed_str = parse_wit_str(wit_str, "component");
     assert_eq!(parsed_str.len(), 1);
 
-    // Track 3: True WebAssembly Component Model binaries (`emit_component` + `cabi_realloc`).
-    let check_component =
-        |label: &str, ir: &Value, slice_params: Option<Value>, expect_realloc: bool| {
-            let out_path = std::env::temp_dir().join(format!(
-                "vc_emit_comp_{}_{}.component.wasm",
-                std::process::id(),
-                label
-            ));
-            let mut req = json!({
-                "action": "emit_component",
-                "ir": ir,
-                "package": "vectorcompiler:component@0.5.0",
-                "interface": "codec",
-                "output_component": out_path.to_string_lossy(),
-            });
-            if let Some(sp) = slice_params {
-                req["slice_params"] = sp;
-            }
-            let comp_res = eng.execute("manifold_link", req).expect("emit_component");
-            assert_eq!(comp_res.structured["ok"], true, "{label} ok");
-            assert_eq!(
-                comp_res.structured["action"], "emit_component",
-                "{label} action"
-            );
-            assert_eq!(
-                comp_res.structured["cabi_realloc"], expect_realloc,
-                "{label} cabi_realloc"
-            );
-            let cbytes = comp_res.structured["component_bytes"]
-                .as_u64()
-                .expect("component_bytes") as usize;
-            assert!(cbytes > 8, "{label} component_bytes > 8");
-            let b64 = comp_res.structured["component_b64"]
-                .as_str()
-                .expect("component_b64");
-            let decoded_comp = BASE64_STD.decode(b64).expect("decode component_b64");
-            assert_eq!(decoded_comp.len(), cbytes, "{label} decoded len");
-            assert_eq!(
-                &decoded_comp[..8],
-                b"\0asm\x0d\0\x01\0",
-                "{label} Component Model magic/version"
-            );
-            let sha = comp_res.structured["sha256"]
-                .as_str()
-                .expect("component sha256");
-            assert_eq!(sha.len(), 64, "{label} sha256 hex length");
-            assert!(
-                !comp_res.structured["wit"].as_str().unwrap_or("").is_empty(),
-                "{label} wit text"
-            );
-            let written = std::fs::read(&out_path).expect("read output_component");
-            assert_eq!(written, decoded_comp, "{label} file bytes match base64");
-            let _ = std::fs::remove_file(&out_path);
-        };
+    // Track 3: True WebAssembly Component Model binaries (`emit_component` + `cabi_realloc`)
+    // verified live through Wasmtime Canonical ABI runtime.
+    let check_component = |label: &str,
+                           ir: &Value,
+                           slice_params: Option<Value>,
+                           expect_realloc: bool,
+                           live_args: &[ComponentArg],
+                           expect_out: WasmScalar| {
+        let out_path = std::env::temp_dir().join(format!(
+            "vc_emit_comp_{}_{}.component.wasm",
+            std::process::id(),
+            label
+        ));
+        let mut req = json!({
+            "action": "emit_component",
+            "ir": ir,
+            "package": "vectorcompiler:component@0.5.0",
+            "interface": "codec",
+            "output_component": out_path.to_string_lossy(),
+            "verify_component": true,
+        });
+        if let Some(sp) = slice_params {
+            req["slice_params"] = sp;
+        }
+        let comp_res = eng.execute("manifold_link", req).expect("emit_component");
+        assert_eq!(comp_res.structured["ok"], true, "{label} ok");
+        assert_eq!(
+            comp_res.structured["action"], "emit_component",
+            "{label} action"
+        );
+        assert_eq!(
+            comp_res.structured["cabi_realloc"], expect_realloc,
+            "{label} cabi_realloc"
+        );
+        assert_eq!(
+            comp_res.structured["component_verified"], true,
+            "{label} component_verified"
+        );
+        let cbytes = comp_res.structured["component_bytes"]
+            .as_u64()
+            .expect("component_bytes") as usize;
+        assert!(cbytes > 8, "{label} component_bytes > 8");
+        let b64 = comp_res.structured["component_b64"]
+            .as_str()
+            .expect("component_b64");
+        let decoded_comp = BASE64_STD.decode(b64).expect("decode component_b64");
+        assert_eq!(decoded_comp.len(), cbytes, "{label} decoded len");
+        assert_eq!(
+            &decoded_comp[..8],
+            b"\0asm\x0d\0\x01\0",
+            "{label} Component Model magic/version"
+        );
+        let sha = comp_res.structured["sha256"]
+            .as_str()
+            .expect("component sha256");
+        assert_eq!(sha.len(), 64, "{label} sha256 hex length");
+        assert!(
+            !comp_res.structured["wit"].as_str().unwrap_or("").is_empty(),
+            "{label} wit text"
+        );
+        let written = std::fs::read(&out_path).expect("read output_component");
+        assert_eq!(written, decoded_comp, "{label} file bytes match base64");
+        let _ = std::fs::remove_file(&out_path);
+
+        let compiled = CompiledComponent::new(&decoded_comp).expect("compile component live");
+        let (got_val, _) = compiled
+            .invoke("run", live_args, Limits::default())
+            .expect("invoke live component");
+        assert_eq!(got_val, expect_out, "{label} live Canonical ABI output");
+    };
 
     // 1. Scalar component (`cabi_realloc == false`)
     let scalar_mod = eng
@@ -293,18 +310,40 @@ fn slice_bench_v1_and_component_wit_roundtrip_all_16_tasks() {
             }),
         )
         .expect("decode scalar add");
-    check_component("scalar", &scalar_mod.structured["module"], None, false);
+    check_component(
+        "scalar",
+        &scalar_mod.structured["module"],
+        None,
+        false,
+        &[ComponentArg::S32(40), ComponentArg::S32(2)],
+        WasmScalar::I32(42),
+    );
 
-    // 2. String component (`cabi_realloc == true`)
+    // 2. String component (`cabi_realloc == true`, task5 stores `len` at `ptr` and reads it back)
     check_component(
         "string",
         &decoded5.structured["module"],
         Some(json!([{"index": 0, "wit_type": "string"}])),
         true,
+        &[ComponentArg::String("Hello!".into())],
+        WasmScalar::I32(6),
     );
 
     // 3. `list<u8>` & `list<s64>` SliceBench components (`cabi_realloc == true`)
-    for (idx, expected_sub) in [(14usize, "list<u8>"), (15usize, "list<s64>")] {
+    for (idx, expected_sub, live_args, expect_out) in [
+        (
+            14usize,
+            "list<u8>",
+            vec![ComponentArg::ListU8(vec![0xAB, 0x10, 0x20])],
+            WasmScalar::I32(0xAE),
+        ),
+        (
+            15usize,
+            "list<s64>",
+            vec![ComponentArg::ListS64(vec![100_000_000_000, 9])],
+            WasmScalar::I64(100_000_000_000),
+        ),
+    ] {
         let task = &suite.tasks[idx];
         let dec = eng
             .execute(
@@ -325,6 +364,8 @@ fn slice_bench_v1_and_component_wit_roundtrip_all_16_tasks() {
             &dec.structured["module"],
             Some(json!([{"index": 0, "wit_type": expected_sub}])),
             true,
+            &live_args,
+            expect_out,
         );
     }
     assert_eq!(parsed_str[0].wit_params[0].wit_type, WitType::String);

@@ -588,6 +588,7 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "output_vcir": { "type": "string", "description": "Optional file path to write composed multi-function `.vcir`." },
                     "output_wasm": { "type": "string", "description": "Optional file path to write composed `.wasm`." },
                     "output_component": { "type": "string", "description": "Optional file path to write validated WebAssembly Component Model `.wasm` for `action=emit_component`." },
+                    "verify_component": { "type": "boolean", "default": false, "description": "When true with `action=emit_component`, also compile the emitted Component Model binary through Wasmtime's Canonical ABI runtime." },
                     "receipt_out": { "type": "string", "description": "Optional file path to write a detached HMAC-SHA256 or Ed25519 DSSE `.vcreceipt.json` for `action=compose`." },
                     "signing_key_file": { "type": "string", "description": "Optional Ed25519 private signing key file (32-byte hex/base64) for `DSSEv1` compose receipt signing." },
                     "compact": { "type": "boolean", "default": false, "description": "When true, omit verbose `module` IR JSON in `action=compose` response (sets `module: null` and returns `ir_sha256`)." },
@@ -620,6 +621,7 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "component_b64": { "type": ["string", "null"] },
                     "sha256": { "type": ["string", "null"] },
                     "cabi_realloc": { "type": ["boolean", "null"] },
+                    "component_verified": { "type": ["boolean", "null"] },
                     "module": { "type": ["object", "null"] }
                 }
             }),

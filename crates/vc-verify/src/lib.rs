@@ -7,6 +7,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod component;
 pub mod host;
 pub mod receipt;
 
@@ -17,6 +18,7 @@ use std::thread;
 use std::time::Duration;
 
 use anyhow::{ensure, Context, Result};
+pub use component::{CompiledComponent, ComponentArg};
 pub use host::{HostCallback, HostFuncMeta, HostProviderKind, HostRegistry, HostValType};
 pub use receipt::{
     ct_eq, default_receipt_key_path, dsse_pae, generate_ed25519_keypair, hmac_sha256,

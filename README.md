@@ -1,15 +1,15 @@
 <div align="center">
 
-![VectorCompiler v5.0.0 Hero Banner](docs/assets/hero-banner.svg)
+![VectorCompiler v6.0.0 Hero Banner](docs/assets/hero-banner.svg)
 
 [![CI](https://github.com/Alphabetsoup16/VectorComplier/actions/workflows/ci.yml/badge.svg)](https://github.com/Alphabetsoup16/VectorComplier/actions/workflows/ci.yml)
 [![Rust](https://img.shields.io/badge/Rust-1.97%2B-orange?logo=rust)](rust-toolchain.toml)
 [![Apple MLX](https://img.shields.io/badge/Apple%20Silicon-MLX%20%2B%20Safetensors-blue?logo=apple)](mlx/)
 [![License](https://img.shields.io/badge/license-Apache--2.0-green.svg)](LICENSE)
 
-**Compile continuous LLM hidden states and specs straight into 100% valid, Z3-proven WebAssembly — without generating source code text.**
+**Local-LLM-first latent Wasm compiler — turning continuous LLM hidden states into 100% valid, Z3-proven WebAssembly Components without generating source code text.**
 
-[`manifold` CLI & MCP](docs/MANIFOLD_MCP.md) · [`vectorc` Toolchain](crates/vc-cli/README.md) · [Python SDK](sdk/python/README.md) · [Architecture](docs/ARCHITECTURE.md)
+[`manifold` CLI & MCP](docs/MANIFOLD_MCP.md) · [**Local LLM Runtime**](docs/LOCAL_LLM_RUNTIME.md) · [`vectorc` Toolchain](crates/vc-cli/README.md) · [Python SDK](sdk/python/README.md) · [Architecture](docs/ARCHITECTURE.md)
 
 </div>
 
@@ -17,27 +17,27 @@
 
 ## Why VectorCompiler?
 
-Traditional AI coding loops force a neural network to dump rich continuous hidden states into verbose Python or Rust text, parse it back into an AST, and run untrusted code in containers. **VectorCompiler eliminates the text roundtrip:**
+Traditional AI coding loops force a neural network to dump rich continuous hidden states into verbose Python or Rust text, parse it back into an AST, and run untrusted code in containers. **VectorCompiler eliminates the text roundtrip — starting with local open-weight models today, and designed as a drop-in compiler sidecar for frontier inference engines:**
 
-- **Direct Latent Compilation (`direct_latent_decoder_v1` v2 + `temp=0.35`):** Cross-attends directly over variable-length Qwen2.5-Coder-1.5B residual streams (`H_14`, `T × 1536`) into a **97-token** stack/type/memory-masked WebAssembly grammar — reaching **`33/40` (`82.5%` thorough) / `30/40` (`75.0%` fast)** zero-shot (**beating raw `1.5B` Python codegen `24/40`**) and **`39/40` (`97.5%`)** Turn-2 closed-loop with `0` code tokens emitted.
-- **Guaranteed Valid by Construction:** `TypedStackMaskState` enforces stack types (`i32`, `i64`, `f32`), structured control flow (`block`/`loop`/`if`), linear memory slices (`u8`/`i32`/`i64`), and DAG helper calls at every step (`100.0%` valid `.wasm`).
-- **Mathematically Certified & Sandboxed:** Every binary passes `egg` equality saturation, a 16-probe behavioral firewall, full-domain **Z3 SMT** proof (`QF_BV`/`QF_UFBV`/`QF_FPBV`/`QF_ABV`), bounded **Wasmtime** execution with byte/i64 memory readback, and signed **`DSSEv1` Ed25519** receipts — all in **`#![forbid(unsafe_code)]`** Rust.
-- **Lazy Human Audit + True WebAssembly Components:** Decompile any module to `rust`, `python`, `c`, or `expr` *only* when a human wants to read it, or emit `.wit` interfaces & validated **Component Model `.component.wasm`** binaries (`emit_component` + `cabi_realloc` for `list<T>` / `string`).
+- **Local-LLM-First Live Runtime ([`docs/LOCAL_LLM_RUNTIME.md`](docs/LOCAL_LLM_RUNTIME.md)):** Run `python -m vectorcompiler.server` (`OpenAI /v1/chat/completions` + `/v1/latent/compile`) or `LocalLatentRuntime` on Apple Silicon MLX (`Qwen2.5-Coder-1.5B-Instruct-4bit`) to compile `H_14` residual streams straight into verified `.wasm` and Canonical-ABI `.component.wasm` binaries with **`0` completion code tokens**.
+- **Direct Latent Compilation (`direct_latent_decoder_v1` v3) + True In-LLM Turn-2:** Cross-attends directly over variable-length `H_14` (`T × 1536`) into a **97-token** stack/type/memory-masked WebAssembly grammar — hitting **`32/40` (`80.0%` fast) Turn-1**, **`33/40` (`82.5%`) In-LLM `H_10` Turn-2 (`0` search)**, **`38/40` (`95.0%`)** Turn-2 closed-loop, and **`9/20` (`45.0%`, 9x) zero-shot compositional** (vs. raw 1.5B 2-turn Python retry `24/40 = 60.0%`).
+- **Guaranteed Valid & Live Canonical-ABI Execution:** `TypedStackMaskState` enforces stack types, control frames, bounded linear memory slices, and helper DAGs (`100.0%` valid Wasm); **`CompiledComponent`** executes emitted `.component.wasm` (`cabi_realloc` + `list<T>`/`string`) live in Wasmtime alongside `egg` optimization, full-domain **Z3 SMT**, and signed **`DSSEv1` Ed25519** receipts — all in **`#![forbid(unsafe_code)]`** Rust.
+- **Lazy Human Audit + Frontier Lab Serving Path:** Render any module to `rust`, `python`, `c`, or `expr` *only* when a human wants to read it, while [`docs/ROADMAP.md`](docs/ROADMAP.md) outlines zero-copy `vLLM` / `SGLang` / `llama.cpp` server hooks for frontier model providers.
 
 ![Latent Compilation vs Text Codegen](docs/assets/latent-vs-text.svg)
 
 ---
 
-## Headline Verified Benchmarks (`v5.0.0`)
+## Headline Verified Benchmarks (`v6.0.0`)
 
-![VectorCompiler v5.0.0 Benchmark Results](docs/assets/benchmark-results.svg)
+![VectorCompiler v6.0.0 Benchmark Results](docs/assets/benchmark-results.svg)
 
 | Benchmark | Result | What It Proves | Report |
 |---|---:|---|---|
-| **Direct Latent Zero-Shot (`PromptLatentBench_v1`, 1.5B v2)** | **33 / 40 (82.5%)** | `thorough`: **`195.4 ms`** median (`fast`: **`30/40 = 75.0%`**, `53.86 ms`), **`0` code tokens**, `100%` valid Wasm; **beats `1.5B` Python text (`24/40`)**; `10/10` disambiguation (`fast`) | [`direct_v2_and_feedback_v500_results.json`](benchmarks/results/direct_v2_and_feedback_v500_results.json) |
-| **Operand Order Sensitivity (`direct_latent_decoder_v1` v2)** | **14 / 20 (70.0%)** | Matched across *both* `fast` and `thorough` on frozen `H_14` (`+30 pp` over `v3.0.0` bottleneck `8/20`), preserving asymmetric operands | [`direct_v2_and_feedback_v500_results.json`](benchmarks/results/direct_v2_and_feedback_v500_results.json) |
-| **Turn-2 In-Latent & Closed-Loop (`direct_feedback_proj_v1`)** | **39 / 40 (97.5%)** | Pure-neural Turn-2 (`0` search, `0` code tokens) improves `30->31/40`; Pure-Rust Closed-Loop hits **`37/40` (+2 probes)** and **`39/40` (+4 probes)** | [`direct_v2_and_feedback_v500_results.json`](benchmarks/results/direct_v2_and_feedback_v500_results.json) |
-| **Byte/i64 Slices & Component Model (`SliceBench_v1`, 16)** | **16 / 16 (100.0%)** | `97`-token slices, fail-closed `expect_memory_hex`, `emit_wit`, & validated **`emit_component` + `cabi_realloc`** (`scalar`/`list<u8>`/`list<s64>`/`string`) | [`slice_bench_v1/suite.json`](benchmarks/slice_bench_v1/suite.json) |
+| **In-LLM 1.5B Turn-2 (`H_10` Soft Tokens, 0 search)** | **33 / 40 (82.5%)** | In-LLM soft-token retry beats **`1.5B` 2-turn Python text (`24/40`, `25.23` tok)** by **+22.5 pp** with **`0` code tokens** (`2.66 ms` overhead); **`38/40` (`95%`)** closed-loop | [`direct_v3_and_in_llm_feedback_v600_results.json`](benchmarks/results/direct_v3_and_in_llm_feedback_v600_results.json) |
+| **Direct Latent v3 Zero-Shot (`PromptLatentBench_v1`)** | **32 / 40 (80.0%)** | `fast`: **`50.39 ms`** median (`+2` vs `v5.0.0`), **`14/20` (`70%`) `OrderSensitivity`**, `100%` valid Wasm, `0` code tokens (`31/40` thorough; `39/40` pure-Rust closed-loop in `v5.0.0`) | [`direct_v3_and_in_llm_feedback_v600_results.json`](benchmarks/results/direct_v3_and_in_llm_feedback_v600_results.json) |
+| **Zero-Shot Compositional (`Direct v3` + Hybrid `v3`)** | **9 / 20 · 14 / 20** | **`9/20` (`45.0%`) zero-shot neural** (`9x` `v5.0.0`'s `1/20` after 2,292+ scaled rows); **`14/20` (`70%`)** hybrid (`typed_decoder_v3`) | [`direct_v3_and_in_llm_feedback_v600_results.json`](benchmarks/results/direct_v3_and_in_llm_feedback_v600_results.json) |
+| **Byte/i64 Slices & Live Wasmtime Component ABI (`16`)** | **16 / 16 (100.0%)** | `97`-token slices, fail-closed `expect_memory_hex`, `emit_wit`, & **live Wasmtime `CompiledComponent`** Canonical-ABI execution (`cabi_realloc` + `list<u8>`/`list<s64>`/`string`) | [`slice_bench_v1/suite.json`](benchmarks/slice_bench_v1/suite.json) |
 | **Typed Wasm Synthesis (`TypedBench_v2`, 80 tasks)** | **74 / 80 (92.5%)** | `66/80` (`82.5%`) hidden pass across `i32`/`i64`/`f32`/`loop`/memory, `21/23` Rust kernels, `383.48 ms` mean | [`typed_bench_v2_v190.json`](benchmarks/results/typed_bench_v2_v190.json) |
 | **Compositional Multi-Function Wasm (`CompositionalBench_v1`, 20)** | **14 / 20 (70.0%)** | `call_local=8/10`, `call_import=6/10` (`typed_decoder_v3`, `611.53 ms` median); `1/20` zero-shot via `DirectLatentWasmDecoder v2` | [`compositional_bench_v1_results.json`](benchmarks/results/compositional_bench_v1_results.json) |
 | **Buggy IR Repair (`RepairBench_v1`, 20 tasks)** | **20 / 20 (100.0%)** | `20/20` hidden pass, **`20/20` Z3-proven**, `9.00 ms` median | [`repair_bench_v1_results.json`](benchmarks/results/repair_bench_v1_results.json) |
@@ -86,16 +86,23 @@ manifold link --action emit_wit --ir-path module.vcir --package vectorcompiler:k
 manifold link --action emit_component --ir-path slice.vcir --package vectorcompiler:kernel@0.5.0 --interface codec --output-component slice.component.wasm
 ```
 
-### 3. Python SDK (`sdk/python/`)
+### 3. Local-LLM Live Serving (`mlx_runtime` + OpenAI HTTP) & Python SDK (`sdk/python/`)
+
+```bash
+# Fetch SHA-256-verified 1.5B checkpoints (~12 MB git checkout stays tiny)
+python3 scripts/dev.py fetch-models
+
+# Serve local Qwen2.5-Coder-1.5B via Apple Silicon MLX -> latent_bin_v1 -> verified Component Model Wasm
+PYTHONPATH=sdk/python python3 -m vectorcompiler.server --model-dir /path/to/Qwen2.5-Coder-1.5B-Instruct-4bit --port 8787
+```
 
 ```python
-from vectorcompiler import ManifoldClient, LatentSession, encode_slice_memory
+from vectorcompiler import ManifoldClient, LocalLatentRuntime, MlxQwenResidualBackend, encode_slice_memory
 
 with ManifoldClient() as mc:
     s = mc.synth("1,2->3; 40,2->42", effort="balanced", decompile="rust")
     cert = mc.superopt(ir=s["module"], verify_probes=True)
-    wit = mc.emit_wit(ir=s["module"], package="demo:math@0.5.0", interface="ops")
-    comp = mc.emit_component(ir=s["module"], package="demo:math@0.5.0", interface="ops")
+    comp = mc.emit_component(ir=s["module"], package="demo:math@0.6.0", interface="ops", verify_component=True)
 
     # Pack typed linear-memory slices and verify mutations with fail-closed memory readback
     mem_hex, slice_args = encode_slice_memory([10, 255, 42], "u8", ptr=0)
@@ -126,17 +133,17 @@ One schema source of truth powers **7 strictly validated tools** (`manifold_synt
 | **Dynamic Linker & WIT** | [`crates/vc-link`](crates/vc-link) | Behavioral/semantic symbol search, DAG composition, & Component Model WIT parser/emitter (`record`/`list`/`string`) |
 | **Unified CLI & MCP** | [`crates/vc-manifold`](crates/vc-manifold) | `manifold`: 7-tool CLI, MCP stdio server, `mask-server`, & binary `latent-server` (`latent_bin_v1`) |
 | **Oracle & Corpus CLI** | [`crates/vc-cli`](crates/vc-cli) | `vectorc`: batch NDJSON `serve-oracle` & parallel `gen-corpus` |
-| **Python SDK** | [`sdk/python/`](sdk/python/README.md) | `vectorcompiler`: `ManifoldClient`, `LatentSession`, `MaskOracle`, `encode_slice_memory`, Hypothesis tests |
-| **Apple Silicon MLX** | [`mlx/`](mlx/) | MLX GPU trainers (`train_direct_decoder.py`, `train_compositional_v3.py`, `train_in_latent_feedback.py`) |
-| **Checkpoints** | [`models/`](models/manifest.json) | **`schema_version: 2`:** `5` lean local checkpoints (`~12 MB` in git) + `2` release-hosted checkpoints (`models-v5.0.0`, SHA-256 auto-fetched to `~/.cache/vectorcompiler/models`) |
+| **Python SDK & Server** | [`sdk/python/`](sdk/python/README.md) | `vectorcompiler`: `LocalLatentRuntime`, OpenAI HTTP `server.py`, `ManifoldClient`, `LatentSession`, `MaskOracle`, `encode_slice_memory` |
+| **Apple Silicon MLX** | [`mlx/`](mlx/) | MLX GPU trainers (`train_direct_v3_and_in_llm_feedback.py`, `train_compositional_v3.py`, `train_typed_v2.py`) |
+| **Checkpoints** | [`models/`](models/manifest.json) | **`schema_version: 2`:** `5` lean local checkpoints (`~12 MB` in git) + `4` release-hosted checkpoints (`models-v6.0.0`, SHA-256 auto-fetched to `~/.cache/vectorcompiler/models`) |
 
 ---
 
 ## Documentation
 
-- [**Roadmap (`v5.0.0`)**](docs/ROADMAP.md) · [**Vision & Thesis**](docs/VISION.md) · [**Architecture**](docs/ARCHITECTURE.md)
+- [**Roadmap (`v6.0.0` + Frontier Path)**](docs/ROADMAP.md) · [**Local LLM Runtime**](docs/LOCAL_LLM_RUNTIME.md) · [**Vision & Thesis**](docs/VISION.md) · [**Architecture**](docs/ARCHITECTURE.md)
 - [**`manifold` CLI & MCP Guide**](docs/MANIFOLD_MCP.md) · [**Program IR v2 & Masking**](docs/PROGRAM_IR.md) · [**Latent Dynamic Linking**](docs/LATENT_DYNAMIC_LINKING.md)
 - [**MLX Training & Search**](docs/MLX_AND_LATENT_SEARCH.md) · [**Security & Sandboxing**](docs/SECURITY.md) · [**Development & CI**](docs/DEVELOPMENT.md)
-- [**Research Bibliography**](docs/REFERENCES.md) · [**Changelog (`v0.1.0`–`v5.0.0`)**](CHANGELOG.md)
+- [**Research Bibliography**](docs/REFERENCES.md) · [**Changelog (`v0.1.0`–`v6.0.0`)**](CHANGELOG.md)
 
 Licensed under the [Apache License, Version 2.0](LICENSE) ([`NOTICE`](NOTICE)).

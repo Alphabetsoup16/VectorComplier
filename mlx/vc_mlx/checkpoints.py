@@ -24,6 +24,8 @@ DEFAULT_MODEL_ROLES: dict[str, str] = {
 RELEASE_MODEL_ROLES: dict[str, str] = {
     "direct_latent_decoder_v1.safetensors": "default",
     "direct_feedback_proj_v1.safetensors": "default",
+    "direct_in_llm_feedback_proj_v1.safetensors": "default",
+    "qwen25_15b_feedback_lora_v1.safetensors": "default",
 }
 
 
@@ -33,7 +35,7 @@ def update_model_manifest(
     *,
     release_cache_dir: Path | None = None,
     release_repo: str = "Alphabetsoup16/VectorComplier",
-    release_tag: str = "models-v5.0.0",
+    release_tag: str = "models-v6.0.0",
 ) -> Path:
     """Regenerate `models/manifest.json` (`schema_version: 2`) from local + release `.safetensors`."""
     roles = {**DEFAULT_MODEL_ROLES, **RELEASE_MODEL_ROLES, **(role_overrides or {})}

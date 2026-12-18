@@ -12,13 +12,19 @@ from .client import (
 )
 from .latent import LatentSession, encode_f16_b64
 from .mask import MaskOracle, apply_mask_to_logits
+from .mlx_runtime import LocalLatentRuntime, MlxQwenResidualBackend, ResidualExtractor
+from .server import create_latent_http_server
 
 __all__ = [
     "LatentSession",
+    "LocalLatentRuntime",
     "ManifoldClient",
     "ManifoldError",
     "MaskOracle",
+    "MlxQwenResidualBackend",
+    "ResidualExtractor",
     "apply_mask_to_logits",
+    "create_latent_http_server",
     "encode_f16_b64",
     "encode_slice_memory",
     "ensure_manifold_binary",
@@ -26,4 +32,4 @@ __all__ = [
     "find_manifold_binary",
 ]
 
-__version__ = "5.0.0"
+__version__ = "6.0.0"

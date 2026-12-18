@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, cast
 
 DEFAULT_RELEASE_BASE_URL = "https://github.com/Alphabetsoup16/VectorComplier/releases"
-SDK_VERSION = "5.0.0"
+SDK_VERSION = "6.0.0"
 
 
 class ManifoldError(RuntimeError):
@@ -656,6 +656,7 @@ class ManifoldClient:
         interface: str = "exports",
         slice_params: list[dict[str, Any]] | None = None,
         output_component: str | None = None,
+        verify_component: bool = False,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "action": action,
@@ -670,6 +671,8 @@ class ManifoldClient:
             payload["slice_params"] = slice_params
         if output_component is not None:
             payload["output_component"] = output_component
+        if verify_component:
+            payload["verify_component"] = True
         return self.call_tool("manifold_link", payload)
 
     def emit_wit(
@@ -699,6 +702,7 @@ class ManifoldClient:
         interface: str = "exports",
         slice_params: list[dict[str, Any]] | None = None,
         output_component: str | None = None,
+        verify_component: bool = False,
     ) -> dict[str, Any]:
         return self._link_emit(
             "emit_component",
@@ -708,6 +712,7 @@ class ManifoldClient:
             interface=interface,
             slice_params=slice_params,
             output_component=output_component,
+            verify_component=verify_component,
         )
 
     def compose_dag(

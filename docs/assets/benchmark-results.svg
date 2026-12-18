@@ -1,22 +1,22 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 500" width="1200" height="500" role="img" aria-label="VectorCompiler v5.0.0 Verified Benchmarks">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 500" width="1200" height="500" role="img" aria-label="VectorCompiler v6.0.0 Verified Benchmarks">
   <rect width="1200" height="500" rx="16" fill="#0B1120"/>
   <rect x="1" y="1" width="1198" height="498" rx="15" fill="none" stroke="#1E293B" stroke-width="2"/>
 
-  <text x="40" y="44" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="22" font-weight="700" fill="#F8FAFC">Verified Benchmarks (v5.0.0): Direct Latent v2, Turn-2 Feedback &amp; Component Model</text>
-  <text x="40" y="68" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" fill="#94A3B8">All Wasm outputs 100.0% structurally valid &#183; zero code tokens emitted on zero-shot &amp; closed-loop synthesis</text>
+  <text x="40" y="44" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="22" font-weight="700" fill="#F8FAFC">Verified Benchmarks (v6.0.0): In-LLM 1.5B Turn-2, Direct v3 &amp; Live Components</text>
+  <text x="40" y="68" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" fill="#94A3B8">All Wasm outputs 100.0% structurally valid &#183; 0 code tokens emitted on zero-shot &amp; In-LLM Turn-2 synthesis</text>
 
   <!-- Left panel: PromptLatentBench Zero-Shot + Order Scaling -->
   <rect x="36" y="92" width="560" height="372" rx="14" fill="#0F172A" stroke="#334155"/>
-  <text x="56" y="122" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700" fill="#38BDF8">1. DIRECT LATENT v2 vs. BOTTLENECK vs. PYTHON TEXT (1.5B)</text>
+  <text x="56" y="122" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700" fill="#38BDF8">1. IN-LLM TURN-2 vs. DIRECT v3 vs. PYTHON 2-TURN (1.5B)</text>
 
-  <!-- Bar 1: v5.0.0 Direct Thorough -->
-  <text x="56" y="156" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#F8FAFC">Direct Cross-Attn v2 (thorough · 30/40 fast, 0 tok)</text>
+  <!-- Bar 1: v6.0.0 In-LLM Turn-2 Pure-Neural -->
+  <text x="56" y="156" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#F8FAFC">In-LLM H_10 Turn-2 (0 search, 0 tok; 32/40 fast T1)</text>
   <rect x="56" y="166" width="430" height="22" rx="6" fill="#1E293B"/>
   <rect x="56" y="166" width="354.75" height="22" rx="6" fill="#38BDF8"/>
   <text x="498" y="182" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700" fill="#38BDF8">33/40 (82.5%)</text>
 
-  <!-- Bar 2: Raw 1.5B Python text -->
-  <text x="56" y="210" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" fill="#CBD5E1">Qwen2.5-1.5B Python Text Baseline</text>
+  <!-- Bar 2: Raw 1.5B Python 2-turn retry -->
+  <text x="56" y="210" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" fill="#CBD5E1">Qwen2.5-1.5B 2-Turn Python Retry (25.2 tok)</text>
   <rect x="56" y="220" width="430" height="22" rx="6" fill="#1E293B"/>
   <rect x="56" y="220" width="258" height="22" rx="6" fill="#818CF8"/>
   <text x="498" y="236" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" fill="#C7D2FE">24/40 (60.0%)</text>
@@ -31,18 +31,18 @@
   <line x1="56" y1="316" x2="576" y2="316" stroke="#1E293B" stroke-width="1.5"/>
 
   <!-- Bar 4: Order sensitivity -->
-  <text x="56" y="346" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#F8FAFC">Order Sensitivity (v5.0.0 fast &amp; thorough vs. v3.0.0)</text>
+  <text x="56" y="346" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#F8FAFC">Zero-Shot Compositional (`Direct v3` 9/20 vs. `v5` 1/20)</text>
   <rect x="56" y="356" width="430" height="20" rx="6" fill="#1E293B"/>
-  <rect x="56" y="356" width="301" height="20" rx="6" fill="#34D399"/>
-  <text x="498" y="371" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700" fill="#34D399">14/20 (70.0%)</text>
+  <rect x="56" y="356" width="193.5" height="20" rx="6" fill="#34D399"/>
+  <text x="498" y="371" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700" fill="#34D399">9/20 (45.0%)</text>
 
   <rect x="56" y="384" width="430" height="16" rx="5" fill="#1E293B"/>
-  <rect x="56" y="384" width="172" height="16" rx="5" fill="#475569"/>
-  <text x="498" y="397" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#94A3B8">8/20 (40.0%)</text>
+  <rect x="56" y="384" width="21.5" height="16" rx="5" fill="#475569"/>
+  <text x="498" y="397" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#94A3B8">1/20 (5.0%)</text>
 
   <!-- Disambiguation note -->
   <rect x="56" y="416" width="520" height="32" rx="8" fill="#111C33" stroke="#334155"/>
-  <text x="72" y="437" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" font-weight="700" fill="#6EE7B7">Disambiguation: 10/10 (fast) &#183; Temp=0.35 · Median: 53.9 ms fast</text>
+  <text x="72" y="437" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" font-weight="700" fill="#6EE7B7">Order: 14/20 (70% fast) &#183; val_tok: 92.9% · Fast Median: 50.4 ms</text>
 
   <!-- Right panel: Suite-wide scorecard -->
   <rect x="616" y="92" width="548" height="372" rx="14" fill="#0F172A" stroke="#334155"/>

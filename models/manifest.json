@@ -1,7 +1,7 @@
 {
   "schema_version": 2,
   "release_repo": "Alphabetsoup16/VectorComplier",
-  "release_tag": "models-v5.0.0",
+  "release_tag": "models-v6.0.0",
   "models": [
     {
       "path": "models/direct_feedback_proj_v1.safetensors",
@@ -13,8 +13,17 @@
       "asset": "direct_feedback_proj_v1.safetensors"
     },
     {
+      "path": "models/direct_in_llm_feedback_proj_v1.safetensors",
+      "sha256": "0628e3fc1fd66f204d34e57d125a6ec5b84f6e8b2d6235c81a82c1887d0a3f44",
+      "bytes": 7663603,
+      "arch": "latent_feedback_proj_v1",
+      "role": "default",
+      "storage": "release",
+      "asset": "direct_in_llm_feedback_proj_v1.safetensors"
+    },
+    {
       "path": "models/direct_latent_decoder_v1.safetensors",
-      "sha256": "ccc40681ace81d0eee98aaff4eb46399817ef7fa60dbf875a206fededd31531a",
+      "sha256": "ca616837b3c04fbdcead6d003b431d97c9ae401a8ca6c35ccd16862f3f34bc40",
       "bytes": 19055646,
       "arch": "direct_latent_decoder_v1",
       "role": "default",
@@ -36,6 +45,15 @@
       "arch": "nl_latent_bridge_v1",
       "role": "default",
       "storage": "local"
+    },
+    {
+      "path": "models/qwen25_15b_feedback_lora_v1.safetensors",
+      "sha256": "85bef1ed333abbb2124c5de7e48ba1f9d9cb3390d4320c47a2d6886b70820f08",
+      "bytes": 510412,
+      "arch": "qwen25_mid_lora_v1",
+      "role": "default",
+      "storage": "release",
+      "asset": "qwen25_15b_feedback_lora_v1.safetensors"
     },
     {
       "path": "models/typed_decoder_v2.safetensors",

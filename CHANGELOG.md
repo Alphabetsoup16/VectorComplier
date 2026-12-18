@@ -2,6 +2,26 @@
 
 All notable changes to VectorCompiler (`manifold` + `vectorc` + `vectorcompiler` Python SDK) are documented in this file.
 
+## [6.0.0] - 2026-12-18
+
+### Added & Verified
+- **Local-LLM-First Live Latent Runtime & OpenAI-Compatible HTTP Server ([`docs/LOCAL_LLM_RUNTIME.md`](docs/LOCAL_LLM_RUNTIME.md)):**
+  - Implemented `LocalLatentRuntime`, `MlxQwenResidualBackend`, `ResidualExtractor` (`sdk/python/vectorcompiler/mlx_runtime.py`), and zero-dependency `ThreadingHTTPServer` (`sdk/python/vectorcompiler/server.py`, `GET /health`, `GET /v1/models`, `POST /v1/latent/compile`, `POST /v1/chat/completions`, `usage.completion_tokens = 0`).
+  - Live-tested end-to-end against 4-bit `Qwen2.5-Coder-1.5B-Instruct` on Apple Silicon Metal (`MlxQwenResidualBackend` -> `latent_bin_v1` -> `DirectLatentWasmDecoder` -> live Wasmtime `CompiledComponent`, `code_tokens_emitted: 0`), plus 18/18 offline SDK/HTTP/property tests (`pytest`, `mypy`, `ruff`).
+- **Live WebAssembly Component Model Execution (`crates/vc-verify/src/component.rs`):**
+  - Enabled `wasmtime` `component-model` feature in `Cargo.toml` and implemented `#![forbid(unsafe_code)]` `CompiledComponent` & `ComponentArg` (`S32`/`S64`/`F32`/`F64`/`ListU8`/`ListS32`/`ListS64`/`ListF32`/`String`) with fuel & epoch watchdogs.
+  - Added optional `verify_component` (`component_verified`) to `manifold_link action=emit_component` (`crates/vc-manifold`) and `ManifoldClient.emit_component`, and proved live Canonical-ABI execution (`cabi_realloc` + memory lifting) across scalar, `list<u8>`, `list<s64>`, and `string` components in `crates/vc-lower-wasm/src/component.rs` and `crates/vc-manifold/tests/slice_and_wit.rs`.
+- **Zero-Shot Arbitrary Prompt-Literal Grounding (`crates/vc-manifold/src/ops/synth/latent.rs`):**
+  - Added `ground_prompt_literal_candidates` substituting unambiguous non-vocabulary integer prompt literals (`42`, etc.) into top direct decoded candidates alongside standard scoring.
+- **`DirectLatentWasmDecoder v3` (Scaled 2,292+ New Slice & Compositional Rows) + True In-LLM `1.5B` Turn-2 Feedback ([`direct_v3_and_in_llm_feedback_v600_results.json`](benchmarks/results/direct_v3_and_in_llm_feedback_v600_results.json)):**
+  - Generated `1,509` leak-free slice rows + `783` leak-free compositional rows (`11,899` total `H_10/H_14` sequences) and warm-started Stage A with a `0.70 * KL` anchor on scalar categories (`val_tok=0.9292`, `val_sig=1.0000`, `stage_a_promoted=true`):
+    - Zero-shot `fast`: **`32 / 40` (`80.0%`, `50.39 ms` median, `+2` vs `v5.0.0`, `0` code tokens)**, `14 / 20` (`70.0%`) `OrderSensitivity`.
+    - Zero-shot **`CompositionalBench_v1`**: **`1 / 20 -> 9 / 20` (`45.0%` — 9x jump!)**, `4 / 16` zero-shot `SliceBench_v1` (`16/16` valid Wasm).
+  - Kept the promoted `DirectLatentWasmDecoder v3` **100% frozen** during Stage B (`0` Turn-1 regressions) and trained `direct_in_llm_feedback_proj_v1.safetensors` + `qwen25_15b_feedback_lora_v1.safetensors` (`layers 10..14`) injecting `4 × 1536` feedback tokens into `H_10` -> `H_14^(2)` (`in_llm_feedback_promoted=true`):
+    - **Turn-2 Pure-Neural In-LLM (`0` search, `0` code tokens):** **`33 / 40` (`82.5%`)** on both `+2` and `+4` probes (`2.66 ms` in-LLM forward), beating **`Qwen2.5-Coder-1.5B` 2-Turn Python Retry (`24 / 40 = 60.0%`, `25.23` mean code tokens)** by **+22.5 pp**.
+    - **Turn-2 Closed-Loop In-LLM:** **`37 / 40` (`92.5%`)** at `+2` probes and **`38 / 40` (`95.0%`)** at `+4` probes.
+  - Updated `models/manifest.json` (`schema_version: 2`, `release_tag: "models-v6.0.0"`) hosting all 4 large checkpoints on GitHub Releases while keeping git checkout `models/` at `~12 MB`.
+
 ## [5.0.0] - 2026-12-18
 
 ### Added & Verified

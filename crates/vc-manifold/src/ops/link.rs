@@ -15,7 +15,7 @@ use vc_link::{
 use vc_lower_wasm::{lift_wasm_function, lower_component, lower_module};
 use vc_refine::{superoptimize_module, EGraphConfig};
 use vc_smt::check_equivalence_with_host;
-use vc_verify::{sha256_hex, CompileLimits, CompiledModule, Limits, WasmPolicy};
+use vc_verify::{sha256_hex, CompileLimits, CompiledComponent, CompiledModule, Limits, WasmPolicy};
 
 use super::common::{
     ir_err, load_link_context_cached, load_single_module, parse_inline_io, parse_module_path,
@@ -513,6 +513,18 @@ impl ManifoldEngine {
                     let comp_sha = sha256_hex(&comp_bytes);
                     let comp_b64 = BASE64_STD.encode(&comp_bytes);
                     let cabi_realloc = module.memory_pages.is_some() || slice_opt.is_some();
+                    let verify_component = args
+                        .get("verify_component")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    if verify_component {
+                        CompiledComponent::new(&comp_bytes).map_err(|e| {
+                            OpError::new(
+                                format!("component Wasmtime verification failed: {e:#}"),
+                                "Ensure exported signature and slice_params conform to Canonical ABI.",
+                            )
+                        })?;
+                    }
                     if let Some(out_p) = args.get("output_component").and_then(Value::as_str) {
                         fs::write(out_p, &comp_bytes).map_err(|e| {
                             OpError::new(
@@ -523,7 +535,7 @@ impl ManifoldEngine {
                     }
                     Ok(OpOutcome {
                         summary: format!(
-                            "component(ok): {}B sha256={} cabi_realloc={cabi_realloc}",
+                            "component(ok): {}B sha256={} cabi_realloc={cabi_realloc} verified={verify_component}",
                             comp_bytes.len(),
                             &comp_sha[..16]
                         ),
@@ -535,6 +547,7 @@ impl ManifoldEngine {
                             "component_b64": comp_b64,
                             "sha256": comp_sha,
                             "cabi_realloc": cabi_realloc,
+                            "component_verified": verify_component,
                             "out_path": args.get("output_component").and_then(Value::as_str),
                             "total_symbols": Value::Null,
                             "matches": Value::Null,

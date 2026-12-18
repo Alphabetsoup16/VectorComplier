@@ -12,7 +12,10 @@ use vc_bridge::{
     ProjectedLatent, PromptLatentBridge, TypedIoCase, TypedSpecEncoder,
 };
 use vc_ir::decompile::decompile_module;
-use vc_ir::{instr_tree_node_count, Func, FuncSig, ImportDecl, Module, TypedValConfig, ValType};
+use vc_ir::{
+    instr_tree_node_count, validate_module, Func, FuncSig, ImportDecl, Instr, Module,
+    TypedValConfig, ValType,
+};
 use vc_lower_wasm::lower_module;
 use vc_refine::{canonicalize_module, EGraphConfig};
 use vc_smt::eval::{eval_concrete_module, ConcreteVal};
@@ -717,7 +720,16 @@ impl ManifoldEngine {
             }
             let bonus = literal_match_bonus(&cand_m, prompt_ints, prompt_floats);
             let greedy_tie = if idx == 0 { 0.25 } else { 0.0 };
+            let grounded = if idx == 0 {
+                ground_prompt_literal_candidates(&cand_m, prompt_ints)
+            } else {
+                None
+            };
             pool.push((cand_m, avg_logp + greedy_tie + bonus));
+            if let Some(alt) = grounded {
+                total_evals += 1;
+                pool.push((alt, avg_logp + 0.35));
+            }
         }
         let Some(fallback) = fallback_mod else {
             return Err(OpError::new(
@@ -1480,4 +1492,68 @@ pub(super) fn literal_match_bonus(
         }
     }
     score.clamp(-0.6, 1.5)
+}
+
+fn is_non_vocab_prompt_int(v: i64) -> bool {
+    !(-1..=8).contains(&v) && !matches!(v, 16 | 32 | 64 | 128 | 255)
+}
+
+/// Replace a single mismatched `I32Const`/`I64Const` in a direct candidate with a single
+/// unambiguous non-vocabulary integer literal extracted from the prompt (e.g. `42`).
+pub(super) fn ground_prompt_literal_candidates(
+    module: &Module,
+    prompt_ints: &[i64],
+) -> Option<Module> {
+    let custom: Vec<i64> = prompt_ints
+        .iter()
+        .copied()
+        .filter(|&v| is_non_vocab_prompt_int(v))
+        .collect();
+    if custom.len() != 1 {
+        return None;
+    }
+    let target = custom[0];
+    let mut const_slots = 0usize;
+    let mut mismatch_slots = 0usize;
+    for ins in &module.func.body {
+        match ins {
+            Instr::I32Const { value } => {
+                const_slots += 1;
+                if i64::from(*value) != target && !prompt_ints.contains(&i64::from(*value)) {
+                    mismatch_slots += 1;
+                }
+            }
+            Instr::I64Const { value } => {
+                const_slots += 1;
+                if *value != target && !prompt_ints.contains(value) {
+                    mismatch_slots += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    if const_slots != 1 || mismatch_slots != 1 {
+        return None;
+    }
+
+    let mut alt = module.clone();
+    let mut replaced = false;
+    for ins in &mut alt.func.body {
+        match ins {
+            Instr::I32Const { value } if i64::from(*value) != target => {
+                let narrowed = i32::try_from(target).ok()?;
+                *value = narrowed;
+                replaced = true;
+            }
+            Instr::I64Const { value } if *value != target => {
+                *value = target;
+                replaced = true;
+            }
+            _ => {}
+        }
+    }
+    if !replaced || validate_module(&alt).is_err() {
+        return None;
+    }
+    Some(alt)
 }

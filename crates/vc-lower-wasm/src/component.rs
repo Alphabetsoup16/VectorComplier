@@ -187,7 +187,10 @@ pub fn lower_component(
 #[cfg(test)]
 mod tests {
     use vc_ir::{Func, FuncSig, Instr, PROGRAM_IR_VERSION};
-    use vc_verify::{CompileLimits, CompiledModule, Limits, WasmPolicy, WasmScalar};
+    use vc_verify::{
+        CompileLimits, CompiledComponent, CompiledModule, ComponentArg, Limits, WasmPolicy,
+        WasmScalar,
+    };
 
     use super::*;
 
@@ -305,5 +308,67 @@ mod tests {
         };
         assert_eq!(a2, 4112);
         assert_eq!(&mem2[4092..4096], &4128u32.to_le_bytes());
+
+        // Live Canonical-ABI execution through wasmtime::component::Component!
+        let comp_s = CompiledComponent::new(&scalar_comp).expect("compile scalar component");
+        let (sc_res, _) = comp_s
+            .invoke(
+                "add-two",
+                &[ComponentArg::S32(40), ComponentArg::S32(2)],
+                Limits::default(),
+            )
+            .expect("invoke scalar component");
+        assert_eq!(sc_res, WasmScalar::I32(42));
+
+        let comp_u8 = CompiledComponent::new(&list_comp).expect("compile list<u8> component");
+        let (u8_res, _) = comp_u8
+            .invoke(
+                "byte-head",
+                &[ComponentArg::ListU8(vec![0xAB, 0x12, 0x34])],
+                Limits::default(),
+            )
+            .expect("invoke list<u8> component");
+        assert_eq!(u8_res, WasmScalar::I32(0xAB));
+
+        let i64_head_mod = IrModule {
+            program_ir_version: PROGRAM_IR_VERSION,
+            export_name: "i64-head".into(),
+            imports: vec![],
+            helpers: vec![],
+            memory_pages: Some(1),
+            func: Func {
+                sig: FuncSig {
+                    params: vec![ValType::I32, ValType::I32],
+                    results: vec![ValType::I64],
+                },
+                locals: vec![],
+                body: vec![
+                    Instr::LocalGet { index: 0 },
+                    Instr::I64Load { offset: 0 },
+                    Instr::Return,
+                ],
+            },
+        };
+        let i64_head_comp =
+            lower_component(&i64_head_mod, Some(&[(0, "list<s64>")])).expect("i64 component");
+        let comp_i64 = CompiledComponent::new(&i64_head_comp).expect("compile list<s64> component");
+        let (i64_res, _) = comp_i64
+            .invoke(
+                "i64-head",
+                &[ComponentArg::ListS64(vec![100_000_000_000, -7])],
+                Limits::default(),
+            )
+            .expect("invoke list<s64> component");
+        assert_eq!(i64_res, WasmScalar::I64(100_000_000_000));
+
+        let comp_str = CompiledComponent::new(&str_comp).expect("compile string component");
+        let (str_res, _) = comp_str
+            .invoke(
+                "byte-head",
+                &[ComponentArg::String("Hello".into())],
+                Limits::default(),
+            )
+            .expect("invoke string component");
+        assert_eq!(str_res, WasmScalar::I32(i32::from(b'H')));
     }
 }

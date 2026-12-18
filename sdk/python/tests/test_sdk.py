@@ -702,9 +702,11 @@ class VectorCompilerSdkTest(unittest.TestCase):
                     ir=scalar_mod,
                     package="vectorcompiler:sdktest@0.5.0",
                     interface="math",
+                    verify_component=True,
                 )
                 self.assertTrue(comp_scalar["ok"])
                 self.assertFalse(comp_scalar["cabi_realloc"])
+                self.assertTrue(comp_scalar["component_verified"])
                 raw_scalar = base64.b64decode(comp_scalar["component_b64"])
                 self.assertEqual(raw_scalar[:8], b"\x00asm\x0d\x00\x01\x00")
                 self.assertEqual(hashlib.sha256(raw_scalar).hexdigest(), comp_scalar["sha256"])
@@ -723,9 +725,11 @@ class VectorCompilerSdkTest(unittest.TestCase):
                     interface="codec",
                     slice_params=[{"index": 0, "wit_type": "list<u8>"}],
                     output_component=str(comp_out),
+                    verify_component=True,
                 )
                 self.assertTrue(comp_list["ok"])
                 self.assertTrue(comp_list["cabi_realloc"])
+                self.assertTrue(comp_list["component_verified"])
                 raw_list = base64.b64decode(comp_list["component_b64"])
                 self.assertEqual(raw_list[:8], b"\x00asm\x0d\x00\x01\x00")
                 self.assertEqual(comp_out.read_bytes(), raw_list)
