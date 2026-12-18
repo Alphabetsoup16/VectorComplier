@@ -53,30 +53,38 @@ with LocalLatentRuntime(backend, auto_download_models=True) as rt:
 Start the zero-dependency HTTP bridge on localhost (`detect_model_profile` automatically selects `7B` when `config.json` has `hidden_size >= 3072` vs `1.5B` checkpoints via `resolve_server_assets`):
 
 ```bash
-# Pre-fetch SHA-256-verified 1.5B + Flagship 7B v9 checkpoints (`models-v7.0.0`)
+# Pre-fetch SHA-256-verified 1.5B + Flagship 7B v10 checkpoints (models-v8.0.0)
 python3 scripts/dev.py fetch-models
 
 # Start the server (supports /v1/messages JSON+SSE, /v1/chat/completions, /v1/latent/compile)
 PYTHONPATH=sdk/python python3 -m vectorcompiler.server \
   --model-dir /path/to/Qwen2.5-Coder-7B-Instruct-4bit \
+  --route-mode auto \
+  --upstream-url http://127.0.0.1:8000 \
   --auto-download \
   --host 127.0.0.1 \
   --port 8787
 
 # Or one-command launch any coding agent preset (claude | codex | hermes | aider | openai)
-manifold launch claude --model-dir /path/to/Qwen2.5-Coder-7B-Instruct-4bit -- -p "Return i32 a + b"
+manifold launch claude --model-dir /path/to/Qwen2.5-Coder-7B-Instruct-4bit --route-mode hybrid --upstream-url http://127.0.0.1:8000 -- -p "Return i32 a + b"
 manifold launch codex --url http://127.0.0.1:8787 --dry-run
 ```
+
+### Hybrid Agent Router (`router.py`) & `verdict_assumptions`
+
+- **Route Modes (`--route-mode`):** `auto` enables `hybrid` whenever `--upstream-url` is supplied (`latent_only` otherwise). In `hybrid` mode, `classify_request()` routes `tool_use`/chat/repo requests to `--upstream-url` (`--upstream-api-key`, `--upstream-model`), while pure compute kernels (`explicit_contract` or `kernel_spec_detected`) execute in latent space (`X-VectorCompiler-Route: latent`, `0` completion tokens). Clients can override per request via `X-VectorCompiler-Route: latent|upstream`, and failed or unsolved `hybrid` latent compilations fail closed to `--upstream-url` with `X-VectorCompiler-Route: upstream_fallback`.
+- **Explicit TCB & Threat Model ([`THREAT_MODEL.md`](THREAT_MODEL.md), [`SKILL.md`](../skills/vectorcompiler/SKILL.md)):** Every `/v1/latent/compile` and latent `/v1/chat/completions` / `/v1/messages` response attaches `verdict_assumptions` (`tier`: `formally_proven_z3` | `verified_cases_bounded` | `valid_wasm_unverified_zero_shot` | `failed`, `structural_valid_wasm`, `z3_formal_equivalent`, `cases_passed`/`cases_total`, `host_import_axioms`, `resource_bounds`, `anti_gaming`).
+- **Thread-Safe MLX Stream Affinity:** `MlxQwenResidualBackend` materializes weights via `mx.eval(...)` on load and pins MLX `mx.compile` + Metal evaluations onto a dedicated `vc-mlx` single-thread executor so concurrent `ThreadingHTTPServer` request threads never hit MLX cross-thread `Stream(cpu, k)` errors.
 
 ### Endpoints
 
 | Method & Path | Purpose |
 |---|---|
-| `GET /health` | Readiness & runtime identifier (`vectorcompiler-local-latent`) |
+| `GET /health` | Readiness, `route_mode`, `upstream_configured`, and per-route `route_counts` |
 | `GET /v1/models` | OpenAI `/v1/models` listing `vectorcompiler/local-latent` |
-| `POST /v1/latent/compile` | Direct JSON latent compilation + optional `.component.wasm` emission |
-| `POST /v1/chat/completions` | OpenAI Chat Completions wrapper compiling the latest user prompt via `H_14`, returning `usage.completion_tokens = 0` + `vectorcompiler` metadata |
-| `POST /v1/messages` | Anthropic Messages wrapper (handles JSON & `stream: true` SSE `text/event-stream` events, plus `?beta=true` query strings) |
+| `POST /v1/latent/compile` | Direct JSON latent compilation + `verdict_assumptions` + optional `.component.wasm` emission |
+| `POST /v1/chat/completions` | OpenAI Chat Completions router/wrapper returning `usage.completion_tokens = 0` + `vectorcompiler` metadata (or upstream pass-through) |
+| `POST /v1/messages` | Anthropic Messages router/wrapper (JSON & `stream: true` SSE `text/event-stream`, `?beta=true`, upstream pass-through) |
 
 ### Example Request (`curl`)
 

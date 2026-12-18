@@ -49,6 +49,12 @@ Before `Module::from_binary`, `check_wasm_policy` scans Wasm sections with `wasm
 
 ---
 
+## Explicit Verdict Assumptions & Threat Model
+
+See [`THREAT_MODEL.md`](THREAT_MODEL.md) for the full trusted computing base (TCB) boundary, foreign host-import axioms (`host_import_axioms`), fuel/memory bounds (`resource_bounds`), and anti-gaming rules. HTTP responses from `/v1/latent/compile`, `/v1/chat/completions`, and `/v1/messages` expose these fields directly under `verdict_assumptions` alongside fail-closed `upstream_fallback` in hybrid routing mode.
+
+---
+
 ## Supply-Chain Checks
 
 CI enforces both `cargo audit` (RustSec advisories) and `cargo deny check licenses bans` (license allowlist + duplicate crate bans in [`deny.toml`](../deny.toml)), plus `cargo fuzz build vc_ir_parse_validate` in [`fuzz/`](../fuzz/).
