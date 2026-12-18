@@ -1,0 +1,722 @@
+{
+  "schema_version": 1,
+  "arch": "flagship_7b_v11",
+  "source_model": "Qwen2.5-Coder-7B-Instruct-4bit",
+  "layer_start": 10,
+  "layer_end": 14,
+  "d_in": 3584,
+  "decoder_arch": {
+    "d_model": 384,
+    "n_layers": 8,
+    "n_heads": 6,
+    "d_ff": 1280
+  },
+  "max_seq_len": 128,
+  "vocab_size": 105,
+  "winner_turn1_stage": "stage1_frozen_h14",
+  "turn1_promoted": false,
+  "mid_lora_promoted": false,
+  "feedback_promoted": false,
+  "dataset": {
+    "unique_prompts": 4978,
+    "ood_rl_rows": 2036,
+    "filtered_algo_leaks": 8,
+    "distilled_added": 0,
+    "distilled_algo_added": 0,
+    "distilled_comp_added": 0,
+    "certified_algo_rows": 1563,
+    "certified_algo_by_cat": {
+      "i32_core": 360,
+      "typed_i64": 208,
+      "typed_f32": 258,
+      "memory_i32": 278,
+      "loop_i32": 459
+    },
+    "certified_algo_long_gt_48": 384,
+    "certified_algo_max_tok": 95,
+    "val_rows": 751,
+    "long_val_rows": 15,
+    "mined_turn1_rows": 0
+  },
+  "raw_7b_python_baseline": {
+    "plb_40": {
+      "mode": "qwen25_python_2turn_n4",
+      "tasks": 40,
+      "turn1_solved": 30,
+      "turn2_solved": 32,
+      "turn2_rate": 0.8,
+      "mean_total_code_tokens": 17.15,
+      "median_ms": 207.24
+    },
+    "algo_bench": {
+      "evaluated_scalar_tasks": 100,
+      "total_algo_tasks": 160,
+      "turn1_solved": 87,
+      "turn1_scalar_rate": 0.87,
+      "turn1_overall_rate": 0.5438,
+      "turn2_solved": 91,
+      "turn2_scalar_rate": 0.91,
+      "turn2_overall_rate": 0.5688,
+      "mean_total_code_tokens": 39.05,
+      "median_ms": 404.11,
+      "note": "Standalone Python evaluation covers all 100 scalar/loop AlgoBench_v1 tasks (families 1-5); linear-memory slice/host-import families (60 tasks) require Wasm memory/host."
+    }
+  },
+  "stage1_frozen_h14": {
+    "train": {
+      "warm_start_from": "direct_latent_decoder_7b_s1.safetensors",
+      "val": {
+        "n": 751,
+        "val_token_acc": 0.9353,
+        "val_sig_acc": 1.0
+      },
+      "long_val": {
+        "n": 15,
+        "val_token_acc": 1.0,
+        "val_sig_acc": 1.0
+      }
+    },
+    "eval": {
+      "plb_and_order": {
+        "effort": "thorough",
+        "zero_shot_total": 40,
+        "zero_shot_valid_wasm": 40,
+        "zero_shot_solved": 32,
+        "zero_shot_rate": 0.8,
+        "zero_shot_median_ms": 121.14,
+        "code_tokens_emitted": 0,
+        "order_sensitivity_total": 20,
+        "order_sensitivity_valid_wasm": 20,
+        "order_sensitivity_solved": 17,
+        "order_sensitivity_rate": 0.85,
+        "disambiguation_total": 10,
+        "disambiguation_solved": 9,
+        "disambiguation_rate": 0.9,
+        "fast": {
+          "effort": "fast",
+          "zero_shot_total": 40,
+          "zero_shot_valid_wasm": 40,
+          "zero_shot_solved": 32,
+          "zero_shot_rate": 0.8,
+          "zero_shot_median_ms": 23.14,
+          "code_tokens_emitted": 0,
+          "order_sensitivity_total": 20,
+          "order_sensitivity_valid_wasm": 20,
+          "order_sensitivity_solved": 16,
+          "order_sensitivity_rate": 0.8,
+          "disambiguation_total": 10,
+          "disambiguation_solved": 8,
+          "disambiguation_rate": 0.8
+        },
+        "thorough": {
+          "effort": "thorough",
+          "zero_shot_total": 40,
+          "zero_shot_valid_wasm": 40,
+          "zero_shot_solved": 32,
+          "zero_shot_rate": 0.8,
+          "zero_shot_median_ms": 121.14,
+          "code_tokens_emitted": 0,
+          "order_sensitivity_total": 20,
+          "order_sensitivity_valid_wasm": 20,
+          "order_sensitivity_solved": 17,
+          "order_sensitivity_rate": 0.85,
+          "disambiguation_total": 10,
+          "disambiguation_solved": 9,
+          "disambiguation_rate": 0.9
+        }
+      },
+      "slice_comp_fast": {
+        "slice_total": 16,
+        "slice_valid": 16,
+        "slice_solved": 9,
+        "comp_total": 20,
+        "comp_valid": 20,
+        "comp_solved": 14
+      },
+      "slice_comp_thorough": {
+        "slice_total": 16,
+        "slice_valid": 16,
+        "slice_solved": 10,
+        "comp_total": 20,
+        "comp_valid": 20,
+        "comp_solved": 16
+      },
+      "algo_fast": {
+        "tasks": 160,
+        "valid": 160,
+        "valid_rate": 1.0,
+        "solved": 25,
+        "solve_rate": 0.1562,
+        "long_gt_48": {
+          "total": 23,
+          "valid": 23,
+          "solved": 0,
+          "solve_rate": 0.0
+        },
+        "median_ms": 94.63,
+        "by_family": {
+          "compositional_dag": {
+            "total": 20,
+            "valid": 20,
+            "solved": 1
+          },
+          "iter_loops_classic": {
+            "total": 20,
+            "valid": 20,
+            "solved": 0
+          },
+          "mbpp_bitwise": {
+            "total": 20,
+            "valid": 20,
+            "solved": 3
+          },
+          "mbpp_i32_math": {
+            "total": 20,
+            "valid": 20,
+            "solved": 5
+          },
+          "mbpp_i64_f32": {
+            "total": 20,
+            "valid": 20,
+            "solved": 11
+          },
+          "multi_loop_long": {
+            "total": 20,
+            "valid": 20,
+            "solved": 0
+          },
+          "slice_byte_scan": {
+            "total": 20,
+            "valid": 20,
+            "solved": 3
+          },
+          "slice_i32_i64_algo": {
+            "total": 20,
+            "valid": 20,
+            "solved": 2
+          }
+        },
+        "code_tokens_emitted": 0
+      },
+      "algo_thorough": {
+        "tasks": 160,
+        "valid": 160,
+        "valid_rate": 1.0,
+        "solved": 26,
+        "solve_rate": 0.1625,
+        "long_gt_48": {
+          "total": 23,
+          "valid": 23,
+          "solved": 0,
+          "solve_rate": 0.0
+        },
+        "median_ms": 1056.11,
+        "by_family": {
+          "compositional_dag": {
+            "total": 20,
+            "valid": 20,
+            "solved": 1
+          },
+          "iter_loops_classic": {
+            "total": 20,
+            "valid": 20,
+            "solved": 1
+          },
+          "mbpp_bitwise": {
+            "total": 20,
+            "valid": 20,
+            "solved": 3
+          },
+          "mbpp_i32_math": {
+            "total": 20,
+            "valid": 20,
+            "solved": 5
+          },
+          "mbpp_i64_f32": {
+            "total": 20,
+            "valid": 20,
+            "solved": 11
+          },
+          "multi_loop_long": {
+            "total": 20,
+            "valid": 20,
+            "solved": 0
+          },
+          "slice_byte_scan": {
+            "total": 20,
+            "valid": 20,
+            "solved": 3
+          },
+          "slice_i32_i64_algo": {
+            "total": 20,
+            "valid": 20,
+            "solved": 2
+          }
+        },
+        "code_tokens_emitted": 0
+      }
+    }
+  },
+  "stage15_rl_grpo": {
+    "train": {
+      "strata_counts": {
+        "multi_loop_long": 596,
+        "iter_loops_classic": 406,
+        "mbpp_bitwise_math": 578,
+        "slice_mem_loops": 189,
+        "comp_dag": 267,
+        "anchors": 500
+      },
+      "masked_logp_parity_max_diff": 0.007576,
+      "masked_logp_parity_mean_diff": 0.00045,
+      "best_round": 4,
+      "init_val_token_acc": 0.9353,
+      "rounds": [
+        {
+          "round": 1,
+          "loss": 0.4604,
+          "mean_reward": 0.2779,
+          "candidate_exact_rate": 0.1767,
+          "long_prompt_any_exact": 0.0,
+          "comp_prompt_any_exact": 0.0851,
+          "grpo_trajectories": 2144,
+          "unique_rest_em_total": 93,
+          "val_token_acc": 0.9333,
+          "val_long_token_acc": 1.0,
+          "round_seconds": 107.97,
+          "is_best_round": true
+        },
+        {
+          "round": 2,
+          "loss": 0.4543,
+          "mean_reward": 0.3086,
+          "candidate_exact_rate": 0.1976,
+          "long_prompt_any_exact": 0.0,
+          "comp_prompt_any_exact": 0.0638,
+          "grpo_trajectories": 2152,
+          "unique_rest_em_total": 188,
+          "val_token_acc": 0.9318,
+          "val_long_token_acc": 1.0,
+          "round_seconds": 110.1,
+          "is_best_round": true
+        },
+        {
+          "round": 3,
+          "loss": 0.4416,
+          "mean_reward": 0.3385,
+          "candidate_exact_rate": 0.2267,
+          "long_prompt_any_exact": 0.0,
+          "comp_prompt_any_exact": 0.0638,
+          "grpo_trajectories": 1968,
+          "unique_rest_em_total": 288,
+          "val_token_acc": 0.9317,
+          "val_long_token_acc": 1.0,
+          "round_seconds": 109.4,
+          "is_best_round": true
+        },
+        {
+          "round": 4,
+          "loss": 0.4175,
+          "mean_reward": 0.3894,
+          "candidate_exact_rate": 0.2715,
+          "long_prompt_any_exact": 0.0,
+          "comp_prompt_any_exact": 0.1277,
+          "grpo_trajectories": 1992,
+          "unique_rest_em_total": 401,
+          "val_token_acc": 0.9318,
+          "val_long_token_acc": 1.0,
+          "round_seconds": 107.24,
+          "is_best_round": true
+        }
+      ],
+      "unique_rest_em_total": 401,
+      "train_seconds": 434.79
+    },
+    "eval": {
+      "plb_and_order": {
+        "effort": "thorough",
+        "zero_shot_total": 40,
+        "zero_shot_valid_wasm": 40,
+        "zero_shot_solved": 34,
+        "zero_shot_rate": 0.85,
+        "zero_shot_median_ms": 128.5,
+        "code_tokens_emitted": 0,
+        "order_sensitivity_total": 20,
+        "order_sensitivity_valid_wasm": 20,
+        "order_sensitivity_solved": 17,
+        "order_sensitivity_rate": 0.85,
+        "disambiguation_total": 10,
+        "disambiguation_solved": 10,
+        "disambiguation_rate": 1.0,
+        "fast": {
+          "effort": "fast",
+          "zero_shot_total": 40,
+          "zero_shot_valid_wasm": 40,
+          "zero_shot_solved": 34,
+          "zero_shot_rate": 0.85,
+          "zero_shot_median_ms": 25.76,
+          "code_tokens_emitted": 0,
+          "order_sensitivity_total": 20,
+          "order_sensitivity_valid_wasm": 20,
+          "order_sensitivity_solved": 17,
+          "order_sensitivity_rate": 0.85,
+          "disambiguation_total": 10,
+          "disambiguation_solved": 9,
+          "disambiguation_rate": 0.9
+        },
+        "thorough": {
+          "effort": "thorough",
+          "zero_shot_total": 40,
+          "zero_shot_valid_wasm": 40,
+          "zero_shot_solved": 34,
+          "zero_shot_rate": 0.85,
+          "zero_shot_median_ms": 128.5,
+          "code_tokens_emitted": 0,
+          "order_sensitivity_total": 20,
+          "order_sensitivity_valid_wasm": 20,
+          "order_sensitivity_solved": 17,
+          "order_sensitivity_rate": 0.85,
+          "disambiguation_total": 10,
+          "disambiguation_solved": 10,
+          "disambiguation_rate": 1.0
+        }
+      },
+      "slice_comp_fast": {
+        "slice_total": 16,
+        "slice_valid": 16,
+        "slice_solved": 10,
+        "comp_total": 20,
+        "comp_valid": 20,
+        "comp_solved": 13
+      },
+      "slice_comp_thorough": {
+        "slice_total": 16,
+        "slice_valid": 16,
+        "slice_solved": 12,
+        "comp_total": 20,
+        "comp_valid": 20,
+        "comp_solved": 15
+      },
+      "algo_fast": {
+        "tasks": 160,
+        "valid": 160,
+        "valid_rate": 1.0,
+        "solved": 23,
+        "solve_rate": 0.1437,
+        "long_gt_48": {
+          "total": 23,
+          "valid": 23,
+          "solved": 0,
+          "solve_rate": 0.0
+        },
+        "median_ms": 110.61,
+        "by_family": {
+          "compositional_dag": {
+            "total": 20,
+            "valid": 20,
+            "solved": 0
+          },
+          "iter_loops_classic": {
+            "total": 20,
+            "valid": 20,
+            "solved": 0
+          },
+          "mbpp_bitwise": {
+            "total": 20,
+            "valid": 20,
+            "solved": 3
+          },
+          "mbpp_i32_math": {
+            "total": 20,
+            "valid": 20,
+            "solved": 5
+          },
+          "mbpp_i64_f32": {
+            "total": 20,
+            "valid": 20,
+            "solved": 11
+          },
+          "multi_loop_long": {
+            "total": 20,
+            "valid": 20,
+            "solved": 0
+          },
+          "slice_byte_scan": {
+            "total": 20,
+            "valid": 20,
+            "solved": 2
+          },
+          "slice_i32_i64_algo": {
+            "total": 20,
+            "valid": 20,
+            "solved": 2
+          }
+        },
+        "code_tokens_emitted": 0
+      },
+      "algo_thorough": {
+        "tasks": 160,
+        "valid": 160,
+        "valid_rate": 1.0,
+        "solved": 23,
+        "solve_rate": 0.1437,
+        "long_gt_48": {
+          "total": 23,
+          "valid": 23,
+          "solved": 0,
+          "solve_rate": 0.0
+        },
+        "median_ms": 1612.91,
+        "by_family": {
+          "compositional_dag": {
+            "total": 20,
+            "valid": 20,
+            "solved": 0
+          },
+          "iter_loops_classic": {
+            "total": 20,
+            "valid": 20,
+            "solved": 0
+          },
+          "mbpp_bitwise": {
+            "total": 20,
+            "valid": 20,
+            "solved": 3
+          },
+          "mbpp_i32_math": {
+            "total": 20,
+            "valid": 20,
+            "solved": 5
+          },
+          "mbpp_i64_f32": {
+            "total": 20,
+            "valid": 20,
+            "solved": 11
+          },
+          "multi_loop_long": {
+            "total": 20,
+            "valid": 20,
+            "solved": 0
+          },
+          "slice_byte_scan": {
+            "total": 20,
+            "valid": 20,
+            "solved": 2
+          },
+          "slice_i32_i64_algo": {
+            "total": 20,
+            "valid": 20,
+            "solved": 2
+          }
+        },
+        "code_tokens_emitted": 0
+      }
+    }
+  },
+  "stage1_vs_stage15_delta": {
+    "plb_fast_delta": 2,
+    "plb_thorough_delta": 2,
+    "order_fast_delta": 1,
+    "order_thorough_delta": 0,
+    "slice_fast_delta": 1,
+    "slice_thorough_delta": 2,
+    "comp_fast_delta": -1,
+    "comp_thorough_delta": -1,
+    "algo_fast_delta": -2,
+    "algo_thorough_delta": -3,
+    "long_gt_48_thorough_delta": 0
+  },
+  "stage2_mid_lora": {
+    "train": {
+      "skipped": true
+    },
+    "eval": null
+  },
+  "promoted_turn1": {
+    "plb_and_order": {
+      "effort": "thorough",
+      "zero_shot_total": 40,
+      "zero_shot_valid_wasm": 40,
+      "zero_shot_solved": 32,
+      "zero_shot_rate": 0.8,
+      "zero_shot_median_ms": 121.14,
+      "code_tokens_emitted": 0,
+      "order_sensitivity_total": 20,
+      "order_sensitivity_valid_wasm": 20,
+      "order_sensitivity_solved": 17,
+      "order_sensitivity_rate": 0.85,
+      "disambiguation_total": 10,
+      "disambiguation_solved": 9,
+      "disambiguation_rate": 0.9,
+      "fast": {
+        "effort": "fast",
+        "zero_shot_total": 40,
+        "zero_shot_valid_wasm": 40,
+        "zero_shot_solved": 32,
+        "zero_shot_rate": 0.8,
+        "zero_shot_median_ms": 23.14,
+        "code_tokens_emitted": 0,
+        "order_sensitivity_total": 20,
+        "order_sensitivity_valid_wasm": 20,
+        "order_sensitivity_solved": 16,
+        "order_sensitivity_rate": 0.8,
+        "disambiguation_total": 10,
+        "disambiguation_solved": 8,
+        "disambiguation_rate": 0.8
+      },
+      "thorough": {
+        "effort": "thorough",
+        "zero_shot_total": 40,
+        "zero_shot_valid_wasm": 40,
+        "zero_shot_solved": 32,
+        "zero_shot_rate": 0.8,
+        "zero_shot_median_ms": 121.14,
+        "code_tokens_emitted": 0,
+        "order_sensitivity_total": 20,
+        "order_sensitivity_valid_wasm": 20,
+        "order_sensitivity_solved": 17,
+        "order_sensitivity_rate": 0.85,
+        "disambiguation_total": 10,
+        "disambiguation_solved": 9,
+        "disambiguation_rate": 0.9
+      }
+    },
+    "slice_comp_fast": {
+      "slice_total": 16,
+      "slice_valid": 16,
+      "slice_solved": 9,
+      "comp_total": 20,
+      "comp_valid": 20,
+      "comp_solved": 14
+    },
+    "slice_comp_thorough": {
+      "slice_total": 16,
+      "slice_valid": 16,
+      "slice_solved": 10,
+      "comp_total": 20,
+      "comp_valid": 20,
+      "comp_solved": 16
+    },
+    "algo_fast": {
+      "tasks": 160,
+      "valid": 160,
+      "valid_rate": 1.0,
+      "solved": 25,
+      "solve_rate": 0.1562,
+      "long_gt_48": {
+        "total": 23,
+        "valid": 23,
+        "solved": 0,
+        "solve_rate": 0.0
+      },
+      "median_ms": 94.63,
+      "by_family": {
+        "compositional_dag": {
+          "total": 20,
+          "valid": 20,
+          "solved": 1
+        },
+        "iter_loops_classic": {
+          "total": 20,
+          "valid": 20,
+          "solved": 0
+        },
+        "mbpp_bitwise": {
+          "total": 20,
+          "valid": 20,
+          "solved": 3
+        },
+        "mbpp_i32_math": {
+          "total": 20,
+          "valid": 20,
+          "solved": 5
+        },
+        "mbpp_i64_f32": {
+          "total": 20,
+          "valid": 20,
+          "solved": 11
+        },
+        "multi_loop_long": {
+          "total": 20,
+          "valid": 20,
+          "solved": 0
+        },
+        "slice_byte_scan": {
+          "total": 20,
+          "valid": 20,
+          "solved": 3
+        },
+        "slice_i32_i64_algo": {
+          "total": 20,
+          "valid": 20,
+          "solved": 2
+        }
+      },
+      "code_tokens_emitted": 0
+    },
+    "algo_thorough": {
+      "tasks": 160,
+      "valid": 160,
+      "valid_rate": 1.0,
+      "solved": 26,
+      "solve_rate": 0.1625,
+      "long_gt_48": {
+        "total": 23,
+        "valid": 23,
+        "solved": 0,
+        "solve_rate": 0.0
+      },
+      "median_ms": 1056.11,
+      "by_family": {
+        "compositional_dag": {
+          "total": 20,
+          "valid": 20,
+          "solved": 1
+        },
+        "iter_loops_classic": {
+          "total": 20,
+          "valid": 20,
+          "solved": 1
+        },
+        "mbpp_bitwise": {
+          "total": 20,
+          "valid": 20,
+          "solved": 3
+        },
+        "mbpp_i32_math": {
+          "total": 20,
+          "valid": 20,
+          "solved": 5
+        },
+        "mbpp_i64_f32": {
+          "total": 20,
+          "valid": 20,
+          "solved": 11
+        },
+        "multi_loop_long": {
+          "total": 20,
+          "valid": 20,
+          "solved": 0
+        },
+        "slice_byte_scan": {
+          "total": 20,
+          "valid": 20,
+          "solved": 3
+        },
+        "slice_i32_i64_algo": {
+          "total": 20,
+          "valid": 20,
+          "solved": 2
+        }
+      },
+      "code_tokens_emitted": 0
+    }
+  },
+  "stage3_in_llm_turn2": {
+    "skipped": true,
+    "reason": "turn1_not_promoted",
+    "plb_40": {},
+    "algo_160": {}
+  },
+  "total_seconds": 559.27
+}
