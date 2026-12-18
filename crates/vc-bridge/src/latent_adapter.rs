@@ -18,6 +18,7 @@ use crate::typed_encoder::MAX_TYPED_SIGS;
 
 pub const ADAPTER_ARCH: &str = "llm_latent_adapter_v1";
 pub const RESAMPLER_ARCH: &str = "latent_resampler_v1";
+pub const FEEDBACK_PROJ_ARCH: &str = "latent_feedback_proj_v1";
 pub const BRIDGE_ARCH: &str = "nl_latent_bridge_v1";
 pub const NL_VOCAB_SIZE: usize = 128;
 
@@ -815,6 +816,155 @@ impl LatentResampler {
     }
 }
 
+/// Projects Wasm execution feedback `(z_obs, z_spec, pass_rate)` into LLM residual soft tokens.
+///
+/// Produces `num_tokens` soft embeddings in `R^{d_out}` (`4 × 896` by default) injected
+/// directly into the LLM mid-layer hidden sequence (`H_8`) for in-latent Turn-2 refinement.
+#[derive(Clone, Debug)]
+pub struct LatentFeedbackProjector {
+    z_dim: usize,
+    d_hid: usize,
+    d_out: usize,
+    num_tokens: usize,
+    ln_in: LayerNorm,
+    fc1: Linear,
+    fc2: Linear,
+    fc_out: Linear,
+    pos_emb: Vec<f32>,
+    ln_out: LayerNorm,
+}
+
+impl LatentFeedbackProjector {
+    pub fn from_file(path: impl AsRef<Path>) -> Result<Self> {
+        let st = SafeTensors::from_file(path.as_ref())?;
+        Self::from_safetensors(&st)
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        let st = SafeTensors::from_bytes(bytes)?;
+        Self::from_safetensors(&st)
+    }
+
+    pub fn from_safetensors(st: &SafeTensors) -> Result<Self> {
+        let meta = st.metadata();
+        let arch = meta.get("arch").map_or("", String::as_str);
+        ensure!(
+            arch == FEEDBACK_PROJ_ARCH,
+            "unexpected LatentFeedbackProjector arch `{arch}` (expected `{FEEDBACK_PROJ_ARCH}`)"
+        );
+        let parse_usize = |key: &str, default: usize| -> Result<usize> {
+            match meta.get(key) {
+                Some(raw) => raw
+                    .parse::<usize>()
+                    .with_context(|| format!("invalid integer in metadata `{key}`: `{raw}`")),
+                None => Ok(default),
+            }
+        };
+        let z_dim = parse_usize("z_dim", EMBEDDING_DIM)?;
+        let d_hid = parse_usize("d_hid", 512)?;
+        let d_out = parse_usize("d_out", 896)?;
+        let num_tokens = parse_usize("num_tokens", 4)?;
+        ensure!(
+            z_dim == EMBEDDING_DIM,
+            "LatentFeedbackProjector z_dim ({z_dim}) != EMBEDDING_DIM ({EMBEDDING_DIM})"
+        );
+        ensure!(
+            d_hid > 0 && d_out > 0 && num_tokens > 0,
+            "dimensions must be positive"
+        );
+
+        let d_in = 3 * z_dim + 1;
+        let ln_in = LayerNorm::load(st, "ln_in", d_in)?;
+        let fc1 = Linear::load(st, "fc1", d_hid, d_in)?;
+        let fc2 = Linear::load(st, "fc2", d_hid, d_hid)?;
+        let fc_out = Linear::load(st, "fc_out", num_tokens * d_out, d_hid)?;
+        let pos_emb = st.tensor_f32("pos_emb", &[num_tokens, d_out])?;
+        let ln_out = LayerNorm::load(st, "ln_out", d_out)?;
+
+        Ok(Self {
+            z_dim,
+            d_hid,
+            d_out,
+            num_tokens,
+            ln_in,
+            fc1,
+            fc2,
+            fc_out,
+            pos_emb,
+            ln_out,
+        })
+    }
+
+    pub fn z_dim(&self) -> usize {
+        self.z_dim
+    }
+
+    pub fn d_hid(&self) -> usize {
+        self.d_hid
+    }
+
+    pub fn d_out(&self) -> usize {
+        self.d_out
+    }
+
+    pub fn num_tokens(&self) -> usize {
+        self.num_tokens
+    }
+
+    /// Map `(z_obs, z_spec, pass_rate)` into `[num_tokens][d_out]` soft tokens for `H_8`.
+    pub fn project(&self, z_obs: &[f32], z_spec: &[f32], pass_rate: f32) -> Result<Vec<Vec<f32>>> {
+        ensure!(
+            z_obs.len() == self.z_dim,
+            "z_obs len ({}) != expected z_dim ({})",
+            z_obs.len(),
+            self.z_dim
+        );
+        ensure!(
+            z_spec.len() == self.z_dim,
+            "z_spec len ({}) != expected z_dim ({})",
+            z_spec.len(),
+            self.z_dim
+        );
+        ensure!(
+            pass_rate.is_finite()
+                && z_obs.iter().all(|v| v.is_finite())
+                && z_spec.iter().all(|v| v.is_finite()),
+            "feedback projector inputs must be finite"
+        );
+
+        let mut x = Vec::with_capacity(3 * self.z_dim + 1);
+        x.extend_from_slice(z_obs);
+        x.extend_from_slice(z_spec);
+        for (&s, &o) in z_spec.iter().zip(z_obs.iter()) {
+            x.push(s - o);
+        }
+        x.push(pass_rate);
+
+        let h0 = self.ln_in.forward(&x);
+        let mut h1 = self.fc1.forward(&h0);
+        for v in &mut h1 {
+            *v = gelu_tanh(*v);
+        }
+        let mut h2 = self.fc2.forward(&h1);
+        for v in &mut h2 {
+            *v = gelu_tanh(*v);
+        }
+        let flat = self.fc_out.forward(&h2);
+
+        let mut tokens = Vec::with_capacity(self.num_tokens);
+        for k in 0..self.num_tokens {
+            let chunk = &flat[k * self.d_out..(k + 1) * self.d_out];
+            let pos = &self.pos_emb[k * self.d_out..(k + 1) * self.d_out];
+            let mut sum = Vec::with_capacity(self.d_out);
+            for (&c, &p) in chunk.iter().zip(pos.iter()) {
+                sum.push(c + p);
+            }
+            tokens.push(self.ln_out.forward(&sum));
+        }
+        Ok(tokens)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1217,5 +1367,72 @@ mod tests {
             .project_sequence(&[tok1.as_slice(), tok0.as_slice()])
             .expect("project rev");
         assert_ne!(out_a.z_whole, out_rev.z_whole);
+
+        // 6. Test synthetic LatentFeedbackProjector
+        let fb_z_dim = EMBEDDING_DIM;
+        let fb_hid = 16usize;
+        let fb_out = 32usize;
+        let fb_tok = 4usize;
+        let fb_in = 3 * fb_z_dim + 1;
+        let mut fb_meta = std::collections::BTreeMap::new();
+        fb_meta.insert("arch".into(), FEEDBACK_PROJ_ARCH.into());
+        fb_meta.insert("z_dim".into(), fb_z_dim.to_string());
+        fb_meta.insert("d_hid".into(), fb_hid.to_string());
+        fb_meta.insert("d_out".into(), fb_out.to_string());
+        fb_meta.insert("num_tokens".into(), fb_tok.to_string());
+        let fb_tensors = vec![
+            ("ln_in.weight", vec![fb_in], vec![1.0; fb_in]),
+            ("ln_in.bias", vec![fb_in], vec![0.0; fb_in]),
+            (
+                "fc1.weight",
+                vec![fb_hid, fb_in],
+                vary(fb_hid * fb_in, 0.02),
+            ),
+            ("fc1.bias", vec![fb_hid], vec![0.0; fb_hid]),
+            (
+                "fc2.weight",
+                vec![fb_hid, fb_hid],
+                vary(fb_hid * fb_hid, 0.03),
+            ),
+            ("fc2.bias", vec![fb_hid], vec![0.0; fb_hid]),
+            (
+                "fc_out.weight",
+                vec![fb_tok * fb_out, fb_hid],
+                vary(fb_tok * fb_out * fb_hid, 0.02),
+            ),
+            (
+                "fc_out.bias",
+                vec![fb_tok * fb_out],
+                vec![0.0; fb_tok * fb_out],
+            ),
+            ("pos_emb", vec![fb_tok, fb_out], vary(fb_tok * fb_out, 0.05)),
+            ("ln_out.weight", vec![fb_out], vec![1.0; fb_out]),
+            ("ln_out.bias", vec![fb_out], vec![0.0; fb_out]),
+        ];
+        let fb_bytes = encode_test_safetensors(&fb_meta, &fb_tensors);
+        let fb_proj = LatentFeedbackProjector::from_bytes(&fb_bytes).expect("load fb projector");
+        assert_eq!(fb_proj.z_dim(), fb_z_dim);
+        assert_eq!(fb_proj.d_hid(), fb_hid);
+        assert_eq!(fb_proj.d_out(), fb_out);
+        assert_eq!(fb_proj.num_tokens(), fb_tok);
+
+        let z_obs_a = vec![0.1f32; fb_z_dim];
+        let z_spec = (0..fb_z_dim).map(|i| (i as f32) * 0.01).collect::<Vec<_>>();
+        let t_a1 = fb_proj
+            .project(&z_obs_a, &z_spec, 0.25)
+            .expect("fb project a1");
+        let t_a2 = fb_proj
+            .project(&z_obs_a, &z_spec, 0.25)
+            .expect("fb project a2");
+        assert_eq!(t_a1, t_a2);
+        assert_eq!(t_a1.len(), fb_tok);
+        assert!(t_a1
+            .iter()
+            .all(|row| row.len() == fb_out && row.iter().all(|v| v.is_finite())));
+        let z_obs_b = vec![-0.4f32; fb_z_dim];
+        let t_b = fb_proj
+            .project(&z_obs_b, &z_spec, 1.0)
+            .expect("fb project b");
+        assert_ne!(t_a1, t_b);
     }
 }

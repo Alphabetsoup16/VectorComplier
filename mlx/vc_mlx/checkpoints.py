@@ -16,6 +16,7 @@ from .models import SpecEncoderCaftV1
 DEFAULT_MODEL_ROLES: dict[str, str] = {
     "decoder_v6_caft.safetensors": "default",
     "intact_jump_v1.safetensors": "default",
+    "latent_feedback_proj_v1.safetensors": "default",
     "latent_resampler_v1.safetensors": "default",
     "llm_contextual_adapter_v1.safetensors": "default",
     "nl_latent_bridge_v1.safetensors": "default",

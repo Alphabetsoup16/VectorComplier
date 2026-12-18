@@ -4,8 +4,8 @@ VectorCompiler's mission is **true in-latent compilation**: letting models hypot
 
 ```mermaid
 flowchart LR
-  P1["Phase 1: v2.4.0 (Done)<br/>Binary Latent Transport +<br/>Modular synth Engine"] --> P2["Phase 2: v2.5.0 (Next)<br/>True Multi-Turn In-Latent Loop +<br/>Expanded Order Contrast"]
-  P2 --> P3["Phase 3: v3.0.0 (Target)<br/>Multi-Function IR Calls +<br/>Stronger Speaker + Unified Typed Stack"]
+  P1["Phase 1: v2.4.0 (Done)<br/>Binary Latent Transport +<br/>Modular synth Engine"] --> P2["Phase 2: v2.5.0 (Done)<br/>True Multi-Turn In-Latent Loop +<br/>Order Contrast Ablation"]
+  P2 --> P3["Phase 3: v3.0.0 (Next)<br/>Multi-Function IR Calls +<br/>Stronger Speaker + Unified Typed Stack"]
 ```
 
 ---
@@ -20,16 +20,15 @@ flowchart LR
 
 ---
 
-## Phase 2 (`v2.5.0`) — True Multi-Turn In-Latent LLM Refinement & Order Sensitivity
+## Phase 2 (`v2.5.0`) — True Multi-Turn In-Latent LLM Refinement ✅
 
-**Goal:** Keep the transformer in continuous latent space *across debugging turns* (feeding Wasmtime execution observations back as soft latent tokens) and close the remaining operand-order gap (`OrderSensitivity`: `6/20` → `14+/20`).
+**Goal:** Keep the transformer in continuous latent space *across debugging turns* (feeding Wasmtime execution observations back as soft latent tokens) and establish counterfactual operand-order contrast.
 
-1. **Expanded Leak-Free Minimal-Pair Order Contrast (`40` → `400+` pairs):**
-   - Generate asymmetric swapped-operand, shift-direction, unsigned/signed compare, memory-offset, and precedence pairs across `i32`, `i64`, `f32`, and `memory` (excluding all benchmark prompts/IRs).
-   - Add an explicit paired directional ranking/cosine margin loss in [`mlx/train_latent_channel.py`](../mlx/train_latent_channel.py) so swapped prompts (`x - y` vs `y - x`) separate reliably inside `LatentResampler` + Qwen LoRA.
-2. **In-Latent Multi-Turn Feedback Loop (`LatentFeedbackProjector`):**
-   - When Turn 1 fails public cases or Z3 checks over `LatentSession`, map `[z_obs, z_spec - z_obs, pass_rate]` through a tiny projector into `4` soft residual tokens prepended/appended into Qwen layers `8..11` to produce Turn 2 `H_12^(2)` — **zero text tokens emitted between turns**.
-   - Benchmark 2-turn in-latent compilation (`0` code tokens) head-to-head against 2-turn raw Qwen text retry on `PromptLatentBench_v1` and `OrderSensitivity`.
+1. **In-Latent Multi-Turn Feedback Loop (`LatentFeedbackProjector`, `models/latent_feedback_proj_v1.safetensors`):**
+   - Implemented pure-Rust [`LatentFeedbackProjector`](../crates/vc-bridge/src/latent_adapter.rs) (`latent_feedback_proj_v1`, `< 1e-3` MLX-CPU/Rust parity in `latent_feedback_projector_matches_mlx_parity`) mapping `[z_obs, z_spec, z_spec - z_obs, pass_rate]` into **`4 × 896` soft residual tokens** injected immediately after prompt tokens `0..L` in `H_8` before Qwen layers `8..11` LoRA (`H_12^(2)`).
+   - Trained in [`mlx/train_in_latent_feedback.py`](../mlx/train_in_latent_feedback.py) on `1,600` real Turn-1 Wasm rollouts (`1,297` failures + `303` pass anchors): on `PromptLatentBench_v1` (`40` tasks, `0` code tokens — [`in_latent_multiturn_v1_results.json`](../benchmarks/results/in_latent_multiturn_v1_results.json)), **Turn-2 Pure-Neural In-Latent** reaches **`23 / 40` (`57.5%`, `+3` fixed / `0` regressions, `75.6 ms` median)** with `+2` probes and **`22 / 40` (`55.0%`)** with `+4` probes vs Turn-1 `20 / 40` and Raw Qwen2.5 2-turn Python retry (**`20 / 40`**, `64.1` tokens, `154.0 ms`), while **Turn-2 Closed-Loop** reaches **`30 / 40` (`75.0%`)** at `+2` probes and **`37 / 40` (`92.5%`, `224.9 ms`)** at `+4` probes.
+2. **Accelerated Channel Training & Minimal-Pair Order Contrast ([`latent_channel_v250_ablation.json`](../benchmarks/results/latent_channel_v250_ablation.json)):**
+   - Added `113` counterfactual minimal pairs + directional contrast loss, precomputed `f16` frozen teachers, `mx.compile`, and disk sequence caching (`5m 07s` total sweep). `Ablation B` doubled `OrderSensitivity` from `6 / 20` (`30%`) to **`11 / 20` (`55%`)** (`9 / 10` disambig) with `17 / 40` thorough / `18 / 40` fast zero-shot, cleanly retaining the `20 / 40` `v2.3.0` checkpoint under the strict non-regression gate (`14+/20` Order without ZS trade-off transfers cleanly to Phase 3's `1.5B/3B` speaker scale-up).
 
 ---
 

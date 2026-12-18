@@ -40,14 +40,15 @@ VectorCompiler (`manifold` + `vectorc` + `vectorcompiler` Python SDK) separates 
 
 ---
 
-## Headline Verified Benchmarks (`v2.4.0`)
+## Headline Verified Benchmarks (`v2.5.0`)
 
 | Benchmark | Result | Details | Report |
 |---|---:|---|---|
 | **Typed Wasm Synthesis (`TypedBench_v2`, 80 tasks)** | **74 / 80 (92.5%)** | **66 / 80 (82.5%) hidden pass**, `21/23` Rust kernels, `overfit: 8`, `383.48 ms` mean | [`typed_bench_v2_v190.json`](benchmarks/results/typed_bench_v2_v190.json) |
 | **Typed Wasm Synthesis (`TypedBench_v1`, 60 tasks)** | **50 / 60 (83.3%)** | `34/60` (`56.7%`) hidden pass, **`16/16` Rust kernels** | [`typed_bench_v1_v190.json`](benchmarks/results/typed_bench_v1_v190.json) |
-| **Closed-Loop Latent Channel (`PromptLatentBench_v1`)** | **29/40 (+2 I/O) · 37/40 (+4 I/O)** | **`92.5%` held-out (`103.3 ms` median, `0` code tokens)**; **`215.8 ms`** at +2 I/O (`+25 pp` vs I/O alone `19/40`) | [`latent_feedback_v2_results.json`](benchmarks/results/latent_feedback_v2_results.json) |
-| **Co-Trained Multi-Token Latent Zero-Shot (`PromptLatentBench_v1`)** | **20 / 40 (50.0%)** | Matches Qwen2.5 text baseline (`20/40`, `87.7 ms`, `41.3` tokens) in **`52.8 ms` / `0` code tokens** (`6/20` order, `8/10` disambig) | [`latent_channel_v1_results.json`](benchmarks/results/latent_channel_v1_results.json) |
+| **Multi-Turn Pure-Neural In-Latent (`PromptLatentBench_v1`)** | **23 / 40 (57.5%) pure · 30–37/40 closed** | **Turn-2 `0`-search `H_8` soft tokens (+2 probes): `+3` fixed, `0` regressed, `75.6 ms`, `0` tokens** vs Qwen2.5 2-turn Python `20/40` (`64.1` tokens); **`37/40 (92.5%)`** closed-loop (+4 probes) | [`in_latent_multiturn_v1_results.json`](benchmarks/results/in_latent_multiturn_v1_results.json) |
+| **Closed-Loop Latent Channel (`PromptLatentBench_v1`)** | **29/40 (+2 I/O) · 37/40 (+4 I/O)** | **`92.5%` held-out (`231.9 ms` median, `0` code tokens)**; **`+30 pp`** over I/O-only control (`17/40`), `13.21 s` binary eval | [`latent_feedback_v2_results.json`](benchmarks/results/latent_feedback_v2_results.json) |
+| **Co-Trained Multi-Token Latent Zero-Shot (`PromptLatentBench_v1`)** | **20 / 40 (50.0%)** | Matches Qwen2.5 text baseline (`20/40`, `87.7 ms`, `41.3` tokens) in **`52.8 ms` / `0` code tokens** (`6/20` order; `11/20` in [`v2.5.0` contrast ablation](benchmarks/results/latent_channel_v250_ablation.json)) | [`latent_channel_v1_results.json`](benchmarks/results/latent_channel_v1_results.json) |
 | **Binary Latent Tensor Transport (`latent_bin_v1`)** | **4.69x smaller · 0.01 ms ping** | `37,756 B` vs `177,045 B` JSON (`46.10 ms` client / `45.97 ms` server), **`5/5` (`100%`)** exact IR parity | [`latent_transport_v1_results.json`](benchmarks/results/latent_transport_v1_results.json) |
 | **Buggy IR Repair (`RepairBench_v1`, 20 tasks)** | **20 / 20 (100.0%)** | `20/20` hidden pass, **`20/20` Z3-proven**, `9.00 ms` median | [`repair_bench_v1_results.json`](benchmarks/results/repair_bench_v1_results.json) |
 | **Real Offline Rust Crate Certification (`OSS_Crates_v2`)** | **29 / 29 (100.0%)** | `sha2::compress256` (`7,110` instrs), `libm`, `adler2`, `base64`, `crc32fast`, `subtle`, etc. (`29/29` Z3 + `DSSEv1`) | [`oss_crates_v2_results.json`](benchmarks/results/oss_crates_v2_results.json) |
@@ -103,7 +104,7 @@ with ManifoldClient() as mc:
 | **Oracle / Corpus CLI** | [`crates/vc-cli`](crates/vc-cli) | `vectorc`: low-level compile, inspect, certifier, oracle server, & parallel corpus generator |
 | **Python SDK** | [`sdk/python/`](sdk/python/README.md) | `vectorcompiler`: persistent `ManifoldClient` + `MaskOracle` + Hypothesis property tests |
 | **MLX Training & Eval** | [`mlx/`](mlx/) | Apple Silicon MLX training, co-trained LLM latent adapters, & benchmark harnesses |
-| **Model Checkpoints** | [`models/`](models/manifest.json) | **10 active hybrid-F16 checkpoints (`20.51 MB` total)**, SHA-256 verified |
+| **Model Checkpoints** | [`models/`](models/manifest.json) | **11 active hybrid-F16 checkpoints (`25.30 MB` total)**, SHA-256 verified |
 
 ---
 
@@ -111,6 +112,6 @@ with ManifoldClient() as mc:
 
 - [**Vision & Mission**](docs/VISION.md) · [**`v3.0.0` Roadmap**](docs/ROADMAP.md) · [**`manifold` CLI & MCP Guide**](docs/MANIFOLD_MCP.md) · [**Latent Dynamic Linking**](docs/LATENT_DYNAMIC_LINKING.md) · [**Architecture**](docs/ARCHITECTURE.md)
 - [**Program IR v2 & Masking**](docs/PROGRAM_IR.md) · [**MLX & Latent Search**](docs/MLX_AND_LATENT_SEARCH.md) · [**Security & Sandboxing**](docs/SECURITY.md) · [**Development & CI**](docs/DEVELOPMENT.md)
-- [**Research Bibliography**](docs/REFERENCES.md) · [**Full Changelog (`v0.1.0`–`v2.4.0`)**](CHANGELOG.md)
+- [**Research Bibliography**](docs/REFERENCES.md) · [**Full Changelog (`v0.1.0`–`v2.5.0`)**](CHANGELOG.md)
 
 Licensed under the [Apache License, Version 2.0](LICENSE) ([`NOTICE`](NOTICE)).

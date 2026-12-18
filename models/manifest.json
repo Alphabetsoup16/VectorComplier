@@ -16,6 +16,13 @@
       "role": "default"
     },
     {
+      "path": "models/latent_feedback_proj_v1.safetensors",
+      "sha256": "bfaa1a4543ceac510e2e3f37c369145e172dcf61e9a41d47eb6ee074975e0b94",
+      "bytes": 5021677,
+      "arch": "latent_feedback_proj_v1",
+      "role": "default"
+    },
+    {
       "path": "models/latent_resampler_v1.safetensors",
       "sha256": "40dfe87326c4139629e19976c6f5ae4c081a204be178872cd78a3a6888b3a4fb",
       "bytes": 3962896,

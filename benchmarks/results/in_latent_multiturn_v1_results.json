@@ -1,0 +1,75 @@
+{
+  "schema_version": 1,
+  "arch": "latent_feedback_proj_v1",
+  "checkpoint": "models/latent_feedback_proj_v1.safetensors",
+  "mined_dataset": {
+    "train_total": 1600,
+    "train_failures": 1297,
+    "train_pass_anchor": 303,
+    "val_total": 250
+  },
+  "validation": {
+    "val_token_acc": 0.635,
+    "val_sig_acc": 1.0,
+    "val_cos": 0.7527
+  },
+  "benchmark": {
+    "tasks": 40,
+    "turn1_zero_shot_solved": 20,
+    "probes_2": {
+      "public_probes": 2,
+      "turn1_zero_shot_solved": 20,
+      "turn2_pure_neural": {
+        "solved_all_hidden": 23,
+        "fixed_vs_turn1": 3,
+        "regressed_vs_turn1": 0,
+        "kept_vs_turn1": 20,
+        "code_tokens_emitted": 0,
+        "median_turn2_ms": 75.6
+      },
+      "turn2_closed_loop": {
+        "solved_heldout": 30,
+        "solved_all_hidden": 30,
+        "code_tokens_emitted": 0,
+        "median_turn2_ms": 412.83
+      },
+      "qwen25_python_2turn": {
+        "mode": "qwen25_python_2turn_n2",
+        "tasks": 40,
+        "turn1_solved": 20,
+        "turn2_solved": 20,
+        "turn2_rate": 0.5,
+        "mean_total_code_tokens": 64.08,
+        "median_ms": 154.03
+      }
+    },
+    "probes_4": {
+      "public_probes": 4,
+      "turn1_zero_shot_solved": 20,
+      "turn2_pure_neural": {
+        "solved_all_hidden": 22,
+        "fixed_vs_turn1": 3,
+        "regressed_vs_turn1": 1,
+        "kept_vs_turn1": 19,
+        "code_tokens_emitted": 0,
+        "median_turn2_ms": 75.49
+      },
+      "turn2_closed_loop": {
+        "solved_heldout": 37,
+        "solved_all_hidden": 37,
+        "code_tokens_emitted": 0,
+        "median_turn2_ms": 224.87
+      },
+      "qwen25_python_2turn": {
+        "mode": "qwen25_python_2turn_n4",
+        "tasks": 40,
+        "turn1_solved": 20,
+        "turn2_solved": 20,
+        "turn2_rate": 0.5,
+        "mean_total_code_tokens": 64.12,
+        "median_ms": 155.78
+      }
+    }
+  },
+  "elapsed_s": 143.91
+}

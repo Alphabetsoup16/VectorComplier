@@ -2,6 +2,20 @@
 
 All notable changes to VectorCompiler (`manifold` + `vectorc` + `vectorcompiler` Python SDK) are documented in this file.
 
+## [2.5.0] - 2026-12-18
+
+### Added & Verified
+- **True Multi-Turn In-Latent LLM Refinement (`LatentFeedbackProjector`, `crates/vc-bridge/src/latent_adapter.rs`, `mlx/train_in_latent_feedback.py`):**
+  - Added pure-Rust `LatentFeedbackProjector` (`FEEDBACK_PROJ_ARCH = "latent_feedback_proj_v1"`, `models/latent_feedback_proj_v1.safetensors`, registered in [`models/manifest.json`](models/manifest.json) — `11` checkpoints, `25.30 MB` total) mapping Turn-1 Wasm execution feedback `[z_obs, z_spec, z_spec - z_obs, pass_rate]` into **`4 × 896` soft residual tokens** appended directly after prompt tokens `0..L` in Qwen2.5 `H_8` (preserving prompt RoPE positions through layers `8..11` LoRA -> `H_12^(2)` -> `LatentResampler`). Verified `< 1e-3` MLX-CPU / Rust parity (`latent_feedback_projector_matches_mlx_parity`).
+  - Trained exclusively on `1,600` mined leak-free `typed_corpus_v5` Turn-1 execution rollouts (`1,297` real failures + `303` Turn-1 passing anchors) and evaluated on `PromptLatentBench_v1` (`40` tasks, **`0` code tokens emitted** — [`in_latent_multiturn_v1_results.json`](benchmarks/results/in_latent_multiturn_v1_results.json)):
+    - **Turn-1 Zero-Shot:** **`20 / 40` (`50.0%`)**.
+    - **Turn-2 Pure-Neural In-Latent (`0` search, `+2` probes):** **`23 / 40` (`57.5%`)**, **`+3` fixed / `0` regressions**, **`75.6 ms` median**, beating unmodified Qwen2.5 2-turn Python retry (**`20 / 40` (`50.0%`)**, `64.08` mean code tokens, `154.03 ms` median).
+    - **Turn-2 Pure-Neural In-Latent (`0` search, `+4` probes):** **`22 / 40` (`55.0%`)**, `+3` fixed / `1` regression, `75.49 ms` median (vs Qwen2.5 2-turn Python retry `20 / 40`, `64.12` tokens).
+    - **Turn-2 Closed-Loop In-Latent (`H_12^(2)` + Wasm search):** **`30 / 40` (`75.0%`)** at `+2` probes (`412.83 ms` median) and **`37 / 40` (`92.5%`)** held-out & all-hidden at `+4` probes (`224.87 ms` median).
+- **Accelerated Training & Minimal-Pair Order Contrast Ablation ([`latent_channel_v250_ablation.json`](benchmarks/results/latent_channel_v250_ablation.json)):**
+  - Upgraded `mlx/train_latent_channel.py` and `mlx/eval_latent_feedback.py` with `f16` precomputed frozen teachers, `mx.compile`, sequence disk caching (`0.90 s` reload for `11,578` prompts), parallel binary `LatentSession` evaluation (`eval_latent_feedback.py` wall time `13.21 s` across `4` modes, matching `20/40` ZS, `29/40` +2 I/O, **`37/40 = 92.5%`** +4 I/O vs `17/40` I/O-only control — [`latent_feedback_v2_results.json`](benchmarks/results/latent_feedback_v2_results.json)), and `113` counterfactual minimal pairs with paired directional hinge + difference-vector alignment loss (`v2.5.0` training sweep completed in `5m 07s`).
+  - `Ablation B` nearly doubled `OrderSensitivity` from `6 / 20` (`30.0%`) to **`11 / 20` (`55.0%`)** (`9 / 10` disambiguation) alongside `17 / 40` (`42.5%` thorough, `18 / 40` fast) zero-shot Wasm; under the strict non-regression gate (`>= 20/40` ZS), promoted `v2.3.0` `20 / 40` checkpoints were cleanly retained for zero-shot while `latent_feedback_proj_v1` adds Turn-2 pure-neural gains (`23 / 40`).
+
 ## [2.4.0] - 2026-12-18
 
 ### Added & Changed

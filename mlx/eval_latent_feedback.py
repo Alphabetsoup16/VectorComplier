@@ -1,19 +1,9 @@
 #!/usr/bin/env python3
-"""Benchmark closed-loop latent execution feedback on `PromptLatentBench_v1` (`v2.2.0`).
-
-Compares four configurations across all 40 `zero_shot_tasks` using saved Qwen2.5 `H_12`
-residual sequences (`/tmp/vc-v220-plb-h12.npz`) against held-out execution cases:
-  1. `0-shot hidden_states` (0 public cases, evaluated on all 6 hidden cases)
-  2. `closed-loop hidden_states + 2 cases` (verified on remaining 4 held-out cases)
-  3. `closed-loop hidden_states + 4 cases` (verified on remaining 2 held-out cases)
-  4. `io_only_2_cases` control (2 public cases, no latent prior, verified on remaining 4 cases)
-"""
+"""Benchmark closed-loop latent execution feedback on `PromptLatentBench_v1` via binary `LatentSession`."""
 
 from __future__ import annotations
 
 import argparse
-import json
-import re
 import sys
 import time
 from collections import Counter
@@ -29,31 +19,56 @@ if str(ROOT / "sdk" / "python") not in sys.path:
     sys.path.insert(0, str(ROOT / "sdk" / "python"))
 
 from eval_typed_v1 import _check_hidden_cases  # noqa: E402
-from vectorcompiler import ManifoldClient  # noqa: E402
+from vc_mlx import parallel_eval_tasks, write_clean_json  # noqa: E402
+from vectorcompiler import LatentSession, ManifoldClient  # noqa: E402
+
+
+class _DualClient:
+    """Paired binary `LatentSession` + `ManifoldClient` per parallel eval worker."""
+
+    def __init__(self, binary: Path, use_latent: bool) -> None:
+        self._mcp = ManifoldClient(binary=binary)
+        self._latent = LatentSession(binary=binary) if use_latent else None
+
+    def __enter__(self) -> _DualClient:
+        self._mcp.__enter__()
+        if self._latent is not None:
+            self._latent.__enter__()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        if self._latent is not None:
+            self._latent.__exit__(*exc)
+        self._mcp.__exit__(*exc)
+
+    @property
+    def mcp(self) -> ManifoldClient:
+        return self._mcp
+
+    @property
+    def latent(self) -> LatentSession | None:
+        return self._latent
 
 
 def _run_mode(
-    mc: ManifoldClient,
+    binary: Path,
     tasks: list[dict[str, Any]],
-    seqs: list[list[list[float]]],
+    seqs_f16: list[np.ndarray],
     *,
     mode_name: str,
     n_public: int,
     use_hidden_states: bool,
     resampler_path: Path,
+    workers: int,
 ) -> dict[str, Any]:
-    solved_all = 0
-    solved_public = 0
-    valid_wasm = 0
-    latencies: list[float] = []
-    strategies: Counter[str] = Counter()
-
-    for idx, t in enumerate(tasks):
+    def _eval_one(
+        pair: _DualClient, idx: int, t: dict[str, Any]
+    ) -> tuple[bool, bool, bool, str | None, float]:
         all_cases = list(t["hidden_cases"])
         pub_cases = all_cases[:n_public]
         hid_cases = all_cases[n_public:] if n_public > 0 else all_cases
 
-        kwargs: dict[str, Any] = {
+        common_kwargs: dict[str, Any] = {
             "param_types": list(t["param_types"]),
             "result_type": str(t["result_type"]),
             "locals": list(t["locals"]) if t.get("locals") else None,
@@ -62,26 +77,45 @@ def _run_mode(
             "budget_ms": 2000,
         }
         if pub_cases:
-            kwargs["typed_cases"] = pub_cases
-        if use_hidden_states:
-            kwargs["hidden_states"] = seqs[idx]
-            kwargs["adapter_weights"] = str(resampler_path)
+            common_kwargs["typed_cases"] = pub_cases
 
         t0 = time.perf_counter()
         try:
-            res = mc.synth(**kwargs)
+            if use_hidden_states:
+                assert pair.latent is not None
+                out = pair.latent.synth(
+                    seqs_f16[idx],
+                    dtype="f16",
+                    adapter_weights=str(resampler_path),
+                    **common_kwargs,
+                )
+                res = out.get("result") or {}
+            else:
+                res = pair.mcp.synth(**common_kwargs)
         except Exception:
             res = {}
-        latencies.append((time.perf_counter() - t0) * 1000.0)
+        dt_ms = (time.perf_counter() - t0) * 1000.0
 
         mod = res.get("module") if isinstance(res, dict) else None
-        if isinstance(mod, dict):
-            valid_wasm += 1
-            strategies[str(res.get("link_strategy") or "unknown")] += 1
-            if bool(res.get("solved_cases", True)):
-                solved_public += 1
-            if _check_hidden_cases(mc, mod, hid_cases):
-                solved_all += 1
+        if not isinstance(mod, dict):
+            return False, False, False, None, dt_ms
+        strat = str(res.get("link_strategy") or "unknown")
+        pub_ok = bool(res.get("solved_cases", True))
+        hid_ok = _check_hidden_cases(pair.mcp, mod, hid_cases)
+        return True, pub_ok, hid_ok, strat, dt_ms
+
+    outcomes = parallel_eval_tasks(
+        tasks,
+        _eval_one,
+        client_factory=lambda: _DualClient(binary, use_hidden_states),
+        max_workers=workers,
+    )
+
+    solved_all = sum(1 for _, _, h, _, _ in outcomes if h)
+    solved_public = sum(1 for _, p, _, _, _ in outcomes if p)
+    valid_wasm = sum(1 for v, _, _, _, _ in outcomes if v)
+    latencies = [dt for _, _, _, _, dt in outcomes]
+    strategies: Counter[str] = Counter(s for _, _, _, s, _ in outcomes if s is not None)
 
     return {
         "mode": mode_name,
@@ -100,14 +134,19 @@ def _run_mode(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Evaluate closed-loop latent feedback (v2.2.0)")
+    import json
+
+    parser = argparse.ArgumentParser(
+        description="Evaluate closed-loop latent feedback via parallel binary LatentSession"
+    )
     parser.add_argument("--binary", type=Path, default=ROOT / "target" / "release" / "manifold")
     parser.add_argument(
         "--resampler",
         type=Path,
         default=ROOT / "models" / "latent_resampler_v1.safetensors",
     )
-    parser.add_argument("--npz", type=Path, default=Path("/tmp/vc-v230-plb-h12.npz"))
+    parser.add_argument("--npz", type=Path, default=Path("/tmp/vc-cache/plb-h12.npz"))
+    parser.add_argument("--workers", type=int, default=6)
     parser.add_argument(
         "--out",
         type=Path,
@@ -115,55 +154,56 @@ def main() -> None:
     )
     args = parser.parse_args()
 
+    t_wall = time.perf_counter()
     plb = json.loads(
         (ROOT / "benchmarks" / "prompt_latent_bench_v1" / "suite.json").read_text(encoding="utf-8")
     )
     tasks = list(plb["zero_shot_tasks"])
     npz = np.load(args.npz)
-    seqs: list[list[list[float]]] = [
-        [[round(float(x), 6) for x in row] for row in npz[f"zs_{idx}"].astype(np.float32)]
-        for idx in range(len(tasks))
-    ]
+    seqs_f16 = [np.ascontiguousarray(npz[f"zs_{idx}"], dtype="<f2") for idx in range(len(tasks))]
 
-    with ManifoldClient(binary=args.binary) as mc:
-        reports = [
-            _run_mode(
-                mc,
-                tasks,
-                seqs,
-                mode_name="zero_shot_hidden_states",
-                n_public=0,
-                use_hidden_states=True,
-                resampler_path=args.resampler,
-            ),
-            _run_mode(
-                mc,
-                tasks,
-                seqs,
-                mode_name="closed_loop_hidden_states_plus_2cases",
-                n_public=2,
-                use_hidden_states=True,
-                resampler_path=args.resampler,
-            ),
-            _run_mode(
-                mc,
-                tasks,
-                seqs,
-                mode_name="closed_loop_hidden_states_plus_4cases",
-                n_public=4,
-                use_hidden_states=True,
-                resampler_path=args.resampler,
-            ),
-            _run_mode(
-                mc,
-                tasks,
-                seqs,
-                mode_name="io_only_2cases_control",
-                n_public=2,
-                use_hidden_states=False,
-                resampler_path=args.resampler,
-            ),
-        ]
+    reports = [
+        _run_mode(
+            args.binary,
+            tasks,
+            seqs_f16,
+            mode_name="zero_shot_hidden_states",
+            n_public=0,
+            use_hidden_states=True,
+            resampler_path=args.resampler,
+            workers=args.workers,
+        ),
+        _run_mode(
+            args.binary,
+            tasks,
+            seqs_f16,
+            mode_name="closed_loop_hidden_states_plus_2cases",
+            n_public=2,
+            use_hidden_states=True,
+            resampler_path=args.resampler,
+            workers=args.workers,
+        ),
+        _run_mode(
+            args.binary,
+            tasks,
+            seqs_f16,
+            mode_name="closed_loop_hidden_states_plus_4cases",
+            n_public=4,
+            use_hidden_states=True,
+            resampler_path=args.resampler,
+            workers=args.workers,
+        ),
+        _run_mode(
+            args.binary,
+            tasks,
+            seqs_f16,
+            mode_name="io_only_2cases_control",
+            n_public=2,
+            use_hidden_states=False,
+            resampler_path=args.resampler,
+            workers=args.workers,
+        ),
+    ]
 
     resampler_label = str(
         args.resampler.resolve().relative_to(ROOT.resolve())
@@ -174,20 +214,19 @@ def main() -> None:
         "schema_version": 1,
         "suite": "PromptLatentBench_v1",
         "resampler": resampler_label,
+        "transport": "binary_latent_server_f16",
+        "workers": args.workers,
+        "wall_s": round(time.perf_counter() - t_wall, 2),
         "results": reports,
     }
-    raw = json.dumps(payload, indent=2) + "\n"
-    if re.search(r"/(Users|home)/", raw):
-        raise ValueError("Refusing to write results containing host path")
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(raw, encoding="utf-8")
+    write_clean_json(args.out, payload)
     for r in reports:
         print(
             f"{r['mode']:40s} heldout={r['solved_heldout']}/{r['tasks']} "
             f"({100 * r['heldout_rate']:.1f}%) median={r['median_ms']:.1f}ms "
             f"strategies={r['strategies']}"
         )
-    print(f"Saved -> {args.out}")
+    print(f"Wall={payload['wall_s']:.2f}s | Saved -> {args.out}")
 
 
 if __name__ == "__main__":

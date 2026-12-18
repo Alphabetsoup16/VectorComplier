@@ -21,8 +21,8 @@ pub use decoder::{GoldenLatentDecoder, LatentDecoder, StubLatentDecoder, EMBEDDI
 pub use encoder::{SafetensorsSpecEncoder, SpecEncodingWithParts};
 pub use intact::{IntactJumpOperator, IntactJumpPrediction, INTACT_ARCH};
 pub use latent_adapter::{
-    LatentProjector, LatentResampler, ProjectedLatent, PromptLatentBridge, ADAPTER_ARCH,
-    BRIDGE_ARCH, NL_VOCAB_SIZE, RESAMPLER_ARCH,
+    LatentFeedbackProjector, LatentProjector, LatentResampler, ProjectedLatent, PromptLatentBridge,
+    ADAPTER_ARCH, BRIDGE_ARCH, FEEDBACK_PROJ_ARCH, NL_VOCAB_SIZE, RESAMPLER_ARCH,
 };
 pub use prng::SplitMix64;
 pub use root_lts::{

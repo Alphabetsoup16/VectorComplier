@@ -46,18 +46,30 @@ from train_contextual_adapter import (  # noqa: E402
     run_sanity_checks,
 )
 from train_latent_bridge import (  # noqa: E402
+    _load_exclusion_sets,
     _load_training_pools,
     _multi_pos_infonce,
     _rows_from_prompt_latent_bench,
 )
 from train_typed_v2 import (  # noqa: E402
+    CAT_TO_SIG,
     CATEGORIES,
     MAX_TYPED_SIGS,
     TYPED_BOS_ID,
+    TYPED_NAME_TO_ID,
+    _canonical_behavior_digest,
+    encode_typed_pairs_v2_np,
     load_typed_models,
 )
-from vc_mlx import Z_DIM, save_safetensors  # noqa: E402
-from vectorcompiler import ManifoldClient  # noqa: E402
+from vc_mlx import (  # noqa: E402
+    Z_DIM,
+    parallel_eval_tasks,
+    precompute_typed_teacher,
+    save_safetensors,
+    update_model_manifest,
+    write_clean_json,
+)
+from vectorcompiler import LatentSession, ManifoldClient  # noqa: E402
 
 RESAMPLER_ARCH = "latent_resampler_v1"
 RESAMPLER_D_IN = 896
@@ -420,17 +432,469 @@ def extract_mid_sequences(
 
 def _pad_sequence_batch(
     seqs: list[np.ndarray],
+    *,
+    bucket: bool = True,
 ) -> tuple[mx.array, mx.array]:
     bsz = len(seqs)
-    max_t = max(int(s.shape[0]) for s in seqs)
+    raw_t = max(int(s.shape[0]) for s in seqs)
+    max_t = (32 if raw_t <= 32 else RESAMPLER_MAX_SEQ_LEN) if bucket else raw_t
     d_in = int(seqs[0].shape[1])
     h_pad = np.zeros((bsz, max_t, d_in), dtype=np.float32)
     mask = np.zeros((bsz, max_t), dtype=np.float32)
     for i, s in enumerate(seqs):
-        ln = int(s.shape[0])
-        h_pad[i, :ln, :] = s.astype(np.float32)
+        ln = min(int(s.shape[0]), max_t)
+        h_pad[i, :ln, :] = s[:ln].astype(np.float32)
         mask[i, :ln] = 1.0
     return mx.array(h_pad, dtype=mx.float32), mx.array(mask, dtype=mx.float32)
+
+
+def _build_minimal_pair_contrast_corpus(
+    extra_prompts: set[str],
+) -> tuple[dict[str, list[dict[str, Any]]], list[tuple[dict[str, Any], dict[str, Any]]]]:
+    """Build 200+ leak-free counterfactual minimal pairs covering operand order, shifts, compares, and precedence."""
+    excl_digests, excl_tokens, excl_prompts, _ = _load_exclusion_sets()
+    forbidden = excl_prompts | {p.strip().lower() for p in extra_prompts}
+
+    def _to_i32(v: int) -> int:
+        v &= 0xFFFFFFFF
+        return v - 0x100000000 if v >= 0x80000000 else v
+
+    def _eval_cases(ptypes: list[str], rtype: str, fn: Any) -> list[dict[str, Any]]:
+        if ptypes == ["i32", "i32"]:
+            pts = [(11, 3), (-5, 7), (20, 4), (3, -2), (100, 17), (-12, -5), (9, 1), (0, 6)]
+            return [{"args": [{"i32": a}, {"i32": b}], "expect": {"i32": fn(a, b)}} for a, b in pts]
+        if ptypes == ["i32"]:
+            return [
+                {"args": [{"i32": x}], "expect": {"i32": fn(x)}}
+                for x in (-10, -1, 0, 1, 3, 7, 15, 32)
+            ]
+        if ptypes == ["i64", "i64"]:
+            pts64 = [(9, 4), (-3, 8), (15, -2), (100, 33), (-12, -7), (5, 11), (1, 0), (-1, 2)]
+            return [
+                {"args": [{"i64": a}, {"i64": b}], "expect": {"i64": fn(a, b)}} for a, b in pts64
+            ]
+        if ptypes == ["f32", "f32"]:
+            pts_f = [(3.0, 2.0), (-4.0, 2.0), (5.0, -2.5), (1.5, 3.0), (6.0, 1.5), (-2.0, -4.0)]
+            return [
+                {"args": [{"f32": a}, {"f32": b}], "expect": {"f32": fn(a, b)}} for a, b in pts_f
+            ]
+        return [
+            {"args": [{"f32": x}], "expect": {"f32": fn(x)}}
+            for x in (-3.5, -1.25, 0.0, 1.5, 2.5, 4.0)
+        ]
+
+    def _mk_row(
+        cat: str,
+        prompt: str,
+        ptypes: list[str],
+        rtype: str,
+        toks: list[str],
+        fn: Any,
+        beh_id: int,
+    ) -> dict[str, Any] | None:
+        if prompt.strip().lower() in forbidden:
+            return None
+        if tuple(toks) in excl_tokens or not all(t in TYPED_NAME_TO_ID for t in toks):
+            return None
+        cases = _eval_cases(ptypes, rtype, fn)
+        sid = CAT_TO_SIG[cat]
+        dig = _canonical_behavior_digest(sid, cases)
+        if dig in excl_digests:
+            return None
+        feats, mask = encode_typed_pairs_v2_np(
+            len(ptypes), rtype, cases, has_memory=False, has_locals=False
+        )
+        return {
+            "category": cat,
+            "sig_id": sid,
+            "beh_id": beh_id,
+            "digest": dig,
+            "prompt": prompt,
+            "hint_name": None,
+            "tok_names": toks,
+            "param_types": ptypes,
+            "result_type": rtype,
+            "has_memory": False,
+            "ids": [TYPED_NAME_TO_ID[t] for t in toks],
+            "feats": feats,
+            "mask": mask,
+        }
+
+    pair_specs: list[
+        tuple[
+            str,
+            list[str],
+            str,
+            str,
+            list[str],
+            Any,
+            str,
+            list[str],
+            Any,
+        ]
+    ] = []
+
+    var_pairs = [("a", "b"), ("x", "y"), ("u", "v")]
+    for va, vb in var_pairs:
+        for k in (1, 2, 3, 4, 5, 7, 8, 12, 16):
+            if k not in (2, 4, 8, 16) or va != "a":
+                pair_specs.append(
+                    (
+                        "i32_core",
+                        ["i32", "i32"],
+                        "i32",
+                        f"Shift 32-bit integer {va} left by {k} and subtract {vb} (({va} << {k}) - {vb}).",
+                        [
+                            "local_get_0",
+                            f"i32_const_{k}",
+                            "i32_shl",
+                            "local_get_1",
+                            "i32_sub",
+                            "return",
+                        ],
+                        lambda a, b, kk=k: _to_i32(((a << kk) & 0xFFFFFFFF) - b),
+                        f"Shift 32-bit integer {vb} left by {k} and subtract {va} (({vb} << {k}) - {va}).",
+                        [
+                            "local_get_1",
+                            f"i32_const_{k}",
+                            "i32_shl",
+                            "local_get_0",
+                            "i32_sub",
+                            "return",
+                        ],
+                        lambda a, b, kk=k: _to_i32(((b << kk) & 0xFFFFFFFF) - a),
+                    )
+                )
+            pair_specs.append(
+                (
+                    "i32_core",
+                    ["i32", "i32"],
+                    "i32",
+                    f"Shift 32-bit integer {va} arithmetically right by {k} and add {vb} (({va} >> {k}) + {vb}).",
+                    [
+                        "local_get_0",
+                        f"i32_const_{k}",
+                        "i32_shr_s",
+                        "local_get_1",
+                        "i32_add",
+                        "return",
+                    ],
+                    lambda a, b, kk=k: _to_i32((a >> kk) + b),
+                    f"Shift 32-bit integer {va} logically right (unsigned) by {k} and add {vb} (({va} >>> {k}) + {vb}).",
+                    [
+                        "local_get_0",
+                        f"i32_const_{k}",
+                        "i32_shr_u",
+                        "local_get_1",
+                        "i32_add",
+                        "return",
+                    ],
+                    lambda a, b, kk=k: _to_i32(((a & 0xFFFFFFFF) >> kk) + b),
+                )
+            )
+            pair_specs.append(
+                (
+                    "i32_core",
+                    ["i32", "i32"],
+                    "i32",
+                    f"Arithmetically shift {va} right by {k} and subtract {vb} (({va} >> {k}) - {vb}).",
+                    [
+                        "local_get_0",
+                        f"i32_const_{k}",
+                        "i32_shr_s",
+                        "local_get_1",
+                        "i32_sub",
+                        "return",
+                    ],
+                    lambda a, b, kk=k: _to_i32((a >> kk) - b),
+                    f"Arithmetically shift {vb} right by {k} and subtract {va} (({vb} >> {k}) - {va}).",
+                    [
+                        "local_get_1",
+                        f"i32_const_{k}",
+                        "i32_shr_s",
+                        "local_get_0",
+                        "i32_sub",
+                        "return",
+                    ],
+                    lambda a, b, kk=k: _to_i32((b >> kk) - a),
+                )
+            )
+            pair_specs.append(
+                (
+                    "i32_core",
+                    ["i32"],
+                    "i32",
+                    f"Compute ({va} << {k}) - 1 for signed 32-bit integer {va}.",
+                    [
+                        "local_get_0",
+                        f"i32_const_{k}",
+                        "i32_shl",
+                        "i32_const_1",
+                        "i32_sub",
+                        "return",
+                    ],
+                    lambda x, kk=k: _to_i32(((x << kk) & 0xFFFFFFFF) - 1),
+                    f"Compute ({va} - 1) << {k} for signed 32-bit integer {va}.",
+                    [
+                        "local_get_0",
+                        "i32_const_1",
+                        "i32_sub",
+                        f"i32_const_{k}",
+                        "i32_shl",
+                        "return",
+                    ],
+                    lambda x, kk=k: _to_i32(((x - 1) << kk) & 0xFFFFFFFF),
+                )
+            )
+        for c in (2, 3, 4, 5, 7, 8, 12, 16, 31):
+            pair_specs.append(
+                (
+                    "i32_core",
+                    ["i32", "i32"],
+                    "i32",
+                    f"Subtract {c} from {va} and multiply by {vb} (({va} - {c}) * {vb}).",
+                    [
+                        "local_get_0",
+                        f"i32_const_{c}",
+                        "i32_sub",
+                        "local_get_1",
+                        "i32_mul",
+                        "return",
+                    ],
+                    lambda a, b, cc=c: _to_i32((a - cc) * b),
+                    f"Subtract {va} from {c} and multiply by {vb} (({c} - {va}) * {vb}).",
+                    [
+                        f"i32_const_{c}",
+                        "local_get_0",
+                        "i32_sub",
+                        "local_get_1",
+                        "i32_mul",
+                        "return",
+                    ],
+                    lambda a, b, cc=c: _to_i32((cc - a) * b),
+                )
+            )
+            pair_specs.append(
+                (
+                    "i32_core",
+                    ["i32", "i32"],
+                    "i32",
+                    f"Bitwise OR {va} with {c} and subtract {vb} (({va} | {c}) - {vb}).",
+                    ["local_get_0", f"i32_const_{c}", "i32_or", "local_get_1", "i32_sub", "return"],
+                    lambda a, b, cc=c: _to_i32((a | cc) - b),
+                    f"Subtract ({va} | {c}) from {vb} ({vb} - ({va} | {c})).",
+                    ["local_get_1", "local_get_0", f"i32_const_{c}", "i32_or", "i32_sub", "return"],
+                    lambda a, b, cc=c: _to_i32(b - (a | cc)),
+                )
+            )
+            pair_specs.append(
+                (
+                    "i32_core",
+                    ["i32"],
+                    "i32",
+                    f"Multiply {va} by {c} and add 3 ({va} * {c} + 3).",
+                    [
+                        "local_get_0",
+                        f"i32_const_{c}",
+                        "i32_mul",
+                        "i32_const_3",
+                        "i32_add",
+                        "return",
+                    ],
+                    lambda x, cc=c: _to_i32(x * cc + 3),
+                    f"Add 3 to {va} and multiply by {c} (({va} + 3) * {c}).",
+                    [
+                        "local_get_0",
+                        "i32_const_3",
+                        "i32_add",
+                        f"i32_const_{c}",
+                        "i32_mul",
+                        "return",
+                    ],
+                    lambda x, cc=c: _to_i32((x + 3) * cc),
+                )
+            )
+            pair_specs.append(
+                (
+                    "i32_core",
+                    ["i32", "i32"],
+                    "i32",
+                    f"Return {c} if {va} < {vb} (signed) else {vb}.",
+                    [
+                        f"i32_const_{c}",
+                        "local_get_1",
+                        "local_get_0",
+                        "local_get_1",
+                        "i32_lt_s",
+                        "select",
+                        "return",
+                    ],
+                    lambda a, b, cc=c: _to_i32(cc if a < b else b),
+                    f"Return {c} if {va} > {vb} (signed) else {vb}.",
+                    [
+                        f"i32_const_{c}",
+                        "local_get_1",
+                        "local_get_0",
+                        "local_get_1",
+                        "i32_gt_s",
+                        "select",
+                        "return",
+                    ],
+                    lambda a, b, cc=c: _to_i32(cc if a > b else b),
+                )
+            )
+            pair_specs.append(
+                (
+                    "i32_core",
+                    ["i32", "i32"],
+                    "i32",
+                    f"Return max({va}, {vb}) + {c} for signed 32-bit integers.",
+                    [
+                        "local_get_0",
+                        "local_get_1",
+                        "local_get_0",
+                        "local_get_1",
+                        "i32_gt_s",
+                        "select",
+                        f"i32_const_{c}",
+                        "i32_add",
+                        "return",
+                    ],
+                    lambda a, b, cc=c: _to_i32(max(a, b) + cc),
+                    f"Return min({va}, {vb}) + {c} for signed 32-bit integers.",
+                    [
+                        "local_get_0",
+                        "local_get_1",
+                        "local_get_0",
+                        "local_get_1",
+                        "i32_lt_s",
+                        "select",
+                        f"i32_const_{c}",
+                        "i32_add",
+                        "return",
+                    ],
+                    lambda a, b, cc=c: _to_i32(min(a, b) + cc),
+                )
+            )
+            pair_specs.append(
+                (
+                    "typed_i64",
+                    ["i64", "i64"],
+                    "i64",
+                    f"Compute 64-bit integer ({va} - {vb}) ^ {c}.",
+                    [
+                        "local_get_0",
+                        "local_get_1",
+                        "i64_sub",
+                        f"i64_const_{c}",
+                        "i64_xor",
+                        "return",
+                    ],
+                    lambda a, b, cc=c: (a - b) ^ cc,
+                    f"Compute 64-bit integer ({vb} - {va}) ^ {c}.",
+                    [
+                        "local_get_1",
+                        "local_get_0",
+                        "i64_sub",
+                        f"i64_const_{c}",
+                        "i64_xor",
+                        "return",
+                    ],
+                    lambda a, b, cc=c: (b - a) ^ cc,
+                )
+            )
+            pair_specs.append(
+                (
+                    "typed_i64",
+                    ["i64", "i64"],
+                    "i64",
+                    f"Shift 64-bit {va} left by {c} and subtract {vb} (({va} << {c}) - {vb}).",
+                    [
+                        "local_get_0",
+                        f"i64_const_{c}",
+                        "i64_shl",
+                        "local_get_1",
+                        "i64_sub",
+                        "return",
+                    ],
+                    lambda a, b, cc=c: (a << cc) - b,
+                    f"Shift 64-bit {vb} left by {c} and subtract {va} (({vb} << {c}) - {va}).",
+                    [
+                        "local_get_1",
+                        f"i64_const_{c}",
+                        "i64_shl",
+                        "local_get_0",
+                        "i64_sub",
+                        "return",
+                    ],
+                    lambda a, b, cc=c: (b << cc) - a,
+                )
+            )
+        for cf, tok_f in ((2.0, "f32_const_2"), (1.0, "f32_const_1"), (0.5, "f32_const_0p5")):
+            pair_specs.append(
+                (
+                    "typed_f32",
+                    ["f32", "f32"],
+                    "f32",
+                    f"Compute IEEE f32 ({va} / {vb}) + {cf}.",
+                    ["local_get_0", "local_get_1", "f32_div", tok_f, "f32_add", "return"],
+                    lambda a, b, cc=cf: float(
+                        np.float32(np.float32(a) / np.float32(b)) + np.float32(cc)
+                    ),
+                    f"Compute IEEE f32 ({vb} / {va}) + {cf}.",
+                    ["local_get_1", "local_get_0", "f32_div", tok_f, "f32_add", "return"],
+                    lambda a, b, cc=cf: float(
+                        np.float32(np.float32(b) / np.float32(a)) + np.float32(cc)
+                    ),
+                )
+            )
+            pair_specs.append(
+                (
+                    "typed_f32",
+                    ["f32"],
+                    "f32",
+                    f"Compute IEEE f32 negation plus offset (-{va} + {cf}).",
+                    ["local_get_0", "f32_neg", tok_f, "f32_add", "return"],
+                    lambda x, cc=cf: float(-np.float32(x) + np.float32(cc)),
+                    f"Compute IEEE f32 absolute value plus offset (|{va}| + {cf}).",
+                    ["local_get_0", "f32_abs", tok_f, "f32_add", "return"],
+                    lambda x, cc=cf: float(np.abs(np.float32(x)) + np.float32(cc)),
+                )
+            )
+            pair_specs.append(
+                (
+                    "typed_f32",
+                    ["f32", "f32"],
+                    "f32",
+                    f"Compute IEEE f32 ({va} - {vb}) * {cf}.",
+                    ["local_get_0", "local_get_1", "f32_sub", tok_f, "f32_mul", "return"],
+                    lambda a, b, cc=cf: float((np.float32(a) - np.float32(b)) * np.float32(cc)),
+                    f"Compute IEEE f32 ({vb} - {va}) * {cf}.",
+                    ["local_get_1", "local_get_0", "f32_sub", tok_f, "f32_mul", "return"],
+                    lambda a, b, cc=cf: float((np.float32(b) - np.float32(a)) * np.float32(cc)),
+                )
+            )
+
+    by_cat: dict[str, list[dict[str, Any]]] = {c: [] for c in CATEGORIES}
+    pairs_out: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    seen_prompts: set[str] = set()
+    next_beh = 30_000_000
+    for cat, ptypes, rtype, pa, ta, fna, pb, tb, fnb in pair_specs:
+        ka = pa.strip().lower()
+        kb = pb.strip().lower()
+        if ka in seen_prompts or kb in seen_prompts or ka == kb:
+            continue
+        ra = _mk_row(cat, pa, ptypes, rtype, ta, fna, next_beh + 1)
+        rb = _mk_row(cat, pb, ptypes, rtype, tb, fnb, next_beh + 2)
+        if ra is None or rb is None:
+            continue
+        seen_prompts.add(ka)
+        seen_prompts.add(kb)
+        next_beh += 2
+        by_cat[cat].append(ra)
+        by_cat[cat].append(rb)
+        pairs_out.append((ra, rb))
+    return by_cat, pairs_out
 
 
 def _eval_token_teacher_forced(logits: mx.array, tgt: np.ndarray) -> tuple[int, int]:
@@ -449,10 +913,16 @@ def _eval_resampler_grounding(
     *,
     lora: QwenMidLoraBlocks | None = None,
     extractor: Qwen25CoderExtractor | None = None,
+    teacher_z: np.ndarray | None = None,
     batch_size: int = 64,
 ) -> dict[str, Any]:
     if not rows:
         return {"n": 0}
+
+    if teacher_z is None:
+        t_z_np, _, _ = precompute_typed_teacher(rows, enc, num_slots=RESAMPLER_NUM_SLOTS)
+    else:
+        t_z_np = teacher_z
 
     tok_hits = 0
     tok_tot = 0
@@ -469,16 +939,14 @@ def _eval_resampler_grounding(
     for s in range(0, len(rows), batch_size):
         sub = rows[s : s + batch_size]
         bsz = len(sub)
-        h_seq, kv_mask = _pad_sequence_batch([seq_map[r["prompt"]] for r in sub])
+        h_seq, kv_mask = _pad_sequence_batch([seq_map[r["prompt"]] for r in sub], bucket=True)
         if lora is not None and extractor is not None:
             h_seq = lora(h_seq, kv_mask, extractor)
 
         z_pred, parts_pred, sig_logits = resampler(h_seq, kv_mask=kv_mask)
-        feats = np.stack([r["feats"] for r in sub], axis=0)
-        fmask = np.stack([r["mask"] for r in sub], axis=0)
         sigs_np = np.asarray([r["sig_id"] for r in sub], dtype=np.int32)
         sigs_mx = mx.array(sigs_np)
-        z_tgt, _ = enc.encode_with_parts(mx.array(feats), mx.array(fmask), sigs_mx)
+        zt_np = t_z_np[s : s + bsz].astype(np.float32)
 
         max_len = max(len(r["ids"]) for r in sub)
         inp = np.full((bsz, max_len), 0, dtype=np.int32)
@@ -498,12 +966,11 @@ def _eval_resampler_grounding(
         tok_hits += th
         tok_tot += tt
 
-        mx.eval(z_pred, sig_logits, z_tgt)
+        mx.eval(z_pred, sig_logits)
         pred_sigs = np.argmax(np.asarray(sig_logits.tolist(), dtype=np.float32), axis=-1)
         sig_hits += int(np.sum(pred_sigs == sigs_np))
 
         zn_np = np.asarray(z_pred.tolist(), dtype=np.float32)
-        zt_np = np.asarray(z_tgt.tolist(), dtype=np.float32)
         zn_norm = zn_np / (np.linalg.norm(zn_np, axis=-1, keepdims=True) + 1e-6)
         zt_norm = zt_np / (np.linalg.norm(zt_np, axis=-1, keepdims=True) + 1e-6)
         cos_vals.extend(np.sum(zn_norm * zt_norm, axis=-1).tolist())
@@ -588,6 +1055,8 @@ def _train_resampler_stage(
     init_resampler_weights: list[tuple[str, mx.array]] | None = None,
     lora: QwenMidLoraBlocks | None = None,
     extractor: Qwen25CoderExtractor | None = None,
+    contrast_pairs: list[tuple[dict[str, Any], dict[str, Any]]] | None = None,
+    use_compile: bool = True,
     scramble_seed: int | None = None,
 ) -> tuple[
     LatentResamplerMLX, list[tuple[str, mx.array]], list[tuple[str, mx.array]], dict[str, Any]
@@ -611,9 +1080,32 @@ def _train_resampler_stage(
 
         train_corpus = _scr(train_corpus)
         train_comp = _scr(train_comp)
+        contrast_pairs = None
+
+    # Precompute frozen CAFT v2 teacher vectors once per unique row as compact f16 numpy arrays.
+    teacher_rows: list[dict[str, Any]] = []
+    for pool in (train_corpus, train_comp):
+        for lst in pool.values():
+            for it in lst:
+                it["_t_idx"] = len(teacher_rows)
+                teacher_rows.append(it)
+    active_pairs = list(contrast_pairs or [])
+    for ra, rb in active_pairs:
+        ra["_t_idx"] = len(teacher_rows)
+        teacher_rows.append(ra)
+        rb["_t_idx"] = len(teacher_rows)
+        teacher_rows.append(rb)
+    t_z_all, t_parts_all, t_pmask_all = precompute_typed_teacher(
+        teacher_rows, enc, num_slots=RESAMPLER_NUM_SLOTS
+    )
+    val_tz, _, _ = precompute_typed_teacher(val_rows, enc, num_slots=RESAMPLER_NUM_SLOTS)
+    bench_tz, _, _ = precompute_typed_teacher(bench_rows, enc, num_slots=RESAMPLER_NUM_SLOTS)
 
     n_per_cat = 1200
-    steps_per_epoch = max(1, (n_per_cat * len(CATEGORIES)) // batch_size)
+    pair_count = 8 if len(active_pairs) >= 8 and batch_size >= 24 else 0
+    pair_rows_n = pair_count * 2
+    reg_bsz = batch_size - pair_rows_n
+    steps_per_epoch = max(1, (n_per_cat * len(CATEGORIES)) // max(reg_bsz, 1))
     total_steps = epochs * steps_per_epoch
     warmup_steps = max(1, min(steps_per_epoch * 2, total_steps // 10))
     lr_sched = optim.join_schedules(
@@ -625,15 +1117,6 @@ def _train_resampler_stage(
     )
     opt = optim.AdamW(learning_rate=lr_sched, weight_decay=0.02)
     rng = random.Random(2100 if scramble_seed is None else 9200)
-
-    def _compute_teacher(items: list[dict[str, Any]]) -> tuple[mx.array, mx.array, mx.array]:
-        feats = np.stack([x["feats"] for x in items], axis=0)
-        fmask = np.stack([x["mask"] for x in items], axis=0)
-        sigs = np.asarray([x["sig_id"] for x in items], dtype=np.int32)
-        z_t, parts_t = enc.encode_with_parts(mx.array(feats), mx.array(fmask), mx.array(sigs))
-        mx.eval(z_t, parts_t)
-        pm8 = mx.array(fmask[:, :RESAMPLER_NUM_SLOTS], dtype=mx.float32)
-        return mx.stop_gradient(z_t), mx.stop_gradient(parts_t), mx.stop_gradient(pm8)
 
     class _JointWrapper(nn.Module):
         def __init__(self, r: LatentResamplerMLX, l_blk: QwenMidLoraBlocks | None) -> None:
@@ -695,7 +1178,7 @@ def _train_resampler_stage(
             nn.losses.cross_entropy(logits, tgt_toks, reduction="none") * pad_mask
         ) / mx.maximum(mx.sum(pad_mask), 1.0)
 
-        return (
+        total = (
             0.5 * l_mse
             + 0.5 * l_cos
             + 0.35 * l_nce_multi
@@ -705,8 +1188,51 @@ def _train_resampler_stage(
             + 0.8 * l_sig
             + 2.5 * l_tok
         )
+        if pair_rows_n > 0:
+            cos_pred_pair = mx.sum(zn[0:pair_rows_n:2] * zn[1:pair_rows_n:2], axis=-1)
+            cos_tgt_pair = mx.sum(zt[0:pair_rows_n:2] * zt[1:pair_rows_n:2], axis=-1)
+            l_pair_hinge = mx.mean(mx.maximum(0.0, cos_pred_pair - cos_tgt_pair + 0.05))
+            dz_p = z_pred[0:pair_rows_n:2] - z_pred[1:pair_rows_n:2]
+            dz_t = z_tgt[0:pair_rows_n:2] - z_tgt[1:pair_rows_n:2]
+            dz_pn = dz_p / (mx.sqrt(mx.sum(dz_p * dz_p, axis=-1, keepdims=True)) + 1e-6)
+            dz_tn = dz_t / (mx.sqrt(mx.sum(dz_t * dz_t, axis=-1, keepdims=True)) + 1e-6)
+            l_pair_dir = 1.0 - mx.mean(mx.sum(dz_pn * dz_tn, axis=-1))
+            total = total + 0.35 * l_pair_hinge + 0.25 * l_pair_dir
+        return total
 
     val_and_grad = nn.value_and_grad(joint, loss_fn)
+    state = [joint.state, opt.state]
+
+    def _eager_step(
+        h_seq: mx.array,
+        kv_mask: mx.array,
+        z_tgt: mx.array,
+        parts_tgt: mx.array,
+        parts_mask8: mx.array,
+        sig_ids: mx.array,
+        beh_ids: mx.array,
+        inp_toks: mx.array,
+        tgt_toks: mx.array,
+    ) -> mx.array:
+        loss, grads = val_and_grad(
+            joint,
+            h_seq,
+            kv_mask,
+            z_tgt,
+            parts_tgt,
+            parts_mask8,
+            sig_ids,
+            beh_ids,
+            inp_toks,
+            tgt_toks,
+        )
+        grads, _ = optim.clip_grad_norm(grads, max_norm=1.0)
+        opt.update(joint, grads)
+        return loss
+
+    _compiled_step = mx.compile(_eager_step, inputs=state, outputs=state)
+
+    compile_failed = False
     best_val = -1e9
     best_resampler: list[tuple[str, mx.array]] = []
     best_lora: list[tuple[str, mx.array]] = []
@@ -728,18 +1254,30 @@ def _train_resampler_stage(
 
         tot_loss = 0.0
         n_batches = 0
-        for s in range(0, len(epoch_items), batch_size):
-            batch = epoch_items[s : s + batch_size]
-            if len(batch) < 8:
+        for s in range(0, len(epoch_items), reg_bsz):
+            reg_batch = epoch_items[s : s + reg_bsz]
+            if len(reg_batch) < reg_bsz:
                 continue
+            if pair_count > 0:
+                pair_rows: list[dict[str, Any]] = []
+                for ra, rb in rng.choices(active_pairs, k=pair_count):
+                    pair_rows.append(ra)
+                    pair_rows.append(rb)
+                batch = pair_rows + reg_batch
+            else:
+                batch = reg_batch
             bsz = len(batch)
-            h_seq, kv_mask = _pad_sequence_batch([seq_map[x["prompt"]] for x in batch])
-            z_tgt, parts_tgt, parts_mask8 = _compute_teacher(batch)
+            h_seq, kv_mask = _pad_sequence_batch([seq_map[x["prompt"]] for x in batch], bucket=True)
+            t_idxs = np.asarray([int(x["_t_idx"]) for x in batch], dtype=np.int64)
+            z_tgt = mx.array(t_z_all[t_idxs], dtype=mx.float32)
+            parts_tgt = mx.array(t_parts_all[t_idxs], dtype=mx.float32)
+            parts_mask8 = mx.array(t_pmask_all[t_idxs], dtype=mx.float32)
             sigs = mx.array([x["sig_id"] for x in batch], dtype=mx.int32)
             behs = mx.array([x["beh_id"] for x in batch], dtype=mx.int32)
-            max_len = max(len(x["ids"]) for x in batch)
-            inp = np.full((bsz, max_len), 0, dtype=np.int32)
-            tgt = np.zeros((bsz, max_len), dtype=np.int32)
+            raw_len = max(len(x["ids"]) for x in batch)
+            tok_len = 16 if raw_len <= 16 else (32 if raw_len <= 32 else raw_len)
+            inp = np.full((bsz, tok_len), 0, dtype=np.int32)
+            tgt = np.zeros((bsz, tok_len), dtype=np.int32)
             for i, x in enumerate(batch):
                 ids = x["ids"]
                 inp[i, 0] = TYPED_BOS_ID
@@ -747,8 +1285,7 @@ def _train_resampler_stage(
                     inp[i, 1 : len(ids)] = ids[:-1]
                 tgt[i, : len(ids)] = ids
 
-            loss, grads = val_and_grad(
-                joint,
+            step_args = (
                 h_seq,
                 kv_mask,
                 z_tgt,
@@ -759,8 +1296,18 @@ def _train_resampler_stage(
                 mx.array(inp),
                 mx.array(tgt),
             )
-            grads, _ = optim.clip_grad_norm(grads, max_norm=1.0)
-            opt.update(joint, grads)
+            try:
+                if use_compile and not compile_failed:
+                    loss = _compiled_step(*step_args)
+                else:
+                    loss = _eager_step(*step_args)
+            except Exception as exc:
+                if use_compile and not compile_failed:
+                    print(f"[{tag}] compile fallback to eager ({type(exc).__name__}: {exc})")
+                    compile_failed = True
+                    loss = _eager_step(*step_args)
+                else:
+                    raise
             mx.eval(joint.parameters(), opt.state, loss)
             tot_loss += float(loss.item())
             n_batches += 1
@@ -768,7 +1315,14 @@ def _train_resampler_stage(
         avg_loss = tot_loss / max(n_batches, 1)
         if epoch == 1 or epoch % 5 == 0 or epoch == epochs:
             m_val = _eval_resampler_grounding(
-                resampler, val_rows, seq_map, enc, dec, lora=lora, extractor=extractor
+                resampler,
+                val_rows,
+                seq_map,
+                enc,
+                dec,
+                lora=lora,
+                extractor=extractor,
+                teacher_z=val_tz,
             )
             score = (
                 m_val["val_token_acc"]
@@ -804,11 +1358,18 @@ def _train_resampler_stage(
 
     report = {
         "val": _eval_resampler_grounding(
-            resampler, val_rows, seq_map, enc, dec, lora=lora, extractor=extractor
+            resampler, val_rows, seq_map, enc, dec, lora=lora, extractor=extractor, teacher_z=val_tz
         ),
         "bench_zero_shot": (
             _eval_resampler_grounding(
-                resampler, bench_rows, seq_map, enc, dec, lora=lora, extractor=extractor
+                resampler,
+                bench_rows,
+                seq_map,
+                enc,
+                dec,
+                lora=lora,
+                extractor=extractor,
+                teacher_z=bench_tz,
             )
             if bench_rows
             else {}
@@ -851,6 +1412,23 @@ def _save_lora_checkpoint(lora: QwenMidLoraBlocks, path: Path) -> None:
     quantize_file_hybrid_f16(path)
 
 
+class _DualEvalClient:
+    """Paired binary `LatentSession` + `ManifoldClient` per parallel E2E eval worker."""
+
+    def __init__(self, binary: Path) -> None:
+        self._latent = LatentSession(binary=binary)
+        self._mcp = ManifoldClient(binary=binary)
+
+    def __enter__(self) -> _DualEvalClient:
+        self._latent.__enter__()
+        self._mcp.__enter__()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self._mcp.__exit__(*exc)
+        self._latent.__exit__(*exc)
+
+
 def _eval_manifold_resampler_e2e(
     binary: Path,
     resampler_path: Path,
@@ -860,99 +1438,122 @@ def _eval_manifold_resampler_e2e(
     extractor: Qwen25CoderExtractor | None = None,
     plb_suite: dict[str, Any],
     order_tasks: list[dict[str, Any]],
+    workers: int = 6,
 ) -> dict[str, Any]:
-    def _effective_seq(prompt: str) -> list[list[float]]:
-        arr = seq_map[prompt].astype(np.float32)
+    zs_tasks = list(plb_suite["zero_shot_tasks"])
+    dis_tasks = list(plb_suite["disambiguation_tasks"])
+    eval_prompts = sorted(
+        {
+            str(t["prompt"])
+            for t in zs_tasks + order_tasks + dis_tasks
+            if str(t["prompt"]) in seq_map
+        }
+    )
+    eff_cache: dict[str, np.ndarray] = {}
+    for p in eval_prompts:
+        arr = seq_map[p].astype(np.float32)
         if lora is not None and extractor is not None:
             h_mx = mx.array(arr[None, :, :], dtype=mx.float32)
             out = lora(h_mx, None, extractor)[0]
             mx.eval(out)
             arr = np.asarray(out.tolist(), dtype=np.float32)
-        return [[round(float(x), 6) for x in row] for row in arr]
-
-    zs_tasks = list(plb_suite["zero_shot_tasks"])
-    dis_tasks = list(plb_suite["disambiguation_tasks"])
+        eff_cache[p] = arr.astype(np.float16)
 
     def _run_effort(effort_mode: str) -> dict[str, Any]:
-        zs_ok = 0
-        zs_valid = 0
-        zs_latencies: list[float] = []
-        ord_ok = 0
-        ord_valid = 0
-        dis_ok = 0
-        with ManifoldClient(binary=binary) as mc:
-            for t in zs_tasks:
-                h_seq = _effective_seq(str(t["prompt"]))
-                t0 = time.perf_counter()
-                try:
-                    res = mc.synth(
-                        hidden_states=h_seq,
-                        adapter_weights=str(resampler_path),
-                        param_types=list(t["param_types"]),
-                        result_type=str(t["result_type"]),
-                        locals=list(t["locals"]) if t.get("locals") else None,
-                        memory_pages=t.get("memory_pages"),
-                        effort=effort_mode,
-                        budget_ms=2000,
-                    )
-                except Exception:
-                    res = {}
-                zs_latencies.append((time.perf_counter() - t0) * 1000.0)
-                mod = res.get("module") if isinstance(res, dict) else None
-                if isinstance(mod, dict):
-                    zs_valid += 1
-                    if _check_hidden_cases(mc, mod, list(t["hidden_cases"])):
-                        zs_ok += 1
+        def _eval_zs(dc: _DualEvalClient, _i: int, t: dict[str, Any]) -> tuple[bool, bool, float]:
+            t0 = time.perf_counter()
+            try:
+                res = dc._latent.synth(
+                    eff_cache[str(t["prompt"])],
+                    dtype="f16",
+                    adapter_weights=str(resampler_path),
+                    param_types=list(t["param_types"]),
+                    result_type=str(t["result_type"]),
+                    locals=list(t["locals"]) if t.get("locals") else None,
+                    memory_pages=t.get("memory_pages"),
+                    effort=effort_mode,
+                    budget_ms=2000,
+                ).get("result")
+            except Exception:
+                res = {}
+            ms = (time.perf_counter() - t0) * 1000.0
+            mod = res.get("module") if isinstance(res, dict) else None
+            valid = isinstance(mod, dict)
+            solved = valid and _check_hidden_cases(dc._mcp, mod, list(t["hidden_cases"]))
+            return valid, solved, ms
 
-            for t in order_tasks:
-                h_seq = _effective_seq(str(t["prompt"]))
-                try:
-                    res = mc.synth(
-                        hidden_states=h_seq,
-                        adapter_weights=str(resampler_path),
-                        param_types=list(t["param_types"]),
-                        result_type=str(t["result_type"]),
-                        effort=effort_mode,
-                        budget_ms=2000,
-                    )
-                except Exception:
-                    res = {}
-                mod = res.get("module") if isinstance(res, dict) else None
-                if isinstance(mod, dict):
-                    ord_valid += 1
-                    if _check_hidden_cases(mc, mod, list(t["hidden_cases"])):
-                        ord_ok += 1
+        def _eval_ord(dc: _DualEvalClient, _i: int, t: dict[str, Any]) -> tuple[bool, bool]:
+            try:
+                res = dc._latent.synth(
+                    eff_cache[str(t["prompt"])],
+                    dtype="f16",
+                    adapter_weights=str(resampler_path),
+                    param_types=list(t["param_types"]),
+                    result_type=str(t["result_type"]),
+                    effort=effort_mode,
+                    budget_ms=2000,
+                ).get("result")
+            except Exception:
+                res = {}
+            mod = res.get("module") if isinstance(res, dict) else None
+            valid = isinstance(mod, dict)
+            solved = valid and _check_hidden_cases(dc._mcp, mod, list(t["hidden_cases"]))
+            return valid, solved
 
-            for t in dis_tasks:
-                h_seq = _effective_seq(str(t["prompt"]))
-                extra_args: dict[str, Any] = (
-                    {"effort": "fast"}
-                    if effort_mode == "fast"
-                    else {
-                        "effort": "thorough",
-                        "smc_particles": 24,
-                        "pop_size": 32,
-                        "max_iters": 6,
-                        "seed": 42,
-                    }
-                )
-                try:
-                    res = mc.synth(
-                        typed_cases=list(t["public_cases"]),
-                        hidden_states=h_seq,
-                        adapter_weights=str(resampler_path),
-                        param_types=list(t["param_types"]),
-                        result_type=str(t["result_type"]),
-                        locals=list(t["locals"]) if t.get("locals") else None,
-                        memory_pages=t.get("memory_pages"),
-                        budget_ms=2000,
-                        **extra_args,
-                    )
-                except Exception:
-                    res = {}
-                mod = res.get("module") if isinstance(res, dict) else None
-                if isinstance(mod, dict) and _check_hidden_cases(mc, mod, list(t["hidden_cases"])):
-                    dis_ok += 1
+        def _eval_dis(dc: _DualEvalClient, _i: int, t: dict[str, Any]) -> bool:
+            extra_args: dict[str, Any] = (
+                {"effort": "fast"}
+                if effort_mode == "fast"
+                else {
+                    "effort": "thorough",
+                    "smc_particles": 24,
+                    "pop_size": 32,
+                    "max_iters": 6,
+                    "seed": 42,
+                }
+            )
+            try:
+                res = dc._latent.synth(
+                    eff_cache[str(t["prompt"])],
+                    dtype="f16",
+                    adapter_weights=str(resampler_path),
+                    typed_cases=list(t["public_cases"]),
+                    param_types=list(t["param_types"]),
+                    result_type=str(t["result_type"]),
+                    locals=list(t["locals"]) if t.get("locals") else None,
+                    memory_pages=t.get("memory_pages"),
+                    budget_ms=2000,
+                    **extra_args,
+                ).get("result")
+            except Exception:
+                res = {}
+            mod = res.get("module") if isinstance(res, dict) else None
+            return isinstance(mod, dict) and _check_hidden_cases(
+                dc._mcp, mod, list(t["hidden_cases"])
+            )
+
+        zs_out = parallel_eval_tasks(
+            zs_tasks, _eval_zs, client_factory=lambda: _DualEvalClient(binary), max_workers=workers
+        )
+        ord_out = parallel_eval_tasks(
+            order_tasks,
+            _eval_ord,
+            client_factory=lambda: _DualEvalClient(binary),
+            max_workers=workers,
+        )
+        dis_out = parallel_eval_tasks(
+            dis_tasks,
+            _eval_dis,
+            client_factory=lambda: _DualEvalClient(binary),
+            max_workers=workers,
+        )
+
+        zs_valid = sum(1 for v, _, _ in zs_out if v)
+        zs_ok = sum(1 for _, ok, _ in zs_out if ok)
+        zs_latencies = [ms for _, _, ms in zs_out]
+        ord_valid = sum(1 for v, _ in ord_out if v)
+        ord_ok = sum(1 for _, ok in ord_out if ok)
+        dis_ok = sum(1 for ok in dis_out if ok)
 
         return {
             "effort": effort_mode,
@@ -1309,14 +1910,20 @@ def _emit_parity_fixture(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(
-        description="Train LatentResampler + Qwen2.5 mid-layer LoRA (v2.1.0)"
+    default_qwen_dir = (
+        Path("/tmp/vc-cache/qwen25-coder")
+        if Path("/tmp/vc-cache/qwen25-coder").is_dir()
+        else QWEN25_DIR_DEFAULT
     )
-    parser.add_argument("--model-dir", type=Path, default=QWEN25_DIR_DEFAULT)
+    parser = argparse.ArgumentParser(
+        description="Train LatentResampler + Qwen2.5 mid-layer LoRA (v2.5.0)"
+    )
+    parser.add_argument("--model-dir", type=Path, default=default_qwen_dir)
     parser.add_argument("--binary", type=Path, default=ROOT / "target" / "release" / "manifold")
     parser.add_argument(
         "--corpus-dir", type=Path, default=ROOT / "mlx" / "data" / "typed_corpus_v5"
     )
+    parser.add_argument("--cache-dir", type=Path, default=Path("/tmp/vc-cache"))
     parser.add_argument("--epochs", type=int, default=None)
     parser.add_argument("--epochs-a", type=int, default=20)
     parser.add_argument("--epochs-b", type=int, default=20)
@@ -1328,8 +1935,9 @@ def main() -> None:
         "--save-plb-npz",
         dest="save_plb_npz",
         type=Path,
-        default=Path("/tmp/vc-v230-plb-h12.npz"),
+        default=Path("/tmp/vc-cache/plb-h12.npz"),
     )
+    parser.add_argument("--skip-control", action="store_true")
     parser.add_argument("--eval-text-baseline", action="store_true")
     args = parser.parse_args()
     epochs_a = args.epochs if args.epochs is not None else args.epochs_a
@@ -1380,28 +1988,56 @@ def main() -> None:
         str(it["prompt"]).strip().lower() for items in train_corpus.values() for it in items
     }
     order_contrast_rows = _build_order_contrast_training_rows(existing_prompts | forbidden_prompts)
+    mp_by_cat, contrast_pairs = _build_minimal_pair_contrast_corpus(
+        existing_prompts | forbidden_prompts
+    )
     train_comp: dict[str, list[dict[str, Any]]] = {}
     for c in CATEGORIES:
-        train_comp[c] = list(comp_by_cat.get(c, [])) + list(order_contrast_rows.get(c, [])) * 4
+        train_comp[c] = (
+            list(comp_by_cat.get(c, []))
+            + list(order_contrast_rows.get(c, [])) * 4
+            + list(mp_by_cat.get(c, [])) * 2
+        )
 
     all_prompts = sorted(
         {str(x["prompt"]) for lst in train_corpus.values() for x in lst}
         | {str(x["prompt"]) for lst in train_comp.values() for x in lst}
+        | {str(ra["prompt"]) for ra, _ in contrast_pairs}
+        | {str(rb["prompt"]) for _, rb in contrast_pairs}
         | {str(x["prompt"]) for x in val_rows}
         | {str(t["prompt"]) for t in plb_suite["zero_shot_tasks"]}
         | {str(t["prompt"]) for t in plb_suite["disambiguation_tasks"]}
         | {str(t["prompt"]) for t in order_tasks}
     )
-    print(
-        f"Extracting variable-length H_8 + H_12 sequences for {len(all_prompts)} unique prompts..."
-    )
+    prompt_sig = hashlib.sha256(
+        (f"{args.model_dir.name}:{len(all_prompts)}\n" + "\n".join(all_prompts)).encode("utf-8")
+    ).hexdigest()[:16]
+    seq_cache_path = args.cache_dir / f"seq_{prompt_sig}.npz"
     t_ext0 = time.perf_counter()
-    h8_list, h12_list = extract_mid_sequences(ext, all_prompts, batch_size=32)
+    if seq_cache_path.is_file():
+        print(
+            f"Loading cached H_8 + H_12 sequences for {len(all_prompts)} prompts from {seq_cache_path}..."
+        )
+        with np.load(seq_cache_path) as data:
+            h8_list = [data[f"h8_{i}"] for i in range(len(all_prompts))]
+            h12_list = [data[f"h12_{i}"] for i in range(len(all_prompts))]
+    else:
+        print(
+            f"Extracting variable-length H_8 + H_12 sequences for {len(all_prompts)} unique prompts..."
+        )
+        h8_list, h12_list = extract_mid_sequences(ext, all_prompts, batch_size=32)
+        seq_cache_path.parent.mkdir(parents=True, exist_ok=True)
+        cache_payload: dict[str, np.ndarray] = {}
+        for i, (h8_arr, h12_arr) in enumerate(zip(h8_list, h12_list, strict=True)):
+            cache_payload[f"h8_{i}"] = h8_arr.astype(np.float16)
+            cache_payload[f"h12_{i}"] = h12_arr.astype(np.float16)
+        np.savez(seq_cache_path, **cache_payload)
     h8_map = dict(zip(all_prompts, h8_list, strict=True))
     h12_map = dict(zip(all_prompts, h12_list, strict=True))
     mean_seq_len = float(np.mean([arr.shape[0] for arr in h12_list]))
     print(
-        f"Extracted {len(all_prompts)} sequences in {time.perf_counter() - t_ext0:.2f}s (mean tokens={mean_seq_len:.1f})"
+        f"Ready {len(all_prompts)} sequences ({len(contrast_pairs)} minimal pairs) in "
+        f"{time.perf_counter() - t_ext0:.2f}s (mean tokens={mean_seq_len:.1f})"
     )
 
     # Verify QwenMidLoraBlocks exactness at zero-init B=0 against cached H_12
@@ -1431,7 +2067,7 @@ def main() -> None:
         )
 
     # Ablation A: Frozen LLM H_12 + LatentResamplerMLX
-    tmp_dir = Path("/tmp/vc-v230-models")
+    tmp_dir = Path("/tmp/vc-v250-models")
     tmp_dir.mkdir(parents=True, exist_ok=True)
     path_a = tmp_dir / "resampler_ablation_a.safetensors"
     print("\n=== Ablation A: Frozen Qwen2.5 H_12 + LatentResampler ===")
@@ -1447,6 +2083,7 @@ def main() -> None:
         epochs=epochs_a,
         batch_size=args.batch_size,
         lr=args.lr_a,
+        contrast_pairs=contrast_pairs,
     )
     _save_resampler_checkpoint(res_a, path_a)
     e2e_a = _eval_manifold_resampler_e2e(
@@ -1475,6 +2112,7 @@ def main() -> None:
         init_resampler_weights=w_res_a,
         lora=lora_b,
         extractor=ext,
+        contrast_pairs=contrast_pairs,
     )
     _save_resampler_checkpoint(res_b, path_b)
     e2e_b = _eval_manifold_resampler_e2e(
@@ -1490,22 +2128,25 @@ def main() -> None:
     print(f"Ablation B E2E: {e2e_b}")
 
     # Negative Control: Scrambled prompt->behavior labels
-    print("\n=== Negative Control: Scrambled Semantics (10 epochs) ===")
-    _, _, _, rep_scr = _train_resampler_stage(
-        tag="Control-Scrambled",
-        train_corpus=train_corpus,
-        train_comp=train_comp,
-        val_rows=val_rows,
-        bench_rows=[],
-        seq_map=h12_map,
-        enc=enc,
-        dec=dec,
-        epochs=10,
-        batch_size=args.batch_size,
-        lr=args.lr_a,
-        scramble_seed=777,
-    )
-    print(f"Scrambled Control val: {rep_scr['val']}")
+    if args.skip_control:
+        rep_scr: dict[str, Any] = {"val": {"skipped": True}}
+    else:
+        print("\n=== Negative Control: Scrambled Semantics (10 epochs) ===")
+        _, _, _, rep_scr = _train_resampler_stage(
+            tag="Control-Scrambled",
+            train_corpus=train_corpus,
+            train_comp=train_comp,
+            val_rows=val_rows,
+            bench_rows=[],
+            seq_map=h12_map,
+            enc=enc,
+            dec=dec,
+            epochs=10,
+            batch_size=args.batch_size,
+            lr=args.lr_a,
+            scramble_seed=777,
+        )
+        print(f"Scrambled Control val: {rep_scr['val']}")
 
     # Raw Qwen2.5-Coder-0.5B-Instruct-4bit Text Generation Baseline
     if args.eval_text_baseline:
@@ -1540,11 +2181,11 @@ def main() -> None:
     winner_seq_map = h8_map if score_b > score_a else h12_map
     winner_e2e = e2e_b if score_b > score_a else e2e_a
 
-    # Strict non-regression promotion gate vs v2.1.0 baseline (11/40 ZS, 2/20 Order, 8/10 Disambig)
+    # Strict non-regression promotion gate vs v2.3.0 baseline (20/40 ZS, 6/20 Order, 8/10 Disambig)
     cand_zs = int(winner_e2e["zero_shot_solved"])
     cand_ord = int(winner_e2e["order_sensitivity_solved"])
     cand_dis = int(winner_e2e["disambiguation_solved"])
-    promote = (cand_zs >= 11) and (cand_dis >= 8) and ((cand_zs + cand_ord) > (11 + 2))
+    promote = (cand_zs >= 20) and (cand_dis >= 8) and ((cand_zs + cand_ord) > (20 + 6))
 
     cand_resampler_path = tmp_dir / "candidate_resampler_v1.safetensors"
     cand_lora_path = tmp_dir / "candidate_lora_v1.safetensors"
@@ -1560,7 +2201,6 @@ def main() -> None:
 
     if promote:
         shutil.copyfile(cand_resampler_path, resampler_out)
-        # Reload F16 weights so parity fixture & cached H_12 match saved disk bytes bit-for-bit
         reloaded_w = mx.load(str(resampler_out))
         winner_resampler.load_weights([(k, v.astype(mx.float32)) for k, v in reloaded_w.items()])
         mx.eval(winner_resampler.parameters())
@@ -1575,24 +2215,8 @@ def main() -> None:
 
         fixture_path = ROOT / "benchmarks" / "fixtures" / "latent_resampler_parity_v1.json"
         _emit_parity_fixture(winner_resampler, ext, winner_seq_map, fixture_path, lora=winner_lora)
+        update_model_manifest(ROOT)
 
-        # Update sha256 + bytes in models/manifest.json for promoted checkpoints
-        manifest_path = ROOT / "models" / "manifest.json"
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        for entry in manifest.get("models", []):
-            p_rel = entry.get("path")
-            if p_rel in (
-                "models/latent_resampler_v1.safetensors",
-                "models/qwen25_latent_lora_v1.safetensors",
-            ):
-                fp = ROOT / str(p_rel)
-                if fp.is_file():
-                    raw_bytes = fp.read_bytes()
-                    entry["sha256"] = hashlib.sha256(raw_bytes).hexdigest()
-                    entry["bytes"] = len(raw_bytes)
-        manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-
-        # Save <2 MB PromptLatentBench_v1 effective H_12 sequences for closed-loop feedback eval
         npz_payload: dict[str, np.ndarray] = {}
         for idx, t in enumerate(plb_suite["zero_shot_tasks"]):
             p = str(t["prompt"])
@@ -1622,6 +2246,7 @@ def main() -> None:
             "sanity_checks": sanity,
             "dataset": {
                 "unique_prompts": len(all_prompts),
+                "contrast_pairs": len(contrast_pairs),
                 "mean_seq_tokens": round(mean_seq_len, 2),
                 "val_rows": len(val_rows),
                 "zero_shot_bench": len(bench_rows),
@@ -1635,11 +2260,10 @@ def main() -> None:
         }
         results_path = ROOT / "benchmarks" / "results" / "latent_channel_v1_results.json"
         print(
-            f"\nPromoted winner `{winner_name}` ({cand_zs}/40 ZS, {cand_ord}/20 Ord) -> {resampler_out}"
+            f"\nPromoted winner `{winner_name}` ({cand_zs}/40 ZS, {cand_ord}/20 Ord, {cand_dis}/10 Disambig) -> {resampler_out}"
         )
         print(f"Parity fixture -> {fixture_path}")
     else:
-        # Preserve promoted v1 checkpoints on disk; emit H_12 cache from promoted LoRA for Step 4 eval
         promoted_lora: QwenMidLoraBlocks | None = None
         if lora_out.is_file():
             promoted_lora = QwenMidLoraBlocks(ext)
@@ -1671,24 +2295,16 @@ def main() -> None:
             "promoted": False,
             "retained_resampler": "models/latent_resampler_v1.safetensors",
             "retained_lora": "models/qwen25_latent_lora_v1.safetensors",
-            "baseline_v1": {
-                "zero_shot_solved": 11,
-                "order_sensitivity_solved": 2,
+            "baseline_v230": {
+                "zero_shot_solved": 20,
+                "order_sensitivity_solved": 6,
                 "disambiguation_solved": 8,
-            },
-            "prior_v2_output_ln_ablation": {
-                "arch": "latent_resampler_v2",
-                "ablation_a_zero_shot_solved": 4,
-                "ablation_b_zero_shot_solved": 6,
-                "order_sensitivity_solved": 2,
-                "disambiguation_solved": 8,
-                "val_token_acc": 0.728,
-                "finding": "Output LayerNorms (z_ln/parts_out_ln) on 256-d latent heads forced a fixed sqrt(256) norm sphere conflicting with unnormalized TypedSpecEncoderCaftV2 targets.",
             },
             "lora_params": lora_param_count,
             "sanity_checks": sanity,
             "dataset": {
                 "unique_prompts": len(all_prompts),
+                "contrast_pairs": len(contrast_pairs),
                 "mean_seq_tokens": round(mean_seq_len, 2),
                 "val_rows": len(val_rows),
                 "zero_shot_bench": len(bench_rows),
@@ -1700,17 +2316,13 @@ def main() -> None:
             "qwen_text_baseline": text_baseline,
             "elapsed_s": round(time.perf_counter() - t_start, 2),
         }
-        results_path = ROOT / "benchmarks" / "results" / "latent_channel_v230_ablation.json"
+        results_path = ROOT / "benchmarks" / "results" / "latent_channel_v250_ablation.json"
         print(
             f"\nGate rejected candidate `{winner_name}` ({cand_zs}/40 ZS, {cand_ord}/20 Ord, {cand_dis}/10 Disambig); "
-            f"retained promoted {resampler_out} (11/40 ZS)."
+            f"retained promoted {resampler_out} (20/40 ZS)."
         )
 
-    raw_report = json.dumps(results_doc, indent=2) + "\n"
-    if re.search(r"/(Users|home)/", raw_report):
-        raise ValueError("Refusing to write results containing host path")
-    results_path.parent.mkdir(parents=True, exist_ok=True)
-    results_path.write_text(raw_report, encoding="utf-8")
+    write_clean_json(results_path, results_doc)
 
     print(f"Saved PromptLatentBench H_12 cache -> {args.save_plb_npz}")
     print(f"Report -> {results_path}")
