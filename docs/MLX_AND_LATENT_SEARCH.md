@@ -74,11 +74,10 @@ All active trainers (`train_direct_decoder.py`, `train_direct_v3_and_in_llm_feed
 
 ---
 
-## 6. Verifying Parity & Benchmarks (`eval_typed_v1.py`, `eval_latent_feedback.py`, `train_latent_channel.py`, `bench_mlx_optimizations.py`)
+## 6. Verifying Parity & Benchmarks (`eval_typed_v1.py`, `train_latent_channel.py`, `bench_mlx_optimizations.py`)
 
 ```bash
 mlx/.venv/bin/python mlx/eval_typed_v1.py --suite benchmarks/typed_bench_v2/suite.json --raw-dir mlx/data/typed_eval_raw_v3
 mlx/.venv/bin/python mlx/train_latent_channel.py --binary target/release/manifold
-mlx/.venv/bin/python mlx/eval_latent_feedback.py --binary target/release/manifold
 mlx/.venv/bin/python mlx/bench_mlx_optimizations.py --binary target/release/manifold
 ```

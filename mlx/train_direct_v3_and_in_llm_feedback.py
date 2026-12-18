@@ -1101,6 +1101,120 @@ def _eval_in_llm_turn2(
     return reports
 
 
+def build_v6_direct_dataset(binary: Path, corpus_dir: Path) -> dict[str, Any]:
+    """Build the exact v6.0.0 leak-free 11,899-prompt training & evaluation split."""
+    plb_suite = json.loads(
+        (ROOT / "benchmarks" / "prompt_latent_bench_v1" / "suite.json").read_text(encoding="utf-8")
+    )
+    order_tasks = build_order_sensitivity_suite()
+    slice_suite = json.loads(
+        (ROOT / "benchmarks" / "slice_bench_v1" / "suite.json").read_text(encoding="utf-8")
+    )
+    comp_suite = json.loads(
+        (ROOT / "benchmarks" / "compositional_bench_v1" / "suite.json").read_text(encoding="utf-8")
+    )
+
+    slice_pairs = _slice_bench_prompts(slice_suite)
+    comp_pairs = _comp_bench_prompts(comp_suite)
+    forbidden_prompts = (
+        {str(t["prompt"]).strip().lower() for t in order_tasks}
+        | {
+            str(t["prompt"]).strip().lower()
+            for k in ("zero_shot_tasks", "disambiguation_tasks")
+            for t in plb_suite.get(k, [])
+        }
+        | {p.strip().lower() for _, p in slice_pairs}
+        | {p.strip().lower() for _, p in comp_pairs}
+    )
+    forbidden_tokens = {tuple(t.get("token_names") or []) for t in slice_suite["tasks"]} | {
+        tuple(t.get("ref_tokens") or []) for t in comp_suite["tasks"]
+    }
+    _, excl_tokens_base, _, _ = _load_exclusion_sets()
+    forbidden_tokens |= excl_tokens_base
+
+    corpus_by_cat, comp_by_cat, filtered_leaks = _load_training_pools(
+        corpus_dir, max_corpus_per_cat=2500
+    )
+    val_rng = random.Random(6001)
+    val_rows: list[dict[str, Any]] = []
+    train_corpus: dict[str, list[dict[str, Any]]] = {}
+    for c in CATEGORIES:
+        items = list(corpus_by_cat.get(c, []))
+        val_rng.shuffle(items)
+        split_n = min(150, max(10, len(items) // 10))
+        val_rows.extend(items[:split_n])
+        train_corpus[c] = items[split_n:]
+
+    existing_prompts = {
+        str(it["prompt"]).strip().lower() for items in train_corpus.values() for it in items
+    }
+    order_contrast_rows = _build_order_contrast_training_rows(existing_prompts | forbidden_prompts)
+    mp_by_cat, contrast_pairs = _build_minimal_pair_contrast_corpus(
+        existing_prompts | forbidden_prompts
+    )
+    slice_rows = _build_slice_and_memory_rows(existing_prompts | forbidden_prompts)
+    rust_slice_rows = _build_lifted_rust_slice_rows(
+        binary, existing_prompts | forbidden_prompts, forbidden_tokens
+    )
+    comp_nl_rows = _build_compositional_rows(existing_prompts | forbidden_prompts, forbidden_tokens)
+    scaled_slice_rows = _build_scaled_slice_rows(
+        binary, existing_prompts | forbidden_prompts, forbidden_tokens, max_rows=2200
+    )
+    scaled_comp_rows = _build_scaled_compositional_rows(
+        existing_prompts | forbidden_prompts, forbidden_tokens, max_rows=2200
+    )
+
+    comp_nl_by_cat: dict[str, list[dict[str, Any]]] = {c: [] for c in CATEGORIES}
+    for r in comp_nl_rows + scaled_comp_rows:
+        comp_nl_by_cat.setdefault(str(r["category"]), []).append(r)
+
+    pair_rows = [r for pair in contrast_pairs for r in pair]
+    pair_by_cat: dict[str, list[dict[str, Any]]] = {c: [] for c in CATEGORIES}
+    for pr in pair_rows:
+        pair_by_cat.setdefault(str(pr["category"]), []).append(pr)
+
+    train_comp: dict[str, list[dict[str, Any]]] = {}
+    for c in CATEGORIES:
+        extra_mem = (
+            (slice_rows * 2 + rust_slice_rows * 3 + scaled_slice_rows) if c == "memory_i32" else []
+        )
+        train_comp[c] = (
+            list(comp_by_cat.get(c, []))
+            + list(order_contrast_rows.get(c, [])) * 12
+            + list(mp_by_cat.get(c, [])) * 2
+            + pair_by_cat.get(c, [])
+            + extra_mem
+            + comp_nl_by_cat.get(c, [])
+        )
+
+    all_prompts = sorted(
+        {str(x["prompt"]) for lst in train_corpus.values() for x in lst}
+        | {str(x["prompt"]) for lst in train_comp.values() for x in lst}
+        | {str(x["prompt"]) for x in val_rows}
+        | {str(t["prompt"]) for t in plb_suite["zero_shot_tasks"]}
+        | {str(t["prompt"]) for t in plb_suite["disambiguation_tasks"]}
+        | {str(t["prompt"]) for t in order_tasks}
+        | {p for _, p in slice_pairs}
+        | {p for _, p in comp_pairs}
+    )
+    return {
+        "plb_suite": plb_suite,
+        "order_tasks": order_tasks,
+        "slice_suite": slice_suite,
+        "comp_suite": comp_suite,
+        "slice_pairs": slice_pairs,
+        "comp_pairs": comp_pairs,
+        "train_corpus": train_corpus,
+        "train_comp": train_comp,
+        "val_rows": val_rows,
+        "rust_slice_rows": rust_slice_rows,
+        "scaled_slice_rows": scaled_slice_rows,
+        "scaled_comp_rows": scaled_comp_rows,
+        "filtered_leaks": filtered_leaks,
+        "all_prompts": all_prompts,
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Train DirectLatentWasmDecoder v3 (4k+ slice/comp) + 1.5B In-LLM Turn-2 feedback"
@@ -1135,106 +1249,19 @@ def main() -> None:
         ROOT / "models" / "typed_decoder_v2.safetensors",
     )
 
-    plb_suite = json.loads(
-        (ROOT / "benchmarks" / "prompt_latent_bench_v1" / "suite.json").read_text(encoding="utf-8")
-    )
-    order_tasks = build_order_sensitivity_suite()
-    slice_suite = json.loads(
-        (ROOT / "benchmarks" / "slice_bench_v1" / "suite.json").read_text(encoding="utf-8")
-    )
-    comp_suite = json.loads(
-        (ROOT / "benchmarks" / "compositional_bench_v1" / "suite.json").read_text(encoding="utf-8")
-    )
-
-    slice_pairs = _slice_bench_prompts(slice_suite)
-    comp_pairs = _comp_bench_prompts(comp_suite)
-    forbidden_prompts = (
-        {str(t["prompt"]).strip().lower() for t in order_tasks}
-        | {
-            str(t["prompt"]).strip().lower()
-            for k in ("zero_shot_tasks", "disambiguation_tasks")
-            for t in plb_suite.get(k, [])
-        }
-        | {p.strip().lower() for _, p in slice_pairs}
-        | {p.strip().lower() for _, p in comp_pairs}
-    )
-    forbidden_tokens = {tuple(t.get("token_names") or []) for t in slice_suite["tasks"]} | {
-        tuple(t.get("ref_tokens") or []) for t in comp_suite["tasks"]
-    }
-    _, excl_tokens_base, _, _ = _load_exclusion_sets()
-    forbidden_tokens |= excl_tokens_base
-
-    corpus_by_cat, comp_by_cat, filtered_leaks = _load_training_pools(
-        args.corpus_dir, max_corpus_per_cat=2500
-    )
-    val_rng = random.Random(6001)
-    val_rows: list[dict[str, Any]] = []
-    train_corpus: dict[str, list[dict[str, Any]]] = {}
-    for c in CATEGORIES:
-        items = list(corpus_by_cat.get(c, []))
-        val_rng.shuffle(items)
-        split_n = min(150, max(10, len(items) // 10))
-        val_rows.extend(items[:split_n])
-        train_corpus[c] = items[split_n:]
-
-    existing_prompts = {
-        str(it["prompt"]).strip().lower() for items in train_corpus.values() for it in items
-    }
-    order_contrast_rows = _build_order_contrast_training_rows(existing_prompts | forbidden_prompts)
-    mp_by_cat, contrast_pairs = _build_minimal_pair_contrast_corpus(
-        existing_prompts | forbidden_prompts
-    )
-    slice_rows = _build_slice_and_memory_rows(existing_prompts | forbidden_prompts)
-    rust_slice_rows = _build_lifted_rust_slice_rows(
-        args.binary, existing_prompts | forbidden_prompts, forbidden_tokens
-    )
-    comp_nl_rows = _build_compositional_rows(existing_prompts | forbidden_prompts, forbidden_tokens)
-    scaled_slice_rows = _build_scaled_slice_rows(
-        args.binary, existing_prompts | forbidden_prompts, forbidden_tokens, max_rows=2200
-    )
-    scaled_comp_rows = _build_scaled_compositional_rows(
-        existing_prompts | forbidden_prompts, forbidden_tokens, max_rows=2200
-    )
-
-    comp_nl_by_cat: dict[str, list[dict[str, Any]]] = {c: [] for c in CATEGORIES}
-    for r in comp_nl_rows + scaled_comp_rows:
-        comp_nl_by_cat.setdefault(str(r["category"]), []).append(r)
-
-    pair_rows = [r for pair in contrast_pairs for r in pair]
-    pair_by_cat: dict[str, list[dict[str, Any]]] = {c: [] for c in CATEGORIES}
-    for pr in pair_rows:
-        pair_by_cat.setdefault(str(pr["category"]), []).append(pr)
-
-    train_comp: dict[str, list[dict[str, Any]]] = {}
-    for c in CATEGORIES:
-        extra_mem = (
-            (slice_rows * 2 + rust_slice_rows * 3 + scaled_slice_rows) if c == "memory_i32" else []
-        )
-        train_comp[c] = (
-            list(comp_by_cat.get(c, []))
-            + list(order_contrast_rows.get(c, [])) * 12
-            + list(mp_by_cat.get(c, [])) * 2
-            + pair_by_cat.get(c, [])
-            + extra_mem
-            + comp_nl_by_cat.get(c, [])
-        )
-
-    print(
-        f"Dataset ready: corpus={sum(len(v) for v in train_corpus.values())}, "
-        f"scaled_slice={len(scaled_slice_rows)}, rust_slice={len(rust_slice_rows)}, "
-        f"scaled_comp={len(scaled_comp_rows)}, filtered_leaks={filtered_leaks}"
-    )
-
-    all_prompts = sorted(
-        {str(x["prompt"]) for lst in train_corpus.values() for x in lst}
-        | {str(x["prompt"]) for lst in train_comp.values() for x in lst}
-        | {str(x["prompt"]) for x in val_rows}
-        | {str(t["prompt"]) for t in plb_suite["zero_shot_tasks"]}
-        | {str(t["prompt"]) for t in plb_suite["disambiguation_tasks"]}
-        | {str(t["prompt"]) for t in order_tasks}
-        | {p for _, p in slice_pairs}
-        | {p for _, p in comp_pairs}
-    )
+    ds = build_v6_direct_dataset(args.binary, args.corpus_dir)
+    plb_suite = ds["plb_suite"]
+    order_tasks = ds["order_tasks"]
+    slice_pairs = ds["slice_pairs"]
+    comp_pairs = ds["comp_pairs"]
+    train_corpus = ds["train_corpus"]
+    train_comp = ds["train_comp"]
+    val_rows = ds["val_rows"]
+    rust_slice_rows = ds["rust_slice_rows"]
+    scaled_slice_rows = ds["scaled_slice_rows"]
+    scaled_comp_rows = ds["scaled_comp_rows"]
+    filtered_leaks = ds["filtered_leaks"]
+    all_prompts = ds["all_prompts"]
     prompt_sig = hashlib.sha256(
         (f"{args.model_dir.name}:{len(all_prompts)}\n" + "\n".join(all_prompts)).encode("utf-8")
     ).hexdigest()[:16]

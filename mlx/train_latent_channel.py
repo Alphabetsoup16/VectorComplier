@@ -1632,7 +1632,6 @@ def _generate_qwen_python(
     b, t = 1, len(prompt_ids)
     tok_mx = mx.array([prompt_ids], dtype=mx.int32)
     h = extractor._embed_rows(tok_mx)
-    causal = mx.triu(mx.full((t, t), -60000.0, dtype=mx.float16), k=1)[None, None, :, :]
 
     for li in range(extractor.n_layers):
         lp = f"model.layers.{li}"
@@ -1650,7 +1649,9 @@ def _generate_qwen_python(
             k, extractor.head_dim, traditional=False, base=rope_base, scale=1.0, offset=0
         )
         kv_cache.append((k, v))
-        attn_out = mx.fast.scaled_dot_product_attention(q, k, v, scale=extractor.scale, mask=causal)
+        attn_out = mx.fast.scaled_dot_product_attention(
+            q, k, v, scale=extractor.scale, mask="causal"
+        )
         attn_out = attn_out.transpose(0, 2, 1, 3).reshape(b, t, extractor.d_model)
         h = h + extractor._qlinear(attn_out, f"{lp}.self_attn.o_proj", with_bias=False)
 
@@ -1660,15 +1661,7 @@ def _generate_qwen_python(
         h = h + extractor._qlinear(gate * up, f"{lp}.mlp.down_proj", with_bias=False)
 
     h_last = mx.fast.rms_norm(h[:, -1:, :], w["model.norm.weight"], extractor.rms_eps)
-    logits = mx.quantized_matmul(
-        h_last.astype(mx.float16),
-        w["model.embed_tokens.weight"],
-        w["model.embed_tokens.scales"],
-        w["model.embed_tokens.biases"],
-        transpose=True,
-        group_size=extractor.group_size,
-        bits=extractor.bits,
-    )
+    logits = extractor.lm_head_logits(h_last)
     next_id = int(mx.argmax(logits[0, 0]).item())
     gen_ids: list[int] = [next_id]
     gen_text = extractor.tok.decode_token(next_id)
@@ -1716,15 +1709,7 @@ def _generate_qwen_python(
         kv_cache = new_cache
         offset += 1
         h_last = mx.fast.rms_norm(h, w["model.norm.weight"], extractor.rms_eps)
-        logits = mx.quantized_matmul(
-            h_last.astype(mx.float16),
-            w["model.embed_tokens.weight"],
-            w["model.embed_tokens.scales"],
-            w["model.embed_tokens.biases"],
-            transpose=True,
-            group_size=extractor.group_size,
-            bits=extractor.bits,
-        )
+        logits = extractor.lm_head_logits(h_last)
         next_id = int(mx.argmax(logits[0, 0]).item())
         gen_ids.append(next_id)
         gen_text += extractor.tok.decode_token(next_id)

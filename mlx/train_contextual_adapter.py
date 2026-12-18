@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Train contextual mid/final-layer LLM residual-stream -> typed Wasm latent adapters.
 
-Unlike `train_qwen4_adapter.py` (which uses context-free Layer-0 `token_embd` lookup), this script
-runs full 24-layer causal attention on quantized `Qwen2.5-Coder-0.5B-Instruct-4bit` (`d=896`)
-using native MLX Metal kernels and compares representations at three depths:
+Runs full causal attention on quantized `Qwen2.5-Coder` models using native MLX Metal kernels
+and compares representations across early, mid-layer, and final residual states.
   - `layer_0_mean`:  mean-pooled Layer-0 token embeddings (context-free baseline)
   - `layer_12_last`: mid-network contextual residual stream at the final prompt token
   - `layer_24_last`: final post-RMSNorm residual stream at the final prompt token
@@ -18,6 +17,7 @@ Includes:
 from __future__ import annotations
 
 import argparse
+import gc
 import json
 import math
 import random
@@ -270,6 +270,39 @@ class Qwen25CoderExtractor:
         self.weights.update(loaded)
         self._max_layer = None
 
+    def drop_upper_layers(self, max_layer: int) -> None:
+        """Drop upper layers (`>= max_layer`), `model.norm`, and `lm_head` to reclaim GPU RAM."""
+        drop_keys: list[str] = []
+        for k in self.weights:
+            if k.startswith(("model.norm.", "lm_head.")):
+                drop_keys.append(k)
+            elif k.startswith("model.layers."):
+                rest = k[len("model.layers.") :]
+                dot = rest.find(".")
+                if dot > 0 and rest[:dot].isdigit() and int(rest[:dot]) >= max_layer:
+                    drop_keys.append(k)
+        for k in drop_keys:
+            del self.weights[k]
+        self._max_layer = max_layer
+        gc.collect()
+        mx.clear_cache()
+
+    def lm_head_logits(self, h_last: mx.array) -> mx.array:
+        """Project final RMSNorm hidden states using `lm_head` or tied `model.embed_tokens`."""
+        prefix = "lm_head" if "lm_head.weight" in self.weights else "model.embed_tokens"
+        h_in = h_last.astype(self.act_dtype)
+        if f"{prefix}.scales" in self.weights and f"{prefix}.biases" in self.weights:
+            return mx.quantized_matmul(
+                h_in,
+                self.weights[f"{prefix}.weight"],
+                self.weights[f"{prefix}.scales"],
+                self.weights[f"{prefix}.biases"],
+                transpose=True,
+                group_size=self.group_size,
+                bits=self.bits,
+            )
+        return h_in @ self.weights[f"{prefix}.weight"].astype(self.act_dtype).T
+
     def _qlinear(self, x: mx.array, prefix: str, *, with_bias: bool = False) -> mx.array:
         w = self.weights[f"{prefix}.weight"]
         s = self.weights[f"{prefix}.scales"]
@@ -299,7 +332,7 @@ class Qwen25CoderExtractor:
         return self.weights["model.embed_tokens.weight"][tok_ids].astype(self.act_dtype)
 
     def _forward_hidden(
-        self, tok_ids: mx.array, mask_4d: mx.array, *, stop_after_mid: bool = False
+        self, tok_ids: mx.array, mask_4d: Any, *, stop_after_mid: bool = False
     ) -> tuple[mx.array, mx.array, mx.array]:
         b, t = tok_ids.shape
         h0 = self._embed_rows(tok_ids)
@@ -344,19 +377,9 @@ class Qwen25CoderExtractor:
     def logits_next_token(self, prompt: str) -> list[tuple[str, float]]:
         self.ensure_full_weights()
         ids = self.tok.encode(prompt)
-        t = len(ids)
         tok_arr = mx.array([ids], dtype=mx.int32)
-        causal = mx.triu(mx.full((t, t), -60000.0, dtype=mx.float16), k=1)[None, None, :, :]
-        _, _, h_final = self._forward_hidden(tok_arr, causal)
-        logits = mx.quantized_matmul(
-            h_final[:, -1:, :].astype(mx.float16),
-            self.weights["model.embed_tokens.weight"],
-            self.weights["model.embed_tokens.scales"],
-            self.weights["model.embed_tokens.biases"],
-            transpose=True,
-            group_size=self.group_size,
-            bits=self.bits,
-        )[0, 0].astype(mx.float32)
+        _, _, h_final = self._forward_hidden(tok_arr, "causal")
+        logits = self.lm_head_logits(h_final[:, -1:, :])[0, 0].astype(mx.float32)
         mx.eval(logits)
         vals = np.array(logits, copy=False)
         top_idx = np.argsort(-vals)[:5]
