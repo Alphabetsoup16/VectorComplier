@@ -551,8 +551,8 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["list_builtin", "search", "index", "mine", "compose", "emit_wit"],
-                        "description": "`list_builtin` lists compact docs/sigs; `search` retrieves top-k symbols; `index` builds `.vlst.json`; `mine` extracts repeated subroutines; `compose` synthesizes, Z3-verifies, and links a multi-stage DAG into one `.wasm`; `emit_wit` generates a Component Model `.wit` interface from IR."
+                        "enum": ["list_builtin", "search", "index", "mine", "compose", "emit_wit", "emit_component"],
+                        "description": "`list_builtin` lists compact docs/sigs; `search` retrieves top-k symbols; `index` builds `.vlst.json`; `mine` extracts repeated subroutines; `compose` synthesizes, Z3-verifies, and links a multi-stage DAG into one `.wasm`; `emit_wit` generates a Component Model `.wit` interface from IR; `emit_component` emits a validated Component Model `.wasm` binary with `cabi_realloc`."
                     },
                     "query": { "type": "string", "description": "Natural-language intent query for `action=search`." },
                     "io": { "type": "string", "description": "Behavioral I/O spec (`48,18->6; 100,25->25`) for `action=search`." },
@@ -587,6 +587,7 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "solver": { "type": "string", "enum": ["auto", "z3", "bitwuzla", "fuzz"], "default": "auto" },
                     "output_vcir": { "type": "string", "description": "Optional file path to write composed multi-function `.vcir`." },
                     "output_wasm": { "type": "string", "description": "Optional file path to write composed `.wasm`." },
+                    "output_component": { "type": "string", "description": "Optional file path to write validated WebAssembly Component Model `.wasm` for `action=emit_component`." },
                     "receipt_out": { "type": "string", "description": "Optional file path to write a detached HMAC-SHA256 or Ed25519 DSSE `.vcreceipt.json` for `action=compose`." },
                     "signing_key_file": { "type": "string", "description": "Optional Ed25519 private signing key file (32-byte hex/base64) for `DSSEv1` compose receipt signing." },
                     "compact": { "type": "boolean", "default": false, "description": "When true, omit verbose `module` IR JSON in `action=compose` response (sets `module: null` and returns `ir_sha256`)." },
@@ -615,6 +616,10 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "receipt_digest": { "type": ["string", "null"] },
                     "ir_sha256": { "type": ["string", "null"] },
                     "wit": { "type": ["string", "null"] },
+                    "component_bytes": { "type": ["integer", "null"] },
+                    "component_b64": { "type": ["string", "null"] },
+                    "sha256": { "type": ["string", "null"] },
+                    "cabi_realloc": { "type": ["boolean", "null"] },
                     "module": { "type": ["object", "null"] }
                 }
             }),

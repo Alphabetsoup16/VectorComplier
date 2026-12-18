@@ -7,6 +7,7 @@ from .client import (
     ManifoldError,
     encode_slice_memory,
     ensure_manifold_binary,
+    ensure_model_asset,
     find_manifold_binary,
 )
 from .latent import LatentSession, encode_f16_b64
@@ -21,7 +22,8 @@ __all__ = [
     "encode_f16_b64",
     "encode_slice_memory",
     "ensure_manifold_binary",
+    "ensure_model_asset",
     "find_manifold_binary",
 ]
 
-__version__ = "4.0.0"
+__version__ = "5.0.0"

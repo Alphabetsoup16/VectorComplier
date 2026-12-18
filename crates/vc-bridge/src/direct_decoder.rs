@@ -601,9 +601,32 @@ impl DirectLatentWasmDecoder {
         &self,
         hidden_states: &[Vec<f32>],
         sig_id_override: Option<usize>,
+        typed_cfg: TypedValConfig,
+        export_name: &str,
+        n_particles: usize,
+        seed: u64,
+    ) -> Result<(Vec<DirectDecodedCandidate>, usize)> {
+        self.decode_candidates_with_temp(
+            hidden_states,
+            sig_id_override,
+            typed_cfg,
+            export_name,
+            n_particles,
+            0.35,
+            seed,
+        )
+    }
+
+    /// Sample up to `n_particles` diverse valid Wasm modules using an explicit Gumbel temperature.
+    #[allow(clippy::too_many_arguments)]
+    pub fn decode_candidates_with_temp(
+        &self,
+        hidden_states: &[Vec<f32>],
+        sig_id_override: Option<usize>,
         mut typed_cfg: TypedValConfig,
         export_name: &str,
         n_particles: usize,
+        token_temp: f32,
         seed: u64,
     ) -> Result<(Vec<DirectDecodedCandidate>, usize)> {
         let enc = self.encode_sequence(hidden_states)?;
@@ -632,7 +655,7 @@ impl DirectLatentWasmDecoder {
                 &template_state,
                 &local_by_canon,
                 export_name,
-                0.7,
+                token_temp,
                 Some(&mut rng),
             ) {
                 out.push(cand);

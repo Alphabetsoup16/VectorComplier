@@ -202,7 +202,7 @@ class LatentSession:
         **extra: Any,
     ) -> dict[str, Any]:
         """Run zero-shot or closed-loop synthesis over raw binary hidden states and receive feedback tensors."""
-        args: dict[str, Any] = dict(extra)
+        args: dict[str, Any] = {k: v for k, v in extra.items() if v is not None}
         if param_types is not None:
             args["param_types"] = list(param_types)
         if result_type is not None:

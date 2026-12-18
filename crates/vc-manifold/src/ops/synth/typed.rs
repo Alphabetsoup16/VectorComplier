@@ -44,6 +44,75 @@ use super::{
 
 type NlSampleSource<'a> = (&'a [f32], &'a [&'a [f32]], u64, bool);
 
+#[allow(clippy::too_many_arguments)]
+fn eval_direct_candidate_batch(
+    cands: Vec<vc_bridge::DirectDecodedCandidate>,
+    strat_name: &'static str,
+    parsed_helpers: &[Func],
+    parsed_imports: &[ImportDecl],
+    memory_pages: Option<u32>,
+    locals: &[ValType],
+    cases: &[TypedSynthCase],
+    host_reg: Option<&HostRegistry>,
+    total_evals: &mut usize,
+    best_score: &mut (f64, f64, isize),
+    best_module: &mut Option<Module>,
+    link_strategy: &mut String,
+    phase_stop: &mut &'static str,
+    near_misses: &mut Vec<((f64, f64, isize), Module)>,
+) {
+    let is_compositional = !parsed_helpers.is_empty() || !parsed_imports.is_empty();
+    let mut seen_toks: HashSet<Vec<usize>> = HashSet::new();
+    for (toks, mut cand_m, _lp) in cands {
+        if !seen_toks.insert(toks) {
+            continue;
+        }
+        attach_comp(&mut cand_m, parsed_helpers, parsed_imports);
+        *total_evals += 1;
+        let mut sc = score_typed_module_ctx(&cand_m, cases, host_reg);
+        if sc.0 >= 1.0 && memory_pages.is_none() && locals.is_empty() && !is_compositional {
+            if let Ok(rep) = canonicalize_module(&cand_m, EGraphConfig::default()) {
+                if score_typed_module_ctx(&rep.module, cases, host_reg).0 >= 1.0
+                    && instr_tree_node_count(&rep.module.func.body)
+                        < instr_tree_node_count(&cand_m.func.body)
+                {
+                    cand_m = rep.module;
+                }
+            }
+        }
+        sc.2 = -(instr_tree_node_count(&cand_m.func.body) as isize);
+        if sc.0 >= 1.0 {
+            if sc > *best_score {
+                *best_score = sc;
+                *best_module = Some(cand_m);
+                *link_strategy = strat_name.to_string();
+                *phase_stop = strat_name;
+            }
+        } else {
+            if sc.0 >= 0.5
+                && !near_misses
+                    .iter()
+                    .any(|(_, ex)| ex.func.body == cand_m.func.body)
+            {
+                near_misses.push((sc, cand_m.clone()));
+                near_misses.sort_by(|a, b| {
+                    b.0 .0
+                        .total_cmp(&a.0 .0)
+                        .then_with(|| b.0 .1.total_cmp(&a.0 .1))
+                        .then_with(|| b.0 .2.cmp(&a.0 .2))
+                });
+                if near_misses.len() > 12 {
+                    near_misses.truncate(12);
+                }
+            }
+            if sc > *best_score {
+                *best_score = sc;
+                *best_module = Some(cand_m);
+            }
+        }
+    }
+}
+
 impl ManifoldEngine {
     #[allow(clippy::too_many_lines)]
     pub(super) fn op_synth_typed(
@@ -434,54 +503,98 @@ impl ManifoldEngine {
                     let direct_dec = direct_handle.as_decoder();
                     let mut direct_cfg = typed_cfg.clone();
                     direct_cfg.max_tokens = direct_dec.config().max_seq_len;
+
                     if let Ok((cands, _)) = direct_dec.decode_candidates(
                         seq_vecs,
                         Some(sig_id),
-                        direct_cfg,
+                        direct_cfg.clone(),
                         &export_name,
                         16,
                         seed,
                     ) {
-                        let mut seen_toks: HashSet<Vec<usize>> = HashSet::new();
-                        for (toks, mut cand_m, _lp) in cands {
-                            if !seen_toks.insert(toks) {
-                                continue;
-                            }
-                            attach_comp(&mut cand_m, &parsed_helpers, &parsed_imports);
-                            total_evals += 1;
-                            let mut sc = score_typed_module_ctx(&cand_m, &cases, host_reg);
-                            if sc.0 >= 1.0
-                                && memory_pages.is_none()
-                                && locals.is_empty()
-                                && !is_compositional
-                            {
-                                if let Ok(rep) =
-                                    canonicalize_module(&cand_m, EGraphConfig::default())
-                                {
-                                    if score_typed_module_ctx(&rep.module, &cases, host_reg).0
-                                        >= 1.0
-                                        && instr_tree_node_count(&rep.module.func.body)
-                                            < instr_tree_node_count(&cand_m.func.body)
-                                    {
-                                        cand_m = rep.module;
-                                    }
-                                }
-                            }
-                            sc.2 = -(instr_tree_node_count(&cand_m.func.body) as isize);
-                            if sc.0 >= 1.0 {
-                                if sc > best_score {
-                                    best_score = sc;
-                                    best_module = Some(cand_m);
-                                    link_strategy = "direct_latent_zero_shot".to_string();
-                                    phase_stop = "direct_latent_zero_shot";
-                                }
+                        eval_direct_candidate_batch(
+                            cands,
+                            "direct_latent_zero_shot",
+                            &parsed_helpers,
+                            &parsed_imports,
+                            memory_pages,
+                            &locals,
+                            &cases,
+                            host_reg,
+                            &mut total_evals,
+                            &mut best_score,
+                            &mut best_module,
+                            &mut link_strategy,
+                            &mut phase_stop,
+                            &mut near_misses,
+                        );
+                    }
+
+                    // Turn-2 in-latent execution feedback directly through cross-attention soft tokens.
+                    let turn2_seq = if best_score.0 < 1.0 && !z_spec.is_empty() {
+                        if let (Some(fb_proj), Some(enc), Some(ref best_mod)) =
+                            (self.load_direct_feedback_proj(), typed_enc, &best_module)
+                        {
+                            if seq_vecs.first().is_some_and(|v| v.len() == fb_proj.d_out()) {
+                                encode_candidate_behavior(
+                                    best_mod,
+                                    &cases,
+                                    enc,
+                                    &sig,
+                                    sig_id,
+                                    memory_pages.is_some(),
+                                    !locals.is_empty(),
+                                )
+                                .and_then(|z_obs| {
+                                    fb_proj.project(&z_obs, &z_spec, best_score.0 as f32).ok()
+                                })
+                                .map(|fb_tokens| {
+                                    let keep = direct_dec
+                                        .config()
+                                        .max_enc_len
+                                        .saturating_sub(fb_tokens.len());
+                                    let start = seq_vecs.len().saturating_sub(keep);
+                                    let mut seq_t2 = Vec::with_capacity(
+                                        (seq_vecs.len() - start) + fb_tokens.len(),
+                                    );
+                                    seq_t2.extend_from_slice(&seq_vecs[start..]);
+                                    seq_t2.extend(fb_tokens);
+                                    seq_t2
+                                })
                             } else {
-                                record_near_miss(&mut near_misses, sc, &cand_m);
-                                if sc > best_score {
-                                    best_score = sc;
-                                    best_module = Some(cand_m);
-                                }
+                                None
                             }
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+                    if let Some(ref seq_turn2) = turn2_seq {
+                        if let Ok((cands_t2, _)) = direct_dec.decode_candidates(
+                            seq_turn2,
+                            Some(sig_id),
+                            direct_cfg,
+                            &export_name,
+                            16,
+                            seed.wrapping_add(17),
+                        ) {
+                            eval_direct_candidate_batch(
+                                cands_t2,
+                                "direct_latent_feedback",
+                                &parsed_helpers,
+                                &parsed_imports,
+                                memory_pages,
+                                &locals,
+                                &cases,
+                                host_reg,
+                                &mut total_evals,
+                                &mut best_score,
+                                &mut best_module,
+                                &mut link_strategy,
+                                &mut phase_stop,
+                                &mut near_misses,
+                            );
                         }
                     }
                 }

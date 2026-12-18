@@ -12,6 +12,8 @@ pub enum LowerError {
     Validation(#[from] vc_ir::ValidationError),
     #[error("lower internal error: function body must end with return")]
     MissingReturn,
+    #[error("component lowering error: {0}")]
+    Component(String),
 }
 
 fn map_valtype(t: ValType) -> WasmValType {
@@ -355,12 +357,132 @@ fn lower_instr_list(
     Ok(())
 }
 
+fn lower_cabi_realloc_fn() -> Function {
+    // Signature: (old_ptr: i32, old_size: i32, align: i32, new_size: i32) -> i32
+    // Stores bump cursor at linear memory address 4092 (starting at 4096 if < 4096)
+    // so core modules require zero Wasm globals or data sections under strict firewalls.
+    // Local 4 = ptr, Local 5 = end, Local 6 = cur_cursor
+    let mut f = Function::new([(3, WasmValType::I32)]);
+    let cursor_mem = MemArg {
+        offset: 0,
+        align: 2,
+        memory_index: 0,
+    };
+
+    // Reject new_size < 0 or align <= 0 or (align & (align - 1)) != 0
+    f.instruction(&WasmInstr::LocalGet(3));
+    f.instruction(&WasmInstr::I32Const(0));
+    f.instruction(&WasmInstr::I32LtS);
+    f.instruction(&WasmInstr::LocalGet(2));
+    f.instruction(&WasmInstr::I32Const(0));
+    f.instruction(&WasmInstr::I32LeS);
+    f.instruction(&WasmInstr::I32Or);
+    f.instruction(&WasmInstr::LocalGet(2));
+    f.instruction(&WasmInstr::LocalGet(2));
+    f.instruction(&WasmInstr::I32Const(1));
+    f.instruction(&WasmInstr::I32Sub);
+    f.instruction(&WasmInstr::I32And);
+    f.instruction(&WasmInstr::I32Const(0));
+    f.instruction(&WasmInstr::I32Ne);
+    f.instruction(&WasmInstr::I32Or);
+    f.instruction(&WasmInstr::If(BlockType::Empty));
+    f.instruction(&WasmInstr::Unreachable);
+    f.instruction(&WasmInstr::End);
+
+    // cur_cursor = max(mem[4092], 4096) using unsigned comparison
+    f.instruction(&WasmInstr::I32Const(4092));
+    f.instruction(&WasmInstr::I32Load(cursor_mem));
+    f.instruction(&WasmInstr::LocalTee(6));
+    f.instruction(&WasmInstr::I32Const(4096));
+    f.instruction(&WasmInstr::I32LtU);
+    f.instruction(&WasmInstr::If(BlockType::Result(WasmValType::I32)));
+    f.instruction(&WasmInstr::I32Const(4096));
+    f.instruction(&WasmInstr::Else);
+    f.instruction(&WasmInstr::LocalGet(6));
+    f.instruction(&WasmInstr::End);
+
+    // ptr = (cur_cursor + (align - 1)) & !(align - 1)
+    f.instruction(&WasmInstr::LocalGet(2));
+    f.instruction(&WasmInstr::I32Const(1));
+    f.instruction(&WasmInstr::I32Sub);
+    f.instruction(&WasmInstr::I32Add);
+    f.instruction(&WasmInstr::LocalGet(2));
+    f.instruction(&WasmInstr::I32Const(1));
+    f.instruction(&WasmInstr::I32Sub);
+    f.instruction(&WasmInstr::I32Const(-1));
+    f.instruction(&WasmInstr::I32Xor);
+    f.instruction(&WasmInstr::I32And);
+    f.instruction(&WasmInstr::LocalTee(4));
+
+    // end = ptr + new_size; trap on u32 wraparound
+    f.instruction(&WasmInstr::LocalGet(3));
+    f.instruction(&WasmInstr::I32Add);
+    f.instruction(&WasmInstr::LocalTee(5));
+    f.instruction(&WasmInstr::LocalGet(4));
+    f.instruction(&WasmInstr::I32LtU);
+    f.instruction(&WasmInstr::If(BlockType::Empty));
+    f.instruction(&WasmInstr::Unreachable);
+    f.instruction(&WasmInstr::End);
+
+    // Grow memory if end > (memory.size << 16)
+    f.instruction(&WasmInstr::LocalGet(5));
+    f.instruction(&WasmInstr::MemorySize(0));
+    f.instruction(&WasmInstr::I32Const(16));
+    f.instruction(&WasmInstr::I32Shl);
+    f.instruction(&WasmInstr::I32GtU);
+    f.instruction(&WasmInstr::If(BlockType::Empty));
+    f.instruction(&WasmInstr::LocalGet(5));
+    f.instruction(&WasmInstr::MemorySize(0));
+    f.instruction(&WasmInstr::I32Const(16));
+    f.instruction(&WasmInstr::I32Shl);
+    f.instruction(&WasmInstr::I32Sub);
+    f.instruction(&WasmInstr::I32Const(65535));
+    f.instruction(&WasmInstr::I32Add);
+    f.instruction(&WasmInstr::I32Const(16));
+    f.instruction(&WasmInstr::I32ShrU);
+    f.instruction(&WasmInstr::MemoryGrow(0));
+    f.instruction(&WasmInstr::I32Const(-1));
+    f.instruction(&WasmInstr::I32Eq);
+    f.instruction(&WasmInstr::If(BlockType::Empty));
+    f.instruction(&WasmInstr::Unreachable);
+    f.instruction(&WasmInstr::End);
+    f.instruction(&WasmInstr::End);
+
+    // mem[4092] = end; return ptr
+    f.instruction(&WasmInstr::I32Const(4092));
+    f.instruction(&WasmInstr::LocalGet(5));
+    f.instruction(&WasmInstr::I32Store(cursor_mem));
+    f.instruction(&WasmInstr::LocalGet(4));
+    f.instruction(&WasmInstr::Return);
+    f.instruction(&WasmInstr::End);
+    f
+}
+
 pub fn lower_module(module: &IrModule) -> Result<Vec<u8>, LowerError> {
+    lower_module_internal(module, false, false)
+}
+
+pub(crate) fn lower_module_with_cabi_realloc(
+    module: &IrModule,
+    force_memory: bool,
+) -> Result<Vec<u8>, LowerError> {
+    lower_module_internal(module, true, force_memory)
+}
+
+fn lower_module_internal(
+    module: &IrModule,
+    include_cabi_realloc: bool,
+    force_memory: bool,
+) -> Result<Vec<u8>, LowerError> {
     vc_ir::validate_module(module)?;
 
     let sig = &module.func.sig;
     let num_imports = module.imports.len() as u32;
     let num_helpers = module.helpers.len() as u32;
+    let mem_pages = module
+        .memory_pages
+        .or_else(|| (include_cabi_realloc && force_memory).then_some(1));
+    let emit_realloc = include_cabi_realloc && mem_pages.is_some();
 
     let mut wasm_mod = WasmModule::new();
 
@@ -378,6 +500,17 @@ pub fn lower_module(module: &IrModule) -> Result<Vec<u8>, LowerError> {
     let params_wasm: Vec<WasmValType> = sig.params.iter().copied().map(map_valtype).collect();
     let results_wasm: Vec<WasmValType> = sig.results.iter().copied().map(map_valtype).collect();
     types.ty().function(params_wasm, results_wasm);
+    if emit_realloc {
+        types.ty().function(
+            [
+                WasmValType::I32,
+                WasmValType::I32,
+                WasmValType::I32,
+                WasmValType::I32,
+            ],
+            [WasmValType::I32],
+        );
+    }
     wasm_mod.section(&types);
 
     if !module.imports.is_empty() {
@@ -393,13 +526,21 @@ pub fn lower_module(module: &IrModule) -> Result<Vec<u8>, LowerError> {
         funcs.function(num_imports + i);
     }
     funcs.function(num_imports + num_helpers);
+    if emit_realloc {
+        funcs.function(num_imports + num_helpers + 1);
+    }
     wasm_mod.section(&funcs);
 
-    if let Some(pages) = module.memory_pages {
+    if let Some(pages) = mem_pages {
         let mut memories = MemorySection::new();
+        let max_pages = if emit_realloc {
+            u64::from(pages.max(4))
+        } else {
+            u64::from(pages)
+        };
         memories.memory(MemoryType {
             minimum: u64::from(pages),
-            maximum: Some(u64::from(pages)),
+            maximum: Some(max_pages),
             memory64: false,
             shared: false,
             page_size_log2: None,
@@ -413,8 +554,15 @@ pub fn lower_module(module: &IrModule) -> Result<Vec<u8>, LowerError> {
         ExportKind::Func,
         num_imports + num_helpers,
     );
-    if module.memory_pages.is_some() {
+    if mem_pages.is_some() {
         exports.export("memory", ExportKind::Memory, 0);
+    }
+    if emit_realloc {
+        exports.export(
+            "cabi_realloc",
+            ExportKind::Func,
+            num_imports + num_helpers + 1,
+        );
     }
     wasm_mod.section(&exports);
 
@@ -445,6 +593,10 @@ pub fn lower_module(module: &IrModule) -> Result<Vec<u8>, LowerError> {
     func.instruction(&WasmInstr::Return);
     func.instruction(&WasmInstr::End);
     codes.function(&func);
+
+    if emit_realloc {
+        codes.function(&lower_cabi_realloc_fn());
+    }
 
     wasm_mod.section(&codes);
 

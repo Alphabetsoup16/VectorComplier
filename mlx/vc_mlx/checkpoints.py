@@ -14,45 +14,81 @@ from model import LatentProgramTransformer, _flatten_params
 from .models import SpecEncoderCaftV1
 
 DEFAULT_MODEL_ROLES: dict[str, str] = {
-    "direct_latent_decoder_v1.safetensors": "default",
     "intact_jump_v1.safetensors": "default",
-    "latent_feedback_proj_v1.safetensors": "default",
-    "latent_resampler_v1.safetensors": "default",
     "nl_latent_bridge_v1.safetensors": "default",
-    "qwen25_latent_lora_v1.safetensors": "default",
-    "qwen4_latent_adapter_v1.safetensors": "default",
     "typed_decoder_v2.safetensors": "default",
     "typed_decoder_v3.safetensors": "default",
     "typed_spec_encoder_v1.safetensors": "default",
+}
+
+RELEASE_MODEL_ROLES: dict[str, str] = {
+    "direct_latent_decoder_v1.safetensors": "default",
+    "direct_feedback_proj_v1.safetensors": "default",
 }
 
 
 def update_model_manifest(
     root: Path,
     role_overrides: dict[str, str] | None = None,
+    *,
+    release_cache_dir: Path | None = None,
+    release_repo: str = "Alphabetsoup16/VectorComplier",
+    release_tag: str = "models-v5.0.0",
 ) -> Path:
-    """Regenerate `models/manifest.json` from all `.safetensors` in `root / 'models'`."""
-    roles = {**DEFAULT_MODEL_ROLES, **(role_overrides or {})}
+    """Regenerate `models/manifest.json` (`schema_version: 2`) from local + release `.safetensors`."""
+    roles = {**DEFAULT_MODEL_ROLES, **RELEASE_MODEL_ROLES, **(role_overrides or {})}
     models_dir = root / "models"
+    cache_dir = release_cache_dir or (Path.home() / ".cache" / "vectorcompiler" / "models")
     entries: list[dict[str, object]] = []
-    for p in sorted(models_dir.glob("*.safetensors")):
+    seen_names: set[str] = set()
+
+    def _entry_for(p: Path, *, storage: str) -> dict[str, object]:
         data = p.read_bytes()
         hdr_len = struct.unpack("<Q", data[:8])[0]
         hdr = json.loads(data[8 : 8 + hdr_len])
         meta = hdr.get("__metadata__", {})
         arch = str(meta.get("arch", "unknown"))
         role = roles.get(p.name, "experimental")
-        entries.append(
-            {
-                "path": f"models/{p.name}",
-                "sha256": hashlib.sha256(data).hexdigest(),
-                "bytes": len(data),
-                "arch": arch,
-                "role": role,
-            }
-        )
+        rec: dict[str, object] = {
+            "path": f"models/{p.name}",
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "bytes": len(data),
+            "arch": arch,
+            "role": role,
+            "storage": storage,
+        }
+        if storage == "release":
+            rec["asset"] = p.name
+        return rec
+
+    for p in sorted(models_dir.glob("*.safetensors")):
+        seen_names.add(p.name)
+        storage = "release" if p.name in RELEASE_MODEL_ROLES else "local"
+        entries.append(_entry_for(p, storage=storage))
+
+    for fname in sorted(RELEASE_MODEL_ROLES):
+        if fname in seen_names:
+            continue
+        cached = cache_dir / fname
+        if cached.is_file():
+            seen_names.add(fname)
+            entries.append(_entry_for(cached, storage="release"))
+
+    entries.sort(key=lambda e: str(e["path"]))
     out = models_dir / "manifest.json"
-    out.write_text(json.dumps({"schema_version": 1, "models": entries}, indent=2) + "\n")
+    out.write_text(
+        json.dumps(
+            {
+                "schema_version": 2,
+                "release_repo": release_repo,
+                "release_tag": release_tag,
+                "models": entries,
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
     return out
 
 

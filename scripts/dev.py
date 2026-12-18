@@ -147,6 +147,52 @@ def cmd_clean(args: argparse.Namespace) -> None:
     print(f"Cleaned local caches: freed {_fmt_bytes(freed)}")
 
 
+def cmd_fetch_models(args: argparse.Namespace) -> None:
+    import hashlib
+    import json
+    import urllib.request
+
+    manifest_path = ROOT / "models" / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    repo = str(manifest.get("release_repo") or "Alphabetsoup16/VectorComplier")
+    tag = str(args.tag or manifest.get("release_tag") or "models-v5.0.0")
+    cache_dir = Path.home() / ".cache" / "vectorcompiler" / "models"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+
+    fetched = 0
+    for entry in manifest.get("models", []):
+        if entry.get("storage", "local") != "release" and not args.all:
+            continue
+        rel = Path(str(entry["path"]))
+        fname = rel.name
+        asset = str(entry.get("asset") or fname)
+        exp_sha = str(entry["sha256"]).lower()
+        exp_bytes = int(entry["bytes"])
+        dest = cache_dir / fname
+
+        if dest.is_file() and not args.force:
+            raw = dest.read_bytes()
+            if len(raw) == exp_bytes and hashlib.sha256(raw).hexdigest().lower() == exp_sha:
+                print(f"  ok (cached): {fname}")
+                continue
+
+        url = f"https://github.com/{repo}/releases/download/{tag}/{asset}"
+        print(f"  fetching {asset} <- {tag}...")
+        with urllib.request.urlopen(url, timeout=180) as resp:
+            data = resp.read()
+        actual_sha = hashlib.sha256(data).hexdigest().lower()
+        if len(data) != exp_bytes or actual_sha != exp_sha:
+            raise SystemExit(
+                f"error: {asset} verification failed (bytes={len(data)}/{exp_bytes}, sha={actual_sha}/{exp_sha})"
+            )
+        tmp = cache_dir / f".{fname}.tmp"
+        tmp.write_bytes(data)
+        tmp.replace(dest)
+        fetched += 1
+        print(f"  verified & cached {dest} ({_fmt_bytes(len(data))})")
+    print(f"Model fetch complete (downloaded={fetched}, cache={cache_dir}).")
+
+
 def cmd_check(args: argparse.Namespace) -> None:
     venv_bin = ROOT / "mlx" / ".venv" / "bin"
     path_env = {"PATH": f"{venv_bin}:{os.environ.get('PATH', '')}"}
@@ -278,6 +324,14 @@ def main() -> None:
         "--all", action="store_true", help="Also delete mlx/data and /tmp/vc-cache"
     )
     p_clean.set_defaults(func=cmd_clean)
+
+    p_fetch = sub.add_parser(
+        "fetch-models", help="Download release-hosted .safetensors into ~/.cache"
+    )
+    p_fetch.add_argument("--tag", default=None, help="Override GitHub release tag")
+    p_fetch.add_argument("--all", action="store_true", help="Fetch all manifest models")
+    p_fetch.add_argument("--force", action="store_true", help="Re-download even if cached")
+    p_fetch.set_defaults(func=cmd_fetch_models)
 
     args = parser.parse_args()
     args.func(args)

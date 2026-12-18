@@ -3,6 +3,7 @@
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -20,6 +21,86 @@ use vc_verify::{
 use super::OpError;
 
 pub const MAX_READ_BYTES: u64 = 16 * 1024 * 1024;
+const MODELS_MANIFEST_JSON: &str = include_str!("../../../../models/manifest.json");
+
+#[derive(Deserialize)]
+struct EmbeddedModelManifest {
+    #[serde(default)]
+    release_repo: Option<String>,
+    #[serde(default)]
+    release_tag: Option<String>,
+    #[serde(default)]
+    models: Vec<EmbeddedModelEntry>,
+}
+
+#[derive(Deserialize)]
+struct EmbeddedModelEntry {
+    path: String,
+    sha256: String,
+    bytes: u64,
+    #[serde(default)]
+    asset: Option<String>,
+}
+
+fn model_cache_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(|h| {
+        PathBuf::from(h)
+            .join(".cache")
+            .join("vectorcompiler")
+            .join("models")
+    })
+}
+
+fn try_autofetch_model(rel_default: &str) -> Option<PathBuf> {
+    if std::env::var("MANIFOLD_AUTO_DOWNLOAD").as_deref() != Ok("1") {
+        return None;
+    }
+    let cache_dir = model_cache_dir()?;
+    let manifest: EmbeddedModelManifest = serde_json::from_str(MODELS_MANIFEST_JSON).ok()?;
+    let repo = manifest.release_repo.as_deref()?;
+    let tag = manifest.release_tag.as_deref()?;
+    let entry = manifest.models.iter().find(|m| m.path == rel_default)?;
+    let asset = entry.asset.as_deref()?;
+    let fname = Path::new(rel_default).file_name()?;
+    let dest = cache_dir.join(fname);
+    if dest.is_file() {
+        return Some(dest);
+    }
+
+    fs::create_dir_all(&cache_dir).ok()?;
+    let base_url = std::env::var("MANIFOLD_MODEL_BASE_URL")
+        .unwrap_or_else(|_| format!("https://github.com/{repo}/releases/download/{tag}"));
+    let url = format!("{}/{asset}", base_url.trim_end_matches('/'));
+    let tmp = cache_dir.join(format!(
+        "{}.tmp.{}",
+        fname.to_string_lossy(),
+        std::process::id()
+    ));
+
+    let status = Command::new("curl")
+        .args(["-fsSL", "--retry", "2", "-o"])
+        .arg(&tmp)
+        .arg(&url)
+        .status()
+        .ok()?;
+    if !status.success() {
+        let _ = fs::remove_file(&tmp);
+        return None;
+    }
+    let Ok(bytes) = fs::read(&tmp) else {
+        let _ = fs::remove_file(&tmp);
+        return None;
+    };
+    if bytes.len() as u64 != entry.bytes || sha256_hex(&bytes) != entry.sha256 {
+        let _ = fs::remove_file(&tmp);
+        return None;
+    }
+    if fs::rename(&tmp, &dest).is_err() {
+        let _ = fs::remove_file(&tmp);
+        return None;
+    }
+    Some(dest)
+}
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct IoCaseInput {
@@ -82,6 +163,14 @@ pub fn resolve_model_file(
     if rel.is_file() {
         return Some(rel);
     }
+    if let Some(fname) = Path::new(rel_default).file_name() {
+        if let Some(cache_dir) = model_cache_dir() {
+            let cached = cache_dir.join(fname);
+            if cached.is_file() {
+                return Some(cached);
+            }
+        }
+    }
     if let Ok(exe) = std::env::current_exe() {
         for ancestor in exe.ancestors().skip(1) {
             let cand = ancestor.join(rel_default);
@@ -96,7 +185,7 @@ pub fn resolve_model_file(
     if manifest_cand.is_file() {
         return Some(manifest_cand);
     }
-    None
+    try_autofetch_model(rel_default)
 }
 
 pub fn read_bounded_bytes(path: &Path) -> Result<Vec<u8>, OpError> {

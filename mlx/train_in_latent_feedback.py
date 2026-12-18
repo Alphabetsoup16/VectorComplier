@@ -160,12 +160,15 @@ def _evaluate_turn1_feedback(
     for hc in pub_cases:
         if valid:
             assert isinstance(mod, dict)
-            run_out = client._mcp.run(
-                ir=mod,
-                typed_args=hc["args"],
-                memory_hex=hc.get("memory_hex"),
-                fuel=100_000,
-            )
+            try:
+                run_out = client._mcp.run(
+                    ir=mod,
+                    typed_args=hc["args"],
+                    memory_hex=hc.get("memory_hex"),
+                    fuel=100_000,
+                )
+            except Exception:
+                run_out = {}
             got = run_out.get("result_scalar") if run_out.get("ok") else None
         else:
             got = None

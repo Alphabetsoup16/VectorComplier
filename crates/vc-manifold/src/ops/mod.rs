@@ -17,8 +17,8 @@ use std::sync::OnceLock;
 
 use serde_json::Value;
 use vc_bridge::{
-    DirectLatentWasmDecoder, IntactJumpOperator, LatentResampler, PromptLatentBridge,
-    RootLtsRerooter, TypedLatentDecoder, TypedSpecEncoder,
+    DirectLatentWasmDecoder, IntactJumpOperator, LatentFeedbackProjector, LatentResampler,
+    PromptLatentBridge, RootLtsRerooter, TypedLatentDecoder, TypedSpecEncoder,
 };
 use vc_link::{index_builtin_packs, LatentSymbolTable};
 
@@ -71,6 +71,7 @@ pub struct ManifoldEngine {
     nl_bridge_path: Option<PathBuf>,
     resampler_path: Option<PathBuf>,
     direct_decoder_path: Option<PathBuf>,
+    direct_feedback_path: Option<PathBuf>,
     rerooter_path: Option<PathBuf>,
     intact_path: Option<PathBuf>,
     typed_decoder_cache: OnceLock<std::result::Result<TypedLatentDecoder, OpError>>,
@@ -79,6 +80,7 @@ pub struct ManifoldEngine {
     nl_bridge_cache: OnceLock<Option<PromptLatentBridge>>,
     resampler_cache: OnceLock<Option<LatentResampler>>,
     direct_decoder_cache: OnceLock<Option<DirectLatentWasmDecoder>>,
+    direct_feedback_cache: OnceLock<Option<LatentFeedbackProjector>>,
     rerooter_cache: OnceLock<RootLtsRerooter>,
     intact_cache: OnceLock<Option<IntactJumpOperator>>,
     builtin_table_cache: OnceLock<LatentSymbolTable>,
@@ -131,6 +133,11 @@ impl ManifoldEngine {
             "MANIFOLD_DIRECT_DECODER",
             "models/direct_latent_decoder_v1.safetensors",
         );
+        let direct_feedback_path = resolve_model_file(
+            None,
+            "MANIFOLD_DIRECT_FEEDBACK",
+            "models/direct_feedback_proj_v1.safetensors",
+        );
         let rerooter_path = resolve_model_file(
             None,
             "MANIFOLD_REROOTER",
@@ -145,6 +152,7 @@ impl ManifoldEngine {
             nl_bridge_path,
             resampler_path,
             direct_decoder_path,
+            direct_feedback_path,
             rerooter_path,
             intact_path,
             typed_decoder_cache: OnceLock::new(),
@@ -153,6 +161,7 @@ impl ManifoldEngine {
             nl_bridge_cache: OnceLock::new(),
             resampler_cache: OnceLock::new(),
             direct_decoder_cache: OnceLock::new(),
+            direct_feedback_cache: OnceLock::new(),
             rerooter_cache: OnceLock::new(),
             intact_cache: OnceLock::new(),
             builtin_table_cache: OnceLock::new(),
@@ -259,6 +268,16 @@ impl ManifoldEngine {
                 self.direct_decoder_path
                     .as_ref()
                     .and_then(|p| DirectLatentWasmDecoder::from_file(p).ok())
+            })
+            .as_ref()
+    }
+
+    pub(crate) fn load_direct_feedback_proj(&self) -> Option<&LatentFeedbackProjector> {
+        self.direct_feedback_cache
+            .get_or_init(|| {
+                self.direct_feedback_path
+                    .as_ref()
+                    .and_then(|p| LatentFeedbackProjector::from_file(p).ok())
             })
             .as_ref()
     }

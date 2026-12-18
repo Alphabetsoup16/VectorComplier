@@ -11,13 +11,8 @@ from vc_mlx.checkpoints import update_model_manifest
 ROOT = Path(__file__).resolve().parent.parent
 
 ACTIVE_CHECKPOINTS: tuple[str, ...] = (
-    "direct_latent_decoder_v1.safetensors",
     "intact_jump_v1.safetensors",
-    "latent_feedback_proj_v1.safetensors",
-    "latent_resampler_v1.safetensors",
     "nl_latent_bridge_v1.safetensors",
-    "qwen25_latent_lora_v1.safetensors",
-    "qwen4_latent_adapter_v1.safetensors",
     "typed_spec_encoder_v1.safetensors",
     "typed_decoder_v2.safetensors",
     "typed_decoder_v3.safetensors",

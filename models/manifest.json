@@ -1,75 +1,65 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
+  "release_repo": "Alphabetsoup16/VectorComplier",
+  "release_tag": "models-v5.0.0",
   "models": [
     {
+      "path": "models/direct_feedback_proj_v1.safetensors",
+      "sha256": "ca2f56d60cb7fe8c43caecff5c70f18b3b34051720fb9f9b1cb24c91e6910fdc",
+      "bytes": 7663603,
+      "arch": "latent_feedback_proj_v1",
+      "role": "default",
+      "storage": "release",
+      "asset": "direct_feedback_proj_v1.safetensors"
+    },
+    {
       "path": "models/direct_latent_decoder_v1.safetensors",
-      "sha256": "0b27fbf98c2fee7ca4e090c70bf10c1682dac69c0d215ec8a458d8bf631e91d3",
+      "sha256": "ccc40681ace81d0eee98aaff4eb46399817ef7fa60dbf875a206fededd31531a",
       "bytes": 19055646,
       "arch": "direct_latent_decoder_v1",
-      "role": "default"
+      "role": "default",
+      "storage": "release",
+      "asset": "direct_latent_decoder_v1.safetensors"
     },
     {
       "path": "models/intact_jump_v1.safetensors",
       "sha256": "9804177a82acf9007f6e04e7da696bc2d2b932433eb610ff4bf0a439f7606261",
       "bytes": 819208,
       "arch": "intact_jump_v1",
-      "role": "default"
-    },
-    {
-      "path": "models/latent_feedback_proj_v1.safetensors",
-      "sha256": "bfaa1a4543ceac510e2e3f37c369145e172dcf61e9a41d47eb6ee074975e0b94",
-      "bytes": 5021677,
-      "arch": "latent_feedback_proj_v1",
-      "role": "default"
-    },
-    {
-      "path": "models/latent_resampler_v1.safetensors",
-      "sha256": "40dfe87326c4139629e19976c6f5ae4c081a204be178872cd78a3a6888b3a4fb",
-      "bytes": 3962896,
-      "arch": "latent_resampler_v1",
-      "role": "default"
+      "role": "default",
+      "storage": "local"
     },
     {
       "path": "models/nl_latent_bridge_v1.safetensors",
       "sha256": "f1005c4c0080e0ea1f21ed44f9ee0ef251e317a9f43e06ea95db4d4916a67271",
       "bytes": 2901760,
       "arch": "nl_latent_bridge_v1",
-      "role": "default"
-    },
-    {
-      "path": "models/qwen25_latent_lora_v1.safetensors",
-      "sha256": "7df3442e4f706dff159b90765be21eb4a964c4adabe479e28f2767c98436e943",
-      "bytes": 297395,
-      "arch": "qwen25_mid_lora_v1",
-      "role": "default"
-    },
-    {
-      "path": "models/qwen4_latent_adapter_v1.safetensors",
-      "sha256": "da4521d6402d569ac9986f29bd29bca081dfcb620933a03412a1fae6fe67cc30",
-      "bytes": 1733789,
-      "arch": "llm_latent_adapter_v1",
-      "role": "default"
+      "role": "default",
+      "storage": "local"
     },
     {
       "path": "models/typed_decoder_v2.safetensors",
       "sha256": "3eba601c1488f4f045f6cadec6bb7c232201f231ef6c2604666a27c90a1fdd8a",
       "bytes": 2691861,
       "arch": "typed_program_transformer_caft_v2",
-      "role": "default"
+      "role": "default",
+      "storage": "local"
     },
     {
       "path": "models/typed_decoder_v3.safetensors",
       "sha256": "505c84760b425e4710842d108019d9ec018ea535c9de612abb640f127848d46a",
       "bytes": 2698037,
       "arch": "typed_program_transformer_caft_v2",
-      "role": "default"
+      "role": "default",
+      "storage": "local"
     },
     {
       "path": "models/typed_spec_encoder_v1.safetensors",
       "sha256": "6b9907f806326b9b4403805df5e25ca05a6e4827bba59736d852efdda5597141",
       "bytes": 3222013,
       "arch": "typed_spec_encoder_caft_v2",
-      "role": "default"
+      "role": "default",
+      "storage": "local"
     }
   ]
 }

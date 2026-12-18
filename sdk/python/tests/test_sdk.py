@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
+import io
 import json
 import os
+import struct
 import tarfile
 import tempfile
 import unittest
@@ -20,7 +23,80 @@ from vectorcompiler import (
     encode_f16_b64,
     encode_slice_memory,
     ensure_manifold_binary,
+    ensure_model_asset,
 )
+
+
+def _write_synthetic_direct_decoder(path: Path, d_in: int = 64) -> None:
+    d, n_heads, d_ff, vocab, max_seq, max_enc, max_sigs = 32, 4, 64, 97, 12, 8, 8
+    lm_bias = [-20.0] * vocab
+    lm_bias[62] = 10.0  # local_get_0
+    lm_bias[2] = 5.0  # return
+    sig_bias = [-5.0] * max_sigs
+    sig_bias[0] = 5.0
+
+    tensors: list[tuple[str, list[int], list[float]]] = [
+        ("ln_in.weight", [d_in], [1.0] * d_in),
+        ("ln_in.bias", [d_in], [0.0] * d_in),
+        ("in_proj.weight", [d, d_in], [0.01] * (d * d_in)),
+        ("in_proj.bias", [d], [0.0] * d),
+        ("enc_pos_emb", [max_enc, d], [0.0] * (max_enc * d)),
+        ("kv_ln.weight", [d], [1.0] * d),
+        ("kv_ln.bias", [d], [0.0] * d),
+        ("sig_head.weight", [max_sigs, d], [0.0] * (max_sigs * d)),
+        ("sig_head.bias", [max_sigs], sig_bias),
+        ("tok_emb.weight", [vocab, d], [0.01] * (vocab * d)),
+        ("dec_pos_emb.weight", [max_seq + 1, d], [0.0] * ((max_seq + 1) * d)),
+        ("sig_emb.weight", [max_sigs, d], [0.0] * (max_sigs * d)),
+        ("blocks.0.ln1.weight", [d], [1.0] * d),
+        ("blocks.0.ln1.bias", [d], [0.0] * d),
+        ("blocks.0.self_qkv.weight", [3 * d, d], [0.01] * (3 * d * d)),
+        ("blocks.0.self_qkv.bias", [3 * d], [0.0] * (3 * d)),
+        ("blocks.0.self_out.weight", [d, d], [0.01] * (d * d)),
+        ("blocks.0.self_out.bias", [d], [0.0] * d),
+        ("blocks.0.ln_cross.weight", [d], [1.0] * d),
+        ("blocks.0.ln_cross.bias", [d], [0.0] * d),
+        ("blocks.0.cross_q.weight", [d, d], [0.01] * (d * d)),
+        ("blocks.0.cross_q.bias", [d], [0.0] * d),
+        ("blocks.0.cross_kv.weight", [2 * d, d], [0.01] * (2 * d * d)),
+        ("blocks.0.cross_kv.bias", [2 * d], [0.0] * (2 * d)),
+        ("blocks.0.cross_out.weight", [d, d], [0.01] * (d * d)),
+        ("blocks.0.cross_out.bias", [d], [0.0] * d),
+        ("blocks.0.ln2.weight", [d], [1.0] * d),
+        ("blocks.0.ln2.bias", [d], [0.0] * d),
+        ("blocks.0.fc1.weight", [d_ff, d], [0.01] * (d_ff * d)),
+        ("blocks.0.fc1.bias", [d_ff], [0.0] * d_ff),
+        ("blocks.0.fc2.weight", [d, d_ff], [0.01] * (d * d_ff)),
+        ("blocks.0.fc2.bias", [d], [0.0] * d),
+        ("ln_f.weight", [d], [1.0] * d),
+        ("ln_f.bias", [d], [0.0] * d),
+        ("lm_head.weight", [vocab, d], [0.0] * (vocab * d)),
+        ("lm_head.bias", [vocab], lm_bias),
+    ]
+    hdr: dict[str, object] = {
+        "__metadata__": {
+            "arch": "direct_latent_decoder_v1",
+            "d_in": str(d_in),
+            "d_model": str(d),
+            "n_layers": "1",
+            "n_heads": str(n_heads),
+            "d_ff": str(d_ff),
+            "vocab_size": str(vocab),
+            "max_seq_len": str(max_seq),
+            "max_enc_len": str(max_enc),
+            "max_sigs": str(max_sigs),
+        }
+    }
+    data = bytearray()
+    for name, shape, vals in tensors:
+        start = len(data)
+        data.extend(struct.pack(f"<{len(vals)}f", *vals))
+        end = len(data)
+        hdr[name] = {"dtype": "F32", "shape": shape, "data_offsets": [start, end]}
+    hdr_bytes = json.dumps(hdr).encode("utf-8")
+    while len(hdr_bytes) % 8 != 0:
+        hdr_bytes += b" "
+    path.write_bytes(struct.pack("<Q", len(hdr_bytes)) + hdr_bytes + bytes(data))
 
 
 class VectorCompilerSdkTest(unittest.TestCase):
@@ -441,71 +517,78 @@ class VectorCompilerSdkTest(unittest.TestCase):
             self.assertEqual(sup["firewall"]["probes_agreed"], 16)
 
     def test_latent_session_binary_and_f16_b64_transport(self) -> None:
-        repo_root = Path(__file__).resolve().parents[3]
-        fixture = json.loads(
-            (repo_root / "benchmarks" / "fixtures" / "latent_resampler_parity_v1.json").read_text(
-                encoding="utf-8"
-            )
-        )
-        hs0 = fixture["samples"][0]["hidden_states"]
-        b64, shape = encode_f16_b64(hs0)
-        self.assertEqual(shape, [len(hs0), len(hs0[0])])
+        with tempfile.TemporaryDirectory() as tmpd:
+            dec_path = Path(tmpd) / "synth_direct.safetensors"
+            _write_synthetic_direct_decoder(dec_path, d_in=64)
+            hs0 = [[0.5] * 64, [-0.25] * 64, [0.1] * 64]
+            b64, shape = encode_f16_b64(hs0)
+            self.assertEqual(shape, [len(hs0), len(hs0[0])])
 
-        with ManifoldClient() as client:
-            res_json = client.synth(
-                hidden_states=hs0,
-                param_types=["i32"],
-                result_type="i32",
-                effort="fast",
-            )
-            res_b64 = client.synth(
-                hidden_states_f16_b64=b64,
-                hidden_states_shape=shape,
-                param_types=["i32"],
-                result_type="i32",
-                effort="fast",
-            )
-            self.assertTrue(res_b64["ok"])
-            self.assertEqual(res_b64["ir_sha256"], res_json["ir_sha256"])
+            with ManifoldClient() as client:
+                res_json = client.synth(
+                    hidden_states=hs0,
+                    adapter_weights=str(dec_path),
+                    param_types=["i32"],
+                    result_type="i32",
+                    effort="fast",
+                )
+                res_b64 = client.synth(
+                    hidden_states_f16_b64=b64,
+                    hidden_states_shape=shape,
+                    adapter_weights=str(dec_path),
+                    param_types=["i32"],
+                    result_type="i32",
+                    effort="fast",
+                )
+                self.assertTrue(res_b64["ok"])
+                self.assertEqual(res_b64["link_strategy"], "direct_latent_zero_shot")
+                self.assertEqual(res_b64["ir_sha256"], res_json["ir_sha256"])
 
-        with LatentSession() as ls:
-            pong = ls.ping()
-            self.assertTrue(pong["ok"])
-            self.assertEqual(pong["protocol"], "latent_bin_v1")
+            with LatentSession() as ls:
+                pong = ls.ping()
+                self.assertTrue(pong["ok"])
+                self.assertEqual(pong["protocol"], "latent_bin_v1")
 
-            zs = ls.synth(
-                hs0,
-                dtype="f16",
-                param_types=["i32"],
-                result_type="i32",
-                effort="fast",
-            )
-            self.assertTrue(zs["ok"])
-            self.assertEqual(zs["result"]["ir_sha256"], res_json["ir_sha256"])
-            self.assertEqual(len(zs["z_prior"]), 256)
-            self.assertIsNone(zs["z_spec"])
-            self.assertIsNone(zs["z_obs"])
+                zs = ls.synth(
+                    hs0,
+                    dtype="f16",
+                    adapter_weights=dec_path,
+                    param_types=["i32"],
+                    result_type="i32",
+                    effort="fast",
+                )
+                self.assertTrue(zs["ok"])
+                self.assertEqual(zs["result"]["ir_sha256"], res_json["ir_sha256"])
+                self.assertIsNone(zs["z_prior"])
+                self.assertIsNone(zs["z_spec"])
+                self.assertIsNone(zs["z_obs"])
 
-            fb = ls.synth(
-                hs0,
-                dtype="f16",
-                typed_cases=[
-                    {"args": [{"type": "i32", "value": 0}], "expect": {"type": "i32", "value": 3}},
-                    {"args": [{"type": "i32", "value": 5}], "expect": {"type": "i32", "value": 8}},
-                    {
-                        "args": [{"type": "i32", "value": -4}],
-                        "expect": {"type": "i32", "value": -1},
-                    },
-                ],
-                param_types=["i32"],
-                result_type="i32",
-                effort="balanced",
-            )
-            self.assertTrue(fb["ok"])
-            self.assertTrue(fb["result"]["solved_cases"])
-            self.assertEqual(len(fb["z_prior"]), 256)
-            self.assertEqual(len(fb["z_spec"]), 256)
-            self.assertEqual(len(fb["z_obs"]), 256)
+                fb = ls.synth(
+                    hs0,
+                    dtype="f16",
+                    adapter_weights=dec_path,
+                    typed_cases=[
+                        {
+                            "args": [{"type": "i32", "value": 0}],
+                            "expect": {"type": "i32", "value": 3},
+                        },
+                        {
+                            "args": [{"type": "i32", "value": 5}],
+                            "expect": {"type": "i32", "value": 8},
+                        },
+                        {
+                            "args": [{"type": "i32", "value": -4}],
+                            "expect": {"type": "i32", "value": -1},
+                        },
+                    ],
+                    param_types=["i32"],
+                    result_type="i32",
+                    effort="balanced",
+                )
+                self.assertTrue(fb["ok"])
+                self.assertTrue(fb["result"]["solved_cases"])
+                self.assertEqual(len(fb["z_spec"]), 256)
+                self.assertEqual(len(fb["z_obs"]), 256)
 
     def test_encode_slice_memory_and_emit_wit(self) -> None:
         mem_u8, args_u8 = encode_slice_memory([10, 255, 42], "u8", ptr=4)
@@ -547,6 +630,105 @@ class VectorCompilerSdkTest(unittest.TestCase):
             self.assertTrue(wit_res["ok"])
             self.assertIn("package vectorcompiler:sdktest@0.4.0;", wit_res["wit"])
             self.assertIn("list<u8>", wit_res["wit"])
+
+    def test_ensure_model_asset_and_emit_component(self) -> None:
+        payload = b"synthetic-safetensors-payload"
+        sha = hashlib.sha256(payload).hexdigest()
+        with tempfile.TemporaryDirectory() as tmpd:
+            tmp = Path(tmpd)
+            mpath = tmp / "manifest.json"
+            mpath.write_text(
+                json.dumps(
+                    {
+                        "schema_version": 2,
+                        "release_repo": "Alphabetsoup16/VectorComplier",
+                        "release_tag": "models-v5.0.0",
+                        "models": [
+                            {
+                                "path": "models/release_test.safetensors",
+                                "sha256": sha,
+                                "bytes": len(payload),
+                                "arch": "direct_latent_decoder_v1",
+                                "role": "default",
+                                "storage": "release",
+                                "asset": "release_test.safetensors",
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            cache = tmp / "cache"
+
+            class _Resp(io.BytesIO):
+                def __enter__(self) -> _Resp:
+                    return self
+
+                def __exit__(self, *args: object) -> None:
+                    self.close()
+
+            with mock.patch("urllib.request.urlopen", return_value=_Resp(payload)):
+                out = ensure_model_asset(
+                    "release_test.safetensors",
+                    download=True,
+                    cache_dir=cache,
+                    manifest_path=mpath,
+                )
+            self.assertTrue(out.is_file())
+            self.assertEqual(out.read_bytes(), payload)
+
+            # Corrupted download must fail closed on SHA-256 verification.
+            with (
+                mock.patch(
+                    "urllib.request.urlopen", return_value=_Resp(b"tampered-" + payload[9:])
+                ),
+                self.assertRaises(ManifoldError),
+            ):
+                ensure_model_asset(
+                    "release_test.safetensors",
+                    download=True,
+                    cache_dir=tmp / "cache2",
+                    manifest_path=mpath,
+                )
+
+            with ManifoldClient() as mc:
+                scalar_mod = mc.decode_compact_tokens(
+                    ["local_get_0", "local_get_1", "i32_add", "return"],
+                    mode="typed_wasm",
+                    param_types=["i32", "i32"],
+                    result_type="i32",
+                )
+                comp_scalar = mc.emit_component(
+                    ir=scalar_mod,
+                    package="vectorcompiler:sdktest@0.5.0",
+                    interface="math",
+                )
+                self.assertTrue(comp_scalar["ok"])
+                self.assertFalse(comp_scalar["cabi_realloc"])
+                raw_scalar = base64.b64decode(comp_scalar["component_b64"])
+                self.assertEqual(raw_scalar[:8], b"\x00asm\x0d\x00\x01\x00")
+                self.assertEqual(hashlib.sha256(raw_scalar).hexdigest(), comp_scalar["sha256"])
+
+                slice_mod = mc.decode_compact_tokens(
+                    ["local_get_0", "i32_load8_u_0", "local_get_1", "i32_add", "return"],
+                    mode="typed_wasm",
+                    param_types=["i32", "i32"],
+                    result_type="i32",
+                    allow_memory=True,
+                )
+                comp_out = tmp / "slice.component.wasm"
+                comp_list = mc.emit_component(
+                    ir=slice_mod,
+                    package="vectorcompiler:sdktest@0.5.0",
+                    interface="codec",
+                    slice_params=[{"index": 0, "wit_type": "list<u8>"}],
+                    output_component=str(comp_out),
+                )
+                self.assertTrue(comp_list["ok"])
+                self.assertTrue(comp_list["cabi_realloc"])
+                raw_list = base64.b64decode(comp_list["component_b64"])
+                self.assertEqual(raw_list[:8], b"\x00asm\x0d\x00\x01\x00")
+                self.assertEqual(comp_out.read_bytes(), raw_list)
 
 
 if __name__ == "__main__":

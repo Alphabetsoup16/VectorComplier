@@ -1,4 +1,4 @@
-# Roadmap to `v4.0.0`
+# Roadmap (`v5.0.0`)
 
 VectorCompiler's mission is **true in-latent compilation**: letting models hypothesize, execute, debug, and link verified WebAssembly binaries inside continuous residual space with **0 code tokens emitted** unless a human explicitly requests decompilation.
 
@@ -7,6 +7,7 @@ flowchart LR
   P1["Phase 1: v2.4.0 (Done)<br/>Binary Latent Transport"] --> P2["Phase 2: v2.5.0 (Done)<br/>Multi-Turn In-Latent Loop"]
   P2 --> P3["Phase 3: v3.0.0 (Done)<br/>Multi-Function IR & Unified Stack"]
   P3 --> P4["Phase 4: v4.0.0 (Done)<br/>Direct Cross-Attn + Slices + WIT"]
+  P4 --> P5["Phase 5: v5.0.0 (Done)<br/>Turn-2 Feedback + Component Binaries + Release Assets"]
 ```
 
 ---
@@ -56,4 +57,18 @@ flowchart LR
 2. **Byte/`i64` Slices, Memory Readback & Component Model WIT (`TYPED_VOCAB_SIZE = 97`):**
    - Added `i32_load8_u_0`, `i32_store8_0`, `i64_load_0`, `i64_store_0`, fail-closed `expect_memory_hex` / `read_memory_len` readback, `encode_slice_memory`, Component Model `record`/`list<T>`/`string` WIT parsing + `manifold_link action=emit_wit`, achieving **`16 / 16` (`100.0%`)** on [`SliceBench_v1`](../benchmarks/slice_bench_v1/suite.json).
 3. **Documentation & Visual Overhaul:**
-   - Redesigned `docs/assets/*.svg` (`hero-banner`, `architecture-pipeline`, `benchmark-results`, `latent-vs-text`), rewrote `README.md`, and shipped `v4.0.0` (`10` active hybrid-F16 checkpoints, `42.40 MB` total).
+   - Redesigned `docs/assets/*.svg` (`hero-banner`, `architecture-pipeline`, `benchmark-results`, `latent-vs-text`), rewrote `README.md`, and shipped `v4.0.0`.
+
+---
+
+## Phase 5 (`v5.0.0`) — Turn-2 Direct Feedback, Wasm Components & Lean Release Assets ✅
+
+**Goal:** Calibrate `DirectLatentWasmDecoder v2` across compositional/slice tasks with pure-Rust Turn-2 cross-attention feedback, emit validated Component Model binaries (`cabi_realloc`), and slim git checkouts by hosting large checkpoints on GitHub Releases.
+
+1. **`DirectLatentWasmDecoder v2` & Pure-Rust `1.5B` Turn-2 Feedback ([`direct_v2_and_feedback_v500_results.json`](../benchmarks/results/direct_v2_and_feedback_v500_results.json)):**
+   - Calibrated decoding temperature (`0.7 -> 0.35`) and promoted `DirectLatentWasmDecoder v2` to **`33 / 40` (`82.5%` thorough)** / **`30 / 40` (`75.0%` fast)** zero-shot on `PromptLatentBench_v1`, **`14 / 20` (`70.0%`)** `OrderSensitivity` in *both* modes, `4 / 16` zero-shot `SliceBench_v1`, and `1 / 20` zero-shot `CompositionalBench_v1` (`100%` valid Wasm, `0` code tokens).
+   - Trained `direct_feedback_proj_v1` (`LatentFeedbackProjector`, `d_out=1536, num_tokens=4`, `< 1e-3` parity in `crates/vc-bridge/tests/direct_feedback_proj.rs`) on `1,500` mined Turn-1 rollouts and wired `MANIFOLD_DIRECT_FEEDBACK` (`direct_latent_feedback`) into `op_synth_typed`: **Turn-2 Pure-Neural** reaches `31 / 40` (`0` search, `0` code tokens) and **Pure-Rust Closed-Loop Turn-2** reaches **`37 / 40` (`92.5%`)** at `+2` probes and **`39 / 40` (`97.5%`)** at `+4` probes.
+2. **True WebAssembly Component Model Binaries (`crates/vc-lower-wasm/src/component.rs`):**
+   - Implemented `lower_module_with_cabi_realloc` (`WasmPolicy`-compliant linear-memory bump cursor at `4092`) + `lower_component` (`ComponentBuilder`, `CanonicalOption::{Memory, Realloc, UTF8}`, fail-closed `wasmparser` `COMPONENT_MODEL` validation) exposed via `manifold_link action=emit_component` & `ManifoldClient.emit_component`.
+3. **Lean Git Checkouts & SHA-256 Auto-Fetch (`schema_version: 2`, GitHub Release `models-v5.0.0`):**
+   - Retired `4` superseded checkpoints (`qwen4_latent_adapter_v1`, `qwen25_latent_lora_v1`, `latent_resampler_v1`, `latent_feedback_proj_v1`), moved `direct_latent_decoder_v1` + `direct_feedback_proj_v1` to GitHub Release `models-v5.0.0` (`MANIFOLD_AUTO_DOWNLOAD=1`, `ensure_model_asset`, `./scripts/dev.py fetch-models`), shrank `models/` to `~12 MB` (`5` core files), and converted all transport tests to offline synthetic Safetensors fixtures.

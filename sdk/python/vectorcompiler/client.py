@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, cast
 
 DEFAULT_RELEASE_BASE_URL = "https://github.com/Alphabetsoup16/VectorComplier/releases"
-SDK_VERSION = "4.0.0"
+SDK_VERSION = "5.0.0"
 
 
 class ManifoldError(RuntimeError):
@@ -118,6 +118,97 @@ def ensure_manifold_binary(
     if not cached_bin.is_file():
         raise ManifoldError(f"downloaded archive {stage}.tar.gz did not contain `manifold` binary")
     return cached_bin
+
+
+def ensure_model_asset(
+    name: str,
+    *,
+    download: bool = False,
+    cache_dir: str | Path | None = None,
+    manifest_path: str | Path | None = None,
+    base_url: str | None = None,
+) -> Path:
+    """Resolve and SHA-256-verify a model checkpoint locally or from GitHub Release assets."""
+    repo_root = Path(__file__).resolve().parents[3]
+    mpath = (
+        Path(manifest_path)
+        if manifest_path is not None
+        else (repo_root / "models" / "manifest.json")
+    )
+    manifest = json.loads(mpath.read_text(encoding="utf-8"))
+
+    entry: dict[str, Any] | None = None
+    for item in manifest.get("models", []):
+        p = str(item.get("path", ""))
+        if name in (p, Path(p).name, item.get("asset")):
+            entry = item
+            break
+    if entry is None:
+        raise ManifoldError(f"model `{name}` not found in {mpath}")
+
+    expected_sha = str(entry["sha256"]).lower()
+    expected_bytes = int(entry["bytes"])
+    fname = Path(str(entry["path"])).name
+
+    def _verify_file(p: Path) -> Path:
+        raw = p.read_bytes()
+        if len(raw) != expected_bytes:
+            raise ManifoldError(
+                f"byte length mismatch for {p}: expected {expected_bytes}, got {len(raw)}"
+            )
+        actual_sha = hashlib.sha256(raw).hexdigest().lower()
+        if actual_sha != expected_sha:
+            raise ManifoldError(
+                f"SHA-256 mismatch for {p}: expected {expected_sha}, got {actual_sha}"
+            )
+        return p
+
+    local_repo_file = repo_root / str(entry["path"])
+    if local_repo_file.is_file():
+        return _verify_file(local_repo_file)
+
+    cdir = (
+        Path(cache_dir)
+        if cache_dir is not None
+        else Path.home() / ".cache" / "vectorcompiler" / "models"
+    )
+    cached_file = cdir / fname
+    if cached_file.is_file():
+        return _verify_file(cached_file)
+
+    if not download and os.environ.get("MANIFOLD_AUTO_DOWNLOAD") != "1":
+        raise ManifoldError(
+            f"model `{fname}` not cached; pass download=True or set MANIFOLD_AUTO_DOWNLOAD=1"
+        )
+
+    asset_name = str(entry.get("asset") or fname)
+    release_repo = str(manifest.get("release_repo") or "Alphabetsoup16/VectorComplier")
+    release_tag = str(manifest.get("release_tag") or f"models-v{SDK_VERSION}")
+    dl_base = (
+        base_url.rstrip("/")
+        if base_url is not None
+        else os.environ.get(
+            "MANIFOLD_MODEL_BASE_URL",
+            f"https://github.com/{release_repo}/releases/download/{release_tag}",
+        ).rstrip("/")
+    )
+    dl_url = f"{dl_base}/{asset_name}"
+    with urllib.request.urlopen(dl_url, timeout=180) as resp:
+        data = resp.read()
+    if len(data) != expected_bytes:
+        raise ManifoldError(
+            f"downloaded `{asset_name}` byte length mismatch: expected {expected_bytes}, got {len(data)}"
+        )
+    actual_sha = hashlib.sha256(data).hexdigest().lower()
+    if actual_sha != expected_sha:
+        raise ManifoldError(
+            f"downloaded `{asset_name}` SHA-256 mismatch: expected {expected_sha}, got {actual_sha}"
+        )
+    cdir.mkdir(parents=True, exist_ok=True)
+    tmp_path = cdir / f".{fname}.tmp.{os.getpid()}"
+    tmp_path.write_bytes(data)
+    tmp_path.replace(cached_file)
+    return cached_file
 
 
 def find_manifold_binary(explicit: str | Path | None = None) -> list[str]:
@@ -555,17 +646,19 @@ class ManifoldClient:
             payload["complementary"] = True
         return self.call_tool("manifold_link", payload)
 
-    def emit_wit(
+    def _link_emit(
         self,
+        action: str,
         *,
         ir: dict[str, Any] | None = None,
         ir_path: str | None = None,
-        package: str = "vectorcompiler:kernel@0.4.0",
+        package: str = "vectorcompiler:kernel@0.5.0",
         interface: str = "exports",
         slice_params: list[dict[str, Any]] | None = None,
+        output_component: str | None = None,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
-            "action": "emit_wit",
+            "action": action,
             "package": package,
             "interface": interface,
         }
@@ -575,7 +668,47 @@ class ManifoldClient:
             payload["ir_path"] = ir_path
         if slice_params is not None:
             payload["slice_params"] = slice_params
+        if output_component is not None:
+            payload["output_component"] = output_component
         return self.call_tool("manifold_link", payload)
+
+    def emit_wit(
+        self,
+        *,
+        ir: dict[str, Any] | None = None,
+        ir_path: str | None = None,
+        package: str = "vectorcompiler:kernel@0.5.0",
+        interface: str = "exports",
+        slice_params: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        return self._link_emit(
+            "emit_wit",
+            ir=ir,
+            ir_path=ir_path,
+            package=package,
+            interface=interface,
+            slice_params=slice_params,
+        )
+
+    def emit_component(
+        self,
+        *,
+        ir: dict[str, Any] | None = None,
+        ir_path: str | None = None,
+        package: str = "vectorcompiler:kernel@0.5.0",
+        interface: str = "exports",
+        slice_params: list[dict[str, Any]] | None = None,
+        output_component: str | None = None,
+    ) -> dict[str, Any]:
+        return self._link_emit(
+            "emit_component",
+            ir=ir,
+            ir_path=ir_path,
+            package=package,
+            interface=interface,
+            slice_params=slice_params,
+            output_component=output_component,
+        )
 
     def compose_dag(
         self,

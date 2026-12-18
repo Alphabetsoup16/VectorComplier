@@ -2,6 +2,22 @@
 
 All notable changes to VectorCompiler (`manifold` + `vectorc` + `vectorcompiler` Python SDK) are documented in this file.
 
+## [5.0.0] - 2026-12-18
+
+### Added & Verified
+- **DirectLatentWasmDecoder v2 + Calibrated Sampling (`temp = 0.35`, `mlx/train_direct_v2_and_feedback.py`):**
+  - Calibrated default sampling temperature (`0.7 -> 0.35`) in `crates/vc-bridge/src/direct_decoder.rs` (`decode_candidates_with_temp`, `decode_candidates`) and trained `DirectLatentWasmDecoder v2` across leak-free `typed_corpus_v5`, order-contrastive pairs, compositional `call_local`/`call_import` rows, and lifted `#![no_std]` Rust `wasm32` slice kernels.
+  - **Benchmarks ([`direct_v2_and_feedback_v500_results.json`](benchmarks/results/direct_v2_and_feedback_v500_results.json)):** **`33 / 40` (`82.5%`, `195.41 ms` median)** `thorough` and **`30 / 40` (`75.0%`, `53.86 ms` median)** `fast` zero-shot on `PromptLatentBench_v1` (`100%` valid Wasm, `10 / 10` disambiguation, `0` code tokens), **`14 / 20` (`70.0%`)** `OrderSensitivity` in *both* `fast` and `thorough` modes, `4 / 16` zero-shot on `SliceBench_v1`, and `1 / 20` zero-shot on `CompositionalBench_v1`.
+- **Pure-Rust 1.5B Turn-2 Cross-Attention Feedback (`direct_feedback_proj_v1`, `crates/vc-manifold/src/ops/synth/typed.rs`):**
+  - Added pure-Rust `direct_feedback_proj_v1.safetensors` (`LatentFeedbackProjector`, `z_dim=256, d_hid=512, d_out=1536, num_tokens=4`, `< 1e-3` MLX/Rust parity in `crates/vc-bridge/tests/direct_feedback_proj.rs`) + Turn-2 soft-token cross-attention feedback (`MANIFOLD_DIRECT_FEEDBACK` -> `direct_latent_feedback`) directly in `op_synth_typed`.
+  - Mined `1,500` leak-free Turn-1 rollouts (`518` selected: `318` failures + `200` pass anchors): paired with `DirectLatentWasmDecoder v2`, pure-neural Turn-2 improves `30/40 -> 31/40` (`77.5%`, `0` search, `0` code tokens) and **Pure-Rust Closed-Loop Turn-2 reaches `37 / 40` (`92.5%`) with +2 probes and `39 / 40` (`97.5%`) with +4 probes**.
+- **True WebAssembly Component Model Binaries (`crates/vc-lower-wasm/src/component.rs`, `manifold_link action=emit_component`):**
+  - Implemented `lower_module_with_cabi_realloc` (monotonic bump allocator using linear memory cursor at `4092` initialized `>= 4096`, preserving `WasmPolicy` global-free sandboxing) and `lower_component` (`wasm_encoder::ComponentBuilder` + `CanonicalOption::{Memory, Realloc, UTF8}` + fail-closed `wasmparser` `COMPONENT_MODEL` validation).
+  - Exposed `manifold_link action="emit_component"` (`output_component`) across CLI, MCP (`crates/vc-manifold`), and Python SDK (`ManifoldClient.emit_component`), verified on scalar, `list<u8>`, `list<s64>`, and `string` interfaces in `crates/vc-manifold/tests/slice_and_wit.rs` and `sdk/python/tests/test_sdk.py`.
+- **Auto-Fetched GitHub Release Model Assets & Lean Git Checkout (`schema_version: 2`):**
+  - Upgraded `models/manifest.json` (`schema_version: 2`) to distinguish core `local` checkpoints (`5` files, `~12 MB` total in git: `typed_decoder_v2`, `typed_decoder_v3`, `typed_spec_encoder_v1`, `nl_latent_bridge_v1`, `intact_jump_v1`) from release-hosted `direct_latent_decoder_v1` & `direct_feedback_proj_v1` assets on GitHub Release `models-v5.0.0`, fetched on demand with SHA-256 verification via `MANIFOLD_AUTO_DOWNLOAD=1`, `ensure_model_asset(...)`, and `./scripts/dev.py fetch-models`.
+  - Retired the 4 superseded checkpoints (`qwen4_latent_adapter_v1`, `qwen25_latent_lora_v1`, `latent_resampler_v1`, `latent_feedback_proj_v1`) + their fixtures/parity tests, and converted all Rust/Python transport tests to synthetic offline fixtures (`0` dependency on external checkpoints in offline CI).
+
 ## [4.0.0] - 2026-12-18
 
 ### Added & Changed

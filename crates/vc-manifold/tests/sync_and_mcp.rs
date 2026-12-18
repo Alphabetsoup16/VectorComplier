@@ -1876,27 +1876,139 @@ fn manifold_superopt_runs_probe_firewall_single_and_multi_export() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
+#[allow(clippy::expect_used)]
+fn write_synthetic_direct_decoder(path: &std::path::Path, d_in: usize) {
+    use vc_bridge::{typed_token_id_by_name, DIRECT_DECODER_ARCH, TYPED_VOCAB_SIZE};
+    let d = 32usize;
+    let n_heads = 4usize;
+    let d_ff = 64usize;
+    let vocab = TYPED_VOCAB_SIZE;
+    let max_seq = 12usize;
+    let max_enc = 8usize;
+    let max_sigs = 8usize;
+
+    let mut lm_bias = vec![-20.0f32; vocab];
+    lm_bias[typed_token_id_by_name("local_get_0").expect("local_get_0")] = 10.0;
+    lm_bias[typed_token_id_by_name("return").expect("return")] = 5.0;
+    let mut sig_bias = vec![-5.0f32; max_sigs];
+    sig_bias[0] = 5.0;
+
+    let tensors: Vec<(&str, Vec<usize>, Vec<f32>)> = vec![
+        ("ln_in.weight", vec![d_in], vec![1.0; d_in]),
+        ("ln_in.bias", vec![d_in], vec![0.0; d_in]),
+        ("in_proj.weight", vec![d, d_in], vec![0.01; d * d_in]),
+        ("in_proj.bias", vec![d], vec![0.0; d]),
+        ("enc_pos_emb", vec![max_enc, d], vec![0.0; max_enc * d]),
+        ("kv_ln.weight", vec![d], vec![1.0; d]),
+        ("kv_ln.bias", vec![d], vec![0.0; d]),
+        (
+            "sig_head.weight",
+            vec![max_sigs, d],
+            vec![0.0; max_sigs * d],
+        ),
+        ("sig_head.bias", vec![max_sigs], sig_bias),
+        ("tok_emb.weight", vec![vocab, d], vec![0.01; vocab * d]),
+        (
+            "dec_pos_emb.weight",
+            vec![max_seq + 1, d],
+            vec![0.0; (max_seq + 1) * d],
+        ),
+        ("sig_emb.weight", vec![max_sigs, d], vec![0.0; max_sigs * d]),
+        ("blocks.0.ln1.weight", vec![d], vec![1.0; d]),
+        ("blocks.0.ln1.bias", vec![d], vec![0.0; d]),
+        (
+            "blocks.0.self_qkv.weight",
+            vec![3 * d, d],
+            vec![0.01; 3 * d * d],
+        ),
+        ("blocks.0.self_qkv.bias", vec![3 * d], vec![0.0; 3 * d]),
+        ("blocks.0.self_out.weight", vec![d, d], vec![0.01; d * d]),
+        ("blocks.0.self_out.bias", vec![d], vec![0.0; d]),
+        ("blocks.0.ln_cross.weight", vec![d], vec![1.0; d]),
+        ("blocks.0.ln_cross.bias", vec![d], vec![0.0; d]),
+        ("blocks.0.cross_q.weight", vec![d, d], vec![0.01; d * d]),
+        ("blocks.0.cross_q.bias", vec![d], vec![0.0; d]),
+        (
+            "blocks.0.cross_kv.weight",
+            vec![2 * d, d],
+            vec![0.01; 2 * d * d],
+        ),
+        ("blocks.0.cross_kv.bias", vec![2 * d], vec![0.0; 2 * d]),
+        ("blocks.0.cross_out.weight", vec![d, d], vec![0.01; d * d]),
+        ("blocks.0.cross_out.bias", vec![d], vec![0.0; d]),
+        ("blocks.0.ln2.weight", vec![d], vec![1.0; d]),
+        ("blocks.0.ln2.bias", vec![d], vec![0.0; d]),
+        ("blocks.0.fc1.weight", vec![d_ff, d], vec![0.01; d_ff * d]),
+        ("blocks.0.fc1.bias", vec![d_ff], vec![0.0; d_ff]),
+        ("blocks.0.fc2.weight", vec![d, d_ff], vec![0.01; d * d_ff]),
+        ("blocks.0.fc2.bias", vec![d], vec![0.0; d]),
+        ("ln_f.weight", vec![d], vec![1.0; d]),
+        ("ln_f.bias", vec![d], vec![0.0; d]),
+        ("lm_head.weight", vec![vocab, d], vec![0.0; vocab * d]),
+        ("lm_head.bias", vec![vocab], lm_bias),
+    ];
+
+    let mut hdr = serde_json::Map::new();
+    let mut meta = serde_json::Map::new();
+    for (k, v) in [
+        ("arch", DIRECT_DECODER_ARCH.to_string()),
+        ("d_in", d_in.to_string()),
+        ("d_model", d.to_string()),
+        ("n_layers", "1".into()),
+        ("n_heads", n_heads.to_string()),
+        ("d_ff", d_ff.to_string()),
+        ("vocab_size", vocab.to_string()),
+        ("max_seq_len", max_seq.to_string()),
+        ("max_enc_len", max_enc.to_string()),
+        ("max_sigs", max_sigs.to_string()),
+    ] {
+        meta.insert(k.into(), Value::String(v));
+    }
+    hdr.insert("__metadata__".into(), Value::Object(meta));
+    let mut data = Vec::new();
+    for (name, shape, vals) in tensors {
+        let start = data.len();
+        for f in vals {
+            data.extend_from_slice(&f.to_le_bytes());
+        }
+        let end = data.len();
+        hdr.insert(
+            name.into(),
+            json!({
+                "dtype": "F32",
+                "shape": shape,
+                "data_offsets": [start, end],
+            }),
+        );
+    }
+    let mut hdr_bytes = serde_json::to_vec(&Value::Object(hdr)).expect("serialize header");
+    while !hdr_bytes.len().is_multiple_of(8) {
+        hdr_bytes.push(b' ');
+    }
+    let mut out = (hdr_bytes.len() as u64).to_le_bytes().to_vec();
+    out.extend_from_slice(&hdr_bytes);
+    out.extend_from_slice(&data);
+    std::fs::write(path, out).expect("write synthetic direct decoder");
+}
+
 #[test]
 fn manifold_synth_hidden_states_feedback_and_typed_link_builtin() {
     let eng = vc_manifold::ManifoldEngine::new(vc_manifold::ManifoldConfig::default());
-    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .and_then(|p| p.parent())
-        .expect("locate repo root")
-        .to_path_buf();
-    let fixture: Value = serde_json::from_str(
-        &std::fs::read_to_string(root.join("benchmarks/fixtures/latent_resampler_parity_v1.json"))
-            .expect("read resampler parity fixture"),
-    )
-    .expect("parse resampler parity fixture");
-    let hs0 = fixture["samples"][0]["hidden_states"].clone();
+    let dec_path = std::env::temp_dir().join(format!(
+        "vc_sync_test_direct_dec_{}.safetensors",
+        std::process::id()
+    ));
+    write_synthetic_direct_decoder(&dec_path, 64);
+    let dec_str = dec_path.to_string_lossy().to_string();
+    let hs0: Value = json!([vec![0.5f32; 64], vec![-0.25f32; 64], vec![0.1f32; 64],]);
 
-    // 1. Multi-token `hidden_states` zero-shot synthesis via auto-discovered LatentResampler
+    // 1. Multi-token `hidden_states` zero-shot synthesis via DirectLatentWasmDecoder
     let zs = eng
         .execute(
             "manifold_synth",
             json!({
                 "hidden_states": hs0.clone(),
+                "adapter_weights": dec_str,
                 "param_types": ["i32"],
                 "result_type": "i32",
                 "effort": "fast"
@@ -1904,7 +2016,7 @@ fn manifold_synth_hidden_states_feedback_and_typed_link_builtin() {
         )
         .expect("hidden_states zero-shot synth");
     assert_eq!(zs.structured["ok"], true);
-    assert_eq!(zs.structured["link_strategy"], "latent_resampler");
+    assert_eq!(zs.structured["link_strategy"], "direct_latent_zero_shot");
     assert!(zs.structured["wasm_bytes"].as_u64().unwrap_or(0) > 0);
     let zs_run = eng
         .execute(
@@ -1914,7 +2026,7 @@ fn manifold_synth_hidden_states_feedback_and_typed_link_builtin() {
                 "typed_args": [{"type": "i32", "value": 10}]
             }),
         )
-        .expect("run zero-shot resampler module");
+        .expect("run zero-shot direct decoder module");
     assert_eq!(zs_run.structured["ok"], true);
 
     // 2. Closed-loop latent feedback (`hidden_states` + `typed_cases` on a shifted target)
@@ -1923,6 +2035,7 @@ fn manifold_synth_hidden_states_feedback_and_typed_link_builtin() {
             "manifold_synth",
             json!({
                 "hidden_states": hs0,
+                "adapter_weights": dec_str,
                 "typed_cases": [
                     {"args": [{"type": "i32", "value": 0}], "expect": {"type": "i32", "value": 3}},
                     {"args": [{"type": "i32", "value": 5}], "expect": {"type": "i32", "value": 8}},
@@ -1946,6 +2059,7 @@ fn manifold_synth_hidden_states_feedback_and_typed_link_builtin() {
         )
         .expect("run closed-loop feedback module");
     assert_eq!(fb_run.structured["result_scalar"]["value"], 103);
+    let _ = std::fs::remove_file(&dec_path);
 
     // 3. Typed `link_builtin: true` (`std.math::gcd`)
     let linked = eng
@@ -1999,24 +2113,21 @@ fn f16_b64_and_binary_latent_server_match_json_and_return_feedback_tensors() {
     use std::io::Cursor;
 
     let eng = ManifoldEngine::new(ManifoldConfig::default());
-    let fixture: Value = serde_json::from_str(
-        &std::fs::read_to_string(
-            repo_root().join("benchmarks/fixtures/latent_resampler_parity_v1.json"),
-        )
-        .expect("read resampler parity fixture"),
-    )
-    .expect("parse resampler parity fixture");
-    let hs0_arr = fixture["samples"][0]["hidden_states"]
-        .as_array()
-        .expect("samples[0].hidden_states");
-    let t_dim = hs0_arr.len();
-    let d_dim = hs0_arr[0].as_array().expect("row0").len();
+    let dec_path = std::env::temp_dir().join(format!(
+        "vc_bin_test_direct_dec_{}.safetensors",
+        std::process::id()
+    ));
+    write_synthetic_direct_decoder(&dec_path, 64);
+    let dec_str = dec_path.to_string_lossy().to_string();
+    let hs0_rows = vec![vec![0.5f32; 64], vec![-0.25f32; 64], vec![0.1f32; 64]];
+    let hs0_json = json!(hs0_rows);
+    let t_dim = hs0_rows.len();
+    let d_dim = hs0_rows[0].len();
 
     let mut raw_f16 = Vec::with_capacity(t_dim * d_dim * 2);
     let mut raw_f32 = Vec::with_capacity(t_dim * d_dim * 4);
-    for row in hs0_arr {
-        for cell in row.as_array().expect("row cells") {
-            let f = cell.as_f64().expect("float") as f32;
+    for row in &hs0_rows {
+        for &f in row {
             raw_f16.extend_from_slice(&f32_to_f16_le(f));
             raw_f32.extend_from_slice(&f.to_le_bytes());
         }
@@ -2028,7 +2139,8 @@ fn f16_b64_and_binary_latent_server_match_json_and_return_feedback_tensors() {
         .execute(
             "manifold_synth",
             json!({
-                "hidden_states": fixture["samples"][0]["hidden_states"].clone(),
+                "hidden_states": hs0_json.clone(),
+                "adapter_weights": dec_str,
                 "param_types": ["i32"],
                 "result_type": "i32",
                 "effort": "fast"
@@ -2041,6 +2153,7 @@ fn f16_b64_and_binary_latent_server_match_json_and_return_feedback_tensors() {
             json!({
                 "hidden_states_f16_b64": b64,
                 "hidden_states_shape": [t_dim, d_dim],
+                "adapter_weights": dec_str,
                 "param_types": ["i32"],
                 "result_type": "i32",
                 "effort": "fast"
@@ -2076,7 +2189,7 @@ fn f16_b64_and_binary_latent_server_match_json_and_return_feedback_tensors() {
         .execute(
             "manifold_synth",
             json!({
-                "hidden_states": fixture["samples"][0]["hidden_states"].clone(),
+                "hidden_states": hs0_json,
                 "hidden_states_f16_b64": b64,
                 "hidden_states_shape": [t_dim, d_dim],
             }),
@@ -2098,7 +2211,7 @@ fn f16_b64_and_binary_latent_server_match_json_and_return_feedback_tensors() {
             "op": "synth",
             "shape": [t_dim, d_dim],
             "dtype": "f32",
-            "args": {"param_types": ["i32"], "result_type": "i32", "effort": "fast"}
+            "args": {"adapter_weights": dec_str, "param_types": ["i32"], "result_type": "i32", "effort": "fast"}
         }),
         &raw_f32,
     );
@@ -2109,6 +2222,7 @@ fn f16_b64_and_binary_latent_server_match_json_and_return_feedback_tensors() {
             "shape": [t_dim, d_dim],
             "dtype": "f16",
             "args": {
+                "adapter_weights": dec_str,
                 "typed_cases": [
                     {"args": [{"type": "i32", "value": 0}], "expect": {"type": "i32", "value": 3}},
                     {"args": [{"type": "i32", "value": 5}], "expect": {"type": "i32", "value": 8}},
@@ -2152,15 +2266,14 @@ fn f16_b64_and_binary_latent_server_match_json_and_return_feedback_tensors() {
         zs_meta["result"]["ir_sha256"],
         json_res.structured["ir_sha256"]
     );
-    assert_eq!(zs_meta["feedback_layout"]["z_prior"], json!([0, 1024]));
-    assert_eq!(zs_tensors.len(), 1024);
+    assert_eq!(zs_tensors.len(), 0);
 
     let (fb_meta, fb_tensors) = read_resp();
     assert_eq!(fb_meta["ok"], true);
     assert_eq!(fb_meta["result"]["solved_cases"], true);
-    assert_eq!(fb_meta["feedback_layout"]["z_prior"], json!([0, 1024]));
-    assert_eq!(fb_meta["feedback_layout"]["z_spec"], json!([1024, 1024]));
-    assert_eq!(fb_meta["feedback_layout"]["z_obs"], json!([2048, 1024]));
-    assert_eq!(fb_tensors.len(), 3072);
+    assert_eq!(fb_meta["feedback_layout"]["z_spec"], json!([0, 1024]));
+    assert_eq!(fb_meta["feedback_layout"]["z_obs"], json!([1024, 1024]));
+    assert_eq!(fb_tensors.len(), 2048);
     assert_eq!(off, resp_stream.len());
+    let _ = std::fs::remove_file(&dec_path);
 }
