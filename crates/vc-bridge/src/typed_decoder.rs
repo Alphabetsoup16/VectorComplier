@@ -24,7 +24,8 @@ pub const TYPED_BOS_ID: usize = 1;
 pub const TYPED_VOCAB_SIZE_V2: usize = 85;
 pub const TYPED_VOCAB_SIZE_V3: usize = 93;
 pub const TYPED_VOCAB_SIZE_V4: usize = 97;
-pub const TYPED_VOCAB_SIZE: usize = 105;
+pub const TYPED_VOCAB_SIZE_V5: usize = 105;
+pub const TYPED_VOCAB_SIZE: usize = 120;
 
 /// Canonical fixed typed-Wasm vocabulary aligned 1:1 with `mlx/train_typed_v2.py`.
 pub const TYPED_VOCAB_NAMES: [&str; TYPED_VOCAB_SIZE] = [
@@ -133,6 +134,21 @@ pub const TYPED_VOCAB_NAMES: [&str; TYPED_VOCAB_SIZE] = [
     "i32_const_3",
     "i32_const_10",
     "i32_const_255",
+    "for_lt_l1",
+    "for_lt_l2",
+    "for_lt_l3",
+    "for_lt_l4",
+    "for_le_l3",
+    "for_end",
+    "load_u8_idx",
+    "load_i32_idx",
+    "load_i64_idx",
+    "zero_l1",
+    "zero_l2",
+    "acc_add_l1",
+    "acc_add_l2",
+    "acc_xor_l1",
+    "acc_xor_l2",
 ];
 
 /// Map a typed token canonical name to its ID in `0..TYPED_VOCAB_SIZE`.
@@ -193,9 +209,13 @@ impl TypedTransformerConfig {
         ensure!(
             matches!(
                 cfg.vocab_size,
-                TYPED_VOCAB_SIZE_V2 | TYPED_VOCAB_SIZE_V3 | TYPED_VOCAB_SIZE_V4 | TYPED_VOCAB_SIZE
+                TYPED_VOCAB_SIZE_V2
+                    | TYPED_VOCAB_SIZE_V3
+                    | TYPED_VOCAB_SIZE_V4
+                    | TYPED_VOCAB_SIZE_V5
+                    | TYPED_VOCAB_SIZE
             ),
-            "model vocab_size ({}) != expected {TYPED_VOCAB_SIZE_V2}, {TYPED_VOCAB_SIZE_V3}, {TYPED_VOCAB_SIZE_V4}, or {TYPED_VOCAB_SIZE}",
+            "model vocab_size ({}) != expected {TYPED_VOCAB_SIZE_V2}, {TYPED_VOCAB_SIZE_V3}, {TYPED_VOCAB_SIZE_V4}, {TYPED_VOCAB_SIZE_V5}, or {TYPED_VOCAB_SIZE}",
             cfg.vocab_size
         );
         ensure!(

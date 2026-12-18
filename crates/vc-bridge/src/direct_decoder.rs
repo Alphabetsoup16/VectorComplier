@@ -15,7 +15,7 @@ use crate::safetensors::SafeTensors;
 use crate::transformer::{gelu_tanh, FlatKvCache, LayerNorm, Linear};
 use crate::typed_decoder::{
     map_local_by_canon, TYPED_BOS_ID, TYPED_VOCAB_SIZE, TYPED_VOCAB_SIZE_V2, TYPED_VOCAB_SIZE_V3,
-    TYPED_VOCAB_SIZE_V4,
+    TYPED_VOCAB_SIZE_V4, TYPED_VOCAB_SIZE_V5,
 };
 
 pub const DIRECT_DECODER_ARCH: &str = "direct_latent_decoder_v1";
@@ -83,7 +83,11 @@ impl DirectDecoderConfig {
         ensure!(
             matches!(
                 cfg.vocab_size,
-                TYPED_VOCAB_SIZE_V2 | TYPED_VOCAB_SIZE_V3 | TYPED_VOCAB_SIZE_V4 | TYPED_VOCAB_SIZE
+                TYPED_VOCAB_SIZE_V2
+                    | TYPED_VOCAB_SIZE_V3
+                    | TYPED_VOCAB_SIZE_V4
+                    | TYPED_VOCAB_SIZE_V5
+                    | TYPED_VOCAB_SIZE
             ),
             "unexpected vocab_size {} for direct decoder",
             cfg.vocab_size

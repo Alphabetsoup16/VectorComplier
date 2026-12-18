@@ -56,6 +56,11 @@ pub enum TypedControlKind {
     Block,
     Loop,
     If,
+    ForLoop {
+        idx_local: u32,
+        bound_local: u32,
+        inclusive: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -120,6 +125,15 @@ pub enum TypedToken {
     Drop,
     CallImport(u32),
     CallLocal(u32),
+    ForLt(u32),
+    ForLe(u32),
+    ForEnd,
+    LoadU8Idx,
+    LoadI32Idx,
+    LoadI64Idx,
+    ZeroLocal(u32),
+    AccAddLocal(u32),
+    AccXorLocal(u32),
 }
 
 impl TypedToken {
@@ -193,6 +207,15 @@ impl TypedToken {
             Self::Drop => "drop".into(),
             Self::CallImport(i) => format!("call_import_{i}"),
             Self::CallLocal(i) => format!("call_local_{i}"),
+            Self::ForLt(k) => format!("for_lt_l{k}"),
+            Self::ForLe(k) => format!("for_le_l{k}"),
+            Self::ForEnd => "for_end".into(),
+            Self::LoadU8Idx => "load_u8_idx".into(),
+            Self::LoadI32Idx => "load_i32_idx".into(),
+            Self::LoadI64Idx => "load_i64_idx".into(),
+            Self::ZeroLocal(k) => format!("zero_l{k}"),
+            Self::AccAddLocal(k) => format!("acc_add_l{k}"),
+            Self::AccXorLocal(k) => format!("acc_xor_l{k}"),
         }
     }
 }
@@ -215,6 +238,7 @@ pub struct TypedStackMaskState {
     stack: Vec<ValType>,
     frames: Vec<OpenFrame>,
     root_body: Vec<Instr>,
+    extra_locals: Vec<ValType>,
     steps_taken: usize,
     finished: bool,
 }
@@ -318,6 +342,32 @@ impl TypedStackMaskState {
         for i in 0..cfg.helpers.len() {
             vocab.push(TypedToken::CallLocal(i as u32));
         }
+        let mut has_for_macro = false;
+        for k in 1u32..=4 {
+            if cfg.local_type(k) == Some(ValType::I32) {
+                vocab.push(TypedToken::ForLt(k));
+                has_for_macro = true;
+            }
+        }
+        if cfg.local_type(3) == Some(ValType::I32) {
+            vocab.push(TypedToken::ForLe(3));
+            has_for_macro = true;
+        }
+        if has_for_macro {
+            vocab.push(TypedToken::ForEnd);
+        }
+        if cfg.memory_pages.is_some() {
+            vocab.push(TypedToken::LoadU8Idx);
+            vocab.push(TypedToken::LoadI32Idx);
+            vocab.push(TypedToken::LoadI64Idx);
+        }
+        for k in 1u32..=2 {
+            if cfg.local_type(k) == Some(ValType::I32) {
+                vocab.push(TypedToken::ZeroLocal(k));
+                vocab.push(TypedToken::AccAddLocal(k));
+                vocab.push(TypedToken::AccXorLocal(k));
+            }
+        }
 
         let mut cfg = cfg;
         cfg.max_tokens = cfg.max_tokens.max(4);
@@ -327,6 +377,7 @@ impl TypedStackMaskState {
             stack: Vec::new(),
             frames: Vec::new(),
             root_body: Vec::new(),
+            extra_locals: Vec::new(),
             steps_taken: 0,
             finished: false,
         })
@@ -422,12 +473,49 @@ impl TypedStackMaskState {
             }
             TypedToken::End => {
                 let top = fr.pop()?;
+                if matches!(top.kind, TypedControlKind::ForLoop { .. }) {
+                    return None;
+                }
                 if top.kind == TypedControlKind::If && !top.in_else && top.result.is_some() {
                     return None;
                 }
                 if !excess_matches(&st[top.base_len..], top.result) {
                     return None;
                 }
+                return Some((st, fr, false));
+            }
+            TypedToken::ForEnd => {
+                let top = fr.pop()?;
+                if !matches!(top.kind, TypedControlKind::ForLoop { .. }) {
+                    return None;
+                }
+                if !excess_matches(&st[top.base_len..], None) {
+                    return None;
+                }
+                return Some((st, fr, false));
+            }
+            TypedToken::ForLt(k) | TypedToken::ForLe(k) => {
+                if fr.len() >= self.cfg.max_control_depth {
+                    return None;
+                }
+                if self.cfg.local_type(*k) != Some(ValType::I32) {
+                    return None;
+                }
+                pop_typed(&mut st, base, ValType::I32)?;
+                pop_typed(&mut st, base, ValType::I32)?;
+                let inclusive = matches!(tok, TypedToken::ForLe(_));
+                fr.push(OpenFrame {
+                    kind: TypedControlKind::ForLoop {
+                        idx_local: *k,
+                        bound_local: 0,
+                        inclusive,
+                    },
+                    base_len: st.len(),
+                    result: None,
+                    in_else: false,
+                    then_body: Vec::new(),
+                    body: Vec::new(),
+                });
                 return Some((st, fr, false));
             }
             TypedToken::Block(res) => {
@@ -479,12 +567,18 @@ impl TypedStackMaskState {
             TypedToken::BrIf(depth) => {
                 let d = *depth as usize;
                 let target_idx = fr.len().checked_sub(1 + d)?;
+                if fr[target_idx..]
+                    .iter()
+                    .any(|f| matches!(f.kind, TypedControlKind::ForLoop { .. }))
+                {
+                    return None;
+                }
                 if st.len() <= base || *st.last()? != ValType::I32 {
                     return None;
                 }
                 st.pop();
                 let label_ty = match fr[target_idx].kind {
-                    TypedControlKind::Loop => None,
+                    TypedControlKind::Loop | TypedControlKind::ForLoop { .. } => None,
                     TypedControlKind::Block | TypedControlKind::If => fr[target_idx].result,
                 };
                 if let Some(t) = label_ty {
@@ -638,6 +732,29 @@ impl TypedStackMaskState {
                 }
                 st.push(sig.results[0]);
             }
+            TypedToken::LoadU8Idx | TypedToken::LoadI32Idx => {
+                self.cfg.memory_pages?;
+                pop_typed(&mut st, base, ValType::I32)?;
+                pop_typed(&mut st, base, ValType::I32)?;
+                st.push(ValType::I32);
+            }
+            TypedToken::LoadI64Idx => {
+                self.cfg.memory_pages?;
+                pop_typed(&mut st, base, ValType::I32)?;
+                pop_typed(&mut st, base, ValType::I32)?;
+                st.push(ValType::I64);
+            }
+            TypedToken::ZeroLocal(k) => {
+                if self.cfg.local_type(*k) != Some(ValType::I32) {
+                    return None;
+                }
+            }
+            TypedToken::AccAddLocal(k) | TypedToken::AccXorLocal(k) => {
+                if self.cfg.local_type(*k) != Some(ValType::I32) {
+                    return None;
+                }
+                pop_typed(&mut st, base, ValType::I32)?;
+            }
         }
         Some((st, fr, false))
     }
@@ -658,6 +775,139 @@ impl TypedStackMaskState {
             TypedToken::Block(_) | TypedToken::Loop | TypedToken::If(_) => {
                 self.stack = next_st;
                 self.frames = next_fr;
+            }
+            TypedToken::ForLt(k) | TypedToken::ForLe(k) => {
+                let inclusive = matches!(tok, TypedToken::ForLe(_));
+                let bound_local = (self.cfg.total_locals() + self.extra_locals.len()) as u32;
+                self.extra_locals.push(ValType::I32);
+                let init_instrs = [
+                    Instr::LocalSet { index: bound_local },
+                    Instr::LocalSet { index: k },
+                ];
+                if let Some(pidx) = next_fr.len().checked_sub(2) {
+                    next_fr[pidx].body.extend(init_instrs);
+                } else {
+                    self.root_body.extend(init_instrs);
+                }
+                if let Some(top) = next_fr.last_mut() {
+                    top.kind = TypedControlKind::ForLoop {
+                        idx_local: k,
+                        bound_local,
+                        inclusive,
+                    };
+                }
+                self.stack = next_st;
+                self.frames = next_fr;
+            }
+            TypedToken::ForEnd => {
+                let closed = self
+                    .frames
+                    .pop()
+                    .ok_or(TokenError::MaskedToken("for_end"))?;
+                let TypedControlKind::ForLoop {
+                    idx_local,
+                    bound_local,
+                    inclusive,
+                } = closed.kind
+                else {
+                    return Err(TokenError::MaskedToken("for_end"));
+                };
+                let mut loop_body = Vec::with_capacity(closed.body.len() + 10);
+                loop_body.push(Instr::LocalGet { index: idx_local });
+                loop_body.push(Instr::LocalGet { index: bound_local });
+                if inclusive {
+                    loop_body.push(Instr::I32GtS);
+                    loop_body.push(Instr::BrIf { depth: 1 });
+                } else {
+                    loop_body.push(Instr::I32LtS);
+                    loop_body.push(Instr::I32Eqz);
+                    loop_body.push(Instr::BrIf { depth: 1 });
+                }
+                loop_body.extend(closed.body);
+                loop_body.push(Instr::LocalGet { index: idx_local });
+                loop_body.push(Instr::I32Const { value: 1 });
+                loop_body.push(Instr::I32Add);
+                loop_body.push(Instr::LocalSet { index: idx_local });
+                loop_body.push(Instr::Br { depth: 0 });
+                let instr = Instr::Block {
+                    result: None,
+                    body: vec![Instr::Loop {
+                        result: None,
+                        body: loop_body,
+                    }],
+                };
+                if let Some(parent) = self.frames.last_mut() {
+                    parent.body.push(instr);
+                } else {
+                    self.root_body.push(instr);
+                }
+                self.stack = next_st;
+            }
+            TypedToken::LoadU8Idx => {
+                let target = self
+                    .frames
+                    .last_mut()
+                    .map_or(&mut self.root_body, |f| &mut f.body);
+                target.extend([Instr::I32Add, Instr::I32Load8U { offset: 0 }]);
+                self.stack = next_st;
+            }
+            TypedToken::LoadI32Idx => {
+                let target = self
+                    .frames
+                    .last_mut()
+                    .map_or(&mut self.root_body, |f| &mut f.body);
+                target.extend([
+                    Instr::I32Const { value: 2 },
+                    Instr::I32Shl,
+                    Instr::I32Add,
+                    Instr::I32Load { offset: 0 },
+                ]);
+                self.stack = next_st;
+            }
+            TypedToken::LoadI64Idx => {
+                let target = self
+                    .frames
+                    .last_mut()
+                    .map_or(&mut self.root_body, |f| &mut f.body);
+                target.extend([
+                    Instr::I32Const { value: 3 },
+                    Instr::I32Shl,
+                    Instr::I32Add,
+                    Instr::I64Load { offset: 0 },
+                ]);
+                self.stack = next_st;
+            }
+            TypedToken::ZeroLocal(k) => {
+                let target = self
+                    .frames
+                    .last_mut()
+                    .map_or(&mut self.root_body, |f| &mut f.body);
+                target.extend([Instr::I32Const { value: 0 }, Instr::LocalSet { index: k }]);
+                self.stack = next_st;
+            }
+            TypedToken::AccAddLocal(k) => {
+                let target = self
+                    .frames
+                    .last_mut()
+                    .map_or(&mut self.root_body, |f| &mut f.body);
+                target.extend([
+                    Instr::LocalGet { index: k },
+                    Instr::I32Add,
+                    Instr::LocalSet { index: k },
+                ]);
+                self.stack = next_st;
+            }
+            TypedToken::AccXorLocal(k) => {
+                let target = self
+                    .frames
+                    .last_mut()
+                    .map_or(&mut self.root_body, |f| &mut f.body);
+                target.extend([
+                    Instr::LocalGet { index: k },
+                    Instr::I32Xor,
+                    Instr::LocalSet { index: k },
+                ]);
+                self.stack = next_st;
             }
             TypedToken::Else => {
                 if let Some(top) = next_fr.last_mut() {
@@ -691,6 +941,9 @@ impl TypedStackMaskState {
                                 else_body: Vec::new(),
                             }
                         }
+                    }
+                    TypedControlKind::ForLoop { .. } => {
+                        return Err(TokenError::MaskedToken("end"));
                     }
                 };
                 if let Some(parent) = self.frames.last_mut() {
@@ -742,6 +995,8 @@ impl TypedStackMaskState {
                 }
             })
             .collect();
+        let mut locals = self.cfg.locals;
+        locals.extend(self.extra_locals);
         let m = Module {
             program_ir_version: PROGRAM_IR_VERSION,
             export_name: export_name.to_string(),
@@ -753,7 +1008,7 @@ impl TypedStackMaskState {
                     params: self.cfg.params,
                     results: vec![self.cfg.result],
                 },
-                locals: self.cfg.locals,
+                locals,
                 body: self.root_body,
             },
         };
@@ -889,7 +1144,18 @@ fn typed_token_to_instr(tok: &TypedToken) -> Result<Instr, TokenError> {
         | TypedToken::Else
         | TypedToken::Block(_)
         | TypedToken::Loop
-        | TypedToken::If(_) => return Err(TokenError::UnsupportedInstr("control-frame-marker")),
+        | TypedToken::If(_)
+        | TypedToken::ForLt(_)
+        | TypedToken::ForLe(_)
+        | TypedToken::ForEnd
+        | TypedToken::LoadU8Idx
+        | TypedToken::LoadI32Idx
+        | TypedToken::LoadI64Idx
+        | TypedToken::ZeroLocal(_)
+        | TypedToken::AccAddLocal(_)
+        | TypedToken::AccXorLocal(_) => {
+            return Err(TokenError::UnsupportedInstr("control-frame-marker"))
+        }
     })
 }
 
@@ -1300,5 +1566,112 @@ mod tests {
         let rt = ir_body_to_typed_token_names(&m.func.body).expect("ir->token roundtrip");
         let expected: Vec<String> = seq_names.iter().map(|s| (*s).to_string()).collect();
         assert_eq!(rt, expected);
+    }
+
+    #[test]
+    fn macro_ir_nested_for_loops_and_slice_ops_validate_and_roundtrip() {
+        let cfg = TypedValConfig {
+            params: vec![ValType::I32, ValType::I32],
+            result: ValType::I32,
+            locals: vec![ValType::I32; 3], // l2=i, l3=j, l4=tmp
+            memory_pages: Some(1),
+            imports: vec![],
+            helpers: vec![],
+            max_tokens: 64,
+            max_control_depth: 4,
+        };
+        let mut st = TypedStackMaskState::new(cfg.clone()).unwrap();
+        let names: Vec<String> = st.vocab().iter().map(TypedToken::name).collect();
+        let idx = |name: &str| {
+            names
+                .iter()
+                .position(|n| n == name)
+                .unwrap_or_else(|| panic!("missing macro token {name}"))
+        };
+
+        // Nested triangular slice sum using Macro-IR (for_lt_l2 + for_le_l3 + load_u8_idx + zero_l2 + acc_add_l2).
+        let seq_names = [
+            "zero_l2",
+            "i32_const_0",
+            "local_get_1",
+            "for_lt_l2",
+            "i32_const_0",
+            "local_get_2",
+            "for_le_l3",
+            "local_get_0",
+            "local_get_3",
+            "load_u8_idx",
+            "acc_add_l2",
+            "for_end",
+            "for_end",
+            "local_get_2",
+            "return",
+        ];
+        let mut seq = Vec::with_capacity(seq_names.len());
+        for (step, tok) in seq_names.iter().enumerate() {
+            let tid = idx(tok);
+            let mask = st.valid_mask();
+            assert!(
+                mask[tid],
+                "macro token `{tok}` masked unexpectedly at step {step}"
+            );
+            if step == 4 {
+                // Inside ForLoop: `end`, `else`, and `br_if_0` must be masked.
+                assert!(!mask[idx("end")], "`end` must be masked inside ForLoop");
+                assert!(!mask[idx("else")], "`else` must be masked inside ForLoop");
+                assert!(
+                    !mask[idx("br_if_0")],
+                    "`br_if_0` must be masked inside ForLoop"
+                );
+            }
+            st.step(tid).unwrap();
+            seq.push(tid);
+        }
+        let m = st.into_module("run").expect("macro-ir nested loop module");
+        validate_module(&m).expect("macro-ir nested loop validates");
+        assert_eq!(m.func.locals.len(), 5); // 3 declared + 2 allocated loop bounds
+        let dec = decode_typed_tokens(cfg, &seq, "run").expect("macro-ir decode roundtrip");
+        assert_eq!(dec, m);
+    }
+
+    #[test]
+    fn macro_ir_indexed_loads_i32_i64_and_acc_xor_validate() {
+        let cfg = TypedValConfig {
+            params: vec![ValType::I32],
+            result: ValType::I32,
+            locals: vec![ValType::I32, ValType::I32], // l1=acc, l2=i
+            memory_pages: Some(1),
+            imports: vec![],
+            helpers: vec![],
+            max_tokens: 48,
+            max_control_depth: 3,
+        };
+        let mut st = TypedStackMaskState::new(cfg.clone()).unwrap();
+        let names: Vec<String> = st.vocab().iter().map(TypedToken::name).collect();
+        let idx = |name: &str| names.iter().position(|n| n == name).unwrap();
+        let seq_names = [
+            "zero_l1",
+            "local_get_0",
+            "i32_const_0",
+            "load_i32_idx",
+            "acc_xor_l1",
+            "local_get_0",
+            "i32_const_1",
+            "load_i64_idx",
+            "i32_wrap_i64",
+            "acc_add_l1",
+            "local_get_1",
+            "return",
+        ];
+        let mut seq = Vec::new();
+        for tok in seq_names {
+            let tid = idx(tok);
+            assert!(st.valid_mask()[tid], "token `{tok}` masked");
+            st.step(tid).unwrap();
+            seq.push(tid);
+        }
+        let m = st.into_module("run").expect("indexed loads module");
+        validate_module(&m).expect("indexed loads validate");
+        assert_eq!(decode_typed_tokens(cfg, &seq, "run").unwrap(), m);
     }
 }
