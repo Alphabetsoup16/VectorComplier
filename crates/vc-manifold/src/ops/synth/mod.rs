@@ -370,6 +370,7 @@ mod tests {
     };
     use super::*;
     use vc_ir::{Func, FuncSig, Instr, Module, PROGRAM_IR_VERSION};
+    use vc_smt::eval::eval_concrete_module;
 
     fn mk_test_mod(body: Vec<Instr>) -> Module {
         Module {
@@ -446,5 +447,133 @@ mod tests {
         // Vocab constants like 8 must never override standard candidates via grounding.
         let (vocab_i, _) = extract_prompt_literals("Return x + 8.");
         assert!(super::latent::ground_prompt_literal_candidates(&wrong, &vocab_i).is_none());
+    }
+
+    #[test]
+    fn consensus_favors_real_loop_and_probes_slices_without_trapping() {
+        let sum_loop = Module {
+            program_ir_version: PROGRAM_IR_VERSION,
+            export_name: "run".to_string(),
+            imports: Vec::new(),
+            memory_pages: None,
+            helpers: Vec::new(),
+            func: Func {
+                sig: FuncSig {
+                    params: vec![ValType::I32],
+                    results: vec![ValType::I32],
+                },
+                locals: vec![ValType::I32, ValType::I32],
+                body: vec![
+                    Instr::I32Const { value: 0 },
+                    Instr::LocalSet { index: 1 },
+                    Instr::I32Const { value: 0 },
+                    Instr::LocalSet { index: 2 },
+                    Instr::Loop {
+                        result: None,
+                        body: vec![Instr::IfElse {
+                            result: None,
+                            then_body: vec![
+                                Instr::LocalGet { index: 1 },
+                                Instr::LocalGet { index: 2 },
+                                Instr::I32Add,
+                                Instr::LocalSet { index: 1 },
+                                Instr::LocalGet { index: 2 },
+                                Instr::I32Const { value: 1 },
+                                Instr::I32Add,
+                                Instr::LocalSet { index: 2 },
+                                Instr::I32Const { value: 1 },
+                                Instr::BrIf { depth: 1 },
+                            ],
+                            else_body: Vec::new(),
+                        }],
+                    },
+                    Instr::LocalGet { index: 1 },
+                    Instr::Return,
+                ],
+            },
+        };
+        // Wait: insert loop condition before IfElse cleanly
+        let mut loop_mod = sum_loop;
+        if let Instr::Loop { body, .. } = &mut loop_mod.func.body[4] {
+            body.insert(0, Instr::I32LtS);
+            body.insert(0, Instr::LocalGet { index: 0 });
+            body.insert(0, Instr::LocalGet { index: 2 });
+        }
+        let trivial = Module {
+            func: Func {
+                locals: vec![ValType::I32, ValType::I32],
+                ..mk_test_mod(vec![Instr::LocalGet { index: 0 }, Instr::Return]).func
+            },
+            ..loop_mod.clone()
+        };
+        // With bounded loop parsimony, a confident loop candidate must beat a low-prob 2-node stub.
+        let win = ManifoldEngine::select_consensus_typed_winner(
+            vec![(trivial, -1.6), (loop_mod.clone(), -0.15)],
+            &loop_mod.func.sig,
+            false,
+            true,
+        )
+        .expect("consensus loop winner");
+        assert_eq!(win.func.body, loop_mod.func.body);
+
+        // Slice memory probes must keep valid byte scans strictly in bounds (no OOB trap).
+        let u8_sig = FuncSig {
+            params: vec![ValType::I32, ValType::I32],
+            results: vec![ValType::I32],
+        };
+        let (probes, mem) = ManifoldEngine::consensus_probe_inputs(&u8_sig, true, true);
+        assert!(mem.len() >= 64);
+        let scan = Module {
+            program_ir_version: PROGRAM_IR_VERSION,
+            export_name: "run".to_string(),
+            imports: Vec::new(),
+            memory_pages: Some(1),
+            helpers: Vec::new(),
+            func: Func {
+                sig: u8_sig,
+                locals: vec![ValType::I32, ValType::I32],
+                body: vec![
+                    Instr::I32Const { value: 0 },
+                    Instr::LocalSet { index: 2 },
+                    Instr::I32Const { value: 0 },
+                    Instr::LocalSet { index: 3 },
+                    Instr::Loop {
+                        result: None,
+                        body: vec![
+                            Instr::LocalGet { index: 3 },
+                            Instr::LocalGet { index: 1 },
+                            Instr::I32LtS,
+                            Instr::IfElse {
+                                result: None,
+                                then_body: vec![
+                                    Instr::LocalGet { index: 2 },
+                                    Instr::LocalGet { index: 0 },
+                                    Instr::LocalGet { index: 3 },
+                                    Instr::I32Add,
+                                    Instr::I32Load8U { offset: 0 },
+                                    Instr::I32Add,
+                                    Instr::LocalSet { index: 2 },
+                                    Instr::LocalGet { index: 3 },
+                                    Instr::I32Const { value: 1 },
+                                    Instr::I32Add,
+                                    Instr::LocalSet { index: 3 },
+                                    Instr::I32Const { value: 1 },
+                                    Instr::BrIf { depth: 1 },
+                                ],
+                                else_body: Vec::new(),
+                            },
+                        ],
+                    },
+                    Instr::LocalGet { index: 2 },
+                    Instr::Return,
+                ],
+            },
+        };
+        for p in &probes {
+            assert!(
+                eval_concrete_module(&scan, p, &mem).is_some(),
+                "slice consensus probe trapped on {p:?}"
+            );
+        }
     }
 }

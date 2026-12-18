@@ -141,8 +141,13 @@ impl ManifoldEngine {
     pub(super) fn consensus_probe_inputs(
         sig: &FuncSig,
         has_memory: bool,
+        has_loops: bool,
     ) -> (Vec<Vec<ConcreteVal>>, Vec<u8>) {
-        const I32_P: [i32; 8] = [-17, 0, 1, 7, -256, 1024, 65535, -3];
+        const I32_SCALAR_P: [i32; 8] = [-17, 0, 1, 7, -256, 1024, 65535, -3];
+        const I32_LOOP_P: [i32; 8] = [-1, 0, 1, 2, 3, 4, 5, 7];
+        const MEM_PTR_BASE: [i32; 8] = [0, 8, 16, 0, 8, 16, 0, 4];
+        const MEM_LEN_P: [i32; 8] = [0, 1, 2, 3, 4, 5, 2, 6];
+        const MEM_EXTRA_P: [i32; 8] = [-1, 0, 3, 5, 2, 4, 1, 7];
         const I64_P: [i64; 8] = [
             -17,
             0,
@@ -157,7 +162,12 @@ impl ManifoldEngine {
 
         let mut mem = Vec::new();
         if has_memory {
-            for word in [5i32, -9, 12, 3, 7, -4, 1, 2] {
+            // 128-byte (32 i32 words) buffer keeps all valid u8/i32/i64 slice probes in bounds.
+            let words = [
+                5i32, -9, 12, 3, 7, -4, 1, 2, -11, 8, 15, 0, -6, 19, 4, 21, 9, -2, 6, 14, -7, 11,
+                3, -5, 13, 0, -8, 17, 2, 10, -1, 4,
+            ];
+            for word in words {
                 mem.extend_from_slice(&word.to_le_bytes());
             }
         }
@@ -167,7 +177,19 @@ impl ManifoldEngine {
             for (slot, &vt) in sig.params.iter().enumerate() {
                 let pick = (p_idx + slot * 3) % 8;
                 args.push(match vt {
-                    ValType::I32 => ConcreteVal::I32(I32_P[pick]),
+                    ValType::I32 if has_memory => {
+                        let v = match slot {
+                            0 => MEM_PTR_BASE[p_idx],
+                            1 => MEM_LEN_P[p_idx],
+                            2 => MEM_EXTRA_P[p_idx],
+                            _ => I32_LOOP_P[pick],
+                        };
+                        ConcreteVal::I32(v)
+                    }
+                    ValType::I32 if has_loops => ConcreteVal::I32(I32_LOOP_P[pick]),
+                    ValType::I32 => ConcreteVal::I32(I32_SCALAR_P[pick]),
+                    ValType::I64 if has_memory => ConcreteVal::I64(i64::from(MEM_EXTRA_P[pick])),
+                    ValType::I64 if has_loops => ConcreteVal::I64(i64::from(I32_LOOP_P[pick])),
                     ValType::I64 => ConcreteVal::I64(I64_P[pick]),
                     ValType::F32 => ConcreteVal::F32(F32_P[pick]),
                     ValType::F64 => ConcreteVal::F64(f64::from(F32_P[pick])),
@@ -432,8 +454,13 @@ impl ManifoldEngine {
         t0: Instant,
         budget_ms: Option<u64>,
     ) -> Result<(OpOutcome, LatentFeedbackTensors), OpError> {
-        let module = Self::select_consensus_typed_winner(pool, sig, memory_pages.is_some())
-            .unwrap_or(fallback_mod);
+        let module = Self::select_consensus_typed_winner(
+            pool,
+            sig,
+            memory_pages.is_some(),
+            sig_id == 4 || !fallback_mod.func.locals.is_empty(),
+        )
+        .unwrap_or(fallback_mod);
         let wasm = lower_module(&module).map_err(|e| {
             OpError::new(
                 format!("zero-shot Wasm lowering failed: {e:#}"),
@@ -981,7 +1008,7 @@ impl ManifoldEngine {
         if passing_pool.len() <= 1 {
             return passing_pool.into_iter().next().map(|(m, _, _)| m);
         }
-        let (probes, init_mem) = Self::consensus_probe_inputs(sig, has_memory);
+        let (probes, init_mem) = Self::consensus_probe_inputs(sig, has_memory, has_locals);
         let mut clusters: Vec<DisambigCluster> = Vec::new();
         for (m, avg_logp, from_nl) in passing_pool {
             let mut sig_bits = Vec::with_capacity(probes.len() + usize::from(has_memory));
@@ -1102,11 +1129,12 @@ impl ManifoldEngine {
         passing_pool: Vec<(Module, f32)>,
         sig: &FuncSig,
         has_memory: bool,
+        has_loops: bool,
     ) -> Option<Module> {
         if passing_pool.len() <= 1 {
             return passing_pool.into_iter().next().map(|(m, _)| m);
         }
-        let (probes, init_mem) = Self::consensus_probe_inputs(sig, has_memory);
+        let (probes, init_mem) = Self::consensus_probe_inputs(sig, has_memory, has_loops);
         // Group identical 8-probe behavioral signatures, accumulating probability mass `sum(exp(logp))`.
         let mut clusters: Vec<(Vec<u64>, f64, f32, usize, Module)> = Vec::new();
         for (m, avg_logp) in passing_pool {
@@ -1127,16 +1155,21 @@ impl ManifoldEngine {
             if trapped {
                 sig_bits.push(0xDEAD_BEEF_CAFE_0001);
             } else if has_memory {
-                let mem_hash = last_mem.iter().take(32).fold(0u64, |acc, &b| {
+                let mem_hash = last_mem.iter().take(64).fold(0u64, |acc, &b| {
                     acc.wrapping_mul(131).wrapping_add(u64::from(b))
                 });
                 sig_bits.push(mem_hash);
             }
             let nodes = instr_tree_node_count(&m.func.body);
-            // Gentle MDL parsimony bonus curbs bloated spec-gaming candidates on ties/clusters.
-            let weight = (f64::from(avg_logp.clamp(-20.0, 4.0))
-                - 0.08 * f64::from(u32::try_from(nodes).unwrap_or(u32::MAX)))
-            .exp();
+            // Gentle bounded parsimony penalty on loop/memory programs so multi-loop solutions
+            // are not crushed relative to degenerate 2-node shortcuts, while keeping scalar MDL.
+            let parsimony = if has_memory || has_loops {
+                (0.005 * f64::from(u32::try_from(nodes).unwrap_or(u32::MAX))).min(0.25)
+            } else {
+                0.08 * f64::from(u32::try_from(nodes).unwrap_or(u32::MAX))
+            };
+            let trap_pen = if trapped { 6.0 } else { 0.0 };
+            let weight = (f64::from(avg_logp.clamp(-20.0, 4.0)) - parsimony - trap_pen).exp();
             if let Some((_, w_sum, best_lp, best_nodes, best_m)) =
                 clusters.iter_mut().find(|(k, _, _, _, _)| *k == sig_bits)
             {

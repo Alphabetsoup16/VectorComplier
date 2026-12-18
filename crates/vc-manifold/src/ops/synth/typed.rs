@@ -1063,6 +1063,7 @@ impl ManifoldEngine {
                                 passing_pool,
                                 &sig,
                                 memory_pages.is_some(),
+                                !locals.is_empty(),
                             ) {
                                 best_score = (
                                     1.0,
@@ -1337,8 +1338,13 @@ impl ManifoldEngine {
                                 .iter()
                                 .map(|(m, lp, _)| (m.clone(), *lp))
                                 .collect::<Vec<_>>();
-                            Self::select_consensus_typed_winner(pool, &sig, memory_pages.is_some())
-                                .unwrap_or_else(|| cem_passing[0].0.clone())
+                            Self::select_consensus_typed_winner(
+                                pool,
+                                &sig,
+                                memory_pages.is_some(),
+                                !locals.is_empty(),
+                            )
+                            .unwrap_or_else(|| cem_passing[0].0.clone())
                         };
                         let win_idx = cem_passing
                             .iter()
@@ -1895,10 +1901,12 @@ fn probe_intact_jump(
                     passing.push((win_m, avg_logp));
                 }
             }
-            ManifoldEngine::select_consensus_typed_winner(passing, sig, !no_memory).map(|win| {
-                let sc = (1.0, 0.0, -(instr_tree_node_count(&win.func.body) as isize));
-                (win, sc)
-            })
+            ManifoldEngine::select_consensus_typed_winner(passing, sig, !no_memory, !no_locals).map(
+                |win| {
+                    let sc = (1.0, 0.0, -(instr_tree_node_count(&win.func.body) as isize));
+                    (win, sc)
+                },
+            )
         };
 
     let pred1 = intact.predict(&z_cur, round_z, sig_id).ok()?;
