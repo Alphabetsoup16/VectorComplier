@@ -2,8 +2,10 @@
 
 from .checkpoints import (
     cast_weight_dict,
+    load_packed_sequence_cache,
     save_caft_encoder,
     save_decoder_v4_safetensors,
+    save_packed_sequence_cache,
     save_safetensors,
     update_model_manifest,
 )
@@ -24,10 +26,12 @@ __all__ = [
     "auc_binary",
     "cast_weight_dict",
     "l2_norm",
+    "load_packed_sequence_cache",
     "parallel_eval_tasks",
     "precompute_typed_teacher",
     "save_caft_encoder",
     "save_decoder_v4_safetensors",
+    "save_packed_sequence_cache",
     "save_safetensors",
     "spearman_corr",
     "time_sin_cos_np",

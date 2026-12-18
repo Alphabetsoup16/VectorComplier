@@ -54,7 +54,9 @@ from train_typed_v2 import (  # noqa: E402
 )
 from vc_mlx import (  # noqa: E402
     Z_DIM,
+    load_packed_sequence_cache,
     parallel_eval_tasks,
+    save_packed_sequence_cache,
     save_safetensors,
     update_model_manifest,
     write_clean_json,
@@ -278,7 +280,13 @@ def _load_or_extract_sequences(
     prompt_sig = hashlib.sha256(
         (f"{model_dir.name}:{len(prompts)}\n" + "\n".join(prompts)).encode("utf-8")
     ).hexdigest()[:16]
+    fb_cache_st = cache_dir / f"fb_seq_{prompt_sig}_l{l_start}_{l_end}_d{ext.d_model}.safetensors"
     fb_cache = cache_dir / f"fb_seq_{prompt_sig}_l{l_start}_{l_end}_d{ext.d_model}.npz"
+    if fb_cache_st.is_file():
+        loaded_fb = load_packed_sequence_cache(fb_cache_st, ("h8", "h12"))
+        return dict(zip(prompts, loaded_fb["h8"], strict=True)), dict(
+            zip(prompts, loaded_fb["h12"], strict=True)
+        )
     if fb_cache.is_file():
         with np.load(fb_cache) as data:
             for i, p in enumerate(prompts):
@@ -289,12 +297,7 @@ def _load_or_extract_sequences(
     h8_list, h12_list = extract_mid_sequences(
         ext, prompts, batch_size=32, layer_start=l_start, layer_end=l_end
     )
-    fb_cache.parent.mkdir(parents=True, exist_ok=True)
-    payload: dict[str, np.ndarray] = {}
-    for i, (a8, a12) in enumerate(zip(h8_list, h12_list, strict=True)):
-        payload[f"h8_{i}"] = a8.astype(np.float16)
-        payload[f"h12_{i}"] = a12.astype(np.float16)
-    np.savez(fb_cache, **payload)
+    save_packed_sequence_cache(fb_cache_st, {"h8": h8_list, "h12": h12_list})
     return dict(zip(prompts, h8_list, strict=True)), dict(zip(prompts, h12_list, strict=True))
 
 
@@ -303,9 +306,9 @@ def _apply_lora_single(
     ext: Qwen25CoderExtractor,
     h8: np.ndarray,
 ) -> np.ndarray:
-    out = lora(mx.array(h8[None, :, :], dtype=mx.float32), None, ext)[0]
+    out = lora(mx.array(h8[None, :, :], dtype=mx.float32), None, ext)[0].astype(mx.float16)
     mx.eval(out)
-    return np.asarray(out.tolist(), dtype=np.float16)
+    return np.array(out, copy=False)
 
 
 def _forward_lora_injected_h12(
@@ -318,9 +321,50 @@ def _forward_lora_injected_h12(
     ln = min(int(h8_arr.shape[0]), RESAMPLER_MAX_SEQ_LEN - FEEDBACK_NUM_TOKENS)
     h8_trunc = mx.array(h8_arr[:ln][None, :, :], dtype=mx.float32)
     h_aug = mx.concatenate([h8_trunc, soft_tokens[None, :, :]], axis=1)
-    h12_out = lora(h_aug, None, ext)[0]
+    h12_out = lora(h_aug, None, ext)[0].astype(mx.float16)
     mx.eval(h12_out)
-    return np.asarray(h12_out.tolist(), dtype=np.float16)
+    return np.array(h12_out, copy=False)
+
+
+def _pack_h10_injection_batch(
+    seqs: list[np.ndarray],
+    *,
+    max_enc_len: int = RESAMPLER_MAX_SEQ_LEN,
+    num_soft: int = FEEDBACK_NUM_TOKENS,
+) -> tuple[mx.array, mx.array, mx.array]:
+    """Pack variable-length `H_start` arrays into `(h_pad, kv_mask, lengths)` for vectorized injection."""
+    bsz = len(seqs)
+    max_keep = max_enc_len - num_soft
+    raw_lens = [min(int(s.shape[0]), max_keep) for s in seqs]
+    max_raw = max(ln + num_soft for ln in raw_lens)
+    max_t = 32 if max_raw <= 32 else max_enc_len
+    d_in = int(seqs[0].shape[1])
+
+    h_pad = np.zeros((bsz, max_t, d_in), dtype=np.float32)
+    kv_mask = np.zeros((bsz, max_t), dtype=np.float32)
+    for i, (s, ln) in enumerate(zip(seqs, raw_lens, strict=True)):
+        h_pad[i, :ln, :] = s[:ln]
+        kv_mask[i, : ln + num_soft] = 1.0
+    return (
+        mx.array(h_pad, dtype=mx.float32),
+        mx.array(kv_mask, dtype=mx.float32),
+        mx.array(raw_lens, dtype=mx.int32),
+    )
+
+
+def _inject_h8_batch_vec(
+    h_pad: mx.array,
+    lengths: mx.array,
+    soft_tokens: mx.array,
+) -> mx.array:
+    """Vectorized MLX injection of `[B, K, D]` soft tokens at `lengths[i]` (compile-friendly)."""
+    max_t = int(h_pad.shape[1])
+    k = int(soft_tokens.shape[1])
+    pos = mx.arange(max_t, dtype=mx.int32)[None, :] - lengths[:, None]
+    in_soft = (pos >= 0) & (pos < k)
+    soft_idx = mx.clip(pos, 0, k - 1)
+    gathered = mx.take_along_axis(soft_tokens, soft_idx[:, :, None], axis=1)
+    return mx.where(in_soft[:, :, None], gathered, h_pad)
 
 
 def _inject_h8_batch(
@@ -531,6 +575,8 @@ def _eval_qwen_python_2turn(
     tasks: list[dict[str, Any]],
     n_public: int,
 ) -> dict[str, Any]:
+    if hasattr(ext, "ensure_full_weights"):
+        ext.ensure_full_weights()
     t1_ok = 0
     t2_ok = 0
     total_toks: list[int] = []

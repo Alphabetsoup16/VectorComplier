@@ -1,0 +1,96 @@
+{
+  "schema_version": 1,
+  "arch": "mlx_optimizations_v610",
+  "mlx_version": "0.32.5",
+  "device": "Device(gpu, 0)",
+  "runtime_loading_and_embed": {
+    "checkpoint_mb": 828.39,
+    "legacy_full_load_ms": 26.8,
+    "selective_half_load_ms": 13.66,
+    "load_speedup": 1.96,
+    "legacy_tensors": 732,
+    "selective_tensors": 367,
+    "legacy_active_mb": 1276.31,
+    "selective_active_mb": 478.2,
+    "ram_saved_mb": 798.11,
+    "legacy_peak_mb": 1276.31,
+    "selective_peak_mb": 478.21,
+    "row_only_embed_max_abs_diff": 0.0
+  },
+  "runtime_14layer_forward": {
+    "eager": {
+      "T16": {
+        "tokens": 11,
+        "median_ms": 3.3,
+        "min_ms": 3.26
+      },
+      "T25": {
+        "tokens": 17,
+        "median_ms": 4.04,
+        "min_ms": 4.01
+      },
+      "T48": {
+        "tokens": 32,
+        "median_ms": 4.85,
+        "min_ms": 4.72
+      }
+    },
+    "compiled_shapeless": {
+      "T16": {
+        "tokens": 11,
+        "median_ms": 2.59,
+        "min_ms": 2.57,
+        "speedup_vs_eager": 1.27,
+        "max_abs_diff": 0.0
+      },
+      "T25": {
+        "tokens": 17,
+        "median_ms": 3.14,
+        "min_ms": 3.11,
+        "speedup_vs_eager": 1.29,
+        "max_abs_diff": 0.0
+      },
+      "T48": {
+        "tokens": 32,
+        "median_ms": 3.39,
+        "min_ms": 3.37,
+        "speedup_vs_eager": 1.43,
+        "max_abs_diff": 0.0
+      }
+    },
+    "max_abs_diff_f16": 0.0
+  },
+  "rust_direct_decoder_and_sdpa_parity": {
+    "available": true,
+    "fixture_samples": 4,
+    "mlx_sdpa_vs_fixture_max_abs_diff": 7.3e-06,
+    "batched_vs_unbatched_parity": true,
+    "manifold_adapter_cold_ms": 241.31,
+    "manifold_adapter_warm_median_ms": 25.14,
+    "manifold_env_cold_ms": 241.25,
+    "manifold_env_warm_median_ms": 25.17,
+    "ir_sha256_prefix": "c354a971668d8bfb"
+  },
+  "stage_b_in_llm_training": {
+    "batch_size": 32,
+    "d_model": 1536,
+    "legacy_uncompiled_ms_per_step": 72.2,
+    "compiled_vectorized_ms_per_step": 55.92,
+    "speedup": 1.29,
+    "loss_max_abs_diff": 5.2e-05,
+    "grad_max_abs_diff": 0.0001004
+  },
+  "packed_sequence_cache": {
+    "num_sequences": 2000,
+    "d_model": 1536,
+    "npz_bytes": 302035582,
+    "safetensors_bytes": 301072359,
+    "npz_save_ms": 89.54,
+    "safetensors_save_ms": 48.68,
+    "save_speedup": 1.84,
+    "npz_load_ms": 140.86,
+    "safetensors_load_ms": 6.31,
+    "load_speedup": 22.33,
+    "max_abs_diff": 0.0
+  }
+}

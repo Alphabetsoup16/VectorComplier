@@ -5,9 +5,7 @@ from __future__ import annotations
 import itertools
 import json
 import math
-import mmap
 import re
-import struct
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -28,77 +26,18 @@ def _load_safetensors_file_selective(
     keep_predicate: Callable[[str], bool] | None = None,
 ) -> dict[str, Any]:
     import mlx.core as mx
-    import numpy as np
 
-    dtype_map: dict[str, tuple[str, Any]] = {
-        "F32": ("<f4", None),
-        "F16": ("<f2", None),
-        "BF16": ("<u2", mx.bfloat16),
-        "I64": ("<i8", None),
-        "U64": ("<u8", None),
-        "I32": ("<i4", None),
-        "U32": ("<u4", None),
-        "I16": ("<i2", None),
-        "U16": ("<u2", None),
-        "I8": ("|i1", None),
-        "U8": ("|u1", None),
-        "BOOL": ("|b1", None),
-    }
-
+    raw = mx.load(str(file_path))
+    weights = raw[0] if isinstance(raw, tuple) else raw
+    assert isinstance(weights, dict)
     tensors: dict[str, Any] = {}
-    with file_path.open("rb") as fh:
-        file_size = fh.seek(0, 2)
-        fh.seek(0)
-        if file_size == 0:
-            return tensors
-        mm = mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ)
-        try:
-            if file_size < 8:
-                raise ValueError(f"truncated safetensors header in {file_path}")
-            hdr_len = int(struct.unpack("<Q", mm[:8])[0])
-            data_start = 8 + hdr_len
-            if data_start > file_size:
-                raise ValueError(f"invalid safetensors header length {hdr_len} in {file_path}")
-            hdr = json.loads(bytes(mm[8:data_start]).decode("utf-8"))
-            for key, info in hdr.items():
-                if key == "__metadata__":
-                    continue
-                if keep_keys is not None and key not in keep_keys:
-                    continue
-                if keep_predicate is not None and not keep_predicate(key):
-                    continue
-                dt_name = str(info["dtype"])
-                spec = dtype_map.get(dt_name)
-                if spec is None:
-                    raise ValueError(f"unsupported safetensors dtype `{dt_name}` for key `{key}`")
-                np_dt_str, mlx_view_dtype = spec
-                shape = tuple(int(s) for s in info["shape"])
-                begin, end = int(info["data_offsets"][0]), int(info["data_offsets"][1])
-                n_elem = math.prod(shape)
-                np_dt = np.dtype(np_dt_str)
-                expected_bytes = n_elem * np_dt.itemsize
-                if end - begin != expected_bytes:
-                    raise ValueError(
-                        f"safetensors offset mismatch for `{key}`: {end - begin} != {expected_bytes}"
-                    )
-                arr_np = (
-                    np.frombuffer(
-                        mm,
-                        dtype=np_dt,
-                        count=n_elem,
-                        offset=data_start + begin,
-                    )
-                    .reshape(shape)
-                    .copy()
-                )
-                arr_mx = mx.array(arr_np)
-                if mlx_view_dtype is not None:
-                    arr_mx = arr_mx.view(mlx_view_dtype)
-                tensors[key] = arr_mx
-            if tensors:
-                mx.eval(*tensors.values())
-        finally:
-            mm.close()
+    for key, val in weights.items():
+        if keep_keys is not None and key not in keep_keys:
+            continue
+        if keep_predicate is not None and not keep_predicate(key):
+            continue
+        tensors[key] = val
+    del raw, weights
     return tensors
 
 

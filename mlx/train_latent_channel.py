@@ -97,19 +97,14 @@ def _mha(
     n_heads: int,
     mask: mx.array | None = None,
 ) -> mx.array:
-    b, s_q, d_model = q.shape
-    s_kv = k.shape[1]
+    d_model = int(q.shape[-1])
     head_dim = d_model // n_heads
     scale = 1.0 / math.sqrt(float(head_dim))
-    qh = q.reshape(b, s_q, n_heads, head_dim).transpose(0, 2, 1, 3)
-    kh = k.reshape(b, s_kv, n_heads, head_dim).transpose(0, 2, 1, 3)
-    vh = v.reshape(b, s_kv, n_heads, head_dim).transpose(0, 2, 1, 3)
-    scores = (qh @ kh.transpose(0, 1, 3, 2)) * scale
-    if mask is not None:
-        scores = scores + mask
-    probs = mx.softmax(scores, axis=-1)
-    out = probs @ vh
-    return out.transpose(0, 2, 1, 3).reshape(b, s_q, d_model)
+    qh = mx.unflatten(q, -1, (n_heads, head_dim)).transpose(0, 2, 1, 3)
+    kh = mx.unflatten(k, -1, (n_heads, head_dim)).transpose(0, 2, 1, 3)
+    vh = mx.unflatten(v, -1, (n_heads, head_dim)).transpose(0, 2, 1, 3)
+    out = mx.fast.scaled_dot_product_attention(qh, kh, vh, scale=scale, mask=mask)
+    return mx.flatten(out.transpose(0, 2, 1, 3), -2, -1)
 
 
 class ResamplerBlockMLX(nn.Module):
@@ -311,13 +306,15 @@ class QwenMidLoraBlocks(nn.Module):
         kv_mask: mx.array | None,
         extractor: Qwen25CoderExtractor,
     ) -> mx.array:
-        b, t, _ = h_in.shape
-        causal = mx.triu(mx.full((t, t), -60000.0, dtype=mx.float32), k=1)[None, None, :, :]
-        mask_4d = (
-            causal if kv_mask is None else causal + (1.0 - kv_mask)[:, None, None, :] * -60000.0
-        )
         w = extractor.weights
         h = h_in.astype(mx.float32)
+
+        if kv_mask is None:
+            attn_mask: Any = "causal"
+        else:
+            t = int(h_in.shape[1])
+            causal = mx.triu(mx.full((t, t), -60000.0, dtype=mx.float32), k=1)[None, None, :, :]
+            attn_mask = causal + (1.0 - kv_mask)[:, None, None, :] * -60000.0
 
         for idx, li in enumerate(range(self.layer_start, self.layer_end)):
             lp = f"model.layers.{li}"
@@ -333,18 +330,16 @@ class QwenMidLoraBlocks(nn.Module):
                 h_norm, w, f"{lp}.self_attn.v_proj", with_bias=True
             ) + lor.v_proj(h_norm)
 
-            q = q.reshape(b, t, self.n_heads, self.head_dim).transpose(0, 2, 1, 3)
-            k = k.reshape(b, t, self.n_kv_heads, self.head_dim).transpose(0, 2, 1, 3)
-            v = v.reshape(b, t, self.n_kv_heads, self.head_dim).transpose(0, 2, 1, 3)
+            q = mx.unflatten(q, -1, (self.n_heads, self.head_dim)).transpose(0, 2, 1, 3)
+            k = mx.unflatten(k, -1, (self.n_kv_heads, self.head_dim)).transpose(0, 2, 1, 3)
+            v = mx.unflatten(v, -1, (self.n_kv_heads, self.head_dim)).transpose(0, 2, 1, 3)
 
             q = extractor.rope(q)
             k = extractor.rope(k)
-            rep = self.n_heads // self.n_kv_heads
-            k_rep = mx.repeat(k, rep, axis=1)
-            v_rep = mx.repeat(v, rep, axis=1)
-            scores = (q @ k_rep.transpose(0, 1, 3, 2)) * self.scale + mask_4d
-            attn_out = mx.softmax(scores, axis=-1) @ v_rep
-            attn_out = attn_out.transpose(0, 2, 1, 3).reshape(b, t, self.d_model)
+            attn_out = mx.fast.scaled_dot_product_attention(
+                q, k, v, scale=self.scale, mask=attn_mask
+            )
+            attn_out = mx.flatten(attn_out.transpose(0, 2, 1, 3), -2, -1)
             o_delta = self._qlinear_frozen(
                 attn_out, w, f"{lp}.self_attn.o_proj", with_bias=False
             ) + lor.o_proj(attn_out)
@@ -376,6 +371,48 @@ def extract_mid_sequences(
     h12_list: list[np.ndarray] = []
     w = extractor.weights
 
+    def _run_mid_layers(tok_mx: mx.array, mask_4d: mx.array) -> tuple[mx.array, mx.array]:
+        h = extractor._embed_rows(tok_mx)
+        h8_batch: mx.array = h
+        for li in range(l_end):
+            lp = f"model.layers.{li}"
+            h_norm = mx.fast.rms_norm(h, w[f"{lp}.input_layernorm.weight"], extractor.rms_eps)
+            q = mx.unflatten(
+                extractor._qlinear(h_norm, f"{lp}.self_attn.q_proj", with_bias=True),
+                -1,
+                (extractor.n_heads, extractor.head_dim),
+            ).transpose(0, 2, 1, 3)
+            k = mx.unflatten(
+                extractor._qlinear(h_norm, f"{lp}.self_attn.k_proj", with_bias=True),
+                -1,
+                (extractor.n_kv_heads, extractor.head_dim),
+            ).transpose(0, 2, 1, 3)
+            v = mx.unflatten(
+                extractor._qlinear(h_norm, f"{lp}.self_attn.v_proj", with_bias=True),
+                -1,
+                (extractor.n_kv_heads, extractor.head_dim),
+            ).transpose(0, 2, 1, 3)
+            q = extractor.rope(q)
+            k = extractor.rope(k)
+            attn_out = mx.fast.scaled_dot_product_attention(
+                q, k, v, scale=extractor.scale, mask=mask_4d
+            )
+            attn_out = mx.flatten(attn_out.transpose(0, 2, 1, 3), -2, -1)
+            h = h + extractor._qlinear(attn_out, f"{lp}.self_attn.o_proj", with_bias=False)
+
+            m_norm = mx.fast.rms_norm(
+                h, w[f"{lp}.post_attention_layernorm.weight"], extractor.rms_eps
+            )
+            gate = nn.silu(extractor._qlinear(m_norm, f"{lp}.mlp.gate_proj", with_bias=False))
+            up = extractor._qlinear(m_norm, f"{lp}.mlp.up_proj", with_bias=False)
+            h = h + extractor._qlinear(gate * up, f"{lp}.mlp.down_proj", with_bias=False)
+
+            if li == l_start - 1:
+                h8_batch = h
+        return h8_batch, h
+
+    compiled_mid = mx.compile(_run_mid_layers, shapeless=True)
+
     for s in range(0, len(prompts), batch_size):
         sub = prompts[s : s + batch_size]
         seqs = [extractor.tok.encode(p)[-max_seq_len:] for p in sub]
@@ -394,47 +431,12 @@ def extract_mid_sequences(
         pad_mask = (1.0 - mx.array(mask_np))[:, None, None, :] * -60000.0
         mask_4d = causal + pad_mask
 
-        h = extractor._embed_rows(tok_mx)
-        h8_batch: mx.array | None = None
-        h12_batch: mx.array | None = None
-        for li in range(l_end):
-            lp = f"model.layers.{li}"
-            h_norm = mx.fast.rms_norm(h, w[f"{lp}.input_layernorm.weight"], extractor.rms_eps)
-            q = extractor._qlinear(h_norm, f"{lp}.self_attn.q_proj", with_bias=True)
-            k = extractor._qlinear(h_norm, f"{lp}.self_attn.k_proj", with_bias=True)
-            v = extractor._qlinear(h_norm, f"{lp}.self_attn.v_proj", with_bias=True)
-
-            q = q.reshape(bsz, max_t, extractor.n_heads, extractor.head_dim).transpose(0, 2, 1, 3)
-            k = k.reshape(bsz, max_t, extractor.n_kv_heads, extractor.head_dim).transpose(
-                0, 2, 1, 3
-            )
-            v = v.reshape(bsz, max_t, extractor.n_kv_heads, extractor.head_dim).transpose(
-                0, 2, 1, 3
-            )
-            q = extractor.rope(q)
-            k = extractor.rope(k)
-            attn_out = mx.fast.scaled_dot_product_attention(
-                q, k, v, scale=extractor.scale, mask=mask_4d
-            )
-            attn_out = attn_out.transpose(0, 2, 1, 3).reshape(bsz, max_t, extractor.d_model)
-            h = h + extractor._qlinear(attn_out, f"{lp}.self_attn.o_proj", with_bias=False)
-
-            m_norm = mx.fast.rms_norm(
-                h, w[f"{lp}.post_attention_layernorm.weight"], extractor.rms_eps
-            )
-            gate = nn.silu(extractor._qlinear(m_norm, f"{lp}.mlp.gate_proj", with_bias=False))
-            up = extractor._qlinear(m_norm, f"{lp}.mlp.up_proj", with_bias=False)
-            h = h + extractor._qlinear(gate * up, f"{lp}.mlp.down_proj", with_bias=False)
-
-            if li == l_start - 1:
-                h8_batch = h
-            if li == l_end - 1:
-                h12_batch = h
-
-        assert h8_batch is not None and h12_batch is not None
-        mx.eval(h8_batch, h12_batch)
-        h8_np = np.array(h8_batch.astype(mx.float16))
-        h12_np = np.array(h12_batch.astype(mx.float16))
+        h8_batch, h12_batch = compiled_mid(tok_mx, mask_4d)
+        h8_f16 = h8_batch.astype(mx.float16)
+        h12_f16 = h12_batch.astype(mx.float16)
+        mx.eval(h8_f16, h12_f16)
+        h8_np = np.array(h8_f16, copy=False)
+        h12_np = np.array(h12_f16, copy=False)
         for i, ln in enumerate(lens):
             h8_list.append(np.ascontiguousarray(h8_np[i, :ln, :]))
             h12_list.append(np.ascontiguousarray(h12_np[i, :ln, :]))
@@ -978,10 +980,10 @@ def _eval_resampler_grounding(
         tok_tot += tt
 
         mx.eval(z_pred, sig_logits)
-        pred_sigs = np.argmax(np.asarray(sig_logits.tolist(), dtype=np.float32), axis=-1)
+        pred_sigs = np.argmax(np.array(sig_logits.astype(mx.float32), copy=False), axis=-1)
         sig_hits += int(np.sum(pred_sigs == sigs_np))
 
-        zn_np = np.asarray(z_pred.tolist(), dtype=np.float32)
+        zn_np = np.array(z_pred.astype(mx.float32), copy=False)
         zn_norm = zn_np / (np.linalg.norm(zn_np, axis=-1, keepdims=True) + 1e-6)
         zt_norm = zt_np / (np.linalg.norm(zt_np, axis=-1, keepdims=True) + 1e-6)
         cos_vals.extend(np.sum(zn_norm * zt_norm, axis=-1).tolist())
@@ -1479,7 +1481,7 @@ def _eval_manifold_resampler_e2e(
             h_mx = mx.array(arr[None, :, :], dtype=mx.float32)
             out = lora(h_mx, None, extractor)[0]
             mx.eval(out)
-            arr = np.asarray(out.tolist(), dtype=np.float32)
+            arr = np.array(out.astype(mx.float32), copy=False)
         eff_cache[p] = arr.astype(np.float16)
 
     def _run_effort(effort_mode: str) -> dict[str, Any]:
@@ -2286,9 +2288,9 @@ def main() -> None:
             arr = winner_seq_map[p].astype(np.float32)
             if winner_lora is not None:
                 h_mx = mx.array(arr[None, :, :], dtype=mx.float32)
-                out = winner_lora(h_mx, None, ext)[0]
+                out = winner_lora(h_mx, None, ext)[0].astype(mx.float16)
                 mx.eval(out)
-                arr = np.asarray(out.tolist(), dtype=np.float16)
+                arr = np.array(out, copy=False)
             else:
                 arr = arr.astype(np.float16)
             npz_payload[f"zs_{idx}"] = arr
@@ -2346,9 +2348,9 @@ def main() -> None:
             if promoted_lora is not None:
                 arr = h8_map[p].astype(np.float32)
                 h_mx = mx.array(arr[None, :, :], dtype=mx.float32)
-                out = promoted_lora(h_mx, None, ext)[0]
+                out = promoted_lora(h_mx, None, ext)[0].astype(mx.float16)
                 mx.eval(out)
-                arr_f16 = np.asarray(out.tolist(), dtype=np.float16)
+                arr_f16 = np.array(out, copy=False)
             else:
                 arr_f16 = h12_map[p].astype(np.float16)
             npz_payload[f"zs_{idx}"] = arr_f16

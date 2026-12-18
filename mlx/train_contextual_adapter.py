@@ -64,6 +64,7 @@ from train_typed_v2 import (  # noqa: E402
 )
 from vc_mlx import Z_DIM, save_safetensors, update_model_manifest  # noqa: E402
 from vectorcompiler import ManifoldClient, ManifoldError  # noqa: E402
+from vectorcompiler.mlx_runtime import load_safetensors_selective  # noqa: E402
 
 ADAPTER_ARCH = "llm_latent_adapter_v1"
 CONTEXTUAL_D_HID = 384
@@ -198,14 +199,22 @@ class ByteLevelBPE:
 class Qwen25CoderExtractor:
     """Pure-MLX 4-bit `Qwen2.5-Coder-0.5B-Instruct` forward residual-stream extractor."""
 
-    def __init__(self, model_dir: Path = QWEN25_DIR_DEFAULT) -> None:
+    def __init__(
+        self,
+        model_dir: Path = QWEN25_DIR_DEFAULT,
+        *,
+        max_layer: int | None = None,
+    ) -> None:
         self.model_dir = model_dir
         cfg_path = model_dir / "config.json"
         weights_path = model_dir / "model.safetensors"
+        weights_index = model_dir / "model.safetensors.index.json"
         tok_path = model_dir / "tokenizer.json"
-        for p in (cfg_path, weights_path, tok_path):
+        for p in (cfg_path, tok_path):
             if not p.is_file():
                 raise FileNotFoundError(f"Missing model file: {p}")
+        if not weights_path.is_file() and not weights_index.is_file():
+            raise FileNotFoundError(f"Missing model file: {weights_path}")
 
         self.cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
         qcfg = self.cfg.get("quantization", {"group_size": 64, "bits": 4})
@@ -220,12 +229,46 @@ class Qwen25CoderExtractor:
         self.rms_eps = float(self.cfg["rms_norm_eps"])
         self.rope_theta = float(self.cfg["rope_theta"])
         self.scale = 1.0 / math.sqrt(float(self.head_dim))
+        self._max_layer = max_layer
 
         self.tok = ByteLevelBPE(tok_path)
-        loaded = mx.load(str(weights_path))
-        self.weights: dict[str, mx.array] = loaded[0] if isinstance(loaded, tuple) else loaded
+        if max_layer is not None:
+
+            def _keep_mid_key(key: str) -> bool:
+                if key.startswith("model.embed_tokens."):
+                    return True
+                if key.startswith("model.layers."):
+                    rest = key[len("model.layers.") :]
+                    dot = rest.find(".")
+                    if dot > 0 and rest[:dot].isdigit():
+                        return int(rest[:dot]) < max_layer
+                return False
+
+            self.weights = load_safetensors_selective(model_dir, keep_predicate=_keep_mid_key)
+        else:
+            self.weights = load_safetensors_selective(model_dir)
         self.rope = nn.RoPE(self.head_dim, traditional=False, base=self.rope_theta)
-        self._embed_dequant: mx.array | None = None
+        ref_t = self.weights.get("model.embed_tokens.scales")
+        if ref_t is None:
+            ref_t = self.weights.get("model.layers.0.input_layernorm.weight")
+        if ref_t is None:
+            ref_t = self.weights["model.embed_tokens.weight"]
+        self.act_dtype = mx.bfloat16 if ref_t.dtype == mx.bfloat16 else mx.float16
+        self._embed_quantized = (
+            "model.embed_tokens.scales" in self.weights
+            and "model.embed_tokens.biases" in self.weights
+        )
+
+    def ensure_full_weights(self) -> None:
+        """Load remaining transformer layers (`>= max_layer`) and `model.norm` on demand."""
+        if self._max_layer is None:
+            return
+        loaded = load_safetensors_selective(
+            self.model_dir,
+            keep_predicate=lambda k: k not in self.weights,
+        )
+        self.weights.update(loaded)
+        self._max_layer = None
 
     def _qlinear(self, x: mx.array, prefix: str, *, with_bias: bool = False) -> mx.array:
         w = self.weights[f"{prefix}.weight"]
@@ -245,16 +288,15 @@ class Qwen25CoderExtractor:
         return y
 
     def _embed_rows(self, tok_ids: mx.array) -> mx.array:
-        if self._embed_dequant is None:
-            self._embed_dequant = mx.dequantize(
-                self.weights["model.embed_tokens.weight"],
-                self.weights["model.embed_tokens.scales"],
-                self.weights["model.embed_tokens.biases"],
+        if self._embed_quantized:
+            return mx.dequantize(
+                self.weights["model.embed_tokens.weight"][tok_ids],
+                self.weights["model.embed_tokens.scales"][tok_ids],
+                self.weights["model.embed_tokens.biases"][tok_ids],
                 group_size=self.group_size,
                 bits=self.bits,
-            ).astype(mx.float16)
-            mx.eval(self._embed_dequant)
-        return self._embed_dequant[tok_ids]
+            ).astype(self.act_dtype)
+        return self.weights["model.embed_tokens.weight"][tok_ids].astype(self.act_dtype)
 
     def _forward_hidden(
         self, tok_ids: mx.array, mask_4d: mx.array, *, stop_after_mid: bool = False
@@ -300,6 +342,7 @@ class Qwen25CoderExtractor:
         return h0, layer_12, h_final
 
     def logits_next_token(self, prompt: str) -> list[tuple[str, float]]:
+        self.ensure_full_weights()
         ids = self.tok.encode(prompt)
         t = len(ids)
         tok_arr = mx.array([ids], dtype=mx.int32)
@@ -315,7 +358,7 @@ class Qwen25CoderExtractor:
             bits=self.bits,
         )[0, 0].astype(mx.float32)
         mx.eval(logits)
-        vals = np.asarray(logits.tolist(), dtype=np.float32)
+        vals = np.array(logits, copy=False)
         top_idx = np.argsort(-vals)[:5]
         return [(self.tok.decode_token(int(i)), round(float(vals[i]), 3)) for i in top_idx]
 
@@ -365,11 +408,11 @@ class Qwen25CoderExtractor:
             mx.eval(z0, z12_last, z12_mean, z12_ml, z0_12_ml)
 
             arrays = {
-                "layer_0_mean": np.asarray(z0.tolist(), dtype=np.float32),
-                "layer_12_last": np.asarray(z12_last.tolist(), dtype=np.float32),
-                "layer_12_mean": np.asarray(z12_mean.tolist(), dtype=np.float32),
-                "layer_12_mean_last": np.asarray(z12_ml.tolist(), dtype=np.float32),
-                "layer_0_12_mean_last": np.asarray(z0_12_ml.tolist(), dtype=np.float32),
+                "layer_0_mean": np.array(z0, copy=False),
+                "layer_12_last": np.array(z12_last, copy=False),
+                "layer_12_mean": np.array(z12_mean, copy=False),
+                "layer_12_mean_last": np.array(z12_ml, copy=False),
+                "layer_0_12_mean_last": np.array(z0_12_ml, copy=False),
             }
             for lk, arr in arrays.items():
                 if not np.all(np.isfinite(arr)):

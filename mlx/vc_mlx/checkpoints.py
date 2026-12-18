@@ -6,9 +6,10 @@ import hashlib
 import json
 import struct
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import mlx.core as mx
+import numpy as np
 from model import LatentProgramTransformer, _flatten_params
 
 from .models import SpecEncoderCaftV1
@@ -136,3 +137,51 @@ def save_caft_encoder(
 ) -> None:
     meta = {"arch": "spec_encoder_caft_v1", "z_dim": str(enc.z_dim)}
     save_safetensors(_flatten_params(enc.parameters()), path, metadata=meta, dtype=dtype)
+
+
+def save_packed_sequence_cache(
+    path: Path | str,
+    seqs_by_name: dict[str, list[Any]],
+) -> None:
+    """Persist variable-length `[T_i, D]` f16 sequence lists into one packed `.safetensors` file."""
+    out_path = Path(path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    tensors: dict[str, mx.array] = {}
+    for name, seqs in seqs_by_name.items():
+        if not seqs:
+            tensors[f"{name}_data"] = mx.zeros((0, 1), dtype=mx.float16)
+            tensors[f"{name}_offsets"] = mx.zeros((1,), dtype=mx.int32)
+            continue
+        offsets = np.zeros(len(seqs) + 1, dtype=np.int32)
+        parts: list[np.ndarray] = []
+        cur = 0
+        for idx, seq in enumerate(seqs):
+            arr = np.ascontiguousarray(seq, dtype=np.float16)
+            cur += int(arr.shape[0])
+            offsets[idx + 1] = cur
+            parts.append(arr)
+        packed = np.concatenate(parts, axis=0)
+        tensors[f"{name}_data"] = mx.array(packed)
+        tensors[f"{name}_offsets"] = mx.array(offsets)
+    if tensors:
+        mx.eval(*tensors.values())
+    mx.save_safetensors(str(out_path), tensors)
+
+
+def load_packed_sequence_cache(
+    path: Path | str,
+    names: tuple[str, ...],
+) -> dict[str, list[np.ndarray]]:
+    """Load packed `.safetensors` sequence lists as zero-copy NumPy slices per sequence."""
+    raw_loaded = mx.load(str(path))
+    tensors = raw_loaded[0] if isinstance(raw_loaded, tuple) else raw_loaded
+    result: dict[str, list[np.ndarray]] = {}
+    for name in names:
+        data_mx = tensors[f"{name}_data"]
+        offs_mx = tensors[f"{name}_offsets"]
+        mx.eval(data_mx, offs_mx)
+        data_np = np.array(data_mx, copy=False)
+        offs_np = np.array(offs_mx, copy=False)
+        n = max(0, int(offs_np.shape[0]) - 1)
+        result[name] = [data_np[int(offs_np[i]) : int(offs_np[i + 1])] for i in range(n)]
+    return result

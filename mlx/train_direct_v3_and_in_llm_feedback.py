@@ -77,8 +77,9 @@ from train_in_latent_feedback import (  # noqa: E402
     _eval_qwen_python_2turn,
     _evaluate_turn1_feedback,
     _forward_lora_injected_h12,
-    _inject_h8_batch,
+    _inject_h8_batch_vec,
     _load_cases_index,
+    _pack_h10_injection_batch,
 )
 from train_latent_bridge import (  # noqa: E402
     _load_exclusion_sets,
@@ -101,7 +102,13 @@ from train_typed_v2 import (  # noqa: E402
     _ir_body_to_typed_ids,
     load_typed_models,
 )
-from vc_mlx import Z_DIM, parallel_eval_tasks, write_clean_json  # noqa: E402
+from vc_mlx import (  # noqa: E402
+    Z_DIM,
+    load_packed_sequence_cache,
+    parallel_eval_tasks,
+    save_packed_sequence_cache,
+    write_clean_json,
+)
 from vectorcompiler import ManifoldClient  # noqa: E402
 
 BASELINE_FAST_ZS = 30
@@ -761,6 +768,7 @@ def _train_stage_a_kl_anchored(
         rng.shuffle(pool)
 
         losses: list[float] = []
+        prev_loss: mx.array | None = None
         for s in range(0, len(pool) - batch_size + 1, batch_size):
             sub_pairs = pool[s : s + batch_size]
             batch = [x[0] for x in sub_pairs]
@@ -770,9 +778,13 @@ def _train_stage_a_kl_anchored(
             )
             ref_l, _ = ref_dec(h_pad, kv_mask, sigs, inp, training=False)
             ref_l = mx.stop_gradient(ref_l)
+            if prev_loss is not None:
+                losses.append(float(prev_loss.item()))
             loss = compiled_step(h_pad, kv_mask, sigs, inp, tgt, tmask, ref_l, aw)
-            mx.eval(state, loss)
-            losses.append(float(loss.item()))
+            mx.async_eval(state, loss)
+            prev_loss = loss
+        if prev_loss is not None:
+            losses.append(float(prev_loss.item()))
 
         if ep in (1, 5, 10, epochs):
             vm = _eval_validation_teacher_forced(dec, val_rows, seq_map)
@@ -838,7 +850,9 @@ def _train_in_llm_feedback_stage(
 
     def loss_fn(
         m: _FeedbackBridgeModel,
-        seqs_h10: list[np.ndarray],
+        h_pad: mx.array,
+        kv_mask: mx.array,
+        lengths: mx.array,
         z_obs: mx.array,
         z_spec: mx.array,
         pr: mx.array,
@@ -848,7 +862,7 @@ def _train_in_llm_feedback_stage(
         tmask: mx.array,
     ) -> mx.array:
         soft = m.fb(z_obs, z_spec, pr)
-        h_in, kv_mask = _inject_h8_batch(seqs_h10, soft)
+        h_in = _inject_h8_batch_vec(h_pad, lengths, soft)
         h14_t2 = m.lora(h_in, kv_mask, ext)
         logits, sig_logits = frozen_dec(h14_t2, kv_mask, sigs, inp, training=True)
         return _masked_ce(logits, tgt, tmask) + 0.25 * nn.losses.cross_entropy(
@@ -856,15 +870,50 @@ def _train_in_llm_feedback_stage(
         )
 
     vg = nn.value_and_grad(model, loss_fn)
+    state = [model.state, opt.state]
+
+    def step_fn(
+        h_pad: mx.array,
+        kv_mask: mx.array,
+        lengths: mx.array,
+        z_obs: mx.array,
+        z_spec: mx.array,
+        pr: mx.array,
+        sigs: mx.array,
+        inp: mx.array,
+        tgt: mx.array,
+        tmask: mx.array,
+    ) -> mx.array:
+        loss, grads = vg(
+            model,
+            h_pad,
+            kv_mask,
+            lengths,
+            z_obs,
+            z_spec,
+            pr,
+            sigs,
+            inp,
+            tgt,
+            tmask,
+        )
+        opt.update(model, grads)
+        return loss
+
+    compiled_step = mx.compile(step_fn, inputs=state, outputs=state)
     t0 = time.perf_counter()
 
     for ep in range(1, epochs + 1):
         shuf = list(mined_rows)
         rng.shuffle(shuf)
         losses: list[float] = []
+        prev_loss: mx.array | None = None
         for s in range(0, len(shuf) - batch_size + 1, batch_size):
             sub = shuf[s : s + batch_size]
             seqs = [h10_map[str(m["row"]["prompt"])][-DIRECT_MAX_ENC_LEN:] for m in sub]
+            h_pad, kv_mask, lengths = _pack_h10_injection_batch(
+                seqs, max_enc_len=DIRECT_MAX_ENC_LEN, num_soft=FEEDBACK_NUM_TOKENS
+            )
             bsz = len(sub)
             rows = [m["row"] for m in sub]
             raw_len = max(min(len(r["ids"]), DIRECT_MAX_SEQ_LEN) for r in rows)
@@ -884,9 +933,12 @@ def _train_in_llm_feedback_stage(
             z_spec = mx.array(np.stack([m["z_spec"] for m in sub], axis=0), dtype=mx.float32)
             pr = mx.array([m["pass_rate"] for m in sub], dtype=mx.float32)
 
-            loss, grads = vg(
-                model,
-                seqs,
+            if prev_loss is not None:
+                losses.append(float(prev_loss.item()))
+            loss = compiled_step(
+                h_pad,
+                kv_mask,
+                lengths,
                 z_obs,
                 z_spec,
                 pr,
@@ -895,9 +947,10 @@ def _train_in_llm_feedback_stage(
                 mx.array(tgt, dtype=mx.int32),
                 mx.array(tmask, dtype=mx.float32),
             )
-            opt.update(model, grads)
-            mx.eval(model.parameters(), opt.state, loss)
-            losses.append(float(loss.item()))
+            mx.async_eval(state, loss)
+            prev_loss = loss
+        if prev_loss is not None:
+            losses.append(float(prev_loss.item()))
 
         if ep in (1, 4, 8, 12, epochs):
             print(
@@ -1185,8 +1238,17 @@ def main() -> None:
     prompt_sig = hashlib.sha256(
         (f"{args.model_dir.name}:{len(all_prompts)}\n" + "\n".join(all_prompts)).encode("utf-8")
     ).hexdigest()[:16]
+    seq_cache_st = (
+        args.cache_dir / f"direct_v3_{prompt_sig}_l{layer_start}_{layer_end}_d{d_in}.safetensors"
+    )
     seq_cache = args.cache_dir / f"direct_v3_{prompt_sig}_l{layer_start}_{layer_end}_d{d_in}.npz"
-    if seq_cache.is_file():
+    if seq_cache_st.is_file():
+        print(
+            f"Loading packed cached H_{layer_start}/H_{layer_end} sequences ({len(all_prompts)} prompts)..."
+        )
+        loaded_v3 = load_packed_sequence_cache(seq_cache_st, ("hs", "he"))
+        h10_list, h14_list = loaded_v3["hs"], loaded_v3["he"]
+    elif seq_cache.is_file():
         print(
             f"Loading cached H_{layer_start}/H_{layer_end} sequences ({len(all_prompts)} prompts)..."
         )
@@ -1205,12 +1267,7 @@ def main() -> None:
             layer_start=layer_start,
             layer_end=layer_end,
         )
-        seq_cache.parent.mkdir(parents=True, exist_ok=True)
-        payload_npz: dict[str, Any] = {}
-        for i, (a10, a14) in enumerate(zip(h10_list, h14_list, strict=True)):
-            payload_npz[f"hs_{i}"] = a10.astype(np.float16)
-            payload_npz[f"he_{i}"] = a14.astype(np.float16)
-        np.savez(seq_cache, **payload_npz)
+        save_packed_sequence_cache(seq_cache_st, {"hs": h10_list, "he": h14_list})
     h10_map = dict(zip(all_prompts, h10_list, strict=True))
     h14_map = dict(zip(all_prompts, h14_list, strict=True))
 

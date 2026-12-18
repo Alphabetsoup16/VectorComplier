@@ -67,7 +67,12 @@ from train_typed_v2 import (  # noqa: E402
     TYPED_NAME_TO_ID,
     TYPED_VOCAB_SIZE,
 )
-from vc_mlx import save_safetensors, write_clean_json  # noqa: E402
+from vc_mlx import (  # noqa: E402
+    load_packed_sequence_cache,
+    save_packed_sequence_cache,
+    save_safetensors,
+    write_clean_json,
+)
 
 DIRECT_ARCH = "direct_latent_decoder_v1"
 DIRECT_D_IN = 1536
@@ -91,19 +96,14 @@ def _mha(
     n_heads: int,
     mask: mx.array | None = None,
 ) -> mx.array:
-    b, s_q, d_model = q.shape
-    s_kv = k.shape[1]
+    d_model = int(q.shape[-1])
     head_dim = d_model // n_heads
     scale = 1.0 / math.sqrt(float(head_dim))
-    qh = q.reshape(b, s_q, n_heads, head_dim).transpose(0, 2, 1, 3)
-    kh = k.reshape(b, s_kv, n_heads, head_dim).transpose(0, 2, 1, 3)
-    vh = v.reshape(b, s_kv, n_heads, head_dim).transpose(0, 2, 1, 3)
-    scores = (qh @ kh.transpose(0, 1, 3, 2)) * scale
-    if mask is not None:
-        scores = scores + mask
-    probs = mx.softmax(scores, axis=-1)
-    out = probs @ vh
-    return out.transpose(0, 2, 1, 3).reshape(b, s_q, d_model)
+    qh = mx.unflatten(q, -1, (n_heads, head_dim)).transpose(0, 2, 1, 3)
+    kh = mx.unflatten(k, -1, (n_heads, head_dim)).transpose(0, 2, 1, 3)
+    vh = mx.unflatten(v, -1, (n_heads, head_dim)).transpose(0, 2, 1, 3)
+    out = mx.fast.scaled_dot_product_attention(qh, kh, vh, scale=scale, mask=mask)
+    return mx.flatten(out.transpose(0, 2, 1, 3), -2, -1)
 
 
 class DirectDecoderBlockMLX(nn.Module):
@@ -236,11 +236,8 @@ class DirectLatentWasmDecoderMLX(nn.Module):
         prefix = self.sig_emb(sig_ids)[:, None, :]
         tok_e = self.tok_emb(inp_toks)
         x = mx.concatenate([prefix, tok_e], axis=1) + self.dec_pos_emb(pos_ids)[None, :, :]
-        causal = mx.triu(mx.full((1 + l_seq, 1 + l_seq), -1e9, dtype=mx.float32), k=1)[
-            None, None, :, :
-        ]
         for blk in self.blocks:
-            x = blk(x, enc_h, causal, cross_mask, training=training)
+            x = blk(x, enc_h, "causal", cross_mask, training=training)
         return self.lm_head(self.ln_f(x[:, 1:, :]))
 
     def __call__(
@@ -518,9 +515,9 @@ def _eval_validation_teacher_forced(
     lora: QwenMidLoraBlocks | None = None,
     extractor: Qwen25CoderExtractor | None = None,
 ) -> dict[str, Any]:
-    tok_hits = 0
-    tok_tot = 0
-    sig_hits = 0
+    tok_hits_mx = mx.array(0, dtype=mx.int32)
+    tok_tot_mx = mx.array(0, dtype=mx.int32)
+    sig_hits_mx = mx.array(0, dtype=mx.int32)
     for s in range(0, len(rows), 64):
         sub = rows[s : s + 64]
         h_pad, kv_mask, sigs, inp, tgt, tmask = _pack_decoder_batch(
@@ -531,15 +528,16 @@ def _eval_validation_teacher_forced(
         else:
             h_eff = h_pad
         logits, sig_logits = dec(h_eff, kv_mask, sigs, inp, training=False)
-        mx.eval(logits, sig_logits)
-        preds = np.argmax(np.asarray(logits.tolist(), dtype=np.float32), axis=-1)
-        tgt_np = np.asarray(tgt.tolist(), dtype=np.int32)
-        tm_np = np.asarray(tmask.tolist(), dtype=np.float32) > 0.5
-        tok_hits += int(np.sum((preds == tgt_np) & tm_np))
-        tok_tot += int(np.sum(tm_np))
-        sig_preds = np.argmax(np.asarray(sig_logits.tolist(), dtype=np.float32), axis=-1)
-        sig_np = np.asarray(sigs.tolist(), dtype=np.int32)
-        sig_hits += int(np.sum(sig_preds == sig_np))
+        valid = tmask > 0.5
+        preds = mx.argmax(logits, axis=-1)
+        sig_preds = mx.argmax(sig_logits, axis=-1)
+        tok_hits_mx = tok_hits_mx + mx.sum(((preds == tgt) & valid).astype(mx.int32))
+        tok_tot_mx = tok_tot_mx + mx.sum(valid.astype(mx.int32))
+        sig_hits_mx = sig_hits_mx + mx.sum((sig_preds == sigs).astype(mx.int32))
+    mx.eval(tok_hits_mx, tok_tot_mx, sig_hits_mx)
+    tok_hits = int(tok_hits_mx.item())
+    tok_tot = int(tok_tot_mx.item())
+    sig_hits = int(sig_hits_mx.item())
     return {
         "n": len(rows),
         "val_token_acc": round(tok_hits / max(tok_tot, 1), 4),
@@ -651,14 +649,19 @@ def _train_direct_stage(
         rng.shuffle(pool)
 
         losses: list[float] = []
+        prev_loss: mx.array | None = None
         for s in range(0, len(pool) - batch_size + 1, batch_size):
             batch = pool[s : s + batch_size]
             h_pad, kv_mask, sigs, inp, tgt, tmask = _pack_decoder_batch(
                 batch, seq_map, dec.max_enc_len, dec.max_seq_len
             )
+            if prev_loss is not None:
+                losses.append(float(prev_loss.item()))
             loss = compiled_step(h_pad, kv_mask, sigs, inp, tgt, tmask)
-            mx.eval(state, loss)
-            losses.append(float(loss.item()))
+            mx.async_eval(state, loss)
+            prev_loss = loss
+        if prev_loss is not None:
+            losses.append(float(prev_loss.item()))
 
         if ep == 1 or ep % 5 == 0 or ep == epochs:
             vm = _eval_validation_teacher_forced(
@@ -865,11 +868,18 @@ def main() -> None:
     prompt_sig = hashlib.sha256(
         (f"{args.model_dir.name}:{len(all_prompts)}\n" + "\n".join(all_prompts)).encode("utf-8")
     ).hexdigest()[:16]
+    seq_cache_st = (
+        args.cache_dir / f"direct_seq_{prompt_sig}_l{layer_start}_{layer_end}_d{d_in}.safetensors"
+    )
     seq_cache_path = (
         args.cache_dir / f"direct_seq_{prompt_sig}_l{layer_start}_{layer_end}_d{d_in}.npz"
     )
     t_ext0 = time.perf_counter()
-    if seq_cache_path.is_file():
+    if seq_cache_st.is_file():
+        print(f"Loading packed cached sequences from {seq_cache_st}...")
+        loaded_seq = load_packed_sequence_cache(seq_cache_st, ("hs", "he"))
+        h_start_list, h_end_list = loaded_seq["hs"], loaded_seq["he"]
+    elif seq_cache_path.is_file():
         print(f"Loading cached sequences from {seq_cache_path}...")
         with np.load(seq_cache_path) as data:
             h_start_list = [data[f"hs_{i}"] for i in range(len(all_prompts))]
@@ -886,12 +896,7 @@ def main() -> None:
             layer_start=layer_start,
             layer_end=layer_end,
         )
-        seq_cache_path.parent.mkdir(parents=True, exist_ok=True)
-        cache_payload: dict[str, np.ndarray] = {}
-        for i, (hs, he) in enumerate(zip(h_start_list, h_end_list, strict=True)):
-            cache_payload[f"hs_{i}"] = hs.astype(np.float16)
-            cache_payload[f"he_{i}"] = he.astype(np.float16)
-        np.savez(seq_cache_path, **cache_payload)
+        save_packed_sequence_cache(seq_cache_st, {"hs": h_start_list, "he": h_end_list})
 
     h_start_map = dict(zip(all_prompts, h_start_list, strict=True))
     h_end_map = dict(zip(all_prompts, h_end_list, strict=True))
