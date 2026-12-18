@@ -135,6 +135,19 @@ fn compact_tokens_json_schema(enum_names: &[String], max_body: usize) -> Value {
     })
 }
 
+fn parse_mask_locals(
+    obj: &serde_json::Map<String, Value>,
+    fallback_count: usize,
+) -> Result<Vec<ValType>, OpError> {
+    match obj.get("locals").and_then(Value::as_array) {
+        Some(arr) => arr
+            .iter()
+            .map(|v| parse_val_type_str(v.as_str().unwrap_or("")))
+            .collect(),
+        None => Ok(vec![ValType::I32; fallback_count]),
+    }
+}
+
 pub(crate) fn evaluate_mask_request(
     args: &serde_json::Map<String, Value>,
 ) -> Result<Value, OpError> {
@@ -298,7 +311,7 @@ pub(crate) fn evaluate_mask_request(
             let cfg = TypedValConfig {
                 params,
                 result,
-                locals: vec![ValType::I32; num_locals],
+                locals: parse_mask_locals(args, num_locals)?,
                 memory_pages: allow_memory.then_some(1),
                 imports: imports_val,
                 helpers: helpers_val,
@@ -465,13 +478,14 @@ pub fn run_mask_server_stdio() -> anyhow::Result<()> {
                                                 as usize
                                         ],
                                         result: ValType::I32,
-                                        locals: vec![
-                                            ValType::I32;
+                                        locals: parse_mask_locals(
+                                            &obj,
                                             obj.get("num_locals")
                                                 .and_then(Value::as_u64)
                                                 .unwrap_or(0)
-                                                as usize
-                                        ],
+                                                as usize,
+                                        )
+                                        .unwrap_or_default(),
                                         memory_pages: obj
                                             .get("allow_memory")
                                             .and_then(Value::as_bool)

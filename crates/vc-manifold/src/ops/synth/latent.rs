@@ -669,7 +669,7 @@ impl ManifoldEngine {
             imports: parsed_imports.clone(),
             helpers: parsed_helpers.iter().map(|h| h.sig.clone()).collect(),
             max_tokens: direct_dec.config().max_seq_len,
-            max_control_depth: 4,
+            max_control_depth: 6,
         };
         let export_name = "run";
         let n_particles = if eff.wss_scale > 0.0 { 10 } else { 0 };
