@@ -8,15 +8,18 @@ use serde_json::{json, Value};
 use vc_ir::decompile::decompile_module;
 use vc_ir::{apply_cas_patch, IrPatch, ValType};
 use vc_link::{
-    compose_verified_dag, emit_wit_for_module, index_builtin_packs, index_wasm_library,
-    index_wit_file, mine_verified_library, search_behavioral, search_complementary_semantic,
-    search_semantic, synthesize_module_plan, DagComposeSpec, LatentSymbolTable, ModulePlan,
-    SideEffectClass,
+    compose_verified_dag, emit_host_binding, emit_wit_for_module, index_builtin_packs,
+    index_wasm_library, index_wit_file, mine_verified_library, search_behavioral,
+    search_complementary_semantic, search_semantic, synthesize_module_plan, DagComposeSpec,
+    HostLang, LatentSymbolTable, ModulePlan, SideEffectClass,
 };
 use vc_lower_wasm::{lift_wasm_function, lower_component, lower_module};
 use vc_refine::{superoptimize_module, EGraphConfig};
 use vc_smt::check_equivalence_with_host;
-use vc_verify::{sha256_hex, CompileLimits, CompiledComponent, CompiledModule, Limits, WasmPolicy};
+use vc_verify::{
+    sha256_hex, CompileLimits, CompiledComponent, CompiledModule, ComponentArg, Limits, WasmPolicy,
+    WasmScalar,
+};
 
 use super::common::{
     ir_err, load_link_context_cached, load_single_module, parse_inline_io, parse_module_path,
@@ -518,9 +521,11 @@ impl ManifoldEngine {
                 }
                 let mut comp_bytes_len: Option<usize> = None;
                 let mut comp_sha: Option<String> = None;
+                let mut comp_b64: Option<String> = None;
                 if let Some(ref comp) = outcome.component_wasm {
                     comp_bytes_len = Some(comp.len());
                     comp_sha = Some(sha256_hex(comp));
+                    comp_b64 = Some(BASE64_STD.encode(comp));
                     if let Some(out_p) = args.get("output_component").and_then(Value::as_str) {
                         fs::write(out_p, comp).map_err(|e| {
                             OpError::new(
@@ -579,6 +584,7 @@ impl ManifoldEngine {
                         "all_stages_z3_proven": outcome.all_z3_proven,
                         "wasm_bytes": outcome.wasm.len(),
                         "component_bytes": comp_bytes_len,
+                        "component_b64": comp_b64,
                         "sha256": comp_sha,
                         "component_verified": outcome.component_verified,
                         "receipt_digest": receipt_digest,
@@ -644,6 +650,23 @@ impl ManifoldEngine {
                     owned_slices.iter().map(|(i, s)| (*i, s.as_str())).collect();
                 let slice_opt = (!slice_refs.is_empty()).then_some(slice_refs.as_slice());
                 let wit = emit_wit_for_module(&module, package, interface, slice_opt);
+                let host_binding: Option<String> = match args
+                    .get("host_lang")
+                    .and_then(Value::as_str)
+                {
+                    Some(raw_lang) => {
+                        let lang = HostLang::parse_name(raw_lang).ok_or_else(|| {
+                            OpError::new(
+                                format!("unsupported `host_lang` `{raw_lang}`"),
+                                "Use `rust`, `python`, `typescript`, or `go`.",
+                            )
+                        })?;
+                        Some(emit_host_binding(
+                            &module, package, interface, slice_opt, lang,
+                        ))
+                    }
+                    None => None,
+                };
                 if is_component {
                     let comp_bytes = lower_component(&module, slice_opt).map_err(|e| {
                         OpError::new(
@@ -684,6 +707,7 @@ impl ManifoldEngine {
                             "ok": true,
                             "action": "emit_component",
                             "wit": wit,
+                            "host_binding": host_binding,
                             "component_bytes": comp_bytes.len(),
                             "component_b64": comp_b64,
                             "sha256": comp_sha,
@@ -703,6 +727,7 @@ impl ManifoldEngine {
                             "ok": true,
                             "action": "emit_wit",
                             "wit": wit,
+                            "host_binding": host_binding,
                             "total_symbols": Value::Null,
                             "out_path": Value::Null,
                             "matches": Value::Null,
@@ -712,9 +737,86 @@ impl ManifoldEngine {
                     })
                 }
             }
+            "run_component" => {
+                let comp_bytes = if let Some(b64) =
+                    args.get("component_b64").and_then(Value::as_str)
+                {
+                    BASE64_STD.decode(b64.trim()).map_err(|e| {
+                        OpError::new(
+                            format!("invalid `component_b64`: {e}"),
+                            "Pass valid standard base64 Component Model bytes.",
+                        )
+                    })?
+                } else if let Some(cp) = args.get("component_path").and_then(Value::as_str) {
+                    read_bounded_bytes(Path::new(cp))?
+                } else {
+                    return Err(OpError::new(
+                        "`action=run_component` requires `component_b64` or `component_path`",
+                        "Pass a compiled Component Model binary produced by `emit_component` or `plan_module`.",
+                    ));
+                };
+                let export = args.get("export").and_then(Value::as_str).ok_or_else(|| {
+                    OpError::new(
+                        "`action=run_component` requires `export`",
+                        "Provide the kebab-case exported component function name.",
+                    )
+                })?;
+                let fuel = args
+                    .get("fuel")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(50_000)
+                    .max(1);
+                let comp_args = parse_component_args(args.get("component_args"))?;
+                let comp = CompiledComponent::new(&comp_bytes).map_err(|e| {
+                    OpError::new(
+                        format!("component validation/compile failed: {e:#}"),
+                        "Ensure bytes are a valid Component Model binary (`0x0d` version header), not a core `.wasm` module.",
+                    )
+                })?;
+                let (scalar, fuel_used) = comp
+                    .invoke(
+                        export,
+                        &comp_args,
+                        Limits {
+                            fuel,
+                            max_wall_ms: Some(5_000),
+                        },
+                    )
+                    .map_err(|e| {
+                        OpError::new(
+                            format!("component invocation `{export}` failed: {e:#}"),
+                            "Verify export name, Canonical ABI argument types/arity, and fuel limit.",
+                        )
+                    })?;
+                if let Some(exp) = args.get("expect_scalar") {
+                    verify_expected_scalar(&scalar, exp)?;
+                }
+                let sha = sha256_hex(&comp_bytes);
+                let res_json = scalar_to_json(&scalar);
+                Ok(OpOutcome {
+                    summary: format!(
+                        "run_component({export}): {} fuel={fuel_used}",
+                        res_json["value"]
+                    ),
+                    structured: json!({
+                        "ok": true,
+                        "action": "run_component",
+                        "sha256": sha,
+                        "component_bytes": comp_bytes.len(),
+                        "component_verified": true,
+                        "fuel_used": fuel_used,
+                        "result": res_json,
+                        "total_symbols": Value::Null,
+                        "out_path": args.get("component_path").and_then(Value::as_str),
+                        "matches": Value::Null,
+                        "symbols": Value::Null,
+                        "mined": Value::Null,
+                    }),
+                })
+            }
             other => Err(OpError::new(
                 format!("unknown link action `{other}`"),
-                "Use `action`: `list_builtin`, `search`, `index`, `mine`, `compose`, `plan_module`, `emit_wit`, or `emit_component`.",
+                "Use `action`: `list_builtin`, `search`, `index`, `mine`, `compose`, `plan_module`, `emit_wit`, `emit_component`, or `run_component`.",
             )),
         }
     }
@@ -1180,4 +1282,203 @@ impl ManifoldEngine {
             }),
         })
     }
+}
+
+fn parse_component_args(raw: Option<&Value>) -> Result<Vec<ComponentArg>, OpError> {
+    let Some(val) = raw else {
+        return Ok(Vec::new());
+    };
+    let arr = val.as_array().ok_or_else(|| {
+        OpError::new(
+            "`component_args` must be an array",
+            "Pass `[{\"type\": \"string\", \"value\": \"hello\"}]`.",
+        )
+    })?;
+    let mut out = Vec::with_capacity(arr.len());
+    for (idx, item) in arr.iter().enumerate() {
+        let ty = item.get("type").and_then(Value::as_str).ok_or_else(|| {
+            OpError::new(
+                format!("`component_args[{idx}]` missing `type`"),
+                "Specify `s32`, `s64`, `f32`, `f64`, `list<u8>`, `list<s32>`, `list<s64>`, `list<f32>`, or `string`.",
+            )
+        })?;
+        let v = item.get("value").ok_or_else(|| {
+            OpError::new(
+                format!("`component_args[{idx}]` missing `value`"),
+                "Include a `value` matching the declared Canonical ABI type.",
+            )
+        })?;
+        let arg = match ty.trim() {
+            "s32" | "i32" => {
+                ComponentArg::S32(v.as_i64().and_then(|n| i32::try_from(n).ok()).ok_or_else(
+                    || {
+                        OpError::new(
+                            format!("`component_args[{idx}]` invalid s32 value"),
+                            "Use a signed 32-bit integer.",
+                        )
+                    },
+                )?)
+            }
+            "s64" | "i64" => ComponentArg::S64(v.as_i64().ok_or_else(|| {
+                OpError::new(
+                    format!("`component_args[{idx}]` invalid s64 value"),
+                    "Use a signed 64-bit integer.",
+                )
+            })?),
+            "f32" => ComponentArg::F32(v.as_f64().map(|f| f as f32).ok_or_else(|| {
+                OpError::new(
+                    format!("`component_args[{idx}]` invalid f32 value"),
+                    "Use a JSON number.",
+                )
+            })?),
+            "f64" => ComponentArg::F64(v.as_f64().ok_or_else(|| {
+                OpError::new(
+                    format!("`component_args[{idx}]` invalid f64 value"),
+                    "Use a JSON number.",
+                )
+            })?),
+            "string" => ComponentArg::String(
+                v.as_str()
+                    .ok_or_else(|| {
+                        OpError::new(
+                            format!("`component_args[{idx}]` invalid string value"),
+                            "Use a JSON string.",
+                        )
+                    })?
+                    .to_string(),
+            ),
+            "list<u8>" => {
+                let items = v.as_array().ok_or_else(|| {
+                    OpError::new(
+                        format!("`component_args[{idx}]` list<u8> must be an integer array"),
+                        "Pass byte values `0..=255`.",
+                    )
+                })?;
+                let mut bytes = Vec::with_capacity(items.len());
+                for b in items {
+                    let u = b
+                        .as_u64()
+                        .and_then(|n| u8::try_from(n).ok())
+                        .ok_or_else(|| {
+                            OpError::new(
+                                format!("`component_args[{idx}]` byte out of 0..=255"),
+                                "Each `list<u8>` element must be an integer in 0..=255.",
+                            )
+                        })?;
+                    bytes.push(u);
+                }
+                ComponentArg::ListU8(bytes)
+            }
+            "list<s32>" | "list<i32>" => {
+                let items = v.as_array().ok_or_else(|| {
+                    OpError::new(
+                        format!("`component_args[{idx}]` list<s32> must be an array"),
+                        "Pass an array of i32 integers.",
+                    )
+                })?;
+                let mut xs = Vec::with_capacity(items.len());
+                for x in items {
+                    let n = x
+                        .as_i64()
+                        .and_then(|n| i32::try_from(n).ok())
+                        .ok_or_else(|| {
+                            OpError::new(
+                                format!("`component_args[{idx}]` invalid i32 element"),
+                                "Each `list<s32>` element must fit in i32.",
+                            )
+                        })?;
+                    xs.push(n);
+                }
+                ComponentArg::ListS32(xs)
+            }
+            "list<s64>" | "list<i64>" => {
+                let items = v.as_array().ok_or_else(|| {
+                    OpError::new(
+                        format!("`component_args[{idx}]` list<s64> must be an array"),
+                        "Pass an array of i64 integers.",
+                    )
+                })?;
+                let mut xs = Vec::with_capacity(items.len());
+                for x in items {
+                    let n = x.as_i64().ok_or_else(|| {
+                        OpError::new(
+                            format!("`component_args[{idx}]` invalid i64 element"),
+                            "Each `list<s64>` element must fit in i64.",
+                        )
+                    })?;
+                    xs.push(n);
+                }
+                ComponentArg::ListS64(xs)
+            }
+            "list<f32>" => {
+                let items = v.as_array().ok_or_else(|| {
+                    OpError::new(
+                        format!("`component_args[{idx}]` list<f32> must be an array"),
+                        "Pass an array of numbers.",
+                    )
+                })?;
+                let mut xs = Vec::with_capacity(items.len());
+                for x in items {
+                    let n = x.as_f64().map(|f| f as f32).ok_or_else(|| {
+                        OpError::new(
+                            format!("`component_args[{idx}]` invalid f32 element"),
+                            "Each `list<f32>` element must be a number.",
+                        )
+                    })?;
+                    xs.push(n);
+                }
+                ComponentArg::ListF32(xs)
+            }
+            other => {
+                return Err(OpError::new(
+                    format!("unsupported Canonical ABI arg type `{other}`"),
+                    "Use `s32`, `s64`, `f32`, `f64`, `list<u8>`, `list<s32>`, `list<s64>`, `list<f32>`, or `string`.",
+                ));
+            }
+        };
+        out.push(arg);
+    }
+    Ok(out)
+}
+
+fn scalar_to_json(s: &WasmScalar) -> Value {
+    match *s {
+        WasmScalar::I32(v) => json!({ "type": "s32", "value": v }),
+        WasmScalar::I64(v) => json!({ "type": "s64", "value": v }),
+        WasmScalar::F32(v) => json!({ "type": "f32", "value": v }),
+        WasmScalar::F64(v) => json!({ "type": "f64", "value": v }),
+    }
+}
+
+fn verify_expected_scalar(actual: &WasmScalar, expected: &Value) -> Result<(), OpError> {
+    let ty = expected
+        .get("type")
+        .and_then(Value::as_str)
+        .unwrap_or("s32");
+    let v = expected.get("value").ok_or_else(|| {
+        OpError::new(
+            "`expect_scalar` missing `value`",
+            "Pass `{\"type\": \"s32\", \"value\": 42}`.",
+        )
+    })?;
+    let ok = match (actual, ty.trim()) {
+        (WasmScalar::I32(got), "s32" | "i32") => {
+            v.as_i64().and_then(|n| i32::try_from(n).ok()) == Some(*got)
+        }
+        (WasmScalar::I64(got), "s64" | "i64") => v.as_i64() == Some(*got),
+        (WasmScalar::F32(got), "f32") => v.as_f64().is_some_and(|e| {
+            (e as f32).is_nan() && got.is_nan() || (*got - e as f32).abs() <= 1e-5
+        }),
+        (WasmScalar::F64(got), "f64") => v
+            .as_f64()
+            .is_some_and(|e| e.is_nan() && got.is_nan() || (*got - e).abs() <= 1e-5),
+        _ => false,
+    };
+    if !ok {
+        return Err(OpError::new(
+            format!("component scalar mismatch: expected {expected}, got {actual:?}"),
+            "Check component logic or `expect_scalar` assertion.",
+        ));
+    }
+    Ok(())
 }

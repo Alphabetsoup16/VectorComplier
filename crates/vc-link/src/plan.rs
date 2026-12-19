@@ -138,6 +138,13 @@ pub struct PlannedFunc {
     pub effect: SideEffectClass,
 }
 
+/// Optional `(ptr, len)` parameter pair coalesced into a Canonical ABI `list<T>` or `string`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SliceParamSpec {
+    pub index: usize,
+    pub wit_type: String,
+}
+
 /// Top-level hierarchical multi-function module plan (`action = "plan_module"`).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ModulePlan {
@@ -160,6 +167,8 @@ pub struct ModulePlan {
     pub end_to_end_typed_cases: Vec<PlannedCase>,
     #[serde(default)]
     pub emit_component: bool,
+    #[serde(default)]
+    pub slice_params: Vec<SliceParamSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub component_package: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1277,7 +1286,13 @@ pub fn synthesize_module_plan(
     let e2e_total = plan.end_to_end_cases.len() + plan.end_to_end_typed_cases.len();
 
     let (component_wasm, component_verified) = if plan.emit_component {
-        let comp = lower_component(&assembled, None)
+        let slice_refs: Vec<(usize, &str)> = plan
+            .slice_params
+            .iter()
+            .map(|s| (s.index, s.wit_type.as_str()))
+            .collect();
+        let slice_opt = (!slice_refs.is_empty()).then_some(slice_refs.as_slice());
+        let comp = lower_component(&assembled, slice_opt)
             .context("lower planned multi-function module to Component Model")?;
         CompiledComponent::new(&comp).context("Wasmtime verify planned Component Model binary")?;
         (Some(comp), Some(true))
@@ -1357,6 +1372,7 @@ mod tests {
             end_to_end_cases: vec![(vec![1, 2], 5), (vec![3, 4], 19), (vec![5, 6], 41)],
             end_to_end_typed_cases: Vec::new(),
             emit_component: false,
+            slice_params: Vec::new(),
             component_package: None,
             component_interface: None,
         };
@@ -1399,6 +1415,7 @@ mod tests {
             end_to_end_cases: Vec::new(),
             end_to_end_typed_cases: Vec::new(),
             emit_component: false,
+            slice_params: Vec::new(),
             component_package: None,
             component_interface: None,
         };

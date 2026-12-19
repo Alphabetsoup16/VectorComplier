@@ -123,6 +123,12 @@ pub enum LinkActionArg {
     Compose,
     #[value(name = "plan-module", alias = "plan_module")]
     PlanModule,
+    #[value(name = "emit-wit", alias = "emit_wit")]
+    EmitWit,
+    #[value(name = "emit-component", alias = "emit_component")]
+    EmitComponent,
+    #[value(name = "run-component", alias = "run_component")]
+    RunComponent,
 }
 
 impl LinkActionArg {
@@ -134,6 +140,9 @@ impl LinkActionArg {
             Self::Mine => "mine",
             Self::Compose => "compose",
             Self::PlanModule => "plan_module",
+            Self::EmitWit => "emit_wit",
+            Self::EmitComponent => "emit_component",
+            Self::RunComponent => "run_component",
         }
     }
 }
@@ -249,6 +258,18 @@ pub enum ManifoldCommand {
         key_file: Option<PathBuf>,
         #[arg(long = "public-key")]
         public_key: Option<String>,
+        #[arg(long = "ir")]
+        ir_path: Option<PathBuf>,
+        #[arg(long = "contracts-json")]
+        contracts_json: Option<String>,
+        #[arg(long = "cert-out")]
+        cert_out: Option<PathBuf>,
+        #[arg(long = "cert")]
+        cert_path: Option<PathBuf>,
+        #[arg(long = "component")]
+        component_path: Option<PathBuf>,
+        #[arg(long = "signing-key")]
+        signing_key: Option<String>,
     },
     /// Lazily lift `.wasm` or load Program IR v2 and decompile into infix expressions, Rust, Python, or C99.
     Decompile {
@@ -343,6 +364,18 @@ pub enum ManifoldCommand {
         output_vcir: Option<PathBuf>,
         #[arg(long = "output-wasm")]
         output_wasm: Option<PathBuf>,
+        #[arg(long = "output-component")]
+        output_component: Option<PathBuf>,
+        #[arg(long = "verify-component")]
+        verify_component: bool,
+        #[arg(long = "host-lang")]
+        host_lang: Option<String>,
+        #[arg(long = "component")]
+        component_path: Option<PathBuf>,
+        #[arg(long = "export")]
+        export: Option<String>,
+        #[arg(long = "component-args-json")]
+        component_args_json: Option<String>,
         #[arg(long = "receipt-out")]
         receipt_out: Option<PathBuf>,
         #[arg(long = "signing-key-file")]
@@ -914,8 +947,56 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             wasm_path,
             key_file,
             public_key,
+            ir_path,
+            contracts_json,
+            cert_out,
+            cert_path,
+            component_path,
+            signing_key,
         } => {
-            if let Some(rp) = receipt_path {
+            if let Some(cp) = cert_path {
+                m.insert("cert_path".into(), Value::String(path_str(&cp)));
+                if let Some(wp) = wasm_path {
+                    m.insert("wasm_path".into(), Value::String(path_str(&wp)));
+                }
+                if let Some(comp) = component_path {
+                    m.insert("component_path".into(), Value::String(path_str(&comp)));
+                }
+                if let Some(ip) = ir_path {
+                    m.insert("ir_path".into(), Value::String(path_str(&ip)));
+                }
+                if let Some(kf) = key_file {
+                    m.insert("key_file".into(), Value::String(path_str(&kf)));
+                }
+                if let Some(pk) = public_key {
+                    m.insert("public_key".into(), Value::String(pk));
+                }
+            } else if contracts_json.is_some() || cert_out.is_some() {
+                if let Some(ip) = ir_path {
+                    m.insert("ir_path".into(), Value::String(path_str(&ip)));
+                }
+                if let Some(raw_c) = contracts_json {
+                    let parsed: Value = serde_json::from_str(&raw_c)
+                        .map_err(|e| anyhow::anyhow!("invalid `--contracts-json`: {e}"))?;
+                    m.insert("contracts".into(), parsed);
+                }
+                if let Some(co) = cert_out {
+                    m.insert("cert_out".into(), Value::String(path_str(&co)));
+                }
+                if let Some(comp) = component_path {
+                    m.insert("component_path".into(), Value::String(path_str(&comp)));
+                }
+                if let Some(wp) = wasm_path {
+                    m.insert("wasm_path".into(), Value::String(path_str(&wp)));
+                }
+                if let Some(sk) = signing_key {
+                    m.insert("signing_key".into(), Value::String(sk));
+                }
+                if let Some(skf) = signing_key_file {
+                    m.insert("signing_key_file".into(), Value::String(path_str(&skf)));
+                }
+                m.insert("solver".into(), Value::String(solver.as_str().into()));
+            } else if let Some(rp) = receipt_path {
                 m.insert("receipt_path".into(), Value::String(path_str(&rp)));
                 if let Some(wp) = wasm_path {
                     m.insert("wasm_path".into(), Value::String(path_str(&wp)));
@@ -1060,6 +1141,12 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             solver,
             output_vcir,
             output_wasm,
+            output_component,
+            verify_component,
+            host_lang,
+            component_path,
+            export,
+            component_args_json,
             receipt_out,
             signing_key_file,
             compact,
@@ -1117,6 +1204,26 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             }
             if let Some(p) = output_wasm {
                 m.insert("output_wasm".into(), Value::String(path_str(&p)));
+            }
+            if let Some(p) = output_component {
+                m.insert("output_component".into(), Value::String(path_str(&p)));
+            }
+            if verify_component {
+                m.insert("verify_component".into(), Value::Bool(true));
+            }
+            if let Some(hl) = host_lang {
+                m.insert("host_lang".into(), Value::String(hl));
+            }
+            if let Some(cp) = component_path {
+                m.insert("component_path".into(), Value::String(path_str(&cp)));
+            }
+            if let Some(ex) = export {
+                m.insert("export".into(), Value::String(ex));
+            }
+            if let Some(raw_ca) = component_args_json {
+                let parsed: Value = serde_json::from_str(&raw_ca)
+                    .map_err(|e| anyhow::anyhow!("invalid `--component-args-json`: {e}"))?;
+                m.insert("component_args".into(), parsed);
             }
             if let Some(p) = receipt_out {
                 m.insert("receipt_out".into(), Value::String(path_str(&p)));

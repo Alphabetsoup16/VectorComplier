@@ -374,9 +374,36 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "receipt_out": { "type": "string", "description": "Optional file path to write a detached signed `.vcreceipt.json`." },
                     "signing_key_file": { "type": "string", "description": "Optional Ed25519 private signing key file (32-byte hex/base64) for `DSSEv1` signing." },
                     "receipt_path": { "type": "string", "description": "Path to `.vcreceipt.json` when verifying an existing detached verification receipt." },
-                    "wasm_path": { "type": "string", "description": "Optional `.wasm` artifact path to check SHA-256 digest against the receipt." },
-                    "key_file": { "type": "string", "description": "Optional HMAC key or Ed25519 public-key file path for receipt verification." },
-                    "public_key": { "type": "string", "description": "Optional Ed25519 public key (32-byte hex or base64) for verifying `DSSEv1` envelopes." }
+                    "wasm_path": { "type": "string", "description": "Optional `.wasm` artifact path to check SHA-256 digest against the receipt or safety certificate." },
+                    "key_file": { "type": "string", "description": "Optional HMAC key or Ed25519 public-key file path for receipt/certificate verification." },
+                    "public_key": { "type": "string", "description": "Optional Ed25519 public key (32-byte hex or base64) for verifying `DSSEv1` envelopes or certificates." },
+                    "ir": { "type": "object", "description": "Inline Program IR v2 module JSON for `mode=certificate` issuance or `mode=verify_certificate` IR-digest binding." },
+                    "ir_path": { "type": "string", "description": "Path to `.vcir` Program IR v2 JSON file for `mode=certificate` or `mode=verify_certificate`." },
+                    "contracts": {
+                        "type": "array",
+                        "description": "Formal safety/equivalence contracts (`output_range`, `output_range_i64`, `non_negative`, `idempotent`, `functional_equivalence`) to prove with Z3/Bitwuzla and bind into a signed `DSSEv1` certificate bundle.",
+                        "items": { "type": "object" }
+                    },
+                    "component_b64": { "type": "string", "description": "Optional base64 WebAssembly Component Model binary to bind into or verify against a safety certificate." },
+                    "component_path": { "type": "string", "description": "Optional path to a `.component.wasm` binary to bind into or verify against a safety certificate." },
+                    "cases": {
+                        "type": "array",
+                        "description": "Optional concrete `{args: [i32], expect: i32}` Wasmtime execution checks recorded inside `SafetyCertificate.execution`.",
+                        "items": {
+                            "type": "object",
+                            "required": ["args", "expect"],
+                            "properties": {
+                                "args": { "type": "array", "items": { "type": "integer" } },
+                                "expect": { "type": "integer" }
+                            }
+                        }
+                    },
+                    "fuel": { "type": "integer", "minimum": 1, "default": 50000 },
+                    "cert_out": { "type": "string", "description": "Optional file path to write a signed `DSSEv1` Ed25519 `.vccert.json` safety certificate bundle." },
+                    "signing_key": { "type": "string", "description": "Optional inline Ed25519 private signing key (32-byte hex/base64) for `DSSEv1` certificate signing." },
+                    "cert_path": { "type": "string", "description": "Path to `.vccert.json` when verifying an existing signed safety certificate bundle." },
+                    "cert_bundle": { "type": "object", "description": "Inline `DSSEv1` Ed25519 safety certificate bundle object to verify." },
+                    "require_all_proven": { "type": "boolean", "default": true, "description": "When true, fail closed if any safety contract is unproven or non-formal." }
                 }
             }),
             output_schema: json!({
@@ -384,7 +411,7 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                 "required": ["ok", "mode"],
                 "properties": {
                     "ok": { "type": "boolean" },
-                    "mode": { "type": "string", "enum": ["equivalence", "smt2", "receipt"] },
+                    "mode": { "type": "string", "enum": ["equivalence", "smt2", "receipt", "certificate", "verify_certificate"] },
                     "signature_scheme": { "type": ["string", "null"] },
                     "equivalent": { "type": ["boolean", "null"] },
                     "proven_formal": { "type": ["boolean", "null"] },
@@ -395,9 +422,14 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "receipt_digest": { "type": ["string", "null"] },
                     "schema_version": { "type": ["integer", "null"] },
                     "wasm_sha256": { "type": ["string", "null"] },
+                    "artifact_sha256": { "type": ["string", "null"] },
                     "ir_sha256": { "type": ["string", "null"] },
                     "formal_equivalent": { "type": ["boolean", "null"] },
-                    "hmac_sha256": { "type": ["string", "null"] }
+                    "hmac_sha256": { "type": ["string", "null"] },
+                    "all_contracts_proven": { "type": ["boolean", "null"] },
+                    "contracts": { "type": ["array", "null"] },
+                    "certificate": { "type": ["object", "null"] },
+                    "cert_bundle": { "type": ["object", "null"] }
                 }
             }),
             annotations: ToolAnnotations {
@@ -558,8 +590,8 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["list_builtin", "search", "index", "mine", "compose", "plan_module", "emit_wit", "emit_component"],
-                        "description": "`list_builtin` lists compact docs/sigs; `search` retrieves top-k symbols; `index` builds `.vlst.json`; `mine` extracts repeated subroutines; `compose` synthesizes, Z3-verifies, and links a multi-stage DAG into one `.wasm`; `plan_module` schedules a wavefront-parallel hierarchical multi-function `ModulePlan` into one verified `.wasm` (or Component Model binary); `emit_wit` generates a Component Model `.wit` interface from IR; `emit_component` emits a validated Component Model `.wasm` binary with `cabi_realloc`."
+                        "enum": ["list_builtin", "search", "index", "mine", "compose", "plan_module", "emit_wit", "emit_component", "run_component"],
+                        "description": "`list_builtin` lists compact docs/sigs; `search` retrieves top-k symbols; `index` builds `.vlst.json`; `mine` extracts repeated subroutines; `compose` synthesizes, Z3-verifies, and links a multi-stage DAG into one `.wasm`; `plan_module` schedules a wavefront-parallel hierarchical multi-function `ModulePlan` into one verified `.wasm` (or Component Model binary); `emit_wit` generates a Component Model `.wit` interface from IR; `emit_component` emits a validated Component Model `.wasm` binary with `cabi_realloc`; `run_component` executes a validated Component Model binary inside Wasmtime's Canonical ABI sandbox."
                     },
                     "query": { "type": "string", "description": "Natural-language intent query for `action=search`." },
                     "io": { "type": "string", "description": "Behavioral I/O spec (`48,18->6; 100,25->25`) for `action=search`." },
@@ -596,8 +628,33 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "solver": { "type": "string", "enum": ["auto", "z3", "bitwuzla", "fuzz"], "default": "auto" },
                     "output_vcir": { "type": "string", "description": "Optional file path to write composed multi-function `.vcir`." },
                     "output_wasm": { "type": "string", "description": "Optional file path to write composed `.wasm`." },
-                    "output_component": { "type": "string", "description": "Optional file path to write validated WebAssembly Component Model `.wasm` for `action=emit_component`." },
+                    "output_component": { "type": "string", "description": "Optional file path to write validated WebAssembly Component Model `.wasm` for `action=emit_component` or `action=plan_module`." },
                     "verify_component": { "type": "boolean", "default": false, "description": "When true with `action=emit_component`, also compile the emitted Component Model binary through Wasmtime's Canonical ABI runtime." },
+                    "host_lang": { "type": "string", "enum": ["rust", "python", "typescript", "go"], "description": "Optional host glue language to emit alongside WIT/Component in `emit_wit` / `emit_component`." },
+                    "component_path": { "type": "string", "description": "Path to a validated WebAssembly Component Model `.wasm` binary for `action=run_component`." },
+                    "component_b64": { "type": "string", "description": "Base64-encoded WebAssembly Component Model binary for `action=run_component`." },
+                    "export": { "type": "string", "description": "Exported component function name (kebab-case) for `action=run_component`." },
+                    "component_args": {
+                        "type": "array",
+                        "description": "Typed Canonical ABI arguments (`{type, value}` with type in `s32|s64|f32|f64|list<u8>|list<s32>|list<s64>|list<f32>|string`).",
+                        "items": {
+                            "type": "object",
+                            "required": ["type", "value"],
+                            "properties": {
+                                "type": { "type": "string" },
+                                "value": {}
+                            }
+                        }
+                    },
+                    "expect_scalar": {
+                        "type": "object",
+                        "description": "Optional expected scalar `{type, value}` assertion for `action=run_component` (fails closed on mismatch).",
+                        "required": ["type", "value"],
+                        "properties": {
+                            "type": { "type": "string" },
+                            "value": { "type": "number" }
+                        }
+                    },
                     "receipt_out": { "type": "string", "description": "Optional file path to write a detached HMAC-SHA256 or Ed25519 DSSE `.vcreceipt.json` for `action=compose`." },
                     "signing_key_file": { "type": "string", "description": "Optional Ed25519 private signing key file (32-byte hex/base64) for `DSSEv1` compose receipt signing." },
                     "compact": { "type": "boolean", "default": false, "description": "When true, omit verbose `module` IR JSON in `action=compose` response (sets `module: null` and returns `ir_sha256`)." },
@@ -631,6 +688,9 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "receipt_digest": { "type": ["string", "null"] },
                     "ir_sha256": { "type": ["string", "null"] },
                     "wit": { "type": ["string", "null"] },
+                    "host_binding": { "type": ["string", "null"] },
+                    "result": { "type": ["object", "null"] },
+                    "fuel_used": { "type": ["integer", "null"] },
                     "component_bytes": { "type": ["integer", "null"] },
                     "component_b64": { "type": ["string", "null"] },
                     "sha256": { "type": ["string", "null"] },

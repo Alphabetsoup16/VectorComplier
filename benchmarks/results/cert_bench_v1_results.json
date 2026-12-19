@@ -1,0 +1,104 @@
+{
+  "hf_spend_usd": 0.0,
+  "proven_contracts_total": 13,
+  "refuted_contracts_total": 2,
+  "scenarios": [
+    {
+      "artifact_sha256": "0f20cae7d7f3c47e506edb4a6b53fa9324bfe873a7c883cd39b1c7f2f3e40938",
+      "component": false,
+      "contracts_count": 2,
+      "elapsed_ms": 19.74,
+      "expect_proven": true,
+      "id": "relu_non_negative_and_idempotent",
+      "tamper_check": false
+    },
+    {
+      "artifact_sha256": "49f967a9ddce446f12901b8e2905406c76ebd5673579f4ece8276611381de072",
+      "component": false,
+      "contracts_count": 3,
+      "elapsed_ms": 22.54,
+      "expect_proven": true,
+      "id": "clamp_0_255_range_idempotent_equiv",
+      "tamper_check": false
+    },
+    {
+      "artifact_sha256": "35e4e19a240ff49bc6abf3d3904e3cd930786b8efa635a84bd555a29782186dc",
+      "component": false,
+      "contracts_count": 2,
+      "elapsed_ms": 11.18,
+      "expect_proven": true,
+      "id": "mask_u8_range_and_equiv",
+      "tamper_check": false
+    },
+    {
+      "artifact_sha256": "adfc5f2f5749334edbbfecf2d8dc4ffde79d7139a14cbec9a04f37e892285497",
+      "component": false,
+      "contracts_count": 2,
+      "elapsed_ms": 14.73,
+      "expect_proven": true,
+      "id": "sign_i32_range_and_idempotent",
+      "tamper_check": false
+    },
+    {
+      "artifact_sha256": "16c163a19a0cd4cd8ec443a8cdf6bbf45a60d9bc9f845f8938b97a37bc9226f0",
+      "component": false,
+      "contracts_count": 2,
+      "elapsed_ms": 9.31,
+      "expect_proven": true,
+      "id": "clear_bit0_equiv_and_idempotent",
+      "tamper_check": false
+    },
+    {
+      "artifact_sha256": "35e66eed9ee9a25edcf9b19498dc452bc69f182dc0b668cd595b2aa10b80b4be",
+      "component": false,
+      "contracts_count": 1,
+      "elapsed_ms": 7.73,
+      "expect_proven": true,
+      "id": "v22_multifunc_module_cert",
+      "tamper_check": false
+    },
+    {
+      "artifact_sha256": "ff5974a2309f720e8b5d92189fe660e531ac5d0afc18d1c36bee32ee966ccffe",
+      "component": true,
+      "contracts_count": 0,
+      "elapsed_ms": 5.34,
+      "expect_proven": true,
+      "id": "v23_component_fnv1a_cert",
+      "tamper_check": false
+    },
+    {
+      "artifact_sha256": "e61670c53ee39c1bf60f1beb61a12d91fa0c57efd32e11084d9368f7c53c225b",
+      "component": false,
+      "contracts_count": 1,
+      "elapsed_ms": 5.27,
+      "expect_proven": false,
+      "id": "refute_false_non_negative",
+      "tamper_check": false
+    },
+    {
+      "artifact_sha256": "c9d3ce894c0a306201ac05740e59347bcf30e599230f1abb404abbc18d9f406c",
+      "component": false,
+      "contracts_count": 1,
+      "elapsed_ms": 4.69,
+      "expect_proven": false,
+      "id": "refute_false_range",
+      "tamper_check": false
+    },
+    {
+      "artifact_sha256": "0f20cae7d7f3c47e506edb4a6b53fa9324bfe873a7c883cd39b1c7f2f3e40938",
+      "component": false,
+      "contracts_count": 1,
+      "elapsed_ms": 5.25,
+      "expect_proven": true,
+      "id": "tamper_resistance_fail_closed",
+      "tamper_check": true
+    }
+  ],
+  "scenarios_passed": 10,
+  "scenarios_total": 10,
+  "signature_scheme": "dsse-ed25519",
+  "suite": "CertBench_v1",
+  "tamper_checks_passed": 3,
+  "tamper_checks_total": 3,
+  "total_elapsed_ms": 105.81
+}

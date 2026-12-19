@@ -124,7 +124,7 @@ fn fp64_lit(v: f64) -> String {
     format!("((_ to_fp 11 53) #x{:016x})", v.to_bits())
 }
 
-fn smt_sort(ty: ValType) -> &'static str {
+pub(crate) fn smt_sort(ty: ValType) -> &'static str {
     match ty {
         ValType::I32 => "(_ BitVec 32)",
         ValType::I64 => "(_ BitVec 64)",
@@ -142,7 +142,7 @@ fn smt_zero(ty: ValType) -> &'static str {
     }
 }
 
-fn is_fp_type(ty: ValType) -> bool {
+pub(crate) fn is_fp_type(ty: ValType) -> bool {
     matches!(ty, ValType::F32 | ValType::F64)
 }
 
@@ -202,7 +202,7 @@ fn sanitize_smt_ident(s: &str) -> String {
         .collect()
 }
 
-fn uf_symbol_name(imp: &ImportDecl) -> String {
+pub(crate) fn uf_symbol_name(imp: &ImportDecl) -> String {
     format!(
         "__imp_{}__{}",
         sanitize_smt_ident(&imp.module),
@@ -1396,17 +1396,17 @@ fn emit_bin(
     Ok(())
 }
 
-struct LoweredSmt {
-    ret_term: String,
-    mem_term: String,
-    import_assertions: Vec<String>,
-    uses_fp: bool,
-    uses_mem: bool,
-    uses_uf_f32_div: bool,
-    uses_uf_f64_div: bool,
+pub(crate) struct LoweredSmt {
+    pub(crate) ret_term: String,
+    pub(crate) mem_term: String,
+    pub(crate) import_assertions: Vec<String>,
+    pub(crate) uses_fp: bool,
+    pub(crate) uses_mem: bool,
+    pub(crate) uses_uf_f32_div: bool,
+    pub(crate) uses_uf_f64_div: bool,
 }
 
-fn module_to_smt_terms_with_ufs(
+pub(crate) fn module_to_smt_terms_with_ufs(
     module: &Module,
     uf_names: &BTreeMap<(String, String), String>,
     abstract_fp_div: bool,

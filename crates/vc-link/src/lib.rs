@@ -24,6 +24,7 @@ pub use mine::{mine_verified_library, MineReport, MinedSubroutine};
 pub use plan::{
     plan_wavefront_levels, remap_call_local_instrs, synthesize_module_plan, FunctionPlanReport,
     MemoryReadOffsetSpec, ModulePlan, ModulePlanOutcome, PlannedCase, PlannedFunc, ResultOffsetTag,
+    SliceParamSpec,
 };
 pub use resolver::{
     index_builtin_packs, index_wasm_library, index_wit_file, search_behavioral,
@@ -34,7 +35,10 @@ pub use symbol::{
     default_builtin_contract, verify_contract_graph, LatentSymbol, LatentSymbolTable,
     RoutineContract, SideEffectClass, SymbolProvider, SYMBOL_TABLE_VERSION,
 };
-pub use wit::{emit_wit_for_module, parse_wit_str, WitFuncDecl, WitParam, WitRecordDecl, WitType};
+pub use wit::{
+    emit_host_binding, emit_wit_for_module, parse_wit_str, HostLang, WitFuncDecl, WitParam,
+    WitRecordDecl, WitType,
+};
 
 #[cfg(test)]
 mod tests {

@@ -555,6 +555,83 @@ class ManifoldClient:
             payload["signing_key_file"] = str(signing_key_file)
         return self.call_tool("manifold_verify", payload)
 
+    def certify_contracts(
+        self,
+        ir: dict[str, Any] | None = None,
+        contracts: list[dict[str, Any]] | None = None,
+        *,
+        ir_path: str | Path | None = None,
+        component_b64: str | None = None,
+        component_path: str | Path | None = None,
+        cases: list[dict[str, Any]] | None = None,
+        fuel: int = 50_000,
+        solver: str = "auto",
+        cert_out: str | Path | None = None,
+        signing_key: str | None = None,
+        signing_key_file: str | Path | None = None,
+        require_all_proven: bool = True,
+    ) -> dict[str, Any]:
+        """Prove Z3/Bitwuzla safety contracts and sign a DSSEv1 Ed25519 certificate bundle."""
+        payload: dict[str, Any] = {
+            "contracts": list(contracts or []),
+            "fuel": fuel,
+            "solver": solver,
+            "require_all_proven": require_all_proven,
+        }
+        if ir is not None:
+            payload["ir"] = ir
+        if ir_path is not None:
+            payload["ir_path"] = str(ir_path)
+        if component_b64 is not None:
+            payload["component_b64"] = component_b64
+        if component_path is not None:
+            payload["component_path"] = str(component_path)
+        if cases is not None:
+            payload["cases"] = cases
+        if cert_out is not None:
+            payload["cert_out"] = str(cert_out)
+        if signing_key is not None:
+            payload["signing_key"] = signing_key
+        if signing_key_file is not None:
+            payload["signing_key_file"] = str(signing_key_file)
+        return self.call_tool("manifold_verify", payload)
+
+    def verify_certificate(
+        self,
+        *,
+        cert_path: str | Path | None = None,
+        cert_bundle: dict[str, Any] | None = None,
+        public_key: str | None = None,
+        key_file: str | Path | None = None,
+        wasm_path: str | Path | None = None,
+        component_b64: str | None = None,
+        component_path: str | Path | None = None,
+        ir: dict[str, Any] | None = None,
+        ir_path: str | Path | None = None,
+        require_all_proven: bool = True,
+    ) -> dict[str, Any]:
+        """Strict-verify a DSSEv1 Ed25519 safety certificate against artifact, IR, and public key."""
+        payload: dict[str, Any] = {"require_all_proven": require_all_proven}
+        if cert_path is not None:
+            payload["cert_path"] = str(cert_path)
+        if cert_bundle is not None:
+            payload["cert_bundle"] = cert_bundle
+        if public_key is not None:
+            payload["public_key"] = public_key
+        if key_file is not None:
+            payload["key_file"] = str(key_file)
+        if wasm_path is not None:
+            payload["wasm_path"] = str(wasm_path)
+        if component_b64 is not None:
+            payload["component_b64"] = component_b64
+        if component_path is not None:
+            payload["component_path"] = str(component_path)
+        if ir is not None:
+            payload["ir"] = ir
+        if ir_path is not None:
+            payload["ir_path"] = str(ir_path)
+        return self.call_tool("manifold_verify", payload)
+
     def decompile(
         self,
         ir: dict[str, Any] | None = None,
@@ -666,6 +743,7 @@ class ManifoldClient:
         slice_params: list[dict[str, Any]] | None = None,
         output_component: str | None = None,
         verify_component: bool = False,
+        host_lang: str | None = None,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "action": action,
@@ -682,6 +760,8 @@ class ManifoldClient:
             payload["output_component"] = output_component
         if verify_component:
             payload["verify_component"] = True
+        if host_lang is not None:
+            payload["host_lang"] = host_lang
         return self.call_tool("manifold_link", payload)
 
     def emit_wit(
@@ -692,6 +772,7 @@ class ManifoldClient:
         package: str = "vectorcompiler:kernel@0.5.0",
         interface: str = "exports",
         slice_params: list[dict[str, Any]] | None = None,
+        host_lang: str | None = None,
     ) -> dict[str, Any]:
         return self._link_emit(
             "emit_wit",
@@ -700,6 +781,7 @@ class ManifoldClient:
             package=package,
             interface=interface,
             slice_params=slice_params,
+            host_lang=host_lang,
         )
 
     def emit_component(
@@ -712,6 +794,7 @@ class ManifoldClient:
         slice_params: list[dict[str, Any]] | None = None,
         output_component: str | None = None,
         verify_component: bool = False,
+        host_lang: str | None = None,
     ) -> dict[str, Any]:
         return self._link_emit(
             "emit_component",
@@ -722,7 +805,33 @@ class ManifoldClient:
             slice_params=slice_params,
             output_component=output_component,
             verify_component=verify_component,
+            host_lang=host_lang,
         )
+
+    def run_component(
+        self,
+        export: str,
+        component_args: list[dict[str, Any]],
+        *,
+        component_path: str | Path | None = None,
+        component_b64: str | None = None,
+        fuel: int = 50_000,
+        expect_scalar: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Execute a validated WebAssembly Component Model binary under Wasmtime Canonical ABI."""
+        payload: dict[str, Any] = {
+            "action": "run_component",
+            "export": export,
+            "component_args": component_args,
+            "fuel": fuel,
+        }
+        if component_path is not None:
+            payload["component_path"] = str(component_path)
+        if component_b64 is not None:
+            payload["component_b64"] = component_b64
+        if expect_scalar is not None:
+            payload["expect_scalar"] = expect_scalar
+        return self.call_tool("manifold_link", payload)
 
     def compose_dag(
         self,

@@ -864,6 +864,174 @@ class VectorCompilerSdkTest(unittest.TestCase):
             self.assertEqual(len(backend.prompts), 1)
             self.assertEqual(seen_prior_counts["combine"], 2)
 
+    def test_v23_emit_and_run_component_with_host_binding(self) -> None:
+        csv_ir: dict[str, object] = {
+            "program_ir_version": 2,
+            "export_name": "csv-field-count",
+            "memory_pages": 1,
+            "func": {
+                "sig": {"params": ["i32", "i32"], "results": ["i32"]},
+                "locals": ["i32", "i32"],
+                "body": [
+                    {"op": "local_get", "index": 1},
+                    {"op": "i32_eqz"},
+                    {
+                        "op": "if_else",
+                        "then_body": [
+                            {"op": "i32_const", "value": 0},
+                            {"op": "local_set", "index": 3},
+                        ],
+                        "else_body": [
+                            {"op": "i32_const", "value": 1},
+                            {"op": "local_set", "index": 3},
+                            {"op": "i32_const", "value": 0},
+                            {"op": "local_set", "index": 2},
+                            {
+                                "op": "block",
+                                "body": [
+                                    {
+                                        "op": "loop",
+                                        "body": [
+                                            {"op": "local_get", "index": 2},
+                                            {"op": "local_get", "index": 1},
+                                            {"op": "i32_lt_u"},
+                                            {"op": "i32_eqz"},
+                                            {"op": "br_if", "depth": 1},
+                                            {"op": "local_get", "index": 0},
+                                            {"op": "local_get", "index": 2},
+                                            {"op": "i32_add"},
+                                            {"op": "i32_load8_u", "offset": 0},
+                                            {"op": "i32_const", "value": 0x2C},
+                                            {"op": "i32_eq"},
+                                            {
+                                                "op": "if_else",
+                                                "then_body": [
+                                                    {"op": "local_get", "index": 3},
+                                                    {"op": "i32_const", "value": 1},
+                                                    {"op": "i32_add"},
+                                                    {"op": "local_set", "index": 3},
+                                                ],
+                                                "else_body": [],
+                                            },
+                                            {"op": "local_get", "index": 2},
+                                            {"op": "i32_const", "value": 1},
+                                            {"op": "i32_add"},
+                                            {"op": "local_set", "index": 2},
+                                            {"op": "br", "depth": 0},
+                                        ],
+                                    }
+                                ],
+                            },
+                        ],
+                    },
+                    {"op": "local_get", "index": 3},
+                    {"op": "return"},
+                ],
+            },
+        }
+        with ManifoldClient() as mc:
+            emitted = mc.emit_component(
+                ir=csv_ir,
+                package="vc:csv@1.0.0",
+                interface="parser",
+                slice_params=[{"index": 0, "wit_type": "string"}],
+                verify_component=True,
+                host_lang="python",
+            )
+            self.assertTrue(emitted["ok"])
+            self.assertTrue(emitted["component_verified"])
+            self.assertIn("def csv_field_count(", emitted["host_binding"])
+
+            res = mc.run_component(
+                export="csv-field-count",
+                component_b64=emitted["component_b64"],
+                component_args=[{"type": "string", "value": "alpha,beta,gamma"}],
+                expect_scalar={"type": "s32", "value": 3},
+            )
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["result"], {"type": "s32", "value": 3})
+
+            with self.assertRaises(ManifoldError):
+                mc.run_component(
+                    export="csv-field-count",
+                    component_b64=emitted["component_b64"],
+                    component_args=[{"type": "string", "value": "a,b"}],
+                    expect_scalar={"type": "s32", "value": 99},
+                )
+
+    def test_v24_certify_and_verify_contracts_dsse_ed25519(self) -> None:
+        # RFC 8032 section 7.1 test vector 1 keypair.
+        sk_hex = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"
+        pk_hex = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+        relu_ir: dict[str, object] = {
+            "program_ir_version": 2,
+            "export_name": "relu",
+            "func": {
+                "sig": {"params": ["i32"], "results": ["i32"]},
+                "locals": [],
+                "body": [
+                    {"op": "local_get", "index": 0},
+                    {"op": "i32_const", "value": 0},
+                    {"op": "local_get", "index": 0},
+                    {"op": "i32_const", "value": 0},
+                    {"op": "i32_gt_s"},
+                    {"op": "select"},
+                    {"op": "return"},
+                ],
+            },
+        }
+        inc_ir: dict[str, object] = {
+            "program_ir_version": 2,
+            "export_name": "inc",
+            "func": {
+                "sig": {"params": ["i32"], "results": ["i32"]},
+                "locals": [],
+                "body": [
+                    {"op": "local_get", "index": 0},
+                    {"op": "i32_const", "value": 1},
+                    {"op": "i32_add"},
+                    {"op": "return"},
+                ],
+            },
+        }
+        with ManifoldClient() as mc:
+            cert_res = mc.certify_contracts(
+                ir=relu_ir,
+                contracts=[{"kind": "non_negative"}, {"kind": "idempotent"}],
+                cases=[{"args": [-5], "expect": 0}, {"args": [9], "expect": 9}],
+                solver="z3",
+                signing_key=sk_hex,
+            )
+            self.assertTrue(cert_res["ok"])
+            self.assertTrue(cert_res["all_contracts_proven"])
+            bundle = cert_res["cert_bundle"]
+
+            verified = mc.verify_certificate(
+                cert_bundle=bundle,
+                public_key=pk_hex,
+                ir=relu_ir,
+            )
+            self.assertTrue(verified["ok"])
+            self.assertEqual(verified["mode"], "verify_certificate")
+            self.assertTrue(verified["all_contracts_proven"])
+
+            bad_bundle = dict(bundle)
+            bad_bundle["payload"] = "AA" + bundle["payload"][2:]
+            with self.assertRaises(ManifoldError):
+                mc.verify_certificate(cert_bundle=bad_bundle, public_key=pk_hex)
+
+            refuted = mc.certify_contracts(
+                ir=inc_ir,
+                contracts=[{"kind": "non_negative"}],
+                solver="z3",
+                signing_key=sk_hex,
+            )
+            self.assertTrue(refuted["ok"])
+            self.assertFalse(refuted["all_contracts_proven"])
+            self.assertIsNone(refuted["cert_bundle"])
+            self.assertFalse(refuted["contracts"][0]["proven"])
+            self.assertIsInstance(refuted["contracts"][0]["counterexample"], dict)
+
 
 if __name__ == "__main__":
     unittest.main()

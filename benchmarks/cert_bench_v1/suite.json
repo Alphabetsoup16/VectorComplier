@@ -1,0 +1,935 @@
+{
+  "suite": "CertBench_v1",
+  "version": 1,
+  "description": "10 end-to-end Z3 QF_BV safety contract proof, refutation, multi-function, Component Model, and DSSE Ed25519 tamper-resistance checks (v24).",
+  "scenarios": [
+    {
+      "id": "relu_non_negative_and_idempotent",
+      "expect_proven": true,
+      "ir": {
+        "program_ir_version": 2,
+        "export_name": "relu",
+        "func": {
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_const",
+              "value": 0
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_const",
+              "value": 0
+            },
+            {
+              "op": "i32_gt_s"
+            },
+            {
+              "op": "select"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "cases": [
+        {
+          "args": [
+            -5
+          ],
+          "expect": 0
+        },
+        {
+          "args": [
+            0
+          ],
+          "expect": 0
+        },
+        {
+          "args": [
+            19
+          ],
+          "expect": 19
+        }
+      ],
+      "contracts": [
+        {
+          "kind": "non_negative"
+        },
+        {
+          "kind": "idempotent"
+        }
+      ]
+    },
+    {
+      "id": "clamp_0_255_range_idempotent_equiv",
+      "expect_proven": true,
+      "ir": {
+        "program_ir_version": 2,
+        "export_name": "clamp_0_255",
+        "func": {
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [
+            "i32"
+          ],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_const",
+              "value": 0
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_const",
+              "value": 0
+            },
+            {
+              "op": "i32_gt_s"
+            },
+            {
+              "op": "select"
+            },
+            {
+              "op": "local_set",
+              "index": 1
+            },
+            {
+              "op": "i32_const",
+              "value": 255
+            },
+            {
+              "op": "local_get",
+              "index": 1
+            },
+            {
+              "op": "local_get",
+              "index": 1
+            },
+            {
+              "op": "i32_const",
+              "value": 255
+            },
+            {
+              "op": "i32_gt_s"
+            },
+            {
+              "op": "select"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "cases": [
+        {
+          "args": [
+            -100
+          ],
+          "expect": 0
+        },
+        {
+          "args": [
+            42
+          ],
+          "expect": 42
+        },
+        {
+          "args": [
+            999
+          ],
+          "expect": 255
+        }
+      ],
+      "contracts": [
+        {
+          "kind": "output_range",
+          "min_i32": 0,
+          "max_i32": 255
+        },
+        {
+          "kind": "idempotent"
+        },
+        {
+          "kind": "functional_equivalence",
+          "spec_ir": {
+            "program_ir_version": 2,
+            "export_name": "clamp_0_255",
+            "func": {
+              "sig": {
+                "params": [
+                  "i32"
+                ],
+                "results": [
+                  "i32"
+                ]
+              },
+              "locals": [],
+              "body": [
+                {
+                  "op": "local_get",
+                  "index": 0
+                },
+                {
+                  "op": "i32_const",
+                  "value": 0
+                },
+                {
+                  "op": "i32_lt_s"
+                },
+                {
+                  "op": "if_else",
+                  "result": "i32",
+                  "then_body": [
+                    {
+                      "op": "i32_const",
+                      "value": 0
+                    }
+                  ],
+                  "else_body": [
+                    {
+                      "op": "local_get",
+                      "index": 0
+                    },
+                    {
+                      "op": "i32_const",
+                      "value": 255
+                    },
+                    {
+                      "op": "i32_gt_s"
+                    },
+                    {
+                      "op": "if_else",
+                      "result": "i32",
+                      "then_body": [
+                        {
+                          "op": "i32_const",
+                          "value": 255
+                        }
+                      ],
+                      "else_body": [
+                        {
+                          "op": "local_get",
+                          "index": 0
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "op": "return"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "mask_u8_range_and_equiv",
+      "expect_proven": true,
+      "ir": {
+        "program_ir_version": 2,
+        "export_name": "mask_u8",
+        "func": {
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_const",
+              "value": 255
+            },
+            {
+              "op": "i32_and"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "cases": [
+        {
+          "args": [
+            -1
+          ],
+          "expect": 255
+        },
+        {
+          "args": [
+            4660
+          ],
+          "expect": 52
+        }
+      ],
+      "contracts": [
+        {
+          "kind": "output_range",
+          "min_i32": 0,
+          "max_i32": 255
+        },
+        {
+          "kind": "functional_equivalence",
+          "spec_ir": {
+            "program_ir_version": 2,
+            "export_name": "mask_u8",
+            "func": {
+              "sig": {
+                "params": [
+                  "i32"
+                ],
+                "results": [
+                  "i32"
+                ]
+              },
+              "locals": [],
+              "body": [
+                {
+                  "op": "local_get",
+                  "index": 0
+                },
+                {
+                  "op": "i32_const",
+                  "value": 24
+                },
+                {
+                  "op": "i32_shl"
+                },
+                {
+                  "op": "i32_const",
+                  "value": 24
+                },
+                {
+                  "op": "i32_shr_u"
+                },
+                {
+                  "op": "return"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "sign_i32_range_and_idempotent",
+      "expect_proven": true,
+      "ir": {
+        "program_ir_version": 2,
+        "export_name": "sign_i32",
+        "func": {
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_const",
+              "value": 0
+            },
+            {
+              "op": "i32_gt_s"
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_const",
+              "value": 0
+            },
+            {
+              "op": "i32_lt_s"
+            },
+            {
+              "op": "i32_sub"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "cases": [
+        {
+          "args": [
+            -42
+          ],
+          "expect": -1
+        },
+        {
+          "args": [
+            0
+          ],
+          "expect": 0
+        },
+        {
+          "args": [
+            77
+          ],
+          "expect": 1
+        }
+      ],
+      "contracts": [
+        {
+          "kind": "output_range",
+          "min_i32": -1,
+          "max_i32": 1
+        },
+        {
+          "kind": "idempotent"
+        }
+      ]
+    },
+    {
+      "id": "clear_bit0_equiv_and_idempotent",
+      "expect_proven": true,
+      "ir": {
+        "program_ir_version": 2,
+        "export_name": "clear_bit0",
+        "func": {
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_const",
+              "value": -2
+            },
+            {
+              "op": "i32_and"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "cases": [
+        {
+          "args": [
+            7
+          ],
+          "expect": 6
+        },
+        {
+          "args": [
+            -3
+          ],
+          "expect": -4
+        }
+      ],
+      "contracts": [
+        {
+          "kind": "idempotent"
+        },
+        {
+          "kind": "functional_equivalence",
+          "spec_ir": {
+            "program_ir_version": 2,
+            "export_name": "clear_bit0",
+            "func": {
+              "sig": {
+                "params": [
+                  "i32"
+                ],
+                "results": [
+                  "i32"
+                ]
+              },
+              "locals": [],
+              "body": [
+                {
+                  "op": "local_get",
+                  "index": 0
+                },
+                {
+                  "op": "i32_const",
+                  "value": 1
+                },
+                {
+                  "op": "i32_shr_u"
+                },
+                {
+                  "op": "i32_const",
+                  "value": 1
+                },
+                {
+                  "op": "i32_shl"
+                },
+                {
+                  "op": "return"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "v22_multifunc_module_cert",
+      "expect_proven": true,
+      "ir": {
+        "program_ir_version": 2,
+        "export_name": "sum_clamped_bytes",
+        "func": {
+          "sig": {
+            "params": [
+              "i32",
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "call_local",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 1
+            },
+            {
+              "op": "call_local",
+              "index": 0
+            },
+            {
+              "op": "i32_add"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        },
+        "helpers": [
+          {
+            "sig": {
+              "params": [
+                "i32"
+              ],
+              "results": [
+                "i32"
+              ]
+            },
+            "locals": [
+              "i32"
+            ],
+            "body": [
+              {
+                "op": "local_get",
+                "index": 0
+              },
+              {
+                "op": "i32_const",
+                "value": 0
+              },
+              {
+                "op": "local_get",
+                "index": 0
+              },
+              {
+                "op": "i32_const",
+                "value": 0
+              },
+              {
+                "op": "i32_gt_s"
+              },
+              {
+                "op": "select"
+              },
+              {
+                "op": "local_set",
+                "index": 1
+              },
+              {
+                "op": "i32_const",
+                "value": 255
+              },
+              {
+                "op": "local_get",
+                "index": 1
+              },
+              {
+                "op": "local_get",
+                "index": 1
+              },
+              {
+                "op": "i32_const",
+                "value": 255
+              },
+              {
+                "op": "i32_gt_s"
+              },
+              {
+                "op": "select"
+              },
+              {
+                "op": "return"
+              }
+            ]
+          }
+        ]
+      },
+      "cases": [
+        {
+          "args": [
+            -5,
+            300
+          ],
+          "expect": 255
+        },
+        {
+          "args": [
+            100,
+            200
+          ],
+          "expect": 300
+        }
+      ],
+      "contracts": [
+        {
+          "kind": "output_range",
+          "min_i32": 0,
+          "max_i32": 510
+        }
+      ]
+    },
+    {
+      "id": "v23_component_fnv1a_cert",
+      "expect_proven": true,
+      "component": true,
+      "slice_params": [
+        {
+          "index": 0,
+          "wit_type": "list<u8>"
+        }
+      ],
+      "ir": {
+        "program_ir_version": 2,
+        "export_name": "fnv1a-checksum",
+        "func": {
+          "sig": {
+            "params": [
+              "i32",
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [
+            "i32",
+            "i32"
+          ],
+          "body": [
+            {
+              "op": "i32_const",
+              "value": -2128831035
+            },
+            {
+              "op": "local_set",
+              "index": 3
+            },
+            {
+              "op": "i32_const",
+              "value": 0
+            },
+            {
+              "op": "local_set",
+              "index": 2
+            },
+            {
+              "op": "block",
+              "body": [
+                {
+                  "op": "loop",
+                  "body": [
+                    {
+                      "op": "local_get",
+                      "index": 2
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 1
+                    },
+                    {
+                      "op": "i32_lt_u"
+                    },
+                    {
+                      "op": "i32_eqz"
+                    },
+                    {
+                      "op": "br_if",
+                      "depth": 1
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 3
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 0
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 2
+                    },
+                    {
+                      "op": "i32_add"
+                    },
+                    {
+                      "op": "i32_load8_u",
+                      "offset": 0
+                    },
+                    {
+                      "op": "i32_xor"
+                    },
+                    {
+                      "op": "i32_const",
+                      "value": 16777619
+                    },
+                    {
+                      "op": "i32_mul"
+                    },
+                    {
+                      "op": "local_set",
+                      "index": 3
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 2
+                    },
+                    {
+                      "op": "i32_const",
+                      "value": 1
+                    },
+                    {
+                      "op": "i32_add"
+                    },
+                    {
+                      "op": "local_set",
+                      "index": 2
+                    },
+                    {
+                      "op": "br",
+                      "depth": 0
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "op": "local_get",
+              "index": 3
+            },
+            {
+              "op": "return"
+            }
+          ]
+        },
+        "memory_pages": 1
+      },
+      "contracts": []
+    },
+    {
+      "id": "refute_false_non_negative",
+      "expect_proven": false,
+      "ir": {
+        "program_ir_version": 2,
+        "export_name": "inc_wrap",
+        "func": {
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_const",
+              "value": 1
+            },
+            {
+              "op": "i32_add"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "contracts": [
+        {
+          "kind": "non_negative"
+        }
+      ]
+    },
+    {
+      "id": "refute_false_range",
+      "expect_proven": false,
+      "ir": {
+        "program_ir_version": 2,
+        "export_name": "mask_wide",
+        "func": {
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_const",
+              "value": 511
+            },
+            {
+              "op": "i32_and"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "contracts": [
+        {
+          "kind": "output_range",
+          "min_i32": 0,
+          "max_i32": 255
+        }
+      ]
+    },
+    {
+      "id": "tamper_resistance_fail_closed",
+      "expect_proven": true,
+      "tamper_check": true,
+      "ir": {
+        "program_ir_version": 2,
+        "export_name": "relu",
+        "func": {
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_const",
+              "value": 0
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_const",
+              "value": 0
+            },
+            {
+              "op": "i32_gt_s"
+            },
+            {
+              "op": "select"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      },
+      "contracts": [
+        {
+          "kind": "non_negative"
+        }
+      ]
+    }
+  ]
+}

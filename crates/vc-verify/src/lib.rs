@@ -7,6 +7,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod certificate;
 pub mod component;
 pub mod host;
 pub mod receipt;
@@ -18,6 +19,11 @@ use std::thread;
 use std::time::Duration;
 
 use anyhow::{ensure, Context, Result};
+pub use certificate::{
+    load_certificate_envelope, sign_certificate_ed25519, verify_certificate_ed25519,
+    ContractAttestation, ExecutionAttestation, PolicyAttestation, SafetyCertificate,
+    CERTIFICATE_SCHEMA_VERSION, DSSE_CERT_PAYLOAD_TYPE,
+};
 pub use component::{CompiledComponent, ComponentArg};
 pub use host::{HostCallback, HostFuncMeta, HostProviderKind, HostRegistry, HostValType};
 pub use receipt::{

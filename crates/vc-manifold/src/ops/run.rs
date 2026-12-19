@@ -1,18 +1,23 @@
 //! Direct Wasm execution, e-graph optimization, Z3 equivalence proof, and decompilation ops.
 
+use std::fs;
 use std::path::Path;
 
+use base64::{engine::general_purpose::STANDARD as BASE64_STD, Engine as _};
 use serde_json::{json, Value};
 use vc_ir::decompile::decompile_module;
 use vc_lower_wasm::{lift_wasm_function, lower_module};
 use vc_refine::{canonicalize_module, EGraphConfig};
 use vc_smt::{
-    check_equivalence_with_host, diff_trace_against_predicted, equivalence_query_smtlib,
-    CompiledI32Ir,
+    check_equivalence_with_host, check_safety_contract, diff_trace_against_predicted,
+    equivalence_query_smtlib, CompiledI32Ir, SafetyContractSpec,
 };
 use vc_verify::{
-    verify_receipt_path, CompileLimits, CompiledModule, HostRegistry, Limits, MemoryReadOffset,
-    WasmPolicy, WasmScalar,
+    load_certificate_envelope, parse_ed25519_signing_key, parse_ed25519_verifying_key,
+    resolve_ed25519_signing_key, sha256_hex, sign_certificate_ed25519, verify_certificate_ed25519,
+    verify_receipt_path, CompileLimits, CompiledComponent, CompiledModule, ContractAttestation,
+    DsseEnvelope, ExecutionAttestation, HostRegistry, Limits, MemoryReadOffset, PolicyAttestation,
+    SafetyCertificate, WasmPolicy, WasmScalar, CERTIFICATE_SCHEMA_VERSION,
 };
 
 use super::common::{
@@ -23,6 +28,15 @@ use super::common::{
 use super::{OpError, OpOutcome};
 
 pub(crate) fn op_verify(args: &serde_json::Map<String, Value>) -> Result<OpOutcome, OpError> {
+    if args.contains_key("cert_path") || args.contains_key("cert_bundle") {
+        return op_verify_certificate(args);
+    }
+    if args.contains_key("contracts")
+        || (args.contains_key("cert_out")
+            && (args.contains_key("ir") || args.contains_key("ir_path")))
+    {
+        return op_issue_certificate(args);
+    }
     if let Some(rec_path) = args.get("receipt_path").and_then(Value::as_str) {
         let key_path = args.get("key_file").and_then(Value::as_str).map(Path::new);
         let public_key = args.get("public_key").and_then(Value::as_str);
@@ -185,6 +199,420 @@ pub(crate) fn op_verify(args: &serde_json::Map<String, Value>) -> Result<OpOutco
     Ok(OpOutcome {
         summary,
         structured,
+    })
+}
+
+fn load_optional_artifact_bytes(
+    args: &serde_json::Map<String, Value>,
+) -> Result<Option<(Vec<u8>, &'static str)>, OpError> {
+    if let Some(b64) = args.get("component_b64").and_then(Value::as_str) {
+        let bytes = BASE64_STD.decode(b64.trim()).map_err(|e| {
+            OpError::new(
+                format!("invalid `component_b64`: {e}"),
+                "Pass valid standard base64 Component Model bytes.",
+            )
+        })?;
+        return Ok(Some((bytes, "component_wasm")));
+    }
+    if let Some(cp) = args.get("component_path").and_then(Value::as_str) {
+        return Ok(Some((read_bounded_bytes(Path::new(cp))?, "component_wasm")));
+    }
+    if let Some(wp) = args.get("wasm_path").and_then(Value::as_str) {
+        return Ok(Some((read_bounded_bytes(Path::new(wp))?, "core_wasm")));
+    }
+    Ok(None)
+}
+
+fn op_verify_certificate(args: &serde_json::Map<String, Value>) -> Result<OpOutcome, OpError> {
+    let envelope: DsseEnvelope = if let Some(v) = args.get("cert_bundle") {
+        serde_json::from_value(v.clone()).map_err(|e| {
+            OpError::new(
+                format!("invalid `cert_bundle` JSON: {e}"),
+                "Pass a DSSEv1 Ed25519 certificate envelope produced by `mode=certificate`.",
+            )
+        })?
+    } else if let Some(cp) = args.get("cert_path").and_then(Value::as_str) {
+        load_certificate_envelope(Path::new(cp)).map_err(|e| {
+            OpError::new(
+                format!("load certificate `{cp}` failed: {e:#}"),
+                "Verify `cert_path` exists and contains valid DSSEv1 JSON.",
+            )
+        })?
+    } else {
+        return Err(OpError::new(
+            "`mode=verify_certificate` requires `cert_path` or `cert_bundle`",
+            "Provide a DSSEv1 safety certificate bundle.",
+        ));
+    };
+
+    let pk_raw = if let Some(inline) = args.get("public_key").and_then(Value::as_str) {
+        inline.to_string()
+    } else if let Some(kf) = args.get("key_file").and_then(Value::as_str) {
+        fs::read_to_string(kf).map_err(|e| {
+            OpError::new(
+                format!("read Ed25519 public key `{kf}` failed: {e}"),
+                "Provide a readable Ed25519 public key file.",
+            )
+        })?
+    } else if let Ok(env_pk) = std::env::var("VECTORC_PUBLIC_KEY") {
+        env_pk
+    } else {
+        return Err(OpError::new(
+            "missing Ed25519 public key for certificate verification",
+            "Pass `public_key`, `key_file`, or set `VECTORC_PUBLIC_KEY`.",
+        ));
+    };
+    let vk = parse_ed25519_verifying_key(&pk_raw).map_err(|e| {
+        OpError::new(
+            format!("invalid Ed25519 public key: {e:#}"),
+            "Use a 32-byte hex or base64 Ed25519 public key.",
+        )
+    })?;
+
+    let artifact = load_optional_artifact_bytes(args)?;
+    let ir_bytes =
+        if args.contains_key("ir") || args.contains_key("ir_path") {
+            let m = load_single_module(args, "ir", "ir_path")?;
+            Some(serde_json::to_vec(&m).map_err(|e| {
+                OpError::new(format!("serialize IR failed: {e}"), "Check IR payload.")
+            })?)
+        } else {
+            None
+        };
+    let require_all_proven = args
+        .get("require_all_proven")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+
+    let cert = verify_certificate_ed25519(
+        &envelope,
+        &vk,
+        artifact.as_ref().map(|(b, _)| b.as_slice()),
+        ir_bytes.as_deref(),
+        require_all_proven,
+    )
+    .map_err(|e| {
+        OpError::new(
+            format!("safety certificate verification failed: {e:#}"),
+            "Ensure artifact bytes, IR bytes, DSSE payload, and Ed25519 public key match.",
+        )
+    })?;
+
+    let summary = format!(
+        "VERIFIED cert export={} kind={} artifact={} contracts={}/{}",
+        cert.export_name,
+        cert.artifact_kind,
+        &cert.artifact_sha256[..12.min(cert.artifact_sha256.len())],
+        cert.contracts.iter().filter(|c| c.proven).count(),
+        cert.contracts.len()
+    );
+    Ok(OpOutcome {
+        summary,
+        structured: json!({
+            "ok": true,
+            "mode": "verify_certificate",
+            "signature_scheme": "dsse-ed25519",
+            "artifact_sha256": cert.artifact_sha256,
+            "ir_sha256": cert.ir_sha256,
+            "schema_version": cert.schema_version,
+            "all_contracts_proven": cert.all_contracts_proven,
+            "certificate": cert,
+            "cert_bundle": envelope,
+            "contracts": cert.contracts,
+        }),
+    })
+}
+
+fn op_issue_certificate(args: &serde_json::Map<String, Value>) -> Result<OpOutcome, OpError> {
+    let module = load_single_module(args, "ir", "ir_path")?;
+    let ir_bytes = serde_json::to_vec(&module).map_err(|e| {
+        OpError::new(
+            format!("serialize IR for certificate failed: {e}"),
+            "Check IR JSON.",
+        )
+    })?;
+    let ir_sha256 = sha256_hex(&ir_bytes);
+    let fuel = args
+        .get("fuel")
+        .and_then(Value::as_u64)
+        .unwrap_or(50_000)
+        .max(1);
+    let solver = parse_solver(args.get("solver").and_then(Value::as_str))?;
+    let require_all_proven = args
+        .get("require_all_proven")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+
+    let (artifact_bytes, artifact_kind, component_verified) = if let Some((bytes, kind)) =
+        load_optional_artifact_bytes(args)?
+    {
+        if kind == "component_wasm" {
+            CompiledComponent::new(&bytes).map_err(|e| {
+                OpError::new(
+                    format!("component verification failed during certification: {e:#}"),
+                    "Provide a valid Component Model binary (`0x0d` header).",
+                )
+            })?;
+            (bytes, kind, true)
+        } else {
+            let policy = WasmPolicy {
+                allow_imports: !module.imports.is_empty(),
+                allow_memory: module.memory_pages.is_some(),
+                allow_tables: false,
+            };
+            CompiledModule::new_with_policy(&bytes, policy, CompileLimits::default()).map_err(
+                |e| {
+                    OpError::new(
+                        format!("core Wasm policy compile failed during certification: {e:#}"),
+                        "Check policy/artifact.",
+                    )
+                },
+            )?;
+            (bytes, kind, false)
+        }
+    } else {
+        let bytes = lower_module(&module).map_err(|e| {
+            OpError::new(
+                format!("lower IR to Wasm for certificate failed: {e:#}"),
+                "Ensure IR lowers to valid core Wasm.",
+            )
+        })?;
+        let policy = WasmPolicy {
+            allow_imports: !module.imports.is_empty(),
+            allow_memory: module.memory_pages.is_some(),
+            allow_tables: false,
+        };
+        CompiledModule::new_with_policy(&bytes, policy, CompileLimits::default()).map_err(|e| {
+            OpError::new(
+                format!("core Wasm compile failed during certification: {e:#}"),
+                "Ensure IR satisfies sandbox policy.",
+            )
+        })?;
+        (bytes, "core_wasm", false)
+    };
+    let artifact_sha256 = sha256_hex(&artifact_bytes);
+
+    let mut cases_passed = 0usize;
+    let mut cases_total = 0usize;
+    let mut max_fuel_used = 0u64;
+    if let Some(cases_arr) = args.get("cases").and_then(Value::as_array) {
+        if !component_verified && !cases_arr.is_empty() {
+            let policy = WasmPolicy {
+                allow_imports: !module.imports.is_empty(),
+                allow_memory: module.memory_pages.is_some(),
+                allow_tables: false,
+            };
+            let compiled =
+                CompiledModule::new_with_policy(&artifact_bytes, policy, CompileLimits::default())
+                    .map_err(|e| OpError::new(e.to_string(), "Wasmtime compile failed."))?;
+            for (ci, case) in cases_arr.iter().enumerate() {
+                let c_args = parse_i32_args_value(case.get("args").unwrap_or(&Value::Null))?;
+                let expect = case
+                    .get("expect")
+                    .and_then(Value::as_i64)
+                    .and_then(|n| i32::try_from(n).ok())
+                    .ok_or_else(|| {
+                        OpError::new(
+                            format!("`cases[{ci}].expect` must be an i32 integer"),
+                            "Provide `{\"args\": [...], \"expect\": 0}`.",
+                        )
+                    })?;
+                cases_total += 1;
+                let (got, used) = compiled
+                    .invoke_i32_return_with_fuel_used(
+                        &module.export_name,
+                        &c_args,
+                        Limits {
+                            fuel,
+                            max_wall_ms: Some(5_000),
+                        },
+                        None,
+                    )
+                    .map_err(|e| {
+                        OpError::new(
+                            format!("certificate case {ci} trapped: {e:#}"),
+                            "Check module behavior and fuel limit.",
+                        )
+                    })?;
+                if got != expect {
+                    return Err(OpError::new(
+                        format!(
+                            "certificate execution check {ci} failed: args={c_args:?} expected={expect} got={got}"
+                        ),
+                        "Fix implementation or test expectation before certifying.",
+                    ));
+                }
+                cases_passed += 1;
+                max_fuel_used = max_fuel_used.max(used);
+            }
+        }
+    }
+
+    let contracts: Vec<SafetyContractSpec> = match args.get("contracts") {
+        Some(v) => serde_json::from_value(v.clone()).map_err(|e| {
+            OpError::new(
+                format!("invalid `contracts` specification: {e}"),
+                "Use `output_range`, `output_range_i64`, `non_negative`, `idempotent`, or `functional_equivalence`.",
+            )
+        })?,
+        None => Vec::new(),
+    };
+
+    let mut verdicts = Vec::with_capacity(contracts.len());
+    let mut attestations = Vec::with_capacity(contracts.len());
+    for c in &contracts {
+        let v = check_safety_contract(&module, c, solver).map_err(|e| {
+            OpError::new(
+                format!("safety contract `{}` check failed: {e:#}", c.kind_name()),
+                "Ensure Z3/Bitwuzla is installed and contract matches function signature.",
+            )
+        })?;
+        let smt2_sha256 = v.smt2.as_deref().map(|s| sha256_hex(s.as_bytes()));
+        attestations.push(ContractAttestation {
+            kind: v.kind.clone(),
+            proven: v.proven,
+            proven_formal: v.proven_formal,
+            solver: v.solver.clone(),
+            smt2_sha256,
+            details: v.details.clone(),
+        });
+        verdicts.push(v);
+    }
+
+    let all_contracts_proven = verdicts.iter().all(|v| v.proven && v.proven_formal);
+    if !all_contracts_proven {
+        if args.get("cert_out").is_some() && require_all_proven {
+            return Err(OpError::new(
+                format!(
+                    "refusing to sign/write safety certificate: unproven contract(s) {}",
+                    verdicts
+                        .iter()
+                        .filter(|v| !(v.proven && v.proven_formal))
+                        .map(|v| format!(
+                            "{}(cx={:?})",
+                            v.kind,
+                            v.counterexample.as_ref().map(|cx| &cx.args)
+                        ))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+                "Inspect counterexamples and fix the kernel before issuing a signed certificate.",
+            ));
+        }
+        return Ok(OpOutcome {
+            summary: format!(
+                "CERTIFICATE REFUTED export={} proven={}/{}",
+                module.export_name,
+                verdicts.iter().filter(|v| v.proven).count(),
+                verdicts.len()
+            ),
+            structured: json!({
+                "ok": true,
+                "mode": "certificate",
+                "all_contracts_proven": false,
+                "artifact_sha256": artifact_sha256,
+                "ir_sha256": ir_sha256,
+                "contracts": verdicts,
+                "certificate": Value::Null,
+                "cert_bundle": Value::Null,
+            }),
+        });
+    }
+
+    let cert = SafetyCertificate {
+        schema_version: CERTIFICATE_SCHEMA_VERSION,
+        artifact_kind: artifact_kind.to_string(),
+        export_name: module.export_name.clone(),
+        artifact_sha256: artifact_sha256.clone(),
+        ir_sha256: ir_sha256.clone(),
+        policy: PolicyAttestation {
+            allow_imports: !module.imports.is_empty(),
+            allow_memory: module.memory_pages.is_some(),
+            allow_tables: false,
+            memory_pages: module.memory_pages,
+            fuel_limit: fuel,
+            no_unsafe_host: true,
+        },
+        execution: ExecutionAttestation {
+            cases_passed,
+            cases_total,
+            max_fuel_used,
+            component_verified,
+        },
+        contracts: attestations,
+        all_contracts_proven: true,
+        issued_unix_secs: SafetyCertificate::now_unix_secs(),
+    };
+
+    let signing_key = if let Some(inline_sk) = args.get("signing_key").and_then(Value::as_str) {
+        parse_ed25519_signing_key(inline_sk).map_err(|e| {
+            OpError::new(
+                format!("invalid inline `signing_key`: {e:#}"),
+                "Use a 32-byte hex or base64 Ed25519 signing seed.",
+            )
+        })?
+    } else if let Some(sk) = resolve_ed25519_signing_key(
+        args.get("signing_key_file")
+            .and_then(Value::as_str)
+            .map(Path::new),
+    )
+    .map_err(|e| {
+        OpError::new(
+            format!("resolve Ed25519 signing key failed: {e:#}"),
+            "Check `signing_key_file` or `VECTORC_SIGNING_KEY_FILE`.",
+        )
+    })? {
+        sk
+    } else if let Ok(env_sk) = std::env::var("VECTORC_SIGNING_KEY") {
+        parse_ed25519_signing_key(&env_sk).map_err(|e| {
+            OpError::new(
+                format!("invalid `VECTORC_SIGNING_KEY`: {e:#}"),
+                "Use a 32-byte hex or base64 Ed25519 signing seed.",
+            )
+        })?
+    } else {
+        return Err(OpError::new(
+            "missing Ed25519 signing key for safety certificate issuance",
+            "Pass `signing_key`, `signing_key_file`, or set `VECTORC_SIGNING_KEY`.",
+        ));
+    };
+
+    let bundle = sign_certificate_ed25519(&cert, &signing_key).map_err(|e| {
+        OpError::new(
+            format!("sign safety certificate failed: {e:#}"),
+            "Check Ed25519 key and contract verdicts.",
+        )
+    })?;
+    if let Some(out_path) = args.get("cert_out").and_then(Value::as_str) {
+        bundle.save_json(Path::new(out_path)).map_err(|e| {
+            OpError::new(
+                format!("write certificate `{out_path}` failed: {e:#}"),
+                "Check output directory permissions.",
+            )
+        })?;
+    }
+
+    Ok(OpOutcome {
+        summary: format!(
+            "CERTIFIED export={} kind={} contracts={}/{} artifact={}",
+            cert.export_name,
+            cert.artifact_kind,
+            cert.contracts.len(),
+            cert.contracts.len(),
+            &artifact_sha256[..12.min(artifact_sha256.len())]
+        ),
+        structured: json!({
+            "ok": true,
+            "mode": "certificate",
+            "signature_scheme": "dsse-ed25519",
+            "schema_version": cert.schema_version,
+            "all_contracts_proven": true,
+            "artifact_sha256": artifact_sha256,
+            "ir_sha256": ir_sha256,
+            "contracts": verdicts,
+            "certificate": cert,
+            "cert_bundle": bundle,
+        }),
     })
 }
 

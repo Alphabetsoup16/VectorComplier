@@ -1,0 +1,155 @@
+{
+  "apps": [
+    {
+      "cases_passed": 3,
+      "cases_total": 3,
+      "component_bytes": 432,
+      "elapsed_ms": 16.45,
+      "export": "json-token-count",
+      "host_bindings": [
+        "rust",
+        "python",
+        "typescript",
+        "go"
+      ],
+      "id": "json-token-count",
+      "max_fuel_used": 757,
+      "mode": "emit_component",
+      "sha256": "2aca47e0d7f48a109bce3310aff10b30412046b785e1dddee7d0ff1986c24a6f"
+    },
+    {
+      "cases_passed": 3,
+      "cases_total": 3,
+      "component_bytes": 402,
+      "elapsed_ms": 2.73,
+      "export": "csv-field-count",
+      "host_bindings": [
+        "rust",
+        "python",
+        "typescript",
+        "go"
+      ],
+      "id": "csv-field-count",
+      "max_fuel_used": 196,
+      "mode": "emit_component",
+      "sha256": "7ed883b370ab9329e67bc7d4364afd3d250354fb00c267e06f64e430961f6842"
+    },
+    {
+      "cases_passed": 4,
+      "cases_total": 4,
+      "component_bytes": 434,
+      "elapsed_ms": 3.26,
+      "export": "glob-prefix-match",
+      "host_bindings": [
+        "rust",
+        "python",
+        "typescript",
+        "go"
+      ],
+      "id": "glob-prefix-match",
+      "max_fuel_used": 210,
+      "mode": "emit_component",
+      "sha256": "06aca3eb858578deabba4da2123c75408e80678cade0456e2883c17dbaf22f6d"
+    },
+    {
+      "cases_passed": 3,
+      "cases_total": 3,
+      "component_bytes": 390,
+      "elapsed_ms": 2.59,
+      "export": "fnv1a-checksum",
+      "host_bindings": [
+        "rust",
+        "python",
+        "typescript",
+        "go"
+      ],
+      "id": "fnv1a-checksum",
+      "max_fuel_used": 328,
+      "mode": "emit_component",
+      "sha256": "ff5974a2309f720e8b5d92189fe660e531ac5d0afc18d1c36bee32ee966ccffe"
+    },
+    {
+      "cases_passed": 2,
+      "cases_total": 2,
+      "component_bytes": 413,
+      "elapsed_ms": 1.78,
+      "export": "adler32-checksum",
+      "host_bindings": [
+        "rust",
+        "python",
+        "typescript",
+        "go"
+      ],
+      "id": "adler32-checksum",
+      "max_fuel_used": 293,
+      "mode": "emit_component",
+      "sha256": "a581a3aef49c06007f699eba9c2c1a2bfdfd1c819570735b91349f15b2e1f5e7"
+    },
+    {
+      "cases_passed": 4,
+      "cases_total": 4,
+      "component_bytes": 497,
+      "elapsed_ms": 4.42,
+      "export": "ascii-hex-parse",
+      "host_bindings": [
+        "rust",
+        "python",
+        "typescript",
+        "go"
+      ],
+      "id": "ascii-hex-parse",
+      "max_fuel_used": 218,
+      "mode": "emit_component",
+      "sha256": "d65239bdb41408c869c4d44d828a045287fdfeeee29f1fcc31995a2ae26d5905"
+    },
+    {
+      "cases_passed": 2,
+      "cases_total": 2,
+      "component_bytes": 420,
+      "elapsed_ms": 1.96,
+      "export": "tabular-i64-dot",
+      "host_bindings": [
+        "rust",
+        "python",
+        "typescript",
+        "go"
+      ],
+      "id": "tabular-i64-dot",
+      "max_fuel_used": 198,
+      "mode": "emit_component",
+      "sha256": "ceb80818cff843fca05c13b27be45baeb926e83136ec75d2451e338763f59d7e"
+    },
+    {
+      "cases_passed": 4,
+      "cases_total": 4,
+      "component_bytes": 601,
+      "elapsed_ms": 5.06,
+      "export": "multifunc-ast-bracket-balance",
+      "host_bindings": [
+        "rust",
+        "python",
+        "typescript",
+        "go"
+      ],
+      "id": "multifunc-ast-bracket-balance",
+      "max_fuel_used": 481,
+      "mode": "plan_module",
+      "sha256": "f65a9f6fe4e5c6fadff9741964df1c22b3d6d4d5ea13684b68a6013b31a98fe1"
+    }
+  ],
+  "apps_passed": 8,
+  "apps_total": 8,
+  "cases_passed": 25,
+  "cases_total": 25,
+  "fail_closed_checks_passed": 2,
+  "fail_closed_checks_total": 2,
+  "hf_spend_usd": 0.0,
+  "host_languages": [
+    "rust",
+    "python",
+    "typescript",
+    "go"
+  ],
+  "suite": "WasiAppsBench_v1",
+  "total_elapsed_ms": 38.27
+}

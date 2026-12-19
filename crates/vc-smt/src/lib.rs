@@ -1,9 +1,15 @@
 #![forbid(unsafe_code)]
 //! Zero-FFI bitvector SMT (`QF_BV`) lowering and differential equivalence verification.
 
+pub mod contracts;
 pub mod eval;
 pub mod smtlib;
 pub mod solver;
+
+pub use contracts::{
+    check_safety_contract, contract_query_smtlib, ContractCounterexample, ContractVerdict,
+    SafetyContractSpec,
+};
 
 pub use eval::{
     diff_trace_against_predicted, eval_i32_module, CompiledI32Ir, HostEvalFn, TraceDivergence,
