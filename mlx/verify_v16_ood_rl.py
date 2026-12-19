@@ -15,6 +15,7 @@ import concurrent.futures
 import json
 import math
 import random
+import re
 import struct
 import subprocess
 import sys
@@ -34,6 +35,55 @@ from train_typed_v2 import _canonical_behavior_digest  # noqa: E402
 from vectorcompiler import ManifoldClient, MaskOracle  # noqa: E402
 
 DEFAULT_OUT_DIR = Path("/tmp/vc-cache/v16")
+
+
+_SIG_RE = re.compile(r"fn\s+solve\s*\(([^)]*)\)\s*->\s*(i32|i64|f32)\b", re.DOTALL)
+
+
+def _sync_sig_from_rust_fn(r: dict[str, Any]) -> None:
+    """Canonicalize param_types/result_type/has_memory/elem_kind/has_store from rust_fn signature."""
+    rust_fn = str(r.get("rust_fn") or "")
+    m = _SIG_RE.search(rust_fn)
+    if not m:
+        return
+    raw_params, raw_ret = m.group(1).strip(), m.group(2).strip()
+    ptypes: list[str] = []
+    has_mem = False
+    has_store = False
+    ek = str(r.get("elem_kind") or "none").lower()
+    if raw_params:
+        for part in raw_params.split(","):
+            part = part.strip()
+            if not part or ":" not in part:
+                continue
+            ty = part.split(":", 1)[1].strip()
+            if "*mut" in ty or "*const" in ty:
+                ptypes.append("i32")
+                has_mem = True
+                if "*mut" in ty:
+                    has_store = True
+                if "i64" in ty or "u64" in ty:
+                    ek = "i64"
+                elif "i32" in ty or "u32" in ty:
+                    ek = "i32"
+                elif "f32" in ty:
+                    ek = "f32"
+                else:
+                    ek = "u8"
+            elif ty in ("i64", "u64"):
+                ptypes.append("i64")
+            elif ty == "f32":
+                ptypes.append("f32")
+            else:
+                ptypes.append("i32")
+    if 1 <= len(ptypes) <= 3:
+        r["param_types"] = ptypes
+    r["result_type"] = raw_ret
+    if has_mem:
+        r["has_memory"] = True
+        r["elem_kind"] = ek if ek in ("u8", "i32", "i64", "f32") else "u8"
+        if has_store:
+            r["has_store"] = True
 
 
 def _compile_one(args_tuple: tuple[int, str, str]) -> tuple[int, str | None]:
@@ -188,6 +238,20 @@ def main() -> None:
     parser.add_argument("--val-count", type=int, default=200)
     parser.add_argument("--compile-workers", type=int, default=8)
     parser.add_argument("--seed", type=int, default=16442)
+    parser.add_argument("--out-prefix", type=str, default="v16")
+    parser.add_argument("--source-tag", type=str, default="qwen32b_freeform_v16")
+    parser.add_argument(
+        "--extra-pool",
+        type=Path,
+        default=None,
+        help="Optional existing verified RL pool JSONL to merge (deduplicated by prompt).",
+    )
+    parser.add_argument(
+        "--fixed-val",
+        type=Path,
+        default=None,
+        help="Optional existing RL val JSONL to keep fixed & exclude from train pool.",
+    )
     args = parser.parse_args()
 
     t0 = time.perf_counter()
@@ -200,6 +264,13 @@ def main() -> None:
             for line in p.read_text(encoding="utf-8").splitlines():
                 if line.strip():
                     sft_prompts.add(str(json.loads(line).get("prompt", "")).strip().lower())
+    fixed_val_rows: list[dict[str, Any]] = []
+    if args.fixed_val is not None and args.fixed_val.is_file():
+        for line in args.fixed_val.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                vr = json.loads(line)
+                fixed_val_rows.append(vr)
+                sft_prompts.add(str(vr.get("prompt", "")).strip().lower())
 
     raw_rows: list[dict[str, Any]] = []
     seen_p: set[str] = set()
@@ -247,6 +318,7 @@ def main() -> None:
                 drops["rustc_fail"] += 1
                 continue
             r = raw_rows[idx]
+            _sync_sig_from_rust_fn(r)
             ptypes = list(r["param_types"])
             rtype = str(r["result_type"])
             has_mem = bool(r["has_memory"])
@@ -337,12 +409,15 @@ def main() -> None:
                 {
                     "id": r["id"],
                     "family": r["family"],
-                    "source": "qwen32b_freeform_v16",
+                    "source": str(r.get("origin") or args.source_tag),
                     "prompt": r["prompt"].strip(),
                     "param_types": ptypes,
                     "result_type": rtype,
                     "locals": locs,
                     "has_memory": has_mem,
+                    "elem_kind": str(r.get("elem_kind") or ("u8" if has_mem else "none")),
+                    "has_store": has_store,
+                    "rust_fn": str(r.get("rust_fn") or ""),
                     "memory_pages": 1 if has_mem else None,
                     "helpers": [],
                     "imports": [],
@@ -359,30 +434,48 @@ def main() -> None:
         by_fam[r["family"]].append(r)
     rl_val: list[dict[str, Any]] = []
     rl_freeform_train: list[dict[str, Any]] = []
-    n_fams = max(1, len(by_fam))
-    per_fam_val = max(1, args.val_count // n_fams)
-    for _fam, lst in sorted(by_fam.items()):
-        rng.shuffle(lst)
-        take = min(per_fam_val, max(1, len(lst) // 4))
-        rl_val.extend(lst[:take])
-        rl_freeform_train.extend(lst[take:])
-    rng.shuffle(rl_val)
-    if len(rl_val) > args.val_count:
-        rl_freeform_train.extend(rl_val[args.val_count :])
-        rl_val = rl_val[: args.val_count]
+    if fixed_val_rows:
+        rl_val = list(fixed_val_rows)
+        rl_freeform_train = list(verified)
+    else:
+        n_fams = max(1, len(by_fam))
+        per_fam_val = max(1, args.val_count // n_fams)
+        for _fam, lst in sorted(by_fam.items()):
+            rng.shuffle(lst)
+            take = min(per_fam_val, max(1, len(lst) // 4))
+            rl_val.extend(lst[:take])
+            rl_freeform_train.extend(lst[take:])
+        rng.shuffle(rl_val)
+        if len(rl_val) > args.val_count:
+            rl_freeform_train.extend(rl_val[args.val_count :])
+            rl_val = rl_val[: args.val_count]
 
     template_rl: list[dict[str, Any]] = []
     if args.template_rl.is_file():
         for line in args.template_rl.read_text(encoding="utf-8").splitlines():
             if line.strip():
                 template_rl.append(json.loads(line))
-    rl_pool = rl_freeform_train + template_rl
+    extra_pool_rows: list[dict[str, Any]] = []
+    if args.extra_pool is not None and args.extra_pool.is_file():
+        for line in args.extra_pool.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                extra_pool_rows.append(json.loads(line))
+    val_p_set = {str(r["prompt"]).strip().lower() for r in rl_val}
+    seen_pool_p: set[str] = set()
+    rl_pool: list[dict[str, Any]] = []
+    for r in rl_freeform_train + extra_pool_rows + template_rl:
+        pl = str(r.get("prompt") or "").strip().lower()
+        if not pl or pl in val_p_set or pl in forb_p or pl in seen_pool_p:
+            continue
+        seen_pool_p.add(pl)
+        rl_pool.append(r)
     rng.shuffle(rl_pool)
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
+    pfx = args.out_prefix
     for fname, rows in (
-        ("v16_ood_rl_val.jsonl", rl_val),
-        ("v16_ood_rl_pool.jsonl", rl_pool),
+        (f"{pfx}_ood_rl_val.jsonl", rl_val),
+        (f"{pfx}_ood_rl_pool.jsonl", rl_pool),
     ):
         with (args.out_dir / fname).open("w", encoding="utf-8") as fh:
             for r in rows:
@@ -395,11 +488,12 @@ def main() -> None:
         "drops": dict(drops),
         "rl_val_rows": len(rl_val),
         "rl_pool_freeform": len(rl_freeform_train),
+        "rl_pool_extra_merged": len(extra_pool_rows),
         "rl_pool_template_gold": len(template_rl),
         "rl_pool_total": len(rl_pool),
         "elapsed_s": round(time.perf_counter() - t0, 2),
     }
-    (args.out_dir / "v16_ood_rl_summary.json").write_text(
+    (args.out_dir / f"{pfx}_ood_rl_summary.json").write_text(
         json.dumps(summary, indent=2), encoding="utf-8"
     )
     print(json.dumps(summary, indent=2))

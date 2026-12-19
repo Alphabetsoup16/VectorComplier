@@ -834,6 +834,363 @@ def _train_native_wasm_head_torch(args: argparse.Namespace) -> None:
     )
 
 
+def _train_direct_decoder_torch(args: argparse.Namespace) -> None:
+    """Train companion `direct_latent_decoder_v1` Rust speculative drafter on frozen H_{layer_split}."""
+    import torch
+    import torch.nn as nn
+    import torch.nn.functional as F
+    from safetensors.torch import save_file
+
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    source_model_label = args.source_model_name or str(args.backbone)
+    dtype = (
+        torch.bfloat16
+        if (device.type == "cuda" and args.dtype == "bf16")
+        else (torch.float16 if device.type == "cuda" else torch.float32)
+    )
+    if args.self_test:
+        device = torch.device("cpu")
+        dtype = torch.float32
+
+    train_rows = _load_jsonl_dataset(args.dataset, args.max_seq_len)
+    val_rows = (
+        _load_jsonl_dataset(args.val_dataset, args.max_seq_len)
+        if (args.val_dataset is not None and args.val_dataset.is_file())
+        else train_rows[: min(400, len(train_rows))]
+    )
+    cond_mode = args.prompt_conditioning
+    for r in train_rows:
+        r["_cond_prompt"] = _format_row_prompt(r, cond_mode)
+    for r in val_rows:
+        r["_cond_prompt"] = _format_row_prompt(r, cond_mode)
+
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+
+    print(
+        f"[direct_decoder] Loading {args.backbone} ({source_model_label}) on {device} ({dtype})...",
+        flush=True,
+    )
+    tok = AutoTokenizer.from_pretrained(args.backbone, trust_remote_code=False)
+    if tok.pad_token_id is None:
+        tok.pad_token_id = tok.eos_token_id
+    base = _load_pretrained_compat(AutoModelForCausalLM, args.backbone, dtype=dtype, device=device)
+    base.eval()
+    for p in base.parameters():
+        p.requires_grad_(False)
+
+    cfg = base.config
+    d_in = int(cfg.hidden_size)
+    n_layers = int(cfg.num_hidden_layers)
+    layer_split = args.layer_split if args.layer_split > 0 else max(1, n_layers - 8)
+    model_inner = base.model
+    layers = model_inner.layers
+    layer_accepts_pos_emb = "position_embeddings" in inspect.signature(layers[0].forward).parameters
+
+    all_prompts = sorted(
+        {str(r["_cond_prompt"]) for r in train_rows} | {str(r["_cond_prompt"]) for r in val_rows}
+    )
+    print(
+        f"[direct_decoder] Extracting frozen H_{layer_split} for {len(all_prompts)} unique prompts "
+        f"(max_enc={args.max_prompt_len})...",
+        flush=True,
+    )
+    t_ext = time.perf_counter()
+    pad_id = int(tok.pad_token_id)
+
+    def _enc_p(p: str) -> list[int]:
+        raw = tok.encode(p, add_special_tokens=False)
+        ids = raw[: args.max_prompt_len] if cond_mode != "none" else raw[-args.max_prompt_len :]
+        return ids or [pad_id]
+
+    enc_all = [_enc_p(p) for p in all_prompts]
+    order_idx = sorted(range(len(all_prompts)), key=lambda i: len(enc_all[i]))
+    h_map: dict[str, torch.Tensor] = {}
+    ebsz = max(1, args.extract_batch_size)
+    with torch.no_grad():
+        for s in range(0, len(order_idx), ebsz):
+            chunk = order_idx[s : s + ebsz]
+            max_p = max(len(enc_all[i]) for i in chunk)
+            p_arr = torch.full((len(chunk), max_p), pad_id, dtype=torch.long, device=device)
+            valid_k = torch.zeros((len(chunk), max_p), dtype=torch.bool, device=device)
+            for bi, idx in enumerate(chunk):
+                ids = enc_all[idx]
+                p_arr[bi, : len(ids)] = torch.tensor(ids, dtype=torch.long, device=device)
+                valid_k[bi, : len(ids)] = True
+            h = model_inner.embed_tokens(p_arr)
+            pos_p = torch.arange(max_p, device=device).unsqueeze(0).expand(len(chunk), -1)
+            pos_emb = _compute_rotary_embeddings(model_inner, h, pos_p)
+            m4 = _build_left_pad_causal_mask(valid_k, h.dtype, torch)
+            for li in range(layer_split):
+                h = _call_decoder_layer(
+                    layers[li],
+                    h,
+                    attention_mask=m4,
+                    position_ids=pos_p,
+                    position_embeddings=pos_emb,
+                    layer_accepts_pos_emb=layer_accepts_pos_emb,
+                )
+            h_cpu = h.detach().to(torch.float16).cpu()
+            for bi, idx in enumerate(chunk):
+                h_map[all_prompts[idx]] = h_cpu[bi, : len(enc_all[idx])].contiguous()
+
+    print(
+        f"[direct_decoder] Cached H_{layer_split} in {time.perf_counter() - t_ext:.1f}s", flush=True
+    )
+    # Free entire backbone from VRAM — drafter trains standalone!
+    del base, model_inner, layers
+    if device.type == "cuda":
+        torch.cuda.empty_cache()
+
+    class _DirectBlock(nn.Module):
+        def __init__(self, dm: int, nh: int, dff: int, drop: float = 0.05) -> None:
+            super().__init__()
+            self.nh = nh
+            self.hd = dm // nh
+            self.ln1 = nn.LayerNorm(dm, eps=1e-5)
+            self.self_qkv = nn.Linear(dm, 3 * dm)
+            self.self_out = nn.Linear(dm, dm)
+            self.ln_cross = nn.LayerNorm(dm, eps=1e-5)
+            self.cross_q = nn.Linear(dm, dm)
+            self.cross_kv = nn.Linear(dm, 2 * dm)
+            self.cross_out = nn.Linear(dm, dm)
+            self.ln2 = nn.LayerNorm(dm, eps=1e-5)
+            self.fc1 = nn.Linear(dm, dff)
+            self.fc2 = nn.Linear(dff, dm)
+            self.drop = nn.Dropout(drop)
+
+        def forward(
+            self,
+            x: torch.Tensor,
+            kv_mem: torch.Tensor,
+            cross_mask: torch.Tensor | None,
+        ) -> torch.Tensor:
+            bsz_b, l_q, dm = x.shape
+            t_k = kv_mem.shape[1]
+            qkv = self.self_qkv(self.ln1(x))
+            q, k, v = qkv.chunk(3, dim=-1)
+            q = q.view(bsz_b, l_q, self.nh, self.hd).transpose(1, 2)
+            k = k.view(bsz_b, l_q, self.nh, self.hd).transpose(1, 2)
+            v = v.view(bsz_b, l_q, self.nh, self.hd).transpose(1, 2)
+            sa = F.scaled_dot_product_attention(q, k, v, is_causal=True)
+            x = x + self.self_out(sa.transpose(1, 2).contiguous().view(bsz_b, l_q, dm))
+
+            cq = self.cross_q(self.ln_cross(x)).view(bsz_b, l_q, self.nh, self.hd).transpose(1, 2)
+            ck, cv = self.cross_kv(kv_mem).chunk(2, dim=-1)
+            ck = ck.view(bsz_b, t_k, self.nh, self.hd).transpose(1, 2)
+            cv = cv.view(bsz_b, t_k, self.nh, self.hd).transpose(1, 2)
+            ca = F.scaled_dot_product_attention(cq, ck, cv, attn_mask=cross_mask)
+            x = x + self.cross_out(ca.transpose(1, 2).contiguous().view(bsz_b, l_q, dm))
+
+            ff = self.fc2(F.gelu(self.fc1(self.ln2(x)), approximate="tanh"))
+            return x + self.drop(ff)
+
+    class _DirectDecoder(nn.Module):
+        def __init__(
+            self,
+            *,
+            d_in_dim: int,
+            d_model_dim: int = 384,
+            n_lay: int = 8,
+            n_hd: int = 6,
+            d_ff_dim: int = 1280,
+            max_enc: int = 96,
+            max_seq: int = 128,
+        ) -> None:
+            super().__init__()
+            self.ln_in = nn.LayerNorm(d_in_dim, eps=1e-5)
+            self.in_proj = nn.Linear(d_in_dim, d_model_dim)
+            self.enc_pos_emb = nn.Parameter(torch.randn(max_enc, d_model_dim) * 0.02)
+            self.kv_ln = nn.LayerNorm(d_model_dim, eps=1e-5)
+            self.sig_head = nn.Linear(d_model_dim, MAX_SIGS)
+            self.tok_emb = nn.Embedding(TYPED_VOCAB_SIZE, d_model_dim)
+            self.dec_pos_emb = nn.Embedding(max_seq + 1, d_model_dim)
+            self.sig_emb = nn.Embedding(MAX_SIGS, d_model_dim)
+            self.blocks = nn.ModuleList(
+                [_DirectBlock(d_model_dim, n_hd, d_ff_dim) for _ in range(n_lay)]
+            )
+            self.ln_f = nn.LayerNorm(d_model_dim, eps=1e-5)
+            self.lm_head = nn.Linear(d_model_dim, TYPED_VOCAB_SIZE)
+
+        def forward(
+            self,
+            h_seq: torch.Tensor,
+            kv_mask: torch.Tensor,
+            sig_ids: torch.Tensor,
+            w_inp: torch.Tensor,
+        ) -> tuple[torch.Tensor, torch.Tensor]:
+            t_enc = h_seq.shape[1]
+            enc_h = self.kv_ln(
+                self.in_proj(self.ln_in(h_seq)) + self.enc_pos_emb[:t_enc].unsqueeze(0)
+            )
+            m = kv_mask.unsqueeze(-1)
+            mean_kv = (enc_h * m).sum(dim=1) / m.sum(dim=1).clamp_min(1.0)
+            sig_logits = self.sig_head(mean_kv)
+            cross_mask = (1.0 - kv_mask)[:, None, None, :] * -1e9
+
+            l_seq = w_inp.shape[1]
+            pos_ids = torch.arange(1 + l_seq, device=w_inp.device)
+            x = torch.cat(
+                [self.sig_emb(sig_ids).unsqueeze(1), self.tok_emb(w_inp)], dim=1
+            ) + self.dec_pos_emb(pos_ids).unsqueeze(0)
+            for blk in self.blocks:
+                x = blk(x, enc_h, cross_mask)
+            logits = self.lm_head(self.ln_f(x[:, 1:, :]))
+            return logits, sig_logits
+
+    torch.manual_seed(args.seed)
+    dec = _DirectDecoder(
+        d_in_dim=d_in,
+        d_model_dim=384,
+        n_lay=8,
+        n_hd=6,
+        d_ff_dim=1280,
+        max_enc=args.max_prompt_len,
+        max_seq=args.max_seq_len,
+    ).to(device)
+    n_params = sum(p.numel() for p in dec.parameters())
+    print(
+        f"[direct_decoder] Training 8L d=384 Macro-IR Rust Drafter (d_in={d_in}, "
+        f"max_enc={args.max_prompt_len}, params={n_params:,})",
+        flush=True,
+    )
+
+    def _pack_direct(batch: list[dict[str, Any]]) -> tuple[Any, ...]:
+        bsz_b = len(batch)
+        p_len = max(int(h_map[str(r["_cond_prompt"])].shape[0]) for r in batch)
+        w_len = max(len(r["ids"]) for r in batch)
+        h_arr = torch.zeros((bsz_b, p_len, d_in), dtype=torch.float32)
+        kv_m = torch.zeros((bsz_b, p_len), dtype=torch.float32)
+        sigs = torch.zeros((bsz_b,), dtype=torch.long)
+        w_inp = torch.full((bsz_b, w_len), TYPED_BOS_ID, dtype=torch.long)
+        w_tgt = torch.zeros((bsz_b, w_len), dtype=torch.long)
+        w_mask = torch.zeros((bsz_b, w_len), dtype=torch.float32)
+        for i, r in enumerate(batch):
+            hc = h_map[str(r["_cond_prompt"])].float()
+            pl = int(hc.shape[0])
+            h_arr[i, :pl] = hc
+            kv_m[i, :pl] = 1.0
+            sigs[i] = int(r.get("sig_id", 0))
+            ids = [int(x) for x in r["ids"][:w_len]]
+            ln = len(ids)
+            w_tgt[i, :ln] = torch.tensor(ids, dtype=torch.long)
+            w_mask[i, :ln] = 1.0
+            if ln > 1:
+                w_inp[i, 1:ln] = torch.tensor(ids[:-1], dtype=torch.long)
+        return (
+            h_arr.to(device),
+            kv_m.to(device),
+            sigs.to(device),
+            w_inp.to(device),
+            w_tgt.to(device),
+            w_mask.to(device),
+        )
+
+    def _save_direct(path: Path) -> None:
+        tensors: dict[str, torch.Tensor] = {}
+        for k, v in dec.state_dict().items():
+            t_cpu = v.detach().cpu()
+            # Hybrid f16: 2D matrices >= 1024 elems -> f16; 1D norms/biases -> f32
+            if t_cpu.ndim >= 2 and t_cpu.numel() >= 1024 and k != "enc_pos_emb":
+                tensors[k] = t_cpu.to(torch.float16)
+            else:
+                tensors[k] = t_cpu.to(torch.float32)
+        meta = {
+            "arch": "direct_latent_decoder_v1",
+            "d_in": str(d_in),
+            "d_model": "384",
+            "n_layers": "8",
+            "n_heads": "6",
+            "d_ff": "1280",
+            "vocab_size": str(TYPED_VOCAB_SIZE),
+            "max_seq_len": str(args.max_seq_len),
+            "max_enc_len": str(args.max_prompt_len),
+            "max_sigs": str(MAX_SIGS),
+            "source_model": source_model_label,
+            "source_layer": f"layer_{layer_split}_macro120_{cond_mode}",
+        }
+        path.parent.mkdir(parents=True, exist_ok=True)
+        save_file(tensors, str(path), metadata=meta)
+
+    bsz = max(1, args.batch_size)
+    steps_per_ep = max(1, (len(train_rows) + bsz - 1) // bsz)
+    total_steps = max(1, args.epochs * steps_per_ep)
+    warmup = max(20, int(total_steps * 0.05))
+    opt = torch.optim.AdamW(dec.parameters(), lr=args.lr, weight_decay=0.01)
+
+    def _lr_mult(step: int) -> float:
+        if step < warmup:
+            return 0.1 + 0.9 * (step / warmup)
+        prog = (step - warmup) / max(1, total_steps - warmup)
+        return 0.05 + 0.95 * 0.5 * (1.0 + math.cos(math.pi * min(1.0, prog)))
+
+    sched = torch.optim.lr_scheduler.LambdaLR(opt, _lr_mult)
+    rng = random.Random(args.seed)
+    best_val_tok = -1.0
+    t0 = time.perf_counter()
+
+    for ep in range(1, args.epochs + 1):
+        dec.train()
+        order = list(range(len(train_rows)))
+        rng.shuffle(order)
+        losses: list[float] = []
+        for s in range(0, len(order), bsz):
+            batch = [train_rows[i] for i in order[s : s + bsz]]
+            h_a, km, sigs, wi, wt, wm = _pack_direct(batch)
+            opt.zero_grad(set_to_none=True)
+            with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=(device.type == "cuda")):
+                logits, sig_l = dec(h_a, km, sigs, wi)
+                ce = F.cross_entropy(
+                    logits.float().reshape(-1, TYPED_VOCAB_SIZE),
+                    wt.reshape(-1),
+                    reduction="none",
+                    label_smoothing=0.02,
+                ).reshape(wt.shape)
+                tok_loss = (ce * wm).sum() / wm.sum().clamp_min(1.0)
+                sig_loss = F.cross_entropy(sig_l.float(), sigs)
+                loss = tok_loss + 0.15 * sig_loss
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(dec.parameters(), 1.0)
+            opt.step()
+            sched.step()
+            losses.append(float(loss.detach().item()))
+
+        dec.eval()
+        hits = 0
+        tot = 0
+        sig_hits = 0
+        with torch.no_grad():
+            for s in range(0, len(val_rows), 64):
+                batch = val_rows[s : s + 64]
+                h_a, km, sigs, wi, wt, wm = _pack_direct(batch)
+                with torch.amp.autocast(
+                    "cuda", dtype=torch.bfloat16, enabled=(device.type == "cuda")
+                ):
+                    logits, sig_l = dec(h_a, km, sigs, wi)
+                mb = wm > 0.5
+                hits += int(((logits.argmax(dim=-1) == wt) & mb).sum().item())
+                tot += int(mb.sum().item())
+                sig_hits += int((sig_l.argmax(dim=-1) == sigs).sum().item())
+        vt = round(hits / max(tot, 1), 4)
+        vs = round(sig_hits / max(len(val_rows), 1), 4)
+        is_best = vt > best_val_tok
+        if is_best:
+            best_val_tok = vt
+            _save_direct(args.out_ckpt)
+        print(
+            f"  [drafter ep {ep:02d}/{args.epochs}] loss={sum(losses) / max(len(losses), 1):.4f} "
+            f"val_tok={vt:.4f} val_sig={vs:.4f}{' *BEST*' if is_best else ''} "
+            f"({time.perf_counter() - t0:.1f}s)",
+            flush=True,
+        )
+
+    _maybe_upload_hf(args.out_ckpt, args.hf_push_repo, args.hf_push_path)
+    print(
+        f"Saved best Rust drafter (val_tok={best_val_tok:.4f}) -> {args.out_ckpt} "
+        f"({args.out_ckpt.stat().st_size:,} B)",
+        flush=True,
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Portable PyTorch/CUDA trainer (Qwen2.5-Coder / Llama-3 / Gemma-3)"
@@ -907,9 +1264,7 @@ def main() -> None:
     if args.mode == "native_wasm_head":
         _train_native_wasm_head_torch(args)
     else:
-        raise NotImplementedError(
-            "Use --mode native_wasm_head on CUDA; direct_decoder runs natively via MLX trainers."
-        )
+        _train_direct_decoder_torch(args)
 
 
 if __name__ == "__main__":

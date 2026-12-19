@@ -1184,6 +1184,58 @@ class RuntimeAndServerTest(unittest.TestCase):
             ).startswith("[fn(i32)->i32 loc[1..2]:i32,i32] ")
         )
 
+    def test_v17_artrl_parser_and_rewrite_prompt(self) -> None:
+        import importlib.util
+
+        repo_root = Path(__file__).resolve().parents[3]
+        spec = importlib.util.spec_from_file_location(
+            "gen_v17_artrl_30b_test", repo_root / "mlx" / "gen_v17_artrl_30b.py"
+        )
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        raw = (
+            "<think>drafting</think>\n```json\n"
+            '{"prompt":"XOR every byte in slice (ptr, len) with 7 and return len.",'
+            '"param_types":["i32","i32"],"result_type":"i32","has_memory":true,'
+            '"elem_kind":"u8","has_store":true,'
+            '"rust_fn":"pub unsafe extern \\"C\\" fn solve(ptr: *mut u8, len: i32) -> i32 '
+            '{ let mut i = 0; while i < len { *ptr.add(i as usize) ^= 7; i += 1; } len }"}\n```'
+        )
+        parsed = mod._extract_task_json(raw)
+        self.assertIsNotNone(parsed)
+        assert parsed is not None
+        self.assertTrue(parsed["has_memory"])
+        self.assertTrue(parsed["has_store"])
+        self.assertEqual(parsed["elem_kind"], "u8")
+
+        rw_zero = mod._format_artrl_rewrite_prompt(
+            {
+                "bucket": "zero_fail",
+                "prompt": "Two-pass slice task",
+                "param_types": ["i32", "i32"],
+                "result_type": "i32",
+                "has_memory": True,
+                "elem_kind": "u8",
+                "sample_fail_tokens": ["zero_l2", "local_get_1"],
+            },
+            0,
+        )
+        self.assertIn("0/8", rw_zero)
+        self.assertIn("stepping-stone", rw_zero)
+        rw_sat = mod._format_artrl_rewrite_prompt(
+            {
+                "bucket": "saturated",
+                "prompt": "Add a and b",
+                "param_types": ["i32", "i32"],
+                "result_type": "i32",
+                "has_memory": False,
+            },
+            1,
+        )
+        self.assertIn("hardened frontier", rw_sat)
+
 
 if __name__ == "__main__":
     unittest.main()

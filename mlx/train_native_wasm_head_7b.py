@@ -25,6 +25,7 @@ import argparse
 import collections
 import gc
 import hashlib
+import heapq
 import json
 import math
 import random
@@ -611,6 +612,73 @@ def _masked_sample(
     return valid_ids[pick]
 
 
+def _score_cases_partial(
+    mc: ManifoldClient, mod: dict[str, Any] | None, cases: list[dict[str, Any]]
+) -> tuple[bool, float]:
+    """Run all Wasmtime cases and return `(all_passed, pass_fraction)`."""
+    if not isinstance(mod, dict) or not cases:
+        return False, 0.0
+    has_imp = bool(mod.get("imports"))
+    passed = 0
+    for c in cases:
+        exp_mem = c.get("expect_memory_hex")
+        kw: dict[str, Any] = {
+            "ir": mod,
+            "typed_args": c["args"],
+            "memory_hex": c.get("memory_hex"),
+            "fuel": 500_000,
+        }
+        if has_imp:
+            kw["link_builtin"] = True
+        if exp_mem is not None:
+            kw["expect_memory_hex"] = exp_mem
+            kw["read_memory_len"] = max(8, len(str(exp_mem)) // 2)
+        try:
+            r = mc.run(**kw)
+        except Exception:
+            continue
+        got = r.get("result_scalar")
+        ok_c = bool(r.get("ok") and isinstance(got, dict) and _scalar_matches(got, c["expect"]))
+        if ok_c and exp_mem is not None:
+            ok_c = bool(r.get("matched_expect", False))
+        if ok_c:
+            passed += 1
+    return passed == len(cases), passed / float(len(cases))
+
+
+def _apply_flex_logits(
+    logits_np: np.ndarray,
+    valid_ids: list[int],
+    prefix: tuple[int, ...],
+    step_idx: int,
+    fail_trie: dict[tuple[int, ...], dict[int, int]],
+    step_fail_counts: dict[int, dict[int, int]],
+    total_fails: int,
+    *,
+    flex_alpha: float,
+    step_beta: float = 0.25,
+) -> np.ndarray:
+    """Apply FLEx (Failure Logit Extrapolation) contrastive penalty on failed branches."""
+    if flex_alpha <= 0.0 or total_fails <= 0:
+        return logits_np
+    adj = logits_np.copy()
+    p_counts = fail_trie.get(prefix)
+    if p_counts:
+        for vid in valid_ids:
+            cnt = p_counts.get(vid, 0)
+            if cnt > 0:
+                adj[vid] -= flex_alpha * (1.0 + 0.5 * (cnt - 1))
+    if step_beta > 0.0:
+        s_counts = step_fail_counts.get(step_idx)
+        if s_counts:
+            inv_n = 1.0 / float(total_fails)
+            for vid in valid_ids:
+                cnt = s_counts.get(vid, 0)
+                if cnt > 0:
+                    adj[vid] -= step_beta * (cnt * inv_n)
+    return adj
+
+
 def _decode_native_wasm_k_candidates(
     model: QwenNativeWasmHeadMLX,
     ext: Qwen25CoderExtractor,
@@ -629,8 +697,18 @@ def _decode_native_wasm_k_candidates(
     k: int = 8,
     temperature: float = 0.55,
     seed: int = 42,
+    flex_alpha: float = 0.0,
+    turn2_k: int = 0,
 ) -> tuple[list[int], dict[str, Any] | None, bool, float, int]:
-    """Decode `1` greedy + `K-1` sampled masked candidates sharing the `H_20` KV prefix once."""
+    """Decode `K` masked candidates sharing `H_split` KV prefix, optionally with FLEx + Turn-2 repair.
+
+    - When `flex_alpha == 0.0` and `turn2_k == 0`: exact legacy `1` greedy + `K-1` independent samples.
+    - When `flex_alpha > 0.0`: Attempt 0 is greedy; Attempts `1..min(4, K-1)` perform uncertainty-guided
+      FLEx prefix-forking (flipping the lowest-margin decision points with KV reuse + failure repulsion);
+      remaining attempts perform FLEx-repulsed root sampling with progressive temperature.
+    - When `turn2_k > 0` and Turn-1 (`K`) fails: uses Wasmtime partial-pass execution feedback to rank
+      the closest Turn-1 near-miss trajectories and runs `turn2_k` targeted FLEx forks around them.
+    """
     t0 = time.perf_counter()
     h_mx = mx.array(h20_np[None, :, :], dtype=mx.float16)
     init_logits, base_kv, base_offset = model.forward_kv_prefill(h_mx, sig_id, [TYPED_BOS_ID], ext)
@@ -641,16 +719,150 @@ def _decode_native_wasm_k_candidates(
     seen: set[tuple[int, ...]] = set()
     first_ids: list[int] = []
     first_mod: dict[str, Any] | None = None
-    attempts = 0
-    for idx in range(max(1, k)):
-        attempts += 1
-        temp = 0.0 if idx == 0 else temperature
-        logits_np = init_np
-        kv_cur = base_kv
-        offset = base_offset
-        tok_ids: list[int] = []
-        tok_names: list[str] = []
-        for _ in range(MAX_SEQ_LEN):
+
+    if flex_alpha <= 0.0 and turn2_k <= 0:
+        attempts = 0
+        for idx in range(max(1, k)):
+            attempts += 1
+            temp = 0.0 if idx == 0 else temperature
+            logits_np = init_np
+            kv_cur = base_kv
+            offset = base_offset
+            tok_ids: list[int] = []
+            tok_names: list[str] = []
+            for _ in range(MAX_SEQ_LEN):
+                valid_ids, _ = _query_mask_valid_ids(
+                    oracle,
+                    tok_names,
+                    param_types=param_types,
+                    result_type=result_type,
+                    locs=locs,
+                    has_memory=has_memory,
+                    helpers=helpers,
+                    imports=imports,
+                )
+                if not valid_ids:
+                    break
+                nxt = _masked_sample(logits_np, valid_ids, rng, temp)
+                tok_ids.append(nxt)
+                tname = TYPED_VOCAB_NAMES[nxt]
+                tok_names.append(tname)
+                if tname == "return":
+                    break
+                nxt_logits, kv_cur = model.forward_kv_step(nxt, kv_cur, offset, ext)
+                mx.eval(nxt_logits)
+                logits_np = np.asarray(nxt_logits, dtype=np.float32)
+                offset += 1
+            key = tuple(tok_ids)
+            if key in seen:
+                continue
+            seen.add(key)
+            _, mod = _query_mask_valid_ids(
+                oracle,
+                tok_names,
+                param_types=param_types,
+                result_type=result_type,
+                locs=locs,
+                has_memory=has_memory,
+                helpers=helpers,
+                imports=imports,
+            )
+            if idx == 0:
+                first_ids, first_mod = tok_ids, mod
+            if isinstance(mod, dict) and _check_cases(mc, mod, cases):
+                return tok_ids, mod, True, (time.perf_counter() - t0) * 1000.0, attempts
+        return first_ids, first_mod, False, (time.perf_counter() - t0) * 1000.0, attempts
+
+    # FLEx prefix-fork + failure-repulsion (+ optional execution-guided Turn-2 repair)
+    fail_trie: dict[tuple[int, ...], dict[int, int]] = collections.defaultdict(
+        lambda: collections.defaultdict(int)
+    )
+    step_fail_counts: dict[int, dict[int, int]] = collections.defaultdict(
+        lambda: collections.defaultdict(int)
+    )
+    total_fails = 0
+    # Min-heap of `(margin, tie_id, prefix_tuple, alt_tok_id, src_is_greedy)`
+    fork_heap: list[tuple[float, int, tuple[int, ...], int, bool]] = []
+    queued_forks: set[tuple[tuple[int, ...], int]] = set()
+    tie_counter = 0
+    greedy_kv_final: list[tuple[mx.array, mx.array]] | None = None
+    # Store `(pass_frac, tok_ids, step_alts)` for Turn-2 execution-guided repair
+    failed_trajs: list[tuple[float, list[int], list[tuple[float, tuple[int, ...], int]]]] = []
+
+    def _record_failure(
+        tok_ids: list[int],
+        pass_frac: float,
+        alts: list[tuple[float, tuple[int, ...], int]],
+        *,
+        is_greedy: bool,
+        push_to_heap: bool = True,
+    ) -> None:
+        nonlocal total_fails, tie_counter
+        total_fails += 1
+        for st, tid in enumerate(tok_ids):
+            pref = tuple(tok_ids[:st])
+            fail_trie[pref][tid] += 1
+            step_fail_counts[st][tid] += 1
+        failed_trajs.append((pass_frac, tok_ids, alts))
+        if push_to_heap:
+            for margin, pref, alt_id in alts:
+                fk = (pref, alt_id)
+                if fk in queued_forks:
+                    continue
+                queued_forks.add(fk)
+                # Slightly prefer forks from higher-partial-pass trajectories
+                prio = margin - 0.6 * pass_frac
+                tie_counter += 1
+                heapq.heappush(fork_heap, (prio, tie_counter, pref, alt_id, is_greedy))
+
+    def _rollout_from(
+        *,
+        prefix_ids: list[int],
+        forced_tok: int | None,
+        use_greedy_kv: bool,
+        temp: float,
+        alpha_eff: float,
+    ) -> tuple[
+        list[int],
+        list[str],
+        list[tuple[float, tuple[int, ...], int]],
+        list[tuple[mx.array, mx.array]],
+    ]:
+        tok_ids = list(prefix_ids)
+        tok_names = [TYPED_VOCAB_NAMES[t] for t in tok_ids]
+        alts: list[tuple[float, tuple[int, ...], int]] = []
+
+        if forced_tok is not None:
+            tok_ids.append(forced_tok)
+            tname = TYPED_VOCAB_NAMES[forced_tok]
+            tok_names.append(tname)
+            if tname == "return":
+                return tok_ids, tok_names, alts, base_kv
+            if use_greedy_kv and greedy_kv_final is not None and len(prefix_ids) > 0:
+                keep_len = base_offset + len(prefix_ids)
+                kv_slice = [
+                    (k[:, :, :keep_len, :], v[:, :, :keep_len, :]) for k, v in greedy_kv_final
+                ]
+                nxt_logits, kv_cur = model.forward_kv_step(forced_tok, kv_slice, keep_len, ext)
+                mx.eval(nxt_logits)
+                logits_np = np.asarray(nxt_logits, dtype=np.float32)
+                offset = keep_len + 1
+            elif len(prefix_ids) == 0:
+                nxt_logits, kv_cur = model.forward_kv_step(forced_tok, base_kv, base_offset, ext)
+                mx.eval(nxt_logits)
+                logits_np = np.asarray(nxt_logits, dtype=np.float32)
+                offset = base_offset + 1
+            else:
+                w_seq = [TYPED_BOS_ID, *tok_ids]
+                lg_all, kv_cur, offset = model.forward_kv_prefill(h_mx, sig_id, w_seq, ext)
+                mx.eval(lg_all)
+                logits_np = np.asarray(lg_all[-1], dtype=np.float32)
+        else:
+            logits_np = init_np
+            kv_cur = base_kv
+            offset = base_offset
+
+        while len(tok_ids) < MAX_SEQ_LEN:
             valid_ids, _ = _query_mask_valid_ids(
                 oracle,
                 tok_names,
@@ -663,7 +875,30 @@ def _decode_native_wasm_k_candidates(
             )
             if not valid_ids:
                 break
-            nxt = _masked_sample(logits_np, valid_ids, rng, temp)
+            pref_t = tuple(tok_ids)
+            adj = _apply_flex_logits(
+                logits_np,
+                valid_ids,
+                pref_t,
+                len(tok_ids),
+                fail_trie,
+                step_fail_counts,
+                total_fails,
+                flex_alpha=alpha_eff,
+            )
+            nxt = _masked_sample(adj, valid_ids, rng, temp)
+            # Record top-2 unexplored valid alternatives by original logit margin for prefix-forking
+            if len(valid_ids) > 1:
+                chosen_l = float(logits_np[nxt])
+                ranked = sorted(
+                    ((float(logits_np[v]), v) for v in valid_ids if v != nxt),
+                    key=lambda pair: pair[0],
+                    reverse=True,
+                )
+                for alt_l, alt_v in ranked[:2]:
+                    margin = max(0.0, chosen_l - alt_l)
+                    if margin <= 6.0:
+                        alts.append((margin, pref_t, alt_v))
             tok_ids.append(nxt)
             tname = TYPED_VOCAB_NAMES[nxt]
             tok_names.append(tname)
@@ -673,9 +908,21 @@ def _decode_native_wasm_k_candidates(
             mx.eval(nxt_logits)
             logits_np = np.asarray(nxt_logits, dtype=np.float32)
             offset += 1
+        return tok_ids, tok_names, alts, kv_cur
+
+    def _eval_and_track(
+        tok_ids: list[int],
+        tok_names: list[str],
+        alts: list[tuple[float, tuple[int, ...], int]],
+        *,
+        is_first: bool,
+        is_greedy: bool,
+        push_to_heap: bool = True,
+    ) -> tuple[dict[str, Any] | None, bool, float]:
+        nonlocal first_ids, first_mod
         key = tuple(tok_ids)
         if key in seen:
-            continue
+            return None, False, 0.0
         seen.add(key)
         _, mod = _query_mask_valid_ids(
             oracle,
@@ -687,10 +934,121 @@ def _decode_native_wasm_k_candidates(
             helpers=helpers,
             imports=imports,
         )
-        if idx == 0:
+        if is_first:
             first_ids, first_mod = tok_ids, mod
-        if isinstance(mod, dict) and _check_cases(mc, mod, cases):
-            return tok_ids, mod, True, (time.perf_counter() - t0) * 1000.0, attempts
+        ok, pfrac = _score_cases_partial(mc, mod, cases) if isinstance(mod, dict) else (False, 0.0)
+        if not ok:
+            _record_failure(tok_ids, pfrac, alts, is_greedy=is_greedy, push_to_heap=push_to_heap)
+        return mod, ok, pfrac
+
+    attempts = 0
+    # Turn-1: Attempt 0 (pure greedy)
+    attempts += 1
+    t_ids, t_names, t_alts, g_kv = _rollout_from(
+        prefix_ids=[], forced_tok=None, use_greedy_kv=False, temp=0.0, alpha_eff=0.0
+    )
+    greedy_kv_final = g_kv
+    mod, ok, _ = _eval_and_track(t_ids, t_names, t_alts, is_first=True, is_greedy=True)
+    if ok:
+        return t_ids, mod, True, (time.perf_counter() - t0) * 1000.0, attempts
+
+    # Turn-1 remaining K-1 attempts: first half FLEx prefix-forking, second half FLEx root sampling
+    n_fork_budget = min(4, max(0, k - 1))
+    for idx in range(1, max(1, k)):
+        attempts += 1
+        did_fork = False
+        if idx <= n_fork_budget and fork_heap:
+            while fork_heap:
+                _, _, pref, alt_v, src_g = heapq.heappop(fork_heap)
+                if fail_trie.get(pref, {}).get(alt_v, 0) > 0:
+                    continue
+                t_ids, t_names, t_alts, _ = _rollout_from(
+                    prefix_ids=list(pref),
+                    forced_tok=alt_v,
+                    use_greedy_kv=src_g,
+                    temp=0.0 if idx <= 2 else 0.2,
+                    alpha_eff=flex_alpha,
+                )
+                did_fork = True
+                break
+        if not did_fork:
+            prog_temp = temperature + 0.12 * max(0, idx - n_fork_budget - 1)
+            t_ids, t_names, t_alts, _ = _rollout_from(
+                prefix_ids=[],
+                forced_tok=None,
+                use_greedy_kv=False,
+                temp=min(0.95, prog_temp),
+                alpha_eff=flex_alpha,
+            )
+        mod, ok, _ = _eval_and_track(t_ids, t_names, t_alts, is_first=False, is_greedy=False)
+        if ok:
+            return t_ids, mod, True, (time.perf_counter() - t0) * 1000.0, attempts
+
+    # Turn-2 Execution-Guided Repair (runs ONLY when Turn-1 failed and turn2_k > 0)
+    if turn2_k > 0 and failed_trajs:
+        # Rank Turn-1 failed candidates by Wasmtime partial-pass execution score
+        ranked_t1 = sorted(failed_trajs, key=lambda item: item[0], reverse=True)
+        t2_heap: list[tuple[float, int, tuple[int, ...], int]] = []
+        # Populate prioritized forks from top-3 partial-pass trajectories
+        for rank_i, (pf, _, alts) in enumerate(ranked_t1[:3]):
+            for margin, pref, alt_v in alts:
+                if fail_trie.get(pref, {}).get(alt_v, 0) > 0:
+                    continue
+                fk = (pref, alt_v)
+                if fk in queued_forks:
+                    continue
+                queued_forks.add(fk)
+                tie_counter += 1
+                # Strong execution-feedback bonus for high partial-pass trajectories
+                heapq.heappush(
+                    t2_heap, (margin - 2.0 * pf + 0.35 * rank_i, tie_counter, pref, alt_v)
+                )
+        # Also pull any unused forks from the Turn-1 heap as fallback
+        while fork_heap:
+            prio, tid_h, pref, alt_v, _ = heapq.heappop(fork_heap)
+            if fail_trie.get(pref, {}).get(alt_v, 0) == 0:
+                heapq.heappush(t2_heap, (prio + 1.0, tid_h, pref, alt_v))
+
+        n_t2_forks = max(1, turn2_k - 2)
+        for j in range(turn2_k):
+            attempts += 1
+            did_fork = False
+            if j < n_t2_forks and t2_heap:
+                while t2_heap:
+                    _, _, pref, alt_v = heapq.heappop(t2_heap)
+                    if fail_trie.get(pref, {}).get(alt_v, 0) > 0:
+                        continue
+                    t_ids, t_names, t_alts, _ = _rollout_from(
+                        prefix_ids=list(pref),
+                        forced_tok=alt_v,
+                        use_greedy_kv=False,
+                        temp=0.0 if j < 2 else 0.35,
+                        alpha_eff=flex_alpha * 1.15 if flex_alpha > 0 else 2.0,
+                    )
+                    did_fork = True
+                    break
+            if not did_fork:
+                t_ids, t_names, t_alts, _ = _rollout_from(
+                    prefix_ids=[],
+                    forced_tok=None,
+                    use_greedy_kv=False,
+                    temp=0.75 + 0.1 * max(0, j - n_t2_forks),
+                    alpha_eff=max(2.2, flex_alpha * 1.3),
+                )
+            mod, ok, pf_new = _eval_and_track(
+                t_ids, t_names, t_alts, is_first=False, is_greedy=False, push_to_heap=False
+            )
+            if ok:
+                return t_ids, mod, True, (time.perf_counter() - t0) * 1000.0, attempts
+            # If this Turn-2 candidate improved partial pass rate, harvest its forks immediately!
+            if pf_new > 0.0:
+                for margin, pref, alt_v in t_alts:
+                    fk = (pref, alt_v)
+                    if fk not in queued_forks and fail_trie.get(pref, {}).get(alt_v, 0) == 0:
+                        queued_forks.add(fk)
+                        tie_counter += 1
+                        heapq.heappush(t2_heap, (margin - 2.2 * pf_new, tie_counter, pref, alt_v))
+
     return first_ids, first_mod, False, (time.perf_counter() - t0) * 1000.0, attempts
 
 
@@ -704,6 +1062,8 @@ def _eval_native_k_on_suite(
     *,
     k: int = 8,
     kind: str = "std",
+    flex_alpha: float = 0.0,
+    turn2_k: int = 0,
 ) -> dict[str, Any]:
     solved = 0
     valid = 0
@@ -750,6 +1110,8 @@ def _eval_native_k_on_suite(
                 imports=imps,
                 cases=cases,
                 k=k,
+                flex_alpha=flex_alpha,
+                turn2_k=turn2_k,
             )
             ms_list.append(ms)
             attempts_list.append(att)
@@ -768,6 +1130,8 @@ def _eval_native_k_on_suite(
     res: dict[str, Any] = {
         "suite": name,
         "k": k,
+        "flex_alpha": flex_alpha,
+        "turn2_k": turn2_k,
         "tasks": len(tasks),
         "valid": valid,
         "solved": solved,
@@ -856,14 +1220,16 @@ def _speculative_decode_native_wasm(
     has_memory: bool,
     helpers: list[dict[str, Any]] | None,
     imports: list[dict[str, Any]] | None,
+    drafter_max_enc_len: int = MAX_ENC_LEN,
 ) -> tuple[list[int], dict[str, Any] | None, float, int, int]:
     """Speculative Latent Decoding: Rust drafter -> 1 parallel 8L verify -> exact patch."""
     t0 = time.perf_counter()
-    h_f16 = h20_np[-MAX_ENC_LEN:]
+    # Preserve leading [fn(...)] header if drafter has smaller max_enc_len than verifier
+    h_draft = h20_np[:drafter_max_enc_len] if int(h20_np.shape[0]) > drafter_max_enc_len else h20_np
     draft_ids: list[int] = []
     try:
         out = latent.rollout(
-            h_f16,
+            h_draft,
             dtype="f16",
             adapter_weights=str(drafter_path),
             param_types=param_types,
@@ -898,14 +1264,14 @@ def _speculative_decode_native_wasm(
         )
         return tok_ids, mod, ms, 0, len(tok_ids)
 
-    # Parallel verify: feed [BOS, d_0, ..., d_{L-2}] (length L) to score ALL L draft positions at once!
+    # Parallel verify: ALWAYS feed full `h20_np` to verifier for 100% exact greedy parity!
     w_inp = [TYPED_BOS_ID, *draft_ids[:-1]]
-    h_mx = mx.array(h_f16[None, :, :], dtype=mx.float16)
+    h_mx = mx.array(h20_np[None, :, :], dtype=mx.float16)
     logits_all, kv_all, _ = model.forward_kv_prefill(h_mx, sig_id, w_inp, ext)
     mx.eval(logits_all)
     logits_np = np.asarray(logits_all, dtype=np.float32)
 
-    p_len = int(h_f16.shape[0])
+    p_len = int(h20_np.shape[0])
     tok_ids: list[int] = []
     tok_names: list[str] = []
     accepted = 0
@@ -1036,6 +1402,15 @@ def _eval_native_on_suite(
     long_total = 0
 
     use_drafter = drafter_path is not None
+    drafter_max_enc = MAX_ENC_LEN
+    if use_drafter and drafter_path is not None:
+        try:
+            from vectorcompiler.mlx_runtime import _read_safetensors_metadata
+
+            d_meta = _read_safetensors_metadata(drafter_path)
+            drafter_max_enc = int(d_meta.get("max_enc_len", MAX_ENC_LEN))
+        except Exception:
+            drafter_max_enc = MAX_ENC_LEN
     with (
         MaskOracle(binary=binary, max_body_tokens=MAX_SEQ_LEN, max_control_depth=6) as oracle,
         ManifoldClient(binary=binary) as mc,
@@ -1068,6 +1443,7 @@ def _eval_native_on_suite(
                         has_memory=has_mem,
                         helpers=helps,
                         imports=imps,
+                        drafter_max_enc_len=drafter_max_enc,
                     )
                     acc_tot += acc
                     draft_tot += d_len
@@ -1158,6 +1534,15 @@ def _eval_native_pairs(
     valid = 0
     ms_list: list[float] = []
     use_drafter = drafter_path is not None
+    drafter_max_enc = MAX_ENC_LEN
+    if use_drafter and drafter_path is not None:
+        try:
+            from vectorcompiler.mlx_runtime import _read_safetensors_metadata
+
+            d_meta = _read_safetensors_metadata(drafter_path)
+            drafter_max_enc = int(d_meta.get("max_enc_len", MAX_ENC_LEN))
+        except Exception:
+            drafter_max_enc = MAX_ENC_LEN
     with (
         MaskOracle(binary=binary, max_body_tokens=MAX_SEQ_LEN, max_control_depth=6) as oracle,
         ManifoldClient(binary=binary) as mc,
@@ -1200,6 +1585,7 @@ def _eval_native_pairs(
                         has_memory=has_mem,
                         helpers=helps,
                         imports=imps,
+                        drafter_max_enc_len=drafter_max_enc,
                     )
                 else:
                     _, mod, ms = _decode_native_wasm_masked(
@@ -1501,9 +1887,32 @@ def main() -> None:
         help="If > 1, also evaluate K-candidate masked sampling sharing H_20 KV prefix.",
     )
     parser.add_argument(
+        "--eval-flex-alpha",
+        type=float,
+        default=0.0,
+        help="If > 0, evaluate FLEx prefix-fork + failure-repulsion Best-of-K decoding.",
+    )
+    parser.add_argument(
+        "--eval-turn2-k",
+        type=int,
+        default=0,
+        help="If > 0, also evaluate execution-guided Turn-2 FLEx repair with this many extra candidates on Turn-1 misses.",
+    )
+    parser.add_argument(
+        "--skip-greedy",
+        action="store_true",
+        help="Skip greedy Step 3 when only benchmarking Best-of-K / FLEx / Turn-2 modes.",
+    )
+    parser.add_argument(
         "--skip-drafter",
         action="store_true",
         help="Skip Macro-IR drafter training/eval (with --eval-only-head, extract only benchmark prompts).",
+    )
+    parser.add_argument(
+        "--drafter-ckpt",
+        type=Path,
+        default=None,
+        help="Optional pre-trained direct_latent_decoder_v1 checkpoint for speculative decoding with --eval-only-head.",
     )
     parser.add_argument(
         "--extra-suite",
@@ -1543,7 +1952,9 @@ def main() -> None:
         | {tuple(t.get("tok_names") or []) for t in order_tasks}
     )
 
-    eval_bench_only = args.eval_only_head is not None and args.skip_drafter
+    eval_bench_only = args.eval_only_head is not None and (
+        args.skip_drafter or args.drafter_ckpt is not None
+    )
     base_macro: list[dict[str, Any]] = []
     algo_gen_macro: list[dict[str, Any]] = []
     real_macro: list[dict[str, Any]] = []
@@ -1702,7 +2113,11 @@ def main() -> None:
     # 1. Train Companion 120-token Macro-IR Rust Speculative Drafter on H_{layer_split}
     drafter_ckpt: Path | None
     macro_drafter_payload: dict[str, Any]
-    if args.skip_drafter:
+    if args.drafter_ckpt is not None and args.drafter_ckpt.is_file():
+        print(f"\n=== Step 1: Using Pre-Trained Macro-IR Rust Drafter: {args.drafter_ckpt} ===")
+        drafter_ckpt = args.drafter_ckpt
+        macro_drafter_payload = {"pretrained_checkpoint": str(args.drafter_ckpt.name)}
+    elif args.skip_drafter:
         print("\n=== Step 1: Skipping Macro-IR Rust Drafter (--skip-drafter) ===")
         drafter_ckpt = None
         macro_drafter_payload = {"skipped": True}
@@ -1862,67 +2277,98 @@ def main() -> None:
 
     # 3. Speculative Latent Decoding (or direct masked greedy with --skip-drafter) across all 5 suites
     mode_lbl = "Masked Greedy" if drafter_ckpt is None else "Speculative Latent Decoding"
-    print(f"\n=== Step 3: {mode_lbl} 5-Suite Eval ===")
-    ev_plb = _eval_native_on_suite(
-        "PLB_40",
-        list(plb_suite["zero_shot_tasks"]),
-        native_head,
-        ext,
-        h20_map,
-        drafter_ckpt,
-        args.binary,
-        check_parity=drafter_ckpt is not None,
-    )
-    ev_ord = _eval_native_on_suite(
-        "OrderSensitivity_20",
-        order_tasks,
-        native_head,
-        ext,
-        h20_map,
-        drafter_ckpt,
-        args.binary,
-    )
-    ev_slice = _eval_native_pairs(
-        slice_tasks, native_head, ext, h20_map, drafter_ckpt, args.binary, kind="slice"
-    )
-    ev_comp = _eval_native_pairs(
-        comp_tasks, native_head, ext, h20_map, drafter_ckpt, args.binary, kind="comp"
-    )
-    ev_algo = _eval_native_on_suite(
-        "AlgoBench_v1",
-        algo_tasks,
-        native_head,
-        ext,
-        h20_map,
-        drafter_ckpt,
-        args.binary,
-    )
+    ev_plb: dict[str, Any]
+    ev_ord: dict[str, Any]
+    ev_slice: dict[str, Any]
+    ev_comp: dict[str, Any]
+    ev_algo: dict[str, Any]
     ev_extra: dict[str, Any] | None = None
-    if extra_tasks:
-        ev_extra = _eval_native_on_suite(
-            extra_suite_name or "ExternalTransfer",
-            extra_tasks,
+    if args.skip_greedy:
+        print("\n=== Step 3: Skipping Greedy Eval (--skip-greedy) ===")
+        ev_plb = {
+            "suite": "PLB_40",
+            "tasks": len(plb_suite["zero_shot_tasks"]),
+            "solved": 0,
+            "skipped": True,
+        }
+        ev_ord = {
+            "suite": "OrderSensitivity_20",
+            "tasks": len(order_tasks),
+            "solved": 0,
+            "skipped": True,
+        }
+        ev_slice = {
+            "suite": "SliceBench_v1",
+            "tasks": len(slice_tasks),
+            "solved": 0,
+            "skipped": True,
+        }
+        ev_comp = {
+            "suite": "CompositionalBench_v1",
+            "tasks": len(comp_tasks),
+            "solved": 0,
+            "skipped": True,
+        }
+        ev_algo = {"suite": "AlgoBench_v1", "tasks": len(algo_tasks), "solved": 0, "skipped": True}
+    else:
+        print(f"\n=== Step 3: {mode_lbl} 5-Suite Eval ===")
+        ev_plb = _eval_native_on_suite(
+            "PLB_40",
+            list(plb_suite["zero_shot_tasks"]),
+            native_head,
+            ext,
+            h20_map,
+            drafter_ckpt,
+            args.binary,
+            check_parity=drafter_ckpt is not None,
+        )
+        ev_ord = _eval_native_on_suite(
+            "OrderSensitivity_20",
+            order_tasks,
             native_head,
             ext,
             h20_map,
             drafter_ckpt,
             args.binary,
         )
+        ev_slice = _eval_native_pairs(
+            slice_tasks, native_head, ext, h20_map, drafter_ckpt, args.binary, kind="slice"
+        )
+        ev_comp = _eval_native_pairs(
+            comp_tasks, native_head, ext, h20_map, drafter_ckpt, args.binary, kind="comp"
+        )
+        ev_algo = _eval_native_on_suite(
+            "AlgoBench_v1",
+            algo_tasks,
+            native_head,
+            ext,
+            h20_map,
+            drafter_ckpt,
+            args.binary,
+        )
+        if extra_tasks:
+            ev_extra = _eval_native_on_suite(
+                extra_suite_name or "ExternalTransfer",
+                extra_tasks,
+                native_head,
+                ext,
+                h20_map,
+                drafter_ckpt,
+                args.binary,
+            )
 
-    parity_str = ev_plb.get("speculative_exact_parity", "skipped")
-    extra_str = f" Ext={ev_extra['solved']}/{ev_extra['tasks']}" if ev_extra is not None else ""
-    print(
-        f"Native {source_label} ({mode_lbl}): PLB={ev_plb['solved']}/40 ({ev_plb['median_spec_ms']}ms, "
-        f"accept={ev_plb['draft_accept_rate']:.2f}, parity={parity_str}) "
-        f"Ord={ev_ord['solved']}/20 Slice={ev_slice['solved']}/16 Comp={ev_comp['solved']}/20 "
-        f"Algo={ev_algo['solved']}/160 (long={ev_algo.get('long_gt_48', {})}, {ev_algo['median_spec_ms']}ms)"
-        f"{extra_str}"
-    )
+        parity_str = ev_plb.get("speculative_exact_parity", "skipped")
+        extra_str = f" Ext={ev_extra['solved']}/{ev_extra['tasks']}" if ev_extra is not None else ""
+        print(
+            f"Native {source_label} ({mode_lbl}): PLB={ev_plb['solved']}/40 ({ev_plb['median_spec_ms']}ms, "
+            f"accept={ev_plb['draft_accept_rate']:.2f}, parity={parity_str}) "
+            f"Ord={ev_ord['solved']}/20 Slice={ev_slice['solved']}/16 Comp={ev_comp['solved']}/20 "
+            f"Algo={ev_algo['solved']}/160 (long={ev_algo.get('long_gt_48', {})}, {ev_algo['median_spec_ms']}ms)"
+            f"{extra_str}"
+        )
 
-    k_eval: dict[str, Any] = {}
-    if args.eval_k and args.eval_k > 1:
-        print(f"\n=== Step 3b: Evaluating Shared-KV Masked Best-of-{args.eval_k} Sampling ===")
-        k_eval = {
+    def _run_k_suite_bundle(k_val: int, *, flex_a: float = 0.0, t2_k: int = 0) -> dict[str, Any]:
+        out_k = {
             "plb_40": _eval_native_k_on_suite(
                 "PLB_40",
                 list(plb_suite["zero_shot_tasks"]),
@@ -1930,7 +2376,9 @@ def main() -> None:
                 ext,
                 h20_map,
                 args.binary,
-                k=args.eval_k,
+                k=k_val,
+                flex_alpha=flex_a,
+                turn2_k=t2_k,
             ),
             "order_20": _eval_native_k_on_suite(
                 "OrderSensitivity_20",
@@ -1939,7 +2387,9 @@ def main() -> None:
                 ext,
                 h20_map,
                 args.binary,
-                k=args.eval_k,
+                k=k_val,
+                flex_alpha=flex_a,
+                turn2_k=t2_k,
             ),
             "slice_16": _eval_native_k_on_suite(
                 "SliceBench_v1",
@@ -1948,8 +2398,10 @@ def main() -> None:
                 ext,
                 h20_map,
                 args.binary,
-                k=args.eval_k,
+                k=k_val,
                 kind="slice",
+                flex_alpha=flex_a,
+                turn2_k=t2_k,
             ),
             "comp_20": _eval_native_k_on_suite(
                 "CompositionalBench_v1",
@@ -1958,33 +2410,77 @@ def main() -> None:
                 ext,
                 h20_map,
                 args.binary,
-                k=args.eval_k,
+                k=k_val,
+                flex_alpha=flex_a,
+                turn2_k=t2_k,
             ),
             "algo_160": _eval_native_k_on_suite(
-                "AlgoBench_v1", algo_tasks, native_head, ext, h20_map, args.binary, k=args.eval_k
+                "AlgoBench_v1",
+                algo_tasks,
+                native_head,
+                ext,
+                h20_map,
+                args.binary,
+                k=k_val,
+                flex_alpha=flex_a,
+                turn2_k=t2_k,
             ),
         }
         if extra_tasks:
-            k_eval["external_transfer_40"] = _eval_native_k_on_suite(
+            out_k["external_transfer_40"] = _eval_native_k_on_suite(
                 extra_suite_name or "ExternalTransfer",
                 extra_tasks,
                 native_head,
                 ext,
                 h20_map,
                 args.binary,
-                k=args.eval_k,
+                k=k_val,
+                flex_alpha=flex_a,
+                turn2_k=t2_k,
             )
+        return out_k
+
+    def _print_k_bundle(label: str, kb: dict[str, Any]) -> None:
+        tot5 = (
+            kb["plb_40"]["solved"]
+            + kb["order_20"]["solved"]
+            + kb["slice_16"]["solved"]
+            + kb["comp_20"]["solved"]
+            + kb["algo_160"]["solved"]
+        )
         ext_k_str = (
-            f" Ext={k_eval['external_transfer_40']['solved']}/{k_eval['external_transfer_40']['tasks']}"
-            if "external_transfer_40" in k_eval
+            f" Ext={kb['external_transfer_40']['solved']}/{kb['external_transfer_40']['tasks']}"
+            if "external_transfer_40" in kb
             else ""
         )
         print(
-            f"Native Best-of-{args.eval_k}: PLB={k_eval['plb_40']['solved']}/40 "
-            f"Ord={k_eval['order_20']['solved']}/20 Slice={k_eval['slice_16']['solved']}/16 "
-            f"Comp={k_eval['comp_20']['solved']}/20 Algo={k_eval['algo_160']['solved']}/160 "
-            f"(long={k_eval['algo_160'].get('long_gt_48', {})}){ext_k_str}"
+            f"{label}: Total={tot5}/256 | PLB={kb['plb_40']['solved']}/40 "
+            f"Ord={kb['order_20']['solved']}/20 Slice={kb['slice_16']['solved']}/16 "
+            f"Comp={kb['comp_20']['solved']}/20 Algo={kb['algo_160']['solved']}/160 "
+            f"(long={kb['algo_160'].get('long_gt_48', {})}, {kb['algo_160']['median_ms']}ms){ext_k_str}"
         )
+
+    k_eval: dict[str, Any] = {}
+    flex_eval: dict[str, Any] = {}
+    turn2_eval: dict[str, Any] = {}
+    if args.eval_k and args.eval_k > 1:
+        if args.eval_flex_alpha <= 0.0 and args.eval_turn2_k <= 0:
+            print(f"\n=== Step 3b: Evaluating Shared-KV Masked Best-of-{args.eval_k} Sampling ===")
+            k_eval = _run_k_suite_bundle(args.eval_k)
+            _print_k_bundle(f"Native Best-of-{args.eval_k}", k_eval)
+        if args.eval_flex_alpha > 0.0:
+            print(
+                f"\n=== Step 3c: Evaluating FLEx-Bo{args.eval_k} (alpha={args.eval_flex_alpha}) ==="
+            )
+            flex_eval = _run_k_suite_bundle(args.eval_k, flex_a=args.eval_flex_alpha)
+            _print_k_bundle(f"Native FLEx-Bo{args.eval_k}", flex_eval)
+        if args.eval_turn2_k > 0:
+            eff_a = args.eval_flex_alpha if args.eval_flex_alpha > 0.0 else 2.0
+            print(
+                f"\n=== Step 3d: Evaluating Turn-2 Execution-Guided FLEx Repair (K={args.eval_k}+{args.eval_turn2_k}, alpha={eff_a}) ==="
+            )
+            turn2_eval = _run_k_suite_bundle(args.eval_k, flex_a=eff_a, t2_k=args.eval_turn2_k)
+            _print_k_bundle(f"Native Turn-2 FLEx ({args.eval_k}+{args.eval_turn2_k})", turn2_eval)
 
     # Compare vs v10 promoted baseline
     v10_path = ROOT / "benchmarks" / "results" / "flagship_7b_v10_results.json"
@@ -2052,6 +2548,8 @@ def main() -> None:
             "algo_160": ev_algo,
             **({"external_transfer_40": ev_extra} if ev_extra is not None else {}),
             **({"best_of_k": k_eval} if k_eval else {}),
+            **({"flex_best_of_k": flex_eval} if flex_eval else {}),
+            **({"turn2_flex_repair": turn2_eval} if turn2_eval else {}),
         },
         "v12_total_vs_v10": {"v12_total": v12_total, "v10_total": v10_total, "promoted": promoted},
         "total_seconds": round(time.perf_counter() - t_start, 2),

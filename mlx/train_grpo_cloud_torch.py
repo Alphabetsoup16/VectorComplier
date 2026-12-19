@@ -325,7 +325,13 @@ def _bucket_up(val: int, buckets: tuple[int, ...]) -> int:
     return buckets[-1]
 
 
-def _maybe_upload_hf(local_path: Path, repo_id: str | None, repo_path: str | None) -> None:
+def _maybe_upload_hf(
+    local_path: Path,
+    repo_id: str | None,
+    repo_path: str | None,
+    *,
+    repo_type: str = "model",
+) -> None:
     if not repo_id or not repo_path or not local_path.is_file():
         return
     token = os.environ.get("HF_TOKEN") or None
@@ -336,9 +342,9 @@ def _maybe_upload_hf(local_path: Path, repo_id: str | None, repo_path: str | Non
         path_or_fileobj=str(local_path),
         path_in_repo=repo_path,
         repo_id=repo_id,
-        repo_type="model",
+        repo_type=repo_type,
     )
-    print(f"  [hf-upload] {local_path.name} -> {repo_id}/{repo_path}", flush=True)
+    print(f"  [hf-upload] {local_path.name} -> {repo_type}:{repo_id}/{repo_path}", flush=True)
 
 
 def _rotate_half(x: Any, torch_mod: Any) -> Any:
@@ -1299,10 +1305,16 @@ def _train_grpo(args: argparse.Namespace) -> None:
 
     pool = _ManifoldPool(manifold_bin, n_mask=args.num_workers, n_exec=args.num_workers)
 
-    def _rollout_batch(
-        rows: list[dict[str, Any]], *, group_size: int, temp: float, greedy_first: bool
-    ) -> tuple[list[list[int]], list[list[list[int]]], list[float], list[bool]]:
-        """Batched KV-cached masked rollout returning `(seqs, valid_id_lists, rewards, passed)`."""
+    def _rollout_wave(
+        rows: list[dict[str, Any]],
+        *,
+        group_size: int,
+        temp: float,
+        greedy_first: bool,
+        fail_tries: list[dict[tuple[int, ...], dict[int, int]]] | None = None,
+        flex_alpha: float = 0.0,
+    ) -> tuple[list[list[int]], list[list[list[int]]], list[list[float]], list[float], list[bool]]:
+        """Single-wave batched KV-cached masked rollout returning `(seqs, valid_hist, old_lps, rewards, passed)`."""
         expanded = [r for r in rows for _ in range(group_size)]
         total_b = len(expanded)
         h_p, valid_p, sigs, p_len = _pack_prompt_prefix(expanded)
@@ -1343,6 +1355,7 @@ def _train_grpo(args: argparse.Namespace) -> None:
         seqs: list[list[int]] = [[] for _ in range(total_b)]
         names_list: list[list[str]] = [[] for _ in range(total_b)]
         valid_hist: list[list[list[int]]] = [[] for _ in range(total_b)]
+        old_lps: list[list[float]] = [[] for _ in range(total_b)]
         active: list[int] = list(range(total_b))
         cur_pos = pref_len
         cur_valid_k = valid_k
@@ -1359,15 +1372,32 @@ def _train_grpo(args: argparse.Namespace) -> None:
                     continue
                 valid_hist[bi].append(v_ids)
                 row_l = cur_logits[loc_idx]
+                vals_raw = row_l[v_ids]
+                # Record exact unmodified policy log-probs for clipped importance weighting
+                base_lp_all = F.log_softmax(vals_raw, dim=0)
+                vals_sample = vals_raw
+                if fail_tries is not None and flex_alpha > 0.0:
+                    p_trie = fail_tries[bi // group_size]
+                    p_cnts = p_trie.get(tuple(seqs[bi]))
+                    if p_cnts:
+                        pen = torch.tensor(
+                            [
+                                flex_alpha * (1.0 + 0.5 * (p_cnts[v] - 1)) if v in p_cnts else 0.0
+                                for v in v_ids
+                            ],
+                            dtype=vals_raw.dtype,
+                            device=vals_raw.device,
+                        )
+                        vals_sample = vals_raw - pen
                 use_greedy = greedy_first and (bi % group_size == 0)
                 if use_greedy or temp <= 0.0 or len(v_ids) == 1:
-                    vals = row_l[v_ids]
-                    pick = v_ids[int(torch.argmax(vals).item())]
+                    pick_idx = int(torch.argmax(vals_sample).item())
                 else:
-                    vals = row_l[v_ids] / temp
-                    probs = F.softmax(vals, dim=0)
-                    pick = v_ids[int(torch.multinomial(probs, 1).item())]
+                    probs = F.softmax(vals_sample / temp, dim=0)
+                    pick_idx = int(torch.multinomial(probs, 1).item())
+                pick = v_ids[pick_idx]
                 seqs[bi].append(pick)
+                old_lps[bi].append(float(base_lp_all[pick_idx].item()))
                 tname = TYPED_VOCAB_NAMES[pick]
                 names_list[bi].append(tname)
                 if tname != "return":
@@ -1437,13 +1467,70 @@ def _train_grpo(args: argparse.Namespace) -> None:
             else:
                 rewards.append(float(rew))
                 passed.append(bool(ok))
-        return seqs, valid_hist, rewards, passed
+        return seqs, valid_hist, old_lps, rewards, passed
+
+    def _rollout_batch(
+        rows: list[dict[str, Any]],
+        *,
+        group_size: int,
+        temp: float,
+        greedy_first: bool,
+        flex_alpha: float = 0.0,
+    ) -> tuple[list[list[int]], list[list[list[int]]], list[list[float]], list[float], list[bool]]:
+        """2-wave FLEx-contrasted rollout when `flex_alpha > 0` and `group_size >= 4`, else single-wave."""
+        if flex_alpha <= 0.0 or group_size < 4 or temp <= 0.0:
+            return _rollout_wave(rows, group_size=group_size, temp=temp, greedy_first=greedy_first)
+        g1 = group_size // 2
+        g2 = group_size - g1
+        s1, vh1, lp1, r1, ok1 = _rollout_wave(
+            rows, group_size=g1, temp=temp, greedy_first=greedy_first
+        )
+        # Build per-prompt failure trie from failed Wave-1 trajectories
+        tries: list[dict[tuple[int, ...], dict[int, int]]] = [{} for _ in rows]
+        for gi in range(len(rows)):
+            tr = tries[gi]
+            for j in range(g1):
+                idx = gi * g1 + j
+                if not ok1[idx]:
+                    sq = s1[idx]
+                    for st, tid in enumerate(sq):
+                        pref = tuple(sq[:st])
+                        d = tr.setdefault(pref, {})
+                        d[tid] = d.get(tid, 0) + 1
+        s2, vh2, lp2, r2, ok2 = _rollout_wave(
+            rows,
+            group_size=g2,
+            temp=min(0.95, temp * 1.15),
+            greedy_first=False,
+            fail_tries=tries,
+            flex_alpha=flex_alpha,
+        )
+        # Interleave wave 1 and wave 2 per prompt so [gi*G .. (gi+1)*G] stays contiguous
+        seqs_out: list[list[int]] = []
+        vh_out: list[list[list[int]]] = []
+        lp_out: list[list[float]] = []
+        r_out: list[float] = []
+        ok_out: list[bool] = []
+        for gi in range(len(rows)):
+            a1, b1 = gi * g1, (gi + 1) * g1
+            a2, b2 = gi * g2, (gi + 1) * g2
+            seqs_out.extend(s1[a1:b1])
+            seqs_out.extend(s2[a2:b2])
+            vh_out.extend(vh1[a1:b1])
+            vh_out.extend(vh2[a2:b2])
+            lp_out.extend(lp1[a1:b1])
+            lp_out.extend(lp2[a2:b2])
+            r_out.extend(r1[a1:b1])
+            r_out.extend(r2[a2:b2])
+            ok_out.extend(ok1[a1:b1])
+            ok_out.extend(ok2[a2:b2])
+        return seqs_out, vh_out, lp_out, r_out, ok_out
 
     def _eval_rl_val() -> float:
         hits = 0
         for s in range(0, len(rl_val), 32):
             chunk = rl_val[s : s + 32]
-            _seqs, _vh, _rew, ok_list = _rollout_batch(
+            _seqs, _vh, _olp, _rew, ok_list = _rollout_batch(
                 chunk, group_size=1, temp=0.0, greedy_first=True
             )
             hits += sum(1 for x in ok_list if x)
@@ -1518,25 +1605,88 @@ def _train_grpo(args: argparse.Namespace) -> None:
         _save_ckpt(args.out_ckpt)
 
         frontier_stats: dict[str, Any] = {"enabled": False}
-        if args.frontier_filter:
+        if args.frontier_filter or args.frontier_only:
             t_ff = time.perf_counter()
             g_f = args.group_size
             frontier_rows: list[dict[str, Any]] = []
             zero_all: list[dict[str, Any]] = []
-            sat_dropped = 0
+            sat_all: list[dict[str, Any]] = []
+            export_traces: list[dict[str, Any]] = []
             for s in range(0, len(rl_train), 16):
                 chunk = rl_train[s : s + 16]
-                _sq, _vh, _rw, ok_l = _rollout_batch(
-                    chunk, group_size=g_f, temp=args.temperature, greedy_first=True
+                sq_l, _vh, _olp, _rw, ok_l = _rollout_batch(
+                    chunk,
+                    group_size=g_f,
+                    temp=args.temperature,
+                    greedy_first=True,
+                    flex_alpha=args.flex_alpha,
                 )
                 for gi, row in enumerate(chunk):
                     p_cnt = sum(1 for x in ok_l[gi * g_f : (gi + 1) * g_f] if x)
                     if p_cnt > args.frontier_max_pass:
-                        sat_dropped += 1
+                        sat_all.append(row)
+                        if args.export_frontier_traces is not None:
+                            export_traces.append(
+                                {
+                                    "bucket": "saturated",
+                                    "pass_count": p_cnt,
+                                    "group_size": g_f,
+                                    "family": row.get("family", "mixed"),
+                                    "prompt": row["prompt"],
+                                    "param_types": row.get("param_types") or ["i32"],
+                                    "result_type": row.get("result_type") or "i32",
+                                    "has_memory": bool(
+                                        row.get("has_memory") or row.get("memory_pages") is not None
+                                    ),
+                                    "elem_kind": row.get("elem_kind") or "none",
+                                    "has_store": bool(row.get("has_store")),
+                                    "rust_fn": row.get("rust_fn") or "",
+                                }
+                            )
                     elif p_cnt >= args.frontier_min_pass:
                         frontier_rows.append(row)
                     else:
                         zero_all.append(row)
+                        if args.export_frontier_traces is not None:
+                            greedy_seq = sq_l[gi * g_f] if gi * g_f < len(sq_l) else []
+                            export_traces.append(
+                                {
+                                    "bucket": "zero_fail",
+                                    "pass_count": 0,
+                                    "group_size": g_f,
+                                    "family": row.get("family", "mixed"),
+                                    "prompt": row["prompt"],
+                                    "param_types": row.get("param_types") or ["i32"],
+                                    "result_type": row.get("result_type") or "i32",
+                                    "has_memory": bool(
+                                        row.get("has_memory") or row.get("memory_pages") is not None
+                                    ),
+                                    "elem_kind": row.get("elem_kind") or "none",
+                                    "has_store": bool(row.get("has_store")),
+                                    "rust_fn": row.get("rust_fn") or "",
+                                    "sample_fail_tokens": [
+                                        TYPED_VOCAB_NAMES[t] for t in greedy_seq[:32]
+                                    ],
+                                }
+                            )
+            sat_dropped = len(sat_all)
+            if args.export_frontier_traces is not None:
+                args.export_frontier_traces.parent.mkdir(parents=True, exist_ok=True)
+                with args.export_frontier_traces.open("w", encoding="utf-8") as tfh:
+                    for tr in export_traces:
+                        tfh.write(json.dumps(tr, separators=(",", ":")) + "\n")
+                print(
+                    f"[frontier-traces] wrote {len(export_traces)} traces "
+                    f"(zero={len(zero_all)}, sat={len(sat_all)}) -> {args.export_frontier_traces}",
+                    flush=True,
+                )
+                if args.hf_push_traces_repo and args.hf_push_traces_path:
+                    _maybe_upload_hf(
+                        args.export_frontier_traces,
+                        args.hf_push_traces_repo,
+                        args.hf_push_traces_path,
+                        repo_type="dataset",
+                    )
             # Prefer zero-pass rows that carry gold `ids` for hard-SFT anchoring.
             zero_gold = [r for r in zero_all if r.get("ids")]
             zero_nogo = [r for r in zero_all if not r.get("ids")]
@@ -1565,6 +1715,9 @@ def _train_grpo(args: argparse.Namespace) -> None:
                 "elapsed_s": round(time.perf_counter() - t_ff, 1),
             }
             print(f"[frontier-filter] {json.dumps(frontier_stats)}", flush=True)
+            if args.frontier_only:
+                print("Frontier probe complete (--frontier-only); exiting cleanly.", flush=True)
+                return
 
         rl_idx = 0
         sft_idx = 0
@@ -1585,6 +1738,7 @@ def _train_grpo(args: argparse.Namespace) -> None:
             grpo_rows: list[dict[str, Any]] = []
             grpo_seqs: list[list[int]] = []
             grpo_vh: list[list[list[int]]] = []
+            grpo_old_lps: list[list[float]] = []
             grpo_advs: list[float] = []
             zero_rows: list[dict[str, Any]] = []
             passed: list[bool] = []
@@ -1595,10 +1749,21 @@ def _train_grpo(args: argparse.Namespace) -> None:
                     rl_idx = 0
                 rl_batch = rl_train[rl_idx : rl_idx + args.batch_size]
                 rl_idx += args.batch_size
-                seqs, valid_hist, rewards, passed = _rollout_batch(
-                    rl_batch, group_size=g, temp=args.temperature, greedy_first=True
+                seqs, valid_hist, old_lps_b, rewards, passed = _rollout_batch(
+                    rl_batch,
+                    group_size=g,
+                    temp=args.temperature,
+                    greedy_first=True,
+                    flex_alpha=args.flex_alpha,
                 )
-                grpo_rows, grpo_seqs, grpo_vh, grpo_advs, zero_rows = [], [], [], [], []
+                grpo_rows, grpo_seqs, grpo_vh, grpo_old_lps, grpo_advs, zero_rows = (
+                    [],
+                    [],
+                    [],
+                    [],
+                    [],
+                    [],
+                )
                 for gi, row in enumerate(rl_batch):
                     rs = rewards[gi * g : (gi + 1) * g]
                     mean_r = sum(rs) / g
@@ -1614,6 +1779,7 @@ def _train_grpo(args: argparse.Namespace) -> None:
                             grpo_rows.append(row)
                             grpo_seqs.append(seqs[idx])
                             grpo_vh.append(valid_hist[idx])
+                            grpo_old_lps.append(old_lps_b[idx])
                             grpo_advs.append(adv)
                     elif max(rs) < 1.0:
                         recent_zero += 1
@@ -1627,7 +1793,7 @@ def _train_grpo(args: argparse.Namespace) -> None:
             pg_val = 0.0
             kl_val = 0.0
 
-            # 2. GRPO policy gradient + exact analytical masked KL (in micro-batches of 16)
+            # 2. Clipped GRPO policy gradient + exact analytical masked KL (in micro-batches of 16)
             if grpo_rows:
                 mb_size = 16
                 scale_grpo = 1.0 / len(grpo_rows)
@@ -1635,6 +1801,7 @@ def _train_grpo(args: argparse.Namespace) -> None:
                     m_rows = grpo_rows[ms : ms + mb_size]
                     m_seqs = grpo_seqs[ms : ms + mb_size]
                     m_vh = grpo_vh[ms : ms + mb_size]
+                    m_olp = grpo_old_lps[ms : ms + mb_size]
                     m_adv = torch.tensor(
                         grpo_advs[ms : ms + mb_size], dtype=torch.float32, device=device
                     )
@@ -1649,11 +1816,13 @@ def _train_grpo(args: argparse.Namespace) -> None:
                     w_inp = torch.full((bsz_m, w_len), TYPED_BOS_ID, dtype=torch.long)
                     w_tgt = torch.zeros((bsz_m, w_len), dtype=torch.long)
                     w_mask = torch.zeros((bsz_m, w_len), dtype=torch.float32)
+                    w_old_lp = torch.zeros((bsz_m, w_len), dtype=torch.float32)
                     v_bool = torch.zeros((bsz_m, w_len, TYPED_VOCAB_SIZE), dtype=torch.bool)
-                    for i, (sq, vh) in enumerate(zip(m_seqs, m_vh, strict=True)):
+                    for i, (sq, vh, olp) in enumerate(zip(m_seqs, m_vh, m_olp, strict=True)):
                         ln = len(sq)
                         w_tgt[i, :ln] = torch.tensor(sq, dtype=torch.long)
                         w_mask[i, :ln] = 1.0
+                        w_old_lp[i, :ln] = torch.tensor(olp[:ln], dtype=torch.float32)
                         if ln > 1:
                             w_inp[i, 1:ln] = torch.tensor(sq[:-1], dtype=torch.long)
                         for t_i, vids in enumerate(vh[:ln]):
@@ -1670,6 +1839,7 @@ def _train_grpo(args: argparse.Namespace) -> None:
                     w_inp_d = w_inp.to(device)
                     w_tgt_d = w_tgt.to(device)
                     w_mask_d = w_mask.to(device)
+                    w_old_lp_d = w_old_lp.to(device)
                     v_bool_d = v_bool.to(device)
 
                     # Reference masked log-probs using frozen param snapshot
@@ -1686,8 +1856,18 @@ def _train_grpo(args: argparse.Namespace) -> None:
                     cur_lp = F.log_softmax(logits.masked_fill(~v_bool_d, -1e9), dim=-1)
                     tok_lp = cur_lp.gather(-1, w_tgt_d.unsqueeze(-1)).squeeze(-1)
                     seq_lens = w_mask_d.sum(dim=1).clamp_min(1.0)
-                    seq_lp_mean = (tok_lp * w_mask_d).sum(dim=1) / seq_lens
-                    pg_loss = -(seq_lp_mean * m_adv).sum() * scale_grpo
+                    if args.clip_eps > 0.0:
+                        log_ratio = (tok_lp - w_old_lp_d).clamp(-4.0, 4.0)
+                        ratio = log_ratio.exp()
+                        adv_2d = m_adv.unsqueeze(1)
+                        obj1 = ratio * adv_2d
+                        obj2 = ratio.clamp(1.0 - args.clip_eps, 1.0 + args.clip_eps) * adv_2d
+                        tok_obj = torch.minimum(obj1, obj2)
+                        seq_obj = (tok_obj * w_mask_d).sum(dim=1) / seq_lens
+                        pg_loss = -seq_obj.sum() * scale_grpo
+                    else:
+                        seq_lp_mean = (tok_lp * w_mask_d).sum(dim=1) / seq_lens
+                        pg_loss = -(seq_lp_mean * m_adv).sum() * scale_grpo
 
                     cur_p = cur_lp.exp().masked_fill(~v_bool_d, 0.0)
                     diff_lp = (cur_lp - ref_lp).masked_fill(~v_bool_d, 0.0)
@@ -1811,6 +1991,9 @@ def _train_grpo(args: argparse.Namespace) -> None:
         "group_size": args.group_size,
         "lr": args.lr,
         "kl_beta": args.kl_beta,
+        "flex_alpha": args.flex_alpha,
+        "clip_eps": args.clip_eps,
+        "max_gen_len": args.max_gen_len,
         "hard_sft_weight": args.hard_sft_weight,
         "retain_sft_weight": args.retain_sft_weight,
         "spiral_penalty": args.spiral_penalty,
@@ -1899,6 +2082,31 @@ def main() -> None:
     parser.add_argument("--frontier-min-pass", type=int, default=1)
     parser.add_argument("--frontier-max-pass", type=int, default=6)
     parser.add_argument("--frontier-keep-zero-frac", type=float, default=0.20)
+    parser.add_argument(
+        "--frontier-only",
+        action="store_true",
+        help="Run only the frontier probe + optional trace export and exit cleanly (for ArtRL).",
+    )
+    parser.add_argument(
+        "--export-frontier-traces",
+        type=Path,
+        default=None,
+        help="Export 0/G and >frontier_max_pass tasks with failure traces to JSONL for ArtRL rewriting.",
+    )
+    parser.add_argument("--hf-push-traces-repo", type=str, default=None)
+    parser.add_argument("--hf-push-traces-path", type=str, default=None)
+    parser.add_argument(
+        "--flex-alpha",
+        type=float,
+        default=0.0,
+        help="If > 0, enable 2-wave FLEx failure-contrasted rollouts during frontier scan & GRPO.",
+    )
+    parser.add_argument(
+        "--clip-eps",
+        type=float,
+        default=0.2,
+        help="PPO/GRPO importance-ratio clipping epsilon (0 disables clipping).",
+    )
     parser.add_argument("--num-workers", type=int, default=8)
     parser.add_argument("--eval-every", type=int, default=100)
     parser.add_argument("--seed", type=int, default=14042)
