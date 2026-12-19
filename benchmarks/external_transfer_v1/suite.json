@@ -1,0 +1,5682 @@
+{
+  "schema_version": 1,
+  "name": "ExternalTransfer_40",
+  "sealed": true,
+  "task_count": 40,
+  "families": {
+    "bit_hacks_math": 8,
+    "compositional_and_multiphase": 8,
+    "i64_f32_numeric": 8,
+    "iterative_algorithms": 8,
+    "slice_algorithms": 8
+  },
+  "tasks": [
+    {
+      "id": "ext_bit_01_isolate_lsb",
+      "family": "bit_hacks_math",
+      "category": "i32_core",
+      "sig_id": 0,
+      "prompt": "Isolate the lowest set bit of integer x using two's complement arithmetic.",
+      "param_types": [
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [],
+      "memory_pages": null,
+      "helpers": [],
+      "imports": [],
+      "behavior_digest": "bab4f335eff464520e33060e79452861b7b06bf926a73ed20c473e64c92721bf",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 2
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 3
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 4
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 8
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 8
+          }
+        }
+      ]
+    },
+    {
+      "id": "ext_bit_02_clear_lsb",
+      "family": "bit_hacks_math",
+      "category": "i32_core",
+      "sig_id": 0,
+      "prompt": "Clear the rightmost 1-bit in integer x and return the result.",
+      "param_types": [
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [],
+      "memory_pages": null,
+      "helpers": [],
+      "imports": [],
+      "behavior_digest": "0e5cba74c08264d72497abeb7b5d1f883c7af59cf216755a51061bde653f8baa",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 3
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 2
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 4
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 6
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 8
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "ext_bit_03_is_pow2",
+      "family": "bit_hacks_math",
+      "category": "i32_core",
+      "sig_id": 0,
+      "prompt": "Return 1 if signed integer x is a positive power of two, otherwise return 0.",
+      "param_types": [
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [],
+      "memory_pages": null,
+      "helpers": [],
+      "imports": [],
+      "behavior_digest": "272405996d8899a44e56d606f77a66722872912c70200fbccb9dbfc1b186cbba",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 3
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 8
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 12
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "ext_bit_04_safe_midpoint_u",
+      "family": "bit_hacks_math",
+      "category": "i32_core",
+      "sig_id": 0,
+      "prompt": "Compute floor((a + b) / 2) for unsigned integers without overflow using (a & b) + ((a ^ b) >> 1).",
+      "param_types": [
+        "i32",
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [],
+      "memory_pages": null,
+      "helpers": [],
+      "imports": [],
+      "behavior_digest": "70a14d2ce6baad04291302bb533da820141db231c0610201abb939c076b4f2cc",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 255
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 127
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            },
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 2
+            },
+            {
+              "type": "i32",
+              "value": -8
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 2147483645
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 3
+            },
+            {
+              "type": "i32",
+              "value": 1024
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 513
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 4
+            },
+            {
+              "type": "i32",
+              "value": 16
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 10
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 5
+            },
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 5
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 7
+            },
+            {
+              "type": "i32",
+              "value": 16
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 11
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 8
+            },
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 6
+          }
+        }
+      ]
+    },
+    {
+      "id": "ext_bit_05_swap_byte_nibbles",
+      "family": "bit_hacks_math",
+      "category": "i32_core",
+      "sig_id": 0,
+      "prompt": "Swap the high and low 4-bit nibbles of the lowest byte of x (mask result to 0..255).",
+      "param_types": [
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [],
+      "memory_pages": null,
+      "helpers": [],
+      "imports": [],
+      "behavior_digest": "37b2575cadb9a98e4ca248406206ca242045fb50706e87f607438f686f04b617",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 16
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 32
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 3
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 48
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 64
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 80
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 112
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 8
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 128
+          }
+        }
+      ]
+    },
+    {
+      "id": "ext_bit_06_signum",
+      "family": "bit_hacks_math",
+      "category": "i32_core",
+      "sig_id": 0,
+      "prompt": "Return the sign of signed integer x: 1 if positive, -1 if negative, 0 if zero.",
+      "param_types": [
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [],
+      "memory_pages": null,
+      "helpers": [],
+      "imports": [],
+      "behavior_digest": "dad93a661e28b40a7c2693d76a0134d2a5ca8d9f14c5a51819c052b8fdcf3366",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": -1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -9
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": -1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 42
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -100
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": -1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "ext_bit_07_align_up_16",
+      "family": "bit_hacks_math",
+      "category": "i32_core",
+      "sig_id": 0,
+      "prompt": "Round integer x upward to the nearest multiple of 16 using bit masking.",
+      "param_types": [
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [],
+      "memory_pages": null,
+      "helpers": [],
+      "imports": [],
+      "behavior_digest": "cdf57d0a0af6ef6129cd55efb926a56a857573c298ac731e553b51e80adf33ae",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 16
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 15
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 16
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 16
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 16
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 17
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 32
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 33
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 48
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 64
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 64
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 100
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 112
+          }
+        }
+      ]
+    },
+    {
+      "id": "ext_bit_08_parity_bit_even",
+      "family": "bit_hacks_math",
+      "category": "i32_core",
+      "sig_id": 0,
+      "prompt": "Return 1 if (a ^ b) has an even remainder mod 3, else return 0.",
+      "param_types": [
+        "i32",
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [],
+      "memory_pages": null,
+      "helpers": [],
+      "imports": [],
+      "behavior_digest": "987c6f9c27949cbecca962e14c85f9a184093a56ede16f6dec0b5e4869aa45ad",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 12
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            },
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 2
+            },
+            {
+              "type": "i32",
+              "value": -3
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 3
+            },
+            {
+              "type": "i32",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 4
+            },
+            {
+              "type": "i32",
+              "value": 3
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 5
+            },
+            {
+              "type": "i32",
+              "value": -8
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 7
+            },
+            {
+              "type": "i32",
+              "value": -8
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 8
+            },
+            {
+              "type": "i32",
+              "value": 42
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "ext_num_01_i64_xor_fold",
+      "family": "i64_f32_numeric",
+      "category": "i64_core",
+      "sig_id": 1,
+      "prompt": "Return the 64-bit value (x ^ y) + (x & y) in wrapping i64 arithmetic.",
+      "param_types": [
+        "i64",
+        "i64"
+      ],
+      "result_type": "i64",
+      "locals": [],
+      "memory_pages": null,
+      "helpers": [],
+      "imports": [],
+      "behavior_digest": "42dc3e5b15e4f535ee3ea91a6a0b1aea85fc121f9f1c16c516e33ddb8466022b",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 0
+            },
+            {
+              "type": "i64",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 2
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 1
+            },
+            {
+              "type": "i64",
+              "value": -5
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": -5
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": -1
+            },
+            {
+              "type": "i64",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": -1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 2
+            },
+            {
+              "type": "i64",
+              "value": 19
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 19
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": -5
+            },
+            {
+              "type": "i64",
+              "value": -42
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": -1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 7
+            },
+            {
+              "type": "i64",
+              "value": 100003
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 100007
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 19
+            },
+            {
+              "type": "i64",
+              "value": -99991
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": -99973
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": -42
+            },
+            {
+              "type": "i64",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": -42
+          }
+        }
+      ]
+    },
+    {
+      "id": "ext_num_02_i64_diff_sq",
+      "family": "i64_f32_numeric",
+      "category": "i64_core",
+      "sig_id": 1,
+      "prompt": "Compute (a - b) * (a + b) as a 64-bit wrapping integer.",
+      "param_types": [
+        "i64",
+        "i64"
+      ],
+      "result_type": "i64",
+      "locals": [],
+      "memory_pages": null,
+      "helpers": [],
+      "imports": [],
+      "behavior_digest": "4c714348e1dda0e2a39b81f122706401ab861d0378f2f05e5c71bc09b10eb3ae",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 0
+            },
+            {
+              "type": "i64",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": -4
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 1
+            },
+            {
+              "type": "i64",
+              "value": -5
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": -24
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": -1
+            },
+            {
+              "type": "i64",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": -48
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 2
+            },
+            {
+              "type": "i64",
+              "value": 19
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": -357
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": -5
+            },
+            {
+              "type": "i64",
+              "value": -42
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": -1739
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 7
+            },
+            {
+              "type": "i64",
+              "value": 100003
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": -10000599960
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 19
+            },
+            {
+              "type": "i64",
+              "value": -99991
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": -9998199720
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": -42
+            },
+            {
+              "type": "i64",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 1764
+          }
+        }
+      ]
+    },
+    {
+      "id": "ext_num_03_i64_clamp_nonneg",
+      "family": "i64_f32_numeric",
+      "category": "i64_core",
+      "sig_id": 1,
+      "prompt": "Clamp signed 64-bit integer x to at least 0 (ReLU in i64).",
+      "param_types": [
+        "i64"
+      ],
+      "result_type": "i64",
+      "locals": [],
+      "memory_pages": null,
+      "helpers": [],
+      "imports": [],
+      "behavior_digest": "4dfde1757f1bca4efda6509259f8fd17fc8a1919d8761e5095e5d3fc4b47b78f",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": -1
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 2
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": -5
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 7
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 19
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 19
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": -42
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "ext_num_04_i64_min",
+      "family": "i64_f32_numeric",
+      "category": "i64_core",
+      "sig_id": 1,
+      "prompt": "Return the smaller of two signed 64-bit integers a and b.",
+      "param_types": [
+        "i64",
+        "i64"
+      ],
+      "result_type": "i64",
+      "locals": [],
+      "memory_pages": null,
+      "helpers": [],
+      "imports": [],
+      "behavior_digest": "58353b70e4eed6fbd9e7c90df88cac28607854551180011ac3f30424d55045ba",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 0
+            },
+            {
+              "type": "i64",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 1
+            },
+            {
+              "type": "i64",
+              "value": -5
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": -5
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": -1
+            },
+            {
+              "type": "i64",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": -1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 2
+            },
+            {
+              "type": "i64",
+              "value": 19
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 2
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": -5
+            },
+            {
+              "type": "i64",
+              "value": -42
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": -42
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 7
+            },
+            {
+              "type": "i64",
+              "value": 100003
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 7
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": 19
+            },
+            {
+              "type": "i64",
+              "value": -99991
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": -99991
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i64",
+              "value": -42
+            },
+            {
+              "type": "i64",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": -42
+          }
+        }
+      ]
+    },
+    {
+      "id": "ext_num_05_f32_lerp_half",
+      "family": "i64_f32_numeric",
+      "category": "f32_core",
+      "sig_id": 2,
+      "prompt": "Compute the arithmetic midpoint of floats a and b as (a + b) * 0.5.",
+      "param_types": [
+        "f32",
+        "f32"
+      ],
+      "result_type": "f32",
+      "locals": [],
+      "memory_pages": null,
+      "helpers": [],
+      "imports": [],
+      "behavior_digest": "50252a8f1fda776989debbbb56da8ef804a40b0d687a236b2b4d90958025bd06",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": -3.5
+            },
+            {
+              "type": "f32",
+              "value": -0.25
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": -1.875
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": -1.25
+            },
+            {
+              "type": "f32",
+              "value": 0.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": -0.625
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": -0.25
+            },
+            {
+              "type": "f32",
+              "value": 0.25
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 0.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 0.0
+            },
+            {
+              "type": "f32",
+              "value": 0.5
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 0.25
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 0.25
+            },
+            {
+              "type": "f32",
+              "value": 1.5
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 0.875
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 0.5
+            },
+            {
+              "type": "f32",
+              "value": 2.25
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 1.375
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 1.5
+            },
+            {
+              "type": "f32",
+              "value": 4.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 2.75
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 2.25
+            },
+            {
+              "type": "f32",
+              "value": -3.5
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": -0.625
+          }
+        }
+      ]
+    },
+    {
+      "id": "ext_num_06_f32_l1_dist",
+      "family": "i64_f32_numeric",
+      "category": "f32_core",
+      "sig_id": 2,
+      "prompt": "Return the absolute distance |a - b| between two 32-bit floats.",
+      "param_types": [
+        "f32",
+        "f32"
+      ],
+      "result_type": "f32",
+      "locals": [],
+      "memory_pages": null,
+      "helpers": [],
+      "imports": [],
+      "behavior_digest": "8f4afc7e3f67102ef8aea9818613113c5ad610583ee176c64ce9670358a91e71",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": -3.5
+            },
+            {
+              "type": "f32",
+              "value": -0.25
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 3.25
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": -1.25
+            },
+            {
+              "type": "f32",
+              "value": 0.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 1.25
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": -0.25
+            },
+            {
+              "type": "f32",
+              "value": 0.25
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 0.5
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 0.0
+            },
+            {
+              "type": "f32",
+              "value": 0.5
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 0.5
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 0.25
+            },
+            {
+              "type": "f32",
+              "value": 1.5
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 1.25
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 0.5
+            },
+            {
+              "type": "f32",
+              "value": 2.25
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 1.75
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 1.5
+            },
+            {
+              "type": "f32",
+              "value": 4.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 2.5
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 2.25
+            },
+            {
+              "type": "f32",
+              "value": -3.5
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 5.75
+          }
+        }
+      ]
+    },
+    {
+      "id": "ext_num_07_f32_clamp_unit",
+      "family": "i64_f32_numeric",
+      "category": "f32_core",
+      "sig_id": 2,
+      "prompt": "Saturate float x into the closed interval [0.0, 1.0].",
+      "param_types": [
+        "f32"
+      ],
+      "result_type": "f32",
+      "locals": [],
+      "memory_pages": null,
+      "helpers": [],
+      "imports": [],
+      "behavior_digest": "255135b024f3020b6b7fd09424e7a0abdbc51ca78b7f07de8bfe3c54e8440c7c",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": -3.5
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 0.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": -1.25
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 0.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": -0.25
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 0.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 0.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 0.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 0.25
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 0.25
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 0.5
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 0.5
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 1.5
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 1.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 2.25
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 1.0
+          }
+        }
+      ]
+    },
+    {
+      "id": "ext_num_08_f32_max_abs",
+      "family": "i64_f32_numeric",
+      "category": "f32_core",
+      "sig_id": 2,
+      "prompt": "Return whichever of |a| and |b| is larger as an f32.",
+      "param_types": [
+        "f32",
+        "f32"
+      ],
+      "result_type": "f32",
+      "locals": [],
+      "memory_pages": null,
+      "helpers": [],
+      "imports": [],
+      "behavior_digest": "f73c94f1c768f3a443fc1bb3512e272ecd4bc27cf479b0ec8dbf34a594006121",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": -3.5
+            },
+            {
+              "type": "f32",
+              "value": -0.25
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 3.5
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": -1.25
+            },
+            {
+              "type": "f32",
+              "value": 0.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 1.25
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": -0.25
+            },
+            {
+              "type": "f32",
+              "value": 0.25
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 0.25
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 0.0
+            },
+            {
+              "type": "f32",
+              "value": 0.5
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 0.5
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 0.25
+            },
+            {
+              "type": "f32",
+              "value": 1.5
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 1.5
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 0.5
+            },
+            {
+              "type": "f32",
+              "value": 2.25
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 2.25
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 1.5
+            },
+            {
+              "type": "f32",
+              "value": 4.0
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 4.0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "f32",
+              "value": 2.25
+            },
+            {
+              "type": "f32",
+              "value": -3.5
+            }
+          ],
+          "expect": {
+            "type": "f32",
+            "value": 3.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "ext_iter_01_popcount",
+      "family": "iterative_algorithms",
+      "category": "loop_i32",
+      "sig_id": 4,
+      "prompt": "Count the number of 1-bits (Hamming weight) in non-negative integer x.",
+      "param_types": [
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [
+        "i32",
+        "i32"
+      ],
+      "memory_pages": null,
+      "helpers": [],
+      "imports": [],
+      "behavior_digest": "7da3fbcb152816106586ce33d103de58c59fd614b4c9455b0b07e341f74eeba0",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 2
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 3
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 15
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 4
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 42
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 3
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 255
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 8
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1023
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 10
+          }
+        }
+      ]
+    },
+    {
+      "id": "ext_iter_02_bit_length",
+      "family": "iterative_algorithms",
+      "category": "loop_i32",
+      "sig_id": 4,
+      "prompt": "Return the number of bits needed to represent unsigned integer x (0 for x == 0).",
+      "param_types": [
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [
+        "i32",
+        "i32"
+      ],
+      "memory_pages": null,
+      "helpers": [],
+      "imports": [],
+      "behavior_digest": "c17c8e20fe023fb7c5a0ece121c78a39dc58c5da3b494976f2f7222d951fd9be",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 3
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 3
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 15
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 4
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 42
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 6
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 255
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 8
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1023
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 10
+          }
+        }
+      ]
+    },
+    {
+      "id": "ext_iter_03_sum_1_to_n",
+      "family": "iterative_algorithms",
+      "category": "loop_i32",
+      "sig_id": 4,
+      "prompt": "Accumulate the inclusive sum of integers 1 + 2 + ... + n (0 when n <= 0).",
+      "param_types": [
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [
+        "i32",
+        "i32"
+      ],
+      "memory_pages": null,
+      "helpers": [],
+      "imports": [],
+      "behavior_digest": "658484191dc3d5016c0375be61e364d0aab87dfd9f1eff77613249a1bea52693",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 3
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 3
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 6
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 10
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 15
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 6
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 21
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 8
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 36
+          }
+        }
+      ]
+    },
+    {
+      "id": "ext_iter_04_sum_odd_1_to_n",
+      "family": "iterative_algorithms",
+      "category": "loop_i32",
+      "sig_id": 4,
+      "prompt": "Sum only the odd integers i in the inclusive range 1..=n.",
+      "param_types": [
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [
+        "i32",
+        "i32"
+      ],
+      "memory_pages": null,
+      "helpers": [],
+      "imports": [],
+      "behavior_digest": "1f372bc708d615a2b73a79ad94d9967eb64d31d3d7caaa3e09308bc0398663eb",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 3
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 4
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 4
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 9
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 6
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 9
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 8
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 16
+          }
+        }
+      ]
+    },
+    {
+      "id": "ext_iter_05_count_div3_and_5",
+      "family": "iterative_algorithms",
+      "category": "loop_i32",
+      "sig_id": 4,
+      "prompt": "Count integers i from 1 to n inclusive that are divisible by 3 or divisible by 5.",
+      "param_types": [
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [
+        "i32",
+        "i32"
+      ],
+      "memory_pages": null,
+      "helpers": [],
+      "imports": [],
+      "behavior_digest": "644cdf50eab0de9f279e0ad47a5f3a7217a139e56aa38957f294bcac41938fe6",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 3
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 2
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 6
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 3
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 8
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "ext_iter_06_weighted_squares",
+      "family": "iterative_algorithms",
+      "category": "loop_i32",
+      "sig_id": 4,
+      "prompt": "Compute sum over i = 0..n-1 of (i * i + i) in wrapping i32.",
+      "param_types": [
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [
+        "i32",
+        "i32"
+      ],
+      "memory_pages": null,
+      "helpers": [],
+      "imports": [],
+      "behavior_digest": "cfe9d0f5343194077e6676536f1c7e0347e1456f6d20424e367073c36cc1e7f4",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 2
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 3
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 8
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 20
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 40
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 6
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 70
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 8
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 168
+          }
+        }
+      ]
+    },
+    {
+      "id": "ext_iter_07_sum_digits_u",
+      "family": "iterative_algorithms",
+      "category": "loop_i32",
+      "sig_id": 4,
+      "prompt": "Sum the base-10 digits of unsigned integer x (loop taking x % 10 and x / 10).",
+      "param_types": [
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [
+        "i32",
+        "i32"
+      ],
+      "memory_pages": null,
+      "helpers": [],
+      "imports": [],
+      "behavior_digest": "335fdbbf9823cd37d984f3aac0936a8acf94fbefe88d3096e9dadb8dec32c34f",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 5
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 7
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 15
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 6
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 42
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 6
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 255
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 12
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1023
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 6
+          }
+        }
+      ]
+    },
+    {
+      "id": "ext_iter_08_pow_i32",
+      "family": "iterative_algorithms",
+      "category": "loop_i32",
+      "sig_id": 4,
+      "prompt": "Compute base raised to non-negative exponent exp (base^exp) using repeated wrapping multiplication.",
+      "param_types": [
+        "i32",
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [
+        "i32",
+        "i32"
+      ],
+      "memory_pages": null,
+      "helpers": [],
+      "imports": [],
+      "behavior_digest": "65368fbf5c9024ffa24ae3d7306820f58ed9e5ff8776118187450c13afd38bc3",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 2
+            },
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 3
+            },
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 3
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": -2
+            },
+            {
+              "type": "i32",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 4
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 5
+            },
+            {
+              "type": "i32",
+              "value": 3
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 125
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            },
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 4
+            },
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1024
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 3
+            },
+            {
+              "type": "i32",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 9
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 7
+            },
+            {
+              "type": "i32",
+              "value": 3
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 343
+          }
+        }
+      ]
+    },
+    {
+      "id": "ext_slice_01_u8_max",
+      "family": "slice_algorithms",
+      "category": "memory_slice",
+      "sig_id": 3,
+      "prompt": "Find the maximum unsigned byte in slice (ptr, len), returning 0 if len <= 0.",
+      "param_types": [
+        "i32",
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [
+        "i32",
+        "i32"
+      ],
+      "memory_pages": 1,
+      "helpers": [],
+      "imports": [],
+      "behavior_digest": "2a8ec3e59ced28c0c01cc42e2e4497f70b20341a6da3d5de50a360a41a8f4b71",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          },
+          "memory_hex": "0580ff415a5a5b414848ff050048405b804140805a4180c86120ff804840c861"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 255
+          },
+          "memory_hex": "ffc85b6148ffff5b41007a61c8ff485a407a4848c848005a414848418061615a"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 122
+          },
+          "memory_hex": "487a20ff805b005b61c8805a4841616140000540c8417a415b41c8485a206140"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 255
+          },
+          "memory_hex": "ff05c84861485ac820415b5a5b2041804048ff80c805050500205b4820204805"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 122
+          },
+          "memory_hex": "7a484840615bc861487a5a80ffffc8487a61615bff8061006140205a2080ff5b"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 255
+          },
+          "memory_hex": "7a20007a7affffff405b61204080c85a05c85b7a205ac8205a005a5b5a5b0561"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 8
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 200
+          },
+          "memory_hex": "61c87a2000050005ff5b0520058041ff207a0005c87a40ff5a80c84805610580"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 10
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 122
+          },
+          "memory_hex": "00005b20407a61486120485b5b615b6120c85b615b6141205b48405a5a404080"
+        }
+      ]
+    },
+    {
+      "id": "ext_slice_02_u8_count_upper",
+      "family": "slice_algorithms",
+      "category": "memory_slice",
+      "sig_id": 3,
+      "prompt": "Count bytes in slice (ptr, len) within inclusive ASCII uppercase range 65..=90.",
+      "param_types": [
+        "i32",
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [
+        "i32",
+        "i32"
+      ],
+      "memory_pages": 1,
+      "helpers": [],
+      "imports": [],
+      "behavior_digest": "45f5b3285e6e8d59d0851d96a505dd8c2595518b47db84b5d21b445b5ef860dc",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          },
+          "memory_hex": "415b05002048417a7a5b484141ffc8c800485b6100c85b055b005b40ff615a00"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          },
+          "memory_hex": "7a6161410020ffff40417a615b008041c840c8000541007a0061ff61805a5bc8"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          },
+          "memory_hex": "7a48ff4048204048615a805b5aff7a6180205a057a61202040055a5b4000c85a"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          },
+          "memory_hex": "5a80ff5b6161617a7a2040487a4005616100ff00414080615b05005a20205b20"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 2
+          },
+          "memory_hex": "61c8ff48484048410005ffff4141055affc880617a7a204880057a5b005bc841"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 2
+          },
+          "memory_hex": "5a415b5b7a80ff5b41614820c841405b7a5a48417a617a5b00406105c85a7a5b"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 8
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 3
+          },
+          "memory_hex": "405a405a4005415b80202005004848054840407a4840484100ff5a61054180c8"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 10
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 2
+          },
+          "memory_hex": "ff7a40415a61408020805b5a6148ffff41400561c8055a61405b7a6148c8c820"
+        }
+      ]
+    },
+    {
+      "id": "ext_slice_03_u8_rolling_hash",
+      "family": "slice_algorithms",
+      "category": "memory_slice",
+      "sig_id": 3,
+      "prompt": "Compute rolling hash over bytes (ptr, len): start h=0, for each byte update h = h * 31 + byte (wrapping i32).",
+      "param_types": [
+        "i32",
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [
+        "i32",
+        "i32"
+      ],
+      "memory_pages": 1,
+      "helpers": [],
+      "imports": [],
+      "behavior_digest": "5c1f035fd403af7ddc2f9f5dad9624c3ddfd19025d5108bc004730f49da4a04d",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          },
+          "memory_hex": "618005054848058080207a0080ff7a805a055a5b4800c8610541ff4180ff5b40"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 255
+          },
+          "memory_hex": "ffff7a202041000520800541ff205a4848807aff7a0540ffff805b20400500c8"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 4090
+          },
+          "memory_hex": "807a805a405b0041c87a48055ac8615a005a208061208040404140807affc805"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 214499
+          },
+          "memory_hex": "054161485a7a415a8041c85a7a4840415a4120ff20c8ff5aff807a6120050540"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 5636275
+          },
+          "memory_hex": "0520415b48ff5b5a7a2040ffc8484061485a614000ff5a4041487aff417a207a"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1190169936
+          },
+          "memory_hex": "807a412048ff40c84148c85b414800615a5bff805a205b804800c82080000061"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 8
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": -440609903
+          },
+          "memory_hex": "404148485a055b207a415b5b41c80048056180005a5b614800c8405b408020c8"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 10
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 582568811
+          },
+          "memory_hex": "20ff8020c87a0500418020ff2061805a485b615b000005480048ff7a20054848"
+        }
+      ]
+    },
+    {
+      "id": "ext_slice_04_u8_xor_all",
+      "family": "slice_algorithms",
+      "category": "memory_slice",
+      "sig_id": 3,
+      "prompt": "Return the bitwise XOR checksum of all bytes in memory slice (ptr, len).",
+      "param_types": [
+        "i32",
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [
+        "i32",
+        "i32"
+      ],
+      "memory_pages": 1,
+      "helpers": [],
+      "imports": [],
+      "behavior_digest": "6bd7702e8cdceda444c119305770004d687ed783f194f5050fa0badd995f6ae8",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          },
+          "memory_hex": "c800ff41c84100c840ff5b7ac880ffff41807a055a050548415a007aff7a2048"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 122
+          },
+          "memory_hex": "7ac87a7a5b5a40200048206141005b20c8617a48c861485a80205a0048c85bff"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          },
+          "memory_hex": "4141006140ffff057a415b4100007a4005c8487a6180c8ffff055a41c8417a40"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 158
+          },
+          "memory_hex": "5a417affff20004848807a005ac8c85aff41ff5a7aff415ac8c88048c8405b41"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 30
+          },
+          "memory_hex": "05617a8080615a41614820ff61ff80415b48205a005b5b5b7a41205aff5b05ff"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 94
+          },
+          "memory_hex": "40005a615a80ff5a7a615a5a055b805a052000405b40c8ff2041c820c805ff61"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 8
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 90
+          },
+          "memory_hex": "7a487a80485a48c8c85b41415b5a205a41c841ff00800540055a5a40614841c8"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 10
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 159
+          },
+          "memory_hex": "5aff615b5a61007a2061ff5a8020c8805b41615a4848ff055b5a48c85aff7a41"
+        }
+      ]
+    },
+    {
+      "id": "ext_slice_05_i32_count_pos",
+      "family": "slice_algorithms",
+      "category": "memory_slice",
+      "sig_id": 3,
+      "prompt": "Count how many 32-bit signed integers in slice (ptr, len) are strictly positive (> 0).",
+      "param_types": [
+        "i32",
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [
+        "i32",
+        "i32"
+      ],
+      "memory_pages": 1,
+      "helpers": [],
+      "imports": [],
+      "behavior_digest": "36eedb6a48992ee1c18bdb03c7be142fd8098e05dcf0703360992085c7c09f6f",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          },
+          "memory_hex": "000000000c000000fcffffff190000000300000019000000fcffffff0000000019000000ffffffff03000000f7ffffff0300000001000000190000000c000000f1fffffff1ffffff120000000c000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          },
+          "memory_hex": "fffffffff1fffffff7ffffff19000000fcfffffff7ffffff0000000000000000f7ffffff1200000012000000000000000000000003000000f7ffffff07000000f1ffffff19000000fcffffff07000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          },
+          "memory_hex": "ffffffff12000000fcfffffffffffffff7ffffff00000000120000000c00000003000000f7ffffff01000000ffffffff010000000000000007000000f7ffffffffffffff12000000fffffffff7ffffff"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 2
+          },
+          "memory_hex": "f7fffffff7ffffff0100000007000000fcffffff070000000300000000000000070000000000000001000000f1ffffff03000000f1ffffff0c00000003000000fffffffff7fffffffcffffff12000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 3
+          },
+          "memory_hex": "0700000003000000f7fffffff1ffffff0c0000001200000000000000120000000300000007000000f7ffffff000000000700000003000000ffffffff0700000000000000010000001900000019000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 3
+          },
+          "memory_hex": "ffffffff01000000f7fffffff1fffffffcffffff0100000007000000fcffffff00000000f1fffffff7ffffff03000000ffffffff00000000fcffffff01000000f1ffffff01000000ffffffff00000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 8
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 4
+          },
+          "memory_hex": "190000000100000000000000ffffffff0c000000f1ffffff07000000fffffffffffffffffcfffffffffffffffcffffff0c000000ffffffff000000000100000007000000f1ffffff07000000ffffffff"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 10
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 8
+          },
+          "memory_hex": "03000000f7ffffff0100000012000000120000000c0000000c000000ffffffff0c0000000700000003000000fcffffff01000000f7ffffff070000000100000001000000120000000c000000f1ffffff"
+        }
+      ]
+    },
+    {
+      "id": "ext_slice_06_i32_sum_abs",
+      "family": "slice_algorithms",
+      "category": "memory_slice",
+      "sig_id": 3,
+      "prompt": "Compute the sum of absolute values of all i32 elements in slice (ptr, len).",
+      "param_types": [
+        "i32",
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [
+        "i32",
+        "i32"
+      ],
+      "memory_pages": 1,
+      "helpers": [],
+      "imports": [],
+      "behavior_digest": "f1c6e082649fd63c463eae0dd80a9fb353be2b7a613a04609910cb16bbc7efd4",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          },
+          "memory_hex": "07000000fcfffffffcffffffffffffffffffffffffffffff1900000007000000fcffffff12000000010000000100000012000000ffffffff1900000019000000f7ffffff030000001200000007000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 25
+          },
+          "memory_hex": "19000000070000000300000003000000000000000c000000f1fffffff7ffffff0100000019000000120000000c000000f1ffffff0000000007000000070000000c0000000100000000000000fcffffff"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 10
+          },
+          "memory_hex": "0700000003000000fcfffffffcffffff1900000000000000ffffffff0c0000000000000012000000f1fffffff1ffffff000000000300000001000000f1ffffff1900000001000000f1ffffff01000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 36
+          },
+          "memory_hex": "f7ffffff19000000010000000100000003000000070000000300000012000000f7ffffff19000000fcfffffffcffffff0c000000fffffffff7fffffffcffffff19000000000000000300000007000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 27
+          },
+          "memory_hex": "f1ffffff00000000ffffffff07000000fcffffffffffffff00000000fcffffff1200000000000000190000001200000012000000f7ffffff07000000f7ffffff00000000f1fffffff7fffffff1ffffff"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 63
+          },
+          "memory_hex": "1900000000000000fffffffff7ffffff0100000012000000f7ffffff0c00000001000000f7ffffff07000000fcffffff1900000012000000fcfffffffcffffff07000000fffffffffcfffffffcffffff"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 8
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 49
+          },
+          "memory_hex": "03000000f1ffffff12000000f7ffffffffffffff01000000ffffffff010000000000000003000000f7fffffffcffffff0c0000000100000007000000fcfffffff7ffffffffffffff1900000019000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 10
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 71
+          },
+          "memory_hex": "12000000fffffffffcffffff0000000012000000f1ffffff00000000000000000c000000030000000700000019000000f7ffffff01000000120000000700000007000000120000001900000007000000"
+        }
+      ]
+    },
+    {
+      "id": "ext_slice_07_i64_sum",
+      "family": "slice_algorithms",
+      "category": "memory_slice",
+      "sig_id": 3,
+      "prompt": "Sum all signed 64-bit integers in memory slice (ptr, len) and return the i64 total.",
+      "param_types": [
+        "i32",
+        "i32"
+      ],
+      "result_type": "i64",
+      "locals": [
+        "i64",
+        "i32"
+      ],
+      "memory_pages": 1,
+      "helpers": [],
+      "imports": [],
+      "behavior_digest": "1fb298662f8c93f902db7fa6520f75396373026e65bfb7aec79fe2e82010e70d",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 0
+          },
+          "memory_hex": "050000000000000002000000000000000b000000000000000000000000000000f9ffffffffffffff0000000000000000e7ffffffffffffffffffffffffffffffe803000000000000ffffffffffffffffffffffffffffffff2a00000000000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 1000
+          },
+          "memory_hex": "e8030000000000000000000000000000e7ffffffffffffffe7ffffffffffffff00000000000000000200000000000000e7ffffffffffffff0b00000000000000ffffffffffffffff2a00000000000000e7ffffffffffffff2a00000000000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 975
+          },
+          "memory_hex": "e7ffffffffffffffe80300000000000019fcffffffffffffe7ffffffffffffff0200000000000000f9ffffffffffffff020000000000000005000000000000000b00000000000000ffffffffffffffff02000000000000000000000000000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 57
+          },
+          "memory_hex": "05000000000000002a00000000000000050000000000000005000000000000002a000000000000002a00000000000000ffffffffffffffffffffffffffffffff02000000000000002a00000000000000f9ffffffffffffff0500000000000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": -997
+          },
+          "memory_hex": "0500000000000000f9ffffffffffffff0200000000000000020000000000000019fcffffffffffffe7ffffffffffffff19fcffffffffffff0b00000000000000f9ffffffffffffffffffffffffffffffe7fffffffffffffff9ffffffffffffff"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 1027
+          },
+          "memory_hex": "e7ffffffffffffff00000000000000002a000000000000000b000000000000000000000000000000e803000000000000ffffffffffffffff05000000000000002a00000000000000e803000000000000e7ffffffffffffff0500000000000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 8
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": -2015
+          },
+          "memory_hex": "0500000000000000050000000000000019fcffffffffffffe7fffffffffffffff9ffffffffffffff0500000000000000000000000000000019fcffffffffffffe7ffffffffffffff0b0000000000000019fcffffffffffff0500000000000000"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 10
+            }
+          ],
+          "expect": {
+            "type": "i64",
+            "value": 20
+          },
+          "memory_hex": "0000000000000000e8030000000000000200000000000000000000000000000019fcffffffffffff05000000000000000200000000000000050000000000000000000000000000000500000000000000f9ffffffffffffff0200000000000000"
+        }
+      ]
+    },
+    {
+      "id": "ext_slice_08_u8_inplace_xor_mask",
+      "family": "slice_algorithms",
+      "category": "memory_slice",
+      "sig_id": 3,
+      "prompt": "In-place XOR every byte in slice (ptr, len) with mask (3rd arg) and return len.",
+      "param_types": [
+        "i32",
+        "i32",
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [
+        "i32"
+      ],
+      "memory_pages": 1,
+      "helpers": [],
+      "imports": [],
+      "behavior_digest": "c4acd31c84e9ff53b12659b31b7afb994743485e2f012e11fcc748cc53abfe62",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 90
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          },
+          "memory_hex": "20ff2005615a61612061802005484840ff05412005ff7a20805b00806141207a",
+          "expect_memory_hex": "20ff2005615a61612061802005484840ff05412005ff7a20805b00806141207a"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 1
+            },
+            {
+              "type": "i32",
+              "value": 15
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          },
+          "memory_hex": "80058048ff4840c87a5a487a7a7a615b41c87a61ffff207a7ac861058041005b",
+          "expect_memory_hex": "8f058048ff4840c87a5a487a7a7a615b41c87a61ffff207a7ac861058041005b"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 2
+            },
+            {
+              "type": "i32",
+              "value": 255
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 2
+          },
+          "memory_hex": "ff00c8805a4848ff7aff4120c840408041405b00205ac8614841410061485a48",
+          "expect_memory_hex": "00ffc8805a4848ff7aff4120c840408041405b00205ac8614841410061485a48"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 4
+            },
+            {
+              "type": "i32",
+              "value": 51
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 4
+          },
+          "memory_hex": "004120615a5a0048484820615b20617a5b055a405a7a205ac84848615b414040",
+          "expect_memory_hex": "337213525a5a0048484820615b20617a5b055a405a7a205ac84848615b414040"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 5
+            },
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 5
+          },
+          "memory_hex": "0048c85b805a7a80485a00ff2061ffffffc800055a6120ffff00616180ff7a48",
+          "expect_memory_hex": "0149c95a815a7a80485a00ff2061ffffffc800055a6120ffff00616180ff7a48"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 7
+            },
+            {
+              "type": "i32",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 7
+          },
+          "memory_hex": "c800487affff0540c880804140204120615a7a4820ff8041415a4005ff40807a",
+          "expect_memory_hex": "cf074f7df8f80240c880804140204120615a7a4820ff8041415a4005ff40807a"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 8
+            },
+            {
+              "type": "i32",
+              "value": 13
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 8
+          },
+          "memory_hex": "ff8000ff4048005a20052040202041404120206161005b0040c805480080c840",
+          "expect_memory_hex": "f28d0df24d450d5720052040202041404120206161005b0040c805480080c840"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 10
+            },
+            {
+              "type": "i32",
+              "value": 42
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 10
+          },
+          "memory_hex": "ff617aff2080615b802000c8205a41807a7a5a7a5a414120c8207a205b004005",
+          "expect_memory_hex": "d54b50d50aaa4b71aa0a00c8205a41807a7a5a7a5a414120c8207a205b004005"
+        }
+      ]
+    },
+    {
+      "id": "ext_comp_01_diamond_3h",
+      "family": "compositional_and_multiphase",
+      "category": "compositional",
+      "sig_id": 0,
+      "prompt": "Apply helper 0 to x, helper 1 to x, and combine the two results using helper 2.",
+      "param_types": [
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [],
+      "memory_pages": null,
+      "helpers": [
+        {
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_const",
+              "value": 3
+            },
+            {
+              "op": "i32_mul"
+            },
+            {
+              "op": "i32_const",
+              "value": 1
+            },
+            {
+              "op": "i32_add"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        },
+        {
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_const",
+              "value": 2
+            },
+            {
+              "op": "i32_shr_u"
+            },
+            {
+              "op": "i32_xor"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        },
+        {
+          "sig": {
+            "params": [
+              "i32",
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 1
+            },
+            {
+              "op": "i32_const",
+              "value": 5
+            },
+            {
+              "op": "i32_mul"
+            },
+            {
+              "op": "i32_add"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      ],
+      "imports": [],
+      "behavior_digest": "0123488b16185a274d64de3b46866477389e9e40b42c86d7629e2b44da4cb06f",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 9
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 17
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 3
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 25
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 38
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 36
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 6
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 54
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 8
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 75
+          }
+        }
+      ]
+    },
+    {
+      "id": "ext_comp_02_helper_fold_loop",
+      "family": "compositional_and_multiphase",
+      "category": "compositional",
+      "sig_id": 4,
+      "prompt": "Start acc=0 and loop i from 0 to n-1 updating acc = h0(acc, i); return acc.",
+      "param_types": [
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [
+        "i32",
+        "i32"
+      ],
+      "memory_pages": null,
+      "helpers": [
+        {
+          "sig": {
+            "params": [
+              "i32",
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "local_get",
+              "index": 1
+            },
+            {
+              "op": "i32_const",
+              "value": 3
+            },
+            {
+              "op": "i32_mul"
+            },
+            {
+              "op": "i32_add"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      ],
+      "imports": [],
+      "behavior_digest": "4aece68e051638268d469832639bf55a9fcaf7600175b88a8d85561b6b261d05",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 3
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 3
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 9
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 18
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 30
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 6
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 45
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 8
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 84
+          }
+        }
+      ]
+    },
+    {
+      "id": "ext_comp_03_imp_plus_helper",
+      "family": "compositional_and_multiphase",
+      "category": "compositional",
+      "sig_id": 0,
+      "prompt": "Compute helper 0 applied to (gcd(a, b) + 1).",
+      "param_types": [
+        "i32",
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [],
+      "memory_pages": null,
+      "helpers": [
+        {
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_const",
+              "value": 2
+            },
+            {
+              "op": "i32_mul"
+            },
+            {
+              "op": "i32_const",
+              "value": 3
+            },
+            {
+              "op": "i32_add"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      ],
+      "imports": [
+        {
+          "module": "std.math",
+          "name": "gcd",
+          "sig": {
+            "params": [
+              "i32",
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          }
+        }
+      ],
+      "behavior_digest": "42c4333fd60375bfd60eb987e272716d024789a58ca08f05864c34ddf5df67fe",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 5
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            },
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 7
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 2
+            },
+            {
+              "type": "i32",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 9
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 3
+            },
+            {
+              "type": "i32",
+              "value": 3
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 11
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 4
+            },
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 13
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 5
+            },
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 15
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 6
+            },
+            {
+              "type": "i32",
+              "value": 3
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 11
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 8
+            },
+            {
+              "type": "i32",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 9
+          }
+        }
+      ]
+    },
+    {
+      "id": "ext_comp_04_helper_map_u8_sum",
+      "family": "compositional_and_multiphase",
+      "category": "compositional",
+      "sig_id": 3,
+      "prompt": "Sum helper 0 applied to each unsigned byte in slice (ptr, len).",
+      "param_types": [
+        "i32",
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [
+        "i32",
+        "i32"
+      ],
+      "memory_pages": 1,
+      "helpers": [
+        {
+          "sig": {
+            "params": [
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [],
+          "body": [
+            {
+              "op": "local_get",
+              "index": 0
+            },
+            {
+              "op": "i32_const",
+              "value": 3
+            },
+            {
+              "op": "i32_mul"
+            },
+            {
+              "op": "i32_const",
+              "value": 2
+            },
+            {
+              "op": "i32_add"
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      ],
+      "imports": [],
+      "behavior_digest": "b09abdc504465c7b4838ffe0d7bbbac8509905481c7560a1a3298caff2363586",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          },
+          "memory_hex": "41ff0000c8c85a0541207a204840ff805b5a80ff5a410005ffff80ff05ff0541"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 2
+          },
+          "memory_hex": "004161c8c80061c841418040417a4141806148615b407a5b5b5b7ac8205b4100"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 604
+          },
+          "memory_hex": "c80048ffff487a2040ff5a61c84861ff6100ff0080058080207aff007a408040"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 689
+          },
+          "memory_hex": "4800405b005a7ac84180615b40617a80c8405b2005485b6148055ac88061c8ff"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1444
+          },
+          "memory_hex": "5b7a4880415a41485a7a005a805b410061205a615b5a205a41802061000080ff"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 2423
+          },
+          "memory_hex": "6120c8617a00ff5bc80520485a5b054848485a2005054005407a00c87aff0520"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 8
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 2266
+          },
+          "memory_hex": "05ff05807a5b48484800485a20c880ff48805bc84841402041805b5a20482061"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 10
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 2954
+          },
+          "memory_hex": "6140007a7a5a80405bc88020c8055b41ff805a0040c8480000404841485bc8c8"
+        }
+      ]
+    },
+    {
+      "id": "ext_comp_05_two_phase_sum_then_xor",
+      "family": "compositional_and_multiphase",
+      "category": "loop_i32",
+      "sig_id": 4,
+      "prompt": "Two-phase loop over n: first sum (i * 2 + 1) for i=0..n-1, then XOR with (j * 3) for j=0..=n.",
+      "param_types": [
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [
+        "i32",
+        "i32",
+        "i32"
+      ],
+      "memory_pages": null,
+      "helpers": [],
+      "imports": [],
+      "behavior_digest": "87c48ac8bc9cc2bfe3265e8e79e094bf283a020ab6a838d46aa14d015a5346af",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 2
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 3
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 5
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 16
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 22
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 6
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 57
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 8
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 80
+          }
+        }
+      ]
+    },
+    {
+      "id": "ext_comp_06_nested_rect_sum",
+      "family": "compositional_and_multiphase",
+      "category": "loop_i32",
+      "sig_id": 4,
+      "prompt": "Compute the double sum over i = 0..a-1 and j = 0..b-1 of (i ^ j) in wrapping i32.",
+      "param_types": [
+        "i32",
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [
+        "i32",
+        "i32",
+        "i32"
+      ],
+      "memory_pages": null,
+      "helpers": [],
+      "imports": [],
+      "behavior_digest": "9d5d2993781948082beb957f11554bcae730d0d4b80ee9d40dda9e79dfe0c61d",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            },
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 2
+            },
+            {
+              "type": "i32",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 2
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 3
+            },
+            {
+              "type": "i32",
+              "value": 3
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 12
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 4
+            },
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 24
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 5
+            },
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 68
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 6
+            },
+            {
+              "type": "i32",
+              "value": 3
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 49
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 8
+            },
+            {
+              "type": "i32",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 56
+          }
+        }
+      ]
+    },
+    {
+      "id": "ext_comp_07_nested_tri_prod",
+      "family": "compositional_and_multiphase",
+      "category": "loop_i32",
+      "sig_id": 4,
+      "prompt": "Compute triangular nested sum over i = 0..n-1 and j = 0..=i of (i * j + 1).",
+      "param_types": [
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [
+        "i32",
+        "i32",
+        "i32"
+      ],
+      "memory_pages": null,
+      "helpers": [],
+      "imports": [],
+      "behavior_digest": "7e1e276af5ac9f007a47f909a15e32cf2d8a1eaad865fd85029afbf9fb1e1ec5",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 4
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 3
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 13
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 35
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 80
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 6
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 161
+          }
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 8
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 498
+          }
+        }
+      ]
+    },
+    {
+      "id": "ext_comp_08_two_pass_u8_count_above_mean",
+      "family": "compositional_and_multiphase",
+      "category": "memory_slice",
+      "sig_id": 3,
+      "prompt": "Two-pass byte slice (ptr, len): first compute sum s of all bytes, then count bytes b where b * len > s.",
+      "param_types": [
+        "i32",
+        "i32"
+      ],
+      "result_type": "i32",
+      "locals": [
+        "i32",
+        "i32",
+        "i32"
+      ],
+      "memory_pages": 1,
+      "helpers": [],
+      "imports": [],
+      "behavior_digest": "e6cab9398ee31a4ca21a9ec27e28eff46c2a4fa02da1007af818ff084a6ec53c",
+      "hidden_cases": [
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 0
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          },
+          "memory_hex": "405a5b41c8405a415a5b4105007a7aff61c85a405ac85a40ff20487a00804840"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 1
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 0
+          },
+          "memory_hex": "4841415a5b612005415a61054820615a80c8050505200080c8204041c820c85b"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 2
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 1
+          },
+          "memory_hex": "615b40c8205ac861617a805a5a058080ff055b40ff405b20617a407a5b6100ff"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 4
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 3
+          },
+          "memory_hex": "4141055a5b40485b0500002061c80048c8484100c84800207a7a205b7a054841"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 5
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 3
+          },
+          "memory_hex": "7a41617ac85b487a05407a05000520004140205b6105c8055bff0540ff404141"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 7
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 5
+          },
+          "memory_hex": "5b5b415b0041050580615b5b41408000488080c85a0561207a417a5a5b0520c8"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 8
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 5
+          },
+          "memory_hex": "6161054820405b007a415b208048c8ff615a7ac8485b054100c8405b7a2061ff"
+        },
+        {
+          "args": [
+            {
+              "type": "i32",
+              "value": 0
+            },
+            {
+              "type": "i32",
+              "value": 10
+            }
+          ],
+          "expect": {
+            "type": "i32",
+            "value": 3
+          },
+          "memory_hex": "7a485bc8405a7a48415b6148ffc87a00007a5a7a4861804020ffc85aff6100c8"
+        }
+      ]
+    }
+  ]
+}

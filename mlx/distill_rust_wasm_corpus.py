@@ -3787,6 +3787,17 @@ def _load_all_eval_exclusions() -> tuple[set[str], set[tuple[str, ...]], set[tup
         if t.get("behavior_digest"):
             digests.add((int(t["sig_id"]), str(t["behavior_digest"])))
 
+    ext_path = ROOT / "benchmarks" / "external_transfer_v1" / "suite.json"
+    if ext_path.is_file():
+        ext = json.loads(ext_path.read_text())
+        for t in ext.get("tasks", []):
+            if t.get("prompt"):
+                prompts.add(str(t["prompt"]).strip().lower())
+            if t.get("ref_tokens"):
+                tokens.add(tuple(t["ref_tokens"]))
+            if t.get("behavior_digest"):
+                digests.add((int(t["sig_id"]), str(t["behavior_digest"])))
+
     return prompts, tokens, digests
 
 

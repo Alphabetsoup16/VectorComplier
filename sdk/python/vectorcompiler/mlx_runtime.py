@@ -144,6 +144,9 @@ def load_native_wasm_head_metadata(path: str | Path) -> dict[str, Any]:
         "lora_rank": int(meta.get("lora_rank", 16)),
         "lora_alpha": float(meta.get("lora_alpha", 32.0)),
         "lora_targets": lora_targets,
+        "num_think_tokens": int(meta.get("num_think_tokens", 0)),
+        "prompt_conditioning": str(meta.get("prompt_conditioning", "none")),
+        "max_prompt_len": int(meta.get("max_prompt_len", 64)),
     }
 
 

@@ -182,6 +182,69 @@ def _detect_backbone_family(model_name_or_cfg: str) -> str:
     return "qwen2"
 
 
+def _format_sig_header_v1(
+    prompt: str,
+    *,
+    param_types: list[str],
+    result_type: str,
+    locs: list[str] | None = None,
+    has_memory: bool = False,
+    helpers: list[dict[str, Any]] | None = None,
+    imports: list[dict[str, Any]] | None = None,
+) -> str:
+    ptypes = [str(p) for p in param_types]
+    parts = [f"fn({','.join(ptypes)})->{result_type}"]
+    eff_locs = [str(x) for x in (locs or [])]
+    if eff_locs:
+        start = len(ptypes)
+        end = start + len(eff_locs) - 1
+        parts.append(f"loc[{start}..{end}]:{','.join(eff_locs)}")
+    if has_memory:
+        parts.append("mem")
+    if helpers:
+        h_parts: list[str] = []
+        for idx, h in enumerate(helpers):
+            sig = h["sig"] if isinstance(h.get("sig"), dict) else h
+            hp = ",".join(str(x) for x in (sig.get("params") or []))
+            res_list = sig.get("results") or ["i32"]
+            hr = str(res_list[0]) if res_list else "i32"
+            h_parts.append(f"h{idx}({hp})->{hr}")
+        parts.append("help:" + ";".join(h_parts))
+    if imports:
+        i_parts: list[str] = []
+        for idx, imp in enumerate(imports):
+            sig = imp.get("sig")
+            if isinstance(sig, dict):
+                ip = ",".join(str(x) for x in (sig.get("params") or []))
+                res_list = sig.get("results") or ["i32"]
+                ir = str(res_list[0]) if res_list else "i32"
+            else:
+                ip = ",".join(["i32"] * int(imp.get("params", 1)))
+                ir = str(imp.get("result", "i32"))
+            iname = str(imp.get("name") or f"i{idx}")
+            i_parts.append(f"i{idx}:{iname}({ip})->{ir}")
+        parts.append("imp:" + ";".join(i_parts))
+    return f"[{' '.join(parts)}] {str(prompt).strip()}"
+
+
+def _format_row_prompt(row: dict[str, Any], mode: str) -> str:
+    raw_prompt = str(row["prompt"]).strip()
+    if mode == "none":
+        return raw_prompt
+    if mode != "sig_header_v1":
+        raise ValueError(f"Unsupported prompt_conditioning={mode!r}")
+    has_mem = bool(row.get("has_memory")) or (row.get("memory_pages") is not None)
+    return _format_sig_header_v1(
+        raw_prompt,
+        param_types=list(row.get("param_types") or ["i32"]),
+        result_type=str(row.get("result_type") or "i32"),
+        locs=list(row.get("locals") or []),
+        has_memory=has_mem,
+        helpers=list(row.get("helpers") or []) or None,
+        imports=list(row.get("imports") or []) or None,
+    )
+
+
 def _format_mask_helpers(helpers: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for h in helpers or []:
@@ -240,11 +303,17 @@ def _load_jsonl(
             if not line.strip():
                 continue
             r = json.loads(line)
+            if not r.get("prompt"):
+                continue
             ids = r.get("ids")
-            if not (isinstance(ids, list) and 1 <= len(ids) <= max_seq_len and r.get("prompt")):
-                continue
-            if require_cases and not r.get("cases"):
-                continue
+            if require_cases:
+                if not r.get("cases"):
+                    continue
+                if isinstance(ids, list) and len(ids) > max_seq_len:
+                    continue
+            else:
+                if not (isinstance(ids, list) and 1 <= len(ids) <= max_seq_len):
+                    continue
             rows.append(r)
     return rows
 
@@ -722,6 +791,101 @@ def _run_self_test(manifold_bin: Path) -> None:
         assert diff_par < 1e-3, f"{name} parallel mismatch: {diff_par}"
         assert valid_diff < 1e-3, f"{name} KV mismatch: {valid_diff}"
 
+    # Verify full-vs-KV parity with silent latent <think> tokens (n_think=4)
+    torch.manual_seed(19)
+    q3_cfg = Qwen3Config(
+        vocab_size=256,
+        hidden_size=128,
+        intermediate_size=256,
+        num_hidden_layers=2,
+        num_attention_heads=4,
+        num_key_value_heads=2,
+        head_dim=32,
+        max_position_embeddings=128,
+    )
+    q3_m = Qwen3ForCausalLM(q3_cfg).eval()
+    q3_in = q3_m.model
+    n_think_test = 4
+    h_p_t = torch.randn(2, 5, 128)
+    s_e_t = torch.randn(2, 1, 128)
+    t_e_t = torch.randn(1, n_think_test, 128).expand(2, -1, -1)
+    w_e_t = torch.randn(2, 3, 128)
+    vk_t = torch.ones(2, 5 + 1 + n_think_test + 3, dtype=torch.bool)
+    vk_t[0, :2] = False
+    x_full_t = torch.cat([h_p_t, s_e_t, t_e_t, w_e_t], dim=1)
+    pos_full_t = torch.arange(x_full_t.shape[1]).unsqueeze(0).expand(2, -1)
+    m4_full_t = _build_left_pad_causal_mask(vk_t, x_full_t.dtype, torch)
+    with torch.no_grad():
+        c_f, s_f = _compute_rotary_embeddings(q3_in, x_full_t, pos_full_t)
+        h_f = x_full_t
+        for li in range(2):
+            h_f, _ = _run_upper_layer_kv(
+                q3_in.layers[li],
+                h_f,
+                cos=c_f,
+                sin=s_f,
+                attn_mask=m4_full_t,
+                n_heads=4,
+                n_kv_heads=2,
+                head_dim=32,
+                past_kv=None,
+                torch_mod=torch,
+                f_mod=F,
+            )
+        ref_w = h_f[:, 5 + 1 + n_think_test :, :]
+
+        pref_len = 5 + 1 + n_think_test + 1
+        x_pre = torch.cat([h_p_t, s_e_t, t_e_t, w_e_t[:, :1, :]], dim=1)
+        pos_pre = torch.arange(pref_len).unsqueeze(0).expand(2, -1)
+        m4_pre = _build_left_pad_causal_mask(vk_t[:, :pref_len], x_pre.dtype, torch)
+        c_p, s_p = _compute_rotary_embeddings(q3_in, x_pre, pos_pre)
+        h_pre = x_pre
+        kvs_t = []
+        for li in range(2):
+            h_pre, kv_t = _run_upper_layer_kv(
+                q3_in.layers[li],
+                h_pre,
+                cos=c_p,
+                sin=s_p,
+                attn_mask=m4_pre,
+                n_heads=4,
+                n_kv_heads=2,
+                head_dim=32,
+                past_kv=None,
+                torch_mod=torch,
+                f_mod=F,
+            )
+            kvs_t.append(kv_t)
+        step_outs = [h_pre[:, -1:, :]]
+        for j in (1, 2):
+            cur_p = pref_len + (j - 1)
+            pos_s = torch.full((2, 1), cur_p, dtype=torch.long)
+            xs = w_e_t[:, j : j + 1, :]
+            cs, ss = _compute_rotary_embeddings(q3_in, xs, pos_s)
+            dm = _build_decode_mask(vk_t[:, : cur_p + 1], xs.dtype, torch)
+            nkvs = []
+            for li in range(2):
+                xs, kv_t = _run_upper_layer_kv(
+                    q3_in.layers[li],
+                    xs,
+                    cos=cs,
+                    sin=ss,
+                    attn_mask=dm,
+                    n_heads=4,
+                    n_kv_heads=2,
+                    head_dim=32,
+                    past_kv=kvs_t[li],
+                    torch_mod=torch,
+                    f_mod=F,
+                )
+                nkvs.append(kv_t)
+            kvs_t = nkvs
+            step_outs.append(xs)
+        kv_w = torch.cat(step_outs, dim=1)
+        think_kv_diff = float((ref_w - kv_w).abs().max().item())
+    print(f"  [Qwen3+think4] full_vs_kv_max_diff={think_kv_diff:.2e}", flush=True)
+    assert think_kv_diff < 1e-5, f"think4 KV parity mismatch: {think_kv_diff}"
+
     # Verify MaskOracle + Wasmtime pool + finite GRPO/KL/SFT step + checkpoint save
     bin_use = _prepare_manifold_binary(manifold_bin)
     pool = _ManifoldPool(bin_use, n_mask=2, n_exec=2)
@@ -840,6 +1004,14 @@ def _train_grpo(args: argparse.Namespace) -> None:
         if p.strip()
     )
     layer_split = int(init_meta.get("layer_split", 32))
+    n_think = int(init_meta.get("num_think_tokens", args.num_think_tokens))
+    cond_mode = str(init_meta.get("prompt_conditioning", args.prompt_conditioning))
+    eff_max_prompt_len = int(init_meta.get("max_prompt_len", args.max_prompt_len))
+    if args.max_prompt_len > eff_max_prompt_len:
+        eff_max_prompt_len = args.max_prompt_len
+    p_buckets = (
+        (24, 48, eff_max_prompt_len) if eff_max_prompt_len > 64 else (24, 40, eff_max_prompt_len)
+    )
 
     # 2. Load datasets
     rng = random.Random(args.seed)
@@ -851,9 +1023,13 @@ def _train_grpo(args: argparse.Namespace) -> None:
     sft_retain = sft_train_all[: args.sft_retain_size]
     if not rl_train or not rl_val:
         raise RuntimeError(f"Empty RL dataset: train={len(rl_train)} val={len(rl_val)}")
+    for grp in (rl_train, rl_val, sft_retain, sft_val):
+        for r in grp:
+            r["_cond_prompt"] = _format_row_prompt(r, cond_mode)
     print(
         f"Loaded datasets: rl_train={len(rl_train)} rl_val={len(rl_val)} "
-        f"sft_retain={len(sft_retain)} sft_val={len(sft_val)}",
+        f"sft_retain={len(sft_retain)} sft_val={len(sft_val)} | "
+        f"cond={cond_mode} max_p={eff_max_prompt_len} think={n_think}",
         flush=True,
     )
 
@@ -881,18 +1057,21 @@ def _train_grpo(args: argparse.Namespace) -> None:
     )
 
     all_prompts = sorted(
-        {str(r["prompt"]) for r in rl_train}
-        | {str(r["prompt"]) for r in rl_val}
-        | {str(r["prompt"]) for r in sft_retain}
-        | {str(r["prompt"]) for r in sft_val}
+        {str(r["_cond_prompt"]) for r in rl_train}
+        | {str(r["_cond_prompt"]) for r in rl_val}
+        | {str(r["_cond_prompt"]) for r in sft_retain}
+        | {str(r["_cond_prompt"]) for r in sft_val}
     )
     print(f"Extracting frozen H_{layer_split} for {len(all_prompts)} unique prompts...", flush=True)
     t_ext = time.perf_counter()
     pad_id = int(tok.pad_token_id)
-    enc_all = [
-        (tok.encode(p, add_special_tokens=False)[-args.max_prompt_len :] or [pad_id])
-        for p in all_prompts
-    ]
+
+    def _enc_p(p: str) -> list[int]:
+        raw = tok.encode(p, add_special_tokens=False)
+        ids = raw[:eff_max_prompt_len] if cond_mode != "none" else raw[-eff_max_prompt_len:]
+        return ids or [pad_id]
+
+    enc_all = [_enc_p(p) for p in all_prompts]
     order_idx = sorted(range(len(all_prompts)), key=lambda i: len(enc_all[i]))
     h_map: dict[str, torch.Tensor] = {}
     ebsz = max(1, args.extract_batch_size)
@@ -995,11 +1174,20 @@ def _train_grpo(args: argparse.Namespace) -> None:
     head_mod["wasm_head"].weight.data.copy_(init_tensors["wasm_head.weight"].float().to(device))
     head_mod["wasm_head"].bias.data.copy_(init_tensors["wasm_head.bias"].float().to(device))
     emb_scale = nn.Parameter(init_tensors["emb_scale"].float().reshape(1).to(device))
+    think_emb: nn.Parameter | None = None
+    if n_think > 0:
+        if "think_emb.weight" not in init_tensors:
+            raise RuntimeError(
+                f"init_ckpt declares num_think_tokens={n_think} but lacks 'think_emb.weight'"
+            )
+        think_emb = nn.Parameter(init_tensors["think_emb.weight"].float().to(device))
     for name, lm in lora_modules.items():
         lm.a.data.copy_(init_tensors[f"{name}.lora_a"].float().to(device))
         lm.b.data.copy_(init_tensors[f"{name}.lora_b"].float().to(device))
 
     train_params = [*list(head_mod.parameters()), emb_scale]
+    if think_emb is not None:
+        train_params.append(think_emb)
     for lm in lora_modules.values():
         train_params.extend([lm.a, lm.b])
     # Snapshot frozen SFT reference weights ONLY (~108 MB in VRAM!)
@@ -1008,14 +1196,15 @@ def _train_grpo(args: argparse.Namespace) -> None:
     print(
         f"Warm-started {fam} from {args.init_ckpt.name} "
         f"(split={layer_split}/{n_layers}, rank={lora_rank}, targets={list(target_names)}, "
-        f"trainable={n_trainable:,} params, emb_scale={float(emb_scale.item()):.3f})",
+        f"think={n_think}, cond={cond_mode}, trainable={n_trainable:,} params, "
+        f"emb_scale={float(emb_scale.item()):.3f})",
         flush=True,
     )
 
     def _pack_prompt_prefix(rows: list[dict[str, Any]]) -> tuple[Any, Any, Any, Any]:
         bsz = len(rows)
-        seqs = [h_map[str(r["prompt"])] for r in rows]
-        p_len = _bucket_up(max(int(s.shape[0]) for s in seqs), (24, 40, args.max_prompt_len))
+        seqs = [h_map[str(r["_cond_prompt"])] for r in rows]
+        p_len = _bucket_up(max(int(s.shape[0]) for s in seqs), p_buckets)
         h_p = torch.zeros((bsz, p_len, d_model), dtype=dtype)
         valid_p = torch.zeros((bsz, p_len), dtype=torch.bool)
         sigs = torch.zeros((bsz,), dtype=torch.long)
@@ -1047,7 +1236,7 @@ def _train_grpo(args: argparse.Namespace) -> None:
             w_mask[i, :ln] = 1.0
             if ln > 1:
                 w_inp[i, 1:ln] = torch.tensor(ids[:-1], dtype=torch.long)
-        t_tot = p_len + 1 + w_len
+        t_tot = p_len + 1 + n_think + w_len
         valid_k = torch.ones((bsz, t_tot), dtype=torch.bool, device=device)
         valid_k[:, :p_len] = valid_p
         m4 = _build_left_pad_causal_mask(valid_k, dtype, torch)
@@ -1065,7 +1254,11 @@ def _train_grpo(args: argparse.Namespace) -> None:
         bsz, p_len, _ = h_p.shape
         s_e = (head_mod["sig_emb"](sigs).unsqueeze(1) * emb_scale).to(dtype)
         w_e = (head_mod["wasm_emb"](w_inp) * emb_scale).to(dtype)
-        x = torch.cat([h_p, s_e, w_e], dim=1)
+        if think_emb is not None:
+            t_e = (think_emb.unsqueeze(0).expand(bsz, -1, -1) * emb_scale).to(dtype)
+            x = torch.cat([h_p, s_e, t_e, w_e], dim=1)
+        else:
+            x = torch.cat([h_p, s_e, w_e], dim=1)
         pos_all = torch.arange(x.shape[1], device=device).unsqueeze(0).expand(bsz, -1)
         cos_all, sin_all = _compute_rotary_embeddings(model_inner, x, pos_all)
         for li in range(layer_split, n_layers):
@@ -1082,14 +1275,14 @@ def _train_grpo(args: argparse.Namespace) -> None:
                 torch_mod=torch,
                 f_mod=F,
             )
-        return head_mod["wasm_head"](final_norm(x[:, p_len + 1 :, :]).float())
+        return head_mod["wasm_head"](final_norm(x[:, p_len + 1 + n_think :, :]).float())
 
     def _eval_sft_val() -> tuple[float, float]:
         hits = 0
         tot = 0
         nll_sum = 0.0
         ordered_v = sorted(
-            sft_val, key=lambda r: (len(r["ids"]), int(h_map[str(r["prompt"])].shape[0]))
+            sft_val, key=lambda r: (len(r["ids"]), int(h_map[str(r["_cond_prompt"])].shape[0]))
         )
         with torch.no_grad():
             for s in range(0, len(ordered_v), 32):
@@ -1116,11 +1309,16 @@ def _train_grpo(args: argparse.Namespace) -> None:
         s_e = (head_mod["sig_emb"](sigs).unsqueeze(1) * emb_scale).to(dtype)
         bos_in = torch.full((total_b, 1), TYPED_BOS_ID, dtype=torch.long, device=device)
         w_e = (head_mod["wasm_emb"](bos_in) * emb_scale).to(dtype)
-        x = torch.cat([h_p, s_e, w_e], dim=1)
-        valid_k = torch.ones((total_b, p_len + 2), dtype=torch.bool, device=device)
+        if think_emb is not None:
+            t_e = (think_emb.unsqueeze(0).expand(total_b, -1, -1) * emb_scale).to(dtype)
+            x = torch.cat([h_p, s_e, t_e, w_e], dim=1)
+        else:
+            x = torch.cat([h_p, s_e, w_e], dim=1)
+        pref_len = p_len + 2 + n_think
+        valid_k = torch.ones((total_b, pref_len), dtype=torch.bool, device=device)
         valid_k[:, :p_len] = valid_p
         m4 = _build_left_pad_causal_mask(valid_k, dtype, torch)
-        pos_all = torch.arange(p_len + 2, device=device).unsqueeze(0).expand(total_b, -1)
+        pos_all = torch.arange(pref_len, device=device).unsqueeze(0).expand(total_b, -1)
 
         with torch.no_grad():
             cos_p, sin_p = _compute_rotary_embeddings(model_inner, x, pos_all)
@@ -1146,7 +1344,7 @@ def _train_grpo(args: argparse.Namespace) -> None:
         names_list: list[list[str]] = [[] for _ in range(total_b)]
         valid_hist: list[list[list[int]]] = [[] for _ in range(total_b)]
         active: list[int] = list(range(total_b))
-        cur_pos = p_len + 2
+        cur_pos = pref_len
         cur_valid_k = valid_k
 
         for step_t in range(args.max_gen_len):
@@ -1220,7 +1418,12 @@ def _train_grpo(args: argparse.Namespace) -> None:
         ]
         dec_res = pool.query_masks_batch(dec_reqs)
         score_reqs = [
-            (dec_res[i][1], expanded[i]["cases"], len(seqs[i]), len(expanded[i]["ids"]))
+            (
+                dec_res[i][1],
+                expanded[i]["cases"],
+                len(seqs[i]),
+                len(expanded[i].get("ids") or []) or 32,
+            )
             for i in range(total_b)
         ]
         scored = pool.score_mods_batch(score_reqs, fuel=250_000)
@@ -1254,6 +1457,8 @@ def _train_grpo(args: argparse.Namespace) -> None:
             "wasm_head.bias": head_mod["wasm_head"].bias.detach().to(torch.float16).cpu(),
             "emb_scale": emb_scale.detach().to(torch.float32).cpu().reshape(1),
         }
+        if think_emb is not None:
+            tensors["think_emb.weight"] = think_emb.detach().to(torch.float16).cpu()
         for name, lm in lora_modules.items():
             tensors[f"{name}.lora_a"] = lm.a.detach().to(torch.float16).cpu()
             tensors[f"{name}.lora_b"] = lm.b.detach().to(torch.float16).cpu()
@@ -1269,6 +1474,9 @@ def _train_grpo(args: argparse.Namespace) -> None:
             "lora_rank": str(lora_rank),
             "lora_alpha": str(lora_alpha),
             "lora_targets": ",".join(target_names),
+            "num_think_tokens": str(n_think),
+            "prompt_conditioning": cond_mode,
+            "max_prompt_len": str(eff_max_prompt_len),
         }
         path.parent.mkdir(parents=True, exist_ok=True)
         save_file(tensors, str(path), metadata=metadata)
@@ -1308,6 +1516,55 @@ def _train_grpo(args: argparse.Namespace) -> None:
             }
         )
         _save_ckpt(args.out_ckpt)
+
+        frontier_stats: dict[str, Any] = {"enabled": False}
+        if args.frontier_filter:
+            t_ff = time.perf_counter()
+            g_f = args.group_size
+            frontier_rows: list[dict[str, Any]] = []
+            zero_all: list[dict[str, Any]] = []
+            sat_dropped = 0
+            for s in range(0, len(rl_train), 16):
+                chunk = rl_train[s : s + 16]
+                _sq, _vh, _rw, ok_l = _rollout_batch(
+                    chunk, group_size=g_f, temp=args.temperature, greedy_first=True
+                )
+                for gi, row in enumerate(chunk):
+                    p_cnt = sum(1 for x in ok_l[gi * g_f : (gi + 1) * g_f] if x)
+                    if p_cnt > args.frontier_max_pass:
+                        sat_dropped += 1
+                    elif p_cnt >= args.frontier_min_pass:
+                        frontier_rows.append(row)
+                    else:
+                        zero_all.append(row)
+            # Prefer zero-pass rows that carry gold `ids` for hard-SFT anchoring.
+            zero_gold = [r for r in zero_all if r.get("ids")]
+            zero_nogo = [r for r in zero_all if not r.get("ids")]
+            rng.shuffle(zero_gold)
+            rng.shuffle(zero_nogo)
+            n_zero_keep = round(len(zero_all) * max(0.0, min(1.0, args.frontier_keep_zero_frac)))
+            zero_keep = (zero_gold + zero_nogo)[:n_zero_keep]
+            filtered = frontier_rows + zero_keep
+            if len(filtered) >= max(32, args.batch_size * 4):
+                rl_train = filtered
+                fallback_used = False
+            else:
+                non_sat = frontier_rows + zero_all
+                if non_sat:
+                    rl_train = non_sat
+                fallback_used = True
+            frontier_stats = {
+                "enabled": True,
+                "total_scanned": sat_dropped + len(frontier_rows) + len(zero_all),
+                "saturated_dropped": sat_dropped,
+                "frontier_kept": len(frontier_rows),
+                "zero_total": len(zero_all),
+                "zero_kept": len(zero_keep),
+                "active_rl_pool": len(rl_train),
+                "fallback_used": fallback_used,
+                "elapsed_s": round(time.perf_counter() - t_ff, 1),
+            }
+            print(f"[frontier-filter] {json.dumps(frontier_stats)}", flush=True)
 
         rl_idx = 0
         sft_idx = 0
@@ -1406,7 +1663,7 @@ def _train_grpo(args: argparse.Namespace) -> None:
                             v_bool[i, t_i, tid] = True
 
                     valid_k = torch.ones(
-                        (bsz_m, p_len + 1 + w_len), dtype=torch.bool, device=device
+                        (bsz_m, p_len + 1 + n_think + w_len), dtype=torch.bool, device=device
                     )
                     valid_k[:, :p_len] = valid_p
                     m4 = _build_left_pad_causal_mask(valid_k, dtype, torch)
@@ -1444,9 +1701,10 @@ def _train_grpo(args: argparse.Namespace) -> None:
                     pg_val += float(pg_loss.detach().item())
                     kl_val += float(kl_loss.detach().item())
 
-            # 3. Gold-reference masked SFT anchor on zero-pass hard groups
-            if zero_rows and args.hard_sft_weight > 0.0:
-                h_p, valid_p, m4, sigs, wi, wt, wm = _pack_sft_batch(zero_rows)
+            # 3. Gold-reference masked SFT anchor on zero-pass hard groups (with gold ids only)
+            zero_with_gold = [r for r in zero_rows if r.get("ids")]
+            if zero_with_gold and args.hard_sft_weight > 0.0:
+                h_p, valid_p, m4, sigs, wi, wt, wm = _pack_sft_batch(zero_with_gold)
                 if args.h_noise_std > 0.0:
                     h_p = h_p + (
                         torch.randn_like(h_p) * (args.h_noise_std * sample_rms)
@@ -1544,6 +1802,10 @@ def _train_grpo(args: argparse.Namespace) -> None:
         "lora_rank": lora_rank,
         "lora_alpha": lora_alpha,
         "lora_targets": list(target_names),
+        "num_think_tokens": n_think,
+        "prompt_conditioning": cond_mode,
+        "max_prompt_len": eff_max_prompt_len,
+        "frontier_filter": frontier_stats,
         "steps": args.steps,
         "batch_size": args.batch_size,
         "group_size": args.group_size,
@@ -1616,6 +1878,27 @@ def main() -> None:
     parser.add_argument("--max-prompt-len", type=int, default=64)
     parser.add_argument("--max-seq-len", type=int, default=128)
     parser.add_argument("--max-gen-len", type=int, default=80)
+    parser.add_argument(
+        "--prompt-conditioning",
+        type=str,
+        choices=("none", "sig_header_v1"),
+        default="none",
+        help="Fallback when init_ckpt metadata omits prompt_conditioning.",
+    )
+    parser.add_argument(
+        "--num-think-tokens",
+        type=int,
+        default=0,
+        help="Fallback when init_ckpt metadata omits num_think_tokens.",
+    )
+    parser.add_argument(
+        "--frontier-filter",
+        action="store_true",
+        help="Pre-filter rl_train with one G-rollout pass to keep Goldilocks frontier tasks.",
+    )
+    parser.add_argument("--frontier-min-pass", type=int, default=1)
+    parser.add_argument("--frontier-max-pass", type=int, default=6)
+    parser.add_argument("--frontier-keep-zero-frac", type=float, default=0.20)
     parser.add_argument("--num-workers", type=int, default=8)
     parser.add_argument("--eval-every", type=int, default=100)
     parser.add_argument("--seed", type=int, default=14042)

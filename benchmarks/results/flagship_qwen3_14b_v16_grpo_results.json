@@ -1,0 +1,384 @@
+{
+  "schema_version": 1,
+  "arch": "flagship_native_macro",
+  "source_model": "qwen3-14b-4bit",
+  "layer_split": 32,
+  "n_layers": 40,
+  "d_model": 5120,
+  "vocab_size": 120,
+  "max_seq_len": 128,
+  "prompt_conditioning": "sig_header_v1",
+  "max_prompt_len": 96,
+  "num_think_tokens": 4,
+  "dataset": {
+    "train_rows": 0,
+    "base_macro_rows": 0,
+    "algo_gen_macro_rows": 0,
+    "real_macro_rows": 0,
+    "val_rows": 0,
+    "unique_prompts": 305
+  },
+  "macro_drafter": {
+    "skipped": true
+  },
+  "native_wasm_head": {
+    "train": {
+      "eval_only_checkpoint": "qwen3_14b_v16_grpo.safetensors",
+      "arch": "qwen25_native_wasm_head_v1",
+      "backbone_family": "qwen3",
+      "d_model": 5120,
+      "layer_split": 32,
+      "n_layers": 40,
+      "vocab_size": 120,
+      "max_sigs": 8,
+      "lora_rank": 32,
+      "lora_alpha": 64.0,
+      "lora_targets": [
+        "q_proj",
+        "k_proj",
+        "v_proj",
+        "o_proj",
+        "gate_proj",
+        "up_proj",
+        "down_proj"
+      ],
+      "num_think_tokens": 4,
+      "prompt_conditioning": "sig_header_v1",
+      "max_prompt_len": 96
+    },
+    "plb_40": {
+      "suite": "PLB_40",
+      "tasks": 40,
+      "valid": 40,
+      "solved": 34,
+      "solve_rate": 0.85,
+      "median_spec_ms": 46.49,
+      "draft_accept_rate": 0.0,
+      "code_tokens_emitted": 0,
+      "by_family": {
+        "i32_core": {
+          "solved": 6,
+          "total": 8
+        },
+        "loop_i32": {
+          "solved": 8,
+          "total": 8
+        },
+        "memory_i32": {
+          "solved": 7,
+          "total": 8
+        },
+        "typed_f32": {
+          "solved": 7,
+          "total": 8
+        },
+        "typed_i64": {
+          "solved": 6,
+          "total": 8
+        }
+      }
+    },
+    "order_20": {
+      "suite": "OrderSensitivity_20",
+      "tasks": 20,
+      "valid": 20,
+      "solved": 19,
+      "solve_rate": 0.95,
+      "median_spec_ms": 38.97,
+      "draft_accept_rate": 0.0,
+      "code_tokens_emitted": 0,
+      "by_family": {
+        "all": {
+          "solved": 19,
+          "total": 20
+        }
+      }
+    },
+    "slice_16": {
+      "tasks": 16,
+      "valid": 16,
+      "solved": 8,
+      "solve_rate": 0.5,
+      "median_spec_ms": 56.17
+    },
+    "comp_20": {
+      "tasks": 20,
+      "valid": 20,
+      "solved": 13,
+      "solve_rate": 0.65,
+      "median_spec_ms": 54.37
+    },
+    "algo_160": {
+      "suite": "AlgoBench_v1",
+      "tasks": 160,
+      "valid": 160,
+      "solved": 50,
+      "solve_rate": 0.3125,
+      "median_spec_ms": 104.71,
+      "draft_accept_rate": 0.0,
+      "code_tokens_emitted": 0,
+      "by_family": {
+        "compositional_dag": {
+          "solved": 4,
+          "total": 20
+        },
+        "iter_loops_classic": {
+          "solved": 3,
+          "total": 20
+        },
+        "mbpp_bitwise": {
+          "solved": 8,
+          "total": 20
+        },
+        "mbpp_i32_math": {
+          "solved": 12,
+          "total": 20
+        },
+        "mbpp_i64_f32": {
+          "solved": 13,
+          "total": 20
+        },
+        "multi_loop_long": {
+          "solved": 1,
+          "total": 20
+        },
+        "slice_byte_scan": {
+          "solved": 4,
+          "total": 20
+        },
+        "slice_i32_i64_algo": {
+          "solved": 5,
+          "total": 20
+        }
+      },
+      "long_gt_48": {
+        "solved": 1,
+        "total": 23
+      }
+    },
+    "external_transfer_40": {
+      "suite": "ExternalTransfer_40",
+      "tasks": 40,
+      "valid": 40,
+      "solved": 15,
+      "solve_rate": 0.375,
+      "median_spec_ms": 96.47,
+      "draft_accept_rate": 0.0,
+      "code_tokens_emitted": 0,
+      "by_family": {
+        "bit_hacks_math": {
+          "solved": 1,
+          "total": 8
+        },
+        "compositional_and_multiphase": {
+          "solved": 5,
+          "total": 8
+        },
+        "i64_f32_numeric": {
+          "solved": 4,
+          "total": 8
+        },
+        "iterative_algorithms": {
+          "solved": 3,
+          "total": 8
+        },
+        "slice_algorithms": {
+          "solved": 2,
+          "total": 8
+        }
+      }
+    },
+    "best_of_k": {
+      "plb_40": {
+        "suite": "PLB_40",
+        "k": 8,
+        "tasks": 40,
+        "valid": 40,
+        "solved": 36,
+        "solve_rate": 0.9,
+        "mean_attempts": 1.82,
+        "median_ms": 53.23,
+        "by_family": {
+          "i32_core": {
+            "solved": 6,
+            "total": 8
+          },
+          "loop_i32": {
+            "solved": 8,
+            "total": 8
+          },
+          "memory_i32": {
+            "solved": 7,
+            "total": 8
+          },
+          "typed_f32": {
+            "solved": 8,
+            "total": 8
+          },
+          "typed_i64": {
+            "solved": 7,
+            "total": 8
+          }
+        }
+      },
+      "order_20": {
+        "suite": "OrderSensitivity_20",
+        "k": 8,
+        "tasks": 20,
+        "valid": 20,
+        "solved": 20,
+        "solve_rate": 1.0,
+        "mean_attempts": 1.1,
+        "median_ms": 40.83,
+        "by_family": {
+          "all": {
+            "solved": 20,
+            "total": 20
+          }
+        }
+      },
+      "slice_16": {
+        "suite": "SliceBench_v1",
+        "k": 8,
+        "tasks": 16,
+        "valid": 16,
+        "solved": 10,
+        "solve_rate": 0.625,
+        "mean_attempts": 3.81,
+        "median_ms": 104.08,
+        "by_family": {
+          "byte_slice_mutate": {
+            "solved": 2,
+            "total": 4
+          },
+          "byte_slice_read": {
+            "solved": 1,
+            "total": 4
+          },
+          "component_wit": {
+            "solved": 2,
+            "total": 2
+          },
+          "compositional_slice": {
+            "solved": 1,
+            "total": 1
+          },
+          "i64_buffer": {
+            "solved": 4,
+            "total": 5
+          }
+        }
+      },
+      "comp_20": {
+        "suite": "CompositionalBench_v1",
+        "k": 8,
+        "tasks": 20,
+        "valid": 20,
+        "solved": 15,
+        "solve_rate": 0.75,
+        "mean_attempts": 3.25,
+        "median_ms": 57.82,
+        "by_family": {
+          "i32_core": {
+            "solved": 13,
+            "total": 16
+          },
+          "typed_f32": {
+            "solved": 0,
+            "total": 2
+          },
+          "typed_i64": {
+            "solved": 2,
+            "total": 2
+          }
+        }
+      },
+      "algo_160": {
+        "suite": "AlgoBench_v1",
+        "k": 8,
+        "tasks": 160,
+        "valid": 160,
+        "solved": 56,
+        "solve_rate": 0.35,
+        "mean_attempts": 5.74,
+        "median_ms": 718.76,
+        "by_family": {
+          "compositional_dag": {
+            "solved": 5,
+            "total": 20
+          },
+          "iter_loops_classic": {
+            "solved": 5,
+            "total": 20
+          },
+          "mbpp_bitwise": {
+            "solved": 8,
+            "total": 20
+          },
+          "mbpp_i32_math": {
+            "solved": 13,
+            "total": 20
+          },
+          "mbpp_i64_f32": {
+            "solved": 14,
+            "total": 20
+          },
+          "multi_loop_long": {
+            "solved": 1,
+            "total": 20
+          },
+          "slice_byte_scan": {
+            "solved": 5,
+            "total": 20
+          },
+          "slice_i32_i64_algo": {
+            "solved": 5,
+            "total": 20
+          }
+        },
+        "long_gt_48": {
+          "solved": 1,
+          "total": 23
+        }
+      },
+      "external_transfer_40": {
+        "suite": "ExternalTransfer_40",
+        "k": 8,
+        "tasks": 40,
+        "valid": 40,
+        "solved": 17,
+        "solve_rate": 0.425,
+        "mean_attempts": 5.2,
+        "median_ms": 308.2,
+        "by_family": {
+          "bit_hacks_math": {
+            "solved": 1,
+            "total": 8
+          },
+          "compositional_and_multiphase": {
+            "solved": 5,
+            "total": 8
+          },
+          "i64_f32_numeric": {
+            "solved": 4,
+            "total": 8
+          },
+          "iterative_algorithms": {
+            "solved": 4,
+            "total": 8
+          },
+          "slice_algorithms": {
+            "solved": 3,
+            "total": 8
+          }
+        }
+      }
+    }
+  },
+  "v12_total_vs_v10": {
+    "v12_total": 124,
+    "v10_total": 101,
+    "promoted": false
+  },
+  "total_seconds": 334.19
+}

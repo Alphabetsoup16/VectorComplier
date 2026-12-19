@@ -69,6 +69,69 @@ def _detect_backbone_family(model_name_or_cfg: str) -> str:
     return "qwen2"
 
 
+def _format_sig_header_v1(
+    prompt: str,
+    *,
+    param_types: list[str],
+    result_type: str,
+    locs: list[str] | None = None,
+    has_memory: bool = False,
+    helpers: list[dict[str, Any]] | None = None,
+    imports: list[dict[str, Any]] | None = None,
+) -> str:
+    ptypes = [str(p) for p in param_types]
+    parts = [f"fn({','.join(ptypes)})->{result_type}"]
+    eff_locs = [str(x) for x in (locs or [])]
+    if eff_locs:
+        start = len(ptypes)
+        end = start + len(eff_locs) - 1
+        parts.append(f"loc[{start}..{end}]:{','.join(eff_locs)}")
+    if has_memory:
+        parts.append("mem")
+    if helpers:
+        h_parts: list[str] = []
+        for idx, h in enumerate(helpers):
+            sig = h["sig"] if isinstance(h.get("sig"), dict) else h
+            hp = ",".join(str(x) for x in (sig.get("params") or []))
+            res_list = sig.get("results") or ["i32"]
+            hr = str(res_list[0]) if res_list else "i32"
+            h_parts.append(f"h{idx}({hp})->{hr}")
+        parts.append("help:" + ";".join(h_parts))
+    if imports:
+        i_parts: list[str] = []
+        for idx, imp in enumerate(imports):
+            sig = imp.get("sig")
+            if isinstance(sig, dict):
+                ip = ",".join(str(x) for x in (sig.get("params") or []))
+                res_list = sig.get("results") or ["i32"]
+                ir = str(res_list[0]) if res_list else "i32"
+            else:
+                ip = ",".join(["i32"] * int(imp.get("params", 1)))
+                ir = str(imp.get("result", "i32"))
+            iname = str(imp.get("name") or f"i{idx}")
+            i_parts.append(f"i{idx}:{iname}({ip})->{ir}")
+        parts.append("imp:" + ";".join(i_parts))
+    return f"[{' '.join(parts)}] {str(prompt).strip()}"
+
+
+def _format_row_prompt(row: dict[str, Any], mode: str) -> str:
+    raw_prompt = str(row["prompt"]).strip()
+    if mode == "none":
+        return raw_prompt
+    if mode != "sig_header_v1":
+        raise ValueError(f"Unsupported prompt_conditioning={mode!r}")
+    has_mem = bool(row.get("has_memory")) or (row.get("memory_pages") is not None)
+    return _format_sig_header_v1(
+        raw_prompt,
+        param_types=list(row.get("param_types") or ["i32"]),
+        result_type=str(row.get("result_type") or "i32"),
+        locs=list(row.get("locals") or []),
+        has_memory=has_mem,
+        helpers=list(row.get("helpers") or []) or None,
+        imports=list(row.get("imports") or []) or None,
+    )
+
+
 def _resolve_target_names(lora_targets: str) -> tuple[str, ...]:
     if lora_targets == "attn":
         return ATTN_TARGETS
@@ -139,6 +202,9 @@ def _run_dry_run_schema_check(args: argparse.Namespace) -> None:
         "batch_size": args.batch_size,
         "extract_batch_size": args.extract_batch_size,
         "epochs": args.epochs,
+        "prompt_conditioning": args.prompt_conditioning,
+        "max_prompt_len": args.max_prompt_len,
+        "num_think_tokens": args.num_think_tokens,
         "hf_push_repo": args.hf_push_repo,
         "hf_push_path": args.hf_push_path,
         "metadata_arch": (
@@ -250,7 +316,7 @@ def _train_native_wasm_head_torch(args: argparse.Namespace) -> None:
         args.epochs = 2
         args.batch_size = 4
         args.extract_batch_size = 4
-        args.max_prompt_len = 16
+        args.max_prompt_len = 32
         args.max_seq_len = 16
         args.lora_rank = 8
         args.lora_alpha = 16.0
@@ -300,6 +366,10 @@ def _train_native_wasm_head_torch(args: argparse.Namespace) -> None:
             synth_rows.append(
                 {
                     "prompt": f"synth_{i}_{'a' * plen}",
+                    "param_types": ["i32", "i32"] if i % 2 == 0 else ["i32"],
+                    "result_type": "i32",
+                    "locals": ["i32"] if i % 3 == 0 else [],
+                    "has_memory": i % 4 == 0,
                     "sig_id": i % MAX_SIGS,
                     "ids": [((i + j) % (TYPED_VOCAB_SIZE - 3)) + 3 for j in range(wlen - 1)] + [2],
                 }
@@ -320,13 +390,19 @@ def _train_native_wasm_head_torch(args: argparse.Namespace) -> None:
             val_rows = shuffled[:n_val]
             train_rows = shuffled[n_val:]
 
-    # 2. One-pass frozen H_{layer_split} extraction into CPU RAM (`float16`)
+    # 2. One-pass frozen H_{layer_split} extraction into CPU RAM (`float16`/`bf16`)
+    cond_mode = str(args.prompt_conditioning)
+    for r in train_rows:
+        r["_cond_prompt"] = _format_row_prompt(r, cond_mode)
+    for r in val_rows:
+        r["_cond_prompt"] = _format_row_prompt(r, cond_mode)
+
     all_prompts = sorted(
-        {str(r["prompt"]) for r in train_rows} | {str(r["prompt"]) for r in val_rows}
+        {str(r["_cond_prompt"]) for r in train_rows} | {str(r["_cond_prompt"]) for r in val_rows}
     )
     print(
         f"Extracting frozen H_{layer_split} for {len(all_prompts)} unique prompts "
-        f"(train={len(train_rows)}, val={len(val_rows)})...",
+        f"(train={len(train_rows)}, val={len(val_rows)}, cond={cond_mode}, max_p={args.max_prompt_len})...",
         flush=True,
     )
     t_ext = time.perf_counter()
@@ -335,10 +411,10 @@ def _train_native_wasm_head_torch(args: argparse.Namespace) -> None:
 
     def _encode_prompt(p: str) -> list[int]:
         if tok is None:
-            return [((ord(ch) + idx) % 250) + 1 for idx, ch in enumerate(p)][
-                -args.max_prompt_len :
-            ] or [pad_id]
-        ids = tok.encode(p, add_special_tokens=False)[-args.max_prompt_len :]
+            raw = [((ord(ch) + idx) % 250) + 1 for idx, ch in enumerate(p)]
+        else:
+            raw = tok.encode(p, add_special_tokens=False)
+        ids = raw[: args.max_prompt_len] if cond_mode != "none" else raw[-args.max_prompt_len :]
         return ids or [pad_id]
 
     enc_all = [_encode_prompt(p) for p in all_prompts]
@@ -445,24 +521,64 @@ def _train_native_wasm_head_torch(args: argparse.Namespace) -> None:
     nn.init.normal_(head_mod["sig_emb"].weight, std=0.02)
     nn.init.normal_(head_mod["wasm_head"].weight, std=0.02)
     nn.init.zeros_(head_mod["wasm_head"].bias)
+    n_think = max(0, int(args.num_think_tokens))
+    think_emb: nn.Parameter | None = (
+        nn.Parameter(torch.randn(n_think, d_model, device=device, dtype=torch.float32) * 0.02)
+        if n_think > 0
+        else None
+    )
     emb_scale = nn.Parameter(torch.tensor(emb_scale_init, device=device, dtype=torch.float32))
 
+    if args.init_ckpt is not None:
+        from safetensors import safe_open
+
+        print(f"Warm-starting weights from {args.init_ckpt}...", flush=True)
+        with safe_open(str(args.init_ckpt), framework="pt", device="cpu") as sf:
+            init_t = {k: sf.get_tensor(k) for k in sf.keys()}  # noqa: SIM118
+        head_mod["wasm_emb"].weight.data.copy_(init_t["wasm_emb.weight"].float().to(device))
+        head_mod["sig_emb"].weight.data.copy_(init_t["sig_emb.weight"].float().to(device))
+        head_mod["wasm_head"].weight.data.copy_(init_t["wasm_head.weight"].float().to(device))
+        head_mod["wasm_head"].bias.data.copy_(init_t["wasm_head.bias"].float().to(device))
+        emb_scale.data.copy_(init_t["emb_scale"].float().reshape(()).to(device))
+        if think_emb is not None and "think_emb.weight" in init_t:
+            think_emb.data.copy_(init_t["think_emb.weight"].float().to(device))
+        loaded_lora = 0
+        for name, lm in lora_modules.items():
+            ka = f"{name}.lora_a"
+            kb = f"{name}.lora_b"
+            if ka in init_t and kb in init_t:
+                lm.a.data.copy_(init_t[ka].float().to(device))
+                lm.b.data.copy_(init_t[kb].float().to(device))
+                loaded_lora += 1
+        print(
+            f"  [warm-start] loaded head + think({think_emb is not None and 'think_emb.weight' in init_t}) "
+            f"+ {loaded_lora}/{len(lora_modules)} LoRA modules (emb_scale={float(emb_scale.item()):.3f})",
+            flush=True,
+        )
+
     train_params = [*list(head_mod.parameters()), emb_scale]
+    if think_emb is not None:
+        train_params.append(think_emb)
     for lm in lora_modules.values():
         train_params.extend([lm.a, lm.b])
 
     n_trainable = sum(p.numel() for p in train_params)
     print(
         f"Training {fam} native_wasm_head (d={d_model}, split={layer_split}/{n_layers}, "
-        f"lora_targets={list(target_names)}, rank={args.lora_rank}, trainable={n_trainable:,} params)",
+        f"lora_targets={list(target_names)}, rank={args.lora_rank}, "
+        f"think={n_think}, cond={cond_mode}, trainable={n_trainable:,} params)",
         flush=True,
     )
 
-    def _pack_batch(batch: list[dict[str, Any]]) -> tuple[Any, Any, Any, Any, Any, Any]:
+    p_buckets = (
+        (24, 48, args.max_prompt_len) if args.max_prompt_len > 64 else (24, 40, args.max_prompt_len)
+    )
+
+    def _pack_batch(batch: list[dict[str, Any]]) -> tuple[Any, Any, Any, Any, Any, Any, Any]:
         bsz = len(batch)
-        seqs = [h_map[str(r["prompt"])] for r in batch]
+        seqs = [h_map[str(r["_cond_prompt"])] for r in batch]
         raw_p = max(int(s.shape[0]) for s in seqs)
-        p_len = _bucket_up(raw_p, (24, 40, args.max_prompt_len))
+        p_len = _bucket_up(raw_p, p_buckets)
         raw_w = max(min(len(r["ids"]), args.max_seq_len) for r in batch)
         w_len = _bucket_up(raw_w, (24, 48, 80, args.max_seq_len))
 
@@ -485,7 +601,7 @@ def _train_native_wasm_head_torch(args: argparse.Namespace) -> None:
             if ln > 1:
                 w_inp[i, 1:ln] = torch.tensor(ids[:-1], dtype=torch.long)
 
-        t_tot = p_len + 1 + w_len
+        t_tot = p_len + 1 + n_think + w_len
         valid_k = torch.ones((bsz, t_tot), dtype=torch.bool, device=device)
         valid_k[:, :p_len] = valid_p.to(device, non_blocking=True)
         mask_4d = _build_left_pad_causal_mask(valid_k, dtype, torch)
@@ -503,7 +619,11 @@ def _train_native_wasm_head_torch(args: argparse.Namespace) -> None:
         bsz, p_len, _ = h_p.shape
         s_e = (head_mod["sig_emb"](sig_arr).unsqueeze(1) * emb_scale).to(dtype)
         w_e = (head_mod["wasm_emb"](w_inp) * emb_scale).to(dtype)
-        x = torch.cat([h_p, s_e, w_e], dim=1)
+        if think_emb is not None:
+            t_e = (think_emb.unsqueeze(0).expand(bsz, -1, -1) * emb_scale).to(dtype)
+            x = torch.cat([h_p, s_e, t_e, w_e], dim=1)
+        else:
+            x = torch.cat([h_p, s_e, w_e], dim=1)
         t_tot = int(x.shape[1])
         pos_all = torch.arange(t_tot, device=device).unsqueeze(0).expand(bsz, -1)
         pos_emb = _compute_rotary_embeddings(model_inner, x, pos_all)
@@ -516,7 +636,7 @@ def _train_native_wasm_head_torch(args: argparse.Namespace) -> None:
                 position_embeddings=pos_emb,
                 layer_accepts_pos_emb=layer_accepts_pos_emb,
             )
-        h_out = final_norm(x[:, p_len + 1 :, :]).float()
+        h_out = final_norm(x[:, p_len + 1 + n_think :, :]).float()
         return head_mod["wasm_head"](h_out)
 
     def _eval_val() -> tuple[float, float]:
@@ -526,7 +646,7 @@ def _train_native_wasm_head_torch(args: argparse.Namespace) -> None:
         with torch.no_grad():
             eval_bsz = max(1, min(args.batch_size, len(val_rows)))
             ordered_v = sorted(
-                val_rows, key=lambda r: (len(r["ids"]), int(h_map[str(r["prompt"])].shape[0]))
+                val_rows, key=lambda r: (len(r["ids"]), int(h_map[str(r["_cond_prompt"])].shape[0]))
             )
             for s in range(0, len(ordered_v), eval_bsz):
                 h_p, _vp, m4, sigs, wi, wt, wm = _pack_batch(ordered_v[s : s + eval_bsz])
@@ -551,6 +671,8 @@ def _train_native_wasm_head_torch(args: argparse.Namespace) -> None:
             "wasm_head.bias": head_mod["wasm_head"].bias.detach().to(torch.float16).cpu(),
             "emb_scale": emb_scale.detach().to(torch.float32).cpu().reshape(1),
         }
+        if think_emb is not None:
+            tensors["think_emb.weight"] = think_emb.detach().to(torch.float16).cpu()
         for name, lm in lora_modules.items():
             tensors[f"{name}.lora_a"] = lm.a.detach().to(torch.float16).cpu()
             tensors[f"{name}.lora_b"] = lm.b.detach().to(torch.float16).cpu()
@@ -567,6 +689,9 @@ def _train_native_wasm_head_torch(args: argparse.Namespace) -> None:
             "lora_rank": str(args.lora_rank),
             "lora_alpha": str(args.lora_alpha),
             "lora_targets": ",".join(target_names),
+            "num_think_tokens": str(n_think),
+            "prompt_conditioning": cond_mode,
+            "max_prompt_len": str(args.max_prompt_len),
         }
         path.parent.mkdir(parents=True, exist_ok=True)
         save_file(tensors, str(path), metadata=metadata)
@@ -596,7 +721,7 @@ def _train_native_wasm_head_torch(args: argparse.Namespace) -> None:
             train_rows,
             key=lambda r: (
                 len(r["ids"]) + rng.randint(0, 6),
-                int(h_map[str(r["prompt"])].shape[0]),
+                int(h_map[str(r["_cond_prompt"])].shape[0]),
             ),
         )
         batches = [ordered[s : s + bsz] for s in range(0, len(ordered) - bsz + 1, bsz)]
@@ -680,6 +805,9 @@ def _train_native_wasm_head_torch(args: argparse.Namespace) -> None:
         "lora_rank": args.lora_rank,
         "lora_alpha": args.lora_alpha,
         "lora_targets": list(target_names),
+        "num_think_tokens": n_think,
+        "prompt_conditioning": cond_mode,
+        "max_prompt_len": args.max_prompt_len,
         "train_rows": len(train_rows),
         "val_rows": len(val_rows),
         "epochs": args.epochs,
@@ -737,10 +865,29 @@ def main() -> None:
     parser.add_argument("--lr", type=float, default=2.5e-4)
     parser.add_argument("--max-prompt-len", type=int, default=64)
     parser.add_argument("--max-seq-len", type=int, default=128)
+    parser.add_argument(
+        "--prompt-conditioning",
+        type=str,
+        choices=("none", "sig_header_v1"),
+        default="none",
+        help="Deterministic signature/local/memory/helper/import prefix prepended before extraction.",
+    )
+    parser.add_argument(
+        "--num-think-tokens",
+        type=int,
+        default=0,
+        help="Number of learnable silent latent <think> tokens inserted between sig_emb and BOS.",
+    )
     parser.add_argument("--dtype", type=str, choices=("bf16", "fp16"), default="bf16")
     parser.add_argument("--h-noise-std", type=float, default=0.015)
     parser.add_argument("--compile", action="store_true")
     parser.add_argument("--seed", type=int, default=13042)
+    parser.add_argument(
+        "--init-ckpt",
+        type=Path,
+        default=None,
+        help="Optional warm-start `qwen25_native_wasm_head_v1` safetensors checkpoint.",
+    )
     parser.add_argument(
         "--out-ckpt",
         type=Path,

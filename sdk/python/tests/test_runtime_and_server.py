@@ -1077,12 +1077,112 @@ class RuntimeAndServerTest(unittest.TestCase):
                 all_meta["lora_targets"],
                 ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"],
             )
+            self.assertEqual(all_meta["num_think_tokens"], 0)
+            self.assertEqual(all_meta["prompt_conditioning"], "none")
+            self.assertEqual(all_meta["max_prompt_len"], 64)
+
+            v16_p = Path(tmpd) / "v16.safetensors"
+            v16_hdr = json.dumps(
+                {
+                    "__metadata__": {
+                        "arch": "qwen25_native_wasm_head_v1",
+                        "backbone_family": "qwen3",
+                        "d_model": "5120",
+                        "layer_split": "32",
+                        "n_layers": "40",
+                        "vocab_size": "120",
+                        "max_sigs": "8",
+                        "lora_rank": "32",
+                        "lora_alpha": "64.0",
+                        "lora_targets": "q_proj,k_proj,v_proj,o_proj,gate_proj,up_proj,down_proj",
+                        "num_think_tokens": "4",
+                        "prompt_conditioning": "sig_header_v1",
+                        "max_prompt_len": "96",
+                    }
+                }
+            ).encode("utf-8")
+            v16_p.write_bytes(len(v16_hdr).to_bytes(8, "little") + v16_hdr)
+            v16_meta = load_native_wasm_head_metadata(v16_p)
+            self.assertEqual(v16_meta["num_think_tokens"], 4)
+            self.assertEqual(v16_meta["prompt_conditioning"], "sig_header_v1")
+            self.assertEqual(v16_meta["max_prompt_len"], 96)
 
             bad_p = Path(tmpd) / "bad.safetensors"
             bad_hdr = json.dumps({"__metadata__": {"arch": "wrong_arch"}}).encode("utf-8")
             bad_p.write_bytes(len(bad_hdr).to_bytes(8, "little") + bad_hdr)
             with self.assertRaises(ValueError):
                 load_native_wasm_head_metadata(bad_p)
+
+    def test_sig_header_v1_parity_across_sdk_and_cloud_trainers(self) -> None:
+        import importlib.util
+
+        from vectorcompiler.prompt_conditioning import format_row_prompt, format_sig_header_v1
+
+        repo_root = Path(__file__).resolve().parents[3]
+
+        def _load_mod(name: str, rel: str) -> Any:
+            spec = importlib.util.spec_from_file_location(name, repo_root / rel)
+            assert spec is not None and spec.loader is not None
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+
+        sft_mod = _load_mod("train_cloud_torch_test", "mlx/train_cloud_torch.py")
+        grpo_mod = _load_mod("train_grpo_cloud_torch_test", "mlx/train_grpo_cloud_torch.py")
+
+        sample_rows = [
+            {
+                "prompt": "Compute a - b.",
+                "param_types": ["i32", "i32"],
+                "result_type": "i32",
+                "locals": [],
+                "has_memory": False,
+            },
+            {
+                "prompt": "Sum 1..=n inclusive.",
+                "param_types": ["i32"],
+                "result_type": "i32",
+                "locals": ["i32", "i32"],
+                "has_memory": False,
+            },
+            {
+                "prompt": "Count bytes > 10.",
+                "param_types": ["i32", "i32"],
+                "result_type": "i32",
+                "locals": ["i32", "i32"],
+                "memory_pages": 1,
+            },
+            {
+                "prompt": "Apply helpers.",
+                "param_types": ["i32", "i32"],
+                "result_type": "i32",
+                "locals": [],
+                "has_memory": False,
+                "helpers": [
+                    {"sig": {"params": ["i32"], "results": ["i32"]}, "body": []},
+                    {"sig": {"params": ["i32", "i32"], "results": ["i32"]}, "body": []},
+                ],
+                "imports": [
+                    {
+                        "module": "env",
+                        "name": "clamp",
+                        "sig": {"params": ["i32", "i32"], "results": ["i32"]},
+                    }
+                ],
+            },
+        ]
+        for row in sample_rows:
+            sdk_out = format_row_prompt(row, "sig_header_v1")
+            sft_out = sft_mod._format_row_prompt(row, "sig_header_v1")
+            grpo_out = grpo_mod._format_row_prompt(row, "sig_header_v1")
+            self.assertEqual(sdk_out, sft_out)
+            self.assertEqual(sdk_out, grpo_out)
+            self.assertEqual(format_row_prompt(row, "none"), row["prompt"])
+        self.assertTrue(
+            format_sig_header_v1(
+                "x", param_types=["i32"], result_type="i32", locs=["i32", "i32"]
+            ).startswith("[fn(i32)->i32 loc[1..2]:i32,i32] ")
+        )
 
 
 if __name__ == "__main__":

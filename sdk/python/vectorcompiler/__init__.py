@@ -20,6 +20,12 @@ from .mlx_runtime import (
     configure_mlx_metal_env,
     load_safetensors_selective,
 )
+from .prompt_conditioning import (
+    PROMPT_CONDITIONING_NONE,
+    PROMPT_CONDITIONING_SIG_HEADER_V1,
+    format_row_prompt,
+    format_sig_header_v1,
+)
 from .router import (
     RouteDecision,
     UpstreamForwarder,
@@ -30,6 +36,8 @@ from .server import create_latent_http_server, detect_model_profile, resolve_ser
 
 __all__ = [
     "AGENT_PRESETS",
+    "PROMPT_CONDITIONING_NONE",
+    "PROMPT_CONDITIONING_SIG_HEADER_V1",
     "AgentPreset",
     "LatentSession",
     "LocalLatentRuntime",
@@ -52,6 +60,8 @@ __all__ = [
     "ensure_manifold_binary",
     "ensure_model_asset",
     "find_manifold_binary",
+    "format_row_prompt",
+    "format_sig_header_v1",
     "load_safetensors_selective",
     "resolve_server_assets",
 ]
