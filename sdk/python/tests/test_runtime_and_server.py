@@ -1379,6 +1379,86 @@ class RuntimeAndServerTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 soup_mod.blend_safetensors_linear(pa, pb, 1.5, tmp / "x.safetensors")
 
+    def test_v19_eval_bundle_normalization_and_flex_repulsion(self) -> None:
+        import importlib.util
+
+        import numpy as np
+
+        repo_root = Path(__file__).resolve().parents[3]
+
+        def _load_mod(name: str, rel: str) -> Any:
+            spec = importlib.util.spec_from_file_location(name, repo_root / rel)
+            assert spec is not None and spec.loader is not None
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+
+        exp_mod = _load_mod("export_eval_bundle_test", "mlx/export_eval_bundle.py")
+        norm_slice = exp_mod.normalize_eval_task(
+            {
+                "id": "s1",
+                "category": "byte_slice_read",
+                "prompt": "Read first byte",
+                "memory_pages": 1,
+                "typed_cases": [
+                    {
+                        "args": [{"type": "i32", "value": 0}, {"type": "i32", "value": 2}],
+                        "expect": {"type": "i32", "value": 10},
+                        "memory_hex": "0a0b",
+                    }
+                ],
+                "ref_tokens": ["local_get_0"] * 50,
+            },
+            kind="slice",
+        )
+        self.assertEqual(norm_slice["family"], "byte_slice_read")
+        self.assertEqual(norm_slice["param_types"], ["i32", "i32"])
+        self.assertEqual(norm_slice["result_type"], "i32")
+        self.assertTrue(norm_slice["has_memory"])
+        self.assertTrue(norm_slice["is_long_gt_48"])
+        self.assertEqual(len(norm_slice["cases"]), 1)
+
+        norm_algo = exp_mod.normalize_eval_task(
+            {
+                "id": "a1",
+                "family": "iter_loops_classic",
+                "prompt": "Sum 0..n",
+                "param_types": ["i32"],
+                "result_type": "i32",
+                "locals": ["i32", "i32"],
+                "hidden_cases": [
+                    {
+                        "args": [{"type": "i32", "value": 3}],
+                        "expect": {"type": "i32", "value": 3},
+                    }
+                ],
+                "ref_tokens": ["local_get_0", "return"],
+            },
+            kind="algo",
+        )
+        self.assertFalse(norm_algo["has_memory"])
+        self.assertFalse(norm_algo["is_long_gt_48"])
+        self.assertEqual(norm_algo["locals"], ["i32", "i32"])
+
+        eval_mod = _load_mod("eval_cloud_torch_test", "mlx/eval_cloud_torch.py")
+        logits = np.array([1.0, 5.0, 3.0], dtype=np.float32)
+        adj = eval_mod._apply_flex_logits(
+            logits,
+            [0, 1, 2],
+            (2,),
+            1,
+            {(2,): {1: 2}},
+            {1: {1: 1, 2: 1}},
+            2,
+            flex_alpha=2.2,
+            step_beta=0.25,
+        )
+        # Prefix count 2 => penalty 2.2 * (1 + 0.5) = 3.3, plus step beta 0.25 * (1/2) = 0.125
+        self.assertAlmostEqual(float(adj[1]), 5.0 - 3.3 - 0.125, places=5)
+        self.assertAlmostEqual(float(adj[2]), 3.0 - 0.125, places=5)
+        self.assertAlmostEqual(float(adj[0]), 1.0, places=5)
+        self.assertEqual(eval_mod._masked_argmax(np.array([1.0, 9.0]), [0, 1, 125]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

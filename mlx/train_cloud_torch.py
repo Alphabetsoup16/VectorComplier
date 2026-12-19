@@ -298,19 +298,39 @@ def _train_native_wasm_head_torch(args: argparse.Namespace) -> None:
     if args.self_test:
         device = torch.device("cpu")
         dtype = torch.float32
-        from transformers import Qwen2Config, Qwen2ForCausalLM
+        if args.self_test_family == "llama":
+            from transformers import LlamaConfig, LlamaForCausalLM
 
-        print("Running --self-test with tiny synthetic 4-layer Qwen2Config on CPU...", flush=True)
-        cfg_synth = Qwen2Config(
-            vocab_size=256,
-            hidden_size=128,
-            intermediate_size=256,
-            num_hidden_layers=4,
-            num_attention_heads=4,
-            num_key_value_heads=2,
-            max_position_embeddings=256,
-        )
-        base = Qwen2ForCausalLM(cfg_synth).to(device)
+            print(
+                "Running --self-test with tiny synthetic 4-layer LlamaConfig on CPU...", flush=True
+            )
+            cfg_synth = LlamaConfig(
+                vocab_size=256,
+                hidden_size=128,
+                intermediate_size=256,
+                num_hidden_layers=4,
+                num_attention_heads=4,
+                num_key_value_heads=2,
+                max_position_embeddings=256,
+            )
+            base = LlamaForCausalLM(cfg_synth).to(device)
+            source_model_label = args.source_model_name or "synthetic/llama-self-test"
+        else:
+            from transformers import Qwen2Config, Qwen2ForCausalLM
+
+            print(
+                "Running --self-test with tiny synthetic 4-layer Qwen2Config on CPU...", flush=True
+            )
+            cfg_synth = Qwen2Config(
+                vocab_size=256,
+                hidden_size=128,
+                intermediate_size=256,
+                num_hidden_layers=4,
+                num_attention_heads=4,
+                num_key_value_heads=2,
+                max_position_embeddings=256,
+            )
+            base = Qwen2ForCausalLM(cfg_synth).to(device)
         tok = None
         args.layer_split = 2
         args.epochs = 2
@@ -332,7 +352,8 @@ def _train_native_wasm_head_torch(args: argparse.Namespace) -> None:
         )
         tok = AutoTokenizer.from_pretrained(args.backbone, trust_remote_code=False)
         if tok.pad_token_id is None:
-            tok.pad_token_id = tok.eos_token_id
+            eos_fb = tok.eos_token_id[0] if isinstance(tok.eos_token_id, list) else tok.eos_token_id
+            tok.pad_token_id = int(eos_fb)
         base = _load_pretrained_compat(
             AutoModelForCausalLM, args.backbone, dtype=dtype, device=device
         )
@@ -408,12 +429,13 @@ def _train_native_wasm_head_torch(args: argparse.Namespace) -> None:
     t_ext = time.perf_counter()
     h_map: dict[str, torch.Tensor] = {}
     pad_id = 0 if tok is None else int(tok.pad_token_id)
+    use_special_tokens = fam == "llama"
 
     def _encode_prompt(p: str) -> list[int]:
         if tok is None:
             raw = [((ord(ch) + idx) % 250) + 1 for idx, ch in enumerate(p)]
         else:
-            raw = tok.encode(p, add_special_tokens=False)
+            raw = tok.encode(p, add_special_tokens=use_special_tokens)
         ids = raw[: args.max_prompt_len] if cond_mode != "none" else raw[-args.max_prompt_len :]
         return ids or [pad_id]
 
@@ -692,6 +714,7 @@ def _train_native_wasm_head_torch(args: argparse.Namespace) -> None:
             "num_think_tokens": str(n_think),
             "prompt_conditioning": cond_mode,
             "max_prompt_len": str(args.max_prompt_len),
+            "add_special_tokens": "true" if use_special_tokens else "false",
         }
         path.parent.mkdir(parents=True, exist_ok=True)
         save_file(tensors, str(path), metadata=metadata)
@@ -808,6 +831,7 @@ def _train_native_wasm_head_torch(args: argparse.Namespace) -> None:
         "num_think_tokens": n_think,
         "prompt_conditioning": cond_mode,
         "max_prompt_len": args.max_prompt_len,
+        "add_special_tokens": use_special_tokens,
         "train_rows": len(train_rows),
         "val_rows": len(val_rows),
         "epochs": args.epochs,
@@ -1255,6 +1279,13 @@ def main() -> None:
     parser.add_argument("--hf-push-path", type=str, default=None)
     parser.add_argument("--push-every-epochs", type=int, default=2)
     parser.add_argument("--self-test", action="store_true")
+    parser.add_argument(
+        "--self-test-family",
+        type=str,
+        choices=("qwen2", "llama"),
+        default="qwen2",
+        help="Model family used for --self-test.",
+    )
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
