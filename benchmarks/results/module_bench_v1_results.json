@@ -1,0 +1,137 @@
+{
+  "arena_interop_verified": true,
+  "component_verified": true,
+  "max_total_instrs": 173,
+  "milestone": "v22",
+  "passed": 12,
+  "results": [
+    {
+      "component_verified": null,
+      "e2e_passed": 4,
+      "e2e_total": 4,
+      "elapsed_ms": 221.69,
+      "helpers": 2,
+      "id": "diamond_parallel_wavefront",
+      "parallel_waves": 2,
+      "status": "pass",
+      "total_instrs": 20,
+      "wasm_bytes": 96
+    },
+    {
+      "component_verified": null,
+      "e2e_passed": 4,
+      "e2e_total": 4,
+      "elapsed_ms": 9.41,
+      "helpers": 3,
+      "id": "deep_4level_chain",
+      "parallel_waves": 4,
+      "status": "pass",
+      "total_instrs": 25,
+      "wasm_bytes": 113
+    },
+    {
+      "component_verified": null,
+      "e2e_passed": 3,
+      "e2e_total": 3,
+      "elapsed_ms": 5.85,
+      "helpers": 2,
+      "id": "multi_type_i32_i64_f32",
+      "parallel_waves": 2,
+      "status": "pass",
+      "total_instrs": 18,
+      "wasm_bytes": 88
+    },
+    {
+      "component_verified": null,
+      "e2e_passed": 1,
+      "e2e_total": 1,
+      "elapsed_ms": 0.48,
+      "helpers": 2,
+      "id": "shared_mem_slice_checksum",
+      "parallel_waves": 2,
+      "status": "pass",
+      "total_instrs": 28,
+      "wasm_bytes": 128
+    },
+    {
+      "component_verified": null,
+      "e2e_passed": 1,
+      "e2e_total": 1,
+      "elapsed_ms": 0.65,
+      "helpers": 2,
+      "id": "v21_arena_v22_multifunc_interop",
+      "parallel_waves": 2,
+      "status": "pass",
+      "total_instrs": 38,
+      "wasm_bytes": 167
+    },
+    {
+      "component_verified": null,
+      "e2e_passed": 0,
+      "e2e_total": 0,
+      "elapsed_ms": 7.14,
+      "helpers": 5,
+      "id": "large_gt_128_instrs_module",
+      "parallel_waves": 2,
+      "status": "pass",
+      "total_instrs": 173,
+      "wasm_bytes": 408
+    },
+    {
+      "component_verified": null,
+      "e2e_passed": 4,
+      "e2e_total": 4,
+      "elapsed_ms": 9.55,
+      "helpers": 2,
+      "id": "mixed_provided_and_synth_z3",
+      "parallel_waves": 2,
+      "status": "pass",
+      "total_instrs": 20,
+      "wasm_bytes": 93
+    },
+    {
+      "component_verified": null,
+      "e2e_passed": 3,
+      "e2e_total": 3,
+      "elapsed_ms": 5.6,
+      "helpers": 2,
+      "id": "out_of_order_call_local_remap",
+      "parallel_waves": 3,
+      "status": "pass",
+      "total_instrs": 15,
+      "wasm_bytes": 83
+    },
+    {
+      "component_verified": true,
+      "e2e_passed": 3,
+      "e2e_total": 3,
+      "elapsed_ms": 9.7,
+      "helpers": 2,
+      "id": "multifunc_component_model_emit",
+      "parallel_waves": 2,
+      "status": "pass",
+      "total_instrs": 18,
+      "wasm_bytes": 94
+    },
+    {
+      "elapsed_ms": 0.02,
+      "id": "reject_cycle_fail_closed",
+      "status": "pass_rejected_fail_closed"
+    },
+    {
+      "elapsed_ms": 0.0,
+      "id": "reject_arena_without_memory_fail_closed",
+      "status": "pass_rejected_fail_closed"
+    },
+    {
+      "elapsed_ms": 0.03,
+      "id": "reject_unauthorized_mem_effect_fail_closed",
+      "status": "pass_rejected_fail_closed"
+    }
+  ],
+  "schema_version": 1,
+  "suite": "ModuleBench_v1",
+  "suite_path": "benchmarks/module_bench_v1/suite.json",
+  "tasks": 12,
+  "total_seconds": 0.27
+}

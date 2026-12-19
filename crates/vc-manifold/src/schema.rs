@@ -558,8 +558,8 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["list_builtin", "search", "index", "mine", "compose", "emit_wit", "emit_component"],
-                        "description": "`list_builtin` lists compact docs/sigs; `search` retrieves top-k symbols; `index` builds `.vlst.json`; `mine` extracts repeated subroutines; `compose` synthesizes, Z3-verifies, and links a multi-stage DAG into one `.wasm`; `emit_wit` generates a Component Model `.wit` interface from IR; `emit_component` emits a validated Component Model `.wasm` binary with `cabi_realloc`."
+                        "enum": ["list_builtin", "search", "index", "mine", "compose", "plan_module", "emit_wit", "emit_component"],
+                        "description": "`list_builtin` lists compact docs/sigs; `search` retrieves top-k symbols; `index` builds `.vlst.json`; `mine` extracts repeated subroutines; `compose` synthesizes, Z3-verifies, and links a multi-stage DAG into one `.wasm`; `plan_module` schedules a wavefront-parallel hierarchical multi-function `ModulePlan` into one verified `.wasm` (or Component Model binary); `emit_wit` generates a Component Model `.wit` interface from IR; `emit_component` emits a validated Component Model `.wasm` binary with `cabi_realloc`."
                     },
                     "query": { "type": "string", "description": "Natural-language intent query for `action=search`." },
                     "io": { "type": "string", "description": "Behavioral I/O spec (`48,18->6; 100,25->25`) for `action=search`." },
@@ -574,6 +574,8 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "max_extracts": { "type": "integer", "minimum": 1, "maximum": 32, "default": 5, "description": "Maximum mined subroutines to extract." },
                     "dag": { "type": "object", "description": "Multi-stage `DagComposeSpec` JSON object for `action=compose`." },
                     "dag_path": { "type": "string", "description": "Path to JSON `DagComposeSpec` file for `action=compose`." },
+                    "plan": { "type": "object", "description": "Hierarchical multi-function `ModulePlan` JSON object for `action=plan_module`." },
+                    "plan_path": { "type": "string", "description": "Path to JSON `ModulePlan` file for `action=plan_module`." },
                     "ir": { "type": "object", "description": "Inline Program IR v2 JSON object for `action=emit_wit`." },
                     "ir_path": { "type": "string", "description": "Path to `.vcir` JSON file for `action=emit_wit`." },
                     "package": { "type": "string", "default": "vectorcompiler:kernel@0.4.0", "description": "WIT package header for `action=emit_wit`." },
@@ -616,6 +618,11 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "symbols": { "type": ["array", "null"] },
                     "mined": { "type": ["array", "null"] },
                     "topo_order": { "type": ["array", "null"] },
+                    "levels": { "type": ["array", "null"] },
+                    "call_graph": { "type": ["object", "null"] },
+                    "parallel_waves": { "type": ["integer", "null"] },
+                    "total_instrs": { "type": ["integer", "null"] },
+                    "function_reports": { "type": ["array", "null"] },
                     "stage_reports": { "type": ["array", "null"] },
                     "e2e_passed": { "type": ["integer", "null"] },
                     "e2e_total": { "type": ["integer", "null"] },

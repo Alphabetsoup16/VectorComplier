@@ -10,7 +10,8 @@ use vc_ir::{apply_cas_patch, IrPatch, ValType};
 use vc_link::{
     compose_verified_dag, emit_wit_for_module, index_builtin_packs, index_wasm_library,
     index_wit_file, mine_verified_library, search_behavioral, search_complementary_semantic,
-    search_semantic, DagComposeSpec, LatentSymbolTable, SideEffectClass,
+    search_semantic, synthesize_module_plan, DagComposeSpec, LatentSymbolTable, ModulePlan,
+    SideEffectClass,
 };
 use vc_lower_wasm::{lift_wasm_function, lower_component, lower_module};
 use vc_refine::{superoptimize_module, EGraphConfig};
@@ -451,6 +452,146 @@ impl ManifoldEngine {
                     }),
                 })
             }
+            "plan_module" => {
+                let plan_val = if let Some(v) = args.get("plan") {
+                    v.clone()
+                } else if let Some(p) = args.get("plan_path").and_then(Value::as_str) {
+                    let bytes = read_bounded_bytes(Path::new(p))?;
+                    serde_json::from_slice(&bytes).map_err(|e| {
+                        OpError::new(
+                            format!("parse `--plan` file `{p}` failed: {e}"),
+                            "Provide a valid JSON `ModulePlan`.",
+                        )
+                    })?
+                } else {
+                    return Err(OpError::new(
+                        "`action=plan_module` requires `plan` JSON object (or `plan_path`)",
+                        "Pass `plan: { functions: [...], end_to_end_cases: [...] }`.",
+                    ));
+                };
+                let plan: ModulePlan = serde_json::from_value(plan_val).map_err(|e| {
+                    OpError::new(
+                        format!("invalid `plan` specification: {e}"),
+                        "Check `functions`, `depends_on`, `memory_pages`, and `end_to_end_*`.",
+                    )
+                })?;
+                let fuel = args
+                    .get("fuel")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(100_000)
+                    .max(1);
+                let solver = parse_solver(args.get("solver").and_then(Value::as_str))?;
+                let allowed_effects: Vec<SideEffectClass> = if plan.memory_pages.is_some() {
+                    vec![
+                        SideEffectClass::Pure,
+                        SideEffectClass::MemRead,
+                        SideEffectClass::MemWrite,
+                    ]
+                } else {
+                    vec![SideEffectClass::Pure]
+                };
+                let outcome =
+                    synthesize_module_plan(&plan, solver, &allowed_effects, fuel).map_err(|e| {
+                        OpError::new(
+                            format!("plan_module failed: {e:#}"),
+                            "Verify acyclicity, effects, arena memory_pages, and function specs.",
+                        )
+                    })?;
+
+                if let Some(vcir_out) = args.get("output_vcir").and_then(Value::as_str) {
+                    let txt = serde_json::to_string_pretty(&outcome.module)
+                        .map_err(|e| OpError::new(e.to_string(), "Failed serializing IR"))?;
+                    fs::write(vcir_out, format!("{txt}\n")).map_err(|e| {
+                        OpError::new(
+                            format!("write `{vcir_out}` failed: {e}"),
+                            "Check output directory permissions.",
+                        )
+                    })?;
+                }
+                if let Some(wasm_out) = args.get("output_wasm").and_then(Value::as_str) {
+                    fs::write(wasm_out, &outcome.wasm).map_err(|e| {
+                        OpError::new(
+                            format!("write `{wasm_out}` failed: {e}"),
+                            "Check output directory permissions.",
+                        )
+                    })?;
+                }
+                let mut comp_bytes_len: Option<usize> = None;
+                let mut comp_sha: Option<String> = None;
+                if let Some(ref comp) = outcome.component_wasm {
+                    comp_bytes_len = Some(comp.len());
+                    comp_sha = Some(sha256_hex(comp));
+                    if let Some(out_p) = args.get("output_component").and_then(Value::as_str) {
+                        fs::write(out_p, comp).map_err(|e| {
+                            OpError::new(
+                                format!("write `{out_p}` failed: {e}"),
+                                "Check output path directory permissions.",
+                            )
+                        })?;
+                    }
+                }
+                let receipt_digest = write_verification_receipt(
+                    args.get("receipt_out").and_then(Value::as_str),
+                    &outcome.wasm,
+                    &outcome.module,
+                    None,
+                    Some(outcome.all_z3_proven),
+                    Some("z3"),
+                    outcome.e2e_passed,
+                    outcome.e2e_total,
+                    fuel,
+                    args.get("signing_key_file").and_then(Value::as_str),
+                )?;
+                let compact = args
+                    .get("compact")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let ir_bytes = serde_json::to_vec(&outcome.module).map_err(ir_err)?;
+                let ir_sha256 = sha256_hex(&ir_bytes);
+                let module_val = if compact {
+                    Value::Null
+                } else {
+                    serde_json::to_value(&outcome.module).map_err(ir_err)?
+                };
+                Ok(OpOutcome {
+                    summary: format!(
+                        "Planned {} funcs ({} helpers, {} waves, {} instrs), e2e {}/{}, wasm={}B, all_z3={}",
+                        outcome.function_reports.len(),
+                        outcome.module.helpers.len(),
+                        outcome.parallel_waves,
+                        outcome.total_instrs,
+                        outcome.e2e_passed,
+                        outcome.e2e_total,
+                        outcome.wasm.len(),
+                        outcome.all_z3_proven
+                    ),
+                    structured: json!({
+                        "ok": true,
+                        "action": "plan_module",
+                        "topo_order": outcome.topo_order,
+                        "levels": outcome.levels,
+                        "call_graph": outcome.call_graph,
+                        "parallel_waves": outcome.parallel_waves,
+                        "total_instrs": outcome.total_instrs,
+                        "function_reports": outcome.function_reports,
+                        "e2e_passed": outcome.e2e_passed,
+                        "e2e_total": outcome.e2e_total,
+                        "all_stages_z3_proven": outcome.all_z3_proven,
+                        "wasm_bytes": outcome.wasm.len(),
+                        "component_bytes": comp_bytes_len,
+                        "sha256": comp_sha,
+                        "component_verified": outcome.component_verified,
+                        "receipt_digest": receipt_digest,
+                        "ir_sha256": ir_sha256,
+                        "module": module_val,
+                        "total_symbols": Value::Null,
+                        "out_path": Value::Null,
+                        "matches": Value::Null,
+                        "symbols": Value::Null,
+                        "mined": Value::Null,
+                    }),
+                })
+            }
             "emit_wit" | "emit_component" => {
                 let is_component = action == "emit_component";
                 let module = match (
@@ -573,7 +714,7 @@ impl ManifoldEngine {
             }
             other => Err(OpError::new(
                 format!("unknown link action `{other}`"),
-                "Use `action`: `list_builtin`, `search`, `index`, `mine`, `compose`, `emit_wit`, or `emit_component`.",
+                "Use `action`: `list_builtin`, `search`, `index`, `mine`, `compose`, `plan_module`, `emit_wit`, or `emit_component`.",
             )),
         }
     }

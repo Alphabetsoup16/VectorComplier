@@ -1459,6 +1459,143 @@ class RuntimeAndServerTest(unittest.TestCase):
         self.assertAlmostEqual(float(adj[0]), 1.0, places=5)
         self.assertEqual(eval_mod._masked_argmax(np.array([1.0, 9.0]), [0, 1, 125]), 1)
 
+    def test_v20_coprocessor_profiles_health_plan_endpoint_and_cli(self) -> None:
+        import json
+        import tempfile
+        import threading
+        import urllib.request
+        from pathlib import Path
+
+        from vectorcompiler import (
+            LocalLatentRuntime,
+            create_latent_http_server,
+            detect_model_profile,
+            load_native_wasm_head_metadata,
+        )
+        from vectorcompiler.cli import render_mcp_config, run_doctor
+
+        with tempfile.TemporaryDirectory() as tmpd:
+            td = Path(tmpd)
+            for sub, cfg, want in (
+                ("m15", {"hidden_size": 1536, "model_type": "qwen2"}, "1.5b"),
+                ("m7", {"hidden_size": 3584, "model_type": "qwen2"}, "7b"),
+                ("m14", {"hidden_size": 5120, "model_type": "qwen3"}, "14b"),
+                (
+                    "llama8",
+                    {
+                        "hidden_size": 4096,
+                        "model_type": "llama",
+                        "architectures": ["LlamaForCausalLM"],
+                    },
+                    "llama8b",
+                ),
+            ):
+                d = td / sub
+                d.mkdir()
+                (d / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+                self.assertEqual(detect_model_profile(d), want)
+
+            # Synthetic safetensors header for metadata check
+            st_path = td / "head.safetensors"
+            hdr = json.dumps(
+                {
+                    "__metadata__": {
+                        "arch": "qwen25_native_wasm_head_v1",
+                        "backbone_family": "llama",
+                        "source_model": "NousResearch/Meta-Llama-3.1-8B-Instruct",
+                        "d_model": "4096",
+                        "layer_split": "24",
+                        "n_layers": "32",
+                        "vocab_size": "120",
+                        "add_special_tokens": "true",
+                    }
+                }
+            ).encode("utf-8")
+            st_path.write_bytes(len(hdr).to_bytes(8, "little") + hdr)
+            meta = load_native_wasm_head_metadata(st_path)
+            self.assertTrue(meta["add_special_tokens"])
+            self.assertEqual(meta["backbone_family"], "llama")
+            self.assertEqual(meta["source_model"], "NousResearch/Meta-Llama-3.1-8B-Instruct")
+
+        class _StubBackend:
+            def __init__(self) -> None:
+                self.native_head_metadata = {
+                    "backbone_family": "llama",
+                    "add_special_tokens": True,
+                }
+
+            def extract_hidden_states(self, prompt: str) -> list[list[float]]:
+                del prompt
+                return [[0.0, 0.0]]
+
+            def close(self) -> None:
+                pass
+
+        with LocalLatentRuntime(_StubBackend()) as runtime:
+            srv = create_latent_http_server(runtime, host="127.0.0.1", port=0)
+            port = srv.server_address[1]
+            th = threading.Thread(target=srv.serve_forever, daemon=True)
+            th.start()
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=10) as r:
+                    health = json.loads(r.read().decode("utf-8"))
+                self.assertTrue(health["ok"])
+                self.assertIn("plan_module", health["capabilities"])
+                self.assertEqual(health["native_head"]["backbone_family"], "llama")
+
+                plan_body = json.dumps(
+                    {
+                        "plan": {
+                            "export_name": "http_diamond",
+                            "functions": [
+                                {
+                                    "name": "a",
+                                    "params": ["i32", "i32"],
+                                    "result": "i32",
+                                    "io": "1,2->3; 4,5->9; 0,7->7",
+                                },
+                                {
+                                    "name": "b",
+                                    "params": ["i32", "i32"],
+                                    "result": "i32",
+                                    "io": "1,2->2; 3,4->12; 5,6->30",
+                                },
+                                {
+                                    "name": "c",
+                                    "params": ["i32", "i32"],
+                                    "result": "i32",
+                                    "depends_on": ["a", "b"],
+                                    "io": "1,2->5; 3,4->19; 5,6->41",
+                                },
+                            ],
+                            "end_to_end_cases": [[[1, 2], 5], [[3, 4], 19]],
+                        }
+                    }
+                ).encode("utf-8")
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/v1/latent/plan",
+                    data=plan_body,
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=15) as r:
+                    self.assertEqual(r.headers.get("X-VectorCompiler-Route"), "latent")
+                    body = json.loads(r.read().decode("utf-8"))
+                self.assertTrue(body["ok"])
+                self.assertEqual(body["code_tokens_emitted"], 0)
+                self.assertEqual(body["parallel_waves"], 2)
+                self.assertEqual(body["e2e_passed"], 2)
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
+        doc = run_doctor()
+        self.assertTrue(doc["ok"])
+        self.assertTrue(doc["wasmtime_probe_ok"])
+        self.assertIn("claude mcp add manifold", render_mcp_config("claude", "/bin/manifold"))
+        parsed_json_cfg = json.loads(render_mcp_config("json", "/bin/manifold"))
+        self.assertEqual(parsed_json_cfg["mcpServers"]["manifold"]["args"], ["mcp"])
+
 
 if __name__ == "__main__":
     unittest.main()

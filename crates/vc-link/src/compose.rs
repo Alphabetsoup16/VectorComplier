@@ -63,7 +63,7 @@ impl TypedComposeVal {
         }
     }
 
-    fn matches_wasm(self, got: WasmScalar) -> bool {
+    pub(crate) fn matches_wasm(self, got: WasmScalar) -> bool {
         match (self, got) {
             (Self::I32(a), WasmScalar::I32(b)) => a == b,
             (Self::I64(a), WasmScalar::I64(b)) => a == b,

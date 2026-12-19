@@ -23,6 +23,7 @@ numpy = ["numpy>=1.24"]
 mlx = ["mlx>=0.18", "numpy>=1.24"]
 
 [project.scripts]
+vectorcompiler = "vectorcompiler.cli:main"
 vectorcompiler-server = "vectorcompiler.server:main"
 vectorcompiler-launch = "vectorcompiler.launch:main"
 

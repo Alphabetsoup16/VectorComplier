@@ -750,6 +750,36 @@ class ManifoldClient:
             payload["receipt_out"] = receipt_out
         return self.call_tool("manifold_link", payload)
 
+    def plan_module(
+        self,
+        plan: dict[str, Any],
+        *,
+        solver: str = "auto",
+        fuel: int = 100_000,
+        output_vcir: str | None = None,
+        output_wasm: str | None = None,
+        output_component: str | None = None,
+        receipt_out: str | None = None,
+        compact: bool = False,
+    ) -> dict[str, Any]:
+        """Schedule, synthesize, verify, and link a hierarchical multi-function `ModulePlan`."""
+        payload: dict[str, Any] = {
+            "action": "plan_module",
+            "plan": plan,
+            "solver": solver,
+            "fuel": fuel,
+            "compact": compact,
+        }
+        if output_vcir is not None:
+            payload["output_vcir"] = output_vcir
+        if output_wasm is not None:
+            payload["output_wasm"] = output_wasm
+        if output_component is not None:
+            payload["output_component"] = output_component
+        if receipt_out is not None:
+            payload["receipt_out"] = receipt_out
+        return self.call_tool("manifold_link", payload)
+
     def superopt(
         self,
         *,

@@ -18,7 +18,14 @@ from .mlx_runtime import (
     MlxQwenResidualBackend,
     ResidualExtractor,
     configure_mlx_metal_env,
+    load_native_wasm_head_metadata,
     load_safetensors_selective,
+)
+from .planner import (
+    HierarchicalLatentPlanner,
+    ModuleOutline,
+    PlannedFuncSpec,
+    compute_wavefront_levels,
 )
 from .prompt_conditioning import (
     PROMPT_CONDITIONING_NONE,
@@ -39,12 +46,15 @@ __all__ = [
     "PROMPT_CONDITIONING_NONE",
     "PROMPT_CONDITIONING_SIG_HEADER_V1",
     "AgentPreset",
+    "HierarchicalLatentPlanner",
     "LatentSession",
     "LocalLatentRuntime",
     "ManifoldClient",
     "ManifoldError",
     "MaskOracle",
     "MlxQwenResidualBackend",
+    "ModuleOutline",
+    "PlannedFuncSpec",
     "ResidualExtractor",
     "RouteDecision",
     "UpstreamForwarder",
@@ -52,6 +62,7 @@ __all__ = [
     "build_agent_launch_env",
     "build_verdict_assumptions",
     "classify_request",
+    "compute_wavefront_levels",
     "configure_mlx_metal_env",
     "create_latent_http_server",
     "detect_model_profile",
@@ -62,6 +73,7 @@ __all__ = [
     "find_manifold_binary",
     "format_row_prompt",
     "format_sig_header_v1",
+    "load_native_wasm_head_metadata",
     "load_safetensors_selective",
     "resolve_server_assets",
 ]

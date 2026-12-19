@@ -147,6 +147,8 @@ def load_native_wasm_head_metadata(path: str | Path) -> dict[str, Any]:
         "num_think_tokens": int(meta.get("num_think_tokens", 0)),
         "prompt_conditioning": str(meta.get("prompt_conditioning", "none")),
         "max_prompt_len": int(meta.get("max_prompt_len", 64)),
+        "add_special_tokens": str(meta.get("add_special_tokens", "false")).lower() == "true",
+        "source_model": str(meta.get("source_model", "")),
     }
 
 

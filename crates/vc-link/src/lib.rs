@@ -6,6 +6,7 @@
 pub mod compose;
 pub mod embed;
 pub mod mine;
+pub mod plan;
 pub mod resolver;
 pub mod symbol;
 pub mod wit;
@@ -20,6 +21,10 @@ pub use embed::{
     encode_query_semantic, probe_inputs_for_arity, split_semantic_clauses, DEFAULT_CAFT_ALPHA,
 };
 pub use mine::{mine_verified_library, MineReport, MinedSubroutine};
+pub use plan::{
+    plan_wavefront_levels, remap_call_local_instrs, synthesize_module_plan, FunctionPlanReport,
+    MemoryReadOffsetSpec, ModulePlan, ModulePlanOutcome, PlannedCase, PlannedFunc, ResultOffsetTag,
+};
 pub use resolver::{
     index_builtin_packs, index_wasm_library, index_wit_file, search_behavioral,
     search_complementary_semantic, search_semantic, synthesize_linked, SymbolMatch,

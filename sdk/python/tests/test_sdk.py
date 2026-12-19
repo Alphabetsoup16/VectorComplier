@@ -793,6 +793,77 @@ class VectorCompilerSdkTest(unittest.TestCase):
             self.assertEqual(res["result_i32"], 4096)
             self.assertEqual(res["memory_out_hex"], "0a141e2832")
 
+    def test_v22_plan_module_and_hierarchical_latent_planner(self) -> None:
+        from vectorcompiler import (
+            HierarchicalLatentPlanner,
+            ModuleOutline,
+            PlannedFuncSpec,
+            compute_wavefront_levels,
+        )
+
+        class _FakeBackend:
+            def __init__(self) -> None:
+                self.prompts: list[str] = []
+
+            def extract_hidden_states(self, prompt: str) -> list[list[float]]:
+                self.prompts.append(prompt)
+                return [[1.0, 2.0]]
+
+        outline = ModuleOutline(
+            export_name="py_diamond",
+            module_prompt="Build a diamond module combining left (a+b) and right (a*b)",
+            functions=(
+                PlannedFuncSpec(
+                    name="left",
+                    params=("i32", "i32"),
+                    result="i32",
+                    io="1,2->3; 4,5->9; 0,7->7",
+                ),
+                PlannedFuncSpec(
+                    name="right",
+                    params=("i32", "i32"),
+                    result="i32",
+                    io="1,2->2; 3,4->12; 5,6->30",
+                ),
+                PlannedFuncSpec(
+                    name="combine",
+                    params=("i32", "i32"),
+                    result="i32",
+                    depends_on=("left", "right"),
+                    io="1,2->5; 3,4->19; 5,6->41",
+                ),
+            ),
+            end_to_end_cases=[[[1, 2], 5], [[3, 4], 19], [[5, 6], 41]],
+        )
+        waves = compute_wavefront_levels(outline.functions)
+        self.assertEqual([[f.name for f in w] for w in waves], [["left", "right"], ["combine"]])
+
+        backend = _FakeBackend()
+        seen_prior_counts: dict[str, int] = {}
+
+        def _synth(
+            spec: PlannedFuncSpec,
+            shared_hidden: object,
+            prior_sigs: list[dict[str, object]],
+            attempt: int,
+        ) -> dict[str, object] | None:
+            self.assertIsNotNone(shared_hidden)
+            seen_prior_counts[spec.name] = len(prior_sigs)
+            if spec.name == "left" and attempt == 0:
+                return None  # exercise single targeted retry
+            return None
+
+        with ManifoldClient() as mc:
+            planner = HierarchicalLatentPlanner(mc, backend=backend, func_synthesizer=_synth)
+            res = planner.plan_and_build(outline)
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["parallel_waves"], 2)
+            self.assertEqual(res["e2e_passed"], 3)
+            self.assertEqual(res["e2e_total"], 3)
+            self.assertTrue(res["planner_shared_context"])
+            self.assertEqual(len(backend.prompts), 1)
+            self.assertEqual(seen_prior_counts["combine"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()

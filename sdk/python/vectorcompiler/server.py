@@ -23,6 +23,18 @@ from .router import (
 MODEL_ID = "vectorcompiler/local-latent"
 
 MODEL_ASSET_PROFILES: dict[str, dict[str, str | None]] = {
+    "14b": {
+        "decoder": None,
+        "lora": None,
+        "feedback_proj": None,
+        "feedback_lora": None,
+    },
+    "llama8b": {
+        "decoder": None,
+        "lora": None,
+        "feedback_proj": None,
+        "feedback_lora": None,
+    },
     "7b": {
         "decoder": "direct_latent_decoder_7b_v1.safetensors",
         "lora": None,
@@ -39,12 +51,19 @@ MODEL_ASSET_PROFILES: dict[str, dict[str, str | None]] = {
 
 
 def detect_model_profile(model_dir: str | Path) -> str:
-    """Detect whether *model_dir* configures a 7B (`hidden_size >= 3072`) or 1.5B backbone."""
+    """Detect backbone profile (`llama8b`, `14b`, `7b`, or `1.5b`) from `config.json`."""
     cfg_path = Path(model_dir) / "config.json"
     if cfg_path.is_file():
         try:
             cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
-            if int(cfg.get("hidden_size", 0)) >= 3072:
+            model_type = str(cfg.get("model_type") or "").lower()
+            archs = " ".join(str(a).lower() for a in (cfg.get("architectures") or []))
+            if model_type == "llama" or "llama" in archs:
+                return "llama8b"
+            hidden = int(cfg.get("hidden_size", 0))
+            if hidden >= 5120:
+                return "14b"
+            if hidden >= 3072:
                 return "7b"
         except (OSError, ValueError, TypeError):
             pass
@@ -274,15 +293,19 @@ def create_latent_http_server(
             if path == "/health":
                 with counts_lock:
                     counts_copy = dict(route_counts)
+                native_meta = getattr(runtime.backend, "native_head_metadata", None)
                 self._send_json(
                     HTTPStatus.OK,
                     {
                         "ok": True,
+                        "version": "6.0.0",
                         "runtime": "vectorcompiler-local-latent",
                         "model": MODEL_ID,
                         "route_mode": effective_mode,
                         "upstream_configured": forwarder is not None,
                         "route_counts": counts_copy,
+                        "native_head": native_meta,
+                        "capabilities": ["compile", "plan_module", "arena_v3", "component_wit"],
                     },
                 )
             elif path == "/v1/models":
@@ -308,6 +331,33 @@ def create_latent_http_server(
                 req, raw_body = self._read_json_body()
             except Exception as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+                return
+
+            if path == "/v1/latent/plan":
+                raw_plan = req.get("plan")
+                plan_obj: dict[str, Any] = raw_plan if isinstance(raw_plan, dict) else req
+                funcs = plan_obj.get("functions")
+                if not isinstance(funcs, list) or not funcs:
+                    self._send_json(
+                        HTTPStatus.BAD_REQUEST,
+                        {"ok": False, "error": "`plan.functions` must be a non-empty list"},
+                    )
+                    return
+                try:
+                    with lock:
+                        res = runtime._mcp.plan_module(
+                            plan_obj,
+                            solver=str(req.get("solver", "auto")),
+                            fuel=int(req.get("fuel", 100_000)),
+                            compact=bool(req.get("compact", False)),
+                        )
+                    res["code_tokens_emitted"] = 0
+                    _bump_route("latent")
+                    self._send_json(
+                        HTTPStatus.OK, res, extra_headers={"X-VectorCompiler-Route": "latent"}
+                    )
+                except (ManifoldError, ValueError) as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
                 return
 
             if path == "/v1/latent/compile":
@@ -510,6 +560,11 @@ def main() -> None:
         help="Override Turn-2 Mid-LoRA adapter path",
     )
     parser.add_argument(
+        "--native-head-weights",
+        default=None,
+        help="Optional `qwen25_native_wasm_head_v1` safetensors checkpoint for 14B/Llama-3.1 heads",
+    )
+    parser.add_argument(
         "--max-ops-per-buffer",
         type=int,
         default=None,
@@ -572,6 +627,7 @@ def main() -> None:
         lora_weights=assets["lora"],
         feedback_proj_weights=assets["feedback_proj"],
         feedback_lora_weights=assets["feedback_lora"],
+        native_wasm_head_weights=args.native_head_weights,
     )
     with LocalLatentRuntime(
         backend,

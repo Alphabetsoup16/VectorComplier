@@ -39,6 +39,7 @@ Traditional AI coding loops force a neural network to dump rich continuous hidde
 | **Zero-Shot Compositional (`Direct v3` + Hybrid `v3`)** | **9 / 20 · 14 / 20** | **`9/20` (`45.0%`) zero-shot neural** (`9x` `v5.0.0`'s `1/20` after 2,292+ scaled rows); **`14/20` (`70%`)** hybrid (`typed_decoder_v3`) | [`direct_v3_and_in_llm_feedback_v600_results.json`](benchmarks/results/direct_v3_and_in_llm_feedback_v600_results.json) |
 | **Byte/i64 Slices & Live Wasmtime Component ABI (`16`)** | **16 / 16 (100.0%)** | `97`-token slices, fail-closed `expect_memory_hex`, `emit_wit`, & **live Wasmtime `CompiledComponent`** Canonical-ABI execution (`cabi_realloc` + `list<u8>`/`list<s64>`/`string`) | [`slice_bench_v1/suite.json`](benchmarks/slice_bench_v1/suite.json) |
 | **`Macro-IR v3` Arena Heap (`ArenaBench_v1`, 12 tasks + 4 Z3)** | **12 / 12 · 4 / 4 Z3** | Gated `127`-token bump arena (`4092` cursor / `4096` base, `8`-byte align, `allow_arena: false` keeps `v12–v18` `120`-vocab intact), `read_memory_offset="result"`, **`4/4` full-domain Z3 `QF_ABV` proofs (`0.03s`)**, & live `CompiledComponent` `cabi_realloc` + `arena_alloc` interop (`0.13s`) | [`arena_bench_v1_results.json`](benchmarks/results/arena_bench_v1_results.json) |
+| **Hierarchical Multi-Function Planner (`ModuleBench_v1`, `v22`)** | **12 / 12 (`173` instrs)** | Wavefront-parallel `ModulePlan` (`plan_module`, `std::thread::scope`, `HierarchicalLatentPlanner`, `0.553s`): breaks single-function `128`-tok cap (`173` instrs, 5 helpers), live `v21` arena interop (`read_memory_offset="result"`), out-of-order `call_local` remap, Z3-proven leaves, live `CompiledComponent`, & 3/3 fail-closed rejections | [`module_bench_v1_results.json`](benchmarks/results/module_bench_v1_results.json) |
 | **Typed Wasm Synthesis (`TypedBench_v2`, 80 tasks)** | **74 / 80 (92.5%)** | `66/80` (`82.5%`) hidden pass across `i32`/`i64`/`f32`/`loop`/memory, `21/23` Rust kernels, `383.48 ms` mean | [`typed_bench_v2_v190.json`](benchmarks/results/typed_bench_v2_v190.json) |
 | **Compositional Multi-Function Wasm (`CompositionalBench_v1`, 20)** | **14 / 20 (70.0%)** | `call_local=8/10`, `call_import=6/10` (`typed_decoder_v3`, `611.53 ms` median); `1/20` zero-shot via `DirectLatentWasmDecoder v2` | [`compositional_bench_v1_results.json`](benchmarks/results/compositional_bench_v1_results.json) |
 | **Buggy IR Repair (`RepairBench_v1`, 20 tasks)** | **20 / 20 (100.0%)** | `20/20` hidden pass, **`20/20` Z3-proven**, `9.00 ms` median | [`repair_bench_v1_results.json`](benchmarks/results/repair_bench_v1_results.json) |
@@ -102,10 +103,11 @@ manifold link --action emit_component --ir-path slice.vcir --package vectorcompi
 ### 3. Local-LLM Live Serving (`mlx_runtime` + OpenAI/Anthropic HTTP) & Agent Launcher
 
 ```bash
-# Fetch SHA-256-verified 1.5B + Flagship 7B v10 checkpoints (~12 MB git checkout stays tiny)
+# Pre-fetch SHA-256-verified 1.5B + Flagship 7B v10 checkpoints & verify local coprocessor
 python3 scripts/dev.py fetch-models
+PYTHONPATH=sdk/python python3 -m vectorcompiler.cli doctor
 
-# Serve local Qwen2.5-Coder (7B flagship or 1.5B) in hybrid mode (latent kernels + upstream chat/tool_use)
+# Serve local Qwen (1.5B/7B/14B) or Llama-3.1-8B in hybrid mode (latent kernels + upstream chat/tool_use)
 PYTHONPATH=sdk/python python3 -m vectorcompiler.server --model-dir /path/to/Qwen2.5-Coder-7B-Instruct-4bit --route-mode hybrid --upstream-url https://api.openai.com --port 8787
 
 # Or one-command launch any coding agent against localhost server (/v1/messages or /v1/chat/completions)

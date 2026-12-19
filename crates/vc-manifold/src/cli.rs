@@ -121,6 +121,8 @@ pub enum LinkActionArg {
     Index,
     Mine,
     Compose,
+    #[value(name = "plan-module", alias = "plan_module")]
+    PlanModule,
 }
 
 impl LinkActionArg {
@@ -131,6 +133,7 @@ impl LinkActionArg {
             Self::Index => "index",
             Self::Mine => "mine",
             Self::Compose => "compose",
+            Self::PlanModule => "plan_module",
         }
     }
 }
@@ -332,6 +335,8 @@ pub enum ManifoldCommand {
         max_extracts: usize,
         #[arg(long = "dag")]
         dag_path: Option<PathBuf>,
+        #[arg(long = "plan")]
+        plan_path: Option<PathBuf>,
         #[arg(long, value_enum, default_value_t = SolverArg::Auto)]
         solver: SolverArg,
         #[arg(long = "output-vcir")]
@@ -1051,6 +1056,7 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             min_freq,
             max_extracts,
             dag_path,
+            plan_path,
             solver,
             output_vcir,
             output_wasm,
@@ -1100,7 +1106,10 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             if let Some(dp) = dag_path {
                 m.insert("dag_path".into(), Value::String(path_str(&dp)));
             }
-            if matches!(action, LinkActionArg::Compose) {
+            if let Some(pp) = plan_path {
+                m.insert("plan_path".into(), Value::String(path_str(&pp)));
+            }
+            if matches!(action, LinkActionArg::Compose | LinkActionArg::PlanModule) {
                 m.insert("solver".into(), Value::String(solver.as_str().into()));
             }
             if let Some(p) = output_vcir {

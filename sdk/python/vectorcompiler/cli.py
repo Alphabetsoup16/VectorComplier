@@ -1,0 +1,164 @@
+"""Lightweight local coprocessor CLI (`vectorcompiler doctor`, `mcp-config`, `plan`)."""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+from .client import ManifoldClient, ManifoldError, ensure_manifold_binary
+
+
+def _find_cached_models() -> list[str]:
+    found: list[str] = []
+    search_dirs = [
+        Path.home() / ".cache" / "vectorcompiler" / "models",
+        Path(__file__).resolve().parents[3] / "models",
+    ]
+    for d in search_dirs:
+        if not d.is_dir():
+            continue
+        for p in sorted(d.iterdir()):
+            if p.suffix in (".safetensors", ".json") and p.is_file():
+                found.append(p.name)
+    return sorted(set(found))
+
+
+def run_doctor() -> dict[str, Any]:
+    """Inspect local `manifold` binary, live Wasmtime execution, cached weights, and Python extras."""
+    binary_path: str | None = None
+    wasmtime_ok = False
+    error_msg: str | None = None
+    try:
+        binary_path = str(ensure_manifold_binary(download=False))
+        with ManifoldClient(binary=binary_path) as mc:
+            res = mc.run(
+                ir={
+                    "program_ir_version": 2,
+                    "export_name": "run",
+                    "func": {
+                        "sig": {"params": ["i32", "i32"], "results": ["i32"]},
+                        "locals": [],
+                        "body": [
+                            {"op": "local_get", "index": 0},
+                            {"op": "local_get", "index": 1},
+                            {"op": "i32_add"},
+                            {"op": "return"},
+                        ],
+                    },
+                },
+                args=[20, 22],
+                expect=42,
+            )
+            wasmtime_ok = bool(res.get("ok") and res.get("matched_expect"))
+    except (FileNotFoundError, ManifoldError, OSError) as exc:
+        error_msg = str(exc)
+
+    has_numpy = importlib.util.find_spec("numpy") is not None
+    has_mlx = importlib.util.find_spec("mlx") is not None
+    models = _find_cached_models()
+    mcp_cmd = f"{binary_path} mcp" if binary_path else "manifold mcp"
+    return {
+        "ok": bool(binary_path and wasmtime_ok),
+        "version": "6.0.0",
+        "manifold_binary": binary_path,
+        "wasmtime_probe_ok": wasmtime_ok,
+        "cached_models_count": len(models),
+        "cached_models": models,
+        "python_extras": {"numpy": has_numpy, "mlx": has_mlx},
+        "mcp_command": mcp_cmd,
+        "error": error_msg,
+    }
+
+
+def render_mcp_config(client: str, binary_path: str | None = None) -> str:
+    """Render ready-to-paste MCP server setup configuration for Claude, Cursor, or raw JSON."""
+    if binary_path is None:
+        try:
+            binary_path = str(ensure_manifold_binary(download=False))
+        except (FileNotFoundError, ManifoldError, OSError):
+            binary_path = "manifold"
+    key = client.strip().lower()
+    if key == "claude":
+        return f"claude mcp add manifold -- {binary_path} mcp"
+    payload = {
+        "mcpServers": {
+            "manifold": {
+                "command": binary_path,
+                "args": ["mcp"],
+            }
+        }
+    }
+    return json.dumps(payload, indent=2)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="vectorcompiler",
+        description="VectorCompiler local latent coprocessor diagnostics & module planner CLI",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_doc = sub.add_parser("doctor", help="Check manifold binary, Wasmtime probe, and checkpoints")
+    p_doc.add_argument("--json", action="store_true", help="Emit JSON report")
+
+    p_mcp = sub.add_parser("mcp-config", help="Print MCP registration command or JSON snippet")
+    p_mcp.add_argument("--client", choices=("claude", "cursor", "json"), default="claude")
+
+    p_plan = sub.add_parser("plan", help="Schedule, synthesize, verify, and link a ModulePlan JSON")
+    p_plan.add_argument("plan_path", type=Path, help="Path to JSON ModulePlan file")
+    p_plan.add_argument("--solver", default="auto", choices=("auto", "z3", "bitwuzla", "fuzz"))
+    p_plan.add_argument("--fuel", type=int, default=100_000)
+    p_plan.add_argument("--output-vcir", default=None)
+    p_plan.add_argument("--output-wasm", default=None)
+    p_plan.add_argument("--output-component", default=None)
+    p_plan.add_argument("--compact", action="store_true")
+
+    args = parser.parse_args(argv)
+    if args.command == "doctor":
+        report = run_doctor()
+        if args.json:
+            print(json.dumps(report, indent=2))
+        else:
+            status = "OK" if report["ok"] else "WARN"
+            print(f"VectorCompiler {report['version']} doctor: {status}")
+            print(f"  manifold: {report['manifold_binary'] or 'NOT FOUND'}")
+            print(f"  wasmtime probe: {report['wasmtime_probe_ok']}")
+            print(f"  cached models: {report['cached_models_count']}")
+            print(
+                f"  extras: numpy={report['python_extras']['numpy']} mlx={report['python_extras']['mlx']}"
+            )
+            print(
+                f"  MCP setup: claude mcp add manifold -- {report['manifold_binary'] or 'manifold'} mcp"
+            )
+            if report["error"]:
+                print(f"  error: {report['error']}")
+        return 0 if report["ok"] else 1
+
+    if args.command == "mcp-config":
+        print(render_mcp_config(args.client))
+        return 0
+
+    if args.command == "plan":
+        plan = json.loads(args.plan_path.read_text(encoding="utf-8"))
+        with ManifoldClient() as mc:
+            res = mc.plan_module(
+                plan,
+                solver=args.solver,
+                fuel=args.fuel,
+                output_vcir=args.output_vcir,
+                output_wasm=args.output_wasm,
+                output_component=args.output_component,
+                compact=args.compact,
+            )
+        print(json.dumps(res, indent=2))
+        return 0 if res.get("ok") else 1
+
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

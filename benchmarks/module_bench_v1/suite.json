@@ -1,0 +1,673 @@
+{
+  "schema_version": 1,
+  "suite": "ModuleBench_v1",
+  "description": "Era 2 (v22) multi-function hierarchical latent planning benchmark (parallel wavefronts, arena interop, >128 instrs, Component Model, fail-closed security).",
+  "tasks": [
+    {
+      "id": "diamond_parallel_wavefront",
+      "expect_ok": true,
+      "expect_parallel_waves": 2,
+      "expect_helpers": 2,
+      "plan": {
+        "export_name": "diamond",
+        "functions": [
+          { "name": "left", "params": ["i32", "i32"], "result": "i32", "io": "1,2->3; 4,5->9; 0,7->7" },
+          { "name": "right", "params": ["i32", "i32"], "result": "i32", "io": "1,2->2; 3,4->12; 5,6->30" },
+          { "name": "combine", "params": ["i32", "i32"], "result": "i32", "depends_on": ["left", "right"], "io": "1,2->5; 3,4->19; 5,6->41" }
+        ],
+        "end_to_end_cases": [[[1, 2], 5], [[3, 4], 19], [[5, 6], 41], [[10, -2], -12]]
+      }
+    },
+    {
+      "id": "deep_4level_chain",
+      "expect_ok": true,
+      "expect_parallel_waves": 4,
+      "expect_helpers": 3,
+      "plan": {
+        "export_name": "chain4",
+        "functions": [
+          { "name": "s0", "params": ["i32"], "result": "i32", "io": "0->1; 1->2; 5->6" },
+          { "name": "s1", "params": ["i32"], "result": "i32", "depends_on": ["s0"], "io": "0->2; 1->4; 5->12" },
+          { "name": "s2", "params": ["i32"], "result": "i32", "depends_on": ["s1"], "io": "0->5; 1->7; 5->15" },
+          { "name": "s3", "params": ["i32"], "result": "i32", "depends_on": ["s2"], "io": "0->4; 1->6; 4->12; 5->14" }
+        ],
+        "end_to_end_cases": [[[0], 4], [[1], 6], [[4], 12], [[5], 14]]
+      }
+    },
+    {
+      "id": "multi_type_i32_i64_f32",
+      "expect_ok": true,
+      "expect_parallel_waves": 2,
+      "expect_helpers": 2,
+      "plan": {
+        "export_name": "typed_mix",
+        "functions": [
+          {
+            "name": "widen_double",
+            "params": ["i32"],
+            "result": "i64",
+            "ir": {
+              "program_ir_version": 2,
+              "export_name": "widen_double",
+              "func": {
+                "sig": { "params": ["i32"], "results": ["i64"] },
+                "locals": [],
+                "body": [
+                  { "op": "local_get", "index": 0 },
+                  { "op": "i64_extend_i32_s" },
+                  { "op": "i64_const", "value": 2 },
+                  { "op": "i64_mul" },
+                  { "op": "return" }
+                ]
+              }
+            }
+          },
+          {
+            "name": "f32_bias",
+            "params": ["i32"],
+            "result": "i32",
+            "ir": {
+              "program_ir_version": 2,
+              "export_name": "f32_bias",
+              "func": {
+                "sig": { "params": ["i32"], "results": ["i32"] },
+                "locals": [],
+                "body": [
+                  { "op": "local_get", "index": 0 },
+                  { "op": "f32_convert_i32_s" },
+                  { "op": "f32_const", "value": 1.0 },
+                  { "op": "f32_add" },
+                  { "op": "i32_trunc_f32_s" },
+                  { "op": "return" }
+                ]
+              }
+            }
+          },
+          {
+            "name": "root_mix",
+            "params": ["i32"],
+            "result": "i32",
+            "depends_on": ["widen_double", "f32_bias"],
+            "ir": {
+              "program_ir_version": 2,
+              "export_name": "root_mix",
+              "func": {
+                "sig": { "params": ["i32"], "results": ["i32"] },
+                "locals": [],
+                "body": [
+                  { "op": "local_get", "index": 0 },
+                  { "op": "call_local", "index": 0 },
+                  { "op": "i32_wrap_i64" },
+                  { "op": "local_get", "index": 0 },
+                  { "op": "call_local", "index": 1 },
+                  { "op": "i32_add" },
+                  { "op": "return" }
+                ]
+              }
+            }
+          }
+        ],
+        "end_to_end_typed_cases": [
+          { "args": [{ "type": "i32", "value": 5 }], "expect": { "type": "i32", "value": 16 } },
+          { "args": [{ "type": "i32", "value": -3 }], "expect": { "type": "i32", "value": -8 } },
+          { "args": [{ "type": "i32", "value": 100 }], "expect": { "type": "i32", "value": 301 } }
+        ]
+      }
+    },
+    {
+      "id": "shared_mem_slice_checksum",
+      "expect_ok": true,
+      "expect_parallel_waves": 2,
+      "expect_helpers": 2,
+      "plan": {
+        "export_name": "mem_pipeline",
+        "memory_pages": 1,
+        "functions": [
+          {
+            "name": "write_plus1",
+            "params": ["i32", "i32"],
+            "result": "i32",
+            "effect": "mem_write",
+            "ir": {
+              "program_ir_version": 2,
+              "export_name": "write_plus1",
+              "memory_pages": 1,
+              "func": {
+                "sig": { "params": ["i32", "i32"], "results": ["i32"] },
+                "locals": [],
+                "body": [
+                  { "op": "local_get", "index": 0 },
+                  { "op": "local_get", "index": 1 },
+                  { "op": "i32_const", "value": 1 },
+                  { "op": "i32_add" },
+                  { "op": "i32_store", "offset": 0 },
+                  { "op": "local_get", "index": 1 },
+                  { "op": "i32_const", "value": 1 },
+                  { "op": "i32_add" },
+                  { "op": "return" }
+                ]
+              }
+            }
+          },
+          {
+            "name": "read_pair_sum",
+            "params": ["i32"],
+            "result": "i32",
+            "effect": "mem_read",
+            "ir": {
+              "program_ir_version": 2,
+              "export_name": "read_pair_sum",
+              "memory_pages": 1,
+              "func": {
+                "sig": { "params": ["i32"], "results": ["i32"] },
+                "locals": [],
+                "body": [
+                  { "op": "local_get", "index": 0 },
+                  { "op": "i32_load", "offset": 0 },
+                  { "op": "local_get", "index": 0 },
+                  { "op": "i32_load", "offset": 4 },
+                  { "op": "i32_add" },
+                  { "op": "return" }
+                ]
+              }
+            }
+          },
+          {
+            "name": "run_mem",
+            "params": ["i32"],
+            "result": "i32",
+            "effect": "mem_write",
+            "depends_on": ["write_plus1", "read_pair_sum"],
+            "ir": {
+              "program_ir_version": 2,
+              "export_name": "run_mem",
+              "memory_pages": 1,
+              "func": {
+                "sig": { "params": ["i32"], "results": ["i32"] },
+                "locals": [],
+                "body": [
+                  { "op": "i32_const", "value": 0 },
+                  { "op": "local_get", "index": 0 },
+                  { "op": "call_local", "index": 0 },
+                  { "op": "drop" },
+                  { "op": "i32_const", "value": 4 },
+                  { "op": "local_get", "index": 0 },
+                  { "op": "i32_const", "value": 10 },
+                  { "op": "i32_add" },
+                  { "op": "call_local", "index": 0 },
+                  { "op": "drop" },
+                  { "op": "i32_const", "value": 0 },
+                  { "op": "call_local", "index": 1 },
+                  { "op": "return" }
+                ]
+              }
+            }
+          }
+        ],
+        "end_to_end_typed_cases": [
+          {
+            "args": [{ "type": "i32", "value": 5 }],
+            "expect": { "type": "i32", "value": 22 },
+            "read_memory_offset": 0,
+            "expect_memory_hex": "0600000010000000"
+          }
+        ]
+      }
+    },
+    {
+      "id": "v21_arena_v22_multifunc_interop",
+      "expect_ok": true,
+      "expect_parallel_waves": 2,
+      "expect_helpers": 2,
+      "plan": {
+        "export_name": "arena_alloc_pair",
+        "memory_pages": 1,
+        "allow_arena": true,
+        "functions": [
+          {
+            "name": "arena_alloc_aligned",
+            "params": ["i32"],
+            "result": "i32",
+            "locals": ["i32", "i32"],
+            "effect": "mem_write",
+            "ir": {
+              "program_ir_version": 2,
+              "export_name": "arena_alloc_aligned",
+              "memory_pages": 1,
+              "func": {
+                "sig": { "params": ["i32"], "results": ["i32"] },
+                "locals": ["i32", "i32"],
+                "body": [
+                  { "op": "i32_const", "value": 4092 },
+                  { "op": "i32_load", "offset": 0 },
+                  { "op": "local_set", "index": 1 },
+                  { "op": "local_get", "index": 1 },
+                  { "op": "i32_const", "value": 4096 },
+                  { "op": "i32_lt_u" },
+                  {
+                    "op": "if_else",
+                    "then_body": [
+                      { "op": "i32_const", "value": 4096 },
+                      { "op": "local_set", "index": 1 }
+                    ],
+                    "else_body": []
+                  },
+                  { "op": "local_get", "index": 0 },
+                  { "op": "i32_const", "value": 7 },
+                  { "op": "i32_add" },
+                  { "op": "i32_const", "value": -8 },
+                  { "op": "i32_and" },
+                  { "op": "local_set", "index": 2 },
+                  { "op": "i32_const", "value": 4092 },
+                  { "op": "local_get", "index": 1 },
+                  { "op": "local_get", "index": 2 },
+                  { "op": "i32_add" },
+                  { "op": "i32_store", "offset": 0 },
+                  { "op": "local_get", "index": 1 },
+                  { "op": "return" }
+                ]
+              }
+            }
+          },
+          {
+            "name": "fill_pair",
+            "params": ["i32", "i32", "i32"],
+            "result": "i32",
+            "effect": "mem_write",
+            "ir": {
+              "program_ir_version": 2,
+              "export_name": "fill_pair",
+              "memory_pages": 1,
+              "func": {
+                "sig": { "params": ["i32", "i32", "i32"], "results": ["i32"] },
+                "locals": [],
+                "body": [
+                  { "op": "local_get", "index": 0 },
+                  { "op": "local_get", "index": 1 },
+                  { "op": "i32_store", "offset": 0 },
+                  { "op": "local_get", "index": 0 },
+                  { "op": "local_get", "index": 2 },
+                  { "op": "i32_store", "offset": 4 },
+                  { "op": "local_get", "index": 0 },
+                  { "op": "return" }
+                ]
+              }
+            }
+          },
+          {
+            "name": "alloc_and_fill",
+            "params": ["i32", "i32"],
+            "result": "i32",
+            "locals": ["i32"],
+            "effect": "mem_write",
+            "depends_on": ["arena_alloc_aligned", "fill_pair"],
+            "ir": {
+              "program_ir_version": 2,
+              "export_name": "alloc_and_fill",
+              "memory_pages": 1,
+              "func": {
+                "sig": { "params": ["i32", "i32"], "results": ["i32"] },
+                "locals": ["i32"],
+                "body": [
+                  { "op": "i32_const", "value": 8 },
+                  { "op": "call_local", "index": 0 },
+                  { "op": "local_set", "index": 2 },
+                  { "op": "local_get", "index": 2 },
+                  { "op": "local_get", "index": 0 },
+                  { "op": "local_get", "index": 1 },
+                  { "op": "call_local", "index": 1 },
+                  { "op": "return" }
+                ]
+              }
+            }
+          }
+        ],
+        "end_to_end_typed_cases": [
+          {
+            "args": [
+              { "type": "i32", "value": 305419896 },
+              { "type": "i32", "value": 168496141 }
+            ],
+            "expect": { "type": "i32", "value": 4096 },
+            "read_memory_offset": "result",
+            "expect_memory_hex": "785634120d0c0b0a"
+          }
+        ]
+      }
+    },
+    {
+      "id": "large_gt_128_instrs_module",
+      "expect_ok": true,
+      "expect_parallel_waves": 2,
+      "expect_helpers": 5,
+      "expect_min_total_instrs": 129,
+      "plan": {
+        "export_name": "big_mix",
+        "functions": [
+          {
+            "name": "h0",
+            "params": ["i32"],
+            "result": "i32",
+            "ir": {
+              "program_ir_version": 2,
+              "export_name": "h0",
+              "func": {
+                "sig": { "params": ["i32"], "results": ["i32"] },
+                "locals": ["i32"],
+                "body": [
+                  { "op": "local_get", "index": 0 }, { "op": "local_set", "index": 1 },
+                  { "op": "local_get", "index": 1 }, { "op": "local_get", "index": 1 }, { "op": "i32_const", "value": 16 }, { "op": "i32_shr_u" }, { "op": "i32_xor" }, { "op": "local_set", "index": 1 },
+                  { "op": "local_get", "index": 1 }, { "op": "i32_const", "value": 73244475 }, { "op": "i32_mul" }, { "op": "local_set", "index": 1 },
+                  { "op": "local_get", "index": 1 }, { "op": "local_get", "index": 1 }, { "op": "i32_const", "value": 13 }, { "op": "i32_shr_u" }, { "op": "i32_xor" }, { "op": "local_set", "index": 1 },
+                  { "op": "local_get", "index": 1 }, { "op": "i32_const", "value": 11 }, { "op": "i32_shl" }, { "op": "local_get", "index": 1 }, { "op": "i32_xor" }, { "op": "local_set", "index": 1 },
+                  { "op": "local_get", "index": 1 }, { "op": "i32_const", "value": 668265263 }, { "op": "i32_mul" }, { "op": "local_get", "index": 0 }, { "op": "i32_add" },
+                  { "op": "return" }
+                ]
+              }
+            }
+          },
+          {
+            "name": "h1",
+            "params": ["i32"],
+            "result": "i32",
+            "ir": {
+              "program_ir_version": 2,
+              "export_name": "h1",
+              "func": {
+                "sig": { "params": ["i32"], "results": ["i32"] },
+                "locals": ["i32"],
+                "body": [
+                  { "op": "local_get", "index": 0 }, { "op": "i32_const", "value": 3 }, { "op": "i32_add" }, { "op": "local_set", "index": 1 },
+                  { "op": "local_get", "index": 1 }, { "op": "local_get", "index": 1 }, { "op": "i32_const", "value": 15 }, { "op": "i32_shr_u" }, { "op": "i32_xor" }, { "op": "local_set", "index": 1 },
+                  { "op": "local_get", "index": 1 }, { "op": "i32_const", "value": 73244475 }, { "op": "i32_mul" }, { "op": "local_set", "index": 1 },
+                  { "op": "local_get", "index": 1 }, { "op": "local_get", "index": 1 }, { "op": "i32_const", "value": 7 }, { "op": "i32_shr_u" }, { "op": "i32_xor" }, { "op": "local_set", "index": 1 },
+                  { "op": "local_get", "index": 1 }, { "op": "i32_const", "value": 9 }, { "op": "i32_shl" }, { "op": "local_get", "index": 1 }, { "op": "i32_xor" }, { "op": "local_set", "index": 1 },
+                  { "op": "local_get", "index": 1 }, { "op": "i32_const", "value": 255 }, { "op": "i32_and" }, { "op": "local_get", "index": 0 }, { "op": "i32_add" },
+                  { "op": "return" }
+                ]
+              }
+            }
+          },
+          {
+            "name": "h2",
+            "params": ["i32"],
+            "result": "i32",
+            "ir": {
+              "program_ir_version": 2,
+              "export_name": "h2",
+              "func": {
+                "sig": { "params": ["i32"], "results": ["i32"] },
+                "locals": ["i32"],
+                "body": [
+                  { "op": "local_get", "index": 0 }, { "op": "i32_const", "value": 5 }, { "op": "i32_xor" }, { "op": "local_set", "index": 1 },
+                  { "op": "local_get", "index": 1 }, { "op": "local_get", "index": 1 }, { "op": "i32_const", "value": 17 }, { "op": "i32_shr_u" }, { "op": "i32_xor" }, { "op": "local_set", "index": 1 },
+                  { "op": "local_get", "index": 1 }, { "op": "i32_const", "value": 668265263 }, { "op": "i32_mul" }, { "op": "local_set", "index": 1 },
+                  { "op": "local_get", "index": 1 }, { "op": "local_get", "index": 1 }, { "op": "i32_const", "value": 11 }, { "op": "i32_shr_u" }, { "op": "i32_xor" }, { "op": "local_set", "index": 1 },
+                  { "op": "local_get", "index": 1 }, { "op": "i32_const", "value": 5 }, { "op": "i32_shl" }, { "op": "local_get", "index": 1 }, { "op": "i32_xor" }, { "op": "local_set", "index": 1 },
+                  { "op": "local_get", "index": 1 }, { "op": "i32_const", "value": 4095 }, { "op": "i32_and" }, { "op": "local_get", "index": 0 }, { "op": "i32_sub" },
+                  { "op": "return" }
+                ]
+              }
+            }
+          },
+          {
+            "name": "h3",
+            "params": ["i32"],
+            "result": "i32",
+            "ir": {
+              "program_ir_version": 2,
+              "export_name": "h3",
+              "func": {
+                "sig": { "params": ["i32"], "results": ["i32"] },
+                "locals": ["i32"],
+                "body": [
+                  { "op": "local_get", "index": 0 }, { "op": "i32_const", "value": 19 }, { "op": "i32_mul" }, { "op": "local_set", "index": 1 },
+                  { "op": "local_get", "index": 1 }, { "op": "local_get", "index": 1 }, { "op": "i32_const", "value": 12 }, { "op": "i32_shr_u" }, { "op": "i32_xor" }, { "op": "local_set", "index": 1 },
+                  { "op": "local_get", "index": 1 }, { "op": "i32_const", "value": 224682251 }, { "op": "i32_mul" }, { "op": "local_set", "index": 1 },
+                  { "op": "local_get", "index": 1 }, { "op": "local_get", "index": 1 }, { "op": "i32_const", "value": 9 }, { "op": "i32_shr_u" }, { "op": "i32_xor" }, { "op": "local_set", "index": 1 },
+                  { "op": "local_get", "index": 1 }, { "op": "i32_const", "value": 3 }, { "op": "i32_shl" }, { "op": "local_get", "index": 1 }, { "op": "i32_xor" }, { "op": "local_set", "index": 1 },
+                  { "op": "local_get", "index": 1 }, { "op": "i32_const", "value": 1023 }, { "op": "i32_and" }, { "op": "local_get", "index": 0 }, { "op": "i32_xor" },
+                  { "op": "return" }
+                ]
+              }
+            }
+          },
+          {
+            "name": "h4",
+            "params": ["i32"],
+            "result": "i32",
+            "ir": {
+              "program_ir_version": 2,
+              "export_name": "h4",
+              "func": {
+                "sig": { "params": ["i32"], "results": ["i32"] },
+                "locals": ["i32"],
+                "body": [
+                  { "op": "local_get", "index": 0 }, { "op": "i32_const", "value": 31 }, { "op": "i32_add" }, { "op": "local_set", "index": 1 },
+                  { "op": "local_get", "index": 1 }, { "op": "local_get", "index": 1 }, { "op": "i32_const", "value": 14 }, { "op": "i32_shr_u" }, { "op": "i32_xor" }, { "op": "local_set", "index": 1 },
+                  { "op": "local_get", "index": 1 }, { "op": "i32_const", "value": 73244475 }, { "op": "i32_mul" }, { "op": "local_set", "index": 1 },
+                  { "op": "local_get", "index": 1 }, { "op": "local_get", "index": 1 }, { "op": "i32_const", "value": 6 }, { "op": "i32_shr_u" }, { "op": "i32_xor" }, { "op": "local_set", "index": 1 },
+                  { "op": "local_get", "index": 1 }, { "op": "i32_const", "value": 4 }, { "op": "i32_shl" }, { "op": "local_get", "index": 1 }, { "op": "i32_xor" }, { "op": "local_set", "index": 1 },
+                  { "op": "local_get", "index": 1 }, { "op": "i32_const", "value": 65535 }, { "op": "i32_and" }, { "op": "local_get", "index": 0 }, { "op": "i32_add" },
+                  { "op": "return" }
+                ]
+              }
+            }
+          },
+          {
+            "name": "root_sum",
+            "params": ["i32"],
+            "result": "i32",
+            "depends_on": ["h0", "h1", "h2", "h3", "h4"],
+            "ir": {
+              "program_ir_version": 2,
+              "export_name": "root_sum",
+              "func": {
+                "sig": { "params": ["i32"], "results": ["i32"] },
+                "locals": [],
+                "body": [
+                  { "op": "local_get", "index": 0 }, { "op": "call_local", "index": 0 },
+                  { "op": "local_get", "index": 0 }, { "op": "call_local", "index": 1 }, { "op": "i32_add" },
+                  { "op": "local_get", "index": 0 }, { "op": "call_local", "index": 2 }, { "op": "i32_add" },
+                  { "op": "local_get", "index": 0 }, { "op": "call_local", "index": 3 }, { "op": "i32_add" },
+                  { "op": "local_get", "index": 0 }, { "op": "call_local", "index": 4 }, { "op": "i32_add" },
+                  { "op": "return" }
+                ]
+              }
+            }
+          }
+        ],
+        "end_to_end_cases": []
+      }
+    },
+    {
+      "id": "mixed_provided_and_synth_z3",
+      "expect_ok": true,
+      "expect_parallel_waves": 2,
+      "expect_helpers": 2,
+      "expect_leaf_z3_proven": true,
+      "plan": {
+        "export_name": "mixed_z3",
+        "functions": [
+          {
+            "name": "h_ir",
+            "params": ["i32"],
+            "result": "i32",
+            "ir": {
+              "program_ir_version": 2,
+              "export_name": "h_ir",
+              "func": {
+                "sig": { "params": ["i32"], "results": ["i32"] },
+                "locals": [],
+                "body": [
+                  { "op": "local_get", "index": 0 },
+                  { "op": "i32_const", "value": 3 },
+                  { "op": "i32_mul" },
+                  { "op": "i32_const", "value": 1 },
+                  { "op": "i32_add" },
+                  { "op": "return" }
+                ]
+              }
+            },
+            "ref_ir": {
+              "program_ir_version": 2,
+              "export_name": "h_ir",
+              "func": {
+                "sig": { "params": ["i32"], "results": ["i32"] },
+                "locals": [],
+                "body": [
+                  { "op": "local_get", "index": 0 },
+                  { "op": "local_get", "index": 0 },
+                  { "op": "i32_add" },
+                  { "op": "local_get", "index": 0 },
+                  { "op": "i32_add" },
+                  { "op": "i32_const", "value": 1 },
+                  { "op": "i32_add" },
+                  { "op": "return" }
+                ]
+              }
+            }
+          },
+          {
+            "name": "h_synth",
+            "params": ["i32"],
+            "result": "i32",
+            "io": "0->2; 1->3; 5->7",
+            "ref_ir": {
+              "program_ir_version": 2,
+              "export_name": "h_synth",
+              "func": {
+                "sig": { "params": ["i32"], "results": ["i32"] },
+                "locals": [],
+                "body": [
+                  { "op": "local_get", "index": 0 },
+                  { "op": "i32_const", "value": 2 },
+                  { "op": "i32_add" },
+                  { "op": "return" }
+                ]
+              }
+            }
+          },
+          {
+            "name": "root_sum",
+            "params": ["i32"],
+            "result": "i32",
+            "depends_on": ["h_ir", "h_synth"],
+            "io": "0->3; 1->7; 2->11; 5->23"
+          }
+        ],
+        "end_to_end_cases": [[[0], 3], [[1], 7], [[2], 11], [[10], 43]]
+      }
+    },
+    {
+      "id": "out_of_order_call_local_remap",
+      "expect_ok": true,
+      "expect_parallel_waves": 3,
+      "expect_helpers": 2,
+      "plan": {
+        "export_name": "ooo_remap",
+        "functions": [
+          {
+            "name": "root_sub",
+            "params": ["i32"],
+            "result": "i32",
+            "depends_on": ["mid", "leaf"],
+            "ir": {
+              "program_ir_version": 2,
+              "export_name": "root_sub",
+              "func": {
+                "sig": { "params": ["i32"], "results": ["i32"] },
+                "locals": [],
+                "body": [
+                  { "op": "local_get", "index": 0 },
+                  { "op": "call_local", "index": 0 },
+                  { "op": "local_get", "index": 0 },
+                  { "op": "call_local", "index": 1 },
+                  { "op": "i32_sub" },
+                  { "op": "return" }
+                ]
+              }
+            }
+          },
+          {
+            "name": "mid",
+            "params": ["i32"],
+            "result": "i32",
+            "depends_on": ["leaf"],
+            "ir": {
+              "program_ir_version": 2,
+              "export_name": "mid",
+              "func": {
+                "sig": { "params": ["i32"], "results": ["i32"] },
+                "locals": [],
+                "body": [
+                  { "op": "local_get", "index": 0 },
+                  { "op": "call_local", "index": 0 },
+                  { "op": "i32_const", "value": 3 },
+                  { "op": "i32_mul" },
+                  { "op": "return" }
+                ]
+              }
+            }
+          },
+          {
+            "name": "leaf",
+            "params": ["i32"],
+            "result": "i32",
+            "io": "0->7; 3->10; -7->0"
+          }
+        ],
+        "end_to_end_cases": [[[3], 20], [[0], 14], [[-7], 0]]
+      }
+    },
+    {
+      "id": "multifunc_component_model_emit",
+      "expect_ok": true,
+      "expect_parallel_waves": 2,
+      "expect_helpers": 2,
+      "expect_component_verified": true,
+      "plan": {
+        "export_name": "comp-diamond",
+        "emit_component": true,
+        "functions": [
+          { "name": "inc", "params": ["i32"], "result": "i32", "io": "0->1; 5->6; -1->0" },
+          { "name": "dbl", "params": ["i32"], "result": "i32", "io": "0->0; 3->6; 7->14" },
+          { "name": "sum", "params": ["i32"], "result": "i32", "depends_on": ["inc", "dbl"], "io": "0->1; 3->10; 5->16" }
+        ],
+        "end_to_end_cases": [[[0], 1], [[3], 10], [[5], 16]]
+      }
+    },
+    {
+      "id": "reject_cycle_fail_closed",
+      "expect_ok": false,
+      "plan": {
+        "export_name": "cyc",
+        "functions": [
+          { "name": "a", "params": ["i32"], "result": "i32", "depends_on": ["b"], "io": "0->0" },
+          { "name": "b", "params": ["i32"], "result": "i32", "depends_on": ["a"], "io": "0->0" }
+        ]
+      }
+    },
+    {
+      "id": "reject_arena_without_memory_fail_closed",
+      "expect_ok": false,
+      "plan": {
+        "export_name": "bad_arena",
+        "allow_arena": true,
+        "functions": [
+          { "name": "f", "params": ["i32"], "result": "i32", "io": "0->1; 1->2" }
+        ]
+      }
+    },
+    {
+      "id": "reject_unauthorized_mem_effect_fail_closed",
+      "expect_ok": false,
+      "plan": {
+        "export_name": "bad_eff",
+        "functions": [
+          { "name": "f", "params": ["i32"], "result": "i32", "effect": "mem_write", "io": "0->1; 1->2" }
+        ]
+      }
+    }
+  ]
+}
