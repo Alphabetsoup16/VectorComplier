@@ -1049,8 +1049,34 @@ class RuntimeAndServerTest(unittest.TestCase):
             self.assertEqual(meta["arch"], "qwen25_native_wasm_head_v1")
             self.assertEqual(meta["vocab_size"], 120)
             self.assertEqual(meta["layer_split"], 20)
+            self.assertEqual(meta["lora_targets"], ["q_proj", "k_proj", "v_proj", "o_proj"])
             backend = MlxQwenResidualBackend(tmpd, native_wasm_head_weights=good_p)
             self.assertEqual(backend.native_head_metadata, meta)
+
+            all_p = Path(tmpd) / "all_targets.safetensors"
+            all_hdr = json.dumps(
+                {
+                    "__metadata__": {
+                        "arch": "qwen25_native_wasm_head_v1",
+                        "backbone_family": "qwen2",
+                        "d_model": "3584",
+                        "layer_split": "20",
+                        "n_layers": "28",
+                        "vocab_size": "120",
+                        "max_sigs": "8",
+                        "lora_rank": "32",
+                        "lora_alpha": "64.0",
+                        "lora_targets": "q_proj,k_proj,v_proj,o_proj,gate_proj,up_proj,down_proj",
+                    }
+                }
+            ).encode("utf-8")
+            all_p.write_bytes(len(all_hdr).to_bytes(8, "little") + all_hdr)
+            all_meta = load_native_wasm_head_metadata(all_p)
+            self.assertEqual(all_meta["lora_rank"], 32)
+            self.assertEqual(
+                all_meta["lora_targets"],
+                ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"],
+            )
 
             bad_p = Path(tmpd) / "bad.safetensors"
             bad_hdr = json.dumps({"__metadata__": {"arch": "wrong_arch"}}).encode("utf-8")

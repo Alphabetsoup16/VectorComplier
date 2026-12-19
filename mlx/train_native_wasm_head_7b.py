@@ -80,6 +80,7 @@ from vc_mlx import (  # noqa: E402
     write_clean_json,
 )
 from vectorcompiler import LatentSession, ManifoldClient, MaskOracle  # noqa: E402
+from vectorcompiler.mlx_runtime import load_native_wasm_head_metadata  # noqa: E402
 
 NATIVE_HEAD_ARCH = "qwen25_native_wasm_head_v1"
 DEFAULT_7B_DIR = Path("/tmp/vc-cache/qwen25-coder-7b")
@@ -96,6 +97,8 @@ MAX_SEQ_LEN = 128
 LORA_RANK = 16
 LORA_ALPHA = 32.0
 TARGET_PROJS = ("q_proj", "k_proj", "v_proj", "o_proj")
+MLP_PROJS = ("gate_proj", "up_proj", "down_proj")
+ALL_PROJS = TARGET_PROJS + MLP_PROJS
 
 
 class _LoraProjMLX(nn.Module):
@@ -123,6 +126,7 @@ class QwenNativeWasmHeadMLX(nn.Module):
         max_sigs: int = MAX_TYPED_SIGS,
         rank: int = LORA_RANK,
         alpha: float = LORA_ALPHA,
+        lora_targets: tuple[str, ...] | list[str] = TARGET_PROJS,
         emb_scale_init: float = 1.0,
     ) -> None:
         super().__init__()
@@ -133,6 +137,7 @@ class QwenNativeWasmHeadMLX(nn.Module):
         self.max_sigs = max_sigs
         self.rank = rank
         self.alpha = alpha
+        self.lora_targets = tuple(lora_targets)
 
         self.wasm_emb = nn.Embedding(vocab_size, ext.d_model)
         self.sig_emb = nn.Embedding(max_sigs, ext.d_model)
@@ -143,13 +148,81 @@ class QwenNativeWasmHeadMLX(nn.Module):
         self.wasm_head.bias = mx.zeros((vocab_size,))
         self.emb_scale = mx.array([emb_scale_init], dtype=mx.float32)
 
+        q_dim = ext.n_heads * ext.head_dim
         kv_dim = ext.n_kv_heads * ext.head_dim
         self.loras: dict[str, _LoraProjMLX] = {}
         for li in range(layer_split, ext.n_layers):
-            self.loras[f"l{li}_q_proj"] = _LoraProjMLX(ext.d_model, ext.d_model, rank, alpha)
-            self.loras[f"l{li}_k_proj"] = _LoraProjMLX(ext.d_model, kv_dim, rank, alpha)
-            self.loras[f"l{li}_v_proj"] = _LoraProjMLX(ext.d_model, kv_dim, rank, alpha)
-            self.loras[f"l{li}_o_proj"] = _LoraProjMLX(ext.d_model, ext.d_model, rank, alpha)
+            if "q_proj" in self.lora_targets:
+                self.loras[f"l{li}_q_proj"] = _LoraProjMLX(ext.d_model, q_dim, rank, alpha)
+            if "k_proj" in self.lora_targets:
+                self.loras[f"l{li}_k_proj"] = _LoraProjMLX(ext.d_model, kv_dim, rank, alpha)
+            if "v_proj" in self.lora_targets:
+                self.loras[f"l{li}_v_proj"] = _LoraProjMLX(ext.d_model, kv_dim, rank, alpha)
+            if "o_proj" in self.lora_targets:
+                self.loras[f"l{li}_o_proj"] = _LoraProjMLX(q_dim, ext.d_model, rank, alpha)
+            if any(p in self.lora_targets for p in MLP_PROJS):
+                d_ff = int(ext.weights[f"model.layers.{li}.mlp.gate_proj.weight"].shape[0])
+                if "gate_proj" in self.lora_targets:
+                    self.loras[f"l{li}_gate_proj"] = _LoraProjMLX(ext.d_model, d_ff, rank, alpha)
+                if "up_proj" in self.lora_targets:
+                    self.loras[f"l{li}_up_proj"] = _LoraProjMLX(ext.d_model, d_ff, rank, alpha)
+                if "down_proj" in self.lora_targets:
+                    self.loras[f"l{li}_down_proj"] = _LoraProjMLX(d_ff, ext.d_model, rank, alpha)
+
+    def _apply_lora_proj(
+        self, x: mx.array, li: int, proj: str, ext: Qwen25CoderExtractor, *, with_bias: bool
+    ) -> mx.array:
+        section = "mlp" if proj in MLP_PROJS else "self_attn"
+        base = ext._qlinear(x, f"model.layers.{li}.{section}.{proj}", with_bias=with_bias)
+        mod = self.loras.get(f"l{li}_{proj}")
+        if mod is None:
+            return base
+        return base + mod(x).astype(ext.act_dtype)
+
+    def _run_layer(
+        self,
+        x: mx.array,
+        li: int,
+        ext: Qwen25CoderExtractor,
+        *,
+        mask_4d: mx.array | str | None = None,
+        kv: tuple[mx.array, mx.array] | None = None,
+        offset: int = 0,
+    ) -> tuple[mx.array, tuple[mx.array, mx.array]]:
+        w = ext.weights
+        lp = f"model.layers.{li}"
+        hn = mx.fast.rms_norm(x, w[f"{lp}.input_layernorm.weight"], ext.rms_eps)
+        q = self._apply_lora_proj(hn, li, "q_proj", ext, with_bias=True)
+        k = self._apply_lora_proj(hn, li, "k_proj", ext, with_bias=True)
+        v = self._apply_lora_proj(hn, li, "v_proj", ext, with_bias=True)
+        q = mx.unflatten(q, -1, (ext.n_heads, ext.head_dim)).transpose(0, 2, 1, 3)
+        k = mx.unflatten(k, -1, (ext.n_kv_heads, ext.head_dim)).transpose(0, 2, 1, 3)
+        v = mx.unflatten(v, -1, (ext.n_kv_heads, ext.head_dim)).transpose(0, 2, 1, 3)
+        qn_w = w.get(f"{lp}.self_attn.q_norm.weight")
+        kn_w = w.get(f"{lp}.self_attn.k_norm.weight")
+        if qn_w is not None:
+            q = mx.fast.rms_norm(q, qn_w, ext.rms_eps)
+        if kn_w is not None:
+            k = mx.fast.rms_norm(k, kn_w, ext.rms_eps)
+        q = mx.fast.rope(
+            q, ext.head_dim, traditional=False, base=ext.rope_theta, scale=1.0, offset=offset
+        )
+        k = mx.fast.rope(
+            k, ext.head_dim, traditional=False, base=ext.rope_theta, scale=1.0, offset=offset
+        )
+        if kv is not None:
+            pk, pv = kv
+            k = mx.concatenate([pk, k], axis=2)
+            v = mx.concatenate([pv, v], axis=2)
+        att = mx.fast.scaled_dot_product_attention(q, k, v, scale=ext.scale, mask=mask_4d)
+        att = mx.flatten(att.transpose(0, 2, 1, 3), -2, -1)
+        x = x + self._apply_lora_proj(att, li, "o_proj", ext, with_bias=False)
+
+        mn = mx.fast.rms_norm(x, w[f"{lp}.post_attention_layernorm.weight"], ext.rms_eps)
+        gate = nn.silu(self._apply_lora_proj(mn, li, "gate_proj", ext, with_bias=False))
+        up = self._apply_lora_proj(mn, li, "up_proj", ext, with_bias=False)
+        x = x + self._apply_lora_proj(gate * up, li, "down_proj", ext, with_bias=False)
+        return x, (k, v)
 
     def forward_train(
         self,
@@ -165,36 +238,8 @@ class QwenNativeWasmHeadMLX(nn.Module):
         s_e = (self.sig_emb(sig_ids)[:, None, :] * self.emb_scale).astype(dtype)
         w_e = (self.wasm_emb(w_inp) * self.emb_scale).astype(dtype)
         x = mx.concatenate([h_prompt.astype(dtype), s_e, w_e], axis=1)
-
         for li in range(self.layer_split, self.n_layers):
-            lp = f"model.layers.{li}"
-            hn = mx.fast.rms_norm(x, w[f"{lp}.input_layernorm.weight"], ext.rms_eps)
-            q = ext._qlinear(hn, f"{lp}.self_attn.q_proj", with_bias=True) + self.loras[
-                f"l{li}_q_proj"
-            ](hn).astype(dtype)
-            k = ext._qlinear(hn, f"{lp}.self_attn.k_proj", with_bias=True) + self.loras[
-                f"l{li}_k_proj"
-            ](hn).astype(dtype)
-            v = ext._qlinear(hn, f"{lp}.self_attn.v_proj", with_bias=True) + self.loras[
-                f"l{li}_v_proj"
-            ](hn).astype(dtype)
-            q = mx.unflatten(q, -1, (ext.n_heads, ext.head_dim)).transpose(0, 2, 1, 3)
-            k = mx.unflatten(k, -1, (ext.n_kv_heads, ext.head_dim)).transpose(0, 2, 1, 3)
-            v = mx.unflatten(v, -1, (ext.n_kv_heads, ext.head_dim)).transpose(0, 2, 1, 3)
-            q = ext.rope(q)
-            k = ext.rope(k)
-            att = mx.fast.scaled_dot_product_attention(q, k, v, scale=ext.scale, mask=mask_4d)
-            att = mx.flatten(att.transpose(0, 2, 1, 3), -2, -1)
-            o = ext._qlinear(att, f"{lp}.self_attn.o_proj", with_bias=False) + self.loras[
-                f"l{li}_o_proj"
-            ](att).astype(dtype)
-            x = x + o
-
-            mn = mx.fast.rms_norm(x, w[f"{lp}.post_attention_layernorm.weight"], ext.rms_eps)
-            gate = nn.silu(ext._qlinear(mn, f"{lp}.mlp.gate_proj", with_bias=False))
-            up = ext._qlinear(mn, f"{lp}.mlp.up_proj", with_bias=False)
-            x = x + ext._qlinear(gate * up, f"{lp}.mlp.down_proj", with_bias=False)
-
+            x, _ = self._run_layer(x, li, ext, mask_4d=mask_4d)
         p_len = int(h_prompt.shape[1])
         h_wasm = mx.fast.rms_norm(x[:, p_len + 1 :, :], w["model.norm.weight"], ext.rms_eps)
         return self.wasm_head(h_wasm.astype(mx.float32))
@@ -217,39 +262,8 @@ class QwenNativeWasmHeadMLX(nn.Module):
         t_tot = int(x.shape[1])
         kv_cache: list[tuple[mx.array, mx.array]] = []
         for li in range(self.layer_split, self.n_layers):
-            lp = f"model.layers.{li}"
-            hn = mx.fast.rms_norm(x, w[f"{lp}.input_layernorm.weight"], ext.rms_eps)
-            q = ext._qlinear(hn, f"{lp}.self_attn.q_proj", with_bias=True) + self.loras[
-                f"l{li}_q_proj"
-            ](hn).astype(dtype)
-            k = ext._qlinear(hn, f"{lp}.self_attn.k_proj", with_bias=True) + self.loras[
-                f"l{li}_k_proj"
-            ](hn).astype(dtype)
-            v = ext._qlinear(hn, f"{lp}.self_attn.v_proj", with_bias=True) + self.loras[
-                f"l{li}_v_proj"
-            ](hn).astype(dtype)
-            q = mx.unflatten(q, -1, (ext.n_heads, ext.head_dim)).transpose(0, 2, 1, 3)
-            k = mx.unflatten(k, -1, (ext.n_kv_heads, ext.head_dim)).transpose(0, 2, 1, 3)
-            v = mx.unflatten(v, -1, (ext.n_kv_heads, ext.head_dim)).transpose(0, 2, 1, 3)
-            q = mx.fast.rope(
-                q, ext.head_dim, traditional=False, base=ext.rope_theta, scale=1.0, offset=0
-            )
-            k = mx.fast.rope(
-                k, ext.head_dim, traditional=False, base=ext.rope_theta, scale=1.0, offset=0
-            )
-            kv_cache.append((k, v))
-            att = mx.fast.scaled_dot_product_attention(q, k, v, scale=ext.scale, mask="causal")
-            att = mx.flatten(att.transpose(0, 2, 1, 3), -2, -1)
-            o = ext._qlinear(att, f"{lp}.self_attn.o_proj", with_bias=False) + self.loras[
-                f"l{li}_o_proj"
-            ](att).astype(dtype)
-            x = x + o
-
-            mn = mx.fast.rms_norm(x, w[f"{lp}.post_attention_layernorm.weight"], ext.rms_eps)
-            gate = nn.silu(ext._qlinear(mn, f"{lp}.mlp.gate_proj", with_bias=False))
-            up = ext._qlinear(mn, f"{lp}.mlp.up_proj", with_bias=False)
-            x = x + ext._qlinear(gate * up, f"{lp}.mlp.down_proj", with_bias=False)
-
+            x, kv = self._run_layer(x, li, ext, mask_4d="causal", offset=0)
+            kv_cache.append(kv)
         p_len = int(h_prompt.shape[1])
         h_w = mx.fast.rms_norm(x[:, p_len + 1 :, :], w["model.norm.weight"], ext.rms_eps)
         logits = self.wasm_head(h_w.astype(mx.float32))[0]  # [len(w_ids), vocab_size]
@@ -268,42 +282,8 @@ class QwenNativeWasmHeadMLX(nn.Module):
         x = (self.wasm_emb(mx.array([[tok_id]], dtype=mx.int32)) * self.emb_scale).astype(dtype)
         new_kv: list[tuple[mx.array, mx.array]] = []
         for idx, li in enumerate(range(self.layer_split, self.n_layers)):
-            lp = f"model.layers.{li}"
-            hn = mx.fast.rms_norm(x, w[f"{lp}.input_layernorm.weight"], ext.rms_eps)
-            q = ext._qlinear(hn, f"{lp}.self_attn.q_proj", with_bias=True) + self.loras[
-                f"l{li}_q_proj"
-            ](hn).astype(dtype)
-            k = ext._qlinear(hn, f"{lp}.self_attn.k_proj", with_bias=True) + self.loras[
-                f"l{li}_k_proj"
-            ](hn).astype(dtype)
-            v = ext._qlinear(hn, f"{lp}.self_attn.v_proj", with_bias=True) + self.loras[
-                f"l{li}_v_proj"
-            ](hn).astype(dtype)
-            q = mx.unflatten(q, -1, (ext.n_heads, ext.head_dim)).transpose(0, 2, 1, 3)
-            k = mx.unflatten(k, -1, (ext.n_kv_heads, ext.head_dim)).transpose(0, 2, 1, 3)
-            v = mx.unflatten(v, -1, (ext.n_kv_heads, ext.head_dim)).transpose(0, 2, 1, 3)
-            q = mx.fast.rope(
-                q, ext.head_dim, traditional=False, base=ext.rope_theta, scale=1.0, offset=offset
-            )
-            k = mx.fast.rope(
-                k, ext.head_dim, traditional=False, base=ext.rope_theta, scale=1.0, offset=offset
-            )
-            pk, pv = kv_cache[idx]
-            k_all = mx.concatenate([pk, k], axis=2)
-            v_all = mx.concatenate([pv, v], axis=2)
-            new_kv.append((k_all, v_all))
-            att = mx.fast.scaled_dot_product_attention(q, k_all, v_all, scale=ext.scale)
-            att = mx.flatten(att.transpose(0, 2, 1, 3), -2, -1)
-            o = ext._qlinear(att, f"{lp}.self_attn.o_proj", with_bias=False) + self.loras[
-                f"l{li}_o_proj"
-            ](att).astype(dtype)
-            x = x + o
-
-            mn = mx.fast.rms_norm(x, w[f"{lp}.post_attention_layernorm.weight"], ext.rms_eps)
-            gate = nn.silu(ext._qlinear(mn, f"{lp}.mlp.gate_proj", with_bias=False))
-            up = ext._qlinear(mn, f"{lp}.mlp.up_proj", with_bias=False)
-            x = x + ext._qlinear(gate * up, f"{lp}.mlp.down_proj", with_bias=False)
-
+            x, kv = self._run_layer(x, li, ext, kv=kv_cache[idx], offset=offset)
+            new_kv.append(kv)
         h_out = mx.fast.rms_norm(x, w["model.norm.weight"], ext.rms_eps)
         logits = self.wasm_head(h_out.astype(mx.float32))[0, 0]
         return logits, new_kv
@@ -319,17 +299,18 @@ def _save_native_head_checkpoint(
         if k == "emb_scale":
             tensors[k] = v.astype(mx.float32).reshape(1)
         elif k.startswith("loras."):
-            # Map `loras.l20_q_proj.lora_a` -> `layers.20.self_attn.q_proj.lora_a` (matches train_cloud_torch.py)
+            # Map `loras.l20_q_proj.lora_a` -> `layers.20.{self_attn|mlp}.q_proj.lora_a` (matches train_cloud_torch.py)
             parts = k.split(".")
             li = parts[1].split("_", 1)[0][1:]
             proj = parts[1].split("_", 1)[1]
-            tensors[f"layers.{li}.self_attn.{proj}.{parts[2]}"] = v.astype(mx.float16)
+            section = "mlp" if proj in MLP_PROJS else "self_attn"
+            tensors[f"layers.{li}.{section}.{proj}.{parts[2]}"] = v.astype(mx.float16)
         else:
             tensors[k] = v.astype(mx.float16)
     mx.eval(*tensors.values())
     meta = {
         "arch": NATIVE_HEAD_ARCH,
-        "backbone_family": "qwen2",
+        "backbone_family": "qwen3" if "qwen3" in source_model.lower() else "qwen2",
         "source_model": source_model,
         "d_model": str(model.d_model),
         "layer_split": str(model.layer_split),
@@ -338,18 +319,55 @@ def _save_native_head_checkpoint(
         "max_sigs": str(model.max_sigs),
         "lora_rank": str(model.rank),
         "lora_alpha": str(model.alpha),
+        "lora_targets": ",".join(model.lora_targets),
     }
     mx.save_safetensors(str(path), tensors, metadata=meta)
 
 
-def _extract_h20_sequences(
-    ext: Qwen25CoderExtractor, prompts: list[str], *, batch_size: int = 24
-) -> list[np.ndarray]:
-    """Extract frozen `H_20` sequences (`layers 0..19`) once for all prompts."""
+def _load_native_head_checkpoint(
+    path: Path, ext: Qwen25CoderExtractor
+) -> tuple[QwenNativeWasmHeadMLX, dict[str, Any]]:
+    """Load MLX- or PyTorch-saved `qwen25_native_wasm_head_v1` weights into `QwenNativeWasmHeadMLX`."""
+    meta = load_native_wasm_head_metadata(path)
+    model = QwenNativeWasmHeadMLX(
+        ext,
+        layer_split=int(meta["layer_split"]),
+        vocab_size=int(meta["vocab_size"]),
+        max_sigs=int(meta["max_sigs"]),
+        rank=int(meta["lora_rank"]),
+        alpha=float(meta["lora_alpha"]),
+        lora_targets=list(meta["lora_targets"]),
+    )
+    weights = mx.load(str(path))
+    assert isinstance(weights, dict)
+    model.wasm_emb.weight = weights["wasm_emb.weight"].astype(mx.float32)
+    model.sig_emb.weight = weights["sig_emb.weight"].astype(mx.float32)
+    model.wasm_head.weight = weights["wasm_head.weight"].astype(mx.float32)
+    model.wasm_head.bias = weights["wasm_head.bias"].astype(mx.float32)
+    model.emb_scale = weights["emb_scale"].astype(mx.float32).reshape(1)
+    for k, v in weights.items():
+        if k.startswith("layers."):
+            # layers.{li}.{self_attn|mlp}.{proj}.lora_{a|b}
+            parts = k.split(".")
+            li, proj, ab = parts[1], parts[3], parts[4]
+            lora_mod = model.loras[f"l{li}_{proj}"]
+            setattr(lora_mod, ab, v.astype(mx.float32))
+    mx.eval(model.parameters())
+    return model, meta
 
-    def _run_20(tok_ids: mx.array, mask_4d: mx.array) -> mx.array:
+
+def _extract_h20_sequences(
+    ext: Qwen25CoderExtractor,
+    prompts: list[str],
+    *,
+    layer_split: int = LAYER_SPLIT,
+    batch_size: int = 24,
+) -> list[np.ndarray]:
+    """Extract frozen `H_{layer_split}` sequences (`layers 0..layer_split-1`) once for all prompts."""
+
+    def _run_prefix(tok_ids: mx.array, mask_4d: mx.array) -> mx.array:
         h = ext._embed_rows(tok_ids)
-        for li in range(LAYER_SPLIT):
+        for li in range(layer_split):
             lp = f"model.layers.{li}"
             hn = mx.fast.rms_norm(h, ext.weights[f"{lp}.input_layernorm.weight"], ext.rms_eps)
             q = mx.unflatten(
@@ -367,6 +385,12 @@ def _extract_h20_sequences(
                 -1,
                 (ext.n_kv_heads, ext.head_dim),
             ).transpose(0, 2, 1, 3)
+            qn_w = ext.weights.get(f"{lp}.self_attn.q_norm.weight")
+            kn_w = ext.weights.get(f"{lp}.self_attn.k_norm.weight")
+            if qn_w is not None:
+                q = mx.fast.rms_norm(q, qn_w, ext.rms_eps)
+            if kn_w is not None:
+                k = mx.fast.rms_norm(k, kn_w, ext.rms_eps)
             q = ext.rope(q)
             k = ext.rope(k)
             att = mx.fast.scaled_dot_product_attention(q, k, v, scale=ext.scale, mask=mask_4d)
@@ -380,7 +404,7 @@ def _extract_h20_sequences(
             h = h + ext._qlinear(gate * up, f"{lp}.mlp.down_proj", with_bias=False)
         return h
 
-    fn = mx.compile(_run_20)
+    fn = mx.compile(_run_prefix)
     out: list[np.ndarray] = []
     pad_id = ext.tok.pad_id
     for s in range(0, len(prompts), batch_size):
@@ -393,10 +417,14 @@ def _extract_h20_sequences(
             valid_k[i, : len(ids)] = True
         ar = np.arange(MAX_ENC_LEN, dtype=np.int32)
         allow = (ar[None, :] <= ar[:, None])[None, :, :] & valid_k[:, None, :]
-        mask_4d = mx.array(np.where(allow[:, None, :, :], 0.0, -60000.0).astype(np.float16))
+        mask_4d = mx.array(np.where(allow[:, None, :, :], 0.0, -60000.0).astype(np.float32)).astype(
+            ext.act_dtype
+        )
         hb = fn(mx.array(b_arr, dtype=mx.int32), mask_4d)
         mx.eval(hb)
-        h_np = np.asarray(hb.astype(mx.float16))
+        h_np = np.asarray(mx.clip(hb.astype(mx.float32), -65000.0, 65000.0).astype(mx.float16))
+        if not np.isfinite(h_np).all():
+            raise RuntimeError(f"Non-finite values in extracted H_{layer_split} at offset {s}")
         for i, ids in enumerate(enc_ids):
             out.append(h_np[i, : len(ids)].copy())
     return out
@@ -420,7 +448,8 @@ def _pack_native_batch(
     raw_w = max(min(len(r["ids"]), MAX_SEQ_LEN) for r in batch)
     w_len = _bucket_up(raw_w, (24, 48, 80, MAX_SEQ_LEN))
 
-    h_np = np.zeros((bsz, p_len, FLAGSHIP_D_IN), dtype=np.float16)
+    d_in = int(seqs[0].shape[-1])
+    h_np = np.zeros((bsz, p_len, d_in), dtype=np.float16)
     valid_p = np.zeros((bsz, p_len), dtype=bool)
     sigs = np.zeros((bsz,), dtype=np.int32)
     w_inp = np.full((bsz, w_len), TYPED_BOS_ID, dtype=np.int32)
@@ -529,6 +558,191 @@ def _masked_argmax(logits_1d: np.ndarray, valid_ids: list[int]) -> int:
             best_val = v
             best_id = vid
     return best_id
+
+
+def _masked_sample(
+    logits_1d: np.ndarray, valid_ids: list[int], rng: np.random.Generator, temp: float
+) -> int:
+    if not valid_ids:
+        return int(np.argmax(logits_1d))
+    if temp <= 0.0 or len(valid_ids) == 1:
+        return _masked_argmax(logits_1d, valid_ids)
+    vals = np.array([float(logits_1d[vid]) / temp for vid in valid_ids], dtype=np.float64)
+    vals -= np.max(vals)
+    probs = np.exp(vals)
+    probs /= np.sum(probs)
+    pick = int(rng.choice(len(valid_ids), p=probs))
+    return valid_ids[pick]
+
+
+def _decode_native_wasm_k_candidates(
+    model: QwenNativeWasmHeadMLX,
+    ext: Qwen25CoderExtractor,
+    oracle: MaskOracle,
+    mc: ManifoldClient,
+    h20_np: np.ndarray,
+    *,
+    sig_id: int,
+    param_types: list[str],
+    result_type: str,
+    locs: list[str],
+    has_memory: bool,
+    helpers: list[dict[str, Any]] | None,
+    imports: list[dict[str, Any]] | None,
+    cases: list[dict[str, Any]],
+    k: int = 8,
+    temperature: float = 0.55,
+    seed: int = 42,
+) -> tuple[list[int], dict[str, Any] | None, bool, float, int]:
+    """Decode `1` greedy + `K-1` sampled masked candidates sharing the `H_20` KV prefix once."""
+    t0 = time.perf_counter()
+    h_mx = mx.array(h20_np[None, -MAX_ENC_LEN:, :], dtype=mx.float16)
+    init_logits, base_kv, base_offset = model.forward_kv_prefill(h_mx, sig_id, [TYPED_BOS_ID], ext)
+    mx.eval(init_logits, base_kv)
+    init_np = np.asarray(init_logits[0], dtype=np.float32)
+
+    rng = np.random.default_rng(seed)
+    seen: set[tuple[int, ...]] = set()
+    first_ids: list[int] = []
+    first_mod: dict[str, Any] | None = None
+    attempts = 0
+    for idx in range(max(1, k)):
+        attempts += 1
+        temp = 0.0 if idx == 0 else temperature
+        logits_np = init_np
+        kv_cur = base_kv
+        offset = base_offset
+        tok_ids: list[int] = []
+        tok_names: list[str] = []
+        for _ in range(MAX_SEQ_LEN):
+            valid_ids, _ = _query_mask_valid_ids(
+                oracle,
+                tok_names,
+                param_types=param_types,
+                result_type=result_type,
+                locs=locs,
+                has_memory=has_memory,
+                helpers=helpers,
+                imports=imports,
+            )
+            if not valid_ids:
+                break
+            nxt = _masked_sample(logits_np, valid_ids, rng, temp)
+            tok_ids.append(nxt)
+            tname = TYPED_VOCAB_NAMES[nxt]
+            tok_names.append(tname)
+            if tname == "return":
+                break
+            nxt_logits, kv_cur = model.forward_kv_step(nxt, kv_cur, offset, ext)
+            mx.eval(nxt_logits)
+            logits_np = np.asarray(nxt_logits, dtype=np.float32)
+            offset += 1
+        key = tuple(tok_ids)
+        if key in seen:
+            continue
+        seen.add(key)
+        _, mod = _query_mask_valid_ids(
+            oracle,
+            tok_names,
+            param_types=param_types,
+            result_type=result_type,
+            locs=locs,
+            has_memory=has_memory,
+            helpers=helpers,
+            imports=imports,
+        )
+        if idx == 0:
+            first_ids, first_mod = tok_ids, mod
+        if isinstance(mod, dict) and _check_cases(mc, mod, cases):
+            return tok_ids, mod, True, (time.perf_counter() - t0) * 1000.0, attempts
+    return first_ids, first_mod, False, (time.perf_counter() - t0) * 1000.0, attempts
+
+
+def _eval_native_k_on_suite(
+    name: str,
+    tasks: list[dict[str, Any]],
+    model: QwenNativeWasmHeadMLX,
+    ext: Qwen25CoderExtractor,
+    h20_map: dict[str, np.ndarray],
+    binary: Path,
+    *,
+    k: int = 8,
+    kind: str = "std",
+) -> dict[str, Any]:
+    solved = 0
+    valid = 0
+    ms_list: list[float] = []
+    attempts_list: list[int] = []
+    by_fam: dict[str, list[int]] = collections.defaultdict(lambda: [0, 0])
+    long_solved = 0
+    long_total = 0
+    with (
+        MaskOracle(binary=binary, max_body_tokens=MAX_SEQ_LEN, max_control_depth=6) as oracle,
+        ManifoldClient(binary=binary) as mc,
+    ):
+        for t in tasks:
+            p = str(t["prompt"])
+            if kind == "slice":
+                ptypes = list(t.get("param_types") or ["i32", "i32"])
+                rtype = str(t.get("result_type") or "i32")
+                locs = list(t.get("locals") or [])
+                has_mem = t.get("memory_pages") is not None
+                helps = list(t["helpers"]) if t.get("helpers") else None
+                imps = None
+                cases = list(t.get("typed_cases") or t.get("hidden_cases") or t.get("cases") or [])
+            else:
+                ptypes = list(t["param_types"])
+                rtype = str(t["result_type"])
+                locs = list(t.get("locals") or [])
+                has_mem = t.get("memory_pages") is not None
+                helps = list(t.get("helpers") or []) or None
+                imps = list(t.get("imports") or []) or None
+                cases = list(t.get("hidden_cases") or t.get("cases") or [])
+            sid = int(t.get("sig_id", _typed_sig_id(ptypes, rtype, has_mem, bool(locs))))
+            _, mod, ok, ms, att = _decode_native_wasm_k_candidates(
+                model,
+                ext,
+                oracle,
+                mc,
+                h20_map[p],
+                sig_id=sid,
+                param_types=ptypes,
+                result_type=rtype,
+                locs=locs,
+                has_memory=has_mem,
+                helpers=helps,
+                imports=imps,
+                cases=cases,
+                k=k,
+            )
+            ms_list.append(ms)
+            attempts_list.append(att)
+            if isinstance(mod, dict):
+                valid += 1
+            if ok:
+                solved += 1
+            fam = str(t.get("family", t.get("category", "all")))
+            by_fam[fam][1] += 1
+            if ok:
+                by_fam[fam][0] += 1
+            if len(t.get("ref_tokens") or []) > 48:
+                long_total += 1
+                if ok:
+                    long_solved += 1
+    res: dict[str, Any] = {
+        "suite": name,
+        "k": k,
+        "tasks": len(tasks),
+        "valid": valid,
+        "solved": solved,
+        "solve_rate": round(solved / max(len(tasks), 1), 4),
+        "mean_attempts": round(float(np.mean(attempts_list)) if attempts_list else 0.0, 2),
+        "median_ms": round(float(np.median(ms_list)) if ms_list else 0.0, 2),
+        "by_family": {f: {"solved": v[0], "total": v[1]} for f, v in sorted(by_fam.items())},
+    }
+    if long_total:
+        res["long_gt_48"] = {"solved": long_solved, "total": long_total}
+    return res
 
 
 def _decode_native_wasm_masked(
@@ -766,7 +980,7 @@ def _eval_native_on_suite(
     model: QwenNativeWasmHeadMLX,
     ext: Qwen25CoderExtractor,
     h20_map: dict[str, np.ndarray],
-    drafter_path: Path,
+    drafter_path: Path | None,
     binary: Path,
     *,
     check_parity: bool = False,
@@ -782,74 +996,94 @@ def _eval_native_on_suite(
     long_solved = 0
     long_total = 0
 
+    use_drafter = drafter_path is not None
     with (
         MaskOracle(binary=binary, max_body_tokens=MAX_SEQ_LEN, max_control_depth=6) as oracle,
-        LatentSession(binary=binary) as lat,
         ManifoldClient(binary=binary) as mc,
     ):
-        for t in tasks:
-            p = str(t["prompt"])
-            ptypes = list(t["param_types"])
-            rtype = str(t["result_type"])
-            locs = list(t.get("locals") or [])
-            has_mem = t.get("memory_pages") is not None
-            helps = list(t.get("helpers") or []) or None
-            imps = list(t.get("imports") or []) or None
-            sid = int(t.get("sig_id", _typed_sig_id(ptypes, rtype, has_mem, bool(locs))))
-            h20 = h20_map[p]
+        lat = LatentSession(binary=binary) if use_drafter else None
+        try:
+            for t in tasks:
+                p = str(t["prompt"])
+                ptypes = list(t["param_types"])
+                rtype = str(t["result_type"])
+                locs = list(t.get("locals") or [])
+                has_mem = t.get("memory_pages") is not None
+                helps = list(t.get("helpers") or []) or None
+                imps = list(t.get("imports") or []) or None
+                sid = int(t.get("sig_id", _typed_sig_id(ptypes, rtype, has_mem, bool(locs))))
+                h20 = h20_map[p]
 
-            spec_ids, mod, ms, acc, d_len = _speculative_decode_native_wasm(
-                model,
-                ext,
-                oracle,
-                lat,
-                drafter_path,
-                h20,
-                sig_id=sid,
-                param_types=ptypes,
-                result_type=rtype,
-                locs=locs,
-                has_memory=has_mem,
-                helpers=helps,
-                imports=imps,
-            )
-            spec_ms_list.append(ms)
-            acc_tot += acc
-            draft_tot += d_len
+                if use_drafter and lat is not None and drafter_path is not None:
+                    spec_ids, mod, ms, acc, d_len = _speculative_decode_native_wasm(
+                        model,
+                        ext,
+                        oracle,
+                        lat,
+                        drafter_path,
+                        h20,
+                        sig_id=sid,
+                        param_types=ptypes,
+                        result_type=rtype,
+                        locs=locs,
+                        has_memory=has_mem,
+                        helpers=helps,
+                        imports=imps,
+                    )
+                    acc_tot += acc
+                    draft_tot += d_len
+                else:
+                    spec_ids, mod, ms = _decode_native_wasm_masked(
+                        model,
+                        ext,
+                        oracle,
+                        h20,
+                        sig_id=sid,
+                        param_types=ptypes,
+                        result_type=rtype,
+                        locs=locs,
+                        has_memory=has_mem,
+                        helpers=helps,
+                        imports=imps,
+                    )
+                spec_ms_list.append(ms)
 
-            if check_parity:
-                std_ids, _, _ = _decode_native_wasm_masked(
-                    model,
-                    ext,
-                    oracle,
-                    h20,
-                    sig_id=sid,
-                    param_types=ptypes,
-                    result_type=rtype,
-                    locs=locs,
-                    has_memory=has_mem,
-                    helpers=helps,
-                    imports=imps,
-                )
-                parity_total += 1
-                if spec_ids == std_ids:
-                    parity_matches += 1
+                if use_drafter and check_parity:
+                    std_ids, _, _ = _decode_native_wasm_masked(
+                        model,
+                        ext,
+                        oracle,
+                        h20,
+                        sig_id=sid,
+                        param_types=ptypes,
+                        result_type=rtype,
+                        locs=locs,
+                        has_memory=has_mem,
+                        helpers=helps,
+                        imports=imps,
+                    )
+                    parity_total += 1
+                    if spec_ids == std_ids:
+                        parity_matches += 1
 
-            is_valid = isinstance(mod, dict)
-            if is_valid:
-                valid += 1
-            cases = list(t.get("hidden_cases") or [])
-            ok = is_valid and _check_cases(mc, mod, cases)
-            if ok:
-                solved += 1
-            fam = str(t.get("family", t.get("category", "all")))
-            by_fam[fam][1] += 1
-            if ok:
-                by_fam[fam][0] += 1
-            if len(t.get("ref_tokens") or []) > 48:
-                long_total += 1
+                is_valid = isinstance(mod, dict)
+                if is_valid:
+                    valid += 1
+                cases = list(t.get("hidden_cases") or [])
+                ok = is_valid and _check_cases(mc, mod, cases)
                 if ok:
-                    long_solved += 1
+                    solved += 1
+                fam = str(t.get("family", t.get("category", "all")))
+                by_fam[fam][1] += 1
+                if ok:
+                    by_fam[fam][0] += 1
+                if len(t.get("ref_tokens") or []) > 48:
+                    long_total += 1
+                    if ok:
+                        long_solved += 1
+        finally:
+            if lat is not None:
+                lat.close()
 
     res: dict[str, Any] = {
         "suite": name,
@@ -858,13 +1092,13 @@ def _eval_native_on_suite(
         "solved": solved,
         "solve_rate": round(solved / max(len(tasks), 1), 4),
         "median_spec_ms": round(float(np.median(spec_ms_list)) if spec_ms_list else 0.0, 2),
-        "draft_accept_rate": round(acc_tot / max(draft_tot, 1), 4),
+        "draft_accept_rate": round(acc_tot / max(draft_tot, 1), 4) if use_drafter else 0.0,
         "code_tokens_emitted": 0,
         "by_family": {f: {"solved": v[0], "total": v[1]} for f, v in sorted(by_fam.items())},
     }
     if long_total:
         res["long_gt_48"] = {"solved": long_solved, "total": long_total}
-    if check_parity:
+    if use_drafter and check_parity:
         res["speculative_exact_parity"] = f"{parity_matches}/{parity_total}"
         res["speculative_parity_ok"] = parity_matches == parity_total
     return res
@@ -875,7 +1109,7 @@ def _eval_native_pairs(
     model: QwenNativeWasmHeadMLX,
     ext: Qwen25CoderExtractor,
     h20_map: dict[str, np.ndarray],
-    drafter_path: Path,
+    drafter_path: Path | None,
     binary: Path,
     *,
     kind: str,
@@ -884,50 +1118,72 @@ def _eval_native_pairs(
     solved = 0
     valid = 0
     ms_list: list[float] = []
+    use_drafter = drafter_path is not None
     with (
         MaskOracle(binary=binary, max_body_tokens=MAX_SEQ_LEN, max_control_depth=6) as oracle,
-        LatentSession(binary=binary) as lat,
         ManifoldClient(binary=binary) as mc,
     ):
-        for t in tasks:
-            p = str(t["prompt"])
-            if kind == "slice":
-                ptypes = list(t.get("param_types") or ["i32", "i32"])
-                rtype = str(t.get("result_type") or "i32")
-                locs = list(t.get("locals") or [])
-                has_mem = t.get("memory_pages") is not None
-                helps = list(t["helpers"]) if t.get("helpers") else None
-                imps = None
-                cases = list(t.get("typed_cases") or t.get("hidden_cases") or t.get("cases") or [])
-            else:
-                ptypes = list(t["param_types"])
-                rtype = str(t["result_type"])
-                locs = list(t.get("locals") or [])
-                has_mem = t.get("memory_pages") is not None
-                helps = list(t.get("helpers") or []) or None
-                imps = list(t.get("imports") or []) or None
-                cases = list(t.get("hidden_cases") or t.get("cases") or [])
-            sid = int(t.get("sig_id", _typed_sig_id(ptypes, rtype, has_mem, bool(locs))))
-            _, mod, ms, _, _ = _speculative_decode_native_wasm(
-                model,
-                ext,
-                oracle,
-                lat,
-                drafter_path,
-                h20_map[p],
-                sig_id=sid,
-                param_types=ptypes,
-                result_type=rtype,
-                locs=locs,
-                has_memory=has_mem,
-                helpers=helps,
-                imports=imps,
-            )
-            ms_list.append(ms)
-            if isinstance(mod, dict):
-                valid += 1
-                if _check_cases(mc, mod, cases):
-                    solved += 1
+        lat = LatentSession(binary=binary) if use_drafter else None
+        try:
+            for t in tasks:
+                p = str(t["prompt"])
+                if kind == "slice":
+                    ptypes = list(t.get("param_types") or ["i32", "i32"])
+                    rtype = str(t.get("result_type") or "i32")
+                    locs = list(t.get("locals") or [])
+                    has_mem = t.get("memory_pages") is not None
+                    helps = list(t["helpers"]) if t.get("helpers") else None
+                    imps = None
+                    cases = list(
+                        t.get("typed_cases") or t.get("hidden_cases") or t.get("cases") or []
+                    )
+                else:
+                    ptypes = list(t["param_types"])
+                    rtype = str(t["result_type"])
+                    locs = list(t.get("locals") or [])
+                    has_mem = t.get("memory_pages") is not None
+                    helps = list(t.get("helpers") or []) or None
+                    imps = list(t.get("imports") or []) or None
+                    cases = list(t.get("hidden_cases") or t.get("cases") or [])
+                sid = int(t.get("sig_id", _typed_sig_id(ptypes, rtype, has_mem, bool(locs))))
+                if use_drafter and lat is not None and drafter_path is not None:
+                    _, mod, ms, _, _ = _speculative_decode_native_wasm(
+                        model,
+                        ext,
+                        oracle,
+                        lat,
+                        drafter_path,
+                        h20_map[p],
+                        sig_id=sid,
+                        param_types=ptypes,
+                        result_type=rtype,
+                        locs=locs,
+                        has_memory=has_mem,
+                        helpers=helps,
+                        imports=imps,
+                    )
+                else:
+                    _, mod, ms = _decode_native_wasm_masked(
+                        model,
+                        ext,
+                        oracle,
+                        h20_map[p],
+                        sig_id=sid,
+                        param_types=ptypes,
+                        result_type=rtype,
+                        locs=locs,
+                        has_memory=has_mem,
+                        helpers=helps,
+                        imports=imps,
+                    )
+                ms_list.append(ms)
+                if isinstance(mod, dict):
+                    valid += 1
+                    if _check_cases(mc, mod, cases):
+                        solved += 1
+        finally:
+            if lat is not None:
+                lat.close()
     return {
         "tasks": len(tasks),
         "valid": valid,
@@ -1187,6 +1443,29 @@ def main() -> None:
         action="store_true",
         help="Reuse existing direct_latent_decoder_7b_macro_v1.safetensors checkpoint in cache-dir.",
     )
+    parser.add_argument(
+        "--eval-only-head",
+        type=Path,
+        default=None,
+        help="Skip training and evaluate an existing qwen25_native_wasm_head_v1 checkpoint (MLX or PyTorch).",
+    )
+    parser.add_argument(
+        "--layer-split",
+        type=int,
+        default=0,
+        help="Prefix layer split (0 = infer from --eval-only-head metadata or n_layers - 8).",
+    )
+    parser.add_argument(
+        "--eval-k",
+        type=int,
+        default=0,
+        help="If > 1, also evaluate K-candidate masked sampling sharing H_20 KV prefix.",
+    )
+    parser.add_argument(
+        "--skip-drafter",
+        action="store_true",
+        help="Skip Macro-IR drafter training/eval (with --eval-only-head, extract only benchmark prompts).",
+    )
     args = parser.parse_args()
 
     t_start = time.perf_counter()
@@ -1219,48 +1498,53 @@ def main() -> None:
         | {tuple(t.get("tok_names") or []) for t in order_tasks}
     )
 
-    rng = random.Random(12042)
+    eval_bench_only = args.eval_only_head is not None and args.skip_drafter
     base_macro: list[dict[str, Any]] = []
-    for src_dict in (ds["train_corpus"], ds["train_comp"]):
-        for cat in CATEGORIES:
-            lst = list(src_dict.get(cat, []))
-            rng.shuffle(lst)
-            for r in lst[: args.max_base_per_cat]:
-                mr = _row_to_macro(r)
-                if mr is not None and str(mr["prompt"]).strip().lower() not in forb_p:
-                    base_macro.append(mr)
-
-    algo_gen = build_algorithmic_and_long_corpus(args.binary, forb_p, forb_t)
     algo_gen_macro: list[dict[str, Any]] = []
-    for lst in algo_gen.values():
-        for r in lst:
-            mr = _row_to_macro(r)
-            if mr is not None:
-                algo_gen_macro.append(mr)
-
     real_macro: list[dict[str, Any]] = []
-    if args.real_macro_corpus.is_file():
-        for line in args.real_macro_corpus.read_text(encoding="utf-8").splitlines():
-            if not line.strip():
-                continue
-            r = json.loads(line)
-            if str(r.get("prompt", "")).strip().lower() in forb_p:
-                continue
-            if tuple(r.get("tok_names") or []) in forb_t:
-                continue
-            if all(t in TYPED_NAME_TO_ID for t in (r.get("tok_names") or [])):
-                r["ids"] = [TYPED_NAME_TO_ID[t] for t in r["tok_names"]]
-                real_macro.append(r)
+    train_rows: list[dict[str, Any]] = []
+    val_rows: list[dict[str, Any]] = []
 
-    # Balance mix (29% base / 23% algo_gen / 48% real_macro) without altering all_prompts H_20 cache key.
-    combined = base_macro + algo_gen_macro * 2 + real_macro
-    rng.shuffle(combined)
-    val_rows = [_row_to_macro(r) for r in ds["val_rows"]]
-    val_rows = [r for r in val_rows if r is not None]
-    # Also hold out 10% of real_macro for validation
-    n_rm_val = min(150, max(10, len(real_macro) // 10))
-    val_rows.extend(real_macro[:n_rm_val])
-    train_rows = [r for r in combined if r is not None]
+    if not eval_bench_only:
+        rng = random.Random(12042)
+        for src_dict in (ds["train_corpus"], ds["train_comp"]):
+            for cat in CATEGORIES:
+                lst = list(src_dict.get(cat, []))
+                rng.shuffle(lst)
+                for r in lst[: args.max_base_per_cat]:
+                    mr = _row_to_macro(r)
+                    if mr is not None and str(mr["prompt"]).strip().lower() not in forb_p:
+                        base_macro.append(mr)
+
+        algo_gen = build_algorithmic_and_long_corpus(args.binary, forb_p, forb_t)
+        for lst in algo_gen.values():
+            for r in lst:
+                mr = _row_to_macro(r)
+                if mr is not None:
+                    algo_gen_macro.append(mr)
+
+        if args.real_macro_corpus.is_file():
+            for line in args.real_macro_corpus.read_text(encoding="utf-8").splitlines():
+                if not line.strip():
+                    continue
+                r = json.loads(line)
+                if str(r.get("prompt", "")).strip().lower() in forb_p:
+                    continue
+                if tuple(r.get("tok_names") or []) in forb_t:
+                    continue
+                if all(t in TYPED_NAME_TO_ID for t in (r.get("tok_names") or [])):
+                    r["ids"] = [TYPED_NAME_TO_ID[t] for t in r["tok_names"]]
+                    real_macro.append(r)
+
+        # Balance mix (29% base / 23% algo_gen / 48% real_macro) without altering all_prompts H_20 cache key.
+        combined = base_macro + algo_gen_macro * 2 + real_macro
+        rng.shuffle(combined)
+        val_rows_raw = [_row_to_macro(r) for r in ds["val_rows"]]
+        val_rows = [r for r in val_rows_raw if r is not None]
+        # Also hold out 10% of real_macro for validation
+        n_rm_val = min(150, max(10, len(real_macro) // 10))
+        val_rows.extend(real_macro[:n_rm_val])
+        train_rows = [r for r in combined if r is not None]
 
     slice_tasks = list(slice_suite["tasks"])
     for t, p in zip(slice_tasks, [p for _, p in slice_pairs], strict=False):
@@ -1285,18 +1569,40 @@ def main() -> None:
         f"val={len(val_rows)}, unique_prompts={len(all_prompts)}"
     )
 
-    print(f"Loading full 28L 7B model from {args.model_dir}...")
+    source_label = args.model_dir.name
+    print(f"Loading full backbone from {args.model_dir}...")
     ext = Qwen25CoderExtractor(args.model_dir, max_layer=None)
+    if args.layer_split > 0:
+        layer_split = int(args.layer_split)
+    elif args.eval_only_head is not None:
+        layer_split = int(load_native_wasm_head_metadata(args.eval_only_head)["layer_split"])
+    else:
+        layer_split = max(1, ext.n_layers - 8)
+    d_in = ext.d_model
+    print(
+        f"Backbone loaded: n_layers={ext.n_layers} d_model={d_in} head_dim={ext.head_dim} "
+        f"layer_split={layer_split}"
+    )
     prompt_sig = hashlib.sha256(
-        (f"v12_h20:{len(all_prompts)}\n" + "\n".join(all_prompts)).encode("utf-8")
+        (
+            f"v12_h{layer_split}_d{d_in}:{source_label}:{len(all_prompts)}\n"
+            + "\n".join(all_prompts)
+        ).encode("utf-8")
     ).hexdigest()[:16]
-    h20_cache = args.cache_dir / f"flagship_7b_{prompt_sig}_h20_d3584.safetensors"
+    h20_cache = (
+        args.cache_dir / f"flagship_{ext.n_layers}l_{prompt_sig}_h{layer_split}_d{d_in}.safetensors"
+    )
     if not h20_cache.is_file():
-        print(f"Extracting frozen H_20 (layers 0..19) for {len(all_prompts)} prompts...")
-        h20_list = _extract_h20_sequences(ext, all_prompts, batch_size=24)
+        ext_bsz = 16 if ext.n_layers >= 36 else 24
+        print(
+            f"Extracting frozen H_{layer_split} (layers 0..{layer_split - 1}) for {len(all_prompts)} prompts (bsz={ext_bsz})..."
+        )
+        h20_list = _extract_h20_sequences(
+            ext, all_prompts, layer_split=layer_split, batch_size=ext_bsz
+        )
         save_packed_sequence_cache(h20_cache, {"h20": h20_list})
     else:
-        print(f"Loading cached H_20 from {h20_cache.name}...")
+        print(f"Loading cached H_{layer_split} from {h20_cache.name}...")
         h20_list = load_packed_sequence_cache(h20_cache, ("h20",))["h20"]
     h20_map = dict(zip(all_prompts, h20_list, strict=True))
     del h20_list
@@ -1307,144 +1613,172 @@ def main() -> None:
             [float(np.sqrt(np.mean(h20_map[p].astype(np.float32) ** 2))) for p in all_prompts[:64]]
         )
     )
-    print(f"Measured H_20 RMS scale = {sample_rms:.3f}")
+    print(f"Measured H_{layer_split} RMS scale = {sample_rms:.3f}")
 
-    # 1. Train Companion 120-token Macro-IR Rust Speculative Drafter on H_20
-    drafter_ckpt = args.cache_dir / "direct_latent_decoder_7b_macro_v1.safetensors"
-    if args.reuse_drafter and drafter_ckpt.is_file():
-        print(f"\n=== Step 1: Reusing existing Macro-IR Rust Drafter from {drafter_ckpt.name} ===")
-        drafter_train: dict[str, Any] = {
-            "reused_checkpoint": drafter_ckpt.name,
-            "epochs": args.epochs_drafter,
-            "val_token_acc": 0.8148,
-            "peak_val_token_acc": 0.8204,
+    # 1. Train Companion 120-token Macro-IR Rust Speculative Drafter on H_{layer_split}
+    drafter_ckpt: Path | None
+    macro_drafter_payload: dict[str, Any]
+    if args.skip_drafter:
+        print("\n=== Step 1: Skipping Macro-IR Rust Drafter (--skip-drafter) ===")
+        drafter_ckpt = None
+        macro_drafter_payload = {"skipped": True}
+    else:
+        drafter_ckpt = (
+            args.cache_dir
+            / f"direct_latent_decoder_{ext.n_layers}l_h{layer_split}_d{d_in}_macro_v1.safetensors"
+        )
+        if args.reuse_drafter and drafter_ckpt.is_file():
+            print(
+                f"\n=== Step 1: Reusing existing Macro-IR Rust Drafter from {drafter_ckpt.name} ==="
+            )
+            drafter_train: dict[str, Any] = {
+                "reused_checkpoint": drafter_ckpt.name,
+                "epochs": args.epochs_drafter,
+            }
+        else:
+            print(
+                f"\n=== Step 1: Training Companion 120-Token Macro-IR Rust Drafter (8L d=384, H_{layer_split}, d_in={d_in}) ==="
+            )
+            mx.random.seed(12100)
+            drafter = DirectLatentWasmDecoderMLX(
+                d_in=d_in,
+                d_model=384,
+                n_layers=8,
+                n_heads=6,
+                d_ff=1280,
+                vocab_size=TYPED_VOCAB_SIZE,
+                max_seq_len=MAX_SEQ_LEN,
+                max_enc_len=MAX_ENC_LEN,
+                dropout=0.05,
+            )
+            mx.eval(drafter.parameters())
+            drafter_train = _train_macro_drafter(
+                drafter,
+                train_rows,
+                val_rows,
+                h20_map,
+                epochs=args.epochs_drafter,
+                batch_size=args.batch_size_drafter,
+                lr=args.lr_drafter,
+            )
+            _save_direct_checkpoint(
+                drafter,
+                drafter_ckpt,
+                source_model=source_label,
+                source_layer=f"layer_{layer_split}_macro120",
+            )
+            del drafter
+            gc.collect()
+            mx.clear_cache()
+
+        drafter_eval_cache = args.cache_dir / f"drafter_{ext.n_layers}l_h{layer_split}_eval.json"
+        if args.reuse_drafter and drafter_eval_cache.is_file():
+            print(f"Loading cached standalone drafter eval from {drafter_eval_cache.name}...")
+            d_ev = json.loads(drafter_eval_cache.read_text(encoding="utf-8"))
+            plb_draft = d_ev["plb_and_order"]
+            sc_draft_fast = d_ev["slice_comp_fast"]
+            sc_draft_thorough = d_ev["slice_comp_thorough"]
+            algo_draft_fast = d_ev["algo_fast"]
+            algo_draft_thorough = d_ev["algo_thorough"]
+        else:
+            print("\nEvaluating Standalone Rust Macro-IR Drafter across 5 suites...")
+            plb_draft = _eval_manifold_resampler_e2e(
+                args.binary,
+                drafter_ckpt,
+                h20_map,
+                plb_suite=plb_suite,
+                order_tasks=order_tasks,
+            )
+            sc_draft_fast = _eval_slice_and_comp_zero_shot(
+                args.binary, drafter_ckpt, h20_map, slice_pairs, comp_pairs, effort="fast"
+            )
+            sc_draft_thorough = _eval_slice_and_comp_zero_shot(
+                args.binary, drafter_ckpt, h20_map, slice_pairs, comp_pairs, effort="thorough"
+            )
+            algo_draft_fast = _eval_algo_bench_zero_shot(
+                args.binary, drafter_ckpt, h20_map, algo_suite, effort="fast"
+            )
+            algo_draft_thorough = _eval_algo_bench_zero_shot(
+                args.binary, drafter_ckpt, h20_map, algo_suite, effort="thorough"
+            )
+            drafter_eval_cache.write_text(
+                json.dumps(
+                    {
+                        "plb_and_order": plb_draft,
+                        "slice_comp_fast": sc_draft_fast,
+                        "slice_comp_thorough": sc_draft_thorough,
+                        "algo_fast": algo_draft_fast,
+                        "algo_thorough": algo_draft_thorough,
+                    }
+                ),
+                encoding="utf-8",
+            )
+        df = plb_draft["fast"]
+        dt = plb_draft["thorough"]
+        print(
+            f"Macro-IR Drafter (fast):     PLB={df['zero_shot_solved']}/40 ({df['zero_shot_median_ms']}ms) "
+            f"Ord={df['order_sensitivity_solved']}/20 Dis={df['disambiguation_solved']}/10 "
+            f"Slice={sc_draft_fast['slice_solved']}/16 Comp={sc_draft_fast['comp_solved']}/20 "
+            f"Algo={algo_draft_fast['solved']}/160 (long={algo_draft_fast.get('long_gt_48', {})})"
+        )
+        print(
+            f"Macro-IR Drafter (thorough): PLB={dt['zero_shot_solved']}/40 ({dt['zero_shot_median_ms']}ms) "
+            f"Ord={dt['order_sensitivity_solved']}/20 Dis={dt['disambiguation_solved']}/10 "
+            f"Slice={sc_draft_thorough['slice_solved']}/16 Comp={sc_draft_thorough['comp_solved']}/20 "
+            f"Algo={algo_draft_thorough['solved']}/160 (long={algo_draft_thorough.get('long_gt_48', {})})"
+        )
+        macro_drafter_payload = {
+            "train": drafter_train,
+            "plb_and_order": plb_draft,
+            "slice_comp_fast": sc_draft_fast,
+            "slice_comp_thorough": sc_draft_thorough,
+            "algo_fast": algo_draft_fast,
+            "algo_thorough": algo_draft_thorough,
+        }
+
+    # 2. Train or Load Native 120-Token Macro-IR Wasm Head on Qwen-7B upper layers
+    # Use bfloat16 activations to prevent fp16 backward gradient overflow in Qwen-7B upper layers.
+    ext.act_dtype = mx.bfloat16
+    if args.eval_only_head is not None:
+        print(f"\n=== Step 2: Loading existing Native Wasm Head from {args.eval_only_head} ===")
+        native_head, loaded_meta = _load_native_head_checkpoint(args.eval_only_head, ext)
+        head_ckpt = args.eval_only_head
+        head_train: dict[str, Any] = {
+            "eval_only_checkpoint": str(args.eval_only_head.name),
+            **loaded_meta,
         }
     else:
         print(
-            "\n=== Step 1: Training Companion 120-Token Macro-IR Rust Drafter (8L d=384, H_20) ==="
+            "\n=== Step 2: Training QwenNativeWasmHeadMLX (layers 20..27 + rank-16 LoRA + 120-tok head, bf16) ==="
         )
-        mx.random.seed(12100)
-        drafter = DirectLatentWasmDecoderMLX(
-            d_in=FLAGSHIP_D_IN,
-            d_model=384,
-            n_layers=8,
-            n_heads=6,
-            d_ff=1280,
+        mx.random.seed(12042)
+        native_head = QwenNativeWasmHeadMLX(
+            ext,
+            layer_split=layer_split,
             vocab_size=TYPED_VOCAB_SIZE,
-            max_seq_len=MAX_SEQ_LEN,
-            max_enc_len=MAX_ENC_LEN,
-            dropout=0.05,
+            emb_scale_init=max(0.5, sample_rms),
         )
-        mx.eval(drafter.parameters())
-        drafter_train = _train_macro_drafter(
-            drafter,
+        mx.eval(native_head.parameters())
+        head_ckpt = (
+            args.cache_dir / f"native_wasm_head_{ext.n_layers}l_h{layer_split}_v1.safetensors"
+        )
+        head_train = _train_native_head(
+            native_head,
+            ext,
             train_rows,
             val_rows,
             h20_map,
-            epochs=args.epochs_drafter,
-            batch_size=args.batch_size_drafter,
-            lr=args.lr_drafter,
+            epochs=args.epochs_head,
+            batch_size=args.batch_size_head,
+            lr=args.lr_head,
+            save_ckpt=head_ckpt,
+            source_model=source_label,
         )
-        _save_direct_checkpoint(
-            drafter,
-            drafter_ckpt,
-            source_model="Qwen2.5-Coder-7B-Instruct-4bit",
-            source_layer="layer_20_macro120",
-        )
-        del drafter
-        gc.collect()
-        mx.clear_cache()
+        _save_native_head_checkpoint(native_head, head_ckpt, source_model=source_label)
 
-    drafter_eval_cache = args.cache_dir / "drafter_v12_eval.json"
-    if args.reuse_drafter and drafter_eval_cache.is_file():
-        print(f"Loading cached standalone drafter eval from {drafter_eval_cache.name}...")
-        d_ev = json.loads(drafter_eval_cache.read_text(encoding="utf-8"))
-        plb_draft = d_ev["plb_and_order"]
-        sc_draft_fast = d_ev["slice_comp_fast"]
-        sc_draft_thorough = d_ev["slice_comp_thorough"]
-        algo_draft_fast = d_ev["algo_fast"]
-        algo_draft_thorough = d_ev["algo_thorough"]
-    else:
-        print("\nEvaluating Standalone Rust Macro-IR Drafter across 5 suites...")
-        plb_draft = _eval_manifold_resampler_e2e(
-            args.binary,
-            drafter_ckpt,
-            h20_map,
-            plb_suite=plb_suite,
-            order_tasks=order_tasks,
-        )
-        sc_draft_fast = _eval_slice_and_comp_zero_shot(
-            args.binary, drafter_ckpt, h20_map, slice_pairs, comp_pairs, effort="fast"
-        )
-        sc_draft_thorough = _eval_slice_and_comp_zero_shot(
-            args.binary, drafter_ckpt, h20_map, slice_pairs, comp_pairs, effort="thorough"
-        )
-        algo_draft_fast = _eval_algo_bench_zero_shot(
-            args.binary, drafter_ckpt, h20_map, algo_suite, effort="fast"
-        )
-        algo_draft_thorough = _eval_algo_bench_zero_shot(
-            args.binary, drafter_ckpt, h20_map, algo_suite, effort="thorough"
-        )
-        drafter_eval_cache.write_text(
-            json.dumps(
-                {
-                    "plb_and_order": plb_draft,
-                    "slice_comp_fast": sc_draft_fast,
-                    "slice_comp_thorough": sc_draft_thorough,
-                    "algo_fast": algo_draft_fast,
-                    "algo_thorough": algo_draft_thorough,
-                }
-            ),
-            encoding="utf-8",
-        )
-    df = plb_draft["fast"]
-    dt = plb_draft["thorough"]
-    print(
-        f"Macro-IR Drafter (fast):     PLB={df['zero_shot_solved']}/40 ({df['zero_shot_median_ms']}ms) "
-        f"Ord={df['order_sensitivity_solved']}/20 Dis={df['disambiguation_solved']}/10 "
-        f"Slice={sc_draft_fast['slice_solved']}/16 Comp={sc_draft_fast['comp_solved']}/20 "
-        f"Algo={algo_draft_fast['solved']}/160 (long={algo_draft_fast.get('long_gt_48', {})})"
-    )
-    print(
-        f"Macro-IR Drafter (thorough): PLB={dt['zero_shot_solved']}/40 ({dt['zero_shot_median_ms']}ms) "
-        f"Ord={dt['order_sensitivity_solved']}/20 Dis={dt['disambiguation_solved']}/10 "
-        f"Slice={sc_draft_thorough['slice_solved']}/16 Comp={sc_draft_thorough['comp_solved']}/20 "
-        f"Algo={algo_draft_thorough['solved']}/160 (long={algo_draft_thorough.get('long_gt_48', {})})"
-    )
-
-    # 2. Train Native 120-Token Macro-IR Wasm Head on Qwen-7B layers 20..27
-    # Use bfloat16 activations to prevent fp16 backward gradient overflow in Qwen-7B upper layers.
-    ext.act_dtype = mx.bfloat16
-    print(
-        "\n=== Step 2: Training QwenNativeWasmHeadMLX (layers 20..27 + rank-16 LoRA + 120-tok head, bf16) ==="
-    )
-    mx.random.seed(12042)
-    native_head = QwenNativeWasmHeadMLX(
-        ext,
-        layer_split=LAYER_SPLIT,
-        vocab_size=TYPED_VOCAB_SIZE,
-        emb_scale_init=max(0.5, sample_rms),
-    )
-    mx.eval(native_head.parameters())
-    head_ckpt = args.cache_dir / "qwen25_7b_native_wasm_head_v1.safetensors"
-    head_train = _train_native_head(
-        native_head,
-        ext,
-        train_rows,
-        val_rows,
-        h20_map,
-        epochs=args.epochs_head,
-        batch_size=args.batch_size_head,
-        lr=args.lr_head,
-        save_ckpt=head_ckpt,
-        source_model="Qwen2.5-Coder-7B-Instruct-4bit",
-    )
-    _save_native_head_checkpoint(
-        native_head, head_ckpt, source_model="Qwen2.5-Coder-7B-Instruct-4bit"
-    )
-
-    # 3. Speculative Latent Decoding Evaluation across all 5 suites + exact parity check!
-    print("\n=== Step 3: Speculative Latent Decoding 5-Suite Eval + Exact Greedy Parity ===")
+    # 3. Speculative Latent Decoding (or direct masked greedy with --skip-drafter) across all 5 suites
+    mode_lbl = "Masked Greedy" if drafter_ckpt is None else "Speculative Latent Decoding"
+    print(f"\n=== Step 3: {mode_lbl} 5-Suite Eval ===")
     ev_plb = _eval_native_on_suite(
         "PLB_40",
         list(plb_suite["zero_shot_tasks"]),
@@ -1453,7 +1787,7 @@ def main() -> None:
         h20_map,
         drafter_ckpt,
         args.binary,
-        check_parity=True,
+        check_parity=drafter_ckpt is not None,
     )
     ev_ord = _eval_native_on_suite(
         "OrderSensitivity_20",
@@ -1480,12 +1814,65 @@ def main() -> None:
         args.binary,
     )
 
+    parity_str = ev_plb.get("speculative_exact_parity", "skipped")
     print(
-        f"Native 7B Speculative: PLB={ev_plb['solved']}/40 ({ev_plb['median_spec_ms']}ms, "
-        f"accept={ev_plb['draft_accept_rate']:.2f}, parity={ev_plb['speculative_exact_parity']}) "
+        f"Native {source_label} ({mode_lbl}): PLB={ev_plb['solved']}/40 ({ev_plb['median_spec_ms']}ms, "
+        f"accept={ev_plb['draft_accept_rate']:.2f}, parity={parity_str}) "
         f"Ord={ev_ord['solved']}/20 Slice={ev_slice['solved']}/16 Comp={ev_comp['solved']}/20 "
         f"Algo={ev_algo['solved']}/160 (long={ev_algo.get('long_gt_48', {})}, {ev_algo['median_spec_ms']}ms)"
     )
+
+    k_eval: dict[str, Any] = {}
+    if args.eval_k and args.eval_k > 1:
+        print(f"\n=== Step 3b: Evaluating Shared-KV Masked Best-of-{args.eval_k} Sampling ===")
+        k_eval = {
+            "plb_40": _eval_native_k_on_suite(
+                "PLB_40",
+                list(plb_suite["zero_shot_tasks"]),
+                native_head,
+                ext,
+                h20_map,
+                args.binary,
+                k=args.eval_k,
+            ),
+            "order_20": _eval_native_k_on_suite(
+                "OrderSensitivity_20",
+                order_tasks,
+                native_head,
+                ext,
+                h20_map,
+                args.binary,
+                k=args.eval_k,
+            ),
+            "slice_16": _eval_native_k_on_suite(
+                "SliceBench_v1",
+                slice_tasks,
+                native_head,
+                ext,
+                h20_map,
+                args.binary,
+                k=args.eval_k,
+                kind="slice",
+            ),
+            "comp_20": _eval_native_k_on_suite(
+                "CompositionalBench_v1",
+                comp_tasks,
+                native_head,
+                ext,
+                h20_map,
+                args.binary,
+                k=args.eval_k,
+            ),
+            "algo_160": _eval_native_k_on_suite(
+                "AlgoBench_v1", algo_tasks, native_head, ext, h20_map, args.binary, k=args.eval_k
+            ),
+        }
+        print(
+            f"Native 7B Best-of-{args.eval_k}: PLB={k_eval['plb_40']['solved']}/40 "
+            f"Ord={k_eval['order_20']['solved']}/20 Slice={k_eval['slice_16']['solved']}/16 "
+            f"Comp={k_eval['comp_20']['solved']}/20 Algo={k_eval['algo_160']['solved']}/160 "
+            f"(long={k_eval['algo_160'].get('long_gt_48', {})})"
+        )
 
     # Compare vs v10 promoted baseline
     v10_path = ROOT / "benchmarks" / "results" / "flagship_7b_v10_results.json"
@@ -1507,23 +1894,29 @@ def main() -> None:
         + int(ev_algo["solved"])
     )
     promoted = (
-        v12_total > v10_total and ev_plb["solved"] >= 30 and bool(ev_plb["speculative_parity_ok"])
+        args.eval_only_head is None
+        and drafter_ckpt is not None
+        and v12_total > v10_total
+        and ev_plb["solved"] >= 30
+        and bool(ev_plb.get("speculative_parity_ok", False))
     )
-    if promoted:
+    if promoted and drafter_ckpt is not None:
         CACHE_MODELS_DIR.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(head_ckpt, CACHE_MODELS_DIR / "qwen25_7b_native_wasm_head_v1.safetensors")
         shutil.copyfile(
             drafter_ckpt, CACHE_MODELS_DIR / "direct_latent_decoder_7b_macro_v1.safetensors"
         )
-        print(f"Promoted v12 checkpoints ({v12_total} > v10 {v10_total}) -> {CACHE_MODELS_DIR}")
+        print(f"Promoted checkpoints ({v12_total} > v10 {v10_total}) -> {CACHE_MODELS_DIR}")
     else:
-        print(f"Did not promote v12 over v10 (v12_total={v12_total} vs v10_total={v10_total})")
+        print(f"Did not auto-promote (eval_total={v12_total} vs v10_total={v10_total})")
 
     payload = {
         "schema_version": 1,
-        "arch": "flagship_7b_v12_native_macro",
-        "source_model": "Qwen2.5-Coder-7B-Instruct-4bit",
-        "layer_split": LAYER_SPLIT,
+        "arch": "flagship_native_macro",
+        "source_model": source_label,
+        "layer_split": layer_split,
+        "n_layers": ext.n_layers,
+        "d_model": d_in,
         "vocab_size": TYPED_VOCAB_SIZE,
         "max_seq_len": MAX_SEQ_LEN,
         "dataset": {
@@ -1534,14 +1927,7 @@ def main() -> None:
             "val_rows": len(val_rows),
             "unique_prompts": len(all_prompts),
         },
-        "macro_drafter": {
-            "train": drafter_train,
-            "plb_and_order": plb_draft,
-            "slice_comp_fast": sc_draft_fast,
-            "slice_comp_thorough": sc_draft_thorough,
-            "algo_fast": algo_draft_fast,
-            "algo_thorough": algo_draft_thorough,
-        },
+        "macro_drafter": macro_drafter_payload,
         "native_wasm_head": {
             "train": head_train,
             "plb_40": ev_plb,
@@ -1549,6 +1935,7 @@ def main() -> None:
             "slice_16": ev_slice,
             "comp_20": ev_comp,
             "algo_160": ev_algo,
+            **({"best_of_k": k_eval} if k_eval else {}),
         },
         "v12_total_vs_v10": {"v12_total": v12_total, "v10_total": v10_total, "promoted": promoted},
         "total_seconds": round(time.perf_counter() - t_start, 2),

@@ -131,6 +131,8 @@ def load_native_wasm_head_metadata(path: str | Path) -> dict[str, Any]:
         raise ValueError(
             f"unexpected native Wasm head arch: {meta.get('arch')!r} (expected 'qwen25_native_wasm_head_v1')"
         )
+    raw_targets = str(meta.get("lora_targets", "q_proj,k_proj,v_proj,o_proj"))
+    lora_targets = [t.strip() for t in raw_targets.split(",") if t.strip()]
     return {
         "arch": str(meta["arch"]),
         "backbone_family": str(meta.get("backbone_family", "qwen2")),
@@ -141,6 +143,7 @@ def load_native_wasm_head_metadata(path: str | Path) -> dict[str, Any]:
         "max_sigs": int(meta.get("max_sigs", 8)),
         "lora_rank": int(meta.get("lora_rank", 16)),
         "lora_alpha": float(meta.get("lora_alpha", 32.0)),
+        "lora_targets": lora_targets,
     }
 
 
@@ -333,7 +336,7 @@ class MlxQwenResidualBackend:
         self._n_layers = int(cfg["num_hidden_layers"])
         self._n_heads = int(cfg["num_attention_heads"])
         self._n_kv_heads = int(cfg["num_key_value_heads"])
-        self._head_dim = self._d_model // self._n_heads
+        self._head_dim = int(cfg.get("head_dim", self._d_model // self._n_heads))
         self._rms_eps = float(cfg["rms_norm_eps"])
         self._scale = 1.0 / math.sqrt(float(self._head_dim))
         self._layer_end = self._layer_end if self._layer_end is not None else (self._n_layers // 2)
@@ -495,6 +498,12 @@ class MlxQwenResidualBackend:
                 -1,
                 (n_kv_heads, head_dim),
             ).transpose(0, 2, 1, 3)
+            qn_w = w_map.get(f"{attn_p}.q_norm.weight")
+            kn_w = w_map.get(f"{attn_p}.k_norm.weight")
+            if qn_w is not None:
+                q = mx.fast.rms_norm(q, qn_w, rms_eps)
+            if kn_w is not None:
+                k = mx.fast.rms_norm(k, kn_w, rms_eps)
             q = rope(q)
             k = rope(k)
             att = mx.fast.scaled_dot_product_attention(q, k, v, scale=scale, mask="causal")

@@ -224,7 +224,7 @@ class Qwen25CoderExtractor:
         self.n_layers = int(self.cfg["num_hidden_layers"])
         self.n_heads = int(self.cfg["num_attention_heads"])
         self.n_kv_heads = int(self.cfg["num_key_value_heads"])
-        self.head_dim = self.d_model // self.n_heads
+        self.head_dim = int(self.cfg.get("head_dim", self.d_model // self.n_heads))
         self.n_rep = self.n_heads // self.n_kv_heads
         self.rms_eps = float(self.cfg["rms_norm_eps"])
         self.rope_theta = float(self.cfg["rope_theta"])
@@ -349,12 +349,18 @@ class Qwen25CoderExtractor:
             q = q.reshape(b, t, self.n_heads, self.head_dim).transpose(0, 2, 1, 3)
             k = k.reshape(b, t, self.n_kv_heads, self.head_dim).transpose(0, 2, 1, 3)
             v = v.reshape(b, t, self.n_kv_heads, self.head_dim).transpose(0, 2, 1, 3)
+            qn_w = self.weights.get(f"{lp}.self_attn.q_norm.weight")
+            kn_w = self.weights.get(f"{lp}.self_attn.k_norm.weight")
+            if qn_w is not None:
+                q = mx.fast.rms_norm(q, qn_w, self.rms_eps)
+            if kn_w is not None:
+                k = mx.fast.rms_norm(k, kn_w, self.rms_eps)
 
             q = self.rope(q)
             k = self.rope(k)
 
             attn_out = mx.fast.scaled_dot_product_attention(q, k, v, scale=self.scale, mask=mask_4d)
-            attn_out = attn_out.transpose(0, 2, 1, 3).reshape(b, t, self.d_model)
+            attn_out = attn_out.transpose(0, 2, 1, 3).reshape(b, t, self.n_heads * self.head_dim)
             h = h + self._qlinear(attn_out, f"{lp}.self_attn.o_proj", with_bias=False)
 
             m_norm = mx.fast.rms_norm(
