@@ -833,6 +833,48 @@ class ManifoldClient:
             payload["expect_scalar"] = expect_scalar
         return self.call_tool("manifold_link", payload)
 
+    def emit_simd(
+        self,
+        *,
+        ir: dict[str, Any] | None = None,
+        ir_path: str | Path | None = None,
+        output_wasm: str | Path | None = None,
+        verify_simd: bool = True,
+    ) -> dict[str, Any]:
+        """Auto-vectorize a canonical Program IR v2 loop kernel into Wasm SIMD (`v128`)."""
+        payload: dict[str, Any] = {
+            "action": "emit_simd",
+            "verify_simd": verify_simd,
+        }
+        if ir is not None:
+            payload["ir"] = ir
+        if ir_path is not None:
+            payload["ir_path"] = str(ir_path)
+        if output_wasm is not None:
+            payload["output_wasm"] = str(output_wasm)
+        return self.call_tool("manifold_link", payload)
+
+    def emit_gpu(
+        self,
+        *,
+        ir: dict[str, Any] | None = None,
+        ir_path: str | Path | None = None,
+        gpu_target: str = "metal",
+        output_shader: str | Path | None = None,
+    ) -> dict[str, Any]:
+        """Emit an Apple Metal or WebGPU (`WGSL`) compute shader from Program IR v2."""
+        payload: dict[str, Any] = {
+            "action": "emit_gpu",
+            "gpu_target": gpu_target,
+        }
+        if ir is not None:
+            payload["ir"] = ir
+        if ir_path is not None:
+            payload["ir_path"] = str(ir_path)
+        if output_shader is not None:
+            payload["output_shader"] = str(output_shader)
+        return self.call_tool("manifold_link", payload)
+
     def compose_dag(
         self,
         dag: dict[str, Any],

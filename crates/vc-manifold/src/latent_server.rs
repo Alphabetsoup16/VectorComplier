@@ -15,13 +15,13 @@ use std::time::Instant;
 use anyhow::Context as _;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
-use vc_bridge::f16_to_f32;
+use vc_bridge::{bf16_to_f32, f16_to_f32};
 
 use crate::ops::{LatentFeedbackTensors, ManifoldConfig, ManifoldEngine, OpError};
 
 pub const LATENT_BIN_PROTOCOL: &str = "latent_bin_v1";
 const MAX_META_BYTES: usize = 4 * 1024 * 1024;
-const MAX_SEQ_TOKENS: usize = 64;
+const MAX_SEQ_TOKENS: usize = 256;
 const MAX_HIDDEN_DIM: usize = 8192;
 
 #[derive(Debug, Deserialize)]
@@ -38,6 +38,7 @@ struct LatentFrameReq {
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 enum TensorDtype {
     F16,
+    Bf16,
     F32,
 }
 
@@ -45,17 +46,18 @@ impl TensorDtype {
     fn parse(raw: Option<&str>) -> Result<Self, OpError> {
         match raw.unwrap_or("f16") {
             "f16" | "float16" => Ok(Self::F16),
+            "bf16" | "bfloat16" => Ok(Self::Bf16),
             "f32" | "float32" => Ok(Self::F32),
             other => Err(OpError::new(
                 format!("unsupported tensor dtype `{other}`"),
-                "Use `f16` or `f32`.",
+                "Use `f16`, `bf16`, or `f32`.",
             )),
         }
     }
 
     const fn elem_bytes(self) -> usize {
         match self {
-            Self::F16 => 2,
+            Self::F16 | Self::Bf16 => 2,
             Self::F32 => 4,
         }
     }
@@ -106,6 +108,29 @@ fn decode_raw_hidden_states(
                         return Err(OpError::new(
                             "binary hidden_states contains non-finite f16 value",
                             "Send finite float16 values.",
+                        ));
+                    }
+                    row.push(v);
+                }
+                seq.push(row);
+            }
+        }
+        TensorDtype::Bf16 => {
+            let (pairs, rem) = raw.as_chunks::<2>();
+            if !rem.is_empty() {
+                return Err(OpError::new(
+                    "unaligned bf16 tensor byte buffer",
+                    "Send exact `T * D * 2` little-endian bf16 bytes.",
+                ));
+            }
+            for row_pairs in pairs.chunks_exact(d) {
+                let mut row = Vec::with_capacity(d);
+                for &pair in row_pairs {
+                    let v = bf16_to_f32(u16::from_le_bytes(pair));
+                    if !v.is_finite() {
+                        return Err(OpError::new(
+                            "binary hidden_states contains non-finite bf16 value",
+                            "Send finite bfloat16 values.",
                         ));
                     }
                     row.push(v);
@@ -234,7 +259,7 @@ pub fn serve_latent_stream<R: Read, W: Write>(
                 let err = json!({
                     "ok": false,
                     "error": format!("invalid binary tensor shape [{t}, {d}]"),
-                    "hint": "Use `shape: [tokens, d_in]` with 1 <= tokens <= 64 and 1 <= d_in <= 8192.",
+                    "hint": "Use `shape: [tokens, d_in]` with 1 <= tokens <= 256 and 1 <= d_in <= 8192.",
                 });
                 write_response_frame(&mut wtr, &err, &[])?;
                 anyhow::bail!("invalid latent-server tensor shape [{t}, {d}]");
@@ -281,6 +306,8 @@ pub fn serve_latent_stream<R: Read, W: Write>(
                     "ok": true,
                     "protocol": LATENT_BIN_PROTOCOL,
                     "version": env!("CARGO_PKG_VERSION"),
+                    "max_seq_tokens": MAX_SEQ_TOKENS,
+                    "dtypes": ["f16", "bf16", "f32"],
                     "server_ms": (t0.elapsed().as_secs_f64() * 1000.0 * 1000.0).round() / 1000.0,
                 });
                 write_response_frame(&mut wtr, &resp, &[])?;
@@ -350,4 +377,32 @@ pub fn run_latent_server_stdio(cfg: ManifoldConfig) -> anyhow::Result<()> {
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
     serve_latent_stream(&engine, stdin.lock(), stdout.lock())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decodes_bf16_and_rejects_non_finite() {
+        // 1.0f32 = 0x3f80_0000 -> bf16 0x3f80; -2.5f32 = 0xc020_0000 -> bf16 0xc020.
+        let mut raw = Vec::new();
+        raw.extend_from_slice(&0x3f80u16.to_le_bytes());
+        raw.extend_from_slice(&0xc020u16.to_le_bytes());
+        let decoded = decode_raw_hidden_states(&raw, [1, 2], TensorDtype::Bf16);
+        assert!(decoded.is_ok());
+        if let Ok(rows) = decoded {
+            assert_eq!(rows.len(), 1);
+            assert!((rows[0][0] - 1.0).abs() < 1e-6);
+            assert!((rows[0][1] + 2.5).abs() < 1e-6);
+        }
+
+        // +Inf in bf16 is 0x7f80.
+        let inf_raw = 0x7f80u16.to_le_bytes();
+        assert!(decode_raw_hidden_states(&inf_raw, [1, 1], TensorDtype::Bf16).is_err());
+        assert_eq!(
+            TensorDtype::parse(Some("bfloat16")).ok(),
+            Some(TensorDtype::Bf16)
+        );
+    }
 }

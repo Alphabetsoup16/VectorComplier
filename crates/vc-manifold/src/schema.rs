@@ -590,8 +590,8 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["list_builtin", "search", "index", "mine", "compose", "plan_module", "emit_wit", "emit_component", "run_component"],
-                        "description": "`list_builtin` lists compact docs/sigs; `search` retrieves top-k symbols; `index` builds `.vlst.json`; `mine` extracts repeated subroutines; `compose` synthesizes, Z3-verifies, and links a multi-stage DAG into one `.wasm`; `plan_module` schedules a wavefront-parallel hierarchical multi-function `ModulePlan` into one verified `.wasm` (or Component Model binary); `emit_wit` generates a Component Model `.wit` interface from IR; `emit_component` emits a validated Component Model `.wasm` binary with `cabi_realloc`; `run_component` executes a validated Component Model binary inside Wasmtime's Canonical ABI sandbox."
+                        "enum": ["list_builtin", "search", "index", "mine", "compose", "plan_module", "emit_wit", "emit_component", "run_component", "emit_simd", "emit_gpu"],
+                        "description": "`list_builtin` lists compact docs/sigs; `search` retrieves top-k symbols; `index` builds `.vlst.json`; `mine` extracts repeated subroutines; `compose` synthesizes, Z3-verifies, and links a multi-stage DAG into one `.wasm`; `plan_module` schedules a wavefront-parallel hierarchical multi-function `ModulePlan` into one verified `.wasm` (or Component Model binary); `emit_wit` generates a Component Model `.wit` interface from IR; `emit_component` emits a validated Component Model `.wasm` binary with `cabi_realloc`; `run_component` executes a validated Component Model binary inside Wasmtime's Canonical ABI sandbox; `emit_simd` auto-vectorizes canonical loops to Wasm SIMD (`v128`); `emit_gpu` emits Apple Metal or WebGPU (`WGSL`) compute shaders."
                     },
                     "query": { "type": "string", "description": "Natural-language intent query for `action=search`." },
                     "io": { "type": "string", "description": "Behavioral I/O spec (`48,18->6; 100,25->25`) for `action=search`." },
@@ -630,6 +630,9 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "output_wasm": { "type": "string", "description": "Optional file path to write composed `.wasm`." },
                     "output_component": { "type": "string", "description": "Optional file path to write validated WebAssembly Component Model `.wasm` for `action=emit_component` or `action=plan_module`." },
                     "verify_component": { "type": "boolean", "default": false, "description": "When true with `action=emit_component`, also compile the emitted Component Model binary through Wasmtime's Canonical ABI runtime." },
+                    "verify_simd": { "type": "boolean", "default": true, "description": "When true with `action=emit_simd`, compile the emitted SIMD `v128` module through Wasmtime." },
+                    "gpu_target": { "type": "string", "enum": ["metal", "wgsl"], "default": "metal", "description": "Target shading language for `action=emit_gpu`." },
+                    "output_shader": { "type": "string", "description": "Optional file path to write emitted `.metal` or `.wgsl` shader source." },
                     "host_lang": { "type": "string", "enum": ["rust", "python", "typescript", "go"], "description": "Optional host glue language to emit alongside WIT/Component in `emit_wit` / `emit_component`." },
                     "component_path": { "type": "string", "description": "Path to a validated WebAssembly Component Model `.wasm` binary for `action=run_component`." },
                     "component_b64": { "type": "string", "description": "Base64-encoded WebAssembly Component Model binary for `action=run_component`." },
@@ -696,6 +699,19 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "sha256": { "type": ["string", "null"] },
                     "cabi_realloc": { "type": ["boolean", "null"] },
                     "component_verified": { "type": ["boolean", "null"] },
+                    "vectorized": { "type": ["boolean", "null"] },
+                    "pattern": { "type": ["string", "null"] },
+                    "lanes": { "type": ["integer", "null"] },
+                    "simd_opcodes": { "type": ["array", "null"], "items": { "type": "string" } },
+                    "wasm_b64": { "type": ["string", "null"] },
+                    "gpu_target": { "type": ["string", "null"] },
+                    "kernel_name": { "type": ["string", "null"] },
+                    "elem_type": { "type": ["string", "null"] },
+                    "workgroup_size": { "type": ["integer", "null"] },
+                    "shader_source": { "type": ["string", "null"] },
+                    "mlx_kernel_body": { "type": ["string", "null"] },
+                    "input_names": { "type": ["array", "null"], "items": { "type": "string" } },
+                    "output_names": { "type": ["array", "null"], "items": { "type": "string" } },
                     "module": { "type": ["object", "null"] }
                 }
             }),

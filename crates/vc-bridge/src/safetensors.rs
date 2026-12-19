@@ -64,7 +64,8 @@ pub fn f16_to_f32(bits: u16) -> f32 {
 }
 
 /// Pure-Rust bfloat16 (`BF16`) to `f32` conversion.
-fn bf16_to_f32(bits: u16) -> f32 {
+#[must_use]
+pub fn bf16_to_f32(bits: u16) -> f32 {
     f32::from_bits(u32::from(bits) << 16)
 }
 

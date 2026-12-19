@@ -522,6 +522,63 @@ class MlxQwenResidualBackend:
             up = _qlinear_fn(mn, f"{lp}.mlp.up_proj", with_bias=False)
             return h + _qlinear_fn(gate * up, f"{lp}.mlp.down_proj", with_bias=False)
 
+        def _run_block_with_kv(
+            h: Any,
+            li: int,
+            lora_map: dict[int, dict[str, tuple[Any, Any]]],
+            l_scale: float,
+            offset: int,
+            past_layer_kv: tuple[Any, Any] | None,
+        ) -> tuple[Any, tuple[Any, Any]]:
+            lp = f"model.layers.{li}"
+            adp = lora_map.get(li)
+            hn = mx.fast.rms_norm(h, w_map[f"{lp}.input_layernorm.weight"], rms_eps)
+            attn_p = f"{lp}.self_attn"
+            q = mx.unflatten(
+                _proj_with_lora(hn, attn_p, "q_proj", with_bias=True, adp=adp, l_scale=l_scale),
+                -1,
+                (n_heads, head_dim),
+            ).transpose(0, 2, 1, 3)
+            k = mx.unflatten(
+                _qlinear_fn(hn, f"{attn_p}.k_proj", with_bias=True),
+                -1,
+                (n_kv_heads, head_dim),
+            ).transpose(0, 2, 1, 3)
+            v = mx.unflatten(
+                _proj_with_lora(hn, attn_p, "v_proj", with_bias=True, adp=adp, l_scale=l_scale),
+                -1,
+                (n_kv_heads, head_dim),
+            ).transpose(0, 2, 1, 3)
+            qn_w = w_map.get(f"{attn_p}.q_norm.weight")
+            kn_w = w_map.get(f"{attn_p}.k_norm.weight")
+            if qn_w is not None:
+                q = mx.fast.rms_norm(q, qn_w, rms_eps)
+            if kn_w is not None:
+                k = mx.fast.rms_norm(k, kn_w, rms_eps)
+            q = rope(q, offset=offset)
+            k = rope(k, offset=offset)
+            if past_layer_kv is not None and offset > 0:
+                k_cat = mx.concatenate([past_layer_kv[0][:, :, :offset, :], k], axis=2)
+                v_cat = mx.concatenate([past_layer_kv[1][:, :, :offset, :], v], axis=2)
+            else:
+                k_cat = k
+                v_cat = v
+            att = mx.fast.scaled_dot_product_attention(q, k_cat, v_cat, scale=scale, mask="causal")
+            att = mx.flatten(att.transpose(0, 2, 1, 3), -2, -1)
+            h = h + _proj_with_lora(
+                att, attn_p, "o_proj", with_bias=False, adp=adp, l_scale=l_scale
+            )
+
+            mn = mx.fast.rms_norm(h, w_map[f"{lp}.post_attention_layernorm.weight"], rms_eps)
+            gate = nn.silu(_qlinear_fn(mn, f"{lp}.mlp.gate_proj", with_bias=False))
+            up = _qlinear_fn(mn, f"{lp}.mlp.up_proj", with_bias=False)
+            return h + _qlinear_fn(gate * up, f"{lp}.mlp.down_proj", with_bias=False), (
+                k_cat,
+                v_cat,
+            )
+
+        self._run_block_with_kv = _run_block_with_kv
+
         def _forward_layers(tok_ids: Any) -> tuple[Any, Any]:
             if embed_quantized:
                 h = mx.dequantize(
@@ -650,6 +707,88 @@ class MlxQwenResidualBackend:
     def extract_mid_pair(self, prompt: str) -> tuple[Any, Any]:
         """Extract `(H_{layer_start}, H_{layer_end})` float16 `[T, d_model]` sequences via compiled Metal."""
         return self._run_on_mlx_thread(lambda: self._extract_mid_pair_on_thread(prompt))
+
+    def tokenize_prompt(self, prompt: str) -> list[int]:
+        """Encode `prompt` using the loaded tokenizer truncated to `max_enc_len`."""
+        self._ensure_loaded()
+        return list(self._encode_prompt(prompt))
+
+    def extract_mid_with_kv(
+        self,
+        prompt: str,
+        *,
+        past_kv: list[tuple[Any, Any]] | None = None,
+        prefix_token_ids: list[int] | None = None,
+        prefix_h_end: Any | None = None,
+    ) -> tuple[Any, list[tuple[Any, Any]], list[int], int]:
+        """Extract `H_{layer_end}` reusing cached prefix K/V states across shared token prefixes.
+
+        Returns `(h_end_f16_np, new_kv_list, token_ids, cached_prefix_tokens)`.
+        """
+        return self._run_on_mlx_thread(
+            lambda: self._extract_mid_with_kv_on_thread(
+                prompt,
+                past_kv=past_kv,
+                prefix_token_ids=prefix_token_ids,
+                prefix_h_end=prefix_h_end,
+            )
+        )
+
+    def _extract_mid_with_kv_on_thread(
+        self,
+        prompt: str,
+        *,
+        past_kv: list[tuple[Any, Any]] | None = None,
+        prefix_token_ids: list[int] | None = None,
+        prefix_h_end: Any | None = None,
+    ) -> tuple[Any, list[tuple[Any, Any]], list[int], int]:
+        self._ensure_loaded_on_thread()
+        mx = self._mx
+        np = self._np
+        ids = self._encode_prompt(prompt)
+
+        p_len = 0
+        if (
+            past_kv is not None
+            and prefix_token_ids is not None
+            and prefix_h_end is not None
+            and len(past_kv) == self._layer_end
+        ):
+            limit = min(len(ids), len(prefix_token_ids), int(prefix_h_end.shape[0]))
+            while p_len < limit and ids[p_len] == prefix_token_ids[p_len]:
+                p_len += 1
+
+        if p_len == len(ids) and prefix_h_end is not None and past_kv is not None:
+            return np.ascontiguousarray(prefix_h_end[:p_len]), past_kv, ids, p_len
+
+        suffix_ids = ids[p_len:]
+        tok_mx = mx.array([suffix_ids], dtype=mx.int32)
+        h = self._embed_rows(tok_mx)
+        layer_start = int(self._layer_start) if self._layer_start is not None else 0
+        layer_end = int(self._layer_end) if self._layer_end is not None else 0
+        t1_map, t1_scale = self._turn1_lora
+        new_kv: list[tuple[Any, Any]] = []
+        for li in range(layer_end):
+            layer_kv = past_kv[li] if (past_kv is not None and p_len > 0) else None
+            adp_map = {} if li < layer_start else t1_map
+            adp_scale = 1.0 if li < layer_start else t1_scale
+            h, kv_out = self._run_block_with_kv(h, li, adp_map, adp_scale, p_len, layer_kv)
+            new_kv.append(kv_out)
+
+        he_suf_f16 = h[0].astype(mx.float16)
+        eval_items: list[Any] = [he_suf_f16]
+        for k_t, v_t in new_kv:
+            eval_items.append(k_t)
+            eval_items.append(v_t)
+        mx.eval(eval_items)
+        he_suf_np = np.ascontiguousarray(np.array(he_suf_f16, copy=False), dtype=np.float16)
+        if p_len > 0 and prefix_h_end is not None:
+            he_full = np.ascontiguousarray(
+                np.concatenate([prefix_h_end[:p_len], he_suf_np], axis=0), dtype=np.float16
+            )
+        else:
+            he_full = he_suf_np
+        return he_full, new_kv, ids, p_len
 
     def _extract_mid_pair_on_thread(self, prompt: str) -> tuple[Any, Any]:
         self._ensure_loaded_on_thread()

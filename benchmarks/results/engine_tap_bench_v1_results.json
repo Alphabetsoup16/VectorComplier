@@ -1,0 +1,115 @@
+{
+  "suite": "EngineTapBench_v1",
+  "model": "mlx-community/Qwen3-14B-4bit",
+  "layer_split": 32,
+  "hidden_dim": 5120,
+  "load_s": 0.36,
+  "prefix_hits": 4,
+  "total_requests": 5,
+  "cached_tokens_reused": 116,
+  "mean_prefix_hit_speedup_x": 1.38,
+  "min_cosine_sim": 0.99999458,
+  "max_abs_diff": 6.0,
+  "vllm_hook_verified": true,
+  "sglang_hook_verified": true,
+  "hf_spend_usd": 0.0,
+  "prompts": [
+    {
+      "prompt_idx": 0,
+      "tokens": 65,
+      "cached_prefix_tokens": 0,
+      "full_ms": 85.41,
+      "cached_ms": 83.7,
+      "speedup_x": 1.02,
+      "max_abs_full": 14464.0,
+      "max_abs_diff": 0.0,
+      "mean_abs_diff": 0.0,
+      "p99_abs_diff": 0.0,
+      "cosine_sim": 1.00000226
+    },
+    {
+      "prompt_idx": 1,
+      "tokens": 60,
+      "cached_prefix_tokens": 29,
+      "full_ms": 56.37,
+      "cached_ms": 42.61,
+      "speedup_x": 1.32,
+      "max_abs_full": 14464.0,
+      "max_abs_diff": 4.0,
+      "mean_abs_diff": 0.067457,
+      "p99_abs_diff": 0.28125,
+      "cosine_sim": 0.99999666
+    },
+    {
+      "prompt_idx": 2,
+      "tokens": 57,
+      "cached_prefix_tokens": 29,
+      "full_ms": 54.8,
+      "cached_ms": 40.92,
+      "speedup_x": 1.34,
+      "max_abs_full": 14464.0,
+      "max_abs_diff": 6.0,
+      "mean_abs_diff": 0.070684,
+      "p99_abs_diff": 0.375,
+      "cosine_sim": 0.99999529
+    },
+    {
+      "prompt_idx": 3,
+      "tokens": 54,
+      "cached_prefix_tokens": 29,
+      "full_ms": 55.53,
+      "cached_ms": 39.4,
+      "speedup_x": 1.41,
+      "max_abs_full": 14464.0,
+      "max_abs_diff": 4.0,
+      "mean_abs_diff": 0.065237,
+      "p99_abs_diff": 0.25,
+      "cosine_sim": 0.9999969
+    },
+    {
+      "prompt_idx": 4,
+      "tokens": 57,
+      "cached_prefix_tokens": 29,
+      "full_ms": 57.34,
+      "cached_ms": 39.24,
+      "speedup_x": 1.46,
+      "max_abs_full": 14464.0,
+      "max_abs_diff": 4.0,
+      "mean_abs_diff": 0.073526,
+      "p99_abs_diff": 0.375,
+      "cosine_sim": 0.99999458
+    }
+  ],
+  "transport_96x5120": [
+    {
+      "dtype": "bf16",
+      "shape": [
+        96,
+        5120
+      ],
+      "payload_bytes": 983040,
+      "roundtrip_ms": 16.81,
+      "frame_decoded_ok": true
+    },
+    {
+      "dtype": "f16",
+      "shape": [
+        96,
+        5120
+      ],
+      "payload_bytes": 983040,
+      "roundtrip_ms": 1.08,
+      "frame_decoded_ok": true
+    },
+    {
+      "dtype": "f32",
+      "shape": [
+        96,
+        5120
+      ],
+      "payload_bytes": 1966080,
+      "roundtrip_ms": 0.76,
+      "frame_decoded_ok": true
+    }
+  ]
+}

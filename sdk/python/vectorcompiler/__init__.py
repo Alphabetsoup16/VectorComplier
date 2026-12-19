@@ -10,6 +10,17 @@ from .client import (
     ensure_model_asset,
     find_manifold_binary,
 )
+from .engine_tap import (
+    EngineTapConfig,
+    MlxPrefillTap,
+    PyTorchLayerTapHook,
+    SglangHiddenStateTap,
+    TapCapture,
+    VllmHiddenStateTap,
+    sglang_model_runner_snippet,
+    vllm_worker_patch_snippet,
+)
+from .gpu import run_metal_shader_mlx
 from .latent import LatentSession, encode_f16_b64
 from .launch import AGENT_PRESETS, AgentPreset, build_agent_launch_env
 from .mask import MaskOracle, apply_mask_to_logits
@@ -46,18 +57,24 @@ __all__ = [
     "PROMPT_CONDITIONING_NONE",
     "PROMPT_CONDITIONING_SIG_HEADER_V1",
     "AgentPreset",
+    "EngineTapConfig",
     "HierarchicalLatentPlanner",
     "LatentSession",
     "LocalLatentRuntime",
     "ManifoldClient",
     "ManifoldError",
     "MaskOracle",
+    "MlxPrefillTap",
     "MlxQwenResidualBackend",
     "ModuleOutline",
     "PlannedFuncSpec",
+    "PyTorchLayerTapHook",
     "ResidualExtractor",
     "RouteDecision",
+    "SglangHiddenStateTap",
+    "TapCapture",
     "UpstreamForwarder",
+    "VllmHiddenStateTap",
     "apply_mask_to_logits",
     "build_agent_launch_env",
     "build_verdict_assumptions",
@@ -76,6 +93,9 @@ __all__ = [
     "load_native_wasm_head_metadata",
     "load_safetensors_selective",
     "resolve_server_assets",
+    "run_metal_shader_mlx",
+    "sglang_model_runner_snippet",
+    "vllm_worker_patch_snippet",
 ]
 
 __version__ = "6.0.0"

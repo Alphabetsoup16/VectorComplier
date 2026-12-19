@@ -1,0 +1,1263 @@
+{
+  "suite": "SimdGpuBench_v1",
+  "version": 1,
+  "description": "8 numerical Program IR v2 kernels verified across scalar Wasm, auto-vectorized Wasm SIMD (v128, aliasing-guarded), WebGPU WGSL, and live Apple Silicon Metal GPU execution (v27).",
+  "kernels": [
+    {
+      "id": "f32_vec_add",
+      "kind": "map",
+      "elem_type": "f32",
+      "ir": {
+        "program_ir_version": 2,
+        "export_name": "f32_vec_add",
+        "memory_pages": 2,
+        "func": {
+          "sig": {
+            "params": [
+              "i32",
+              "i32",
+              "i32",
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [
+            "i32"
+          ],
+          "body": [
+            {
+              "op": "i32_const",
+              "value": 0
+            },
+            {
+              "op": "local_set",
+              "index": 4
+            },
+            {
+              "op": "block",
+              "body": [
+                {
+                  "op": "loop",
+                  "body": [
+                    {
+                      "op": "local_get",
+                      "index": 4
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 3
+                    },
+                    {
+                      "op": "i32_lt_u"
+                    },
+                    {
+                      "op": "i32_eqz"
+                    },
+                    {
+                      "op": "br_if",
+                      "depth": 1
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 2
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 4
+                    },
+                    {
+                      "op": "i32_const",
+                      "value": 2
+                    },
+                    {
+                      "op": "i32_shl"
+                    },
+                    {
+                      "op": "i32_add"
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 0
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 4
+                    },
+                    {
+                      "op": "i32_const",
+                      "value": 2
+                    },
+                    {
+                      "op": "i32_shl"
+                    },
+                    {
+                      "op": "i32_add"
+                    },
+                    {
+                      "op": "f32_load",
+                      "offset": 0
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 1
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 4
+                    },
+                    {
+                      "op": "i32_const",
+                      "value": 2
+                    },
+                    {
+                      "op": "i32_shl"
+                    },
+                    {
+                      "op": "i32_add"
+                    },
+                    {
+                      "op": "f32_load",
+                      "offset": 0
+                    },
+                    {
+                      "op": "f32_add"
+                    },
+                    {
+                      "op": "f32_store",
+                      "offset": 0
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 4
+                    },
+                    {
+                      "op": "i32_const",
+                      "value": 1
+                    },
+                    {
+                      "op": "i32_add"
+                    },
+                    {
+                      "op": "local_set",
+                      "index": 4
+                    },
+                    {
+                      "op": "br",
+                      "depth": 0
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "op": "local_get",
+              "index": 3
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "f32_saxpy",
+      "kind": "map",
+      "elem_type": "f32",
+      "ir": {
+        "program_ir_version": 2,
+        "export_name": "f32_saxpy",
+        "memory_pages": 2,
+        "func": {
+          "sig": {
+            "params": [
+              "i32",
+              "i32",
+              "i32",
+              "i32",
+              "f32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [
+            "i32"
+          ],
+          "body": [
+            {
+              "op": "i32_const",
+              "value": 0
+            },
+            {
+              "op": "local_set",
+              "index": 5
+            },
+            {
+              "op": "block",
+              "body": [
+                {
+                  "op": "loop",
+                  "body": [
+                    {
+                      "op": "local_get",
+                      "index": 5
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 3
+                    },
+                    {
+                      "op": "i32_lt_u"
+                    },
+                    {
+                      "op": "i32_eqz"
+                    },
+                    {
+                      "op": "br_if",
+                      "depth": 1
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 2
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 5
+                    },
+                    {
+                      "op": "i32_const",
+                      "value": 2
+                    },
+                    {
+                      "op": "i32_shl"
+                    },
+                    {
+                      "op": "i32_add"
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 4
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 0
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 5
+                    },
+                    {
+                      "op": "i32_const",
+                      "value": 2
+                    },
+                    {
+                      "op": "i32_shl"
+                    },
+                    {
+                      "op": "i32_add"
+                    },
+                    {
+                      "op": "f32_load",
+                      "offset": 0
+                    },
+                    {
+                      "op": "f32_mul"
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 1
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 5
+                    },
+                    {
+                      "op": "i32_const",
+                      "value": 2
+                    },
+                    {
+                      "op": "i32_shl"
+                    },
+                    {
+                      "op": "i32_add"
+                    },
+                    {
+                      "op": "f32_load",
+                      "offset": 0
+                    },
+                    {
+                      "op": "f32_add"
+                    },
+                    {
+                      "op": "f32_store",
+                      "offset": 0
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 5
+                    },
+                    {
+                      "op": "i32_const",
+                      "value": 1
+                    },
+                    {
+                      "op": "i32_add"
+                    },
+                    {
+                      "op": "local_set",
+                      "index": 5
+                    },
+                    {
+                      "op": "br",
+                      "depth": 0
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "op": "local_get",
+              "index": 3
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "f32_relu",
+      "kind": "map",
+      "elem_type": "f32",
+      "ir": {
+        "program_ir_version": 2,
+        "export_name": "f32_relu",
+        "memory_pages": 2,
+        "func": {
+          "sig": {
+            "params": [
+              "i32",
+              "i32",
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [
+            "i32"
+          ],
+          "body": [
+            {
+              "op": "i32_const",
+              "value": 0
+            },
+            {
+              "op": "local_set",
+              "index": 3
+            },
+            {
+              "op": "block",
+              "body": [
+                {
+                  "op": "loop",
+                  "body": [
+                    {
+                      "op": "local_get",
+                      "index": 3
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 2
+                    },
+                    {
+                      "op": "i32_lt_u"
+                    },
+                    {
+                      "op": "i32_eqz"
+                    },
+                    {
+                      "op": "br_if",
+                      "depth": 1
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 1
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 3
+                    },
+                    {
+                      "op": "i32_const",
+                      "value": 2
+                    },
+                    {
+                      "op": "i32_shl"
+                    },
+                    {
+                      "op": "i32_add"
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 0
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 3
+                    },
+                    {
+                      "op": "i32_const",
+                      "value": 2
+                    },
+                    {
+                      "op": "i32_shl"
+                    },
+                    {
+                      "op": "i32_add"
+                    },
+                    {
+                      "op": "f32_load",
+                      "offset": 0
+                    },
+                    {
+                      "op": "f32_const",
+                      "value": 0.0
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 0
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 3
+                    },
+                    {
+                      "op": "i32_const",
+                      "value": 2
+                    },
+                    {
+                      "op": "i32_shl"
+                    },
+                    {
+                      "op": "i32_add"
+                    },
+                    {
+                      "op": "f32_load",
+                      "offset": 0
+                    },
+                    {
+                      "op": "f32_const",
+                      "value": 0.0
+                    },
+                    {
+                      "op": "f32_gt"
+                    },
+                    {
+                      "op": "select"
+                    },
+                    {
+                      "op": "f32_store",
+                      "offset": 0
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 3
+                    },
+                    {
+                      "op": "i32_const",
+                      "value": 1
+                    },
+                    {
+                      "op": "i32_add"
+                    },
+                    {
+                      "op": "local_set",
+                      "index": 3
+                    },
+                    {
+                      "op": "br",
+                      "depth": 0
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "op": "local_get",
+              "index": 2
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "f32_scale_bias",
+      "kind": "map",
+      "elem_type": "f32",
+      "ir": {
+        "program_ir_version": 2,
+        "export_name": "f32_scale_bias",
+        "memory_pages": 2,
+        "func": {
+          "sig": {
+            "params": [
+              "i32",
+              "i32",
+              "i32",
+              "f32",
+              "f32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [
+            "i32"
+          ],
+          "body": [
+            {
+              "op": "i32_const",
+              "value": 0
+            },
+            {
+              "op": "local_set",
+              "index": 5
+            },
+            {
+              "op": "block",
+              "body": [
+                {
+                  "op": "loop",
+                  "body": [
+                    {
+                      "op": "local_get",
+                      "index": 5
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 2
+                    },
+                    {
+                      "op": "i32_lt_u"
+                    },
+                    {
+                      "op": "i32_eqz"
+                    },
+                    {
+                      "op": "br_if",
+                      "depth": 1
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 1
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 5
+                    },
+                    {
+                      "op": "i32_const",
+                      "value": 2
+                    },
+                    {
+                      "op": "i32_shl"
+                    },
+                    {
+                      "op": "i32_add"
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 0
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 5
+                    },
+                    {
+                      "op": "i32_const",
+                      "value": 2
+                    },
+                    {
+                      "op": "i32_shl"
+                    },
+                    {
+                      "op": "i32_add"
+                    },
+                    {
+                      "op": "f32_load",
+                      "offset": 0
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 3
+                    },
+                    {
+                      "op": "f32_mul"
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 4
+                    },
+                    {
+                      "op": "f32_add"
+                    },
+                    {
+                      "op": "f32_store",
+                      "offset": 0
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 5
+                    },
+                    {
+                      "op": "i32_const",
+                      "value": 1
+                    },
+                    {
+                      "op": "i32_add"
+                    },
+                    {
+                      "op": "local_set",
+                      "index": 5
+                    },
+                    {
+                      "op": "br",
+                      "depth": 0
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "op": "local_get",
+              "index": 2
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "i32_vec_add",
+      "kind": "map",
+      "elem_type": "i32",
+      "ir": {
+        "program_ir_version": 2,
+        "export_name": "i32_vec_add",
+        "memory_pages": 2,
+        "func": {
+          "sig": {
+            "params": [
+              "i32",
+              "i32",
+              "i32",
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [
+            "i32"
+          ],
+          "body": [
+            {
+              "op": "i32_const",
+              "value": 0
+            },
+            {
+              "op": "local_set",
+              "index": 4
+            },
+            {
+              "op": "block",
+              "body": [
+                {
+                  "op": "loop",
+                  "body": [
+                    {
+                      "op": "local_get",
+                      "index": 4
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 3
+                    },
+                    {
+                      "op": "i32_lt_u"
+                    },
+                    {
+                      "op": "i32_eqz"
+                    },
+                    {
+                      "op": "br_if",
+                      "depth": 1
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 2
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 4
+                    },
+                    {
+                      "op": "i32_const",
+                      "value": 2
+                    },
+                    {
+                      "op": "i32_shl"
+                    },
+                    {
+                      "op": "i32_add"
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 0
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 4
+                    },
+                    {
+                      "op": "i32_const",
+                      "value": 2
+                    },
+                    {
+                      "op": "i32_shl"
+                    },
+                    {
+                      "op": "i32_add"
+                    },
+                    {
+                      "op": "i32_load",
+                      "offset": 0
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 1
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 4
+                    },
+                    {
+                      "op": "i32_const",
+                      "value": 2
+                    },
+                    {
+                      "op": "i32_shl"
+                    },
+                    {
+                      "op": "i32_add"
+                    },
+                    {
+                      "op": "i32_load",
+                      "offset": 0
+                    },
+                    {
+                      "op": "i32_add"
+                    },
+                    {
+                      "op": "i32_store",
+                      "offset": 0
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 4
+                    },
+                    {
+                      "op": "i32_const",
+                      "value": 1
+                    },
+                    {
+                      "op": "i32_add"
+                    },
+                    {
+                      "op": "local_set",
+                      "index": 4
+                    },
+                    {
+                      "op": "br",
+                      "depth": 0
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "op": "local_get",
+              "index": 3
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "i32_xor_mask",
+      "kind": "map",
+      "elem_type": "i32",
+      "ir": {
+        "program_ir_version": 2,
+        "export_name": "i32_xor_mask",
+        "memory_pages": 2,
+        "func": {
+          "sig": {
+            "params": [
+              "i32",
+              "i32",
+              "i32",
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [
+            "i32"
+          ],
+          "body": [
+            {
+              "op": "i32_const",
+              "value": 0
+            },
+            {
+              "op": "local_set",
+              "index": 4
+            },
+            {
+              "op": "block",
+              "body": [
+                {
+                  "op": "loop",
+                  "body": [
+                    {
+                      "op": "local_get",
+                      "index": 4
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 2
+                    },
+                    {
+                      "op": "i32_lt_u"
+                    },
+                    {
+                      "op": "i32_eqz"
+                    },
+                    {
+                      "op": "br_if",
+                      "depth": 1
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 1
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 4
+                    },
+                    {
+                      "op": "i32_const",
+                      "value": 2
+                    },
+                    {
+                      "op": "i32_shl"
+                    },
+                    {
+                      "op": "i32_add"
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 0
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 4
+                    },
+                    {
+                      "op": "i32_const",
+                      "value": 2
+                    },
+                    {
+                      "op": "i32_shl"
+                    },
+                    {
+                      "op": "i32_add"
+                    },
+                    {
+                      "op": "i32_load",
+                      "offset": 0
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 3
+                    },
+                    {
+                      "op": "i32_xor"
+                    },
+                    {
+                      "op": "i32_store",
+                      "offset": 0
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 4
+                    },
+                    {
+                      "op": "i32_const",
+                      "value": 1
+                    },
+                    {
+                      "op": "i32_add"
+                    },
+                    {
+                      "op": "local_set",
+                      "index": 4
+                    },
+                    {
+                      "op": "br",
+                      "depth": 0
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "op": "local_get",
+              "index": 2
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "i32_dot_product",
+      "kind": "reduction",
+      "elem_type": "i32",
+      "ir": {
+        "program_ir_version": 2,
+        "export_name": "i32_dot_product",
+        "memory_pages": 2,
+        "func": {
+          "sig": {
+            "params": [
+              "i32",
+              "i32",
+              "i32"
+            ],
+            "results": [
+              "i32"
+            ]
+          },
+          "locals": [
+            "i32",
+            "i32"
+          ],
+          "body": [
+            {
+              "op": "i32_const",
+              "value": 0
+            },
+            {
+              "op": "local_set",
+              "index": 3
+            },
+            {
+              "op": "i32_const",
+              "value": 0
+            },
+            {
+              "op": "local_set",
+              "index": 4
+            },
+            {
+              "op": "block",
+              "body": [
+                {
+                  "op": "loop",
+                  "body": [
+                    {
+                      "op": "local_get",
+                      "index": 3
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 2
+                    },
+                    {
+                      "op": "i32_lt_u"
+                    },
+                    {
+                      "op": "i32_eqz"
+                    },
+                    {
+                      "op": "br_if",
+                      "depth": 1
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 4
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 0
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 3
+                    },
+                    {
+                      "op": "i32_const",
+                      "value": 2
+                    },
+                    {
+                      "op": "i32_shl"
+                    },
+                    {
+                      "op": "i32_add"
+                    },
+                    {
+                      "op": "i32_load",
+                      "offset": 0
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 1
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 3
+                    },
+                    {
+                      "op": "i32_const",
+                      "value": 2
+                    },
+                    {
+                      "op": "i32_shl"
+                    },
+                    {
+                      "op": "i32_add"
+                    },
+                    {
+                      "op": "i32_load",
+                      "offset": 0
+                    },
+                    {
+                      "op": "i32_mul"
+                    },
+                    {
+                      "op": "i32_add"
+                    },
+                    {
+                      "op": "local_set",
+                      "index": 4
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 3
+                    },
+                    {
+                      "op": "i32_const",
+                      "value": 1
+                    },
+                    {
+                      "op": "i32_add"
+                    },
+                    {
+                      "op": "local_set",
+                      "index": 3
+                    },
+                    {
+                      "op": "br",
+                      "depth": 0
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "op": "local_get",
+              "index": 4
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "f32_dot_product",
+      "kind": "reduction",
+      "elem_type": "f32",
+      "ir": {
+        "program_ir_version": 2,
+        "export_name": "f32_dot_product",
+        "memory_pages": 2,
+        "func": {
+          "sig": {
+            "params": [
+              "i32",
+              "i32",
+              "i32"
+            ],
+            "results": [
+              "f32"
+            ]
+          },
+          "locals": [
+            "i32",
+            "f32"
+          ],
+          "body": [
+            {
+              "op": "i32_const",
+              "value": 0
+            },
+            {
+              "op": "local_set",
+              "index": 3
+            },
+            {
+              "op": "f32_const",
+              "value": 0.0
+            },
+            {
+              "op": "local_set",
+              "index": 4
+            },
+            {
+              "op": "block",
+              "body": [
+                {
+                  "op": "loop",
+                  "body": [
+                    {
+                      "op": "local_get",
+                      "index": 3
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 2
+                    },
+                    {
+                      "op": "i32_lt_u"
+                    },
+                    {
+                      "op": "i32_eqz"
+                    },
+                    {
+                      "op": "br_if",
+                      "depth": 1
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 4
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 0
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 3
+                    },
+                    {
+                      "op": "i32_const",
+                      "value": 2
+                    },
+                    {
+                      "op": "i32_shl"
+                    },
+                    {
+                      "op": "i32_add"
+                    },
+                    {
+                      "op": "f32_load",
+                      "offset": 0
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 1
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 3
+                    },
+                    {
+                      "op": "i32_const",
+                      "value": 2
+                    },
+                    {
+                      "op": "i32_shl"
+                    },
+                    {
+                      "op": "i32_add"
+                    },
+                    {
+                      "op": "f32_load",
+                      "offset": 0
+                    },
+                    {
+                      "op": "f32_mul"
+                    },
+                    {
+                      "op": "f32_add"
+                    },
+                    {
+                      "op": "local_set",
+                      "index": 4
+                    },
+                    {
+                      "op": "local_get",
+                      "index": 3
+                    },
+                    {
+                      "op": "i32_const",
+                      "value": 1
+                    },
+                    {
+                      "op": "i32_add"
+                    },
+                    {
+                      "op": "local_set",
+                      "index": 3
+                    },
+                    {
+                      "op": "br",
+                      "depth": 0
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "op": "local_get",
+              "index": 4
+            },
+            {
+              "op": "return"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

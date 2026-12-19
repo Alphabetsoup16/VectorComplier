@@ -1764,6 +1764,7 @@ version = "6.0.0"
 dependencies = [
  "anyhow",
  "proptest",
+ "serde",
  "serde_json",
  "thiserror 2.0.21",
  "vc-ir",

@@ -129,6 +129,10 @@ pub enum LinkActionArg {
     EmitComponent,
     #[value(name = "run-component", alias = "run_component")]
     RunComponent,
+    #[value(name = "emit-simd", alias = "emit_simd")]
+    EmitSimd,
+    #[value(name = "emit-gpu", alias = "emit_gpu")]
+    EmitGpu,
 }
 
 impl LinkActionArg {
@@ -143,6 +147,8 @@ impl LinkActionArg {
             Self::EmitWit => "emit_wit",
             Self::EmitComponent => "emit_component",
             Self::RunComponent => "run_component",
+            Self::EmitSimd => "emit_simd",
+            Self::EmitGpu => "emit_gpu",
         }
     }
 }
@@ -376,6 +382,10 @@ pub enum ManifoldCommand {
         export: Option<String>,
         #[arg(long = "component-args-json")]
         component_args_json: Option<String>,
+        #[arg(long = "gpu-target")]
+        gpu_target: Option<String>,
+        #[arg(long = "output-shader")]
+        output_shader: Option<PathBuf>,
         #[arg(long = "receipt-out")]
         receipt_out: Option<PathBuf>,
         #[arg(long = "signing-key-file")]
@@ -1147,6 +1157,8 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             component_path,
             export,
             component_args_json,
+            gpu_target,
+            output_shader,
             receipt_out,
             signing_key_file,
             compact,
@@ -1224,6 +1236,12 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
                 let parsed: Value = serde_json::from_str(&raw_ca)
                     .map_err(|e| anyhow::anyhow!("invalid `--component-args-json`: {e}"))?;
                 m.insert("component_args".into(), parsed);
+            }
+            if let Some(gt) = gpu_target {
+                m.insert("gpu_target".into(), Value::String(gt));
+            }
+            if let Some(os_p) = output_shader {
+                m.insert("output_shader".into(), Value::String(path_str(&os_p)));
             }
             if let Some(p) = receipt_out {
                 m.insert("receipt_out".into(), Value::String(path_str(&p)));

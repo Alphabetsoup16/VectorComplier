@@ -13,7 +13,10 @@ use vc_link::{
     search_complementary_semantic, search_semantic, synthesize_module_plan, DagComposeSpec,
     HostLang, LatentSymbolTable, ModulePlan, SideEffectClass,
 };
-use vc_lower_wasm::{lift_wasm_function, lower_component, lower_module};
+use vc_lower_wasm::{
+    emit_gpu_shader, lift_wasm_function, lower_component, lower_module, lower_module_simd,
+    GpuTarget,
+};
 use vc_refine::{superoptimize_module, EGraphConfig};
 use vc_smt::check_equivalence_with_host;
 use vc_verify::{
@@ -814,9 +817,120 @@ impl ManifoldEngine {
                     }),
                 })
             }
+            "emit_simd" => {
+                let module = load_single_module(args, "ir", "ir_path")?;
+                let report = lower_module_simd(&module).map_err(|e| {
+                    OpError::new(
+                        format!("SIMD v128 lowering failed: {e:#}"),
+                        "Ensure IR is valid Program IR v2.",
+                    )
+                })?;
+                let verify_simd = args
+                    .get("verify_simd")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                if verify_simd {
+                    let policy = WasmPolicy {
+                        allow_imports: !module.imports.is_empty(),
+                        allow_memory: module.memory_pages.is_some(),
+                        allow_tables: false,
+                    };
+                    CompiledModule::new_with_policy(&report.wasm, policy, CompileLimits::default())
+                        .map_err(|e| {
+                            OpError::new(
+                                format!("Wasmtime SIMD compile failed: {e:#}"),
+                                "Ensure host Wasmtime engine supports SIMD v128.",
+                            )
+                        })?;
+                }
+                if let Some(wasm_out) = args.get("output_wasm").and_then(Value::as_str) {
+                    fs::write(wasm_out, &report.wasm).map_err(|e| {
+                        OpError::new(
+                            format!("write `{wasm_out}` failed: {e}"),
+                            "Check output directory permissions.",
+                        )
+                    })?;
+                }
+                let sha = sha256_hex(&report.wasm);
+                Ok(OpOutcome {
+                    summary: format!(
+                        "emit_simd(ok): vectorized={} pattern={:?} lanes={} {}B sha256={}",
+                        report.vectorized,
+                        report.pattern,
+                        report.lanes,
+                        report.wasm.len(),
+                        &sha[..16]
+                    ),
+                    structured: json!({
+                        "ok": true,
+                        "action": "emit_simd",
+                        "vectorized": report.vectorized,
+                        "pattern": report.pattern,
+                        "lanes": report.lanes,
+                        "simd_opcodes": report.simd_opcodes,
+                        "wasm_bytes": report.wasm.len(),
+                        "wasm_b64": BASE64_STD.encode(&report.wasm),
+                        "sha256": sha,
+                        "out_path": args.get("output_wasm").and_then(Value::as_str),
+                    }),
+                })
+            }
+            "emit_gpu" => {
+                let module = load_single_module(args, "ir", "ir_path")?;
+                let raw_target = args
+                    .get("gpu_target")
+                    .and_then(Value::as_str)
+                    .unwrap_or("metal");
+                let target = GpuTarget::parse_name(raw_target).ok_or_else(|| {
+                    OpError::new(
+                        format!("unsupported `gpu_target` `{raw_target}`"),
+                        "Use `metal` or `wgsl`.",
+                    )
+                })?;
+                let artifact = emit_gpu_shader(&module, target).map_err(|e| {
+                    OpError::new(
+                        format!("GPU shader emission failed: {e:#}"),
+                        "Provide a canonical single-loop numerical kernel (`f32`/`i32` map or reduction).",
+                    )
+                })?;
+                if let Some(out_p) = args.get("output_shader").and_then(Value::as_str) {
+                    fs::write(out_p, &artifact.shader_source).map_err(|e| {
+                        OpError::new(
+                            format!("write `{out_p}` failed: {e}"),
+                            "Check output directory permissions.",
+                        )
+                    })?;
+                }
+                let sha = sha256_hex(artifact.shader_source.as_bytes());
+                Ok(OpOutcome {
+                    summary: format!(
+                        "emit_gpu({}): pattern={} kernel={} wg={} {}B",
+                        artifact.target,
+                        artifact.pattern,
+                        artifact.kernel_name,
+                        artifact.workgroup_size,
+                        artifact.shader_source.len()
+                    ),
+                    structured: json!({
+                        "ok": true,
+                        "action": "emit_gpu",
+                        "gpu_target": artifact.target,
+                        "kernel_name": artifact.kernel_name,
+                        "pattern": artifact.pattern,
+                        "elem_type": artifact.elem_type,
+                        "workgroup_size": artifact.workgroup_size,
+                        "shader_source": artifact.shader_source,
+                        "mlx_kernel_body": artifact.mlx_kernel_body,
+                        "input_names": artifact.input_names,
+                        "output_names": artifact.output_names,
+                        "sha256": sha,
+                        "out_path": args.get("output_shader").and_then(Value::as_str),
+                    }),
+                })
+            }
             other => Err(OpError::new(
                 format!("unknown link action `{other}`"),
-                "Use `action`: `list_builtin`, `search`, `index`, `mine`, `compose`, `plan_module`, `emit_wit`, `emit_component`, or `run_component`.",
+                "Use `action`: `list_builtin`, `search`, `index`, `mine`, `compose`, `plan_module`, `emit_wit`, `emit_component`, `run_component`, `emit_simd`, or `emit_gpu`.",
             )),
         }
     }

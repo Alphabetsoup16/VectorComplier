@@ -26,7 +26,12 @@ def _pack_hidden_states_buffer(
     shape: tuple[int, int] | None = None,
 ) -> tuple[bytes | memoryview, list[int], str]:
     """Pack `[T, d_in]` hidden states into little-endian bytes/memoryview without redundant copy."""
-    norm_dtype = "f32" if dtype in ("f32", "float32") else "f16"
+    if dtype in ("f32", "float32"):
+        norm_dtype = "f32"
+    elif dtype in ("bf16", "bfloat16"):
+        norm_dtype = "bf16"
+    else:
+        norm_dtype = "f16"
     if isinstance(hidden_states, (bytes, bytearray, memoryview)):
         if shape is None or len(shape) != 2:
             raise ValueError(
@@ -42,10 +47,38 @@ def _pack_hidden_states_buffer(
         buf: bytes | memoryview = hidden_states if isinstance(hidden_states, bytes) else mv
         return buf, [t_dim, d_dim], norm_dtype
 
+    # Duck-typed zero-cast PyTorch bfloat16 tensor fast path.
+    if norm_dtype == "bf16" and str(getattr(hidden_states, "dtype", "")) == "torch.bfloat16":
+        import torch  # type: ignore[import-not-found]
+
+        t_cpu = hidden_states.detach().cpu().contiguous()
+        if t_cpu.ndim != 2:
+            raise ValueError(
+                f"`hidden_states` must be 2D [T, d_in], got shape {tuple(t_cpu.shape)}"
+            )
+        u16_np = t_cpu.view(torch.uint16).numpy()
+        return (
+            memoryview(u16_np).cast("B"),
+            [int(t_cpu.shape[0]), int(t_cpu.shape[1])],
+            "bf16",
+        )
+
     if _np is not None:
         arr = _np.asarray(hidden_states)
         if arr.ndim != 2:
             raise ValueError(f"`hidden_states` must be 2D [T, d_in], got shape {arr.shape}")
+        if norm_dtype == "bf16":
+            arr_f32 = _np.ascontiguousarray(arr, dtype="<f4")
+            u32 = arr_f32.view("<u4")
+            bf16 = (
+                (u32 + _np.uint32(0x7FFF) + ((u32 >> _np.uint32(16)) & _np.uint32(1)))
+                >> _np.uint32(16)
+            ).astype("<u2")
+            return (
+                memoryview(bf16).cast("B"),
+                [int(arr.shape[0]), int(arr.shape[1])],
+                "bf16",
+            )
         np_dt = _np.dtype("<f4" if norm_dtype == "f32" else "<f2")
         contig = (
             arr
@@ -62,13 +95,20 @@ def _pack_hidden_states_buffer(
     if not rows:
         raise ValueError("`hidden_states` must be non-empty")
     d_dim = len(rows[0])
-    fmt_code = "f" if norm_dtype == "f32" else "e"
     flat: list[float] = []
     for idx, row in enumerate(rows):
         rlist = list(row)
         if len(rlist) != d_dim:
             raise ValueError(f"row {idx} length {len(rlist)} != {d_dim}")
         flat.extend(float(x) for x in rlist)
+    if norm_dtype == "bf16":
+        u16_vals: list[int] = []
+        for x in flat:
+            u = struct.unpack("<I", struct.pack("<f", x))[0]
+            u16_vals.append(((u + 0x7FFF + ((u >> 16) & 1)) >> 16) & 0xFFFF)
+        raw = struct.pack(f"<{len(u16_vals)}H", *u16_vals)
+        return raw, [len(rows), d_dim], "bf16"
+    fmt_code = "f" if norm_dtype == "f32" else "e"
     raw = struct.pack(f"<{len(flat)}{fmt_code}", *flat)
     return raw, [len(rows), d_dim], norm_dtype
 
