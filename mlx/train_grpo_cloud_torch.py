@@ -1224,8 +1224,16 @@ def _train_grpo(args: argparse.Namespace) -> None:
             for i in range(total_b)
         ]
         scored = pool.score_mods_batch(score_reqs, fuel=250_000)
-        rewards = [float(s[0]) for s in scored]
-        passed = [bool(s[1]) for s in scored]
+        rewards: list[float] = []
+        passed: list[bool] = []
+        for i, (rew, ok) in enumerate(scored):
+            terminated = bool(names_list[i] and names_list[i][-1] == "return")
+            if not terminated and args.spiral_penalty > 0.0:
+                rewards.append(-args.spiral_penalty)
+                passed.append(False)
+            else:
+                rewards.append(float(rew))
+                passed.append(bool(ok))
         return seqs, valid_hist, rewards, passed
 
     def _eval_rl_val() -> float:
@@ -1310,50 +1318,52 @@ def _train_grpo(args: argparse.Namespace) -> None:
         recent_zero = 0
 
         for step in range(1, args.steps + 1):
-            if rl_idx + args.batch_size > len(rl_train):
-                rng.shuffle(rl_train)
-                rl_idx = 0
-            rl_batch = rl_train[rl_idx : rl_idx + args.batch_size]
-            rl_idx += args.batch_size
-
             if sft_idx + args.batch_size > len(sft_retain):
                 rng.shuffle(sft_retain)
                 sft_idx = 0
             sft_batch = sft_retain[sft_idx : sft_idx + args.batch_size]
             sft_idx += args.batch_size
 
-            # 1. Online masked rollouts + Wasmtime scoring
-            seqs, valid_hist, rewards, passed = _rollout_batch(
-                rl_batch, group_size=args.group_size, temp=args.temperature, greedy_first=True
-            )
-            recent_pass.append(sum(1 for x in passed if x) / max(len(passed), 1))
-
-            # Classify groups: mixed -> GRPO + exact masked KL; zero-pass -> gold SFT anchor
+            # 1. Online masked rollouts + Wasmtime scoring (redraw saturated all-pass batches!)
             grpo_rows: list[dict[str, Any]] = []
             grpo_seqs: list[list[int]] = []
             grpo_vh: list[list[list[int]]] = []
             grpo_advs: list[float] = []
             zero_rows: list[dict[str, Any]] = []
+            passed: list[bool] = []
             g = args.group_size
-            for gi, row in enumerate(rl_batch):
-                rs = rewards[gi * g : (gi + 1) * g]
-                mean_r = sum(rs) / g
-                var_r = sum((x - mean_r) ** 2 for x in rs) / g
-                std_r = math.sqrt(var_r)
-                if std_r > 1e-4:
-                    recent_mixed += 1
-                    for j in range(g):
-                        idx = gi * g + j
-                        if not seqs[idx]:
-                            continue
-                        adv = max(-3.0, min(3.0, (rs[j] - mean_r) / (std_r + 1e-4)))
-                        grpo_rows.append(row)
-                        grpo_seqs.append(seqs[idx])
-                        grpo_vh.append(valid_hist[idx])
-                        grpo_advs.append(adv)
-                elif max(rs) < 1.0:
-                    recent_zero += 1
-                    zero_rows.append(row)
+            for _attempt in range(max(1, args.skip_all_pass_retries + 1)):
+                if rl_idx + args.batch_size > len(rl_train):
+                    rng.shuffle(rl_train)
+                    rl_idx = 0
+                rl_batch = rl_train[rl_idx : rl_idx + args.batch_size]
+                rl_idx += args.batch_size
+                seqs, valid_hist, rewards, passed = _rollout_batch(
+                    rl_batch, group_size=g, temp=args.temperature, greedy_first=True
+                )
+                grpo_rows, grpo_seqs, grpo_vh, grpo_advs, zero_rows = [], [], [], [], []
+                for gi, row in enumerate(rl_batch):
+                    rs = rewards[gi * g : (gi + 1) * g]
+                    mean_r = sum(rs) / g
+                    var_r = sum((x - mean_r) ** 2 for x in rs) / g
+                    std_r = math.sqrt(var_r)
+                    if std_r > 1e-4:
+                        recent_mixed += 1
+                        for j in range(g):
+                            idx = gi * g + j
+                            if not seqs[idx]:
+                                continue
+                            adv = max(-3.0, min(3.0, (rs[j] - mean_r) / (std_r + 1e-4)))
+                            grpo_rows.append(row)
+                            grpo_seqs.append(seqs[idx])
+                            grpo_vh.append(valid_hist[idx])
+                            grpo_advs.append(adv)
+                    elif max(rs) < 1.0:
+                        recent_zero += 1
+                        zero_rows.append(row)
+                if grpo_rows or zero_rows:
+                    break
+            recent_pass.append(sum(1 for x in passed if x) / max(len(passed), 1))
 
             opt.zero_grad(set_to_none=True)
             total_loss_val = 0.0
@@ -1541,6 +1551,8 @@ def _train_grpo(args: argparse.Namespace) -> None:
         "kl_beta": args.kl_beta,
         "hard_sft_weight": args.hard_sft_weight,
         "retain_sft_weight": args.retain_sft_weight,
+        "spiral_penalty": args.spiral_penalty,
+        "skip_all_pass_retries": args.skip_all_pass_retries,
         "baseline_rl_val_pass": base_pass,
         "baseline_sft_val_tok": base_val_tok,
         "best_step": best_step,
@@ -1588,6 +1600,18 @@ def main() -> None:
     parser.add_argument("--kl-beta", type=float, default=0.04)
     parser.add_argument("--hard-sft-weight", type=float, default=0.35)
     parser.add_argument("--retain-sft-weight", type=float, default=0.15)
+    parser.add_argument(
+        "--spiral-penalty",
+        type=float,
+        default=0.25,
+        help="Negative reward for rollouts that fail to terminate with `return` within --max-gen-len.",
+    )
+    parser.add_argument(
+        "--skip-all-pass-retries",
+        type=int,
+        default=2,
+        help="Redraw RL batch up to N times when every group passes 8/8 (zero gradient signal).",
+    )
     parser.add_argument("--h-noise-std", type=float, default=0.015)
     parser.add_argument("--max-prompt-len", type=int, default=64)
     parser.add_argument("--max-seq-len", type=int, default=128)
