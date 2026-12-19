@@ -585,11 +585,12 @@ def _query_mask_valid_ids(
 
 
 def _masked_argmax(logits_1d: np.ndarray, valid_ids: list[int]) -> int:
-    if not valid_ids:
+    in_bounds = [vid for vid in valid_ids if vid < len(logits_1d)]
+    if not in_bounds:
         return int(np.argmax(logits_1d))
-    best_id = valid_ids[0]
+    best_id = in_bounds[0]
     best_val = float(logits_1d[best_id])
-    for vid in valid_ids[1:]:
+    for vid in in_bounds[1:]:
         v = float(logits_1d[vid])
         if v > best_val:
             best_val = v
@@ -600,16 +601,17 @@ def _masked_argmax(logits_1d: np.ndarray, valid_ids: list[int]) -> int:
 def _masked_sample(
     logits_1d: np.ndarray, valid_ids: list[int], rng: np.random.Generator, temp: float
 ) -> int:
-    if not valid_ids:
+    in_bounds = [vid for vid in valid_ids if vid < len(logits_1d)]
+    if not in_bounds:
         return int(np.argmax(logits_1d))
-    if temp <= 0.0 or len(valid_ids) == 1:
-        return _masked_argmax(logits_1d, valid_ids)
-    vals = np.array([float(logits_1d[vid]) / temp for vid in valid_ids], dtype=np.float64)
+    if temp <= 0.0 or len(in_bounds) == 1:
+        return _masked_argmax(logits_1d, in_bounds)
+    vals = np.array([float(logits_1d[vid]) / temp for vid in in_bounds], dtype=np.float64)
     vals -= np.max(vals)
     probs = np.exp(vals)
     probs /= np.sum(probs)
-    pick = int(rng.choice(len(valid_ids), p=probs))
-    return valid_ids[pick]
+    pick = int(rng.choice(len(in_bounds), p=probs))
+    return in_bounds[pick]
 
 
 def _score_cases_partial(

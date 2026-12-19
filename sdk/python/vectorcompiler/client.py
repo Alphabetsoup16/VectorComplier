@@ -588,6 +588,9 @@ class ManifoldClient:
         trace: bool = False,
         predict_trace: list[int | None] | None = None,
         memory_hex: str | None = None,
+        read_memory_offset: int | str | None = None,
+        read_memory_len: int | None = None,
+        expect_memory_hex: str | None = None,
         **extra: Any,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -616,6 +619,12 @@ class ManifoldClient:
             payload["predict_trace"] = predict_trace
         if memory_hex is not None:
             payload["memory_hex"] = memory_hex
+        if read_memory_offset is not None:
+            payload["read_memory_offset"] = read_memory_offset
+        if read_memory_len is not None:
+            payload["read_memory_len"] = read_memory_len
+        if expect_memory_hex is not None:
+            payload["expect_memory_hex"] = expect_memory_hex
         return self.call_tool("manifold_run", payload)
 
     def link(self, action: str, **kwargs: Any) -> dict[str, Any]:

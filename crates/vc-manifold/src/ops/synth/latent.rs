@@ -706,6 +706,7 @@ fn build_resolved_direct_cfg(
         helpers: spec.helpers.iter().map(|h| h.sig.clone()).collect(),
         max_tokens,
         max_control_depth: 6,
+        allow_arena: false,
     };
     ResolvedDirectCfg {
         sig,
@@ -1012,6 +1013,7 @@ impl ManifoldEngine {
             helpers: parsed_helpers.iter().map(|h| h.sig.clone()).collect(),
             max_tokens: typed_dec.config().max_seq_len,
             max_control_depth: 2,
+            allow_arena: false,
         };
         let part_refs: Vec<&[f32]> = proj.parts.iter().map(Vec::as_slice).collect();
         let export_name = "run";

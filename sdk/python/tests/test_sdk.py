@@ -734,6 +734,65 @@ class VectorCompilerSdkTest(unittest.TestCase):
                 self.assertEqual(raw_list[:8], b"\x00asm\x0d\x00\x01\x00")
                 self.assertEqual(comp_out.read_bytes(), raw_list)
 
+    def test_macro_ir_v3_arena_mask_and_result_offset_readback(self) -> None:
+        with MaskOracle(
+            mode="typed_wasm",
+            num_params=2,
+            num_locals=2,
+            allow_arena=True,
+            memory_pages=1,
+            max_body_tokens=64,
+            max_control_depth=6,
+        ) as oracle:
+            vocab_resp = oracle.query([], decode=False)
+            names = list(vocab_resp["vocab_names"])
+            self.assertEqual(len(names), 112)
+            for tok in (
+                "arena_alloc",
+                "arena_mark",
+                "arena_reset",
+                "arena_remaining",
+                "store_u8_idx",
+                "store_i32_idx",
+                "store_i64_idx",
+            ):
+                self.assertIn(tok, names)
+            seq_names = [
+                "local_get_1",
+                "arena_alloc",
+                "local_set_2",
+                "i32_const_0",
+                "local_get_1",
+                "for_lt_l3",
+                "local_get_2",
+                "local_get_3",
+                "local_get_0",
+                "local_get_3",
+                "load_u8_idx",
+                "store_u8_idx",
+                "for_end",
+                "local_get_2",
+                "return",
+            ]
+            prefix = [names.index(t) for t in seq_names]
+            done = oracle.query(prefix, decode=True)
+            self.assertTrue(done["finished"])
+            mod = done["module"]
+
+        with ManifoldClient() as mc:
+            res = mc.run(
+                ir=mod,
+                args=[0, 5],
+                memory_hex="0a141e2832",
+                read_memory_offset="result",
+                read_memory_len=5,
+                expect_memory_hex="0a141e2832",
+                expect=4096,
+            )
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["result_i32"], 4096)
+            self.assertEqual(res["memory_out_hex"], "0a141e2832")
+
 
 if __name__ == "__main__":
     unittest.main()

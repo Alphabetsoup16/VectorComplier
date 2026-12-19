@@ -27,7 +27,7 @@
     "memory_pages": {
       "type": "integer",
       "minimum": 1,
-      "maximum": 4,
+      "maximum": 16,
       "description": "Optional bounded Wasm linear memory pages (64 KiB per page)."
     },
     "helpers": {

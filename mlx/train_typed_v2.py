@@ -177,11 +177,19 @@ TYPED_VOCAB_NAMES: tuple[str, ...] = (
     "acc_add_l2",
     "acc_xor_l1",
     "acc_xor_l2",
+    "arena_alloc",
+    "arena_mark",
+    "arena_reset",
+    "arena_remaining",
+    "store_u8_idx",
+    "store_i32_idx",
+    "store_i64_idx",
 )
 TYPED_VOCAB_SIZE_V2 = 85
 TYPED_VOCAB_SIZE_V3 = 93
 TYPED_VOCAB_SIZE_V4 = 97
 TYPED_VOCAB_SIZE_V5 = 105
+TYPED_VOCAB_SIZE_V6 = 120
 TYPED_VOCAB_SIZE = len(TYPED_VOCAB_NAMES)
 TYPED_NAME_TO_ID = {name: i for i, name in enumerate(TYPED_VOCAB_NAMES)}
 

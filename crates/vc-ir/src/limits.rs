@@ -19,3 +19,11 @@ pub const MAX_IMPORT_NAME_LEN: usize = 128;
 pub const MAX_MEMORY_PAGES: u32 = 16;
 /// Maximum internal DAG helper functions per module.
 pub const MAX_HELPERS: usize = 16;
+/// Shared linear-memory bump cursor address for `cabi_realloc` and Macro-IR v3 arena ops.
+pub const ARENA_CURSOR_ADDR: u32 = 4092;
+/// First linear-memory byte available to bump allocations (bytes `0..4092` are user scratch).
+pub const ARENA_BASE_ADDR: u32 = 4096;
+/// Alignment in bytes for Macro-IR v3 `arena_alloc` pointers and size rounding.
+pub const ARENA_ALIGN: u32 = 8;
+/// WebAssembly linear memory page size in bytes (64 KiB).
+pub const WASM_PAGE_BYTES: u32 = 65_536;

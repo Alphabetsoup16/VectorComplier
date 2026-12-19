@@ -195,6 +195,15 @@ pub fn check_wasm_policy_with_allowlist(
     Ok(())
 }
 
+/// Start offset for linear memory readback after invoking a module.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemoryReadOffset {
+    /// Fixed byte offset from linear memory address `0`.
+    Fixed(usize),
+    /// Read starting at the `i32` pointer returned by the invocation (empty slice if `< 0` or OOB).
+    FromResultI32,
+}
+
 /// Supported Wasm scalar values for [`CompiledModule::invoke_scalar_return`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum WasmScalar {
@@ -485,6 +494,30 @@ impl CompiledModule {
         limits: Limits,
         registry: Option<&HostRegistry>,
     ) -> Result<(WasmScalar, u64, Vec<u8>)> {
+        self.invoke_scalar_with_memory_readback_at(
+            export,
+            args,
+            initial_mem,
+            MemoryReadOffset::Fixed(0),
+            read_len,
+            limits,
+            registry,
+        )
+    }
+
+    /// Instantiate a module with `allow_memory`, copy `initial_mem` into offset 0, invoke `export`
+    /// with typed [`WasmScalar`] arguments, and read back up to `read_len` bytes starting at `read_offset`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn invoke_scalar_with_memory_readback_at(
+        &self,
+        export: &str,
+        args: &[WasmScalar],
+        initial_mem: &[u8],
+        read_offset: MemoryReadOffset,
+        read_len: usize,
+        limits: Limits,
+        registry: Option<&HostRegistry>,
+    ) -> Result<(WasmScalar, u64, Vec<u8>)> {
         let (mut store, instance) = instantiate_store(&self.engine, &self.module, registry)?;
         let mem = instance
             .get_memory(&mut store, "memory")
@@ -504,8 +537,32 @@ impl CompiledModule {
         })?;
         let rem = store.get_fuel().unwrap_or(0);
         let used = limits.fuel.saturating_sub(rem);
-        let capture_len = read_len.max(initial_mem.len()).min(total_mem);
-        let out_slice = mem.data(&store)[..capture_len].to_vec();
+        let out_slice = match read_offset {
+            MemoryReadOffset::Fixed(0) => {
+                let capture_len = read_len.max(initial_mem.len()).min(total_mem);
+                mem.data(&store)[..capture_len].to_vec()
+            }
+            MemoryReadOffset::Fixed(off) => {
+                if off >= total_mem {
+                    Vec::new()
+                } else {
+                    let end = off.saturating_add(read_len).min(total_mem);
+                    mem.data(&store)[off..end].to_vec()
+                }
+            }
+            MemoryReadOffset::FromResultI32 => {
+                let WasmScalar::I32(ptr) = val else {
+                    anyhow::bail!("read_memory_offset=\"result\" requires an i32 return value");
+                };
+                if ptr < 0 || (ptr as usize) >= total_mem {
+                    Vec::new()
+                } else {
+                    let off = ptr as usize;
+                    let end = off.saturating_add(read_len).min(total_mem);
+                    mem.data(&store)[off..end].to_vec()
+                }
+            }
+        };
         Ok((val, used, out_slice))
     }
 

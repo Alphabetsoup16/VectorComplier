@@ -11,8 +11,8 @@ use vc_smt::{
     CompiledI32Ir,
 };
 use vc_verify::{
-    verify_receipt_path, CompileLimits, CompiledModule, HostRegistry, Limits, WasmPolicy,
-    WasmScalar,
+    verify_receipt_path, CompileLimits, CompiledModule, HostRegistry, Limits, MemoryReadOffset,
+    WasmPolicy, WasmScalar,
 };
 
 use super::common::{
@@ -358,11 +358,13 @@ fn scalar_to_display(scalar: &WasmScalar) -> String {
 
 type ExecuteCaseOutput = (WasmScalar, Option<u64>, Option<String>, Vec<u8>);
 
+#[allow(clippy::too_many_arguments)]
 fn execute_case(
     compiled: &CompiledModule,
     export: &str,
     spec: &RunCaseSpec,
     init_mem: Option<&[u8]>,
+    read_offset: MemoryReadOffset,
     read_mem_len: usize,
     limits: Limits,
     reg_opt: Option<&HostRegistry>,
@@ -374,10 +376,11 @@ fn execute_case(
             None => spec.arg_vals.iter().copied().map(WasmScalar::I32).collect(),
         };
         let (val, used, mem_out) = compiled
-            .invoke_scalar_with_memory_readback(
+            .invoke_scalar_with_memory_readback_at(
                 export,
                 &sargs,
                 mem_in,
+                read_offset,
                 read_mem_len,
                 limits,
                 reg_opt,
@@ -388,7 +391,10 @@ fn execute_case(
                     "Check memory bounds, `export` name, or increase `fuel`.",
                 )
             })?;
-        let out_len = mem_in.len().max(read_mem_len).min(mem_out.len());
+        let out_len = match read_offset {
+            MemoryReadOffset::Fixed(0) => mem_in.len().max(read_mem_len).min(mem_out.len()),
+            _ => mem_out.len(),
+        };
         Ok((
             val,
             Some(used),
@@ -518,6 +524,25 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
     let expect_mem = match args.get("expect_memory_hex").and_then(Value::as_str) {
         Some(h) => Some(decode_hex_bytes(h)?),
         None => None,
+    };
+    let read_offset = match args.get("read_memory_offset") {
+        None | Some(Value::Null) => MemoryReadOffset::Fixed(0),
+        Some(Value::String(s)) if s == "result" => MemoryReadOffset::FromResultI32,
+        Some(Value::Number(n)) => {
+            let Some(u) = n.as_u64() else {
+                return Err(OpError::new(
+                    format!("invalid `read_memory_offset` integer `{n}`"),
+                    "Pass a non-negative integer offset or `\"result\"`.",
+                ));
+            };
+            MemoryReadOffset::Fixed(u as usize)
+        }
+        Some(other) => {
+            return Err(OpError::new(
+                format!("invalid `read_memory_offset` value `{other}`"),
+                "Pass a non-negative integer offset or `\"result\"`.",
+            ));
+        }
     };
     let read_mem_len = args
         .get("read_memory_len")
@@ -688,6 +713,7 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
                 export,
                 spec,
                 init_mem.as_deref(),
+                read_offset,
                 read_mem_len,
                 limits,
                 reg_opt.as_ref(),
@@ -765,6 +791,7 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
         export,
         &spec,
         init_mem.as_deref(),
+        read_offset,
         read_mem_len,
         limits,
         reg_opt.as_ref(),

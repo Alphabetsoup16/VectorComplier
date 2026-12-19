@@ -19,6 +19,7 @@ pub struct TypedValConfig {
     pub helpers: Vec<FuncSig>,
     pub max_tokens: usize,
     pub max_control_depth: usize,
+    pub allow_arena: bool,
 }
 
 impl TypedValConfig {
@@ -47,6 +48,7 @@ impl Default for TypedValConfig {
             helpers: vec![],
             max_tokens: 48,
             max_control_depth: 3,
+            allow_arena: false,
         }
     }
 }
@@ -134,6 +136,13 @@ pub enum TypedToken {
     ZeroLocal(u32),
     AccAddLocal(u32),
     AccXorLocal(u32),
+    ArenaAlloc,
+    ArenaMark,
+    ArenaReset,
+    ArenaRemaining,
+    StoreU8Idx,
+    StoreI32Idx,
+    StoreI64Idx,
 }
 
 impl TypedToken {
@@ -216,6 +225,13 @@ impl TypedToken {
             Self::ZeroLocal(k) => format!("zero_l{k}"),
             Self::AccAddLocal(k) => format!("acc_add_l{k}"),
             Self::AccXorLocal(k) => format!("acc_xor_l{k}"),
+            Self::ArenaAlloc => "arena_alloc".into(),
+            Self::ArenaMark => "arena_mark".into(),
+            Self::ArenaReset => "arena_reset".into(),
+            Self::ArenaRemaining => "arena_remaining".into(),
+            Self::StoreU8Idx => "store_u8_idx".into(),
+            Self::StoreI32Idx => "store_i32_idx".into(),
+            Self::StoreI64Idx => "store_i64_idx".into(),
         }
     }
 }
@@ -239,12 +255,19 @@ pub struct TypedStackMaskState {
     frames: Vec<OpenFrame>,
     root_body: Vec<Instr>,
     extra_locals: Vec<ValType>,
+    arena_scratch: Option<(u32, u32, u32)>,
+    store_i64_scratch: Option<u32>,
     steps_taken: usize,
     finished: bool,
 }
 
 impl TypedStackMaskState {
     pub fn new(cfg: TypedValConfig) -> Result<Self, TokenError> {
+        if cfg.allow_arena && cfg.memory_pages.is_none() {
+            return Err(TokenError::UnsupportedInstr(
+                "allow_arena requires memory_pages",
+            ));
+        }
         let mut vocab = vec![
             TypedToken::Return,
             TypedToken::End,
@@ -368,6 +391,15 @@ impl TypedStackMaskState {
                 vocab.push(TypedToken::AccXorLocal(k));
             }
         }
+        if cfg.allow_arena && cfg.memory_pages.is_some() {
+            vocab.push(TypedToken::ArenaAlloc);
+            vocab.push(TypedToken::ArenaMark);
+            vocab.push(TypedToken::ArenaReset);
+            vocab.push(TypedToken::ArenaRemaining);
+            vocab.push(TypedToken::StoreU8Idx);
+            vocab.push(TypedToken::StoreI32Idx);
+            vocab.push(TypedToken::StoreI64Idx);
+        }
 
         let mut cfg = cfg;
         cfg.max_tokens = cfg.max_tokens.max(4);
@@ -378,6 +410,8 @@ impl TypedStackMaskState {
             frames: Vec::new(),
             root_body: Vec::new(),
             extra_locals: Vec::new(),
+            arena_scratch: None,
+            store_i64_scratch: None,
             steps_taken: 0,
             finished: false,
         })
@@ -755,6 +789,50 @@ impl TypedStackMaskState {
                 }
                 pop_typed(&mut st, base, ValType::I32)?;
             }
+            TypedToken::ArenaAlloc => {
+                if !self.cfg.allow_arena
+                    || self.cfg.memory_pages.is_none()
+                    || fr.len() + 2 > crate::limits::MAX_CONTROL_DEPTH
+                {
+                    return None;
+                }
+                pop_typed(&mut st, base, ValType::I32)?;
+                st.push(ValType::I32);
+            }
+            TypedToken::ArenaMark | TypedToken::ArenaRemaining => {
+                if !self.cfg.allow_arena
+                    || self.cfg.memory_pages.is_none()
+                    || fr.len() + 2 > crate::limits::MAX_CONTROL_DEPTH
+                {
+                    return None;
+                }
+                st.push(ValType::I32);
+            }
+            TypedToken::ArenaReset => {
+                if !self.cfg.allow_arena
+                    || self.cfg.memory_pages.is_none()
+                    || fr.len() + 2 > crate::limits::MAX_CONTROL_DEPTH
+                {
+                    return None;
+                }
+                pop_typed(&mut st, base, ValType::I32)?;
+            }
+            TypedToken::StoreU8Idx | TypedToken::StoreI32Idx => {
+                if !self.cfg.allow_arena || self.cfg.memory_pages.is_none() {
+                    return None;
+                }
+                pop_typed(&mut st, base, ValType::I32)?;
+                pop_typed(&mut st, base, ValType::I32)?;
+                pop_typed(&mut st, base, ValType::I32)?;
+            }
+            TypedToken::StoreI64Idx => {
+                if !self.cfg.allow_arena || self.cfg.memory_pages.is_none() {
+                    return None;
+                }
+                pop_typed(&mut st, base, ValType::I64)?;
+                pop_typed(&mut st, base, ValType::I32)?;
+                pop_typed(&mut st, base, ValType::I32)?;
+            }
         }
         Some((st, fr, false))
     }
@@ -909,6 +987,170 @@ impl TypedStackMaskState {
                 ]);
                 self.stack = next_st;
             }
+            TypedToken::ArenaMark => {
+                let (_, tmp_cur, _) = self.ensure_arena_scratch();
+                let limit = self.arena_limit_bytes();
+                let target = self
+                    .frames
+                    .last_mut()
+                    .map_or(&mut self.root_body, |f| &mut f.body);
+                target.extend(emit_load_clamped_cursor(tmp_cur, limit));
+                target.push(Instr::LocalGet { index: tmp_cur });
+                self.stack = next_st;
+            }
+            TypedToken::ArenaRemaining => {
+                let (_, tmp_cur, _) = self.ensure_arena_scratch();
+                let limit = self.arena_limit_bytes();
+                let target = self
+                    .frames
+                    .last_mut()
+                    .map_or(&mut self.root_body, |f| &mut f.body);
+                target.extend(emit_load_clamped_cursor(tmp_cur, limit));
+                target.extend([
+                    Instr::I32Const { value: limit },
+                    Instr::LocalGet { index: tmp_cur },
+                    Instr::I32Sub,
+                ]);
+                self.stack = next_st;
+            }
+            TypedToken::ArenaReset => {
+                let (tmp_mark, tmp_cur, _) = self.ensure_arena_scratch();
+                let limit = self.arena_limit_bytes();
+                let arena_base = crate::limits::ARENA_BASE_ADDR as i32;
+                let arena_cursor = crate::limits::ARENA_CURSOR_ADDR as i32;
+                let target = self
+                    .frames
+                    .last_mut()
+                    .map_or(&mut self.root_body, |f| &mut f.body);
+                target.push(Instr::LocalSet { index: tmp_mark });
+                target.extend(emit_load_clamped_cursor(tmp_cur, limit));
+                target.extend([
+                    Instr::LocalGet { index: tmp_mark },
+                    Instr::I32Const { value: arena_base },
+                    Instr::I32LtU,
+                    Instr::IfElse {
+                        result: None,
+                        then_body: vec![
+                            Instr::I32Const { value: arena_base },
+                            Instr::LocalSet { index: tmp_mark },
+                        ],
+                        else_body: vec![
+                            Instr::LocalGet { index: tmp_mark },
+                            Instr::LocalGet { index: tmp_cur },
+                            Instr::I32GtU,
+                            Instr::IfElse {
+                                result: None,
+                                then_body: vec![
+                                    Instr::LocalGet { index: tmp_cur },
+                                    Instr::LocalSet { index: tmp_mark },
+                                ],
+                                else_body: Vec::new(),
+                            },
+                        ],
+                    },
+                    Instr::I32Const {
+                        value: arena_cursor,
+                    },
+                    Instr::LocalGet { index: tmp_mark },
+                    Instr::I32Store { offset: 0 },
+                ]);
+                self.stack = next_st;
+            }
+            TypedToken::ArenaAlloc => {
+                let (tmp_size, tmp_cur, tmp_end) = self.ensure_arena_scratch();
+                let limit = self.arena_limit_bytes();
+                let align_mask = (crate::limits::ARENA_ALIGN - 1) as i32;
+                let align_inv = !align_mask;
+                let arena_cursor = crate::limits::ARENA_CURSOR_ADDR as i32;
+                let target = self
+                    .frames
+                    .last_mut()
+                    .map_or(&mut self.root_body, |f| &mut f.body);
+                target.push(Instr::LocalSet { index: tmp_size });
+                target.extend(emit_load_clamped_cursor(tmp_cur, limit));
+                target.extend([
+                    // Align cursor up to ARENA_ALIGN (8 bytes).
+                    Instr::LocalGet { index: tmp_cur },
+                    Instr::I32Const { value: align_mask },
+                    Instr::I32Add,
+                    Instr::I32Const { value: align_inv },
+                    Instr::I32And,
+                    Instr::LocalSet { index: tmp_cur },
+                    // Single unsigned check catches negative sizes, wraparound, and OOM.
+                    Instr::LocalGet { index: tmp_size },
+                    Instr::I32Const { value: limit },
+                    Instr::LocalGet { index: tmp_cur },
+                    Instr::I32Sub,
+                    Instr::I32GtU,
+                    Instr::IfElse {
+                        result: Some(ValType::I32),
+                        then_body: vec![Instr::I32Const { value: 0 }],
+                        else_body: vec![
+                            Instr::LocalGet { index: tmp_cur },
+                            Instr::LocalGet { index: tmp_size },
+                            Instr::I32Const { value: align_mask },
+                            Instr::I32Add,
+                            Instr::I32Const { value: align_inv },
+                            Instr::I32And,
+                            Instr::I32Add,
+                            Instr::LocalSet { index: tmp_end },
+                            Instr::I32Const {
+                                value: arena_cursor,
+                            },
+                            Instr::LocalGet { index: tmp_end },
+                            Instr::I32Store { offset: 0 },
+                            Instr::LocalGet { index: tmp_cur },
+                        ],
+                    },
+                ]);
+                self.stack = next_st;
+            }
+            TypedToken::StoreU8Idx => {
+                let (tmp_val, _, _) = self.ensure_arena_scratch();
+                let target = self
+                    .frames
+                    .last_mut()
+                    .map_or(&mut self.root_body, |f| &mut f.body);
+                target.extend([
+                    Instr::LocalSet { index: tmp_val },
+                    Instr::I32Add,
+                    Instr::LocalGet { index: tmp_val },
+                    Instr::I32Store8 { offset: 0 },
+                ]);
+                self.stack = next_st;
+            }
+            TypedToken::StoreI32Idx => {
+                let (tmp_val, _, _) = self.ensure_arena_scratch();
+                let target = self
+                    .frames
+                    .last_mut()
+                    .map_or(&mut self.root_body, |f| &mut f.body);
+                target.extend([
+                    Instr::LocalSet { index: tmp_val },
+                    Instr::I32Const { value: 2 },
+                    Instr::I32Shl,
+                    Instr::I32Add,
+                    Instr::LocalGet { index: tmp_val },
+                    Instr::I32Store { offset: 0 },
+                ]);
+                self.stack = next_st;
+            }
+            TypedToken::StoreI64Idx => {
+                let tmp_i64 = self.ensure_store_i64_scratch();
+                let target = self
+                    .frames
+                    .last_mut()
+                    .map_or(&mut self.root_body, |f| &mut f.body);
+                target.extend([
+                    Instr::LocalSet { index: tmp_i64 },
+                    Instr::I32Const { value: 3 },
+                    Instr::I32Shl,
+                    Instr::I32Add,
+                    Instr::LocalGet { index: tmp_i64 },
+                    Instr::I64Store { offset: 0 },
+                ]);
+                self.stack = next_st;
+            }
             TypedToken::Else => {
                 if let Some(top) = next_fr.last_mut() {
                     top.then_body = std::mem::take(&mut top.body);
@@ -965,6 +1207,33 @@ impl TypedStackMaskState {
         }
         self.steps_taken += 1;
         Ok(finished)
+    }
+
+    fn arena_limit_bytes(&self) -> i32 {
+        let pages = self.cfg.memory_pages.unwrap_or(1);
+        (pages.saturating_mul(crate::limits::WASM_PAGE_BYTES)) as i32
+    }
+
+    fn ensure_arena_scratch(&mut self) -> (u32, u32, u32) {
+        if let Some(slots) = self.arena_scratch {
+            return slots;
+        }
+        let base = (self.cfg.total_locals() + self.extra_locals.len()) as u32;
+        self.extra_locals
+            .extend([ValType::I32, ValType::I32, ValType::I32]);
+        let slots = (base, base + 1, base + 2);
+        self.arena_scratch = Some(slots);
+        slots
+    }
+
+    fn ensure_store_i64_scratch(&mut self) -> u32 {
+        if let Some(slot) = self.store_i64_scratch {
+            return slot;
+        }
+        let slot = (self.cfg.total_locals() + self.extra_locals.len()) as u32;
+        self.extra_locals.push(ValType::I64);
+        self.store_i64_scratch = Some(slot);
+        slot
     }
 
     pub fn into_module(self, export_name: &str) -> Result<Module, TokenError> {
@@ -1083,6 +1352,41 @@ fn simulate_min_close(
     cost + 1
 }
 
+fn emit_load_clamped_cursor(tmp_cur: u32, arena_limit: i32) -> Vec<Instr> {
+    let arena_cursor = crate::limits::ARENA_CURSOR_ADDR as i32;
+    let arena_base = crate::limits::ARENA_BASE_ADDR as i32;
+    vec![
+        Instr::I32Const {
+            value: arena_cursor,
+        },
+        Instr::I32Load { offset: 0 },
+        Instr::LocalSet { index: tmp_cur },
+        Instr::LocalGet { index: tmp_cur },
+        Instr::I32Const { value: arena_base },
+        Instr::I32LtU,
+        Instr::IfElse {
+            result: None,
+            then_body: vec![
+                Instr::I32Const { value: arena_base },
+                Instr::LocalSet { index: tmp_cur },
+            ],
+            else_body: vec![
+                Instr::LocalGet { index: tmp_cur },
+                Instr::I32Const { value: arena_limit },
+                Instr::I32GtU,
+                Instr::IfElse {
+                    result: None,
+                    then_body: vec![
+                        Instr::I32Const { value: arena_limit },
+                        Instr::LocalSet { index: tmp_cur },
+                    ],
+                    else_body: Vec::new(),
+                },
+            ],
+        },
+    ]
+}
+
 fn typed_token_to_instr(tok: &TypedToken) -> Result<Instr, TokenError> {
     Ok(match tok {
         TypedToken::BrIf(depth) => Instr::BrIf { depth: *depth },
@@ -1153,7 +1457,14 @@ fn typed_token_to_instr(tok: &TypedToken) -> Result<Instr, TokenError> {
         | TypedToken::LoadI64Idx
         | TypedToken::ZeroLocal(_)
         | TypedToken::AccAddLocal(_)
-        | TypedToken::AccXorLocal(_) => {
+        | TypedToken::AccXorLocal(_)
+        | TypedToken::ArenaAlloc
+        | TypedToken::ArenaMark
+        | TypedToken::ArenaReset
+        | TypedToken::ArenaRemaining
+        | TypedToken::StoreU8Idx
+        | TypedToken::StoreI32Idx
+        | TypedToken::StoreI64Idx => {
             return Err(TokenError::UnsupportedInstr("control-frame-marker"))
         }
     })
@@ -1327,6 +1638,7 @@ mod tests {
                 ],
                 max_tokens: 28,
                 max_control_depth: 3,
+                allow_arena: false,
             },
             TypedValConfig {
                 params: vec![ValType::F32, ValType::F32],
@@ -1340,6 +1652,7 @@ mod tests {
                 }],
                 max_tokens: 24,
                 max_control_depth: 2,
+                allow_arena: false,
             },
         ];
 
@@ -1385,6 +1698,7 @@ mod tests {
             }],
             max_tokens: 12,
             max_control_depth: 1,
+            allow_arena: false,
         };
         let mut st = TypedStackMaskState::new(cfg.clone()).unwrap();
         let names: Vec<String> = st.vocab().iter().map(TypedToken::name).collect();
@@ -1432,6 +1746,7 @@ mod tests {
             helpers: vec![],
             max_tokens: 16,
             max_control_depth: 1,
+            allow_arena: false,
         };
         let st = TypedStackMaskState::new(cfg.clone()).unwrap();
         let names: Vec<String> = st.vocab().iter().map(TypedToken::name).collect();
@@ -1477,6 +1792,7 @@ mod tests {
             helpers: vec![],
             max_tokens: 128,
             max_control_depth: 4,
+            allow_arena: false,
         };
         let mut st = TypedStackMaskState::new(cfg.clone()).unwrap();
         let names: Vec<String> = st.vocab().iter().map(TypedToken::name).collect();
@@ -1579,6 +1895,7 @@ mod tests {
             helpers: vec![],
             max_tokens: 64,
             max_control_depth: 4,
+            allow_arena: false,
         };
         let mut st = TypedStackMaskState::new(cfg.clone()).unwrap();
         let names: Vec<String> = st.vocab().iter().map(TypedToken::name).collect();
@@ -1645,6 +1962,7 @@ mod tests {
             helpers: vec![],
             max_tokens: 48,
             max_control_depth: 3,
+            allow_arena: false,
         };
         let mut st = TypedStackMaskState::new(cfg.clone()).unwrap();
         let names: Vec<String> = st.vocab().iter().map(TypedToken::name).collect();
@@ -1673,5 +1991,92 @@ mod tests {
         let m = st.into_module("run").expect("indexed loads module");
         validate_module(&m).expect("indexed loads validate");
         assert_eq!(decode_typed_tokens(cfg, &seq, "run").unwrap(), m);
+    }
+
+    #[test]
+    fn macro_ir_v3_arena_gating_and_validation() {
+        // 1. allow_arena=false strictly omits the 7 arena/store tokens.
+        let base_cfg = TypedValConfig {
+            params: vec![ValType::I32],
+            result: ValType::I32,
+            locals: vec![ValType::I32],
+            memory_pages: Some(1),
+            allow_arena: false,
+            ..Default::default()
+        };
+        let base_st = TypedStackMaskState::new(base_cfg).unwrap();
+        let base_names: Vec<String> = base_st.vocab().iter().map(TypedToken::name).collect();
+        for forbidden in [
+            "arena_alloc",
+            "arena_mark",
+            "arena_reset",
+            "arena_remaining",
+            "store_u8_idx",
+            "store_i32_idx",
+            "store_i64_idx",
+        ] {
+            assert!(
+                !base_names.contains(&forbidden.to_string()),
+                "token `{forbidden}` must not appear when allow_arena=false"
+            );
+        }
+
+        // 2. allow_arena=true without memory_pages fails closed.
+        let no_mem_cfg = TypedValConfig {
+            memory_pages: None,
+            allow_arena: true,
+            ..Default::default()
+        };
+        assert!(TypedStackMaskState::new(no_mem_cfg).is_err());
+
+        // 3. allow_arena=true with memory_pages=Some(1) validates all 7 new tokens cleanly.
+        let arena_cfg = TypedValConfig {
+            params: vec![ValType::I32],
+            result: ValType::I32,
+            locals: vec![ValType::I32, ValType::I32],
+            memory_pages: Some(1),
+            max_tokens: 64,
+            max_control_depth: 6,
+            allow_arena: true,
+            ..Default::default()
+        };
+        let mut st = TypedStackMaskState::new(arena_cfg.clone()).unwrap();
+        let names: Vec<String> = st.vocab().iter().map(TypedToken::name).collect();
+        let idx = |name: &str| names.iter().position(|n| n == name).unwrap();
+        let seq_names = [
+            "arena_mark",
+            "local_set_1",
+            "arena_remaining",
+            "drop",
+            "local_get_0",
+            "arena_alloc",
+            "local_set_2",
+            "local_get_2",
+            "i32_const_0",
+            "i32_const_10",
+            "store_u8_idx",
+            "local_get_2",
+            "i32_const_1",
+            "i32_const_255",
+            "store_i32_idx",
+            "local_get_2",
+            "i32_const_1",
+            "i64_const_1",
+            "store_i64_idx",
+            "local_get_1",
+            "arena_reset",
+            "local_get_2",
+            "return",
+        ];
+        let mut seq = Vec::new();
+        for tok in seq_names {
+            let tid = idx(tok);
+            assert!(st.valid_mask()[tid], "token `{tok}` unexpectedly masked");
+            st.step(tid).unwrap();
+            seq.push(tid);
+        }
+        let m = st.into_module("run").expect("arena module");
+        validate_module(&m).expect("arena module validates");
+        assert_eq!(decode_typed_tokens(arena_cfg, &seq, "run").unwrap(), m);
     }
 }

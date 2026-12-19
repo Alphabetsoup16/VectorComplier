@@ -21,6 +21,8 @@ class MaskOracle:
         num_params: int = 2,
         num_locals: int = 0,
         allow_memory: bool = False,
+        allow_arena: bool = False,
+        memory_pages: int | None = None,
         max_body_tokens: int = 16,
         max_control_depth: int = 2,
         imports: list[dict[str, Any]] | None = None,
@@ -32,6 +34,8 @@ class MaskOracle:
         self.num_params = num_params
         self.num_locals = num_locals
         self.allow_memory = allow_memory
+        self.allow_arena = allow_arena
+        self.memory_pages = memory_pages
         self.max_body_tokens = max_body_tokens
         self.max_control_depth = max_control_depth
         self.imports = list(imports or [])
@@ -90,6 +94,10 @@ class MaskOracle:
             "prefix_tokens": [int(t) for t in prefix_tokens],
             "decode": decode,
         }
+        if self.allow_arena:
+            req["allow_arena"] = True
+        if self.memory_pages is not None:
+            req["memory_pages"] = self.memory_pages
         self._proc.stdin.write(json.dumps(req, separators=(",", ":")) + "\n")
         self._proc.stdin.flush()
         line = self._proc.stdout.readline()

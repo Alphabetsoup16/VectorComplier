@@ -21,8 +21,9 @@ pub use diagnostics::{
     DiagnosticCode, ExplainEntry, FixPlan, ParseSummary, RepairHint, ValidateReport,
 };
 pub use limits::{
-    MAX_BODY_INSTRS, MAX_CONTROL_DEPTH, MAX_DECLARED_LOCALS, MAX_EXPORT_NAME_LEN, MAX_IMPORTS,
-    MAX_IMPORT_NAME_LEN, MAX_MEMORY_PAGES, MAX_PARAMS,
+    ARENA_ALIGN, ARENA_BASE_ADDR, ARENA_CURSOR_ADDR, MAX_BODY_INSTRS, MAX_CONTROL_DEPTH,
+    MAX_DECLARED_LOCALS, MAX_EXPORT_NAME_LEN, MAX_IMPORTS, MAX_IMPORT_NAME_LEN, MAX_MEMORY_PAGES,
+    MAX_PARAMS, WASM_PAGE_BYTES,
 };
 pub use loops::{
     analyze_bounded_block_loop, analyze_bounded_loop, BoundedLoopInfo, LoopKind, MAX_UNROLL_TRIPS,

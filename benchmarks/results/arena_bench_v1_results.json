@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "milestone": "v21",
+  "suite": "ArenaBench_v1",
+  "suite_path": "benchmarks/arena_bench_v1/suite.json",
+  "tasks": 12,
+  "passed": 12,
+  "valid_wasm": 12,
+  "vocab_size_base": 120,
+  "vocab_size_arena": 127,
+  "arena_cursor_addr": 4092,
+  "arena_base_addr": 4096,
+  "arena_align": 8,
+  "max_memory_pages": 16,
+  "z3_safety_proofs": {
+    "passed": 4,
+    "total": 4,
+    "solver": "z3",
+    "logic": "QF_ABV",
+    "elapsed_s": 0.03,
+    "properties": [
+      "arena_alloc_bounds_and_alignment",
+      "arena_consecutive_allocs_disjoint",
+      "arena_mark_reset_reclaims_exact_ptr",
+      "arena_reset_hostile_mark_clamped"
+    ]
+  },
+  "component_cabi_interop": {
+    "task": "arena_component_cabi_interop",
+    "wit_param": "list<u8>",
+    "verified_live_wasmtime": true
+  },
+  "test_elapsed_s": 0.13,
+  "hf_spend_usd": 0.0
+}

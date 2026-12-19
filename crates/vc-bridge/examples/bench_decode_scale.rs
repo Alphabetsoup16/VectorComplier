@@ -36,6 +36,7 @@ fn main() -> anyhow::Result<()> {
         helpers: Vec::new(),
         max_tokens: cfg.max_seq_len,
         max_control_depth: 2,
+        allow_arena: false,
     };
 
     // Deterministic latent probe vectors + warmup

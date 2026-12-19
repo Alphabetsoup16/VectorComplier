@@ -484,6 +484,13 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                         "items": { "type": ["integer", "null"] }
                     },
                     "memory_hex": { "type": "string", "description": "Optional hex-encoded initial linear memory bytes for bounded memory modules." },
+                    "read_memory_offset": {
+                        "description": "Optional byte offset for linear memory readback (non-negative integer or \"result\" to read from the returned i32 pointer).",
+                        "oneOf": [
+                            { "type": "integer", "minimum": 0 },
+                            { "type": "string", "const": "result" }
+                        ]
+                    },
                     "read_memory_len": { "type": "integer", "minimum": 1, "maximum": 65536, "description": "Optional byte count to capture in `memory_out_hex` when executing memory-enabled modules." },
                     "expect_memory_hex": { "type": "string", "description": "Optional expected prefix of linear memory after execution (fails closed on mismatch)." },
                     "cases": {
@@ -663,8 +670,10 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                         "description": "Result type for `typed_wasm` mode."
                     },
                     "allow_memory": { "type": "boolean", "default": false },
-                    "max_body_tokens": { "type": "integer", "minimum": 4, "maximum": 64, "default": 16 },
-                    "max_control_depth": { "type": "integer", "minimum": 0, "maximum": 4, "default": 2 },
+                    "allow_arena": { "type": "boolean", "default": false, "description": "Enable Macro-IR v3 deterministic bump-arena tokens (`arena_alloc`, `arena_mark`, `arena_reset`, `arena_remaining`, `store_*_idx`); implies linear memory." },
+                    "memory_pages": { "type": "integer", "minimum": 1, "maximum": 16, "description": "Optional linear memory pages (64 KiB each) for `typed_wasm` mode." },
+                    "max_body_tokens": { "type": "integer", "minimum": 4, "maximum": 128, "default": 16 },
+                    "max_control_depth": { "type": "integer", "minimum": 0, "maximum": 6, "default": 2 },
                     "imports": {
                         "type": "array",
                         "description": "Optional host imports for extended vocabulary slots.",

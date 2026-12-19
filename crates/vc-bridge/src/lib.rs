@@ -39,7 +39,7 @@ pub use safetensors::{f16_to_f32, SafeTensors};
 pub use transformer::{SafetensorsLatentDecoder, TransformerConfig};
 pub use typed_decoder::{
     typed_token_id_by_name, TypedLatentDecoder, TypedTransformerConfig, TYPED_BOS_ID, TYPED_PAD_ID,
-    TYPED_VOCAB_NAMES, TYPED_VOCAB_SIZE,
+    TYPED_VOCAB_NAMES, TYPED_VOCAB_SIZE, TYPED_VOCAB_SIZE_V6,
 };
 pub use typed_encoder::{
     encode_typed_pairs, encode_typed_pairs_v2, typed_sig_id, TypedIoCase, TypedScalar,

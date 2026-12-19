@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use vc_ir::tokens::{
     decode_dynamic_tokens, decode_tokens, DynamicStackMaskState, VOCAB_NAMES, VOCAB_SIZE,
 };
-use vc_ir::{FuncSig, ImportDecl, TypedStackMaskState, TypedValConfig, ValType};
+use vc_ir::{FuncSig, ImportDecl, TypedStackMaskState, TypedValConfig, ValType, MAX_MEMORY_PAGES};
 
 use super::common::ir_err;
 use super::{OpError, OpOutcome};
@@ -161,6 +161,19 @@ pub(crate) fn evaluate_mask_request(
         .get("allow_memory")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    let allow_arena = args
+        .get("allow_arena")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let requested_pages = args
+        .get("memory_pages")
+        .and_then(Value::as_u64)
+        .map(|p| (p as u32).clamp(1, MAX_MEMORY_PAGES));
+    let memory_pages = if allow_arena || allow_memory || requested_pages.is_some() {
+        Some(requested_pages.unwrap_or(1))
+    } else {
+        None
+    };
     let max_body = args
         .get("max_body_tokens")
         .and_then(Value::as_u64)
@@ -312,11 +325,12 @@ pub(crate) fn evaluate_mask_request(
                 params,
                 result,
                 locals: parse_mask_locals(args, num_locals)?,
-                memory_pages: allow_memory.then_some(1),
+                memory_pages,
                 imports: imports_val,
                 helpers: helpers_val,
                 max_tokens: max_body,
                 max_control_depth: max_ctrl,
+                allow_arena,
             };
             let mut st = TypedStackMaskState::new(cfg).map_err(|e| {
                 OpError::new(
@@ -469,6 +483,24 @@ pub fn run_mask_server_stdio() -> anyhow::Result<()> {
                         match evaluate_mask_request(&obj) {
                             Ok(res) => {
                                 let names: Vec<String> = if mode == "typed_wasm" {
+                                    let allow_arena_v = obj
+                                        .get("allow_arena")
+                                        .and_then(Value::as_bool)
+                                        .unwrap_or(false);
+                                    let req_pages_v = obj
+                                        .get("memory_pages")
+                                        .and_then(Value::as_u64)
+                                        .map(|p| (p as u32).clamp(1, MAX_MEMORY_PAGES));
+                                    let allow_mem_v = obj
+                                        .get("allow_memory")
+                                        .and_then(Value::as_bool)
+                                        .unwrap_or(false);
+                                    let mem_pages_v =
+                                        if allow_arena_v || allow_mem_v || req_pages_v.is_some() {
+                                            Some(req_pages_v.unwrap_or(1))
+                                        } else {
+                                            None
+                                        };
                                     let cfg = TypedValConfig {
                                         params: vec![
                                             ValType::I32;
@@ -486,11 +518,7 @@ pub fn run_mask_server_stdio() -> anyhow::Result<()> {
                                                 as usize,
                                         )
                                         .unwrap_or_default(),
-                                        memory_pages: obj
-                                            .get("allow_memory")
-                                            .and_then(Value::as_bool)
-                                            .unwrap_or(false)
-                                            .then_some(1),
+                                        memory_pages: mem_pages_v,
                                         imports: imports_val,
                                         helpers: helpers_val,
                                         max_tokens: obj
@@ -503,6 +531,7 @@ pub fn run_mask_server_stdio() -> anyhow::Result<()> {
                                             .and_then(Value::as_u64)
                                             .unwrap_or(2)
                                             as usize,
+                                        allow_arena: allow_arena_v,
                                     };
                                     TypedStackMaskState::new(cfg)
                                         .map(|s| {

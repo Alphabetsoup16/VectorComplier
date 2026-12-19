@@ -1,0 +1,320 @@
+{
+  "schema_version": 1,
+  "name": "ArenaBench_v1",
+  "task_count": 12,
+  "description": "12 Macro-IR v3 deterministic bump-arena dynamic allocation, indexed store, hostile-mark clamping, and Component Model cabi_realloc interop tasks.",
+  "tasks": [
+    {
+      "id": "arena_alloc_pair_disjoint",
+      "family": "allocator_core",
+      "param_types": ["i32", "i32"],
+      "result_type": "i32",
+      "locals": ["i32", "i32"],
+      "memory_pages": 1,
+      "token_names": [
+        "local_get_0", "arena_alloc", "local_set_2",
+        "local_get_1", "arena_alloc", "local_set_3",
+        "local_get_3", "local_get_2", "i32_sub", "return"
+      ],
+      "cases": [
+        { "args": [1, 1], "expect_i32": 8 },
+        { "args": [8, 4], "expect_i32": 8 },
+        { "args": [9, 1], "expect_i32": 16 },
+        { "args": [16, 16], "expect_i32": 16 }
+      ]
+    },
+    {
+      "id": "arena_oom_negative_returns_null",
+      "family": "allocator_safety",
+      "param_types": ["i32"],
+      "result_type": "i32",
+      "locals": [],
+      "memory_pages": 1,
+      "token_names": ["local_get_0", "arena_alloc", "return"],
+      "cases": [
+        { "args": [-1], "expect_i32": 0 },
+        { "args": [61441], "expect_i32": 0 },
+        { "args": [100000], "expect_i32": 0 },
+        { "args": [16], "expect_i32": 4096 }
+      ]
+    },
+    {
+      "id": "arena_mark_reset_reclaim",
+      "family": "allocator_core",
+      "param_types": ["i32"],
+      "result_type": "i32",
+      "locals": ["i32", "i32", "i32"],
+      "memory_pages": 1,
+      "token_names": [
+        "arena_mark", "local_set_1",
+        "local_get_0", "arena_alloc", "local_set_2",
+        "local_get_1", "arena_reset",
+        "local_get_0", "arena_alloc", "local_set_3",
+        "local_get_2", "local_get_3", "i32_eq", "return"
+      ],
+      "cases": [
+        { "args": [1], "expect_i32": 1 },
+        { "args": [16], "expect_i32": 1 },
+        { "args": [100000], "expect_i32": 1 }
+      ]
+    },
+    {
+      "id": "arena_hostile_reset_clamped",
+      "family": "allocator_safety",
+      "param_types": ["i32"],
+      "result_type": "i32",
+      "locals": [],
+      "memory_pages": 1,
+      "token_names": [
+        "i32_const_16", "arena_alloc", "drop",
+        "local_get_0", "arena_reset",
+        "arena_mark", "return"
+      ],
+      "cases": [
+        { "args": [0], "expect_i32": 4096 },
+        { "args": [100], "expect_i32": 4096 },
+        { "args": [4100], "expect_i32": 4100 },
+        { "args": [-1], "expect_i32": 4112 },
+        { "args": [99999], "expect_i32": 4112 }
+      ]
+    },
+    {
+      "id": "arena_clone_u8_slice",
+      "family": "dynamic_slice",
+      "param_types": ["i32", "i32"],
+      "result_type": "i32",
+      "locals": ["i32", "i32"],
+      "memory_pages": 1,
+      "token_names": [
+        "local_get_1", "arena_alloc", "local_set_2",
+        "i32_const_0", "local_get_1", "for_lt_l3",
+        "local_get_2", "local_get_3", "local_get_0", "local_get_3", "load_u8_idx", "store_u8_idx",
+        "for_end",
+        "local_get_2", "return"
+      ],
+      "cases": [
+        {
+          "args": [0, 5],
+          "memory_hex": "0a141e2832",
+          "read_memory_offset": "result",
+          "read_memory_len": 5,
+          "expect_i32": 4096,
+          "expect_memory_hex": "0a141e2832"
+        }
+      ]
+    },
+    {
+      "id": "arena_reverse_u8_slice",
+      "family": "dynamic_slice",
+      "param_types": ["i32", "i32"],
+      "result_type": "i32",
+      "locals": ["i32", "i32"],
+      "memory_pages": 1,
+      "token_names": [
+        "local_get_1", "arena_alloc", "local_set_2",
+        "i32_const_0", "local_get_1", "for_lt_l3",
+        "local_get_2", "local_get_3",
+        "local_get_0", "local_get_1", "local_get_3", "i32_sub", "i32_const_1", "i32_sub", "load_u8_idx",
+        "store_u8_idx",
+        "for_end",
+        "local_get_2", "return"
+      ],
+      "cases": [
+        {
+          "args": [0, 4],
+          "memory_hex": "01020304",
+          "read_memory_offset": "result",
+          "read_memory_len": 4,
+          "expect_i32": 4096,
+          "expect_memory_hex": "04030201"
+        }
+      ]
+    },
+    {
+      "id": "arena_prefix_sum_i32",
+      "family": "dynamic_slice",
+      "param_types": ["i32", "i32"],
+      "result_type": "i32",
+      "locals": ["i32", "i32", "i32"],
+      "memory_pages": 1,
+      "token_names": [
+        "local_get_1", "i32_const_2", "i32_shl", "arena_alloc", "local_set_2",
+        "i32_const_0", "local_set_4",
+        "i32_const_0", "local_get_1", "for_lt_l3",
+        "local_get_4", "local_get_0", "local_get_3", "load_i32_idx", "i32_add", "local_set_4",
+        "local_get_2", "local_get_3", "local_get_4", "store_i32_idx",
+        "for_end",
+        "local_get_2", "return"
+      ],
+      "cases": [
+        {
+          "args": [0, 4],
+          "memory_hex": "01000000020000000300000004000000",
+          "read_memory_offset": "result",
+          "read_memory_len": 16,
+          "expect_i32": 4096,
+          "expect_memory_hex": "0100000003000000060000000a000000"
+        }
+      ]
+    },
+    {
+      "id": "arena_filter_gt_u8",
+      "family": "dynamic_slice",
+      "param_types": ["i32", "i32", "i32"],
+      "result_type": "i32",
+      "locals": ["i32", "i32", "i32"],
+      "memory_pages": 1,
+      "token_names": [
+        "local_get_1", "arena_alloc", "local_set_3",
+        "i32_const_0", "local_set_5",
+        "i32_const_0", "local_get_1", "for_lt_l4",
+        "local_get_0", "local_get_4", "load_u8_idx", "local_get_2", "i32_gt_u",
+        "if_void",
+        "local_get_3", "local_get_5", "local_get_0", "local_get_4", "load_u8_idx", "store_u8_idx",
+        "local_get_5", "i32_const_1", "i32_add", "local_set_5",
+        "end",
+        "for_end",
+        "local_get_3", "return"
+      ],
+      "cases": [
+        {
+          "args": [0, 6, 10],
+          "memory_hex": "050c0a1401ff",
+          "read_memory_offset": "result",
+          "read_memory_len": 3,
+          "expect_i32": 4096,
+          "expect_memory_hex": "0c14ff"
+        }
+      ]
+    },
+    {
+      "id": "arena_rle_encode_u8",
+      "family": "dynamic_codec",
+      "param_types": ["i32", "i32"],
+      "result_type": "i32",
+      "locals": ["i32", "i32", "i32", "i32"],
+      "memory_pages": 1,
+      "token_names": [
+        "local_get_1", "i32_const_1", "i32_shl", "arena_alloc", "local_set_2",
+        "i32_const_0", "local_set_4",
+        "i32_const_1", "local_set_5",
+        "i32_const_0", "local_get_1", "for_lt_l3",
+        "local_get_3", "i32_const_1", "i32_add", "local_get_1", "i32_lt_u",
+        "if_i32",
+        "local_get_0", "local_get_3", "load_u8_idx",
+        "local_get_0", "local_get_3", "i32_const_1", "i32_add", "load_u8_idx",
+        "i32_eq",
+        "else",
+        "i32_const_0",
+        "end",
+        "if_void",
+        "local_get_5", "i32_const_1", "i32_add", "local_set_5",
+        "else",
+        "local_get_2", "local_get_4", "local_get_0", "local_get_3", "load_u8_idx", "store_u8_idx",
+        "local_get_2", "local_get_4", "i32_const_1", "i32_add", "local_get_5", "store_u8_idx",
+        "local_get_4", "i32_const_2", "i32_add", "local_set_4",
+        "i32_const_1", "local_set_5",
+        "end",
+        "for_end",
+        "local_get_2", "return"
+      ],
+      "cases": [
+        {
+          "args": [0, 6],
+          "memory_hex": "050505020707",
+          "read_memory_offset": "result",
+          "read_memory_len": 6,
+          "expect_i32": 4096,
+          "expect_memory_hex": "050302010702"
+        }
+      ]
+    },
+    {
+      "id": "arena_two_pass_scratch_and_reset",
+      "family": "scratch_lifecycle",
+      "param_types": ["i32", "i32"],
+      "result_type": "i32",
+      "locals": ["i32", "i32", "i32", "i32"],
+      "memory_pages": 1,
+      "token_names": [
+        "arena_mark", "local_set_4",
+        "local_get_1", "arena_alloc", "local_set_2",
+        "i32_const_0", "local_get_1", "for_lt_l3",
+        "local_get_2", "local_get_3", "local_get_0", "local_get_3", "load_u8_idx", "i32_const_1", "i32_add", "store_u8_idx",
+        "for_end",
+        "i32_const_0", "local_set_5",
+        "i32_const_0", "local_get_1", "for_lt_l3",
+        "local_get_5", "local_get_2", "local_get_3", "load_u8_idx", "local_get_3", "i32_xor", "i32_add", "local_set_5",
+        "for_end",
+        "local_get_4", "arena_reset",
+        "local_get_5", "return"
+      ],
+      "cases": [
+        {
+          "args": [0, 4],
+          "memory_hex": "01020304",
+          "read_memory_offset": 4092,
+          "read_memory_len": 4,
+          "expect_i32": 16,
+          "expect_memory_hex": "00100000"
+        }
+      ]
+    },
+    {
+      "id": "arena_i64_squares",
+      "family": "dynamic_slice",
+      "param_types": ["i32"],
+      "result_type": "i32",
+      "locals": ["i32", "i32"],
+      "memory_pages": 1,
+      "token_names": [
+        "local_get_0", "i32_const_3", "i32_shl", "arena_alloc", "local_set_1",
+        "i32_const_0", "local_get_0", "for_lt_l2",
+        "local_get_1", "local_get_2",
+        "local_get_2", "i64_extend_i32_s", "local_get_2", "i64_extend_i32_s", "i64_mul",
+        "store_i64_idx",
+        "for_end",
+        "local_get_1", "return"
+      ],
+      "cases": [
+        {
+          "args": [4],
+          "read_memory_offset": "result",
+          "read_memory_len": 32,
+          "expect_i32": 4096,
+          "expect_memory_hex": "0000000000000000010000000000000004000000000000000900000000000000"
+        }
+      ]
+    },
+    {
+      "id": "arena_component_cabi_interop",
+      "family": "component_interop",
+      "param_types": ["i32", "i32"],
+      "result_type": "i32",
+      "locals": ["i32", "i32", "i32", "i32"],
+      "memory_pages": 1,
+      "token_names": [
+        "arena_mark", "local_set_4",
+        "local_get_1", "arena_alloc", "local_set_2",
+        "i32_const_0", "local_get_1", "for_lt_l3",
+        "local_get_2", "local_get_3", "local_get_0", "local_get_3", "load_u8_idx", "i32_const_255", "i32_xor", "store_u8_idx",
+        "for_end",
+        "i32_const_0", "local_set_5",
+        "i32_const_0", "local_get_1", "for_lt_l3",
+        "local_get_5", "local_get_2", "local_get_3", "load_u8_idx", "i32_add", "local_set_5",
+        "for_end",
+        "local_get_4", "arena_reset",
+        "local_get_5", "return"
+      ],
+      "cases": [
+        {
+          "args": [0, 3],
+          "memory_hex": "0a14fa",
+          "expect_i32": 485
+        }
+      ],
+      "component_args_u8": [10, 20, 250],
+      "component_expect_i32": 485
+    }
+  ]
+}

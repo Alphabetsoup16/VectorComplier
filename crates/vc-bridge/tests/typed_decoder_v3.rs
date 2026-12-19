@@ -148,6 +148,7 @@ fn typed_decoder_v3_matches_mlx_parity_and_lowers_compositional_wasm() -> Result
             helpers: item.helpers.iter().map(|h| h.sig.clone()).collect(),
             max_tokens: dec.config().max_seq_len,
             max_control_depth: 2,
+            allow_arena: false,
         };
         let (toks, mut m, _) =
             dec.decode_typed_module_with_parts(&item.z, &part_refs, item.sig_id, cfg, "run")?;

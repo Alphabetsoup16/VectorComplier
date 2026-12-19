@@ -1313,6 +1313,7 @@ mod tests {
             helpers: vec![],
             max_tokens: 24,
             max_control_depth: 2,
+            allow_arena: false,
         };
         let rr = RootLtsRerooter::wasm_structural_prior();
         let search_cfg = RootLtsConfig {

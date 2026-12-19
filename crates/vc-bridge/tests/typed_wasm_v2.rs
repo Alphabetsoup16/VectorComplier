@@ -164,6 +164,7 @@ fn typed_encoder_and_decoder_v2_match_mlx_parity_and_emit_100pct_valid_wasm() ->
             helpers: Vec::new(),
             max_tokens: dec.config().max_seq_len,
             max_control_depth: case.cfg.max_control_depth,
+            allow_arena: false,
         };
         let rust_part_refs: Vec<&[f32]> = encoded.parts.iter().map(Vec::as_slice).collect();
         let (toks, module, _) =
@@ -201,6 +202,7 @@ fn typed_encoder_and_decoder_v2_match_mlx_parity_and_emit_100pct_valid_wasm() ->
                 helpers: vec![],
                 max_tokens: 48,
                 max_control_depth: 3,
+                allow_arena: false,
             },
         ),
         (
@@ -214,6 +216,7 @@ fn typed_encoder_and_decoder_v2_match_mlx_parity_and_emit_100pct_valid_wasm() ->
                 helpers: vec![],
                 max_tokens: 48,
                 max_control_depth: 3,
+                allow_arena: false,
             },
         ),
         (
@@ -227,6 +230,7 @@ fn typed_encoder_and_decoder_v2_match_mlx_parity_and_emit_100pct_valid_wasm() ->
                 helpers: vec![],
                 max_tokens: 48,
                 max_control_depth: 2,
+                allow_arena: false,
             },
         ),
         (
@@ -240,6 +244,7 @@ fn typed_encoder_and_decoder_v2_match_mlx_parity_and_emit_100pct_valid_wasm() ->
                 helpers: vec![],
                 max_tokens: 48,
                 max_control_depth: 2,
+                allow_arena: false,
             },
         ),
     ];

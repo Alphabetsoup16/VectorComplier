@@ -299,6 +299,8 @@ pub enum ManifoldCommand {
         predict_trace_json: Option<String>,
         #[arg(long = "memory-hex")]
         memory_hex: Option<String>,
+        #[arg(long = "read-memory-offset")]
+        read_memory_offset: Option<String>,
         #[arg(long = "cases-json", conflicts_with = "args")]
         cases_json: Option<String>,
     },
@@ -421,6 +423,10 @@ pub enum ManifoldCommand {
         num_locals: usize,
         #[arg(long = "allow-memory")]
         allow_memory: bool,
+        #[arg(long = "allow-arena")]
+        allow_arena: bool,
+        #[arg(long = "memory-pages")]
+        memory_pages: Option<u32>,
         #[arg(long = "max-body-tokens", default_value_t = 16)]
         max_body_tokens: usize,
         #[arg(long = "max-control-depth", default_value_t = 2)]
@@ -972,6 +978,7 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             trace,
             predict_trace_json,
             memory_hex,
+            read_memory_offset,
             cases_json,
         } => {
             if let Some(p) = ir_path {
@@ -1015,6 +1022,18 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             }
             if let Some(mh) = memory_hex {
                 m.insert("memory_hex".into(), Value::String(mh));
+            }
+            if let Some(off_raw) = read_memory_offset {
+                if off_raw == "result" {
+                    m.insert("read_memory_offset".into(), Value::String(off_raw));
+                } else {
+                    let parsed: usize = off_raw.parse().map_err(|e| {
+                        anyhow::anyhow!(
+                            "invalid `--read-memory-offset` `{off_raw}` (expected integer or `result`): {e}"
+                        )
+                    })?;
+                    m.insert("read_memory_offset".into(), json!(parsed));
+                }
             }
             ("manifold_run", Value::Object(m))
         }
@@ -1199,6 +1218,8 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             num_params,
             num_locals,
             allow_memory,
+            allow_arena,
+            memory_pages,
             max_body_tokens,
             max_control_depth,
             helpers_json,
@@ -1209,6 +1230,12 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             m.insert("num_params".into(), json!(num_params));
             m.insert("num_locals".into(), json!(num_locals));
             m.insert("allow_memory".into(), Value::Bool(allow_memory));
+            if allow_arena {
+                m.insert("allow_arena".into(), Value::Bool(true));
+            }
+            if let Some(mp) = memory_pages {
+                m.insert("memory_pages".into(), json!(mp));
+            }
             m.insert("max_body_tokens".into(), json!(max_body_tokens));
             m.insert("max_control_depth".into(), json!(max_control_depth));
             if let Some(hj) = helpers_json {

@@ -389,14 +389,14 @@ fn lower_cabi_realloc_fn() -> Function {
     f.instruction(&WasmInstr::Unreachable);
     f.instruction(&WasmInstr::End);
 
-    // cur_cursor = max(mem[4092], 4096) using unsigned comparison
-    f.instruction(&WasmInstr::I32Const(4092));
+    // cur_cursor = max(mem[ARENA_CURSOR_ADDR], ARENA_BASE_ADDR) using unsigned comparison
+    f.instruction(&WasmInstr::I32Const(vc_ir::ARENA_CURSOR_ADDR as i32));
     f.instruction(&WasmInstr::I32Load(cursor_mem));
     f.instruction(&WasmInstr::LocalTee(6));
-    f.instruction(&WasmInstr::I32Const(4096));
+    f.instruction(&WasmInstr::I32Const(vc_ir::ARENA_BASE_ADDR as i32));
     f.instruction(&WasmInstr::I32LtU);
     f.instruction(&WasmInstr::If(BlockType::Result(WasmValType::I32)));
-    f.instruction(&WasmInstr::I32Const(4096));
+    f.instruction(&WasmInstr::I32Const(vc_ir::ARENA_BASE_ADDR as i32));
     f.instruction(&WasmInstr::Else);
     f.instruction(&WasmInstr::LocalGet(6));
     f.instruction(&WasmInstr::End);
@@ -448,8 +448,8 @@ fn lower_cabi_realloc_fn() -> Function {
     f.instruction(&WasmInstr::End);
     f.instruction(&WasmInstr::End);
 
-    // mem[4092] = end; return ptr
-    f.instruction(&WasmInstr::I32Const(4092));
+    // mem[ARENA_CURSOR_ADDR] = end; return ptr
+    f.instruction(&WasmInstr::I32Const(vc_ir::ARENA_CURSOR_ADDR as i32));
     f.instruction(&WasmInstr::LocalGet(5));
     f.instruction(&WasmInstr::I32Store(cursor_mem));
     f.instruction(&WasmInstr::LocalGet(4));

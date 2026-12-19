@@ -15,7 +15,7 @@ use crate::safetensors::SafeTensors;
 use crate::transformer::{gelu_tanh, FlatKvCache, LayerNorm, Linear};
 use crate::typed_decoder::{
     map_local_by_canon, TYPED_BOS_ID, TYPED_VOCAB_SIZE, TYPED_VOCAB_SIZE_V2, TYPED_VOCAB_SIZE_V3,
-    TYPED_VOCAB_SIZE_V4, TYPED_VOCAB_SIZE_V5,
+    TYPED_VOCAB_SIZE_V4, TYPED_VOCAB_SIZE_V5, TYPED_VOCAB_SIZE_V6,
 };
 
 pub const DIRECT_DECODER_ARCH: &str = "direct_latent_decoder_v1";
@@ -87,6 +87,7 @@ impl DirectDecoderConfig {
                     | TYPED_VOCAB_SIZE_V3
                     | TYPED_VOCAB_SIZE_V4
                     | TYPED_VOCAB_SIZE_V5
+                    | TYPED_VOCAB_SIZE_V6
                     | TYPED_VOCAB_SIZE
             ),
             "unexpected vocab_size {} for direct decoder",
@@ -1357,6 +1358,7 @@ mod tests {
             helpers: vec![],
             max_tokens: max_seq,
             max_control_depth: 1,
+            allow_arena: false,
         };
         let (toks, module, _lp, pred_sig) =
             dec.decode_module(&seq, None, cfg.clone(), "run").unwrap();
@@ -1525,6 +1527,7 @@ mod tests {
             helpers: vec![],
             max_tokens: 128,
             max_control_depth: 4,
+            allow_arena: false,
         };
         let (toks, module, _lp, _sig) = dec.decode_module(&seq, None, cfg.clone(), "run").unwrap();
         assert_ne!(toks, [] as [usize; 0]);

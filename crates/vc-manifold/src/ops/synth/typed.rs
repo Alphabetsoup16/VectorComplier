@@ -296,6 +296,7 @@ impl ManifoldEngine {
             helpers: parsed_helpers.iter().map(|h| h.sig.clone()).collect(),
             max_tokens: typed_dec.config().max_seq_len,
             max_control_depth: 2,
+            allow_arena: false,
         };
 
         let mut total_evals = 0usize;

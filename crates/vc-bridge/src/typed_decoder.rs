@@ -25,7 +25,8 @@ pub const TYPED_VOCAB_SIZE_V2: usize = 85;
 pub const TYPED_VOCAB_SIZE_V3: usize = 93;
 pub const TYPED_VOCAB_SIZE_V4: usize = 97;
 pub const TYPED_VOCAB_SIZE_V5: usize = 105;
-pub const TYPED_VOCAB_SIZE: usize = 120;
+pub const TYPED_VOCAB_SIZE_V6: usize = 120;
+pub const TYPED_VOCAB_SIZE: usize = 127;
 
 /// Canonical fixed typed-Wasm vocabulary aligned 1:1 with `mlx/train_typed_v2.py`.
 pub const TYPED_VOCAB_NAMES: [&str; TYPED_VOCAB_SIZE] = [
@@ -149,6 +150,13 @@ pub const TYPED_VOCAB_NAMES: [&str; TYPED_VOCAB_SIZE] = [
     "acc_add_l2",
     "acc_xor_l1",
     "acc_xor_l2",
+    "arena_alloc",
+    "arena_mark",
+    "arena_reset",
+    "arena_remaining",
+    "store_u8_idx",
+    "store_i32_idx",
+    "store_i64_idx",
 ];
 
 /// Map a typed token canonical name to its ID in `0..TYPED_VOCAB_SIZE`.
@@ -213,9 +221,10 @@ impl TypedTransformerConfig {
                     | TYPED_VOCAB_SIZE_V3
                     | TYPED_VOCAB_SIZE_V4
                     | TYPED_VOCAB_SIZE_V5
+                    | TYPED_VOCAB_SIZE_V6
                     | TYPED_VOCAB_SIZE
             ),
-            "model vocab_size ({}) != expected {TYPED_VOCAB_SIZE_V2}, {TYPED_VOCAB_SIZE_V3}, {TYPED_VOCAB_SIZE_V4}, {TYPED_VOCAB_SIZE_V5}, or {TYPED_VOCAB_SIZE}",
+            "model vocab_size ({}) != expected {TYPED_VOCAB_SIZE_V2}, {TYPED_VOCAB_SIZE_V3}, {TYPED_VOCAB_SIZE_V4}, {TYPED_VOCAB_SIZE_V5}, {TYPED_VOCAB_SIZE_V6}, or {TYPED_VOCAB_SIZE}",
             cfg.vocab_size
         );
         ensure!(
@@ -915,6 +924,7 @@ mod tests {
                 helpers: vec![],
                 max_tokens: 48,
                 max_control_depth: 3,
+                allow_arena: false,
             },
             TypedValConfig {
                 params: vec![ValType::I64, ValType::I64],
@@ -925,6 +935,7 @@ mod tests {
                 helpers: vec![],
                 max_tokens: 48,
                 max_control_depth: 3,
+                allow_arena: false,
             },
             TypedValConfig {
                 params: vec![ValType::F32, ValType::F32],
@@ -935,6 +946,7 @@ mod tests {
                 helpers: vec![],
                 max_tokens: 48,
                 max_control_depth: 3,
+                allow_arena: false,
             },
         ];
         for cfg in cfgs {
@@ -1048,6 +1060,7 @@ mod tests {
                 helpers: vec![],
                 max_tokens: max_seq_len,
                 max_control_depth: 2,
+                allow_arena: false,
             };
             let (_ids, m) = dec.decode_typed_module(&z, sig_id, cfg, "run").unwrap();
             vc_ir::validate_module(&m).expect("decoded typed module validates");
@@ -1069,6 +1082,7 @@ mod tests {
             helpers: vec![],
             max_tokens: 32,
             max_control_depth: 2,
+            allow_arena: false,
         };
         let a = dec
             .decode_typed_module_candidates(&z, 1, cfg.clone(), "run", 16, 42)
@@ -1192,6 +1206,7 @@ mod tests {
             helpers: vec![],
             max_tokens: max_seq_len,
             max_control_depth: 2,
+            allow_arena: false,
         };
         let (toks, m, logp) = dec
             .decode_typed_module_with_parts(&z, &parts, 3, cfg.clone(), "run")
@@ -1233,6 +1248,7 @@ mod tests {
             helpers: vec![],
             max_tokens: 32,
             max_control_depth: 2,
+            allow_arena: false,
         };
 
         let greedy = dec
@@ -1401,6 +1417,7 @@ mod tests {
             }],
             max_tokens: 4,
             max_control_depth: 1,
+            allow_arena: false,
         };
         let z = vec![0.0f32; EMBEDDING_DIM];
         let (toks, m, _) = dec
