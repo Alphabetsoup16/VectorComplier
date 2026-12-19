@@ -1236,6 +1236,149 @@ class RuntimeAndServerTest(unittest.TestCase):
         )
         self.assertIn("hardened frontier", rw_sat)
 
+    def test_v18_rest_em_filter_and_linear_soup_blender(self) -> None:
+        import importlib.util
+
+        repo_root = Path(__file__).resolve().parents[3]
+
+        def _load_mod(name: str, rel: str) -> Any:
+            spec = importlib.util.spec_from_file_location(name, repo_root / rel)
+            assert spec is not None and spec.loader is not None
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+
+        harvest_mod = _load_mod("harvest_v18_rest_em_test", "mlx/harvest_v18_rest_em.py")
+        pool_rows = [
+            {
+                "prompt": "Keep task A",
+                "sig_id": 0,
+                "digest": "dig_keep_a",
+                "cases": [{"args": [], "expect": {"type": "i32", "value": 1}}],
+            },
+            {
+                "prompt": "keep task a",
+                "sig_id": 0,
+                "digest": "dig_dup",
+                "cases": [{"args": [], "expect": {"type": "i32", "value": 1}}],
+            },
+            {
+                "prompt": "Already labeled",
+                "ids": [1, 2],
+                "sig_id": 0,
+                "digest": "dig_labeled",
+                "cases": [{"args": [], "expect": {"type": "i32", "value": 1}}],
+            },
+            {
+                "prompt": "No cases",
+                "sig_id": 0,
+                "digest": "dig_nocase",
+                "cases": [],
+            },
+            {
+                "prompt": "Excluded val prompt",
+                "sig_id": 0,
+                "digest": "dig_val",
+                "cases": [{"args": [], "expect": {"type": "i32", "value": 1}}],
+            },
+            {
+                "prompt": "Eval prompt collision",
+                "sig_id": 0,
+                "digest": "dig_ep",
+                "cases": [{"args": [], "expect": {"type": "i32", "value": 1}}],
+            },
+            {
+                "prompt": "Eval digest collision",
+                "sig_id": 0,
+                "digest": "dig_eval",
+                "cases": [{"args": [], "expect": {"type": "i32", "value": 1}}],
+            },
+            {
+                "prompt": "Raw digest collision",
+                "sig_id": 1,
+                "digest": "dig_raw",
+                "cases": [{"args": [], "expect": {"type": "i32", "value": 1}}],
+            },
+            {
+                "prompt": "Keep task B",
+                "sig_id": 0,
+                "digest": "dig_keep_b",
+                "cases": [{"args": [], "expect": {"type": "i32", "value": 2}}],
+            },
+        ]
+        selected = harvest_mod.filter_rest_em_candidates(
+            pool_rows,
+            forb_prompts={"eval prompt collision"},
+            forb_digests={(0, "dig_eval")},
+            raw_forb_digests={"dig_raw"},
+            exclude_prompts={"excluded val prompt"},
+            max_tasks=10,
+            seed=18,
+        )
+        self.assertEqual(
+            sorted(str(r["prompt"]) for r in selected),
+            ["Keep task A", "Keep task B"],
+        )
+
+        import mlx.core as mx
+
+        soup_mod = _load_mod("soup_native_heads_test", "mlx/soup_native_heads.py")
+        with tempfile.TemporaryDirectory() as tmpd:
+            tmp = Path(tmpd)
+            meta = {
+                "arch": "qwen25_native_wasm_head_v1",
+                "d_model": "8",
+                "layer_split": "2",
+                "num_think_tokens": "8",
+                "prompt_conditioning": "sig_header_v1",
+            }
+            pa = tmp / "a.safetensors"
+            pb = tmp / "b.safetensors"
+            pout = tmp / "soup.safetensors"
+            mx.save_safetensors(
+                str(pa),
+                {
+                    "emb_scale": mx.array([2.0], dtype=mx.float32),
+                    "proj.weight": mx.array([[1.0, 3.0]], dtype=mx.float16),
+                },
+                metadata=meta,
+            )
+            mx.save_safetensors(
+                str(pb),
+                {
+                    "emb_scale": mx.array([6.0], dtype=mx.float32),
+                    "proj.weight": mx.array([[5.0, 7.0]], dtype=mx.float16),
+                },
+                metadata=meta,
+            )
+            info = soup_mod.blend_safetensors_linear(pa, pb, 0.25, pout)
+            self.assertEqual(info["num_keys"], 2)
+            blended, out_meta = mx.load(str(pout), return_metadata=True)
+            self.assertEqual(blended["emb_scale"].dtype, mx.float32)
+            self.assertEqual(blended["proj.weight"].dtype, mx.float16)
+            self.assertAlmostEqual(float(blended["emb_scale"][0].item()), 3.0, places=5)
+            self.assertAlmostEqual(float(blended["proj.weight"][0, 0].item()), 2.0, places=3)
+            self.assertAlmostEqual(float(blended["proj.weight"][0, 1].item()), 4.0, places=3)
+            self.assertEqual(out_meta["soup_alpha"], "0.250000")
+            self.assertEqual(
+                json.loads(out_meta["soup_parents"]), ["a.safetensors", "b.safetensors"]
+            )
+
+            pbad = tmp / "bad.safetensors"
+            mx.save_safetensors(
+                str(pbad),
+                {
+                    "emb_scale": mx.array([1.0], dtype=mx.float32),
+                    "proj.weight": mx.array([[1.0, 1.0]], dtype=mx.float16),
+                },
+                metadata={**meta, "num_think_tokens": "4"},
+            )
+            with self.assertRaises(ValueError):
+                soup_mod.blend_safetensors_linear(pa, pbad, 0.5, tmp / "x.safetensors")
+
+            with self.assertRaises(ValueError):
+                soup_mod.blend_safetensors_linear(pa, pb, 1.5, tmp / "x.safetensors")
+
 
 if __name__ == "__main__":
     unittest.main()
