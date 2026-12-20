@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .auto import MODEL_ALIASES, AutoExecutableModel, ExecutableOutput
+from .auto import MODEL_ALIASES, AutoExecutableModel, ExecutableOutput, VerificationVerdict
 from .client import (
     ManifoldClient,
     ManifoldError,
@@ -148,6 +148,7 @@ __all__ = [
     "SinglePassLatentGate",
     "TapCapture",
     "UpstreamForwarder",
+    "VerificationVerdict",
     "VllmHiddenStateTap",
     "WavefrontDecomposer",
     "apply_macro_motifs",

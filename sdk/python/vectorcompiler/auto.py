@@ -93,6 +93,40 @@ def _find_local_binary(name: str, explicit: str | Path | None = None) -> Path | 
 
 
 @dataclass(frozen=True, slots=True)
+class VerificationVerdict:
+    """Threat-model-aligned verification verdict (`schema_version = 2`).
+
+    Explicitly separates structural WebAssembly validity, bounded I/O test agreement,
+    reflexive self-check sanity (`ir == ir`), and formal Z3 proof against an independent
+    reference or safety contract so a wrong-but-valid program can never earn a
+    task-correctness proof badge by comparison with itself.
+    """
+
+    tier: str
+    structural_valid: bool
+    test_agreement: bool | None
+    self_check_ok: bool | None
+    contract_proven: bool
+    stated_property: str
+    domain: str
+    solver_outcome: str
+    schema_version: int = 2
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "schema_version": self.schema_version,
+            "tier": self.tier,
+            "structural_valid": self.structural_valid,
+            "test_agreement": self.test_agreement,
+            "self_check_ok": self.self_check_ok,
+            "contract_proven": self.contract_proven,
+            "stated_property": self.stated_property,
+            "domain": self.domain,
+            "solver_outcome": self.solver_outcome,
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class ExecutableOutput:
     """Result returned by `AutoExecutableModel.run(...)`."""
 
@@ -105,6 +139,7 @@ class ExecutableOutput:
     code_tokens_emitted: int = 0
     mode: str = "synthesized"
     model_id: str = "manifold-exec-4b"
+    verdict: VerificationVerdict | None = None
 
     def save_wasm(self, path: str | Path) -> Path:
         """Write standalone WebAssembly v1 bytes to `path` after verifying the magic header."""
@@ -234,16 +269,27 @@ class AutoExecutableModel:
         io: str | None = None,
         args: Sequence[int] | None = None,
         ir: Mapping[str, Any] | None = None,
+        reference_ir: Mapping[str, Any] | None = None,
+        safety_contract: Mapping[str, Any] | None = None,
         param_types: Sequence[str] | None = None,
         result_type: str = "i32",
         verify: bool = True,
         effort: str = "balanced",
         budget_ms: int = 8000,
     ) -> ExecutableOutput:
-        """Compile verified WebAssembly (`0` code tokens), optionally Z3-check and execute."""
+        """Compile verified WebAssembly (`0` code tokens), optionally verify, and execute.
+
+        Verdict semantics follow `docs/THREAT_MODEL.md`:
+        - `z3_verified` / `verdict.contract_proven` is `True` ONLY when an independent
+          `reference_ir` or `safety_contract` is supplied and proven by Z3.
+        - Without an independent reference/contract, `verify=True` runs a reflexive
+          `self_check_ok` sanity check (`ir == ir`) that is explicitly kept separate from
+          `contract_proven`.
+        """
         t0 = time.perf_counter()
         mc = self._get_client()
 
+        test_agreement: bool | None = None
         if ir is not None:
             module_ir = dict(ir)
             mode = "compiled_ir"
@@ -268,14 +314,65 @@ class AutoExecutableModel:
                 raise ManifoldError(f"Synthesis failed: {res.get('error') or res}")
             module_ir = dict(res["module"])
             mode = "synthesized"
-
-        z3_ok = False
-        if verify:
-            proof = mc.verify(module_ir, module_ir, solver="z3")
-            z3_ok = bool(proof.get("equivalent"))
+            if io is not None:
+                test_agreement = bool(res.get("ok"))
 
         wasm_bytes = self._compile_ir_to_wasm(module_ir)
+        structural_valid = wasm_bytes.startswith(WASM_MAGIC_V1)
         sha256 = hashlib.sha256(wasm_bytes).hexdigest()
+
+        self_check_ok: bool | None = None
+        contract_proven = False
+        stated_property = "none"
+        domain = "structural_wasm_v1"
+        solver_outcome = "not_run"
+
+        if verify:
+            if reference_ir is not None:
+                proof = mc.verify(dict(reference_ir), module_ir, solver="z3")
+                contract_proven = bool(proof.get("equivalent"))
+                stated_property = "independent_equivalence"
+                domain = f"QF_BV:{result_type}"
+                solver_outcome = (
+                    "proven"
+                    if contract_proven
+                    else ("refuted" if proof.get("counterexample") else "unknown")
+                )
+            elif safety_contract is not None:
+                cert = mc.certify_contracts(module_ir, [dict(safety_contract)])
+                contract_proven = bool(cert.get("all_proven"))
+                kind = str(safety_contract.get("kind") or "custom")
+                stated_property = f"safety_contract:{kind}"
+                domain = f"QF_BV:{result_type}"
+                solver_outcome = "proven" if contract_proven else "refuted"
+            else:
+                proof = mc.verify(module_ir, module_ir, solver="z3")
+                self_check_ok = bool(proof.get("equivalent"))
+                stated_property = "self_equivalence_sanity_only"
+                domain = "bounded_io_cases" if test_agreement is not None else "structural_wasm_v1"
+                solver_outcome = "self_check_only"
+
+        if not structural_valid:
+            tier = "failed"
+        elif contract_proven:
+            tier = "formally_proven_z3"
+        elif reference_ir is not None or safety_contract is not None:
+            tier = "failed"
+        elif test_agreement is True:
+            tier = "verified_cases_bounded"
+        else:
+            tier = "valid_wasm_unverified_zero_shot"
+
+        verdict = VerificationVerdict(
+            tier=tier,
+            structural_valid=structural_valid,
+            test_agreement=test_agreement,
+            self_check_ok=self_check_ok,
+            contract_proven=contract_proven,
+            stated_property=stated_property,
+            domain=domain,
+            solver_outcome=solver_outcome,
+        )
 
         answer: int | float | str | None = None
         if args is not None:
@@ -297,9 +394,10 @@ class AutoExecutableModel:
             ir=module_ir,
             wasm_bytes=wasm_bytes,
             sha256=sha256,
-            z3_verified=z3_ok,
+            z3_verified=contract_proven,
             latency_ms=latency_ms,
             code_tokens_emitted=0,
             mode=mode,
             model_id=self.model_id,
+            verdict=verdict,
         )

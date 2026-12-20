@@ -274,6 +274,13 @@ def cmd_check(args: argparse.Namespace) -> None:
         ),
     )
     _stage("10. scripts/demo.sh", lambda: _run(["bash", "scripts/demo.sh"]))
+    _stage(
+        "11. research_v1 M0 isolation smoke",
+        lambda: _run(
+            ["python3", "benchmarks/research_v1/smoke_isolation.py"],
+            env={"MANIFOLD_BIN": str(ROOT / "target" / "release" / "manifold")},
+        ),
+    )
 
     def _leak_scan() -> None:
         leak_pat = re.compile(r"/(Users|home)/")
@@ -297,7 +304,7 @@ def cmd_check(args: argparse.Namespace) -> None:
                 print(f"  LEAK: {h}")
             raise SystemExit(f"error: found {len(hits)} host-path leak(s)")
 
-    _stage("11. host-path leak scan", _leak_scan)
+    _stage("12. host-path leak scan", _leak_scan)
     print(f"\nALL CHECKS PASSED in {time.perf_counter() - t_total:.2f}s")
 
 

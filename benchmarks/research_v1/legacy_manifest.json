@@ -1,0 +1,27 @@
+{
+  "protocol_version": "research_v1",
+  "note": "Historical v1-v36 benchmark artifacts remain immutable; this index assigns explicit provenance labels.",
+  "artifacts": {
+    "benchmarks/results/flagship_qwen3_14b_v17_sft_results.json": "checker_assisted_legacy",
+    "benchmarks/results/flagship_qwen3_14b_v17_sft_turn2_results.json": "checker_assisted_legacy",
+    "benchmarks/results/flagship_qwen3_14b_v17_sft_bf16_results.json": "checker_assisted_legacy",
+    "benchmarks/results/flagship_qwen3_14b_v17_grpo_results.json": "checker_assisted_legacy",
+    "benchmarks/results/flagship_qwen3_14b_v18_sft_results.json": "checker_assisted_legacy",
+    "benchmarks/results/flagship_qwen3_14b_v26_reinforce_k_results.json": "checker_assisted_legacy",
+    "benchmarks/results/flagship_qwen3_14b_v31_unified_rloo_results.json": "checker_assisted_legacy",
+    "benchmarks/results/flagship_llama31_8b_v19_sft_results.json": "checker_assisted_legacy",
+    "benchmarks/results/flagship_qwen3_4b_exec_bf16_results.json": "checker_assisted_legacy",
+    "benchmarks/results/flagship_qwen3_4b_exec_rloo_bf16_results.json": "checker_assisted_legacy",
+    "benchmarks/results/controlled_text_baselines_v7_results.json": "controlled_15b_baseline",
+    "benchmarks/results/interleaved_bench_v1_results.json": "component_diagnostic",
+    "benchmarks/results/interleaved_readout_v29_results.json": "component_diagnostic",
+    "benchmarks/results/interleaved_readout_v33_results.json": "component_diagnostic",
+    "benchmarks/results/interleaved_readout_qwen3_4b_v36_results.json": "component_diagnostic",
+    "benchmarks/results/wavefront_decompose_v35_results.json": "component_diagnostic",
+    "benchmarks/results/autonomous_planner_v36_results.json": "component_diagnostic",
+    "benchmarks/results/speculative_drafter_v34_results.json": "component_diagnostic",
+    "benchmarks/results/speculative_drafter_v36_results.json": "component_diagnostic",
+    "benchmarks/results/engine_tap_bench_v1_results.json": "component_diagnostic",
+    "benchmarks/results/simd_gpu_bench_v1_results.json": "component_diagnostic"
+  }
+}

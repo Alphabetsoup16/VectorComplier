@@ -1,0 +1,64 @@
+{
+  "protocol_version": "research_v1",
+  "issue_ref": "https://github.com/Alphabetsoup16/VectorComplier/issues/9",
+  "baseline_commit": "029dd0a04ae78e43232206aa373a2ffae48b2d64",
+  "tracks": {
+    "prompt_only": {
+      "allowlisted_fields": ["request_id", "prompt", "track"],
+      "public_repair_allowed": false
+    },
+    "signature_supplied": {
+      "allowlisted_fields": ["request_id", "prompt", "track", "signature"],
+      "public_repair_allowed": false
+    },
+    "public_feedback": {
+      "allowlisted_fields": ["request_id", "prompt", "track", "signature", "public_examples"],
+      "public_repair_allowed": true
+    }
+  },
+  "forbidden_generator_fields": [
+    "expected_answer",
+    "expected_output",
+    "hidden_cases",
+    "hidden_tests",
+    "reference_ir",
+    "reference_wasm",
+    "gold_ir",
+    "gold_args",
+    "gold_route",
+    "gold_answer",
+    "answer",
+    "solution",
+    "target",
+    "targets"
+  ],
+  "terminal_outcomes": [
+    "solved",
+    "wrong_answer",
+    "invalid_ir",
+    "trap",
+    "timeout",
+    "missing_asset",
+    "route_missed",
+    "bypass_ok",
+    "bypass_false_trigger",
+    "upstream_fallback",
+    "malformed_output",
+    "error"
+  ],
+  "confirmatory_seeds": [11, 29, 47],
+  "search_budgets": [1, 8, 16],
+  "request_timeout_s": 30.0,
+  "wasm_fuel_limit": 200000,
+  "bootstrap_resamples": 2000,
+  "claim_thresholds": {
+    "min_accuracy_delta_ci95_lower_pp": -2.0,
+    "min_median_latency_ratio_ci95_lower": 1.5,
+    "allow_p95_regression": false
+  },
+  "exclusion_rules": [
+    "Quarantine ambiguous or non-deterministic tasks prior to any model evaluation.",
+    "Never exclude failed, timed-out, trapped, or abstained requests from accuracy or cost denominators.",
+    "Report all exclusions with explicit IDs and reasons before scoring."
+  ]
+}

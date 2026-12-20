@@ -13,6 +13,7 @@ from vectorcompiler import (
     AutonomousWavefrontPlanner,
     ExecutableOutput,
     ManifoldClient,
+    VerificationVerdict,
 )
 from vectorcompiler.cli import main as cli_main
 
@@ -34,7 +35,69 @@ class AutoAndPlannerTest(unittest.TestCase):
             )
             self.assertIsInstance(out, ExecutableOutput)
             self.assertEqual(out.answer, 76416)
-            self.assertTrue(out.z3_verified)
+            # Without an independent reference_ir/safety_contract, self-check never claims proof.
+            self.assertIsInstance(out.verdict, VerificationVerdict)
+            assert out.verdict is not None
+            self.assertTrue(out.verdict.structural_valid)
+            self.assertTrue(out.verdict.test_agreement)
+            self.assertTrue(out.verdict.self_check_ok)
+            self.assertFalse(out.verdict.contract_proven)
+            self.assertFalse(out.z3_verified)
+            self.assertEqual(out.verdict.tier, "verified_cases_bounded")
+            self.assertEqual(out.verdict.solver_outcome, "self_check_only")
+
+            # Supplying an independent reference_ir earns `formally_proven_z3`.
+            ref_ir = {
+                "program_ir_version": 2,
+                "export_name": "run",
+                "func": {
+                    "sig": {"params": ["i32", "i32", "i32"], "results": ["i32"]},
+                    "locals": [],
+                    "body": [
+                        {"op": "local_get", "index": 0},
+                        {"op": "local_get", "index": 1},
+                        {"op": "i32_mul"},
+                        {"op": "local_get", "index": 2},
+                        {"op": "i32_add"},
+                        {"op": "return"},
+                    ],
+                },
+            }
+            proven = model.run(ir=out.ir, reference_ir=ref_ir, args=[317, 241, 19], verify=True)
+            assert proven.verdict is not None
+            self.assertTrue(proven.verdict.contract_proven)
+            self.assertTrue(proven.z3_verified)
+            self.assertEqual(proven.verdict.tier, "formally_proven_z3")
+            self.assertEqual(proven.verdict.solver_outcome, "proven")
+
+            # A wrong-but-valid IR must NEVER earn contract_proven/z3_verified.
+            wrong_ir = {
+                "program_ir_version": 2,
+                "export_name": "run",
+                "func": {
+                    "sig": {"params": ["i32", "i32", "i32"], "results": ["i32"]},
+                    "locals": [],
+                    "body": [
+                        {"op": "local_get", "index": 0},
+                        {"op": "local_get", "index": 1},
+                        {"op": "i32_add"},
+                        {"op": "local_get", "index": 2},
+                        {"op": "i32_add"},
+                        {"op": "return"},
+                    ],
+                },
+            }
+            wrong_self = model.run(ir=wrong_ir, args=[317, 241, 19], verify=True)
+            assert wrong_self.verdict is not None
+            self.assertFalse(wrong_self.verdict.contract_proven)
+            self.assertFalse(wrong_self.z3_verified)
+            self.assertEqual(wrong_self.verdict.tier, "valid_wasm_unverified_zero_shot")
+            wrong_ref = model.run(ir=wrong_ir, reference_ir=ref_ir, verify=True)
+            assert wrong_ref.verdict is not None
+            self.assertFalse(wrong_ref.verdict.contract_proven)
+            self.assertFalse(wrong_ref.z3_verified)
+            self.assertEqual(wrong_ref.verdict.tier, "failed")
+
             self.assertEqual(out.code_tokens_emitted, 0)
             self.assertTrue(out.wasm_bytes.startswith(b"\x00asm\x01\x00\x00\x00"))
             self.assertEqual(
