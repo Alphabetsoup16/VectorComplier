@@ -94,7 +94,8 @@ Does attaching the `5.04 MB` full-vocabulary adapter + `0.09 ms` router actually
 
 | Test | Unmodified `Qwen3-14B` | With VectorCompiler | Report |
 |---|---:|---:|---|
-| **Multi-type live computation** *(ints, bools, hex, arrays, JSON)* | `3 / 20` | **`20 / 20`** *(`0.72 ms` median)* | [`interleaved_readout_v33`](benchmarks/results/interleaved_readout_v33_results.json) |
+| **Exact Math & JSON (`Qwen3-4B`, `2.5 MB`)** | `0 / 20` unmodified `Qwen3-4B` | **`20 / 20`** *(`1.24 ms`, `0` code tokens, `6/6` `0.0`-diff chat bypass)* | [`readout_4b`](benchmarks/results/interleaved_readout_qwen3_4b_v36_results.json) |
+| **Multi-type live computation (`14B`, `5.0 MB`)** *(ints, bools, hex, arrays, JSON)* | `3 / 20` | **`20 / 20`** *(`0.72 ms` median)* | [`interleaved_readout_v33`](benchmarks/results/interleaved_readout_v33_results.json) |
 | **Natural prose answers** *(e.g. `"The checksum is 0x7eba."`)* | — | **`4 / 4`** *(`0` code tokens)* | [`interleaved_readout_v33`](benchmarks/results/interleaved_readout_v33_results.json) |
 | **Multi-step computation** *(two Wasm calls in one answer)* | — | **`4 / 4`** *(`0` code tokens)* | [`interleaved_readout_v33`](benchmarks/results/interleaved_readout_v33_results.json) |
 | **Swapped-value sanity check** *(same prompt, different output)* | — | **`10 / 10`** *(exact switch)* | [`interleaved_readout_v33`](benchmarks/results/interleaved_readout_v33_results.json) |
@@ -106,7 +107,8 @@ How well does a tiny plug-in head compile natural-language requests directly int
 
 | Base Model *(Frozen)* | Add-On Size | Single-Pass *(256 core)* | With Search & Retry *(256 core)* | Unseen Harder Tasks *(40 OOD)* | Total *(296)* | Report |
 |---|---:|---:|---:|---:|---:|---|
-| **`Qwen3-4B`** *(laptop, `bf16`)* | **`30.7 MB`** | **`135 / 256`** | `157 / 256` | `22 / 40` | **`179 / 296`** | [`qwen3_4b_bf16`](benchmarks/results/flagship_qwen3_4b_exec_bf16_results.json) |
+| **`Qwen3-4B`** *(RLOO, `bf16`)* | **`30.7 MB`** | **`136 / 256`** | `157 / 256` | **`23 / 40`** | **`180 / 296`** | [`qwen3_4b_rloo`](benchmarks/results/flagship_qwen3_4b_exec_rloo_bf16_results.json) |
+| **`Qwen3-4B`** *(SFT, `bf16`)* | **`30.7 MB`** | `135 / 256` | `157 / 256` | `22 / 40` | `179 / 296` | [`qwen3_4b_bf16`](benchmarks/results/flagship_qwen3_4b_exec_bf16_results.json) |
 | **`Llama-3.1-8B`** *(`bf16`)* | `50.05 MB` | `127 / 256` | `154 / 256` | `22 / 40` | **`176 / 296`** | [`llama31_8b_bf16`](benchmarks/results/flagship_llama31_8b_v19_sft_results.json) |
 | **`Qwen3-14B`** *(`bf16`)* | `114.44 MB` | `130 / 256` | `161 / 256` | `23 / 40` | **`184 / 296`** | [`qwen3_14b_bf16`](benchmarks/results/flagship_qwen3_14b_v17_sft_bf16_results.json) |
 | **`Qwen3-14B`** *(4-bit MLX)* | `114.44 MB` | `140 / 256`* | **`163 / 256`** | **`25 / 40`** | **`188 / 296`** | [`v31_rloo`](benchmarks/results/flagship_qwen3_14b_v31_unified_rloo_results.json) · [`v18_sft`](benchmarks/results/flagship_qwen3_14b_v18_sft_results.json) |
@@ -117,6 +119,8 @@ How well does a tiny plug-in head compile natural-language requests directly int
 
 | Capability | Verified Result | What It Proves | Report |
 |---|---:|---|---|
+| **Autonomous multi-function planner** | **`10 / 10`** *(0.27 s)* | Multi-phase requests compiled to acyclic WebAssembly modules and executed in Wasmtime (`0` code tokens) | [`autonomous_planner`](benchmarks/results/autonomous_planner_v36_results.json) |
+| **32K KL speculative drafter (`Qwen3-14B`)** | **`56.6%` accept** *(+7.4 pp)* | `40/40` exact greedy parity (`50.5 ms` median, promoted over `49.2%` baseline) | [`drafter_v36`](benchmarks/results/speculative_drafter_v36_results.json) |
 | **Real `no_std` Rust crates** | **`29 / 29`** *(100%)* | `sha2`, `libm`, `adler2`, `crc32fast`, `base64`, `hex`, `byteorder`, `fnv`, `subtle` — Z3-proven with signed receipts | [`oss_crates_v2`](benchmarks/results/oss_crates_v2_results.json) |
 | **WASI apps & safety certificates** | **`8 / 8` apps · `10 / 10` certs** | Tiny `.component.wasm` binaries (`390–601 B`) with Rust/Python/TS/Go bindings; `13` Z3 proofs, `3/3` tamper rejections | [`wasi_apps`](benchmarks/results/wasi_apps_bench_v1_results.json) · [`cert_bench`](benchmarks/results/cert_bench_v1_results.json) |
 | **Memory & multi-function modules** | **`12 / 12` · `12 / 12` · `6 / 6`** | Proven bump-arena memory, composed modules up to `173` instructions, and `6/6` complex multi-loop programs | [`arena`](benchmarks/results/arena_bench_v1_results.json) · [`module`](benchmarks/results/module_bench_v1_results.json) · [`wavefront`](benchmarks/results/wavefront_decompose_v35_results.json) |
@@ -157,10 +161,13 @@ VectorCompiler cleanly separates **neural hypothesis generation** (Apple Silicon
 
 ## Quickstart
 
-### 1. Install or Build from Source
+### 1. Install in One Command (`pip install vectorcompiler`)
 
 ```bash
-# Install SHA-256-verified release binaries (macOS arm64 / Linux x86_64)
+# Zero-dependency Python SDK (includes AutoExecutableModel, ManifoldClient & CLI)
+pip install vectorcompiler
+
+# Or install SHA-256-verified Rust release binaries (macOS arm64 / Linux x86_64)
 curl -fsSL https://raw.githubusercontent.com/Alphabetsoup16/VectorComplier/main/scripts/install.sh | sh
 
 # Or build from source (Rust 1.97+) and pre-fetch SHA-256-verified checkpoints
@@ -171,13 +178,24 @@ python3 scripts/dev.py fetch-models
 bash scripts/demo.sh
 ```
 
-### 2. Inspect Heads, Benchmark Card & Synthesize via CLI
+```python
+from vectorcompiler import AutoExecutableModel
+
+with AutoExecutableModel.from_pretrained("manifold-exec-4b") as model:
+    out = model.run("Compute i32 a * b + c", io="2,3,5->11; 7,4,1->29; 0,9,4->4", args=[317, 241, 19])
+    print(out.answer)          # 76416
+    out.save_wasm("kernel.wasm")
+    print(out.wasmtime_command(317, 241, 19))
+```
+
+### 2. Inspect Heads, Benchmark Suite & Synthesize via CLI
 
 ```bash
-# Inspect drop-in Executable Head manifests & regenerate the verified benchmark card
-PYTHONPATH=sdk/python python3 -m vectorcompiler.cli doctor
-PYTHONPATH=sdk/python python3 -m vectorcompiler.cli inspect-head models/executable_head_qwen3_14b_v30.json
-PYTHONPATH=sdk/python python3 -m vectorcompiler.cli benchmark-card
+# Inspect drop-in Executable Head manifests & score any evaluation JSON
+vectorcompiler doctor
+vectorcompiler inspect-head models/executable_head_qwen3_14b_v30.json
+vectorcompiler eval-suite benchmarks/results/flagship_qwen3_4b_exec_rloo_bf16_results.json
+vectorcompiler benchmark-card
 
 # Synthesize, Z3-prove, and lazily decompile from I/O examples
 manifold synth --io "0->13; 1->20; -2->-1; 10->83" --effort balanced --decompile rust
@@ -253,7 +271,7 @@ One schema source of truth powers **7 strictly validated tools**: `manifold_synt
 
 ## Contributing, Citation & License
 
-- **Roadmap:** See [`docs/ROADMAP.md`](docs/ROADMAP.md#upcoming-public-release-milestones) for upcoming public release milestones (PyPI package, Hugging Face model collection, benchmark suite, interactive Space, and technical paper).
+- **Roadmap:** See [`docs/ROADMAP.md`](docs/ROADMAP.md#upcoming-public-release-milestones) for release milestones (PyPI package `vectorcompiler==6.1.0`, Hugging Face model & dataset cards, interactive Gradio demo in [`spaces/demo/`](spaces/demo/), and technical paper).
 - **Contributing:** PRs and issues welcome — please use the templates in [`.github/`](.github/) and verify `python3 scripts/dev.py check` passes (all 11 gates). See [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md).
 - **Citation:** Use GitHub's **"Cite this repository"** button or [`CITATION.cff`](CITATION.cff).
 - **License:** [Apache License, Version 2.0](LICENSE) ([`NOTICE`](NOTICE)).

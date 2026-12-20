@@ -2,6 +2,18 @@
 
 All notable changes to VectorCompiler (`manifold` + `vectorc` + `vectorcompiler` Python SDK) are documented in this file.
 
+## [6.1.0] - 2026-12-20
+
+### Added & Promoted
+- **3-Line `AutoExecutableModel` API & `eval-suite` CLI:** Added zero-dependency `AutoExecutableModel.from_pretrained(...)`, `ExecutableOutput` (`.save_wasm()`, `.wasmtime_command()`, `.decompile()`), and `MODEL_ALIASES` in `sdk/python/vectorcompiler/auto.py`, plus `vectorcompiler eval-suite` in `cli.py` (`sdk/python/tests/test_auto_and_planner.py`).
+- **`Manifold-Exec-4B` RLOO (`Qwen/Qwen3-4B`, `30.7 MB`, HF `rtx-pro-6000`):** KL-anchored `REINFORCE-K` (`best_step=40`, `rl_val_pass 0.0600 -> 0.0867`, `sft_val_tok=0.9533`). Matched `bf16` 296-task eval (`flagship_qwen3_4b_exec_rloo_bf16_results.json`, `296/296` valid, `0` code tokens): **`136/256` Greedy** (new `bf16` greedy high across all models), `155/256` `FLEx-Bo8`, `157/256` Turn-2, **`19/23/23` `Ext_40`** → **`180/296` total** (`+1` vs. SFT `179/296`). Promoted as default `manifold-exec-4b`.
+- **Compact `Qwen3-4B` Full-Vocab Readout Projector (`2.52 MiB` F32, HF `rtx-pro-6000`):** `660,608` params (`interleaved_readout_qwen3_4b_v36_results.json`, `ep=5`, `mean_ce=0.0006`): **`G1=20/20`** (unmodified `Qwen3-4B`: `0/20`, `1.244 ms` Wasmtime), `G2=9/10`, **`G3=6/6` (`0.0` diff)**, **`G4=4/4`**, **`G5=4/4`**.
+- **Promoted `32K` KL-Distilled Speculative Drafter (`v36`, `39.3 MB`, HF + Local MLX):** Added `mlx/distill_drafter_cloud_torch.py` distilling all `32,664` rows from `qwen3_14b_v17_sft.safetensors` (`val_tok=0.9650 -> 0.9663`, `teacher_agree=0.9717 -> 0.9745`, `val_sig=1.0000`). Local Apple Silicon MLX `PLB_40` parity check (`speculative_drafter_v36_results.json`): **`accept=0.4918 -> 0.5659` (`+7.41 pp`)**, **`median_ms=52.43 -> 50.54` (`-1.89 ms`)**, **`40/40` exact parity (`promoted=True`)**.
+- **`AutonomousWavefrontPlanner` (`sdk/python/vectorcompiler/decomposer.py`):** Synthesizes multi-phase requests into acyclic multi-function `ModuleOutline` WebAssembly modules (`benchmarks/results/autonomous_planner_v36_results.json`: **`10/10` pattern accuracy & Wasmtime pass in `0.27s`**, `0` code tokens).
+- **3-Column Interactive Gradio Space (`spaces/demo/`):** Side-by-side comparison with stock `wasmtime`-verified embedded `.wasm` hex artifacts (`mul_add 46 B -> 76416`, `xor 42 B -> 61455`, `mul 42 B -> 3973`).
+- **Experimental `Gemma-4-12B` (`gemma4_unified`) Support:** Added `AutoModelForImageTextToText` fallback, `isinstance(proj, nn.Linear)` LoRA check (`v_proj=None`), per-layer-type RoPE, `shared_kv_states`, `--use-unit-norm`, and exact native forward eval path to `mlx/{train,eval}_cloud_torch.py` (bit-exact `max_diff=0.0000` verified on real weights; documented as experimental research after 4-epoch SFT reached `val_tok=0.6587`).
+- **Hugging Face Model & Dataset Cards:** Uploaded Apache-2.0 cards to `swolf616/vectorcompiler-v13` and `swolf616/vectorcompiler-data-v13`.
+
 ## [6.0.0 - Pre-Launch Polish] - 2026-12-20
 
 ### Added & Verified

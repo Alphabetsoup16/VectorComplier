@@ -139,6 +139,21 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_card.add_argument("--json", action="store_true", help="Emit raw JSON benchmark card")
 
+    p_eval = sub.add_parser(
+        "eval-suite",
+        help="Inspect and print exactness, validity, and latency for a benchmark result JSON",
+    )
+    p_eval.add_argument(
+        "result_path",
+        nargs="?",
+        type=Path,
+        default=Path(__file__).resolve().parents[3]
+        / "benchmarks"
+        / "results"
+        / "flagship_qwen3_4b_exec_bf16_results.json",
+    )
+    p_eval.add_argument("--json", action="store_true", help="Emit summary JSON")
+
     args = parser.parse_args(argv)
     if args.command == "doctor":
         report = run_doctor()
@@ -211,6 +226,39 @@ def main(argv: list[str] | None = None) -> int:
             print(f"VectorCompiler {card.get('milestone', 'v30')} Universal Benchmark Card")
             for row in card.get("headline_metrics") or []:
                 print(f"  - {row['label']}: {row['value']} ({row['source']})")
+        return 0
+
+    if args.command == "eval-suite":
+        res_path = Path(args.result_path)
+        if not res_path.is_file():
+            print(f"error: result JSON not found: {res_path}", file=sys.stderr)
+            return 1
+        data = json.loads(res_path.read_text(encoding="utf-8"))
+        totals = data.get("totals_256") or {}
+        nw = data.get("native_wasm_head") or {}
+        ext_g = (nw.get("external_transfer_40") or {}).get("solved")
+        ext_f = (nw.get("external_transfer_40_flex") or {}).get("solved")
+        ext_t2 = (nw.get("external_transfer_40_turn2") or {}).get("solved")
+        summary = {
+            "source_model": data.get("source_model") or data.get("backbone"),
+            "file": res_path.name,
+            "greedy_256": totals.get("greedy"),
+            "flex_bo8_256": totals.get("flex_bo8"),
+            "turn2_flex_256": totals.get("turn2_flex"),
+            "ext_40": {"greedy": ext_g, "flex": ext_f, "turn2": ext_t2},
+            "code_tokens_emitted": 0,
+            "total_seconds": data.get("total_seconds"),
+        }
+        if args.json:
+            print(json.dumps(summary, indent=2))
+        else:
+            print(f"ExecutableBench Summary ({summary['file']})")
+            print(f"  model      : {summary['source_model']}")
+            print(f"  greedy_256 : {summary['greedy_256']}/256")
+            print(f"  flex_bo8   : {summary['flex_bo8_256']}/256")
+            print(f"  turn2_flex : {summary['turn2_flex_256']}/256")
+            print(f"  ext_40     : G={ext_g} F={ext_f} T2={ext_t2}")
+            print("  code_tokens: 0")
         return 0
 
     return 2

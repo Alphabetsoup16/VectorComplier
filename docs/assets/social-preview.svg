@@ -103,7 +103,7 @@
     <text x="0" y="114" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="78" font-weight="800" fill="url(#sp-title)" letter-spacing="-2.0">VectorCompiler</text>
     <text x="0" y="166" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="30" font-weight="600" fill="#E2E8F0">Give any LLM a native, verified CPU.</text>
     <text x="0" y="206" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="20" fill="#94A3B8">Compile activations directly to safe WebAssembly &#8212; 0 code tokens, &lt;1 ms.</text>
-    <text x="0" y="244" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="16" font-weight="600" fill="#6EE7B7">Qwen3-4B (30 MB) &#183; Qwen3-14B &#183; Llama-3.1-8B &#183; MLX &#183; Rust/Z3</text>
+    <text x="0" y="244" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="16" font-weight="600" fill="#6EE7B7">pip install vectorcompiler &#183; Qwen3-4B (180/296) &#183; 14B &#183; Llama-3.1</text>
   </g>
 
   <!-- Bottom 4 High-Contrast Metric Pills -->

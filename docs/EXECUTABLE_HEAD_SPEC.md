@@ -4,7 +4,8 @@ A standardized, lightweight (**`0.30%–0.38%`** of backbone parameters: `30.7 M
 
 Schema: [`schemas/executable_head_spec_v1.schema.json`](../schemas/executable_head_spec_v1.schema.json)
 Reference manifests & checkpoints:
-- `Qwen/Qwen3-4B` (`layer_split=28/36`, `d=2560`, `15.34M` params / `30.7 MB` head checkpoint)
+- `Qwen/Qwen3-4B` (`layer_split=28/36`, `d=2560`, `15.34M` params / `30.7 MB` head, `2.52 MiB` full-vocab projector)
+- `google/gemma-4-12B-it` *(experimental)* (`layer_split=40/48`, `d=3840`, `22.86M` params / `45.7 MB` head — bit-exact `gemma4_unified` forward support verified; deeper adapter research ongoing for global `k_eq_v` MQA-1 layers)
 - [`models/executable_head_llama31_8b_v30.json`](../models/executable_head_llama31_8b_v30.json) (`NousResearch/Meta-Llama-3.1-8B-Instruct`, `layer_split=24/32`, `d=4096`)
 - [`models/executable_head_qwen3_14b_v30.json`](../models/executable_head_qwen3_14b_v30.json) (`Qwen/Qwen3-14B`, `layer_split=32/40`, `d=5120`)
 
@@ -27,8 +28,8 @@ flowchart LR
 |---|---|---|---|---:|
 | **1. Decision Gate** | `vc_single_pass_gate_v1` | Yes | Attention-pool + MLP binary (`noul`) execute gate + 3-class mode classifier (`chat_prose`, `tool_or_repo`, `latent_compute`) on `H_split` | `2.64M` params (`10.06 MB` F32) |
 | **2. Native Wasm Head** | `qwen25_native_wasm_head_v1` | Yes | Upper-layer rank-32 all-7-proj LoRA + `wasm_emb` / `sig_emb` / `think_emb` / `wasm_head` over canonical `120`-tok (or arena-gated `127`-tok) Macro-IR | `27.00M` params (`51.51 MB` F16/F32) |
-| **3. Speculative Drafter** | `direct_latent_decoder_v1` | Optional | Cross-attention Rust drafter (`8L, d=384`) enabling `40/40` exact-parity speculative latent decoding (`48 ms` PLB) | `19.52M` params (`37.45 MB` F16/F32) |
-| **4. Result Projector** | `vc_vocab_result_projector_v1` / `vc_aligned_result_projector_v2` | Optional | **Full-vocab prototype adapter (`1.32M` / `5.04 MB` F32)** — `20/20` multi-type (`int`/`bool`/`hex`/`array`/`JSON`), `4/4` prose, `4/4` dual-step, `10/10` counterfactual, `6/6` `0.0`-diff bypass — or factored `16`-symbol scalar projector (`4.04M` / `15.42 MB` F32, `20/20` scalar) | `5.04 MB` (vocab) / `15.42 MB` (scalar) |
+| **3. Speculative Drafter** | `direct_latent_decoder_v1` | Optional | Cross-attention Rust drafter (`8L, d=384`, `32K` KL-distilled) enabling `40/40` exact-parity speculative latent decoding (`56.6%` accept, `50.5 ms` PLB) | `19.52M` params (`39.3 MB` F16/F32) |
+| **4. Result Projector** | `vc_vocab_result_projector_v1` / `vc_aligned_result_projector_v2` | Optional | **Full-vocab prototype adapter (`2.52 MiB` on `Qwen3-4B` / `5.04 MB` on `Qwen3-14B` F32)** — `20/20` multi-type (`int`/`bool`/`hex`/`array`/`JSON`), `4/4` prose, `4/4` dual-step, `9–10/10` counterfactual, `6/6` `0.0`-diff bypass — or factored `16`-symbol scalar projector (`15.42 MB` F32) | `2.52–5.04 MB` (vocab) / `15.42 MB` (scalar) |
 
 ---
 

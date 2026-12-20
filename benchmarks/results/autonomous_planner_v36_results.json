@@ -1,0 +1,199 @@
+{
+  "schema_version": 1,
+  "suite": "AutonomousPlanner_v36",
+  "tasks": 10,
+  "pattern_accuracy": "10/10",
+  "verified_passed": "10/10",
+  "code_tokens_emitted_total": 0,
+  "total_seconds": 0.27,
+  "details": [
+    {
+      "id": "auto_nested_tri_sum_1",
+      "expected_pattern": "nested_triangular_sum",
+      "detected_pattern": "nested_triangular_sum",
+      "pattern_ok": true,
+      "wavefront_levels": [
+        [
+          "pair_term"
+        ],
+        [
+          "row_sum"
+        ],
+        [
+          "run"
+        ]
+      ],
+      "cases_count": 4,
+      "ok": true,
+      "ms": 210.69
+    },
+    {
+      "id": "auto_nested_tri_sum_2",
+      "expected_pattern": "nested_triangular_sum",
+      "detected_pattern": "nested_triangular_sum",
+      "pattern_ok": true,
+      "wavefront_levels": [
+        [
+          "pair_term"
+        ],
+        [
+          "row_sum"
+        ],
+        [
+          "run"
+        ]
+      ],
+      "cases_count": 3,
+      "ok": true,
+      "ms": 6.78
+    },
+    {
+      "id": "auto_clamp_accum_1",
+      "expected_pattern": "clamp_and_accumulate",
+      "detected_pattern": "clamp_and_accumulate",
+      "pattern_ok": true,
+      "wavefront_levels": [
+        [
+          "clamp_nonneg",
+          "step_accum"
+        ],
+        [
+          "run"
+        ]
+      ],
+      "cases_count": 3,
+      "ok": true,
+      "ms": 6.56
+    },
+    {
+      "id": "auto_clamp_accum_2",
+      "expected_pattern": "clamp_and_accumulate",
+      "detected_pattern": "clamp_and_accumulate",
+      "pattern_ok": true,
+      "wavefront_levels": [
+        [
+          "clamp_nonneg",
+          "step_accum"
+        ],
+        [
+          "run"
+        ]
+      ],
+      "cases_count": 2,
+      "ok": true,
+      "ms": 6.17
+    },
+    {
+      "id": "auto_bit_mix_fold_1",
+      "expected_pattern": "bit_mix_and_fold",
+      "detected_pattern": "bit_mix_and_fold",
+      "pattern_ok": true,
+      "wavefront_levels": [
+        [
+          "bit_mix"
+        ],
+        [
+          "fold_round"
+        ],
+        [
+          "run"
+        ]
+      ],
+      "cases_count": 3,
+      "ok": true,
+      "ms": 5.95
+    },
+    {
+      "id": "auto_bit_mix_fold_2",
+      "expected_pattern": "bit_mix_and_fold",
+      "detected_pattern": "bit_mix_and_fold",
+      "pattern_ok": true,
+      "wavefront_levels": [
+        [
+          "bit_mix"
+        ],
+        [
+          "fold_round"
+        ],
+        [
+          "run"
+        ]
+      ],
+      "cases_count": 2,
+      "ok": true,
+      "ms": 5.63
+    },
+    {
+      "id": "auto_diff_square_1",
+      "expected_pattern": "diff_square_and_reduce",
+      "detected_pattern": "diff_square_and_reduce",
+      "pattern_ok": true,
+      "wavefront_levels": [
+        [
+          "signed_diff",
+          "square_val"
+        ],
+        [
+          "run"
+        ]
+      ],
+      "cases_count": 3,
+      "ok": true,
+      "ms": 5.58
+    },
+    {
+      "id": "auto_poly_1",
+      "expected_pattern": "polynomial_pipeline",
+      "detected_pattern": "polynomial_pipeline",
+      "pattern_ok": true,
+      "wavefront_levels": [
+        [
+          "x_sq",
+          "two_x_plus_1"
+        ],
+        [
+          "run"
+        ]
+      ],
+      "cases_count": 4,
+      "ok": true,
+      "ms": 5.73
+    },
+    {
+      "id": "auto_scale_bias_1",
+      "expected_pattern": "scale_bias_pipeline",
+      "detected_pattern": "scale_bias_pipeline",
+      "pattern_ok": true,
+      "wavefront_levels": [
+        [
+          "stage_scale",
+          "stage_bias"
+        ],
+        [
+          "run"
+        ]
+      ],
+      "cases_count": 2,
+      "ok": true,
+      "ms": 5.83
+    },
+    {
+      "id": "auto_affine_fallback_1",
+      "expected_pattern": "two_stage_affine_reduce",
+      "detected_pattern": "two_stage_affine_reduce",
+      "pattern_ok": true,
+      "wavefront_levels": [
+        [
+          "stage_scale",
+          "stage_bias"
+        ],
+        [
+          "run"
+        ]
+      ],
+      "cases_count": 2,
+      "ok": true,
+      "ms": 5.55
+    }
+  ]
+}

@@ -444,14 +444,51 @@ def _run_upper_layer_kv(
     return x, new_kv
 
 
-def _call_native_layer(layer: Any, x: Any, mask_4d: Any, pos_ids: Any, pos_emb: Any) -> Any:
+def _call_native_layer(
+    layer: Any,
+    x: Any,
+    mask_4d: Any,
+    pos_ids: Any,
+    pos_emb: Any,
+    shared_kv_states: dict[str, Any] | None = None,
+) -> Any:
     import inspect
 
+    sig_params = inspect.signature(layer.forward).parameters
     kwargs: dict[str, Any] = {"attention_mask": mask_4d, "position_ids": pos_ids}
-    if "position_embeddings" in inspect.signature(layer.forward).parameters:
+    if "position_embeddings" in sig_params and pos_emb is not None:
         kwargs["position_embeddings"] = pos_emb
+    if "shared_kv_states" in sig_params and shared_kv_states is not None:
+        kwargs["shared_kv_states"] = shared_kv_states
     out = layer(x, **kwargs)
     return out[0] if isinstance(out, tuple) else out
+
+
+def _compute_rotary_embeddings(
+    model_inner: Any, x: Any, pos_ids: Any, layer_types: list[str] | None = None
+) -> Any:
+    rotary = getattr(model_inner, "rotary_emb", None)
+    if rotary is None:
+        return None
+    if layer_types:
+        uniq = sorted(set(layer_types))
+        by_type: dict[str, Any] = {}
+        try:
+            for lt in uniq:
+                by_type[lt] = rotary(x, pos_ids, layer_type=lt)
+            return by_type
+        except TypeError:
+            pass
+    try:
+        return rotary(x, pos_ids)
+    except TypeError:
+        return None
+
+
+def _select_pos_emb(pos_emb: Any, layer_types: list[str] | None, li: int) -> Any:
+    if isinstance(pos_emb, dict) and layer_types and li < len(layer_types):
+        return pos_emb.get(layer_types[li])
+    return pos_emb
 
 
 def _prepare_manifold_binary(src: Path) -> Path:
@@ -667,7 +704,8 @@ def _attach_loaded_loras(
     for li in range(layer_split, n_layers):
         attn = layers[li].self_attn
         for pname in ATTN_TARGETS:
-            if pname in target_names and hasattr(attn, pname):
+            proj = getattr(attn, pname, None)
+            if pname in target_names and isinstance(proj, nn_mod.Linear):
                 ka = f"layers.{li}.self_attn.{pname}.lora_a"
                 kb = f"layers.{li}.self_attn.{pname}.lora_b"
                 if ka in tensors and kb in tensors:
@@ -675,7 +713,7 @@ def _attach_loaded_loras(
                         attn,
                         pname,
                         _LoadedLoraProj(
-                            getattr(attn, pname),
+                            proj,
                             tensors[ka].to(device),
                             tensors[kb].to(device),
                             scale,
@@ -685,7 +723,8 @@ def _attach_loaded_loras(
         mlp = getattr(layers[li], "mlp", None)
         if mlp is not None:
             for pname in MLP_TARGETS:
-                if pname in target_names and hasattr(mlp, pname):
+                proj = getattr(mlp, pname, None)
+                if pname in target_names and isinstance(proj, nn_mod.Linear):
                     ka = f"layers.{li}.mlp.{pname}.lora_a"
                     kb = f"layers.{li}.mlp.{pname}.lora_b"
                     if ka in tensors and kb in tensors:
@@ -693,7 +732,7 @@ def _attach_loaded_loras(
                             mlp,
                             pname,
                             _LoadedLoraProj(
-                                getattr(mlp, pname),
+                                proj,
                                 tensors[ka].to(device),
                                 tensors[kb].to(device),
                                 scale,
@@ -958,6 +997,7 @@ def main() -> None:
     cond_mode = str(meta.get("prompt_conditioning", "none"))
     max_prompt_len = int(meta.get("max_prompt_len", 96))
     add_special_tokens = str(meta.get("add_special_tokens", "false")).lower() == "true"
+    use_unit_norm = str(meta.get("use_unit_norm", "false")).lower() == "true"
     source_model = str(meta.get("source_model", args.backbone))
     backbone_family = str(meta.get("backbone_family", "unknown"))
 
@@ -979,20 +1019,47 @@ def main() -> None:
     if tok.pad_token_id is None:
         eos_fb = tok.eos_token_id[0] if isinstance(tok.eos_token_id, list) else tok.eos_token_id
         tok.pad_token_id = int(eos_fb)
-    base = _load_pretrained_compat(AutoModelForCausalLM, args.backbone, dtype=dtype, device=device)
+    try:
+        base = _load_pretrained_compat(
+            AutoModelForCausalLM, args.backbone, dtype=dtype, device=device
+        )
+    except Exception as exc:
+        print(
+            f"AutoModelForCausalLM failed ({exc}); retrying with AutoModelForImageTextToText...",
+            flush=True,
+        )
+        from transformers import AutoModelForImageTextToText
+
+        base = _load_pretrained_compat(
+            AutoModelForImageTextToText, args.backbone, dtype=dtype, device=device
+        )
     base.eval()
     for p in base.parameters():
         p.requires_grad_(False)
 
-    cfg = base.config
+    cfg = getattr(base.config, "text_config", base.config)
     n_layers = int(cfg.num_hidden_layers)
-    n_heads = int(cfg.num_attention_heads)
-    n_kv_heads = int(cfg.num_key_value_heads)
-    head_dim = int(getattr(cfg, "head_dim", None) or (cfg.hidden_size // n_heads))
     d_model = int(cfg.hidden_size)
-    inner = base.model
+    inner = getattr(base.model, "language_model", base.model)
     layers = inner.layers
     final_norm = inner.norm
+    layer_types: list[str] | None = list(getattr(cfg, "layer_types", None) or []) or None
+    use_native_forward = backbone_family == "gemma4" or (
+        layer_types is not None and len(set(layer_types)) > 1
+    )
+    if use_native_forward:
+        n_heads = 0
+        n_kv_heads = 0
+        head_dim = 0
+        print(
+            f"Using exact native layer forward path (family={backbone_family}, "
+            f"layer_types={len(layer_types or [])}, unique={sorted(set(layer_types or []))})",
+            flush=True,
+        )
+    else:
+        n_heads = int(cfg.num_attention_heads)
+        n_kv_heads = int(cfg.num_key_value_heads)
+        head_dim = int(getattr(cfg, "head_dim", None) or (cfg.hidden_size // n_heads))
 
     # Extract frozen H_{layer_split} for all unique eval prompts once
     pad_id = int(tok.pad_token_id)
@@ -1017,10 +1084,18 @@ def main() -> None:
                 valid_k[bi, : len(ids)] = True
             h = inner.embed_tokens(p_arr)
             pos_p = torch.arange(max_p, device=device).unsqueeze(0).expand(len(chunk), -1)
-            pos_emb = inner.rotary_emb(h, pos_p)
+            pos_emb = _compute_rotary_embeddings(inner, h, pos_p, layer_types)
             mask_4d = _build_left_pad_causal_mask(valid_k, h.dtype, torch)
+            shared_kv: dict[str, Any] = {}
             for li in range(layer_split):
-                h = _call_native_layer(layers[li], h, mask_4d, pos_p, pos_emb)
+                h = _call_native_layer(
+                    layers[li],
+                    h,
+                    mask_4d,
+                    pos_p,
+                    _select_pos_emb(pos_emb, layer_types, li),
+                    shared_kv_states=shared_kv,
+                )
             for bi, idx in enumerate(chunk):
                 h_map[all_prompts[idx]] = h[bi, : len(enc_all[idx])].detach().contiguous()
 
@@ -1056,9 +1131,15 @@ def main() -> None:
     )
     print(
         f"Attached {loaded_lora} LoRA modules | head_dim={head_dim} | emb_scale={emb_scale:.3f} "
-        f"| cached {len(h_map)} prompts",
+        f"| unit_norm={use_unit_norm} | cached {len(h_map)} prompts",
         flush=True,
     )
+
+    def _apply_head_norm(x_slice: Any) -> Any:
+        if use_unit_norm:
+            h = x_slice.float()
+            return h * torch.rsqrt(h.pow(2).mean(dim=-1, keepdim=True) + 1e-6)
+        return final_norm(x_slice).float()
 
     def _forward_prefill(
         h_p: torch.Tensor, sig_id: int, w_seq: list[int]
@@ -1077,6 +1158,23 @@ def main() -> None:
             pos_all = torch.arange(t_tot, device=device).unsqueeze(0)
             valid_k = torch.ones((1, t_tot), dtype=torch.bool, device=device)
             mask_4d = _build_left_pad_causal_mask(valid_k, dtype, torch)
+            if use_native_forward:
+                x_prefix = x
+                pos_emb = _compute_rotary_embeddings(inner, x, pos_all, layer_types)
+                h = x
+                shared_kv: dict[str, Any] = {}
+                for li in range(layer_split, n_layers):
+                    h = _call_native_layer(
+                        layers[li],
+                        h,
+                        mask_4d,
+                        pos_all,
+                        _select_pos_emb(pos_emb, layer_types, li),
+                        shared_kv_states=shared_kv,
+                    )
+                h_w = _apply_head_norm(h[:, p_len + 1 + n_think :, :])
+                logits = F.linear(h_w, wasm_head_w, wasm_head_b)[0]
+                return logits.cpu().numpy().astype(np.float32), [(x_prefix, x_prefix)], t_tot
             cos, sin = inner.rotary_emb(x, pos_all)
             kvs: list[tuple[torch.Tensor, torch.Tensor]] = []
             for li in range(layer_split, n_layers):
@@ -1094,7 +1192,7 @@ def main() -> None:
                     f_mod=F,
                 )
                 kvs.append(kv)
-            h_w = final_norm(x[:, p_len + 1 + n_think :, :]).float()
+            h_w = _apply_head_norm(x[:, p_len + 1 + n_think :, :])
             logits = F.linear(h_w, wasm_head_w, wasm_head_b)[0]
             return logits.cpu().numpy().astype(np.float32), kvs, t_tot
 
@@ -1102,7 +1200,29 @@ def main() -> None:
         tok_id: int, kvs: list[tuple[torch.Tensor, torch.Tensor]], offset: int
     ) -> tuple[np.ndarray, list[tuple[torch.Tensor, torch.Tensor]]]:
         with torch.no_grad():
-            x = (wasm_emb_w[tok_id : tok_id + 1] * emb_scale).to(dtype).unsqueeze(0)
+            x_tok = (wasm_emb_w[tok_id : tok_id + 1] * emb_scale).to(dtype).unsqueeze(0)
+            if use_native_forward:
+                x_prefix = torch.cat([kvs[0][0], x_tok], dim=1)
+                t_tot = int(x_prefix.shape[1])
+                pos_all = torch.arange(t_tot, device=device).unsqueeze(0)
+                valid_k = torch.ones((1, t_tot), dtype=torch.bool, device=device)
+                mask_4d = _build_left_pad_causal_mask(valid_k, dtype, torch)
+                pos_emb = _compute_rotary_embeddings(inner, x_prefix, pos_all, layer_types)
+                h = x_prefix
+                shared_kv_s: dict[str, Any] = {}
+                for li in range(layer_split, n_layers):
+                    h = _call_native_layer(
+                        layers[li],
+                        h,
+                        mask_4d,
+                        pos_all,
+                        _select_pos_emb(pos_emb, layer_types, li),
+                        shared_kv_states=shared_kv_s,
+                    )
+                h_out = _apply_head_norm(h[:, -1, :])
+                logits = F.linear(h_out, wasm_head_w, wasm_head_b)[0]
+                return logits.cpu().numpy().astype(np.float32), [(x_prefix, x_prefix)]
+            x = x_tok
             pos = torch.tensor([[offset]], dtype=torch.long, device=device)
             valid_k = torch.ones((1, offset + 1), dtype=torch.bool, device=device)
             dm = _build_decode_mask(valid_k, dtype, torch)
@@ -1123,7 +1243,7 @@ def main() -> None:
                     f_mod=F,
                 )
                 new_kvs.append(kv)
-            h_out = final_norm(x[:, 0, :]).float()
+            h_out = _apply_head_norm(x[:, 0, :])
             logits = F.linear(h_out, wasm_head_w, wasm_head_b)[0]
             return logits.cpu().numpy().astype(np.float32), new_kvs
 
@@ -1225,7 +1345,12 @@ def main() -> None:
                         tok_names.append(tn)
                         if tn == "return":
                             return tok_ids, tok_names, alts, base_kv
-                        if use_greedy_kv and greedy_kv_final is not None and len(prefix_ids) > 0:
+                        if (
+                            not use_native_forward
+                            and use_greedy_kv
+                            and greedy_kv_final is not None
+                            and len(prefix_ids) > 0
+                        ):
                             keep_len = base_offset + len(prefix_ids)
                             kv_slice = [
                                 (kv_k[:, :, :keep_len, :], kv_v[:, :, :keep_len, :])

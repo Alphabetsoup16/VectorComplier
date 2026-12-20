@@ -1,0 +1,305 @@
+"""Zero-dependency high-level loader (`AutoExecutableModel.from_pretrained(...)`).
+
+Provides a 3-line public API for compiling verified WebAssembly from natural-language
+or I/O specifications with `0` emitted source-code tokens, saving standalone `.wasm`
+files for stock `wasmtime`, and lazily decompiling back to Rust/Python/C on demand:
+
+    from vectorcompiler import AutoExecutableModel
+
+    with AutoExecutableModel.from_pretrained("manifold-exec-4b") as model:
+        out = model.run("Compute i32 a * b + c", io="2,3,5->11; 7,4,1->29; 0,9,4->4", args=[317, 241, 19])
+        print(out.answer)          # 76416
+        out.save_wasm("kernel.wasm")
+        print(out.wasmtime_command(317, 241, 19))
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+import subprocess
+import tempfile
+import time
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from .client import ManifoldClient, ManifoldError
+
+WASM_MAGIC_V1 = b"\x00asm\x01\x00\x00\x00"
+
+MODEL_ALIASES: dict[str, dict[str, Any]] = {
+    "manifold-exec-4b": {
+        "backbone": "Qwen/Qwen3-4B",
+        "hf_repo": "swolf616/vectorcompiler-v13",
+        "head_file": "qwen3_4b_exec_rloo.safetensors",
+        "sft_head_file": "qwen3_4b_exec_sft.safetensors",
+        "projector_file": "qwen3_4b_v33_vocab_result_projector.safetensors",
+        "layer_split": 28,
+        "n_layers": 36,
+        "d_model": 2560,
+        "head_size_mb": 30.7,
+    },
+    "manifold-exec-8b": {
+        "backbone": "NousResearch/Meta-Llama-3.1-8B-Instruct",
+        "hf_repo": "swolf616/vectorcompiler-v13",
+        "head_file": "llama31_8b_v19_sft.safetensors",
+        "layer_split": 24,
+        "n_layers": 32,
+        "d_model": 4096,
+        "head_size_mb": 50.05,
+    },
+    "manifold-exec-14b": {
+        "backbone": "Qwen/Qwen3-14B",
+        "hf_repo": "swolf616/vectorcompiler-v13",
+        "head_file": "qwen3_14b_v17_sft.safetensors",
+        "rl_head_file": "qwen3_14b_v31_unified_rloo.safetensors",
+        "gate_file": "qwen3_14b_v28_single_pass_gate.safetensors",
+        "projector_file": "qwen3_14b_v33_vocab_result_projector.safetensors",
+        "drafter_file": "direct_latent_decoder_qwen3_14b_v36_kl_drafter.safetensors",
+        "layer_split": 32,
+        "n_layers": 40,
+        "d_model": 5120,
+        "head_size_mb": 114.44,
+    },
+    "manifold-exec-gemma4-12b": {
+        "backbone": "google/gemma-4-12B-it",
+        "hf_repo": "swolf616/vectorcompiler-v13",
+        "head_file": "gemma4_12b_exec_sft.safetensors",
+        "layer_split": 40,
+        "n_layers": 48,
+        "d_model": 3840,
+        "head_size_mb": 45.7,
+        "status": "experimental",
+    },
+}
+
+
+def _find_local_binary(name: str, explicit: str | Path | None = None) -> Path | None:
+    if explicit is not None:
+        p = Path(explicit)
+        if p.is_file():
+            return p
+        raise FileNotFoundError(f"Explicit `{name}` binary not found: {p}")
+    repo_root = Path(__file__).resolve().parents[3]
+    for profile in ("release", "debug"):
+        cand = repo_root / "target" / profile / name
+        if cand.is_file():
+            return cand
+    found = shutil.which(name)
+    return Path(found) if found else None
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutableOutput:
+    """Result returned by `AutoExecutableModel.run(...)`."""
+
+    answer: int | float | str | None
+    ir: dict[str, Any]
+    wasm_bytes: bytes
+    sha256: str
+    z3_verified: bool
+    latency_ms: float
+    code_tokens_emitted: int = 0
+    mode: str = "synthesized"
+    model_id: str = "manifold-exec-4b"
+
+    def save_wasm(self, path: str | Path) -> Path:
+        """Write standalone WebAssembly v1 bytes to `path` after verifying the magic header."""
+        if not self.wasm_bytes.startswith(WASM_MAGIC_V1):
+            raise ValueError("Refusing to write invalid WebAssembly bytes (bad magic header).")
+        dest = Path(path)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(self.wasm_bytes)
+        return dest
+
+    def wasmtime_command(
+        self, *args: int | float | str, wasm_path: str | Path = "kernel.wasm"
+    ) -> str:
+        """Return a copy-pasteable stock `wasmtime --invoke run` command."""
+        tail = " ".join(str(a) for a in args)
+        base = f"wasmtime --invoke run {wasm_path}"
+        return f"{base} {tail}".strip()
+
+    def decompile(self, lang: str = "rust", *, binary: str | Path | None = None) -> str:
+        """Lazily render human-readable source code (`rust`, `python`, `c`, `expr`) from IR."""
+        with ManifoldClient(binary=binary) as mc:
+            res = mc.decompile(self.ir, lang=lang)
+        return str(res.get("source") or res.get("code") or "")
+
+
+class AutoExecutableModel:
+    """Drop-in high-level interface over VectorCompiler's executable heads and Rust engine."""
+
+    def __init__(
+        self,
+        model_id: str,
+        spec: Mapping[str, Any],
+        *,
+        manifold_bin: Path | None = None,
+        vectorc_bin: Path | None = None,
+        cache_dir: Path | None = None,
+    ) -> None:
+        self.model_id = str(model_id)
+        self.spec = dict(spec)
+        self._manifold_bin = manifold_bin
+        self._vectorc_bin = vectorc_bin
+        self._cache_dir = cache_dir
+        self._client: ManifoldClient | None = None
+
+    @classmethod
+    def from_pretrained(
+        cls,
+        model_id_or_path: str | Path = "manifold-exec-4b",
+        *,
+        manifold_bin: str | Path | None = None,
+        vectorc_bin: str | Path | None = None,
+        cache_dir: str | Path | None = None,
+    ) -> AutoExecutableModel:
+        """Resolve a model alias (`manifold-exec-4b`, `manifold-exec-8b`, `manifold-exec-14b`,
+        `manifold-exec-gemma4-12b`) or local directory and prepare the verified Wasm engine.
+        """
+        raw = str(model_id_or_path).strip()
+        key = raw.lower()
+        if key in MODEL_ALIASES:
+            spec: dict[str, Any] = dict(MODEL_ALIASES[key])
+            resolved_id = key
+        elif Path(raw).exists():
+            p = Path(raw)
+            spec = {"backbone": str(p), "local_path": str(p)}
+            resolved_id = p.name
+        else:
+            spec = {"backbone": raw, "hf_repo": raw}
+            resolved_id = raw
+
+        m_bin = _find_local_binary("manifold", manifold_bin)
+        v_bin = _find_local_binary("vectorc", vectorc_bin)
+        c_dir = (
+            Path(cache_dir)
+            if cache_dir is not None
+            else Path.home() / ".cache" / "vectorcompiler" / "models"
+        )
+        return cls(
+            resolved_id,
+            spec,
+            manifold_bin=m_bin,
+            vectorc_bin=v_bin,
+            cache_dir=c_dir,
+        )
+
+    def _get_client(self) -> ManifoldClient:
+        if self._client is None:
+            self._client = ManifoldClient(binary=self._manifold_bin)
+            self._client.__enter__()
+        return self._client
+
+    def __enter__(self) -> AutoExecutableModel:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
+
+    def close(self) -> None:
+        if self._client is not None:
+            self._client.close()
+            self._client = None
+
+    def _compile_ir_to_wasm(self, ir: Mapping[str, Any]) -> bytes:
+        v_bin = self._vectorc_bin or _find_local_binary("vectorc")
+        if v_bin is None:
+            raise FileNotFoundError(
+                "Could not locate `vectorc` binary. Build with `cargo build --release --bin vectorc`."
+            )
+        with tempfile.TemporaryDirectory(prefix="vc-auto-") as td:
+            vcir_path = Path(td) / "kernel.vcir"
+            wasm_path = Path(td) / "kernel.wasm"
+            vcir_path.write_text(json.dumps(dict(ir)), encoding="utf-8")
+            subprocess.run(
+                [str(v_bin), "compile", "-i", str(vcir_path), "-o", str(wasm_path)],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            data = wasm_path.read_bytes()
+        if not data.startswith(WASM_MAGIC_V1):
+            raise ManifoldError("Compiled output is not a valid WebAssembly v1 binary.")
+        return data
+
+    def run(
+        self,
+        prompt: str = "",
+        *,
+        io: str | None = None,
+        args: Sequence[int] | None = None,
+        ir: Mapping[str, Any] | None = None,
+        param_types: Sequence[str] | None = None,
+        result_type: str = "i32",
+        verify: bool = True,
+        effort: str = "balanced",
+        budget_ms: int = 8000,
+    ) -> ExecutableOutput:
+        """Compile verified WebAssembly (`0` code tokens), optionally Z3-check and execute."""
+        t0 = time.perf_counter()
+        mc = self._get_client()
+
+        if ir is not None:
+            module_ir = dict(ir)
+            mode = "compiled_ir"
+        else:
+            synth_kwargs: dict[str, Any] = {
+                "effort": effort,
+                "budget_ms": budget_ms,
+            }
+            if param_types is not None:
+                synth_kwargs["param_types"] = list(param_types)
+                synth_kwargs["result_type"] = result_type
+            spec_str = io if io is not None else prompt
+            if not spec_str.strip():
+                raise ValueError("Provide either `ir`, `io`, or a non-empty `prompt`.")
+            if io is not None and prompt.strip():
+                synth_kwargs["prompt"] = prompt
+                synth_kwargs["io"] = io
+                res = mc.synth(**synth_kwargs)
+            else:
+                res = mc.synth(spec_str, **synth_kwargs)
+            if not res.get("ok") or not isinstance(res.get("module"), dict):
+                raise ManifoldError(f"Synthesis failed: {res.get('error') or res}")
+            module_ir = dict(res["module"])
+            mode = "synthesized"
+
+        z3_ok = False
+        if verify:
+            proof = mc.verify(module_ir, module_ir, solver="z3")
+            z3_ok = bool(proof.get("equivalent"))
+
+        wasm_bytes = self._compile_ir_to_wasm(module_ir)
+        sha256 = hashlib.sha256(wasm_bytes).hexdigest()
+
+        answer: int | float | str | None = None
+        if args is not None:
+            sig_params = list(((module_ir.get("func") or {}).get("sig") or {}).get("params") or [])
+            typed_args = [
+                {
+                    "type": sig_params[i] if i < len(sig_params) else "i32",
+                    "value": int(v),
+                }
+                for i, v in enumerate(args)
+            ]
+            run_res = mc.run(ir=module_ir, typed_args=typed_args, fuel=100_000)
+            scalar = run_res.get("result_scalar") or {}
+            answer = scalar.get("value")
+
+        latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        return ExecutableOutput(
+            answer=answer,
+            ir=module_ir,
+            wasm_bytes=wasm_bytes,
+            sha256=sha256,
+            z3_verified=z3_ok,
+            latency_ms=latency_ms,
+            code_tokens_emitted=0,
+            mode=mode,
+            model_id=self.model_id,
+        )

@@ -19,7 +19,21 @@ pip install "vectorcompiler[mlx]"
 
 ## Quick Start
 
-### 1. Synthesize, superoptimize, and Z3-verify via `manifold`
+### 1. Three-Line Quickstart (`AutoExecutableModel`)
+
+```python
+from vectorcompiler import AutoExecutableModel
+
+with AutoExecutableModel.from_pretrained("manifold-exec-4b") as model:
+    out = model.run(
+        "Compute i32 a * b + c", io="2,3,5->11; 7,4,1->29; 0,9,4->4", args=[317, 241, 19]
+    )
+    print(out.answer)  # 76416
+    out.save_wasm("kernel.wasm")
+    print(out.wasmtime_command(317, 241, 19))
+```
+
+### 2. Synthesize, superoptimize, and Z3-verify via `manifold`
 
 ```python
 from vectorcompiler import ManifoldClient

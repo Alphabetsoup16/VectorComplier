@@ -1,0 +1,175 @@
+{
+  "schema_version": 1,
+  "suite": "SpeculativeDrafter_v36_32K_KL",
+  "teacher_head": "qwen3_14b_v17_sft.safetensors",
+  "backbone": "Qwen3-14B-4bit",
+  "init_drafter": "direct_latent_decoder_qwen3_14b_v17_drafter.safetensors",
+  "candidate_drafter": "direct_latent_decoder_qwen3_14b_v36_kl_drafter.safetensors",
+  "cloud_metrics": {
+    "schema_version": 1,
+    "backbone": "Qwen/Qwen3-14B",
+    "teacher_ckpt": "qwen3_14b_v17_sft.safetensors",
+    "init_drafter": "direct_latent_decoder_qwen3_14b_v17_drafter.safetensors",
+    "warm_loaded_tensors": 176,
+    "train_rows": 32664,
+    "val_rows": 912,
+    "baseline": {
+      "val_tok": 0.965,
+      "teacher_agree": 0.9717,
+      "val_sig": 1.0
+    },
+    "best": {
+      "epoch": 5,
+      "loss": 0.0574,
+      "kl": 0.0233,
+      "val_tok": 0.9663,
+      "teacher_agree": 0.9745,
+      "val_sig": 1.0,
+      "is_best": true,
+      "elapsed_s": 247.3
+    },
+    "history": [
+      {
+        "epoch": 1,
+        "loss": 0.0779,
+        "kl": 0.0494,
+        "val_tok": 0.9633,
+        "teacher_agree": 0.9703,
+        "val_sig": 1.0,
+        "is_best": true,
+        "elapsed_s": 49.9
+      },
+      {
+        "epoch": 2,
+        "loss": 0.0734,
+        "kl": 0.0432,
+        "val_tok": 0.9652,
+        "teacher_agree": 0.9714,
+        "val_sig": 1.0,
+        "is_best": true,
+        "elapsed_s": 99.5
+      },
+      {
+        "epoch": 3,
+        "loss": 0.0665,
+        "kl": 0.0345,
+        "val_tok": 0.965,
+        "teacher_agree": 0.9719,
+        "val_sig": 1.0,
+        "is_best": true,
+        "elapsed_s": 148.9
+      },
+      {
+        "epoch": 4,
+        "loss": 0.0605,
+        "kl": 0.0271,
+        "val_tok": 0.9659,
+        "teacher_agree": 0.9745,
+        "val_sig": 1.0,
+        "is_best": true,
+        "elapsed_s": 198.4
+      },
+      {
+        "epoch": 5,
+        "loss": 0.0574,
+        "kl": 0.0233,
+        "val_tok": 0.9663,
+        "teacher_agree": 0.9745,
+        "val_sig": 1.0,
+        "is_best": true,
+        "elapsed_s": 247.3
+      },
+      {
+        "epoch": 6,
+        "loss": 0.0565,
+        "kl": 0.0221,
+        "val_tok": 0.9665,
+        "teacher_agree": 0.974,
+        "val_sig": 1.0,
+        "is_best": false,
+        "elapsed_s": 296.2
+      }
+    ],
+    "ckpt_bytes": 39268336,
+    "total_seconds": 508.4
+  },
+  "comparison": {
+    "v17_baseline_drafter": {
+      "plb_40": {
+        "suite": "PLB_40",
+        "tasks": 40,
+        "valid": 40,
+        "solved": 35,
+        "solve_rate": 0.875,
+        "median_spec_ms": 52.43,
+        "draft_accept_rate": 0.4918,
+        "code_tokens_emitted": 0,
+        "by_family": {
+          "i32_core": {
+            "solved": 6,
+            "total": 8
+          },
+          "loop_i32": {
+            "solved": 8,
+            "total": 8
+          },
+          "memory_i32": {
+            "solved": 7,
+            "total": 8
+          },
+          "typed_f32": {
+            "solved": 7,
+            "total": 8
+          },
+          "typed_i64": {
+            "solved": 7,
+            "total": 8
+          }
+        },
+        "speculative_exact_parity": "40/40",
+        "speculative_parity_ok": true
+      }
+    },
+    "v36_kl_32k_drafter": {
+      "plb_40": {
+        "suite": "PLB_40",
+        "tasks": 40,
+        "valid": 40,
+        "solved": 35,
+        "solve_rate": 0.875,
+        "median_spec_ms": 50.54,
+        "draft_accept_rate": 0.5659,
+        "code_tokens_emitted": 0,
+        "by_family": {
+          "i32_core": {
+            "solved": 6,
+            "total": 8
+          },
+          "loop_i32": {
+            "solved": 8,
+            "total": 8
+          },
+          "memory_i32": {
+            "solved": 7,
+            "total": 8
+          },
+          "typed_f32": {
+            "solved": 7,
+            "total": 8
+          },
+          "typed_i64": {
+            "solved": 7,
+            "total": 8
+          }
+        },
+        "speculative_exact_parity": "40/40",
+        "speculative_parity_ok": true
+      }
+    }
+  },
+  "v17_plb_accept_rate": 0.4918,
+  "v36_plb_accept_rate": 0.5659,
+  "accept_delta": 0.0741,
+  "promoted": true,
+  "total_seconds": 14.33
+}

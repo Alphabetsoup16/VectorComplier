@@ -60,6 +60,8 @@ ALL_TARGETS = ATTN_TARGETS + MLP_TARGETS
 
 def _detect_backbone_family(model_name_or_cfg: str) -> str:
     low = model_name_or_cfg.lower()
+    if "gemma4" in low or "gemma-4" in low:
+        return "gemma4"
     if "llama" in low:
         return "llama"
     if "gemma" in low:
@@ -224,6 +226,8 @@ def _call_decoder_layer(
     position_ids: Any,
     position_embeddings: Any,
     layer_accepts_pos_emb: bool,
+    shared_kv_states: dict[str, Any] | None = None,
+    layer_accepts_shared_kv: bool = False,
 ) -> Any:
     """Call a HuggingFace decoder layer across `transformers` 4.48–5.x API variants."""
     kwargs: dict[str, Any] = {
@@ -232,18 +236,37 @@ def _call_decoder_layer(
     }
     if layer_accepts_pos_emb and position_embeddings is not None:
         kwargs["position_embeddings"] = position_embeddings
+    if layer_accepts_shared_kv and shared_kv_states is not None:
+        kwargs["shared_kv_states"] = shared_kv_states
     out = layer(x, **kwargs)
     return out[0] if isinstance(out, tuple) else out
 
 
-def _compute_rotary_embeddings(model_inner: Any, x: Any, pos_ids: Any) -> Any:
+def _compute_rotary_embeddings(
+    model_inner: Any, x: Any, pos_ids: Any, layer_types: list[str] | None = None
+) -> Any:
     rotary = getattr(model_inner, "rotary_emb", None)
     if rotary is None:
         return None
+    if layer_types:
+        uniq = sorted(set(layer_types))
+        by_type: dict[str, Any] = {}
+        try:
+            for lt in uniq:
+                by_type[lt] = rotary(x, pos_ids, layer_type=lt)
+            return by_type
+        except TypeError:
+            pass
     try:
         return rotary(x, pos_ids)
     except TypeError:
         return None
+
+
+def _select_pos_emb(pos_emb: Any, layer_types: list[str] | None, li: int) -> Any:
+    if isinstance(pos_emb, dict) and layer_types and li < len(layer_types):
+        return pos_emb.get(layer_types[li])
+    return pos_emb
 
 
 def _build_left_pad_causal_mask(valid_k: Any, dtype: Any, torch_mod: Any) -> Any:
@@ -354,28 +377,41 @@ def _train_native_wasm_head_torch(args: argparse.Namespace) -> None:
         if tok.pad_token_id is None:
             eos_fb = tok.eos_token_id[0] if isinstance(tok.eos_token_id, list) else tok.eos_token_id
             tok.pad_token_id = int(eos_fb)
-        base = _load_pretrained_compat(
-            AutoModelForCausalLM, args.backbone, dtype=dtype, device=device
-        )
+        try:
+            base = _load_pretrained_compat(
+                AutoModelForCausalLM, args.backbone, dtype=dtype, device=device
+            )
+        except Exception as exc:
+            print(
+                f"AutoModelForCausalLM failed ({exc}); retrying with AutoModelForImageTextToText...",
+                flush=True,
+            )
+            from transformers import AutoModelForImageTextToText
+
+            base = _load_pretrained_compat(
+                AutoModelForImageTextToText, args.backbone, dtype=dtype, device=device
+            )
 
     base.eval()
     for p in base.parameters():
         p.requires_grad_(False)
 
-    cfg = base.config
+    cfg = getattr(base.config, "text_config", base.config)
     d_model = int(cfg.hidden_size)
     n_layers = int(cfg.num_hidden_layers)
     raw_split = args.layer_split if args.layer_split > 0 else max(1, n_layers - 8)
     layer_split = min(max(1, raw_split), n_layers - 1)
-    model_inner = base.model
+    model_inner = getattr(base.model, "language_model", base.model)
     layers = model_inner.layers
     final_norm = model_inner.norm
+    layer_types: list[str] | None = list(getattr(cfg, "layer_types", None) or []) or None
     target_names = _resolve_target_names(args.lora_targets)
     fam = _detect_backbone_family(
         f"{source_model_label}:{args.backbone}:{getattr(cfg, 'model_type', '')}"
     )
     layer_sig = inspect.signature(layers[layer_split].forward)
     layer_accepts_pos_emb = "position_embeddings" in layer_sig.parameters
+    layer_accepts_shared_kv = "shared_kv_states" in layer_sig.parameters
 
     # 1. Build dataset (or synthetic self-test rows)
     rng = random.Random(args.seed)
@@ -410,6 +446,9 @@ def _train_native_wasm_head_torch(args: argparse.Namespace) -> None:
             n_val = max(32, min(800, int(len(shuffled) * 0.03)))
             val_rows = shuffled[:n_val]
             train_rows = shuffled[n_val:]
+        if getattr(args, "max_train_rows", 0) > 0:
+            train_rows = train_rows[: int(args.max_train_rows)]
+            val_rows = val_rows[: max(16, min(len(val_rows), 64))]
 
     # 2. One-pass frozen H_{layer_split} extraction into CPU RAM (`float16`/`bf16`)
     cond_mode = str(args.prompt_conditioning)
@@ -429,7 +468,7 @@ def _train_native_wasm_head_torch(args: argparse.Namespace) -> None:
     t_ext = time.perf_counter()
     h_map: dict[str, torch.Tensor] = {}
     pad_id = 0 if tok is None else int(tok.pad_token_id)
-    use_special_tokens = fam == "llama"
+    use_special_tokens = fam in ("llama", "gemma4")
 
     def _encode_prompt(p: str) -> list[int]:
         if tok is None:
@@ -455,16 +494,19 @@ def _train_native_wasm_head_torch(args: argparse.Namespace) -> None:
                 valid_k[bi, :ln] = True
             h = model_inner.embed_tokens(p_arr)
             pos_p = torch.arange(max_p, device=device).unsqueeze(0).expand(len(chunk), -1)
-            pos_emb = _compute_rotary_embeddings(model_inner, h, pos_p)
+            pos_emb = _compute_rotary_embeddings(model_inner, h, pos_p, layer_types)
             mask_4d = _build_left_pad_causal_mask(valid_k, h.dtype, torch)
+            shared_kv: dict[str, Any] = {}
             for li in range(layer_split):
                 h = _call_decoder_layer(
                     layers[li],
                     h,
                     attention_mask=mask_4d,
                     position_ids=pos_p,
-                    position_embeddings=pos_emb,
+                    position_embeddings=_select_pos_emb(pos_emb, layer_types, li),
                     layer_accepts_pos_emb=layer_accepts_pos_emb,
+                    shared_kv_states=shared_kv,
+                    layer_accepts_shared_kv=layer_accepts_shared_kv,
                 )
             h_cpu = h.detach().to(dtype).cpu()
             for bi, idx in enumerate(chunk):
@@ -520,15 +562,17 @@ def _train_native_wasm_head_torch(args: argparse.Namespace) -> None:
     for li in range(layer_split, n_layers):
         attn = layers[li].self_attn
         for pname in ATTN_TARGETS:
-            if pname in target_names and hasattr(attn, pname):
-                wrapped = _LoraProj(getattr(attn, pname), args.lora_rank, args.lora_alpha)
+            proj = getattr(attn, pname, None)
+            if pname in target_names and isinstance(proj, nn.Linear):
+                wrapped = _LoraProj(proj, args.lora_rank, args.lora_alpha)
                 setattr(attn, pname, wrapped)
                 lora_modules[f"layers.{li}.self_attn.{pname}"] = wrapped
         mlp = getattr(layers[li], "mlp", None)
         if mlp is not None:
             for pname in MLP_TARGETS:
-                if pname in target_names and hasattr(mlp, pname):
-                    wrapped = _LoraProj(getattr(mlp, pname), args.lora_rank, args.lora_alpha)
+                proj = getattr(mlp, pname, None)
+                if pname in target_names and isinstance(proj, nn.Linear):
+                    wrapped = _LoraProj(proj, args.lora_rank, args.lora_alpha)
                     setattr(mlp, pname, wrapped)
                     lora_modules[f"layers.{li}.mlp.{pname}"] = wrapped
 
@@ -637,6 +681,12 @@ def _train_native_wasm_head_torch(args: argparse.Namespace) -> None:
             w_mask.to(device, non_blocking=True),
         )
 
+    def _apply_head_norm(x_slice: Any) -> Any:
+        if args.use_unit_norm:
+            h = x_slice.float()
+            return h * torch.rsqrt(h.pow(2).mean(dim=-1, keepdim=True) + 1e-6)
+        return final_norm(x_slice).float()
+
     def _forward_upper(h_p: Any, mask_4d: Any, sig_arr: Any, w_inp: Any) -> Any:
         bsz, p_len, _ = h_p.shape
         s_e = (head_mod["sig_emb"](sig_arr).unsqueeze(1) * emb_scale).to(dtype)
@@ -648,17 +698,20 @@ def _train_native_wasm_head_torch(args: argparse.Namespace) -> None:
             x = torch.cat([h_p, s_e, w_e], dim=1)
         t_tot = int(x.shape[1])
         pos_all = torch.arange(t_tot, device=device).unsqueeze(0).expand(bsz, -1)
-        pos_emb = _compute_rotary_embeddings(model_inner, x, pos_all)
+        pos_emb = _compute_rotary_embeddings(model_inner, x, pos_all, layer_types)
+        shared_kv: dict[str, Any] = {}
         for li in range(layer_split, n_layers):
             x = _call_decoder_layer(
                 layers[li],
                 x,
                 attention_mask=mask_4d,
                 position_ids=pos_all,
-                position_embeddings=pos_emb,
+                position_embeddings=_select_pos_emb(pos_emb, layer_types, li),
                 layer_accepts_pos_emb=layer_accepts_pos_emb,
+                shared_kv_states=shared_kv,
+                layer_accepts_shared_kv=layer_accepts_shared_kv,
             )
-        h_out = final_norm(x[:, p_len + 1 + n_think :, :]).float()
+        h_out = _apply_head_norm(x[:, p_len + 1 + n_think :, :])
         return head_mod["wasm_head"](h_out)
 
     def _eval_val() -> tuple[float, float]:
@@ -715,6 +768,7 @@ def _train_native_wasm_head_torch(args: argparse.Namespace) -> None:
             "prompt_conditioning": cond_mode,
             "max_prompt_len": str(args.max_prompt_len),
             "add_special_tokens": "true" if use_special_tokens else "false",
+            "use_unit_norm": "true" if args.use_unit_norm else "false",
         }
         path.parent.mkdir(parents=True, exist_ok=True)
         save_file(tensors, str(path), metadata=metadata)
@@ -1287,6 +1341,17 @@ def main() -> None:
         help="Model family used for --self-test.",
     )
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument(
+        "--use-unit-norm",
+        action="store_true",
+        help="Use unweighted unit RMSNorm before wasm_head instead of backbone final_norm (fixes Gemma 4 RMS=63.46 outlier scaling).",
+    )
+    parser.add_argument(
+        "--max-train-rows",
+        type=int,
+        default=0,
+        help="Optional cap on training rows (0 = use full dataset; useful for fast smoke tests).",
+    )
     args = parser.parse_args()
 
     if args.dry_run:

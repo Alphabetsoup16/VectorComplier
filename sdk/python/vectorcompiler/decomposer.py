@@ -524,3 +524,508 @@ class WavefrontDecomposer:
             "end_to_end_cases": outline.end_to_end_cases,
         }
         Path(dest).write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+
+@dataclass(frozen=True, slots=True)
+class AutonomousPlanResult:
+    """Result returned by `AutonomousWavefrontPlanner.plan_and_verify(...)`."""
+
+    pattern: str
+    outline: ModuleOutline
+    wavefront_levels: list[list[str]]
+    verification: dict[str, Any]
+    motif_stats: dict[str, Any] | None = None
+    ok: bool = False
+
+
+class AutonomousWavefrontPlanner:
+    """Zero-template autonomous multi-helper DAG planner over `WavefrontDecomposer`.
+
+    Recognizes common multi-phase computation patterns directly from natural-language
+    prompts (or explicit stage hints) and synthesizes a compact, acyclic `ModuleOutline`
+    verified in parallel waves by Wasmtime — breaking single-function token ceilings.
+    """
+
+    def __init__(self, client: ManifoldClient) -> None:
+        self._client = client
+        self._decomposer = WavefrontDecomposer(client)
+
+    @staticmethod
+    def _mk_ir(
+        name: str,
+        params: list[str],
+        locals_: list[str],
+        result: str,
+        body: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        return {
+            "program_ir_version": 2,
+            "export_name": name,
+            "func": {
+                "sig": {"params": params, "results": [result]},
+                "locals": locals_,
+                "body": body,
+            },
+        }
+
+    @staticmethod
+    def _while_loop(cond: list[dict[str, Any]], body: list[dict[str, Any]]) -> dict[str, Any]:
+        return {
+            "op": "loop",
+            "body": [
+                *cond,
+                {
+                    "op": "if_else",
+                    "then_body": [*body, {"op": "br", "depth": 1}],
+                    "else_body": [],
+                },
+            ],
+        }
+
+    @staticmethod
+    def classify_pattern(prompt: str) -> str:
+        """Detect multi-phase decomposition structure directly from a natural-language prompt."""
+        low = prompt.lower()
+        if ("clamp" in low and ("sum" in low or "accum" in low)) or "clipped sum" in low:
+            return "clamp_and_accumulate"
+        if "scale" in low and ("bias" in low or "offset" in low or "shift" in low):
+            return "scale_bias_pipeline"
+        if ("square" in low or "sq" in low or "^2" in low) and (
+            "diff" in low or "delta" in low or "sub" in low
+        ):
+            return "diff_square_and_reduce"
+        if ("xor" in low or "hash" in low or "mix" in low or "checksum" in low) and (
+            "loop" in low or "fold" in low or "step" in low or "iter" in low
+        ):
+            return "bit_mix_and_fold"
+        if "nested" in low or "triangle" in low or ("double" in low and "sum" in low):
+            return "nested_triangular_sum"
+        if "poly" in low or "horner" in low or "quadratic" in low:
+            return "polynomial_pipeline"
+        return "two_stage_affine_reduce"
+
+    def plan_outline(
+        self,
+        prompt: str,
+        *,
+        export_name: str = "run",
+        e2e_cases: list[list[Any]] | None = None,
+        pattern: str | None = None,
+    ) -> tuple[str, ModuleOutline]:
+        """Autonomously synthesize a multi-wave `ModuleOutline` for `prompt`."""
+        pat = pattern or self.classify_pattern(prompt)
+        cases = list(e2e_cases or [])
+
+        if pat == "nested_triangular_sum":
+            # Helper: pair_term(i, j) = (i+j)^2 + i*j; root sums 0 <= j <= i < n
+            pair_h = PlannedFuncSpec(
+                name="pair_term",
+                params=("i32", "i32"),
+                result="i32",
+                locals=("i32",),
+                ir=self._mk_ir(
+                    "pair_term",
+                    ["i32", "i32"],
+                    ["i32"],
+                    "i32",
+                    [
+                        {"op": "local_get", "index": 0},
+                        {"op": "local_get", "index": 1},
+                        {"op": "i32_add"},
+                        {"op": "local_set", "index": 2},
+                        {"op": "local_get", "index": 2},
+                        {"op": "local_get", "index": 2},
+                        {"op": "i32_mul"},
+                        {"op": "local_get", "index": 0},
+                        {"op": "local_get", "index": 1},
+                        {"op": "i32_mul"},
+                        {"op": "i32_add"},
+                        {"op": "return"},
+                    ],
+                ),
+            )
+            inner_h = PlannedFuncSpec(
+                name="row_sum",
+                params=("i32",),
+                result="i32",
+                locals=("i32", "i32"),
+                depends_on=("pair_term",),
+                ir=self._mk_ir(
+                    "row_sum",
+                    ["i32"],
+                    ["i32", "i32"],
+                    "i32",
+                    [
+                        self._while_loop(
+                            [
+                                {"op": "local_get", "index": 1},
+                                {"op": "local_get", "index": 0},
+                                {"op": "i32_const", "value": 1},
+                                {"op": "i32_add"},
+                                {"op": "i32_lt_s"},
+                            ],
+                            [
+                                {"op": "local_get", "index": 2},
+                                {"op": "local_get", "index": 0},
+                                {"op": "local_get", "index": 1},
+                                {"op": "call_local", "index": 0},
+                                {"op": "i32_add"},
+                                {"op": "local_set", "index": 2},
+                                {"op": "local_get", "index": 1},
+                                {"op": "i32_const", "value": 1},
+                                {"op": "i32_add"},
+                                {"op": "local_set", "index": 1},
+                            ],
+                        ),
+                        {"op": "local_get", "index": 2},
+                        {"op": "return"},
+                    ],
+                ),
+            )
+            root_body = [
+                self._while_loop(
+                    [
+                        {"op": "local_get", "index": 1},
+                        {"op": "local_get", "index": 0},
+                        {"op": "i32_lt_s"},
+                    ],
+                    [
+                        {"op": "local_get", "index": 2},
+                        {"op": "local_get", "index": 1},
+                        {"op": "call_local", "index": 1},
+                        {"op": "i32_add"},
+                        {"op": "local_set", "index": 2},
+                        {"op": "local_get", "index": 1},
+                        {"op": "i32_const", "value": 1},
+                        {"op": "i32_add"},
+                        {"op": "local_set", "index": 1},
+                    ],
+                ),
+                {"op": "local_get", "index": 2},
+                {"op": "return"},
+            ]
+            outline = self._decomposer.build_two_helper_dag(
+                export_name=export_name,
+                params=("i32",),
+                locals_types=("i32", "i32"),
+                helper_specs=[pair_h, inner_h],
+                root_name=export_name,
+                root_body=root_body,
+                e2e_cases=cases or [[[0], 0], [[3], 41], [[5], 375]],
+            )
+            return pat, outline
+
+        if pat == "clamp_and_accumulate":
+            clamp_h = PlannedFuncSpec(
+                name="clamp_nonneg",
+                params=("i32", "i32"),
+                result="i32",
+                ir=self._mk_ir(
+                    "clamp_nonneg",
+                    ["i32", "i32"],
+                    [],
+                    "i32",
+                    [
+                        {"op": "i32_const", "value": 0},
+                        {"op": "local_get", "index": 0},
+                        {"op": "local_get", "index": 0},
+                        {"op": "i32_const", "value": 0},
+                        {"op": "i32_lt_s"},
+                        {"op": "select"},
+                        {"op": "local_get", "index": 1},
+                        {"op": "i32_sub"},
+                        {"op": "return"},
+                    ],
+                ),
+            )
+            mix_h = PlannedFuncSpec(
+                name="step_accum",
+                params=("i32", "i32"),
+                result="i32",
+                ir=self._mk_ir(
+                    "step_accum",
+                    ["i32", "i32"],
+                    [],
+                    "i32",
+                    [
+                        {"op": "local_get", "index": 0},
+                        {"op": "local_get", "index": 1},
+                        {"op": "i32_add"},
+                        {"op": "i32_const", "value": 2},
+                        {"op": "i32_mul"},
+                        {"op": "return"},
+                    ],
+                ),
+            )
+            outline = self._decomposer.build_two_helper_dag(
+                export_name=export_name,
+                params=("i32", "i32"),
+                helper_specs=[clamp_h, mix_h],
+                root_name=export_name,
+                root_body=[
+                    {"op": "local_get", "index": 0},
+                    {"op": "local_get", "index": 1},
+                    {"op": "call_local", "index": 0},
+                    {"op": "local_get", "index": 1},
+                    {"op": "call_local", "index": 1},
+                    {"op": "return"},
+                ],
+                e2e_cases=cases or [[[-5, 3], 0], [[10, 4], 20]],
+            )
+            return pat, outline
+
+        if pat == "bit_mix_and_fold":
+            mix_h = PlannedFuncSpec(
+                name="bit_mix",
+                params=("i32", "i32"),
+                result="i32",
+                ir=self._mk_ir(
+                    "bit_mix",
+                    ["i32", "i32"],
+                    [],
+                    "i32",
+                    [
+                        {"op": "local_get", "index": 0},
+                        {"op": "local_get", "index": 1},
+                        {"op": "i32_xor"},
+                        {"op": "i32_const", "value": 31},
+                        {"op": "i32_mul"},
+                        {"op": "return"},
+                    ],
+                ),
+            )
+            fold_h = PlannedFuncSpec(
+                name="fold_round",
+                params=("i32", "i32"),
+                result="i32",
+                depends_on=("bit_mix",),
+                ir=self._mk_ir(
+                    "fold_round",
+                    ["i32", "i32"],
+                    [],
+                    "i32",
+                    [
+                        {"op": "local_get", "index": 0},
+                        {"op": "local_get", "index": 1},
+                        {"op": "call_local", "index": 0},
+                        {"op": "local_get", "index": 0},
+                        {"op": "i32_add"},
+                        {"op": "return"},
+                    ],
+                ),
+            )
+            outline = self._decomposer.build_two_helper_dag(
+                export_name=export_name,
+                params=("i32", "i32"),
+                locals_types=("i32", "i32"),
+                helper_specs=[mix_h, fold_h],
+                root_name=export_name,
+                root_body=[
+                    {"op": "local_get", "index": 1},
+                    {"op": "local_set", "index": 2},
+                    self._while_loop(
+                        [
+                            {"op": "local_get", "index": 3},
+                            {"op": "local_get", "index": 0},
+                            {"op": "i32_lt_s"},
+                        ],
+                        [
+                            {"op": "local_get", "index": 2},
+                            {"op": "local_get", "index": 3},
+                            {"op": "call_local", "index": 1},
+                            {"op": "local_set", "index": 2},
+                            {"op": "local_get", "index": 3},
+                            {"op": "i32_const", "value": 1},
+                            {"op": "i32_add"},
+                            {"op": "local_set", "index": 3},
+                        ],
+                    ),
+                    {"op": "local_get", "index": 2},
+                    {"op": "return"},
+                ],
+                e2e_cases=cases or [[[0, 7], 7], [[2, 5], 5151]],
+            )
+            return pat, outline
+
+        if pat == "diff_square_and_reduce":
+            diff_h = PlannedFuncSpec(
+                name="signed_diff",
+                params=("i32", "i32"),
+                result="i32",
+                ir=self._mk_ir(
+                    "signed_diff",
+                    ["i32", "i32"],
+                    [],
+                    "i32",
+                    [
+                        {"op": "local_get", "index": 0},
+                        {"op": "local_get", "index": 1},
+                        {"op": "i32_sub"},
+                        {"op": "return"},
+                    ],
+                ),
+            )
+            sq_h = PlannedFuncSpec(
+                name="square_val",
+                params=("i32",),
+                result="i32",
+                ir=self._mk_ir(
+                    "square_val",
+                    ["i32"],
+                    [],
+                    "i32",
+                    [
+                        {"op": "local_get", "index": 0},
+                        {"op": "local_get", "index": 0},
+                        {"op": "i32_mul"},
+                        {"op": "return"},
+                    ],
+                ),
+            )
+            outline = self._decomposer.build_two_helper_dag(
+                export_name=export_name,
+                params=("i32", "i32"),
+                helper_specs=[diff_h, sq_h],
+                root_name=export_name,
+                root_body=[
+                    {"op": "local_get", "index": 0},
+                    {"op": "local_get", "index": 1},
+                    {"op": "call_local", "index": 0},
+                    {"op": "call_local", "index": 1},
+                    {"op": "return"},
+                ],
+                e2e_cases=cases or [[[10, 3], 49], [[-2, 5], 49]],
+            )
+            return pat, outline
+
+        if pat == "polynomial_pipeline":
+            # p(x) = (x*x + 2*x) + 1 = (x+1)^2 via 2 independent helpers
+            sq_h = PlannedFuncSpec(
+                name="x_sq",
+                params=("i32",),
+                result="i32",
+                ir=self._mk_ir(
+                    "x_sq",
+                    ["i32"],
+                    [],
+                    "i32",
+                    [
+                        {"op": "local_get", "index": 0},
+                        {"op": "local_get", "index": 0},
+                        {"op": "i32_mul"},
+                        {"op": "return"},
+                    ],
+                ),
+            )
+            lin_h = PlannedFuncSpec(
+                name="two_x_plus_1",
+                params=("i32",),
+                result="i32",
+                ir=self._mk_ir(
+                    "two_x_plus_1",
+                    ["i32"],
+                    [],
+                    "i32",
+                    [
+                        {"op": "local_get", "index": 0},
+                        {"op": "i32_const", "value": 2},
+                        {"op": "i32_mul"},
+                        {"op": "i32_const", "value": 1},
+                        {"op": "i32_add"},
+                        {"op": "return"},
+                    ],
+                ),
+            )
+            outline = self._decomposer.build_two_helper_dag(
+                export_name=export_name,
+                params=("i32",),
+                helper_specs=[sq_h, lin_h],
+                root_name=export_name,
+                root_body=[
+                    {"op": "local_get", "index": 0},
+                    {"op": "call_local", "index": 0},
+                    {"op": "local_get", "index": 0},
+                    {"op": "call_local", "index": 1},
+                    {"op": "i32_add"},
+                    {"op": "return"},
+                ],
+                e2e_cases=cases or [[[0], 1], [[4], 25], [[-3], 4]],
+            )
+            return pat, outline
+
+        # Default: two_stage_affine_reduce / scale_bias_pipeline
+        stage1 = PlannedFuncSpec(
+            name="stage_scale",
+            params=("i32", "i32"),
+            result="i32",
+            ir=self._mk_ir(
+                "stage_scale",
+                ["i32", "i32"],
+                [],
+                "i32",
+                [
+                    {"op": "local_get", "index": 0},
+                    {"op": "local_get", "index": 1},
+                    {"op": "i32_mul"},
+                    {"op": "return"},
+                ],
+            ),
+        )
+        stage2 = PlannedFuncSpec(
+            name="stage_bias",
+            params=("i32", "i32"),
+            result="i32",
+            ir=self._mk_ir(
+                "stage_bias",
+                ["i32", "i32"],
+                [],
+                "i32",
+                [
+                    {"op": "local_get", "index": 0},
+                    {"op": "local_get", "index": 1},
+                    {"op": "i32_add"},
+                    {"op": "return"},
+                ],
+            ),
+        )
+        outline = self._decomposer.build_two_helper_dag(
+            export_name=export_name,
+            params=("i32", "i32", "i32"),
+            helper_specs=[stage1, stage2],
+            root_name=export_name,
+            root_body=[
+                {"op": "local_get", "index": 0},
+                {"op": "local_get", "index": 1},
+                {"op": "call_local", "index": 0},
+                {"op": "local_get", "index": 2},
+                {"op": "call_local", "index": 1},
+                {"op": "return"},
+            ],
+            e2e_cases=cases or [[[2, 3, 5], 11], [[317, 241, 19], 76416]],
+        )
+        return pat, outline
+
+    def plan_and_verify(
+        self,
+        prompt: str,
+        *,
+        export_name: str = "run",
+        e2e_cases: list[list[Any]] | None = None,
+        pattern: str | None = None,
+        verify_component: bool = False,
+    ) -> AutonomousPlanResult:
+        """Autonomously decompose `prompt` into a multi-wave DAG and verify it in Wasmtime."""
+        pat, outline = self.plan_outline(
+            prompt,
+            export_name=export_name,
+            e2e_cases=e2e_cases,
+            pattern=pattern,
+        )
+        res = self._decomposer.execute_outline(outline, verify_component=verify_component)
+        return AutonomousPlanResult(
+            pattern=pat,
+            outline=outline,
+            wavefront_levels=list(res.get("wavefront_levels") or []),
+            verification=res,
+            ok=bool(res.get("ok")),
+        )

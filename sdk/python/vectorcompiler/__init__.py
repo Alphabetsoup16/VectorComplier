@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .auto import MODEL_ALIASES, AutoExecutableModel, ExecutableOutput
 from .client import (
     ManifoldClient,
     ManifoldError,
@@ -14,6 +15,8 @@ from .decomposer import (
     CAND_FEATURE_DIM,
     TRAP_KINDS,
     ZOBS_FEATURE_DIM,
+    AutonomousPlanResult,
+    AutonomousWavefrontPlanner,
     ExecutionFeedbackSpec,
     LatentRepairHead,
     MacroMotif,
@@ -98,6 +101,7 @@ from .server import create_latent_http_server, detect_model_profile, resolve_ser
 __all__ = [
     "AGENT_PRESETS",
     "CAND_FEATURE_DIM",
+    "MODEL_ALIASES",
     "PROMPT_CONDITIONING_NONE",
     "PROMPT_CONDITIONING_SIG_HEADER_V1",
     "RESULT_SYMBOLS",
@@ -106,12 +110,16 @@ __all__ = [
     "AgentPreset",
     "AlignedResultProjector",
     "AsyncReplayBuffer",
+    "AutoExecutableModel",
+    "AutonomousPlanResult",
+    "AutonomousWavefrontPlanner",
     "BackboneVocabResultProjector",
     "CandidateRerankerHead",
     "CheckpointHeaderInfo",
     "EngineTapConfig",
     "ExecutableHeadBundle",
     "ExecutableHeadSpec",
+    "ExecutableOutput",
     "ExecutionFeedbackSpec",
     "ExecutionResultSpec",
     "GateVerdict",
@@ -176,4 +184,4 @@ __all__ = [
     "vllm_worker_patch_snippet",
 ]
 
-__version__ = "6.0.0"
+__version__ = "6.1.0"

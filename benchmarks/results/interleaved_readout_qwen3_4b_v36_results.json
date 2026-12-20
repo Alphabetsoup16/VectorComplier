@@ -1,0 +1,249 @@
+{
+  "schema_version": 1,
+  "suite": "InterleavedReadout_Qwen3_4B_v36",
+  "backbone": "Qwen/Qwen3-4B",
+  "layer_split": 28,
+  "n_layers": 36,
+  "d_model": 2560,
+  "projector_checkpoint": "vocab_projector.safetensors",
+  "projector_arch": "vc_vocab_result_projector_v1",
+  "projector_rank": 128,
+  "projector_params": 660608,
+  "projector_size_mb": 2.52,
+  "train_examples": 1800,
+  "train_two_span_examples": 140,
+  "train_history": [
+    {
+      "epoch": 1,
+      "mean_ce_loss": 0.1312,
+      "elapsed_s": 41.84
+    },
+    {
+      "epoch": 2,
+      "mean_ce_loss": 0.023,
+      "elapsed_s": 80.66
+    },
+    {
+      "epoch": 3,
+      "mean_ce_loss": 0.0073,
+      "elapsed_s": 119.36
+    },
+    {
+      "epoch": 4,
+      "mean_ce_loss": 0.0039,
+      "elapsed_s": 158.0
+    },
+    {
+      "epoch": 5,
+      "mean_ce_loss": 0.0006,
+      "elapsed_s": 196.58
+    }
+  ],
+  "gate1_typed_wasmtime": {
+    "tasks": 20,
+    "baseline_exact_match": "0/20",
+    "interleaved_exact_match": "20/20",
+    "median_wasm_ms": 1.244,
+    "code_tokens_emitted_total": 0,
+    "tasks_detail": [
+      {
+        "name": "int_mul_add_1",
+        "expect": "76416",
+        "baseline_text": "76528",
+        "baseline_ok": false,
+        "interleaved_text": "76416",
+        "interleaved_ok": true,
+        "wasm_ms": 1.946
+      },
+      {
+        "name": "int_mul_add_2",
+        "expect": "83397",
+        "baseline_text": "83201",
+        "baseline_ok": false,
+        "interleaved_text": "83397",
+        "interleaved_ok": true,
+        "wasm_ms": 1.316
+      },
+      {
+        "name": "int_neg_1",
+        "expect": "-249349",
+        "baseline_text": "-249, 999",
+        "baseline_ok": false,
+        "interleaved_text": "-249349",
+        "interleaved_ok": true,
+        "wasm_ms": 1.139
+      },
+      {
+        "name": "int_neg_2",
+        "expect": "-102594",
+        "baseline_text": "1234",
+        "baseline_ok": false,
+        "interleaved_text": "-102594",
+        "interleaved_ok": true,
+        "wasm_ms": 1.212
+      },
+      {
+        "name": "int_big_1",
+        "expect": "650176",
+        "baseline_text": "648, 605",
+        "baseline_ok": false,
+        "interleaved_text": "650176",
+        "interleaved_ok": true,
+        "wasm_ms": 1.186
+      },
+      {
+        "name": "int_small",
+        "expect": "-810",
+        "baseline_text": "-720",
+        "baseline_ok": false,
+        "interleaved_text": "-810",
+        "interleaved_ok": true,
+        "wasm_ms": 1.238
+      },
+      {
+        "name": "bool_gt_t1",
+        "expect": "true",
+        "baseline_text": "True\n\nCheck if 8412 > 8399 and return boolean.\nResult",
+        "baseline_ok": false,
+        "interleaved_text": "true",
+        "interleaved_ok": true,
+        "wasm_ms": 1.271
+      },
+      {
+        "name": "bool_gt_f1",
+        "expect": "false",
+        "baseline_text": "False\n\nCheck if 4017 is greater than 4091.\nStep",
+        "baseline_ok": false,
+        "interleaved_text": "false",
+        "interleaved_ok": true,
+        "wasm_ms": 1.321
+      },
+      {
+        "name": "bool_gt_t2",
+        "expect": "true",
+        "baseline_text": "True\n\nCheck if -12 > -48 and return boolean.\nResult: True\n\nCheck",
+        "baseline_ok": false,
+        "interleaved_text": "true",
+        "interleaved_ok": true,
+        "wasm_ms": 1.218
+      },
+      {
+        "name": "bool_gt_f2",
+        "expect": "false",
+        "baseline_text": "False\n\nCheck if 777 > 777 and return boolean.\nResult: False",
+        "baseline_ok": false,
+        "interleaved_text": "false",
+        "interleaved_ok": true,
+        "wasm_ms": 1.332
+      },
+      {
+        "name": "hex_xor_1",
+        "expect": "0x9bf4",
+        "baseline_text": "0x00000000",
+        "baseline_ok": false,
+        "interleaved_text": "0x9bf4",
+        "interleaved_ok": true,
+        "wasm_ms": 1.22
+      },
+      {
+        "name": "hex_xor_2",
+        "expect": "0xf00f",
+        "baseline_text": "0x0000",
+        "baseline_ok": false,
+        "interleaved_text": "0xf00f",
+        "interleaved_ok": true,
+        "wasm_ms": 1.242
+      },
+      {
+        "name": "hex_xor_3",
+        "expect": "0xff00",
+        "baseline_text": "0x00000000",
+        "baseline_ok": false,
+        "interleaved_text": "0xff00",
+        "interleaved_ok": true,
+        "wasm_ms": 1.317
+      },
+      {
+        "name": "hex_xor_4",
+        "expect": "0x152ae",
+        "baseline_text": "0x00000000",
+        "baseline_ok": false,
+        "interleaved_text": "0x152ae",
+        "interleaved_ok": true,
+        "wasm_ms": 1.242
+      },
+      {
+        "name": "arr_pair_1",
+        "expect": "[437, 42]",
+        "baseline_text": "[437, 42]\n\nWait, but the problem says to return a list of",
+        "baseline_ok": false,
+        "interleaved_text": "[437, 42]",
+        "interleaved_ok": true,
+        "wasm_ms": 1.234
+      },
+      {
+        "name": "arr_pair_2",
+        "expect": "[527, 48]",
+        "baseline_text": "[527, 48]\nAnswer: [527, 48]",
+        "baseline_ok": false,
+        "interleaved_text": "[527, 48]",
+        "interleaved_ok": true,
+        "wasm_ms": 1.277
+      },
+      {
+        "name": "arr_pair_3",
+        "expect": "[533, 54]",
+        "baseline_text": "[533, 54]\n\nWait, but the problem says to return the list as",
+        "baseline_ok": false,
+        "interleaved_text": "[533, 54]",
+        "interleaved_ok": true,
+        "wasm_ms": 1.435
+      },
+      {
+        "name": "json_1",
+        "expect": "{\"value\":3973,\"even\":false}",
+        "baseline_text": "{\"result\": 3973, \"even\": false}\n\nWait, but 13",
+        "baseline_ok": false,
+        "interleaved_text": "{\"value\":3973,\"even\":false}",
+        "interleaved_ok": true,
+        "wasm_ms": 1.217
+      },
+      {
+        "name": "json_2",
+        "expect": "{\"value\":3968,\"even\":true}",
+        "baseline_text": "{\"result\": 4000, \"even\": true}\n\nWait, but 24",
+        "baseline_ok": false,
+        "interleaved_text": "{\"value\":3968,\"even\":true}",
+        "interleaved_ok": true,
+        "wasm_ms": 1.247
+      },
+      {
+        "name": "json_3",
+        "expect": "{\"value\":-1387,\"even\":false}",
+        "baseline_text": "{\"result\": -1387, \"even\": false}\n```\n\nBut wait, the",
+        "baseline_ok": false,
+        "interleaved_text": "{\"value\":-1387,\"even\":false}",
+        "interleaved_ok": true,
+        "wasm_ms": 1.333
+      }
+    ]
+  },
+  "gate2_counterfactual": {
+    "pairs": 10,
+    "exact_switches": "9/10"
+  },
+  "gate3_chat_bypass": {
+    "prompts": 6,
+    "zero_diff": "6/6",
+    "max_logit_diff": 0.0
+  },
+  "gate4_multi_trigger": {
+    "tasks": 4,
+    "both_exact": "4/4"
+  },
+  "gate5_prose_wrapped": {
+    "tasks": 4,
+    "exact_match": "4/4"
+  },
+  "total_seconds": 340.01
+}
