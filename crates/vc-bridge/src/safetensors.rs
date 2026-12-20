@@ -223,6 +223,35 @@ impl SafeTensors {
         self.tensors.contains_key(name)
     }
 
+    /// Extract a contiguous `U8` tensor as raw bytes.
+    pub fn tensor_u8(&self, name: &str, expected_shape: &[usize]) -> Result<Vec<u8>> {
+        let entry = self
+            .tensors
+            .get(name)
+            .with_context(|| format!("missing tensor `{name}` in safetensors"))?;
+        ensure!(
+            entry.dtype == "U8",
+            "tensor `{name}` dtype must be U8 (got `{}`)",
+            entry.dtype
+        );
+        ensure!(
+            entry.shape == expected_shape,
+            "tensor `{name}` shape mismatch: expected {:?}, got {:?}",
+            expected_shape,
+            entry.shape
+        );
+        let expected_bytes = expected_shape
+            .iter()
+            .try_fold(1usize, |acc, &d| acc.checked_mul(d))
+            .context("tensor element count overflow")?;
+        let actual_bytes = entry.end - entry.start;
+        ensure!(
+            actual_bytes == expected_bytes,
+            "tensor `{name}` byte length mismatch: expected {expected_bytes}, got {actual_bytes}"
+        );
+        Ok(self.data[entry.start..entry.end].to_vec())
+    }
+
     /// Extract a contiguous `F32`, `F16`, or `BF16` tensor as finite `f32` values.
     pub fn tensor_f32(&self, name: &str, expected_shape: &[usize]) -> Result<Vec<f32>> {
         let entry = self

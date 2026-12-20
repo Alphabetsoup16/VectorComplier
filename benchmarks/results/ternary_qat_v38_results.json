@@ -1,0 +1,131 @@
+{
+  "milestone": "Option_B_v38_ternary_qat_158b",
+  "backbone": "Qwen3-14B-4bit (MLX Apple Silicon)",
+  "experiment_b1_gate": {
+    "train_prompts": 188,
+    "eval_requests": 1320,
+    "baseline_fp32": {
+      "bytes": 10553056,
+      "mb": 10.553,
+      "compute_routed": "1100/1100",
+      "compute_acc": 1.0,
+      "non_compute_bypassed": "220/220",
+      "bypass_acc": 1.0,
+      "false_triggers": 0,
+      "total_acc": 1.0,
+      "median_gate_ms": 0.0637
+    },
+    "ptq_ternary_158b": {
+      "est_packed_bytes": 689440,
+      "compression_x": 15.31,
+      "compute_routed": "1100/1100",
+      "compute_acc": 1.0,
+      "non_compute_bypassed": "220/220",
+      "bypass_acc": 1.0,
+      "false_triggers": 0,
+      "total_acc": 1.0,
+      "median_gate_ms": 0.6914
+    },
+    "qat_ternary_158b": {
+      "checkpoint": "qwen3_14b_v38_ternary_gate.safetensors",
+      "bytes": 689440,
+      "kb": 673.3,
+      "mb": 0.689,
+      "compression_x": 15.31,
+      "train_seconds": 0.94,
+      "final_loss": 0.029,
+      "compute_routed": "1100/1100",
+      "compute_acc": 1.0,
+      "non_compute_bypassed": "220/220",
+      "bypass_acc": 1.0,
+      "false_triggers": 0,
+      "total_acc": 1.0,
+      "median_gate_ms": 0.6827
+    }
+  },
+  "experiment_b2_drafter": {
+    "train_rows": 2500,
+    "val_rows": 200,
+    "epochs": 8,
+    "train_seconds": 47.91,
+    "baseline_v36_f16": {
+      "bytes": 39268336,
+      "mb": 39.27,
+      "val_tok": 0.91525,
+      "plb_tasks": 40,
+      "accept_rate": 0.5608,
+      "accepted_over_total": "249/444",
+      "speculative_exact_parity": "40/40",
+      "median_spec_ms": 61.35
+    },
+    "ptq_ternary_158b": {
+      "packed_bytes": 5820320,
+      "packed_mb": 5.82,
+      "compression_x": 6.75,
+      "val_tok": 0.8152,
+      "plb_tasks": 40,
+      "accept_rate": 0.1955,
+      "accepted_over_total": "182/931",
+      "speculative_exact_parity": "40/40",
+      "median_spec_ms": 65.97
+    },
+    "qat_ternary_158b": {
+      "packed_bytes": 5820320,
+      "packed_mb": 5.82,
+      "compression_x": 6.75,
+      "val_tok": 0.90377,
+      "plb_tasks": 40,
+      "accept_rate": 0.8058,
+      "accepted_over_total": "249/309",
+      "speculative_exact_parity": "40/40",
+      "median_spec_ms": 60.19
+    }
+  },
+  "rust_cpu_matmul_free_bench": [
+    {
+      "shape": "gate_w1_14b",
+      "out": 256,
+      "in": 10240,
+      "dense_f32_bytes": 10486784,
+      "ternary_bytes": 657408,
+      "compression_x": 15.95,
+      "dense_p50_us": 548.04,
+      "ternary_p50_us": 1076.92,
+      "speedup_x": 0.509
+    },
+    {
+      "shape": "drafter_in_proj_14b",
+      "out": 384,
+      "in": 5120,
+      "dense_f32_bytes": 7865856,
+      "ternary_bytes": 494592,
+      "compression_x": 15.9,
+      "dense_p50_us": 407.79,
+      "ternary_p50_us": 807.04,
+      "speedup_x": 0.505
+    },
+    {
+      "shape": "drafter_fc1_14b",
+      "out": 1536,
+      "in": 384,
+      "dense_f32_bytes": 2365440,
+      "ternary_bytes": 159744,
+      "compression_x": 14.81,
+      "dense_p50_us": 118.5,
+      "ternary_p50_us": 221.75,
+      "speedup_x": 0.534
+    },
+    {
+      "shape": "drafter_fc2_14b",
+      "out": 384,
+      "in": 1536,
+      "dense_f32_bytes": 2360832,
+      "ternary_bytes": 150528,
+      "compression_x": 15.68,
+      "dense_p50_us": 121.04,
+      "ternary_p50_us": 236.96,
+      "speedup_x": 0.511
+    }
+  ],
+  "total_seconds": 293.39
+}

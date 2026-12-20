@@ -89,7 +89,7 @@ _ITERATIVE_HINT_RE = re.compile(
     r"popcount|set bits|1-bits|bit count|collatz|divisor|divisors|prime|triangular|series|"
     r"double sum|nested|product of|sum of integers|sum 1|from\s+\d+\s+to|power|exponent|"
     r"sqrt|square root|digits|steps|reach 1|recurrence"
-    r")\b|\.\.\.|<=.*\bi\b|\bi\s*<=|\bfor\s+\w+\s+in\b|\^[23]\b|\*\*\s*\d",
+    r")\b|\.\.\.|<=.*\bi\b|\bi\s*<=|\bfor\s+\w+\s+in\b|\^\d+\b|\*\*\s*\d",
     re.IGNORECASE,
 )
 
@@ -101,7 +101,11 @@ _ANCHOR_PREFIX_RE = re.compile(
     r"\bdivisible by|\bmultiple of|\bbase|\bstep)\s*$",
     re.IGNORECASE,
 )
-_TYPE_DIM_SUFFIX_RE = re.compile(r"^(?:-bit|x2|x3|-way|-input|-element|st|nd|rd|th)\b", re.I)
+_TYPE_DIM_SUFFIX_RE = re.compile(r"^(?:-bit|x2|x3|-way|-input|-element)\b", re.I)
+_POSITIONAL_NOUN_RE = re.compile(
+    r"^(?:st|nd|rd|th)\s+(?:byte|element|item|bit|half|part|pass|phase|word|arg|param|input)\b",
+    re.I,
+)
 
 
 def _is_syntactic_literal_constant(prompt: str, tok: str, start: int, end: int) -> bool:
@@ -120,8 +124,11 @@ def _is_syntactic_literal_constant(prompt: str, tok: str, start: int, end: int) 
     # Bitwise / shift / modulo literal constants (`& 255`, `<< 8`, `>> 1`, `% 2`, `mod 10`)
     if _BITWISE_PREFIX_RE.search(before_4) or re.search(r"\bmod\s+$", before_16):
         return True
-    # Type / dimensional modifiers (`32-bit`, `2x2`, `3-way`, `1st`)
-    if _TYPE_DIM_SUFFIX_RE.match(after_12):
+    # Type / dimensional modifiers (`32-bit`, `2x2`, `3-way`) and positional nouns (`1st byte`)
+    # while keeping sequence ordinals (`10th Fibonacci`, `12th triangular`, `15th prime`) as args.
+    if _TYPE_DIM_SUFFIX_RE.match(after_12) or (
+        tok in ("1", "2", "3") and _POSITIONAL_NOUN_RE.match(after_12)
+    ):
         return True
     # Subtraction-by-1 idiom `(a - 1)`
     if tok == "1" and before_4.rstrip().endswith("-") and after_12.lstrip().startswith(")"):
@@ -165,7 +172,7 @@ def _substitute_args(
     return "".join(rebuilt_parts), arg_vals
 
 
-def infer_interface_from_prompt(prompt: str) -> InferredInterface:
+def infer_interface_from_prompt(prompt: str, *, iter_locals: int = 3) -> InferredInterface:
     """Autonomous, task-agnostic interface inference from raw prompt text only.
 
     Zero gold IR, zero expected answers, zero task lookup tables.
@@ -198,8 +205,14 @@ def infer_interface_from_prompt(prompt: str) -> InferredInterface:
             output_format=out_fmt,
         )
 
-    # 2. Extract numeric operands while preserving syntactic literal constants
-    token_matches = list(re.finditer(r"(?<![A-Za-z0-9_])(-?\d+)(?![A-Za-z0-9_])", prompt))
+    # 2. Extract numeric operands (including ordinals like `10th`) while preserving syntactic literal constants
+    token_matches = list(
+        re.finditer(
+            r"(?<![A-Za-z0-9_])(-?\d+)(?:(?=(?:st|nd|rd|th)\b)|(?![A-Za-z0-9_]))",
+            prompt,
+            flags=re.IGNORECASE,
+        )
+    )
     symbolic, arg_vals = _substitute_args(prompt, token_matches, skip_literals=True)
     # Fallback: if literal filtering left zero args, take first 1..4 integer tokens unfiltered
     if not arg_vals and token_matches:
@@ -217,7 +230,7 @@ def infer_interface_from_prompt(prompt: str) -> InferredInterface:
     if not arg_vals:
         arg_vals = [0, 0]
     param_types = ["i32"] * len(arg_vals)
-    locs = ["i32", "i32", "i32"] if _ITERATIVE_HINT_RE.search(prompt) else []
+    locs = ["i32"] * max(0, int(iter_locals)) if _ITERATIVE_HINT_RE.search(prompt) else []
     return InferredInterface(
         spec_prompt=symbolic.strip(),
         param_types=param_types,

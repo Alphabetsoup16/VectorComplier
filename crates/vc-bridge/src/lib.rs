@@ -14,6 +14,7 @@ pub mod latent_adapter;
 pub mod prng;
 pub mod root_lts;
 pub mod safetensors;
+pub mod ternary;
 pub mod transformer;
 pub mod typed_decoder;
 pub mod typed_encoder;
@@ -36,6 +37,7 @@ pub use root_lts::{
     CONTEXT_DIM,
 };
 pub use safetensors::{bf16_to_f32, f16_to_f32, SafeTensors};
+pub use ternary::TernaryLinear;
 pub use transformer::{SafetensorsLatentDecoder, TransformerConfig};
 pub use typed_decoder::{
     typed_token_id_by_name, TypedLatentDecoder, TypedTransformerConfig, TYPED_BOS_ID, TYPED_PAD_ID,

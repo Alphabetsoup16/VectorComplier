@@ -88,6 +88,29 @@ class ResearchM0IsolationTest(unittest.TestCase):
         self.assertEqual(fib_if.locs, ["i32", "i32", "i32"])
         self.assertEqual([a["value"] for a in fib_if.typed_args], [12])
 
+        # Ordinal arguments stay as args while positional nouns remain literals
+        ord_fib = infer_interface_from_prompt("Compute the 10th Fibonacci number.")
+        self.assertEqual(ord_fib.locs, ["i32", "i32", "i32"])
+        self.assertEqual([a["value"] for a in ord_fib.typed_args], [10])
+        ord_tri = infer_interface_from_prompt("Compute the 12th triangular number.")
+        self.assertEqual([a["value"] for a in ord_tri.typed_args], [12])
+        ord_prime = infer_interface_from_prompt("Return the 15th prime number.")
+        self.assertEqual([a["value"] for a in ord_prime.typed_args], [15])
+        ord_fib4 = infer_interface_from_prompt("Compute the 10th Fibonacci number.", iter_locals=4)
+        self.assertEqual(ord_fib4.locs, ["i32", "i32", "i32", "i32"])
+        pos_byte = infer_interface_from_prompt("Return the 1st byte of value 42.")
+        self.assertEqual([a["value"] for a in pos_byte.typed_args], [42])
+        gcd_if = infer_interface_from_prompt("Compute gcd(48, 18).")
+        self.assertEqual([a["value"] for a in gcd_if.typed_args], [48, 18])
+        collatz_if = infer_interface_from_prompt("Count Collatz steps from 27 to reach 1.")
+        self.assertEqual([a["value"] for a in collatz_if.typed_args], [27])
+        dsum_if = infer_interface_from_prompt("Compute the digit sum of 98765.")
+        self.assertEqual([a["value"] for a in dsum_if.typed_args], [98765])
+        powmod_if = infer_interface_from_prompt("Compute 7^13 mod 100.")
+        self.assertEqual(powmod_if.locs, ["i32", "i32", "i32"])
+        self.assertEqual([a["value"] for a in powmod_if.typed_args], [7])
+        self.assertIn("mod 100", powmod_if.spec_prompt)
+
         coeff_if = infer_interface_from_prompt("Compute i32 4 * 17 + 9.")
         self.assertEqual([a["value"] for a in coeff_if.typed_args], [17, 9])
         self.assertIn("4 * a + b", coeff_if.spec_prompt)
@@ -123,3 +146,34 @@ class ResearchM0IsolationTest(unittest.TestCase):
             ).output_format,
             "json_even",
         )
+
+    def test_all_mlx_typed_vocab_tables_match_rust_canonical_120(self) -> None:
+        import ast
+        import re
+
+        rs_txt = (ROOT / "crates" / "vc-bridge" / "src" / "typed_decoder.rs").read_text(
+            encoding="utf-8"
+        )
+        m = re.search(r"pub const TYPED_VOCAB_NAMES:.*?\[(.*?)\];", rs_txt, re.S)
+        self.assertIsNotNone(m)
+        assert m is not None
+        rust_120 = re.findall(r'"([^"]+)"', m.group(1))[:120]
+        self.assertEqual(len(rust_120), 120)
+
+        checked = 0
+        for py_path in sorted((ROOT / "mlx").glob("*.py")):
+            tree = ast.parse(py_path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if (
+                    isinstance(node, ast.AnnAssign)
+                    and getattr(node.target, "id", None) == "TYPED_VOCAB_NAMES"
+                    and isinstance(node.value, (ast.Tuple, ast.List))
+                ):
+                    vals = list(ast.literal_eval(node.value))
+                    self.assertEqual(
+                        vals[:120],
+                        rust_120,
+                        f"TYPED_VOCAB_NAMES mismatch vs Rust canonical 120 in {py_path.name}",
+                    )
+                    checked += 1
+        self.assertGreaterEqual(checked, 8)

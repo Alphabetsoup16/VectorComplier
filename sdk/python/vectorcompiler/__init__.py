@@ -97,6 +97,13 @@ from .router import (
     classify_request,
 )
 from .server import create_latent_http_server, detect_model_profile, resolve_server_assets
+from .ternary import (
+    TERNARY_GATE_ARCH,
+    TernarySinglePassGate,
+    pack_ternary_2bit,
+    quantize_absmean_ternary,
+    unpack_ternary_2bit,
+)
 
 __all__ = [
     "AGENT_PRESETS",
@@ -105,6 +112,7 @@ __all__ = [
     "PROMPT_CONDITIONING_NONE",
     "PROMPT_CONDITIONING_SIG_HEADER_V1",
     "RESULT_SYMBOLS",
+    "TERNARY_GATE_ARCH",
     "TRAP_KINDS",
     "ZOBS_FEATURE_DIM",
     "AgentPreset",
@@ -147,6 +155,7 @@ __all__ = [
     "SglangHiddenStateTap",
     "SinglePassLatentGate",
     "TapCapture",
+    "TernarySinglePassGate",
     "UpstreamForwarder",
     "VerificationVerdict",
     "VllmHiddenStateTap",
@@ -179,9 +188,12 @@ __all__ = [
     "load_native_wasm_head_metadata",
     "load_safetensors_selective",
     "mine_macro_motifs",
+    "pack_ternary_2bit",
+    "quantize_absmean_ternary",
     "resolve_server_assets",
     "run_metal_shader_mlx",
     "sglang_model_runner_snippet",
+    "unpack_ternary_2bit",
     "vllm_worker_patch_snippet",
 ]
 
