@@ -1239,7 +1239,9 @@ class RuntimeAndServerTest(unittest.TestCase):
     def test_v18_rest_em_filter_and_linear_soup_blender(self) -> None:
         import importlib.util
 
-        if importlib.util.find_spec("mlx.core") is None:
+        try:
+            import mlx.core  # noqa: F401
+        except ImportError:
             self.skipTest("MLX not installed in active interpreter")
 
         repo_root = Path(__file__).resolve().parents[3]
@@ -1385,7 +1387,9 @@ class RuntimeAndServerTest(unittest.TestCase):
     def test_v19_eval_bundle_normalization_and_flex_repulsion(self) -> None:
         import importlib.util
 
-        if importlib.util.find_spec("mlx.core") is None:
+        try:
+            import mlx.core  # noqa: F401
+        except ImportError:
             self.skipTest("MLX not installed in active interpreter")
 
         import numpy as np
