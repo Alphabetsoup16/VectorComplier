@@ -32,6 +32,7 @@ class AutoAndPlannerTest(unittest.TestCase):
                 args=[317, 241, 19],
                 verify=True,
                 effort="balanced",
+                budget_ms=30000,
             )
             self.assertIsInstance(out, ExecutableOutput)
             self.assertEqual(out.answer, 76416)

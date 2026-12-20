@@ -184,12 +184,46 @@ TYPED_VOCAB_NAMES: tuple[str, ...] = (
     "store_u8_idx",
     "store_i32_idx",
     "store_i64_idx",
+    "i32_div_s",
+    "i32_div_u",
+    "i32_rem_s",
+    "i32_ne",
+    "i32_le_s",
+    "i32_le_u",
+    "i32_ge_s",
+    "i32_ge_u",
+    "i32_clz",
+    "i32_ctz",
+    "i32_popcnt",
+    "i32_rotl",
+    "i32_rotr",
+    "i64_div_s",
+    "i64_div_u",
+    "i64_rem_s",
+    "i64_rem_u",
+    "i64_shl",
+    "i64_shr_s",
+    "i64_shr_u",
+    "i64_gt_s",
+    "f32_sqrt",
+    "local_get_6",
+    "local_set_6",
+    "local_get_7",
+    "local_set_7",
+    "i32_const_32",
+    "i32_const_100",
+    "f32_eq",
+    "f32_le",
+    "f32_ge",
+    "i64_extend_i32_u",
+    "i64_ne",
 )
 TYPED_VOCAB_SIZE_V2 = 85
 TYPED_VOCAB_SIZE_V3 = 93
 TYPED_VOCAB_SIZE_V4 = 97
 TYPED_VOCAB_SIZE_V5 = 105
 TYPED_VOCAB_SIZE_V6 = 120
+TYPED_VOCAB_SIZE_V7 = 127
 TYPED_VOCAB_SIZE = len(TYPED_VOCAB_NAMES)
 TYPED_NAME_TO_ID = {name: i for i, name in enumerate(TYPED_VOCAB_NAMES)}
 

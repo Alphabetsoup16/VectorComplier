@@ -770,13 +770,42 @@ impl ImpCtx {
                     Self::bin_s(stack, "*", "mul")?;
                 }
                 Instr::F32Div | Instr::F64Div => Self::bin_s(stack, "/", "div")?,
+                Instr::I32DivS | Instr::I64DivS => Self::bin_s(stack, "/", "div_s")?,
+                Instr::I32DivU | Instr::I64DivU => Self::bin_s(stack, "/", "div_u")?,
+                Instr::I32RemS | Instr::I64RemS => Self::bin_s(stack, "%", "rem_s")?,
                 Instr::I32And | Instr::I64And => Self::bin_s(stack, "&", "and")?,
                 Instr::I32Or | Instr::I64Or => Self::bin_s(stack, "|", "or")?,
                 Instr::I32Xor | Instr::I64Xor => Self::bin_s(stack, "^", "xor")?,
                 Instr::I32Shl | Instr::I64Shl => Self::bin_s(stack, "<<", "shl")?,
                 Instr::I32ShrS | Instr::I64ShrS => Self::bin_s(stack, ">>", "shr_s")?,
                 Instr::I32ShrU | Instr::I64ShrU => Self::bin_s(stack, ">>", "shr_u")?,
-                Instr::I32RemU => Self::bin_s(stack, "%", "rem_u")?,
+                Instr::I32RemU | Instr::I64RemU => Self::bin_s(stack, "%", "rem_u")?,
+                Instr::I32Rotl => {
+                    let b = Self::pop_s(stack, "rotl rhs")?;
+                    let a = Self::pop_s(stack, "rotl lhs")?;
+                    stack.push(format!("rotl({a}, {b})"));
+                }
+                Instr::I32Rotr => {
+                    let b = Self::pop_s(stack, "rotr rhs")?;
+                    let a = Self::pop_s(stack, "rotr lhs")?;
+                    stack.push(format!("rotr({a}, {b})"));
+                }
+                Instr::I32Clz => {
+                    let a = Self::pop_s(stack, "clz")?;
+                    stack.push(format!("clz({a})"));
+                }
+                Instr::I32Ctz => {
+                    let a = Self::pop_s(stack, "ctz")?;
+                    stack.push(format!("ctz({a})"));
+                }
+                Instr::I32Popcnt => {
+                    let a = Self::pop_s(stack, "popcnt")?;
+                    stack.push(format!("popcnt({a})"));
+                }
+                Instr::F32Sqrt => {
+                    let a = Self::pop_s(stack, "f32_sqrt")?;
+                    stack.push(format!("sqrt({a})"));
+                }
                 Instr::F32Neg | Instr::F64Neg => {
                     let a = Self::pop_s(stack, "float_neg")?;
                     stack.push(format!("(-{a})"));
@@ -806,6 +835,15 @@ impl ImpCtx {
                         DecompileLang::Python => format!("int({a} == {b})"),
                         DecompileLang::Rust => format!("i32::from({a} == {b})"),
                         _ => format!("({a} == {b} ? 1 : 0)"),
+                    });
+                }
+                Instr::I32Ne | Instr::I64Ne => {
+                    let b = Self::pop_s(stack, "ne rhs")?;
+                    let a = Self::pop_s(stack, "ne lhs")?;
+                    stack.push(match self.lang {
+                        DecompileLang::Python => format!("int({a} != {b})"),
+                        DecompileLang::Rust => format!("i32::from({a} != {b})"),
+                        _ => format!("({a} != {b} ? 1 : 0)"),
                     });
                 }
                 Instr::I32Eqz => {
@@ -844,6 +882,24 @@ impl ImpCtx {
                         _ => format!("({a} > {b} ? 1 : 0)"),
                     });
                 }
+                Instr::I32LeS | Instr::I32LeU | Instr::F32Le => {
+                    let b = Self::pop_s(stack, "le rhs")?;
+                    let a = Self::pop_s(stack, "le lhs")?;
+                    stack.push(match self.lang {
+                        DecompileLang::Python => format!("int({a} <= {b})"),
+                        DecompileLang::Rust => format!("i32::from({a} <= {b})"),
+                        _ => format!("({a} <= {b} ? 1 : 0)"),
+                    });
+                }
+                Instr::I32GeS | Instr::I32GeU | Instr::F32Ge => {
+                    let b = Self::pop_s(stack, "ge rhs")?;
+                    let a = Self::pop_s(stack, "ge lhs")?;
+                    stack.push(match self.lang {
+                        DecompileLang::Python => format!("int({a} >= {b})"),
+                        DecompileLang::Rust => format!("i32::from({a} >= {b})"),
+                        _ => format!("({a} >= {b} ? 1 : 0)"),
+                    });
+                }
                 Instr::I64ExtendI32S => {
                     let a = Self::pop_s(stack, "i64_extend_i32_s")?;
                     stack.push(match self.lang {
@@ -851,6 +907,15 @@ impl ImpCtx {
                         DecompileLang::C => format!("((int64_t)({a}))"),
                         DecompileLang::Python => format!("int({a})"),
                         DecompileLang::Expr => format!("i64({a})"),
+                    });
+                }
+                Instr::I64ExtendI32U => {
+                    let a = Self::pop_s(stack, "i64_extend_i32_u")?;
+                    stack.push(match self.lang {
+                        DecompileLang::Rust => format!("(({a} as u32) as i64)"),
+                        DecompileLang::C => format!("((int64_t)(uint32_t)({a}))"),
+                        DecompileLang::Python => format!("(({a}) & 0xffffffff)"),
+                        DecompileLang::Expr => format!("u64({a})"),
                     });
                 }
                 Instr::I32WrapI64 => {

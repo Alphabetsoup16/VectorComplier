@@ -15,13 +15,13 @@ use crate::safetensors::SafeTensors;
 use crate::transformer::{gelu_tanh, FlatKvCache, LayerNorm, Linear};
 use crate::typed_decoder::{
     map_local_by_canon, TYPED_BOS_ID, TYPED_VOCAB_SIZE, TYPED_VOCAB_SIZE_V2, TYPED_VOCAB_SIZE_V3,
-    TYPED_VOCAB_SIZE_V4, TYPED_VOCAB_SIZE_V5, TYPED_VOCAB_SIZE_V6,
+    TYPED_VOCAB_SIZE_V4, TYPED_VOCAB_SIZE_V5, TYPED_VOCAB_SIZE_V6, TYPED_VOCAB_SIZE_V7,
 };
 
 pub const DIRECT_DECODER_ARCH: &str = "direct_latent_decoder_v1";
 
 pub type DirectDecodedCandidate = (Vec<usize>, Module, f32);
-pub type DirectMaskedCandidate = (Vec<usize>, Module, f32, Vec<[u32; 4]>);
+pub type DirectMaskedCandidate = (Vec<usize>, Module, f32, Vec<[u32; 5]>);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DirectDecoderConfig {
@@ -88,6 +88,7 @@ impl DirectDecoderConfig {
                     | TYPED_VOCAB_SIZE_V4
                     | TYPED_VOCAB_SIZE_V5
                     | TYPED_VOCAB_SIZE_V6
+                    | TYPED_VOCAB_SIZE_V7
                     | TYPED_VOCAB_SIZE
             ),
             "unexpected vocab_size {} for direct decoder",
@@ -527,9 +528,9 @@ impl DirectLatentWasmDecoder {
         vocab_size: usize,
         local_by_canon: &[Option<usize>; TYPED_VOCAB_SIZE],
         local_mask: &[bool],
-    ) -> [u32; 4] {
-        let mut words = [0u32; 4];
-        for (cid, loc_opt) in local_by_canon.iter().enumerate().take(vocab_size.min(128)) {
+    ) -> [u32; 5] {
+        let mut words = [0u32; 5];
+        for (cid, loc_opt) in local_by_canon.iter().enumerate().take(vocab_size.min(160)) {
             if let Some(lid) = *loc_opt {
                 if local_mask.get(lid).copied().unwrap_or(false) {
                     words[cid / 32] |= 1u32 << (cid % 32);
@@ -866,7 +867,7 @@ impl DirectLatentWasmDecoder {
     }
 
     /// Sample `1 + n_particles` valid Wasm modules in parallel across active particles,
-    /// optionally capturing per-step `[u32; 4]` canonical valid-token bitmasks for on-policy RL.
+    /// optionally capturing per-step `[u32; 5]` canonical valid-token bitmasks for on-policy RL.
     #[allow(clippy::too_many_arguments)]
     pub fn decode_candidates_with_masks_from_encoded(
         &self,
@@ -942,7 +943,7 @@ impl DirectLatentWasmDecoder {
         let mut mask_states: Vec<TypedStackMaskState> = Vec::with_capacity(total_k);
         let mut rngs: Vec<Option<SplitMix64>> = Vec::with_capacity(total_k);
         let mut toks_all: Vec<Vec<usize>> = Vec::with_capacity(total_k);
-        let mut masks_all: Vec<Vec<[u32; 4]>> = Vec::with_capacity(total_k);
+        let mut masks_all: Vec<Vec<[u32; 5]>> = Vec::with_capacity(total_k);
         let mut logp_sums = vec![0.0f32; total_k];
         let mut prev_canons = vec![TYPED_BOS_ID; total_k];
         let mut active = vec![false; total_k];

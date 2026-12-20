@@ -395,67 +395,26 @@ fn lift_single_func(
             Operator::I32Shl => push_instr(&mut frames, &mut root, Instr::I32Shl),
             Operator::I32ShrS => push_instr(&mut frames, &mut root, Instr::I32ShrS),
             Operator::I32ShrU => push_instr(&mut frames, &mut root, Instr::I32ShrU),
-            Operator::I32Rotl => {
-                let sx = (sig.params.len() + declared_locals.len()) as u32;
-                let sr = sx + 1;
-                declared_locals.push(ValType::I32);
-                declared_locals.push(ValType::I32);
-                push_instr(&mut frames, &mut root, Instr::LocalSet { index: sr });
-                push_instr(&mut frames, &mut root, Instr::LocalSet { index: sx });
-                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sx });
-                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sr });
-                push_instr(&mut frames, &mut root, Instr::I32Shl);
-                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sx });
-                push_instr(&mut frames, &mut root, Instr::I32Const { value: 0 });
-                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sr });
-                push_instr(&mut frames, &mut root, Instr::I32Sub);
-                push_instr(&mut frames, &mut root, Instr::I32ShrU);
-                push_instr(&mut frames, &mut root, Instr::I32Or);
-            }
-            Operator::I32Rotr => {
-                let sx = (sig.params.len() + declared_locals.len()) as u32;
-                let sr = sx + 1;
-                declared_locals.push(ValType::I32);
-                declared_locals.push(ValType::I32);
-                push_instr(&mut frames, &mut root, Instr::LocalSet { index: sr });
-                push_instr(&mut frames, &mut root, Instr::LocalSet { index: sx });
-                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sx });
-                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sr });
-                push_instr(&mut frames, &mut root, Instr::I32ShrU);
-                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sx });
-                push_instr(&mut frames, &mut root, Instr::I32Const { value: 0 });
-                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sr });
-                push_instr(&mut frames, &mut root, Instr::I32Sub);
-                push_instr(&mut frames, &mut root, Instr::I32Shl);
-                push_instr(&mut frames, &mut root, Instr::I32Or);
-            }
+            Operator::I32DivS => push_instr(&mut frames, &mut root, Instr::I32DivS),
+            Operator::I32DivU => push_instr(&mut frames, &mut root, Instr::I32DivU),
+            Operator::I32RemS => push_instr(&mut frames, &mut root, Instr::I32RemS),
             Operator::I32RemU => push_instr(&mut frames, &mut root, Instr::I32RemU),
+            Operator::I32Clz => push_instr(&mut frames, &mut root, Instr::I32Clz),
+            Operator::I32Ctz => push_instr(&mut frames, &mut root, Instr::I32Ctz),
+            Operator::I32Popcnt => push_instr(&mut frames, &mut root, Instr::I32Popcnt),
+            Operator::I32Rotl => push_instr(&mut frames, &mut root, Instr::I32Rotl),
+            Operator::I32Rotr => push_instr(&mut frames, &mut root, Instr::I32Rotr),
             Operator::I32Eq => push_instr(&mut frames, &mut root, Instr::I32Eq),
-            Operator::I32Ne => {
-                push_instr(&mut frames, &mut root, Instr::I32Eq);
-                push_instr(&mut frames, &mut root, Instr::I32Eqz);
-            }
+            Operator::I32Ne => push_instr(&mut frames, &mut root, Instr::I32Ne),
             Operator::I32Eqz => push_instr(&mut frames, &mut root, Instr::I32Eqz),
             Operator::I32LtS => push_instr(&mut frames, &mut root, Instr::I32LtS),
             Operator::I32LtU => push_instr(&mut frames, &mut root, Instr::I32LtU),
             Operator::I32GtS => push_instr(&mut frames, &mut root, Instr::I32GtS),
             Operator::I32GtU => push_instr(&mut frames, &mut root, Instr::I32GtU),
-            Operator::I32LeS => {
-                push_instr(&mut frames, &mut root, Instr::I32GtS);
-                push_instr(&mut frames, &mut root, Instr::I32Eqz);
-            }
-            Operator::I32GeS => {
-                push_instr(&mut frames, &mut root, Instr::I32LtS);
-                push_instr(&mut frames, &mut root, Instr::I32Eqz);
-            }
-            Operator::I32LeU => {
-                push_instr(&mut frames, &mut root, Instr::I32GtU);
-                push_instr(&mut frames, &mut root, Instr::I32Eqz);
-            }
-            Operator::I32GeU => {
-                push_instr(&mut frames, &mut root, Instr::I32LtU);
-                push_instr(&mut frames, &mut root, Instr::I32Eqz);
-            }
+            Operator::I32LeS => push_instr(&mut frames, &mut root, Instr::I32LeS),
+            Operator::I32GeS => push_instr(&mut frames, &mut root, Instr::I32GeS),
+            Operator::I32LeU => push_instr(&mut frames, &mut root, Instr::I32LeU),
+            Operator::I32GeU => push_instr(&mut frames, &mut root, Instr::I32GeU),
             Operator::Select => push_instr(&mut frames, &mut root, Instr::Select),
             Operator::I32TruncF32S => push_instr(&mut frames, &mut root, Instr::I32TruncF32S),
             Operator::I32TruncSatF32S => {
@@ -512,19 +471,15 @@ fn lift_single_func(
             }
             Operator::F32ConvertI32S => push_instr(&mut frames, &mut root, Instr::F32ConvertI32S),
             Operator::I64ExtendI32S => push_instr(&mut frames, &mut root, Instr::I64ExtendI32S),
-            Operator::I64ExtendI32U => {
-                push_instr(&mut frames, &mut root, Instr::I64ExtendI32S);
-                push_instr(
-                    &mut frames,
-                    &mut root,
-                    Instr::I64Const { value: 0xFFFF_FFFF },
-                );
-                push_instr(&mut frames, &mut root, Instr::I64And);
-            }
+            Operator::I64ExtendI32U => push_instr(&mut frames, &mut root, Instr::I64ExtendI32U),
             Operator::I32WrapI64 => push_instr(&mut frames, &mut root, Instr::I32WrapI64),
             Operator::I64Add => push_instr(&mut frames, &mut root, Instr::I64Add),
             Operator::I64Sub => push_instr(&mut frames, &mut root, Instr::I64Sub),
             Operator::I64Mul => push_instr(&mut frames, &mut root, Instr::I64Mul),
+            Operator::I64DivS => push_instr(&mut frames, &mut root, Instr::I64DivS),
+            Operator::I64DivU => push_instr(&mut frames, &mut root, Instr::I64DivU),
+            Operator::I64RemS => push_instr(&mut frames, &mut root, Instr::I64RemS),
+            Operator::I64RemU => push_instr(&mut frames, &mut root, Instr::I64RemU),
             Operator::I64And => push_instr(&mut frames, &mut root, Instr::I64And),
             Operator::I64Or => push_instr(&mut frames, &mut root, Instr::I64Or),
             Operator::I64Xor => push_instr(&mut frames, &mut root, Instr::I64Xor),
@@ -533,10 +488,7 @@ fn lift_single_func(
                 push_instr(&mut frames, &mut root, Instr::I64Const { value: 0 });
                 push_instr(&mut frames, &mut root, Instr::I64Eq);
             }
-            Operator::I64Ne => {
-                push_instr(&mut frames, &mut root, Instr::I64Eq);
-                push_instr(&mut frames, &mut root, Instr::I32Eqz);
-            }
+            Operator::I64Ne => push_instr(&mut frames, &mut root, Instr::I64Ne),
             Operator::I64LtS => push_instr(&mut frames, &mut root, Instr::I64LtS),
             Operator::I64LtU => push_instr(&mut frames, &mut root, Instr::I64LtU),
             Operator::I64GtS => push_instr(&mut frames, &mut root, Instr::I64GtS),
@@ -836,42 +788,15 @@ fn lift_single_func(
             Operator::F32Div => push_instr(&mut frames, &mut root, Instr::F32Div),
             Operator::F32Neg => push_instr(&mut frames, &mut root, Instr::F32Neg),
             Operator::F32Abs => push_instr(&mut frames, &mut root, Instr::F32Abs),
+            Operator::F32Sqrt => push_instr(&mut frames, &mut root, Instr::F32Sqrt),
             Operator::F32Copysign => push_instr(&mut frames, &mut root, Instr::F32Copysign),
             Operator::F32Eq => push_instr(&mut frames, &mut root, Instr::F32Eq),
             Operator::F32Ne => {
                 push_instr(&mut frames, &mut root, Instr::F32Eq);
                 push_instr(&mut frames, &mut root, Instr::I32Eqz);
             }
-            Operator::F32Le => {
-                let sa = (sig.params.len() + declared_locals.len()) as u32;
-                let sb = sa + 1;
-                declared_locals.push(ValType::F32);
-                declared_locals.push(ValType::F32);
-                push_instr(&mut frames, &mut root, Instr::LocalSet { index: sb });
-                push_instr(&mut frames, &mut root, Instr::LocalSet { index: sa });
-                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sa });
-                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sb });
-                push_instr(&mut frames, &mut root, Instr::F32Lt);
-                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sa });
-                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sb });
-                push_instr(&mut frames, &mut root, Instr::F32Eq);
-                push_instr(&mut frames, &mut root, Instr::I32Or);
-            }
-            Operator::F32Ge => {
-                let sa = (sig.params.len() + declared_locals.len()) as u32;
-                let sb = sa + 1;
-                declared_locals.push(ValType::F32);
-                declared_locals.push(ValType::F32);
-                push_instr(&mut frames, &mut root, Instr::LocalSet { index: sb });
-                push_instr(&mut frames, &mut root, Instr::LocalSet { index: sa });
-                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sa });
-                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sb });
-                push_instr(&mut frames, &mut root, Instr::F32Gt);
-                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sa });
-                push_instr(&mut frames, &mut root, Instr::LocalGet { index: sb });
-                push_instr(&mut frames, &mut root, Instr::F32Eq);
-                push_instr(&mut frames, &mut root, Instr::I32Or);
-            }
+            Operator::F32Le => push_instr(&mut frames, &mut root, Instr::F32Le),
+            Operator::F32Ge => push_instr(&mut frames, &mut root, Instr::F32Ge),
             Operator::I32ReinterpretF32 => {
                 push_instr(&mut frames, &mut root, Instr::I32ReinterpretF32);
             }
@@ -1258,9 +1183,7 @@ mod tests {
             lifted.func.body,
             vec![
                 Instr::LocalGet { index: 0 },
-                Instr::I64ExtendI32S,
-                Instr::I64Const { value: 0xFFFF_FFFF },
-                Instr::I64And,
+                Instr::I64ExtendI32U,
                 Instr::Return,
             ]
         );

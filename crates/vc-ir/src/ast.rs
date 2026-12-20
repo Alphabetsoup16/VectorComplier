@@ -54,8 +54,16 @@ pub enum Instr {
     I32ShrS,
     /// Logical (unsigned) shift right on i32 (`val, shift` → `(val as u32) >> (shift & 31)`).
     I32ShrU,
+    /// Signed i32 division (`lhs, rhs` → `lhs / rhs`, traps on `rhs == 0` or `i32::MIN / -1`).
+    I32DivS,
+    /// Unsigned i32 division (`lhs, rhs` → `(lhs as u32) / (rhs as u32)`, traps on `rhs == 0`).
+    I32DivU,
+    /// Signed i32 remainder (`lhs, rhs` → `lhs % rhs`, traps on `rhs == 0`, `i32::MIN % -1 == 0`).
+    I32RemS,
     /// Unsigned i32 remainder (`lhs, rhs` → `(lhs as u32) % (rhs as u32)`, traps on `rhs == 0`).
     I32RemU,
+    /// Not equal (`i32,i32` → `i32`, Wasm `i32.ne`): result is 1 or 0.
+    I32Ne,
     /// Equal (`i32,i32` → `i32`, Wasm `i32.eq`): result is 1 or 0.
     I32Eq,
     /// Equals zero (`i32` → `i32`, Wasm `i32.eqz`).
@@ -68,19 +76,43 @@ pub enum Instr {
     I32GtS,
     /// Unsigned greater-than (`i32,i32` → `i32`, Wasm `i32.gt_u`).
     I32GtU,
+    /// Signed less-or-equal (`i32,i32` → `i32`, Wasm `i32.le_s`).
+    I32LeS,
+    /// Unsigned less-or-equal (`i32,i32` → `i32`, Wasm `i32.le_u`).
+    I32LeU,
+    /// Signed greater-or-equal (`i32,i32` → `i32`, Wasm `i32.ge_s`).
+    I32GeS,
+    /// Unsigned greater-or-equal (`i32,i32` → `i32`, Wasm `i32.ge_u`).
+    I32GeU,
+    /// Count leading zero bits (`i32` → `i32`, Wasm `i32.clz`).
+    I32Clz,
+    /// Count trailing zero bits (`i32` → `i32`, Wasm `i32.ctz`).
+    I32Ctz,
+    /// Population count (`i32` → `i32`, Wasm `i32.popcnt`).
+    I32Popcnt,
+    /// Rotate left (`val, shift` → `i32`, Wasm `i32.rotl`).
+    I32Rotl,
+    /// Rotate right (`val, shift` → `i32`, Wasm `i32.rotr`).
+    I32Rotr,
     /// Select (`val1, val2, cond: i32` → `val1` if `cond != 0` else `val2`, Wasm `select`).
     Select,
     I32TruncF32S,
     F32ConvertI32S,
     I64ExtendI32S,
+    I64ExtendI32U,
     I32WrapI64,
     I64Add,
     I64Sub,
     I64Mul,
+    I64DivS,
+    I64DivU,
+    I64RemS,
+    I64RemU,
     I64And,
     I64Or,
     I64Xor,
     I64Eq,
+    I64Ne,
     I64LtS,
     I64LtU,
     I64GtS,
@@ -124,6 +156,7 @@ pub enum Instr {
     F32Div,
     F32Neg,
     F32Abs,
+    F32Sqrt,
     /// Float copy sign (`mag, sign` → `f32`, Wasm `f32.copysign`).
     F32Copysign,
     /// Float equal (`f32, f32` → `i32`, Wasm `f32.eq`).
@@ -132,6 +165,10 @@ pub enum Instr {
     F32Gt,
     /// Float less-than (`f32`,`f32` → `i32`, Wasm `f32.lt`).
     F32Lt,
+    /// Float less-or-equal (`f32`,`f32` → `i32`, Wasm `f32.le`).
+    F32Le,
+    /// Float greater-or-equal (`f32`,`f32` → `i32`, Wasm `f32.ge`).
+    F32Ge,
     /// Reinterpret IEEE-754 `f32` bits as `i32` (`f32` → `i32`, Wasm `i32.reinterpret_f32`).
     I32ReinterpretF32,
     /// Reinterpret `i32` bit pattern as IEEE-754 `f32` (`i32` → `f32`, Wasm `f32.reinterpret_i32`).

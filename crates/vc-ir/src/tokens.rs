@@ -285,9 +285,25 @@ impl Token {
             | Instr::F32Div
             | Instr::F32Neg
             | Instr::F32Abs
+            | Instr::I32DivS
+            | Instr::I32DivU
+            | Instr::I32RemS
             | Instr::I32RemU
+            | Instr::I32Ne
+            | Instr::I32LeS
+            | Instr::I32LeU
+            | Instr::I32GeS
+            | Instr::I32GeU
+            | Instr::I32Clz
+            | Instr::I32Ctz
+            | Instr::I32Popcnt
+            | Instr::I32Rotl
+            | Instr::I32Rotr
             | Instr::F32Copysign
             | Instr::F32Eq
+            | Instr::F32Le
+            | Instr::F32Ge
+            | Instr::F32Sqrt
             | Instr::I32ReinterpretF32
             | Instr::F32ReinterpretI32
             | Instr::F32Gt
@@ -295,6 +311,12 @@ impl Token {
             | Instr::I32ShrU
             | Instr::I32LtU
             | Instr::I32GtU
+            | Instr::I64DivS
+            | Instr::I64DivU
+            | Instr::I64RemS
+            | Instr::I64RemU
+            | Instr::I64ExtendI32U
+            | Instr::I64Ne
             | Instr::I64Shl
             | Instr::I64ShrS
             | Instr::I64ShrU

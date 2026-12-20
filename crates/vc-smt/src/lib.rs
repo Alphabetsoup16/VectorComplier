@@ -1403,4 +1403,184 @@ mod tests {
             check_equivalence(&large_spec, &mutated, SolverBackend::Z3).expect("z3 large mutated");
         assert!(!rep_neq.equivalent);
     }
+
+    #[test]
+    fn z3_and_eval_cover_macro_ir_v4_opcodes_and_traps() {
+        let mk_mod = |params: Vec<ValType>, ret: ValType, body: Vec<Instr>| Module {
+            program_ir_version: PROGRAM_IR_VERSION,
+            export_name: "run".into(),
+            imports: vec![],
+            memory_pages: None,
+            helpers: vec![],
+            func: Func {
+                sig: FuncSig {
+                    params,
+                    results: vec![ret],
+                },
+                locals: vec![],
+                body,
+            },
+        };
+
+        // i32 div_s / div_u / rem_s traps and values
+        let div_s = mk_mod(
+            vec![ValType::I32, ValType::I32],
+            ValType::I32,
+            vec![
+                Instr::LocalGet { index: 0 },
+                Instr::LocalGet { index: 1 },
+                Instr::I32DivS,
+                Instr::Return,
+            ],
+        );
+        assert_eq!(eval::eval_i32_module(&div_s, &[7, -2]).unwrap(), -3);
+        assert!(eval::eval_i32_module(&div_s, &[7, 0]).is_err());
+        assert!(eval::eval_i32_module(&div_s, &[i32::MIN, -1]).is_err());
+
+        let rem_s = mk_mod(
+            vec![ValType::I32, ValType::I32],
+            ValType::I32,
+            vec![
+                Instr::LocalGet { index: 0 },
+                Instr::LocalGet { index: 1 },
+                Instr::I32RemS,
+                Instr::Return,
+            ],
+        );
+        assert_eq!(eval::eval_i32_module(&rem_s, &[i32::MIN, -1]).unwrap(), 0);
+        assert_eq!(eval::eval_i32_module(&rem_s, &[-7, 3]).unwrap(), -1);
+        assert!(eval::eval_i32_module(&rem_s, &[7, 0]).is_err());
+
+        // Z3 equivalence: rotl(x, 8) == rotr(x, 24)
+        let rotl_m = mk_mod(
+            vec![ValType::I32],
+            ValType::I32,
+            vec![
+                Instr::LocalGet { index: 0 },
+                Instr::I32Const { value: 8 },
+                Instr::I32Rotl,
+                Instr::Return,
+            ],
+        );
+        let rotr_m = mk_mod(
+            vec![ValType::I32],
+            ValType::I32,
+            vec![
+                Instr::LocalGet { index: 0 },
+                Instr::I32Const { value: 24 },
+                Instr::I32Rotr,
+                Instr::Return,
+            ],
+        );
+        let eq_rot = check_equivalence(&rotl_m, &rotr_m, SolverBackend::Z3).expect("z3 rot");
+        assert!(eq_rot.equivalent && eq_rot.proven_formal);
+
+        // Z3 equivalence: i32_le_s(a, b) == i32_eqz(i32_gt_s(a, b))
+        let le_a = mk_mod(
+            vec![ValType::I32, ValType::I32],
+            ValType::I32,
+            vec![
+                Instr::LocalGet { index: 0 },
+                Instr::LocalGet { index: 1 },
+                Instr::I32LeS,
+                Instr::Return,
+            ],
+        );
+        let le_b = mk_mod(
+            vec![ValType::I32, ValType::I32],
+            ValType::I32,
+            vec![
+                Instr::LocalGet { index: 0 },
+                Instr::LocalGet { index: 1 },
+                Instr::I32GtS,
+                Instr::I32Eqz,
+                Instr::Return,
+            ],
+        );
+        let eq_le = check_equivalence(&le_a, &le_b, SolverBackend::Z3).expect("z3 le_s");
+        assert!(eq_le.equivalent && eq_le.proven_formal);
+
+        // Eval concrete for clz / ctz / popcnt / i64_extend_i32_u / f32_sqrt
+        let bits_m = mk_mod(
+            vec![ValType::I32],
+            ValType::I32,
+            vec![
+                Instr::LocalGet { index: 0 },
+                Instr::I32Clz,
+                Instr::LocalGet { index: 0 },
+                Instr::I32Ctz,
+                Instr::I32Add,
+                Instr::LocalGet { index: 0 },
+                Instr::I32Popcnt,
+                Instr::I32Add,
+                Instr::Return,
+            ],
+        );
+        // 0b1000 (8): clz=28, ctz=3, popcnt=1 -> 32
+        assert_eq!(eval::eval_i32_module(&bits_m, &[8]).unwrap(), 32);
+        let clz_m = mk_mod(
+            vec![ValType::I32],
+            ValType::I32,
+            vec![Instr::LocalGet { index: 0 }, Instr::I32Clz, Instr::Return],
+        );
+        assert!(
+            check_equivalence(&clz_m, &clz_m, SolverBackend::Z3)
+                .unwrap()
+                .equivalent
+        );
+        let ctz_m = mk_mod(
+            vec![ValType::I32],
+            ValType::I32,
+            vec![Instr::LocalGet { index: 0 }, Instr::I32Ctz, Instr::Return],
+        );
+        assert!(
+            check_equivalence(&ctz_m, &ctz_m, SolverBackend::Z3)
+                .unwrap()
+                .equivalent
+        );
+        let pop_m = mk_mod(
+            vec![ValType::I32],
+            ValType::I32,
+            vec![
+                Instr::LocalGet { index: 0 },
+                Instr::I32Popcnt,
+                Instr::Return,
+            ],
+        );
+        assert!(
+            check_equivalence(&pop_m, &pop_m, SolverBackend::Z3)
+                .unwrap()
+                .equivalent
+        );
+        let f_m = mk_mod(
+            vec![ValType::F32],
+            ValType::I32,
+            vec![
+                Instr::LocalGet { index: 0 },
+                Instr::F32Sqrt,
+                Instr::F32Const { value: 3.0 },
+                Instr::F32Le,
+                Instr::Return,
+            ],
+        );
+        assert_eq!(
+            eval::eval_concrete_module(&f_m, &[eval::ConcreteVal::F32(9.0)], &[]).map(|(v, _)| v),
+            Some(eval::ConcreteVal::I32(1))
+        );
+        let u64_m = mk_mod(
+            vec![ValType::I32],
+            ValType::I64,
+            vec![
+                Instr::LocalGet { index: 0 },
+                Instr::I64ExtendI32U,
+                Instr::I64Const { value: 2 },
+                Instr::I64DivU,
+                Instr::Return,
+            ],
+        );
+        assert_eq!(
+            eval::eval_concrete_module(&u64_m, &[eval::ConcreteVal::I32(-2)], &[]).map(|(v, _)| v),
+            Some(eval::ConcreteVal::I64(2_147_483_647))
+        );
+    }
 }

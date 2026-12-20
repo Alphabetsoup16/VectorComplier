@@ -26,7 +26,8 @@ pub const TYPED_VOCAB_SIZE_V3: usize = 93;
 pub const TYPED_VOCAB_SIZE_V4: usize = 97;
 pub const TYPED_VOCAB_SIZE_V5: usize = 105;
 pub const TYPED_VOCAB_SIZE_V6: usize = 120;
-pub const TYPED_VOCAB_SIZE: usize = 127;
+pub const TYPED_VOCAB_SIZE_V7: usize = 127;
+pub const TYPED_VOCAB_SIZE: usize = 160;
 
 /// Canonical fixed typed-Wasm vocabulary aligned 1:1 with `mlx/train_typed_v2.py`.
 pub const TYPED_VOCAB_NAMES: [&str; TYPED_VOCAB_SIZE] = [
@@ -157,6 +158,39 @@ pub const TYPED_VOCAB_NAMES: [&str; TYPED_VOCAB_SIZE] = [
     "store_u8_idx",
     "store_i32_idx",
     "store_i64_idx",
+    "i32_div_s",
+    "i32_div_u",
+    "i32_rem_s",
+    "i32_ne",
+    "i32_le_s",
+    "i32_le_u",
+    "i32_ge_s",
+    "i32_ge_u",
+    "i32_clz",
+    "i32_ctz",
+    "i32_popcnt",
+    "i32_rotl",
+    "i32_rotr",
+    "i64_div_s",
+    "i64_div_u",
+    "i64_rem_s",
+    "i64_rem_u",
+    "i64_shl",
+    "i64_shr_s",
+    "i64_shr_u",
+    "i64_gt_s",
+    "f32_sqrt",
+    "local_get_6",
+    "local_set_6",
+    "local_get_7",
+    "local_set_7",
+    "i32_const_32",
+    "i32_const_100",
+    "f32_eq",
+    "f32_le",
+    "f32_ge",
+    "i64_extend_i32_u",
+    "i64_ne",
 ];
 
 /// Map a typed token canonical name to its ID in `0..TYPED_VOCAB_SIZE`.
@@ -222,9 +256,10 @@ impl TypedTransformerConfig {
                     | TYPED_VOCAB_SIZE_V4
                     | TYPED_VOCAB_SIZE_V5
                     | TYPED_VOCAB_SIZE_V6
+                    | TYPED_VOCAB_SIZE_V7
                     | TYPED_VOCAB_SIZE
             ),
-            "model vocab_size ({}) != expected {TYPED_VOCAB_SIZE_V2}, {TYPED_VOCAB_SIZE_V3}, {TYPED_VOCAB_SIZE_V4}, {TYPED_VOCAB_SIZE_V5}, {TYPED_VOCAB_SIZE_V6}, or {TYPED_VOCAB_SIZE}",
+            "model vocab_size ({}) != expected {TYPED_VOCAB_SIZE_V2}, {TYPED_VOCAB_SIZE_V3}, {TYPED_VOCAB_SIZE_V4}, {TYPED_VOCAB_SIZE_V5}, {TYPED_VOCAB_SIZE_V6}, {TYPED_VOCAB_SIZE_V7}, or {TYPED_VOCAB_SIZE}",
             cfg.vocab_size
         );
         ensure!(

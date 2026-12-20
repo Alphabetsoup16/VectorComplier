@@ -859,10 +859,10 @@ def _normalize_rl_entry(
 
 
 def _unpack_masks_u32(masks_u32: list[list[int]] | np.ndarray, vocab_size: int) -> np.ndarray:
-    """Unpack per-step `[L, 4]` u32 bitmasks into `[L, vocab_size]` boolean array."""
+    """Unpack per-step `[L, 4|5]` u32 bitmasks into `[L, vocab_size]` boolean array."""
     arr = np.asarray(masks_u32, dtype=np.uint32)
-    if arr.ndim != 2 or arr.shape[1] != 4:
-        raise ValueError(f"Expected masks_u32 shape (L, 4), got {arr.shape}")
+    if arr.ndim != 2 or arr.shape[1] not in (4, 5):
+        raise ValueError(f"Expected masks_u32 shape (L, 4) or (L, 5), got {arr.shape}")
     cid = np.arange(vocab_size, dtype=np.uint32)
     word_idx = cid // 32
     bit_mask = np.uint32(1) << (cid % 32)

@@ -186,13 +186,26 @@ fn check_supported_instrs(instrs: &[Instr]) -> Result<()> {
             | Instr::I32Shl
             | Instr::I32ShrS
             | Instr::I32ShrU
+            | Instr::I32DivS
+            | Instr::I32DivU
+            | Instr::I32RemS
             | Instr::I32RemU
             | Instr::I32Eq
+            | Instr::I32Ne
             | Instr::I32Eqz
             | Instr::I32LtS
             | Instr::I32LtU
             | Instr::I32GtS
             | Instr::I32GtU
+            | Instr::I32LeS
+            | Instr::I32LeU
+            | Instr::I32GeS
+            | Instr::I32GeU
+            | Instr::I32Clz
+            | Instr::I32Ctz
+            | Instr::I32Popcnt
+            | Instr::I32Rotl
+            | Instr::I32Rotr
             | Instr::Select
             | Instr::Drop
             | Instr::LocalGet { .. }
@@ -229,12 +242,25 @@ fn instr_op_name(instr: &Instr) -> &'static str {
         Instr::I32Shl => "i32_shl",
         Instr::I32ShrS => "i32_shr_s",
         Instr::I32ShrU => "i32_shr_u",
+        Instr::I32DivS => "i32_div_s",
+        Instr::I32DivU => "i32_div_u",
+        Instr::I32RemS => "i32_rem_s",
         Instr::I32RemU => "i32_rem_u",
         Instr::I32Eq => "i32_eq",
+        Instr::I32Ne => "i32_ne",
         Instr::I32LtS => "i32_lt_s",
         Instr::I32LtU => "i32_lt_u",
         Instr::I32GtS => "i32_gt_s",
         Instr::I32GtU => "i32_gt_u",
+        Instr::I32LeS => "i32_le_s",
+        Instr::I32LeU => "i32_le_u",
+        Instr::I32GeS => "i32_ge_s",
+        Instr::I32GeU => "i32_ge_u",
+        Instr::I32Clz => "i32_clz",
+        Instr::I32Ctz => "i32_ctz",
+        Instr::I32Popcnt => "i32_popcnt",
+        Instr::I32Rotl => "i32_rotl",
+        Instr::I32Rotr => "i32_rotr",
         Instr::I32Eqz => "i32_eqz",
         Instr::Select => "select",
         Instr::Drop => "drop",
@@ -294,6 +320,37 @@ fn eval_instrs(
             Instr::I32Shl => bin(stack, |a, b| a.wrapping_shl(b as u32))?,
             Instr::I32ShrS => bin(stack, |a, b| a.wrapping_shr(b as u32))?,
             Instr::I32ShrU => bin(stack, |a, b| (a as u32).wrapping_shr(b as u32) as i32)?,
+            Instr::I32DivS => {
+                let b = stack
+                    .pop()
+                    .ok_or_else(|| anyhow!("stack underflow at i32_div_s rhs"))?;
+                let a = stack
+                    .pop()
+                    .ok_or_else(|| anyhow!("stack underflow at i32_div_s lhs"))?;
+                anyhow::ensure!(b != 0, "division by zero in i32_div_s");
+                anyhow::ensure!(!(a == i32::MIN && b == -1), "signed overflow in i32_div_s");
+                stack.push(a.wrapping_div(b));
+            }
+            Instr::I32DivU => {
+                let b = stack
+                    .pop()
+                    .ok_or_else(|| anyhow!("stack underflow at i32_div_u rhs"))?;
+                let a = stack
+                    .pop()
+                    .ok_or_else(|| anyhow!("stack underflow at i32_div_u lhs"))?;
+                anyhow::ensure!(b != 0, "division by zero in i32_div_u");
+                stack.push(((a as u32) / (b as u32)) as i32);
+            }
+            Instr::I32RemS => {
+                let b = stack
+                    .pop()
+                    .ok_or_else(|| anyhow!("stack underflow at i32_rem_s rhs"))?;
+                let a = stack
+                    .pop()
+                    .ok_or_else(|| anyhow!("stack underflow at i32_rem_s lhs"))?;
+                anyhow::ensure!(b != 0, "division by zero in i32_rem_s");
+                stack.push(a.wrapping_rem(b));
+            }
             Instr::I32RemU => {
                 let b = stack
                     .pop()
@@ -305,10 +362,37 @@ fn eval_instrs(
                 stack.push(((a as u32) % (b as u32)) as i32);
             }
             Instr::I32Eq => bin(stack, |a, b| i32::from(a == b))?,
+            Instr::I32Ne => bin(stack, |a, b| i32::from(a != b))?,
             Instr::I32LtS => bin(stack, |a, b| i32::from(a < b))?,
             Instr::I32LtU => bin(stack, |a, b| i32::from((a as u32) < (b as u32)))?,
             Instr::I32GtS => bin(stack, |a, b| i32::from(a > b))?,
             Instr::I32GtU => bin(stack, |a, b| i32::from((a as u32) > (b as u32)))?,
+            Instr::I32LeS => bin(stack, |a, b| i32::from(a <= b))?,
+            Instr::I32LeU => bin(stack, |a, b| i32::from((a as u32) <= (b as u32)))?,
+            Instr::I32GeS => bin(stack, |a, b| i32::from(a >= b))?,
+            Instr::I32GeU => bin(stack, |a, b| i32::from((a as u32) >= (b as u32)))?,
+            Instr::I32Rotl => bin(stack, |a, b| (a as u32).rotate_left((b as u32) & 31) as i32)?,
+            Instr::I32Rotr => bin(stack, |a, b| {
+                (a as u32).rotate_right((b as u32) & 31) as i32
+            })?,
+            Instr::I32Clz => {
+                let a = stack
+                    .pop()
+                    .ok_or_else(|| anyhow!("stack underflow at i32_clz"))?;
+                stack.push((a as u32).leading_zeros() as i32);
+            }
+            Instr::I32Ctz => {
+                let a = stack
+                    .pop()
+                    .ok_or_else(|| anyhow!("stack underflow at i32_ctz"))?;
+                stack.push((a as u32).trailing_zeros() as i32);
+            }
+            Instr::I32Popcnt => {
+                let a = stack
+                    .pop()
+                    .ok_or_else(|| anyhow!("stack underflow at i32_popcnt"))?;
+                stack.push((a as u32).count_ones() as i32);
+            }
             Instr::I32Eqz => {
                 let a = stack
                     .pop()
@@ -557,12 +641,22 @@ fn eval_concrete_list(
             | Instr::I32Shl
             | Instr::I32ShrS
             | Instr::I32ShrU
+            | Instr::I32DivS
+            | Instr::I32DivU
+            | Instr::I32RemS
             | Instr::I32RemU
+            | Instr::I32Rotl
+            | Instr::I32Rotr
             | Instr::I32Eq
+            | Instr::I32Ne
             | Instr::I32LtS
             | Instr::I32LtU
             | Instr::I32GtS
-            | Instr::I32GtU => {
+            | Instr::I32GtU
+            | Instr::I32LeS
+            | Instr::I32LeU
+            | Instr::I32GeS
+            | Instr::I32GeU => {
                 let b = stack.pop()?.as_i32()?;
                 let a = stack.pop()?.as_i32()?;
                 let r = match instr {
@@ -575,17 +669,42 @@ fn eval_concrete_list(
                     Instr::I32Shl => a.wrapping_shl(b as u32),
                     Instr::I32ShrS => a.wrapping_shr(b as u32),
                     Instr::I32ShrU => ((a as u32).wrapping_shr(b as u32)) as i32,
+                    Instr::I32DivS => {
+                        if b == 0 || (a == i32::MIN && b == -1) {
+                            return None;
+                        }
+                        a.wrapping_div(b)
+                    }
+                    Instr::I32DivU => {
+                        if b == 0 {
+                            return None;
+                        }
+                        ((a as u32) / (b as u32)) as i32
+                    }
+                    Instr::I32RemS => {
+                        if b == 0 {
+                            return None;
+                        }
+                        a.wrapping_rem(b)
+                    }
                     Instr::I32RemU => {
                         if b == 0 {
                             return None;
                         }
                         ((a as u32) % (b as u32)) as i32
                     }
+                    Instr::I32Rotl => (a as u32).rotate_left((b as u32) & 31) as i32,
+                    Instr::I32Rotr => (a as u32).rotate_right((b as u32) & 31) as i32,
                     Instr::I32Eq => i32::from(a == b),
+                    Instr::I32Ne => i32::from(a != b),
                     Instr::I32LtS => i32::from(a < b),
                     Instr::I32LtU => i32::from((a as u32) < (b as u32)),
                     Instr::I32GtS => i32::from(a > b),
                     Instr::I32GtU => i32::from((a as u32) > (b as u32)),
+                    Instr::I32LeS => i32::from(a <= b),
+                    Instr::I32LeU => i32::from((a as u32) <= (b as u32)),
+                    Instr::I32GeS => i32::from(a >= b),
+                    Instr::I32GeU => i32::from((a as u32) >= (b as u32)),
                     _ => unreachable!(),
                 };
                 stack.push(ConcreteVal::I32(r));
@@ -594,9 +713,25 @@ fn eval_concrete_list(
                 let a = stack.pop()?.as_i32()?;
                 stack.push(ConcreteVal::I32(i32::from(a == 0)));
             }
+            Instr::I32Clz => {
+                let a = stack.pop()?.as_i32()?;
+                stack.push(ConcreteVal::I32((a as u32).leading_zeros() as i32));
+            }
+            Instr::I32Ctz => {
+                let a = stack.pop()?.as_i32()?;
+                stack.push(ConcreteVal::I32((a as u32).trailing_zeros() as i32));
+            }
+            Instr::I32Popcnt => {
+                let a = stack.pop()?.as_i32()?;
+                stack.push(ConcreteVal::I32((a as u32).count_ones() as i32));
+            }
             Instr::I64Add
             | Instr::I64Sub
             | Instr::I64Mul
+            | Instr::I64DivS
+            | Instr::I64DivU
+            | Instr::I64RemS
+            | Instr::I64RemU
             | Instr::I64And
             | Instr::I64Or
             | Instr::I64Xor
@@ -609,6 +744,30 @@ fn eval_concrete_list(
                     Instr::I64Add => a.wrapping_add(b),
                     Instr::I64Sub => a.wrapping_sub(b),
                     Instr::I64Mul => a.wrapping_mul(b),
+                    Instr::I64DivS => {
+                        if b == 0 || (a == i64::MIN && b == -1) {
+                            return None;
+                        }
+                        a.wrapping_div(b)
+                    }
+                    Instr::I64DivU => {
+                        if b == 0 {
+                            return None;
+                        }
+                        ((a as u64) / (b as u64)) as i64
+                    }
+                    Instr::I64RemS => {
+                        if b == 0 {
+                            return None;
+                        }
+                        a.wrapping_rem(b)
+                    }
+                    Instr::I64RemU => {
+                        if b == 0 {
+                            return None;
+                        }
+                        ((a as u64) % (b as u64)) as i64
+                    }
                     Instr::I64And => a & b,
                     Instr::I64Or => a | b,
                     Instr::I64Xor => a ^ b,
@@ -619,11 +778,17 @@ fn eval_concrete_list(
                 };
                 stack.push(ConcreteVal::I64(r));
             }
-            Instr::I64Eq | Instr::I64LtS | Instr::I64LtU | Instr::I64GtS | Instr::I64GtU => {
+            Instr::I64Eq
+            | Instr::I64Ne
+            | Instr::I64LtS
+            | Instr::I64LtU
+            | Instr::I64GtS
+            | Instr::I64GtU => {
                 let b = stack.pop()?.as_i64()?;
                 let a = stack.pop()?.as_i64()?;
                 let r = match instr {
                     Instr::I64Eq => i32::from(a == b),
+                    Instr::I64Ne => i32::from(a != b),
                     Instr::I64LtS => i32::from(a < b),
                     Instr::I64LtU => i32::from((a as u64) < (b as u64)),
                     Instr::I64GtS => i32::from(a > b),
@@ -635,6 +800,10 @@ fn eval_concrete_list(
             Instr::I64ExtendI32S => {
                 let a = stack.pop()?.as_i32()?;
                 stack.push(ConcreteVal::I64(i64::from(a)));
+            }
+            Instr::I64ExtendI32U => {
+                let a = stack.pop()?.as_i32()?;
+                stack.push(ConcreteVal::I64(i64::from(a as u32)));
             }
             Instr::I32WrapI64 => {
                 let a = stack.pop()?.as_i64()?;
@@ -660,13 +829,19 @@ fn eval_concrete_list(
                 let a = stack.pop()?.as_f32()?;
                 stack.push(ConcreteVal::F32(a.abs()));
             }
-            Instr::F32Gt | Instr::F32Lt => {
+            Instr::F32Sqrt => {
+                let a = stack.pop()?.as_f32()?;
+                stack.push(ConcreteVal::F32(a.sqrt()));
+            }
+            Instr::F32Gt | Instr::F32Lt | Instr::F32Le | Instr::F32Ge => {
                 let b = stack.pop()?.as_f32()?;
                 let a = stack.pop()?.as_f32()?;
-                let r = if matches!(instr, Instr::F32Gt) {
-                    i32::from(a > b)
-                } else {
-                    i32::from(a < b)
+                let r = match instr {
+                    Instr::F32Gt => i32::from(a > b),
+                    Instr::F32Lt => i32::from(a < b),
+                    Instr::F32Le => i32::from(a <= b),
+                    Instr::F32Ge => i32::from(a >= b),
+                    _ => unreachable!(),
                 };
                 stack.push(ConcreteVal::I32(r));
             }

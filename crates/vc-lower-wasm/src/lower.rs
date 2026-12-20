@@ -99,8 +99,20 @@ fn lower_instr_list(
             IrInstr::I32ShrU => {
                 func.instruction(&WasmInstr::I32ShrU);
             }
+            IrInstr::I32DivS => {
+                func.instruction(&WasmInstr::I32DivS);
+            }
+            IrInstr::I32DivU => {
+                func.instruction(&WasmInstr::I32DivU);
+            }
+            IrInstr::I32RemS => {
+                func.instruction(&WasmInstr::I32RemS);
+            }
             IrInstr::I32RemU => {
                 func.instruction(&WasmInstr::I32RemU);
+            }
+            IrInstr::I32Ne => {
+                func.instruction(&WasmInstr::I32Ne);
             }
             IrInstr::I32Eq => {
                 func.instruction(&WasmInstr::I32Eq);
@@ -120,6 +132,33 @@ fn lower_instr_list(
             IrInstr::I32GtU => {
                 func.instruction(&WasmInstr::I32GtU);
             }
+            IrInstr::I32LeS => {
+                func.instruction(&WasmInstr::I32LeS);
+            }
+            IrInstr::I32LeU => {
+                func.instruction(&WasmInstr::I32LeU);
+            }
+            IrInstr::I32GeS => {
+                func.instruction(&WasmInstr::I32GeS);
+            }
+            IrInstr::I32GeU => {
+                func.instruction(&WasmInstr::I32GeU);
+            }
+            IrInstr::I32Clz => {
+                func.instruction(&WasmInstr::I32Clz);
+            }
+            IrInstr::I32Ctz => {
+                func.instruction(&WasmInstr::I32Ctz);
+            }
+            IrInstr::I32Popcnt => {
+                func.instruction(&WasmInstr::I32Popcnt);
+            }
+            IrInstr::I32Rotl => {
+                func.instruction(&WasmInstr::I32Rotl);
+            }
+            IrInstr::I32Rotr => {
+                func.instruction(&WasmInstr::I32Rotr);
+            }
             IrInstr::Select => {
                 func.instruction(&WasmInstr::Select);
             }
@@ -131,6 +170,9 @@ fn lower_instr_list(
             }
             IrInstr::I64ExtendI32S => {
                 func.instruction(&WasmInstr::I64ExtendI32S);
+            }
+            IrInstr::I64ExtendI32U => {
+                func.instruction(&WasmInstr::I64ExtendI32U);
             }
             IrInstr::I32WrapI64 => {
                 func.instruction(&WasmInstr::I32WrapI64);
@@ -144,6 +186,18 @@ fn lower_instr_list(
             IrInstr::I64Mul => {
                 func.instruction(&WasmInstr::I64Mul);
             }
+            IrInstr::I64DivS => {
+                func.instruction(&WasmInstr::I64DivS);
+            }
+            IrInstr::I64DivU => {
+                func.instruction(&WasmInstr::I64DivU);
+            }
+            IrInstr::I64RemS => {
+                func.instruction(&WasmInstr::I64RemS);
+            }
+            IrInstr::I64RemU => {
+                func.instruction(&WasmInstr::I64RemU);
+            }
             IrInstr::I64And => {
                 func.instruction(&WasmInstr::I64And);
             }
@@ -155,6 +209,9 @@ fn lower_instr_list(
             }
             IrInstr::I64Eq => {
                 func.instruction(&WasmInstr::I64Eq);
+            }
+            IrInstr::I64Ne => {
+                func.instruction(&WasmInstr::I64Ne);
             }
             IrInstr::I64LtS => {
                 func.instruction(&WasmInstr::I64LtS);
@@ -265,11 +322,20 @@ fn lower_instr_list(
             IrInstr::F32Abs => {
                 func.instruction(&WasmInstr::F32Abs);
             }
+            IrInstr::F32Sqrt => {
+                func.instruction(&WasmInstr::F32Sqrt);
+            }
             IrInstr::F32Copysign => {
                 func.instruction(&WasmInstr::F32Copysign);
             }
             IrInstr::F32Eq => {
                 func.instruction(&WasmInstr::F32Eq);
+            }
+            IrInstr::F32Le => {
+                func.instruction(&WasmInstr::F32Le);
+            }
+            IrInstr::F32Ge => {
+                func.instruction(&WasmInstr::F32Ge);
             }
             IrInstr::I32ReinterpretF32 => {
                 func.instruction(&WasmInstr::I32ReinterpretF32);

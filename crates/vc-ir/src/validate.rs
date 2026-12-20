@@ -619,12 +619,22 @@ fn validate_instr_list(
             | Instr::I32Shl
             | Instr::I32ShrS
             | Instr::I32ShrU
+            | Instr::I32DivS
+            | Instr::I32DivU
+            | Instr::I32RemS
             | Instr::I32RemU
+            | Instr::I32Rotl
+            | Instr::I32Rotr
             | Instr::I32Eq
+            | Instr::I32Ne
             | Instr::I32LtS
             | Instr::I32LtU
             | Instr::I32GtS
-            | Instr::I32GtU => {
+            | Instr::I32GtU
+            | Instr::I32LeS
+            | Instr::I32LeU
+            | Instr::I32GeS
+            | Instr::I32GeU => {
                 stack_pop(stack, ValType::I32, instr)?;
                 stack_pop(stack, ValType::I32, instr)?;
                 stack.push(ValType::I32);
@@ -646,7 +656,7 @@ fn validate_instr_list(
                 }
                 stack.push(val1);
             }
-            Instr::I32Eqz => {
+            Instr::I32Eqz | Instr::I32Clz | Instr::I32Ctz | Instr::I32Popcnt => {
                 stack_pop(stack, ValType::I32, instr)?;
                 stack.push(ValType::I32);
             }
@@ -658,7 +668,7 @@ fn validate_instr_list(
                 stack_pop(stack, ValType::I32, instr)?;
                 stack.push(ValType::F32);
             }
-            Instr::I64ExtendI32S => {
+            Instr::I64ExtendI32S | Instr::I64ExtendI32U => {
                 stack_pop(stack, ValType::I32, instr)?;
                 stack.push(ValType::I64);
             }
@@ -669,6 +679,10 @@ fn validate_instr_list(
             Instr::I64Add
             | Instr::I64Sub
             | Instr::I64Mul
+            | Instr::I64DivS
+            | Instr::I64DivU
+            | Instr::I64RemS
+            | Instr::I64RemU
             | Instr::I64And
             | Instr::I64Or
             | Instr::I64Xor
@@ -679,7 +693,12 @@ fn validate_instr_list(
                 stack_pop(stack, ValType::I64, instr)?;
                 stack.push(ValType::I64);
             }
-            Instr::I64Eq | Instr::I64LtS | Instr::I64LtU | Instr::I64GtS | Instr::I64GtU => {
+            Instr::I64Eq
+            | Instr::I64Ne
+            | Instr::I64LtS
+            | Instr::I64LtU
+            | Instr::I64GtS
+            | Instr::I64GtU => {
                 stack_pop(stack, ValType::I64, instr)?;
                 stack_pop(stack, ValType::I64, instr)?;
                 stack.push(ValType::I32);
@@ -745,11 +764,11 @@ fn validate_instr_list(
                 stack_pop(stack, ValType::F32, instr)?;
                 stack.push(ValType::F32);
             }
-            Instr::F32Neg | Instr::F32Abs => {
+            Instr::F32Neg | Instr::F32Abs | Instr::F32Sqrt => {
                 stack_pop(stack, ValType::F32, instr)?;
                 stack.push(ValType::F32);
             }
-            Instr::F32Eq | Instr::F32Gt | Instr::F32Lt => {
+            Instr::F32Eq | Instr::F32Gt | Instr::F32Lt | Instr::F32Le | Instr::F32Ge => {
                 stack_pop(stack, ValType::F32, instr)?;
                 stack_pop(stack, ValType::F32, instr)?;
                 stack.push(ValType::I32);

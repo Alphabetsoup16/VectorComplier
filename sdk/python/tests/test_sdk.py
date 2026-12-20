@@ -746,7 +746,7 @@ class VectorCompilerSdkTest(unittest.TestCase):
         ) as oracle:
             vocab_resp = oracle.query([], decode=False)
             names = list(vocab_resp["vocab_names"])
-            self.assertEqual(len(names), 112)
+            self.assertEqual(len(names), 141)
             for tok in (
                 "arena_alloc",
                 "arena_mark",

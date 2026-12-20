@@ -88,22 +88,45 @@ pub enum TypedToken {
     I32Shl,
     I32ShrS,
     I32ShrU,
+    I32DivS,
+    I32DivU,
+    I32RemS,
     I32RemU,
     I32Eq,
+    I32Ne,
     I32Eqz,
     I32LtS,
     I32LtU,
     I32GtS,
     I32GtU,
+    I32LeS,
+    I32LeU,
+    I32GeS,
+    I32GeU,
+    I32Clz,
+    I32Ctz,
+    I32Popcnt,
+    I32Rotl,
+    I32Rotr,
     I64Add,
     I64Sub,
     I64Mul,
+    I64DivS,
+    I64DivU,
+    I64RemS,
+    I64RemU,
     I64And,
     I64Or,
     I64Xor,
+    I64Shl,
+    I64ShrS,
+    I64ShrU,
     I64Eq,
+    I64Ne,
     I64LtS,
+    I64GtS,
     I64ExtendI32S,
+    I64ExtendI32U,
     I32WrapI64,
     F32ConvertI32S,
     I32TruncF32S,
@@ -111,10 +134,14 @@ pub enum TypedToken {
     F32Sub,
     F32Mul,
     F32Div,
+    F32Eq,
     F32Gt,
     F32Lt,
+    F32Le,
+    F32Ge,
     F32Neg,
     F32Abs,
+    F32Sqrt,
     I32Load(u32),
     I32Store(u32),
     F32Load(u32),
@@ -177,22 +204,45 @@ impl TypedToken {
             Self::I32Shl => "i32_shl".into(),
             Self::I32ShrS => "i32_shr_s".into(),
             Self::I32ShrU => "i32_shr_u".into(),
+            Self::I32DivS => "i32_div_s".into(),
+            Self::I32DivU => "i32_div_u".into(),
+            Self::I32RemS => "i32_rem_s".into(),
             Self::I32RemU => "i32_rem_u".into(),
             Self::I32Eq => "i32_eq".into(),
+            Self::I32Ne => "i32_ne".into(),
             Self::I32Eqz => "i32_eqz".into(),
             Self::I32LtS => "i32_lt_s".into(),
             Self::I32LtU => "i32_lt_u".into(),
             Self::I32GtS => "i32_gt_s".into(),
             Self::I32GtU => "i32_gt_u".into(),
+            Self::I32LeS => "i32_le_s".into(),
+            Self::I32LeU => "i32_le_u".into(),
+            Self::I32GeS => "i32_ge_s".into(),
+            Self::I32GeU => "i32_ge_u".into(),
+            Self::I32Clz => "i32_clz".into(),
+            Self::I32Ctz => "i32_ctz".into(),
+            Self::I32Popcnt => "i32_popcnt".into(),
+            Self::I32Rotl => "i32_rotl".into(),
+            Self::I32Rotr => "i32_rotr".into(),
             Self::I64Add => "i64_add".into(),
             Self::I64Sub => "i64_sub".into(),
             Self::I64Mul => "i64_mul".into(),
+            Self::I64DivS => "i64_div_s".into(),
+            Self::I64DivU => "i64_div_u".into(),
+            Self::I64RemS => "i64_rem_s".into(),
+            Self::I64RemU => "i64_rem_u".into(),
             Self::I64And => "i64_and".into(),
             Self::I64Or => "i64_or".into(),
             Self::I64Xor => "i64_xor".into(),
+            Self::I64Shl => "i64_shl".into(),
+            Self::I64ShrS => "i64_shr_s".into(),
+            Self::I64ShrU => "i64_shr_u".into(),
             Self::I64Eq => "i64_eq".into(),
+            Self::I64Ne => "i64_ne".into(),
             Self::I64LtS => "i64_lt_s".into(),
+            Self::I64GtS => "i64_gt_s".into(),
             Self::I64ExtendI32S => "i64_extend_i32_s".into(),
+            Self::I64ExtendI32U => "i64_extend_i32_u".into(),
             Self::I32WrapI64 => "i32_wrap_i64".into(),
             Self::F32ConvertI32S => "f32_convert_i32_s".into(),
             Self::I32TruncF32S => "i32_trunc_f32_s".into(),
@@ -200,10 +250,14 @@ impl TypedToken {
             Self::F32Sub => "f32_sub".into(),
             Self::F32Mul => "f32_mul".into(),
             Self::F32Div => "f32_div".into(),
+            Self::F32Eq => "f32_eq".into(),
             Self::F32Gt => "f32_gt".into(),
             Self::F32Lt => "f32_lt".into(),
+            Self::F32Le => "f32_le".into(),
+            Self::F32Ge => "f32_ge".into(),
             Self::F32Neg => "f32_neg".into(),
             Self::F32Abs => "f32_abs".into(),
+            Self::F32Sqrt => "f32_sqrt".into(),
             Self::I32Load(off) => format!("i32_load_{off}"),
             Self::I32Store(off) => format!("i32_store_{off}"),
             Self::F32Load(off) => format!("f32_load_{off}"),
@@ -289,6 +343,8 @@ impl TypedStackMaskState {
             TypedToken::I32Const(8),
             TypedToken::I32Const(10),
             TypedToken::I32Const(16),
+            TypedToken::I32Const(32),
+            TypedToken::I32Const(100),
             TypedToken::I32Const(255),
             TypedToken::I32Const(-1),
             TypedToken::I64Const(0),
@@ -304,22 +360,45 @@ impl TypedStackMaskState {
             TypedToken::I32Shl,
             TypedToken::I32ShrS,
             TypedToken::I32ShrU,
+            TypedToken::I32DivS,
+            TypedToken::I32DivU,
+            TypedToken::I32RemS,
             TypedToken::I32RemU,
             TypedToken::I32Eq,
+            TypedToken::I32Ne,
             TypedToken::I32Eqz,
             TypedToken::I32LtS,
             TypedToken::I32LtU,
             TypedToken::I32GtS,
             TypedToken::I32GtU,
+            TypedToken::I32LeS,
+            TypedToken::I32LeU,
+            TypedToken::I32GeS,
+            TypedToken::I32GeU,
+            TypedToken::I32Clz,
+            TypedToken::I32Ctz,
+            TypedToken::I32Popcnt,
+            TypedToken::I32Rotl,
+            TypedToken::I32Rotr,
             TypedToken::I64Add,
             TypedToken::I64Sub,
             TypedToken::I64Mul,
+            TypedToken::I64DivS,
+            TypedToken::I64DivU,
+            TypedToken::I64RemS,
+            TypedToken::I64RemU,
             TypedToken::I64And,
             TypedToken::I64Or,
             TypedToken::I64Xor,
+            TypedToken::I64Shl,
+            TypedToken::I64ShrS,
+            TypedToken::I64ShrU,
             TypedToken::I64Eq,
+            TypedToken::I64Ne,
             TypedToken::I64LtS,
+            TypedToken::I64GtS,
             TypedToken::I64ExtendI32S,
+            TypedToken::I64ExtendI32U,
             TypedToken::I32WrapI64,
             TypedToken::F32ConvertI32S,
             TypedToken::I32TruncF32S,
@@ -327,10 +406,14 @@ impl TypedStackMaskState {
             TypedToken::F32Sub,
             TypedToken::F32Mul,
             TypedToken::F32Div,
+            TypedToken::F32Eq,
             TypedToken::F32Gt,
             TypedToken::F32Lt,
+            TypedToken::F32Le,
+            TypedToken::F32Ge,
             TypedToken::F32Neg,
             TypedToken::F32Abs,
+            TypedToken::F32Sqrt,
             TypedToken::Select,
             TypedToken::Drop,
         ];
@@ -642,36 +725,56 @@ impl TypedStackMaskState {
             | TypedToken::I32Shl
             | TypedToken::I32ShrS
             | TypedToken::I32ShrU
+            | TypedToken::I32DivS
+            | TypedToken::I32DivU
+            | TypedToken::I32RemS
             | TypedToken::I32RemU
+            | TypedToken::I32Rotl
+            | TypedToken::I32Rotr
             | TypedToken::I32Eq
+            | TypedToken::I32Ne
             | TypedToken::I32LtS
             | TypedToken::I32LtU
             | TypedToken::I32GtS
-            | TypedToken::I32GtU => {
+            | TypedToken::I32GtU
+            | TypedToken::I32LeS
+            | TypedToken::I32LeU
+            | TypedToken::I32GeS
+            | TypedToken::I32GeU => {
                 pop_typed(&mut st, base, ValType::I32)?;
                 pop_typed(&mut st, base, ValType::I32)?;
                 st.push(ValType::I32);
             }
-            TypedToken::I32Eqz => {
+            TypedToken::I32Eqz
+            | TypedToken::I32Clz
+            | TypedToken::I32Ctz
+            | TypedToken::I32Popcnt => {
                 pop_typed(&mut st, base, ValType::I32)?;
                 st.push(ValType::I32);
             }
             TypedToken::I64Add
             | TypedToken::I64Sub
             | TypedToken::I64Mul
+            | TypedToken::I64DivS
+            | TypedToken::I64DivU
+            | TypedToken::I64RemS
+            | TypedToken::I64RemU
             | TypedToken::I64And
             | TypedToken::I64Or
-            | TypedToken::I64Xor => {
+            | TypedToken::I64Xor
+            | TypedToken::I64Shl
+            | TypedToken::I64ShrS
+            | TypedToken::I64ShrU => {
                 pop_typed(&mut st, base, ValType::I64)?;
                 pop_typed(&mut st, base, ValType::I64)?;
                 st.push(ValType::I64);
             }
-            TypedToken::I64Eq | TypedToken::I64LtS => {
+            TypedToken::I64Eq | TypedToken::I64Ne | TypedToken::I64LtS | TypedToken::I64GtS => {
                 pop_typed(&mut st, base, ValType::I64)?;
                 pop_typed(&mut st, base, ValType::I64)?;
                 st.push(ValType::I32);
             }
-            TypedToken::I64ExtendI32S => {
+            TypedToken::I64ExtendI32S | TypedToken::I64ExtendI32U => {
                 pop_typed(&mut st, base, ValType::I32)?;
                 st.push(ValType::I64);
             }
@@ -692,12 +795,16 @@ impl TypedStackMaskState {
                 pop_typed(&mut st, base, ValType::F32)?;
                 st.push(ValType::F32);
             }
-            TypedToken::F32Gt | TypedToken::F32Lt => {
+            TypedToken::F32Eq
+            | TypedToken::F32Gt
+            | TypedToken::F32Lt
+            | TypedToken::F32Le
+            | TypedToken::F32Ge => {
                 pop_typed(&mut st, base, ValType::F32)?;
                 pop_typed(&mut st, base, ValType::F32)?;
                 st.push(ValType::I32);
             }
-            TypedToken::F32Neg | TypedToken::F32Abs => {
+            TypedToken::F32Neg | TypedToken::F32Abs | TypedToken::F32Sqrt => {
                 pop_typed(&mut st, base, ValType::F32)?;
                 st.push(ValType::F32);
             }
@@ -1404,22 +1511,45 @@ fn typed_token_to_instr(tok: &TypedToken) -> Result<Instr, TokenError> {
         TypedToken::I32Shl => Instr::I32Shl,
         TypedToken::I32ShrS => Instr::I32ShrS,
         TypedToken::I32ShrU => Instr::I32ShrU,
+        TypedToken::I32DivS => Instr::I32DivS,
+        TypedToken::I32DivU => Instr::I32DivU,
+        TypedToken::I32RemS => Instr::I32RemS,
         TypedToken::I32RemU => Instr::I32RemU,
         TypedToken::I32Eq => Instr::I32Eq,
+        TypedToken::I32Ne => Instr::I32Ne,
         TypedToken::I32Eqz => Instr::I32Eqz,
         TypedToken::I32LtS => Instr::I32LtS,
         TypedToken::I32LtU => Instr::I32LtU,
         TypedToken::I32GtS => Instr::I32GtS,
         TypedToken::I32GtU => Instr::I32GtU,
+        TypedToken::I32LeS => Instr::I32LeS,
+        TypedToken::I32LeU => Instr::I32LeU,
+        TypedToken::I32GeS => Instr::I32GeS,
+        TypedToken::I32GeU => Instr::I32GeU,
+        TypedToken::I32Clz => Instr::I32Clz,
+        TypedToken::I32Ctz => Instr::I32Ctz,
+        TypedToken::I32Popcnt => Instr::I32Popcnt,
+        TypedToken::I32Rotl => Instr::I32Rotl,
+        TypedToken::I32Rotr => Instr::I32Rotr,
         TypedToken::I64Add => Instr::I64Add,
         TypedToken::I64Sub => Instr::I64Sub,
         TypedToken::I64Mul => Instr::I64Mul,
+        TypedToken::I64DivS => Instr::I64DivS,
+        TypedToken::I64DivU => Instr::I64DivU,
+        TypedToken::I64RemS => Instr::I64RemS,
+        TypedToken::I64RemU => Instr::I64RemU,
         TypedToken::I64And => Instr::I64And,
         TypedToken::I64Or => Instr::I64Or,
         TypedToken::I64Xor => Instr::I64Xor,
+        TypedToken::I64Shl => Instr::I64Shl,
+        TypedToken::I64ShrS => Instr::I64ShrS,
+        TypedToken::I64ShrU => Instr::I64ShrU,
         TypedToken::I64Eq => Instr::I64Eq,
+        TypedToken::I64Ne => Instr::I64Ne,
         TypedToken::I64LtS => Instr::I64LtS,
+        TypedToken::I64GtS => Instr::I64GtS,
         TypedToken::I64ExtendI32S => Instr::I64ExtendI32S,
+        TypedToken::I64ExtendI32U => Instr::I64ExtendI32U,
         TypedToken::I32WrapI64 => Instr::I32WrapI64,
         TypedToken::F32ConvertI32S => Instr::F32ConvertI32S,
         TypedToken::I32TruncF32S => Instr::I32TruncF32S,
@@ -1427,10 +1557,14 @@ fn typed_token_to_instr(tok: &TypedToken) -> Result<Instr, TokenError> {
         TypedToken::F32Sub => Instr::F32Sub,
         TypedToken::F32Mul => Instr::F32Mul,
         TypedToken::F32Div => Instr::F32Div,
+        TypedToken::F32Eq => Instr::F32Eq,
         TypedToken::F32Gt => Instr::F32Gt,
         TypedToken::F32Lt => Instr::F32Lt,
+        TypedToken::F32Le => Instr::F32Le,
+        TypedToken::F32Ge => Instr::F32Ge,
         TypedToken::F32Neg => Instr::F32Neg,
         TypedToken::F32Abs => Instr::F32Abs,
+        TypedToken::F32Sqrt => Instr::F32Sqrt,
         TypedToken::I32Load(offset) => Instr::I32Load { offset: *offset },
         TypedToken::I32Store(offset) => Instr::I32Store { offset: *offset },
         TypedToken::F32Load(offset) => Instr::F32Load { offset: *offset },
@@ -1473,10 +1607,13 @@ fn typed_token_to_instr(tok: &TypedToken) -> Result<Instr, TokenError> {
 fn push_body_vocab_names(body: &[Instr], out: &mut Vec<String>) -> Option<()> {
     for ins in body {
         let name: String = match ins {
-            Instr::LocalGet { index } if *index <= 5 => format!("local_get_{index}"),
-            Instr::LocalSet { index } if *index <= 5 => format!("local_set_{index}"),
+            Instr::LocalGet { index } if *index <= 7 => format!("local_get_{index}"),
+            Instr::LocalSet { index } if *index <= 7 => format!("local_set_{index}"),
             Instr::I32Const { value }
-                if matches!(*value, 0 | 1 | 2 | 3 | 4 | 8 | 10 | 16 | 255 | -1) =>
+                if matches!(
+                    *value,
+                    0 | 1 | 2 | 3 | 4 | 8 | 10 | 16 | 32 | 100 | 255 | -1
+                ) =>
             {
                 format!("i32_const_{value}")
             }
@@ -1554,22 +1691,45 @@ fn push_body_vocab_names(body: &[Instr], out: &mut Vec<String>) -> Option<()> {
             Instr::I32Shl => "i32_shl".to_string(),
             Instr::I32ShrS => "i32_shr_s".to_string(),
             Instr::I32ShrU => "i32_shr_u".to_string(),
+            Instr::I32DivS => "i32_div_s".to_string(),
+            Instr::I32DivU => "i32_div_u".to_string(),
+            Instr::I32RemS => "i32_rem_s".to_string(),
             Instr::I32RemU => "i32_rem_u".to_string(),
             Instr::I32Eq => "i32_eq".to_string(),
+            Instr::I32Ne => "i32_ne".to_string(),
             Instr::I32Eqz => "i32_eqz".to_string(),
             Instr::I32LtS => "i32_lt_s".to_string(),
             Instr::I32LtU => "i32_lt_u".to_string(),
             Instr::I32GtS => "i32_gt_s".to_string(),
             Instr::I32GtU => "i32_gt_u".to_string(),
+            Instr::I32LeS => "i32_le_s".to_string(),
+            Instr::I32LeU => "i32_le_u".to_string(),
+            Instr::I32GeS => "i32_ge_s".to_string(),
+            Instr::I32GeU => "i32_ge_u".to_string(),
+            Instr::I32Clz => "i32_clz".to_string(),
+            Instr::I32Ctz => "i32_ctz".to_string(),
+            Instr::I32Popcnt => "i32_popcnt".to_string(),
+            Instr::I32Rotl => "i32_rotl".to_string(),
+            Instr::I32Rotr => "i32_rotr".to_string(),
             Instr::I64Add => "i64_add".to_string(),
             Instr::I64Sub => "i64_sub".to_string(),
             Instr::I64Mul => "i64_mul".to_string(),
+            Instr::I64DivS => "i64_div_s".to_string(),
+            Instr::I64DivU => "i64_div_u".to_string(),
+            Instr::I64RemS => "i64_rem_s".to_string(),
+            Instr::I64RemU => "i64_rem_u".to_string(),
             Instr::I64And => "i64_and".to_string(),
             Instr::I64Or => "i64_or".to_string(),
             Instr::I64Xor => "i64_xor".to_string(),
+            Instr::I64Shl => "i64_shl".to_string(),
+            Instr::I64ShrS => "i64_shr_s".to_string(),
+            Instr::I64ShrU => "i64_shr_u".to_string(),
             Instr::I64Eq => "i64_eq".to_string(),
+            Instr::I64Ne => "i64_ne".to_string(),
             Instr::I64LtS => "i64_lt_s".to_string(),
+            Instr::I64GtS => "i64_gt_s".to_string(),
             Instr::I64ExtendI32S => "i64_extend_i32_s".to_string(),
+            Instr::I64ExtendI32U => "i64_extend_i32_u".to_string(),
             Instr::I32WrapI64 => "i32_wrap_i64".to_string(),
             Instr::F32ConvertI32S => "f32_convert_i32_s".to_string(),
             Instr::I32TruncF32S => "i32_trunc_f32_s".to_string(),
@@ -1577,10 +1737,14 @@ fn push_body_vocab_names(body: &[Instr], out: &mut Vec<String>) -> Option<()> {
             Instr::F32Sub => "f32_sub".to_string(),
             Instr::F32Mul => "f32_mul".to_string(),
             Instr::F32Div => "f32_div".to_string(),
+            Instr::F32Eq => "f32_eq".to_string(),
             Instr::F32Gt => "f32_gt".to_string(),
             Instr::F32Lt => "f32_lt".to_string(),
+            Instr::F32Le => "f32_le".to_string(),
+            Instr::F32Ge => "f32_ge".to_string(),
             Instr::F32Neg => "f32_neg".to_string(),
             Instr::F32Abs => "f32_abs".to_string(),
+            Instr::F32Sqrt => "f32_sqrt".to_string(),
             Instr::Select => "select".to_string(),
             Instr::Drop => "drop".to_string(),
             Instr::CallImport { index } if *index < 4 => format!("call_import_{index}"),
@@ -2078,5 +2242,119 @@ mod tests {
         let m = st.into_module("run").expect("arena module");
         validate_module(&m).expect("arena module validates");
         assert_eq!(decode_typed_tokens(arena_cfg, &seq, "run").unwrap(), m);
+    }
+
+    #[test]
+    fn macro_ir_v4_160_tokens_roundtrip_and_validate() {
+        let cfg = TypedValConfig {
+            params: vec![ValType::I32, ValType::I32],
+            result: ValType::I32,
+            locals: vec![
+                ValType::I32,
+                ValType::I32,
+                ValType::I32,
+                ValType::I32,
+                ValType::I32,
+                ValType::I32,
+            ],
+            memory_pages: None,
+            imports: vec![],
+            helpers: vec![],
+            max_tokens: 128,
+            max_control_depth: 4,
+            allow_arena: false,
+        };
+        let mut st = TypedStackMaskState::new(cfg.clone()).unwrap();
+        let names: Vec<String> = st.vocab().iter().map(TypedToken::name).collect();
+        let idx = |name: &str| {
+            names
+                .iter()
+                .position(|n| n == name)
+                .unwrap_or_else(|| panic!("missing token `{name}`"))
+        };
+        let seq_names = [
+            "local_get_0",
+            "local_get_1",
+            "i32_div_s",
+            "local_set_6",
+            "local_get_0",
+            "local_get_1",
+            "i32_div_u",
+            "i32_const_32",
+            "i32_rotl",
+            "i32_const_100",
+            "i32_rotr",
+            "i32_clz",
+            "i32_ctz",
+            "i32_popcnt",
+            "local_set_7",
+            "local_get_6",
+            "local_get_7",
+            "i32_rem_s",
+            "local_get_0",
+            "i32_le_s",
+            "local_get_1",
+            "i32_ge_s",
+            "local_get_0",
+            "i32_le_u",
+            "local_get_1",
+            "i32_ge_u",
+            "local_get_0",
+            "i32_ne",
+            "local_get_0",
+            "i64_extend_i32_u",
+            "i64_const_1",
+            "i64_shl",
+            "i64_const_1",
+            "i64_shr_s",
+            "i64_const_1",
+            "i64_shr_u",
+            "i64_const_1",
+            "i64_div_s",
+            "i64_const_1",
+            "i64_div_u",
+            "i64_const_1",
+            "i64_rem_s",
+            "i64_const_1",
+            "i64_rem_u",
+            "local_get_0",
+            "i64_extend_i32_s",
+            "i64_gt_s",
+            "i32_add",
+            "i64_const_0",
+            "i64_const_1",
+            "i64_ne",
+            "i32_add",
+            "local_get_0",
+            "f32_convert_i32_s",
+            "f32_sqrt",
+            "f32_const_1",
+            "f32_le",
+            "i32_add",
+            "local_get_0",
+            "f32_convert_i32_s",
+            "f32_const_1",
+            "f32_ge",
+            "i32_add",
+            "local_get_0",
+            "f32_convert_i32_s",
+            "f32_const_0",
+            "f32_eq",
+            "i32_add",
+            "return",
+        ];
+        let mut seq = Vec::new();
+        for tok in seq_names {
+            let tid = idx(tok);
+            assert!(st.valid_mask()[tid], "token `{tok}` unexpectedly masked");
+            st.step(tid).unwrap();
+            seq.push(tid);
+        }
+        let m = st.into_module("run").expect("macro_ir_v4 module");
+        validate_module(&m).expect("macro_ir_v4 validates");
+        assert_eq!(decode_typed_tokens(cfg, &seq, "run").unwrap(), m);
+        let rt_names = ir_body_to_typed_token_names(&m.func.body).expect("roundtrip names");
+        let want: Vec<String> = seq_names.iter().map(|s| (*s).to_string()).collect();
+        assert_eq!(rt_names, want);
     }
 }

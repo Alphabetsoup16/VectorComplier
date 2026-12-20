@@ -876,9 +876,58 @@ fn lower_instr_step(
         Instr::I32ShrU => emit_bin(stack, ctx, |a, b| {
             format!("(bvlshr {a} (bvand {b} #x0000001f))")
         })?,
+        Instr::I32DivS => emit_bin(stack, ctx, |a, b| format!("(bvsdiv {a} {b})"))?,
+        Instr::I32DivU => emit_bin(stack, ctx, |a, b| format!("(bvudiv {a} {b})"))?,
+        Instr::I32RemS => emit_bin(stack, ctx, |a, b| format!("(bvsrem {a} {b})"))?,
         Instr::I32RemU => emit_bin(stack, ctx, |a, b| format!("(bvurem {a} {b})"))?,
+        Instr::I32Rotl => emit_bin(stack, ctx, |a, b| {
+            format!(
+                "(let ((_s (bvand {b} #x0000001f))) (bvor (bvshl {a} _s) (bvlshr {a} (bvand (bvsub #x00000020 _s) #x0000001f))))"
+            )
+        })?,
+        Instr::I32Rotr => emit_bin(stack, ctx, |a, b| {
+            format!(
+                "(let ((_s (bvand {b} #x0000001f))) (bvor (bvlshr {a} _s) (bvshl {a} (bvand (bvsub #x00000020 _s) #x0000001f))))"
+            )
+        })?,
+        Instr::I32Clz => {
+            let a = stack
+                .pop()
+                .ok_or_else(|| anyhow!("stack underflow at i32_clz"))?;
+            let mut expr = String::from("#x00000020");
+            for k in 0..32u32 {
+                let lz = 31 - k;
+                expr = format!("(ite (= ((_ extract {k} {k}) {a}) #b1) #x{lz:08x} {expr})");
+            }
+            let res = ctx.fresh(expr);
+            stack.push(res);
+        }
+        Instr::I32Ctz => {
+            let a = stack
+                .pop()
+                .ok_or_else(|| anyhow!("stack underflow at i32_ctz"))?;
+            let mut expr = String::from("#x00000020");
+            for k in (0..32u32).rev() {
+                expr = format!("(ite (= ((_ extract {k} {k}) {a}) #b1) #x{k:08x} {expr})");
+            }
+            let res = ctx.fresh(expr);
+            stack.push(res);
+        }
+        Instr::I32Popcnt => {
+            let a = stack
+                .pop()
+                .ok_or_else(|| anyhow!("stack underflow at i32_popcnt"))?;
+            let terms: Vec<String> = (0..32u32)
+                .map(|k| format!("((_ zero_extend 31) ((_ extract {k} {k}) {a}))"))
+                .collect();
+            let res = ctx.fresh(format!("(bvadd {})", terms.join(" ")));
+            stack.push(res);
+        }
         Instr::I32Eq => emit_bin(stack, ctx, |a, b| {
             format!("(ite (= {a} {b}) #x00000001 #x00000000)")
+        })?,
+        Instr::I32Ne => emit_bin(stack, ctx, |a, b| {
+            format!("(ite (= {a} {b}) #x00000000 #x00000001)")
         })?,
         Instr::I32LtS => emit_bin(stack, ctx, |a, b| {
             format!("(ite (bvslt {a} {b}) #x00000001 #x00000000)")
@@ -892,6 +941,18 @@ fn lower_instr_step(
         Instr::I32GtU => emit_bin(stack, ctx, |a, b| {
             format!("(ite (bvugt {a} {b}) #x00000001 #x00000000)")
         })?,
+        Instr::I32LeS => emit_bin(stack, ctx, |a, b| {
+            format!("(ite (bvsle {a} {b}) #x00000001 #x00000000)")
+        })?,
+        Instr::I32LeU => emit_bin(stack, ctx, |a, b| {
+            format!("(ite (bvule {a} {b}) #x00000001 #x00000000)")
+        })?,
+        Instr::I32GeS => emit_bin(stack, ctx, |a, b| {
+            format!("(ite (bvsge {a} {b}) #x00000001 #x00000000)")
+        })?,
+        Instr::I32GeU => emit_bin(stack, ctx, |a, b| {
+            format!("(ite (bvuge {a} {b}) #x00000001 #x00000000)")
+        })?,
         Instr::I32Eqz => {
             let a = stack
                 .pop()
@@ -902,6 +963,10 @@ fn lower_instr_step(
         Instr::I64Add => emit_bin(stack, ctx, |a, b| format!("(bvadd {a} {b})"))?,
         Instr::I64Sub => emit_bin(stack, ctx, |a, b| format!("(bvsub {a} {b})"))?,
         Instr::I64Mul => emit_bin(stack, ctx, |a, b| format!("(bvmul {a} {b})"))?,
+        Instr::I64DivS => emit_bin(stack, ctx, |a, b| format!("(bvsdiv {a} {b})"))?,
+        Instr::I64DivU => emit_bin(stack, ctx, |a, b| format!("(bvudiv {a} {b})"))?,
+        Instr::I64RemS => emit_bin(stack, ctx, |a, b| format!("(bvsrem {a} {b})"))?,
+        Instr::I64RemU => emit_bin(stack, ctx, |a, b| format!("(bvurem {a} {b})"))?,
         Instr::I64And => emit_bin(stack, ctx, |a, b| format!("(bvand {a} {b})"))?,
         Instr::I64Or => emit_bin(stack, ctx, |a, b| format!("(bvor {a} {b})"))?,
         Instr::I64Xor => emit_bin(stack, ctx, |a, b| format!("(bvxor {a} {b})"))?,
@@ -916,6 +981,9 @@ fn lower_instr_step(
         })?,
         Instr::I64Eq => emit_bin(stack, ctx, |a, b| {
             format!("(ite (= {a} {b}) #x00000001 #x00000000)")
+        })?,
+        Instr::I64Ne => emit_bin(stack, ctx, |a, b| {
+            format!("(ite (= {a} {b}) #x00000000 #x00000001)")
         })?,
         Instr::I64LtS => emit_bin(stack, ctx, |a, b| {
             format!("(ite (bvslt {a} {b}) #x00000001 #x00000000)")
@@ -934,6 +1002,13 @@ fn lower_instr_step(
                 .pop()
                 .ok_or_else(|| anyhow!("stack underflow at i64_extend_i32_s"))?;
             let res = ctx.fresh(format!("((_ sign_extend 32) {a})"));
+            stack.push(res);
+        }
+        Instr::I64ExtendI32U => {
+            let a = stack
+                .pop()
+                .ok_or_else(|| anyhow!("stack underflow at i64_extend_i32_u"))?;
+            let res = ctx.fresh(format!("((_ zero_extend 32) {a})"));
             stack.push(res);
         }
         Instr::I32WrapI64 => {
@@ -989,6 +1064,14 @@ fn lower_instr_step(
             let res = ctx.fresh(format!("(fp.abs {a})"));
             stack.push(res);
         }
+        Instr::F32Sqrt => {
+            ctx.uses_fp = true;
+            let a = stack
+                .pop()
+                .ok_or_else(|| anyhow!("stack underflow at f32_sqrt"))?;
+            let res = ctx.fresh(format!("(fp.sqrt RNE {a})"));
+            stack.push(res);
+        }
         Instr::F32Copysign => {
             ctx.uses_fp = true;
             emit_bin(stack, ctx, |a, b| {
@@ -1029,6 +1112,18 @@ fn lower_instr_step(
             ctx.uses_fp = true;
             emit_bin(stack, ctx, |a, b| {
                 format!("(ite (fp.lt {a} {b}) #x00000001 #x00000000)")
+            })?;
+        }
+        Instr::F32Le => {
+            ctx.uses_fp = true;
+            emit_bin(stack, ctx, |a, b| {
+                format!("(ite (fp.leq {a} {b}) #x00000001 #x00000000)")
+            })?;
+        }
+        Instr::F32Ge => {
+            ctx.uses_fp = true;
+            emit_bin(stack, ctx, |a, b| {
+                format!("(ite (fp.geq {a} {b}) #x00000001 #x00000000)")
             })?;
         }
         Instr::F32ConvertI32S => {
