@@ -1,0 +1,140 @@
+{
+  "protocol_version": "research_v1",
+  "milestone": "M3_matched_backbone_efficiency",
+  "hf_job_id": "6b27ff64b24e6835cb5c565c",
+  "hf_job_name": "vc-m3-final-4b",
+  "job_status": "timed_out_at_25m_during_sealed_cohort_1",
+  "note": "Recorded directly from observed stdout of Hugging Face rtx-pro-6000 job 6b27ff64b24e6835cb5c565c. All 6 matched-backbone arms on the 136-task paired suite (PLB-40, Order-20, Slice-16, Comp-20, ExternalTransfer-40), the full 296-task native_wasm_head_rloo check, and CUDA concurrency 1/4/16 completed cleanly before the 25m timeout during the trailing sealed_cohort_1/2 block. Per-task paired bootstrap CIs were not emitted before timeout; latency ratios below are ratios of observed p50 medians.",
+  "backbone": "Qwen/Qwen3-4B",
+  "precision": "bf16",
+  "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+  "warmup_requests_excluded": 5,
+  "seed": 11,
+  "lora_train_steps": 450,
+  "matched_lora_training": {
+    "wasm_text_pairs": 2500,
+    "wasm_text_train_seconds": 67.7,
+    "python_pairs": 824,
+    "python_train_seconds": 48.3
+  },
+  "randomized_arm_order": [
+    "lora_wasm_text_constrained",
+    "native_wasm_head_rloo",
+    "native_wasm_head_sft",
+    "raw_python",
+    "lora_python",
+    "lora_wasm_text_unconstrained"
+  ],
+  "executable_bench_136_paired_1shot_greedy": {
+    "native_wasm_head_rloo": {
+      "solved": 83,
+      "valid": 136,
+      "total": 136,
+      "accuracy_pct": 61.03,
+      "p50_ms": 76.65,
+      "p95_ms": 1162.37,
+      "mean_text_tokens": 0.0,
+      "mean_ir_tokens": 18.4,
+      "baseline_over_native_p50_ratio": 1.0
+    },
+    "native_wasm_head_sft": {
+      "solved": 82,
+      "valid": 136,
+      "total": 136,
+      "accuracy_pct": 60.29,
+      "p50_ms": 76.75,
+      "p95_ms": 1250.8,
+      "mean_text_tokens": 0.0,
+      "mean_ir_tokens": 20.4,
+      "baseline_over_native_p50_ratio": 1.001
+    },
+    "raw_python": {
+      "solved": 72,
+      "valid": 134,
+      "total": 136,
+      "accuracy_pct": 52.94,
+      "p50_ms": 678.79,
+      "p95_ms": 1560.08,
+      "mean_text_tokens": 28.0,
+      "mean_ir_tokens": 0.0,
+      "baseline_over_native_p50_ratio": 8.856,
+      "acc_delta_native_minus_arm_pp": 8.09
+    },
+    "lora_python": {
+      "solved": 57,
+      "valid": 133,
+      "total": 136,
+      "accuracy_pct": 41.91,
+      "p50_ms": 794.41,
+      "p95_ms": 2905.71,
+      "mean_text_tokens": 34.9,
+      "mean_ir_tokens": 0.0,
+      "baseline_over_native_p50_ratio": 10.364,
+      "acc_delta_native_minus_arm_pp": 19.12
+    },
+    "lora_wasm_text_constrained": {
+      "solved": 34,
+      "valid": 98,
+      "total": 136,
+      "accuracy_pct": 25.0,
+      "p50_ms": 1045.07,
+      "p95_ms": 7657.15,
+      "mean_text_tokens": 91.3,
+      "mean_ir_tokens": 19.6,
+      "baseline_over_native_p50_ratio": 13.634,
+      "acc_delta_native_minus_arm_pp": 36.03
+    },
+    "lora_wasm_text_unconstrained": {
+      "solved": 29,
+      "valid": 51,
+      "total": 136,
+      "accuracy_pct": 21.32,
+      "p50_ms": 804.18,
+      "p95_ms": 1988.26,
+      "mean_text_tokens": 34.5,
+      "mean_ir_tokens": 7.6,
+      "baseline_over_native_p50_ratio": 10.492,
+      "acc_delta_native_minus_arm_pp": 39.71
+    }
+  },
+  "native_rloo_full_296_check": {
+    "solved": 106,
+    "valid": 296,
+    "total": 296,
+    "accuracy_pct": 35.81,
+    "p50_ms": 96.3,
+    "p95_ms": 1304.13,
+    "mean_text_tokens": 0.0,
+    "mean_ir_tokens": 41.3
+  },
+  "cuda_concurrency_sweep": {
+    "batch_tasks": 32,
+    "text_gen_max_new_tokens": 64,
+    "concurrency_1": {
+      "native_req_per_sec": 16.078,
+      "text_gen_req_per_sec": 0.558,
+      "throughput_ratio_native_over_text": 28.834
+    },
+    "concurrency_4": {
+      "native_req_per_sec": 21.899,
+      "text_gen_req_per_sec": 1.958,
+      "throughput_ratio_native_over_text": 11.185
+    },
+    "concurrency_16": {
+      "native_req_per_sec": 24.695,
+      "text_gen_req_per_sec": 7.909,
+      "throughput_ratio_native_over_text": 3.122
+    },
+    "padding_note": "Transformers emitted right-padding warnings for batched text generation at concurrency 4 and 16."
+  },
+  "sealed_cohorts_m2": {
+    "status": "timed_out_at_25m",
+    "note": "Job timed out at 25m while evaluating locked sealed_cohort_1 (500 compute tasks across 60 families); no partial sealed_cohort_1 or sealed_cohort_2 metrics were printed."
+  },
+  "summary_checks": {
+    "paired_ratios_are_ratios_of_medians": true,
+    "paired_bootstrap_ci_available": false,
+    "native_rloo_faster_and_higher_accuracy_than_all_text_arms_on_136_paired": true,
+    "native_rloo_p95_lower_than_all_text_arms_on_136_paired": true
+  }
+}

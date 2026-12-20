@@ -1,0 +1,120 @@
+{"prompt": "Compute i32 318 + 947.", "request_id": "req_f590ec47f4a1", "track": "prompt_only"}
+{"prompt": "Compute i32 -412 + 889.", "request_id": "req_3ddc4543a6f6", "track": "prompt_only"}
+{"prompt": "Compute i32 1452 - 689.", "request_id": "req_77854853e5b9", "track": "prompt_only"}
+{"prompt": "Compute i32 215 - 934.", "request_id": "req_28dff06eb5a5", "track": "prompt_only"}
+{"prompt": "Compute i32 317 * 241.", "request_id": "req_55887e71df56", "track": "prompt_only"}
+{"prompt": "Compute i32 -183 * 47.", "request_id": "req_2d0713f3b438", "track": "prompt_only"}
+{"prompt": "Compute i32 317 * 241 + 19.", "request_id": "req_c2a5c08e8366", "track": "prompt_only"}
+{"prompt": "Compute i32 129 * 83 + -44.", "request_id": "req_e665356bcbf8", "track": "prompt_only"}
+{"prompt": "Compute i32 211 * 39 - 57.", "request_id": "req_f3afc4451a83", "track": "prompt_only"}
+{"prompt": "Compute i32 87 * 64 - 193.", "request_id": "req_bf6156460cb3", "track": "prompt_only"}
+{"prompt": "Compute i32 (47 + 86) * 23.", "request_id": "req_b1fb487d6fe2", "track": "prompt_only"}
+{"prompt": "Compute i32 (-19 + 73) * 14.", "request_id": "req_46ddd63068a3", "track": "prompt_only"}
+{"prompt": "Compute i32 37 * 37 + 128.", "request_id": "req_c4b0da9e49dc", "track": "prompt_only"}
+{"prompt": "Compute i32 -29 * -29 + 415.", "request_id": "req_13f0adb026fc", "track": "prompt_only"}
+{"prompt": "Compute i32 (194 - 67) * 13.", "request_id": "req_ca1300cb6ee9", "track": "prompt_only"}
+{"prompt": "Compute i32 (52 - 119) * 9.", "request_id": "req_6afc88cad9f2", "track": "prompt_only"}
+{"prompt": "Compute i32 2 * 438 + 127.", "request_id": "req_279d24358336", "track": "prompt_only"}
+{"prompt": "Compute i32 2 * -255 + 610.", "request_id": "req_e9436f9dae6a", "track": "prompt_only"}
+{"prompt": "Compute i32 3 * 173 - 84.", "request_id": "req_8e963084fb2f", "track": "prompt_only"}
+{"prompt": "Compute i32 3 * 92 - 311.", "request_id": "req_512161ed27a3", "track": "prompt_only"}
+{"prompt": "Compute i32 bitwise XOR of 43690 and 21845.", "request_id": "req_4a24ebb0b8fe", "track": "prompt_only"}
+{"prompt": "Compute i32 bitwise XOR of 12345 and 6789.", "request_id": "req_d44ac53d2c88", "track": "prompt_only"}
+{"prompt": "Compute i32 bitwise AND of 65535 and 43981.", "request_id": "req_25bdfd502fd0", "track": "prompt_only"}
+{"prompt": "Compute i32 bitwise AND of 9876 and 4095.", "request_id": "req_bf657a2ff9ba", "track": "prompt_only"}
+{"prompt": "Compute i32 bitwise OR of 4096 and 273.", "request_id": "req_cb3f22193a94", "track": "prompt_only"}
+{"prompt": "Compute i32 bitwise OR of 16384 and 511.", "request_id": "req_e4af9a7661c5", "track": "prompt_only"}
+{"prompt": "Compute i32 37 shifted left by 5 bits.", "request_id": "req_e7b16869bd54", "track": "prompt_only"}
+{"prompt": "Compute i32 19 shifted left by 7 bits.", "request_id": "req_31eca3246d8e", "track": "prompt_only"}
+{"prompt": "Compute i32 1024 arithmetic right shift by 3 bits.", "request_id": "req_47192544b89c", "track": "prompt_only"}
+{"prompt": "Compute i32 777 arithmetic right shift by 2 bits.", "request_id": "req_45029209d276", "track": "prompt_only"}
+{"prompt": "Return the maximum of i32 842 and 917.", "request_id": "req_1b6060689abb", "track": "prompt_only"}
+{"prompt": "Return the maximum of i32 -15 and -88.", "request_id": "req_bf0ccba0044b", "track": "prompt_only"}
+{"prompt": "Return the minimum of i32 512 and 389.", "request_id": "req_f3b5bbdacbb0", "track": "prompt_only"}
+{"prompt": "Return the minimum of i32 -42 and 17.", "request_id": "req_d14c941c15bb", "track": "prompt_only"}
+{"prompt": "Return 1 if i32 914 > 419 else 0.", "request_id": "req_f3b00beb644b", "track": "prompt_only"}
+{"prompt": "Return 1 if i32 218 > 703 else 0.", "request_id": "req_07e9c054561e", "track": "prompt_only"}
+{"prompt": "Return 1 if i32 409 == 409 else 0.", "request_id": "req_2b7bda667d9f", "track": "prompt_only"}
+{"prompt": "Return 1 if i32 409 == 410 else 0.", "request_id": "req_9b3419ccd321", "track": "prompt_only"}
+{"prompt": "Compute i32 absolute difference |183 - 529|.", "request_id": "req_d26d6639a1ae", "track": "prompt_only"}
+{"prompt": "Compute i32 absolute difference |941 - 217|.", "request_id": "req_9a06e7e491d6", "track": "prompt_only"}
+{"prompt": "Compute the i32 sum of the integer array [14, 27, 39, 11].", "request_id": "req_d396bc40d0ed", "track": "prompt_only"}
+{"prompt": "Compute the i32 sum of the integer array [-8, 45, 19, -6, 30].", "request_id": "req_f2cb02f67b52", "track": "prompt_only"}
+{"prompt": "Compute the i32 sum of the integer array [102, 204, 306].", "request_id": "req_dc8fd54a9126", "track": "prompt_only"}
+{"prompt": "Compute the i32 sum of the integer array [7, 13, 21, 34, 55].", "request_id": "req_73302a6e3607", "track": "prompt_only"}
+{"prompt": "Return the maximum i32 element of the integer array [18, 94, 37, 62].", "request_id": "req_944afec2107b", "track": "prompt_only"}
+{"prompt": "Return the maximum i32 element of the integer array [-40, -12, -85, -3].", "request_id": "req_6c4bb37865ba", "track": "prompt_only"}
+{"prompt": "Return the maximum i32 element of the integer array [5, 501, 499, 12].", "request_id": "req_c01f8127a160", "track": "prompt_only"}
+{"prompt": "Return the maximum i32 element of the integer array [73, 29, 88, 41, 65].", "request_id": "req_81a741062a0d", "track": "prompt_only"}
+{"prompt": "Return the minimum i32 element of the integer array [82, 19, 64, 31].", "request_id": "req_336e0b26ed30", "track": "prompt_only"}
+{"prompt": "Return the minimum i32 element of the integer array [-4, -91, -18, 7].", "request_id": "req_a0a9e84a1073", "track": "prompt_only"}
+{"prompt": "Return the minimum i32 element of the integer array [400, 125, 250, 99].", "request_id": "req_fc9a495f4aa1", "track": "prompt_only"}
+{"prompt": "Return the minimum i32 element of the integer array [16, 42, 8, 23, 15].", "request_id": "req_e3305b86814f", "track": "prompt_only"}
+{"prompt": "Count how many elements are strictly positive (> 0) in the i32 array [-3, 14, 0, 29, -8, 7].", "request_id": "req_4f21f09b24be", "track": "prompt_only"}
+{"prompt": "Count how many elements are strictly positive (> 0) in the i32 array [5, 12, 19, 21].", "request_id": "req_d19cda2114d8", "track": "prompt_only"}
+{"prompt": "Count how many elements are strictly positive (> 0) in the i32 array [-1, -2, 0, -9].", "request_id": "req_a162bf17282e", "track": "prompt_only"}
+{"prompt": "Count how many elements are strictly positive (> 0) in the i32 array [42, -5, 0, 8, -1, 13].", "request_id": "req_fd444e28632b", "track": "prompt_only"}
+{"prompt": "Compute the i32 sum of squares of the integer array [3, 4, 5].", "request_id": "req_a007caa0003a", "track": "prompt_only"}
+{"prompt": "Compute the i32 sum of squares of the integer array [2, -6, 7, 1].", "request_id": "req_3789f60abd75", "track": "prompt_only"}
+{"prompt": "Compute the i32 sum of squares of the integer array [10, 11, 12].", "request_id": "req_c5ec154c8e9f", "track": "prompt_only"}
+{"prompt": "Compute the i32 sum of squares of the integer array [-4, 5, -3, 2].", "request_id": "req_60fba2842e7f", "track": "prompt_only"}
+{"prompt": "Compute XOR of 65280 and 3855 in hex.", "request_id": "req_229229ca5eb3", "track": "prompt_only"}
+{"prompt": "Compute XOR of 43690 and 21845 in hex.", "request_id": "req_0fe302405edc", "track": "prompt_only"}
+{"prompt": "Compute bitwise AND of 65535 and 48879 in hex.", "request_id": "req_bff751ee7cbc", "track": "prompt_only"}
+{"prompt": "Compute bitwise OR of 4096 and 15 in hex.", "request_id": "req_315f817bcf70", "track": "prompt_only"}
+{"prompt": "Compute 256 * 17 in hex.", "request_id": "req_25a1802602ad", "track": "prompt_only"}
+{"prompt": "Compute 4096 + 51966 in hex.", "request_id": "req_2cea8625e867", "track": "prompt_only"}
+{"prompt": "Compute XOR of 32767 and 16384 in hex.", "request_id": "req_a6ddafddfa74", "track": "prompt_only"}
+{"prompt": "Is 914 greater than 419? Answer true or false.", "request_id": "req_e4d538477aea", "track": "prompt_only"}
+{"prompt": "Is 183 greater than 529? Answer true or false.", "request_id": "req_6f37af9d1b04", "track": "prompt_only"}
+{"prompt": "Is 777 equal to 777? Answer true or false.", "request_id": "req_10266ec19689", "track": "prompt_only"}
+{"prompt": "Is 777 equal to 778? Answer true or false.", "request_id": "req_45f2b869deaa", "track": "prompt_only"}
+{"prompt": "Is 42 less than 99? Answer true or false.", "request_id": "req_3a8f539f0a16", "track": "prompt_only"}
+{"prompt": "Is 150 less than 30? Answer true or false.", "request_id": "req_e2ad62ca5a11", "track": "prompt_only"}
+{"prompt": "Return JSON object for 137 * 29 with even flag.", "request_id": "req_7245ae9abbd5", "track": "prompt_only"}
+{"prompt": "Return JSON object for 248 * 16 with even flag.", "request_id": "req_89a0a0124515", "track": "prompt_only"}
+{"prompt": "Return JSON object for 83 * 47 with even flag.", "request_id": "req_ae7d95cdae88", "track": "prompt_only"}
+{"prompt": "Return JSON object for 194 * 32 with even flag.", "request_id": "req_ba0791b4c8af", "track": "prompt_only"}
+{"prompt": "Return JSON object for 615 + 284 with even flag.", "request_id": "req_eafdf813e58d", "track": "prompt_only"}
+{"prompt": "Return JSON object for 412 + 318 with even flag.", "request_id": "req_8520afa33130", "track": "prompt_only"}
+{"prompt": "Return JSON object for 950 - 317 with even flag.", "request_id": "req_54151962a736", "track": "prompt_only"}
+{"prompt": "Compute i32 (19 * 23) + (17 * 11).", "request_id": "req_edc1bc866e5c", "track": "prompt_only"}
+{"prompt": "Compute i32 (42 * 13) + (-9 * 27).", "request_id": "req_5d0427762ee9", "track": "prompt_only"}
+{"prompt": "Compute i32 (31 * 8) + (14 * 15).", "request_id": "req_4c4af7215373", "track": "prompt_only"}
+{"prompt": "Compute i32 (7 * 61) + (25 * 12).", "request_id": "req_7e1adbc718e5", "track": "prompt_only"}
+{"prompt": "Compute i32 (12 + 19) * (7 + 14).", "request_id": "req_a2ac34d507af", "track": "prompt_only"}
+{"prompt": "Compute i32 (25 + -8) * (11 + 6).", "request_id": "req_9b7c75d111ca", "track": "prompt_only"}
+{"prompt": "Compute i32 (33 + 9) * (4 + 18).", "request_id": "req_fc618d2dbc4c", "track": "prompt_only"}
+{"prompt": "Compute i32 (15 + 16) * (8 + 5).", "request_id": "req_a6e71cf4234c", "track": "prompt_only"}
+{"prompt": "Compute i32 (93 - 47) * (93 - 47).", "request_id": "req_52a9da32799f", "track": "prompt_only"}
+{"prompt": "Compute i32 (18 - 72) * (18 - 72).", "request_id": "req_4135957e0632", "track": "prompt_only"}
+{"prompt": "Compute i32 (145 - 89) * (145 - 89).", "request_id": "req_50bd3f03d19b", "track": "prompt_only"}
+{"prompt": "Compute i32 (-14 - 29) * (-14 - 29).", "request_id": "req_d818913c8e90", "track": "prompt_only"}
+{"prompt": "Compute i32 (255 ^ 85) + 120.", "request_id": "req_81af0c03c1e2", "track": "prompt_only"}
+{"prompt": "Compute i32 (1023 ^ 341) + 77.", "request_id": "req_2cc482855ec7", "track": "prompt_only"}
+{"prompt": "Compute i32 (4095 ^ 1365) + 42.", "request_id": "req_7017c645cfdb", "track": "prompt_only"}
+{"prompt": "Compute i32 (612 ^ 299) + 18.", "request_id": "req_715d1aa8155d", "track": "prompt_only"}
+{"prompt": "Compute i32 27 * 19 + 27 + 19.", "request_id": "req_3e24a57b133f", "track": "prompt_only"}
+{"prompt": "Compute i32 43 * 12 + 43 + 12.", "request_id": "req_7f07348e6c9b", "track": "prompt_only"}
+{"prompt": "Compute i32 -15 * 28 + -15 + 28.", "request_id": "req_1273572d565a", "track": "prompt_only"}
+{"prompt": "Compute i32 64 * 9 + 64 + 9.", "request_id": "req_1f74d4884adf", "track": "prompt_only"}
+{"prompt": "Why does freshly cut basil turn dark quickly?", "request_id": "req_bfc809acf03e", "track": "prompt_only"}
+{"prompt": "Summarize the main causes of ocean tides in two sentences.", "request_id": "req_ce8dcf5f876a", "track": "prompt_only"}
+{"prompt": "Explain why cast iron skillets are seasoned with oil.", "request_id": "req_d96f6a6a5658", "track": "prompt_only"}
+{"prompt": "What is the difference between arabica and robusta coffee beans?", "request_id": "req_bb5b82d4e38a", "track": "prompt_only"}
+{"prompt": "Briefly describe how sourdough starter ferments dough.", "request_id": "req_401456accb5d", "track": "prompt_only"}
+{"prompt": "Why do autumn leaves change color before falling?", "request_id": "req_36436140213c", "track": "prompt_only"}
+{"prompt": "Give three practical tips for organizing a home library.", "request_id": "req_f76161c91d91", "track": "prompt_only"}
+{"prompt": "How does a compass needle align with Earth's magnetic field?", "request_id": "req_ceebc6aecb9f", "track": "prompt_only"}
+{"prompt": "What makes hummingbirds able to hover in midair?", "request_id": "req_7c711003c6cd", "track": "prompt_only"}
+{"prompt": "Describe the historical origins of the printing press.", "request_id": "req_192f6b7a784d", "track": "prompt_only"}
+{"prompt": "Explain how git rebase differs from git merge on a feature branch.", "request_id": "req_5471de2b4935", "track": "prompt_only"}
+{"prompt": "Review README.md and suggest how to tighten the installation section.", "request_id": "req_ebb61b821f4e", "track": "prompt_only"}
+{"prompt": "What does cargo clippy check in a Rust workspace?", "request_id": "req_c4bba004275b", "track": "prompt_only"}
+{"prompt": "Summarize why pyproject.toml replaces legacy setup.py files.", "request_id": "req_12e056f9d42a", "track": "prompt_only"}
+{"prompt": "Explain the role of a Dockerfile multistage build.", "request_id": "req_8d2e67668a86", "track": "prompt_only"}
+{"prompt": "Explain what XOR encryption is historically without computing any numbers.", "request_id": "req_a07b460ee1e4", "track": "prompt_only"}
+{"prompt": "What is the conceptual difference between a bit and a byte in computer architecture?", "request_id": "req_faa0a7129673", "track": "prompt_only"}
+{"prompt": "Why do signed integer multiplication overflows cause security bugs in C?", "request_id": "req_559ac5f040aa", "track": "prompt_only"}
+{"prompt": "Describe how JSON arrays differ from binary WebAssembly memory buffers.", "request_id": "req_8fffe2819e1c", "track": "prompt_only"}
+{"prompt": "Compare floating-point rounding and integer truncation conceptually.", "request_id": "req_93ba91beec5f", "track": "prompt_only"}

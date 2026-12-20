@@ -1,0 +1,262 @@
+{
+  "protocol_version": "research_v1",
+  "milestone": "M4_scaling_and_causal_ablations",
+  "backbone": "Qwen/Qwen3-4B",
+  "precision": "bf16",
+  "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+  "dedup_train_unique_tasks": 23181,
+  "part_a_nested_data_scaling": {
+    "note": "Fixed 4 epochs per cell on deduplicated v17 corpus (steps scale linearly with data: 292 / 872 / 2900). Flagship upsampled 32,664-row Qwen3-4B SFT/RLOO anchors remain 153/296 and 155/296.",
+    "summary": {
+      "10pct": {
+        "unique_tasks": 2318,
+        "mean_acc_296": 0.03041,
+        "std_acc_296": 0.0,
+        "seed_solved": [
+          9,
+          9,
+          9
+        ]
+      },
+      "30pct": {
+        "unique_tasks": 6954,
+        "mean_acc_296": 0.20158,
+        "std_acc_296": 0.01951,
+        "seed_solved": [
+          53,
+          63,
+          63
+        ]
+      },
+      "100pct": {
+        "unique_tasks": 23181,
+        "mean_acc_296": 0.30968,
+        "std_acc_296": 0.0085,
+        "seed_solved": [
+          89,
+          92,
+          94
+        ]
+      },
+      "gain_per_doubling_10_to_30_pp": 10.8,
+      "gain_per_doubling_30_to_100_pp": 6.223
+    },
+    "cells": [
+      {
+        "label": "scale_10pct_s11",
+        "seed": 11,
+        "unique_tasks": 2318,
+        "optimizer_steps": 292,
+        "train_seconds": 41.1,
+        "eval_296_solved": 9,
+        "core_256_solved": 9,
+        "ext_40_solved": 0,
+        "eval_296_acc": 0.03041
+      },
+      {
+        "label": "scale_10pct_s29",
+        "seed": 29,
+        "unique_tasks": 2318,
+        "optimizer_steps": 292,
+        "train_seconds": 36.3,
+        "eval_296_solved": 9,
+        "core_256_solved": 9,
+        "ext_40_solved": 0,
+        "eval_296_acc": 0.03041
+      },
+      {
+        "label": "scale_10pct_s47",
+        "seed": 47,
+        "unique_tasks": 2318,
+        "optimizer_steps": 292,
+        "train_seconds": 36.2,
+        "eval_296_solved": 9,
+        "core_256_solved": 9,
+        "ext_40_solved": 0,
+        "eval_296_acc": 0.03041
+      },
+      {
+        "label": "scale_30pct_s11",
+        "seed": 11,
+        "unique_tasks": 6954,
+        "optimizer_steps": 872,
+        "train_seconds": 108.3,
+        "eval_296_solved": 53,
+        "core_256_solved": 51,
+        "ext_40_solved": 2,
+        "eval_296_acc": 0.17905
+      },
+      {
+        "label": "scale_30pct_s29",
+        "seed": 29,
+        "unique_tasks": 6954,
+        "optimizer_steps": 872,
+        "train_seconds": 106.3,
+        "eval_296_solved": 63,
+        "core_256_solved": 62,
+        "ext_40_solved": 1,
+        "eval_296_acc": 0.21284
+      },
+      {
+        "label": "scale_30pct_s47",
+        "seed": 47,
+        "unique_tasks": 6954,
+        "optimizer_steps": 872,
+        "train_seconds": 107.3,
+        "eval_296_solved": 63,
+        "core_256_solved": 61,
+        "ext_40_solved": 2,
+        "eval_296_acc": 0.21284
+      },
+      {
+        "label": "scale_100pct_s11",
+        "seed": 11,
+        "unique_tasks": 23181,
+        "optimizer_steps": 2900,
+        "train_seconds": 360.9,
+        "eval_296_solved": 89,
+        "core_256_solved": 85,
+        "ext_40_solved": 4,
+        "eval_296_acc": 0.30068
+      },
+      {
+        "label": "scale_100pct_s29",
+        "seed": 29,
+        "unique_tasks": 23181,
+        "optimizer_steps": 2900,
+        "train_seconds": 358.1,
+        "eval_296_solved": 92,
+        "core_256_solved": 87,
+        "ext_40_solved": 5,
+        "eval_296_acc": 0.31081
+      },
+      {
+        "label": "scale_100pct_s47",
+        "seed": 47,
+        "unique_tasks": 23181,
+        "optimizer_steps": 2900,
+        "train_seconds": 359.3,
+        "eval_296_solved": 94,
+        "core_256_solved": 90,
+        "ext_40_solved": 4,
+        "eval_296_acc": 0.31757
+      }
+    ]
+  },
+  "part_b_causal_ablations_30pct": {
+    "num_think_tokens": [
+      {
+        "num_think_tokens": 0,
+        "unique_tasks": 6954,
+        "optimizer_steps": 872,
+        "train_seconds": 103.5,
+        "eval_296_solved": 49,
+        "core_256_solved": 47,
+        "ext_40_solved": 2
+      },
+      {
+        "num_think_tokens": 2,
+        "unique_tasks": 6954,
+        "optimizer_steps": 872,
+        "train_seconds": 101.5,
+        "eval_296_solved": 58,
+        "core_256_solved": 55,
+        "ext_40_solved": 3
+      },
+      {
+        "num_think_tokens": 4,
+        "unique_tasks": 6954,
+        "optimizer_steps": 872,
+        "train_seconds": 104.2,
+        "eval_296_solved": 57,
+        "core_256_solved": 55,
+        "ext_40_solved": 2
+      },
+      {
+        "num_think_tokens": 8,
+        "unique_tasks": 6954,
+        "optimizer_steps": 872,
+        "train_seconds": 106.3,
+        "eval_296_solved": 52,
+        "core_256_solved": 50,
+        "ext_40_solved": 2
+      }
+    ],
+    "conditioning_none_vs_sig_header": {
+      "none": {
+        "unique_tasks": 6954,
+        "optimizer_steps": 872,
+        "train_seconds": 87.5,
+        "eval_296_solved": 44,
+        "core_256_solved": 43,
+        "ext_40_solved": 1
+      },
+      "sig_header_v1": {
+        "unique_tasks": 6954,
+        "optimizer_steps": 872,
+        "train_seconds": 106.3,
+        "eval_296_solved": 52,
+        "core_256_solved": 50,
+        "ext_40_solved": 2
+      },
+      "delta_tasks": 8
+    }
+  },
+  "part_c_real_failure_zobs_reranker": {
+    "train_tasks": 72,
+    "test_tasks": 48,
+    "learned_weights_order": [
+      "mean_logp",
+      "neg_len",
+      "valid",
+      "pub_pass_rate",
+      "pub_trapped"
+    ],
+    "learned_weights": [
+      2.0559,
+      0.9291,
+      -0.8678,
+      2.9405,
+      0.0
+    ],
+    "all_test_tasks": {
+      "no_feedback_logprob": 16,
+      "shuffled_zobs_control": 16,
+      "live_zobs_repair": 16,
+      "oracle_upper_bound": 16,
+      "total": 48
+    },
+    "mixed_pool_test_tasks": {
+      "no_feedback_logprob": 2,
+      "shuffled_zobs_control": 2,
+      "live_zobs_repair": 2,
+      "total": 2
+    }
+  },
+  "part_d_frozen_stitch_motifs_oos": {
+    "dictionary_source": "v17_sft_train_dedup_only (frozen prior to eval)",
+    "num_motifs": 12,
+    "val_oos_all": {
+      "num_programs": 912,
+      "raw_tokens": 11476,
+      "compressed_tokens": 10425,
+      "saved_pct": 9.16,
+      "compression_ratio": 1.101,
+      "lossless_roundtrip": "912/912"
+    },
+    "val_oos_long_gt_48": {
+      "num_programs": 2,
+      "raw_tokens": 98,
+      "compressed_tokens": 80,
+      "saved_pct": 18.37,
+      "compression_ratio": 1.225,
+      "lossless_roundtrip": "2/2"
+    }
+  },
+  "wall_seconds": 569.68,
+  "hf_job_provenance": {
+    "part_a_job_id": "6b27d8941ba84414f2878c10",
+    "part_b_job_id": "6b27e361b24e6835cb5c30ff",
+    "part_cd_job_id": "6b27ee4db24e6835cb5c41b0"
+  }
+}

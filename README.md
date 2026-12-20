@@ -128,6 +128,18 @@ How well does a tiny plug-in head compile natural-language requests directly int
 | **Vectorized SIMD & Apple Metal GPU** | **`4.01×` SIMD · `8 / 8` Metal** | Aliasing-guarded Wasm SIMD `v128` (`f32_relu 5.11×`) and live Metal GPU kernels at `64K` elements (`0.15–0.41 ms`) | [`simd_gpu`](benchmarks/results/simd_gpu_bench_v1_results.json) |
 | **Pure-Rust engine speed** | **`88,111` execs/s · `1.38×` KV** | `5,507` compiles/s, `38,978` stack masks/s, `0.24 ms` median MCP run, and KV-cache prefix reuse (`0.999995` cosine sim.) | [`engine_tap`](benchmarks/results/engine_tap_bench_v1_results.json) · [`crates/vc-verify`](crates/vc-verify) |
 
+### 4. Controlled `research_v1` Evaluation ([Protocol](docs/RESEARCH_PROTOCOL.md) · [Issue #9](https://github.com/Alphabetsoup16/VectorComplier/issues/9))
+
+Separate OS-process generator/scorer evaluation with **zero hidden-test search**, **zero supplied IR/args** on `prompt_only`, and exact latency timers:
+
+| Study | Verified Result | What It Shows | Report |
+|---|---|---|---|
+| **Matched `Qwen3-4B` `bf16` baselines** *(136 paired tasks, CUDA)* | **`83/136` (`76.65 ms`)** vs. `72/136` non-thinking Python (`678.79 ms`) & `34/136` constrained Wasm text (`1045.07 ms`) | **`8.86×` lower median latency** (`13.63×` vs. constrained Wasm), **`0` code tokens**, `136/136` valid, lower `p95` (`1162 ms`) than every text arm | [`m3_matched_baselines`](benchmarks/results/m3_matched_baselines_qwen3_4b_results.json) |
+| **CUDA concurrency throughput** *(`Qwen3-4B`, 32 tasks)* | **`28.83×`** *(c=1)* · **`11.19×`** *(c=4)* · **`3.12×`** *(c=16)* | Native head `16.08–24.70 req/s` vs. 64-tok text `0.56–7.91 req/s` *(right-pad note at c=4/16)* | [`m3_matched_baselines`](benchmarks/results/m3_matched_baselines_qwen3_4b_results.json) |
+| **Live single-stack pilot (`14B`, `v37` gate)** *(120 prompt-only reqs)* | **`82%` ans / `78%` strict** vs. **`43%` base** *(McNemar p = 4.59×10⁻⁷)* | **`100/100`** compute routed, **`20/20`** bit-exact bypass, **`1.71×`** faster median (`381.7` vs. `637.9 ms`) | [`m1_pilot_120`](benchmarks/results/m1_pilot_120_qwen3_14b_results.json) |
+| **Sealed 600-req Cohort 1 (`14B`, 70 families, `0` leaks)** | **`71/112`** vs. **`18/112`** base on structured/composed · **`100/100`** bypass | `3.9×` stronger on unseen structured/composed prompts; honestly surfaces `0/96` on `prompt_only` loops (inferred `locs=[]`) | [`m2_sealed600_c1`](benchmarks/results/m2_sealed600_c1_qwen3_14b_mlx_results.json) |
+| **3-seed data scaling & ablations (`Qwen3-4B`)** | `3.0% → 20.2% → 31.0%` *(`+6.2 pp`/doubling)* · **`+8` tasks** `sig_header_v1` | Gains still climb at `23,181` dedup tasks; `think=2/4` beat `0`; real-failure `z_obs` rerank flat (`16/48`) without `FLEx`; OOS Stitch `9.16%` (`912/912` lossless) | [`m4_scaling_ablations`](benchmarks/results/m4_scaling_and_ablations_qwen3_4b_results.json) |
+
 <details>
 <summary><strong>Full Research, RL &amp; Historical Benchmark Archive</strong></summary>
 

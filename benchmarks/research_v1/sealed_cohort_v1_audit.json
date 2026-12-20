@@ -1,0 +1,35 @@
+{
+  "cohort_id": 1,
+  "compute_families": 60,
+  "compute_requests": 500,
+  "contamination_audit": {
+    "compared_reference_prompts": 320,
+    "exact_normalized_matches": 0,
+    "near_match_samples": [],
+    "near_matches_jaccard_ge_070": 0,
+    "residual_pretraining_uncertainty": "Base weights (Qwen3/Llama) were pretrained on public web/code corpora; all 600 prompts and randomized operands are freshly generated and verified disjoint from ExecutableBench-296 and pilot_120."
+  },
+  "differential_validation_passed": true,
+  "difficulty_buckets": {
+    "25_48": 204,
+    "49_96": 56,
+    "gt_96": 8,
+    "le_24": 232
+  },
+  "hidden_targets_policy": "Stored outside public git repository until cohort retirement.",
+  "independent_families_total": 70,
+  "non_compute_families": 10,
+  "non_compute_requests": 100,
+  "prompts_sha256": "32b2024bb84549077a1f19ecba4277477deb037e37bbce5841f69da5d4680746",
+  "protocol_version": "research_v1",
+  "stratum_counts": {
+    "bitwise_logic": 104,
+    "loops_and_recurrences": 96,
+    "memory_and_slices": 80,
+    "non_compute_controls": 100,
+    "scalar_arith": 108,
+    "structured_and_composed": 112
+  },
+  "targets_sha256": "063f564dd6ce8e023e28ff58d1e6cc5b7d3cdb5ccf0036f0145f627306043370",
+  "total_requests": 600
+}
