@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from .client import ManifoldClient, ManifoldError, ensure_manifold_binary
+from .executable_head import ExecutableHeadSpec, inspect_checkpoint_header
 
 
 def _find_cached_models() -> list[str]:
@@ -117,6 +118,27 @@ def main(argv: list[str] | None = None) -> int:
     p_plan.add_argument("--output-component", default=None)
     p_plan.add_argument("--compact", action="store_true")
 
+    p_insp = sub.add_parser(
+        "inspect-head",
+        help="Inspect an executable_head_*.json manifest or .safetensors checkpoint header",
+    )
+    p_insp.add_argument("head_path", type=Path, help="Path to manifest JSON or .safetensors file")
+    p_insp.add_argument("--json", action="store_true", help="Emit JSON report")
+
+    p_card = sub.add_parser(
+        "benchmark-card",
+        help="Display the v30 universal executable head benchmark card",
+    )
+    p_card.add_argument(
+        "--card-path",
+        type=Path,
+        default=Path(__file__).resolve().parents[3]
+        / "benchmarks"
+        / "results"
+        / "v30_universal_benchmark_card.json",
+    )
+    p_card.add_argument("--json", action="store_true", help="Emit raw JSON benchmark card")
+
     args = parser.parse_args(argv)
     if args.command == "doctor":
         report = run_doctor()
@@ -156,6 +178,40 @@ def main(argv: list[str] | None = None) -> int:
             )
         print(json.dumps(res, indent=2))
         return 0 if res.get("ok") else 1
+
+    if args.command == "inspect-head":
+        target = Path(args.head_path)
+        if target.suffix == ".safetensors":
+            info = inspect_checkpoint_header(target)
+            if args.json:
+                print(json.dumps(info.to_dict(), indent=2))
+            else:
+                print(
+                    f"{info.path}: arch={info.arch} params={info.param_count:,} "
+                    f"tensors={info.tensor_count} size={info.file_bytes / (1024 * 1024):.2f} MB "
+                    f"dtypes={list(info.dtypes)}"
+                )
+            return 0
+        spec = ExecutableHeadSpec.from_file(target)
+        if args.json:
+            print(json.dumps(spec.to_dict(), indent=2))
+        else:
+            print(spec.summary())
+        return 0
+
+    if args.command == "benchmark-card":
+        card_path = Path(args.card_path)
+        if not card_path.is_file():
+            print(f"error: benchmark card not found: {card_path}", file=sys.stderr)
+            return 1
+        card = json.loads(card_path.read_text(encoding="utf-8"))
+        if args.json:
+            print(json.dumps(card, indent=2))
+        else:
+            print(f"VectorCompiler {card.get('milestone', 'v30')} Universal Benchmark Card")
+            for row in card.get("headline_metrics") or []:
+                print(f"  - {row['label']}: {row['value']} ({row['source']})")
+        return 0
 
     return 2
 

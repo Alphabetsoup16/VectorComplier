@@ -59,4 +59,12 @@ check-jsonschema \
   --schemafile schemas/receipt_v1.schema.json \
   benchmarks/examples/receipt.example.json
 
+echo "==> Universal executable head spec v1 schema (v30 manifests)"
+for eh in models/executable_head_*.json; do
+  echo "    $eh"
+  check-jsonschema \
+    --schemafile schemas/executable_head_spec_v1.schema.json \
+    "$eh"
+done
+
 echo "Schema validation OK."

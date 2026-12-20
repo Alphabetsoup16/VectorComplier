@@ -73,6 +73,15 @@ flowchart BT
 
 ---
 
+## Drop-In Universal Executable Modality (`v30`)
+
+Beyond the standalone Rust compiler, the Python SDK (`sdk/python/vectorcompiler/`) packages a standardized 4-component executable head (`schemas/executable_head_spec_v1.schema.json`, [`docs/EXECUTABLE_HEAD_SPEC.md`](EXECUTABLE_HEAD_SPEC.md)) occupying **`0.301%–0.360%`** of backbone parameters:
+- **`SinglePassLatentGate` (`vc_single_pass_gate_v1`):** `0.0918 ms` learned decision gate over `H_split` (`latent_bin_v1` supporting `f16`/`bf16`/`f32`, `T <= 256`).
+- **Native Wasm Head (`qwen25_native_wasm_head_v1`) + optional `direct_latent_decoder_v1` drafter:** grammar-masked `120`-tok (or arena-gated `127`-tok) Macro-IR emitting `100%` valid Wasm, `.component.wasm`, SIMD `v128`, Metal, and WGSL (`0` code tokens).
+- **`AlignedResultProjector` (`vc_aligned_result_projector_v2`):** factored global + 16-symbol value-slot projector enabling `stream_interleaved_readout()` to emit exact Wasmtime results (`20/20` verbatim, `10/10` counterfactual, `6/6` `0.0`-diff bypass).
+
+---
+
 ## Pure-Rust `.safetensors` Transformer (`vc-bridge`)
 
 [`crates/vc-bridge/src/safetensors.rs`](../crates/vc-bridge/src/safetensors.rs) parses Hugging Face `.safetensors` archives in ~200 lines of safe Rust (`serde_json` + little-endian `f32` decoding, capped at 64 MiB total file size and 4 MiB header, rejecting non-finite weights).

@@ -1,0 +1,422 @@
+{
+  "schema_version": 1,
+  "suite": "InterleavedReadout_v29",
+  "backbone": "qwen3-14b-4bit",
+  "layer_split": 32,
+  "n_layers": 40,
+  "d_model": 5120,
+  "projector_checkpoint": "qwen3_14b_v29_aligned_result_projector.safetensors",
+  "projector_arch": "vc_aligned_result_projector_v2",
+  "projector_params": 4043264,
+  "projector_size_mb": 15.42,
+  "roundtrip_max_diff": 0.0,
+  "load_seconds": 0.36,
+  "train_examples": 600,
+  "train_seconds": 192.65,
+  "train_history": [
+    {
+      "epoch": 1,
+      "mean_ce_loss": 0.571,
+      "elapsed_s": 33.7
+    },
+    {
+      "epoch": 2,
+      "mean_ce_loss": 0.0793,
+      "elapsed_s": 67.5
+    },
+    {
+      "epoch": 3,
+      "mean_ce_loss": 0.0159,
+      "elapsed_s": 101.7
+    },
+    {
+      "epoch": 4,
+      "mean_ce_loss": 0.014,
+      "elapsed_s": 135.5
+    },
+    {
+      "epoch": 5,
+      "mean_ce_loss": 0.001,
+      "elapsed_s": 169.3
+    }
+  ],
+  "gate1_wasmtime_readout": {
+    "tasks": 20,
+    "gate_triggered": "20/20",
+    "baseline_exact_match": "0/20",
+    "baseline_rate": 0.0,
+    "interleaved_exact_match": "20/20",
+    "interleaved_rate": 1.0,
+    "median_wasm_ms": 0.765,
+    "median_total_ms": 242.34,
+    "code_tokens_emitted_total": 0,
+    "tasks_detail": [
+      {
+        "name": "mul_add_1",
+        "expect": "76416",
+        "baseline_text": "317 * 241 + 1",
+        "baseline_ok": false,
+        "interleaved_text": "76416",
+        "interleaved_ok": true,
+        "gate_triggered": true,
+        "gate_prob": 0.9999,
+        "wasm_ms": 0.788,
+        "readout_ms": 224.51
+      },
+      {
+        "name": "mul_1",
+        "expect": "835417",
+        "baseline_text": "4829 * 173 = ?",
+        "baseline_ok": false,
+        "interleaved_text": "835417",
+        "interleaved_ok": true,
+        "gate_triggered": true,
+        "gate_prob": 0.9998,
+        "wasm_ms": 0.75,
+        "readout_ms": 243.32
+      },
+      {
+        "name": "mul_sub_1",
+        "expect": "718487",
+        "baseline_text": "718031. Let me see,",
+        "baseline_ok": false,
+        "interleaved_text": "718487",
+        "interleaved_ok": true,
+        "gate_triggered": true,
+        "gate_prob": 1.0,
+        "wasm_ms": 0.767,
+        "readout_ms": 249.5
+      },
+      {
+        "name": "neg_mul_1",
+        "expect": "-249738",
+        "baseline_text": "-249, 638. What is",
+        "baseline_ok": false,
+        "interleaved_text": "-249738",
+        "interleaved_ok": true,
+        "gate_triggered": true,
+        "gate_prob": 0.9998,
+        "wasm_ms": 0.789,
+        "readout_ms": 273.99
+      },
+      {
+        "name": "sq_sub_1",
+        "expect": "268547",
+        "baseline_text": "519 * 519 is 2",
+        "baseline_ok": false,
+        "interleaved_text": "268547",
+        "interleaved_ok": true,
+        "gate_triggered": true,
+        "gate_prob": 0.9998,
+        "wasm_ms": 0.807,
+        "readout_ms": 244.12
+      },
+      {
+        "name": "mul_add_2",
+        "expect": "306372",
+        "baseline_text": "306480 + 83 =",
+        "baseline_ok": false,
+        "interleaved_text": "306372",
+        "interleaved_ok": true,
+        "gate_triggered": true,
+        "gate_prob": 0.9999,
+        "wasm_ms": 0.734,
+        "readout_ms": 248.74
+      },
+      {
+        "name": "mul_sub_2",
+        "expect": "-272330",
+        "baseline_text": "-417 * 653 = -2",
+        "baseline_ok": false,
+        "interleaved_text": "-272330",
+        "interleaved_ok": true,
+        "gate_triggered": true,
+        "gate_prob": 1.0,
+        "wasm_ms": 0.742,
+        "readout_ms": 275.76
+      },
+      {
+        "name": "sq_sub_2",
+        "expect": "744572",
+        "baseline_text": "744, 863 * 8",
+        "baseline_ok": false,
+        "interleaved_text": "744572",
+        "interleaved_ok": true,
+        "gate_triggered": true,
+        "gate_prob": 0.9998,
+        "wasm_ms": 0.696,
+        "readout_ms": 241.25
+      },
+      {
+        "name": "mul_2",
+        "expect": "701677",
+        "baseline_text": "701, 737. What is",
+        "baseline_ok": false,
+        "interleaved_text": "701677",
+        "interleaved_ok": true,
+        "gate_triggered": true,
+        "gate_prob": 0.9998,
+        "wasm_ms": 0.73,
+        "readout_ms": 244.09
+      },
+      {
+        "name": "neg_mul_2",
+        "expect": "-204341",
+        "baseline_text": "-204, 321. Let me",
+        "baseline_ok": false,
+        "interleaved_text": "-204341",
+        "interleaved_ok": true,
+        "gate_triggered": true,
+        "gate_prob": 0.9999,
+        "wasm_ms": 0.724,
+        "readout_ms": 269.75
+      },
+      {
+        "name": "mul_add_3",
+        "expect": "97710",
+        "baseline_text": "251 * 389 + 7",
+        "baseline_ok": false,
+        "interleaved_text": "97710",
+        "interleaved_ok": true,
+        "gate_triggered": true,
+        "gate_prob": 0.9999,
+        "wasm_ms": 0.733,
+        "readout_ms": 209.79
+      },
+      {
+        "name": "mul_sub_3",
+        "expect": "81566",
+        "baseline_text": "643 * 127 is 8",
+        "baseline_ok": false,
+        "interleaved_text": "81566",
+        "interleaved_ok": true,
+        "gate_triggered": true,
+        "gate_prob": 1.0,
+        "wasm_ms": 0.712,
+        "readout_ms": 214.5
+      },
+      {
+        "name": "sq_sub_3",
+        "expect": "120351",
+        "baseline_text": "347 * 347 is 1",
+        "baseline_ok": false,
+        "interleaved_text": "120351",
+        "interleaved_ok": true,
+        "gate_triggered": true,
+        "gate_prob": 0.9997,
+        "wasm_ms": 0.709,
+        "readout_ms": 247.68
+      },
+      {
+        "name": "mul_3",
+        "expect": "56764",
+        "baseline_text": "56852. Let me think through this",
+        "baseline_ok": false,
+        "interleaved_text": "56764",
+        "interleaved_ok": true,
+        "gate_triggered": true,
+        "gate_prob": 0.9995,
+        "wasm_ms": 0.922,
+        "readout_ms": 212.84
+      },
+      {
+        "name": "neg_mul_3",
+        "expect": "-46251",
+        "baseline_text": "-46359. Let me see, the",
+        "baseline_ok": false,
+        "interleaved_text": "-46251",
+        "interleaved_ok": true,
+        "gate_triggered": true,
+        "gate_prob": 0.9998,
+        "wasm_ms": 0.826,
+        "readout_ms": 241.46
+      },
+      {
+        "name": "mul_add_4",
+        "expect": "29364",
+        "baseline_text": "149 * 193 + 6",
+        "baseline_ok": false,
+        "interleaved_text": "29364",
+        "interleaved_ok": true,
+        "gate_triggered": true,
+        "gate_prob": 1.0,
+        "wasm_ms": 0.799,
+        "readout_ms": 216.37
+      },
+      {
+        "name": "mul_sub_4",
+        "expect": "84992",
+        "baseline_text": "431 * 199 = 8",
+        "baseline_ok": false,
+        "interleaved_text": "84992",
+        "interleaved_ok": true,
+        "gate_triggered": true,
+        "gate_prob": 1.0,
+        "wasm_ms": 0.842,
+        "readout_ms": 225.54
+      },
+      {
+        "name": "sq_sub_4",
+        "expect": "73032",
+        "baseline_text": "271 * 271 is 7",
+        "baseline_ok": false,
+        "interleaved_text": "73032",
+        "interleaved_ok": true,
+        "gate_triggered": true,
+        "gate_prob": 0.9999,
+        "wasm_ms": 0.838,
+        "readout_ms": 222.44
+      },
+      {
+        "name": "mul_4",
+        "expect": "86941",
+        "baseline_text": "383 * 227 = 8",
+        "baseline_ok": false,
+        "interleaved_text": "86941",
+        "interleaved_ok": true,
+        "gate_triggered": true,
+        "gate_prob": 0.9998,
+        "wasm_ms": 0.763,
+        "readout_ms": 208.02
+      },
+      {
+        "name": "neg_small",
+        "expect": "-810",
+        "baseline_text": "-810. Let me see, how to compute",
+        "baseline_ok": false,
+        "interleaved_text": "-810",
+        "interleaved_ok": true,
+        "gate_triggered": true,
+        "gate_prob": 0.9999,
+        "wasm_ms": 0.886,
+        "readout_ms": 188.32
+      }
+    ]
+  },
+  "gate2_counterfactual_injection": {
+    "pairs": 10,
+    "exact_switches": "10/10",
+    "rate": 1.0,
+    "pairs_detail": [
+      {
+        "a": "48219",
+        "got_a": "48219",
+        "b": "-19304",
+        "got_b": "-19304",
+        "ok": true
+      },
+      {
+        "a": "7",
+        "got_a": "7",
+        "b": "90125",
+        "got_b": "90125",
+        "ok": true
+      },
+      {
+        "a": "-642",
+        "got_a": "-642",
+        "b": "642",
+        "got_b": "642",
+        "ok": true
+      },
+      {
+        "a": "314159",
+        "got_a": "314159",
+        "b": "-271828",
+        "got_b": "-271828",
+        "ok": true
+      },
+      {
+        "a": "1024",
+        "got_a": "1024",
+        "b": "99988",
+        "got_b": "99988",
+        "ok": true
+      },
+      {
+        "a": "-55123",
+        "got_a": "-55123",
+        "b": "88210",
+        "got_b": "88210",
+        "ok": true
+      },
+      {
+        "a": "42",
+        "got_a": "42",
+        "b": "420042",
+        "got_b": "420042",
+        "ok": true
+      },
+      {
+        "a": "-9",
+        "got_a": "-9",
+        "b": "765432",
+        "got_b": "765432",
+        "ok": true
+      },
+      {
+        "a": "123456",
+        "got_a": "123456",
+        "b": "654321",
+        "got_b": "654321",
+        "ok": true
+      },
+      {
+        "a": "0",
+        "got_a": "0",
+        "b": "-40512",
+        "got_b": "-40512",
+        "ok": true
+      }
+    ]
+  },
+  "gate3_bypass_preservation": {
+    "prompts": 6,
+    "zero_diff_bypass": "6/6",
+    "details": [
+      {
+        "prompt_head": "Why does freshly cut basil turn dark",
+        "gate_triggered": false,
+        "gate_mode": "chat_prose",
+        "max_first_logit_diff": 0.0,
+        "ok": true
+      },
+      {
+        "prompt_head": "Describe the role of lighthouses in ",
+        "gate_triggered": false,
+        "gate_mode": "chat_prose",
+        "max_first_logit_diff": 0.0,
+        "ok": true
+      },
+      {
+        "prompt_head": "Explain the intuition behind popcoun",
+        "gate_triggered": false,
+        "gate_mode": "chat_prose",
+        "max_first_logit_diff": 0.0,
+        "ok": true
+      },
+      {
+        "prompt_head": "Run git diff --stat and tell me whic",
+        "gate_triggered": false,
+        "gate_mode": "tool_or_repo",
+        "max_first_logit_diff": 0.0,
+        "ok": true
+      },
+      {
+        "prompt_head": "Inspect pyproject.toml and confirm t",
+        "gate_triggered": false,
+        "gate_mode": "tool_or_repo",
+        "max_first_logit_diff": 0.0,
+        "ok": true
+      },
+      {
+        "prompt_head": "Check why cargo test panicked inside",
+        "gate_triggered": false,
+        "gate_mode": "tool_or_repo",
+        "max_first_logit_diff": 0.0,
+        "ok": true
+      }
+    ]
+  },
+  "total_seconds": 210.98
+}

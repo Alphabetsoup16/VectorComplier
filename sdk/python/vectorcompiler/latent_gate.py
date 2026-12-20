@@ -35,6 +35,25 @@ _VALUE_KINDS: tuple[Literal["i32", "i64", "f32", "f64", "bytes", "trap"], ...] =
     "trap",
 )
 RESULT_FEATURE_DIM = 64
+RESULT_SYMBOLS: tuple[str, ...] = (
+    "<PAD>",
+    "<START>",
+    "<END>",
+    "-",
+    ".",
+    "0",
+    "1",
+    "2",
+    "3",
+    "4",
+    "5",
+    "6",
+    "7",
+    "8",
+    "9",
+    "<TRAP>",
+)
+_RESULT_SYM_TO_ID: dict[str, int] = {sym: idx for idx, sym in enumerate(RESULT_SYMBOLS)}
 
 _NP_TO_ST_DTYPE = {
     np.dtype("float32"): "F32",
@@ -533,6 +552,214 @@ class ResultResidualProjector:
         )
 
 
+def encode_result_symbol_ids(
+    spec: ExecutionResultSpec,
+    *,
+    max_slots: int = 16,
+) -> list[int]:
+    """Deterministically encode an `ExecutionResultSpec` into structured runtime symbol IDs."""
+    if max_slots < 3:
+        raise ValueError(f"max_slots must be >= 3, got {max_slots!r}")
+    start_id = _RESULT_SYM_TO_ID["<START>"]
+    end_id = _RESULT_SYM_TO_ID["<END>"]
+    trap_id = _RESULT_SYM_TO_ID["<TRAP>"]
+    if spec.value_kind == "trap":
+        return [start_id, trap_id, end_id]
+    if spec.value_kind in ("i32", "i64"):
+        raw = str(int(spec.int_value))
+    elif spec.value_kind == "bytes":
+        raw = str(max(0, int(spec.byte_len)))
+    else:
+        val = float(spec.scalar_value)
+        raw = f"{val:.6g}" if math.isfinite(val) else "0"
+    body: list[int] = [_RESULT_SYM_TO_ID[ch] for ch in raw if ch in _RESULT_SYM_TO_ID]
+    max_body = max_slots - 2
+    if len(body) > max_body:
+        body = body[:max_body]
+    return [start_id, *body, end_id]
+
+
+class AlignedResultProjector:
+    """`v29` factored global+value-slot projector aligned to frozen upper transformer layers.
+
+    Produces `[n_global + M, d_model]` soft tokens (`arch="vc_aligned_result_projector_v2"`):
+      - `n_global` summary tokens encoded from `encode_execution_result(spec)` (64-dim).
+      - `M` positional symbol-slot tokens encoded from `encode_result_symbol_ids(spec)`.
+      - Learnable per-channel alignment vector `out_scale [d_model]`.
+    """
+
+    def __init__(
+        self,
+        *,
+        d_model: int,
+        n_global: int = 2,
+        max_slots: int = 16,
+        hidden_dim: int = 256,
+        g_w1: np.ndarray,
+        g_b1: np.ndarray,
+        g_w2: np.ndarray,
+        g_b2: np.ndarray,
+        sym_emb: np.ndarray,
+        pos_emb: np.ndarray,
+        v_w1: np.ndarray,
+        v_b1: np.ndarray,
+        v_w2: np.ndarray,
+        v_b2: np.ndarray,
+        out_scale: np.ndarray,
+        source_model: str = "",
+    ) -> None:
+        self.d_model = int(d_model)
+        self.n_global = int(n_global)
+        self.max_slots = int(max_slots)
+        self.hidden_dim = int(hidden_dim)
+        self.source_model = str(source_model)
+        self.g_w1 = np.ascontiguousarray(g_w1, dtype=np.float32)
+        self.g_b1 = np.ascontiguousarray(g_b1, dtype=np.float32)
+        self.g_w2 = np.ascontiguousarray(g_w2, dtype=np.float32)
+        self.g_b2 = np.ascontiguousarray(g_b2, dtype=np.float32)
+        self.sym_emb = np.ascontiguousarray(sym_emb, dtype=np.float32)
+        self.pos_emb = np.ascontiguousarray(pos_emb, dtype=np.float32)
+        self.v_w1 = np.ascontiguousarray(v_w1, dtype=np.float32)
+        self.v_b1 = np.ascontiguousarray(v_b1, dtype=np.float32)
+        self.v_w2 = np.ascontiguousarray(v_w2, dtype=np.float32)
+        self.v_b2 = np.ascontiguousarray(v_b2, dtype=np.float32)
+        self.out_scale = np.ascontiguousarray(out_scale, dtype=np.float32)
+        if self.g_w1.shape != (self.hidden_dim, RESULT_FEATURE_DIM):
+            raise ValueError(f"g_w1 shape mismatch: {self.g_w1.shape}")
+        if self.g_w2.shape != (self.n_global * self.d_model, self.hidden_dim):
+            raise ValueError(f"g_w2 shape mismatch: {self.g_w2.shape}")
+        if self.sym_emb.shape != (len(RESULT_SYMBOLS), self.hidden_dim):
+            raise ValueError(f"sym_emb shape mismatch: {self.sym_emb.shape}")
+        if self.pos_emb.shape != (self.max_slots, self.hidden_dim):
+            raise ValueError(f"pos_emb shape mismatch: {self.pos_emb.shape}")
+        if self.v_w1.shape != (self.hidden_dim, self.hidden_dim):
+            raise ValueError(f"v_w1 shape mismatch: {self.v_w1.shape}")
+        if self.v_w2.shape != (self.d_model, self.hidden_dim):
+            raise ValueError(f"v_w2 shape mismatch: {self.v_w2.shape}")
+        if self.out_scale.shape != (self.d_model,):
+            raise ValueError(f"out_scale shape mismatch: {self.out_scale.shape}")
+
+    @property
+    def param_count(self) -> int:
+        return int(
+            self.g_w1.size
+            + self.g_b1.size
+            + self.g_w2.size
+            + self.g_b2.size
+            + self.sym_emb.size
+            + self.pos_emb.size
+            + self.v_w1.size
+            + self.v_b1.size
+            + self.v_w2.size
+            + self.v_b2.size
+            + self.out_scale.size
+        )
+
+    @classmethod
+    def random_init(
+        cls,
+        d_model: int,
+        *,
+        n_global: int = 2,
+        max_slots: int = 16,
+        hidden_dim: int = 256,
+        init_scale: float = 1.0,
+        seed: int = 29042,
+        source_model: str = "",
+    ) -> AlignedResultProjector:
+        rng = np.random.default_rng(seed)
+        sg1 = 1.0 / math.sqrt(float(RESULT_FEATURE_DIM))
+        sh = 1.0 / math.sqrt(float(hidden_dim))
+        return cls(
+            d_model=d_model,
+            n_global=n_global,
+            max_slots=max_slots,
+            hidden_dim=hidden_dim,
+            g_w1=rng.normal(0.0, sg1, size=(hidden_dim, RESULT_FEATURE_DIM)).astype(np.float32),
+            g_b1=np.zeros((hidden_dim,), dtype=np.float32),
+            g_w2=rng.normal(0.0, sh, size=(n_global * d_model, hidden_dim)).astype(np.float32),
+            g_b2=np.zeros((n_global * d_model,), dtype=np.float32),
+            sym_emb=rng.normal(0.0, 0.05, size=(len(RESULT_SYMBOLS), hidden_dim)).astype(
+                np.float32
+            ),
+            pos_emb=rng.normal(0.0, 0.02, size=(max_slots, hidden_dim)).astype(np.float32),
+            v_w1=rng.normal(0.0, sh, size=(hidden_dim, hidden_dim)).astype(np.float32),
+            v_b1=np.zeros((hidden_dim,), dtype=np.float32),
+            v_w2=rng.normal(0.0, sh, size=(d_model, hidden_dim)).astype(np.float32),
+            v_b2=np.zeros((d_model,), dtype=np.float32),
+            out_scale=np.full((d_model,), float(init_scale), dtype=np.float32),
+            source_model=source_model,
+        )
+
+    def project(self, spec: ExecutionResultSpec, h_split: Any) -> np.ndarray:
+        """Project `spec` into `[n_global + M, d_model]` aligned residual embeddings."""
+        _validate_h_split(h_split, self.d_model)
+        g_feat = encode_execution_result(spec)
+        gh = _gelu_tanh(self.g_w1 @ g_feat + self.g_b1)
+        g_toks = (self.g_w2 @ gh + self.g_b2).reshape(self.n_global, self.d_model)
+
+        sym_ids = encode_result_symbol_ids(spec, max_slots=self.max_slots)
+        slot_in = self.sym_emb[sym_ids] + self.pos_emb[: len(sym_ids)]
+        vh = _gelu_tanh(slot_in @ self.v_w1.T + self.v_b1[None, :])
+        v_toks = vh @ self.v_w2.T + self.v_b2[None, :]
+
+        out = np.concatenate([g_toks, v_toks], axis=0) * self.out_scale[None, :]
+        return np.asarray(out, dtype=np.float32)
+
+    def save(self, path: str | Path, *, dtype: str = "float16") -> None:
+        np_dt = np.float16 if dtype == "float16" else np.float32
+        tensors: dict[str, np.ndarray] = {
+            "g_w1": np.asarray(self.g_w1, dtype=np_dt),
+            "g_b1": np.asarray(self.g_b1, dtype=np_dt),
+            "g_w2": np.asarray(self.g_w2, dtype=np_dt),
+            "g_b2": np.asarray(self.g_b2, dtype=np_dt),
+            "sym_emb": np.asarray(self.sym_emb, dtype=np_dt),
+            "pos_emb": np.asarray(self.pos_emb, dtype=np_dt),
+            "v_w1": np.asarray(self.v_w1, dtype=np_dt),
+            "v_b1": np.asarray(self.v_b1, dtype=np_dt),
+            "v_w2": np.asarray(self.v_w2, dtype=np_dt),
+            "v_b2": np.asarray(self.v_b2, dtype=np_dt),
+            "out_scale": np.asarray(self.out_scale, dtype=np.float32),
+        }
+        meta = {
+            "arch": "vc_aligned_result_projector_v2",
+            "d_model": str(self.d_model),
+            "n_global": str(self.n_global),
+            "max_slots": str(self.max_slots),
+            "hidden_dim": str(self.hidden_dim),
+            "vocab_size": str(len(RESULT_SYMBOLS)),
+            "source_model": self.source_model,
+        }
+        _save_safetensors_np(path, tensors, meta)
+
+    @classmethod
+    def load(cls, path: str | Path) -> AlignedResultProjector:
+        tensors, meta = _load_safetensors_np(path)
+        if meta.get("arch") != "vc_aligned_result_projector_v2":
+            raise ValueError(
+                f"unexpected projector arch {meta.get('arch')!r} "
+                "(expected 'vc_aligned_result_projector_v2')"
+            )
+        return cls(
+            d_model=int(meta["d_model"]),
+            n_global=int(meta.get("n_global", "2")),
+            max_slots=int(meta.get("max_slots", "16")),
+            hidden_dim=int(meta.get("hidden_dim", "256")),
+            g_w1=tensors["g_w1"],
+            g_b1=tensors["g_b1"],
+            g_w2=tensors["g_w2"],
+            g_b2=tensors["g_b2"],
+            sym_emb=tensors["sym_emb"],
+            pos_emb=tensors["pos_emb"],
+            v_w1=tensors["v_w1"],
+            v_b1=tensors["v_b1"],
+            v_w2=tensors["v_w2"],
+            v_b2=tensors["v_b2"],
+            out_scale=tensors["out_scale"],
+            source_model=str(meta.get("source_model", "")),
+        )
+
+
 @dataclass(frozen=True, slots=True)
 class InterleavedRunResult:
     """Telemetry and output from a single mid-forward-pass interleaved execution."""
@@ -559,7 +786,7 @@ class InterleavedLatentExecutor:
         prefill_fn: Callable[[str], Any],
         gate: SinglePassLatentGate,
         execute_fn: Callable[[str, Any], ExecutionResultSpec],
-        projector: ResultResidualProjector,
+        projector: ResultResidualProjector | AlignedResultProjector,
         resume_fn: Callable[[Any, Any | None], dict[str, Any]],
     ) -> None:
         self._prefill_fn = prefill_fn

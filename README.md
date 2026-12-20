@@ -9,7 +9,7 @@
 
 **Local-LLM-first latent Wasm compiler — turning continuous LLM hidden states into 100% valid, Z3-proven WebAssembly Components without generating source code text.**
 
-[`manifold` CLI & MCP](docs/MANIFOLD_MCP.md) · [**Local LLM Runtime**](docs/LOCAL_LLM_RUNTIME.md) · [`vectorc` Toolchain](crates/vc-cli/README.md) · [Python SDK](sdk/python/README.md) · [Architecture](docs/ARCHITECTURE.md)
+[`manifold` CLI & MCP](docs/MANIFOLD_MCP.md) · [**Executable Head Spec (`v30`)**](docs/EXECUTABLE_HEAD_SPEC.md) · [**Benchmark Card (`v30`)**](docs/BENCHMARK_CARD_V30.md) · [Local LLM Runtime](docs/LOCAL_LLM_RUNTIME.md) · [`vectorc` Toolchain](crates/vc-cli/README.md) · [Python SDK](sdk/python/README.md) · [Architecture](docs/ARCHITECTURE.md)
 
 </div>
 
@@ -46,6 +46,8 @@ Traditional AI coding loops force a neural network to dump rich continuous hidde
 | **Wasm SIMD `v128` + Metal/WGSL (`SimdGpuBench_v1`, `v27`)** | **4.01x Fuel · 8/8 Metal** | Auto-vectorized `v128` (`8/8` kernels, `0..1024` edge lengths, `2/2` overlap aliasing guards, **`f32_relu 5.11x`**) + `8/8` WGSL + **`8/8` live Apple Silicon Metal GPU** at `64K` (`0.149–0.407 ms`, `0.00` `i32` / `≤6.10e-5` `f32` diff) | [`simd_gpu_bench_v1_results.json`](benchmarks/results/simd_gpu_bench_v1_results.json) |
 | **Async `REINFORCE-K` Flywheel (`Qwen3-14B`, `v26`)** | **159/256 `FLEx` · 160 T2 · `0.1621` NLL** | Real 4-bit serving rollouts (`153` mixed groups, `1,280` trajs, `$0`) decoupled from `bf16` cloud learner via [`reinforce_k.py`](sdk/python/vectorcompiler/reinforce_k.py) (`RLOO` + asymmetric Dual-Clip + `TIS`, `986s`): **`rl_val_pass=0.1067 (16/150)`**, **`sft_val_nll=0.1621`** (beats `v17_sft` & `v17_grpo`!), local 4-bit **`138/256` greedy (`Ord 20/20`) / `159/256` `FLEx-Bo8` (`Algo 70/160`, `+2` vs SFT, `+3` vs GRPO) / `160/256` T2**, `100%` valid, `40/40` parity | [`flagship_qwen3_14b_v26_reinforce_k_results.json`](benchmarks/results/flagship_qwen3_14b_v26_reinforce_k_results.json) |
 | **Interleaved Latent Gate (`InterleavedBench_v1`, `v28`)** | **20/20 Adv · `0.09 ms` · 8/8 E2E** | [`latent_gate.py`](sdk/python/vectorcompiler/latent_gate.py) single-pass `H_32` decision gate (`Qwen3-14B-4bit`, `layers 0..40`, `0.43s` load): **`60/60` (`F1=1.0000`)** vs regex `46/60`, **`20/20` vs `6/20` regex-adversarial**, **`0.0918 ms`** median, **`12/12` `CandidateRerankerHead` (`0.0264 ms`)**, & **`8/8` live `layers 0..32 → gate → Wasmtime (0.783 ms) → ResultResidualProjector → layers 32..40`** (`0` code tok, `0.0` bypass diff) | [`interleaved_bench_v1_results.json`](benchmarks/results/interleaved_bench_v1_results.json) |
+| **Aligned Interleaved Readout (`v29`, `Qwen3-14B-4bit`)** | **20/20 · 10/10 · 6/6** | `AlignedResultProjector` (`vc_aligned_result_projector_v2`, `4.04M` params, `15.42 MB` F32, `rt_diff=0.0`, `ep=5 mean_ce=0.0010` via `0.3s` prototype warm-start, `$0`): **`20/20` exact verbatim** multi-digit Wasmtime readout vs **`0/20` baseline** (`0.765 ms` Wasmtime, `0` code tok), **`10/10` opaque counterfactual switches**, **`6/6` `0.0`-diff bypass** | [`interleaved_readout_v29_results.json`](benchmarks/results/interleaved_readout_v29_results.json) |
+| **Universal Executable Head (`v30`, Eras 1–4 Complete)** | **`0.36%` Qwen3 · `0.30%` Llama** | Formal [`executable_head_spec_v1`](schemas/executable_head_spec_v1.schema.json) (`attach_executable_head`, `inspect-head`, `benchmark-card`): **`53.20M` params (`114.44 MB`)** on `Qwen3-14B` (`0.360%`) and **`24.13M` params (`50.05 MB`)** on `Llama-3.1-8B` (`0.301%`), full Eras 1–4 programmatic card | [`BENCHMARK_CARD_V30.md`](docs/BENCHMARK_CARD_V30.md) · [`EXECUTABLE_HEAD_SPEC.md`](docs/EXECUTABLE_HEAD_SPEC.md) |
 | **Typed Wasm Synthesis (`TypedBench_v2`, 80 tasks)** | **74 / 80 (92.5%)** | `66/80` (`82.5%`) hidden pass across `i32`/`i64`/`f32`/`loop`/memory, `21/23` Rust kernels, `383.48 ms` mean | [`typed_bench_v2_v190.json`](benchmarks/results/typed_bench_v2_v190.json) |
 | **Compositional Multi-Function Wasm (`CompositionalBench_v1`, 20)** | **14 / 20 (70.0%)** | `call_local=8/10`, `call_import=6/10` (`typed_decoder_v3`, `611.53 ms` median); `1/20` zero-shot via `DirectLatentWasmDecoder v2` | [`compositional_bench_v1_results.json`](benchmarks/results/compositional_bench_v1_results.json) |
 | **Buggy IR Repair (`RepairBench_v1`, 20 tasks)** | **20 / 20 (100.0%)** | `20/20` hidden pass, **`20/20` Z3-proven**, `9.00 ms` median | [`repair_bench_v1_results.json`](benchmarks/results/repair_bench_v1_results.json) |
@@ -112,6 +114,8 @@ manifold link --action emit_component --ir-path slice.vcir --package vectorcompi
 # Pre-fetch SHA-256-verified 1.5B + Flagship 7B v10 checkpoints & verify local coprocessor
 python3 scripts/dev.py fetch-models
 PYTHONPATH=sdk/python python3 -m vectorcompiler.cli doctor
+PYTHONPATH=sdk/python python3 -m vectorcompiler.cli inspect-head models/executable_head_qwen3_14b_v30.json
+PYTHONPATH=sdk/python python3 -m vectorcompiler.cli benchmark-card
 
 # Serve local Qwen (1.5B/7B/14B) or Llama-3.1-8B in hybrid mode (latent kernels + upstream chat/tool_use)
 PYTHONPATH=sdk/python python3 -m vectorcompiler.server --model-dir /path/to/Qwen2.5-Coder-7B-Instruct-4bit --route-mode hybrid --upstream-url https://api.openai.com --port 8787

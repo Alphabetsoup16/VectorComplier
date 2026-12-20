@@ -1,0 +1,113 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/Alphabetsoup16/VectorComplier/schemas/executable_head_spec_v1.schema.json",
+  "title": "VectorCompiler Universal Executable Head Specification v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "spec_version",
+    "head_id",
+    "backbone",
+    "components",
+    "runtime_contract",
+    "parameter_budget",
+    "verified_benchmarks"
+  ],
+  "properties": {
+    "spec_version": { "const": 1 },
+    "head_id": { "type": "string", "minLength": 3 },
+    "description": { "type": "string" },
+    "backbone": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "family",
+        "source_model",
+        "d_model",
+        "n_layers",
+        "layer_split",
+        "tap_dtype",
+        "add_special_tokens",
+        "max_prompt_len",
+        "prompt_conditioning"
+      ],
+      "properties": {
+        "family": { "type": "string", "minLength": 1 },
+        "source_model": { "type": "string", "minLength": 1 },
+        "d_model": { "type": "integer", "minimum": 64 },
+        "n_layers": { "type": "integer", "minimum": 2 },
+        "layer_split": { "type": "integer", "minimum": 1 },
+        "tap_dtype": { "type": "string", "enum": ["f16", "bf16", "f32"] },
+        "add_special_tokens": { "type": "boolean" },
+        "max_prompt_len": { "type": "integer", "minimum": 16, "maximum": 256 },
+        "prompt_conditioning": { "type": "string", "enum": ["none", "sig_header_v1"] }
+      }
+    },
+    "components": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["gate", "wasm_head"],
+      "properties": {
+        "gate": { "$ref": "#/definitions/component" },
+        "wasm_head": { "$ref": "#/definitions/component" },
+        "speculative_drafter": { "$ref": "#/definitions/component" },
+        "result_projector": { "$ref": "#/definitions/component" }
+      }
+    },
+    "runtime_contract": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "wire_protocol",
+        "sandbox",
+        "formal_verifier",
+        "attestation",
+        "compute_targets",
+        "zero_code_tokens"
+      ],
+      "properties": {
+        "wire_protocol": { "const": "latent_bin_v1" },
+        "sandbox": { "type": "string", "minLength": 1 },
+        "formal_verifier": { "type": "string", "minLength": 1 },
+        "attestation": { "type": "string", "minLength": 1 },
+        "compute_targets": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "zero_code_tokens": { "const": true }
+      }
+    },
+    "parameter_budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["total_head_params", "backbone_params", "pct_of_backbone", "total_size_mb"],
+      "properties": {
+        "total_head_params": { "type": "integer", "minimum": 1 },
+        "backbone_params": { "type": "integer", "minimum": 1 },
+        "pct_of_backbone": { "type": "number", "exclusiveMinimum": 0, "maximum": 25.0 },
+        "total_size_mb": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "verified_benchmarks": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "type": "string", "minLength": 1 }
+    }
+  },
+  "definitions": {
+    "component": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["arch", "checkpoint", "param_count", "dtype", "size_mb"],
+      "properties": {
+        "arch": { "type": "string", "minLength": 1 },
+        "checkpoint": { "type": "string", "minLength": 1 },
+        "hf_repo": { "type": "string" },
+        "param_count": { "type": "integer", "minimum": 1 },
+        "dtype": { "type": "string", "enum": ["f16", "bf16", "f32", "mixed"] },
+        "size_mb": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    }
+  }
+}

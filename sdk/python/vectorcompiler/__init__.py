@@ -20,9 +20,18 @@ from .engine_tap import (
     sglang_model_runner_snippet,
     vllm_worker_patch_snippet,
 )
+from .executable_head import (
+    CheckpointHeaderInfo,
+    ExecutableHeadBundle,
+    ExecutableHeadSpec,
+    attach_executable_head,
+    inspect_checkpoint_header,
+)
 from .gpu import run_metal_shader_mlx
 from .latent import LatentSession, encode_f16_b64
 from .latent_gate import (
+    RESULT_SYMBOLS,
+    AlignedResultProjector,
     CandidateRerankerHead,
     ExecutionResultSpec,
     GateVerdict,
@@ -32,6 +41,7 @@ from .latent_gate import (
     ResultResidualProjector,
     SinglePassLatentGate,
     encode_execution_result,
+    encode_result_symbol_ids,
 )
 from .launch import AGENT_PRESETS, AgentPreset, build_agent_launch_env
 from .mask import MaskOracle, apply_mask_to_logits
@@ -74,10 +84,15 @@ __all__ = [
     "AGENT_PRESETS",
     "PROMPT_CONDITIONING_NONE",
     "PROMPT_CONDITIONING_SIG_HEADER_V1",
+    "RESULT_SYMBOLS",
     "AgentPreset",
+    "AlignedResultProjector",
     "AsyncReplayBuffer",
     "CandidateRerankerHead",
+    "CheckpointHeaderInfo",
     "EngineTapConfig",
+    "ExecutableHeadBundle",
+    "ExecutableHeadSpec",
     "ExecutionResultSpec",
     "GateVerdict",
     "HierarchicalLatentPlanner",
@@ -105,6 +120,7 @@ __all__ = [
     "UpstreamForwarder",
     "VllmHiddenStateTap",
     "apply_mask_to_logits",
+    "attach_executable_head",
     "build_agent_launch_env",
     "build_verdict_assumptions",
     "classify_request",
@@ -116,12 +132,14 @@ __all__ = [
     "detect_model_profile",
     "encode_execution_result",
     "encode_f16_b64",
+    "encode_result_symbol_ids",
     "encode_slice_memory",
     "ensure_manifold_binary",
     "ensure_model_asset",
     "find_manifold_binary",
     "format_row_prompt",
     "format_sig_header_v1",
+    "inspect_checkpoint_header",
     "load_native_wasm_head_metadata",
     "load_safetensors_selective",
     "resolve_server_assets",

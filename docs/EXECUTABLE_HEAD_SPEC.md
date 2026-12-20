@@ -1,0 +1,67 @@
+# VectorCompiler Universal Executable Head Specification (`v1` / `v30`)
+
+A standardized, lightweight (**`< 0.4%`** of backbone parameters, `114.44 MB` on `Qwen3-14B`) executable modality that any inference engine or frontier lab can attach alongside vision and audio heads to turn exact computation, data transformation, formal verification, and GPU/SIMD kernels into a sub-50ms neural reflex — emitting **`0` source-code tokens**.
+
+Schema: [`schemas/executable_head_spec_v1.schema.json`](../schemas/executable_head_spec_v1.schema.json)
+Reference manifests:
+- [`models/executable_head_qwen3_14b_v30.json`](../models/executable_head_qwen3_14b_v30.json) (`Qwen/Qwen3-14B`, `layer_split=32/40`, `d=5120`)
+- [`models/executable_head_llama31_8b_v30.json`](../models/executable_head_llama31_8b_v30.json) (`NousResearch/Meta-Llama-3.1-8B-Instruct`, `layer_split=24/32`, `d=4096`)
+
+---
+
+## 1. Four-Component Drop-In Architecture
+
+```mermaid
+flowchart LR
+  P["Prompt Tokens"] --> L["Frozen Backbone Layers 0..S-1"]
+  L -->|"H_S [T, d_model] (latent_bin_v1)"| G["1. SinglePassLatentGate<br/>vc_single_pass_gate_v1 (~0.09 ms)"]
+  G -->|"chat / tool_or_repo (0.0 logit diff)"| U["Frozen Upper Layers S..N-1 -> lm_head"]
+  G -->|"latent_compute"| W["2. Native Wasm Head + 3. Speculative Drafter<br/>120/127-tok Typed Stack Mask (0 code tok)"]
+  W -->|"Verified .wasm / .component.wasm / v128 / Metal"| R["Wasmtime Sandbox (<1 ms) + Z3/DSSEv1"]
+  R -->|"ExecutionResultSpec (no text roundtrip)"| PR["4. AlignedResultProjector<br/>vc_aligned_result_projector_v2"]
+  PR -->|"Soft Result Tokens [2+M, d_model]"| U
+```
+
+| Component | Arch ID | Required | Role | `Qwen3-14B` Size |
+|---|---|---|---|---:|
+| **1. Decision Gate** | `vc_single_pass_gate_v1` | Yes | Attention-pool + MLP binary (`noul`) execute gate + 3-class mode classifier (`chat_prose`, `tool_or_repo`, `latent_compute`) on `H_split` | `2.64M` params (`10.06 MB` F32) |
+| **2. Native Wasm Head** | `qwen25_native_wasm_head_v1` | Yes | Upper-layer rank-32 all-7-proj LoRA + `wasm_emb` / `sig_emb` / `think_emb` / `wasm_head` over canonical `120`-tok (or arena-gated `127`-tok) Macro-IR | `27.00M` params (`51.51 MB` F16/F32) |
+| **3. Speculative Drafter** | `direct_latent_decoder_v1` | Optional | Cross-attention Rust drafter (`8L, d=384`) enabling `40/40` exact-parity speculative latent decoding (`48 ms` PLB) | `19.52M` params (`37.45 MB` F16/F32) |
+| **4. Aligned Result Projector** | `vc_aligned_result_projector_v2` | Optional | Factored global (`64`-dim runtime features) + positional symbol-slot (`16`-sym numeric/trap vocab) projector aligned to frozen upper layers | `4.04M` params (`15.42 MB` F32) |
+
+---
+
+## 2. Attachment Contract Across Serving Engines
+
+All engines connect over the same length-prefixed binary wire protocol **`latent_bin_v1`** (`f16`/`bf16`/`f32`, `T <= 256`, `0.76–1.08 ms` local transport at `[96, 5120]`):
+
+- **Apple Silicon MLX (`MlxPrefillTap` / `MlxQwenResidualBackend`):** Pass `load_upper_tail=True` for interleaved `layers 0..S-1 -> gate -> Wasmtime -> AlignedResultProjector -> stream_interleaved_readout(...)` with dual KV caches.
+- **vLLM (`VllmHiddenStateTap`):** Attach a read-only forward hook at `layer_split` skipping 1-token decode steps (prefill-only tap).
+- **SGLang (`SglangHiddenStateTap`):** Filter strictly on `forward_batch.forward_mode.is_extend()` to capture prefill hidden states once per request.
+- **Python SDK (`attach_executable_head`):**
+  ```python
+  from vectorcompiler import attach_executable_head
+
+  bundle = attach_executable_head(
+      "models/executable_head_qwen3_14b_v30.json",
+      gate_weights="/path/to/qwen3_14b_v28_single_pass_gate.safetensors",
+      projector_weights="/path/to/qwen3_14b_v29_aligned_result_projector.safetensors",
+  )
+  print(bundle.readiness_report())
+  ```
+- **CLI Inspection:**
+  ```bash
+  vectorcompiler inspect-head models/executable_head_qwen3_14b_v30.json
+  vectorcompiler inspect-head /path/to/qwen3_14b_v28_single_pass_gate.safetensors --json
+  vectorcompiler benchmark-card
+  ```
+
+---
+
+## 3. Formal Safety, Verification & Zero-Degradation Guarantees
+
+1. **Grammar-Guaranteed Validity:** Rust `TypedStackMaskState` masks invalid stack, type, control-frame, memory, and helper transitions to `-inf` (`100.0%` valid WebAssembly across all `v12–v26` evaluations).
+2. **Fail-Closed Sandboxing & Certificates:** All emitted `.wasm` / `.component.wasm` execute in fuel- and memory-bounded Wasmtime (`#![forbid(unsafe_code)]` Rust), optionally certified via full-domain **Z3 SMT** (`SafetyContractSpec`) and signed **DSSEv1 Ed25519** receipts (`vc-verify`).
+3. **Zero-Degradation Bypass:** When `SinglePassLatentGate` classifies a request as `chat_prose` or `tool_or_repo`, `0` tokens are injected and Wasmtime is skipped (`max_logit_diff == 0.0` vs unmodified backbone).
+4. **Hardware-Native Targets:** Beyond scalar Wasm, the exact same IR lowers to aliasing-guarded **Wasm SIMD `v128`** (`4.01x` mean fuel speedup), **Apple Metal** (`0.149–0.407 ms` at `64K`), and **WebGPU `WGSL`**.
+5. **Continuous Off-Policy Hardening (`REINFORCE-K`):** Production 4-bit serving rollouts feed back into `bf16` cloud policy learners via `AsyncReplayBuffer` + unbiased `RLOO` + asymmetric Dual-Clip + `TIS` without training-inference collapse.

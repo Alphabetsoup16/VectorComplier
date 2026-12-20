@@ -2,6 +2,14 @@
 
 All notable changes to VectorCompiler (`manifold` + `vectorc` + `vectorcompiler` Python SDK) are documented in this file.
 
+## [6.0.0 - v30 Complete] - 2026-12-19
+
+### Roadmap Eras 1–4 Complete (`v17–v30`)
+- **Era 1 (`v17–v20`):** `ArtRL` + `FLEx` + `think=8` `Qwen3-14B` (`140/256` greedy, `40/40` spec parity), `ReST-EM` `v18` (`162/256` `FLEx-Bo8`, `163/256` Turn-2, **`25/40` sealed `ExternalTransfer_40`**), and cross-backbone `Meta-Llama-3.1-8B-Instruct` `v19` (`127/256` greedy, `154/256` `FLEx-Bo8`, `19/40` `Ext_40` greedy).
+- **Era 2 (`v21–v24`, `Macro-IR v3`):** Arena bump heap (`ArenaBench_v1 12/12`, `4/4` Z3 `QF_ABV`), wavefront-parallel multi-function planner (`ModuleBench_v1 12/12`, `173` instrs), WASI Component Model apps (`WasiAppsBench_v1 8/8`, `25/25` Canonical-ABI, 4-lang bindings), and formal Z3/DSSE certificates (`CertBench_v1 10/10`, `13` proven contracts, `3/3` tamper checks).
+- **Era 3 (`v25–v27`):** `latent_bin_v1` `bf16`/`f16`/`f32` `T<=256` + `vLLM`/`SGLang`/`MLX` taps (`EngineTapBench_v1`, `1.38x` KV speedup, `0.999995` cos), async 4-bit→`bf16` `REINFORCE-K` flywheel (`v26`: `rl_val 16/150`, `sft_val_nll 0.1621`, `159/256` `FLEx-Bo8`, `160/256` T2, `Algo 70/160`), and aliasing-guarded Wasm SIMD `v128` + live Apple Metal / WGSL (`SimdGpuBench_v1`, `4.01x` fuel speedup, `8/8` Metal at `64K`).
+- **Era 4 (`v28–v30`):** Single-pass `H_32` decision gate (`InterleavedBench_v1 60/60`, `20/20` vs `6/20` regex-adversarial, `0.0918 ms`, `12/12` reranker, `8/8` E2E), end-to-end aligned `AlignedResultProjector` + dual-KV streaming readout (`InterleavedReadout_v29`: **`20/20` exact verbatim** vs `0/20` baseline, **`10/10` counterfactual**, **`6/6` `0.0`-diff bypass**, `ep=5 mean_ce=0.0010`), and standardized `v30` drop-in modality spec (`schemas/executable_head_spec_v1.schema.json`, `executable_head.py`, `inspect-head` / `benchmark-card` CLI, `docs/EXECUTABLE_HEAD_SPEC.md`, `docs/BENCHMARK_CARD_V30.md`: **`53.20M` params / `0.360%` of `Qwen3-14B`**, **`24.13M` / `0.301%` of `Llama-3.1-8B`**).
+
 ## [6.0.0] - 2026-12-18
 
 ### Added & Verified

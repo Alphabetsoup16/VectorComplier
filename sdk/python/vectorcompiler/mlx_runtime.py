@@ -10,7 +10,7 @@ import os
 import re
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, Protocol, TypeVar
 
@@ -827,6 +827,181 @@ class MlxQwenResidualBackend:
         if self._id_to_tok is None:
             self._id_to_tok = {v: k for k, v in self._vocab.items()}
         return self._id_to_tok.get(int(tid), f"<tok:{int(tid)}>")
+
+    def decode_token_ids(self, token_ids: Sequence[int]) -> str:
+        """Decode BPE token IDs back to UTF-8 text via inverse byte-level mapping."""
+        self._ensure_loaded()
+        if self._id_to_tok is None:
+            self._id_to_tok = {v: k for k, v in self._vocab.items()}
+        inv_b2u = {v: k for k, v in self._byte_to_unicode.items()}
+        buf = bytearray()
+        for tid in token_ids:
+            piece = self._id_to_tok.get(int(tid), "")
+            if piece.startswith("<|") and piece.endswith("|>"):
+                continue
+            for ch in piece:
+                bv = inv_b2u.get(ch)
+                if bv is not None:
+                    buf.append(bv)
+                else:
+                    buf.extend(ch.encode("utf-8", errors="ignore"))
+        return buf.decode("utf-8", errors="replace")
+
+    def stream_interleaved_readout(
+        self,
+        prompt: str,
+        injected_tokens: Any | None = None,
+        *,
+        max_new_tokens: int = 16,
+        stop_token_ids: Sequence[int] = (198,),
+    ) -> dict[str, Any]:
+        """Full dual-KV-cached streaming generation with optional mid-forward-pass injection."""
+        return self._run_on_mlx_thread(
+            lambda: self._stream_interleaved_readout_on_thread(
+                prompt,
+                injected_tokens=injected_tokens,
+                max_new_tokens=max_new_tokens,
+                stop_token_ids=stop_token_ids,
+            )
+        )
+
+    def _lm_head_logits(self, h_last: Any) -> Any:
+        mx = self._mx
+        h_norm = mx.fast.rms_norm(h_last, self._weights["model.norm.weight"], self._rms_eps)
+        if "lm_head.scales" in self._weights:
+            return self._qlinear_fn(h_norm, "lm_head", with_bias=False)[0, 0, :]
+        if "lm_head.weight" in self._weights:
+            return (h_norm @ self._weights["lm_head.weight"].T)[0, 0, :]
+        if self._tie_word_embeddings and "model.embed_tokens.scales" in self._weights:
+            return self._qlinear_fn(h_norm, "model.embed_tokens", with_bias=False)[0, 0, :]
+        return (h_norm @ self._weights["model.embed_tokens.weight"].T)[0, 0, :]
+
+    def _stream_interleaved_readout_on_thread(
+        self,
+        prompt: str,
+        *,
+        injected_tokens: Any | None = None,
+        max_new_tokens: int = 16,
+        stop_token_ids: Sequence[int] = (198,),
+    ) -> dict[str, Any]:
+        if not self._load_upper_tail:
+            raise RuntimeError(
+                "stream_interleaved_readout requires "
+                "MlxQwenResidualBackend(..., load_upper_tail=True)"
+            )
+        self._ensure_loaded_on_thread()
+        t_start = time.perf_counter()
+        mx = self._mx
+        np = self._np
+
+        layer_end = int(self._layer_end) if self._layer_end is not None else 0
+        ids = self._encode_prompt(prompt)
+        p_len = len(ids)
+
+        # 1. Lower prefill (layers 0..layer_end-1) with KV cache
+        t_lo = time.perf_counter()
+        tok_mx = mx.array([ids], dtype=mx.int32)
+        h_lo = self._embed_rows(tok_mx)
+        kv_lower: list[tuple[Any, Any]] = []
+        for li in range(layer_end):
+            h_lo, kv_l = self._run_block_with_kv(h_lo, li, {}, 1.0, 0, None)
+            kv_lower.append(kv_l)
+        eval_lo: list[Any] = [h_lo]
+        for k_t, v_t in kv_lower:
+            eval_lo.extend((k_t, v_t))
+        mx.eval(eval_lo)
+        prefill_lower_ms = (time.perf_counter() - t_lo) * 1000.0
+
+        # 2. Optional mid-forward-pass injection + upper prefill (layers layer_end..n_layers-1)
+        t_up = time.perf_counter()
+        inj_count = 0
+        if injected_tokens is not None:
+            inj_np = np.asarray(injected_tokens, dtype=np.float32)
+            if inj_np.ndim == 1:
+                inj_np = inj_np[None, :]
+            if inj_np.ndim == 3 and inj_np.shape[0] == 1:
+                inj_np = inj_np[0]
+            if inj_np.ndim != 2 or inj_np.shape[1] != self._d_model:
+                raise ValueError(
+                    f"injected_tokens must have shape [K, {self._d_model}], got {inj_np.shape}"
+                )
+            if not bool(np.isfinite(inj_np).all()):
+                raise ValueError("injected_tokens contains non-finite values")
+            inj_count = int(inj_np.shape[0])
+            inj_mx = mx.array(inj_np[None, :, :], dtype=self._act_dtype)
+            x_up = mx.concatenate([h_lo, inj_mx], axis=1)
+        else:
+            x_up = h_lo
+
+        kv_upper: list[tuple[Any, Any]] = []
+        for li in range(layer_end, self._n_layers):
+            x_up, kv_u = self._run_block_with_kv(x_up, li, {}, 1.0, 0, None)
+            kv_upper.append(kv_u)
+        logits_0_f32 = self._lm_head_logits(x_up[:, -1:, :]).astype(mx.float32)
+        eval_up: list[Any] = [logits_0_f32]
+        for k_t, v_t in kv_upper:
+            eval_up.extend((k_t, v_t))
+        mx.eval(eval_up)
+        prefill_upper_ms = (time.perf_counter() - t_up) * 1000.0
+
+        first_logits_np = np.asarray(np.array(logits_0_f32, copy=False), dtype=np.float32)
+        all_finite = bool(np.isfinite(first_logits_np).all())
+
+        stop_set = {int(t) for t in stop_token_ids}
+        for special_end in (151645, 151643):
+            stop_set.add(special_end)
+
+        # 3. Streaming autoregressive decode maintaining BOTH lower & upper KV caches
+        t_dec = time.perf_counter()
+        generated: list[int] = []
+        stop_reason = "max_tokens"
+        cur_tok = int(np.argmax(first_logits_np)) if all_finite else -1
+        for step in range(max(0, int(max_new_tokens))):
+            if cur_tok < 0 or cur_tok in stop_set:
+                stop_reason = "stop_token"
+                break
+            generated.append(cur_tok)
+            if step + 1 >= int(max_new_tokens):
+                break
+            step_tok_mx = mx.array([[cur_tok]], dtype=mx.int32)
+            hs = self._embed_rows(step_tok_mx)
+            lo_offset = p_len + step
+            new_kv_lower: list[tuple[Any, Any]] = []
+            for li in range(layer_end):
+                hs, kv_l = self._run_block_with_kv(hs, li, {}, 1.0, lo_offset, kv_lower[li])
+                new_kv_lower.append(kv_l)
+            kv_lower = new_kv_lower
+
+            up_offset = p_len + inj_count + step
+            new_kv_upper: list[tuple[Any, Any]] = []
+            for idx, li in enumerate(range(layer_end, self._n_layers)):
+                hs, kv_u = self._run_block_with_kv(hs, li, {}, 1.0, up_offset, kv_upper[idx])
+                new_kv_upper.append(kv_u)
+            kv_upper = new_kv_upper
+
+            logits_s_f32 = self._lm_head_logits(hs).astype(mx.float32)
+            mx.eval(logits_s_f32)
+            ls_np = np.asarray(np.array(logits_s_f32, copy=False), dtype=np.float32)
+            if not bool(np.isfinite(ls_np).all()):
+                all_finite = False
+                stop_reason = "non_finite"
+                break
+            cur_tok = int(np.argmax(ls_np))
+        decode_ms = (time.perf_counter() - t_dec) * 1000.0
+        total_ms = (time.perf_counter() - t_start) * 1000.0
+
+        return {
+            "text": self.decode_token_ids(generated),
+            "token_ids": generated,
+            "stop_reason": stop_reason,
+            "injected_count": inj_count,
+            "first_logits_last": first_logits_np,
+            "all_finite": all_finite,
+            "prefill_lower_ms": round(prefill_lower_ms, 3),
+            "prefill_upper_ms": round(prefill_upper_ms, 3),
+            "decode_ms": round(decode_ms, 3),
+            "total_ms": round(total_ms, 3),
+        }
 
     def resume_upper_layers(
         self,

@@ -1,0 +1,55 @@
+{
+  "spec_version": 1,
+  "head_id": "vc-executable-head-llama31-8b-v30",
+  "description": "Cross-backbone drop-in executable modality for NousResearch/Meta-Llama-3.1-8B-Instruct (layer_split=24/32, d=4096).",
+  "backbone": {
+    "family": "llama",
+    "source_model": "NousResearch/Meta-Llama-3.1-8B-Instruct",
+    "d_model": 4096,
+    "n_layers": 32,
+    "layer_split": 24,
+    "tap_dtype": "bf16",
+    "add_special_tokens": true,
+    "max_prompt_len": 96,
+    "prompt_conditioning": "sig_header_v1"
+  },
+  "components": {
+    "gate": {
+      "arch": "vc_single_pass_gate_v1",
+      "checkpoint": "llama31_8b_gate_template.safetensors",
+      "param_count": 2110724,
+      "dtype": "f32",
+      "size_mb": 8.05
+    },
+    "wasm_head": {
+      "arch": "qwen25_native_wasm_head_v1",
+      "checkpoint": "llama31_8b_v19_sft.safetensors",
+      "hf_repo": "swolf616/vectorcompiler-v13",
+      "param_count": 22020217,
+      "dtype": "mixed",
+      "size_mb": 42.0
+    }
+  },
+  "runtime_contract": {
+    "wire_protocol": "latent_bin_v1",
+    "sandbox": "wasmtime-51-fuel-bounded",
+    "formal_verifier": "z3-smt-qf-bv-abv",
+    "attestation": "dsse-v1-ed25519",
+    "compute_targets": ["wasm", "wasm_component", "wasm_simd_v128", "metal", "wgsl"],
+    "zero_code_tokens": true
+  },
+  "parameter_budget": {
+    "total_head_params": 24130941,
+    "backbone_params": 8030261248,
+    "pct_of_backbone": 0.301,
+    "total_size_mb": 50.05
+  },
+  "verified_benchmarks": {
+    "core_256_and_ext_40": "benchmarks/results/flagship_llama31_8b_v19_sft_results.json",
+    "arena_bench_v1": "benchmarks/results/arena_bench_v1_results.json",
+    "module_bench_v1": "benchmarks/results/module_bench_v1_results.json",
+    "wasi_apps_bench_v1": "benchmarks/results/wasi_apps_bench_v1_results.json",
+    "cert_bench_v1": "benchmarks/results/cert_bench_v1_results.json",
+    "simd_gpu_bench_v1": "benchmarks/results/simd_gpu_bench_v1_results.json"
+  }
+}
