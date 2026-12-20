@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Option A (`v38`): Leak-Free 24-Family Algorithmic Loop & Recurrence Corpus Builder.
+"""Option A (`v38`): Leak-Free 160-Token Macro-IR v4 Algorithmic Loop & MVP Corpus Builder.
 
-Generates ~6,000–8,000 Wasmtime-verified canonical `120`-tok Macro-IR rows across 24
-first-principles textbook CS algorithmic loop & recurrence families, merges with deduplicated
+Generates Wasmtime-verified canonical `160`-tok Macro-IR v4 rows across textbook CS
+algorithmic loop, recurrence, integer division/remainder, direct comparison, bit intrinsic,
+64-bit integer, f32 math/comparison, and 8-local families, merges with deduplicated
 `v17/v17_sft_train.jsonl`, applies 50% spare-local (`4`-local) scratchpad augmentation on
 non-memory loop rows (`1 <= len(locals) < 4`), strictly excludes any overlap with
-`ExecutableBench-296`, and uploads `v38/` to `swolf616/vectorcompiler-data-v13`.
+`ExecutableBench-296`, asserts 100% coverage of all 33 new tokens (`127..159`), and uploads
+`v38/` to `swolf616/vectorcompiler-data-v13`.
 
 STRICT M0 ISOLATION: NEVER reads `sealed_600_cohort_1` or `sealed_600_cohort_2`.
 """
@@ -34,8 +36,9 @@ if str(ROOT / "sdk" / "python") not in sys.path:
 from train_typed_v2 import TYPED_NAME_TO_ID, TYPED_VOCAB_NAMES  # noqa: E402
 from vectorcompiler import ManifoldClient  # noqa: E402
 
-CANON_120_NAMES = TYPED_VOCAB_NAMES[:120]
-CANON_120_SET = frozenset(CANON_120_NAMES)
+CANON_160_NAMES = TYPED_VOCAB_NAMES[:160]
+CANON_160_SET = frozenset(CANON_160_NAMES)
+NEW_V4_TOKENS = TYPED_VOCAB_NAMES[127:160]
 V17_TRAIN = Path("/tmp/vc-cache/v38_data/v17_sft_train.jsonl")
 V17_VAL = Path("/tmp/vc-cache/v38_data/v17_sft_val.jsonl")
 EVAL_296_PATH = Path("/tmp/vc-cache/v38_data/eval_bundle_296.json")
@@ -49,6 +52,58 @@ def _i32(x: int) -> int:
 
 def _u32(x: int) -> int:
     return x & 0xFFFFFFFF
+
+
+def _i64(x: int) -> int:
+    x &= 0xFFFFFFFFFFFFFFFF
+    return x - 0x10000000000000000 if x >= 0x8000000000000000 else x
+
+
+def _u64(x: int) -> int:
+    return x & 0xFFFFFFFFFFFFFFFF
+
+
+def _trunc_div(a: int, b: int) -> int:
+    # Truncate toward zero matching WebAssembly div_s semantics
+    q = abs(a) // abs(b)
+    return -q if (a < 0) ^ (b < 0) else q
+
+
+def _trunc_rem(a: int, b: int) -> int:
+    # Remainder sign follows dividend matching WebAssembly rem_s semantics
+    return a - _trunc_div(a, b) * b
+
+
+def _rotl32(x: int, k: int) -> int:
+    x = _u32(x)
+    s = k & 31
+    return _i32(((x << s) | (x >> ((32 - s) & 31))) & 0xFFFFFFFF)
+
+
+def _rotr32(x: int, k: int) -> int:
+    x = _u32(x)
+    s = k & 31
+    return _i32(((x >> s) | (x << ((32 - s) & 31))) & 0xFFFFFFFF)
+
+
+def _clz32(x: int) -> int:
+    u = _u32(x)
+    return 32 if u == 0 else 32 - u.bit_length()
+
+
+def _ctz32(x: int) -> int:
+    u = _u32(x)
+    return 32 if u == 0 else (u & -u).bit_length() - 1
+
+
+def _popcnt32(x: int) -> int:
+    return _u32(x).bit_count()
+
+
+def _f32(x: float) -> float:
+    import struct
+
+    return float(struct.unpack("<f", struct.pack("<f", float(x)))[0])
 
 
 def _norm_prompt(p: str) -> str:
@@ -66,6 +121,8 @@ def _build_const_table(limit: int = 512) -> dict[int, list[str]]:
         (8, "i32_const_8"),
         (10, "i32_const_10"),
         (16, "i32_const_16"),
+        (32, "i32_const_32"),
+        (100, "i32_const_100"),
         (255, "i32_const_255"),
     ]
     best: dict[int, list[str]] = {v: [name] for v, name in atoms}
@@ -100,8 +157,14 @@ def _ce(n: int) -> list[str]:
     raise ValueError(f"Constant {n} not in prebuilt Macro-IR table")
 
 
-def _sig_id_for_row(param_types: list[str], locs: list[str], has_memory: bool) -> int:
-    # Matches canonical v17 sig_id convention: 4 for single-param i32 loops with locals
+def _sig_id_for_row(
+    param_types: list[str], result_type: str, locs: list[str], has_memory: bool
+) -> int:
+    # Matches canonical v17 sig_id convention: 1=i64, 2=f32, 3=memory/multi-param, 4=1-param i32 loop
+    if result_type == "i64" or "i64" in param_types:
+        return 1
+    if result_type == "f32" or "f32" in param_types:
+        return 2
     if has_memory:
         return 3
     if locs:
@@ -121,12 +184,11 @@ def _for_range(
     *,
     inclusive: bool = False,
 ) -> list[str]:
-    cmp_op = "i32_gt_s" if inclusive else "i32_ge_s"
-    if cmp_op == "i32_ge_s":
-        # i < bound <=> !(i >= bound) <=> i < bound
-        cond = [f"local_get_{idx}", *bound_expr, "i32_lt_s"]
-    else:
-        cond = [f"local_get_{idx}", *bound_expr, "i32_gt_s", "i32_eqz"]
+    cond = (
+        [f"local_get_{idx}", *bound_expr, "i32_le_s"]
+        if inclusive
+        else [f"local_get_{idx}", *bound_expr, "i32_lt_s"]
+    )
     return [
         *start_expr,
         f"local_set_{idx}",
@@ -146,7 +208,7 @@ def _for_step(
     inclusive: bool = True,
 ) -> list[str]:
     cond = (
-        [f"local_get_{idx}", *bound_expr, "i32_gt_s", "i32_eqz"]
+        [f"local_get_{idx}", *bound_expr, "i32_le_s"]
         if inclusive
         else [f"local_get_{idx}", *bound_expr, "i32_lt_s"]
     )
@@ -194,11 +256,14 @@ class TaskSpec:
         locs: list[str],
         tokens: list[str],
         prompts: list[str],
-        ref_fn: Callable[..., int],
-        cases_args: list[list[int]],
+        ref_fn: Callable[..., Any],
+        cases_args: list[list[Any]],
+        *,
+        result_type: str = "i32",
     ) -> None:
         self.family = family
         self.param_types = param_types
+        self.result_type = result_type
         self.locs = locs
         self.tokens = tokens
         self.prompts = prompts
@@ -880,11 +945,8 @@ def _gen_all_families(rng: random.Random) -> list[TaskSpec]:
             ],
         ),
         "local_get_0",
-        "f32_convert_i32_s",
         "local_get_2",
-        "f32_convert_i32_s",
-        "f32_div",
-        "i32_trunc_f32_s",
+        "i32_div_s",
         "local_get_1",
         "i32_mul",
         "end",
@@ -1491,11 +1553,8 @@ def _gen_all_families(rng: random.Random) -> list[TaskSpec]:
                 "i32_rem_u",
                 "acc_add_l1",
                 "local_get_0",
-                "f32_convert_i32_s",
                 "i32_const_10",
-                "f32_convert_i32_s",
-                "f32_div",
-                "i32_trunc_f32_s",
+                "i32_div_s",
                 "local_set_0",
             ],
         ),
@@ -1550,11 +1609,8 @@ def _gen_all_families(rng: random.Random) -> list[TaskSpec]:
                     "i32_rem_u",
                     "acc_add_l1",
                     "local_get_0",
-                    "f32_convert_i32_s",
                     *_ce(base),
-                    "f32_convert_i32_s",
-                    "f32_div",
-                    "i32_trunc_f32_s",
+                    "i32_div_s",
                     "local_set_0",
                 ],
             ),
@@ -1613,11 +1669,8 @@ def _gen_all_families(rng: random.Random) -> list[TaskSpec]:
                 "i32_const_1",
                 "acc_add_l1",
                 "local_get_0",
-                "f32_convert_i32_s",
                 "i32_const_10",
-                "f32_convert_i32_s",
-                "f32_div",
-                "i32_trunc_f32_s",
+                "i32_div_s",
                 "local_set_0",
             ],
         ),
@@ -1666,11 +1719,8 @@ def _gen_all_families(rng: random.Random) -> list[TaskSpec]:
                 "i32_add",
                 "local_set_1",
                 "local_get_0",
-                "f32_convert_i32_s",
                 "i32_const_10",
-                "f32_convert_i32_s",
-                "f32_div",
-                "i32_trunc_f32_s",
+                "i32_div_s",
                 "local_set_0",
             ],
         ),
@@ -1720,11 +1770,8 @@ def _gen_all_families(rng: random.Random) -> list[TaskSpec]:
                         "i32_rem_u",
                         "acc_add_l1",
                         "local_get_0",
-                        "f32_convert_i32_s",
                         "i32_const_10",
-                        "f32_convert_i32_s",
-                        "f32_div",
-                        "i32_trunc_f32_s",
+                        "i32_div_s",
                         "local_set_0",
                     ],
                 ),
@@ -2192,21 +2239,959 @@ def _gen_all_families(rng: random.Random) -> list[TaskSpec]:
                     )
                 )
 
+    # --- Macro-IR v4 (160-token) Native WebAssembly MVP families ---
+    # 39. Signed/unsigned i32 division & signed remainder (`i32_div_s`, `i32_div_u`, `i32_rem_s`, `i32_const_100`)
+    specs.append(
+        TaskSpec(
+            "v38_int_div_rem",
+            ["i32", "i32"],
+            [],
+            [
+                "local_get_1",
+                "i32_eqz",
+                "local_get_0",
+                "i32_const_1",
+                "i32_const_32",
+                "i32_const_1",
+                "i32_sub",
+                "i32_shl",
+                "i32_eq",
+                "local_get_1",
+                "i32_const_-1",
+                "i32_eq",
+                "i32_and",
+                "i32_or",
+                "if_i32",
+                "i32_const_0",
+                "else",
+                "local_get_0",
+                "local_get_1",
+                "i32_div_s",
+                "end",
+                "return",
+            ],
+            [
+                "Compute signed integer division a / b (returning 0 on divisor 0 or overflow).",
+                "Return safe signed quotient i32_div_s(a, b) with 0 fallback on trap.",
+                "Divide signed 32-bit integer a by b truncating toward zero.",
+                "Evaluate safe truncating division a // b for i32 inputs.",
+            ],
+            lambda a, b: (
+                0
+                if (b == 0 or (_i32(a) == -2147483648 and _i32(b) == -1))
+                else _i32(_trunc_div(_i32(a), _i32(b)))
+            ),
+            [[10, 3], [-10, 3], [10, -3], [-10, -3], [42, 0], [100, 7], [-25, 5], [0, 9]],
+        )
+    )
+    specs.append(
+        TaskSpec(
+            "v38_int_div_rem",
+            ["i32", "i32"],
+            [],
+            [
+                "local_get_1",
+                "i32_eqz",
+                "if_i32",
+                "i32_const_0",
+                "else",
+                "local_get_0",
+                "local_get_1",
+                "i32_div_u",
+                "end",
+                "return",
+            ],
+            [
+                "Compute unsigned 32-bit integer division a / b (0 if b == 0).",
+                "Return i32_div_u(a, b), returning 0 when b is zero.",
+                "Divide a by b interpreting both as unsigned 32-bit integers.",
+                "Unsigned floor division of a by b with divide-by-zero guard.",
+            ],
+            lambda a, b: 0 if _u32(b) == 0 else _i32(_u32(a) // _u32(b)),
+            [[10, 3], [-1, 2], [-10, 2], [255, 16], [100, 0], [1000, 33], [0, 7], [-2, 1]],
+        )
+    )
+    specs.append(
+        TaskSpec(
+            "v38_int_div_rem",
+            ["i32", "i32"],
+            [],
+            [
+                "local_get_1",
+                "i32_eqz",
+                "if_i32",
+                "i32_const_0",
+                "else",
+                "local_get_0",
+                "local_get_1",
+                "i32_rem_s",
+                "end",
+                "return",
+            ],
+            [
+                "Compute signed 32-bit remainder a % b (dividend sign, 0 if b == 0).",
+                "Return safe signed remainder i32_rem_s(a, b).",
+                "Find the remainder when signed i32 a is divided by b (0 if b == 0).",
+                "Evaluate truncating signed modulo of a by b.",
+            ],
+            lambda a, b: 0 if _i32(b) == 0 else _i32(_trunc_rem(_i32(a), _i32(b))),
+            [[10, 3], [-10, 3], [10, -3], [-10, -3], [42, 0], [99, 10], [-17, 5], [7, 7]],
+        )
+    )
+    for pct in (10, 20, 25, 30, 40, 50, 80):
+        specs.append(
+            TaskSpec(
+                "v38_int_div_rem",
+                ["i32"],
+                [],
+                ["local_get_0", *_ce(pct), "i32_mul", "i32_const_100", "i32_div_s", "return"],
+                [
+                    f"Compute {pct}% of integer a as (a * {pct}) / 100.",
+                    f"Return truncated integer percentage ({pct} * a) / 100.",
+                    f"Calculate {pct} percent of a using signed i32 division by 100.",
+                    f"Scale a by {pct}/100 with integer truncation toward zero.",
+                ],
+                lambda a, p=pct: _i32(_trunc_div(_i32(_i32(a) * p), 100)),
+                [[0], [50], [100], [123], [400], [-250], [999], [1000]],
+            )
+        )
+    # Ceiling division for positive a, b: (a + b - 1) / b
+    specs.append(
+        TaskSpec(
+            "v38_int_div_rem",
+            ["i32", "i32"],
+            [],
+            [
+                "local_get_1",
+                "i32_const_0",
+                "i32_le_s",
+                "local_get_0",
+                "i32_const_0",
+                "i32_le_s",
+                "i32_or",
+                "if_i32",
+                "i32_const_0",
+                "else",
+                "local_get_0",
+                "local_get_1",
+                "i32_add",
+                "i32_const_1",
+                "i32_sub",
+                "local_get_1",
+                "i32_div_s",
+                "end",
+                "return",
+            ],
+            [
+                "Compute ceiling division ceil(a / b) for positive integers (0 otherwise).",
+                "Return the smallest integer >= a / b when a > 0 and b > 0.",
+                "Calculate safe positive integer ceiling quotient (a + b - 1) / b.",
+                "How many buckets of size b are needed to hold a items?",
+            ],
+            lambda a, b: (
+                0
+                if (_i32(a) <= 0 or _i32(b) <= 0)
+                else _i32(_trunc_div(_i32(_i32(a) + _i32(b) - 1), _i32(b)))
+            ),
+            [[10, 3], [9, 3], [1, 5], [0, 5], [10, 0], [100, 7], [25, 4], [-3, 2]],
+        )
+    )
+    # Signed midpoint via div_s by 2
+    specs.append(
+        TaskSpec(
+            "v38_int_div_rem",
+            ["i32", "i32"],
+            [],
+            ["local_get_0", "local_get_1", "i32_add", "i32_const_2", "i32_div_s", "return"],
+            [
+                "Compute the average (a + b) / 2 using signed integer division.",
+                "Return the truncated midpoint of i32 a and b.",
+                "Find (a + b) / 2 truncating toward zero.",
+                "Calculate the mean of two signed integers a and b.",
+            ],
+            lambda a, b: _i32(_trunc_div(_i32(_i32(a) + _i32(b)), 2)),
+            [[0, 0], [4, 6], [3, 4], [-5, -2], [-10, 3], [100, 201], [7, 8], [-1, 0]],
+        )
+    )
+
+    # 40. Direct comparisons (`i32_ne`, `i32_le_s`, `i32_le_u`, `i32_ge_s`, `i32_ge_u`)
+    for op, label, py_fn in (
+        ("i32_ne", "!=", lambda a, b: 1 if _i32(a) != _i32(b) else 0),
+        ("i32_le_s", "<= (signed)", lambda a, b: 1 if _i32(a) <= _i32(b) else 0),
+        ("i32_le_u", "<= (unsigned)", lambda a, b: 1 if _u32(a) <= _u32(b) else 0),
+        ("i32_ge_s", ">= (signed)", lambda a, b: 1 if _i32(a) >= _i32(b) else 0),
+        ("i32_ge_u", ">= (unsigned)", lambda a, b: 1 if _u32(a) >= _u32(b) else 0),
+    ):
+        specs.append(
+            TaskSpec(
+                "v38_cmp_direct",
+                ["i32", "i32"],
+                [],
+                ["local_get_0", "local_get_1", op, "return"],
+                [
+                    f"Return 1 if a {label} b, else 0.",
+                    f"Evaluate comparison a {op} b as an i32 boolean.",
+                    f"Check whether a {label} b in 32-bit integer arithmetic.",
+                    f"Compare a and b using {op}.",
+                ],
+                py_fn,
+                [[0, 0], [1, 2], [2, 1], [-1, 1], [1, -1], [-5, -5], [-10, -3], [100, 50]],
+            )
+        )
+    # Countdown sum loop using `i32_ge_s` and `i32_ne`
+    specs.append(
+        TaskSpec(
+            "v38_cmp_direct",
+            ["i32"],
+            ["i32"],
+            [
+                "zero_l1",
+                *_while_loop(
+                    ["local_get_0", "i32_const_1", "i32_ge_s"],
+                    [
+                        "local_get_0",
+                        "acc_add_l1",
+                        "local_get_0",
+                        "i32_const_1",
+                        "i32_sub",
+                        "local_set_0",
+                    ],
+                ),
+                "local_get_1",
+                "return",
+            ],
+            [
+                "Count down from a while a >= 1 and sum all visited values.",
+                "Iteratively accumulate a + (a-1) + ... + 1 using a >= 1 loop guard.",
+                "Return the sum of integers from a down to 1 (0 if a < 1).",
+                "Using a countdown loop checking a >= 1, compute triangular(a).",
+            ],
+            lambda n: _i32(sum(range(1, max(0, _i32(n)) + 1))),
+            [[0], [-3], [1], [3], [5], [10], [15], [20]],
+        )
+    )
+    specs.append(
+        TaskSpec(
+            "v38_cmp_direct",
+            ["i32"],
+            ["i32"],
+            [
+                "zero_l1",
+                *_while_loop(
+                    ["local_get_0", "i32_const_0", "i32_ne"],
+                    [
+                        "i32_const_1",
+                        "acc_add_l1",
+                        "local_get_0",
+                        "local_get_0",
+                        "i32_const_1",
+                        "i32_sub",
+                        "i32_and",
+                        "local_set_0",
+                    ],
+                ),
+                "local_get_1",
+                "return",
+            ],
+            [
+                "Count set bits of a using Brian Kernighan's while a != 0 loop.",
+                "Loop while a != 0 clearing the lowest set bit (a & (a - 1)) and count iterations.",
+                "Iteratively count 1-bits in i32 a using an i32_ne loop condition.",
+                "Compute popcount(a) via repeated a &= (a - 1) while a != 0.",
+            ],
+            _ref_popcnt_fn := lambda a: _popcnt32(a),
+            [[0], [1], [7], [255], [1023], [-1], [0x123456], [-16]],
+        )
+    )
+    # Unsigned range check: a <= b (unsigned) and a >= c (unsigned) -> count via select/clamp
+    specs.append(
+        TaskSpec(
+            "v38_cmp_direct",
+            ["i32", "i32", "i32"],
+            [],
+            [
+                "local_get_0",
+                "local_get_1",
+                "i32_ge_u",
+                "local_get_0",
+                "local_get_2",
+                "i32_le_u",
+                "i32_and",
+                "return",
+            ],
+            [
+                "Return 1 if unsigned b <= a <= c, else 0.",
+                "Check whether a falls within unsigned closed interval [b, c].",
+                "Test if u32(a) >= u32(b) and u32(a) <= u32(c).",
+                "Unsigned inclusive bounds check returning 1 when a is in [b, c].",
+            ],
+            lambda a, b, c: 1 if (_u32(b) <= _u32(a) <= _u32(c)) else 0,
+            [
+                [5, 1, 10],
+                [1, 1, 10],
+                [10, 1, 10],
+                [0, 1, 10],
+                [11, 1, 10],
+                [-1, 0, -1],
+                [-5, 10, -1],
+                [5, -10, -1],
+            ],
+        )
+    )
+
+    # 41. Bit intrinsics (`i32_clz`, `i32_ctz`, `i32_popcnt`, `i32_rotl`, `i32_rotr`, `i32_const_32`)
+    specs.append(
+        TaskSpec(
+            "v38_bit_intrinsics",
+            ["i32"],
+            [],
+            ["local_get_0", "i32_clz", "return"],
+            [
+                "Count leading zero bits in 32-bit integer a (32 if a == 0).",
+                "Return i32_clz(a).",
+                "How many leading zero bits precede the highest 1-bit in a?",
+                "Compute hardware clz(a) on a 32-bit integer.",
+            ],
+            _clz32,
+            [[0], [1], [2], [7], [16], [255], [0x40000000], [-1]],
+        )
+    )
+    specs.append(
+        TaskSpec(
+            "v38_bit_intrinsics",
+            ["i32"],
+            [],
+            ["i32_const_32", "local_get_0", "i32_clz", "i32_sub", "return"],
+            [
+                "Compute the bit length of unsigned 32-bit integer a as 32 - clz(a).",
+                "Return the minimum number of bits needed to represent u32(a).",
+                "Calculate bit_length(a) = 32 - i32_clz(a).",
+                "Find the index (1-based) of the most significant set bit in a (0 if a == 0).",
+            ],
+            lambda a: 32 - _clz32(a),
+            [[0], [1], [2], [3], [8], [100], [255], [-1]],
+        )
+    )
+    specs.append(
+        TaskSpec(
+            "v38_bit_intrinsics",
+            ["i32"],
+            [],
+            ["local_get_0", "i32_ctz", "return"],
+            [
+                "Count trailing zero bits in 32-bit integer a (32 if a == 0).",
+                "Return i32_ctz(a) (the 2-adic valuation of a).",
+                "How many consecutive zero bits are at the LSB end of a?",
+                "Compute hardware ctz(a) on a 32-bit integer.",
+            ],
+            _ctz32,
+            [[0], [1], [2], [4], [12], [16], [40], [1024]],
+        )
+    )
+    specs.append(
+        TaskSpec(
+            "v38_bit_intrinsics",
+            ["i32"],
+            [],
+            ["local_get_0", "i32_popcnt", "return"],
+            [
+                "Count the number of set 1-bits in 32-bit integer a.",
+                "Return hardware popcount i32_popcnt(a).",
+                "Compute the Hamming weight of 32-bit integer a.",
+                "How many bits are set to 1 in the binary representation of a?",
+            ],
+            _popcnt32,
+            [[0], [1], [3], [7], [42], [255], [0x55555555], [-1]],
+        )
+    )
+    specs.append(
+        TaskSpec(
+            "v38_bit_intrinsics",
+            ["i32", "i32"],
+            [],
+            ["local_get_0", "local_get_1", "i32_xor", "i32_popcnt", "return"],
+            [
+                "Compute the Hamming distance between 32-bit integers a and b.",
+                "Count how many bit positions differ between a and b.",
+                "Return popcnt(a ^ b) for i32 inputs a and b.",
+                "Calculate bitwise edit distance of a and b.",
+            ],
+            lambda a, b: _popcnt32(_i32(a) ^ _i32(b)),
+            [[0, 0], [1, 0], [7, 0], [5, 3], [0xFF, 0x0F], [12, 12], [-1, 0], [0xAA, 0x55]],
+        )
+    )
+    specs.append(
+        TaskSpec(
+            "v38_bit_intrinsics",
+            ["i32"],
+            ["i32", "i32"],
+            [
+                "zero_l1",
+                *_for_range(
+                    2,
+                    ["i32_const_1"],
+                    ["local_get_0"],
+                    ["local_get_2", "i32_popcnt", "acc_add_l1"],
+                    inclusive=True,
+                ),
+                "local_get_1",
+                "return",
+            ],
+            [
+                "Compute the total number of 1-bits across all integers from 1 to a inclusive.",
+                "Sum popcnt(i) for i = 1..=a using a loop.",
+                "Return sum_{i=1..a} popcount(i).",
+                "Iteratively accumulate set-bit counts from 1 through a.",
+            ],
+            lambda n: sum(_popcnt32(i) for i in range(1, max(0, _i32(n)) + 1)),
+            [[0], [1], [2], [4], [7], [10], [15], [32]],
+        )
+    )
+    specs.append(
+        TaskSpec(
+            "v38_bit_intrinsics",
+            ["i32", "i32"],
+            [],
+            ["local_get_0", "local_get_1", "i32_rotl", "return"],
+            [
+                "Rotate 32-bit integer a left by b bits.",
+                "Return circular left bit rotation i32_rotl(a, b).",
+                "Perform 32-bit rotl(a, b & 31).",
+                "Circularly shift bits of a to the left by b positions.",
+            ],
+            _rotl32,
+            [[1, 1], [1, 31], [0x12345678, 4], [0x12345678, 8], [-1, 7], [0, 5], [5, 32], [17, 13]],
+        )
+    )
+    specs.append(
+        TaskSpec(
+            "v38_bit_intrinsics",
+            ["i32", "i32"],
+            [],
+            ["local_get_0", "local_get_1", "i32_rotr", "return"],
+            [
+                "Rotate 32-bit integer a right by b bits.",
+                "Return circular right bit rotation i32_rotr(a, b).",
+                "Perform 32-bit rotr(a, b & 31).",
+                "Circularly shift bits of a to the right by b positions.",
+            ],
+            _rotr32,
+            [[1, 1], [1, 31], [0x12345678, 4], [0x12345678, 8], [-1, 7], [0, 5], [5, 32], [17, 13]],
+        )
+    )
+
+    # 42. 64-bit integer arithmetic & loops (`i64_div_s/u`, `i64_rem_s/u`, `i64_shl/shr_s/shr_u`, `i64_gt_s`, `i64_ne`, `i64_extend_i32_u`)
+    for op, desc, py_fn, cases_64 in (
+        (
+            "i64_div_s",
+            "signed 64-bit division a / b (0 if b == 0)",
+            lambda a, b: 0 if _i64(b) == 0 else _i64(_trunc_div(_i64(a), _i64(b))),
+            [
+                [100, 7],
+                [-100, 7],
+                [10**12, 10**6],
+                [42, 0],
+                [-99, -9],
+                [1, 2],
+                [0, 5],
+                [999999, 13],
+            ],
+        ),
+        (
+            "i64_div_u",
+            "unsigned 64-bit division a / b (0 if b == 0)",
+            lambda a, b: 0 if _u64(b) == 0 else _i64(_u64(a) // _u64(b)),
+            [[100, 7], [-2, 2], [10**12, 10**5], [42, 0], [255, 16], [1024, 32], [0, 7], [-1, 1]],
+        ),
+        (
+            "i64_rem_s",
+            "signed 64-bit remainder a % b (0 if b == 0)",
+            lambda a, b: 0 if _i64(b) == 0 else _i64(_trunc_rem(_i64(a), _i64(b))),
+            [
+                [100, 7],
+                [-100, 7],
+                [100, -7],
+                [-100, -7],
+                [42, 0],
+                [10**12 + 19, 1000],
+                [17, 17],
+                [0, 9],
+            ],
+        ),
+        (
+            "i64_rem_u",
+            "unsigned 64-bit remainder a % b (0 if b == 0)",
+            lambda a, b: 0 if _u64(b) == 0 else _i64(_u64(a) % _u64(b)),
+            [[100, 7], [-1, 10], [10**12 + 23, 1000], [42, 0], [255, 16], [17, 5], [0, 7], [-2, 3]],
+        ),
+    ):
+        specs.append(
+            TaskSpec(
+                "v38_i64_arith_loops",
+                ["i64", "i64"],
+                [],
+                [
+                    "local_get_1",
+                    "i64_const_0",
+                    "i64_eq",
+                    "if_i64",
+                    "i64_const_0",
+                    "else",
+                    "local_get_0",
+                    "local_get_1",
+                    op,
+                    "end",
+                    "return",
+                ],
+                [
+                    f"Compute {desc}.",
+                    f"Return safe {op}(a, b) with 0 when b is zero.",
+                    f"For i64 inputs (a, b), evaluate {op} guarded against division by zero.",
+                ],
+                py_fn,
+                cases_64,
+                result_type="i64",
+            )
+        )
+    for op, desc, py_fn in (
+        ("i64_shl", "left-shift i64 a by b bits", lambda a, b: _i64(_u64(a) << (_u64(b) & 63))),
+        (
+            "i64_shr_s",
+            "arithmetic right-shift i64 a by b bits",
+            lambda a, b: _i64(_i64(a) >> (_u64(b) & 63)),
+        ),
+        (
+            "i64_shr_u",
+            "logical right-shift i64 a by b bits",
+            lambda a, b: _i64(_u64(a) >> (_u64(b) & 63)),
+        ),
+    ):
+        specs.append(
+            TaskSpec(
+                "v38_i64_arith_loops",
+                ["i64", "i64"],
+                [],
+                ["local_get_0", "local_get_1", op, "return"],
+                [
+                    f"Compute {desc}.",
+                    f"Return {op}(a, b) for 64-bit integer inputs.",
+                    f"Apply 64-bit shift operator {op} to a and b.",
+                ],
+                py_fn,
+                [[1, 0], [1, 4], [1, 40], [-16, 2], [-16, 1], [1024, 5], [0x123456789, 8], [0, 7]],
+                result_type="i64",
+            )
+        )
+    # Signed 64-bit max using `i64_gt_s`
+    specs.append(
+        TaskSpec(
+            "v38_i64_arith_loops",
+            ["i64", "i64"],
+            [],
+            [
+                "local_get_0",
+                "local_get_1",
+                "local_get_0",
+                "local_get_1",
+                "i64_gt_s",
+                "select",
+                "return",
+            ],
+            [
+                "Return the maximum of two signed 64-bit integers a and b.",
+                "Compute max(a, b) in i64 arithmetic using i64_gt_s.",
+                "Choose the larger of signed 64-bit values a and b.",
+            ],
+            lambda a, b: _i64(max(_i64(a), _i64(b))),
+            [
+                [0, 0],
+                [5, 10],
+                [10, 5],
+                [-5, -10],
+                [-1, 1],
+                [10**12, 10**11],
+                [-(10**12), 0],
+                [42, 42],
+            ],
+            result_type="i64",
+        )
+    )
+    # High 32 bits of unsigned 32x32->64 multiply (`i64_extend_i32_u` + `i64_shr_u`)
+    specs.append(
+        TaskSpec(
+            "v38_i64_arith_loops",
+            ["i32", "i32"],
+            [],
+            [
+                "local_get_0",
+                "i64_extend_i32_u",
+                "local_get_1",
+                "i64_extend_i32_u",
+                "i64_mul",
+                "i32_const_32",
+                "i64_extend_i32_u",
+                "i64_shr_u",
+                "i32_wrap_i64",
+                "return",
+            ],
+            [
+                "Compute the upper 32 bits of the unsigned 32x32-bit product of a and b.",
+                "Return mulhi_u32(a, b) = ((u64(a) * u64(b)) >> 32) as i32.",
+                "Zero-extend a and b to u64, multiply, and shift right by 32.",
+            ],
+            lambda a, b: _i32((_u32(a) * _u32(b)) >> 32),
+            [
+                [0, 0],
+                [10, 20],
+                [100000, 100000],
+                [65536, 65536],
+                [-1, 2],
+                [-1, -1],
+                [0x10000000, 16],
+                [1234567, 890123],
+            ],
+        )
+    )
+    # 64-bit loop counting decimal digits via `i64_ne` & `i64_div_u`
+    specs.append(
+        TaskSpec(
+            "v38_i64_arith_loops",
+            ["i64"],
+            ["i32"],
+            [
+                "zero_l1",
+                *_while_loop(
+                    ["local_get_0", "i64_const_0", "i64_ne"],
+                    [
+                        "i32_const_1",
+                        "acc_add_l1",
+                        "local_get_0",
+                        "i32_const_10",
+                        "i64_extend_i32_u",
+                        "i64_div_u",
+                        "local_set_0",
+                    ],
+                ),
+                "local_get_1",
+                "return",
+            ],
+            [
+                "Count the base-10 digits of unsigned 64-bit integer a (0 if a == 0).",
+                "Iteratively divide u64 a by 10 while a != 0 and return iteration count.",
+                "Using an i64_ne loop and i64_div_u, count decimal digits in a.",
+            ],
+            lambda n: 0 if _u64(n) == 0 else len(str(_u64(n))),
+            [[0], [1], [9], [42], [1000], [123456789], [10**12], [10**15 + 7]],
+        )
+    )
+
+    # 43. f32 math & comparisons (`f32_sqrt`, `f32_eq`, `f32_le`, `f32_ge`)
+    specs.append(
+        TaskSpec(
+            "v38_f32_math_cmp",
+            ["f32"],
+            [],
+            [
+                "local_get_0",
+                "f32_const_0",
+                "f32_lt",
+                "if_f32",
+                "f32_const_0",
+                "else",
+                "local_get_0",
+                "f32_sqrt",
+                "end",
+                "return",
+            ],
+            [
+                "Compute square root sqrt(a) for f32 input a (0.0 if a < 0).",
+                "Return safe f32_sqrt(a), clamping negative inputs to 0.",
+                "Evaluate float32 sqrt of non-negative a.",
+            ],
+            lambda x: 0.0 if _f32(x) < 0.0 else _f32(math.sqrt(_f32(x))),
+            [[0.0], [1.0], [4.0], [9.0], [16.0], [2.25], [-4.0], [100.0]],
+            result_type="f32",
+        )
+    )
+    specs.append(
+        TaskSpec(
+            "v38_f32_math_cmp",
+            ["f32", "f32"],
+            [],
+            [
+                "local_get_0",
+                "local_get_0",
+                "f32_mul",
+                "local_get_1",
+                "local_get_1",
+                "f32_mul",
+                "f32_add",
+                "f32_sqrt",
+                "return",
+            ],
+            [
+                "Compute Euclidean hypotenuse sqrt(a*a + b*b) in f32.",
+                "Return the 2D vector length hypot(a, b) as float32.",
+                "Calculate sqrt(a^2 + b^2) for f32 inputs a and b.",
+            ],
+            lambda x, y: _f32(math.sqrt(_f32(_f32(_f32(x) * _f32(x)) + _f32(_f32(y) * _f32(y))))),
+            [
+                [0.0, 0.0],
+                [3.0, 4.0],
+                [5.0, 12.0],
+                [8.0, 15.0],
+                [1.0, 1.0],
+                [-3.0, 4.0],
+                [6.0, 8.0],
+                [2.0, 0.0],
+            ],
+            result_type="f32",
+        )
+    )
+    for op, sym, py_fn in (
+        ("f32_eq", "==", lambda x, y: 1 if _f32(x) == _f32(y) else 0),
+        ("f32_le", "<=", lambda x, y: 1 if _f32(x) <= _f32(y) else 0),
+        ("f32_ge", ">=", lambda x, y: 1 if _f32(x) >= _f32(y) else 0),
+    ):
+        specs.append(
+            TaskSpec(
+                "v38_f32_math_cmp",
+                ["f32", "f32"],
+                [],
+                ["local_get_0", "local_get_1", op, "return"],
+                [
+                    f"Return 1 if float32 a {sym} b, else 0.",
+                    f"Evaluate f32 comparison {op}(a, b) as an i32 boolean.",
+                    f"Check whether f32 values satisfy a {sym} b.",
+                ],
+                py_fn,
+                [
+                    [0.0, 0.0],
+                    [1.5, 1.5],
+                    [1.5, 2.5],
+                    [2.5, 1.5],
+                    [-1.0, 1.0],
+                    [-2.0, -2.0],
+                    [-3.0, -1.0],
+                    [4.25, 4.0],
+                ],
+                result_type="i32",
+            )
+        )
+    # Clamp f32 to [0, 1] using `f32_le` and `f32_ge`
+    specs.append(
+        TaskSpec(
+            "v38_f32_math_cmp",
+            ["f32"],
+            [],
+            [
+                "f32_const_0",
+                "local_get_0",
+                "local_get_0",
+                "f32_const_0",
+                "f32_le",
+                "select",
+                "local_set_0",
+                "f32_const_1",
+                "local_get_0",
+                "local_get_0",
+                "f32_const_1",
+                "f32_ge",
+                "select",
+                "return",
+            ],
+            [
+                "Clamp float32 input a into the unit interval [0.0, 1.0].",
+                "Return min(1.0, max(0.0, a)) using f32_le and f32_ge.",
+                "Saturate f32 value a to [0, 1].",
+            ],
+            lambda x: _f32(0.0 if _f32(x) <= 0.0 else (1.0 if _f32(x) >= 1.0 else _f32(x))),
+            [[-2.5], [-0.1], [0.0], [0.25], [0.5], [0.99], [1.0], [3.5]],
+            result_type="f32",
+        )
+    )
+
+    # 44. Deep 8-local slots (`local_get_6`, `local_set_6`, `local_get_7`, `local_set_7`)
+    # 2 params (a=0, b=1) + 6 locals (2..7) = 8 total local slots!
+    def _ref_4acc(n: int, stride: int) -> int:
+        n = max(0, _i32(n))
+        s = _i32(stride)
+        sum_i = 0
+        sum_sq = 0
+        alt = 0
+        xor_acc = 0
+        for i in range(1, n + 1):
+            sum_i = _i32(sum_i + i)
+            sum_sq = _i32(sum_sq + i * i)
+            alt = _i32(alt + (i if i % 2 == 0 else -i))
+            xor_acc = _i32(xor_acc ^ (i + s))
+        return _i32(sum_i + sum_sq + alt + xor_acc)
+
+    specs.append(
+        TaskSpec(
+            "v38_deep_locals_8",
+            ["i32", "i32"],
+            ["i32", "i32", "i32", "i32", "i32", "i32"],
+            [
+                "i32_const_0",
+                "local_set_2",  # sum_i
+                "i32_const_0",
+                "local_set_3",  # sum_sq
+                "i32_const_0",
+                "local_set_4",  # alt
+                "i32_const_0",
+                "local_set_5",  # xor_acc
+                "i32_const_1",
+                "local_set_6",  # loop index i
+                *_while_loop(
+                    ["local_get_6", "local_get_0", "i32_le_s"],
+                    [
+                        "local_get_6",
+                        "local_get_1",
+                        "i32_add",
+                        "local_set_7",  # tmp = i + b
+                        "local_get_2",
+                        "local_get_6",
+                        "i32_add",
+                        "local_set_2",
+                        "local_get_3",
+                        "local_get_6",
+                        "local_get_6",
+                        "i32_mul",
+                        "i32_add",
+                        "local_set_3",
+                        "local_get_6",
+                        "i32_const_1",
+                        "i32_and",
+                        "if_void",
+                        "local_get_4",
+                        "local_get_6",
+                        "i32_sub",
+                        "local_set_4",
+                        "else",
+                        "local_get_4",
+                        "local_get_6",
+                        "i32_add",
+                        "local_set_4",
+                        "end",
+                        "local_get_5",
+                        "local_get_7",
+                        "i32_xor",
+                        "local_set_5",
+                        "local_get_6",
+                        "i32_const_1",
+                        "i32_add",
+                        "local_set_6",
+                    ],
+                ),
+                "local_get_2",
+                "local_get_3",
+                "i32_add",
+                "local_get_4",
+                "i32_add",
+                "local_get_5",
+                "i32_add",
+                "return",
+            ],
+            [
+                "Over i = 1..=a, accumulate sum(i), sum(i^2), alternating sum, and xor(i + b), then return their sum.",
+                "Run a 4-accumulator loop over 1..=a using 8 local slots combining linear, square, alternating, and XOR(i+b) totals.",
+                "Iteratively compute sum_i + sum_sq + alt_sum + xor_acc(i+b) for 1 <= i <= a.",
+            ],
+            _ref_4acc,
+            [[0, 3], [1, 0], [3, 2], [5, 1], [7, 4], [10, 5], [12, 7], [6, 9]],
+        )
+    )
+    # 4-state Fibonacci-like recurrence using locals 2..7
+    for c_mix in (1, 2, 3):
+
+        def _ref_rec4(n: int, k: int, cm: int = c_mix) -> int:
+            n = max(0, _i32(n))
+            s0, s1, s2, s3 = 0, 1, _i32(k), 1
+            for _ in range(n):
+                nxt = _i32(s0 + s1 + s2 + s3 * cm)
+                s0, s1, s2, s3 = s1, s2, s3, nxt
+            return s3
+
+        specs.append(
+            TaskSpec(
+                "v38_deep_locals_8",
+                ["i32", "i32"],
+                ["i32", "i32", "i32", "i32", "i32", "i32"],
+                [
+                    "i32_const_0",
+                    "local_set_2",  # s0
+                    "i32_const_1",
+                    "local_set_3",  # s1
+                    "local_get_1",
+                    "local_set_4",  # s2 = b
+                    "i32_const_1",
+                    "local_set_5",  # s3
+                    "i32_const_0",
+                    "local_set_6",  # step
+                    *_while_loop(
+                        ["local_get_6", "local_get_0", "i32_lt_s"],
+                        [
+                            "local_get_2",
+                            "local_get_3",
+                            "i32_add",
+                            "local_get_4",
+                            "i32_add",
+                            "local_get_5",
+                            *_ce(c_mix),
+                            "i32_mul",
+                            "i32_add",
+                            "local_set_7",  # nxt
+                            "local_get_3",
+                            "local_set_2",
+                            "local_get_4",
+                            "local_set_3",
+                            "local_get_5",
+                            "local_set_4",
+                            "local_get_7",
+                            "local_set_5",
+                            "local_get_6",
+                            "i32_const_1",
+                            "i32_add",
+                            "local_set_6",
+                        ],
+                    ),
+                    "local_get_5",
+                    "return",
+                ],
+                [
+                    f"Iterate 4-state recurrence s = (0, 1, b, 1) with nxt = s0 + s1 + s2 + {c_mix}*s3 for a steps and return s3.",
+                    f"Run a 4-window recurrence loop a times starting from (0, 1, b, 1) with weight {c_mix} on s3.",
+                    f"Compute step a of linear order-4 recurrence seeded by (0, 1, b, 1) and multiplier {c_mix}.",
+                ],
+                _ref_rec4,
+                [[0, 2], [1, 1], [2, 3], [4, 0], [5, 2], [7, 1], [8, 4], [10, 2]],
+            )
+        )
+
     return specs
+
+
+def _scalar_json(ty: str, val: Any) -> dict[str, Any]:
+    if ty == "i32":
+        return {"type": "i32", "value": _i32(int(val))}
+    if ty == "i64":
+        return {"type": "i64", "value": _i64(int(val))}
+    return {"type": "f32", "value": _f32(float(val))}
 
 
 def _verify_spec_wasmtime(
     mc: ManifoldClient, spec: TaskSpec
 ) -> tuple[bool, list[int], list[dict[str, Any]], str]:
     for t in spec.tokens:
-        if t not in CANON_120_SET:
+        if t not in CANON_160_SET:
             return False, [], [], f"non_canon_token:{t}"
     try:
         mod = mc.decode_compact_tokens(
             spec.tokens,
             mode="typed_wasm",
             param_types=spec.param_types,
-            result_type="i32",
+            result_type=spec.result_type,
             num_locals=len(spec.locs),
             allow_memory=False,
             max_body_tokens=128,
@@ -2218,18 +3203,30 @@ def _verify_spec_wasmtime(
         return False, [], [], "empty_module"
     cases: list[dict[str, Any]] = []
     for raw_args in spec.cases_args:
-        want = _i32(spec.ref_fn(*raw_args))
-        t_args = [{"type": "i32", "value": _i32(v)} for v in raw_args]
+        want_raw = spec.ref_fn(*raw_args)
+        want_obj = _scalar_json(spec.result_type, want_raw)
+        t_args = [_scalar_json(pt, v) for pt, v in zip(spec.param_types, raw_args, strict=True)]
         try:
             res = mc.run(ir=mod, typed_args=t_args, fuel=300_000)
         except Exception as exc:
             return False, [], [], f"run_err:{exc}"
         if not res.get("ok") or res.get("trapped"):
             return False, [], [], f"trap:{res.get('trap_reason')}"
-        got = (res.get("result_scalar") or {}).get("value")
-        if got is None or _i32(int(got)) != want:
-            return False, [], [], f"mismatch args={raw_args} got={got} want={want}"
-        cases.append({"args": t_args, "expect": {"type": "i32", "value": want}})
+        got_obj = res.get("result_scalar") or {}
+        got = got_obj.get("value")
+        if got is None or got_obj.get("type") != spec.result_type:
+            return False, [], [], f"bad_result args={raw_args} got={got_obj} want={want_obj}"
+        if spec.result_type == "i32":
+            if _i32(int(got)) != want_obj["value"]:
+                return False, [], [], f"mismatch args={raw_args} got={got} want={want_obj['value']}"
+        elif spec.result_type == "i64":
+            if _i64(int(got)) != want_obj["value"]:
+                return False, [], [], f"mismatch args={raw_args} got={got} want={want_obj['value']}"
+        else:
+            gf, wf = float(got), float(want_obj["value"])
+            if math.isnan(gf) or abs(gf - wf) > 1e-4:
+                return False, [], [], f"mismatch args={raw_args} got={gf} want={wf}"
+        cases.append({"args": t_args, "expect": want_obj})
     ids = [TYPED_NAME_TO_ID[t] for t in spec.tokens]
     return True, ids, cases, "ok"
 
@@ -2252,9 +3249,10 @@ def main() -> None:
 
     # 2. Generate & Wasmtime-verify all 24 loop/recurrence families
     specs = _gen_all_families(rng)
-    print(f"Generated {len(specs)} unique loop/recurrence specs across 24 families", flush=True)
+    print(f"Generated {len(specs)} unique Macro-IR v4 specs", flush=True)
     verified_rows: list[dict[str, Any]] = []
     rl_candidates: list[dict[str, Any]] = []
+    token_counts: Counter[str] = Counter()
     fail_by_fam: Counter[str] = Counter()
     fail_reasons: dict[str, str] = {}
     leaked_skipped = 0
@@ -2272,7 +3270,9 @@ def main() -> None:
                 fail_reasons.setdefault(sp.family, reason)
                 continue
             ok_by_fam[sp.family] += 1
-            sig_id = _sig_id_for_row(sp.param_types, sp.locs, False)
+            for t in sp.tokens:
+                token_counts[t] += 1
+            sig_id = _sig_id_for_row(sp.param_types, sp.result_type, sp.locs, False)
             # Emit each distinct natural-English phrasing template (filter any prompt collision)
             kept_prompts = [p for p in sp.prompts if _norm_prompt(p) not in forb_prompts]
             leaked_skipped += len(sp.prompts) - len(kept_prompts)
@@ -2283,7 +3283,7 @@ def main() -> None:
                     "sig_id": sig_id,
                     "prompt": prompt,
                     "param_types": sp.param_types,
-                    "result_type": "i32",
+                    "result_type": sp.result_type,
                     "locals": sp.locs,
                     "memory_pages": None,
                     "has_memory": False,
@@ -2291,35 +3291,45 @@ def main() -> None:
                     "imports": [],
                     "tok_names": sp.tokens,
                     "ids": ids,
-                    "source": "v38_synth_verified",
+                    "cases": cases,
+                    "source": "v38_ir160_synth_verified",
                     "raw_len": len(sp.tokens),
                     "macro_len": len(sp.tokens),
                 }
                 verified_rows.append(row)
                 if p_idx < 3:
-                    rl_candidates.append({**row, "cases": cases})
+                    rl_candidates.append(row)
 
+    missing_v4 = [t for t in NEW_V4_TOKENS if token_counts[t] == 0]
     print(
         f"Verified {len(ok_by_fam)} families, {len(verified_rows)} rows "
-        f"(failed_specs={sum(fail_by_fam.values())}, leaked_skipped={leaked_skipped})",
+        f"(failed_specs={sum(fail_by_fam.values())}, leaked_skipped={leaked_skipped}, "
+        f"new_v4_covered={len(NEW_V4_TOKENS) - len(missing_v4)}/{len(NEW_V4_TOKENS)})",
         flush=True,
     )
     if fail_by_fam:
         print("  FAILURES:", dict(fail_by_fam), "reasons:", fail_reasons, flush=True)
+    if missing_v4:
+        print("  MISSING V4 TOKENS:", missing_v4, flush=True)
 
     if not verified_rows:
         raise RuntimeError("ZERO verified v38 rows — refusing to upload!")
-    # Hold out 200 disjoint v38 loop rows (by prompt hash) for v38_sft_val
+    if sum(fail_by_fam.values()) > 0:
+        raise RuntimeError(f"Non-zero failed_specs={sum(fail_by_fam.values())}: {fail_reasons}")
+    if missing_v4:
+        raise RuntimeError(f"Missing Macro-IR v4 token coverage: {missing_v4}")
+    # Hold out 300 disjoint v38 rows (stratified across all families) for v38_sft_val
     rng.shuffle(verified_rows)
     v38_val_new: list[dict[str, Any]] = []
     v38_train_new: list[dict[str, Any]] = []
     val_fam_seen: Counter[str] = Counter()
     for r in verified_rows:
-        if len(v38_val_new) < 200 and val_fam_seen[r["family"]] < 9:
+        if len(v38_val_new) < 300 and val_fam_seen[r["family"]] < 8:
             v38_val_new.append(r)
             val_fam_seen[r["family"]] += 1
         else:
-            v38_train_new.append(r)
+            r_train = {k: v for k, v in r.items() if k != "cases"}
+            v38_train_new.append(r_train)
 
     # 3. Merge with deduplicated v17_sft_train.jsonl
     v17_raw = [
@@ -2395,7 +3405,8 @@ def main() -> None:
     _write_jsonl(OUT_DIR / "v38_rl_pool.jsonl", rl_pool)
 
     summary = {
-        "version": "v38",
+        "version": "v38_ir160",
+        "vocab_size": 160,
         "elapsed_seconds": round(time.perf_counter() - t0, 2),
         "v17_raw_rows": len(v17_raw),
         "v17_dedup_rows": len(v17_dedup),
@@ -2406,6 +3417,8 @@ def main() -> None:
         "v38_leaked_skipped_vs_296": leaked_skipped,
         "v38_new_train_rows": len(v38_train_new),
         "v38_new_val_rows": len(v38_val_new),
+        "new_v4_tokens_covered": len(NEW_V4_TOKENS) - len(missing_v4),
+        "new_v4_token_counts": {t: token_counts[t] for t in NEW_V4_TOKENS},
         "spare_4loc_augmented_rows": len(spare_aug),
         "total_train_rows": len(full_train),
         "total_val_rows": len(full_val),
@@ -2428,7 +3441,7 @@ def main() -> None:
                 "from huggingface_hub import HfApi; api = HfApi(); "
                 "api.upload_folder(folder_path='/tmp/vc-v38-build', path_in_repo='v38', "
                 "repo_id='swolf616/vectorcompiler-data-v13', repo_type='dataset', "
-                "commit_message='feat(v38): upload leak-free 24-family Wasmtime-verified loop corpus + 4-local scratchpad aug')"
+                "commit_message='feat(v38): Macro-IR v4 160-token Wasmtime-verified corpus covering all 33 new MVP opcodes')"
             ),
         ],
         check=True,
