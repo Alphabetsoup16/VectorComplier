@@ -18,16 +18,16 @@ Instead of unconstrained code generation, Manifold forces every continuous laten
 
 ---
 
-## Verified Status (`Eras 1–5` Complete · Heading to `vEnd` Launch)
+## Current Capabilities & Verification Status
 
-- **Universal Drop-In Executable Modality (`0.301%–0.360%` Params):** Four modular `.safetensors` heads attach to frozen open-weight backbones (`53.20M` params / `114.44 MB` on `Qwen3-14B`; `24.13M` core / `50.05 MB` on `Llama-3.1-8B`) with zero backbone retraining ([`EXECUTABLE_HEAD_SPEC.md`](EXECUTABLE_HEAD_SPEC.md), [`BENCHMARK_CARD_V30.md`](BENCHMARK_CARD_V30.md)).
-- **Controlled Efficiency & Matched Cross-Backbone Proof:** On identical `1.5B` prompts, direct latent compilation beats grammar-constrained `LoRA-Wasm` (`32/40` vs. `30/40`) at **`6.4×` lower median latency (`9.8×` p95)** and `0` code tokens. On `Qwen3-14B`, peak Turn-2 reaches **`188/296`** (`163/256 + 25/40` OOD, tied by both `ReST-EM` and KL-anchored unified RLOO); in matched `bf16`, `Qwen3-14B` hits **`184/296`** vs. `Llama-3.1-8B` **`176/296`**.
-- **Exact Mid-Forward-Pass Interleaved Readout (`100%` Frozen `14B`):** Single-pass decision gate (`0.092 ms`, `60/60`, `20/20` adversarial) pairs with both a `15.42 MB` scalar projector (**`20/20` vs. `0/20`**) and a **`5.04 MB` full-vocabulary adapter** (**`18/20`** multi-type vs. `3/20` base, **`10/10`** counterfactual, **`6/6` `0.0`-diff bypass**, **`4/4` dual-trigger continuous dual-KV prose**).
+- **Universal Drop-In Executable Modality (`0.301%–0.38%` Params):** Modular `.safetensors` heads attach to frozen open-weight backbones (`15.34M` params / `30.7 MB` on `Qwen3-4B`; `24.13M` core / `50.05 MB` on `Llama-3.1-8B`; `53.20M` full / `114.44 MB` on `Qwen3-14B`) with zero backbone retraining ([`EXECUTABLE_HEAD_SPEC.md`](EXECUTABLE_HEAD_SPEC.md), [`BENCHMARK_CARD_V30.md`](BENCHMARK_CARD_V30.md)).
+- **Controlled Efficiency & Matched Cross-Backbone Proof:** On identical `1.5B` prompts, direct latent compilation beats grammar-constrained `LoRA-Wasm` (`32/40` vs. `30/40`) at **`6.4×` lower median latency (`9.8×` p95)** and `0` code tokens. In matched `bf16` evaluation on the 296-task suite, compact `Qwen3-4B` sets a new greedy high (**`135/256`**, `179/296` total), `Llama-3.1-8B` reaches **`176/296`** (`127/154/154`), and `Qwen3-14B` hits **`184/296`** (`130/160/161`, peaking at **`188/296`** in 4-bit Turn-2).
+- **Exact Mid-Forward-Pass Interleaved Readout (`100%` Frozen `14B`):** Single-pass decision gate (`0.092 ms`, `60/60`, `20/20` adversarial) pairs with both a `15.42 MB` scalar projector (**`20/20` vs. `0/20`**) and a **`5.04 MB` full-vocabulary adapter** (**`20/20`** multi-type vs. `3/20` base, **`10/10`** counterfactual, **`6/6` `0.0`-diff bypass**, **`4/4` dual-trigger continuous dual-KV prose**, and **`4/4` natural prose-wrapped readouts**).
 - **Formally Verified Software, Repair & Hardware Stack:** `#![forbid(unsafe_code)]` Rust powers Z3 bump arenas (`12/12`), wavefront multi-function modules (`12/12`, `173` instrs; `6/6` `multi_loop_long`), leak-free `z_obs` repair (`19/22 = 86.4%` vs. `18.2%` blind), Stitch motif compression (`-37.2%` lossless), WASI Preview 2 Component apps (`8/8`, 4 host langs), `DSSEv1` Ed25519 attestations (`10/10`), `vLLM`/`SGLang`/`MLX` KV taps (`1.38×`), aliasing-guarded Wasm SIMD `v128` (`4.01×`), live Metal GPU (`8/8` @ `64K`), and `29/29` certified real Rust crates.
 - **Strategic Positioning:** Solve the hard problem locally first (`0`-token Wasm synthesis on Apple Silicon), while keeping the latent ABI (`latent_bin_v1` + `ResidualExtractor` + `.safetensors`) engine-agnostic for frontier labs and public Hugging Face distribution ([`ROADMAP.md`](ROADMAP.md)).
 
 ---
 
-## Launch Path (See [`docs/ROADMAP.md`](ROADMAP.md#vend-public-launch-sprint-next--from-research-complete-to-plug-and-play-release))
+## Public Release Roadmap (See [`docs/ROADMAP.md`](ROADMAP.md#upcoming-public-release-milestones))
 
-All five research eras (`v17–v35`) are complete and verified. Next is the **`vEnd` Public Launch Sprint** (`vEnd.1`–`vEnd.5`: `pip install` + HF `from_pretrained`, public HF model ladder, benchmark dataset, interactive ZeroGPU demo Space, and arXiv paper/launch post).
+Core research, formal verification, cross-backbone transfer, and full-vocabulary interleaved readout are complete. Upcoming public release milestones cover the PyPI package and one-command loader, public Hugging Face model ladder, reproducible benchmark dataset, interactive live demo Space, and technical paper.

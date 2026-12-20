@@ -2,7 +2,7 @@
 
 Generated programmatically by [`benchmarks/v30_benchmark_card/generate_card.py`](../benchmarks/v30_benchmark_card/generate_card.py) from committed result JSONs (`0` code tokens emitted across all latent runs).
 
-## Headline Summary (Eras 1–4 Complete)
+## Headline Summary
 
 | Metric | Verified Result | Source |
 |---|---|---|
@@ -13,8 +13,8 @@ Generated programmatically by [`benchmarks/v30_benchmark_card/generate_card.py`]
 | **Compact Laptop Head (Qwen3-4B, `30.7 MB`)** | 135/256 greedy · 157/256 FLEx-Bo8/T2 · 18/22/22 Ext (`179/296`) | `flagship_qwen3_4b_exec_bf16_results.json` |
 | **Scaled Full-Vocab Readout (`v33`, `5.04 MB`)** | G1 20/20 (base 3/20) · G2 10/10 · G3 6/6 · G4 4/4 · G5 4/4 | `interleaved_readout_v33_results.json` |
 | **Async REINFORCE-K Flywheel (v26)** | 138/256 greedy · 159/256 FLEx-Bo8 · 160/256 T2 (Algo 70/160) | `flagship_qwen3_14b_v26_reinforce_k_results.json` |
-| **Arena / Multi-Fn / WASI / Cert (Era 2)** | Arena 12/12 · Module 12/12 · WASI 8/8 apps · Cert 10/10 | `arena/module/wasi_apps/cert_bench_v1_results.json` |
-| **Engine Tap & SIMD/Metal (Era 3)** | KV tap 1.38x (cos 0.99999458) · SIMD 4.01x · Metal 8/8 | `engine_tap_bench_v1_results.json / simd_gpu_bench_v1_results.json` |
+| **Arena / Multi-Fn / WASI / Cert (Structured Software)** | Arena 12/12 · Module 12/12 · WASI 8/8 apps · Cert 10/10 | `arena/module/wasi_apps/cert_bench_v1_results.json` |
+| **Engine Tap & SIMD/Metal (Serving & Hardware)** | KV tap 1.38x (cos 0.99999458) · SIMD 4.01x · Metal 8/8 | `engine_tap_bench_v1_results.json / simd_gpu_bench_v1_results.json` |
 | **Single-Pass Gate (v28)** | 60/60 (F1=1.0), 20/20 vs 6/20 adv, 0.0918 ms | `interleaved_bench_v1_results.json` |
 | **Aligned Interleaved Readout (v29)** | Gate1 20/20 (base 0/20) · Gate2 10/10 · Gate3 6/6 | `interleaved_readout_v29_results.json` |
 | **Drop-In Head Budget (v30)** | Qwen3-14B: 53,203,197 params (0.360%) · Llama-3.1-8B: 24,130,941 params (0.301%) | `models/executable_head_*_v30.json` |

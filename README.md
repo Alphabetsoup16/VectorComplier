@@ -15,7 +15,7 @@
 
 A tiny **`30 MB` drop-in add-on** that lets frozen LLMs compile and run safe WebAssembly directly from their internal activations — in **`<1 ms`**, with **zero code written**, and **zero effect on normal chat**.
 
-[**`vEnd` Launch Roadmap**](docs/ROADMAP.md#vend-public-launch-sprint-next--from-research-complete-to-plug-and-play-release) · [**Executable Head Spec**](docs/EXECUTABLE_HEAD_SPEC.md) · [**Benchmark Card**](docs/BENCHMARK_CARD_V30.md) · [Local Runtime](docs/LOCAL_LLM_RUNTIME.md) · [`manifold` CLI & MCP](docs/MANIFOLD_MCP.md) · [Architecture](docs/ARCHITECTURE.md) · [Python SDK](sdk/python/README.md)
+[**Roadmap**](docs/ROADMAP.md#upcoming-public-release-milestones) · [**Executable Head Spec**](docs/EXECUTABLE_HEAD_SPEC.md) · [**Benchmark Card**](docs/BENCHMARK_CARD_V30.md) · [Local Runtime](docs/LOCAL_LLM_RUNTIME.md) · [`manifold` CLI & MCP](docs/MANIFOLD_MCP.md) · [Architecture](docs/ARCHITECTURE.md) · [Python SDK](sdk/python/README.md)
 
 </div>
 
@@ -227,16 +227,16 @@ One schema source of truth powers **7 strictly validated tools**: `manifold_synt
 
 ## Documentation
 
-- [**Roadmap (`Eras 1–5`)**](docs/ROADMAP.md) · [**Executable Head Spec**](docs/EXECUTABLE_HEAD_SPEC.md) · [**Benchmark Card**](docs/BENCHMARK_CARD_V30.md) · [**Local LLM Runtime**](docs/LOCAL_LLM_RUNTIME.md)
+- [**Roadmap**](docs/ROADMAP.md) · [**Executable Head Spec**](docs/EXECUTABLE_HEAD_SPEC.md) · [**Benchmark Card**](docs/BENCHMARK_CARD_V30.md) · [**Local LLM Runtime**](docs/LOCAL_LLM_RUNTIME.md)
 - [**`manifold` CLI & MCP**](docs/MANIFOLD_MCP.md) · [**Program IR v2 & Masking**](docs/PROGRAM_IR.md) · [**Latent Dynamic Linking**](docs/LATENT_DYNAMIC_LINKING.md) · [**Architecture**](docs/ARCHITECTURE.md)
 - [**MLX Training & Search**](docs/MLX_AND_LATENT_SEARCH.md) · [**Security & Sandboxing**](docs/SECURITY.md) · [**Threat Model & TCB**](docs/THREAT_MODEL.md) · [**Development & CI**](docs/DEVELOPMENT.md)
 - [**Agent Skill (`SKILL.md`)**](skills/vectorcompiler/SKILL.md) · [**Research Bibliography**](docs/REFERENCES.md) · [**Changelog**](CHANGELOG.md)
 
 ## Contributing, Citation & License
 
-- **Roadmap & Launch Sprint:** See [`docs/ROADMAP.md`](docs/ROADMAP.md#vend-public-launch-sprint-next--from-research-complete-to-plug-and-play-release) for the `vEnd` public release plan (`pip install`, HF model collection, benchmark dataset, interactive Space, and paper).
+- **Roadmap:** See [`docs/ROADMAP.md`](docs/ROADMAP.md#upcoming-public-release-milestones) for upcoming public release milestones (PyPI package, Hugging Face model collection, benchmark suite, interactive Space, and technical paper).
 - **Contributing:** PRs and issues welcome — please use the templates in [`.github/`](.github/) and verify `python3 scripts/dev.py check` passes (all 11 gates). See [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md).
 - **Citation:** Use GitHub's **"Cite this repository"** button or [`CITATION.cff`](CITATION.cff).
 - **License:** [Apache License, Version 2.0](LICENSE) ([`NOTICE`](NOTICE)).
 
-<sub>Brand assets: [`logo.svg`](docs/assets/logo.svg) · [`logo.png`](docs/assets/logo.png) · [`social-preview.png`](docs/assets/social-preview.png) (`1280×640`, ready for GitHub Settings → General → Social Preview).</sub>
+<sub>Brand assets: [`logo.svg`](docs/assets/logo.svg) · [`logo.png`](docs/assets/logo.png) · [`social-preview.png`](docs/assets/social-preview.png) (`1280×640`).</sub>
