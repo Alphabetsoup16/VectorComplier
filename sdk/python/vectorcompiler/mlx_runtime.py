@@ -166,6 +166,7 @@ class MlxQwenResidualBackend:
         lora_weights: str | Path | None = None,
         feedback_lora_weights: str | Path | None = None,
         native_wasm_head_weights: str | Path | None = None,
+        load_upper_tail: bool = False,
     ) -> None:
         self.model_dir = Path(model_dir)
         self.max_enc_len = max_enc_len
@@ -186,7 +187,12 @@ class MlxQwenResidualBackend:
         )
         self._layer_start = layer_start
         self._layer_end = layer_end
+        self._load_upper_tail = bool(load_upper_tail)
+        self._tie_word_embeddings = False
         self._loaded = False
+        self._id_to_tok: dict[int, str] | None = None
+        self._run_block: Any = None
+        self._qlinear_fn: Any = None
         self._ext: Any = None
         self._mx: Any = None
         self._np: Any = None
@@ -363,10 +369,13 @@ class MlxQwenResidualBackend:
         self._byte_to_unicode = self._bytes_to_unicode()
         self._bpe_cache: dict[str, list[str]] = {}
 
-        max_layer = self._layer_end
+        max_layer = self._n_layers if self._load_upper_tail else self._layer_end
+        self._tie_word_embeddings = bool(cfg.get("tie_word_embeddings", False))
 
         def _keep_mid_key(key: str) -> bool:
             if key.startswith("model.embed_tokens."):
+                return True
+            if self._load_upper_tail and (key == "model.norm.weight" or key.startswith("lm_head.")):
                 return True
             if key.startswith("model.layers."):
                 rest = key[len("model.layers.") :]
@@ -578,6 +587,8 @@ class MlxQwenResidualBackend:
             )
 
         self._run_block_with_kv = _run_block_with_kv
+        self._run_block = _run_block
+        self._qlinear_fn = _qlinear_fn
 
         def _forward_layers(tok_ids: Any) -> tuple[Any, Any]:
             if embed_quantized:
@@ -809,6 +820,126 @@ class MlxQwenResidualBackend:
     def cached_h_start(self, prompt: str) -> Any | None:
         """Return cached `H_{layer_start}` float16 `[T, d_model]` when `prompt` was last extracted."""
         return self._last_h_start if self._last_prompt == prompt else None
+
+    def decode_token_id(self, tid: int) -> str:
+        """Return tokenizer vocabulary string for `tid` (lazy inverse map)."""
+        self._ensure_loaded()
+        if self._id_to_tok is None:
+            self._id_to_tok = {v: k for k, v in self._vocab.items()}
+        return self._id_to_tok.get(int(tid), f"<tok:{int(tid)}>")
+
+    def resume_upper_layers(
+        self,
+        h_split: Any,
+        injected_tokens: Any | None = None,
+        *,
+        top_k: int = 8,
+    ) -> dict[str, Any]:
+        """Resume layers `[layer_end, n_layers) -> norm -> lm_head` from `H_{layer_end}`.
+
+        When `injected_tokens` (`[K_inj, d_model]`) is provided, appends those projected
+        execution-result embeddings straight into the residual stream before upper layers run.
+        """
+        return self._run_on_mlx_thread(
+            lambda: self._resume_upper_layers_on_thread(
+                h_split, injected_tokens=injected_tokens, top_k=top_k
+            )
+        )
+
+    def _resume_upper_layers_on_thread(
+        self,
+        h_split: Any,
+        *,
+        injected_tokens: Any | None = None,
+        top_k: int = 8,
+    ) -> dict[str, Any]:
+        if not self._load_upper_tail:
+            raise RuntimeError(
+                "resume_upper_layers requires MlxQwenResidualBackend(..., load_upper_tail=True)"
+            )
+        self._ensure_loaded_on_thread()
+        t0 = time.perf_counter()
+        mx = self._mx
+        np = self._np
+
+        hs_np = np.asarray(h_split, dtype=np.float32)
+        if hs_np.ndim == 3 and hs_np.shape[0] == 1:
+            hs_np = hs_np[0]
+        if hs_np.ndim != 2 or hs_np.shape[1] != self._d_model:
+            raise ValueError(f"h_split must have shape [T, {self._d_model}], got {hs_np.shape}")
+        if not bool(np.isfinite(hs_np).all()):
+            raise ValueError("h_split contains non-finite values")
+        rms_in = float(np.sqrt(np.mean(hs_np * hs_np)))
+
+        inj_count = 0
+        if injected_tokens is not None:
+            inj_np = np.asarray(injected_tokens, dtype=np.float32)
+            if inj_np.ndim == 1:
+                inj_np = inj_np[None, :]
+            if inj_np.ndim == 3 and inj_np.shape[0] == 1:
+                inj_np = inj_np[0]
+            if inj_np.ndim != 2 or inj_np.shape[1] != self._d_model:
+                raise ValueError(
+                    f"injected_tokens must have shape [K, {self._d_model}], got {inj_np.shape}"
+                )
+            if not bool(np.isfinite(inj_np).all()):
+                raise ValueError("injected_tokens contains non-finite values")
+            inj_count = int(inj_np.shape[0])
+            seq_np = np.concatenate([hs_np, inj_np], axis=0)
+        else:
+            seq_np = hs_np
+
+        h = mx.array(seq_np[None, :, :], dtype=self._act_dtype)
+        layer_end = int(self._layer_end) if self._layer_end is not None else 0
+        for li in range(layer_end, self._n_layers):
+            h = self._run_block(h, li, {}, 1.0)
+        h_last = mx.fast.rms_norm(h[:, -1:, :], self._weights["model.norm.weight"], self._rms_eps)
+        if "lm_head.scales" in self._weights:
+            logits = self._qlinear_fn(h_last, "lm_head", with_bias=False)[0, 0, :]
+        elif "lm_head.weight" in self._weights:
+            logits = (h_last @ self._weights["lm_head.weight"].T)[0, 0, :]
+        elif self._tie_word_embeddings and "model.embed_tokens.scales" in self._weights:
+            logits = self._qlinear_fn(h_last, "model.embed_tokens", with_bias=False)[0, 0, :]
+        else:
+            logits = (h_last @ self._weights["model.embed_tokens.weight"].T)[0, 0, :]
+
+        logits_f32 = logits.astype(mx.float32)
+        h_last_f32 = h_last[0, 0, :].astype(mx.float32)
+        mx.eval(logits_f32, h_last_f32)
+        logits_np = np.asarray(np.array(logits_f32, copy=False), dtype=np.float32)
+        h_last_np = np.asarray(np.array(h_last_f32, copy=False), dtype=np.float32)
+        upper_ms = (time.perf_counter() - t0) * 1000.0
+        all_finite = bool(np.isfinite(logits_np).all())
+        rms_out = float(np.sqrt(np.mean(h_last_np * h_last_np))) if all_finite else float("nan")
+
+        k = max(1, min(int(top_k), int(logits_np.shape[0])))
+        probs_top_k: list[dict[str, Any]] = []
+        if all_finite:
+            lmax = float(np.max(logits_np))
+            ex = np.exp(logits_np.astype(np.float64) - lmax)
+            probs = ex / np.sum(ex)
+            top_idx = np.argpartition(probs, -k)[-k:]
+            top_idx = top_idx[np.argsort(probs[top_idx])[::-1]]
+            for ti in top_idx:
+                tid = int(ti)
+                probs_top_k.append(
+                    {
+                        "token_id": tid,
+                        "token": self.decode_token_id(tid),
+                        "prob": round(float(probs[tid]), 6),
+                        "logit": round(float(logits_np[tid]), 4),
+                    }
+                )
+        return {
+            "logits_last": logits_np,
+            "probs_top_k": probs_top_k,
+            "upper_ms": round(upper_ms, 3),
+            "seq_len": int(seq_np.shape[0]),
+            "injected_count": inj_count,
+            "all_finite": all_finite,
+            "rms_in": round(rms_in, 4),
+            "rms_out": round(rms_out, 4),
+        }
 
     def project_feedback_tokens(
         self,

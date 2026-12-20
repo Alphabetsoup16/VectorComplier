@@ -952,6 +952,27 @@ def _run_self_test(manifold_bin: Path) -> None:
     assert math.isfinite(float(loss.item()))
     opt.step()
 
+    # Synthetic REINFORCE-K (RLOO + asymmetric Dual-Clip + TIS) stability check
+    r_demo = [1.05, 1.0, 0.25, 0.0]
+    k_demo = len(r_demo)
+    mr_demo = sum(r_demo) / k_demo
+    adv_rloo = [max(-3.0, min(3.0, (k_demo / (k_demo - 1.0)) * (r_i - mr_demo))) for r_i in r_demo]
+    assert abs(sum(adv_rloo)) < 1e-6, f"RLOO advantages not zero-sum: {adv_rloo}"
+    beh_lp = lp.detach() - 2.0  # force large ratio ~7.39 > tis_cap=2.0
+    ratio_t = (lp - beh_lp).clamp(-4.0, 4.0).exp()
+    rho_tis = ratio_t.clamp(max=2.0)
+    adv_t = torch.tensor(adv_rloo).unsqueeze(1)
+    obj1_t = rho_tis * adv_t
+    obj2_t = ratio_t.clamp(0.8, 1.28) * adv_t
+    rk_loss = -torch.minimum(obj1_t, obj2_t).mean() + 0.06 * kl
+    opt.zero_grad()
+    rk_loss.backward()
+    assert math.isfinite(float(rk_loss.item())), f"Non-finite REINFORCE-K loss: {rk_loss.item()}"
+    opt.step()
+    print(
+        f"  [reinforce-k] rloo_sum={sum(adv_rloo):.2e} loss={float(rk_loss.item()):.4f}", flush=True
+    )
+
     out_tmp = Path("/tmp/vc_grpo_selftest.safetensors")
     save_file(
         {
@@ -1032,10 +1053,36 @@ def _train_grpo(args: argparse.Namespace) -> None:
     for grp in (rl_train, rl_val, sft_retain, sft_val):
         for r in grp:
             r["_cond_prompt"] = _format_row_prompt(r, cond_mode)
+
+    # Optional async 4-bit serving replay buffer for REINFORCE-K (`2612.27713`)
+    async_groups: list[dict[str, Any]] = []
+    if args.async_replay_jsonl is not None and args.async_replay_jsonl.is_file():
+        with args.async_replay_jsonl.open("r", encoding="utf-8") as afh:
+            for line in afh:
+                s = line.strip()
+                if not s:
+                    continue
+                g_obj = json.loads(s)
+                raw_trajs = g_obj.get("trajectories") or []
+                clean_trajs = [
+                    tr
+                    for tr in raw_trajs
+                    if tr.get("token_ids")
+                    and tr.get("behavior_logps")
+                    and len(tr["token_ids"]) == len(tr["behavior_logps"])
+                ]
+                if len(clean_trajs) < 2:
+                    continue
+                rs = [float(tr.get("reward", 0.0)) for tr in clean_trajs]
+                if (max(rs) - min(rs)) <= 1e-4:
+                    continue
+                g_obj["trajectories"] = clean_trajs
+                g_obj["_cond_prompt"] = _format_row_prompt(g_obj, cond_mode)
+                async_groups.append(g_obj)
     print(
         f"Loaded datasets: rl_train={len(rl_train)} rl_val={len(rl_val)} "
-        f"sft_retain={len(sft_retain)} sft_val={len(sft_val)} | "
-        f"cond={cond_mode} max_p={eff_max_prompt_len} think={n_think}",
+        f"sft_retain={len(sft_retain)} sft_val={len(sft_val)} async_mixed={len(async_groups)} | "
+        f"algo={args.algo} cond={cond_mode} max_p={eff_max_prompt_len} think={n_think}",
         flush=True,
     )
 
@@ -1067,6 +1114,7 @@ def _train_grpo(args: argparse.Namespace) -> None:
         | {str(r["_cond_prompt"]) for r in rl_val}
         | {str(r["_cond_prompt"]) for r in sft_retain}
         | {str(r["_cond_prompt"]) for r in sft_val}
+        | {str(r["_cond_prompt"]) for r in async_groups}
     )
     print(f"Extracting frozen H_{layer_split} for {len(all_prompts)} unique prompts...", flush=True)
     t_ext = time.perf_counter()
@@ -1586,6 +1634,7 @@ def _train_grpo(args: argparse.Namespace) -> None:
         base_val_tok, base_val_nll = _eval_sft_val()
         base_pass = _eval_rl_val()
         best_pass = base_pass
+        best_nll = base_val_nll
         best_step = 0
         print(
             f"[eval step=000] rl_val_pass={base_pass:.4f} ({round(base_pass * len(rl_val))}/{len(rl_val)}) "
@@ -1719,13 +1768,68 @@ def _train_grpo(args: argparse.Namespace) -> None:
                 print("Frontier probe complete (--frontier-only); exiting cleanly.", flush=True)
                 return
 
+        # Precompute exact grammar-mask valid_ids for async 4-bit replay trajectories
+        if async_groups:
+            t_ar = time.perf_counter()
+            mask_reqs: list[tuple[dict[str, Any], list[str], bool]] = []
+            mask_spans: list[tuple[int, int, int, int]] = []
+            for gi, grp in enumerate(async_groups):
+                for ti, tr in enumerate(grp["trajectories"]):
+                    tids = [int(x) for x in tr["token_ids"]]
+                    tnames = [TYPED_VOCAB_NAMES[t] for t in tids]
+                    start_idx = len(mask_reqs)
+                    for step_t in range(len(tids)):
+                        mask_reqs.append((grp, tnames[:step_t], False))
+                    mask_spans.append((gi, ti, start_idx, len(tids)))
+            mask_out = pool.query_masks_batch(mask_reqs)
+            for gi, ti, start_idx, length in mask_spans:
+                tr = async_groups[gi]["trajectories"][ti]
+                tids = [int(x) for x in tr["token_ids"]]
+                vh_t: list[list[int]] = []
+                for step_t in range(length):
+                    vids = list(mask_out[start_idx + step_t][0])
+                    if tids[step_t] not in vids:
+                        vids.append(tids[step_t])
+                    vh_t.append(vids)
+                tr["_valid_hist"] = vh_t
+            print(
+                f"[async-replay] reconstructed masks for {len(async_groups)} mixed groups "
+                f"({len(mask_spans)} trajectories, {len(mask_reqs)} steps) in "
+                f"{time.perf_counter() - t_ar:.1f}s",
+                flush=True,
+            )
+
         rl_idx = 0
         sft_idx = 0
+        async_idx = 0
         rng.shuffle(rl_train)
         rng.shuffle(sft_retain)
+        rng.shuffle(async_groups)
         recent_pass: list[float] = []
         recent_mixed = 0
         recent_zero = 0
+        async_steps = 0
+        online_steps = 0
+        offpol_async_rho: list[float] = []
+        offpol_async_tis: list[float] = []
+        offpol_async_clip: list[float] = []
+        offpol_async_kl: list[float] = []
+        offpol_online_rho: list[float] = []
+        offpol_online_clip: list[float] = []
+        eps_lo = args.clip_eps
+        eps_hi = args.clip_eps_hi if args.clip_eps_hi > 0.0 else args.clip_eps
+
+        def _compute_group_advs(rs_list: list[float]) -> list[float]:
+            k_g = len(rs_list)
+            if k_g < 2:
+                return [0.0 for _ in rs_list]
+            mean_r = sum(rs_list) / float(k_g)
+            if args.algo == "reinforce_k":
+                scale = float(k_g) / float(k_g - 1)
+                return [max(-3.0, min(3.0, scale * (r - mean_r))) for r in rs_list]
+            var_r = sum((x - mean_r) ** 2 for x in rs_list) / float(k_g)
+            std_r = math.sqrt(var_r)
+            return [max(-3.0, min(3.0, (r - mean_r) / (std_r + 1e-4))) for r in rs_list]
 
         for step in range(1, args.steps + 1):
             if sft_idx + args.batch_size > len(sft_retain):
@@ -1734,7 +1838,7 @@ def _train_grpo(args: argparse.Namespace) -> None:
             sft_batch = sft_retain[sft_idx : sft_idx + args.batch_size]
             sft_idx += args.batch_size
 
-            # 1. Online masked rollouts + Wasmtime scoring (redraw saturated all-pass batches!)
+            # 1. Either consume async 4-bit serving rollouts OR run online masked rollouts
             grpo_rows: list[dict[str, Any]] = []
             grpo_seqs: list[list[int]] = []
             grpo_vh: list[list[list[int]]] = []
@@ -1742,50 +1846,81 @@ def _train_grpo(args: argparse.Namespace) -> None:
             grpo_advs: list[float] = []
             zero_rows: list[dict[str, Any]] = []
             passed: list[bool] = []
-            g = args.group_size
-            for _attempt in range(max(1, args.skip_all_pass_retries + 1)):
-                if rl_idx + args.batch_size > len(rl_train):
-                    rng.shuffle(rl_train)
-                    rl_idx = 0
-                rl_batch = rl_train[rl_idx : rl_idx + args.batch_size]
-                rl_idx += args.batch_size
-                seqs, valid_hist, old_lps_b, rewards, passed = _rollout_batch(
-                    rl_batch,
-                    group_size=g,
-                    temp=args.temperature,
-                    greedy_first=True,
-                    flex_alpha=args.flex_alpha,
-                )
-                grpo_rows, grpo_seqs, grpo_vh, grpo_old_lps, grpo_advs, zero_rows = (
-                    [],
-                    [],
-                    [],
-                    [],
-                    [],
-                    [],
-                )
-                for gi, row in enumerate(rl_batch):
-                    rs = rewards[gi * g : (gi + 1) * g]
-                    mean_r = sum(rs) / g
-                    var_r = sum((x - mean_r) ** 2 for x in rs) / g
-                    std_r = math.sqrt(var_r)
-                    if std_r > 1e-4:
-                        recent_mixed += 1
-                        for j in range(g):
-                            idx = gi * g + j
-                            if not seqs[idx]:
-                                continue
-                            adv = max(-3.0, min(3.0, (rs[j] - mean_r) / (std_r + 1e-4)))
-                            grpo_rows.append(row)
-                            grpo_seqs.append(seqs[idx])
-                            grpo_vh.append(valid_hist[idx])
-                            grpo_old_lps.append(old_lps_b[idx])
-                            grpo_advs.append(adv)
-                    elif max(rs) < 1.0:
-                        recent_zero += 1
-                        zero_rows.append(row)
-                if grpo_rows or zero_rows:
-                    break
+            use_async = bool(async_groups) and (rng.random() < args.async_mix_ratio)
+            if use_async:
+                is_async_step = True
+                async_steps += 1
+                pick_n = min(args.batch_size, len(async_groups))
+                if async_idx + pick_n > len(async_groups):
+                    rng.shuffle(async_groups)
+                    async_idx = 0
+                a_batch = async_groups[async_idx : async_idx + pick_n]
+                async_idx += pick_n
+                for grp in a_batch:
+                    trajs = grp["trajectories"]
+                    rs = [float(tr["reward"]) for tr in trajs]
+                    if (max(rs) - min(rs)) <= 1e-4:
+                        continue
+                    advs = _compute_group_advs(rs)
+                    recent_mixed += 1
+                    for tr, adv in zip(trajs, advs, strict=True):
+                        passed.append(bool(tr.get("passed", False)))
+                        grpo_rows.append(grp)
+                        grpo_seqs.append([int(x) for x in tr["token_ids"]])
+                        grpo_vh.append(tr["_valid_hist"])
+                        grpo_old_lps.append([float(x) for x in tr["behavior_logps"]])
+                        grpo_advs.append(adv)
+            else:
+                is_async_step = False
+                online_steps += 1
+                g = args.group_size
+                for _attempt in range(max(1, args.skip_all_pass_retries + 1)):
+                    if rl_idx + args.batch_size > len(rl_train):
+                        rng.shuffle(rl_train)
+                        rl_idx = 0
+                    rl_batch = rl_train[rl_idx : rl_idx + args.batch_size]
+                    rl_idx += args.batch_size
+                    seqs, valid_hist, old_lps_b, rewards, passed = _rollout_batch(
+                        rl_batch,
+                        group_size=g,
+                        temp=args.temperature,
+                        greedy_first=True,
+                        flex_alpha=args.flex_alpha,
+                    )
+                    grpo_rows, grpo_seqs, grpo_vh, grpo_old_lps, grpo_advs, zero_rows = (
+                        [],
+                        [],
+                        [],
+                        [],
+                        [],
+                        [],
+                    )
+                    for gi, row in enumerate(rl_batch):
+                        rs = rewards[gi * g : (gi + 1) * g]
+                        spread = max(rs) - min(rs)
+                        mean_r = sum(rs) / g
+                        var_r = sum((x - mean_r) ** 2 for x in rs) / g
+                        std_r = math.sqrt(var_r)
+                        has_signal = (
+                            (spread > 1e-4) if args.algo == "reinforce_k" else (std_r > 1e-4)
+                        )
+                        if has_signal:
+                            recent_mixed += 1
+                            advs = _compute_group_advs(rs)
+                            for j in range(g):
+                                idx = gi * g + j
+                                if not seqs[idx]:
+                                    continue
+                                grpo_rows.append(row)
+                                grpo_seqs.append(seqs[idx])
+                                grpo_vh.append(valid_hist[idx])
+                                grpo_old_lps.append(old_lps_b[idx])
+                                grpo_advs.append(advs[j])
+                        elif max(rs) < 1.0:
+                            recent_zero += 1
+                            zero_rows.append(row)
+                    if grpo_rows or zero_rows:
+                        break
             recent_pass.append(sum(1 for x in passed if x) / max(len(passed), 1))
 
             opt.zero_grad(set_to_none=True)
@@ -1857,12 +1992,46 @@ def _train_grpo(args: argparse.Namespace) -> None:
                     tok_lp = cur_lp.gather(-1, w_tgt_d.unsqueeze(-1)).squeeze(-1)
                     seq_lens = w_mask_d.sum(dim=1).clamp_min(1.0)
                     if args.clip_eps > 0.0:
-                        log_ratio = (tok_lp - w_old_lp_d).clamp(-4.0, 4.0)
+                        log_diff_raw = tok_lp - w_old_lp_d
+                        log_ratio = log_diff_raw.clamp(-4.0, 4.0)
                         ratio = log_ratio.exp()
                         adv_2d = m_adv.unsqueeze(1)
-                        obj1 = ratio * adv_2d
-                        obj2 = ratio.clamp(1.0 - args.clip_eps, 1.0 + args.clip_eps) * adv_2d
-                        tok_obj = torch.minimum(obj1, obj2)
+                        if args.algo == "reinforce_k":
+                            rho_tis = ratio.clamp(max=args.tis_cap)
+                            obj1 = rho_tis * adv_2d
+                            obj2 = ratio.clamp(1.0 - eps_lo, 1.0 + eps_hi) * adv_2d
+                            tok_obj = torch.minimum(obj1, obj2)
+                            with torch.no_grad():
+                                tok_den = w_mask_d.sum().clamp_min(1.0)
+                                m_rho = float((ratio * w_mask_d).sum().item() / tok_den.item())
+                                m_tis = float(
+                                    ((ratio > args.tis_cap).float() * w_mask_d).sum().item()
+                                    / tok_den.item()
+                                )
+                                m_clp = float(
+                                    (
+                                        ((ratio < 1.0 - eps_lo) | (ratio > 1.0 + eps_hi)).float()
+                                        * w_mask_d
+                                    )
+                                    .sum()
+                                    .item()
+                                    / tok_den.item()
+                                )
+                                m_akl = float(
+                                    (log_diff_raw * w_mask_d).sum().item() / tok_den.item()
+                                )
+                                if is_async_step:
+                                    offpol_async_rho.append(m_rho)
+                                    offpol_async_tis.append(m_tis)
+                                    offpol_async_clip.append(m_clp)
+                                    offpol_async_kl.append(m_akl)
+                                else:
+                                    offpol_online_rho.append(m_rho)
+                                    offpol_online_clip.append(m_clp)
+                        else:
+                            obj1 = ratio * adv_2d
+                            obj2 = ratio.clamp(1.0 - args.clip_eps, 1.0 + args.clip_eps) * adv_2d
+                            tok_obj = torch.minimum(obj1, obj2)
                         seq_obj = (tok_obj * w_mask_d).sum(dim=1) / seq_lens
                         pg_loss = -seq_obj.sum() * scale_grpo
                     else:
@@ -1928,10 +2097,31 @@ def _train_grpo(args: argparse.Namespace) -> None:
                 el = time.perf_counter() - t0
                 eta = (el / step) * (args.steps - step)
                 rp = sum(recent_pass[-20:]) / max(len(recent_pass[-20:]), 1)
+                extra_rk = ""
+                if args.algo == "reinforce_k":
+                    ar = (
+                        sum(offpol_async_rho[-20:]) / len(offpol_async_rho[-20:])
+                        if offpol_async_rho
+                        else 1.0
+                    )
+                    at = (
+                        sum(offpol_async_tis[-20:]) / len(offpol_async_tis[-20:])
+                        if offpol_async_tis
+                        else 0.0
+                    )
+                    ak = (
+                        sum(offpol_async_kl[-20:]) / len(offpol_async_kl[-20:])
+                        if offpol_async_kl
+                        else 0.0
+                    )
+                    extra_rk = (
+                        f" async={async_steps}/{online_steps} a_rho={ar:.3f} "
+                        f"a_tis={at:.3f} a_kl={ak:.3f}"
+                    )
                 print(
                     f"  [step {step:03d}/{args.steps}] loss={total_loss_val:.4f} pg={pg_val:.4f} "
                     f"kl={kl_val:.4f} rollout_pass={rp:.3f} mixed={recent_mixed} zero={recent_zero} "
-                    f"lr={sched.get_last_lr()[0]:.2e} ({el:.1f}s, eta={eta:.0f}s)",
+                    f"lr={sched.get_last_lr()[0]:.2e}{extra_rk} ({el:.1f}s, eta={eta:.0f}s)",
                     flush=True,
                 )
                 recent_mixed = 0
@@ -1940,9 +2130,15 @@ def _train_grpo(args: argparse.Namespace) -> None:
             if step % args.eval_every == 0 or step == args.steps:
                 vt, vn = _eval_sft_val()
                 vp = _eval_rl_val()
-                is_best = vp > best_pass and vt >= base_val_tok - 0.03
+                if args.algo == "reinforce_k":
+                    is_best = (vp > best_pass and vt >= base_val_tok - 0.02) or (
+                        vp == best_pass and vn < best_nll - 1e-4 and vt >= base_val_tok - 0.015
+                    )
+                else:
+                    is_best = vp > best_pass and vt >= base_val_tok - 0.03
                 if is_best:
                     best_pass = vp
+                    best_nll = vn
                     best_step = step
                     _save_ckpt(args.out_ckpt)
                     _maybe_upload_hf(args.out_ckpt, args.hf_push_repo, args.hf_push_path)
@@ -1972,7 +2168,8 @@ def _train_grpo(args: argparse.Namespace) -> None:
     metrics = {
         "schema_version": 1,
         "arch": "qwen25_native_wasm_head_v1",
-        "stage": "v14_grpo_sft_anchored",
+        "stage": "v26_async_reinforce_k" if args.algo == "reinforce_k" else "v14_grpo_sft_anchored",
+        "algo": args.algo,
         "backbone": source_model_label,
         "backbone_family": fam,
         "init_ckpt": args.init_ckpt.name,
@@ -1993,6 +2190,32 @@ def _train_grpo(args: argparse.Namespace) -> None:
         "kl_beta": args.kl_beta,
         "flex_alpha": args.flex_alpha,
         "clip_eps": args.clip_eps,
+        "clip_eps_hi": eps_hi,
+        "tis_cap": args.tis_cap,
+        "async_mix_ratio": args.async_mix_ratio,
+        "async_mixed_groups": len(async_groups),
+        "async_steps": async_steps,
+        "online_steps": online_steps,
+        "off_policy_telemetry": {
+            "async_mean_rho": round(sum(offpol_async_rho) / max(len(offpol_async_rho), 1), 4)
+            if offpol_async_rho
+            else None,
+            "async_tis_trunc_frac": round(sum(offpol_async_tis) / max(len(offpol_async_tis), 1), 4)
+            if offpol_async_tis
+            else None,
+            "async_clip_frac": round(sum(offpol_async_clip) / max(len(offpol_async_clip), 1), 4)
+            if offpol_async_clip
+            else None,
+            "async_actor_bf16_kl": round(sum(offpol_async_kl) / max(len(offpol_async_kl), 1), 4)
+            if offpol_async_kl
+            else None,
+            "online_mean_rho": round(sum(offpol_online_rho) / max(len(offpol_online_rho), 1), 4)
+            if offpol_online_rho
+            else None,
+            "online_clip_frac": round(sum(offpol_online_clip) / max(len(offpol_online_clip), 1), 4)
+            if offpol_online_clip
+            else None,
+        },
         "max_gen_len": args.max_gen_len,
         "hard_sft_weight": args.hard_sft_weight,
         "retain_sft_weight": args.retain_sft_weight,
@@ -2002,6 +2225,7 @@ def _train_grpo(args: argparse.Namespace) -> None:
         "baseline_sft_val_tok": base_val_tok,
         "best_step": best_step,
         "best_rl_val_pass": best_pass,
+        "best_sft_val_nll": best_nll,
         "total_seconds": round(time.perf_counter() - t0, 2),
         "history": history,
     }
@@ -2105,7 +2329,38 @@ def main() -> None:
         "--clip-eps",
         type=float,
         default=0.2,
-        help="PPO/GRPO importance-ratio clipping epsilon (0 disables clipping).",
+        help="PPO/GRPO/REINFORCE-K lower importance-ratio clipping epsilon (0 disables clipping).",
+    )
+    parser.add_argument(
+        "--algo",
+        type=str,
+        choices=("grpo", "reinforce_k"),
+        default="grpo",
+        help="Policy-gradient algorithm (`grpo` or `reinforce_k` with RLOO + asymmetric TIS).",
+    )
+    parser.add_argument(
+        "--async-replay-jsonl",
+        type=Path,
+        default=None,
+        help="Optional AsyncReplayBuffer JSONL of 4-bit serving rollouts with behavior_logps.",
+    )
+    parser.add_argument(
+        "--async-mix-ratio",
+        type=float,
+        default=0.5,
+        help="Fraction of steps drawing mixed groups from --async-replay-jsonl.",
+    )
+    parser.add_argument(
+        "--clip-eps-hi",
+        type=float,
+        default=0.0,
+        help="Upper asymmetric clip epsilon for `reinforce_k` (0 defaults to --clip-eps).",
+    )
+    parser.add_argument(
+        "--tis-cap",
+        type=float,
+        default=2.0,
+        help="Truncated Importance Sampling upper cap on rho = pi_theta / pi_beh for `reinforce_k`.",
     )
     parser.add_argument("--num-workers", type=int, default=8)
     parser.add_argument("--eval-every", type=int, default=100)

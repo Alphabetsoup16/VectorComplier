@@ -8,7 +8,10 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
+
+if TYPE_CHECKING:
+    from .latent_gate import SinglePassLatentGate
 
 _CONTRACT_VALUE_KEYS = (
     "param_types",
@@ -116,6 +119,8 @@ def classify_request(
     *,
     route_mode: str = "latent_only",
     headers: Mapping[str, str] | None = None,
+    neural_gate: SinglePassLatentGate | None = None,
+    hidden_states: Any | None = None,
 ) -> RouteDecision:
     """Decide whether a request goes to the local latent compiler or upstream LLM."""
     mode = route_mode.strip().lower()
@@ -142,6 +147,11 @@ def classify_request(
 
     if _has_explicit_contract(req):
         return RouteDecision("latent", "explicit_contract", prompt)
+
+    if neural_gate is not None and hidden_states is not None:
+        verdict = neural_gate.predict(hidden_states)
+        reason = f"neural_gate_{verdict.mode}(p={verdict.probability:.3f})"
+        return RouteDecision("latent" if verdict.should_execute else "upstream", reason, prompt)
 
     messages = req.get("messages")
     n_msgs = len(messages) if isinstance(messages, list) else 0

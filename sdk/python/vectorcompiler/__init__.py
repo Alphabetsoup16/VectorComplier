@@ -22,6 +22,17 @@ from .engine_tap import (
 )
 from .gpu import run_metal_shader_mlx
 from .latent import LatentSession, encode_f16_b64
+from .latent_gate import (
+    CandidateRerankerHead,
+    ExecutionResultSpec,
+    GateVerdict,
+    InterleavedLatentExecutor,
+    InterleavedRunResult,
+    RerankResult,
+    ResultResidualProjector,
+    SinglePassLatentGate,
+    encode_execution_result,
+)
 from .launch import AGENT_PRESETS, AgentPreset, build_agent_launch_env
 from .mask import MaskOracle, apply_mask_to_logits
 from .mlx_runtime import (
@@ -44,6 +55,13 @@ from .prompt_conditioning import (
     format_row_prompt,
     format_sig_header_v1,
 )
+from .reinforce_k import (
+    AsyncReplayBuffer,
+    RolloutGroup,
+    RolloutTrajectory,
+    compute_rloo_advantages,
+    compute_tis_importance_weights,
+)
 from .router import (
     RouteDecision,
     UpstreamForwarder,
@@ -57,8 +75,14 @@ __all__ = [
     "PROMPT_CONDITIONING_NONE",
     "PROMPT_CONDITIONING_SIG_HEADER_V1",
     "AgentPreset",
+    "AsyncReplayBuffer",
+    "CandidateRerankerHead",
     "EngineTapConfig",
+    "ExecutionResultSpec",
+    "GateVerdict",
     "HierarchicalLatentPlanner",
+    "InterleavedLatentExecutor",
+    "InterleavedRunResult",
     "LatentSession",
     "LocalLatentRuntime",
     "ManifoldClient",
@@ -69,9 +93,14 @@ __all__ = [
     "ModuleOutline",
     "PlannedFuncSpec",
     "PyTorchLayerTapHook",
+    "RerankResult",
     "ResidualExtractor",
+    "ResultResidualProjector",
+    "RolloutGroup",
+    "RolloutTrajectory",
     "RouteDecision",
     "SglangHiddenStateTap",
+    "SinglePassLatentGate",
     "TapCapture",
     "UpstreamForwarder",
     "VllmHiddenStateTap",
@@ -79,10 +108,13 @@ __all__ = [
     "build_agent_launch_env",
     "build_verdict_assumptions",
     "classify_request",
+    "compute_rloo_advantages",
+    "compute_tis_importance_weights",
     "compute_wavefront_levels",
     "configure_mlx_metal_env",
     "create_latent_http_server",
     "detect_model_profile",
+    "encode_execution_result",
     "encode_f16_b64",
     "encode_slice_memory",
     "ensure_manifold_binary",
