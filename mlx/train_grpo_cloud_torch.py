@@ -1244,12 +1244,41 @@ def _train_grpo(args: argparse.Namespace) -> None:
         train_params.append(think_emb)
     for lm in lora_modules.values():
         train_params.extend([lm.a, lm.b])
-    # Snapshot frozen SFT reference weights ONLY (~108 MB in VRAM!)
-    ref_state = [p.detach().clone() for p in train_params]
+    # Snapshot frozen SFT reference weights ONLY (~108 MB in VRAM!).
+    # Optional `--ref-ckpt` lets policy start from an expanded checkpoint (e.g., ReST-EM v18)
+    # while anchoring analytical KL to a peak-greedy reference (e.g., v17 SFT).
+    if args.ref_ckpt is not None:
+        with safe_open(str(args.ref_ckpt), framework="pt", device="cpu") as sf_ref:
+            ref_tensors = {k: sf_ref.get_tensor(k) for k in sf_ref.keys()}  # noqa: SIM118
+        ref_state = [
+            ref_tensors["wasm_emb.weight"].float().to(device),
+            ref_tensors["sig_emb.weight"].float().to(device),
+            ref_tensors["wasm_head.weight"].float().to(device),
+            ref_tensors["wasm_head.bias"].float().to(device),
+            ref_tensors["emb_scale"].float().reshape(1).to(device),
+        ]
+        if think_emb is not None:
+            ref_state.append(ref_tensors["think_emb.weight"].float().to(device))
+        for name in lora_modules:
+            ref_state.append(ref_tensors[f"{name}.lora_a"].float().to(device))
+            ref_state.append(ref_tensors[f"{name}.lora_b"].float().to(device))
+        if len(ref_state) != len(train_params):
+            raise RuntimeError(
+                f"ref_ckpt param count mismatch: {len(ref_state)} vs {len(train_params)}"
+            )
+        for rp, tp in zip(ref_state, train_params, strict=True):
+            if rp.shape != tp.shape:
+                raise RuntimeError(
+                    f"ref_ckpt shape mismatch: {tuple(rp.shape)} vs {tuple(tp.shape)}"
+                )
+        ref_label = args.ref_ckpt.name
+    else:
+        ref_state = [p.detach().clone() for p in train_params]
+        ref_label = args.init_ckpt.name
     n_trainable = sum(p.numel() for p in train_params)
     print(
-        f"Warm-started {fam} from {args.init_ckpt.name} "
-        f"(split={layer_split}/{n_layers}, rank={lora_rank}, targets={list(target_names)}, "
+        f"Warm-started {fam} from {args.init_ckpt.name} (ref_kl={ref_label}, "
+        f"split={layer_split}/{n_layers}, rank={lora_rank}, targets={list(target_names)}, "
         f"think={n_think}, cond={cond_mode}, trainable={n_trainable:,} params, "
         f"emb_scale={float(emb_scale.item()):.3f})",
         flush=True,
@@ -2177,6 +2206,9 @@ def _train_grpo(args: argparse.Namespace) -> None:
         "n_layers": n_layers,
         "d_model": d_model,
         "lora_rank": lora_rank,
+        "ref_ckpt": str(args.ref_ckpt.name)
+        if args.ref_ckpt is not None
+        else str(args.init_ckpt.name),
         "lora_alpha": lora_alpha,
         "lora_targets": list(target_names),
         "num_think_tokens": n_think,
@@ -2251,6 +2283,12 @@ def main() -> None:
         "--init-ckpt",
         type=Path,
         default=Path("/vc-model/qwen3_14b_native_wasm_head_v1.safetensors"),
+    )
+    parser.add_argument(
+        "--ref-ckpt",
+        type=Path,
+        default=None,
+        help="Optional distinct frozen KL reference checkpoint (defaults to --init-ckpt).",
     )
     parser.add_argument(
         "--manifold-bin", type=Path, default=Path("/vc-data/bin/manifold-linux-x86_64")

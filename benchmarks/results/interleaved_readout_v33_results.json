@@ -1,0 +1,499 @@
+{
+  "schema_version": 1,
+  "suite": "InterleavedReadout_v33",
+  "backbone": "qwen3-14b-4bit",
+  "layer_split": 32,
+  "n_layers": 40,
+  "d_model": 5120,
+  "projector_checkpoint": "qwen3_14b_v33_vocab_result_projector.safetensors",
+  "projector_arch": "vc_vocab_result_projector_v1",
+  "projector_rank": 128,
+  "projector_params": 1321088,
+  "projector_size_mb": 5.04,
+  "roundtrip_max_diff": 0.0,
+  "load_seconds": 0.34,
+  "train_examples": 670,
+  "train_two_span_examples": 80,
+  "train_seconds": 286.46,
+  "train_history": [
+    {
+      "epoch": 1,
+      "mean_ce_loss": 0.3738,
+      "elapsed_s": 29.58
+    },
+    {
+      "epoch": 2,
+      "mean_ce_loss": 0.0963,
+      "elapsed_s": 58.78
+    },
+    {
+      "epoch": 3,
+      "mean_ce_loss": 0.0277,
+      "elapsed_s": 88.41
+    },
+    {
+      "epoch": 4,
+      "mean_ce_loss": 0.0189,
+      "elapsed_s": 118.96
+    },
+    {
+      "epoch": 5,
+      "mean_ce_loss": 0.0066,
+      "elapsed_s": 149.75
+    },
+    {
+      "epoch": 6,
+      "mean_ce_loss": 0.0026,
+      "elapsed_s": 188.3
+    },
+    {
+      "epoch": 7,
+      "mean_ce_loss": 0.0008,
+      "elapsed_s": 238.32
+    }
+  ],
+  "gate1_typed_wasmtime": {
+    "tasks": 20,
+    "gate_triggered": "19/20",
+    "baseline_exact_match": "3/20",
+    "interleaved_exact_match": "18/20",
+    "median_wasm_ms": 0.938,
+    "code_tokens_emitted_total": 0,
+    "tasks_detail": [
+      {
+        "name": "int_mul_add_1",
+        "kind": "int",
+        "expect": "76416",
+        "baseline_text": "317 * 241 = 76357, then 7",
+        "baseline_ok": false,
+        "interleaved_text": "76416",
+        "interleaved_ok": true,
+        "gate_triggered": true,
+        "wasm_ms": 10.74,
+        "readout_ms": 412.273
+      },
+      {
+        "name": "int_mul_add_2",
+        "kind": "int",
+        "expect": "83397",
+        "baseline_text": "482 * 173 = 83386, then 8",
+        "baseline_ok": false,
+        "interleaved_text": "83397",
+        "interleaved_ok": true,
+        "gate_triggered": true,
+        "wasm_ms": 1.253,
+        "readout_ms": 386.278
+      },
+      {
+        "name": "int_neg_1",
+        "kind": "int",
+        "expect": "-249349",
+        "baseline_text": "Let's calculate the expression step by step.\n\nFirst, multiply -389 by 64",
+        "baseline_ok": false,
+        "interleaved_text": "-249349",
+        "interleaved_ok": true,
+        "gate_triggered": true,
+        "wasm_ms": 1.11,
+        "readout_ms": 476.501
+      },
+      {
+        "name": "int_neg_2",
+        "kind": "int",
+        "expect": "-102594",
+        "baseline_text": "Okay, let's see. I need to calculate -521 multiplied by 19",
+        "baseline_ok": false,
+        "interleaved_text": "-102594",
+        "interleaved_ok": true,
+        "gate_triggered": true,
+        "wasm_ms": 1.067,
+        "readout_ms": 439.4
+      },
+      {
+        "name": "int_big_1",
+        "kind": "int",
+        "expect": "650176",
+        "baseline_text": "733 * 887 = 650, 650 +",
+        "baseline_ok": false,
+        "interleaved_text": "650176",
+        "interleaved_ok": true,
+        "gate_triggered": true,
+        "wasm_ms": 1.111,
+        "readout_ms": 451.15
+      },
+      {
+        "name": "int_small",
+        "kind": "int",
+        "expect": "-810",
+        "baseline_text": "-819 + 9 = -810.\nOkay, let me try to figure",
+        "baseline_ok": false,
+        "interleaved_text": "-810",
+        "interleaved_ok": true,
+        "gate_triggered": true,
+        "wasm_ms": 0.931,
+        "readout_ms": 269.576
+      },
+      {
+        "name": "bool_gt_t1",
+        "kind": "bool",
+        "expect": "true",
+        "baseline_text": "True\n\nOkay, let's see. The user wants to check if 8412 is",
+        "baseline_ok": false,
+        "interleaved_text": "true",
+        "interleaved_ok": true,
+        "gate_triggered": true,
+        "wasm_ms": 1.17,
+        "readout_ms": 134.118
+      },
+      {
+        "name": "bool_gt_f1",
+        "kind": "bool",
+        "expect": "false",
+        "baseline_text": "False\n\nCheck if 4017 < 4091 and return boolean.\nResult",
+        "baseline_ok": false,
+        "interleaved_text": "false",
+        "interleaved_ok": true,
+        "gate_triggered": true,
+        "wasm_ms": 0.945,
+        "readout_ms": 162.344
+      },
+      {
+        "name": "bool_gt_t2",
+        "kind": "bool",
+        "expect": "true",
+        "baseline_text": "\\boxed{True} or \\boxed{False}?\n\nOkay, let's see. The problem",
+        "baseline_ok": false,
+        "interleaved_text": "true",
+        "interleaved_ok": true,
+        "gate_triggered": true,
+        "wasm_ms": 0.913,
+        "readout_ms": 129.076
+      },
+      {
+        "name": "bool_gt_f2",
+        "kind": "bool",
+        "expect": "false",
+        "baseline_text": "Let me think. Well, 777 is equal to 777, so the",
+        "baseline_ok": false,
+        "interleaved_text": "false",
+        "interleaved_ok": true,
+        "gate_triggered": true,
+        "wasm_ms": 1.004,
+        "readout_ms": 132.768
+      },
+      {
+        "name": "hex_xor_1",
+        "kind": "hex",
+        "expect": "0x9bf4",
+        "baseline_text": "0x______.\n\nOkay, so I need to compute the XOR of 439",
+        "baseline_ok": false,
+        "interleaved_text": "0x9bf4",
+        "interleaved_ok": true,
+        "gate_triggered": true,
+        "wasm_ms": 0.858,
+        "readout_ms": 386.977
+      },
+      {
+        "name": "hex_xor_2",
+        "kind": "hex",
+        "expect": "0xf00f",
+        "baseline_text": "0x______.\n\nOkay, so I need to compute the XOR of 652",
+        "baseline_ok": false,
+        "interleaved_text": "0xf0f0f",
+        "interleaved_ok": false,
+        "gate_triggered": true,
+        "wasm_ms": 0.758,
+        "readout_ms": 447.428
+      },
+      {
+        "name": "hex_xor_3",
+        "kind": "hex",
+        "expect": "0xff00",
+        "baseline_text": "0x______.\n\nOkay, so I need to compute the XOR of 219",
+        "baseline_ok": false,
+        "interleaved_text": "0xff00",
+        "interleaved_ok": true,
+        "gate_triggered": true,
+        "wasm_ms": 0.898,
+        "readout_ms": 321.904
+      },
+      {
+        "name": "hex_xor_4",
+        "kind": "hex",
+        "expect": "0x152ae",
+        "baseline_text": "0x______.\n\nOkay, so I need to compute the XOR of 999",
+        "baseline_ok": false,
+        "interleaved_text": "0x152ae",
+        "interleaved_ok": true,
+        "gate_triggered": true,
+        "wasm_ms": 0.877,
+        "readout_ms": 456.685
+      },
+      {
+        "name": "arr_pair_1",
+        "kind": "array",
+        "expect": "[437, 42]",
+        "baseline_text": "[437, 42]",
+        "baseline_ok": true,
+        "interleaved_text": "[43, 42]",
+        "interleaved_ok": false,
+        "gate_triggered": true,
+        "wasm_ms": 0.898,
+        "readout_ms": 503.545
+      },
+      {
+        "name": "arr_pair_2",
+        "kind": "array",
+        "expect": "[527, 48]",
+        "baseline_text": "[527, 48]",
+        "baseline_ok": true,
+        "interleaved_text": "[527, 48]",
+        "interleaved_ok": true,
+        "gate_triggered": true,
+        "wasm_ms": 0.897,
+        "readout_ms": 545.942
+      },
+      {
+        "name": "arr_pair_3",
+        "kind": "array",
+        "expect": "[533, 54]",
+        "baseline_text": "[533, 54]",
+        "baseline_ok": true,
+        "interleaved_text": "[533, 54]",
+        "interleaved_ok": true,
+        "gate_triggered": true,
+        "wasm_ms": 1.088,
+        "readout_ms": 559.067
+      },
+      {
+        "name": "json_1",
+        "kind": "json",
+        "expect": "{\"value\":3973,\"even\":false}",
+        "baseline_text": "137 * 29 = 4, 000 - 13",
+        "baseline_ok": false,
+        "interleaved_text": "{\"value\":3973,\"even\":false}",
+        "interleaved_ok": true,
+        "gate_triggered": true,
+        "wasm_ms": 0.78,
+        "readout_ms": 692.18
+      },
+      {
+        "name": "json_2",
+        "kind": "json",
+        "expect": "{\"value\":3968,\"even\":true}",
+        "baseline_text": "{\"result\": 400, \"even\": true}  // 248 *",
+        "baseline_ok": false,
+        "interleaved_text": "{\"value\":3968,\"even\":true}",
+        "interleaved_ok": true,
+        "gate_triggered": false,
+        "wasm_ms": 1.178,
+        "readout_ms": 681.887
+      },
+      {
+        "name": "json_3",
+        "kind": "json",
+        "expect": "{\"value\":-1387,\"even\":false}",
+        "baseline_text": "-1387. The even flag is false. Return JSON object with result and even flag",
+        "baseline_ok": false,
+        "interleaved_text": "{\"value\":-1387,\"even\":false}",
+        "interleaved_ok": true,
+        "gate_triggered": true,
+        "wasm_ms": 0.88,
+        "readout_ms": 691.187
+      }
+    ]
+  },
+  "gate2_counterfactual": {
+    "pairs": 10,
+    "exact_switches": "10/10",
+    "pairs_detail": [
+      {
+        "a": "48219",
+        "got_a": "48219",
+        "b": "-19304",
+        "got_b": "-19304",
+        "ok": true
+      },
+      {
+        "a": "true",
+        "got_a": "true",
+        "b": "false",
+        "got_b": "false",
+        "ok": true
+      },
+      {
+        "a": "0xdeadbeef",
+        "got_a": "0xdeadbeef",
+        "b": "0x1024",
+        "got_b": "0x1024",
+        "ok": true
+      },
+      {
+        "a": "3.14",
+        "got_a": "3.14",
+        "b": "-27.85",
+        "got_b": "-27.85",
+        "ok": true
+      },
+      {
+        "a": "[3, 7, 11]",
+        "got_a": "[3, 7, 11]",
+        "b": "[99, -4, 16]",
+        "got_b": "[99, -4, 16]",
+        "ok": true
+      },
+      {
+        "a": "{\"value\":42,\"even\":true}",
+        "got_a": "{\"value\":42,\"even\":true}",
+        "b": "{\"value\":-77,\"even\":false}",
+        "got_b": "{\"value\":-77,\"even\":false}",
+        "ok": true
+      },
+      {
+        "a": "314159",
+        "got_a": "314159",
+        "b": "-271828",
+        "got_b": "-271828",
+        "ok": true
+      },
+      {
+        "a": "false",
+        "got_a": "false",
+        "b": "true",
+        "got_b": "true",
+        "ok": true
+      },
+      {
+        "a": "0xcafe",
+        "got_a": "0xcafe",
+        "b": "0x55aa",
+        "got_b": "0x55aa",
+        "ok": true
+      },
+      {
+        "a": "0",
+        "got_a": "0",
+        "b": "-40512",
+        "got_b": "-40512",
+        "ok": true
+      }
+    ]
+  },
+  "gate3_bypass": {
+    "prompts": 6,
+    "zero_diff_bypass": "6/6",
+    "details": [
+      {
+        "prompt_head": "Why does freshly cut basil turn dark qui",
+        "gate_triggered": false,
+        "max_first_logit_diff": 0.0,
+        "ok": true
+      },
+      {
+        "prompt_head": "Describe the role of lighthouses in coas",
+        "gate_triggered": false,
+        "max_first_logit_diff": 0.0,
+        "ok": true
+      },
+      {
+        "prompt_head": "Explain the intuition behind popcount in",
+        "gate_triggered": false,
+        "max_first_logit_diff": 0.0,
+        "ok": true
+      },
+      {
+        "prompt_head": "Run git diff --stat and tell me which cr",
+        "gate_triggered": false,
+        "max_first_logit_diff": 0.0,
+        "ok": true
+      },
+      {
+        "prompt_head": "Inspect pyproject.toml and confirm the P",
+        "gate_triggered": false,
+        "max_first_logit_diff": 0.0,
+        "ok": true
+      },
+      {
+        "prompt_head": "Check why cargo test panicked inside the",
+        "gate_triggered": false,
+        "max_first_logit_diff": 0.0,
+        "ok": true
+      }
+    ]
+  },
+  "gate4_multi_trigger": {
+    "tasks": 4,
+    "both_exact": "4/4",
+    "code_tokens_emitted_total": 0,
+    "details": [
+      {
+        "name": "dual_mul_and_gt",
+        "expect": [
+          "76397",
+          "true"
+        ],
+        "got": [
+          "76397",
+          "true"
+        ],
+        "wasm_ms": [
+          0.841,
+          0.531
+        ],
+        "total_ms": 510.008,
+        "ok": true
+      },
+      {
+        "name": "dual_xor_and_json",
+        "expect": [
+          "0x9bf4",
+          "{\"value\":1008,\"even\":true}"
+        ],
+        "got": [
+          "0x9bf4",
+          "{\"value\":1008,\"even\":true}"
+        ],
+        "wasm_ms": [
+          0.801,
+          0.527
+        ],
+        "total_ms": 1053.921,
+        "ok": true
+      },
+      {
+        "name": "dual_neg_and_pair",
+        "expect": [
+          "-272301",
+          "384"
+        ],
+        "got": [
+          "-272301",
+          "384"
+        ],
+        "wasm_ms": [
+          0.898,
+          0.587
+        ],
+        "total_ms": 688.897,
+        "ok": true
+      },
+      {
+        "name": "dual_gt_false_and_mul",
+        "expect": [
+          "false",
+          "37769"
+        ],
+        "got": [
+          "false",
+          "37769"
+        ],
+        "wasm_ms": [
+          0.867,
+          0.636
+        ],
+        "total_ms": 504.897,
+        "ok": true
+      }
+    ]
+  },
+  "total_seconds": 351.85
+}

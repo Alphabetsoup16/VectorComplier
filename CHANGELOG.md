@@ -2,6 +2,15 @@
 
 All notable changes to VectorCompiler (`manifold` + `vectorc` + `vectorcompiler` Python SDK) are documented in this file.
 
+## [6.0.0 - v35 Era 5 Complete] - 2026-12-19
+
+### Era 5 (`v31–v35`): Closing Every Open Limitation
+- **`v31` (HF `rtx-pro-6000`):** Unified KL-anchored `Async-RLOO-TIS` (`--init-ckpt v18_sft --ref-ckpt v17_sft --retain-sft-weight 0.35`, `best_step=80`, `rl_val_pass=0.1067`, `sft_val_nll=0.1728` down from `0.1753`). Local 4-bit `Qwen3-14B-4bit` 6-suite eval (`flagship_qwen3_14b_v31_unified_rloo_results.json`): Greedy `127/256` (`Ext 19/40`, `40/40` spec parity), `FLEx-Bo8 161/256` (`Ext 25/40`), Turn-2 **`163/256` + `Ext 25/40` = `188/296`** (tying all-time peak with `v18`, `+6` vs. `v26` `182/296`, `+2` vs. `v17` 4-bit `186/296`).
+- **`v32` (HF `rtx-pro-6000`):** Matched-precision `bf16` eval of `qwen3_14b_v17_sft` on `eval_bundle_296.json` (`flagship_qwen3_14b_v17_sft_bf16_results.json`, `296/296` valid Wasm): `130/256` G (`+19 Ext`), `160/256` `FLEx-Bo8` (`+23 Ext`), `161/256` T2 (`+23 Ext`, `184/296`) — beating `Llama-3.1-8B v19` (`bf16`: `127/154/154`, `176/296`) by `+3` G, `+6` `FLEx-Bo8`, `+7` T2, and `+8` total `296`-task.
+- **`v33` (Local MLX, `$0.00`):** Added `BackboneVocabResultProjector` (`vc_vocab_result_projector_v1`, `1,321,088` params / `5.04 MB` F32, `3.06x` smaller than `v29`, `rt_diff=0.0`, uploaded to `swolf616/vectorcompiler-v13`), `extract_layer_split_token_prototypes()`, and `stream_multi_trigger_interleaved()`. Streaming-matched training with `2.5x` `STOP_NEWLINE` weighting and `80` 2-span pairs (`ep=7`, `mean_ce=0.0008`, `interleaved_readout_v33_results.json`): **`G1=18/20`** (`base 3/20`, `0.938 ms` Wasmtime, `0` code tok), **`G2=10/10`**, **`G3=6/6`** (`0.0` diff), **`G4=4/4`** dual-Wasmtime continuous dual-KV prose (`0` code tok).
+- **`v34` (Local MLX, `$0.00`):** On-policy KL logit distillation ablation (`mlx/distill_speculative_drafter_v34.py`, `speculative_drafter_v34_results.json`, `40/40` parity): anchored Run 2 (`500` prompts, `has_memory` + inferred `locals`, `grad_accum=8`, `lr=1.2e-5`, `l2_anchor=0.50`) held `Ord 0.8351` and `50.50 ms` vs. `51.29 ms` median latency with `PLB 0.2892` vs. `v17`'s `0.4941`; retained `v17` drafter under strict non-regression gate.
+- **`v35` (Local MLX/Rust, `$0.00`):** Added `sdk/python/vectorcompiler/decomposer.py` (`WavefrontDecomposer`, `LatentRepairHead` `vc_zobs_repair_head_v1`, `mine_macro_motifs()`). `wavefront_decompose_v35_results.json`: **Track A** `6/6` `multi_loop_long` (`48/48` cases, `0` code tok); **Track B** leak-free `z_obs` repair `19/22` (`86.4%`) vs. `4/22` (`18.2%`) blind logprob baseline (`rt_diff=0.0`); **Track C** `12` Stitch motifs (`160/160` lossless), `AlgoBench` `3,838 -> 2,409` (`37.23%` saved, `1.593x`), `long_gt_48 1,209 -> 838` (`30.69%` saved, `1.443x`).
+
 ## [6.0.0 - v30 Complete] - 2026-12-19
 
 ### Roadmap Eras 1–4 Complete (`v17–v30`)

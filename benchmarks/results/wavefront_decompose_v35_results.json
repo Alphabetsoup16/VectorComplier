@@ -1,0 +1,208 @@
+{
+  "schema_version": 1,
+  "suite": "WavefrontDecompose_v35",
+  "track_a_wavefront_decomposition": {
+    "tasks_passed": "6/6",
+    "all_valid_wasm": true,
+    "code_tokens_emitted": 0,
+    "results": [
+      {
+        "id": "algo_long_01_nested_tri_sum",
+        "mono_tokens": 49,
+        "decomposed_max_top_stmts": 12,
+        "wavefront_levels": 2,
+        "total_instrs": 47,
+        "wasm_bytes": 134,
+        "e2e_passed": 8,
+        "e2e_total": 8,
+        "elapsed_ms": 210.95,
+        "ok": true
+      },
+      {
+        "id": "algo_long_02_nested_grid_xor3",
+        "mono_tokens": 53,
+        "decomposed_max_top_stmts": 16,
+        "wavefront_levels": 2,
+        "total_instrs": 50,
+        "wasm_bytes": 140,
+        "e2e_passed": 8,
+        "e2e_total": 8,
+        "elapsed_ms": 7.27,
+        "ok": true
+      },
+      {
+        "id": "algo_long_03_nested_pairs_mod3",
+        "mono_tokens": 52,
+        "decomposed_max_top_stmts": 13,
+        "wavefront_levels": 2,
+        "total_instrs": 47,
+        "wasm_bytes": 134,
+        "e2e_passed": 8,
+        "e2e_total": 8,
+        "elapsed_ms": 7.4,
+        "ok": true
+      },
+      {
+        "id": "algo_long_04_count_primes",
+        "mono_tokens": 55,
+        "decomposed_max_top_stmts": 11,
+        "wavefront_levels": 2,
+        "total_instrs": 56,
+        "wasm_bytes": 156,
+        "e2e_passed": 8,
+        "e2e_total": 8,
+        "elapsed_ms": 1.6,
+        "ok": true
+      },
+      {
+        "id": "algo_long_05_sum_primes",
+        "mono_tokens": 55,
+        "decomposed_max_top_stmts": 11,
+        "wavefront_levels": 2,
+        "total_instrs": 58,
+        "wasm_bytes": 159,
+        "e2e_passed": 8,
+        "e2e_total": 8,
+        "elapsed_ms": 1.43,
+        "ok": true
+      },
+      {
+        "id": "algo_long_06_sum_popcounts",
+        "mono_tokens": 53,
+        "decomposed_max_top_stmts": 7,
+        "wavefront_levels": 2,
+        "total_instrs": 48,
+        "wasm_bytes": 136,
+        "e2e_passed": 8,
+        "e2e_total": 8,
+        "elapsed_ms": 1.19,
+        "ok": true
+      }
+    ]
+  },
+  "track_b_zobs_repair": {
+    "train_pairs": 208,
+    "val_groups": 22,
+    "head_params": 3201,
+    "roundtrip_max_diff": 0.0,
+    "zobs_top1_acc": "19/22",
+    "zobs_top1_rate": 0.8636,
+    "blind_logprob_top1_acc": "4/22",
+    "blind_logprob_top1_rate": 0.1818
+  },
+  "track_c_macro_mining": {
+    "programs_mined": 160,
+    "motifs_discovered": 12,
+    "lossless_roundtrip": "160/160",
+    "all_tokens_before": 3838,
+    "all_tokens_after": 2409,
+    "all_compression_ratio": 1.593,
+    "all_pct_saved": 37.23,
+    "long_gt_48_count": 23,
+    "long_gt_48_before": 1209,
+    "long_gt_48_after": 838,
+    "long_gt_48_compression_ratio": 1.443,
+    "long_gt_48_pct_saved": 30.69,
+    "top_motifs": [
+      {
+        "macro_id": 127,
+        "name": "macro_motif_00",
+        "tokens": [
+          "local_get_3",
+          "i32_const_1",
+          "i32_add",
+          "local_set_3",
+          "i32_const_1",
+          "br_if_1",
+          "end",
+          "end"
+        ],
+        "length": 8,
+        "count": 52,
+        "tokens_saved": 364
+      },
+      {
+        "macro_id": 128,
+        "name": "macro_motif_01",
+        "tokens": [
+          "local_get_2",
+          "i32_const_1",
+          "i32_add",
+          "local_set_2",
+          "i32_const_1",
+          "br_if_1",
+          "end",
+          "end"
+        ],
+        "length": 8,
+        "count": 32,
+        "tokens_saved": 224
+      },
+      {
+        "macro_id": 129,
+        "name": "macro_motif_02",
+        "tokens": [
+          "local_set_2",
+          "i32_const_0",
+          "local_set_3",
+          "loop_void",
+          "local_get_3",
+          "local_get_1",
+          "i32_lt_s",
+          "if_void"
+        ],
+        "length": 8,
+        "count": 28,
+        "tokens_saved": 196
+      },
+      {
+        "macro_id": 130,
+        "name": "macro_motif_03",
+        "tokens": [
+          "local_get_0",
+          "local_get_3",
+          "i32_const_2",
+          "i32_shl",
+          "i32_add"
+        ],
+        "length": 5,
+        "count": 29,
+        "tokens_saved": 116
+      },
+      {
+        "macro_id": 131,
+        "name": "macro_motif_04",
+        "tokens": [
+          "local_set_2",
+          "loop_void",
+          "local_get_2",
+          "local_get_0",
+          "i32_gt_s",
+          "i32_eqz",
+          "if_void"
+        ],
+        "length": 7,
+        "count": 19,
+        "tokens_saved": 114
+      },
+      {
+        "macro_id": 132,
+        "name": "macro_motif_05",
+        "tokens": [
+          "local_get_2",
+          "i32_const_1",
+          "i32_add",
+          "local_set_2",
+          "end",
+          "macro_motif_00",
+          "local_get_2",
+          "return"
+        ],
+        "length": 8,
+        "count": 12,
+        "tokens_saved": 84
+      }
+    ]
+  },
+  "total_seconds": 0.35
+}

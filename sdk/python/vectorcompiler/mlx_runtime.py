@@ -876,6 +876,189 @@ class MlxQwenResidualBackend:
             return self._qlinear_fn(h_norm, "model.embed_tokens", with_bias=False)[0, 0, :]
         return (h_norm @ self._weights["model.embed_tokens.weight"].T)[0, 0, :]
 
+    def extract_layer_split_token_prototypes(self, text: str) -> Any:
+        """Encode arbitrary text through frozen `layers 0..layer_end-1` into `[K, d_model]` prototypes."""
+        return self._run_on_mlx_thread(lambda: self._extract_prototypes_on_thread(text))
+
+    def _extract_prototypes_on_thread(self, text: str) -> Any:
+        self._ensure_loaded_on_thread()
+        mx = self._mx
+        np = self._np
+        layer_end = int(self._layer_end) if self._layer_end is not None else 0
+        ids = self._encode_prompt(text)
+        if not ids:
+            raise ValueError("text encoded to empty token sequence")
+        tok_mx = mx.array([ids], dtype=mx.int32)
+        h_lo = self._embed_rows(tok_mx)
+        for li in range(layer_end):
+            h_lo, _ = self._run_block_with_kv(h_lo, li, {}, 1.0, 0, None)
+        h_f32 = h_lo[0].astype(mx.float32)
+        mx.eval(h_f32)
+        return np.asarray(np.array(h_f32, copy=False), dtype=np.float32)
+
+    def stream_multi_trigger_interleaved(
+        self,
+        segments: Sequence[tuple[str, Any | None]],
+        *,
+        max_new_tokens_per_seg: int = 24,
+        stop_token_ids: Sequence[int] = (198,),
+    ) -> dict[str, Any]:
+        """Stream one unified answer across multiple silent Wasmtime injection points.
+
+        Each element in `segments` is `(prompt_or_bridge_text, injected_tokens_or_None)`.
+        Maintains continuous dual KV caches (lower + upper) across every trigger so later
+        segments attend to all prior prompts and injected execution results with 0 code tokens.
+        """
+        return self._run_on_mlx_thread(
+            lambda: self._stream_multi_trigger_on_thread(
+                segments,
+                max_new_tokens_per_seg=max_new_tokens_per_seg,
+                stop_token_ids=stop_token_ids,
+            )
+        )
+
+    def _stream_multi_trigger_on_thread(
+        self,
+        segments: Sequence[tuple[str, Any | None]],
+        *,
+        max_new_tokens_per_seg: int = 24,
+        stop_token_ids: Sequence[int] = (198,),
+    ) -> dict[str, Any]:
+        if not self._load_upper_tail:
+            raise RuntimeError(
+                "stream_multi_trigger_interleaved requires "
+                "MlxQwenResidualBackend(..., load_upper_tail=True)"
+            )
+        if not segments:
+            raise ValueError("segments must be non-empty")
+        self._ensure_loaded_on_thread()
+        t_start = time.perf_counter()
+        mx = self._mx
+        np = self._np
+
+        layer_end = int(self._layer_end) if self._layer_end is not None else 0
+        stop_set = {int(t) for t in stop_token_ids}
+        stop_set.update((151645, 151643))
+
+        kv_lower: list[tuple[Any, Any]] | None = None
+        kv_upper: list[tuple[Any, Any]] | None = None
+        lo_offset = 0
+        up_offset = 0
+        seg_outputs: list[dict[str, Any]] = []
+        total_injected = 0
+        all_finite = True
+
+        for seg_idx, (seg_text, injected_tokens) in enumerate(segments):
+            ids = self._encode_prompt(seg_text)
+            if ids:
+                tok_mx = mx.array([ids], dtype=mx.int32)
+                h_lo = self._embed_rows(tok_mx)
+                new_kv_lower: list[tuple[Any, Any]] = []
+                for li in range(layer_end):
+                    prev_l = None if kv_lower is None else kv_lower[li]
+                    h_lo, kv_l = self._run_block_with_kv(h_lo, li, {}, 1.0, lo_offset, prev_l)
+                    new_kv_lower.append(kv_l)
+                kv_lower = new_kv_lower
+                lo_offset += len(ids)
+                x_in = h_lo
+            else:
+                x_in = None
+
+            inj_count = 0
+            if injected_tokens is not None:
+                inj_np = np.asarray(injected_tokens, dtype=np.float32)
+                if inj_np.ndim == 1:
+                    inj_np = inj_np[None, :]
+                if inj_np.ndim == 3 and inj_np.shape[0] == 1:
+                    inj_np = inj_np[0]
+                if inj_np.ndim != 2 or inj_np.shape[1] != self._d_model:
+                    raise ValueError(
+                        f"injected_tokens must have shape [K, {self._d_model}], got {inj_np.shape}"
+                    )
+                inj_count = int(inj_np.shape[0])
+                total_injected += inj_count
+                inj_mx = mx.array(inj_np[None, :, :], dtype=self._act_dtype)
+                x_in = inj_mx if x_in is None else mx.concatenate([x_in, inj_mx], axis=1)
+
+            if x_in is None or kv_lower is None:
+                raise ValueError(f"segment {seg_idx} produced no tokens to feed")
+
+            new_kv_upper: list[tuple[Any, Any]] = []
+            x_up = x_in
+            for idx, li in enumerate(range(layer_end, self._n_layers)):
+                prev_u = None if kv_upper is None else kv_upper[idx]
+                x_up, kv_u = self._run_block_with_kv(x_up, li, {}, 1.0, up_offset, prev_u)
+                new_kv_upper.append(kv_u)
+            kv_upper = new_kv_upper
+            up_offset += int(x_in.shape[1])
+
+            logits_0 = self._lm_head_logits(x_up[:, -1:, :]).astype(mx.float32)
+            eval_list: list[Any] = [logits_0]
+            for k_t, v_t in kv_lower:
+                eval_list.extend((k_t, v_t))
+            for k_t, v_t in kv_upper:
+                eval_list.extend((k_t, v_t))
+            mx.eval(eval_list)
+            ls_np = np.asarray(np.array(logits_0, copy=False), dtype=np.float32)
+            if not bool(np.isfinite(ls_np).all()):
+                all_finite = False
+                seg_outputs.append(
+                    {"segment": seg_idx, "text": "", "token_ids": [], "injected": inj_count}
+                )
+                break
+
+            gen: list[int] = []
+            cur_tok = int(np.argmax(ls_np))
+            for step in range(max(0, int(max_new_tokens_per_seg))):
+                if cur_tok < 0 or cur_tok in stop_set:
+                    break
+                gen.append(cur_tok)
+                if step + 1 >= int(max_new_tokens_per_seg):
+                    break
+                step_mx = self._embed_rows(mx.array([[cur_tok]], dtype=mx.int32))
+                new_kvl2: list[tuple[Any, Any]] = []
+                for li in range(layer_end):
+                    step_mx, kv_l = self._run_block_with_kv(
+                        step_mx, li, {}, 1.0, lo_offset, kv_lower[li]
+                    )
+                    new_kvl2.append(kv_l)
+                kv_lower = new_kvl2
+                lo_offset += 1
+
+                new_kvu2: list[tuple[Any, Any]] = []
+                for idx, li in enumerate(range(layer_end, self._n_layers)):
+                    step_mx, kv_u = self._run_block_with_kv(
+                        step_mx, li, {}, 1.0, up_offset, kv_upper[idx]
+                    )
+                    new_kvu2.append(kv_u)
+                kv_upper = new_kvu2
+                up_offset += 1
+
+                logits_s = self._lm_head_logits(step_mx).astype(mx.float32)
+                mx.eval(logits_s)
+                lstep_np = np.asarray(np.array(logits_s, copy=False), dtype=np.float32)
+                if not bool(np.isfinite(lstep_np).all()):
+                    all_finite = False
+                    break
+                cur_tok = int(np.argmax(lstep_np))
+
+            seg_outputs.append(
+                {
+                    "segment": seg_idx,
+                    "text": self.decode_token_ids(gen),
+                    "token_ids": gen,
+                    "injected": inj_count,
+                }
+            )
+
+        return {
+            "segments": seg_outputs,
+            "combined_text": " | ".join(s["text"] for s in seg_outputs),
+            "total_injected": total_injected,
+            "all_finite": all_finite,
+            "total_ms": round((time.perf_counter() - t_start) * 1000.0, 3),
+        }
+
     def _stream_interleaved_readout_on_thread(
         self,
         prompt: str,

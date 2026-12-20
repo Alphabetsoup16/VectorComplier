@@ -760,6 +760,123 @@ class AlignedResultProjector:
         )
 
 
+class BackboneVocabResultProjector:
+    """`v33` identity-initialized low-rank residual adapter over the full backbone vocabulary.
+
+    Unlike `AlignedResultProjector` (fixed 16-symbol numeric alphabet), this adapter operates
+    directly on frozen layer-`S` prototype representations of *any* tokenized Wasmtime payload
+    (integers, floats, booleans, hex strings, arrays, JSON, or trap diagnostics), preserving
+    exact geometry across all tokens in the backbone's vocabulary (`arch="vc_vocab_result_projector_v1"`).
+    """
+
+    def __init__(
+        self,
+        *,
+        d_model: int,
+        rank: int = 128,
+        w_down: np.ndarray,
+        b_down: np.ndarray,
+        w_up: np.ndarray,
+        b_up: np.ndarray,
+        out_scale: np.ndarray,
+        source_model: str = "",
+    ) -> None:
+        self.d_model = int(d_model)
+        self.rank = int(rank)
+        self.source_model = str(source_model)
+        self.w_down = np.ascontiguousarray(w_down, dtype=np.float32)
+        self.b_down = np.ascontiguousarray(b_down, dtype=np.float32)
+        self.w_up = np.ascontiguousarray(w_up, dtype=np.float32)
+        self.b_up = np.ascontiguousarray(b_up, dtype=np.float32)
+        self.out_scale = np.ascontiguousarray(out_scale, dtype=np.float32)
+        if self.w_down.shape != (self.rank, self.d_model):
+            raise ValueError(f"w_down shape mismatch: {self.w_down.shape}")
+        if self.b_down.shape != (self.rank,):
+            raise ValueError(f"b_down shape mismatch: {self.b_down.shape}")
+        if self.w_up.shape != (self.d_model, self.rank):
+            raise ValueError(f"w_up shape mismatch: {self.w_up.shape}")
+        if self.b_up.shape != (self.d_model,):
+            raise ValueError(f"b_up shape mismatch: {self.b_up.shape}")
+        if self.out_scale.shape != (self.d_model,):
+            raise ValueError(f"out_scale shape mismatch: {self.out_scale.shape}")
+
+    @classmethod
+    def identity_init(
+        cls,
+        d_model: int,
+        *,
+        rank: int = 128,
+        seed: int = 33142,
+        source_model: str = "",
+    ) -> BackboneVocabResultProjector:
+        """Create an exact identity-at-init adapter (`w_up=0`, `b_up=0`, `out_scale=1`)."""
+        rng = np.random.default_rng(seed)
+        s_down = 1.0 / math.sqrt(float(d_model))
+        return cls(
+            d_model=d_model,
+            rank=rank,
+            w_down=rng.normal(0.0, s_down, size=(rank, d_model)).astype(np.float32),
+            b_down=np.zeros((rank,), dtype=np.float32),
+            w_up=np.zeros((d_model, rank), dtype=np.float32),
+            b_up=np.zeros((d_model,), dtype=np.float32),
+            out_scale=np.ones((d_model,), dtype=np.float32),
+            source_model=source_model,
+        )
+
+    def param_count(self) -> int:
+        return int(
+            self.w_down.size
+            + self.b_down.size
+            + self.w_up.size
+            + self.b_up.size
+            + self.out_scale.size
+        )
+
+    def project_prototypes(self, h_proto: Any) -> np.ndarray:
+        """Adapt `[K, d_model]` layer-`S` payload prototypes through the residual adapter."""
+        arr = _validate_h_split(h_proto, self.d_model)
+        hidden = _gelu_tanh(arr @ self.w_down.T + self.b_down[None, :])
+        delta = hidden @ self.w_up.T + self.b_up[None, :]
+        return np.asarray((arr + delta) * self.out_scale[None, :], dtype=np.float32)
+
+    def save(self, path: str | Path, *, dtype: str = "float32") -> None:
+        np_dt = np.float16 if dtype == "float16" else np.float32
+        tensors = {
+            "w_down": self.w_down.astype(np_dt),
+            "b_down": self.b_down.astype(np_dt),
+            "w_up": self.w_up.astype(np_dt),
+            "b_up": self.b_up.astype(np_dt),
+            "out_scale": self.out_scale.astype(np_dt),
+        }
+        meta = {
+            "arch": "vc_vocab_result_projector_v1",
+            "d_model": str(self.d_model),
+            "rank": str(self.rank),
+            "param_count": str(self.param_count()),
+            "source_model": self.source_model,
+        }
+        _save_safetensors_np(path, tensors, meta)
+
+    @classmethod
+    def load(cls, path: str | Path) -> BackboneVocabResultProjector:
+        tensors, meta = _load_safetensors_np(path)
+        if meta.get("arch") != "vc_vocab_result_projector_v1":
+            raise ValueError(
+                f"unexpected projector arch {meta.get('arch')!r} "
+                "(expected 'vc_vocab_result_projector_v1')"
+            )
+        return cls(
+            d_model=int(meta["d_model"]),
+            rank=int(meta.get("rank", "128")),
+            w_down=tensors["w_down"],
+            b_down=tensors["b_down"],
+            w_up=tensors["w_up"],
+            b_up=tensors["b_up"],
+            out_scale=tensors["out_scale"],
+            source_model=str(meta.get("source_model", "")),
+        )
+
+
 @dataclass(frozen=True, slots=True)
 class InterleavedRunResult:
     """Telemetry and output from a single mid-forward-pass interleaved execution."""
