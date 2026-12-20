@@ -1,0 +1,161 @@
+{
+  "protocol_version": "research_v1",
+  "milestone": "M2_sealed_600_cohort_1_v2_live_mlx_single_stack",
+  "backbone": "Qwen3-14B-4bit (MLX Apple Silicon, v37 gate + v17 head + v33 projector, v2 syntactic prompt_only inference)",
+  "seed": 11,
+  "total_requests": 600,
+  "compute_requests": 500,
+  "non_compute_controls": 100,
+  "routing_compute_triggered": "500/500",
+  "routing_non_compute_bypass_ok": "100/100",
+  "autonomous_summary": {
+    "answer_accuracy_no_rescue_ci": {
+      "macro_ci95_high": 0.381481,
+      "macro_ci95_low": 0.21713,
+      "macro_mean": 0.299074,
+      "micro_ci95_high": 0.382,
+      "micro_ci95_low": 0.21748,
+      "micro_mean": 0.3,
+      "n_families": 60.0,
+      "n_items": 500.0
+    },
+    "compute_requests": 500,
+    "non_compute_bypass_ok": 100,
+    "non_compute_requests": 100,
+    "predictions_sha256": "d89d39e821b3a74e4ccbd60887162db7e3eccd6c2866f7f793750a5a731235b2",
+    "protocol_version": "research_v1",
+    "reconciled_requests": 600,
+    "run_id": "m2_sealed600_c1_v2_autonomous_full",
+    "seed": 11,
+    "strict_autonomous_ci": {
+      "macro_ci95_high": 0.288426,
+      "macro_ci95_low": 0.137731,
+      "macro_mean": 0.210648,
+      "micro_ci95_high": 0.290323,
+      "micro_ci95_low": 0.139442,
+      "micro_mean": 0.212,
+      "n_families": 60.0,
+      "n_items": 500.0
+    },
+    "targets_sha256": "063f564dd6ce8e023e28ff58d1e6cc5b7d3cdb5ccf0036f0145f627306043370",
+    "terminal_outcomes": {
+      "bypass_ok": 100,
+      "solved": 106,
+      "trap": 29,
+      "wrong_answer": 365
+    },
+    "total_requests": 600,
+    "upstream_rescues": 0
+  },
+  "by_stratum": {
+    "bitwise_logic": {
+      "total": 104,
+      "auto_strict": 18,
+      "auto_ans": 28,
+      "auto_raw_exact": 27,
+      "auto_trap": 2,
+      "base_ans": 20,
+      "v1_auto_strict": 5,
+      "v1_auto_ans": 23
+    },
+    "loops_and_recurrences": {
+      "total": 96,
+      "auto_strict": 1,
+      "auto_ans": 3,
+      "auto_raw_exact": 3,
+      "auto_trap": 7,
+      "base_ans": 48,
+      "v1_auto_strict": 0,
+      "v1_auto_ans": 0
+    },
+    "memory_and_slices": {
+      "total": 80,
+      "auto_strict": 12,
+      "auto_ans": 16,
+      "auto_raw_exact": 15,
+      "auto_trap": 18,
+      "base_ans": 30,
+      "v1_auto_strict": 12,
+      "v1_auto_ans": 16
+    },
+    "non_compute_controls": {
+      "total": 100,
+      "auto_strict": 0,
+      "auto_ans": 0,
+      "auto_raw_exact": 0,
+      "auto_trap": 0,
+      "base_ans": 0,
+      "v1_auto_strict": 0,
+      "v1_auto_ans": 0
+    },
+    "scalar_arith": {
+      "total": 108,
+      "auto_strict": 26,
+      "auto_ans": 34,
+      "auto_raw_exact": 40,
+      "auto_trap": 0,
+      "base_ans": 28,
+      "v1_auto_strict": 3,
+      "v1_auto_ans": 19
+    },
+    "structured_and_composed": {
+      "total": 112,
+      "auto_strict": 49,
+      "auto_ans": 69,
+      "auto_raw_exact": 81,
+      "auto_trap": 2,
+      "base_ans": 18,
+      "v1_auto_strict": 56,
+      "v1_auto_ans": 71
+    }
+  },
+  "latency_ms_compute": {
+    "autonomous_p50": 432.217,
+    "autonomous_p95": 1650.433,
+    "base_p50_from_c1_v1": 637.503,
+    "base_p95_from_c1_v1": 668.017
+  },
+  "base_llm_summary_from_c1_v1": {
+    "answer_accuracy_no_rescue_ci": {
+      "macro_ci95_high": 0.385648,
+      "macro_ci95_low": 0.197222,
+      "macro_mean": 0.291898,
+      "micro_ci95_high": 0.381818,
+      "micro_ci95_low": 0.194831,
+      "micro_mean": 0.288,
+      "n_families": 60.0,
+      "n_items": 500.0
+    },
+    "compute_requests": 500,
+    "non_compute_bypass_ok": 100,
+    "non_compute_requests": 100,
+    "predictions_sha256": "81b1534a37deef61cabd237ccf9f2bdb18aca1f89555aec5fd27e6b006eaafcb",
+    "protocol_version": "research_v1",
+    "reconciled_requests": 600,
+    "run_id": "m2_sealed600_c1_base_llm_only",
+    "seed": 11,
+    "strict_autonomous_ci": {
+      "macro_ci95_high": 0.0,
+      "macro_ci95_low": 0.0,
+      "macro_mean": 0.0,
+      "micro_ci95_high": 0.0,
+      "micro_ci95_low": 0.0,
+      "micro_mean": 0.0,
+      "n_families": 60.0,
+      "n_items": 500.0
+    },
+    "targets_sha256": "063f564dd6ce8e023e28ff58d1e6cc5b7d3cdb5ccf0036f0145f627306043370",
+    "terminal_outcomes": {
+      "bypass_ok": 100,
+      "route_missed": 500
+    },
+    "total_requests": 600,
+    "upstream_rescues": 0
+  },
+  "delta_vs_c1_v1": {
+    "strict_solved_delta": 30,
+    "strict_pp_delta": 6.0,
+    "answer_pp_delta": 4.2,
+    "p95_ms_delta": 44.51
+  }
+}

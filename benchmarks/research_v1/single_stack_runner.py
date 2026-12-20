@@ -33,8 +33,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import mlx.core as mx
-
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -42,20 +40,6 @@ if str(ROOT / "sdk" / "python") not in sys.path:
     sys.path.insert(0, str(ROOT / "sdk" / "python"))
 if str(ROOT / "mlx") not in sys.path:
     sys.path.insert(0, str(ROOT / "mlx"))
-
-from train_native_wasm_head_7b import (  # noqa: E402
-    _decode_native_wasm_masked,
-    _load_native_head_checkpoint,
-)
-from vectorcompiler import (  # noqa: E402
-    BackboneVocabResultProjector,
-    ManifoldClient,
-    MaskOracle,
-    MlxQwenResidualBackend,
-    SinglePassLatentGate,
-    classify_request,
-    format_sig_header_v1,
-)
 
 from benchmarks.research_v1.protocol import (  # noqa: E402
     canonical_json_sha256,
@@ -66,7 +50,7 @@ from benchmarks.research_v1.protocol import (  # noqa: E402
 )
 
 DEFAULT_MODEL_DIR = Path("/tmp/vc-cache/qwen3-14b-4bit")
-DEFAULT_GATE_CKPT = Path("/tmp/vc-cache/v28/qwen3_14b_v28_single_pass_gate.safetensors")
+DEFAULT_GATE_CKPT = Path("/tmp/vc-cache/v37/qwen3_14b_v37_single_pass_gate.safetensors")
 DEFAULT_HEAD_CKPT = Path("/tmp/vc-cache/v17/qwen3_14b_v17_sft.safetensors")
 DEFAULT_PROJ_CKPT = Path("/tmp/vc-cache/v33/qwen3_14b_v33_vocab_result_projector.safetensors")
 
@@ -97,6 +81,88 @@ def _sig_id_for(param_types: list[str], result_type: str) -> int:
     if param_types == ["i32"] * n and result_type == "i32":
         return {1: 1, 2: 2, 3: 3, 4: 4}.get(n, 2)
     return 2
+
+
+_ITERATIVE_HINT_RE = re.compile(
+    r"\b("
+    r"loop|iterate|iterations?|iterative|factorial|fibonacci|gcd|greatest common divisor|lcm|"
+    r"popcount|set bits|1-bits|bit count|collatz|divisor|divisors|prime|triangular|series|"
+    r"double sum|nested|product of|sum of integers|sum 1|from\s+\d+\s+to|power|exponent|"
+    r"sqrt|square root|digits|steps|reach 1|recurrence"
+    r")\b|\.\.\.|<=.*\bi\b|\bi\s*<=|\bfor\s+\w+\s+in\b|\^[23]\b|\*\*\s*\d",
+    re.IGNORECASE,
+)
+
+_SMALL_COEFF_TOKS = frozenset(("2", "3", "4", "5"))
+_ANCHOR_LITERAL_TOKS = frozenset(("-1", "0", "1", "2", "3", "4", "8", "16", "31", "32", "255"))
+_BITWISE_PREFIX_RE = re.compile(r"(?:&|<<|>>|%|\bmod\b)\s*$", re.IGNORECASE)
+_ANCHOR_PREFIX_RE = re.compile(
+    r"(?:f\(|fib\(|a\(|==|!=|<=|>=|=|<|>|\breturn|\belse|\breach|\bmod|"
+    r"\bdivisible by|\bmultiple of|\bbase|\bstep)\s*$",
+    re.IGNORECASE,
+)
+_TYPE_DIM_SUFFIX_RE = re.compile(r"^(?:-bit|x2|x3|-way|-input|-element|st|nd|rd|th)\b", re.I)
+
+
+def _is_syntactic_literal_constant(prompt: str, tok: str, start: int, end: int) -> bool:
+    """Return True if integer token at `[start:end]` is a syntactic literal constant."""
+    before_2 = prompt[max(0, start - 2) : start]
+    before_4 = prompt[max(0, start - 4) : start]
+    before_16 = prompt[max(0, start - 16) : start].lower()
+    after_12 = prompt[end : end + 12]
+
+    # Exponent / power notation (`^2`, `^3`, `**2`)
+    if before_2.endswith("^") or before_2.endswith("**"):
+        return True
+    # Small multiplier coefficients (`4 * a + b`, `3 * x + 1`)
+    if tok in _SMALL_COEFF_TOKS and re.match(r"\s*\*", after_12):
+        return True
+    # Bitwise / shift / modulo literal constants (`& 255`, `<< 8`, `>> 1`, `% 2`, `mod 10`)
+    if _BITWISE_PREFIX_RE.search(before_4) or re.search(r"\bmod\s+$", before_16):
+        return True
+    # Type / dimensional modifiers (`32-bit`, `2x2`, `3-way`, `1st`)
+    if _TYPE_DIM_SUFFIX_RE.match(after_12):
+        return True
+    # Subtraction-by-1 idiom `(a - 1)`
+    if tok == "1" and before_4.rstrip().endswith("-") and after_12.lstrip().startswith(")"):
+        return True
+    # Ellipsis / series prefix (`1 + 2 + ...`, `from 1 to`, `from 0 to`)
+    if re.match(r"\s*\+\s*2\s*\+", after_12) and tok == "1":
+        return True
+    if tok == "2" and re.match(r"\s*\+\s*\.\.\.", after_12):
+        return True
+    if tok in ("0", "1") and before_16.endswith("from ") and re.match(r"\s+to\b", after_12, re.I):
+        return True
+    # Base-case / recurrence / comparison anchor clauses
+    return tok in _ANCHOR_LITERAL_TOKS and bool(_ANCHOR_PREFIX_RE.search(before_16))
+
+
+def _substitute_args(
+    prompt: str, token_matches: list[re.Match[str]], *, skip_literals: bool
+) -> tuple[str, list[int]]:
+    arg_vals: list[int] = []
+    var_names = ["a", "b", "c", "d"]
+    val_to_var: dict[str, str] = {}
+    rebuilt_parts: list[str] = []
+    cursor = 0
+    for m in token_matches:
+        tok = m.group(1)
+        start, end = m.span(1)
+        if skip_literals and _is_syntactic_literal_constant(prompt, tok, start, end):
+            continue
+        if tok in val_to_var:
+            vname = val_to_var[tok]
+        elif len(arg_vals) < len(var_names):
+            vname = var_names[len(arg_vals)]
+            val_to_var[tok] = vname
+            arg_vals.append(int(tok))
+        else:
+            continue
+        rebuilt_parts.append(prompt[cursor:start])
+        rebuilt_parts.append(vname)
+        cursor = end
+    rebuilt_parts.append(prompt[cursor:])
+    return "".join(rebuilt_parts), arg_vals
 
 
 def infer_interface_from_prompt(prompt: str) -> InferredInterface:
@@ -132,40 +198,13 @@ def infer_interface_from_prompt(prompt: str) -> InferredInterface:
             output_format=out_fmt,
         )
 
-    # 2. Extract numeric operands (skip type names like i32/i64 and small constant multipliers like "2 *")
-    # Find all standalone integer tokens (excluding digits inside `i32`, `i64`, `f32`, `u8`, etc.)
+    # 2. Extract numeric operands while preserving syntactic literal constants
     token_matches = list(re.finditer(r"(?<![A-Za-z0-9_])(-?\d+)(?![A-Za-z0-9_])", prompt))
-    # Preserve small literal coefficients like `2 * X`, `3 * X`, `1 if ... else 0`
-    arg_vals: list[int] = []
-    var_names = ["a", "b", "c", "d"]
-    val_to_var: dict[str, str] = {}
-    rebuilt_parts: list[str] = []
-    cursor = 0
-    for m in token_matches:
-        tok = m.group(1)
-        start, end = m.span(1)
-        after = prompt[end : end + 5]
-        before = prompt[max(0, start - 10) : start].lower()
-        is_literal_coeff = (
-            (tok in ("2", "3") and re.match(r"\s*\*", after))
-            or (tok == "1" and "return " in before)
-            or (tok == "0" and "else " in before)
-        )
-        if is_literal_coeff:
-            continue
-        if tok in val_to_var:
-            vname = val_to_var[tok]
-        elif len(arg_vals) < len(var_names):
-            vname = var_names[len(arg_vals)]
-            val_to_var[tok] = vname
-            arg_vals.append(int(tok))
-        else:
-            continue
-        rebuilt_parts.append(prompt[cursor:start])
-        rebuilt_parts.append(vname)
-        cursor = end
-    rebuilt_parts.append(prompt[cursor:])
-    symbolic = "".join(rebuilt_parts)
+    symbolic, arg_vals = _substitute_args(prompt, token_matches, skip_literals=True)
+    # Fallback: if literal filtering left zero args, take first 1..4 integer tokens unfiltered
+    if not arg_vals and token_matches:
+        symbolic, arg_vals = _substitute_args(prompt, token_matches, skip_literals=False)
+
     # Strip formatting suffix so the Wasm head focuses on the underlying i32 function
     symbolic = re.sub(r"\s*Answer true or false\.?", "", symbolic, flags=re.IGNORECASE)
     symbolic = re.sub(r"\s*in hex\.?", "", symbolic, flags=re.IGNORECASE)
@@ -178,11 +217,12 @@ def infer_interface_from_prompt(prompt: str) -> InferredInterface:
     if not arg_vals:
         arg_vals = [0, 0]
     param_types = ["i32"] * len(arg_vals)
+    locs = ["i32", "i32", "i32"] if _ITERATIVE_HINT_RE.search(prompt) else []
     return InferredInterface(
         spec_prompt=symbolic.strip(),
         param_types=param_types,
         result_type="i32",
-        locs=[],
+        locs=locs,
         has_memory=False,
         sig_id=_sig_id_for(param_types, "i32"),
         typed_args=[{"type": "i32", "value": _i32(v)} for v in arg_vals],
@@ -205,7 +245,9 @@ def format_live_wasm_result(val: int, output_format: str) -> str:
 class _BackendExtractorShim:
     """Zero-copy adapter exposing `MlxQwenResidualBackend`'s loaded Qwen3 weights to `QwenNativeWasmHeadMLX`."""
 
-    def __init__(self, backend: MlxQwenResidualBackend, model_dir: Path) -> None:
+    def __init__(self, backend: Any, model_dir: Path) -> None:
+        import mlx.core as mx
+
         backend._ensure_loaded()
         cfg = json.loads((model_dir / "config.json").read_text(encoding="utf-8"))
         self._b = backend
@@ -220,7 +262,7 @@ class _BackendExtractorShim:
         self.scale = float(self.head_dim**-0.5)
         self.act_dtype = mx.float16
 
-    def _qlinear(self, x: mx.array, prefix: str, *, with_bias: bool = True) -> mx.array:
+    def _qlinear(self, x: Any, prefix: str, *, with_bias: bool = True) -> Any:
         return self._b._qlinear_fn(x, prefix, with_bias=with_bias)
 
 
@@ -248,6 +290,20 @@ def _run_single_stack(
     ):
         if not p.is_file():
             raise FileNotFoundError(f"Missing required {label} asset: {p}")
+
+    from train_native_wasm_head_7b import (
+        _decode_native_wasm_masked,
+        _load_native_head_checkpoint,
+    )
+    from vectorcompiler import (
+        BackboneVocabResultProjector,
+        ManifoldClient,
+        MaskOracle,
+        MlxQwenResidualBackend,
+        SinglePassLatentGate,
+        classify_request,
+        format_sig_header_v1,
+    )
 
     ckpts_sha = {
         "gate_sha256": sha256_file(gate_ckpt),

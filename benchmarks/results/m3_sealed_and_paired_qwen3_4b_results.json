@@ -1,0 +1,489 @@
+{
+  "protocol_version": "research_v1",
+  "milestone": "M3_paired_cis_left_padded_and_sealed_cohorts",
+  "backbone": "Qwen/Qwen3-4B",
+  "precision": "bf16",
+  "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+  "padding_side": "left",
+  "warmup_requests_excluded": 5,
+  "randomized_arm_order": [
+    "lora_wasm_text_constrained",
+    "native_wasm_head_rloo",
+    "native_wasm_head_sft",
+    "raw_python",
+    "lora_python",
+    "lora_wasm_text_unconstrained"
+  ],
+  "seed": 11,
+  "lora_train_steps": 450,
+  "executable_bench_136_paired_1shot_greedy": {
+    "lora_wasm_text_constrained": {
+      "arm": "lora_wasm_text_constrained",
+      "solved": 34,
+      "valid": 98,
+      "total": 136,
+      "accuracy_ci95": {
+        "micro_mean": 0.25,
+        "micro_ci95_low": 0.11864,
+        "micro_ci95_high": 0.38,
+        "macro_mean": 0.19934,
+        "macro_ci95_low": 0.10395,
+        "macro_ci95_high": 0.30526,
+        "n_items": 136,
+        "n_families": 19
+      },
+      "p50_ms": 1079.251,
+      "p95_ms": 7908.599,
+      "p99_ms": 9051.27,
+      "mean_text_tokens": 91.3,
+      "mean_ir_tokens": 19.65
+    },
+    "native_wasm_head_rloo": {
+      "arm": "native_wasm_head_rloo",
+      "solved": 83,
+      "valid": 136,
+      "total": 136,
+      "accuracy_ci95": {
+        "micro_mean": 0.61029,
+        "micro_ci95_low": 0.40678,
+        "micro_ci95_high": 0.78014,
+        "macro_mean": 0.58224,
+        "macro_ci95_low": 0.40066,
+        "macro_ci95_high": 0.73816,
+        "n_items": 136,
+        "n_families": 19
+      },
+      "p50_ms": 79.127,
+      "p95_ms": 1201.174,
+      "p99_ms": 1336.06,
+      "mean_text_tokens": 0.0,
+      "mean_ir_tokens": 18.37
+    },
+    "native_wasm_head_sft": {
+      "arm": "native_wasm_head_sft",
+      "solved": 82,
+      "valid": 136,
+      "total": 136,
+      "accuracy_ci95": {
+        "micro_mean": 0.60294,
+        "micro_ci95_low": 0.4,
+        "micro_ci95_high": 0.77519,
+        "macro_mean": 0.57895,
+        "macro_ci95_low": 0.39737,
+        "macro_ci95_high": 0.73553,
+        "n_items": 136,
+        "n_families": 19
+      },
+      "p50_ms": 79.924,
+      "p95_ms": 1276.75,
+      "p99_ms": 1344.694,
+      "mean_text_tokens": 0.0,
+      "mean_ir_tokens": 20.41
+    },
+    "raw_python": {
+      "arm": "raw_python",
+      "solved": 72,
+      "valid": 134,
+      "total": 136,
+      "accuracy_ci95": {
+        "micro_mean": 0.52941,
+        "micro_ci95_low": 0.29126,
+        "micro_ci95_high": 0.74483,
+        "macro_mean": 0.39868,
+        "macro_ci95_low": 0.20395,
+        "macro_ci95_high": 0.60263,
+        "n_items": 136,
+        "n_families": 19
+      },
+      "p50_ms": 698.789,
+      "p95_ms": 1611.036,
+      "p99_ms": 2629.659,
+      "mean_text_tokens": 27.99,
+      "mean_ir_tokens": 0.0
+    },
+    "lora_python": {
+      "arm": "lora_python",
+      "solved": 57,
+      "valid": 133,
+      "total": 136,
+      "accuracy_ci95": {
+        "micro_mean": 0.41912,
+        "micro_ci95_low": 0.17647,
+        "micro_ci95_high": 0.64,
+        "macro_mean": 0.3,
+        "macro_ci95_low": 0.125,
+        "macro_ci95_high": 0.49079,
+        "n_items": 136,
+        "n_families": 19
+      },
+      "p50_ms": 819.722,
+      "p95_ms": 2996.317,
+      "p99_ms": 3533.588,
+      "mean_text_tokens": 34.9,
+      "mean_ir_tokens": 0.0
+    },
+    "lora_wasm_text_unconstrained": {
+      "arm": "lora_wasm_text_unconstrained",
+      "solved": 29,
+      "valid": 51,
+      "total": 136,
+      "accuracy_ci95": {
+        "micro_mean": 0.21324,
+        "micro_ci95_low": 0.08696,
+        "micro_ci95_high": 0.34351,
+        "macro_mean": 0.15,
+        "macro_ci95_low": 0.06579,
+        "macro_ci95_high": 0.24605,
+        "n_items": 136,
+        "n_families": 19
+      },
+      "p50_ms": 821.762,
+      "p95_ms": 2035.5,
+      "p99_ms": 2044.681,
+      "mean_text_tokens": 34.51,
+      "mean_ir_tokens": 7.59
+    }
+  },
+  "paired_vs_native_rloo_136": {
+    "lora_wasm_text_constrained": {
+      "acc_delta_native_minus_baseline_pp": {
+        "delta_pp": 36.029,
+        "ci95_low_pp": 24.113,
+        "ci95_high_pp": 49.573
+      },
+      "latency_ratio_baseline_over_native": {
+        "ratio": 13.6754,
+        "ci95_low": 10.1686,
+        "ci95_high": 20.2016
+      },
+      "mcnemar": {
+        "a_only_wins": 50,
+        "b_only_wins": 1,
+        "exact_p": 0.0
+      },
+      "p95_no_regression": true,
+      "passes_m3_claim_threshold": true
+    },
+    "native_wasm_head_sft": {
+      "acc_delta_native_minus_baseline_pp": {
+        "delta_pp": 0.735,
+        "ci95_low_pp": 0.0,
+        "ci95_high_pp": 2.098
+      },
+      "latency_ratio_baseline_over_native": {
+        "ratio": 1.0082,
+        "ci95_low": 0.9903,
+        "ci95_high": 1.0225
+      },
+      "mcnemar": {
+        "a_only_wins": 1,
+        "b_only_wins": 0,
+        "exact_p": 1.0
+      },
+      "p95_no_regression": true,
+      "passes_m3_claim_threshold": false
+    },
+    "raw_python": {
+      "acc_delta_native_minus_baseline_pp": {
+        "delta_pp": 8.088,
+        "ci95_low_pp": -17.6,
+        "ci95_high_pp": 32.353
+      },
+      "latency_ratio_baseline_over_native": {
+        "ratio": 8.8293,
+        "ci95_low": 7.9281,
+        "ci95_high": 9.5609
+      },
+      "mcnemar": {
+        "a_only_wins": 33,
+        "b_only_wins": 22,
+        "exact_p": 0.177001
+      },
+      "p95_no_regression": true,
+      "passes_m3_claim_threshold": false
+    },
+    "lora_python": {
+      "acc_delta_native_minus_baseline_pp": {
+        "delta_pp": 19.118,
+        "ci95_low_pp": 0.671,
+        "ci95_high_pp": 38.971
+      },
+      "latency_ratio_baseline_over_native": {
+        "ratio": 10.3424,
+        "ci95_low": 9.4772,
+        "ci95_high": 11.1572
+      },
+      "mcnemar": {
+        "a_only_wins": 36,
+        "b_only_wins": 10,
+        "exact_p": 0.000156
+      },
+      "p95_no_regression": true,
+      "passes_m3_claim_threshold": true
+    },
+    "lora_wasm_text_unconstrained": {
+      "acc_delta_native_minus_baseline_pp": {
+        "delta_pp": 39.706,
+        "ci95_low_pp": 27.273,
+        "ci95_high_pp": 53.684
+      },
+      "latency_ratio_baseline_over_native": {
+        "ratio": 10.3685,
+        "ci95_low": 8.8867,
+        "ci95_high": 13.2028
+      },
+      "mcnemar": {
+        "a_only_wins": 54,
+        "b_only_wins": 0,
+        "exact_p": 0.0
+      },
+      "p95_no_regression": true,
+      "passes_m3_claim_threshold": true
+    }
+  },
+  "cuda_concurrency_sweep_left_padded": {
+    "concurrency_1": {
+      "padding_side": "left",
+      "native_req_per_sec": 15.436,
+      "text_gen_req_per_sec": 0.541,
+      "throughput_ratio_native_over_text": 28.537,
+      "native_total_s": 2.073,
+      "text_total_s": 59.158
+    },
+    "concurrency_4": {
+      "padding_side": "left",
+      "native_req_per_sec": 21.268,
+      "text_gen_req_per_sec": 1.905,
+      "throughput_ratio_native_over_text": 11.162,
+      "native_total_s": 1.505,
+      "text_total_s": 16.794
+    },
+    "concurrency_16": {
+      "padding_side": "left",
+      "native_req_per_sec": 23.943,
+      "text_gen_req_per_sec": 7.663,
+      "throughput_ratio_native_over_text": 3.125,
+      "native_total_s": 1.336,
+      "text_total_s": 4.176
+    }
+  },
+  "sealed_cohorts_m2_prompt_only": {
+    "sealed_cohort_1": {
+      "total_compute_tasks": 500,
+      "native_rloo_full_500": {
+        "strict_solved": 86,
+        "answer_exact": 118,
+        "strict_ci95": {
+          "micro_mean": 0.172,
+          "micro_ci95_low": 0.09109,
+          "micro_ci95_high": 0.26653,
+          "macro_mean": 0.17269,
+          "macro_ci95_low": 0.0912,
+          "macro_ci95_high": 0.26667,
+          "n_items": 500,
+          "n_families": 60
+        },
+        "answer_ci95": {
+          "micro_mean": 0.236,
+          "micro_ci95_low": 0.1483,
+          "micro_ci95_high": 0.32934,
+          "macro_mean": 0.23588,
+          "macro_ci95_low": 0.14861,
+          "macro_ci95_high": 0.32894,
+          "n_items": 500,
+          "n_families": 60
+        },
+        "p50_ms": 121.989,
+        "p95_ms": 1272.21,
+        "by_stratum": {
+          "scalar_arith": {
+            "native_strict": 14,
+            "native_ans": 24,
+            "det": 38,
+            "total": 108
+          },
+          "bitwise_logic": {
+            "native_strict": 16,
+            "native_ans": 27,
+            "det": 0,
+            "total": 104
+          },
+          "loops_and_recurrences": {
+            "native_strict": 0,
+            "native_ans": 3,
+            "det": 0,
+            "total": 96
+          },
+          "memory_and_slices": {
+            "native_strict": 0,
+            "native_ans": 0,
+            "det": 0,
+            "total": 80
+          },
+          "structured_and_composed": {
+            "native_strict": 56,
+            "native_ans": 64,
+            "det": 38,
+            "total": 112
+          }
+        }
+      },
+      "deterministic_calc_full_500": {
+        "supported_tasks": 107,
+        "solved_full": 76,
+        "native_ans_on_det_supported": 35
+      },
+      "paired_60_slice_1_per_family": {
+        "n_tasks": 60,
+        "native_rloo_strict_solved": 11,
+        "native_rloo_ans_solved": 15,
+        "native_rloo_p50_ms": 119.345,
+        "raw_python_solved": 46,
+        "raw_python_p50_ms": 729.579,
+        "lora_wasm_constrained_solved": 6,
+        "lora_wasm_constrained_p50_ms": 1447.213,
+        "schema_tool_caller_solved": 43,
+        "schema_tool_caller_p50_ms": 672.731,
+        "native_strict_vs_cwasm_delta_pp": {
+          "delta_pp": 8.333,
+          "ci95_low_pp": 0.0,
+          "ci95_high_pp": 16.667
+        },
+        "native_vs_cwasm_latency_ratio": {
+          "ratio": 12.4351,
+          "ci95_low": 8.4392,
+          "ci95_high": 24.2031
+        },
+        "native_ans_vs_tool_delta_pp": {
+          "delta_pp": -46.667,
+          "ci95_low_pp": -63.333,
+          "ci95_high_pp": -28.333
+        },
+        "native_vs_tool_latency_ratio": {
+          "ratio": 5.63,
+          "ci95_low": 3.4353,
+          "ci95_high": 6.8307
+        },
+        "native_ans_vs_raw_py_delta_pp": {
+          "delta_pp": -51.667,
+          "ci95_low_pp": -68.333,
+          "ci95_high_pp": -33.333
+        },
+        "native_vs_raw_py_latency_ratio": {
+          "ratio": 6.1207,
+          "ci95_low": 3.7985,
+          "ci95_high": 7.9537
+        }
+      }
+    },
+    "sealed_cohort_2": {
+      "total_compute_tasks": 500,
+      "native_rloo_full_500": {
+        "strict_solved": 89,
+        "answer_exact": 123,
+        "strict_ci95": {
+          "micro_mean": 0.178,
+          "micro_ci95_low": 0.09879,
+          "micro_ci95_high": 0.27545,
+          "macro_mean": 0.17847,
+          "macro_ci95_low": 0.09722,
+          "macro_ci95_high": 0.27477,
+          "n_items": 500,
+          "n_families": 60
+        },
+        "answer_ci95": {
+          "micro_mean": 0.246,
+          "micro_ci95_low": 0.15538,
+          "micro_ci95_high": 0.33992,
+          "macro_mean": 0.24653,
+          "macro_ci95_low": 0.15556,
+          "macro_ci95_high": 0.3412,
+          "n_items": 500,
+          "n_families": 60
+        },
+        "p50_ms": 122.056,
+        "p95_ms": 1268.777,
+        "by_stratum": {
+          "scalar_arith": {
+            "native_strict": 13,
+            "native_ans": 21,
+            "det": 41,
+            "total": 108
+          },
+          "bitwise_logic": {
+            "native_strict": 18,
+            "native_ans": 30,
+            "det": 0,
+            "total": 104
+          },
+          "loops_and_recurrences": {
+            "native_strict": 1,
+            "native_ans": 2,
+            "det": 0,
+            "total": 96
+          },
+          "memory_and_slices": {
+            "native_strict": 0,
+            "native_ans": 1,
+            "det": 0,
+            "total": 80
+          },
+          "structured_and_composed": {
+            "native_strict": 57,
+            "native_ans": 69,
+            "det": 40,
+            "total": 112
+          }
+        }
+      },
+      "deterministic_calc_full_500": {
+        "supported_tasks": 111,
+        "solved_full": 81,
+        "native_ans_on_det_supported": 36
+      },
+      "paired_60_slice_1_per_family": {
+        "n_tasks": 60,
+        "native_rloo_strict_solved": 11,
+        "native_rloo_ans_solved": 12,
+        "native_rloo_p50_ms": 153.052,
+        "raw_python_solved": 53,
+        "raw_python_p50_ms": 675.434,
+        "lora_wasm_constrained_solved": 10,
+        "lora_wasm_constrained_p50_ms": 1838.857,
+        "schema_tool_caller_solved": 44,
+        "schema_tool_caller_p50_ms": 673.413,
+        "native_strict_vs_cwasm_delta_pp": {
+          "delta_pp": 1.667,
+          "ci95_low_pp": -8.333,
+          "ci95_high_pp": 11.667
+        },
+        "native_vs_cwasm_latency_ratio": {
+          "ratio": 12.3778,
+          "ci95_low": 9.092,
+          "ci95_high": 26.1636
+        },
+        "native_ans_vs_tool_delta_pp": {
+          "delta_pp": -53.333,
+          "ci95_low_pp": -68.333,
+          "ci95_high_pp": -38.333
+        },
+        "native_vs_tool_latency_ratio": {
+          "ratio": 4.4235,
+          "ci95_low": 3.5061,
+          "ci95_high": 6.2778
+        },
+        "native_ans_vs_raw_py_delta_pp": {
+          "delta_pp": -68.333,
+          "ci95_low_pp": -81.667,
+          "ci95_high_pp": -51.667
+        },
+        "native_vs_raw_py_latency_ratio": {
+          "ratio": 4.4848,
+          "ci95_low": 3.2576,
+          "ci95_high": 6.3423
+        }
+      }
+    }
+  },
+  "wall_seconds": 2056.09
+}

@@ -1,0 +1,154 @@
+{
+  "protocol_version": "research_v1",
+  "milestone": "M2_sealed_600_cohort_2_replication_live_mlx_single_stack",
+  "backbone": "Qwen3-14B-4bit (MLX Apple Silicon, v37 gate + v17 head + v33 projector, v2 syntactic prompt_only inference)",
+  "seed": 11,
+  "total_requests": 600,
+  "compute_requests": 500,
+  "non_compute_controls": 100,
+  "routing_compute_triggered": "500/500",
+  "routing_non_compute_bypass_ok": "100/100",
+  "autonomous_summary": {
+    "answer_accuracy_no_rescue_ci": {
+      "macro_ci95_high": 0.388657,
+      "macro_ci95_low": 0.224769,
+      "macro_mean": 0.306019,
+      "micro_ci95_high": 0.388446,
+      "micro_ci95_low": 0.2251,
+      "micro_mean": 0.306,
+      "n_families": 60.0,
+      "n_items": 500.0
+    },
+    "compute_requests": 500,
+    "non_compute_bypass_ok": 100,
+    "non_compute_requests": 100,
+    "predictions_sha256": "162013b46990edcf3639b9c5c5107df6b81dacc9a285f00e43076eaa14ae817c",
+    "protocol_version": "research_v1",
+    "reconciled_requests": 600,
+    "run_id": "m2_sealed600_c2_autonomous_full",
+    "seed": 11,
+    "strict_autonomous_ci": {
+      "macro_ci95_high": 0.287963,
+      "macro_ci95_low": 0.13912,
+      "macro_mean": 0.211343,
+      "micro_ci95_high": 0.288577,
+      "micro_ci95_low": 0.14,
+      "micro_mean": 0.212,
+      "n_families": 60.0,
+      "n_items": 500.0
+    },
+    "targets_sha256": "6a40d5f7ec25e519942394fed1987a9f63d5ec6b710d4027da7e9bcbd179b571",
+    "terminal_outcomes": {
+      "bypass_ok": 100,
+      "solved": 106,
+      "trap": 24,
+      "wrong_answer": 370
+    },
+    "total_requests": 600,
+    "upstream_rescues": 0
+  },
+  "by_stratum": {
+    "bitwise_logic": {
+      "total": 104,
+      "auto_strict": 19,
+      "auto_ans": 31,
+      "auto_raw_exact": 31,
+      "auto_trap": 2,
+      "base_ans": 24
+    },
+    "loops_and_recurrences": {
+      "total": 96,
+      "auto_strict": 0,
+      "auto_ans": 1,
+      "auto_raw_exact": 1,
+      "auto_trap": 8,
+      "base_ans": 50
+    },
+    "memory_and_slices": {
+      "total": 80,
+      "auto_strict": 12,
+      "auto_ans": 13,
+      "auto_raw_exact": 13,
+      "auto_trap": 14,
+      "base_ans": 28
+    },
+    "non_compute_controls": {
+      "total": 100,
+      "auto_strict": 0,
+      "auto_ans": 0,
+      "auto_raw_exact": 0,
+      "auto_trap": 0,
+      "base_ans": 0
+    },
+    "scalar_arith": {
+      "total": 108,
+      "auto_strict": 22,
+      "auto_ans": 30,
+      "auto_raw_exact": 38,
+      "auto_trap": 0,
+      "base_ans": 27
+    },
+    "structured_and_composed": {
+      "total": 112,
+      "auto_strict": 53,
+      "auto_ans": 78,
+      "auto_raw_exact": 87,
+      "auto_trap": 0,
+      "base_ans": 17
+    }
+  },
+  "bypass_exact_text_parity_vs_base": "100/100",
+  "base_llm_summary": {
+    "answer_accuracy_no_rescue_ci": {
+      "macro_ci95_high": 0.391667,
+      "macro_ci95_low": 0.196991,
+      "macro_mean": 0.296065,
+      "micro_ci95_high": 0.38833,
+      "micro_ci95_low": 0.194,
+      "micro_mean": 0.292,
+      "n_families": 60.0,
+      "n_items": 500.0
+    },
+    "compute_requests": 500,
+    "non_compute_bypass_ok": 100,
+    "non_compute_requests": 100,
+    "predictions_sha256": "b9f8c961538b5dee6488faa51d9637c2e14479ae505efa587039288894a5cc57",
+    "protocol_version": "research_v1",
+    "reconciled_requests": 600,
+    "run_id": "m2_sealed600_c2_base_base_llm_only",
+    "seed": 11,
+    "strict_autonomous_ci": {
+      "macro_ci95_high": 0.0,
+      "macro_ci95_low": 0.0,
+      "macro_mean": 0.0,
+      "micro_ci95_high": 0.0,
+      "micro_ci95_low": 0.0,
+      "micro_mean": 0.0,
+      "n_families": 60.0,
+      "n_items": 500.0
+    },
+    "targets_sha256": "6a40d5f7ec25e519942394fed1987a9f63d5ec6b710d4027da7e9bcbd179b571",
+    "terminal_outcomes": {
+      "bypass_ok": 100,
+      "route_missed": 500
+    },
+    "total_requests": 600,
+    "upstream_rescues": 0
+  },
+  "latency_ms_compute": {
+    "autonomous_p50": 430.196,
+    "autonomous_p95": 1635.485,
+    "base_p50": 660.864,
+    "base_p95": 709.098,
+    "paired_ratio_base_over_autonomous": {
+      "ratio": 1.536,
+      "ci95_low": 1.4948,
+      "ci95_high": 1.5661
+    }
+  },
+  "paired_answer_accuracy_vs_base": {
+    "autonomous_only_wins": 119,
+    "base_only_wins": 112,
+    "mcnemar_exact_p": 0.693101
+  }
+}

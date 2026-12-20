@@ -1,0 +1,67 @@
+{
+  "protocol_version": "research_v1",
+  "milestone": "M4_part_c_flex_real_failure_zobs_reranker",
+  "backbone": "Qwen/Qwen3-4B",
+  "checkpoint": "qwen3_4b_exec_sft.safetensors",
+  "flex_alpha": 2.2,
+  "step_beta": 0.25,
+  "public_cases_only_during_generation": true,
+  "total_tasks": 120,
+  "train_tasks": 72,
+  "test_tasks": 48,
+  "pool_diversity": {
+    "mean_unique_programs_per_8": 7.483,
+    "mixed_pool_tasks_total": 53,
+    "oracle_pass8_total": 53
+  },
+  "learned_weights_order": [
+    "mean_logp",
+    "neg_len",
+    "valid",
+    "pub_pass_rate",
+    "pub_trapped"
+  ],
+  "learned_weights": [
+    1.7483,
+    0.8181,
+    -0.9413,
+    2.2743,
+    0.0
+  ],
+  "all_test_tasks": {
+    "greedy_attempt_0": 15,
+    "no_feedback_logprob": 16,
+    "shuffled_zobs_control": 10,
+    "live_zobs_repair": 19,
+    "oracle_upper_bound": 19,
+    "total": 48
+  },
+  "mixed_pool_test_tasks": {
+    "greedy_attempt_0": 15,
+    "no_feedback_logprob": 16,
+    "shuffled_zobs_control": 10,
+    "live_zobs_repair": 19,
+    "total": 19
+  },
+  "mcnemar_live_vs_no_feedback": {
+    "a_only_wins": 3,
+    "b_only_wins": 0,
+    "exact_p": 0.25
+  },
+  "mcnemar_live_vs_shuffled": {
+    "a_only_wins": 9,
+    "b_only_wins": 0,
+    "exact_p": 0.003906
+  },
+  "prior_temp045_control_reference": {
+    "mixed_pool_test_tasks_total": 2,
+    "all_test_tasks": {
+      "no_feedback_logprob": 16,
+      "shuffled_zobs_control": 16,
+      "live_zobs_repair": 16,
+      "oracle_upper_bound": 16,
+      "total": 48
+    }
+  },
+  "wall_seconds": 612.68
+}

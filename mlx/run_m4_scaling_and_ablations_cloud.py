@@ -912,6 +912,17 @@ def main() -> None:
     parser.add_argument("--data-dir", type=Path, default=Path("/data"))
     parser.add_argument("--models-dir", type=Path, default=Path("/models"))
     parser.add_argument("--epochs", type=int, default=3)
+    parser.add_argument("--layer-split", type=int, default=28)
+    parser.add_argument(
+        "--fractions",
+        default="10pct,30pct,100pct",
+        help="Comma-separated nested scaling fractions to execute (e.g. 10pct,30pct or 100pct)",
+    )
+    parser.add_argument(
+        "--seeds",
+        default="11,29,47",
+        help="Comma-separated random seeds to execute (e.g. 11 or 11,29,47)",
+    )
     parser.add_argument(
         "--skip-part-a",
         action="store_true",
@@ -921,6 +932,11 @@ def main() -> None:
         "--skip-part-b",
         action="store_true",
         help="Skip Part B causal ablations (use when Part B already completed in prior run)",
+    )
+    parser.add_argument(
+        "--skip-part-cd",
+        action="store_true",
+        help="Skip Parts C and D (use for Stage B multi-size scaling runs)",
     )
     parser.add_argument(
         "--part-c-max-tasks",
@@ -945,13 +961,15 @@ def main() -> None:
         f"Loading frozen {args.backbone} (bf16) on {torch.cuda.get_device_name(0)}...", flush=True
     )
     tokenizer = AutoTokenizer.from_pretrained(args.backbone)
-    model = AutoModelForCausalLM.from_pretrained(args.backbone, torch_dtype=torch.bfloat16).to(
-        device
-    )
+    model = AutoModelForCausalLM.from_pretrained(
+        args.backbone, dtype=torch.bfloat16, attn_implementation="sdpa"
+    ).to(device)
     model.eval()
     for p in model.parameters():
         p.requires_grad_(False)
-    layer_split = 28
+    layer_split = args.layer_split
+    active_fracs = [s.strip() for s in args.fractions.split(",") if s.strip()]
+    active_seeds = [int(s.strip()) for s in args.seeds.split(",") if s.strip()]
 
     # 1. Deduplicate v17_sft_train.jsonl by canonical (prompt, tokens) hash
     raw_train = [
@@ -1003,7 +1021,14 @@ def main() -> None:
     if args.skip_part_a and args.skip_part_b:
         h_train_sig = []
     else:
-        cache_train_n = int(len(dedup_train) * 0.30) if args.skip_part_a else len(dedup_train)
+        if not args.skip_part_a and "100pct" not in active_fracs and "30pct" in active_fracs:
+            cache_train_n = int(len(dedup_train) * 0.30)
+        elif not args.skip_part_a and active_fracs == ["10pct"]:
+            cache_train_n = int(len(dedup_train) * 0.10)
+        elif args.skip_part_a:
+            cache_train_n = int(len(dedup_train) * 0.30)
+        else:
+            cache_train_n = len(dedup_train)
         h_train_sig = _cache_h_split(
             model,
             tokenizer,
@@ -1018,12 +1043,16 @@ def main() -> None:
         layer_split,
         device,
     )
-    h_val_sig = _cache_h_split(
-        model,
-        tokenizer,
-        [_format_sig_header_v1(r, "sig_header_v1") for r in val_rows],
-        layer_split,
-        device,
+    h_val_sig = (
+        []
+        if args.skip_part_cd
+        else _cache_h_split(
+            model,
+            tokenizer,
+            [_format_sig_header_v1(r, "sig_header_v1") for r in val_rows],
+            layer_split,
+            device,
+        )
     )
     print(
         f"Cached {len(h_train_sig)} train + {len(h_eval_sig)} eval + {len(h_val_sig)} val H_28 in {time.perf_counter() - t_c0:.1f}s",
@@ -1175,9 +1204,49 @@ def main() -> None:
     scaling_cells: list[dict[str, Any]] = []
     by_frac: dict[str, list[float]] = defaultdict(list)
     scaling_summary: dict[str, Any] = {}
+
+    def _upload_partial(cur_summary: dict[str, Any], cur_cells: list[dict[str, Any]]) -> None:
+        token_u = os.environ.get("HF_TOKEN")
+        if not token_u or not args.hf_push_repo:
+            return
+        tmp_p = Path("/tmp/m4_partial_results.json")
+        tmp_p.write_text(
+            json.dumps(
+                {
+                    "protocol_version": "research_v1",
+                    "milestone": "M4_stage_b_scaling_partial",
+                    "backbone": args.backbone,
+                    "layer_split": layer_split,
+                    "epochs": args.epochs,
+                    "fractions": active_fracs,
+                    "dedup_train_unique_tasks": n_all,
+                    "part_a_nested_data_scaling": {"summary": cur_summary, "cells": cur_cells},
+                    "wall_seconds": round(time.perf_counter() - t_job0, 2),
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        try:
+            HfApi(token=token_u).upload_file(
+                path_or_fileobj=str(tmp_p),
+                path_in_repo=args.hf_push_path,
+                repo_id=args.hf_push_repo,
+                repo_type="dataset",
+                commit_message=f"Partial M4 scaling update ({len(cur_cells)} cells)",
+            )
+            print(
+                f"  [hf-upload-partial] {len(cur_cells)} cells -> {args.hf_push_path}", flush=True
+            )
+        except Exception as exc:
+            print(f"  [hf-upload-partial-warn] {exc}", flush=True)
+
     if not args.skip_part_a:
         for frac_name, idxs in nested_splits.items():
-            for sd in (11, 29, 47):
+            if frac_name not in active_fracs:
+                continue
+            for sd in active_seeds:
                 cell = _train_and_eval_cell(
                     idxs,
                     h_train_sig,
@@ -1189,8 +1258,9 @@ def main() -> None:
                 )
                 scaling_cells.append(cell)
                 by_frac[frac_name].append(cell["eval_296_acc"])
+                _upload_partial(scaling_summary, scaling_cells)
 
-        for frac_name, accs in by_frac.items():
+            accs = by_frac[frac_name]
             mean_a = sum(accs) / len(accs)
             sd_a = math.sqrt(sum((x - mean_a) ** 2 for x in accs) / max(1, len(accs) - 1))
             scaling_summary[frac_name] = {
@@ -1199,15 +1269,18 @@ def main() -> None:
                 "std_acc_296": round(sd_a, 5),
                 "seed_accs": [round(x, 5) for x in accs],
             }
-        # Per-doubling gain estimate (10% -> 30% = log2(3) doublings; 30% -> 100% = log2(3.33) doublings)
-        g_10_30 = (
-            scaling_summary["30pct"]["mean_acc_296"] - scaling_summary["10pct"]["mean_acc_296"]
-        ) / math.log2(3.0)
-        g_30_100 = (
-            scaling_summary["100pct"]["mean_acc_296"] - scaling_summary["30pct"]["mean_acc_296"]
-        ) / math.log2(10.0 / 3.0)
-        scaling_summary["gain_per_doubling_10_to_30_pp"] = round(g_10_30 * 100.0, 3)
-        scaling_summary["gain_per_doubling_30_to_100_pp"] = round(g_30_100 * 100.0, 3)
+            _upload_partial(scaling_summary, scaling_cells)
+
+        if "10pct" in scaling_summary and "30pct" in scaling_summary:
+            g_10_30 = (
+                scaling_summary["30pct"]["mean_acc_296"] - scaling_summary["10pct"]["mean_acc_296"]
+            ) / math.log2(3.0)
+            scaling_summary["gain_per_doubling_10_to_30_pp"] = round(g_10_30 * 100.0, 3)
+        if "30pct" in scaling_summary and "100pct" in scaling_summary:
+            g_30_100 = (
+                scaling_summary["100pct"]["mean_acc_296"] - scaling_summary["30pct"]["mean_acc_296"]
+            ) / math.log2(10.0 / 3.0)
+            scaling_summary["gain_per_doubling_30_to_100_pp"] = round(g_30_100 * 100.0, 3)
 
     # =========================================================================
     # PART B: Causal Ablations (think = 0/2/4/8 & sig_header_v1 vs none) on 30%
@@ -1256,171 +1329,180 @@ def main() -> None:
     # =========================================================================
     # PART C: Real-Failure z_obs Reranker Ablation (ZERO synthetic offsets!)
     # =========================================================================
-    print(
-        "Running Part C real-failure z_obs reranker ablation (K=8 real candidates)...", flush=True
-    )
-    sft_head = _TrainableNativeHead(
-        model, layer_split=layer_split, rank=32, alpha=64.0, num_think=8, device=device
-    )
-    _load_ckpt_into_trainable(sft_head, args.models_dir / "qwen3_4b_exec_sft.safetensors")
-    sft_head.eval()
-
-    # Collect K=8 real candidates on stratified subset of Eval 296 tasks with >= 3 test cases
-    pool_records: list[dict[str, Any]] = []
-    rng_np = np.random.default_rng(11)
-    eligible = [
-        (ei, task) for ei, task in enumerate(eval_296) if len(list(task.get("cases") or [])) >= 3
-    ]
-    step = max(1, len(eligible) // max(1, args.part_c_max_tasks))
-    chosen_c = eligible[::step][: args.part_c_max_tasks]
-    print(
-        f"  Part C evaluating {len(chosen_c)} stratified tasks x K=8 real candidates...", flush=True
-    )
-    for ci_idx, (ei, task) in enumerate(chosen_c, start=1):
-        cases = list(task.get("cases") or [])
-        pub_cases = cases[:2]
-        hid_cases = cases[2:]
-        cands = []
-        for k_idx in range(8):
-            tids, mod, mlp = sft_head.decode_one(
-                h_eval_sig[ei].unsqueeze(0),
-                int(task.get("sig_id", 2)),
-                task,
-                pool,
-                temp=(0.0 if k_idx == 0 else 0.45),
-                rng=rng_np,
-            )
-            pub_ev = pool.eval_cases_detailed(mod, pub_cases)
-            hid_ev = pool.eval_cases_detailed(mod, hid_cases)
-            cands.append(
-                {
-                    "mean_logp": float(mlp),
-                    "tok_len": len(tids),
-                    "valid": 1.0 if mod is not None else 0.0,
-                    "pub_pass_rate": float(pub_ev["pass_rate"]),
-                    "pub_trapped": 1.0 if pub_ev["trapped"] else 0.0,
-                    "hidden_solved": bool(hid_ev["all_passed"] and pub_ev["all_passed"]),
-                }
-            )
-        n_sol = sum(1 for c in cands if c["hidden_solved"])
-        pool_records.append({"suite": task["suite"], "cands": cands, "mixed": (0 < n_sol < 8)})
-        if ci_idx % 20 == 0 or ci_idx == len(chosen_c):
-            print(
-                f"    [Part C] {ci_idx}/{len(chosen_c)} done "
-                f"(mixed_so_far={sum(1 for r in pool_records if r['mixed'])})",
-                flush=True,
-            )
-
-    # Split 60/40 deterministically into reranker-train vs reranker-test
-    random.Random(11).shuffle(pool_records)
-    split_at = int(len(pool_records) * 0.60)
-    r_train, r_test = pool_records[:split_at], pool_records[split_at:]
-
-    def _feat(c: dict[str, Any], *, use_zobs: bool) -> list[float]:
-        if not use_zobs:
-            return [c["mean_logp"], -c["tok_len"] / 64.0, c["valid"]]
-        return [
-            c["mean_logp"],
-            -c["tok_len"] / 64.0,
-            c["valid"],
-            c["pub_pass_rate"],
-            c["pub_trapped"],
-        ]
-
-    # Fit simple regularized logistic scorer on r_train real candidates (fixed pool)
-    X_tr = np.array(
-        [_feat(c, use_zobs=True) for rec in r_train for c in rec["cands"]], dtype=np.float64
-    )
-    y_tr = np.array(
-        [1.0 if c["hidden_solved"] else 0.0 for rec in r_train for c in rec["cands"]],
-        dtype=np.float64,
-    )
-    w_zobs = np.zeros(X_tr.shape[1], dtype=np.float64)
-    for _ in range(400):
-        pred = 1.0 / (1.0 + np.exp(-np.clip(X_tr @ w_zobs, -20, 20)))
-        grad = (X_tr.T @ (pred - y_tr)) / len(y_tr) + 0.01 * w_zobs
-        w_zobs -= 0.5 * grad
-
-    # Evaluate 3 fixed-pool reranking strategies on r_test (both all tasks & mixed tasks)
-    rng_shuf = random.Random(29)
-    rerank_all = {
-        "no_feedback_logprob": 0,
-        "shuffled_zobs_control": 0,
-        "live_zobs_repair": 0,
-        "oracle_upper_bound": 0,
-        "total": len(r_test),
-    }
-    rerank_mixed = {
-        "no_feedback_logprob": 0,
-        "shuffled_zobs_control": 0,
-        "live_zobs_repair": 0,
-        "total": 0,
-    }
-    for rec in r_test:
-        cands = rec["cands"]
-        is_m = rec["mixed"]
-        if is_m:
-            rerank_mixed["total"] += 1
-        # 1. No feedback (decoder logprob)
-        p_nf = max(range(len(cands)), key=lambda i: cands[i]["mean_logp"])
-        # 2. Live z_obs
-        p_live = max(
-            range(len(cands)), key=lambda i: float(np.dot(w_zobs, _feat(cands[i], use_zobs=True)))
+    w_zobs = np.zeros(5, dtype=np.float64)
+    r_train: list[dict[str, Any]] = []
+    r_test: list[dict[str, Any]] = []
+    rerank_all: dict[str, Any] = {}
+    rerank_mixed: dict[str, Any] = {}
+    motif_report: dict[str, Any] = {}
+    if not args.skip_part_cd:
+        print(
+            "Running Part C real-failure z_obs reranker ablation (K=8 real candidates)...",
+            flush=True,
         )
-        # 3. Shuffled feedback control (randomly permute pub_pass_rate & pub_trapped across candidates!)
-        perm = list(range(len(cands)))
-        rng_shuf.shuffle(perm)
-        shuf_scores = []
-        for i in range(len(cands)):
-            f_shuf = [
-                cands[i]["mean_logp"],
-                -cands[i]["tok_len"] / 64.0,
-                cands[i]["valid"],
-                cands[perm[i]]["pub_pass_rate"],
-                cands[perm[i]]["pub_trapped"],
+        sft_head = _TrainableNativeHead(
+            model, layer_split=layer_split, rank=32, alpha=64.0, num_think=8, device=device
+        )
+        _load_ckpt_into_trainable(sft_head, args.models_dir / "qwen3_4b_exec_sft.safetensors")
+        sft_head.eval()
+
+        pool_records: list[dict[str, Any]] = []
+        rng_np = np.random.default_rng(11)
+        eligible = [
+            (ei, task)
+            for ei, task in enumerate(eval_296)
+            if len(list(task.get("cases") or [])) >= 3
+        ]
+        step = max(1, len(eligible) // max(1, args.part_c_max_tasks))
+        chosen_c = eligible[::step][: args.part_c_max_tasks]
+        print(
+            f"  Part C evaluating {len(chosen_c)} stratified tasks x K=8 real candidates...",
+            flush=True,
+        )
+        for ci_idx, (ei, task) in enumerate(chosen_c, start=1):
+            cases = list(task.get("cases") or [])
+            pub_cases = cases[:2]
+            hid_cases = cases[2:]
+            cands = []
+            for k_idx in range(8):
+                tids, mod, mlp = sft_head.decode_one(
+                    h_eval_sig[ei].unsqueeze(0),
+                    int(task.get("sig_id", 2)),
+                    task,
+                    pool,
+                    temp=(0.0 if k_idx == 0 else 0.45),
+                    rng=rng_np,
+                )
+                pub_ev = pool.eval_cases_detailed(mod, pub_cases)
+                hid_ev = pool.eval_cases_detailed(mod, hid_cases)
+                cands.append(
+                    {
+                        "mean_logp": float(mlp),
+                        "tok_len": len(tids),
+                        "valid": 1.0 if mod is not None else 0.0,
+                        "pub_pass_rate": float(pub_ev["pass_rate"]),
+                        "pub_trapped": 1.0 if pub_ev["trapped"] else 0.0,
+                        "hidden_solved": bool(hid_ev["all_passed"] and pub_ev["all_passed"]),
+                    }
+                )
+            n_sol = sum(1 for c in cands if c["hidden_solved"])
+            pool_records.append({"suite": task["suite"], "cands": cands, "mixed": (0 < n_sol < 8)})
+            if ci_idx % 20 == 0 or ci_idx == len(chosen_c):
+                print(
+                    f"    [Part C] {ci_idx}/{len(chosen_c)} done "
+                    f"(mixed_so_far={sum(1 for r in pool_records if r['mixed'])})",
+                    flush=True,
+                )
+
+        random.Random(11).shuffle(pool_records)
+        split_at = int(len(pool_records) * 0.60)
+        r_train, r_test = pool_records[:split_at], pool_records[split_at:]
+
+        def _feat(c: dict[str, Any], *, use_zobs: bool) -> list[float]:
+            if not use_zobs:
+                return [c["mean_logp"], -c["tok_len"] / 64.0, c["valid"]]
+            return [
+                c["mean_logp"],
+                -c["tok_len"] / 64.0,
+                c["valid"],
+                c["pub_pass_rate"],
+                c["pub_trapped"],
             ]
-            shuf_scores.append(float(np.dot(w_zobs, f_shuf)))
-        p_shuf = max(range(len(cands)), key=lambda i: shuf_scores[i])
 
-        if any(c["hidden_solved"] for c in cands):
-            rerank_all["oracle_upper_bound"] += 1
-        for name, pick in (
-            ("no_feedback_logprob", p_nf),
-            ("shuffled_zobs_control", p_shuf),
-            ("live_zobs_repair", p_live),
-        ):
-            if cands[pick]["hidden_solved"]:
-                rerank_all[name] += 1
-                if is_m:
-                    rerank_mixed[name] += 1
-    print(f"  [M4 Part C Real Rerank] all={rerank_all} | mixed={rerank_mixed}", flush=True)
+        X_tr = np.array(
+            [_feat(c, use_zobs=True) for rec in r_train for c in rec["cands"]], dtype=np.float64
+        )
+        y_tr = np.array(
+            [1.0 if c["hidden_solved"] else 0.0 for rec in r_train for c in rec["cands"]],
+            dtype=np.float64,
+        )
+        for _ in range(400):
+            pred = 1.0 / (1.0 + np.exp(-np.clip(X_tr @ w_zobs, -20, 20)))
+            grad = (X_tr.T @ (pred - y_tr)) / len(y_tr) + 0.01 * w_zobs
+            w_zobs -= 0.5 * grad
 
-    # =========================================================================
-    # PART D: Frozen Stitch Motif Out-of-Sample Compression
-    # =========================================================================
-    print("Running Part D frozen Stitch motif out-of-sample compression...", flush=True)
-    train_seqs = [[int(x) for x in r["ids"] if 2 <= int(x) < TYPED_VOCAB_SIZE] for r in dedup_train]
-    val_seqs = [
-        [int(x) for x in (r.get("ids") or r.get("tokens") or []) if 2 <= int(x) < TYPED_VOCAB_SIZE]
-        for r in val_rows
-        if (r.get("ids") or r.get("tokens"))
-    ]
-    val_long = [s for s in val_seqs if len(s) > 48]
-    frozen_motifs = _mine_stitch_motifs(train_seqs, n_motifs=12)
-    motif_report = {
-        "dictionary_source": "v17_sft_train_dedup_only (frozen prior to eval)",
-        "num_motifs": len(frozen_motifs),
-        "val_oos_all": _apply_and_verify_motifs(val_seqs, frozen_motifs),
-        "val_oos_long_gt_48": _apply_and_verify_motifs(val_long, frozen_motifs)
-        if val_long
-        else None,
-    }
-    print(f"  [M4 Part D Frozen Motifs] val_oos={motif_report['val_oos_all']}", flush=True)
+        rng_shuf = random.Random(29)
+        rerank_all = {
+            "no_feedback_logprob": 0,
+            "shuffled_zobs_control": 0,
+            "live_zobs_repair": 0,
+            "oracle_upper_bound": 0,
+            "total": len(r_test),
+        }
+        rerank_mixed = {
+            "no_feedback_logprob": 0,
+            "shuffled_zobs_control": 0,
+            "live_zobs_repair": 0,
+            "total": 0,
+        }
+        for rec in r_test:
+            cands = rec["cands"]
+            is_m = rec["mixed"]
+            if is_m:
+                rerank_mixed["total"] += 1
+            p_nf = max(range(len(cands)), key=lambda i: cands[i]["mean_logp"])
+            p_live = max(
+                range(len(cands)),
+                key=lambda i: float(np.dot(w_zobs, _feat(cands[i], use_zobs=True))),
+            )
+            perm = list(range(len(cands)))
+            rng_shuf.shuffle(perm)
+            shuf_scores = []
+            for i in range(len(cands)):
+                f_shuf = [
+                    cands[i]["mean_logp"],
+                    -cands[i]["tok_len"] / 64.0,
+                    cands[i]["valid"],
+                    cands[perm[i]]["pub_pass_rate"],
+                    cands[perm[i]]["pub_trapped"],
+                ]
+                shuf_scores.append(float(np.dot(w_zobs, f_shuf)))
+            p_shuf = max(range(len(cands)), key=lambda i: shuf_scores[i])
+            if any(c["hidden_solved"] for c in cands):
+                rerank_all["oracle_upper_bound"] += 1
+            for name, pick in (
+                ("no_feedback_logprob", p_nf),
+                ("shuffled_zobs_control", p_shuf),
+                ("live_zobs_repair", p_live),
+            ):
+                if cands[pick]["hidden_solved"]:
+                    rerank_all[name] += 1
+                    if is_m:
+                        rerank_mixed[name] += 1
+        print(f"  [M4 Part C Real Rerank] all={rerank_all} | mixed={rerank_mixed}", flush=True)
+
+        print("Running Part D frozen Stitch motif out-of-sample compression...", flush=True)
+        train_seqs = [
+            [int(x) for x in r["ids"] if 2 <= int(x) < TYPED_VOCAB_SIZE] for r in dedup_train
+        ]
+        val_seqs = [
+            [
+                int(x)
+                for x in (r.get("ids") or r.get("tokens") or [])
+                if 2 <= int(x) < TYPED_VOCAB_SIZE
+            ]
+            for r in val_rows
+            if (r.get("ids") or r.get("tokens"))
+        ]
+        val_long = [s for s in val_seqs if len(s) > 48]
+        frozen_motifs = _mine_stitch_motifs(train_seqs, n_motifs=12)
+        motif_report = {
+            "dictionary_source": "v17_sft_train_dedup_only (frozen prior to eval)",
+            "num_motifs": len(frozen_motifs),
+            "val_oos_all": _apply_and_verify_motifs(val_seqs, frozen_motifs),
+            "val_oos_long_gt_48": _apply_and_verify_motifs(val_long, frozen_motifs)
+            if val_long
+            else None,
+        }
+        print(f"  [M4 Part D Frozen Motifs] val_oos={motif_report['val_oos_all']}", flush=True)
 
     report = {
         "protocol_version": "research_v1",
         "milestone": "M4_scaling_and_causal_ablations",
         "backbone": args.backbone,
+        "layer_split": layer_split,
+        "epochs": args.epochs,
+        "fractions": active_fracs,
         "precision": "bf16",
         "gpu": torch.cuda.get_device_name(0),
         "dedup_train_unique_tasks": n_all,

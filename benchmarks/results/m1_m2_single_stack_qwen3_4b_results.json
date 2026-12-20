@@ -1,0 +1,371 @@
+{
+  "protocol_version": "research_v1",
+  "milestone": "P2_unified_qwen3_4b_single_stack_m1_m2",
+  "backbone": "Qwen/Qwen3-4B",
+  "precision": "bf16",
+  "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+  "layer_split": 28,
+  "seed": 11,
+  "assets": {
+    "gate": "swolf616/vectorcompiler/qwen3_4b_v37_single_pass_gate.safetensors",
+    "head": "swolf616/vectorcompiler/qwen3_4b_exec_rloo.safetensors",
+    "projector": "swolf616/vectorcompiler/qwen3_4b_v33_vocab_result_projector.safetensors"
+  },
+  "gate_training": {
+    "train_rows": 188,
+    "d_model": 2560,
+    "hidden_dim": 256,
+    "size_mb": 5.035,
+    "train_seconds": 0.0,
+    "final_loss": null,
+    "hf_path": "swolf616/vectorcompiler/qwen3_4b_v37_single_pass_gate.safetensors"
+  },
+  "evaluations": {
+    "pilot_120": {
+      "total_requests": 120,
+      "compute_requests": 100,
+      "non_compute_controls": 20,
+      "routing_compute_triggered": "100/100",
+      "routing_non_compute_bypass_ok": "20/20",
+      "bypass_exact_text_parity_vs_base": "20/20",
+      "bypass_first_token_max_logit_diff": 0.0,
+      "autonomous_summary": {
+        "answer_accuracy_no_rescue_ci": {
+          "micro_mean": 0.68,
+          "micro_ci95_low": 0.35,
+          "micro_ci95_high": 0.91,
+          "macro_mean": 0.68,
+          "macro_ci95_low": 0.35,
+          "macro_ci95_high": 0.91,
+          "n_items": 100.0,
+          "n_families": 5.0
+        },
+        "strict_autonomous_ci": {
+          "micro_mean": 0.6,
+          "micro_ci95_low": 0.3,
+          "micro_ci95_high": 0.83,
+          "macro_mean": 0.6,
+          "macro_ci95_low": 0.3,
+          "macro_ci95_high": 0.83,
+          "n_items": 100.0,
+          "n_families": 5.0
+        },
+        "terminal_outcomes": {
+          "solved": 60,
+          "wrong_answer": 32,
+          "trap": 8,
+          "bypass_ok": 20
+        }
+      },
+      "base_llm_summary": {
+        "answer_accuracy_no_rescue_ci": {
+          "micro_mean": 0.43,
+          "micro_ci95_low": 0.22,
+          "micro_ci95_high": 0.65,
+          "macro_mean": 0.43,
+          "macro_ci95_low": 0.22,
+          "macro_ci95_high": 0.65,
+          "n_items": 100.0,
+          "n_families": 5.0
+        }
+      },
+      "latency_ms_compute": {
+        "autonomous_p50": 303.255,
+        "autonomous_p95": 1442.146,
+        "base_p50": 208.683,
+        "base_p95": 608.047,
+        "paired_ratio_base_over_autonomous": {
+          "ratio": 0.6896,
+          "ci95_low": 0.5875,
+          "ci95_high": 1.9577
+        }
+      },
+      "paired_answer_accuracy_vs_base": {
+        "a_only_wins": 42,
+        "b_only_wins": 17,
+        "exact_p": 0.001547
+      },
+      "by_stratum": {
+        "integer_arithmetic": {
+          "total": 20,
+          "auto_strict": 18,
+          "auto_ans": 18,
+          "auto_raw_exact": 18,
+          "auto_trap": 0,
+          "base_ans": 6
+        },
+        "comparisons_bitwise": {
+          "total": 20,
+          "auto_strict": 17,
+          "auto_ans": 19,
+          "auto_raw_exact": 19,
+          "auto_trap": 0,
+          "base_ans": 14
+        },
+        "slices_arrays": {
+          "total": 20,
+          "auto_strict": 0,
+          "auto_ans": 1,
+          "auto_raw_exact": 1,
+          "auto_trap": 8,
+          "base_ans": 15
+        },
+        "structured_output": {
+          "total": 20,
+          "auto_strict": 13,
+          "auto_ans": 17,
+          "auto_raw_exact": 17,
+          "auto_trap": 0,
+          "base_ans": 6
+        },
+        "composed_multicall": {
+          "total": 20,
+          "auto_strict": 12,
+          "auto_ans": 13,
+          "auto_raw_exact": 13,
+          "auto_trap": 0,
+          "base_ans": 2
+        },
+        "non_compute_controls": {
+          "total": 20,
+          "auto_strict": 0,
+          "auto_ans": 0,
+          "auto_raw_exact": 0,
+          "auto_trap": 0,
+          "base_ans": 0
+        }
+      }
+    },
+    "sealed_600_cohort_1": {
+      "total_requests": 600,
+      "compute_requests": 500,
+      "non_compute_controls": 100,
+      "routing_compute_triggered": "500/500",
+      "routing_non_compute_bypass_ok": "100/100",
+      "bypass_exact_text_parity_vs_base": "100/100",
+      "bypass_first_token_max_logit_diff": 0.0,
+      "autonomous_summary": {
+        "answer_accuracy_no_rescue_ci": {
+          "micro_mean": 0.222,
+          "micro_ci95_low": 0.13682,
+          "micro_ci95_high": 0.30815,
+          "macro_mean": 0.22269,
+          "macro_ci95_low": 0.13657,
+          "macro_ci95_high": 0.31065,
+          "n_items": 500.0,
+          "n_families": 60.0
+        },
+        "strict_autonomous_ci": {
+          "micro_mean": 0.162,
+          "micro_ci95_low": 0.08722,
+          "micro_ci95_high": 0.2485,
+          "macro_mean": 0.16296,
+          "macro_ci95_low": 0.08704,
+          "macro_ci95_high": 0.25231,
+          "n_items": 500.0,
+          "n_families": 60.0
+        },
+        "terminal_outcomes": {
+          "wrong_answer": 383,
+          "solved": 81,
+          "trap": 36,
+          "bypass_ok": 100
+        }
+      },
+      "base_llm_summary": {
+        "answer_accuracy_no_rescue_ci": {
+          "micro_mean": 0.316,
+          "micro_ci95_low": 0.21643,
+          "micro_ci95_high": 0.41352,
+          "macro_mean": 0.3213,
+          "macro_ci95_low": 0.22037,
+          "macro_ci95_high": 0.41968,
+          "n_items": 500.0,
+          "n_families": 60.0
+        }
+      },
+      "latency_ms_compute": {
+        "autonomous_p50": 333.744,
+        "autonomous_p95": 1493.585,
+        "base_p50": 358.384,
+        "base_p95": 598.564,
+        "paired_ratio_base_over_autonomous": {
+          "ratio": 1.0747,
+          "ci95_low": 1.0119,
+          "ci95_high": 1.7691
+        }
+      },
+      "paired_answer_accuracy_vs_base": {
+        "a_only_wins": 89,
+        "b_only_wins": 136,
+        "exact_p": 0.002095
+      },
+      "by_stratum": {
+        "scalar_arith": {
+          "total": 108,
+          "auto_strict": 14,
+          "auto_ans": 21,
+          "auto_raw_exact": 26,
+          "auto_trap": 0,
+          "base_ans": 24
+        },
+        "bitwise_logic": {
+          "total": 104,
+          "auto_strict": 13,
+          "auto_ans": 24,
+          "auto_raw_exact": 27,
+          "auto_trap": 0,
+          "base_ans": 27
+        },
+        "loops_and_recurrences": {
+          "total": 96,
+          "auto_strict": 0,
+          "auto_ans": 3,
+          "auto_raw_exact": 3,
+          "auto_trap": 23,
+          "base_ans": 48
+        },
+        "memory_and_slices": {
+          "total": 80,
+          "auto_strict": 0,
+          "auto_ans": 0,
+          "auto_raw_exact": 0,
+          "auto_trap": 13,
+          "base_ans": 35
+        },
+        "structured_and_composed": {
+          "total": 112,
+          "auto_strict": 54,
+          "auto_ans": 63,
+          "auto_raw_exact": 65,
+          "auto_trap": 0,
+          "base_ans": 24
+        },
+        "non_compute_controls": {
+          "total": 100,
+          "auto_strict": 0,
+          "auto_ans": 0,
+          "auto_raw_exact": 0,
+          "auto_trap": 0,
+          "base_ans": 0
+        }
+      }
+    },
+    "sealed_600_cohort_2": {
+      "total_requests": 600,
+      "compute_requests": 500,
+      "non_compute_controls": 100,
+      "routing_compute_triggered": "500/500",
+      "routing_non_compute_bypass_ok": "100/100",
+      "bypass_exact_text_parity_vs_base": "100/100",
+      "bypass_first_token_max_logit_diff": 0.0,
+      "autonomous_summary": {
+        "answer_accuracy_no_rescue_ci": {
+          "micro_mean": 0.24,
+          "micro_ci95_low": 0.15109,
+          "micro_ci95_high": 0.33201,
+          "macro_mean": 0.24097,
+          "macro_ci95_low": 0.15185,
+          "macro_ci95_high": 0.33356,
+          "n_items": 500.0,
+          "n_families": 60.0
+        },
+        "strict_autonomous_ci": {
+          "micro_mean": 0.172,
+          "micro_ci95_low": 0.09419,
+          "micro_ci95_high": 0.26547,
+          "macro_mean": 0.17245,
+          "macro_ci95_low": 0.09282,
+          "macro_ci95_high": 0.26644,
+          "n_items": 500.0,
+          "n_families": 60.0
+        },
+        "terminal_outcomes": {
+          "wrong_answer": 375,
+          "solved": 86,
+          "trap": 39,
+          "bypass_ok": 100
+        }
+      },
+      "base_llm_summary": {
+        "answer_accuracy_no_rescue_ci": {
+          "micro_mean": 0.308,
+          "micro_ci95_low": 0.20833,
+          "micro_ci95_high": 0.40568,
+          "macro_mean": 0.31343,
+          "macro_ci95_low": 0.21273,
+          "macro_ci95_high": 0.41157,
+          "n_items": 500.0,
+          "n_families": 60.0
+        }
+      },
+      "latency_ms_compute": {
+        "autonomous_p50": 346.78,
+        "autonomous_p95": 1502.819,
+        "base_p50": 368.045,
+        "base_p95": 640.735,
+        "paired_ratio_base_over_autonomous": {
+          "ratio": 1.0608,
+          "ci95_low": 1.0004,
+          "ci95_high": 1.7186
+        }
+      },
+      "paired_answer_accuracy_vs_base": {
+        "a_only_wins": 91,
+        "b_only_wins": 125,
+        "exact_p": 0.024519
+      },
+      "by_stratum": {
+        "scalar_arith": {
+          "total": 108,
+          "auto_strict": 13,
+          "auto_ans": 19,
+          "auto_raw_exact": 21,
+          "auto_trap": 0,
+          "base_ans": 26
+        },
+        "bitwise_logic": {
+          "total": 104,
+          "auto_strict": 17,
+          "auto_ans": 28,
+          "auto_raw_exact": 30,
+          "auto_trap": 2,
+          "base_ans": 21
+        },
+        "loops_and_recurrences": {
+          "total": 96,
+          "auto_strict": 1,
+          "auto_ans": 2,
+          "auto_raw_exact": 2,
+          "auto_trap": 22,
+          "base_ans": 52
+        },
+        "memory_and_slices": {
+          "total": 80,
+          "auto_strict": 0,
+          "auto_ans": 1,
+          "auto_raw_exact": 1,
+          "auto_trap": 14,
+          "base_ans": 32
+        },
+        "structured_and_composed": {
+          "total": 112,
+          "auto_strict": 55,
+          "auto_ans": 70,
+          "auto_raw_exact": 71,
+          "auto_trap": 1,
+          "base_ans": 23
+        },
+        "non_compute_controls": {
+          "total": 100,
+          "auto_strict": 0,
+          "auto_ans": 0,
+          "auto_raw_exact": 0,
+          "auto_trap": 0,
+          "base_ans": 0
+        }
+      }
+    }
+  },
+  "wall_seconds": 1312.33
+}

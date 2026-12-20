@@ -75,3 +75,51 @@ class ResearchM0IsolationTest(unittest.TestCase):
 
     def test_end_to_end_m0_isolation_smoke(self) -> None:
         run_smoke()
+
+    def test_infer_interface_from_prompt_loops_slices_and_constants(self) -> None:
+        from benchmarks.research_v1.single_stack_runner import infer_interface_from_prompt
+
+        loop_if = infer_interface_from_prompt("Compute the sum 1 + 2 + ... + 15 iteratively.")
+        self.assertEqual(loop_if.locs, ["i32", "i32", "i32"])
+        self.assertEqual([a["value"] for a in loop_if.typed_args], [15])
+        self.assertFalse(loop_if.has_memory)
+
+        fib_if = infer_interface_from_prompt("Compute Fibonacci(12) with F(0)=0, F(1)=1.")
+        self.assertEqual(fib_if.locs, ["i32", "i32", "i32"])
+        self.assertEqual([a["value"] for a in fib_if.typed_args], [12])
+
+        coeff_if = infer_interface_from_prompt("Compute i32 4 * 17 + 9.")
+        self.assertEqual([a["value"] for a in coeff_if.typed_args], [17, 9])
+        self.assertIn("4 * a + b", coeff_if.spec_prompt)
+
+        bit_if = infer_interface_from_prompt("Compute (4321 & 255) << 8.")
+        self.assertEqual([a["value"] for a in bit_if.typed_args], [4321])
+        self.assertIn("& 255", bit_if.spec_prompt)
+        self.assertIn("<< 8", bit_if.spec_prompt)
+
+        slice_if = infer_interface_from_prompt("Find the maximum of [3, 9, -2, 7].")
+        self.assertTrue(slice_if.has_memory)
+        self.assertEqual(slice_if.locs, ["i32", "i32"])
+        self.assertEqual(
+            slice_if.typed_args,
+            [{"type": "i32", "value": 0}, {"type": "i32", "value": 4}],
+        )
+
+        dot_if = infer_interface_from_prompt("Compute i32 (7 * 61) + (25 * 12).")
+        self.assertEqual([a["value"] for a in dot_if.typed_args], [7, 61, 25, 12])
+
+        xor_if = infer_interface_from_prompt("Compute i32 (255 ^ 85) + 120.")
+        self.assertEqual(xor_if.locs, [])
+
+        self.assertEqual(
+            infer_interface_from_prompt("Compute 12 + 34 in hex.").output_format, "hex"
+        )
+        self.assertEqual(
+            infer_interface_from_prompt("Is 9 > 4? Answer true or false.").output_format, "bool"
+        )
+        self.assertEqual(
+            infer_interface_from_prompt(
+                "Return JSON object for 11 * 13 with even flag."
+            ).output_format,
+            "json_even",
+        )
