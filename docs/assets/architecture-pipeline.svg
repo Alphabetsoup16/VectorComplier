@@ -21,8 +21,8 @@
   <rect width="1200" height="390" rx="16" fill="url(#ap-bg)"/>
   <rect x="1" y="1" width="1198" height="388" rx="15" fill="none" stroke="#1E293B" stroke-width="2"/>
 
-  <text x="36" y="38" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="19" font-weight="700" fill="#F8FAFC">4-Head Universal Executable Modality &#8212; Dual-Path Architecture</text>
-  <text x="36" y="59" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#94A3B8">Zero backbone retraining &#183; 0.301% (Llama-3.1-8B) to 0.360% (Qwen3-14B) additional params &#183; continuous dual-KV streaming</text>
+  <text x="36" y="38" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="19" font-weight="700" fill="#F8FAFC">VectorCompiler &#8212; Dual-Path Native Execution Architecture</text>
+  <text x="36" y="59" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#94A3B8">Zero base-model retraining &#183; 30.7 MB (Qwen3-4B) to 114.4 MB (Qwen3-14B) &#183; 0.0 logit diff on normal chat</text>
 
   <!-- Pluggable Modality Enclosure -->
   <rect x="218" y="114" width="756" height="228" rx="14" fill="#0F172A" fill-opacity="0.72" stroke="#334155" stroke-width="1.3" stroke-dasharray="6,4"/>
@@ -35,10 +35,11 @@
 
   <!-- Frozen Lower Layers -->
   <rect x="34" y="146" width="152" height="92" rx="12" fill="#132238" stroke="#38BDF8" stroke-width="1.6"/>
-  <text x="110" y="176" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#F8FAFC">Frozen Lower</text>
-  <text x="110" y="194" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#F8FAFC">Layers 0 &#8230; S&#8722;1</text>
-  <text x="110" y="214" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="10.4" fill="#7DD3FC">Qwen3-14B: S=32/40</text>
-  <text x="110" y="229" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="10.4" fill="#94A3B8">Llama-3.1-8B: S=24/32</text>
+  <text x="110" y="172" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#F8FAFC">Frozen Lower</text>
+  <text x="110" y="190" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#F8FAFC">Layers 0 &#8230; S&#8722;1</text>
+  <text x="110" y="207" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="9.8" fill="#7DD3FC">Qwen3-14B: S=32/40</text>
+  <text x="110" y="220" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="9.8" fill="#93C5FD">Llama-3.1-8B: S=24/32</text>
+  <text x="110" y="233" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="9.8" fill="#6EE7B7">Qwen3-4B: S=28/36</text>
 
   <!-- Arrow Lower -> Gate -->
   <line x1="186" y1="192" x2="232" y2="192" stroke="#38BDF8" stroke-width="2.2" marker-end="url(#ap-arr-cyan)"/>
@@ -82,7 +83,7 @@
   <rect x="584" y="228" width="186" height="80" rx="12" fill="#050A14" stroke="#64748B" stroke-width="1.6"/>
   <text x="677" y="251" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.6" font-weight="700" fill="#F8FAFC">Trusted Rust Runtime</text>
   <text x="677" y="270" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="10.2" fill="#6EE7B7">egg &#183; Z3 SMT &#183; DSSE</text>
-  <text x="677" y="285" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="10.1" fill="#CBD5E1">Wasmtime (0.938 ms)</text>
+  <text x="677" y="285" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="10.1" fill="#CBD5E1">Wasmtime (0.72 ms)</text>
   <text x="677" y="300" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="9.9" fill="#94A3B8">Arena &#183; WASI &#183; SIMD/Metal</text>
 
   <!-- Info badge above Rust Runtime -->
@@ -99,9 +100,9 @@
   <circle cx="820" cy="246" r="9.5" fill="#6366F1"/>
   <text x="820" y="250" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="800" fill="#FFFFFF">4</text>
   <text x="888" y="251" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.0" font-weight="700" fill="#C7D2FE">Result Projector</text>
-  <text x="880" y="271" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="9.9" fill="#A5B4FC">Scalar: 4.04M (20/20)</text>
-  <text x="880" y="286" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="9.9" font-weight="700" fill="#E0E7FF">Vocab: 1.32M (5.04 MB)</text>
-  <text x="880" y="300" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="9.6" fill="#A5B4FC">continuous dual-KV</text>
+  <text x="880" y="271" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="9.3" font-weight="700" fill="#E0E7FF">Full-Vocab: 5.04 MB</text>
+  <text x="880" y="286" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="9.6" fill="#A5B4FC">20/20 exact readout</text>
+  <text x="880" y="300" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="9.2" fill="#A5B4FC">4/4 prose &#183; 4/4 dual</text>
 
   <!-- Arrow Head 4 -> Frozen Upper Layers -->
   <path d="M 958 268 L 986 268 L 986 192 L 1002 192" fill="none" stroke="#818CF8" stroke-width="2.2" marker-end="url(#ap-arr-ind)"/>
@@ -117,8 +118,8 @@
   <line x1="1086" y1="238" x2="1086" y2="262" stroke="#34D399" stroke-width="2.2" marker-end="url(#ap-arr-teal)"/>
   <rect x="1008" y="266" width="156" height="62" rx="10" fill="#06281E" stroke="#34D399" stroke-width="1.4"/>
   <text x="1086" y="287" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.2" font-weight="700" fill="#6EE7B7">Exact Readout</text>
-  <text x="1086" y="303" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="10.0" fill="#ECFDF5">int &#183; bool &#183; hex &#183; JSON</text>
-  <text x="1086" y="318" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="9.7" fill="#A7F3D0">4/4 dual-trigger prose</text>
+  <text x="1086" y="303" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="9.3" fill="#ECFDF5">int &#183; bool &#183; hex &#183; JSON</text>
+  <text x="1086" y="318" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="9.5" fill="#A7F3D0">20/20 exact &#183; 4/4 prose</text>
 
   <!-- Footer legend -->
   <text x="36" y="370" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="10.8" fill="#64748B">Rust Engine: 5,507 compiles/s &#183; 88,111 Wasm exec/s &#183; 38,978 stack-mask queries/s &#183; 0.01 ms binary ping &#183; Apache-2.0</text>

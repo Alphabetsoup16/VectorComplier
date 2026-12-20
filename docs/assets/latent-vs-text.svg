@@ -1,47 +1,47 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 400" width="1200" height="400" role="img" aria-label="Text Code Generation vs Direct Latent WebAssembly Compilation">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 400" width="1200" height="400" role="img" aria-label="How VectorCompiler Skips the Code-Generation Detour">
   <rect width="1200" height="400" rx="16" fill="#0B1120"/>
   <rect x="1" y="1" width="1198" height="398" rx="15" fill="none" stroke="#1E293B" stroke-width="2"/>
 
-  <text x="40" y="44" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="22" font-weight="700" fill="#F8FAFC">Why Stay in Latent Space? Text Codegen vs. VectorCompiler</text>
-  <text x="40" y="68" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" fill="#94A3B8">LLMs only generate human source tokens as an expensive serialization step — VectorCompiler compiles hidden states directly to verified Wasm.</text>
+  <text x="40" y="44" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif" font-size="22" font-weight="700" fill="#F8FAFC">How VectorCompiler Skips the Code-Generation Detour</text>
+  <text x="40" y="68" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif" font-size="13.5" fill="#94A3B8">No fragile scripts, no Docker containers, no wasted code tokens &#8212; just direct verified WebAssembly.</text>
 
   <!-- Left card: Conventional Text Codegen -->
   <rect x="36" y="92" width="548" height="276" rx="14" fill="#0F172A" stroke="#475569" stroke-width="1.5"/>
   <rect x="54" y="108" width="268" height="26" rx="6" fill="#EF4444" fill-opacity="0.14"/>
   <text x="66" y="125" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" font-weight="700" fill="#FCA5A5">CONVENTIONAL TEXT CODEGEN</text>
 
-  <g font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12.5">
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.8">
     <rect x="54" y="148" width="512" height="36" rx="8" fill="#111C33" stroke="#334155"/>
-    <text x="70" y="171" fill="#CBD5E1">1. Compute LLM residual stream H_t</text>
+    <text x="70" y="171" fill="#CBD5E1">1. Ask LLM for exact math, hex, or data logic</text>
 
     <rect x="54" y="196" width="512" height="36" rx="8" fill="#111C33" stroke="#7F1D1D"/>
-    <text x="70" y="219" fill="#FCA5A5">2. Project to 151k BPE vocab &#215; N sequential tokens</text>
+    <text x="70" y="219" fill="#FCA5A5">2. Write Python/Rust token by token (slow, fragile)</text>
 
     <rect x="54" y="244" width="512" height="36" rx="8" fill="#111C33" stroke="#7F1D1D"/>
-    <text x="70" y="267" fill="#FCA5A5">3. Parse / typecheck English/Python/Rust &#8594; syntax risk</text>
+    <text x="70" y="267" fill="#FCA5A5">3. Parse text &amp; spin up a container sandbox (~500 ms)</text>
 
     <rect x="54" y="292" width="512" height="36" rx="8" fill="#111C33" stroke="#334155"/>
-    <text x="70" y="315" fill="#94A3B8">4. Compile + ad-hoc test (no formal Z3 / DSSE receipt)</text>
+    <text x="70" y="315" fill="#94A3B8">4. Run untrusted code &amp; feed stdout back to LLM</text>
   </g>
-  <text x="54" y="352" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" fill="#F87171">High latency &#183; fragile grammar &#183; wasted human-token roundtrip</text>
+  <text x="54" y="352" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif" font-size="12" fill="#F87171">Slow roundtrip &#183; syntax errors &#183; requires Docker / sandboxes</text>
 
-  <!-- Right card: VectorCompiler Direct Latent Pipeline -->
+  <!-- Right card: VectorCompiler Native Verified CPU -->
   <rect x="616" y="92" width="548" height="276" rx="14" fill="#0F172A" stroke="#34D399" stroke-opacity="0.55" stroke-width="1.5"/>
-  <rect x="634" y="108" width="296" height="26" rx="6" fill="#10B981" fill-opacity="0.16"/>
-  <text x="646" y="125" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" font-weight="700" fill="#34D399">VECTORCOMPILER LATENT PIPELINE</text>
+  <rect x="634" y="108" width="332" height="26" rx="6" fill="#10B981" fill-opacity="0.16"/>
+  <text x="646" y="125" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" font-weight="700" fill="#34D399">VECTORCOMPILER &#8212; NATIVE VERIFIED CPU</text>
 
-  <g font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12.5">
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.6">
     <rect x="634" y="148" width="512" height="36" rx="8" fill="#111C33" stroke="#334155"/>
-    <text x="650" y="171" fill="#A5B4FC">1. Tap mid-layer residual stream H_14 [T &#215; 1536]</text>
+    <text x="650" y="171" fill="#A5B4FC">1. Router (0.09 ms) leaves normal chat untouched</text>
 
     <rect x="634" y="196" width="512" height="36" rx="8" fill="#111C33" stroke="#0284C7"/>
-    <text x="650" y="219" fill="#38BDF8">2. Cross-attend directly into 97 typed Wasm tokens</text>
+    <text x="650" y="219" fill="#38BDF8">2. 30 MB head compiles activations straight to Wasm</text>
 
     <rect x="634" y="244" width="512" height="36" rx="8" fill="#111C33" stroke="#059669"/>
-    <text x="650" y="267" fill="#6EE7B7">3. StackMaskState enforces 100% valid control + types</text>
+    <text x="650" y="267" fill="#6EE7B7">3. 100% valid &#183; Z3-proven &#183; runs in Wasmtime (0.7 ms)</text>
 
     <rect x="634" y="292" width="512" height="36" rx="8" fill="#111C33" stroke="#D97706"/>
-    <text x="650" y="315" fill="#FDE68A">4. Z3 + Wasmtime + DSSEv1 (decompile lazily if asked)</text>
+    <text x="650" y="315" fill="#FDE68A">4. Exact result mid-sentence &#8212; or export .wasm file</text>
   </g>
-  <text x="634" y="352" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" fill="#34D399">0 code tokens emitted &#183; 100% valid Wasm &#183; mathematically certified</text>
+  <text x="634" y="352" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif" font-size="12" fill="#34D399">0 code tokens written &#183; 6.4&#215; faster &#183; runs offline anywhere</text>
 </svg>

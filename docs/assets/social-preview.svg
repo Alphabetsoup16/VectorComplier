@@ -97,31 +97,31 @@
 
   <!-- Right Copy Column -->
   <g transform="translate(396, 136)">
-    <rect x="0" y="0" width="292" height="36" rx="18" fill="#0EA5E9" fill-opacity="0.14" stroke="#38BDF8" stroke-opacity="0.48"/>
-    <text x="146" y="23" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="14" font-weight="700" fill="#7DD3FC">EXECUTABLE MODALITY &#183; APACHE-2.0</text>
+    <rect x="0" y="0" width="496" height="36" rx="18" fill="#0EA5E9" fill-opacity="0.14" stroke="#38BDF8" stroke-opacity="0.48"/>
+    <text x="248" y="23" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="13.5" font-weight="700" fill="#7DD3FC">NATIVE VERIFIED CPU FOR OPEN-WEIGHT LLMS &#183; APACHE-2.0</text>
 
     <text x="0" y="114" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="78" font-weight="800" fill="url(#sp-title)" letter-spacing="-2.0">VectorCompiler</text>
-    <text x="0" y="166" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="27" font-weight="500" fill="#E2E8F0">Give any frozen LLM a 0.3% Executable Modality.</text>
-    <text x="0" y="206" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" fill="#94A3B8">Direct residual-stream &#8594; formally verified WebAssembly.</text>
-    <text x="0" y="242" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="18" font-weight="600" fill="#6EE7B7">Qwen3-14B &#183; Llama-3.1-8B &#183; Apple MLX &#183; Rust/Z3</text>
+    <text x="0" y="166" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="30" font-weight="600" fill="#E2E8F0">Give any LLM a native, verified CPU.</text>
+    <text x="0" y="206" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="20" fill="#94A3B8">Compile activations directly to safe WebAssembly &#8212; 0 code tokens, &lt;1 ms.</text>
+    <text x="0" y="244" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="16" font-weight="600" fill="#6EE7B7">Qwen3-4B (30 MB) &#183; Qwen3-14B &#183; Llama-3.1-8B &#183; MLX &#183; Rust/Z3</text>
   </g>
 
   <!-- Bottom 4 High-Contrast Metric Pills -->
   <g transform="translate(96, 446)">
     <rect x="0" y="0" width="256" height="92" rx="16" fill="#0D1628" stroke="#1E293B" stroke-width="1.5"/>
-    <text x="24" y="42" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="29" font-weight="800" fill="#38BDF8">0.36%</text>
-    <text x="24" y="68" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15.5" font-weight="600" fill="#94A3B8">Added Params (Frozen LLM)</text>
+    <text x="24" y="42" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="29" font-weight="800" fill="#38BDF8">30 MB</text>
+    <text x="24" y="68" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15.5" font-weight="600" fill="#94A3B8">Drop-In Add-On</text>
 
     <rect x="276" y="0" width="256" height="92" rx="16" fill="#0D1628" stroke="#1E293B" stroke-width="1.5"/>
-    <text x="300" y="42" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="29" font-weight="800" fill="#34D399">6.4&#215;</text>
-    <text x="300" y="68" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15.5" font-weight="600" fill="#94A3B8">Faster vs. Grammar LoRA</text>
+    <text x="300" y="42" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="29" font-weight="800" fill="#34D399">20 / 20</text>
+    <text x="300" y="68" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15.5" font-weight="600" fill="#94A3B8">Exact Math vs. 3/20</text>
 
     <rect x="552" y="0" width="256" height="92" rx="16" fill="#0D1628" stroke="#1E293B" stroke-width="1.5"/>
-    <text x="576" y="42" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="29" font-weight="800" fill="#FBBF24">100%</text>
-    <text x="576" y="68" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15.5" font-weight="600" fill="#94A3B8">Valid Wasm (Z3 Verified)</text>
+    <text x="576" y="42" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="29" font-weight="800" fill="#FBBF24">6.4&#215;</text>
+    <text x="576" y="68" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15.5" font-weight="600" fill="#94A3B8">Faster vs. Codegen</text>
 
     <rect x="828" y="0" width="260" height="92" rx="16" fill="#0D1628" stroke="#1E293B" stroke-width="1.5"/>
     <text x="852" y="42" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="29" font-weight="800" fill="#A5B4FC">0 Tok</text>
-    <text x="852" y="68" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15.5" font-weight="600" fill="#94A3B8">Source Code Emitted</text>
+    <text x="852" y="68" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15.5" font-weight="600" fill="#94A3B8">Code Written</text>
   </g>
 </svg>

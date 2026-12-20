@@ -73,12 +73,12 @@ flowchart BT
 
 ---
 
-## Drop-In Universal Executable Modality (`v30`)
+## Drop-In Executable Head Architecture
 
-Beyond the standalone Rust compiler, the Python SDK (`sdk/python/vectorcompiler/`) packages a standardized 4-component executable head (`schemas/executable_head_spec_v1.schema.json`, [`docs/EXECUTABLE_HEAD_SPEC.md`](EXECUTABLE_HEAD_SPEC.md)) occupying **`0.301%–0.360%`** of backbone parameters:
+Beyond the standalone Rust compiler, the Python SDK (`sdk/python/vectorcompiler/`) packages a standardized 4-component executable head (`schemas/executable_head_spec_v1.schema.json`, [`docs/EXECUTABLE_HEAD_SPEC.md`](EXECUTABLE_HEAD_SPEC.md)) occupying **`0.30%–0.38%`** of backbone parameters (`Qwen3-4B`: `15.34M` / `30.7 MB`; `Llama-3.1-8B`: `24.13M` / `50.05 MB`; `Qwen3-14B`: `53.20M` / `114.44 MB`):
 - **`SinglePassLatentGate` (`vc_single_pass_gate_v1`):** `0.0918 ms` learned decision gate over `H_split` (`latent_bin_v1` supporting `f16`/`bf16`/`f32`, `T <= 256`).
 - **Native Wasm Head (`qwen25_native_wasm_head_v1`) + optional `direct_latent_decoder_v1` drafter:** grammar-masked `120`-tok (or arena-gated `127`-tok) Macro-IR emitting `100%` valid Wasm, `.component.wasm`, SIMD `v128`, Metal, and WGSL (`0` code tokens).
-- **`AlignedResultProjector` (`vc_aligned_result_projector_v2`):** factored global + 16-symbol value-slot projector enabling `stream_interleaved_readout()` to emit exact Wasmtime results (`20/20` verbatim, `10/10` counterfactual, `6/6` `0.0`-diff bypass).
+- **`BackboneVocabResultProjector` (`vc_vocab_result_projector_v1`, `5.04 MB` F32) & `AlignedResultProjector` (`vc_aligned_result_projector_v2`, `15.42 MB` F32):** enable `stream_interleaved_readout()` to inject exact Wasmtime outputs straight into frozen upper layers (**`20/20`** multi-type vs. `3/20` base, **`4/4`** prose-wrapped, **`4/4`** dual-step, **`10/10`** counterfactuals, **`6/6`** `0.0`-diff bypass).
 
 ---
 

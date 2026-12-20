@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 340" width="1200" height="340" role="img" aria-label="VectorCompiler — Universal Executable Modality for Open-Weight LLMs">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 340" width="1200" height="340" role="img" aria-label="VectorCompiler — Give any open-weight LLM a native, verified CPU inside its forward pass">
   <defs>
     <linearGradient id="hb-bg" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#070B14"/>
@@ -92,7 +92,7 @@
   <!-- Top Badges -->
   <g transform="translate(172, 34)">
     <rect x="0" y="0" width="218" height="25" rx="12.5" fill="#0EA5E9" fill-opacity="0.14" stroke="#38BDF8" stroke-opacity="0.48"/>
-    <text x="109" y="16.5" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="11" font-weight="700" fill="#7DD3FC">0.30%&#8211;0.36% Drop-In Modality</text>
+    <text x="109" y="16.5" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="11" font-weight="700" fill="#7DD3FC">30 MB Drop-In Add-On</text>
 
     <rect x="230" y="0" width="194" height="25" rx="12.5" fill="#10B981" fill-opacity="0.13" stroke="#34D399" stroke-opacity="0.45"/>
     <text x="327" y="16.5" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="11" font-weight="700" fill="#6EE7B7">#![forbid(unsafe_code)]</text>
@@ -106,45 +106,43 @@
 
   <!-- Title + Subtitle -->
   <text x="172" y="110" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="47" font-weight="800" fill="url(#hb-title)" letter-spacing="-1.0">VectorCompiler</text>
-  <text x="172" y="138" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16.5" fill="#CBD5E1">The drop-in Executable Modality for open-weight LLMs &#8212; zero source-code tokens, formally verified WebAssembly.</text>
+  <text x="172" y="138" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" fill="#CBD5E1">Give any open-weight LLM a native, verified CPU inside its forward pass.</text>
 
-  <!-- 4-Head Dual-Path Flow Bar -->
+  <!-- Plain-English 5-Step Flow Bar -->
   <rect x="44" y="166" width="1112" height="50" rx="12" fill="#0D1526" stroke="#334155" stroke-width="1.2"/>
   <rect x="44" y="166" width="1112" height="3" rx="1.5" fill="url(#hb-line)"/>
-  <g font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="12.2" font-weight="700">
-    <text x="64" y="196" fill="#A5B4FC">Frozen H_S</text>
-    <text x="151" y="196" fill="#64748B">&#8594;</text>
-    <text x="174" y="196" fill="#FDE68A">Gate (0.092 ms)</text>
-    <text x="319" y="196" fill="#64748B">&#8594;</text>
-    <text x="342" y="196" fill="#38BDF8">Wasm Head + Mask (100%)</text>
-    <text x="536" y="196" fill="#64748B">&#8594;</text>
-    <text x="559" y="196" fill="#6EE7B7">egg &#183; Z3 &#183; Wasmtime</text>
-    <text x="720" y="196" fill="#64748B">&#8594;</text>
-    <text x="743" y="196" fill="#C4B5FD">5.04 MB Vocab Projector</text>
-    <text x="955" y="196" fill="#64748B">&#8594;</text>
-    <text x="978" y="196" fill="#F8FAFC">Exact Readout</text>
+  <g font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="12.8" font-weight="700">
+    <text x="108" y="196" text-anchor="middle" fill="#A5B4FC">Prompt</text>
+    <text x="178" y="196" text-anchor="middle" fill="#64748B">&#8594;</text>
+    <text x="278" y="196" text-anchor="middle" fill="#FDE68A">Router (0.09 ms)</text>
+    <text x="382" y="196" text-anchor="middle" fill="#64748B">&#8594;</text>
+    <text x="514" y="196" text-anchor="middle" fill="#38BDF8">Wasm Head (0 code tok)</text>
+    <text x="646" y="196" text-anchor="middle" fill="#64748B">&#8594;</text>
+    <text x="772" y="196" text-anchor="middle" fill="#6EE7B7">Z3 + Wasmtime (0.7 ms)</text>
+    <text x="898" y="196" text-anchor="middle" fill="#64748B">&#8594;</text>
+    <text x="1028" y="196" text-anchor="middle" fill="#F8FAFC">Exact Answer (or .wasm)</text>
   </g>
 
   <!-- Bottom 4 KPI Cards -->
   <g transform="translate(44, 236)">
     <rect x="0" y="0" width="266" height="72" rx="12" fill="#0D1526" stroke="#1E293B" stroke-width="1.2"/>
-    <text x="18" y="25" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.8" font-weight="600" fill="#94A3B8">Peak Qwen3-14B (KL-RLOO / ReST)</text>
-    <text x="18" y="49" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="19" font-weight="800" fill="#38BDF8">188/296 Turn-2</text>
-    <text x="18" y="64" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="10.4" fill="#64748B">163/256 core + 25/40 OOD &#183; 140 G</text>
+    <text x="18" y="25" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.8" font-weight="600" fill="#94A3B8">Frozen Qwen3-14B Math &amp; Data</text>
+    <text x="18" y="49" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="19" font-weight="800" fill="#34D399">20 / 20 Exact</text>
+    <text x="18" y="64" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="10.4" fill="#64748B">vs. 3/20 base &#183; 0.0 chat diff</text>
 
     <rect x="282" y="0" width="266" height="72" rx="12" fill="#0D1526" stroke="#1E293B" stroke-width="1.2"/>
-    <text x="300" y="25" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.8" font-weight="600" fill="#94A3B8">Interleaved Frozen-14B Readout</text>
-    <text x="300" y="49" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="19" font-weight="800" fill="#34D399">18/20 &#183; 4/4 Dual-KV</text>
-    <text x="300" y="64" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="10.4" fill="#64748B">5.04 MB &#183; 20/20 scalar &#183; 0.0 diff</text>
+    <text x="300" y="25" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.8" font-weight="600" fill="#94A3B8">Laptop-Friendly Qwen3-4B</text>
+    <text x="300" y="49" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="19" font-weight="800" fill="#38BDF8">30.7 MB Add-On</text>
+    <text x="300" y="64" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="10.4" fill="#64748B">135/256 single-pass &#183; 179/296</text>
 
     <rect x="564" y="0" width="266" height="72" rx="12" fill="#0D1526" stroke="#1E293B" stroke-width="1.2"/>
-    <text x="582" y="25" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.8" font-weight="600" fill="#94A3B8">Controlled 1.5B vs. Grammar LoRA</text>
+    <text x="582" y="25" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.8" font-weight="600" fill="#94A3B8">vs. Grammar-Constrained Codegen</text>
     <text x="582" y="49" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="19" font-weight="800" fill="#FBBF24">6.4&#215; Faster &#183; 0 Tok</text>
-    <text x="582" y="64" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="10.4" fill="#64748B">9.8&#215; p95 &#183; 32/40 vs 30/40 LoRA</text>
+    <text x="582" y="64" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="10.4" fill="#64748B">9.8&#215; p95 &#183; 32/40 vs 30/40</text>
 
     <rect x="846" y="0" width="266" height="72" rx="12" fill="#0D1526" stroke="#1E293B" stroke-width="1.2"/>
-    <text x="864" y="25" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.8" font-weight="600" fill="#94A3B8">Verified Software &amp; GPU Stack</text>
-    <text x="864" y="49" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="19" font-weight="800" fill="#A5B4FC">100% Valid &#183; Metal</text>
-    <text x="864" y="64" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="10.4" fill="#64748B">29/29 crates &#183; 4.01&#215; SIMD &#183; DSSE</text>
+    <text x="864" y="25" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.8" font-weight="600" fill="#94A3B8">Safety &amp; Hardware Stack</text>
+    <text x="864" y="49" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="19" font-weight="800" fill="#A5B4FC">100% Valid Wasm</text>
+    <text x="864" y="64" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="10.4" fill="#64748B">29/29 Rust crates &#183; Z3 &#183; Metal</text>
   </g>
 </svg>
