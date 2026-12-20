@@ -573,10 +573,14 @@ class _ManifoldPool:
                 }
                 if c.get("memory_hex") is not None:
                     payload["memory_hex"] = c["memory_hex"]
-                if c.get("read_memory_len") is not None:
+                exp_mem = c.get("expect_memory_hex")
+                if exp_mem is not None:
+                    payload["expect_memory_hex"] = str(exp_mem)
+                    payload["read_memory_len"] = int(
+                        c.get("read_memory_len") or max(8, len(str(exp_mem)) // 2)
+                    )
+                elif c.get("read_memory_len") is not None:
                     payload["read_memory_len"] = int(c["read_memory_len"])
-                if c.get("expect_memory_hex") is not None:
-                    payload["expect_memory_hex"] = str(c["expect_memory_hex"])
                 req = {
                     "jsonrpc": "2.0",
                     "id": ci,
@@ -602,34 +606,33 @@ class _ManifoldPool:
                     if isinstance(out, dict) and out.get("trapped"):
                         trapped = True
                     continue
-                if c.get("expect_memory_hex") is not None:
-                    if (
-                        str(out.get("memory_hex") or "").lower()
-                        == str(c["expect_memory_hex"]).lower()
-                    ):
-                        passed += 1
-                    continue
                 got = out.get("result_scalar") or {}
                 want = c.get("expect")
                 gv = got.get("value")
-                if gv is None:
-                    continue
-                if isinstance(want, dict):
-                    ty, wv = want.get("type"), want.get("value")
-                    if (
-                        got.get("type") == ty
-                        and wv is not None
-                        and (
-                            (ty in ("i32", "i64") and int(gv) == int(wv))
-                            or (
-                                ty not in ("i32", "i64")
-                                and not math.isnan(float(gv))
-                                and abs(float(gv) - float(wv)) <= 1e-4
+                scalar_ok = False
+                if gv is not None:
+                    if isinstance(want, dict):
+                        ty, wv = want.get("type"), want.get("value")
+                        if (
+                            got.get("type") == ty
+                            and wv is not None
+                            and (
+                                (ty in ("i32", "i64") and int(gv) == int(wv))
+                                or (
+                                    ty not in ("i32", "i64")
+                                    and not math.isnan(float(gv))
+                                    and abs(float(gv) - float(wv)) <= 1e-4
+                                )
                             )
-                        )
-                    ):
+                        ):
+                            scalar_ok = True
+                    elif gv == want:
+                        scalar_ok = True
+                if exp_mem is not None:
+                    mem_ok = bool(out.get("matched_expect", False))
+                    if scalar_ok and mem_ok:
                         passed += 1
-                elif gv == want:
+                elif scalar_ok:
                     passed += 1
             return {
                 "all_passed": passed == len(cases),
@@ -852,9 +855,42 @@ class _DepthAwareNativeHead(nn.Module):
             "lora_alpha": str(int(self.alpha)),
             "lora_targets": ",".join(ALL_TARGETS),
             "num_think_tokens": str(self.num_think),
+            "prompt_conditioning": "sig_header_v1",
+            "max_prompt_len": str(MAX_PROMPT_LEN),
         }
         path.parent.mkdir(parents=True, exist_ok=True)
         save_file(tensors, str(path), metadata=meta)
+
+    def load_mlx_compatible_safetensors(self, path: Path) -> None:
+        """Load weights saved by `save_mlx_compatible_safetensors` (exact warm-start)."""
+        from safetensors import safe_open
+
+        with safe_open(str(path), framework="pt", device="cpu") as fh:
+            meta = dict(fh.metadata() or {})
+            if int(meta.get("vocab_size", 0)) != TYPED_VOCAB_SIZE:
+                raise ValueError(
+                    f"Init ckpt vocab_size={meta.get('vocab_size')} != {TYPED_VOCAB_SIZE}"
+                )
+            if int(meta.get("layer_split", -1)) != self.layer_split:
+                raise ValueError(
+                    f"Init ckpt layer_split={meta.get('layer_split')} != {self.layer_split}"
+                )
+            with torch.no_grad():
+                self.wasm_emb.weight.copy_(fh.get_tensor("wasm_emb.weight").to(self.device))
+                self.sig_emb.weight.copy_(fh.get_tensor("sig_emb.weight").to(self.device))
+                self.wasm_head.weight.copy_(fh.get_tensor("wasm_head.weight").to(self.device))
+                self.wasm_head.bias.copy_(fh.get_tensor("wasm_head.bias").to(self.device))
+                self.emb_scale.copy_(fh.get_tensor("emb_scale").reshape(1).to(self.device))
+                if self.think_emb is not None and "think_emb.weight" in fh.keys():  # noqa: SIM118
+                    self.think_emb.copy_(fh.get_tensor("think_emb.weight").to(self.device))
+                for li in range(self.layer_split, self.n_layers):
+                    for proj in ALL_TARGETS:
+                        section = "mlp" if proj in MLP_PROJS else "self_attn"
+                        seq = self.loras[f"l{li}_{proj}"]
+                        ka = f"layers.{li}.{section}.{proj}.lora_a"
+                        kb = f"layers.{li}.{section}.{proj}.lora_b"
+                        seq[0].weight.copy_(fh.get_tensor(ka).to(self.device))
+                        seq[1].weight.copy_(fh.get_tensor(kb).to(self.device))
 
     def _proj(self, x: torch.Tensor, li: int, proj: str, base_mod: nn.Module) -> torch.Tensor:
         out = base_mod(x)
@@ -1366,6 +1402,8 @@ def _run_self_test() -> None:
             assert fh.get_tensor("layers.2.self_attn.q_proj.lora_b").shape == (64, 4)
             assert fh.get_tensor("layers.3.mlp.down_proj.lora_a").shape == (4, 128)
             assert fh.get_tensor("layers.3.mlp.down_proj.lora_b").shape == (64, 4)
+            assert meta["prompt_conditioning"] == "sig_header_v1"
+        head.load_mlx_compatible_safetensors(sp)
     assert _infer_interface_from_prompt("Compute the 10th Fibonacci number.", iter_locals=4)[
         "locals"
     ] == ["i32", "i32", "i32", "i32"]
@@ -1384,6 +1422,7 @@ def main() -> None:
     parser.add_argument("--flex-k", type=int, default=8)
     parser.add_argument("--use-ckpt", action="store_true")
     parser.add_argument("--data-dir", type=Path, default=Path("/vcdata"))
+    parser.add_argument("--init-ckpt", default="")
     parser.add_argument("--hf-model-repo", default="swolf616/vectorcompiler-v13")
     parser.add_argument("--hf-ckpt-path", default="")
     parser.add_argument("--hf-results-repo", default="swolf616/vectorcompiler-data-v13")
@@ -1400,7 +1439,7 @@ def main() -> None:
     if not args.hf_ckpt_path or not args.hf_results_path:
         raise ValueError("--hf-ckpt-path and --hf-results-path are required")
 
-    from huggingface_hub import HfApi
+    from huggingface_hub import HfApi, hf_hub_download
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
     t_all0 = time.perf_counter()
@@ -1467,6 +1506,16 @@ def main() -> None:
         device=device,
         act_dtype=torch.bfloat16,
     )
+    if args.init_ckpt:
+        init_path = Path(
+            hf_hub_download(
+                repo_id=args.hf_model_repo,
+                filename=args.init_ckpt,
+                token=os.environ.get("HF_TOKEN"),
+            )
+        )
+        head.load_mlx_compatible_safetensors(init_path)
+        print(f"Warm-started from {args.hf_model_repo}/{args.init_ckpt}", flush=True)
     trainable_params = head.trainable_param_count()
     backbone_params = sum(p.numel() for p in model.parameters())
     pct_of_bb = round(100.0 * trainable_params / max(1, backbone_params), 4)

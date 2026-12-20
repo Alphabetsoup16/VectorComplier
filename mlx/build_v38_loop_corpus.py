@@ -260,6 +260,9 @@ class TaskSpec:
         cases_args: list[list[Any]],
         *,
         result_type: str = "i32",
+        has_memory: bool = False,
+        memory_pages: int | None = None,
+        mem_cases: list[dict[str, Any]] | None = None,
     ) -> None:
         self.family = family
         self.param_types = param_types
@@ -269,6 +272,9 @@ class TaskSpec:
         self.prompts = prompts
         self.ref_fn = ref_fn
         self.cases_args = cases_args
+        self.has_memory = has_memory
+        self.memory_pages = memory_pages
+        self.mem_cases = mem_cases
 
 
 def _gen_all_families(rng: random.Random) -> list[TaskSpec]:
@@ -3169,6 +3175,757 @@ def _gen_all_families(rng: random.Random) -> list[TaskSpec]:
             )
         )
 
+    # 45. Parameterized variants for previously 1-spec classic families + linear-memory slice loops
+    # 45a. Coprime & shifted GCD
+    specs.append(
+        TaskSpec(
+            "v38_gcd",
+            ["i32", "i32"],
+            ["i32", "i32", "i32"],
+            [
+                "local_get_0",
+                "local_set_2",
+                "local_get_1",
+                "local_set_3",
+                *_while_loop(
+                    ["local_get_3", "i32_const_0", "i32_ne"],
+                    [
+                        "local_get_2",
+                        "local_get_3",
+                        "i32_rem_u",
+                        "local_set_4",
+                        "local_get_3",
+                        "local_set_2",
+                        "local_get_4",
+                        "local_set_3",
+                    ],
+                ),
+                "local_get_2",
+                "i32_const_1",
+                "i32_eq",
+                "return",
+            ],
+            [
+                "Return 1 if non-negative integers a and b are coprime (gcd(a, b) == 1), else 0.",
+                "Test whether gcd(a, b) == 1 using the Euclidean loop.",
+                "Check if a and b share no common divisor greater than 1.",
+                "Evaluate coprime(a, b) via iterative remainder loop.",
+            ],
+            lambda a, b: 1 if _ref_gcd(a, b) == 1 else 0,
+            [[8, 9], [12, 18], [14, 15], [21, 14], [17, 13], [1, 5], [0, 1], [6, 9]],
+        )
+    )
+    # 45b. Falling factorial product a * (a - 1) * ... * (a - k + 1)
+    for k_ff in (2, 3, 4):
+
+        def _ref_ff(a: int, k: int = k_ff) -> int:
+            p = 1
+            for j in range(k):
+                p = _i32(p * (_i32(a) - j))
+            return p
+
+        specs.append(
+            TaskSpec(
+                "v38_factorial",
+                ["i32"],
+                ["i32", "i32"],
+                [
+                    "i32_const_1",
+                    "local_set_1",
+                    *_for_range(
+                        2,
+                        ["i32_const_0"],
+                        [*_ce(k_ff)],
+                        [
+                            "local_get_1",
+                            "local_get_0",
+                            "local_get_2",
+                            "i32_sub",
+                            "i32_mul",
+                            "local_set_1",
+                        ],
+                        inclusive=False,
+                    ),
+                    "local_get_1",
+                    "return",
+                ],
+                [
+                    f"Compute the falling factorial a * (a-1) * ... * (a-{k_ff - 1}) using a loop.",
+                    f"Return the product of {k_ff} consecutive descending integers starting at a.",
+                    f"Iteratively evaluate P(a, {k_ff}) in i32 arithmetic.",
+                ],
+                _ref_ff,
+                [[0], [1], [3], [4], [5], [6], [7], [10]],
+            )
+        )
+    # 45c. Proper divisors sum (d in 1..a-1 with a % d == 0)
+    specs.append(
+        TaskSpec(
+            "v38_divisors_sum",
+            ["i32"],
+            ["i32", "i32"],
+            [
+                "zero_l1",
+                *_for_range(
+                    2,
+                    ["i32_const_1"],
+                    ["local_get_0"],
+                    [
+                        "local_get_0",
+                        "local_get_2",
+                        "i32_rem_u",
+                        "i32_eqz",
+                        "if_void",
+                        "local_get_2",
+                        "acc_add_l1",
+                        "end",
+                    ],
+                    inclusive=False,
+                ),
+                "local_get_1",
+                "return",
+            ],
+            [
+                "Compute the sum of all proper positive divisors of a (strictly less than a).",
+                "Return aliquot sum s(a) = sum_{1 <= d < a, d | a} d.",
+                "Iteratively sum divisors of a excluding a itself.",
+            ],
+            lambda n: sum(d for d in range(1, max(1, _i32(n))) if _i32(n) % d == 0),
+            [[1], [2], [6], [10], [12], [16], [28], [17]],
+        )
+    )
+    # 45d. Base-b digit counts (b in 2, 8, 16)
+    for b_dc in (2, 8, 16):
+
+        def _ref_dcb(n: int, b: int = b_dc) -> int:
+            n = abs(_i32(n))
+            if n == 0:
+                return 1
+            c = 0
+            while n > 0:
+                c += 1
+                n //= b
+            return c
+
+        specs.append(
+            TaskSpec(
+                "v38_digit_count",
+                ["i32"],
+                ["i32"],
+                [
+                    "local_get_0",
+                    "i32_eqz",
+                    "if_i32",
+                    "i32_const_1",
+                    "else",
+                    "local_get_0",
+                    "i32_const_0",
+                    "i32_lt_s",
+                    "if_void",
+                    "i32_const_0",
+                    "local_get_0",
+                    "i32_sub",
+                    "local_set_0",
+                    "end",
+                    "zero_l1",
+                    *_while_loop(
+                        ["local_get_0", "i32_const_0", "i32_gt_s"],
+                        [
+                            "i32_const_1",
+                            "acc_add_l1",
+                            "local_get_0",
+                            *_ce(b_dc),
+                            "i32_div_s",
+                            "local_set_0",
+                        ],
+                    ),
+                    "local_get_1",
+                    "end",
+                    "return",
+                ],
+                [
+                    f"Count the number of base-{b_dc} digits in integer a (1 for a == 0).",
+                    f"Iteratively divide |a| by {b_dc} to find its length in base {b_dc}.",
+                    f"Return base_{b_dc}_digit_count(a) using a loop.",
+                ],
+                _ref_dcb,
+                [[0], [1], [7], [8], [15], [64], [255], [4096]],
+            )
+        )
+
+    # 45e. Max decimal digit of non-negative integer a
+    def _ref_max_d(n: int) -> int:
+        n = max(0, _i32(n))
+        m = 0
+        while n > 0:
+            d = n % 10
+            if d > m:
+                m = d
+            n //= 10
+        return m
+
+    specs.append(
+        TaskSpec(
+            "v38_digit_sum_10",
+            ["i32"],
+            ["i32", "i32"],
+            [
+                "zero_l1",
+                *_while_loop(
+                    ["local_get_0", "i32_const_0", "i32_gt_s"],
+                    [
+                        "local_get_0",
+                        "i32_const_10",
+                        "i32_rem_u",
+                        "local_set_2",
+                        "local_get_2",
+                        "local_get_1",
+                        "i32_gt_s",
+                        "if_void",
+                        "local_get_2",
+                        "local_set_1",
+                        "end",
+                        "local_get_0",
+                        "i32_const_10",
+                        "i32_div_s",
+                        "local_set_0",
+                    ],
+                ),
+                "local_get_1",
+                "return",
+            ],
+            [
+                "Return the largest decimal digit in non-negative integer a.",
+                "Iteratively scan base-10 digits of a and return the maximum digit.",
+                "Find max_digit(a) using % 10 and / 10 in a loop.",
+            ],
+            _ref_max_d,
+            [[0], [5], [19], [42], [307], [812], [9041], [12345]],
+        )
+    )
+    # 45f. Halving/division step count by base b in (3, 4, 10)
+    for b_hs in (3, 4, 10):
+
+        def _ref_hsb(n: int, b: int = b_hs) -> int:
+            n = max(0, _i32(n))
+            c = 0
+            while n >= b:
+                n //= b
+                c += 1
+            return c
+
+        specs.append(
+            TaskSpec(
+                "v38_halving_steps",
+                ["i32"],
+                ["i32"],
+                [
+                    "zero_l1",
+                    *_while_loop(
+                        ["local_get_0", *_ce(b_hs), "i32_ge_s"],
+                        [
+                            "local_get_0",
+                            *_ce(b_hs),
+                            "i32_div_s",
+                            "local_set_0",
+                            "i32_const_1",
+                            "acc_add_l1",
+                        ],
+                    ),
+                    "local_get_1",
+                    "return",
+                ],
+                [
+                    f"Count how many times a can be integer-divided by {b_hs} while a >= {b_hs}.",
+                    f"Compute floor(log_{b_hs}(a)) via repeated division loop (0 if a < {b_hs}).",
+                    f"Return the base-{b_hs} reduction step count of non-negative integer a.",
+                ],
+                _ref_hsb,
+                [[0], [1], [3], [9], [16], [27], [100], [1000]],
+            )
+        )
+    # 45g. Fixed-base iterative power b^a for b in (2, 3, 5)
+    for b_pw in (2, 3, 5):
+        specs.append(
+            TaskSpec(
+                "v38_pow_iter",
+                ["i32"],
+                ["i32", "i32"],
+                [
+                    "i32_const_1",
+                    "local_set_1",
+                    *_for_range(
+                        2,
+                        ["i32_const_0"],
+                        ["local_get_0"],
+                        ["local_get_1", *_ce(b_pw), "i32_mul", "local_set_1"],
+                        inclusive=False,
+                    ),
+                    "local_get_1",
+                    "return",
+                ],
+                [
+                    f"Compute {b_pw}^a iteratively using a loop (1 if a <= 0).",
+                    f"Return {b_pw} raised to the non-negative power a in i32 arithmetic.",
+                    f"Multiply accumulator by {b_pw} exactly a times.",
+                ],
+                lambda n, b=b_pw: _i32(b ** max(0, _i32(n))),
+                [[0], [1], [2], [3], [4], [5], [6], [8]],
+            )
+        )
+    # 45h. Pentagonal & hexagonal numbers
+    specs.append(
+        TaskSpec(
+            "v38_triangular",
+            ["i32"],
+            [],
+            [
+                "local_get_0",
+                "i32_const_0",
+                "i32_le_s",
+                "if_i32",
+                "i32_const_0",
+                "else",
+                "local_get_0",
+                "local_get_0",
+                "i32_const_3",
+                "i32_mul",
+                "i32_const_1",
+                "i32_sub",
+                "i32_mul",
+                "i32_const_2",
+                "i32_div_s",
+                "end",
+                "return",
+            ],
+            [
+                "Compute the a-th pentagonal number a * (3*a - 1) / 2 (0 if a <= 0).",
+                "Return pentagonal(a) using exact signed integer division.",
+                "Evaluate the a-th pentagonal figurate number.",
+            ],
+            lambda n: 0 if _i32(n) <= 0 else _i32(_trunc_div(_i32(_i32(n) * (3 * _i32(n) - 1)), 2)),
+            [[0], [1], [2], [3], [4], [5], [7], [10]],
+        )
+    )
+    specs.append(
+        TaskSpec(
+            "v38_triangular",
+            ["i32"],
+            [],
+            [
+                "local_get_0",
+                "i32_const_0",
+                "i32_le_s",
+                "if_i32",
+                "i32_const_0",
+                "else",
+                "local_get_0",
+                "local_get_0",
+                "i32_const_2",
+                "i32_mul",
+                "i32_const_1",
+                "i32_sub",
+                "i32_mul",
+                "end",
+                "return",
+            ],
+            [
+                "Compute the a-th hexagonal number a * (2*a - 1) (0 if a <= 0).",
+                "Return hexagonal(a) for integer a.",
+                "Evaluate the a-th hexagonal figurate number.",
+            ],
+            lambda n: 0 if _i32(n) <= 0 else _i32(_i32(n) * (2 * _i32(n) - 1)),
+            [[0], [1], [2], [3], [4], [5], [7], [10]],
+        )
+    )
+    # 45i. Linear-memory i32 & u8 slice loop families (`v38_slice_i32_loops`, `has_memory=True`)
+    import struct as _struct
+
+    def _pack_i32s(vals: list[int]) -> str:
+        return b"".join(_struct.pack("<i", _i32(v)) for v in vals).hex()
+
+    def _pack_u8s(vals: list[int]) -> str:
+        return bytes(v & 0xFF for v in vals).hex()
+
+    i32_arrays = [
+        [3, 9, -2, 7],
+        [1, 2, 3, 4, 5],
+        [-5, -1, -8, -3],
+        [10, 0, 20, 0, 5],
+        [42],
+        [6, 3, 8, 1, 9, 2],
+        [0, 0, 0, 0],
+        [7, -7, 4, -4, 12],
+    ]
+
+    def _mk_i32_cases(fn_arr: Callable[[list[int]], int]) -> list[dict[str, Any]]:
+        out = []
+        for arr in i32_arrays:
+            out.append(
+                {
+                    "args": [
+                        {"type": "i32", "value": 0},
+                        {"type": "i32", "value": len(arr)},
+                    ],
+                    "memory_hex": _pack_i32s(arr),
+                    "expect": {"type": "i32", "value": _i32(fn_arr(arr))},
+                }
+            )
+        return out
+
+    # Slice sum, xor, count even, count positive, weighted index sum, sum(arr[i] + k)
+    specs.append(
+        TaskSpec(
+            "v38_slice_i32_loops",
+            ["i32", "i32"],
+            ["i32", "i32"],
+            [
+                "zero_l2",
+                "i32_const_0",
+                "local_get_1",
+                "for_lt_l3",
+                "local_get_0",
+                "local_get_3",
+                "load_i32_idx",
+                "acc_add_l2",
+                "for_end",
+                "local_get_2",
+                "return",
+            ],
+            [
+                "Compute the sum of all elements in an i32 slice (ptr, len).",
+                "Iteratively accumulate arr[0..len] as i32 from linear memory.",
+                "Sum the len signed 32-bit integers stored starting at ptr.",
+                "Return the total of an i32 array given pointer a and length b.",
+            ],
+            lambda _a, _b: 0,
+            [],
+            has_memory=True,
+            memory_pages=1,
+            mem_cases=_mk_i32_cases(lambda arr: sum(arr)),
+        )
+    )
+    specs.append(
+        TaskSpec(
+            "v38_slice_i32_loops",
+            ["i32", "i32"],
+            ["i32", "i32"],
+            [
+                "zero_l2",
+                "i32_const_0",
+                "local_get_1",
+                "for_lt_l3",
+                "local_get_0",
+                "local_get_3",
+                "load_i32_idx",
+                "acc_xor_l2",
+                "for_end",
+                "local_get_2",
+                "return",
+            ],
+            [
+                "Compute the bitwise XOR reduction of an i32 slice (ptr, len).",
+                "Iteratively XOR all len 32-bit integers starting at pointer ptr.",
+                "Return arr[0] ^ arr[1] ^ ... ^ arr[len - 1] for an i32 slice.",
+                "Find the XOR checksum of the i32 array at (ptr, len).",
+            ],
+            lambda _a, _b: 0,
+            [],
+            has_memory=True,
+            memory_pages=1,
+            mem_cases=_mk_i32_cases(lambda arr: eval("^".join(str(x) for x in arr)) if arr else 0),
+        )
+    )
+    specs.append(
+        TaskSpec(
+            "v38_slice_i32_loops",
+            ["i32", "i32"],
+            ["i32", "i32"],
+            [
+                "zero_l2",
+                "i32_const_0",
+                "local_get_1",
+                "for_lt_l3",
+                "local_get_0",
+                "local_get_3",
+                "load_i32_idx",
+                "i32_const_0",
+                "i32_gt_s",
+                "if_void",
+                "i32_const_1",
+                "acc_add_l2",
+                "end",
+                "for_end",
+                "local_get_2",
+                "return",
+            ],
+            [
+                "Count how many strictly positive elements (> 0) are in an i32 slice (ptr, len).",
+                "Iteratively count entries with arr[i] > 0 in the i32 slice at (ptr, len).",
+                "Return the number of positive 32-bit integers in memory slice (ptr, len).",
+            ],
+            lambda _a, _b: 0,
+            [],
+            has_memory=True,
+            memory_pages=1,
+            mem_cases=_mk_i32_cases(lambda arr: sum(1 for x in arr if x > 0)),
+        )
+    )
+    specs.append(
+        TaskSpec(
+            "v38_slice_i32_loops",
+            ["i32", "i32"],
+            ["i32", "i32"],
+            [
+                "zero_l2",
+                "i32_const_0",
+                "local_get_1",
+                "for_lt_l3",
+                "local_get_0",
+                "local_get_3",
+                "load_i32_idx",
+                "i32_const_1",
+                "i32_and",
+                "i32_eqz",
+                "if_void",
+                "i32_const_1",
+                "acc_add_l2",
+                "end",
+                "for_end",
+                "local_get_2",
+                "return",
+            ],
+            [
+                "Count how many even integers are in an i32 slice (ptr, len).",
+                "Return the count of elements divisible by 2 in memory slice (ptr, len).",
+                "Iteratively count entries with (arr[i] & 1) == 0.",
+            ],
+            lambda _a, _b: 0,
+            [],
+            has_memory=True,
+            memory_pages=1,
+            mem_cases=_mk_i32_cases(lambda arr: sum(1 for x in arr if x % 2 == 0)),
+        )
+    )
+    specs.append(
+        TaskSpec(
+            "v38_slice_i32_loops",
+            ["i32", "i32"],
+            ["i32", "i32"],
+            [
+                "zero_l2",
+                "i32_const_0",
+                "local_get_1",
+                "for_lt_l3",
+                "local_get_0",
+                "local_get_3",
+                "load_i32_idx",
+                "local_get_3",
+                "i32_mul",
+                "acc_add_l2",
+                "for_end",
+                "local_get_2",
+                "return",
+            ],
+            [
+                "Compute the index-weighted sum sum_{i=0..len-1} arr[i] * i over an i32 slice (ptr, len).",
+                "Iteratively accumulate element times its index across i32 slice (ptr, len).",
+                "Return the dot product of i32 slice (ptr, len) with [0, 1, ..., len-1].",
+            ],
+            lambda _a, _b: 0,
+            [],
+            has_memory=True,
+            memory_pages=1,
+            mem_cases=_mk_i32_cases(lambda arr: sum(x * i for i, x in enumerate(arr))),
+        )
+    )
+    # In-place u8 slice XOR mask returning length
+    u8_samples = [
+        ([1, 2, 3, 4], 0xFF),
+        ([0xAA, 0x55, 0x0F], 0xF0),
+        ([10, 20, 30, 40, 50], 0x03),
+        ([0, 255], 0x0F),
+    ]
+    specs.append(
+        TaskSpec(
+            "v38_slice_i32_loops",
+            ["i32", "i32", "i32"],
+            ["i32"],
+            [
+                "i32_const_0",
+                "local_set_3",
+                *_while_loop(
+                    ["local_get_3", "local_get_1", "i32_lt_s"],
+                    [
+                        "local_get_0",
+                        "local_get_3",
+                        "i32_add",
+                        "local_get_0",
+                        "local_get_3",
+                        "i32_add",
+                        "i32_load8_u_0",
+                        "local_get_2",
+                        "i32_xor",
+                        "i32_store8_0",
+                        "local_get_3",
+                        "i32_const_1",
+                        "i32_add",
+                        "local_set_3",
+                    ],
+                ),
+                "local_get_1",
+                "return",
+            ],
+            [
+                "XOR every byte of u8 slice (ptr, len) in place with mask c and return len.",
+                "Mutate mem_u8[ptr + i] ^= mask for 0 <= i < len and return len.",
+                "Apply in-place bytewise XOR with parameter c to slice (a, b).",
+            ],
+            lambda _a, _b, _c: 0,
+            [],
+            has_memory=True,
+            memory_pages=1,
+            mem_cases=[
+                {
+                    "args": [
+                        {"type": "i32", "value": 0},
+                        {"type": "i32", "value": len(bs)},
+                        {"type": "i32", "value": msk},
+                    ],
+                    "memory_hex": _pack_u8s(bs),
+                    "expect_memory_hex": _pack_u8s([(b ^ msk) & 0xFF for b in bs]),
+                    "read_memory_len": len(bs),
+                    "expect": {"type": "i32", "value": len(bs)},
+                }
+                for bs, msk in u8_samples
+            ],
+        )
+    )
+    # In-place i32 slice negate-if-negative (abs in-place) returning sum of absolute values
+    specs.append(
+        TaskSpec(
+            "v38_slice_i32_loops",
+            ["i32", "i32"],
+            ["i32", "i32", "i32"],
+            [
+                "zero_l2",
+                "i32_const_0",
+                "local_get_1",
+                "for_lt_l3",
+                "local_get_0",
+                "local_get_3",
+                "load_i32_idx",
+                "local_set_4",
+                "local_get_4",
+                "i32_const_0",
+                "i32_lt_s",
+                "if_void",
+                "i32_const_0",
+                "local_get_4",
+                "i32_sub",
+                "local_set_4",
+                "local_get_0",
+                "local_get_3",
+                "i32_const_2",
+                "i32_shl",
+                "i32_add",
+                "local_get_4",
+                "i32_store_0",
+                "end",
+                "local_get_4",
+                "acc_add_l2",
+                "for_end",
+                "local_get_2",
+                "return",
+            ],
+            [
+                "Replace negative elements in i32 slice (ptr, len) with their absolute values in place and return the sum.",
+                "Mutate arr[i] = abs(arr[i]) for each element in (ptr, len) and return the total.",
+                "Perform in-place abs on i32 array (ptr, len) and return the L1 norm.",
+            ],
+            lambda _a, _b: 0,
+            [],
+            has_memory=True,
+            memory_pages=1,
+            mem_cases=[
+                {
+                    "args": [
+                        {"type": "i32", "value": 0},
+                        {"type": "i32", "value": len(arr)},
+                    ],
+                    "memory_hex": _pack_i32s(arr),
+                    "expect_memory_hex": _pack_i32s([abs(x) for x in arr]),
+                    "read_memory_len": len(arr) * 4,
+                    "expect": {"type": "i32", "value": _i32(sum(abs(x) for x in arr))},
+                }
+                for arr in i32_arrays[:6]
+            ],
+        )
+    )
+    # Count i32 elements == target c in slice (ptr, len)
+    eq_cases = [
+        ([1, 2, 1, 3, 1], 1),
+        ([5, 5, 5], 5),
+        ([1, 2, 3, 4], 9),
+        ([0, -1, 0, 2], 0),
+    ]
+    specs.append(
+        TaskSpec(
+            "v38_slice_i32_loops",
+            ["i32", "i32", "i32"],
+            ["i32", "i32"],
+            [
+                "i32_const_0",
+                "local_set_3",
+                "i32_const_0",
+                "local_set_4",
+                *_while_loop(
+                    ["local_get_4", "local_get_1", "i32_lt_s"],
+                    [
+                        "local_get_0",
+                        "local_get_4",
+                        "load_i32_idx",
+                        "local_get_2",
+                        "i32_eq",
+                        "if_void",
+                        "local_get_3",
+                        "i32_const_1",
+                        "i32_add",
+                        "local_set_3",
+                        "end",
+                        "local_get_4",
+                        "i32_const_1",
+                        "i32_add",
+                        "local_set_4",
+                    ],
+                ),
+                "local_get_3",
+                "return",
+            ],
+            [
+                "Count occurrences of value c in i32 slice (ptr, len).",
+                "Iteratively scan (ptr, len) and count how many elements equal c.",
+                "Return count(arr[i] == c) for i32 array at (a, b).",
+            ],
+            lambda _a, _b, _c: 0,
+            [],
+            has_memory=True,
+            memory_pages=1,
+            mem_cases=[
+                {
+                    "args": [
+                        {"type": "i32", "value": 0},
+                        {"type": "i32", "value": len(arr)},
+                        {"type": "i32", "value": tgt},
+                    ],
+                    "memory_hex": _pack_i32s(arr),
+                    "expect": {"type": "i32", "value": sum(1 for x in arr if x == tgt)},
+                }
+                for arr, tgt in eq_cases
+            ],
+        )
+    )
+
     return specs
 
 
@@ -3193,7 +3950,7 @@ def _verify_spec_wasmtime(
             param_types=spec.param_types,
             result_type=spec.result_type,
             num_locals=len(spec.locs),
-            allow_memory=False,
+            allow_memory=spec.has_memory,
             max_body_tokens=128,
             max_control_depth=6,
         )
@@ -3201,7 +3958,40 @@ def _verify_spec_wasmtime(
         return False, [], [], f"decode_err:{exc}"
     if not isinstance(mod, dict) or not mod.get("func"):
         return False, [], [], "empty_module"
+    if spec.memory_pages is not None:
+        mod["memory_pages"] = spec.memory_pages
     cases: list[dict[str, Any]] = []
+    if spec.mem_cases:
+        for mc_case in spec.mem_cases:
+            run_kw: dict[str, Any] = {
+                "ir": mod,
+                "typed_args": mc_case["args"],
+                "fuel": 300_000,
+                "memory_hex": mc_case["memory_hex"],
+            }
+            exp_mem = mc_case.get("expect_memory_hex")
+            if exp_mem is not None:
+                run_kw["expect_memory_hex"] = str(exp_mem)
+                run_kw["read_memory_len"] = int(
+                    mc_case.get("read_memory_len") or max(8, len(str(exp_mem)) // 2)
+                )
+            try:
+                res = mc.run(**run_kw)
+            except Exception as exc:
+                return False, [], [], f"mem_run_err:{exc}"
+            if not res.get("ok") or res.get("trapped"):
+                return False, [], [], f"trap:{res.get('trap_reason')}"
+            got_obj = res.get("result_scalar") or {}
+            want_obj = mc_case["expect"]
+            if got_obj.get("value") is None or _i32(int(got_obj["value"])) != int(
+                want_obj["value"]
+            ):
+                return False, [], [], f"mem_mismatch got={got_obj} want={want_obj}"
+            if exp_mem is not None and not res.get("matched_expect", False):
+                return False, [], [], f"mem_hex_mismatch got={res.get('memory_hex')} want={exp_mem}"
+            cases.append(mc_case)
+        ids = [TYPED_NAME_TO_ID[t] for t in spec.tokens]
+        return True, ids, cases, "ok"
     for raw_args in spec.cases_args:
         want_raw = spec.ref_fn(*raw_args)
         want_obj = _scalar_json(spec.result_type, want_raw)
@@ -3272,21 +4062,21 @@ def main() -> None:
             ok_by_fam[sp.family] += 1
             for t in sp.tokens:
                 token_counts[t] += 1
-            sig_id = _sig_id_for_row(sp.param_types, sp.result_type, sp.locs, False)
+            sig_id = _sig_id_for_row(sp.param_types, sp.result_type, sp.locs, sp.has_memory)
             # Emit each distinct natural-English phrasing template (filter any prompt collision)
             kept_prompts = [p for p in sp.prompts if _norm_prompt(p) not in forb_prompts]
             leaked_skipped += len(sp.prompts) - len(kept_prompts)
             for p_idx, prompt in enumerate(kept_prompts):
                 row = {
-                    "category": "v38_loop_recurrence",
+                    "category": "v38_slice_loop" if sp.has_memory else "v38_loop_recurrence",
                     "family": sp.family,
                     "sig_id": sig_id,
                     "prompt": prompt,
                     "param_types": sp.param_types,
                     "result_type": sp.result_type,
                     "locals": sp.locs,
-                    "memory_pages": None,
-                    "has_memory": False,
+                    "memory_pages": sp.memory_pages,
+                    "has_memory": sp.has_memory,
                     "helpers": [],
                     "imports": [],
                     "tok_names": sp.tokens,
@@ -3318,20 +4108,33 @@ def main() -> None:
         raise RuntimeError(f"Non-zero failed_specs={sum(fail_by_fam.values())}: {fail_reasons}")
     if missing_v4:
         raise RuntimeError(f"Missing Macro-IR v4 token coverage: {missing_v4}")
-    # Hold out 300 disjoint v38 rows (stratified across all families) for v38_sft_val
-    rng.shuffle(verified_rows)
+    # Stratified per-family split: guarantee EVERY family has >= 80% in train AND >= 1 row in val!
+    by_fam: dict[str, list[dict[str, Any]]] = {}
+    for r in verified_rows:
+        by_fam.setdefault(r["family"], []).append(r)
     v38_val_new: list[dict[str, Any]] = []
     v38_train_new: list[dict[str, Any]] = []
-    val_fam_seen: Counter[str] = Counter()
-    for r in verified_rows:
-        if len(v38_val_new) < 300 and val_fam_seen[r["family"]] < 8:
-            v38_val_new.append(r)
-            val_fam_seen[r["family"]] += 1
-        else:
-            r_train = {k: v for k, v in r.items() if k != "cases"}
-            v38_train_new.append(r_train)
+    train_fam_counts: Counter[str] = Counter()
+    val_fam_counts: Counter[str] = Counter()
+    for fam in sorted(by_fam):
+        frows = by_fam[fam]
+        rng.shuffle(frows)
+        n_val = max(1, min(6, len(frows) // 5)) if len(frows) >= 2 else 0
+        for idx, r in enumerate(frows):
+            if idx < n_val:
+                v38_val_new.append(r)
+                val_fam_counts[fam] += 1
+            else:
+                v38_train_new.append({k: v for k, v in r.items() if k != "cases"})
+                train_fam_counts[fam] += 1
+    missing_train_fams = [f for f in ok_by_fam if train_fam_counts[f] == 0]
+    missing_val_fams = [f for f in ok_by_fam if val_fam_counts[f] == 0]
+    if missing_train_fams or missing_val_fams:
+        raise RuntimeError(
+            f"Stratified split invariant broken: missing_train={missing_train_fams}, missing_val={missing_val_fams}"
+        )
 
-    # 3. Merge with deduplicated v17_sft_train.jsonl
+    # 3. Merge with deduplicated v17_sft_train.jsonl (+ 1x boost on non-trivial slice/multiphase families)
     v17_raw = [
         json.loads(line)
         for line in V17_TRAIN.read_text(encoding="utf-8").splitlines()
@@ -3350,7 +4153,25 @@ def main() -> None:
             seen_hashes.add(h)
             v17_dedup.append(r)
 
-    # Oversample v38 verified loops 3x? Keep 1x unique + 50% spare-local 4-local scratchpad augmentation!
+    boost_fams = frozenset(
+        (
+            "slice_scans_u8_i32_i64",
+            "byte_word_mutate_read",
+            "slice_mem_loops",
+            "slice_minmax_search_earlyexit",
+            "byte_slice_read_mutate_rich",
+            "i32_i64_slice_scan_and_search",
+            "nested_multiphase_rich",
+            "multi_phase_and_2d_long",
+            "comp_dag_rich",
+        )
+    )
+    boost_rows = [
+        dict(r, source=str(r.get("source") or "v17") + "+slice_boost")
+        for r in v17_dedup
+        if r.get("family") in boost_fams
+    ]
+
     base_merged = list(v17_dedup)
     for r in v38_train_new:
         h = hashlib.sha256(
@@ -3380,10 +4201,10 @@ def main() -> None:
             rc["source"] = str(r.get("source") or "v17") + "+spare4loc"
             spare_aug.append(rc)
 
-    full_train = base_merged + spare_aug
+    full_train = base_merged + boost_rows + spare_aug
     rng.shuffle(full_train)
 
-    # Validation set: v17_sft_val + 200 disjoint v38 loops
+    # Validation set: v17_sft_val + stratified v38 validation rows
     v17_val = [
         json.loads(line)
         for line in V17_VAL.read_text(encoding="utf-8").splitlines()
@@ -3391,9 +4212,27 @@ def main() -> None:
     ]
     full_val = v17_val + v38_val_new
 
-    # RL pool: up to 1,500 verified loop/recurrence tasks (with 8 Wasmtime cases each)
-    rng.shuffle(rl_candidates)
-    rl_pool = rl_candidates[:1500]
+    # RL pool: up to 1,200 verified tasks sampled round-robin across ALL families
+    rl_by_fam: dict[str, list[dict[str, Any]]] = {}
+    for r in rl_candidates:
+        rl_by_fam.setdefault(r["family"], []).append(r)
+    for frows in rl_by_fam.values():
+        rng.shuffle(frows)
+    rl_pool: list[dict[str, Any]] = []
+    round_i = 0
+    fams_sorted = sorted(rl_by_fam)
+    while len(rl_pool) < 1200:
+        added = False
+        for fam in fams_sorted:
+            frows = rl_by_fam[fam]
+            if round_i < len(frows):
+                rl_pool.append(frows[round_i])
+                added = True
+                if len(rl_pool) >= 1200:
+                    break
+        if not added:
+            break
+        round_i += 1
 
     def _write_jsonl(path: Path, rows: list[dict[str, Any]]) -> None:
         with path.open("w", encoding="utf-8") as fh:
@@ -3405,13 +4244,16 @@ def main() -> None:
     _write_jsonl(OUT_DIR / "v38_rl_pool.jsonl", rl_pool)
 
     summary = {
-        "version": "v38_ir160",
+        "version": "v39_ir160_stratified",
         "vocab_size": 160,
         "elapsed_seconds": round(time.perf_counter() - t0, 2),
         "v17_raw_rows": len(v17_raw),
         "v17_dedup_rows": len(v17_dedup),
+        "v17_slice_multiphase_boost_rows": len(boost_rows),
         "v38_specs_generated": len(specs),
         "v38_families_verified": len(ok_by_fam),
+        "v38_families_in_train": len(train_fam_counts),
+        "v38_families_in_val": len(val_fam_counts),
         "v38_families_failed": dict(fail_by_fam),
         "v38_fail_reasons": fail_reasons,
         "v38_leaked_skipped_vs_296": leaked_skipped,
