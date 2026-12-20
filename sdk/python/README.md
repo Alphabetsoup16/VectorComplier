@@ -88,7 +88,7 @@ Inspect any `executable_head_spec_v1` manifest or `.safetensors` head checkpoint
 ```python
 from vectorcompiler import ExecutableHeadSpec, inspect_checkpoint_header
 
-info = inspect_checkpoint_header("qwen3_14b_v18_sft.safetensors")
+info = inspect_checkpoint_header("qwen3_14b_v31_unified_rloo.safetensors")
 print(info.head_type, info.layer_split, info.num_params)
 ```
 

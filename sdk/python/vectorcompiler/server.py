@@ -35,39 +35,49 @@ MODEL_ASSET_PROFILES: dict[str, dict[str, str | None]] = {
         "feedback_proj": None,
         "feedback_lora": None,
     },
-    "7b": {
-        "decoder": "direct_latent_decoder_7b_v1.safetensors",
+    "gemma4": {
+        "decoder": None,
         "lora": None,
-        "feedback_proj": "direct_in_llm_feedback_proj_7b_v1.safetensors",
-        "feedback_lora": "qwen25_7b_feedback_lora_v1.safetensors",
+        "feedback_proj": None,
+        "feedback_lora": None,
     },
-    "1.5b": {
-        "decoder": "direct_latent_decoder_v1.safetensors",
+    "8b": {
+        "decoder": None,
         "lora": None,
-        "feedback_proj": "direct_in_llm_feedback_proj_v1.safetensors",
-        "feedback_lora": "qwen25_15b_feedback_lora_v1.safetensors",
+        "feedback_proj": None,
+        "feedback_lora": None,
+    },
+    "4b": {
+        "decoder": None,
+        "lora": None,
+        "feedback_proj": None,
+        "feedback_lora": None,
     },
 }
 
 
 def detect_model_profile(model_dir: str | Path) -> str:
-    """Detect backbone profile (`llama8b`, `14b`, `7b`, or `1.5b`) from `config.json`."""
+    """Detect backbone profile (`gemma4`, `llama8b`, `14b`, `8b`, or `4b`) from `config.json`."""
     cfg_path = Path(model_dir) / "config.json"
     if cfg_path.is_file():
         try:
             cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
             model_type = str(cfg.get("model_type") or "").lower()
             archs = " ".join(str(a).lower() for a in (cfg.get("architectures") or []))
+            if "gemma" in model_type or "gemma" in archs:
+                return "gemma4"
             if model_type == "llama" or "llama" in archs:
                 return "llama8b"
             hidden = int(cfg.get("hidden_size", 0))
             if hidden >= 5120:
                 return "14b"
-            if hidden >= 3072:
-                return "7b"
+            if hidden >= 4096:
+                return "8b"
+            if hidden >= 2048:
+                return "4b"
         except (OSError, ValueError, TypeError):
             pass
-    return "1.5b"
+    return "4b"
 
 
 def resolve_server_assets(
@@ -81,7 +91,7 @@ def resolve_server_assets(
     manifest_path: str | Path | None = None,
     cache_dir: str | Path | None = None,
 ) -> dict[str, str | None]:
-    """Resolve 7B or 1.5B latent decoder, Mid-LoRA, and Turn-2 feedback checkpoint paths."""
+    """Resolve optional latent decoder, Mid-LoRA, and Turn-2 feedback checkpoint paths."""
     profile = MODEL_ASSET_PROFILES[detect_model_profile(model_dir)]
     overrides: dict[str, str | Path | None] = {
         "decoder": decoder_weights,

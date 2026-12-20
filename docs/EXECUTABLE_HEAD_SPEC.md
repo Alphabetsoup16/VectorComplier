@@ -1,6 +1,6 @@
 # VectorCompiler Universal Executable Head Specification (`v1`)
 
-A standardized, lightweight (**`0.30%–0.38%`** of backbone parameters: `30.7 MB` on `Qwen3-4B`, `50.05 MB` core on `Llama-3.1-8B`, `114.44 MB` full on `Qwen3-14B`) executable modality that any inference engine or frontier lab can attach alongside vision and audio heads to turn exact computation, data transformation, formal verification, and GPU/SIMD kernels into a sub-50ms neural reflex — emitting **`0` source-code tokens**.
+A standardized, lightweight (**`0.30%–0.38%`** of backbone parameters: `30.7 MB` on `Qwen3-4B`, `50.05 MB` core on `Llama-3.1-8B`, `104.06 MB` full on `Qwen3-14B`) executable modality that any inference engine or frontier lab can attach alongside vision and audio heads to turn exact computation, data transformation, formal verification, and GPU/SIMD kernels into a sub-50ms neural reflex — emitting **`0` source-code tokens**.
 
 Schema: [`schemas/executable_head_spec_v1.schema.json`](../schemas/executable_head_spec_v1.schema.json)
 Reference manifests & checkpoints:
@@ -46,15 +46,15 @@ All engines connect over the same length-prefixed binary wire protocol **`latent
 
   bundle = attach_executable_head(
       "models/executable_head_qwen3_14b_v30.json",
-      gate_weights="/path/to/qwen3_14b_v28_single_pass_gate.safetensors",
-      projector_weights="/path/to/qwen3_14b_v29_aligned_result_projector.safetensors",
+      gate_weights="/path/to/qwen3_14b_v37_single_pass_gate.safetensors",
+      projector_weights="/path/to/qwen3_14b_v33_vocab_result_projector.safetensors",
   )
   print(bundle.readiness_report())
   ```
 - **CLI Inspection:**
   ```bash
   vectorcompiler inspect-head models/executable_head_qwen3_14b_v30.json
-  vectorcompiler inspect-head /path/to/qwen3_14b_v28_single_pass_gate.safetensors --json
+  vectorcompiler inspect-head /path/to/qwen3_14b_v37_single_pass_gate.safetensors --json
   vectorcompiler benchmark-card
   ```
 

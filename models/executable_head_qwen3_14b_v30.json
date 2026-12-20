@@ -1,7 +1,7 @@
 {
   "spec_version": 1,
   "head_id": "vc-executable-head-qwen3-14b-v30",
-  "description": "Complete drop-in universal executable modality for Qwen/Qwen3-14B (v28 single-pass gate, v26 async REINFORCE-K native Wasm head, v17 speculative drafter, and v29 aligned interleaved result projector).",
+  "description": "Complete drop-in universal executable modality for Qwen/Qwen3-14B (v37 single-pass gate, v31 unified RLOO native Wasm head, v36 KL speculative drafter, and v33 full-vocab interleaved result projector).",
   "backbone": {
     "family": "qwen3",
     "source_model": "Qwen/Qwen3-14B",
@@ -16,7 +16,7 @@
   "components": {
     "gate": {
       "arch": "vc_single_pass_gate_v1",
-      "checkpoint": "qwen3_14b_v28_single_pass_gate.safetensors",
+      "checkpoint": "qwen3_14b_v37_single_pass_gate.safetensors",
       "hf_repo": "swolf616/vectorcompiler",
       "param_count": 2638084,
       "dtype": "f32",
@@ -24,7 +24,7 @@
     },
     "wasm_head": {
       "arch": "qwen25_native_wasm_head_v1",
-      "checkpoint": "qwen3_14b_v26_reinforce_k.safetensors",
+      "checkpoint": "qwen3_14b_v31_unified_rloo.safetensors",
       "hf_repo": "swolf616/vectorcompiler",
       "param_count": 27000953,
       "dtype": "mixed",
@@ -32,19 +32,19 @@
     },
     "speculative_drafter": {
       "arch": "direct_latent_decoder_v1",
-      "checkpoint": "direct_latent_decoder_qwen3_14b_v17_drafter.safetensors",
+      "checkpoint": "direct_latent_decoder_qwen3_14b_v36_kl_drafter.safetensors",
       "hf_repo": "swolf616/vectorcompiler",
       "param_count": 19520896,
       "dtype": "mixed",
       "size_mb": 37.45
     },
     "result_projector": {
-      "arch": "vc_aligned_result_projector_v2",
-      "checkpoint": "qwen3_14b_v29_aligned_result_projector.safetensors",
+      "arch": "vc_vocab_result_projector_v1",
+      "checkpoint": "qwen3_14b_v33_vocab_result_projector.safetensors",
       "hf_repo": "swolf616/vectorcompiler",
-      "param_count": 4043264,
+      "param_count": 1321088,
       "dtype": "f32",
-      "size_mb": 15.42
+      "size_mb": 5.04
     }
   },
   "runtime_contract": {
@@ -56,22 +56,24 @@
     "zero_code_tokens": true
   },
   "parameter_budget": {
-    "total_head_params": 53203197,
+    "total_head_params": 50481021,
     "backbone_params": 14768307200,
-    "pct_of_backbone": 0.36,
-    "total_size_mb": 114.44
+    "pct_of_backbone": 0.342,
+    "total_size_mb": 104.06
   },
   "verified_benchmarks": {
-    "v26_reinforce_k": "benchmarks/results/flagship_qwen3_14b_v26_reinforce_k_results.json",
+    "v31_unified_rloo": "benchmarks/results/flagship_qwen3_14b_v31_unified_rloo_results.json",
     "v17_sft_greedy_peak": "benchmarks/results/flagship_qwen3_14b_v17_sft_turn2_results.json",
-    "v18_rest_em_flex_peak": "benchmarks/results/flagship_qwen3_14b_v18_sft_results.json",
+    "interleaved_readout_v33": "benchmarks/results/interleaved_readout_v33_results.json",
+    "speculative_drafter_v36": "benchmarks/results/speculative_drafter_v36_results.json",
+    "m1_pilot_120": "benchmarks/results/m1_pilot_120_qwen3_14b_results.json",
+    "m2_sealed600_c1_v2": "benchmarks/results/m2_sealed600_c1_v2_qwen3_14b_mlx_results.json",
+    "m2_sealed600_c2": "benchmarks/results/m2_sealed600_c2_qwen3_14b_mlx_results.json",
     "arena_bench_v1": "benchmarks/results/arena_bench_v1_results.json",
     "module_bench_v1": "benchmarks/results/module_bench_v1_results.json",
     "wasi_apps_bench_v1": "benchmarks/results/wasi_apps_bench_v1_results.json",
     "cert_bench_v1": "benchmarks/results/cert_bench_v1_results.json",
     "engine_tap_bench_v1": "benchmarks/results/engine_tap_bench_v1_results.json",
-    "simd_gpu_bench_v1": "benchmarks/results/simd_gpu_bench_v1_results.json",
-    "interleaved_bench_v1": "benchmarks/results/interleaved_bench_v1_results.json",
-    "interleaved_readout_v29": "benchmarks/results/interleaved_readout_v29_results.json"
+    "simd_gpu_bench_v1": "benchmarks/results/simd_gpu_bench_v1_results.json"
   }
 }

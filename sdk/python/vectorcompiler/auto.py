@@ -63,7 +63,7 @@ MODEL_ALIASES: dict[str, dict[str, Any]] = {
         "layer_split": 32,
         "n_layers": 40,
         "d_model": 5120,
-        "head_size_mb": 114.44,
+        "head_size_mb": 104.06,
     },
     "manifold-exec-gemma4-12b": {
         "backbone": "google/gemma-4-12B-it",

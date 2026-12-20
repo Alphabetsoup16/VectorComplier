@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import concurrent.futures
 import contextlib
-import hashlib
 import http.server
 import io
 import json
@@ -540,73 +539,41 @@ class RuntimeAndServerTest(unittest.TestCase):
     def test_7b_asset_discovery_launch_presets_and_builtin_turn2(self) -> None:
         with tempfile.TemporaryDirectory() as tmpd:
             root = Path(tmpd)
-            m7 = root / "model_7b"
-            m15 = root / "model_15b"
-            cache = root / "cache"
-            m7.mkdir()
-            m15.mkdir()
-            cache.mkdir()
-            (m7 / "config.json").write_text(json.dumps({"hidden_size": 3584}), encoding="utf-8")
-            (m15 / "config.json").write_text(json.dumps({"hidden_size": 1536}), encoding="utf-8")
+            m4 = root / "model_4b"
+            m8 = root / "model_8b"
+            m14 = root / "model_14b"
+            m4.mkdir()
+            m8.mkdir()
+            m14.mkdir()
+            (m4 / "config.json").write_text(json.dumps({"hidden_size": 2560}), encoding="utf-8")
+            (m8 / "config.json").write_text(json.dumps({"hidden_size": 4096}), encoding="utf-8")
+            (m14 / "config.json").write_text(json.dumps({"hidden_size": 5120}), encoding="utf-8")
 
-            self.assertEqual(detect_model_profile(m7), "7b")
-            self.assertEqual(detect_model_profile(m15), "1.5b")
+            self.assertEqual(detect_model_profile(m4), "4b")
+            self.assertEqual(detect_model_profile(m8), "8b")
+            self.assertEqual(detect_model_profile(m14), "14b")
 
-            test_bytes = b"TEST"
-            test_sha = hashlib.sha256(test_bytes).hexdigest()
-            manifest = {
-                "schema_version": 2,
-                "release_repo": "Alphabetsoup16/VectorComplier",
-                "release_tag": "models-v7.0.0",
-                "models": [
-                    {
-                        "path": f"models/{name}",
-                        "sha256": test_sha,
-                        "bytes": len(test_bytes),
-                        "arch": "test",
-                        "role": "default",
-                        "storage": "release",
-                        "asset": name,
-                    }
-                    for name in (
-                        "direct_latent_decoder_7b_v1.safetensors",
-                        "qwen25_7b_mid_lora_v1.safetensors",
-                        "direct_in_llm_feedback_proj_7b_v1.safetensors",
-                        "qwen25_7b_feedback_lora_v1.safetensors",
-                        "direct_latent_decoder_v1.safetensors",
-                        "direct_in_llm_feedback_proj_v1.safetensors",
-                        "qwen25_15b_feedback_lora_v1.safetensors",
-                    )
-                ],
-            }
-            for item in manifest["models"]:
-                (cache / item["asset"]).write_bytes(test_bytes)
-            manifest_path = root / "manifest.json"
-            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
-
-            res7 = resolve_server_assets(m7, manifest_path=manifest_path, cache_dir=cache)
-            self.assertTrue(
-                str(res7["decoder"]).endswith("direct_latent_decoder_7b_v1.safetensors")
+            # Active profiles return None by default (no legacy Qwen2.5-1.5B/7B auto-lookups).
+            res4 = resolve_server_assets(m4)
+            self.assertEqual(
+                res4,
+                {"decoder": None, "lora": None, "feedback_proj": None, "feedback_lora": None},
             )
-            self.assertIsNone(res7["lora"])
-            self.assertTrue(
-                str(res7["feedback_proj"]).endswith("direct_in_llm_feedback_proj_7b_v1.safetensors")
-            )
-            self.assertTrue(
-                str(res7["feedback_lora"]).endswith("qwen25_7b_feedback_lora_v1.safetensors")
-            )
+            custom_dec = root / "custom_dec.safetensors"
             custom_lora = root / "custom_mid_lora.safetensors"
-            res7_override = resolve_server_assets(
-                m7,
+            custom_fb_proj = root / "custom_fb_proj.safetensors"
+            custom_fb_lora = root / "custom_fb_lora.safetensors"
+            res_override = resolve_server_assets(
+                m14,
+                decoder_weights=custom_dec,
                 lora_weights=custom_lora,
-                manifest_path=manifest_path,
-                cache_dir=cache,
+                feedback_proj_weights=custom_fb_proj,
+                feedback_lora_weights=custom_fb_lora,
             )
-            self.assertEqual(res7_override["lora"], str(custom_lora))
-
-            res15 = resolve_server_assets(m15, manifest_path=manifest_path, cache_dir=cache)
-            self.assertTrue(str(res15["decoder"]).endswith("direct_latent_decoder_v1.safetensors"))
-            self.assertIsNone(res15["lora"])
+            self.assertEqual(res_override["decoder"], str(custom_dec))
+            self.assertEqual(res_override["lora"], str(custom_lora))
+            self.assertEqual(res_override["feedback_proj"], str(custom_fb_proj))
+            self.assertEqual(res_override["feedback_lora"], str(custom_fb_lora))
 
             # Launch preset env mapping + dry-run + live pass-through subprocess
             self.assertEqual(set(AGENT_PRESETS), {"claude", "codex", "hermes", "aider", "openai"})
@@ -1487,9 +1454,18 @@ class RuntimeAndServerTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpd:
             td = Path(tmpd)
             for sub, cfg, want in (
-                ("m15", {"hidden_size": 1536, "model_type": "qwen2"}, "1.5b"),
-                ("m7", {"hidden_size": 3584, "model_type": "qwen2"}, "7b"),
+                ("m4", {"hidden_size": 2560, "model_type": "qwen3"}, "4b"),
+                ("m8", {"hidden_size": 4096, "model_type": "qwen3"}, "8b"),
                 ("m14", {"hidden_size": 5120, "model_type": "qwen3"}, "14b"),
+                (
+                    "gemma4",
+                    {
+                        "hidden_size": 3840,
+                        "model_type": "gemma4_unified",
+                        "architectures": ["Gemma4ForConditionalGeneration"],
+                    },
+                    "gemma4",
+                ),
                 (
                     "llama8",
                     {

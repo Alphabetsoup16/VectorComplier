@@ -4,6 +4,10 @@ All notable changes to VectorCompiler (`manifold` + `vectorc` + `vectorcompiler`
 
 ## [Unreleased] - Research v1.1 Follow-Up (`M1–M4`, HF Collection, [Issue #9](https://github.com/Alphabetsoup16/VectorComplier/issues/9))
 
+### Removed & Cleaned (Legacy Model Pruning)
+- **Hugging Face Checkpoints & Legacy Corpora:** Removed 5 superseded `Qwen3-14B` checkpoints from public [`swolf616/vectorcompiler`](https://huggingface.co/swolf616/vectorcompiler) (`v18_sft`, `v26_reinforce_k`, `v28_single_pass_gate`, `v29_aligned_result_projector`, `v17_drafter`; kept all 11 active checkpoints + documented `v37` gates in the model card), removed 24 superseded legacy/smoke files from private `swolf616/vectorcompiler-v13`, and removed 26 superseded `v13`–`v16`/`v18`/`v26` corpus files from private `swolf616/vectorcompiler-data-v13` (keeping `v17/`, `research_v1/`, `benchmarks/`, and `bin/`).
+- **Manifests, SDK Profiles & Dead Scripts:** Dropped the 7 obsolete Qwen2.5-1.5B/7B `storage: "release"` entries from `models/manifest.json` (retaining the 5 active local Rust-engine `.safetensors`), promoted `models/executable_head_qwen3_14b_v30.json` to the active `v37` gate + `v31` RLOO head + `v36` KL drafter + `v33` full-vocab projector bundle (`104.06 MB` / `0.342%`, synced in `auto.py`), modernized `server.py` `MODEL_ASSET_PROFILES` / `detect_model_profile()` to `4b`/`8b`/`14b`/`llama8b`/`gemma4`, deleted 23 unreachable legacy scripts from `mlx/`, and cleared obsolete local caches.
+
 ### Added & Verified
 - **Public Hugging Face Collection Live:** Created [`swolf616/vectorcompiler-manifold-execution-models-6b2811d1bb87699af0535365`](https://huggingface.co/collections/swolf616/vectorcompiler-manifold-execution-models-6b2811d1bb87699af0535365) linking `swolf616/vectorcompiler`, `swolf616/executable-bench-296`, and `swolf616/vectorcompiler-demo`.
 - **Default `v37` Gates in `sdk/python/vectorcompiler/auto.py`:** Added `qwen3_4b_v37_single_pass_gate.safetensors` (`5.04 MB`, `swolf616/vectorcompiler`) to `manifold-exec-4b` and promoted `qwen3_14b_v37_single_pass_gate.safetensors` on `manifold-exec-14b`.

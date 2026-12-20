@@ -111,8 +111,8 @@ How well does a tiny plug-in head compile natural-language requests directly int
 | **`Qwen3-4B`** *(RLOO, `bf16`)* | **`30.7 MB`** | **`136 / 256`** | `157 / 256` | **`23 / 40`** | **`180 / 296`** | [`qwen3_4b_rloo`](benchmarks/results/flagship_qwen3_4b_exec_rloo_bf16_results.json) |
 | **`Qwen3-4B`** *(SFT, `bf16`)* | **`30.7 MB`** | `135 / 256` | `157 / 256` | `22 / 40` | `179 / 296` | [`qwen3_4b_bf16`](benchmarks/results/flagship_qwen3_4b_exec_bf16_results.json) |
 | **`Llama-3.1-8B`** *(`bf16`)* | `50.05 MB` | `127 / 256` | `154 / 256` | `22 / 40` | **`176 / 296`** | [`llama31_8b_bf16`](benchmarks/results/flagship_llama31_8b_v19_sft_results.json) |
-| **`Qwen3-14B`** *(`bf16`)* | `114.44 MB` | `130 / 256` | `161 / 256` | `23 / 40` | **`184 / 296`** | [`qwen3_14b_bf16`](benchmarks/results/flagship_qwen3_14b_v17_sft_bf16_results.json) |
-| **`Qwen3-14B`** *(4-bit MLX)* | `114.44 MB` | `140 / 256`* | **`163 / 256`** | **`25 / 40`** | **`188 / 296`** | [`v31_rloo`](benchmarks/results/flagship_qwen3_14b_v31_unified_rloo_results.json) · [`v18_sft`](benchmarks/results/flagship_qwen3_14b_v18_sft_results.json) |
+| **`Qwen3-14B`** *(`bf16`)* | `104.06 MB` | `130 / 256` | `161 / 256` | `23 / 40` | **`184 / 296`** | [`qwen3_14b_bf16`](benchmarks/results/flagship_qwen3_14b_v17_sft_bf16_results.json) |
+| **`Qwen3-14B`** *(4-bit MLX)* | `104.06 MB` | `140 / 256`* | **`163 / 256`** | **`25 / 40`** | **`188 / 296`** | [`v31_rloo`](benchmarks/results/flagship_qwen3_14b_v31_unified_rloo_results.json) |
 
 <sub>*`140/256` single-pass is the SFT checkpoint ([`v17_sft`](benchmarks/results/flagship_qwen3_14b_v17_sft_results.json)); `163/256` + `25/40` = `188/296` is tied by both the self-distilled and RL-refined checkpoints. On a controlled `1.5B` comparison using the **exact same training data**, latent compilation also beat grammar-constrained text codegen: **`32/40` vs. `30/40`** at **`6.4×` lower median latency (`9.8×` p95)** ([`controlled_text_baselines_v7`](benchmarks/results/controlled_text_baselines_v7_results.json)).</sub>
 
