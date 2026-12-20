@@ -1,0 +1,518 @@
+{
+  "protocol_version": "research_v1",
+  "milestone": "flagship_v38_ir160",
+  "backbone": "Qwen/Qwen3-8B",
+  "n_layers": 36,
+  "layer_split": 18,
+  "n_active_layers": 18,
+  "active_pct": 50.0,
+  "vocab_size": 160,
+  "epochs": 5,
+  "batch_size": 16,
+  "grad_accum": 2,
+  "lr": 0.00025,
+  "use_ckpt": false,
+  "seed": 11,
+  "iter_locals_m2": 4,
+  "train_rows": 26608,
+  "train_tokens": 1863260,
+  "optimizer_steps": 4160,
+  "epoch_losses": [
+    0.8046,
+    0.0968,
+    0.0467,
+    0.0246,
+    0.0087
+  ],
+  "trainable_params": 45023393,
+  "pct_of_backbone": 0.5497,
+  "adapter_size_mb_fp16": 85.88,
+  "peak_vram_gb": 32.4,
+  "cache_seconds": 82.23,
+  "train_seconds": 1508.12,
+  "eval_seconds": 1485.75,
+  "wall_seconds": 3097.64,
+  "checkpoint_repo": "swolf616/vectorcompiler-v13",
+  "checkpoint_path": "qwen3_8b_v38_depth18_ir160_sft.safetensors",
+  "v38_val_greedy": {
+    "total": 535,
+    "valid": 535,
+    "solved": 339,
+    "acc": 0.63364,
+    "by_family": {
+      "bit_hacks_and_mask_math": {
+        "solved": 7,
+        "valid": 9,
+        "total": 9
+      },
+      "byte_slice_read_mutate_rich": {
+        "solved": 2,
+        "valid": 7,
+        "total": 7
+      },
+      "byte_word_mutate_read": {
+        "solved": 2,
+        "valid": 16,
+        "total": 16
+      },
+      "clean_cmp_order_select": {
+        "solved": 20,
+        "valid": 20,
+        "total": 20
+      },
+      "clean_comp_helpers_imports": {
+        "solved": 9,
+        "valid": 9,
+        "total": 9
+      },
+      "clean_iter_loops": {
+        "solved": 16,
+        "valid": 16,
+        "total": 16
+      },
+      "comp_dag_rich": {
+        "solved": 2,
+        "valid": 5,
+        "total": 5
+      },
+      "f32_i64_comp_helpers": {
+        "solved": 3,
+        "valid": 4,
+        "total": 4
+      },
+      "i32_i64_slice_scan_and_search": {
+        "solved": 3,
+        "valid": 4,
+        "total": 4
+      },
+      "inclusive_2loc_loops": {
+        "solved": 16,
+        "valid": 16,
+        "total": 16
+      },
+      "multi_phase_and_2d_long": {
+        "solved": 24,
+        "valid": 24,
+        "total": 24
+      },
+      "nested_and_multiphase_long": {
+        "solved": 20,
+        "valid": 20,
+        "total": 20
+      },
+      "nested_multiphase_rich": {
+        "solved": 11,
+        "valid": 11,
+        "total": 11
+      },
+      "poly_align_bitwise": {
+        "solved": 20,
+        "valid": 20,
+        "total": 20
+      },
+      "rem_div_mod": {
+        "solved": 20,
+        "valid": 20,
+        "total": 20
+      },
+      "slice_minmax_search_earlyexit": {
+        "solved": 6,
+        "valid": 10,
+        "total": 10
+      },
+      "slice_scans_u8_i32_i64": {
+        "solved": 14,
+        "valid": 17,
+        "total": 17
+      },
+      "v38_alternating_series": {
+        "solved": 8,
+        "valid": 8,
+        "total": 8
+      },
+      "v38_bit_intrinsics": {
+        "solved": 7,
+        "valid": 8,
+        "total": 8
+      },
+      "v38_bit_length_loop": {
+        "solved": 2,
+        "valid": 6,
+        "total": 6
+      },
+      "v38_bit_parity_loop": {
+        "solved": 0,
+        "valid": 6,
+        "total": 6
+      },
+      "v38_cmp_direct": {
+        "solved": 6,
+        "valid": 8,
+        "total": 8
+      },
+      "v38_collatz_steps": {
+        "solved": 0,
+        "valid": 6,
+        "total": 6
+      },
+      "v38_ctz_loop": {
+        "solved": 1,
+        "valid": 6,
+        "total": 6
+      },
+      "v38_deep_locals_8": {
+        "solved": 4,
+        "valid": 8,
+        "total": 8
+      },
+      "v38_digit_count": {
+        "solved": 0,
+        "valid": 6,
+        "total": 6
+      },
+      "v38_digit_reverse": {
+        "solved": 0,
+        "valid": 6,
+        "total": 6
+      },
+      "v38_digit_sum_10": {
+        "solved": 1,
+        "valid": 6,
+        "total": 6
+      },
+      "v38_digit_sum_base": {
+        "solved": 8,
+        "valid": 8,
+        "total": 8
+      },
+      "v38_digital_root": {
+        "solved": 0,
+        "valid": 6,
+        "total": 6
+      },
+      "v38_divisors_count": {
+        "solved": 0,
+        "valid": 6,
+        "total": 6
+      },
+      "v38_divisors_sum": {
+        "solved": 0,
+        "valid": 6,
+        "total": 6
+      },
+      "v38_double_factorial": {
+        "solved": 0,
+        "valid": 6,
+        "total": 6
+      },
+      "v38_f32_math_cmp": {
+        "solved": 5,
+        "valid": 8,
+        "total": 8
+      },
+      "v38_factorial": {
+        "solved": 0,
+        "valid": 6,
+        "total": 6
+      },
+      "v38_gcd": {
+        "solved": 0,
+        "valid": 6,
+        "total": 6
+      },
+      "v38_halving_steps": {
+        "solved": 0,
+        "valid": 6,
+        "total": 6
+      },
+      "v38_i64_arith_loops": {
+        "solved": 2,
+        "valid": 8,
+        "total": 8
+      },
+      "v38_int_div_rem": {
+        "solved": 5,
+        "valid": 8,
+        "total": 8
+      },
+      "v38_is_prime": {
+        "solved": 0,
+        "valid": 6,
+        "total": 6
+      },
+      "v38_isqrt_loop": {
+        "solved": 0,
+        "valid": 6,
+        "total": 6
+      },
+      "v38_iter_lcg": {
+        "solved": 8,
+        "valid": 8,
+        "total": 8
+      },
+      "v38_lcm": {
+        "solved": 0,
+        "valid": 6,
+        "total": 6
+      },
+      "v38_mod_filter": {
+        "solved": 8,
+        "valid": 8,
+        "total": 8
+      },
+      "v38_nested_rect": {
+        "solved": 8,
+        "valid": 8,
+        "total": 8
+      },
+      "v38_nested_tri": {
+        "solved": 8,
+        "valid": 8,
+        "total": 8
+      },
+      "v38_popcount_loop": {
+        "solved": 5,
+        "valid": 6,
+        "total": 6
+      },
+      "v38_pow_iter": {
+        "solved": 4,
+        "valid": 5,
+        "total": 5
+      },
+      "v38_pow_mod": {
+        "solved": 8,
+        "valid": 8,
+        "total": 8
+      },
+      "v38_primes_count": {
+        "solved": 0,
+        "valid": 6,
+        "total": 6
+      },
+      "v38_primes_sum": {
+        "solved": 0,
+        "valid": 6,
+        "total": 6
+      },
+      "v38_range_reduce": {
+        "solved": 8,
+        "valid": 8,
+        "total": 8
+      },
+      "v38_recurrence_2": {
+        "solved": 5,
+        "valid": 8,
+        "total": 8
+      },
+      "v38_recurrence_3": {
+        "solved": 6,
+        "valid": 8,
+        "total": 8
+      },
+      "v38_reverse_k_bits": {
+        "solved": 0,
+        "valid": 6,
+        "total": 6
+      },
+      "v38_series_poly": {
+        "solved": 8,
+        "valid": 8,
+        "total": 8
+      },
+      "v38_smallest_prime_factor": {
+        "solved": 0,
+        "valid": 6,
+        "total": 6
+      },
+      "v38_step_series": {
+        "solved": 8,
+        "valid": 8,
+        "total": 8
+      },
+      "v38_tetrahedral": {
+        "solved": 0,
+        "valid": 6,
+        "total": 6
+      },
+      "v38_totient": {
+        "solved": 0,
+        "valid": 6,
+        "total": 6
+      },
+      "v38_triangular": {
+        "solved": 3,
+        "valid": 6,
+        "total": 6
+      },
+      "while_classic_cs": {
+        "solved": 8,
+        "valid": 8,
+        "total": 8
+      }
+    }
+  },
+  "eval_296": {
+    "valid": 296,
+    "greedy_solved": 172,
+    "greedy_acc": 0.58108,
+    "flex_bo8_solved": 192,
+    "flex_bo8_acc": 0.64865,
+    "core_256_greedy": 149,
+    "core_256_flex_bo8": 167,
+    "ext_40_greedy": 23,
+    "ext_40_flex_bo8": 25,
+    "by_suite": {
+      "plb_40": {
+        "greedy": 36,
+        "flex": 37,
+        "total": 40
+      },
+      "order_20": {
+        "greedy": 19,
+        "flex": 20,
+        "total": 20
+      },
+      "slice_16": {
+        "greedy": 7,
+        "flex": 8,
+        "total": 16
+      },
+      "comp_20": {
+        "greedy": 16,
+        "flex": 19,
+        "total": 20
+      },
+      "algo_160": {
+        "greedy": 71,
+        "flex": 83,
+        "total": 160
+      },
+      "external_transfer_40": {
+        "greedy": 23,
+        "flex": 25,
+        "total": 40
+      }
+    },
+    "by_ref_len": {
+      "len_le_48": {
+        "greedy": 171,
+        "flex": 191,
+        "total": 273
+      },
+      "long_gt_48": {
+        "greedy": 1,
+        "flex": 1,
+        "total": 23
+      }
+    },
+    "iter_loops_classic": {
+      "greedy": 9,
+      "flex": 11,
+      "total": 20
+    },
+    "multi_loop_long": {
+      "greedy": 1,
+      "flex": 1,
+      "total": 20
+    }
+  },
+  "latency_ms_cuda": {
+    "prefill_p50": 14.235,
+    "prefill_p95": 14.445,
+    "wasm_decode_p50": 248.073,
+    "wasm_decode_p95": 1910.737,
+    "total_p50": 262.19,
+    "total_p95": 1924.935
+  },
+  "m2_sealed_600_cohort_1_prompt_only": {
+    "compute_total": 500,
+    "raw_wasm_exact": 248,
+    "raw_wasm_acc": 0.496,
+    "strict_hidden_exact": 193,
+    "strict_hidden_acc": 0.386,
+    "eval_seconds": 188.74,
+    "by_stratum": {
+      "scalar_arith": {
+        "exact": 65,
+        "strict": 49,
+        "valid": 108,
+        "trapped": 0,
+        "total": 108
+      },
+      "bitwise_logic": {
+        "exact": 42,
+        "strict": 34,
+        "valid": 104,
+        "trapped": 0,
+        "total": 104
+      },
+      "loops_and_recurrences": {
+        "exact": 35,
+        "strict": 31,
+        "valid": 96,
+        "trapped": 0,
+        "total": 96
+      },
+      "memory_and_slices": {
+        "exact": 21,
+        "strict": 16,
+        "valid": 80,
+        "trapped": 0,
+        "total": 80
+      },
+      "structured_and_composed": {
+        "exact": 85,
+        "strict": 63,
+        "valid": 112,
+        "trapped": 0,
+        "total": 112
+      }
+    }
+  },
+  "m2_sealed_600_cohort_2_prompt_only": {
+    "compute_total": 500,
+    "raw_wasm_exact": 249,
+    "raw_wasm_acc": 0.498,
+    "strict_hidden_exact": 198,
+    "strict_hidden_acc": 0.396,
+    "eval_seconds": 182.49,
+    "by_stratum": {
+      "scalar_arith": {
+        "exact": 66,
+        "strict": 49,
+        "valid": 108,
+        "trapped": 0,
+        "total": 108
+      },
+      "bitwise_logic": {
+        "exact": 46,
+        "strict": 39,
+        "valid": 104,
+        "trapped": 0,
+        "total": 104
+      },
+      "loops_and_recurrences": {
+        "exact": 34,
+        "strict": 30,
+        "valid": 96,
+        "trapped": 0,
+        "total": 96
+      },
+      "memory_and_slices": {
+        "exact": 17,
+        "strict": 16,
+        "valid": 80,
+        "trapped": 0,
+        "total": 80
+      },
+      "structured_and_composed": {
+        "exact": 86,
+        "strict": 64,
+        "valid": 112,
+        "trapped": 0,
+        "total": 112
+      }
+    }
+  }
+}
