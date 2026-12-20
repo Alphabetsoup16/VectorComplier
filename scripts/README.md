@@ -17,6 +17,7 @@ bash scripts/demo.sh             # 30-second synth -> Z3 -> superopt + firewall 
 |---|---|---|
 | [`dev.py`](dev.py) | Unified zero-dependency dev runner (`check`, `bump`, `sync-bin`, `clean`) | Python 3 stdlib |
 | [`demo.sh`](demo.sh) | Interactive 5-stage end-to-end verification demo | bash + `manifold` |
+| [`demo_wasmtime.py`](demo_wasmtime.py) | End-to-end verification demo: compile `.wasm` (`0` code tokens) → Z3 proof → stock `wasmtime --invoke run` | Python + `manifold` + `vectorc` + `wasmtime` |
 | [`install.sh`](install.sh) | SHA-256-verified GitHub Release binary installer (`manifold` + `vectorc`) | POSIX sh + curl + tar |
 | [`sync-packaging.sh`](sync-packaging.sh) | Sync Homebrew formula & installer SHA-256 digests from release assets | bash + python3 |
 | [`bootstrap-dev.sh`](bootstrap-dev.sh) | Check pinned Rust toolchain and optional local dev tools | bash |

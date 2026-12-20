@@ -11,53 +11,43 @@
   "projector_params": 1321088,
   "projector_size_mb": 5.04,
   "roundtrip_max_diff": 0.0,
-  "load_seconds": 0.34,
-  "train_examples": 670,
-  "train_two_span_examples": 80,
-  "train_seconds": 286.46,
+  "load_seconds": 0.82,
+  "train_examples": 1860,
+  "train_two_span_examples": 140,
+  "train_seconds": 514.88,
   "train_history": [
     {
       "epoch": 1,
-      "mean_ce_loss": 0.3738,
-      "elapsed_s": 29.58
+      "mean_ce_loss": 0.2726,
+      "elapsed_s": 75.47
     },
     {
       "epoch": 2,
-      "mean_ce_loss": 0.0963,
-      "elapsed_s": 58.78
+      "mean_ce_loss": 0.0321,
+      "elapsed_s": 152.2
     },
     {
       "epoch": 3,
-      "mean_ce_loss": 0.0277,
-      "elapsed_s": 88.41
+      "mean_ce_loss": 0.0159,
+      "elapsed_s": 229.22
     },
     {
       "epoch": 4,
-      "mean_ce_loss": 0.0189,
-      "elapsed_s": 118.96
+      "mean_ce_loss": 0.003,
+      "elapsed_s": 305.3
     },
     {
       "epoch": 5,
-      "mean_ce_loss": 0.0066,
-      "elapsed_s": 149.75
-    },
-    {
-      "epoch": 6,
-      "mean_ce_loss": 0.0026,
-      "elapsed_s": 188.3
-    },
-    {
-      "epoch": 7,
-      "mean_ce_loss": 0.0008,
-      "elapsed_s": 238.32
+      "mean_ce_loss": 0.0011,
+      "elapsed_s": 381.33
     }
   ],
   "gate1_typed_wasmtime": {
     "tasks": 20,
     "gate_triggered": "19/20",
     "baseline_exact_match": "3/20",
-    "interleaved_exact_match": "18/20",
-    "median_wasm_ms": 0.938,
+    "interleaved_exact_match": "20/20",
+    "median_wasm_ms": 0.724,
     "code_tokens_emitted_total": 0,
     "tasks_detail": [
       {
@@ -69,8 +59,8 @@
         "interleaved_text": "76416",
         "interleaved_ok": true,
         "gate_triggered": true,
-        "wasm_ms": 10.74,
-        "readout_ms": 412.273
+        "wasm_ms": 1.304,
+        "readout_ms": 229.324
       },
       {
         "name": "int_mul_add_2",
@@ -81,8 +71,8 @@
         "interleaved_text": "83397",
         "interleaved_ok": true,
         "gate_triggered": true,
-        "wasm_ms": 1.253,
-        "readout_ms": 386.278
+        "wasm_ms": 0.76,
+        "readout_ms": 235.842
       },
       {
         "name": "int_neg_1",
@@ -93,8 +83,8 @@
         "interleaved_text": "-249349",
         "interleaved_ok": true,
         "gate_triggered": true,
-        "wasm_ms": 1.11,
-        "readout_ms": 476.501
+        "wasm_ms": 0.76,
+        "readout_ms": 262.419
       },
       {
         "name": "int_neg_2",
@@ -105,8 +95,8 @@
         "interleaved_text": "-102594",
         "interleaved_ok": true,
         "gate_triggered": true,
-        "wasm_ms": 1.067,
-        "readout_ms": 439.4
+        "wasm_ms": 0.741,
+        "readout_ms": 258.032
       },
       {
         "name": "int_big_1",
@@ -117,8 +107,8 @@
         "interleaved_text": "650176",
         "interleaved_ok": true,
         "gate_triggered": true,
-        "wasm_ms": 1.111,
-        "readout_ms": 451.15
+        "wasm_ms": 0.755,
+        "readout_ms": 265.981
       },
       {
         "name": "int_small",
@@ -129,8 +119,8 @@
         "interleaved_text": "-810",
         "interleaved_ok": true,
         "gate_triggered": true,
-        "wasm_ms": 0.931,
-        "readout_ms": 269.576
+        "wasm_ms": 0.728,
+        "readout_ms": 171.386
       },
       {
         "name": "bool_gt_t1",
@@ -141,8 +131,8 @@
         "interleaved_text": "true",
         "interleaved_ok": true,
         "gate_triggered": true,
-        "wasm_ms": 1.17,
-        "readout_ms": 134.118
+        "wasm_ms": 0.75,
+        "readout_ms": 77.815
       },
       {
         "name": "bool_gt_f1",
@@ -153,8 +143,8 @@
         "interleaved_text": "false",
         "interleaved_ok": true,
         "gate_triggered": true,
-        "wasm_ms": 0.945,
-        "readout_ms": 162.344
+        "wasm_ms": 0.724,
+        "readout_ms": 76.551
       },
       {
         "name": "bool_gt_t2",
@@ -165,8 +155,8 @@
         "interleaved_text": "true",
         "interleaved_ok": true,
         "gate_triggered": true,
-        "wasm_ms": 0.913,
-        "readout_ms": 129.076
+        "wasm_ms": 0.695,
+        "readout_ms": 69.73
       },
       {
         "name": "bool_gt_f2",
@@ -177,8 +167,8 @@
         "interleaved_text": "false",
         "interleaved_ok": true,
         "gate_triggered": true,
-        "wasm_ms": 1.004,
-        "readout_ms": 132.768
+        "wasm_ms": 0.707,
+        "readout_ms": 77.928
       },
       {
         "name": "hex_xor_1",
@@ -189,8 +179,8 @@
         "interleaved_text": "0x9bf4",
         "interleaved_ok": true,
         "gate_triggered": true,
-        "wasm_ms": 0.858,
-        "readout_ms": 386.977
+        "wasm_ms": 0.729,
+        "readout_ms": 232.161
       },
       {
         "name": "hex_xor_2",
@@ -198,11 +188,11 @@
         "expect": "0xf00f",
         "baseline_text": "0x______.\n\nOkay, so I need to compute the XOR of 652",
         "baseline_ok": false,
-        "interleaved_text": "0xf0f0f",
-        "interleaved_ok": false,
+        "interleaved_text": "0xf00f",
+        "interleaved_ok": true,
         "gate_triggered": true,
-        "wasm_ms": 0.758,
-        "readout_ms": 447.428
+        "wasm_ms": 0.711,
+        "readout_ms": 234.895
       },
       {
         "name": "hex_xor_3",
@@ -213,8 +203,8 @@
         "interleaved_text": "0xff00",
         "interleaved_ok": true,
         "gate_triggered": true,
-        "wasm_ms": 0.898,
-        "readout_ms": 321.904
+        "wasm_ms": 0.717,
+        "readout_ms": 198.373
       },
       {
         "name": "hex_xor_4",
@@ -225,8 +215,8 @@
         "interleaved_text": "0x152ae",
         "interleaved_ok": true,
         "gate_triggered": true,
-        "wasm_ms": 0.877,
-        "readout_ms": 456.685
+        "wasm_ms": 0.71,
+        "readout_ms": 260.099
       },
       {
         "name": "arr_pair_1",
@@ -234,11 +224,11 @@
         "expect": "[437, 42]",
         "baseline_text": "[437, 42]",
         "baseline_ok": true,
-        "interleaved_text": "[43, 42]",
-        "interleaved_ok": false,
+        "interleaved_text": "[437, 42]",
+        "interleaved_ok": true,
         "gate_triggered": true,
-        "wasm_ms": 0.898,
-        "readout_ms": 503.545
+        "wasm_ms": 0.703,
+        "readout_ms": 321.597
       },
       {
         "name": "arr_pair_2",
@@ -249,8 +239,8 @@
         "interleaved_text": "[527, 48]",
         "interleaved_ok": true,
         "gate_triggered": true,
-        "wasm_ms": 0.897,
-        "readout_ms": 545.942
+        "wasm_ms": 0.696,
+        "readout_ms": 336.223
       },
       {
         "name": "arr_pair_3",
@@ -261,8 +251,8 @@
         "interleaved_text": "[533, 54]",
         "interleaved_ok": true,
         "gate_triggered": true,
-        "wasm_ms": 1.088,
-        "readout_ms": 559.067
+        "wasm_ms": 0.785,
+        "readout_ms": 323.397
       },
       {
         "name": "json_1",
@@ -273,8 +263,8 @@
         "interleaved_text": "{\"value\":3973,\"even\":false}",
         "interleaved_ok": true,
         "gate_triggered": true,
-        "wasm_ms": 0.78,
-        "readout_ms": 692.18
+        "wasm_ms": 0.712,
+        "readout_ms": 419.953
       },
       {
         "name": "json_2",
@@ -285,8 +275,8 @@
         "interleaved_text": "{\"value\":3968,\"even\":true}",
         "interleaved_ok": true,
         "gate_triggered": false,
-        "wasm_ms": 1.178,
-        "readout_ms": 681.887
+        "wasm_ms": 0.715,
+        "readout_ms": 427.597
       },
       {
         "name": "json_3",
@@ -297,8 +287,8 @@
         "interleaved_text": "{\"value\":-1387,\"even\":false}",
         "interleaved_ok": true,
         "gate_triggered": true,
-        "wasm_ms": 0.88,
-        "readout_ms": 691.187
+        "wasm_ms": 0.724,
+        "readout_ms": 424.393
       }
     ]
   },
@@ -436,10 +426,10 @@
           "true"
         ],
         "wasm_ms": [
-          0.841,
-          0.531
+          0.773,
+          0.52
         ],
-        "total_ms": 510.008,
+        "total_ms": 299.291,
         "ok": true
       },
       {
@@ -453,10 +443,10 @@
           "{\"value\":1008,\"even\":true}"
         ],
         "wasm_ms": [
-          0.801,
-          0.527
+          0.684,
+          0.505
         ],
-        "total_ms": 1053.921,
+        "total_ms": 649.329,
         "ok": true
       },
       {
@@ -470,10 +460,10 @@
           "384"
         ],
         "wasm_ms": [
-          0.898,
-          0.587
+          0.741,
+          0.495
         ],
-        "total_ms": 688.897,
+        "total_ms": 416.479,
         "ok": true
       },
       {
@@ -487,13 +477,56 @@
           "37769"
         ],
         "wasm_ms": [
-          0.867,
-          0.636
+          0.698,
+          0.488
         ],
-        "total_ms": 504.897,
+        "total_ms": 296.75,
         "ok": true
       }
     ]
   },
-  "total_seconds": 351.85
+  "gate5_prose_wrapped": {
+    "tasks": 4,
+    "exact_match": "4/4",
+    "code_tokens_emitted_total": 0,
+    "details": [
+      {
+        "name": "prose_int_mul_add",
+        "kind": "int",
+        "expect": "92341.",
+        "got": "92341.",
+        "wasm_ms": 0.698,
+        "readout_ms": 270.779,
+        "ok": true
+      },
+      {
+        "name": "prose_hex_xor",
+        "kind": "hex",
+        "expect": "0x7eba.",
+        "got": "0x7eba.",
+        "wasm_ms": 0.699,
+        "readout_ms": 235.644,
+        "ok": true
+      },
+      {
+        "name": "prose_bool_gt",
+        "kind": "bool",
+        "expect": "true.",
+        "got": "true.",
+        "wasm_ms": 0.695,
+        "readout_ms": 109.143,
+        "ok": true
+      },
+      {
+        "name": "prose_json_even",
+        "kind": "json",
+        "expect": "{\"value\":6192,\"even\":true}.",
+        "got": "{\"value\":6192,\"even\":true}.",
+        "wasm_ms": 0.646,
+        "readout_ms": 429.787,
+        "ok": true
+      }
+    ]
+  },
+  "total_seconds": 542.07
 }

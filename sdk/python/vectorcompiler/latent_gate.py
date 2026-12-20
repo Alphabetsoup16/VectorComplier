@@ -17,9 +17,25 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
-import numpy as np
+if TYPE_CHECKING:
+    import numpy as np
+else:
+    try:
+        import numpy as np
+    except ImportError:  # pragma: no cover - optional dependency
+        np = None  # type: ignore[assignment]
+
+
+def _require_numpy() -> Any:
+    if np is None:
+        raise ImportError(
+            "numpy is required for vectorcompiler.latent_gate; "
+            "install with `pip install 'vectorcompiler[numpy]'`."
+        )
+    return np
+
 
 GATE_MODES: tuple[Literal["chat_prose", "tool_or_repo", "latent_compute"], ...] = (
     "chat_prose",
@@ -55,15 +71,6 @@ RESULT_SYMBOLS: tuple[str, ...] = (
 )
 _RESULT_SYM_TO_ID: dict[str, int] = {sym: idx for idx, sym in enumerate(RESULT_SYMBOLS)}
 
-_NP_TO_ST_DTYPE = {
-    np.dtype("float32"): "F32",
-    np.dtype("float16"): "F16",
-}
-_ST_TO_NP_DTYPE = {
-    "F32": np.float32,
-    "F16": np.float16,
-}
-
 
 def _save_safetensors_np(
     path: str | Path,
@@ -71,6 +78,11 @@ def _save_safetensors_np(
     metadata: Mapping[str, str],
 ) -> None:
     """Write a spec-compliant `.safetensors` file with zero external runtime dependencies."""
+    _require_numpy()
+    np_to_st_dtype = {
+        np.dtype("float32"): "F32",
+        np.dtype("float16"): "F16",
+    }
     dest = Path(path)
     dest.parent.mkdir(parents=True, exist_ok=True)
     header: dict[str, Any] = {"__metadata__": {str(k): str(v) for k, v in metadata.items()}}
@@ -78,7 +90,7 @@ def _save_safetensors_np(
     offset = 0
     for name in sorted(tensors):
         arr = np.ascontiguousarray(tensors[name])
-        st_dtype = _NP_TO_ST_DTYPE.get(arr.dtype)
+        st_dtype = np_to_st_dtype.get(arr.dtype)
         if st_dtype is None:
             arr = arr.astype(np.float32, copy=False)
             st_dtype = "F32"
@@ -103,6 +115,11 @@ def _save_safetensors_np(
 
 def _load_safetensors_np(path: str | Path) -> tuple[dict[str, np.ndarray], dict[str, str]]:
     """Read a `.safetensors` file (`F32`/`F16`) with zero external runtime dependencies."""
+    _require_numpy()
+    st_to_np_dtype = {
+        "F32": np.float32,
+        "F16": np.float16,
+    }
     src = Path(path)
     with src.open("rb") as fh:
         len_raw = fh.read(8)
@@ -117,7 +134,7 @@ def _load_safetensors_np(path: str | Path) -> tuple[dict[str, np.ndarray], dict[
         if name == "__metadata__":
             continue
         dt_name = str(info["dtype"])
-        np_dt = _ST_TO_NP_DTYPE.get(dt_name)
+        np_dt = st_to_np_dtype.get(dt_name)
         if np_dt is None:
             raise ValueError(f"unsupported safetensors dtype {dt_name!r} for tensor {name!r}")
         start, end = int(info["data_offsets"][0]), int(info["data_offsets"][1])

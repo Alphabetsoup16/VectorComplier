@@ -2,6 +2,14 @@
 
 All notable changes to VectorCompiler (`manifold` + `vectorc` + `vectorcompiler` Python SDK) are documented in this file.
 
+## [6.0.0 - Pre-Launch Polish] - 2026-12-20
+
+### Added & Verified
+- **`Manifold-Exec-4B` (`Qwen/Qwen3-4B`, HF `rtx-pro-6000`):** Trained compact `layer_split=28` (`15,335,545` params / `30.7 MB` safetensors, `think=8`, `sig_header_v1`, `4` epochs in `260.3s`, `val_tok=0.9535`, `val_nll=0.1765`, uploaded to `swolf616/vectorcompiler-v13/qwen3_4b_exec_sft.safetensors`). Matched `bf16` 296-task eval (`flagship_qwen3_4b_exec_bf16_results.json`, `296/296` valid Wasm, `0` code tokens): **`135/256` Greedy** (new `bf16` greedy high vs `Qwen3-14B` `130` & `Llama-3.1-8B` `127`), `157/256` `FLEx-Bo8` / T2 (`PLB 37/40`, `Ord 19/20`, `Slice 12/16`, `Comp 9/20`, `Algo 58/160`), `Ext 18/22/22` (**`179/296` total**).
+- **Scaled `v33` Full-Vocab Interleaved Readout (`5.04 MB` F32, Local MLX):** Expanded training to `1,860` 1-span + `140` 2-span rows (repeated-nibble/zero-middle hex, 2–4 digit arrays, prose-wrapped prompts) and added Gate 5 (prose-wrapped Wasmtime outputs). Achieved a **perfect sweep across all 5 gates** (`interleaved_readout_v33_results.json`, `ep=5`, `mean_ce=0.0011`, `rt_diff=0.0`, uploaded to `swolf616/vectorcompiler-v13`): **`G1=20/20`** (base `3/20`, `0.724 ms` Wasmtime), **`G2=10/10`**, **`G3=6/6`** (`0.0` diff), **`G4=4/4`** dual-KV, **`G5=4/4`** prose-wrapped.
+- **Stock `wasmtime` CLI Demo ([`scripts/demo_wasmtime.py`](scripts/demo_wasmtime.py)):** Verified end-to-end compilation of `46 B` standalone `.wasm` (`0` code tokens, Z3 `equivalent=True`), executed directly via stock `wasmtime 51.0.2 --invoke run` → `76416` (`5.39 ms` wall with `Qwen3-14B` `H_32` tap, `10.31 ms` `--fast`).
+- **CI Security & Zero-Dependency PyPI Packaging:** Upgraded `wasmtime` `51.0.1` → `51.0.2` in `Cargo.lock` (patching `RUSTSEC-2026-0691/0692/0693`); guarded optional `numpy` imports in `sdk/python/vectorcompiler/{latent_gate,decomposer}.py` so `import vectorcompiler` works with zero mandatory dependencies (`--no-deps`); updated `.github/workflows/ci.yml` with `numpy` and a zero-dep import smoke check; updated `sdk/python/pyproject.toml` (SPDX `license = "Apache-2.0"`, `[project.urls]`) and `sdk/python/README.md` (`twine check PASSED`); removed 5 unreferenced legacy scripts from `mlx/`.
+
 ## [6.0.0 - v35 Era 5 Complete] - 2026-12-19
 
 ### Era 5 (`v31–v35`): Closing Every Open Limitation

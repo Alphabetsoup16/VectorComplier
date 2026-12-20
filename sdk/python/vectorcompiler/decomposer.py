@@ -17,13 +17,29 @@ import math
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
-
-import numpy as np
+from typing import TYPE_CHECKING, Any
 
 from .client import ManifoldClient
 from .latent_gate import _gelu_tanh, _load_safetensors_np, _save_safetensors_np
 from .planner import ModuleOutline, PlannedFuncSpec, compute_wavefront_levels
+
+if TYPE_CHECKING:
+    import numpy as np
+else:
+    try:
+        import numpy as np
+    except ImportError:  # pragma: no cover - optional dependency
+        np = None  # type: ignore[assignment]
+
+
+def _require_numpy() -> Any:
+    if np is None:
+        raise ImportError(
+            "numpy is required for vectorcompiler.decomposer; "
+            "install with `pip install 'vectorcompiler[numpy]'`."
+        )
+    return np
+
 
 ZOBS_FEATURE_DIM = 32
 CAND_FEATURE_DIM = 16

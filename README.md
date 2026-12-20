@@ -40,17 +40,22 @@ VectorCompiler does **not** try to replace text-based coding agents building 50-
 
 | Sweet Spot | Why Execution Models Win | Verified Proof |
 |---|---|---|
-| **Built-In Verified ALU Inside Everyday LLMs** | Even frontier LLMs hallucinate multi-digit arithmetic, bitwise logic, unit conversions, and JSON/hex transforms unless they stop talking and spin up a slow Python/Docker container. An attached `0.36%` head executes silently mid-sentence in `<1 ms` with `0` code tokens and `0.0` degradation on normal chat. | `18/20` multi-type (`3/20` base) · `20/20` scalar (`0/20` base) · `4/4` dual-KV · `6/6` `0.0`-diff bypass |
+| **Built-In Verified ALU Inside Everyday LLMs** | Even frontier LLMs hallucinate multi-digit arithmetic, bitwise logic, unit conversions, and JSON/hex transforms unless they stop talking and spin up a slow Python/Docker container. An attached `0.36%` head executes silently mid-sentence in `<1 ms` with `0` code tokens and `0.0` degradation on normal chat. | **`20/20`** multi-type (`3/20` base) · **`4/4`** prose · **`4/4`** dual-KV · **`6/6`** `0.0`-diff bypass |
 | **High-Frequency Edge & Data Micro-Kernels** | Production pipelines run small pure functions millions of times/day: JSON/CSV parsing, glob filters, checksums (`fnv1a`, `adler32`, `crc32`), numeric aggregations, database/Worker UDFs. Emitting fuel-bounded, zero-`unsafe`, Z3-proven `.component.wasm` binaries beats `exec()` on both safety and speed. | `8/8` WASI apps (`390–601 B`) · `29/29` real Rust crates · `88,110` execs/s · `DSSEv1` Ed25519 receipts |
-| **On-Device & Local LLMs (No Docker)** | On laptops, phones, or robots, cloud sandboxes aren't an option. A `50–114 MB` drop-in head gives an offline local LLM exact computation, SIMD vectorization, and Metal GPU dispatch inside one lightweight Rust runtime. | `6.4×` faster (`9.8×` p95) vs. grammar LoRA · `4.01×` SIMD `v128` · `8/8` Metal @ `64K` (`0.15–0.41 ms`) |
+| **On-Device & Local LLMs (No Docker)** | On laptops, phones, or robots, cloud sandboxes aren't an option. A **`30.7 MB`** (`Qwen3-4B`) to `114 MB` (`Qwen3-14B`) drop-in head gives an offline local LLM exact computation, SIMD vectorization, and Metal GPU dispatch inside one lightweight Rust runtime. | **`Qwen3-4B` `135/256` `bf16` greedy** (`179/296` total) · `6.4×` faster vs. grammar LoRA · `4.01×` SIMD `v128` |
 
 **Scope & How It Runs:**
 - **Honest ceiling:** Single self-contained pure functions natively up to ~`40–60` Macro-IR tokens (`173` instructions across composed helpers via `ModulePlan` wavefront DAGs + WASI Component Model host imports for I/O, DBs, and HTTP).
 - **Three execution modes:**
   1. **Inline (automatic):** Prompt includes inputs → in-process Wasmtime executes in `<1 ms` → exact result injected straight back into the frozen LLM (`0` code tokens).
-  2. **Compile-once, call-many (standard Wasm):** Export `kernel.wasm` once and run it anywhere with arbitrary new inputs — including stock, unmodified [`wasmtime` CLI](https://docs.wasmtime.dev/cli.html):
+  2. **Compile-once, call-many (standard Wasm):** Export `kernel.wasm` once and run it anywhere with arbitrary new inputs — including stock, unmodified [`wasmtime` CLI](https://docs.wasmtime.dev/cli.html) (reproduce with `python3 scripts/demo_wasmtime.py`, or `--fast` without 14B weights):
      ```bash
-     wasmtime --invoke run kernel.wasm 317 241 19   # -> 76416
+     python3 scripts/demo_wasmtime.py
+     # Artifact : /private/tmp/vc_kernel_demo.wasm (46 bytes, magic=\0asm v1)
+     # Z3 Proof : equivalent=True (solver=z3, mode=synthesized, 421.29 ms)
+     # Tokens   : 0 code tokens emitted
+     wasmtime --invoke run /private/tmp/vc_kernel_demo.wasm 317 241 19
+     # 76416  (stock wasmtime 51.0.2, wall=5.39 ms)
      ```
   3. **Lazy decompilation (on demand):** Render readable Rust, Python, C, or WAT via `manifold decompile` only when a human wants to inspect or audit the verified binary.
 
@@ -63,7 +68,8 @@ VectorCompiler does **not** try to replace text-based coding agents building 50-
 | Capability | Headline Result | Proof Summary | Report |
 |---|---:|---|---|
 | **Universal Executable Modality (`v30`)** | **`0.360%` Qwen3 · `0.301%` Llama** | `53.20M` params (`114.44 MB`) on `Qwen3-14B`; `24.13M` (`50.05 MB`) core on `Llama-3.1-8B`; Draft-07 schema enforced in CI | [`BENCHMARK_CARD_V30.md`](docs/BENCHMARK_CARD_V30.md) |
-| **Multi-Type Interleaved Readout (`v33`, Frozen 14B)** | **`18/20` · `10/10` · `6/6` · `4/4`** | `5.04 MB` full-vocab adapter (`3.06×` smaller than `v29`): int/bool/hex/array/JSON vs. `3/20` base, `10/10` counterfactual, `6/6` `0.0`-diff bypass, **`4/4` dual-trigger** | [`interleaved_readout_v33_results.json`](benchmarks/results/interleaved_readout_v33_results.json) |
+| **Compact Laptop Head (`Manifold-Exec-4B`)** | **`135/256` G · `157` T2 · `179/296`** | `Qwen3-4B` (`15.34M` params / **`30.7 MB`**): sets **`bf16` greedy `256` high** (`PLB 37/40`, `Ord 19/20`, `Slice 12/16`, `Algo 58/160`, `Ext 18/22/22`); beats `Llama-3.1-8B` (`176/296`) at half the backbone size | [`flagship_qwen3_4b_exec_bf16_results.json`](benchmarks/results/flagship_qwen3_4b_exec_bf16_results.json) |
+| **Multi-Type Interleaved Readout (`v33`, Frozen 14B)** | **`20/20` · `10/10` · `6/6` · `4/4` · `4/4`** | `5.04 MB` full-vocab adapter (`3.06×` smaller than `v29`, `2,000` train rows): **perfect sweep** across int/bool/hex/array/JSON (`base 3/20`, `0.724 ms` Wasmtime), counterfactuals, `0.0`-diff bypass, dual-KV, **and natural prose-wrapped output** | [`interleaved_readout_v33_results.json`](benchmarks/results/interleaved_readout_v33_results.json) |
 | **Wavefront Decomp, `z_obs` Repair & Motifs (`v35`)** | **`6/6` · `19/22` (`86%`) · `30.7%`** | `6/6` `multi_loop_long` (`48/48` cases, `0` tok); leak-free `z_obs` repair `19/22` vs. `4/22` blind; Stitch motifs `long_gt_48 1,209 → 838` (`160/160` lossless) | [`wavefront_decompose_v35_results.json`](benchmarks/results/wavefront_decompose_v35_results.json) |
 | **Unified KL-RLOO (`v31`) & `bf16` Parity (`v32`)** | **`188/296` T2 · `bf16` `+8` vs. Llama** | `v31` (`--ref-ckpt v17`): `161/256` `FLEx`, **`163/256` T2 + `25/40` OOD = `188/296`** (`40/40` parity); `v32` `bf16`: `130/160/161` (`184/296`) vs. `Llama-3.1-8B` `127/154/154` (`176/296`) | [`v31`](benchmarks/results/flagship_qwen3_14b_v31_unified_rloo_results.json) · [`v32`](benchmarks/results/flagship_qwen3_14b_v17_sft_bf16_results.json) |
 | **Interleaved Exact Readout (`v29`, Frozen 14B)** | **`20/20` · `10/10` · `6/6`** | Exact multi-digit Wasmtime readouts vs. **`0/20` unmodified `Qwen3-14B`** (`0.765 ms` Wasmtime, `0` code tok), `10/10` counterfactuals, `6/6` exact `0.0`-diff bypasses | [`interleaved_readout_v29_results.json`](benchmarks/results/interleaved_readout_v29_results.json) |

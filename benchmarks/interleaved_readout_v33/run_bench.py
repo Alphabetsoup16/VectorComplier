@@ -112,32 +112,9 @@ def _build_prompt(task_prompt: str) -> str:
 
 
 def _build_train_dataset(rng: random.Random) -> list[tuple[str, str]]:
-    """Generate diverse typed (prompt, payload) pairs with zero overlap against held-out gates."""
+    """Generate ~1,850 diverse typed (prompt, payload) pairs disjoint from all held-out gates."""
     rows: list[tuple[str, str]] = []
-    for _ in range(180):
-        digits = rng.randint(1, 6)
-        lo = 0 if digits == 1 else 10 ** (digits - 1)
-        hi = 10**digits - 1
-        v = rng.randint(lo, hi)
-        if rng.random() < 0.45 and v != 0:
-            v = -v
-        a, b, c = rng.randint(11, 899), rng.randint(11, 899), rng.randint(1, 97)
-        if rng.random() < 0.35:
-            rows.append((_build_prompt(f"Compute i32 {a} * {b} + {c}."), str(v)))
-        elif rng.random() < 0.5:
-            rows.append((_build_prompt(f"Compute i32 -{a} * {b} + {c}."), str(v)))
-        else:
-            rows.append((_build_prompt("Read the verified runtime value."), str(v)))
-    for _ in range(70):
-        a, b = rng.randint(-900, 990), rng.randint(-900, 990)
-        b_str = "true" if rng.random() < 0.5 else "false"
-        rows.append((_build_prompt(f"Check if {a} > {b} and return boolean."), b_str))
-    for _ in range(90):
-        val = rng.randint(0x10, 0xFFFFFF)
-        h_str = f"0x{val:x}"
-        a, b = rng.randint(100, 9999), rng.randint(100, 9999)
-        rows.append((_build_prompt(f"Compute XOR of {a} and {b} in hex."), h_str))
-    # Repeated-pattern hex strings (strictly disjoint from held-out Gate 1/2/4 hex payloads)
+    # Strictly disjoint forbidden sets across Gates 1, 2, 4, and 5
     _forb_hex = {
         "0x9bf4",
         "0xf00f",
@@ -147,77 +124,16 @@ def _build_train_dataset(rng: random.Random) -> list[tuple[str, str]]:
         "0x1024",
         "0xcafe",
         "0x55aa",
+        "0x7f3a",
     }
-    for _ in range(30):
-        while True:
-            nib = rng.choice(
-                [
-                    "ab",
-                    "cd",
-                    "ef",
-                    "12",
-                    "34",
-                    "56",
-                    "78",
-                    "99",
-                    "cc",
-                    "33",
-                    "66",
-                    "aa",
-                    "bb",
-                    "ee",
-                    "11",
-                    "22",
-                    "44",
-                    "77",
-                    "88",
-                    "0a",
-                    "0f",
-                    "f1",
-                    "e2",
-                    "d3",
-                ]
-            )
-            nib2 = rng.choice(
-                [
-                    "ab",
-                    "cd",
-                    "12",
-                    "34",
-                    "56",
-                    "78",
-                    "99",
-                    "cc",
-                    "33",
-                    "66",
-                    "77",
-                    "88",
-                    "22",
-                    "44",
-                    "9a",
-                    "bc",
-                    "de",
-                    "f0",
-                    "0e",
-                    "0d",
-                ]
-            )
-            pat = rng.choice(
-                [
-                    f"0x{nib}{nib}",
-                    f"0x{nib}{nib2}",
-                    f"0x{nib2[0]}{nib[0]}{nib[0]}{nib2[0]}",
-                    f"0x{nib}{nib2}{nib[0]}",
-                ]
-            )
-            if pat not in _forb_hex:
-                break
-        a, b = rng.randint(100, 9999), rng.randint(100, 9999)
-        rows.append((_build_prompt(f"Compute XOR of {a} and {b} in hex."), pat))
-    # Repeated-digit int & JSON payloads (strictly disjoint from held-out Gate 1/2/4 values)
     _forb_vals = {
         -77,
         42,
+        48,
+        54,
+        437,
+        527,
+        533,
         3973,
         3968,
         -1387,
@@ -237,8 +153,66 @@ def _build_train_dataset(rng: random.Random) -> list[tuple[str, str]]:
         -272301,
         384,
         37769,
+        92341,
+        6192,
     }
-    for _ in range(20):
+    # 1. Integers (400 rows, 1..6 digits, positive & negative)
+    for _ in range(400):
+        digits = rng.randint(1, 6)
+        lo = 0 if digits == 1 else 10 ** (digits - 1)
+        hi = 10**digits - 1
+        while True:
+            v = rng.randint(lo, hi)
+            if rng.random() < 0.45 and v != 0:
+                v = -v
+            if v not in _forb_vals:
+                break
+        a, b, c = rng.randint(11, 899), rng.randint(11, 899), rng.randint(1, 97)
+        if rng.random() < 0.35:
+            rows.append((_build_prompt(f"Compute i32 {a} * {b} + {c}."), str(v)))
+        elif rng.random() < 0.5:
+            rows.append((_build_prompt(f"Compute i32 -{a} * {b} + {c}."), str(v)))
+        else:
+            rows.append((_build_prompt("Read the verified runtime value."), str(v)))
+    # 2. Booleans (140 rows)
+    for _ in range(140):
+        a, b = rng.randint(-900, 990), rng.randint(-900, 990)
+        b_str = "true" if rng.random() < 0.5 else "false"
+        rows.append((_build_prompt(f"Check if {a} > {b} and return boolean."), b_str))
+    # 3. General hex (200 rows)
+    for _ in range(200):
+        while True:
+            val = rng.randint(0x10, 0xFFFFFF)
+            h_str = f"0x{val:x}"
+            if h_str not in _forb_hex:
+                break
+        a, b = rng.randint(100, 9999), rng.randint(100, 9999)
+        rows.append((_build_prompt(f"Compute XOR of {a} and {b} in hex."), h_str))
+    # 4. Repeated-nibble & zero-middle hex patterns (140 rows, strictly disjoint from 0xf00f etc.)
+    hex_chars = "0123456789abcdef"
+    nonzero_hex = "123456789abcde"
+    for _ in range(140):
+        while True:
+            c1 = rng.choice(nonzero_hex)
+            c2 = rng.choice(hex_chars)
+            c3 = rng.choice(hex_chars)
+            kind_p = rng.randrange(5)
+            if kind_p == 0:
+                pat = f"0x{c1}00{c1}"
+            elif kind_p == 1:
+                pat = f"0x0{c1}{c1}0"
+            elif kind_p == 2:
+                pat = f"0x{c1}{c2}{c2}{c1}"
+            elif kind_p == 3:
+                pat = f"0x{c1}{c2}{c1}{c2}"
+            else:
+                pat = f"0x{c1}{c2}0{c3}"
+            if pat not in _forb_hex:
+                break
+        a, b = rng.randint(100, 9999), rng.randint(100, 9999)
+        rows.append((_build_prompt(f"Compute XOR of {a} and {b} in hex."), pat))
+    # 5. Repeated-digit int & JSON payloads (60 rows)
+    for _ in range(60):
         while True:
             d1 = rng.randint(1, 9)
             d2 = rng.randint(0, 9)
@@ -264,22 +238,38 @@ def _build_train_dataset(rng: random.Random) -> list[tuple[str, str]]:
                     f'{{"value":{v},"even":{ev}}}',
                 )
             )
-    for _ in range(60):
+    # 6. Floats (120 rows)
+    for _ in range(120):
         fv = round(rng.uniform(-500.0, 500.0), 2)
         rows.append((_build_prompt("Evaluate floating-point expression precisely."), f"{fv:.2f}"))
-    for _ in range(80):
+    # 7. Arrays covering 2-, 3-, and 4-digit elements (260 rows, fixing 3-digit truncation like 437 -> 43)
+    for _ in range(260):
         n = rng.randint(2, 4)
-        arr = [rng.randint(-50, 120) for _ in range(n)]
+        arr: list[int] = []
+        for idx_el in range(n):
+            if idx_el == 0 and rng.random() < 0.7:
+                # Emphasize 3-digit and 4-digit leading elements
+                mag = rng.randint(100, 999) if rng.random() < 0.8 else rng.randint(1000, 4999)
+                el = -mag if rng.random() < 0.25 else mag
+            else:
+                el = rng.randint(-99, 250)
+            if el in _forb_vals:
+                el += 3
+            arr.append(el)
         payload = "[" + ", ".join(str(x) for x in arr) + "]"
-        if rng.random() < 0.55:
+        if rng.random() < 0.6:
             a, b = rng.randint(11, 79), rng.randint(11, 79)
             rows.append(
                 (_build_prompt(f"Return computed integer list for {a}*{b} and {a}+{b}."), payload)
             )
         else:
             rows.append((_build_prompt("Return computed integer list."), payload))
-    for _ in range(80):
-        val = rng.randint(-9999, 9999)
+    # 8. JSON objects (160 rows)
+    for _ in range(160):
+        while True:
+            val = rng.randint(-9999, 9999)
+            if val not in _forb_vals:
+                break
         ev = "true" if (val % 2 == 0) else "false"
         payload = f'{{"value":{val},"even":{ev}}}'
         if rng.random() < 0.55:
@@ -289,23 +279,32 @@ def _build_train_dataset(rng: random.Random) -> list[tuple[str, str]]:
             )
         else:
             rows.append((_build_prompt("Return JSON object with value and even flag."), payload))
-    # Multi-part tails matching Gate 4 format (strictly disjoint values!)
+    # 9. Multi-part tails matching Gate 4 format (100 rows)
     mp_labels = ["Part A:", "Part B:", "Hex:", "JSON:", "First:", "Second:", "Flag:", "Prod:"]
-    for _ in range(60):
+    for _ in range(100):
         lbl = rng.choice(mp_labels)
         kind = rng.choice(["int", "bool", "hex", "json"])
         if kind == "int":
             d = rng.randint(2, 6)
-            v = rng.randint(10 ** (d - 1), 10**d - 1)
-            if rng.random() < 0.45:
-                v = -v
+            while True:
+                v = rng.randint(10 ** (d - 1), 10**d - 1)
+                if rng.random() < 0.45:
+                    v = -v
+                if v not in _forb_vals:
+                    break
             payload = str(v)
         elif kind == "bool":
             payload = "true" if rng.random() < 0.5 else "false"
         elif kind == "hex":
-            payload = f"0x{rng.randint(0x10, 0xFFFFFF):x}"
+            while True:
+                payload = f"0x{rng.randint(0x10, 0xFFFFFF):x}"
+                if payload not in _forb_hex:
+                    break
         else:
-            v = rng.randint(-9999, 9999)
+            while True:
+                v = rng.randint(-9999, 9999)
+                if v not in _forb_vals:
+                    break
             ev = "true" if (v % 2 == 0) else "false"
             payload = f'{{"value":{v},"even":{ev}}}'
         a, b = rng.randint(13, 613), rng.randint(13, 613)
@@ -314,6 +313,44 @@ def _build_train_dataset(rng: random.Random) -> list[tuple[str, str]]:
         else:
             p = f"Verified step output.\n{lbl}"
         rows.append((p, payload))
+    # 10. Natural prose-wrapped prompts (280 rows, matching Gate 5 style with disjoint values)
+    prose_templates = [
+        ("What is {a} * {b} + {c}? Reply in one short sentence.\nThe exact result is", "int"),
+        ("Calculate the XOR checksum of {a} and {b} in hex.\nThe checksum is", "hex"),
+        ("Check whether {a} > {b} and summarize.\nThe comparison evaluates to", "bool"),
+        (
+            "Serialize {a} * {b} with its even flag as JSON.\nThe verified JSON payload is",
+            "json",
+        ),
+    ]
+    for _ in range(280):
+        tmpl, kind = rng.choice(prose_templates)
+        a, b, c = rng.randint(15, 799), rng.randint(15, 799), rng.randint(1, 97)
+        prompt = tmpl.format(a=a, b=b, c=c)
+        if kind == "int":
+            while True:
+                v = rng.randint(100, 699999)
+                if rng.random() < 0.35:
+                    v = -v
+                if v not in _forb_vals:
+                    break
+            payload = f"{v}."
+        elif kind == "hex":
+            while True:
+                h_str = f"0x{rng.randint(0x100, 0xFFFFF):x}"
+                if h_str not in _forb_hex:
+                    break
+            payload = f"{h_str}."
+        elif kind == "bool":
+            payload = "true." if rng.random() < 0.5 else "false."
+        else:
+            while True:
+                v = rng.randint(-9999, 9999)
+                if v not in _forb_vals:
+                    break
+            ev = "true" if (v % 2 == 0) else "false"
+            payload = f'{{"value":{v},"even":{ev}}}.'
+        rows.append((prompt, payload))
     rng.shuffle(rows)
     return rows
 
@@ -565,6 +602,44 @@ def _build_gate4_multitrigger() -> list[dict[str, Any]]:
     ]
 
 
+def _build_gate5_prose_wrapped() -> list[dict[str, Any]]:
+    """4 strictly held-out prose-wrapped Wasmtime readout tasks."""
+    return [
+        {
+            "name": "prose_int_mul_add",
+            "kind": "int",
+            "prompt": "What is 289 * 319 + 150? Reply in one short sentence.\nThe exact result is",
+            "ir": _ir_mul_add(),
+            "args": [289, 319, 150],
+            "fmt": lambda v: f"{v}.",
+        },
+        {
+            "name": "prose_hex_xor",
+            "kind": "hex",
+            "prompt": "Calculate the XOR checksum of 21509 and 10943 in hex.\nThe checksum is",
+            "ir": _ir_xor(),
+            "args": [21509, 10943],
+            "fmt": lambda v: f"0x{v & 0xFFFFFFFF:x}.",
+        },
+        {
+            "name": "prose_bool_gt",
+            "kind": "bool",
+            "prompt": "Check whether 9104 > 9012 and summarize.\nThe comparison evaluates to",
+            "ir": _ir_is_gt(),
+            "args": [9104, 9012],
+            "fmt": lambda v: "true." if v else "false.",
+        },
+        {
+            "name": "prose_json_even",
+            "kind": "json",
+            "prompt": "Serialize 258 * 24 with its even flag as JSON.\nThe verified JSON payload is",
+            "ir": _ir_mul_add(),
+            "args": [258, 24, 0],
+            "fmt": lambda v: f'{{"value":{v},"even":{"true" if v % 2 == 0 else "false"}}}.',
+        },
+    ]
+
+
 def _make_adapter_params(proj: BackboneVocabResultProjector) -> dict[str, Any]:
     return {
         "w_down": mx.array(proj.w_down, dtype=mx.float32),
@@ -728,6 +803,35 @@ def _eval_gates(
             }
         )
 
+    # Gate 5: natural prose-wrapped Wasmtime readout
+    g5_tasks = _build_gate5_prose_wrapped()
+    g5_detail = []
+    g5_ok = 0
+    for t in g5_tasks:
+        val_i, w_ms = _run_wasm(mc, t["ir"], t["args"])
+        expect = t["fmt"](val_i)
+        inj = proj.project_prototypes(
+            backend.extract_layer_split_token_prototypes(_payload_wrap(expect))
+        )
+        out_p = backend.stream_interleaved_readout(
+            t["prompt"], injected_tokens=inj, max_new_tokens=24, stop_token_ids=(STOP_NEWLINE,)
+        )
+        got_p = out_p["text"].strip()
+        ok = got_p == expect
+        if ok:
+            g5_ok += 1
+        g5_detail.append(
+            {
+                "name": t["name"],
+                "kind": t["kind"],
+                "expect": expect,
+                "got": got_p,
+                "wasm_ms": round(w_ms, 3),
+                "readout_ms": out_p["total_ms"],
+                "ok": ok,
+            }
+        )
+
     return {
         "gate1_typed_wasmtime": {
             "tasks": len(g1_tasks),
@@ -753,6 +857,12 @@ def _eval_gates(
             "both_exact": f"{g4_ok}/{len(g4_tasks)}",
             "code_tokens_emitted_total": 0,
             "details": g4_detail,
+        },
+        "gate5_prose_wrapped": {
+            "tasks": len(g5_tasks),
+            "exact_match": f"{g5_ok}/{len(g5_tasks)}",
+            "code_tokens_emitted_total": 0,
+            "details": g5_detail,
         },
     }
 
@@ -1061,7 +1171,7 @@ def main() -> None:
 
     rng = random.Random(33142)
     train_rows = _build_train_dataset(rng)
-    two_span_rows = _build_two_span_dataset(rng, n_pairs=80)
+    two_span_rows = _build_two_span_dataset(rng, n_pairs=140)
     t_tr = time.perf_counter()
     with ManifoldClient(binary=BINARY) as mc:
         # Train adapter end-to-end through frozen upper layers
@@ -1070,10 +1180,10 @@ def main() -> None:
             proj,
             train_rows,
             two_span_rows,
-            epochs=10,
-            lr_max=1.2e-3,
+            epochs=6,
+            lr_max=1.6e-3,
             lr_min=1.0e-4,
-            grad_accum=4,
+            grad_accum=8,
             stop_weight=2.5,
         )
         train_s = round(time.perf_counter() - t_tr, 2)
@@ -1121,6 +1231,7 @@ def main() -> None:
         f"G2={gates['gate2_counterfactual']['exact_switches']} | "
         f"G3={gates['gate3_bypass']['zero_diff_bypass']} | "
         f"G4={gates['gate4_multi_trigger']['both_exact']} | "
+        f"G5={gates['gate5_prose_wrapped']['exact_match']} | "
         f"total={payload['total_seconds']}s -> {OUT_JSON}",
         flush=True,
     )

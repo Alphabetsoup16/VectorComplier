@@ -37,7 +37,7 @@ jobs:
       - name: Install Z3 & Python test tooling
         run: |
           sudo apt-get update && sudo apt-get install -y z3
-          pip install pytest hypothesis
+          pip install pytest hypothesis numpy
 
       - name: cargo fmt
         run: cargo fmt --all --check
@@ -94,7 +94,13 @@ jobs:
           python-version: "3.12"
 
       - name: Install lint & schema tooling
-        run: pip install ruff mypy check-jsonschema
+        run: pip install ruff mypy numpy check-jsonschema
+
+      - name: Zero-dependency SDK import smoke check
+        run: |
+          python3 -m venv /tmp/vc-zero-dep-venv
+          PYTHONPATH="${PWD}/sdk/python" /tmp/vc-zero-dep-venv/bin/python -c "import vectorcompiler; print(vectorcompiler.__version__)"
+          rm -rf /tmp/vc-zero-dep-venv
 
       - name: Ruff lint, format, & mypy checks
         run: |
