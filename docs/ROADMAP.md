@@ -143,6 +143,7 @@ flowchart LR
   E2 --> E3["Era 3 (v25–v27)<br/>Native Serving Modality<br/>vLLM/SGLang Tap · REINFORCE-K · SIMD/GPU"]
   E3 --> E4["Era 4 (v28–v30)<br/>Universal Executable Head<br/>Interleaved Latent Compute"]
   E4 --> E5["Era 5 (v31–v35)<br/>Closing Every Limitation<br/>Unified RL · Vocab Readout · KL Drafter · Wavefront"]
+  E5 --> VEND["vEnd Launch Sprint<br/>PyPI · HF Hub · Live Demo · arXiv"]
 ```
 
 ### Era 1 (`v17–v20`) — Kernel Mastery, Cross-Backbone Proof & Publication
@@ -176,3 +177,23 @@ flowchart LR
 - **`v33` (Completed ✅, Local MLX, `$0.00` HF Spend):** Generalized **Backbone-Vocabulary Prototype Adapter** (`BackboneVocabResultProjector`, `vc_vocab_result_projector_v1`, `1,321,088` params / `5.04 MB` F32 — `3.06×` smaller than `v29`'s `15.42 MB`, `rt_diff=0.0`, uploaded to `swolf616/vectorcompiler-v13`) trained with streaming-matched single-pass teacher forcing, `2.5×` `STOP_NEWLINE` weighting, `670` 1-span + `80` 2-span examples (`ep=7`, `mean_ce=0.0008`, `351.85s`, [`interleaved_readout_v33_results.json`](../benchmarks/results/interleaved_readout_v33_results.json)): **`G1=18/20`** (`+15` vs baseline `3/20`, `gate_triggered=19/20`, `0.938 ms` median Wasmtime, `0` code tokens; `6/6` int, `4/4` bool, `3/4` hex, `2/3` array, `3/3` JSON), **`G2=10/10`** opaque counterfactual switches, **`G3=6/6`** exact `0.0` first-token logit diff bypass, and **`G4=4/4`** continuous dual-KV multi-trigger dual-Wasmtime prose (`0` code tokens).
 - **`v34` (Completed Ablation ✅, Local MLX, `$0.00` HF Spend):** On-policy KL logit distillation (`T=1.5`, `alpha_kl=0.70`, [`distill_speculative_drafter_v34.py`](../mlx/distill_speculative_drafter_v34.py), [`speculative_drafter_v34_results.json`](../benchmarks/results/speculative_drafter_v34_results.json)): Run 1 (`200` prompts, `bsz=1`, `lr=5e-5`, `6` ep) raised `Ord` accept `0.8351 -> 0.9000` (`+6.5pp`) while overfitting `lm_head` (`rel=0.3443`, `PLB 0.0550`); fixed Run 2 (`has_memory` + inferred `locals`, `500` leak-free prompts, `grad_accum=8`, `lr=1.2e-5`, `epochs=3`, `l2_anchor=0.50`, `242.1s`) maintained **`40/40` exact speculative parity**, **`Ord 0.8351`**, and slightly faster median latency (`50.50 ms` vs `51.29 ms`) with `PLB 0.2892` vs `v17`'s `0.4941` — cleanly **retaining `v17`'s drafter** under the strict non-regression gate.
 - **`v35` (Completed ✅, Local MLX/Rust, `$0.00` HF Spend):** [`decomposer.py`](../sdk/python/vectorcompiler/decomposer.py) + [`wavefront_decompose_v35_results.json`](../benchmarks/results/wavefront_decompose_v35_results.json): **Track A** `WavefrontDecomposer` passed **`6/6`** hard `AlgoBench` `multi_loop_long` tasks (`48/48` public+hidden cases, `100%` valid Wasm, `0` code tokens, max top-level statements `7–16` vs `49–55` flat tokens); **Track B** strictly leak-free `z_obs` `LatentRepairHead` (`vc_zobs_repair_head_v1`, `3,201` params, `rt_diff=0.0`) hit **`19/22` (`86.4%`)** Top-1 vs **`4/22` (`18.2%`)** blind logprob baseline; **Track C** Stitch-style `mine_macro_motifs()` discovered `12` motifs (`160/160` lossless round-trip), compressing all `160` `AlgoBench` references `3,838 -> 2,409` tokens (**`37.23%` saved, `1.593×`**) and `long_gt_48` (`23` tasks) `1,209 -> 838` (**`30.69%` saved, `1.443×`**).
+
+---
+
+## `vEnd` Public Launch Sprint (Next — From Research Complete to Plug-and-Play Release)
+
+The core research, formal verification engine, cross-backbone proof, and interleaved full-vocab readout are complete (`Eras 1–5`). The **`vEnd` Launch Sprint** packages VectorCompiler into a zero-friction, Jev/OpenJev-style drop-in release (~1 focused week, `~$0–$2` HF compute):
+
+| Step | Deliverable | Definition of Done | Est. Effort |
+|---|---|---|---|
+| **`vEnd.1`** | **5-Line `pip install` + HF Drop-In** | Publish `vectorcompiler` wheels (macOS arm64 + Linux x86_64) bundling `manifold` binary + `from_pretrained(...)` loader (`AutoExecutableHead` / `trust_remote_code`) that auto-fetches SHA-256-verified `.safetensors` bundles with zero manual compilation or `/tmp` paths. | 2–3 days · `$0` |
+| **`vEnd.2`** | **Public Hugging Face Model Collection** | Ship an Apache-2.0 HF Collection ladder mirroring laptop → workstation → cloud: compact mini (`Qwen3-1.7B`/`4B` head, optional `~$1–$2` cloud run), mid (`Llama-3.1-8B` `bf16` head), flagship (`Qwen3-14B` `bf16` + 4-bit MLX head), plus the `5.04 MB` full-vocab readout projector and auto-generated benchmark cards. | 1 day · `$0–$2` |
+| **`vEnd.3`** | **Public Benchmark Dataset & Evaluator** | Publish `ExecutableBench-296` (`eval_bundle_296.json` + sealed OOD metadata) + `InterleavedReadoutBench` on HF Datasets with a 1-command reproducible evaluator (`vectorcompiler eval-suite`) so third-party models and labs can compare exactness, validity, and latency identically. | 0.5 day · `$0` |
+| **`vEnd.4`** | **Live Interactive HF Space Demo** | Split-screen demo comparing **unmodified `Qwen3-14B`** (hallucinating `317 * 241 + 19`) vs. **`Qwen3-14B + 5 MB ExecHead`** silently executing Wasmtime (`0.9 ms`), streaming exact int/bool/hex/array/JSON and dual-trigger prose (`0` code tokens), and showing exact `0.0`-diff bypass on normal chat. | 1–2 days · `$0` |
+| **`vEnd.5`** | **Paper, Blog Post & Community Launch** | Finalize author metadata & submit the 8-page paper (`arXiv`), publish a crisp 1-page technical walkthrough + 60-second real-time demo GIF/video, and launch on HN / X / r/LocalLLaMA / Hugging Face Papers. | 1 day · `$0` |
+
+### Post-Launch Research Frontiers (Optional `vNext` Tracks)
+- **Autonomous Hierarchical Wavefront Planner:** Train a neural outline planner emitting multi-helper DAGs end-to-end from open-ended prompts (`WavefrontDecomposer` proved `6/6` execution feasibility).
+- **Full-Corpus (`32K+`) Drafter KL Distillation:** Scale soft-logit distillation past `500` prompts to push speculative acceptance from `0.49` toward `0.85+` (`<25 ms` on 14B).
+- **RL with Stitch Motifs + `z_obs` Soft-Token Conditioning:** Train directly over lossless motif-compressed vocabularies (`-37.2%` sequence length) paired with closed-loop execution observations (`86.4%` repair Top-1).
+- **Multi-Tenant `vLLM` / `SGLang` GPU Throughput Sweeps:** Large-batch serving latency/memory benchmarks on H100/RTX PRO 6000 alongside verified `min_cos=0.999995` KV-tap parity.

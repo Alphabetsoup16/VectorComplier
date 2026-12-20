@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="VectorCompiler logo">
+  <defs>
+    <linearGradient id="logo-bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0B1120"/>
+      <stop offset="55%" stop-color="#080D18"/>
+      <stop offset="100%" stop-color="#06141C"/>
+    </linearGradient>
+    <linearGradient id="logo-border" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.45"/>
+      <stop offset="50%" stop-color="#1E293B" stop-opacity="0.8"/>
+      <stop offset="100%" stop-color="#34D399" stop-opacity="0.45"/>
+    </linearGradient>
+  </defs>
+  <rect x="6" y="6" width="244" height="244" rx="54" fill="url(#logo-bg)"/>
+  <rect x="7" y="7" width="242" height="242" rx="53" fill="none" stroke="url(#logo-border)" stroke-width="2.2"/>
+  <g transform="translate(0,0) scale(1.0)">
+  <defs>
+    <linearGradient id="lg-wave" x1="0%" y1="50%" x2="100%" y2="50%">
+      <stop offset="0%" stop-color="#818CF8"/>
+      <stop offset="55%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#34D399"/>
+    </linearGradient>
+    <linearGradient id="lg-prism" x1="15%" y1="0%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="52%" stop-color="#2DD4BF"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+    <linearGradient id="lg-face" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0EA5E9" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#10B981" stop-opacity="0.10"/>
+    </linearGradient>
+    <radialGradient id="lg-glow" cx="56%" cy="50%" r="48%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.28"/>
+      <stop offset="55%" stop-color="#6366F1" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#090E1A" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <!-- Ambient radial glow -->
+  <circle cx="128" cy="128" r="108" fill="url(#lg-glow)"/>
+  <!-- Continuous latent residual wave flowing from left into the prism -->
+  <path d="M 32 106 C 60 106, 62 72, 92 84 C 106 90, 114 102, 128 104" fill="none" stroke="url(#lg-wave)" stroke-width="5.5" stroke-linecap="round" opacity="0.62"/>
+  <path d="M 28 128 C 58 128, 66 106, 98 122 C 110 128, 118 128, 128 128" fill="none" stroke="url(#lg-wave)" stroke-width="7.5" stroke-linecap="round"/>
+  <path d="M 32 150 C 60 150, 62 184, 92 172 C 106 166, 114 154, 128 152" fill="none" stroke="url(#lg-wave)" stroke-width="5.5" stroke-linecap="round" opacity="0.62"/>
+  <!-- Latent token nodes -->
+  <circle cx="32" cy="106" r="4.8" fill="#818CF8"/>
+  <circle cx="28" cy="128" r="5.6" fill="#6366F1"/>
+  <circle cx="32" cy="150" r="4.8" fill="#818CF8"/>
+  <!-- Faceted hexagonal bytecode prism (Wasm + Formal Proof) -->
+  <polygon points="154,54 218,91 218,165 154,202 90,165 90,91" fill="#0B1424" fill-opacity="0.88" stroke="url(#lg-prism)" stroke-width="5" stroke-linejoin="round"/>
+  <!-- Inner geometric facets -->
+  <polygon points="154,54 218,91 154,128 90,91" fill="url(#lg-face)"/>
+  <line x1="154" y1="54" x2="154" y2="128" stroke="#38BDF8" stroke-width="1.8" stroke-opacity="0.45"/>
+  <line x1="90" y1="165" x2="154" y2="128" stroke="#2DD4BF" stroke-width="1.8" stroke-opacity="0.40"/>
+  <line x1="218" y1="165" x2="154" y2="128" stroke="#34D399" stroke-width="1.8" stroke-opacity="0.40"/>
+  <!-- Crisp verified diamond / checkmark core -->
+  <polygon points="154,88 188,128 154,168 120,128" fill="#0F172A" stroke="#6EE7B7" stroke-width="3.2" stroke-linejoin="round"/>
+  <path d="M 140 129 L 150 139 L 170 116" fill="none" stroke="#6EE7B7" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Outgoing bytecode accent spark -->
+  <circle cx="218" cy="128" r="4.5" fill="#34D399"/>
+</g>
+</svg>

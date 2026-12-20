@@ -1,83 +1,82 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 500" width="1200" height="500" role="img" aria-label="VectorCompiler v6.0.0 Verified Benchmarks">
-  <rect width="1200" height="500" rx="16" fill="#0B1120"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 500" width="1200" height="500" role="img" aria-label="VectorCompiler Verified Benchmark Scorecard">
+  <rect width="1200" height="500" rx="16" fill="#070B14"/>
   <rect x="1" y="1" width="1198" height="498" rx="15" fill="none" stroke="#1E293B" stroke-width="2"/>
 
-  <text x="40" y="44" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="22" font-weight="700" fill="#F8FAFC">Verified Benchmarks (v6.0.0): In-LLM 1.5B Turn-2, Direct v3 &amp; Live Components</text>
-  <text x="40" y="68" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" fill="#94A3B8">All Wasm outputs 100.0% structurally valid &#183; 0 code tokens emitted on zero-shot &amp; In-LLM Turn-2 synthesis</text>
+  <text x="40" y="42" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="22" font-weight="800" fill="#F8FAFC">Verified Benchmarks: Neural Synthesis, Interleaved Readout &amp; Formal Stack</text>
+  <text x="40" y="65" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.2" fill="#94A3B8">Every synthesized WebAssembly module is 100.0% valid &#183; 0 source-code tokens emitted &#183; 0 benchmark leaks audited</text>
 
-  <!-- Left panel: PromptLatentBench Zero-Shot + Order Scaling -->
-  <rect x="36" y="92" width="560" height="372" rx="14" fill="#0F172A" stroke="#334155"/>
-  <text x="56" y="122" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700" fill="#38BDF8">1. IN-LLM TURN-2 vs. DIRECT v3 vs. PYTHON 2-TURN (1.5B)</text>
+  <!-- LEFT PANEL -->
+  <rect x="36" y="88" width="560" height="378" rx="14" fill="#0D1526" stroke="#334155"/>
+  <text x="56" y="118" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="12.5" font-weight="700" fill="#38BDF8">1. NEURAL SYNTHESIS, PARITY &amp; INTERLEAVED READOUT</text>
 
-  <!-- Bar 1: v6.0.0 In-LLM Turn-2 Pure-Neural -->
-  <text x="56" y="156" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#F8FAFC">In-LLM H_10 Turn-2 (0 search, 0 tok; 32/40 fast T1)</text>
-  <rect x="56" y="166" width="430" height="22" rx="6" fill="#1E293B"/>
-  <rect x="56" y="166" width="354.75" height="22" rx="6" fill="#38BDF8"/>
-  <text x="498" y="182" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700" fill="#38BDF8">33/40 (82.5%)</text>
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.6">
+    <!-- Bar 1 -->
+    <text x="56" y="150" font-weight="700" fill="#F8FAFC">Qwen3-14B KL-RLOO &amp; ReST-EM (Turn-2 / 296 tasks)</text>
+    <rect x="56" y="160" width="402" height="20" rx="6" fill="#1E293B"/>
+    <rect x="56" y="160" width="255.3" height="20" rx="6" fill="#38BDF8"/>
+    <text x="470" y="175" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="12.2" font-weight="700" fill="#38BDF8">188/296 (63.5%)</text>
 
-  <!-- Bar 2: Raw 1.5B Python 2-turn retry -->
-  <text x="56" y="210" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" fill="#CBD5E1">Qwen2.5-1.5B 2-Turn Python Retry (25.2 tok)</text>
-  <rect x="56" y="220" width="430" height="22" rx="6" fill="#1E293B"/>
-  <rect x="56" y="220" width="258" height="22" rx="6" fill="#818CF8"/>
-  <text x="498" y="236" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" fill="#C7D2FE">24/40 (60.0%)</text>
+    <!-- Bar 2 -->
+    <text x="56" y="202" fill="#CBD5E1">Matched bf16: Qwen3-14B (184) vs. Llama-3.1-8B (176)</text>
+    <rect x="56" y="212" width="402" height="10" rx="4" fill="#1E293B"/>
+    <rect x="56" y="212" width="249.9" height="10" rx="4" fill="#60A5FA"/>
+    <rect x="56" y="226" width="402" height="10" rx="4" fill="#1E293B"/>
+    <rect x="56" y="226" width="239.0" height="10" rx="4" fill="#818CF8"/>
+    <text x="470" y="225" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="11.6" font-weight="700" fill="#C7D2FE">+8 bf16 (57% p)</text>
 
-  <!-- Bar 3: v3.0.0 1.5B 256-d bottleneck -->
-  <text x="56" y="264" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" fill="#94A3B8">v3.0.0 256-d Bottleneck (1.5B)</text>
-  <rect x="56" y="274" width="430" height="22" rx="6" fill="#1E293B"/>
-  <rect x="56" y="274" width="161.25" height="22" rx="6" fill="#475569"/>
-  <text x="498" y="290" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" fill="#94A3B8">15/40 (37.5%)</text>
+    <!-- Bar 3 -->
+    <text x="56" y="262" fill="#F8FAFC">Controlled 1.5B: Direct Latent (22.8 ms) vs. LoRA (146.2 ms)</text>
+    <rect x="56" y="272" width="402" height="20" rx="6" fill="#1E293B"/>
+    <rect x="56" y="272" width="321.6" height="20" rx="6" fill="#34D399"/>
+    <text x="470" y="287" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="12.2" font-weight="700" fill="#34D399">32/40 (6.4&#215;)</text>
 
-  <!-- Divider -->
-  <line x1="56" y1="316" x2="576" y2="316" stroke="#1E293B" stroke-width="1.5"/>
+    <!-- Bar 4 -->
+    <text x="56" y="314" font-weight="700" fill="#F8FAFC">Scalar Readout (4.04M) vs. Unmodified 14B (0/20)</text>
+    <rect x="56" y="324" width="402" height="20" rx="6" fill="#1E293B"/>
+    <rect x="56" y="324" width="402" height="20" rx="6" fill="#34D399"/>
+    <text x="470" y="339" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="12.2" font-weight="700" fill="#6EE7B7">20/20 (100%)</text>
 
-  <!-- Bar 4: Order sensitivity -->
-  <text x="56" y="346" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="700" fill="#F8FAFC">Zero-Shot Compositional (`Direct v3` 9/20 vs. `v5` 1/20)</text>
-  <rect x="56" y="356" width="430" height="20" rx="6" fill="#1E293B"/>
-  <rect x="56" y="356" width="193.5" height="20" rx="6" fill="#34D399"/>
-  <text x="498" y="371" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700" fill="#34D399">9/20 (45.0%)</text>
-
-  <rect x="56" y="384" width="430" height="16" rx="5" fill="#1E293B"/>
-  <rect x="56" y="384" width="21.5" height="16" rx="5" fill="#475569"/>
-  <text x="498" y="397" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#94A3B8">1/20 (5.0%)</text>
-
-  <!-- Disambiguation note -->
-  <rect x="56" y="416" width="520" height="32" rx="8" fill="#111C33" stroke="#334155"/>
-  <text x="72" y="437" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" font-weight="700" fill="#6EE7B7">Order: 14/20 (70% fast) &#183; val_tok: 92.9% · Fast Median: 50.4 ms</text>
-
-  <!-- Right panel: Suite-wide scorecard -->
-  <rect x="616" y="92" width="548" height="372" rx="14" fill="#0F172A" stroke="#334155"/>
-  <text x="636" y="122" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700" fill="#34D399">2. COMPILER, MEMORY, WIT &amp; CRATE SCORECARD</text>
-
-  <!-- Suite bars -->
-  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13">
-    <text x="636" y="156" font-weight="700" fill="#F8FAFC">SliceBench_v1 (Byte/i64 Slices + WIT)</text>
-    <rect x="636" y="166" width="404" height="20" rx="6" fill="#1E293B"/>
-    <rect x="636" y="166" width="404" height="20" rx="6" fill="#34D399"/>
-    <text x="1052" y="181" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12.5" font-weight="700" fill="#34D399">16/16 (100%)</text>
-
-    <text x="636" y="210" font-weight="700" fill="#F8FAFC">RepairBench_v1 (Z3-Proven IR Repair)</text>
-    <rect x="636" y="220" width="404" height="20" rx="6" fill="#1E293B"/>
-    <rect x="636" y="220" width="404" height="20" rx="6" fill="#34D399"/>
-    <text x="1052" y="235" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12.5" font-weight="700" fill="#34D399">20/20 (100%)</text>
-
-    <text x="636" y="264" font-weight="700" fill="#F8FAFC">OSS_Crates_v2 (Offline Rust + DSSEv1)</text>
-    <rect x="636" y="274" width="404" height="20" rx="6" fill="#1E293B"/>
-    <rect x="636" y="274" width="404" height="20" rx="6" fill="#34D399"/>
-    <text x="1052" y="289" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12.5" font-weight="700" fill="#34D399">29/29 (100%)</text>
-
-    <text x="636" y="318" font-weight="700" fill="#F8FAFC">TypedBench_v2 (i32/i64/f32/loop/mem)</text>
-    <rect x="636" y="328" width="404" height="20" rx="6" fill="#1E293B"/>
-    <rect x="636" y="328" width="373.7" height="20" rx="6" fill="#38BDF8"/>
-    <text x="1052" y="343" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12.5" font-weight="700" fill="#38BDF8">74/80 (92.5%)</text>
-
-    <text x="636" y="372" font-weight="700" fill="#F8FAFC">Closed-Loop Direct (+4 I/O Feedback)</text>
-    <rect x="636" y="382" width="404" height="20" rx="6" fill="#1E293B"/>
-    <rect x="636" y="382" width="393.9" height="20" rx="6" fill="#FBBF24"/>
-    <text x="1052" y="397" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12.5" font-weight="700" fill="#FDE68A">39/40 (97.5%)</text>
-
-    <text x="636" y="426" font-weight="700" fill="#F8FAFC">CompositionalBench_v1 (call_local/import)</text>
-    <rect x="636" y="436" width="404" height="20" rx="6" fill="#1E293B"/>
-    <rect x="636" y="436" width="282.8" height="20" rx="6" fill="#818CF8"/>
-    <text x="1052" y="451" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12.5" font-weight="700" fill="#C7D2FE">14/20 (70.0%)</text>
+    <!-- Bar 5 -->
+    <text x="56" y="366" font-weight="700" fill="#F8FAFC">Full-Vocab Readout (5.04 MB): Multi-Type vs. Base (3/20)</text>
+    <rect x="56" y="376" width="402" height="20" rx="6" fill="#1E293B"/>
+    <rect x="56" y="376" width="361.8" height="20" rx="6" fill="#A78BFA"/>
+    <text x="470" y="391" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="12.2" font-weight="700" fill="#DDD6FE">18/20 (90%)</text>
   </g>
+
+  <rect x="56" y="414" width="520" height="34" rx="8" fill="#111C33" stroke="#334155"/>
+  <text x="316" y="435" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="11.2" font-weight="700" fill="#6EE7B7">Gate: 60/60 (0.092 ms) &#183; Bypass: 6/6 (0.0 diff) &#183; Dual-KV: 4/4</text>
+
+  <!-- RIGHT PANEL -->
+  <rect x="616" y="88" width="548" height="378" rx="14" fill="#0D1526" stroke="#334155"/>
+  <text x="636" y="118" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="12.5" font-weight="700" fill="#34D399">2. VERIFIED SOFTWARE, REPAIR &amp; HARDWARE STACK</text>
+
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.6">
+    <text x="636" y="150" font-weight="700" fill="#F8FAFC">OSS_Crates_v2 (10 no_std Rust crates + DSSE)</text>
+    <rect x="636" y="160" width="388" height="19" rx="6" fill="#1E293B"/>
+    <rect x="636" y="160" width="388" height="19" rx="6" fill="#34D399"/>
+    <text x="1036" y="174" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="12.0" font-weight="700" fill="#34D399">29/29 (100%)</text>
+
+    <text x="636" y="201" font-weight="700" fill="#F8FAFC">ArenaBench + ModuleBench (Z3 + 173-instr DAG)</text>
+    <rect x="636" y="211" width="388" height="19" rx="6" fill="#1E293B"/>
+    <rect x="636" y="211" width="388" height="19" rx="6" fill="#34D399"/>
+    <text x="1036" y="225" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="12.0" font-weight="700" fill="#34D399">24/24 (100%)</text>
+
+    <text x="636" y="252" font-weight="700" fill="#F8FAFC">WasiAppsBench (8 apps, 4 langs) + CertBench</text>
+    <rect x="636" y="262" width="388" height="19" rx="6" fill="#1E293B"/>
+    <rect x="636" y="262" width="388" height="19" rx="6" fill="#38BDF8"/>
+    <text x="1036" y="276" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="12.0" font-weight="700" fill="#38BDF8">18/18 (100%)</text>
+
+    <text x="636" y="303" font-weight="700" fill="#F8FAFC">Wavefront Decomp (multi_loop_long, 48/48 cases)</text>
+    <rect x="636" y="313" width="388" height="19" rx="6" fill="#1E293B"/>
+    <rect x="636" y="313" width="388" height="19" rx="6" fill="#818CF8"/>
+    <text x="1036" y="327" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="12.0" font-weight="700" fill="#C7D2FE">6/6 (100%)</text>
+
+    <text x="636" y="354" font-weight="700" fill="#F8FAFC">Leak-Free z_obs Repair Head (vs. 4/22 blind)</text>
+    <rect x="636" y="364" width="388" height="19" rx="6" fill="#1E293B"/>
+    <rect x="636" y="364" width="335.1" height="19" rx="6" fill="#FBBF24"/>
+    <text x="1036" y="378" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="12.0" font-weight="700" fill="#FDE68A">19/22 (86.4%)</text>
+  </g>
+
+  <rect x="636" y="414" width="508" height="34" rx="8" fill="#111C33" stroke="#334155"/>
+  <text x="890" y="435" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="11.2" font-weight="700" fill="#7DD3FC">SIMD: 4.01&#215; fuel &#183; Metal: 8/8 @ 64K &#183; Motifs: -37.2% lossless</text>
 </svg>

@@ -1,0 +1,24 @@
+name: Bug report
+description: Report a bug in the Rust engine, Python SDK, or model serving runtime.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction
+      description: Exact command, SDK snippet, or IR JSON that reproduces the issue.
+      render: shell
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      description: OS, architecture (e.g., macOS arm64 / Linux x86_64), Rust/Python version, backbone model if applicable.

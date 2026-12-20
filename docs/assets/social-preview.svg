@@ -1,0 +1,127 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640" role="img" aria-label="VectorCompiler GitHub Social Preview">
+  <defs>
+    <linearGradient id="sp-bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#050811"/>
+      <stop offset="50%" stop-color="#0A1324"/>
+      <stop offset="100%" stop-color="#061D22"/>
+    </linearGradient>
+    <linearGradient id="sp-title" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="52%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#34D399"/>
+    </linearGradient>
+    <linearGradient id="sp-bar" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#818CF8"/>
+      <stop offset="50%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#34D399"/>
+    </linearGradient>
+    <radialGradient id="sp-g1" cx="22%" cy="42%" r="45%">
+      <stop offset="0%" stop-color="#6366F1" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#050811" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="sp-g2" cx="82%" cy="28%" r="40%">
+      <stop offset="0%" stop-color="#10B981" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#050811" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <rect width="1280" height="640" fill="url(#sp-bg)"/>
+  <rect width="1280" height="640" fill="url(#sp-g1)"/>
+  <rect width="1280" height="640" fill="url(#sp-g2)"/>
+
+  <!-- Subtle perspective grid -->
+  <g stroke="#1E293B" stroke-opacity="0.38" stroke-width="1">
+    <line x1="0" y1="128" x2="1280" y2="128"/>
+    <line x1="0" y1="256" x2="1280" y2="256"/>
+    <line x1="0" y1="384" x2="1280" y2="384"/>
+    <line x1="0" y1="512" x2="1280" y2="512"/>
+    <line x1="256" y1="0" x2="256" y2="640"/>
+    <line x1="512" y1="0" x2="512" y2="640"/>
+    <line x1="768" y1="0" x2="768" y2="640"/>
+    <line x1="1024" y1="0" x2="1024" y2="640"/>
+  </g>
+
+  <!-- Top accent stripe -->
+  <rect x="0" y="0" width="1280" height="6" fill="url(#sp-bar)"/>
+
+  <!-- Inner rounded frame -->
+  <rect x="48" y="48" width="1184" height="544" rx="28" fill="#0B1324" fill-opacity="0.45" stroke="#1E293B" stroke-width="1.6"/>
+
+  <!-- Left Large Emblem -->
+  <rect x="96" y="138" width="248" height="248" rx="54" fill="#080E1C" stroke="#334155" stroke-width="2"/>
+  <g transform="translate(96,138) scale(0.96875)">
+  <defs>
+    <linearGradient id="sp-wave" x1="0%" y1="50%" x2="100%" y2="50%">
+      <stop offset="0%" stop-color="#818CF8"/>
+      <stop offset="55%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#34D399"/>
+    </linearGradient>
+    <linearGradient id="sp-prism" x1="15%" y1="0%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="52%" stop-color="#2DD4BF"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+    <linearGradient id="sp-face" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0EA5E9" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#10B981" stop-opacity="0.10"/>
+    </linearGradient>
+    <radialGradient id="sp-glow" cx="56%" cy="50%" r="48%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.28"/>
+      <stop offset="55%" stop-color="#6366F1" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#090E1A" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <!-- Ambient radial glow -->
+  <circle cx="128" cy="128" r="108" fill="url(#sp-glow)"/>
+  <!-- Continuous latent residual wave flowing from left into the prism -->
+  <path d="M 32 106 C 60 106, 62 72, 92 84 C 106 90, 114 102, 128 104" fill="none" stroke="url(#sp-wave)" stroke-width="5.5" stroke-linecap="round" opacity="0.62"/>
+  <path d="M 28 128 C 58 128, 66 106, 98 122 C 110 128, 118 128, 128 128" fill="none" stroke="url(#sp-wave)" stroke-width="7.5" stroke-linecap="round"/>
+  <path d="M 32 150 C 60 150, 62 184, 92 172 C 106 166, 114 154, 128 152" fill="none" stroke="url(#sp-wave)" stroke-width="5.5" stroke-linecap="round" opacity="0.62"/>
+  <!-- Latent token nodes -->
+  <circle cx="32" cy="106" r="4.8" fill="#818CF8"/>
+  <circle cx="28" cy="128" r="5.6" fill="#6366F1"/>
+  <circle cx="32" cy="150" r="4.8" fill="#818CF8"/>
+  <!-- Faceted hexagonal bytecode prism (Wasm + Formal Proof) -->
+  <polygon points="154,54 218,91 218,165 154,202 90,165 90,91" fill="#0B1424" fill-opacity="0.88" stroke="url(#sp-prism)" stroke-width="5" stroke-linejoin="round"/>
+  <!-- Inner geometric facets -->
+  <polygon points="154,54 218,91 154,128 90,91" fill="url(#sp-face)"/>
+  <line x1="154" y1="54" x2="154" y2="128" stroke="#38BDF8" stroke-width="1.8" stroke-opacity="0.45"/>
+  <line x1="90" y1="165" x2="154" y2="128" stroke="#2DD4BF" stroke-width="1.8" stroke-opacity="0.40"/>
+  <line x1="218" y1="165" x2="154" y2="128" stroke="#34D399" stroke-width="1.8" stroke-opacity="0.40"/>
+  <!-- Crisp verified diamond / checkmark core -->
+  <polygon points="154,88 188,128 154,168 120,128" fill="#0F172A" stroke="#6EE7B7" stroke-width="3.2" stroke-linejoin="round"/>
+  <path d="M 140 129 L 150 139 L 170 116" fill="none" stroke="#6EE7B7" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Outgoing bytecode accent spark -->
+  <circle cx="218" cy="128" r="4.5" fill="#34D399"/>
+</g>
+
+  <!-- Right Copy Column -->
+  <g transform="translate(396, 136)">
+    <rect x="0" y="0" width="292" height="36" rx="18" fill="#0EA5E9" fill-opacity="0.14" stroke="#38BDF8" stroke-opacity="0.48"/>
+    <text x="146" y="23" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="14" font-weight="700" fill="#7DD3FC">EXECUTABLE MODALITY &#183; APACHE-2.0</text>
+
+    <text x="0" y="114" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="78" font-weight="800" fill="url(#sp-title)" letter-spacing="-2.0">VectorCompiler</text>
+    <text x="0" y="166" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="27" font-weight="500" fill="#E2E8F0">Give any frozen LLM a 0.3% Executable Modality.</text>
+    <text x="0" y="206" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" fill="#94A3B8">Direct residual-stream &#8594; formally verified WebAssembly.</text>
+    <text x="0" y="242" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="18" font-weight="600" fill="#6EE7B7">Qwen3-14B &#183; Llama-3.1-8B &#183; Apple MLX &#183; Rust/Z3</text>
+  </g>
+
+  <!-- Bottom 4 High-Contrast Metric Pills -->
+  <g transform="translate(96, 446)">
+    <rect x="0" y="0" width="256" height="92" rx="16" fill="#0D1628" stroke="#1E293B" stroke-width="1.5"/>
+    <text x="24" y="42" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="29" font-weight="800" fill="#38BDF8">0.36%</text>
+    <text x="24" y="68" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15.5" font-weight="600" fill="#94A3B8">Added Params (Frozen LLM)</text>
+
+    <rect x="276" y="0" width="256" height="92" rx="16" fill="#0D1628" stroke="#1E293B" stroke-width="1.5"/>
+    <text x="300" y="42" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="29" font-weight="800" fill="#34D399">6.4&#215;</text>
+    <text x="300" y="68" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15.5" font-weight="600" fill="#94A3B8">Faster vs. Grammar LoRA</text>
+
+    <rect x="552" y="0" width="256" height="92" rx="16" fill="#0D1628" stroke="#1E293B" stroke-width="1.5"/>
+    <text x="576" y="42" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="29" font-weight="800" fill="#FBBF24">100%</text>
+    <text x="576" y="68" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15.5" font-weight="600" fill="#94A3B8">Valid Wasm (Z3 Verified)</text>
+
+    <rect x="828" y="0" width="260" height="92" rx="16" fill="#0D1628" stroke="#1E293B" stroke-width="1.5"/>
+    <text x="852" y="42" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="29" font-weight="800" fill="#A5B4FC">0 Tok</text>
+    <text x="852" y="68" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15.5" font-weight="600" fill="#94A3B8">Source Code Emitted</text>
+  </g>
+</svg>

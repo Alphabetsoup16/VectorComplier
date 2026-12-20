@@ -1,15 +1,19 @@
 <div align="center">
 
+<img src="docs/assets/logo.svg" alt="VectorCompiler Logo" width="84" height="84"/>
+
 ![VectorCompiler Hero Banner](docs/assets/hero-banner.svg)
 
 [![CI](https://github.com/Alphabetsoup16/VectorComplier/actions/workflows/ci.yml/badge.svg)](https://github.com/Alphabetsoup16/VectorComplier/actions/workflows/ci.yml)
 [![Rust](https://img.shields.io/badge/Rust-1.97%2B-orange?logo=rust)](rust-toolchain.toml)
-[![Apple MLX](https://img.shields.io/badge/Apple%20Silicon-MLX%20%2B%20Safetensors-blue?logo=apple)](mlx/)
-[![License](https://img.shields.io/badge/license-Apache--2.0-green.svg)](LICENSE)
+[![Apple MLX](https://img.shields.io/badge/Apple%20Silicon-MLX%20%2B%20Safetensors-0EA5E9?logo=apple)](mlx/)
+[![PyTorch bf16](https://img.shields.io/badge/PyTorch-bf16%20%2B%20CUDA-EE4C2C?logo=pytorch)](mlx/train_cloud_torch.py)
+[![License](https://img.shields.io/badge/license-Apache--2.0-10B981.svg)](LICENSE)
+[![Code Tokens](https://img.shields.io/badge/emitted%20code%20tokens-0-6366F1)](docs/BENCHMARK_CARD_V30.md)
 
 **A `0.30%–0.36%` drop-in Executable Modality for open-weight LLMs — compiling continuous residual streams directly into 100% valid, Z3-proven WebAssembly Components with zero source-code tokens emitted.**
 
-[**Executable Head Spec**](docs/EXECUTABLE_HEAD_SPEC.md) · [**Benchmark Card**](docs/BENCHMARK_CARD_V30.md) · [**Roadmap (Eras 1–5)**](docs/ROADMAP.md) · [Local Runtime](docs/LOCAL_LLM_RUNTIME.md) · [`manifold` CLI & MCP](docs/MANIFOLD_MCP.md) · [Architecture](docs/ARCHITECTURE.md) · [Python SDK](sdk/python/README.md)
+[**`vEnd` Launch Roadmap**](docs/ROADMAP.md#vend-public-launch-sprint-next--from-research-complete-to-plug-and-play-release) · [**Executable Head Spec**](docs/EXECUTABLE_HEAD_SPEC.md) · [**Benchmark Card**](docs/BENCHMARK_CARD_V30.md) · [Local Runtime](docs/LOCAL_LLM_RUNTIME.md) · [`manifold` CLI & MCP](docs/MANIFOLD_MCP.md) · [Architecture](docs/ARCHITECTURE.md) · [Python SDK](sdk/python/README.md)
 
 </div>
 
@@ -177,4 +181,11 @@ One schema source of truth powers **7 strictly validated tools**: `manifold_synt
 - [**MLX Training & Search**](docs/MLX_AND_LATENT_SEARCH.md) · [**Security & Sandboxing**](docs/SECURITY.md) · [**Threat Model & TCB**](docs/THREAT_MODEL.md) · [**Development & CI**](docs/DEVELOPMENT.md)
 - [**Agent Skill (`SKILL.md`)**](skills/vectorcompiler/SKILL.md) · [**Research Bibliography**](docs/REFERENCES.md) · [**Changelog**](CHANGELOG.md)
 
-Licensed under the [Apache License, Version 2.0](LICENSE) ([`NOTICE`](NOTICE)).
+## Contributing, Citation & License
+
+- **Roadmap & Launch Sprint:** See [`docs/ROADMAP.md`](docs/ROADMAP.md#vend-public-launch-sprint-next--from-research-complete-to-plug-and-play-release) for the `vEnd` public release plan (`pip install`, HF model collection, benchmark dataset, interactive Space, and paper).
+- **Contributing:** PRs and issues welcome — please use the templates in [`.github/`](.github/) and verify `python3 scripts/dev.py check` passes (all 11 gates). See [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md).
+- **Citation:** Use GitHub's **"Cite this repository"** button or [`CITATION.cff`](CITATION.cff).
+- **License:** [Apache License, Version 2.0](LICENSE) ([`NOTICE`](NOTICE)).
+
+<sub>Brand assets: [`logo.svg`](docs/assets/logo.svg) · [`logo.png`](docs/assets/logo.png) · [`social-preview.png`](docs/assets/social-preview.png) (`1280×640`, ready for GitHub Settings → General → Social Preview).</sub>

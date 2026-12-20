@@ -1,103 +1,125 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 540" width="1200" height="540" role="img" aria-label="VectorCompiler v6.0.0 Local-LLM-First Dual-Loop Architecture">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 390" width="1200" height="390" role="img" aria-label="VectorCompiler 4-Head Universal Executable Modality Architecture">
   <defs>
-    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <linearGradient id="ap-bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#070B14"/>
+      <stop offset="100%" stop-color="#0B1526"/>
+    </linearGradient>
+    <marker id="ap-arr-cyan" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
       <path d="M 0 1 L 10 5 L 0 9 z" fill="#38BDF8"/>
     </marker>
-    <marker id="arrow-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <marker id="ap-arr-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
       <path d="M 0 1 L 10 5 L 0 9 z" fill="#34D399"/>
     </marker>
-    <marker id="arrow-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#FBBF24"/>
+    <marker id="ap-arr-ind" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#818CF8"/>
+    </marker>
+    <marker id="ap-arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#94A3B8"/>
     </marker>
   </defs>
 
-  <rect width="1200" height="540" rx="16" fill="#0B1120"/>
-  <rect x="1" y="1" width="1198" height="538" rx="15" fill="none" stroke="#1E293B" stroke-width="2"/>
+  <rect width="1200" height="390" rx="16" fill="url(#ap-bg)"/>
+  <rect x="1" y="1" width="1198" height="388" rx="15" fill="none" stroke="#1E293B" stroke-width="2"/>
 
-  <!-- Header -->
-  <text x="40" y="44" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="22" font-weight="700" fill="#F8FAFC">VectorCompiler v6.0.0 Architecture: Local-LLM Latent Serving + Component Execution</text>
-  <text x="40" y="68" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" fill="#94A3B8">Apple Silicon MLX training paired with #![forbid(unsafe_code)] Rust execution — exact F16/F32 Safetensors parity (&lt; 1e-3)</text>
+  <text x="36" y="38" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="19" font-weight="700" fill="#F8FAFC">4-Head Universal Executable Modality &#8212; Dual-Path Architecture</text>
+  <text x="36" y="59" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#94A3B8">Zero backbone retraining &#183; 0.301% (Llama-3.1-8B) to 0.360% (Qwen3-14B) additional params &#183; continuous dual-KV streaming</text>
 
-  <!-- TOP LANE: MLX -->
-  <rect x="36" y="92" width="1128" height="186" rx="14" fill="#0F172A" stroke="#38BDF8" stroke-opacity="0.45" stroke-width="1.5"/>
-  <rect x="52" y="106" width="380" height="24" rx="6" fill="#0EA5E9" fill-opacity="0.14"/>
-  <text x="64" y="122" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" font-weight="700" fill="#38BDF8">APPLE SILICON MLX (mlx/ &#183; Unified Memory Metal)</text>
+  <!-- Pluggable Modality Enclosure -->
+  <rect x="218" y="114" width="756" height="228" rx="14" fill="#0F172A" fill-opacity="0.72" stroke="#334155" stroke-width="1.3" stroke-dasharray="6,4"/>
+  <text x="596" y="330" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="9.2" font-weight="600" fill="#64748B">PLUGGABLE MODALITY (.safetensors) &#183; latent_bin_v1 (4.69&#215; smaller) &#183; vLLM / SGLang / MLX taps (1.38&#215; KV)</text>
 
-  <rect x="56" y="148" width="210" height="102" rx="10" fill="#111C33" stroke="#818CF8" stroke-opacity="0.6"/>
-  <text x="72" y="174" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="14" font-weight="700" fill="#F1F5F9">LLM Residual Stream</text>
-  <text x="72" y="196" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" fill="#A5B4FC">Qwen2.5-Coder 1.5B (4-bit)</text>
-  <text x="72" y="216" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" fill="#94A3B8">H_14: [T &#215; 1536] (f16)</text>
-  <text x="72" y="236" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#64748B">T2: H_10 + 4 tok &#8594; H_14^(2)</text>
+  <!-- Top Bypass Path -->
+  <path d="M 322 146 L 322 88 L 1084 88 L 1084 142" fill="none" stroke="#64748B" stroke-width="2.2" stroke-dasharray="7,4" marker-end="url(#ap-arr-slate)"/>
+  <rect x="498" y="72" width="414" height="30" rx="15" fill="#111827" stroke="#475569" stroke-width="1.2"/>
+  <text x="705" y="91" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="11.5" font-weight="700" fill="#CBD5E1">Bypass (chat / repo / tool): Exact 0.0 Logit Diff (6/6)</text>
 
-  <line x1="266" y1="199" x2="296" y2="199" stroke="#38BDF8" stroke-width="2" marker-end="url(#arrow-blue)"/>
+  <!-- Frozen Lower Layers -->
+  <rect x="34" y="146" width="152" height="92" rx="12" fill="#132238" stroke="#38BDF8" stroke-width="1.6"/>
+  <text x="110" y="176" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#F8FAFC">Frozen Lower</text>
+  <text x="110" y="194" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#F8FAFC">Layers 0 &#8230; S&#8722;1</text>
+  <text x="110" y="214" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="10.4" fill="#7DD3FC">Qwen3-14B: S=32/40</text>
+  <text x="110" y="229" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="10.4" fill="#94A3B8">Llama-3.1-8B: S=24/32</text>
 
-  <rect x="302" y="148" width="224" height="102" rx="10" fill="#111C33" stroke="#334155"/>
-  <text x="318" y="174" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="14" font-weight="700" fill="#F1F5F9">Scaled Corpus + Serving</text>
-  <text x="318" y="196" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" fill="#38BDF8">11.9k H_10/H_14 + 2.3k S/C</text>
-  <text x="318" y="216" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" fill="#94A3B8">LocalLatentRuntime HTTP</text>
-  <text x="318" y="236" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#64748B">/v1/chat + /v1/latent</text>
+  <!-- Arrow Lower -> Gate -->
+  <line x1="186" y1="192" x2="232" y2="192" stroke="#38BDF8" stroke-width="2.2" marker-end="url(#ap-arr-cyan)"/>
+  <text x="209" y="182" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="10.5" font-weight="700" fill="#38BDF8">H_S</text>
 
-  <line x1="526" y1="199" x2="556" y2="199" stroke="#38BDF8" stroke-width="2" marker-end="url(#arrow-blue)"/>
+  <!-- Head 1: Single-Pass Gate -->
+  <rect x="238" y="146" width="168" height="92" rx="12" fill="#2A1F0A" stroke="#FBBF24" stroke-width="1.7"/>
+  <circle cx="256" cy="164" r="9.5" fill="#F59E0B"/>
+  <text x="256" y="168" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="800" fill="#0F172A">1</text>
+  <text x="331" y="169" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.6" font-weight="700" fill="#FDE68A">Single-Pass Gate</text>
+  <text x="322" y="191" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="10.6" fill="#FCD34D">2.64M &#183; 0.092 ms</text>
+  <text x="322" y="208" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="10.5" font-weight="700" fill="#FEF3C7">60/60 (20/20 adv.)</text>
+  <text x="322" y="225" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.2" fill="#D97706">chat &#183; tool &#183; compute</text>
 
-  <rect x="562" y="148" width="248" height="102" rx="10" fill="#111C33" stroke="#38BDF8" stroke-opacity="0.65"/>
-  <text x="578" y="174" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="14" font-weight="700" fill="#F1F5F9">Direct Cross-Attn Decoder</text>
-  <text x="578" y="196" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" fill="#38BDF8">6L &#183; 8H &#183; d=320 &#183; d_ff=1024</text>
-  <text x="578" y="216" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" fill="#34D399">97-token TypedStackMask</text>
-  <text x="578" y="236" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#94A3B8">No 256-d bottleneck loss</text>
+  <!-- Arrow Gate -> Head 2 -->
+  <path d="M 322 238 L 322 271 L 348 271" fill="none" stroke="#34D399" stroke-width="2.2" marker-end="url(#ap-arr-teal)"/>
+  <text x="282" y="264" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="10.0" font-weight="700" fill="#34D399">compute</text>
 
-  <line x1="810" y1="199" x2="840" y2="199" stroke="#60A5FA" stroke-width="2" marker-end="url(#arrow-blue)"/>
+  <!-- Head 3: Speculative Drafter (above Head 2) -->
+  <rect x="424" y="138" width="166" height="60" rx="10" fill="#0F1D2E" stroke="#34D399" stroke-width="1.3" stroke-dasharray="4,3"/>
+  <circle cx="441" cy="154" r="8.5" fill="#10B981"/>
+  <text x="441" y="158" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="9.5" font-weight="800" fill="#06281E">3</text>
+  <text x="516" y="158" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#6EE7B7">Spec. Drafter</text>
+  <text x="507" y="176" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="10.0" fill="#94A3B8">19.5M &#183; Rust CPU</text>
+  <text x="507" y="190" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="10.0" font-weight="700" fill="#A7F3D0">40/40 exact parity</text>
+  <line x1="507" y1="198" x2="507" y2="225" stroke="#34D399" stroke-width="1.5" stroke-dasharray="4,3" marker-end="url(#ap-arr-teal)"/>
 
-  <rect x="846" y="148" width="298" height="102" rx="10" fill="#172554" stroke="#60A5FA"/>
-  <text x="862" y="174" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12.5" font-weight="700" fill="#93C5FD">.safetensors + Promotion Gate</text>
-  <text x="862" y="196" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" fill="#E2E8F0">direct_latent_decoder_v1 (v3)</text>
-  <text x="862" y="216" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" fill="#E2E8F0">+ In-LLM H_10 FB + LoRA</text>
-  <text x="862" y="236" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#93C5FD">models-v6.0.0 (12 MB Git)</text>
+  <!-- Head 2: Native Wasm Head -->
+  <rect x="352" y="228" width="198" height="80" rx="12" fill="#0B2A2B" stroke="#2DD4BF" stroke-width="1.7"/>
+  <circle cx="370" cy="246" r="9.5" fill="#14B8A6"/>
+  <text x="370" y="250" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="800" fill="#06281E">2</text>
+  <text x="460" y="251" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#99F6E4">Native Wasm Head</text>
+  <text x="451" y="271" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="10.2" fill="#5EEAD4">27.0M &#183; 8 silent &lt;think&gt;</text>
+  <text x="451" y="286" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="10.1" fill="#CCFBF1">Macro-IR 120/127 + Mask</text>
+  <text x="451" y="300" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="10.0" font-weight="700" fill="#34D399">100% valid &#183; 0 code tok</text>
 
-  <!-- Bridge channel -->
-  <path d="M 995 250 L 995 298 L 164 298 L 164 338" fill="none" stroke="#FBBF24" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#arrow-amber)"/>
-  <rect x="404" y="286" width="400" height="24" rx="12" fill="#1E293B" stroke="#FBBF24" stroke-opacity="0.6"/>
-  <text x="604" y="302" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700" fill="#FDE68A">latent_bin_v1 binary frame (4.69x smaller) &#183; Safetensors</text>
+  <!-- Arrow Head 2 -> Trusted Rust Runtime -->
+  <line x1="550" y1="268" x2="579" y2="268" stroke="#34D399" stroke-width="2.2" marker-end="url(#ap-arr-teal)"/>
 
-  <!-- BOTTOM LANE: PURE RUST -->
-  <rect x="36" y="324" width="1128" height="190" rx="14" fill="#0F172A" stroke="#34D399" stroke-opacity="0.45" stroke-width="1.5"/>
-  <rect x="52" y="338" width="384" height="24" rx="6" fill="#10B981" fill-opacity="0.14"/>
-  <text x="64" y="354" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" font-weight="700" fill="#34D399">PURE-RUST ENGINE (crates/ &#183; #![forbid(unsafe_code)])</text>
+  <!-- Trusted Rust Runtime -->
+  <rect x="584" y="228" width="186" height="80" rx="12" fill="#050A14" stroke="#64748B" stroke-width="1.6"/>
+  <text x="677" y="251" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.6" font-weight="700" fill="#F8FAFC">Trusted Rust Runtime</text>
+  <text x="677" y="270" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="10.2" fill="#6EE7B7">egg &#183; Z3 SMT &#183; DSSE</text>
+  <text x="677" y="285" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="10.1" fill="#CBD5E1">Wasmtime (0.938 ms)</text>
+  <text x="677" y="300" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="9.9" fill="#94A3B8">Arena &#183; WASI &#183; SIMD/Metal</text>
 
-  <rect x="56" y="380" width="212" height="114" rx="10" fill="#111C33" stroke="#34D399" stroke-opacity="0.5"/>
-  <text x="72" y="406" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700" fill="#6EE7B7">vc-bridge + vc-ir</text>
-  <text x="72" y="426" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" fill="#F1F5F9">DirectLatentWasmDecoder</text>
-  <text x="72" y="446" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#94A3B8">97-tok byte/i64 slice IR</text>
-  <text x="72" y="466" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#34D399">100.0% valid Wasm tokens</text>
+  <!-- Info badge above Rust Runtime -->
+  <rect x="610" y="138" width="336" height="60" rx="10" fill="#0F172A" stroke="#334155" stroke-width="1.1"/>
+  <text x="778" y="159" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#E2E8F0">Closed-Loop &amp; Long-Horizon Extensions</text>
+  <text x="778" y="176" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="9.9" fill="#7DD3FC">Wavefront Decomp: 6/6 (48/48) &#183; Stitch: -37.2%</text>
+  <text x="778" y="191" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="9.9" fill="#A5B4FC">z_obs Repair: 19/22 (86.4%) vs 4/22 blind</text>
 
-  <line x1="268" y1="437" x2="298" y2="437" stroke="#34D399" stroke-width="2" marker-end="url(#arrow-green)"/>
+  <!-- Arrow Runtime -> Head 4 -->
+  <line x1="770" y1="268" x2="796" y2="268" stroke="#818CF8" stroke-width="2.2" marker-end="url(#ap-arr-ind)"/>
 
-  <rect x="304" y="380" width="206" height="114" rx="10" fill="#111C33" stroke="#334155"/>
-  <text x="320" y="406" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700" fill="#6EE7B7">vc-refine + vc-smt</text>
-  <text x="320" y="426" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" fill="#F1F5F9">egg E-Graph + Z3 Prove</text>
-  <text x="320" y="446" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#94A3B8">QF_BV/FPBV/ABV equiv</text>
-  <text x="320" y="466" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#64748B">16-probe firewall</text>
+  <!-- Head 4: Result Projector -->
+  <rect x="802" y="228" width="156" height="80" rx="12" fill="#1E1B4B" stroke="#818CF8" stroke-width="1.7"/>
+  <circle cx="820" cy="246" r="9.5" fill="#6366F1"/>
+  <text x="820" y="250" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="800" fill="#FFFFFF">4</text>
+  <text x="888" y="251" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.0" font-weight="700" fill="#C7D2FE">Result Projector</text>
+  <text x="880" y="271" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="9.9" fill="#A5B4FC">Scalar: 4.04M (20/20)</text>
+  <text x="880" y="286" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="9.9" font-weight="700" fill="#E0E7FF">Vocab: 1.32M (5.04 MB)</text>
+  <text x="880" y="300" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="9.6" fill="#A5B4FC">continuous dual-KV</text>
 
-  <line x1="510" y1="437" x2="540" y2="437" stroke="#34D399" stroke-width="2" marker-end="url(#arrow-green)"/>
+  <!-- Arrow Head 4 -> Frozen Upper Layers -->
+  <path d="M 958 268 L 986 268 L 986 192 L 1002 192" fill="none" stroke="#818CF8" stroke-width="2.2" marker-end="url(#ap-arr-ind)"/>
 
-  <rect x="546" y="380" width="206" height="114" rx="10" fill="#111C33" stroke="#334155"/>
-  <text x="562" y="406" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700" fill="#6EE7B7">vc-lower-wasm + verify</text>
-  <text x="562" y="426" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" fill="#F1F5F9">CompiledComponent Live</text>
-  <text x="562" y="446" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#94A3B8">list&lt;u8&gt;/list&lt;s64&gt;/string</text>
-  <text x="562" y="466" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#FBBF24">Ed25519 DSSEv1 receipt</text>
+  <!-- Frozen Upper Layers -->
+  <rect x="1008" y="146" width="156" height="92" rx="12" fill="#132238" stroke="#38BDF8" stroke-width="1.6"/>
+  <text x="1086" y="176" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#F8FAFC">Frozen Upper</text>
+  <text x="1086" y="194" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#F8FAFC">Layers S &#8230; N&#8722;1</text>
+  <text x="1086" y="214" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="10.4" fill="#CBD5E1">+ Norm + LM Head</text>
+  <text x="1086" y="229" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="10.4" font-weight="700" fill="#6EE7B7">100% Frozen Weights</text>
 
-  <line x1="752" y1="437" x2="782" y2="437" stroke="#34D399" stroke-width="2" marker-end="url(#arrow-green)"/>
+  <!-- Output Readout Box -->
+  <line x1="1086" y1="238" x2="1086" y2="262" stroke="#34D399" stroke-width="2.2" marker-end="url(#ap-arr-teal)"/>
+  <rect x="1008" y="266" width="156" height="62" rx="10" fill="#06281E" stroke="#34D399" stroke-width="1.4"/>
+  <text x="1086" y="287" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.2" font-weight="700" fill="#6EE7B7">Exact Readout</text>
+  <text x="1086" y="303" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="10.0" fill="#ECFDF5">int &#183; bool &#183; hex &#183; JSON</text>
+  <text x="1086" y="318" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="9.7" fill="#A7F3D0">4/4 dual-trigger prose</text>
 
-  <rect x="788" y="380" width="174" height="114" rx="10" fill="#111C33" stroke="#334155"/>
-  <text x="804" y="406" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700" fill="#6EE7B7">vc-link</text>
-  <text x="804" y="426" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" fill="#F1F5F9">Dynamic Linker + WIT</text>
-  <text x="804" y="446" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#94A3B8">emit_wit + emit_component</text>
-  <text x="804" y="466" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#64748B">cabi_realloc + 0x0d</text>
-
-  <line x1="962" y1="437" x2="990" y2="437" stroke="#34D399" stroke-width="2" marker-end="url(#arrow-green)"/>
-
-  <rect x="996" y="380" width="148" height="114" rx="10" fill="#064E3B" stroke="#34D399"/>
-  <text x="1012" y="406" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700" fill="#A7F3D0">manifold</text>
-  <text x="1012" y="428" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" fill="#ECFDF5">CLI + 7-Tool MCP</text>
-  <text x="1012" y="448" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" fill="#A7F3D0">Lazy decompile</text>
-  <text x="1012" y="468" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#6EE7B7">Python SDK</text>
+  <!-- Footer legend -->
+  <text x="36" y="370" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="10.8" fill="#64748B">Rust Engine: 5,507 compiles/s &#183; 88,111 Wasm exec/s &#183; 38,978 stack-mask queries/s &#183; 0.01 ms binary ping &#183; Apache-2.0</text>
 </svg>

@@ -1,0 +1,25 @@
+cff-version: 1.2.0
+title: "VectorCompiler: Drop-In Executable Modalities for Open-Weight LLMs"
+message: "If you use VectorCompiler, its Executable Head specification, or its verification benchmarks in your research or software, please cite it using this metadata."
+type: software
+version: "6.0.0"
+date-released: "2026-12-19"
+license: Apache-2.0
+repository-code: "https://github.com/Alphabetsoup16/VectorComplier"
+url: "https://github.com/Alphabetsoup16/VectorComplier"
+abstract: >-
+  VectorCompiler is a 0.301%–0.360% drop-in Executable Modality that attaches to
+  frozen open-weight Transformers and compiles mid-layer residual states directly
+  into statically valid, Z3-verified WebAssembly bytecode and WASI Preview 2
+  Components with zero source-code tokens emitted.
+keywords:
+  - webassembly
+  - latent-space
+  - formal-verification
+  - z3
+  - llm-inference
+  - executable-modality
+  - apple-mlx
+  - rust
+authors:
+  - name: "VectorCompiler Contributors"
