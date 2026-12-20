@@ -11,7 +11,9 @@
 [![License](https://img.shields.io/badge/license-Apache--2.0-10B981.svg)](LICENSE)
 [![Code Tokens](https://img.shields.io/badge/emitted%20code%20tokens-0-6366F1)](docs/BENCHMARK_CARD_V30.md)
 
-**A `0.30%–0.36%` drop-in Executable Modality for open-weight LLMs — compiling continuous residual streams directly into 100% valid, Z3-proven WebAssembly Components with zero source-code tokens emitted.**
+### **Give any open-weight LLM a native, verified CPU inside its forward pass.**
+
+A tiny **`30 MB` drop-in add-on** that lets frozen LLMs compile and run safe WebAssembly directly from their internal activations — in **`<1 ms`**, with **zero code written**, and **zero effect on normal chat**.
 
 [**`vEnd` Launch Roadmap**](docs/ROADMAP.md#vend-public-launch-sprint-next--from-research-complete-to-plug-and-play-release) · [**Executable Head Spec**](docs/EXECUTABLE_HEAD_SPEC.md) · [**Benchmark Card**](docs/BENCHMARK_CARD_V30.md) · [Local Runtime](docs/LOCAL_LLM_RUNTIME.md) · [`manifold` CLI & MCP](docs/MANIFOLD_MCP.md) · [Architecture](docs/ARCHITECTURE.md) · [Python SDK](sdk/python/README.md)
 
@@ -19,45 +21,64 @@
 
 ---
 
-## Why VectorCompiler?
+## What Does This Actually Do?
 
-Traditional agentic coding loops force an LLM to serialize continuous hidden states into verbose Python or Rust text, re-parse that text into an AST, execute untrusted code inside heavyweight containers, and re-tokenize textual stack traces. **VectorCompiler removes the text roundtrip entirely** — sitting beside vision and audio heads as a compact, pluggable executable modality:
+LLMs are great at language, **terrible at exact computation** — unless you stop generation, have the model write Python, spin up a slow container, run untrusted code, and feed the output back in.
 
-- **Drop-In Universal Executable Modality (`0.30%–0.36%` Params):** Attach four modular `.safetensors` heads (`53.20M` params / `114.44 MB` on `Qwen3-14B`, `24.13M` core params / `50.05 MB` on `Llama-3.1-8B`) to a frozen Transformer with zero backbone retraining. Works identically across `Qwen3`, `Llama-3.1`, and `Qwen2.5-Coder` (`100.0%` valid Wasm, `0` emitted code tokens).
-- **Mid-Forward-Pass Interleaved Execution (`0.092 ms` Gate, `0.0` Bypass Diff):** A `2.64M`-param single-pass decision gate intercepts mid-layer residual states — routing prose/repo prompts straight through the frozen upper layers with exact `0.0` logit difference, while sending compute prompts through Wasmtime (`<1 ms`) and an aligned result projector (`20/20` exact multi-digit readouts vs. `0/20` unmodified `Qwen3-14B`, `10/10` opaque counterfactual switches).
-- **Formally Verified, Zero-`unsafe` Rust Software Stack:** Pure `#![forbid(unsafe_code)]` Rust powers stack/frame-masked Macro-IR (`38,978` masks/s), Z3 SMT proofs (`QF_BV`/`QF_ABV`/`QF_FPBV`), `egg` equality saturation, deterministic bump-arena memory, wavefront multi-function modules (`173` instrs), WASI Preview 2 Component apps (`Rust`/`Python`/`TypeScript`/`Go`), signed `DSSEv1` Ed25519 attestations, aliasing-guarded Wasm SIMD `v128` (`4.01×` fuel), and live Apple Silicon Metal / WGSL kernels.
-- **Local-LLM-First Runtime + Native Serving-Engine Taps:** Serve locally on Apple Silicon via `python -m vectorcompiler.server` (OpenAI + Anthropic SSE) or `manifold launch <claude|codex|hermes|aider|openai>`, or tap directly into `vLLM`, `SGLang`, and `MLX` with shared-prefix KV reuse (`1.38×`, `min_cos=0.999995`) and length-prefixed `latent_bin_v1` frames (`4.69×` smaller than JSON).
+**VectorCompiler skips that entire detour.** It plugs a small add-on head into an existing open-weight model (`Qwen3`, `Llama-3.1`, `Qwen2.5-Coder`) without retraining the base weights. When a prompt needs exact math, bit-ops, array logic, or structured data, the model computes it silently in a sandboxed WebAssembly engine and keeps writing its answer — like a built-in calculator fused into its brain.
+
+| Prompt | Unmodified `Qwen3-14B` | `Qwen3-14B` + VectorCompiler |
+|---|---|---|
+| `Compute i32 317 * 241 + 19.` | `317 * 241 = 76357, then 7…` ❌ *(wrong)* | **`76416`** ✅ *(`1.3 ms`, `0` code tokens)* |
+| `Compute XOR of 65280 and 3855 in hex.` | `0x______.` ❌ *(stalls)* | **`0xf00f`** ✅ *(`0.71 ms`, `0` code tokens)* |
+| `JSON for 137 * 29 with even flag.` | `137 * 29 = 4, 000 - 13…` ❌ *(wrong)* | **`{"value":3973,"even":false}`** ✅ *(`0.71 ms`, `0` code tokens)* |
+| `Why does freshly cut basil turn dark?` | Normal answer | **Exact same answer** *(`0.0` logit diff — untouched)* |
+
+*Across 20 held-out multi-type tasks (integers, booleans, hex, arrays, JSON), unmodified `Qwen3-14B` gets **`3/20`**. With VectorCompiler attached, it gets **`20/20`** (`0.72 ms` median execution) with **`0` code tokens emitted**.*
+
+---
+
+## How It Works (in 3 Steps)
+
+1. **Decide (`0.09 ms`):** Mid-way through the model, a tiny router checks whether the prompt needs exact computation. Normal chat, writing, and repo questions pass straight through completely untouched (`0.0` logit diff).
+2. **Compile & Run (`<1 ms`, `0` code tokens):** For compute tasks, a small plug-in head (`0.30%–0.38%` of base model size) turns the model's internal activations directly into valid, sandboxed WebAssembly — optionally proven correct with Z3 — and executes it in Wasmtime.
+3. **Answer Directly — or Save `.wasm`:** Either inject the exact result straight back into the model's sentence (`numbers`, `hex`, `booleans`, `arrays`, `JSON`, `prose`), **or** export a tiny standalone `.wasm` file once and run it anywhere with stock [`wasmtime`](https://docs.wasmtime.dev/cli.html):
+   ```bash
+   python3 scripts/demo_wasmtime.py
+   # Artifact : /private/tmp/vc_kernel_demo.wasm (46 bytes, magic=\0asm v1)
+   # Z3 Proof : equivalent=True (solver=z3, mode=synthesized, 421.29 ms)
+   # Tokens   : 0 code tokens emitted
+   wasmtime --invoke run /private/tmp/vc_kernel_demo.wasm 317 241 19
+   # 76416  (stock wasmtime 51.0.2, wall=5.39 ms)
+   ```
 
 ![Latent Compilation vs Text Codegen](docs/assets/latent-vs-text.svg)
 
 ---
 
-## What Is an Execution Model? *(Where This Shines — and What It's Not)*
+## Where This Shines — and What It's Not
 
-> **Vision heads gave LLMs eyes. Decision models gave LLMs fast routing. Execution models give LLMs a native, formally verified CPU inside the forward pass.**
+> **Vision encoders gave LLMs eyes. VectorCompiler gives LLMs a native, formally verified CPU.**
 
-VectorCompiler does **not** try to replace text-based coding agents building 50-file web apps. Like Jev-style decision models carved out fast single-pass routing instead of rewriting essays, **Execution Models** replace the slow, error-prone, insecure text roundtrip on **pure deterministic computation**:
-
-| Sweet Spot | Why Execution Models Win | Verified Proof |
+| Use Case | Why It Matters in Plain English | Verified Result |
 |---|---|---|
-| **Built-In Verified ALU Inside Everyday LLMs** | Even frontier LLMs hallucinate multi-digit arithmetic, bitwise logic, unit conversions, and JSON/hex transforms unless they stop talking and spin up a slow Python/Docker container. An attached `0.36%` head executes silently mid-sentence in `<1 ms` with `0` code tokens and `0.0` degradation on normal chat. | **`20/20`** multi-type (`3/20` base) · **`4/4`** prose · **`4/4`** dual-KV · **`6/6`** `0.0`-diff bypass |
-| **High-Frequency Edge & Data Micro-Kernels** | Production pipelines run small pure functions millions of times/day: JSON/CSV parsing, glob filters, checksums (`fnv1a`, `adler32`, `crc32`), numeric aggregations, database/Worker UDFs. Emitting fuel-bounded, zero-`unsafe`, Z3-proven `.component.wasm` binaries beats `exec()` on both safety and speed. | `8/8` WASI apps (`390–601 B`) · `29/29` real Rust crates · `88,110` execs/s · `DSSEv1` Ed25519 receipts |
-| **On-Device & Local LLMs (No Docker)** | On laptops, phones, or robots, cloud sandboxes aren't an option. A **`30.7 MB`** (`Qwen3-4B`) to `114 MB` (`Qwen3-14B`) drop-in head gives an offline local LLM exact computation, SIMD vectorization, and Metal GPU dispatch inside one lightweight Rust runtime. | **`Qwen3-4B` `135/256` `bf16` greedy** (`179/296` total) · `6.4×` faster vs. grammar LoRA · `4.01×` SIMD `v128` |
+| **Built-In Calculator & Logic Unit** | No more hallucinated math, hex, booleans, or JSON — the model executes silently mid-sentence with zero impact on regular chat. | **`20/20`** multi-type (vs. `3/20` base) · **`4/4`** prose · **`4/4`** dual-step · **`6/6`** `0.0`-diff bypass |
+| **Safe, Reusable Micro-Functions** | Turn a request into a tiny, fuel-limited, mathematically proven `.wasm` binary (checksums, parsers, filters, UDFs) you can run millions of times without `exec()`. | `8/8` WASI apps (`390–601 B`) · `29/29` real Rust crates · `88,110` execs/s |
+| **Offline & Local LLMs (No Docker)** | On laptops or edge devices, you can't spin up cloud sandboxes. A **`30.7 MB`** add-on gives local `Qwen3-4B` fast, exact execution in one lightweight Rust binary. | **`Qwen3-4B` `135/256` `bf16` greedy** (`179/296` total) · `6.4×` faster vs. grammar LoRA |
 
-**Scope & How It Runs:**
-- **Honest ceiling:** Single self-contained pure functions natively up to ~`40–60` Macro-IR tokens (`173` instructions across composed helpers via `ModulePlan` wavefront DAGs + WASI Component Model host imports for I/O, DBs, and HTTP).
-- **Three execution modes:**
-  1. **Inline (automatic):** Prompt includes inputs → in-process Wasmtime executes in `<1 ms` → exact result injected straight back into the frozen LLM (`0` code tokens).
-  2. **Compile-once, call-many (standard Wasm):** Export `kernel.wasm` once and run it anywhere with arbitrary new inputs — including stock, unmodified [`wasmtime` CLI](https://docs.wasmtime.dev/cli.html) (reproduce with `python3 scripts/demo_wasmtime.py`, or `--fast` without 14B weights):
-     ```bash
-     python3 scripts/demo_wasmtime.py
-     # Artifact : /private/tmp/vc_kernel_demo.wasm (46 bytes, magic=\0asm v1)
-     # Z3 Proof : equivalent=True (solver=z3, mode=synthesized, 421.29 ms)
-     # Tokens   : 0 code tokens emitted
-     wasmtime --invoke run /private/tmp/vc_kernel_demo.wasm 317 241 19
-     # 76416  (stock wasmtime 51.0.2, wall=5.39 ms)
-     ```
-  3. **Lazy decompilation (on demand):** Render readable Rust, Python, C, or WAT via `manifold decompile` only when a human wants to inspect or audit the verified binary.
+**What it's NOT:**
+- VectorCompiler does **not** replace coding agents building 50-file web apps. It handles **pure, self-contained deterministic computation** natively up to ~`40–60` IR tokens (and composes helpers up to `173` instructions via wavefront DAGs + WASI host imports for I/O).
+- Need human-readable code to audit later? Run `manifold decompile` to lazily render the verified binary as **Rust, Python, C, or WAT**.
+
+<details>
+<summary><strong>Technical Summary (for ML &amp; Systems Engineers)</strong></summary>
+
+- **Drop-In Universal Executable Modality (`0.30%–0.38%` Params):** Modular `.safetensors` heads attach to frozen backbones (`Qwen3-4B`: `15.34M` params / `30.7 MB`; `Llama-3.1-8B`: `24.13M` core / `50.05 MB`; `Qwen3-14B`: `53.20M` full / `114.44 MB`) with zero base-weight retraining and `100.0%` valid Wasm output.
+- **Interleaved Mid-Pass Execution:** A `2.64M`-param single-pass decision gate (`0.092 ms`) intercepts mid-layer residual states, routing prose/repo prompts untouched (`0.0` diff) while executing compute prompts in Wasmtime (`0.72 ms` median) and projecting results via a `5.04 MB` F32 full-vocab adapter (`20/20` G1, `10/10` counterfactuals, `6/6` bypass, `4/4` dual-KV, `4/4` prose-wrapped).
+- **Formally Verified, Zero-`unsafe` Rust Stack:** Pure `#![forbid(unsafe_code)]` Rust powers stack/frame-masked Macro-IR (`38,978` masks/s), Z3 SMT proofs (`QF_BV`/`QF_ABV`/`QF_FPBV`), `egg` equality saturation, deterministic bump-arena memory, wavefront multi-function modules (`173` instrs), WASI Preview 2 Component apps (`Rust`/`Python`/`TypeScript`/`Go`), signed `DSSEv1` Ed25519 receipts, aliasing-guarded Wasm SIMD `v128` (`4.01×` fuel), and live Apple Silicon Metal / WGSL kernels.
+- **Local-First Runtime & Engine Taps:** Serve locally via `python -m vectorcompiler.server` (OpenAI + Anthropic SSE) or `manifold launch <claude|codex|hermes|aider|openai>`, or tap directly into `vLLM`, `SGLang`, and `MLX` with shared-prefix KV reuse (`1.38×`, `min_cos=0.999995`) and length-prefixed `latent_bin_v1` frames (`4.69×` smaller than JSON).
+
+</details>
 
 ---
 
