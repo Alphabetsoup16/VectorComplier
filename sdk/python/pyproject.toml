@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vectorcompiler"
-version = "6.1.0"
+version = "6.1.1"
 description = "Drop-in universal executable head SDK, interleaved latent runtime, and constrained logit-masking oracle for VectorCompiler / Manifold"
 readme = "README.md"
 requires-python = ">=3.10"

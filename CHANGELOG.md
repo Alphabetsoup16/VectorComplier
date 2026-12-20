@@ -2,6 +2,16 @@
 
 All notable changes to VectorCompiler (`manifold` + `vectorc` + `vectorcompiler` Python SDK) are documented in this file.
 
+## [6.1.1] - 2026-12-20
+
+### Public Hugging Face Launch & Roadmap Alignment
+- **Clean Public Hugging Face Hub Repositories (Open Weights + Public Eval Only):**
+  - Published curated flagship checkpoints (14 `.safetensors` files including experimental `gemma4_12b_exec_sft.safetensors`) to [`swolf616/vectorcompiler`](https://huggingface.co/swolf616/vectorcompiler).
+  - Published `ExecutableBench-296` (`benchmarks/eval_bundle_296.json` only — keeping all SFT/RL training corpora private) to [`swolf616/executable-bench-296`](https://huggingface.co/datasets/swolf616/executable-bench-296).
+  - Deployed the live 3-column interactive Gradio Space to [`swolf616/vectorcompiler-demo`](https://huggingface.co/spaces/swolf616/vectorcompiler-demo).
+- **Updated Default `hf_repo` References:** Pointed `MODEL_ALIASES` in `sdk/python/vectorcompiler/auto.py` and `models/executable_head_{qwen3_14b,llama31_8b}_v30.json` to `swolf616/vectorcompiler`, and added live PyPI/HF/Space badges and links across `README.md`, `sdk/python/README.md`, `spaces/demo/app.py`, and `docs/ROADMAP.md`.
+- **Incorporated Research Roadmap ([Issue #9](https://github.com/Alphabetsoup16/VectorComplier/issues/9)):** Added `M0–M4` (process-isolated measurement boundary, single-stack autonomous execution pilot, independently curated sealed cohorts, matched-backbone efficiency benchmarks, and multi-seed scaling/causal ablations) to `docs/ROADMAP.md`.
+
 ## [6.1.0] - 2026-12-20
 
 ### Added & Promoted

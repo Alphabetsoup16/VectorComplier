@@ -24,7 +24,7 @@
     "wasm_head": {
       "arch": "qwen25_native_wasm_head_v1",
       "checkpoint": "llama31_8b_v19_sft.safetensors",
-      "hf_repo": "swolf616/vectorcompiler-v13",
+      "hf_repo": "swolf616/vectorcompiler",
       "param_count": 22020217,
       "dtype": "mixed",
       "size_mb": 42.0

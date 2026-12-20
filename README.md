@@ -5,9 +5,10 @@
 ![VectorCompiler Hero Banner](docs/assets/hero-banner.svg)
 
 [![CI](https://github.com/Alphabetsoup16/VectorComplier/actions/workflows/ci.yml/badge.svg)](https://github.com/Alphabetsoup16/VectorComplier/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/vectorcompiler?color=0EA5E9&logo=pypi&logoColor=white)](https://pypi.org/project/vectorcompiler/)
+[![HF Models](https://img.shields.io/badge/Hugging%20Face-Models-FFD21E?logo=huggingface&logoColor=000)](https://huggingface.co/swolf616/vectorcompiler)
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-Gradio%20Space-10B981?logo=huggingface&logoColor=white)](https://huggingface.co/spaces/swolf616/vectorcompiler-demo)
 [![Rust](https://img.shields.io/badge/Rust-1.97%2B-orange?logo=rust)](rust-toolchain.toml)
-[![Apple MLX](https://img.shields.io/badge/Apple%20Silicon-MLX%20%2B%20Safetensors-0EA5E9?logo=apple)](mlx/)
-[![PyTorch bf16](https://img.shields.io/badge/PyTorch-bf16%20%2B%20CUDA-EE4C2C?logo=pytorch)](mlx/train_cloud_torch.py)
 [![License](https://img.shields.io/badge/license-Apache--2.0-10B981.svg)](LICENSE)
 [![Code Tokens](https://img.shields.io/badge/emitted%20code%20tokens-0-6366F1)](docs/BENCHMARK_CARD_V30.md)
 
@@ -15,7 +16,7 @@
 
 A tiny **`30 MB` drop-in add-on** that lets frozen LLMs compile and run safe WebAssembly directly from their internal activations — in **`<1 ms`**, with **zero code written**, and **zero effect on normal chat**.
 
-[**Roadmap**](docs/ROADMAP.md#upcoming-public-release-milestones) · [**Executable Head Spec**](docs/EXECUTABLE_HEAD_SPEC.md) · [**Benchmark Card**](docs/BENCHMARK_CARD_V30.md) · [Local Runtime](docs/LOCAL_LLM_RUNTIME.md) · [`manifold` CLI & MCP](docs/MANIFOLD_MCP.md) · [Architecture](docs/ARCHITECTURE.md) · [Python SDK](sdk/python/README.md)
+[**Live Demo**](https://huggingface.co/spaces/swolf616/vectorcompiler-demo) · [**HF Checkpoints**](https://huggingface.co/swolf616/vectorcompiler) · [**ExecutableBench-296**](https://huggingface.co/datasets/swolf616/executable-bench-296) · [**PyPI**](https://pypi.org/project/vectorcompiler/) · [**Roadmap**](docs/ROADMAP.md#upcoming-public-release-milestones) · [**Benchmark Card**](docs/BENCHMARK_CARD_V30.md) · [`manifold` CLI & MCP](docs/MANIFOLD_MCP.md) · [Python SDK](sdk/python/README.md)
 
 </div>
 
@@ -64,7 +65,7 @@ LLMs are great at language, **terrible at exact computation** — unless you sto
 |---|---|---|
 | **Built-In Calculator & Logic Unit** | No more hallucinated math, hex, booleans, or JSON — the model executes silently mid-sentence with zero impact on regular chat. | **`20/20`** multi-type (vs. `3/20` base) · **`4/4`** prose · **`4/4`** dual-step · **`6/6`** `0.0`-diff bypass |
 | **Safe, Reusable Micro-Functions** | Turn a request into a tiny, fuel-limited, mathematically proven `.wasm` binary (checksums, parsers, filters, UDFs) you can run millions of times without `exec()`. | `8/8` WASI apps (`390–601 B`) · `29/29` real Rust crates · `88,110` execs/s |
-| **Offline & Local LLMs (No Docker)** | On laptops or edge devices, you can't spin up cloud sandboxes. A **`30.7 MB`** add-on gives local `Qwen3-4B` fast, exact execution in one lightweight Rust binary. | **`Qwen3-4B` `135/256` `bf16` greedy** (`179/296` total) · `6.4×` faster vs. grammar LoRA |
+| **Offline & Local LLMs (No Docker)** | On laptops or edge devices, you can't spin up cloud sandboxes. A **`30.7 MB`** add-on gives local `Qwen3-4B` fast, exact execution in one lightweight Rust binary. | **`Qwen3-4B` `136/256` `bf16` greedy** (`180/296` total) · `6.4×` faster vs. grammar LoRA |
 
 **What it's NOT:**
 - VectorCompiler does **not** replace coding agents building 50-file web apps. It handles **pure, self-contained deterministic computation** natively up to ~`40–60` IR tokens (and composes helpers up to `173` instructions via wavefront DAGs + WASI host imports for I/O).
@@ -271,7 +272,7 @@ One schema source of truth powers **7 strictly validated tools**: `manifold_synt
 
 ## Contributing, Citation & License
 
-- **Roadmap:** See [`docs/ROADMAP.md`](docs/ROADMAP.md#upcoming-public-release-milestones) for release milestones (PyPI package `vectorcompiler==6.1.0`, Hugging Face model & dataset cards, interactive Gradio demo in [`spaces/demo/`](spaces/demo/), and technical paper).
+- **Roadmap & Live Hub:** See [`docs/ROADMAP.md`](docs/ROADMAP.md#upcoming-public-release-milestones) and [Issue #9](https://github.com/Alphabetsoup16/VectorComplier/issues/9) for upcoming research milestones. Live public releases: [PyPI (`vectorcompiler`)](https://pypi.org/project/vectorcompiler/) · [HF Checkpoints (`swolf616/vectorcompiler`)](https://huggingface.co/swolf616/vectorcompiler) · [`ExecutableBench-296`](https://huggingface.co/datasets/swolf616/executable-bench-296) · [Live Gradio Demo](https://huggingface.co/spaces/swolf616/vectorcompiler-demo).
 - **Contributing:** PRs and issues welcome — please use the templates in [`.github/`](.github/) and verify `python3 scripts/dev.py check` passes (all 11 gates). See [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md).
 - **Citation:** Use GitHub's **"Cite this repository"** button or [`CITATION.cff`](CITATION.cff).
 - **License:** [Apache License, Version 2.0](LICENSE) ([`NOTICE`](NOTICE)).

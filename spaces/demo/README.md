@@ -8,7 +8,7 @@ sdk_version: 5.20.0
 app_file: app.py
 pinned: false
 license: apache-2.0
-short_description: Compare unmodified LLMs vs. 0-token verified WebAssembly execution.
+short_description: 0-token verified WebAssembly execution for open-weight LLMs
 ---
 
 # VectorCompiler Interactive Demo

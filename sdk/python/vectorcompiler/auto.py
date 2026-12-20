@@ -33,7 +33,7 @@ WASM_MAGIC_V1 = b"\x00asm\x01\x00\x00\x00"
 MODEL_ALIASES: dict[str, dict[str, Any]] = {
     "manifold-exec-4b": {
         "backbone": "Qwen/Qwen3-4B",
-        "hf_repo": "swolf616/vectorcompiler-v13",
+        "hf_repo": "swolf616/vectorcompiler",
         "head_file": "qwen3_4b_exec_rloo.safetensors",
         "sft_head_file": "qwen3_4b_exec_sft.safetensors",
         "projector_file": "qwen3_4b_v33_vocab_result_projector.safetensors",
@@ -44,7 +44,7 @@ MODEL_ALIASES: dict[str, dict[str, Any]] = {
     },
     "manifold-exec-8b": {
         "backbone": "NousResearch/Meta-Llama-3.1-8B-Instruct",
-        "hf_repo": "swolf616/vectorcompiler-v13",
+        "hf_repo": "swolf616/vectorcompiler",
         "head_file": "llama31_8b_v19_sft.safetensors",
         "layer_split": 24,
         "n_layers": 32,
@@ -53,7 +53,7 @@ MODEL_ALIASES: dict[str, dict[str, Any]] = {
     },
     "manifold-exec-14b": {
         "backbone": "Qwen/Qwen3-14B",
-        "hf_repo": "swolf616/vectorcompiler-v13",
+        "hf_repo": "swolf616/vectorcompiler",
         "head_file": "qwen3_14b_v17_sft.safetensors",
         "rl_head_file": "qwen3_14b_v31_unified_rloo.safetensors",
         "gate_file": "qwen3_14b_v28_single_pass_gate.safetensors",
@@ -66,7 +66,7 @@ MODEL_ALIASES: dict[str, dict[str, Any]] = {
     },
     "manifold-exec-gemma4-12b": {
         "backbone": "google/gemma-4-12B-it",
-        "hf_repo": "swolf616/vectorcompiler-v13",
+        "hf_repo": "swolf616/vectorcompiler",
         "head_file": "gemma4_12b_exec_sft.safetensors",
         "layer_split": 40,
         "n_layers": 48,

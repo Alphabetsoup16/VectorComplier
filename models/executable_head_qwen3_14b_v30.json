@@ -17,7 +17,7 @@
     "gate": {
       "arch": "vc_single_pass_gate_v1",
       "checkpoint": "qwen3_14b_v28_single_pass_gate.safetensors",
-      "hf_repo": "swolf616/vectorcompiler-v13",
+      "hf_repo": "swolf616/vectorcompiler",
       "param_count": 2638084,
       "dtype": "f32",
       "size_mb": 10.06
@@ -25,7 +25,7 @@
     "wasm_head": {
       "arch": "qwen25_native_wasm_head_v1",
       "checkpoint": "qwen3_14b_v26_reinforce_k.safetensors",
-      "hf_repo": "swolf616/vectorcompiler-v13",
+      "hf_repo": "swolf616/vectorcompiler",
       "param_count": 27000953,
       "dtype": "mixed",
       "size_mb": 51.51
@@ -33,7 +33,7 @@
     "speculative_drafter": {
       "arch": "direct_latent_decoder_v1",
       "checkpoint": "direct_latent_decoder_qwen3_14b_v17_drafter.safetensors",
-      "hf_repo": "swolf616/vectorcompiler-v13",
+      "hf_repo": "swolf616/vectorcompiler",
       "param_count": 19520896,
       "dtype": "mixed",
       "size_mb": 37.45
@@ -41,7 +41,7 @@
     "result_projector": {
       "arch": "vc_aligned_result_projector_v2",
       "checkpoint": "qwen3_14b_v29_aligned_result_projector.safetensors",
-      "hf_repo": "swolf616/vectorcompiler-v13",
+      "hf_repo": "swolf616/vectorcompiler",
       "param_count": 4043264,
       "dtype": "f32",
       "size_mb": 15.42

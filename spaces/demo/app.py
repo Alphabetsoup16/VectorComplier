@@ -93,7 +93,11 @@ with gr.Blocks(title="VectorCompiler — Native Verified CPU for LLMs") as demo:
         "# VectorCompiler — Native Verified CPU for Open-Weight LLMs\n"
         "Replay verified results from `benchmarks/results/interleaved_readout_v33_results.json` "
         "(`0` code tokens emitted, `20/20` exact multi-type vs. `3/20` unmodified `Qwen3-14B`, "
-        "`0.0` logit diff on normal chat)."
+        "`0.0` logit diff on normal chat).\n\n"
+        "[GitHub](https://github.com/Alphabetsoup16/VectorComplier) · "
+        "[PyPI (`pip install vectorcompiler`)](https://pypi.org/project/vectorcompiler/) · "
+        "[Model Checkpoints](https://huggingface.co/swolf616/vectorcompiler) · "
+        "[ExecutableBench-296](https://huggingface.co/datasets/swolf616/executable-bench-296)"
     )
     picker = gr.Dropdown(
         choices=list(EXAMPLES.keys()),
@@ -111,9 +115,10 @@ with gr.Blocks(title="VectorCompiler — Native Verified CPU for LLMs") as demo:
         with gr.Column():
             gr.Markdown("### 3. Live Wasmtime Inspector")
             out_insp = gr.Code(label="Receipt & stock `wasmtime` CLI", language="json")
-            out_rust = gr.Code(label="Lazy Decompilation (Rust)", language="rust")
+            out_rust = gr.Code(label="Lazy Decompilation (Rust)", language=None)
             out_file = gr.File(label="Download standalone kernel.wasm")
     btn.click(run_demo, inputs=[picker], outputs=[out_base, out_vc, out_insp, out_rust, out_file])
+    picker.change(run_demo, inputs=[picker], outputs=[out_base, out_vc, out_insp, out_rust, out_file])
     demo.load(run_demo, inputs=[picker], outputs=[out_base, out_vc, out_insp, out_rust, out_file])
 
 if __name__ == "__main__":
