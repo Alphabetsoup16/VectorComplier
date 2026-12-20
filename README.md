@@ -82,47 +82,66 @@ LLMs are great at language, **terrible at exact computation** — unless you sto
 
 ---
 
-## Flagship Verified Benchmarks
+## Verified Benchmarks
+
+Every number below comes directly from committed JSON reports — with **`0` source-code tokens emitted** and **`100%` valid WebAssembly** across all latent runs.
 
 ![VectorCompiler Benchmark Results](docs/assets/benchmark-results.svg)
 
-| Capability | Headline Result | Proof Summary | Report |
+### 1. Exact Computation Inside a Frozen LLM
+
+Does attaching the `5.04 MB` full-vocabulary adapter + `0.09 ms` router actually fix hallucinated math and structured data **without breaking normal chat**?
+
+| Test | Unmodified `Qwen3-14B` | With VectorCompiler | Report |
+|---|---:|---:|---|
+| **Multi-type live computation** *(ints, bools, hex, arrays, JSON)* | `3 / 20` | **`20 / 20`** *(`0.72 ms` median)* | [`interleaved_readout_v33`](benchmarks/results/interleaved_readout_v33_results.json) |
+| **Natural prose answers** *(e.g. `"The checksum is 0x7eba."`)* | — | **`4 / 4`** *(`0` code tokens)* | [`interleaved_readout_v33`](benchmarks/results/interleaved_readout_v33_results.json) |
+| **Multi-step computation** *(two Wasm calls in one answer)* | — | **`4 / 4`** *(`0` code tokens)* | [`interleaved_readout_v33`](benchmarks/results/interleaved_readout_v33_results.json) |
+| **Swapped-value sanity check** *(same prompt, different output)* | — | **`10 / 10`** *(exact switch)* | [`interleaved_readout_v33`](benchmarks/results/interleaved_readout_v33_results.json) |
+| **Normal chat & coding questions** *(should be untouched)* | Baseline | **`6 / 6` exact `0.0` logit diff** *(`60/60` router acc., `0.09 ms`)* | [`interleaved_bench_v1`](benchmarks/results/interleaved_bench_v1_results.json) |
+
+### 2. Drop-In Model Ladder *(296-Task Program Synthesis Suite)*
+
+How well does a tiny plug-in head compile natural-language requests directly into working WebAssembly across different frozen open-weight LLMs?
+
+| Base Model *(Frozen)* | Add-On Size | Single-Pass *(256 core)* | With Search & Retry *(256 core)* | Unseen Harder Tasks *(40 OOD)* | Total *(296)* | Report |
+|---|---:|---:|---:|---:|---:|---|
+| **`Qwen3-4B`** *(laptop, `bf16`)* | **`30.7 MB`** | **`135 / 256`** | `157 / 256` | `22 / 40` | **`179 / 296`** | [`qwen3_4b_bf16`](benchmarks/results/flagship_qwen3_4b_exec_bf16_results.json) |
+| **`Llama-3.1-8B`** *(`bf16`)* | `50.05 MB` | `127 / 256` | `154 / 256` | `22 / 40` | **`176 / 296`** | [`llama31_8b_bf16`](benchmarks/results/flagship_llama31_8b_v19_sft_results.json) |
+| **`Qwen3-14B`** *(`bf16`)* | `114.44 MB` | `130 / 256` | `161 / 256` | `23 / 40` | **`184 / 296`** | [`qwen3_14b_bf16`](benchmarks/results/flagship_qwen3_14b_v17_sft_bf16_results.json) |
+| **`Qwen3-14B`** *(4-bit MLX)* | `114.44 MB` | `140 / 256`* | **`163 / 256`** | **`25 / 40`** | **`188 / 296`** | [`v31_rloo`](benchmarks/results/flagship_qwen3_14b_v31_unified_rloo_results.json) · [`v18_sft`](benchmarks/results/flagship_qwen3_14b_v18_sft_results.json) |
+
+<sub>*`140/256` single-pass is the SFT checkpoint ([`v17_sft`](benchmarks/results/flagship_qwen3_14b_v17_sft_results.json)); `163/256` + `25/40` = `188/296` is tied by both the self-distilled and RL-refined checkpoints. On a controlled `1.5B` comparison using the **exact same training data**, latent compilation also beat grammar-constrained text codegen: **`32/40` vs. `30/40`** at **`6.4×` lower median latency (`9.8×` p95)** ([`controlled_text_baselines_v7`](benchmarks/results/controlled_text_baselines_v7_results.json)).</sub>
+
+### 3. Speed, Safety & Real-World Compilation
+
+| Capability | Verified Result | What It Proves | Report |
 |---|---:|---|---|
-| **Universal Executable Modality (`v30`)** | **`0.360%` Qwen3 · `0.301%` Llama** | `53.20M` params (`114.44 MB`) on `Qwen3-14B`; `24.13M` (`50.05 MB`) core on `Llama-3.1-8B`; Draft-07 schema enforced in CI | [`BENCHMARK_CARD_V30.md`](docs/BENCHMARK_CARD_V30.md) |
-| **Compact Laptop Head (`Manifold-Exec-4B`)** | **`135/256` G · `157` T2 · `179/296`** | `Qwen3-4B` (`15.34M` params / **`30.7 MB`**): sets **`bf16` greedy `256` high** (`PLB 37/40`, `Ord 19/20`, `Slice 12/16`, `Algo 58/160`, `Ext 18/22/22`); beats `Llama-3.1-8B` (`176/296`) at half the backbone size | [`flagship_qwen3_4b_exec_bf16_results.json`](benchmarks/results/flagship_qwen3_4b_exec_bf16_results.json) |
-| **Multi-Type Interleaved Readout (`v33`, Frozen 14B)** | **`20/20` · `10/10` · `6/6` · `4/4` · `4/4`** | `5.04 MB` full-vocab adapter (`3.06×` smaller than `v29`, `2,000` train rows): **perfect sweep** across int/bool/hex/array/JSON (`base 3/20`, `0.724 ms` Wasmtime), counterfactuals, `0.0`-diff bypass, dual-KV, **and natural prose-wrapped output** | [`interleaved_readout_v33_results.json`](benchmarks/results/interleaved_readout_v33_results.json) |
-| **Wavefront Decomp, `z_obs` Repair & Motifs (`v35`)** | **`6/6` · `19/22` (`86%`) · `30.7%`** | `6/6` `multi_loop_long` (`48/48` cases, `0` tok); leak-free `z_obs` repair `19/22` vs. `4/22` blind; Stitch motifs `long_gt_48 1,209 → 838` (`160/160` lossless) | [`wavefront_decompose_v35_results.json`](benchmarks/results/wavefront_decompose_v35_results.json) |
-| **Unified KL-RLOO (`v31`) & `bf16` Parity (`v32`)** | **`188/296` T2 · `bf16` `+8` vs. Llama** | `v31` (`--ref-ckpt v17`): `161/256` `FLEx`, **`163/256` T2 + `25/40` OOD = `188/296`** (`40/40` parity); `v32` `bf16`: `130/160/161` (`184/296`) vs. `Llama-3.1-8B` `127/154/154` (`176/296`) | [`v31`](benchmarks/results/flagship_qwen3_14b_v31_unified_rloo_results.json) · [`v32`](benchmarks/results/flagship_qwen3_14b_v17_sft_bf16_results.json) |
-| **Interleaved Exact Readout (`v29`, Frozen 14B)** | **`20/20` · `10/10` · `6/6`** | Exact multi-digit Wasmtime readouts vs. **`0/20` unmodified `Qwen3-14B`** (`0.765 ms` Wasmtime, `0` code tok), `10/10` counterfactuals, `6/6` exact `0.0`-diff bypasses | [`interleaved_readout_v29_results.json`](benchmarks/results/interleaved_readout_v29_results.json) |
-| **Single-Pass Latent Gate (`v28`)** | **`60/60` · `20/20` adv. · `0.092 ms`** | `F1=1.000` vs. regex `46/60` (`6/20` adversarial); `12/12` reranker (`0.026 ms`); `8/8` live E2E (`0.0` bypass diff) | [`interleaved_bench_v1_results.json`](benchmarks/results/interleaved_bench_v1_results.json) |
-| **Async `REINFORCE-K` Flywheel (`v26`, 4-bit→`bf16`)** | **`159/256` `FLEx` · `160` T2 · `0.1621` NLL** | Strictly Pareto-dominates `Online-GRPO` (`16/150` vs. `15/150` RL val, `0.1621` vs. `0.1679` NLL, `986 s` vs. `1,898 s` = **`1.92×` faster**); `Algo 70/160`, `40/40` parity | [`flagship_qwen3_14b_v26_reinforce_k_results.json`](benchmarks/results/flagship_qwen3_14b_v26_reinforce_k_results.json) |
-| **Peak `Qwen3-14B` Synthesis (`v17` & `v18`)** | **`140/256` G · `163/256` T2 · `25/40` OOD** | `v17 SFT`: `140/256` greedy (`PLB 35`, `Ord 20/20`, `40/40` parity) / `162` T2; `v18 ReST-EM`: `162` `FLEx-Bo8` / **`163/256` T2** (`Algo 76/160`, `long_gt_48 3/23`, sealed `Ext 25/40`) | [`v17_sft`](benchmarks/results/flagship_qwen3_14b_v17_sft_results.json) · [`v18_sft`](benchmarks/results/flagship_qwen3_14b_v18_sft_results.json) |
-| **Cross-Backbone Transfer (`v19`, `Llama-3.1-8B`)** | **`127/256` G · `154/256` `FLEx` · `19/40` OOD** | Identical head & `32,664`-row corpus (`val_tok=0.9639`, `57%` params): ties `AlgoBench` (`59 G / 68 Bo8`), beats `Qwen3-14B` on `SliceBench` (`13/16`) & OOD greedy (`19/40`) | [`flagship_llama31_8b_v19_sft_results.json`](benchmarks/results/flagship_llama31_8b_v19_sft_results.json) |
-| **Controlled 5-Arm Baseline (`1.5B` Same Corpus)** | **`32/40` vs. `30/40` (**`6.4×`** faster)** | Warm `Direct Latent` (`22.79 ms` med, `53.44 ms` p95, `0` tok) beats grammar-constrained `LoRA-Wasm` (`146.21 ms`, `53.85` tok — **`9.8×` p95 speedup**) | [`controlled_text_baselines_v7_results.json`](benchmarks/results/controlled_text_baselines_v7_results.json) |
-| **Bump Arena & Multi-Function Modules (`v21`/`v22`)** | **`12/12` Arena · `12/12` Module (`173` instrs)** | `4/4` Z3 `QF_ABV` arena proofs (`0.03 s`); wavefront-parallel `ModulePlan` (`0.27 s`) breaks single-function `128`-tok cap; `3/3` fail-closed rejections | [`arena`](benchmarks/results/arena_bench_v1_results.json) · [`module`](benchmarks/results/module_bench_v1_results.json) |
-| **WASI Preview 2 Apps & Formal Certs (`v23`/`v24`)** | **`8/8` Apps (`25/25`) · `10/10` Certs** | Live `.component.wasm` (`390–601 B`) with `Rust`/`Python`/`TS`/`Go` bindings; `13` Z3-proven contracts, `2` refutations, `3/3` `DSSEv1` Ed25519 tamper rejections | [`wasi`](benchmarks/results/wasi_apps_bench_v1_results.json) · [`cert`](benchmarks/results/cert_bench_v1_results.json) |
-| **Engine Taps, SIMD `v128` & Metal GPU (`v25`/`v27`)** | **`1.38×` KV · `4.01×` SIMD · `8/8` Metal** | `MLX`/`vLLM`/`SGLang` taps (`min_cos=0.999995`), `latent_bin_v1` `4.69×` smaller than JSON; `8/8` Wasm SIMD `v128` (`f32_relu 5.11×`) + live Metal at `64K` (`0.149–0.407 ms`) | [`engine_tap`](benchmarks/results/engine_tap_bench_v1_results.json) · [`simd_gpu`](benchmarks/results/simd_gpu_bench_v1_results.json) |
-| **Real `no_std` Rust Crates (`OSS_Crates_v2`)** | **`29 / 29` (100.0%)** | `sha2::compress256`, `libm`, `adler2`, `crc32fast`, `base64`, `hex`, `byteorder`, `leb128fmt`, `fnv`, `subtle` — `29/29` Z3 + firewall + signed receipts | [`oss_crates_v2_results.json`](benchmarks/results/oss_crates_v2_results.json) |
-| **Pure-Rust Engine Throughput** | **`5,506.9 / s` synth · `88,110.8 / s` Wasm** | `38,977.5` mask queries/s, `0.24 ms` median MCP `run`, `0.01 ms` binary `ping` | [`crates/vc-verify`](crates/vc-verify) |
+| **Real `no_std` Rust crates** | **`29 / 29`** *(100%)* | `sha2`, `libm`, `adler2`, `crc32fast`, `base64`, `hex`, `byteorder`, `fnv`, `subtle` — Z3-proven with signed receipts | [`oss_crates_v2`](benchmarks/results/oss_crates_v2_results.json) |
+| **WASI apps & safety certificates** | **`8 / 8` apps · `10 / 10` certs** | Tiny `.component.wasm` binaries (`390–601 B`) with Rust/Python/TS/Go bindings; `13` Z3 proofs, `3/3` tamper rejections | [`wasi_apps`](benchmarks/results/wasi_apps_bench_v1_results.json) · [`cert_bench`](benchmarks/results/cert_bench_v1_results.json) |
+| **Memory & multi-function modules** | **`12 / 12` · `12 / 12` · `6 / 6`** | Proven bump-arena memory, composed modules up to `173` instructions, and `6/6` complex multi-loop programs | [`arena`](benchmarks/results/arena_bench_v1_results.json) · [`module`](benchmarks/results/module_bench_v1_results.json) · [`wavefront`](benchmarks/results/wavefront_decompose_v35_results.json) |
+| **Vectorized SIMD & Apple Metal GPU** | **`4.01×` SIMD · `8 / 8` Metal** | Aliasing-guarded Wasm SIMD `v128` (`f32_relu 5.11×`) and live Metal GPU kernels at `64K` elements (`0.15–0.41 ms`) | [`simd_gpu`](benchmarks/results/simd_gpu_bench_v1_results.json) |
+| **Pure-Rust engine speed** | **`88,111` execs/s · `1.38×` KV** | `5,507` compiles/s, `38,978` stack masks/s, `0.24 ms` median MCP run, and KV-cache prefix reuse (`0.999995` cosine sim.) | [`engine_tap`](benchmarks/results/engine_tap_bench_v1_results.json) · [`crates/vc-verify`](crates/vc-verify) |
 
 <details>
-<summary><strong>Full Historical Benchmark Archive (1.5B, 7B & Early 14B Progression)</strong></summary>
+<summary><strong>Full Research, RL &amp; Historical Benchmark Archive</strong></summary>
 
-| Benchmark | Result | Report |
+See [`docs/BENCHMARK_CARD_V30.md`](docs/BENCHMARK_CARD_V30.md) for the auto-generated parameter budget & matrix summary.
+
+| Experiment / Suite | Result | Report |
 |---|---:|---|
+| Universal head parameter budget (`v30`) | `0.360%` `Qwen3-14B` (`53.20M` / `114.44 MB`) · `0.301%` `Llama-3.1-8B` (`24.13M` / `50.05 MB`) | [`BENCHMARK_CARD_V30.md`](docs/BENCHMARK_CARD_V30.md) |
+| Unified KL-RLOO (`v31`, 4-bit `Qwen3-14B`) | `127/256` greedy · `161/256` `FLEx-Bo8` · `163/256` T2 + `25/40` OOD (`188/296`) | [`flagship_qwen3_14b_v31_unified_rloo_results.json`](benchmarks/results/flagship_qwen3_14b_v31_unified_rloo_results.json) |
+| Async `REINFORCE-K` flywheel (`v26`) | `138/256` G · `159/256` `FLEx-Bo8` · `160/256` T2 (`1.92×` faster than online GRPO, `0.1621` NLL) | [`flagship_qwen3_14b_v26_reinforce_k_results.json`](benchmarks/results/flagship_qwen3_14b_v26_reinforce_k_results.json) |
+| Wavefront, `z_obs` repair & Stitch motifs (`v35`) | `6/6` `multi_loop_long` · `19/22` (`86.4%`) repair vs. `4/22` blind · `30.7%` `long_gt_48` compression | [`wavefront_decompose_v35_results.json`](benchmarks/results/wavefront_decompose_v35_results.json) |
+| Scalar interleaved readout (`v29`, `15.42 MB`) | `20/20` exact (vs. `0/20` base `14B`), `10/10` counterfactuals, `6/6` `0.0`-diff bypass | [`interleaved_readout_v29_results.json`](benchmarks/results/interleaved_readout_v29_results.json) |
+| `Qwen3-14B` `v34` KL drafter ablation (`500` prompts) | `PLB 0.289` vs. `v17 0.494` (`40/40` parity, `v17` retained) | [`speculative_drafter_v34_results.json`](benchmarks/results/speculative_drafter_v34_results.json) |
+| `Qwen3-14B` `v17` / `v18` (SFT, GRPO, ReST-EM) | `140/157/162` (`v17` SFT) · `137/156/158` (`v17` GRPO) · `126/162/163` (`v18`, `Ext 25/40`) | [`v17_sft`](benchmarks/results/flagship_qwen3_14b_v17_sft_results.json) · [`v17_grpo`](benchmarks/results/flagship_qwen3_14b_v17_grpo_results.json) · [`v18_sft`](benchmarks/results/flagship_qwen3_14b_v18_sft_results.json) |
+| `Qwen3-14B` `v13`–`v16` progression | `94/119` (`v13`) · `96/117` (`v14`) · `116/130` (`v15`) · `124/139` (`v16.1`) · `146/149` (`v16`) | [`v13`](benchmarks/results/flagship_qwen3_14b_v13_results.json) · [`v14`](benchmarks/results/flagship_qwen3_14b_v14_grpo_results.json) · [`v15`](benchmarks/results/flagship_qwen3_14b_v15_sft_results.json) · [`v16`](benchmarks/results/flagship_qwen3_14b_v16_grpo_flex_results.json) |
 | In-LLM `1.5B` Turn-2 (`H_10` soft tokens) | `33/40` pure (`38/40` closed) vs. `24/40` Python | [`direct_v3_and_in_llm_feedback_v600_results.json`](benchmarks/results/direct_v3_and_in_llm_feedback_v600_results.json) |
-| Flagship `7B v10` (`105`-vocab, batched GEMM) | `32/40` fast (`23.14 ms`), `33/40` T2 pure, `40/40` T2 closed | [`flagship_7b_v10_results.json`](benchmarks/results/flagship_7b_v10_results.json) |
-| Exact-Masked RL `7B v11` (`[u32; 4]` bitmasks) | `34/40` PLB, `12/16` Slice, `2.55×` thorough speedup | [`flagship_7b_v11_results.json`](benchmarks/results/flagship_7b_v11_results.json) |
-| Macro-IR `120`-tok `7B v12` | `16/20` Comp, `40/40` speculative parity | [`flagship_7b_v12_results.json`](benchmarks/results/flagship_7b_v12_results.json) |
-| `Qwen3-14B` `v13` / `v14` (base SFT & GRPO) | `94/119` (`v13`) · `96/117` (`v14`) | [`v13`](benchmarks/results/flagship_qwen3_14b_v13_results.json) · [`v14`](benchmarks/results/flagship_qwen3_14b_v14_grpo_results.json) |
-| `Qwen3-14B` `v15` (clean-idiom SFT) | `116/130` (`Ext 9/11`) | [`v15`](benchmarks/results/flagship_qwen3_14b_v15_sft_results.json) |
-| `Qwen3-14B` `v16.1` / `v16` (`sig_header_v1`, `think=4`) | `124/139` (`v16.1`) · `146/149` `FLEx`/T2 (`v16`) | [`v16_sft`](benchmarks/results/flagship_qwen3_14b_v16_sft_results.json) · [`v16_flex`](benchmarks/results/flagship_qwen3_14b_v16_grpo_flex_results.json) |
-| `Qwen3-14B` `v17 GRPO` (online 2-wave) | `137/156/158` (`Slice 14/16`, `Ext 24/40`) | [`v17_grpo`](benchmarks/results/flagship_qwen3_14b_v17_grpo_results.json) |
-| `Qwen3-14B` `v34` KL Drafter Ablation (`500` prompts) | `PLB 0.289` vs. `v17 0.494` (`40/40` parity, `v17` kept) | [`v34_drafter`](benchmarks/results/speculative_drafter_v34_results.json) |
-| `TypedBench_v2` (80) · `SliceBench_v1` (16) · `RepairBench_v1` (20) | `74/80` · `16/16` · `20/20` (Z3-proven) | [`typed_v2`](benchmarks/results/typed_bench_v2_v190.json) · [`repair`](benchmarks/results/repair_bench_v1_results.json) |
-| `CompositionalBench_v1` (20) · `AgentBench v6` (10) | `14/20` · `10/10` (`9/10` Z3-proven) | [`comp`](benchmarks/results/compositional_bench_v1_results.json) · [`agent_v6`](benchmarks/results/agent_bench_v6_results.json) |
-| `Qwen2.5-Coder-7B` half-model `mmap` | `50.0%` RAM saved (`2,044 MB`), `11.83 ms` extract | [`qwen7b_scaling_v7_results.json`](benchmarks/results/qwen7b_scaling_v7_results.json) |
-| Binary Tensor Transport (`latent_bin_v1`) | `4.69×` smaller (`37,756 B`), `0.01 ms` ping | [`latent_transport_v1_results.json`](benchmarks/results/latent_transport_v1_results.json) |
+| `Qwen2.5-Coder-7B` `v10` / `v11` / `v12` | `32/40` (`v10`, `23.14 ms`) · `34/40` (`v11`, `12/16` Slice) · `16/20` Comp (`v12`) | [`v10`](benchmarks/results/flagship_7b_v10_results.json) · [`v11`](benchmarks/results/flagship_7b_v11_results.json) · [`v12`](benchmarks/results/flagship_7b_v12_results.json) |
+| `TypedBench_v2` (80) · `RepairBench_v1` (20) · `Comp` (20) · `Agent v6` (10) | `74/80` · `20/20` · `14/20` · `10/10` (`9/10` Z3-proven) | [`typed_v2`](benchmarks/results/typed_bench_v2_v190.json) · [`repair`](benchmarks/results/repair_bench_v1_results.json) · [`comp`](benchmarks/results/compositional_bench_v1_results.json) · [`agent_v6`](benchmarks/results/agent_bench_v6_results.json) |
+| `Qwen2.5-Coder-7B` half-model `mmap` & `latent_bin_v1` | `50.0%` RAM saved (`2,044 MB`) · `4.69×` smaller frames (`0.01 ms` ping) | [`qwen7b`](benchmarks/results/qwen7b_scaling_v7_results.json) · [`transport`](benchmarks/results/latent_transport_v1_results.json) |
 
 </details>
 
