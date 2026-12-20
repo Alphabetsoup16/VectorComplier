@@ -32,6 +32,30 @@ Traditional agentic coding loops force an LLM to serialize continuous hidden sta
 
 ---
 
+## What Is an Execution Model? *(Where This Shines — and What It's Not)*
+
+> **Vision heads gave LLMs eyes. Decision models gave LLMs fast routing. Execution models give LLMs a native, formally verified CPU inside the forward pass.**
+
+VectorCompiler does **not** try to replace text-based coding agents building 50-file web apps. Like Jev-style decision models carved out fast single-pass routing instead of rewriting essays, **Execution Models** replace the slow, error-prone, insecure text roundtrip on **pure deterministic computation**:
+
+| Sweet Spot | Why Execution Models Win | Verified Proof |
+|---|---|---|
+| **Built-In Verified ALU Inside Everyday LLMs** | Even frontier LLMs hallucinate multi-digit arithmetic, bitwise logic, unit conversions, and JSON/hex transforms unless they stop talking and spin up a slow Python/Docker container. An attached `0.36%` head executes silently mid-sentence in `<1 ms` with `0` code tokens and `0.0` degradation on normal chat. | `18/20` multi-type (`3/20` base) · `20/20` scalar (`0/20` base) · `4/4` dual-KV · `6/6` `0.0`-diff bypass |
+| **High-Frequency Edge & Data Micro-Kernels** | Production pipelines run small pure functions millions of times/day: JSON/CSV parsing, glob filters, checksums (`fnv1a`, `adler32`, `crc32`), numeric aggregations, database/Worker UDFs. Emitting fuel-bounded, zero-`unsafe`, Z3-proven `.component.wasm` binaries beats `exec()` on both safety and speed. | `8/8` WASI apps (`390–601 B`) · `29/29` real Rust crates · `88,110` execs/s · `DSSEv1` Ed25519 receipts |
+| **On-Device & Local LLMs (No Docker)** | On laptops, phones, or robots, cloud sandboxes aren't an option. A `50–114 MB` drop-in head gives an offline local LLM exact computation, SIMD vectorization, and Metal GPU dispatch inside one lightweight Rust runtime. | `6.4×` faster (`9.8×` p95) vs. grammar LoRA · `4.01×` SIMD `v128` · `8/8` Metal @ `64K` (`0.15–0.41 ms`) |
+
+**Scope & How It Runs:**
+- **Honest ceiling:** Single self-contained pure functions natively up to ~`40–60` Macro-IR tokens (`173` instructions across composed helpers via `ModulePlan` wavefront DAGs + WASI Component Model host imports for I/O, DBs, and HTTP).
+- **Three execution modes:**
+  1. **Inline (automatic):** Prompt includes inputs → in-process Wasmtime executes in `<1 ms` → exact result injected straight back into the frozen LLM (`0` code tokens).
+  2. **Compile-once, call-many (standard Wasm):** Export `kernel.wasm` once and run it anywhere with arbitrary new inputs — including stock, unmodified [`wasmtime` CLI](https://docs.wasmtime.dev/cli.html):
+     ```bash
+     wasmtime --invoke run kernel.wasm 317 241 19   # -> 76416
+     ```
+  3. **Lazy decompilation (on demand):** Render readable Rust, Python, C, or WAT via `manifold decompile` only when a human wants to inspect or audit the verified binary.
+
+---
+
 ## Flagship Verified Benchmarks
 
 ![VectorCompiler Benchmark Results](docs/assets/benchmark-results.svg)
