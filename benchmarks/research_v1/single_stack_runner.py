@@ -316,6 +316,7 @@ def _run_single_stack(
         SinglePassLatentGate,
         classify_request,
         format_sig_header_v1,
+        load_native_wasm_head_metadata,
     )
 
     ckpts_sha = {
@@ -325,10 +326,19 @@ def _run_single_stack(
     }
     bundle_sha = canonical_json_sha256(ckpts_sha)
 
+    head_meta_pre = load_native_wasm_head_metadata(head_ckpt)
+    head_split = int(head_meta_pre["layer_split"])
+    head_vocab = int(head_meta_pre.get("vocab_size", 120))
+    n_layers_pre = int(head_meta_pre["n_layers"])
+    gate_layer = 32 if n_layers_pre >= 40 else (n_layers_pre - 8)
+    layer_start = min(head_split, max(0, gate_layer - 4))
+    layer_end = max(head_split, gate_layer)
+    iter_locals_cfg = 4 if head_vocab >= 160 else 3
+
     backend = MlxQwenResidualBackend(
         model_dir,
-        layer_start=28,
-        layer_end=32,
+        layer_start=layer_start,
+        layer_end=layer_end,
         max_enc_len=96,
         load_upper_tail=True,
     )
@@ -451,9 +461,9 @@ def _run_single_stack(
                 row["route"] = "latent_wasm"
                 row["signature_source"] = "inferred_from_prompt"
                 row["args_source"] = "inferred_from_prompt"
-                iface = infer_interface_from_prompt(raw_prompt)
+                iface = infer_interface_from_prompt(raw_prompt, iter_locals=iter_locals_cfg)
 
-                # Step 4: Extract sig_header_v1 conditioned H_32 & decode live Wasm via QwenNativeWasmHeadMLX
+                # Step 4: Extract sig_header_v1 conditioned H_{head_split} & decode live Wasm via QwenNativeWasmHeadMLX
                 t_ex = time.perf_counter()
                 cond_prompt = format_sig_header_v1(
                     iface.spec_prompt,
@@ -462,7 +472,8 @@ def _run_single_stack(
                     locs=iface.locs,
                     has_memory=iface.has_memory,
                 )
-                _, h_cond = backend.extract_mid_pair(cond_prompt)
+                h_s, h_e = backend.extract_mid_pair(cond_prompt)
+                h_cond = h_s if head_split == layer_start else h_e
                 timings["extract"] = round((time.perf_counter() - t_ex) * 1000.0, 3)
 
                 _, mod, dec_ms = _decode_native_wasm_masked(
