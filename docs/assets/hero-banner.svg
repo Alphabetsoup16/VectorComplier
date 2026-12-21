@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="350" viewBox="0 0 1200 350" role="img" aria-labelledby="title desc">
 <title id="title">VectorCompiler</title>
-<desc id="desc">Generate once. Run without the model. Flowing lines pass through three layers and emerge as discrete instructions.</desc>
+<desc id="desc">Runnable WebAssembly. Zero source-code tokens. Flowing lines pass through three layers and emerge as discrete instructions.</desc>
 <defs>
   <linearGradient id="night" x2="1" y2=".35"><stop stop-color="#080f20"/><stop offset="1" stop-color="#122340"/></linearGradient>
   <radialGradient id="light"><stop stop-color="#367abf" stop-opacity=".64"/><stop offset="1" stop-color="#213577" stop-opacity="0"/></radialGradient>
@@ -190,6 +190,6 @@
 </g>
 <text x="58" y="87" font-family="Helvetica Neue,Arial,sans-serif" font-size="17" font-weight="bold" letter-spacing="3.6" fill="#7ff9dd" text-anchor="start">EXECUTION MODELS</text>
 <text x="52" y="192" font-family="Helvetica Neue,Arial,sans-serif" font-size="82" font-weight="bold" letter-spacing="-3.0" fill="#f3f7ff" text-anchor="start">VectorCompiler</text>
-<text x="58" y="253" font-family="Helvetica Neue,Arial,sans-serif" font-size="27" font-weight="normal" letter-spacing="-0.4" fill="#d2e4fd" text-anchor="start">Generate once. Run without the model.</text>
+<text x="58" y="253" font-family="Helvetica Neue,Arial,sans-serif" font-size="25" font-weight="normal" letter-spacing="-0.4" fill="#d2e4fd" text-anchor="start">Runnable WebAssembly. Zero source-code tokens.</text>
 
 </svg>

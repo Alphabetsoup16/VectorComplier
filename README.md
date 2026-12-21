@@ -1,12 +1,12 @@
-![VectorCompiler — Execution Models. Generate once. Run without the model.](docs/assets/hero-banner.svg)
+![VectorCompiler — Execution Models. Runnable WebAssembly. Zero source-code tokens.](docs/assets/hero-banner.svg)
 
-# Execution Models turn a request into a program you can keep
+# Execution Models generate programs with zero source-code tokens
 
-Eight tickets at six dollars each plus a two-dollar booking fee cost **$50**. What would you want back from an AI if you had a thousand more orders to price?
+**VectorCompiler** lets a language model produce a runnable [WebAssembly](https://webassembly.org/) program without writing out the code in its text response. We call this kind of system an **Execution Model**.
 
-With **VectorCompiler**, you can keep the rule `quantity × price + fee`. Save it as a small [WebAssembly](https://webassembly.org/) program, check it against examples and run it for every order **without calling the model again**.
+How? A trained decoder reads the model’s internal state and picks instructions like multiply and add. The compiler turns those choices into a program you can save, test and run again **without calling the model**.
 
-We call these systems **Execution Models**. A trained decoder reads a language model’s internal signals and selects program instructions directly, skipping the step of writing source code as text.
+**What does zero mean?** On [40 programming tasks](benchmarks/results/controlled_text_baselines_v7_results.json), the text decoder used **53.85 output tokens per program** on average to spell out instructions. The direct decoder used **0** for that step. It still selects instructions internally, and any written answer still uses tokens.
 
 **Research preview** · [Rust compiler](crates/vc-lower-wasm) · [Python SDK](sdk/python/README.md) · [Apache 2.0](LICENSE)
 
@@ -20,7 +20,9 @@ We call these systems **Execution Models**. A trained decoder reads a language m
 
 ## Try the compiler
 
-Our local demo produced a **46-byte program** for `a × b + c`. Start with the numbers from a [research prompt](benchmarks/research_v1/pilot_120/prompts.jsonl#L7), then reuse the program for the ticket order.
+Eight tickets at six dollars each plus a two-dollar fee cost **$50**. The useful part is the rule you can keep for tomorrow’s orders, `quantity × price + fee`.
+
+Our local compiler demo produced a **46-byte program** for that rule. Start with the inputs from a [research prompt](benchmarks/research_v1/pilot_120/prompts.jsonl#L7), then run the ticket order on the same file.
 
 ![The same mul-add.wasm file computes 317 × 241 + 19 = 76416 and 8 × 6 + 2 = 50.](docs/assets/execution-trace.svg)
 
@@ -33,7 +35,7 @@ cargo build --release --locked --bin manifold --bin vectorc
 python3 scripts/demo_wasmtime.py --fast --out mul-add.wasm
 ```
 
-Look for `76416` on the output line. Now run the ticket order and two [pilot test cases](benchmarks/research_v1/pilot_120/targets.jsonl#L7) with the same file.
+Look for `0 code tokens emitted` and the output `76416`. Now run the ticket order and two [pilot test cases](benchmarks/research_v1/pilot_120/targets.jsonl#L7) with the same file.
 
 ```sh
 wasmtime --invoke run mul-add.wasm 8 6 2
@@ -59,6 +61,8 @@ The same approach is being tested on bit operations, loops and arrays. The hard 
 [Architecture](docs/ARCHITECTURE.md) · [Model components](docs/EXECUTABLE_HEAD_SPEC.md) · [Training and search](docs/MLX_AND_LATENT_SEARCH.md) · [Checkpoints](https://huggingface.co/swolf616/vectorcompiler)
 
 ## What the tests show
+
+The [40-task comparison](benchmarks/results/controlled_text_baselines_v7_results.json) used Qwen2.5-Coder-1.5B. The direct decoder solved **32/40** on the first attempt versus **30/40** for grammar-constrained Wasm text. Across all four shared suites the text decoder led **76/96 to 59/96**. Skipping text generation saves code tokens, but it doesn’t guarantee accuracy.
 
 A program that always returns `76416` gets the first answer right and every other example above wrong. That’s why we test the generated program on additional inputs.
 
