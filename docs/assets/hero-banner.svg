@@ -1,148 +1,195 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 340" width="1200" height="340" role="img" aria-label="VectorCompiler — Give any open-weight LLM a native, verified CPU inside its forward pass">
-  <defs>
-    <linearGradient id="hb-bg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#070B14"/>
-      <stop offset="52%" stop-color="#0B1324"/>
-      <stop offset="100%" stop-color="#081C22"/>
-    </linearGradient>
-    <linearGradient id="hb-title" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#F8FAFC"/>
-      <stop offset="55%" stop-color="#38BDF8"/>
-      <stop offset="100%" stop-color="#34D399"/>
-    </linearGradient>
-    <linearGradient id="hb-line" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#818CF8"/>
-      <stop offset="48%" stop-color="#38BDF8"/>
-      <stop offset="100%" stop-color="#34D399"/>
-    </linearGradient>
-    <radialGradient id="hb-glow" cx="10%" cy="28%" r="42%">
-      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.16"/>
-      <stop offset="100%" stop-color="#070B14" stop-opacity="0"/>
-    </radialGradient>
-    <radialGradient id="hb-glow2" cx="88%" cy="18%" r="36%">
-      <stop offset="0%" stop-color="#10B981" stop-opacity="0.14"/>
-      <stop offset="100%" stop-color="#070B14" stop-opacity="0"/>
-    </radialGradient>
-  </defs>
-
-  <rect width="1200" height="340" rx="18" fill="url(#hb-bg)"/>
-  <rect width="1200" height="340" rx="18" fill="url(#hb-glow)"/>
-  <rect width="1200" height="340" rx="18" fill="url(#hb-glow2)"/>
-  <rect x="1" y="1" width="1198" height="338" rx="17" fill="none" stroke="#1E293B" stroke-width="2"/>
-
-  <!-- Subtle architectural grid -->
-  <g stroke="#1E293B" stroke-opacity="0.42" stroke-width="1">
-    <line x1="0" y1="85" x2="1200" y2="85"/>
-    <line x1="0" y1="170" x2="1200" y2="170"/>
-    <line x1="0" y1="255" x2="1200" y2="255"/>
-    <line x1="240" y1="0" x2="240" y2="340"/>
-    <line x1="480" y1="0" x2="480" y2="340"/>
-    <line x1="720" y1="0" x2="720" y2="340"/>
-    <line x1="960" y1="0" x2="960" y2="340"/>
-  </g>
-
-  <!-- Modern Geometric Emblem -->
-  <rect x="44" y="34" width="106" height="106" rx="24" fill="#0A1220" stroke="#1E293B" stroke-width="1.5"/>
-  <g transform="translate(44,34) scale(0.414)">
-  <defs>
-    <linearGradient id="hb-wave" x1="0%" y1="50%" x2="100%" y2="50%">
-      <stop offset="0%" stop-color="#818CF8"/>
-      <stop offset="55%" stop-color="#38BDF8"/>
-      <stop offset="100%" stop-color="#34D399"/>
-    </linearGradient>
-    <linearGradient id="hb-prism" x1="15%" y1="0%" x2="85%" y2="100%">
-      <stop offset="0%" stop-color="#38BDF8"/>
-      <stop offset="52%" stop-color="#2DD4BF"/>
-      <stop offset="100%" stop-color="#10B981"/>
-    </linearGradient>
-    <linearGradient id="hb-face" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#0EA5E9" stop-opacity="0.32"/>
-      <stop offset="100%" stop-color="#10B981" stop-opacity="0.10"/>
-    </linearGradient>
-    <radialGradient id="hb-glow" cx="56%" cy="50%" r="48%">
-      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.28"/>
-      <stop offset="55%" stop-color="#6366F1" stop-opacity="0.10"/>
-      <stop offset="100%" stop-color="#090E1A" stop-opacity="0"/>
-    </radialGradient>
-  </defs>
-  <!-- Ambient radial glow -->
-  <circle cx="128" cy="128" r="108" fill="url(#hb-glow)"/>
-  <!-- Continuous latent residual wave flowing from left into the prism -->
-  <path d="M 32 106 C 60 106, 62 72, 92 84 C 106 90, 114 102, 128 104" fill="none" stroke="url(#hb-wave)" stroke-width="5.5" stroke-linecap="round" opacity="0.62"/>
-  <path d="M 28 128 C 58 128, 66 106, 98 122 C 110 128, 118 128, 128 128" fill="none" stroke="url(#hb-wave)" stroke-width="7.5" stroke-linecap="round"/>
-  <path d="M 32 150 C 60 150, 62 184, 92 172 C 106 166, 114 154, 128 152" fill="none" stroke="url(#hb-wave)" stroke-width="5.5" stroke-linecap="round" opacity="0.62"/>
-  <!-- Latent token nodes -->
-  <circle cx="32" cy="106" r="4.8" fill="#818CF8"/>
-  <circle cx="28" cy="128" r="5.6" fill="#6366F1"/>
-  <circle cx="32" cy="150" r="4.8" fill="#818CF8"/>
-  <!-- Faceted hexagonal bytecode prism (Wasm + Formal Proof) -->
-  <polygon points="154,54 218,91 218,165 154,202 90,165 90,91" fill="#0B1424" fill-opacity="0.88" stroke="url(#hb-prism)" stroke-width="5" stroke-linejoin="round"/>
-  <!-- Inner geometric facets -->
-  <polygon points="154,54 218,91 154,128 90,91" fill="url(#hb-face)"/>
-  <line x1="154" y1="54" x2="154" y2="128" stroke="#38BDF8" stroke-width="1.8" stroke-opacity="0.45"/>
-  <line x1="90" y1="165" x2="154" y2="128" stroke="#2DD4BF" stroke-width="1.8" stroke-opacity="0.40"/>
-  <line x1="218" y1="165" x2="154" y2="128" stroke="#34D399" stroke-width="1.8" stroke-opacity="0.40"/>
-  <!-- Crisp verified diamond / checkmark core -->
-  <polygon points="154,88 188,128 154,168 120,128" fill="#0F172A" stroke="#6EE7B7" stroke-width="3.2" stroke-linejoin="round"/>
-  <path d="M 140 129 L 150 139 L 170 116" fill="none" stroke="#6EE7B7" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <!-- Outgoing bytecode accent spark -->
-  <circle cx="218" cy="128" r="4.5" fill="#34D399"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="350" viewBox="0 0 1200 350" role="img" aria-labelledby="title desc">
+<title id="title">VectorCompiler</title>
+<desc id="desc">From language models to runnable programs. Flowing lines pass through three layers and emerge as discrete instructions.</desc>
+<defs>
+  <linearGradient id="night" x2="1" y2=".35"><stop stop-color="#080f20"/><stop offset="1" stop-color="#122340"/></linearGradient>
+  <radialGradient id="light"><stop stop-color="#367abf" stop-opacity=".64"/><stop offset="1" stop-color="#213577" stop-opacity="0"/></radialGradient>
+  <linearGradient id="flow"><stop stop-color="#617df3" stop-opacity="0"/><stop offset=".16" stop-color="#929df7" stop-opacity=".08"/><stop offset=".62" stop-color="#a5a6ff"/><stop offset="1" stop-color="#69e3ff"/></linearGradient>
+  <linearGradient id="surface" x2="1" y2="1"><stop stop-color="#3867a7"/><stop offset=".45" stop-color="#14294e"/><stop offset="1" stop-color="#0a1633"/></linearGradient>
+  <linearGradient id="rim" x2=".4" y2="1"><stop stop-color="#d7fff7"/><stop offset=".4" stop-color="#56ebce"/><stop offset="1" stop-color="#2f86b9"/></linearGradient>
+  <linearGradient id="out"><stop stop-color="#7affdf"/><stop offset="1" stop-color="#5af4ec" stop-opacity=".14"/></linearGradient>
+</defs>
+<rect width="100%" height="100%" fill="url(#night)"/>
+<g transform="translate(939 175) scale(1)">
+<ellipse rx="370" ry="300" fill="url(#light)"/>
+<circle cx="-161" cy="-122" r="1.4" fill="#b6dfff" opacity="0.6"/>
+<circle cx="-212" cy="191" r="1" fill="#b6dfff" opacity="0.6"/>
+<circle cx="-142" cy="-242" r="1" fill="#b6dfff" opacity="0.4"/>
+<circle cx="-239" cy="-203" r="0.7" fill="#b6dfff" opacity="0.4"/>
+<circle cx="170" cy="231" r="1.4" fill="#b6dfff" opacity="0.4"/>
+<circle cx="106" cy="-149" r="0.7" fill="#b6dfff" opacity="0.4"/>
+<circle cx="28" cy="-87" r="1" fill="#b6dfff" opacity="0.2"/>
+<circle cx="215" cy="157" r="1" fill="#b6dfff" opacity="0.4"/>
+<circle cx="-232" cy="-150" r="1.4" fill="#b6dfff" opacity="0.2"/>
+<circle cx="-280" cy="-152" r="0.7" fill="#b6dfff" opacity="0.2"/>
+<circle cx="-121" cy="-126" r="1.4" fill="#b6dfff" opacity="0.4"/>
+<circle cx="-3" cy="98" r="1" fill="#b6dfff" opacity="0.2"/>
+<circle cx="323" cy="-195" r="0.7" fill="#b6dfff" opacity="0.4"/>
+<circle cx="-76" cy="184" r="0.7" fill="#b6dfff" opacity="0.6"/>
+<circle cx="-72" cy="-227" r="0.7" fill="#b6dfff" opacity="0.6"/>
+<circle cx="317" cy="-102" r="1" fill="#b6dfff" opacity="0.2"/>
+<circle cx="28" cy="52" r="1.4" fill="#b6dfff" opacity="0.4"/>
+<circle cx="-159" cy="217" r="1.4" fill="#b6dfff" opacity="0.4"/>
+<circle cx="254" cy="171" r="1" fill="#b6dfff" opacity="0.2"/>
+<circle cx="-147" cy="-48" r="1.4" fill="#b6dfff" opacity="0.2"/>
+<circle cx="-187" cy="254" r="1.4" fill="#b6dfff" opacity="0.4"/>
+<circle cx="38" cy="-141" r="0.7" fill="#b6dfff" opacity="0.6"/>
+<circle cx="-262" cy="10" r="0.7" fill="#b6dfff" opacity="0.4"/>
+<circle cx="-139" cy="253" r="0.7" fill="#b6dfff" opacity="0.2"/>
+<circle cx="-198" cy="146" r="1" fill="#b6dfff" opacity="0.2"/>
+<circle cx="7" cy="89" r="1.4" fill="#b6dfff" opacity="0.4"/>
+<circle cx="153" cy="16" r="1.4" fill="#b6dfff" opacity="0.2"/>
+<circle cx="-147" cy="-195" r="1" fill="#b6dfff" opacity="0.6"/>
+<circle cx="26" cy="-249" r="0.7" fill="#b6dfff" opacity="0.6"/>
+<circle cx="-204" cy="-208" r="1" fill="#b6dfff" opacity="0.4"/>
+<circle cx="-228" cy="234" r="1.4" fill="#b6dfff" opacity="0.4"/>
+<circle cx="-270" cy="148" r="0.7" fill="#b6dfff" opacity="0.2"/>
+<circle cx="-91" cy="7" r="1.4" fill="#b6dfff" opacity="0.6"/>
+<circle cx="-303" cy="-175" r="0.7" fill="#b6dfff" opacity="0.6"/>
+<circle cx="224" cy="203" r="0.7" fill="#b6dfff" opacity="0.4"/>
+<circle cx="-186" cy="-41" r="1" fill="#b6dfff" opacity="0.2"/>
+<circle cx="82" cy="-205" r="0.7" fill="#b6dfff" opacity="0.2"/>
+<circle cx="-113" cy="184" r="0.7" fill="#b6dfff" opacity="0.2"/>
+<circle cx="-7" cy="-191" r="1.4" fill="#b6dfff" opacity="0.4"/>
+<circle cx="-173" cy="76" r="0.7" fill="#b6dfff" opacity="0.4"/>
+<circle cx="184" cy="-254" r="0.7" fill="#b6dfff" opacity="0.2"/>
+<circle cx="3" cy="-48" r="0.7" fill="#b6dfff" opacity="0.4"/>
+<circle cx="-104" cy="-69" r="1.4" fill="#b6dfff" opacity="0.4"/>
+<circle cx="-168" cy="91" r="1.4" fill="#b6dfff" opacity="0.2"/>
+<circle cx="-311" cy="-114" r="0.7" fill="#b6dfff" opacity="0.4"/>
+<circle cx="67" cy="121" r="1" fill="#b6dfff" opacity="0.4"/>
+<circle cx="158" cy="159" r="0.7" fill="#b6dfff" opacity="0.2"/>
+<circle cx="276" cy="-15" r="0.7" fill="#b6dfff" opacity="0.2"/>
+<circle cx="226" cy="-220" r="1.4" fill="#b6dfff" opacity="0.6"/>
+<circle cx="33" cy="110" r="0.7" fill="#b6dfff" opacity="0.2"/>
+<circle cx="-31" cy="-105" r="1.4" fill="#b6dfff" opacity="0.2"/>
+<circle cx="-313" cy="247" r="0.7" fill="#b6dfff" opacity="0.2"/>
+<circle cx="-104" cy="61" r="1" fill="#b6dfff" opacity="0.6"/>
+<circle cx="300" cy="-215" r="1.4" fill="#b6dfff" opacity="0.4"/>
+<circle cx="-26" cy="-29" r="0.7" fill="#b6dfff" opacity="0.6"/>
+<circle cx="-174" cy="195" r="1.4" fill="#b6dfff" opacity="0.4"/>
+<circle cx="260" cy="-52" r="1" fill="#b6dfff" opacity="0.4"/>
+<circle cx="-312" cy="154" r="1" fill="#b6dfff" opacity="0.2"/>
+<circle cx="280" cy="191" r="1" fill="#b6dfff" opacity="0.4"/>
+<circle cx="-80" cy="141" r="0.7" fill="#b6dfff" opacity="0.4"/>
+<circle cx="146" cy="252" r="1" fill="#b6dfff" opacity="0.4"/>
+<circle cx="-104" cy="64" r="0.7" fill="#b6dfff" opacity="0.4"/>
+<circle cx="-177" cy="245" r="0.7" fill="#b6dfff" opacity="0.6"/>
+<circle cx="61" cy="-245" r="0.7" fill="#b6dfff" opacity="0.4"/>
+<circle cx="-70" cy="22" r="0.7" fill="#b6dfff" opacity="0.4"/>
+<circle cx="-309" cy="-184" r="1.4" fill="#b6dfff" opacity="0.4"/>
+<circle cx="43" cy="16" r="0.7" fill="#b6dfff" opacity="0.2"/>
+<circle cx="-80" cy="-34" r="1.4" fill="#b6dfff" opacity="0.4"/>
+<circle cx="-62" cy="217" r="1" fill="#b6dfff" opacity="0.4"/>
+<circle cx="233" cy="175" r="1.4" fill="#b6dfff" opacity="0.4"/>
+<circle cx="203" cy="56" r="1.4" fill="#b6dfff" opacity="0.6"/>
+<circle cx="-12" cy="62" r="0.7" fill="#b6dfff" opacity="0.6"/>
+<circle cx="190" cy="-118" r="1" fill="#b6dfff" opacity="0.6"/>
+<circle cx="-187" cy="-17" r="1.4" fill="#b6dfff" opacity="0.6"/>
+<circle cx="-74" cy="-7" r="0.7" fill="#b6dfff" opacity="0.4"/>
+<circle cx="20" cy="252" r="1.4" fill="#b6dfff" opacity="0.6"/>
+<circle cx="-171" cy="72" r="1.4" fill="#b6dfff" opacity="0.6"/>
+<circle cx="236" cy="214" r="0.7" fill="#b6dfff" opacity="0.6"/>
+<circle cx="-41" cy="75" r="0.7" fill="#b6dfff" opacity="0.6"/>
+<circle cx="-121" cy="-66" r="1" fill="#b6dfff" opacity="0.2"/>
+<circle cx="244" cy="4" r="1.4" fill="#b6dfff" opacity="0.4"/>
+<circle cx="167" cy="67" r="0.7" fill="#b6dfff" opacity="0.2"/>
+<circle cx="-184" cy="-115" r="0.7" fill="#b6dfff" opacity="0.6"/>
+<circle cx="-237" cy="196" r="0.7" fill="#b6dfff" opacity="0.4"/>
+<circle cx="-34" cy="-130" r="1.4" fill="#b6dfff" opacity="0.4"/>
+<circle cx="-228" cy="-181" r="1" fill="#b6dfff" opacity="0.4"/>
+<circle cx="-217" cy="-188" r="1" fill="#b6dfff" opacity="0.2"/>
+<circle cx="192" cy="-235" r="1.4" fill="#b6dfff" opacity="0.2"/>
+<g fill="none" stroke="url(#flow)" stroke-width="1.35">
+<path d="M-333 -42 C-240 -316 -188 244 -108 -36" opacity="0.37"/>
+<path d="M-333 -34 C-240 -303 -188 237 -108 -33" opacity="0.41"/>
+<path d="M-333 -26 C-240 -290 -188 230 -108 -30" opacity="0.45"/>
+<path d="M-333 -18 C-240 -277 -188 223 -108 -27" opacity="0.49"/>
+<path d="M-333 -10 C-240 -264 -188 216 -108 -24" opacity="0.53"/>
+<path d="M-333 -2 C-240 -251 -188 209 -108 -21" opacity="0.57"/>
+<path d="M-333 6 C-240 -238 -188 202 -108 -18" opacity="0.61"/>
+<path d="M-333 14 C-240 -225 -188 195 -108 -15" opacity="0.65"/>
+<path d="M-333 22 C-240 -212 -188 188 -108 -12" opacity="0.69"/>
+<path d="M-333 30 C-240 -199 -188 181 -108 -9" opacity="0.73"/>
+<path d="M-333 38 C-240 -186 -188 174 -108 -6" opacity="0.77"/>
+<path d="M-333 46 C-240 -173 -188 167 -108 -3" opacity="0.81"/>
+<path d="M-333 54 C-240 -160 -188 160 -108 0" opacity="0.85"/>
+<path d="M-333 62 C-240 -147 -188 153 -108 3" opacity="0.81"/>
+<path d="M-333 70 C-240 -134 -188 146 -108 6" opacity="0.77"/>
+<path d="M-333 78 C-240 -121 -188 139 -108 9" opacity="0.73"/>
+<path d="M-333 86 C-240 -108 -188 132 -108 12" opacity="0.69"/>
+<path d="M-333 94 C-240 -95 -188 125 -108 15" opacity="0.65"/>
+<path d="M-333 102 C-240 -82 -188 118 -108 18" opacity="0.61"/>
+<path d="M-333 110 C-240 -69 -188 111 -108 21" opacity="0.57"/>
+<path d="M-333 118 C-240 -56 -188 104 -108 24" opacity="0.53"/>
+<path d="M-333 126 C-240 -43 -188 97 -108 27" opacity="0.49"/>
+<path d="M-333 134 C-240 -30 -188 90 -108 30" opacity="0.45"/>
+<path d="M-333 142 C-240 -17 -188 83 -108 33" opacity="0.41"/>
+<path d="M-333 150 C-240 -4 -188 76 -108 36" opacity="0.37"/>
 </g>
+<path d="M64 -20 C148 -20 146 -54 200 -54 H330" stroke="url(#out)" stroke-width="1.6" fill="none"/>
+<rect x="174" y="-58" width="9" height="8" rx="3" fill="#7bf9dc" opacity="1.0"/>
+<rect x="215" y="-58" width="25" height="8" rx="3" fill="#7bf9dc" opacity="0.77"/>
+<rect x="256" y="-58" width="17" height="8" rx="3" fill="#7bf9dc" opacity="0.54"/>
+<path d="M64 -10 C148 -10 146 -27 200 -27 H330" stroke="url(#out)" stroke-width="1.6" fill="none"/>
+<rect x="187" y="-31" width="25" height="8" rx="3" fill="#7bf9dc" opacity="1.0"/>
+<rect x="228" y="-31" width="17" height="8" rx="3" fill="#7bf9dc" opacity="0.77"/>
+<rect x="269" y="-31" width="9" height="8" rx="3" fill="#7bf9dc" opacity="0.54"/>
+<path d="M64 0 C148 0 146 0 200 0 H330" stroke="url(#out)" stroke-width="1.6" fill="none"/>
+<rect x="174" y="-4" width="17" height="8" rx="3" fill="#7bf9dc" opacity="1.0"/>
+<rect x="215" y="-4" width="9" height="8" rx="3" fill="#7bf9dc" opacity="0.77"/>
+<rect x="256" y="-4" width="25" height="8" rx="3" fill="#7bf9dc" opacity="0.54"/>
+<path d="M64 10 C148 10 146 27 200 27 H330" stroke="url(#out)" stroke-width="1.6" fill="none"/>
+<rect x="187" y="23" width="9" height="8" rx="3" fill="#7bf9dc" opacity="1.0"/>
+<rect x="228" y="23" width="25" height="8" rx="3" fill="#7bf9dc" opacity="0.77"/>
+<rect x="269" y="23" width="17" height="8" rx="3" fill="#7bf9dc" opacity="0.54"/>
+<path d="M64 20 C148 20 146 54 200 54 H330" stroke="url(#out)" stroke-width="1.6" fill="none"/>
+<rect x="174" y="50" width="25" height="8" rx="3" fill="#7bf9dc" opacity="1.0"/>
+<rect x="215" y="50" width="17" height="8" rx="3" fill="#7bf9dc" opacity="0.77"/>
+<rect x="256" y="50" width="9" height="8" rx="3" fill="#7bf9dc" opacity="0.54"/>
+<g transform="translate(-63 0) skewY(-25)">
+<rect x="-58" y="-98" width="116" height="196" rx="16" fill="#0b1738" stroke="#958aff" stroke-width="2.4"/>
+<rect x="-51" y="-95" width="116" height="196" rx="15" fill="url(#surface)" stroke="#958aff" stroke-width="2.4"/>
+<rect x="-44" y="-88" width="102" height="182" rx="11" fill="none" stroke="#958aff" opacity=".35"/>
+<rect x="-32" y="-66" width="18" height="4" rx="2" fill="#958aff" opacity=".85"/>
+<rect x="-32" y="-50" width="27" height="4" rx="2" fill="#958aff" opacity=".85"/>
+<rect x="-32" y="-34" width="12" height="4" rx="2" fill="#958aff" opacity=".85"/>
+<rect x="-32" y="-18" width="24" height="4" rx="2" fill="#958aff" opacity=".85"/>
+<rect x="-32" y="-2" width="18" height="4" rx="2" fill="#958aff" opacity=".85"/>
+<rect x="-32" y="14" width="27" height="4" rx="2" fill="#958aff" opacity=".85"/>
+<rect x="-32" y="30" width="12" height="4" rx="2" fill="#958aff" opacity=".85"/>
+<rect x="-32" y="46" width="24" height="4" rx="2" fill="#958aff" opacity=".85"/>
+<rect x="-32" y="62" width="18" height="4" rx="2" fill="#958aff" opacity=".85"/>
+</g>
+<g transform="translate(-5 0) skewY(-25)">
+<rect x="-58" y="-98" width="116" height="196" rx="16" fill="#0b1738" stroke="#6ba9ff" stroke-width="2.4"/>
+<rect x="-51" y="-95" width="116" height="196" rx="15" fill="url(#surface)" stroke="#6ba9ff" stroke-width="2.4"/>
+<rect x="-44" y="-88" width="102" height="182" rx="11" fill="none" stroke="#6ba9ff" opacity=".35"/>
+<rect x="-32" y="-66" width="27" height="4" rx="2" fill="#6ba9ff" opacity=".85"/>
+<rect x="-32" y="-50" width="12" height="4" rx="2" fill="#6ba9ff" opacity=".85"/>
+<rect x="-32" y="-34" width="24" height="4" rx="2" fill="#6ba9ff" opacity=".85"/>
+<rect x="-32" y="-18" width="18" height="4" rx="2" fill="#6ba9ff" opacity=".85"/>
+<rect x="-32" y="-2" width="27" height="4" rx="2" fill="#6ba9ff" opacity=".85"/>
+<rect x="-32" y="14" width="12" height="4" rx="2" fill="#6ba9ff" opacity=".85"/>
+<rect x="-32" y="30" width="24" height="4" rx="2" fill="#6ba9ff" opacity=".85"/>
+<rect x="-32" y="46" width="18" height="4" rx="2" fill="#6ba9ff" opacity=".85"/>
+<rect x="-32" y="62" width="27" height="4" rx="2" fill="#6ba9ff" opacity=".85"/>
+</g>
+<g transform="translate(53 0) skewY(-25)">
+<rect x="-58" y="-98" width="116" height="196" rx="16" fill="#0b1738" stroke="url(#rim)" stroke-width="2.4"/>
+<rect x="-51" y="-95" width="116" height="196" rx="15" fill="url(#surface)" stroke="url(#rim)" stroke-width="2.4"/>
+<rect x="-44" y="-88" width="102" height="182" rx="11" fill="none" stroke="url(#rim)" opacity=".35"/>
+<path d="M-26 -26 L6 39 L40 -26 H23 L6 9 L-10 -26Z" fill="url(#rim)"/>
+<path d="M-26 -26 L6 39 L6 9 L-10 -26Z" fill="#dbfff9"/>
+<circle cx="-29" cy="-70" r="3" fill="#72ffde"/><circle cx="-18" cy="-70" r="3" fill="#72ffde" opacity=".5"/>
+</g>
+<path transform="translate(116 -138) scale(1.1)" fill="#ffda9d" d="M0 -12 Q1 -1 10 0 Q1 1 0 12 Q-1 1 -10 0 Q-1 -1 0 -12"/>
+<path transform="translate(-182 85) scale(0.7)" fill="#ffda9d" d="M0 -12 Q1 -1 10 0 Q1 1 0 12 Q-1 1 -10 0 Q-1 -1 0 -12"/>
+<path transform="translate(181 110) scale(0.6)" fill="#ffda9d" d="M0 -12 Q1 -1 10 0 Q1 1 0 12 Q-1 1 -10 0 Q-1 -1 0 -12"/>
+<path transform="translate(-191 -113) scale(0.5)" fill="#ffda9d" d="M0 -12 Q1 -1 10 0 Q1 1 0 12 Q-1 1 -10 0 Q-1 -1 0 -12"/>
+</g>
+<text x="58" y="87" font-family="Helvetica Neue,Arial,sans-serif" font-size="17" font-weight="bold" letter-spacing="3.6" fill="#7ff9dd" text-anchor="start">AI   /   WEBASSEMBLY</text>
+<text x="52" y="192" font-family="Helvetica Neue,Arial,sans-serif" font-size="82" font-weight="bold" letter-spacing="-3.0" fill="#f3f7ff" text-anchor="start">VectorCompiler</text>
+<text x="58" y="253" font-family="Helvetica Neue,Arial,sans-serif" font-size="27" font-weight="normal" letter-spacing="-0.4" fill="#d2e4fd" text-anchor="start">From language models to runnable programs.</text>
 
-  <!-- Top Badges -->
-  <g transform="translate(172, 34)">
-    <rect x="0" y="0" width="218" height="25" rx="12.5" fill="#0EA5E9" fill-opacity="0.14" stroke="#38BDF8" stroke-opacity="0.48"/>
-    <text x="109" y="16.5" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="11" font-weight="700" fill="#7DD3FC">pip install vectorcompiler</text>
-
-    <rect x="230" y="0" width="194" height="25" rx="12.5" fill="#10B981" fill-opacity="0.13" stroke="#34D399" stroke-opacity="0.45"/>
-    <text x="327" y="16.5" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="11" font-weight="700" fill="#6EE7B7">#![forbid(unsafe_code)]</text>
-
-    <rect x="436" y="0" width="204" height="25" rx="12.5" fill="#818CF8" fill-opacity="0.14" stroke="#818CF8" stroke-opacity="0.45"/>
-    <text x="538" y="16.5" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="11" font-weight="700" fill="#C7D2FE">0 Code Tokens &#183; Z3 Proven</text>
-
-    <rect x="652" y="0" width="184" height="25" rx="12.5" fill="#F59E0B" fill-opacity="0.12" stroke="#FBBF24" stroke-opacity="0.40"/>
-    <text x="744" y="16.5" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="11" font-weight="700" fill="#FDE68A">Qwen3 &#183; Llama-3.1 &#183; MLX</text>
-  </g>
-
-  <!-- Title + Subtitle -->
-  <text x="172" y="110" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="47" font-weight="800" fill="url(#hb-title)" letter-spacing="-1.0">VectorCompiler</text>
-  <text x="172" y="138" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" fill="#CBD5E1">Give any open-weight LLM a native, verified CPU inside its forward pass.</text>
-
-  <!-- Plain-English 5-Step Flow Bar -->
-  <rect x="44" y="166" width="1112" height="50" rx="12" fill="#0D1526" stroke="#334155" stroke-width="1.2"/>
-  <rect x="44" y="166" width="1112" height="3" rx="1.5" fill="url(#hb-line)"/>
-  <g font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="12.8" font-weight="700">
-    <text x="108" y="196" text-anchor="middle" fill="#A5B4FC">Prompt</text>
-    <text x="178" y="196" text-anchor="middle" fill="#64748B">&#8594;</text>
-    <text x="278" y="196" text-anchor="middle" fill="#FDE68A">Router (0.09 ms)</text>
-    <text x="382" y="196" text-anchor="middle" fill="#64748B">&#8594;</text>
-    <text x="514" y="196" text-anchor="middle" fill="#38BDF8">Wasm Head (0 code tok)</text>
-    <text x="646" y="196" text-anchor="middle" fill="#64748B">&#8594;</text>
-    <text x="772" y="196" text-anchor="middle" fill="#6EE7B7">Z3 + Wasmtime (0.7 ms)</text>
-    <text x="898" y="196" text-anchor="middle" fill="#64748B">&#8594;</text>
-    <text x="1028" y="196" text-anchor="middle" fill="#F8FAFC">Exact Answer (or .wasm)</text>
-  </g>
-
-  <!-- Bottom 4 KPI Cards -->
-  <g transform="translate(44, 236)">
-    <rect x="0" y="0" width="266" height="72" rx="12" fill="#0D1526" stroke="#1E293B" stroke-width="1.2"/>
-    <text x="18" y="25" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.8" font-weight="600" fill="#94A3B8">Frozen Qwen3-14B Math &amp; Data</text>
-    <text x="18" y="49" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="19" font-weight="800" fill="#34D399">20 / 20 Exact</text>
-    <text x="18" y="64" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="10.4" fill="#64748B">vs. 3/20 base &#183; 0.0 chat diff</text>
-
-    <rect x="282" y="0" width="266" height="72" rx="12" fill="#0D1526" stroke="#1E293B" stroke-width="1.2"/>
-    <text x="300" y="25" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.8" font-weight="600" fill="#94A3B8">Laptop-Friendly Qwen3-4B</text>
-    <text x="300" y="49" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="19" font-weight="800" fill="#38BDF8">30.7 MB Add-On</text>
-    <text x="300" y="64" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="10.4" fill="#64748B">136/256 greedy &#183; 180/296 &#183; 2.5 MB</text>
-
-    <rect x="564" y="0" width="266" height="72" rx="12" fill="#0D1526" stroke="#1E293B" stroke-width="1.2"/>
-    <text x="582" y="25" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.8" font-weight="600" fill="#94A3B8">vs. Grammar-Constrained Codegen</text>
-    <text x="582" y="49" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="19" font-weight="800" fill="#FBBF24">6.4&#215; Faster &#183; 0 Tok</text>
-    <text x="582" y="64" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="10.4" fill="#64748B">9.8&#215; p95 &#183; 32/40 vs 30/40</text>
-
-    <rect x="846" y="0" width="266" height="72" rx="12" fill="#0D1526" stroke="#1E293B" stroke-width="1.2"/>
-    <text x="864" y="25" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.8" font-weight="600" fill="#94A3B8">Safety &amp; Hardware Stack</text>
-    <text x="864" y="49" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="19" font-weight="800" fill="#A5B4FC">100% Valid Wasm</text>
-    <text x="864" y="64" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="10.4" fill="#64748B">29/29 Rust crates &#183; Z3 &#183; Metal</text>
-  </g>
 </svg>
