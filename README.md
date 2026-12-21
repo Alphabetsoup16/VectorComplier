@@ -83,15 +83,15 @@ On a separate 60-task subset in each of two evaluations, Python given concrete a
 
 ### Does the program work on new inputs?
 
-A program that always returns `50` gets the ticket order right once. Change the number of tickets and it fails. To catch that mistake, we tested a larger model, **Qwen3-14B**, on [two groups of 500 unseen tasks](benchmarks/results/flagship_qwen3_14b_v39_depth20_ir160_rloo_results.json). We scored the program’s output directly.
+A program that always returns `50` gets the ticket order right once. Change the number of tickets and it fails. To catch that mistake, we tested a larger model, **Qwen3-14B**, on [two groups of 500 unseen tasks](benchmarks/results/flagship_qwen3_14b_v40_depth20_ir160_rloo_results.json). We scored the program’s output directly.
 
-![Of 1,000 tasks, 482 passed all available checks, 94 matched the first answer but failed on new inputs, and 424 missed the first answer.](docs/assets/unseen-tasks.svg)
+![Of 1,000 tasks, 483 passed all available checks, 100 matched the first answer but failed on new inputs, and 417 missed the first answer.](docs/assets/unseen-tasks.svg)
 
-**576 programs matched the first answer.** Of those, **482** also passed every available hidden check. The [evaluator](mlx/train_v39_rloo_cloud.py#L1473-L1500) recorded **zero WebAssembly traps** on the 1,000 initial runs. A program can run successfully and still give the wrong answer.
+**583 programs matched the first answer.** Of those, **483** also passed every available hidden check. The [evaluator](mlx/train_v40_rloo_cloud.py) recorded **zero WebAssembly traps** on the 1,000 initial runs. Using the same 50%-depth recipe, [Qwen3-4B](benchmarks/results/flagship_qwen3_4b_v40_depth18_ir160_rloo_results.json) matched **555** (**476** strict) and [Qwen3-8B](benchmarks/results/flagship_qwen3_8b_v40_depth18_ir160_rloo_results.json) matched **546** (**457** strict), each with zero traps. A program can run successfully and still give the wrong answer.
 
 ### How well did it work on Apple Silicon?
 
-In a [separate Apple Silicon pilot](benchmarks/results/m1_pilot_120_qwen3_14b_d20_ir160_results.json), the 4-bit Qwen3-14B system answered **81 of 100** compute requests correctly. **77** passed the [stricter checks](benchmarks/research_v1/scorer_worker.py), including live execution without fallback. Median compute request time was **477 ms**. All 20 ordinary conversation prompts skipped execution.
+In a [separate Apple Silicon pilot](benchmarks/results/m1_pilot_120_qwen3_14b_d20_ir160_results.json), the 4-bit Qwen3-14B single-pass stack answered **96 of 100** compute requests correctly. **94** passed the [stricter checks](benchmarks/research_v1/scorer_worker.py), including live execution without fallback and zero traps. Median compute request time was **457 ms** (**238 ms** with direct output serialization, identical accuracy). All 20 ordinary conversation prompts skipped execution with `0.0` logit difference. A [companion Rust speculative drafter](benchmarks/results/speculative_h20_ir160_results.json) matched the 14B verifier **40/40** greedily on `PLB_40` with **89.8%** token acceptance (**1.64×** speedup, `173.5 → 106.0 ms`).
 
 **What does verification guarantee?** Validation checks the program’s structure. Tests check specific inputs. Z3 can prove a stated property, such as equivalence to a reference function. Choosing the right reference for a request remains a separate problem. [Verification assumptions](docs/THREAT_MODEL.md) · [Sandbox and security](docs/SECURITY.md)
 
@@ -99,7 +99,7 @@ In a [separate Apple Silicon pilot](benchmarks/results/m1_pilot_120_qwen3_14b_d2
 
 ## What comes next
 
-Longer programs are the next challenge. On [ExecutableBench-296](benchmarks/results/flagship_qwen3_14b_v39_depth20_ir160_rloo_results.json), Qwen3-14B solved **196 of 296** tasks in one try. Checking up to eight candidates against the tests raised that to **218**. Both approaches solved just **1 of 23** tasks whose reference programs exceeded 48 internal tokens.
+Longer programs are the next challenge. On [ExecutableBench-296](benchmarks/results/flagship_qwen3_14b_v40_depth20_ir160_rloo_results.json), Qwen3-14B solved **196 of 296** tasks in one try. Checking up to eight candidates against the tests raised that to **218**. Both approaches solved just **1 of 23** greedy (**2 of 23** with search) whose reference programs exceeded 48 internal tokens, while Qwen3-8B reached **4 of 23** with search.
 
 ![Research goals include answering without fallback, handling unseen inputs, measuring speed at equal accuracy and isolating which components help as models grow.](docs/assets/research-questions.svg)
 

@@ -49,6 +49,7 @@
       "required": ["gate", "wasm_head"],
       "properties": {
         "gate": { "$ref": "#/definitions/component" },
+        "interface_extractor": { "$ref": "#/definitions/component" },
         "wasm_head": { "$ref": "#/definitions/component" },
         "speculative_drafter": { "$ref": "#/definitions/component" },
         "result_projector": { "$ref": "#/definitions/component" }
@@ -84,9 +85,12 @@
       "required": ["total_head_params", "backbone_params", "pct_of_backbone", "total_size_mb"],
       "properties": {
         "total_head_params": { "type": "integer", "minimum": 1 },
+        "full_bundle_params": { "type": "integer", "minimum": 1 },
         "backbone_params": { "type": "integer", "minimum": 1 },
         "pct_of_backbone": { "type": "number", "exclusiveMinimum": 0, "maximum": 25.0 },
-        "total_size_mb": { "type": "number", "exclusiveMinimum": 0 }
+        "full_bundle_pct_of_backbone": { "type": "number", "exclusiveMinimum": 0, "maximum": 25.0 },
+        "total_size_mb": { "type": "number", "exclusiveMinimum": 0 },
+        "full_bundle_size_mb": { "type": "number", "exclusiveMinimum": 0 }
       }
     },
     "verified_benchmarks": {
@@ -103,6 +107,7 @@
       "properties": {
         "arch": { "type": "string", "minLength": 1 },
         "checkpoint": { "type": "string", "minLength": 1 },
+        "ternary_checkpoint": { "type": "string", "minLength": 1 },
         "hf_repo": { "type": "string" },
         "param_count": { "type": "integer", "minimum": 1 },
         "dtype": { "type": "string", "enum": ["f16", "bf16", "f32", "mixed"] },

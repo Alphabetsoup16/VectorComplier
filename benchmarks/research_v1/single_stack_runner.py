@@ -25,11 +25,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
-import struct
 import sys
 import time
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +38,12 @@ if str(ROOT / "sdk" / "python") not in sys.path:
 if str(ROOT / "mlx") not in sys.path:
     sys.path.insert(0, str(ROOT / "mlx"))
 
+from vectorcompiler.interface_extractor import (  # noqa: E402
+    InferredInterface,
+    NeuralInterfaceExtractor,
+    infer_interface_from_prompt,
+)
+
 from benchmarks.research_v1.protocol import (  # noqa: E402
     canonical_json_sha256,
     load_protocol_manifest,
@@ -48,6 +51,8 @@ from benchmarks.research_v1.protocol import (  # noqa: E402
     sha256_file,
     write_prediction_manifest,
 )
+
+__all__ = ["InferredInterface", "format_live_wasm_result", "infer_interface_from_prompt"]
 
 DEFAULT_MODEL_DIR = Path("/tmp/vc-cache/qwen3-14b-4bit")
 DEFAULT_GATE_CKPT = Path("/tmp/vc-cache/v37/qwen3_14b_v37_single_pass_gate.safetensors")
@@ -57,191 +62,9 @@ DEFAULT_PROJ_CKPT = Path("/tmp/vc-cache/v33/qwen3_14b_v33_vocab_result_projector
 STOP_NEWLINE = 198
 
 
-@dataclass(frozen=True)
-class InferredInterface:
-    spec_prompt: str
-    param_types: list[str]
-    result_type: str
-    locs: list[str]
-    has_memory: bool
-    sig_id: int
-    typed_args: list[dict[str, Any]]
-    memory_hex: str | None
-    output_format: str  # "int" | "hex" | "bool" | "json_even"
-
-
 def _i32(x: int) -> int:
     x &= 0xFFFFFFFF
     return x - 0x100000000 if x >= 0x80000000 else x
-
-
-def _sig_id_for(param_types: list[str], result_type: str) -> int:
-    # Matches `vc-ir` / `train_native_wasm_head_7b` canonical typed signature IDs.
-    n = len(param_types)
-    if param_types == ["i32"] * n and result_type == "i32":
-        return {1: 1, 2: 2, 3: 3, 4: 4}.get(n, 2)
-    return 2
-
-
-_ITERATIVE_HINT_RE = re.compile(
-    r"\b("
-    r"loop|iterate|iterations?|iterative|factorial|fibonacci|gcd|greatest common divisor|lcm|"
-    r"popcount|set bits|1-bits|bit count|collatz|divisor|divisors|prime|triangular|series|"
-    r"double sum|nested|product of|sum of integers|sum 1|from\s+\d+\s+to|power|exponent|"
-    r"sqrt|square root|digits|steps|reach 1|recurrence"
-    r")\b|\.\.\.|<=.*\bi\b|\bi\s*<=|\bfor\s+\w+\s+in\b|\^\d+\b|\*\*\s*\d",
-    re.IGNORECASE,
-)
-
-_SMALL_COEFF_TOKS = frozenset(("2", "3", "4", "5"))
-_ANCHOR_LITERAL_TOKS = frozenset(("-1", "0", "1", "2", "3", "4", "8", "16", "31", "32", "255"))
-_BITWISE_PREFIX_RE = re.compile(r"(?:&|<<|>>|%|\bmod\b)\s*$", re.IGNORECASE)
-_ANCHOR_PREFIX_RE = re.compile(
-    r"(?:f\(|fib\(|a\(|==|!=|<=|>=|=|<|>|\breturn|\belse|\breach|\bmod|"
-    r"\bdivisible by|\bmultiple of|\bbase|\bstep)\s*$",
-    re.IGNORECASE,
-)
-_TYPE_DIM_SUFFIX_RE = re.compile(r"^(?:-bit|x2|x3|-way|-input|-element)\b", re.I)
-_POSITIONAL_NOUN_RE = re.compile(
-    r"^(?:st|nd|rd|th)\s+(?:byte|element|item|bit|half|part|pass|phase|word|arg|param|input)\b",
-    re.I,
-)
-
-
-def _is_syntactic_literal_constant(prompt: str, tok: str, start: int, end: int) -> bool:
-    """Return True if integer token at `[start:end]` is a syntactic literal constant."""
-    before_2 = prompt[max(0, start - 2) : start]
-    before_4 = prompt[max(0, start - 4) : start]
-    before_16 = prompt[max(0, start - 16) : start].lower()
-    after_12 = prompt[end : end + 12]
-
-    # Exponent / power notation (`^2`, `^3`, `**2`)
-    if before_2.endswith("^") or before_2.endswith("**"):
-        return True
-    # Small multiplier coefficients (`4 * a + b`, `3 * x + 1`)
-    if tok in _SMALL_COEFF_TOKS and re.match(r"\s*\*", after_12):
-        return True
-    # Bitwise / shift / modulo literal constants (`& 255`, `<< 8`, `>> 1`, `% 2`, `mod 10`)
-    if _BITWISE_PREFIX_RE.search(before_4) or re.search(r"\bmod\s+$", before_16):
-        return True
-    # Type / dimensional modifiers (`32-bit`, `2x2`, `3-way`) and positional nouns (`1st byte`)
-    # while keeping sequence ordinals (`10th Fibonacci`, `12th triangular`, `15th prime`) as args.
-    if _TYPE_DIM_SUFFIX_RE.match(after_12) or (
-        tok in ("1", "2", "3") and _POSITIONAL_NOUN_RE.match(after_12)
-    ):
-        return True
-    # Subtraction-by-1 idiom `(a - 1)`
-    if tok == "1" and before_4.rstrip().endswith("-") and after_12.lstrip().startswith(")"):
-        return True
-    # Ellipsis / series prefix (`1 + 2 + ...`, `from 1 to`, `from 0 to`)
-    if re.match(r"\s*\+\s*2\s*\+", after_12) and tok == "1":
-        return True
-    if tok == "2" and re.match(r"\s*\+\s*\.\.\.", after_12):
-        return True
-    if tok in ("0", "1") and before_16.endswith("from ") and re.match(r"\s+to\b", after_12, re.I):
-        return True
-    # Base-case / recurrence / comparison anchor clauses
-    return tok in _ANCHOR_LITERAL_TOKS and bool(_ANCHOR_PREFIX_RE.search(before_16))
-
-
-def _substitute_args(
-    prompt: str, token_matches: list[re.Match[str]], *, skip_literals: bool
-) -> tuple[str, list[int]]:
-    arg_vals: list[int] = []
-    var_names = ["a", "b", "c", "d"]
-    val_to_var: dict[str, str] = {}
-    rebuilt_parts: list[str] = []
-    cursor = 0
-    for m in token_matches:
-        tok = m.group(1)
-        start, end = m.span(1)
-        if skip_literals and _is_syntactic_literal_constant(prompt, tok, start, end):
-            continue
-        if tok in val_to_var:
-            vname = val_to_var[tok]
-        elif len(arg_vals) < len(var_names):
-            vname = var_names[len(arg_vals)]
-            val_to_var[tok] = vname
-            arg_vals.append(int(tok))
-        else:
-            continue
-        rebuilt_parts.append(prompt[cursor:start])
-        rebuilt_parts.append(vname)
-        cursor = end
-    rebuilt_parts.append(prompt[cursor:])
-    return "".join(rebuilt_parts), arg_vals
-
-
-def infer_interface_from_prompt(prompt: str, *, iter_locals: int = 3) -> InferredInterface:
-    """Autonomous, task-agnostic interface inference from raw prompt text only.
-
-    Zero gold IR, zero expected answers, zero task lookup tables.
-    """
-    low = prompt.lower()
-    if "json" in low and "even" in low:
-        out_fmt = "json_even"
-    elif "in hex" in low or "hexadecimal" in low:
-        out_fmt = "hex"
-    elif "true or false" in low:
-        out_fmt = "bool"
-    else:
-        out_fmt = "int"
-
-    # 1. Inline integer array `[x1, x2, ...]` -> linear-memory slice `(ptr: i32, len: i32) -> i32`
-    arr_match = re.search(r"\[\s*(-?\d+(?:\s*,\s*-?\d+)*)\s*\]", prompt)
-    if arr_match:
-        elems = [int(x.strip()) for x in arr_match.group(1).split(",")]
-        mem_hex = b"".join(struct.pack("<i", _i32(v)) for v in elems).hex()
-        cleaned = re.sub(r"\[\s*-?\d+(?:\s*,\s*-?\d+)*\s*\]", "i32 slice (ptr, len)", prompt)
-        return InferredInterface(
-            spec_prompt=f"Return i32 result for: {cleaned}",
-            param_types=["i32", "i32"],
-            result_type="i32",
-            locs=["i32", "i32"],
-            has_memory=True,
-            sig_id=2,
-            typed_args=[{"type": "i32", "value": 0}, {"type": "i32", "value": len(elems)}],
-            memory_hex=mem_hex,
-            output_format=out_fmt,
-        )
-
-    # 2. Extract numeric operands (including ordinals like `10th`) while preserving syntactic literal constants
-    token_matches = list(
-        re.finditer(
-            r"(?<![A-Za-z0-9_])(-?\d+)(?:(?=(?:st|nd|rd|th)\b)|(?![A-Za-z0-9_]))",
-            prompt,
-            flags=re.IGNORECASE,
-        )
-    )
-    symbolic, arg_vals = _substitute_args(prompt, token_matches, skip_literals=True)
-    # Fallback: if literal filtering left zero args, take first 1..4 integer tokens unfiltered
-    if not arg_vals and token_matches:
-        symbolic, arg_vals = _substitute_args(prompt, token_matches, skip_literals=False)
-
-    # Strip formatting suffix so the Wasm head focuses on the underlying i32 function
-    symbolic = re.sub(r"\s*Answer true or false\.?", "", symbolic, flags=re.IGNORECASE)
-    symbolic = re.sub(r"\s*in hex\.?", "", symbolic, flags=re.IGNORECASE)
-    symbolic = re.sub(
-        r"Return JSON object for\s+(.+?)\s+with even flag\.?",
-        r"Return i32 \1.",
-        symbolic,
-        flags=re.IGNORECASE,
-    )
-    if not arg_vals:
-        arg_vals = [0, 0]
-    param_types = ["i32"] * len(arg_vals)
-    locs = ["i32"] * max(0, int(iter_locals)) if _ITERATIVE_HINT_RE.search(prompt) else []
-    return InferredInterface(
-        spec_prompt=symbolic.strip(),
-        param_types=param_types,
-        result_type="i32",
-        locs=locs,
-        has_memory=False,
-        sig_id=_sig_id_for(param_types, "i32"),
-        typed_args=[{"type": "i32", "value": _i32(v)} for v in arg_vals],
-        memory_hex=None,
-        output_format=out_fmt,
-    )
 
 
 def format_live_wasm_result(val: int, output_format: str) -> str:
@@ -294,6 +117,7 @@ def _run_single_stack(
     head_ckpt: Path,
     proj_ckpt: Path,
     manifold_bin: Path,
+    interface_extractor_ckpt: Path | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     for p, label in (
         (model_dir / "config.json", "model_dir"),
@@ -303,6 +127,10 @@ def _run_single_stack(
     ):
         if not p.is_file():
             raise FileNotFoundError(f"Missing required {label} asset: {p}")
+    if interface_extractor_ckpt is not None and not interface_extractor_ckpt.is_file():
+        raise FileNotFoundError(
+            f"Missing required interface_extractor_ckpt asset: {interface_extractor_ckpt}"
+        )
 
     from train_native_wasm_head_7b import (
         _decode_native_wasm_masked,
@@ -319,18 +147,25 @@ def _run_single_stack(
         load_native_wasm_head_metadata,
     )
 
-    ckpts_sha = {
+    ckpts_sha: dict[str, str] = {
         "gate_sha256": sha256_file(gate_ckpt),
         "head_sha256": sha256_file(head_ckpt),
         "proj_sha256": sha256_file(proj_ckpt),
     }
+    if interface_extractor_ckpt is not None:
+        ckpts_sha["interface_extractor_sha256"] = sha256_file(interface_extractor_ckpt)
     bundle_sha = canonical_json_sha256(ckpts_sha)
 
+    gate = SinglePassLatentGate.load(gate_ckpt)
+    iface_extractor = (
+        NeuralInterfaceExtractor.load(interface_extractor_ckpt)
+        if interface_extractor_ckpt is not None
+        else None
+    )
     head_meta_pre = load_native_wasm_head_metadata(head_ckpt)
     head_split = int(head_meta_pre["layer_split"])
     head_vocab = int(head_meta_pre.get("vocab_size", 120))
-    n_layers_pre = int(head_meta_pre["n_layers"])
-    gate_layer = 32 if n_layers_pre >= 40 else (n_layers_pre - 8)
+    gate_layer = int(gate.layer_split)
     layer_start = min(head_split, max(0, gate_layer - 4))
     layer_end = max(head_split, gate_layer)
     iter_locals_cfg = 4 if head_vocab >= 160 else 3
@@ -342,7 +177,6 @@ def _run_single_stack(
         max_enc_len=96,
         load_upper_tail=True,
     )
-    gate = SinglePassLatentGate.load(gate_ckpt)
     proj = BackboneVocabResultProjector.load(proj_ckpt)
     ext_shim = _BackendExtractorShim(backend, model_dir)
     native_head, head_meta = _load_native_head_checkpoint(head_ckpt, ext_shim)  # type: ignore[arg-type]
@@ -416,9 +250,10 @@ def _run_single_stack(
                     predictions.append(row)
                     continue
 
-                # Step 1: Extract H_32 on the raw prompt
+                # Step 1: Extract H_{gate_layer} on the raw prompt (single pass with H_{head_split} when matched!)
                 t_pre = time.perf_counter()
-                _, h32 = backend.extract_mid_pair(raw_prompt)
+                h_s_g, h_e_g = backend.extract_mid_pair(raw_prompt)
+                h_gate = h_s_g if gate_layer == layer_start else h_e_g
                 timings["prefill"] = round((time.perf_counter() - t_pre) * 1000.0, 3)
 
                 # Step 2: Gate routing via `router.classify_request`
@@ -431,7 +266,7 @@ def _run_single_stack(
                         {"messages": [{"role": "user", "content": raw_prompt}]},
                         route_mode="hybrid",
                         neural_gate=gate,
-                        hidden_states=h32,
+                        hidden_states=h_gate,
                     )
                     should_exec = decision.target == "latent"
                     route_reason = decision.reason
@@ -457,11 +292,21 @@ def _run_single_stack(
                     predictions.append(row)
                     continue
 
-                # Step 3: Autonomous interface inference from raw prompt text
+                # Step 3: Autonomous interface inference from raw prompt (+ optional neural H_split head)
                 row["route"] = "latent_wasm"
                 row["signature_source"] = "inferred_from_prompt"
                 row["args_source"] = "inferred_from_prompt"
-                iface = infer_interface_from_prompt(raw_prompt, iter_locals=iter_locals_cfg)
+                h_iface = (
+                    h_gate
+                    if iface_extractor is not None and iface_extractor.layer_split == gate_layer
+                    else None
+                )
+                iface = infer_interface_from_prompt(
+                    raw_prompt,
+                    iter_locals=iter_locals_cfg,
+                    neural_extractor=iface_extractor,
+                    hidden_states=h_iface,
+                )
 
                 # Step 4: Extract sig_header_v1 conditioned H_{head_split} & decode live Wasm via QwenNativeWasmHeadMLX
                 t_ex = time.perf_counter()
@@ -600,6 +445,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--gate-ckpt", type=Path, default=DEFAULT_GATE_CKPT)
     parser.add_argument("--head-ckpt", type=Path, default=DEFAULT_HEAD_CKPT)
     parser.add_argument("--proj-ckpt", type=Path, default=DEFAULT_PROJ_CKPT)
+    parser.add_argument("--interface-extractor-ckpt", type=Path, default=None)
     parser.add_argument(
         "--manifold-bin",
         type=Path,
@@ -627,6 +473,7 @@ def main(argv: list[str] | None = None) -> int:
         head_ckpt=args.head_ckpt,
         proj_ckpt=args.proj_ckpt,
         manifold_bin=args.manifold_bin,
+        interface_extractor_ckpt=args.interface_extractor_ckpt,
     )
     write_prediction_manifest(
         args.out_dir,

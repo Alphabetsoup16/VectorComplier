@@ -2,6 +2,22 @@
 
 All notable changes to VectorCompiler (`manifold` + `vectorc` + `vectorcompiler` Python SDK) are documented in this file.
 
+## [Unreleased] - Unified 50%-Depth `160`-Token Family & `H_20` Single-Pass Stack
+
+### Added, Promoted & Verified
+- **Unified `Qwen3-{14B,8B,4B}` 50%-Depth `160`-Token `FLEx+RLOO` Family (`0` traps across 3,000 sealed evaluations):**
+  - **`Qwen3-14B` (`20/40L`, `125.81 MiB`, `qwen3_14b_exec_ir160.safetensors`):** `eval_296 = 196G / 218F` (`plb 39F`, `order 20/20`, `slice 14G/16F`, `comp 20/20`, `long_gt_48 2F`), sealed `1,000 = 483s / 583e` (C1 `238s/288e`, C2 `245s/295e`, all-time best), CUDA p50 `238.84 ms`, `rl_val 113→121/260`.
+  - **`Qwen3-4B` (`18/36L`, `64.67 MiB`, `qwen3_4b_exec_ir160.safetensors` + `qwen3_4b_h18_single_pass_gate.safetensors`):** `eval_296 = 200G / 218F` (`plb 39/39`, `cmp 18/20`, `algo 85/99`), sealed `1,000 = 476s / 555e` (C1 `236s/277e`, C2 `240s/278e`, `+301s/+314e` over legacy `4B`), CUDA p50 `240.77 ms`.
+  - **`Qwen3-8B` (`18/36L`, `85.90 MiB`, `qwen3_8b_exec_ir160.safetensors`):** `eval_296 = 183G / 213F` (`long_gt_48 4F`, `slice 15F`), sealed `1,000 = 457s / 546e` (C1 `228s/276e`, C2 `229s/270e`, `+36s/+25e`, `-22.1 ms` vs prior `8B` SFT), CUDA p50 `252.68 ms`.
+- **Unified `H_20` Single-Pass Auxiliary Heads (`h20_single_pass_aux_heads_v40_results.json`):**
+  - Canonical prompt-only `vectorcompiler.interface_extractor` (`reuse_identical` fix, `0/100` param mismatches on `pilot_120`) + `1.91 MiB` `H_20` `NeuralInterfaceExtractor` (`mem=99.75%`, `locs=95.0%`, `rtype=99.25%`, `sig=98.25%`, `fmt=100.0%`).
+  - `H_20` FP32 (`10.06 MiB`, `0.062 ms`) and 1.58-bit ternary (`673.3 KiB`, `0.682 ms`) gates: **`1,100/1,100` routed, `220/220` bypass, `0` false triggers**.
+  - Dedicated `H_20` `BackboneVocabResultProjector` (`5.04 MiB` F32, `30/30` exact readout at `layer_end=20`, `mean_ce=0.0005`).
+- **Local Apple Silicon MLX `M1` `pilot_120` Breakthrough (`m1_pilot_120_qwen3_14b_d20_ir160_results.json`):** **`96/100` (`96.0%`) answer / `94/100` (`94.0%`) strict** (`+15 pp` / `+17 pp` vs `81%/77%`), `100/100` routed, `20/20` `0.0`-diff bypass, `0` rescues, `0` traps, **`457.33 ms` p50** (`237.65 ms` direct serialization, identical accuracy).
+- **`H_20` `160`-Token Rust Speculative Drafter (`speculative_h20_ir160_results.json`, `37.51 MiB`):** Distilled from winning `14B-d20` head (`val_tok=0.9326`, `teacher_agree=0.9312`, `val_sig=0.9941`, `kl=0.0748`); verified **`40/40` bit-identical greedy parity**, **`89.8%` (`273/304`) token acceptance**, **`34/40` solved**, **`1.64×` speedup** (`173.5 → 106.0 ms` on `PLB_40`).
+- **Public HF Promotion & Legacy Pruning:** Promoted all 9 winning checkpoints to `swolf616/vectorcompiler` with clean public names; pruned 4 legacy public checkpoints, 7 superseded private checkpoints, and stale `/tmp` caches.
+- **README Overhaul (#10):** Merged clearer newcomer/developer/researcher `README.md` with matching SVG banner, execution trace diagram, and social card.
+
 ## [Unreleased] - Research v1.1 Follow-Up (`M1–M4`, HF Collection, [Issue #9](https://github.com/Alphabetsoup16/VectorComplier/issues/9))
 
 ### Removed & Cleaned (Legacy Model Pruning)

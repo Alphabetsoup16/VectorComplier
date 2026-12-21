@@ -1,0 +1,147 @@
+{
+  "schema_version": 1,
+  "suite": "h20_single_pass_aux_heads_v40",
+  "backbone": "Qwen/Qwen3-14B",
+  "layer_split": 20,
+  "heads_summary": {
+    "elapsed_seconds": 161.43,
+    "h20_gates": {
+      "fp32_bytes": 10553056,
+      "fp32": {
+        "compute_routed": "1100/1100",
+        "compute_acc": 1.0,
+        "non_compute_bypassed": "220/220",
+        "bypass_acc": 1.0,
+        "false_triggers": 0,
+        "total_acc": 1.0,
+        "median_gate_ms": 0.0619
+      },
+      "ternary_bytes": 689448,
+      "ternary": {
+        "compute_routed": "1100/1100",
+        "compute_acc": 1.0,
+        "non_compute_bypassed": "220/220",
+        "bypass_acc": 1.0,
+        "false_triggers": 0,
+        "total_acc": 1.0,
+        "median_gate_ms": 0.6822
+      }
+    },
+    "h20_interface_extractor": {
+      "bytes": 2001208,
+      "train_n": 3600,
+      "val_n": 400,
+      "val_mem_acc": 0.9975,
+      "val_locs_acc": 0.95,
+      "val_rtype_acc": 0.9925,
+      "val_sig_acc": 0.9825,
+      "val_fmt_acc": 1.0
+    },
+    "h20_readout_projector": {
+      "v33_trained": {
+        "exact": "18/30",
+        "ok": 18,
+        "misses": [
+          {
+            "want": "1234567",
+            "got": "12345"
+          },
+          {
+            "want": "0x1f",
+            "got": "0x"
+          },
+          {
+            "want": "0xff",
+            "got": "0"
+          },
+          {
+            "want": "0x1000",
+            "got": "0x"
+          },
+          {
+            "want": "0x10",
+            "got": "0x"
+          },
+          {
+            "want": "0xffff",
+            "got": "0"
+          },
+          {
+            "want": "true",
+            "got": "9 > 4"
+          },
+          {
+            "want": "false",
+            "got": "2 > 10"
+          }
+        ]
+      },
+      "identity_init": {
+        "exact": "0/30",
+        "ok": 0,
+        "misses": [
+          {
+            "want": "42",
+            "got": "Okay, let's see, I need to compute 19 plus 23. Hmm, let me think"
+          },
+          {
+            "want": "63",
+            "got": ""
+          },
+          {
+            "want": "132",
+            "got": "Okay, let me figure out how to compute 12 multiplied by 11. Hmm, I remember that"
+          },
+          {
+            "want": "-14",
+            "got": "= -14\n\nCompute 5 - 19.\nResult: -14\n\nCompute 5 -"
+          },
+          {
+            "want": "-1024",
+            "got": "Okay, let's see. The problem is to compute 0 minus 1024. Hmm, so"
+          },
+          {
+            "want": "998001",
+            "got": "Okay, so I need to calculate 999 multiplied by 999. Hmm, that's a"
+          },
+          {
+            "want": "0",
+            "got": ""
+          },
+          {
+            "want": "1",
+            "got": ""
+          }
+        ]
+      },
+      "winner": "v33_trained"
+    }
+  },
+  "projector_summary": {
+    "layer_split": 20,
+    "bytes": 5284856,
+    "train_1span": 354,
+    "train_2span": 40,
+    "history": [
+      {
+        "epoch": 1,
+        "mean_ce_loss": 0.0629,
+        "elapsed_s": 32.88
+      },
+      {
+        "epoch": 2,
+        "mean_ce_loss": 0.0093,
+        "elapsed_s": 66.1
+      },
+      {
+        "epoch": 3,
+        "mean_ce_loss": 0.0005,
+        "elapsed_s": 99.2
+      }
+    ],
+    "probe_exact": "30/30",
+    "probe_ok": 30,
+    "misses": [],
+    "elapsed_seconds": 121.53
+  }
+}

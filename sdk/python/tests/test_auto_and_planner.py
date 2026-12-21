@@ -21,7 +21,33 @@ from vectorcompiler.cli import main as cli_main
 class AutoAndPlannerTest(unittest.TestCase):
     def test_model_aliases_and_wasm_export(self) -> None:
         self.assertIn("manifold-exec-4b", MODEL_ALIASES)
+        self.assertIn("manifold-exec-qwen3-8b", MODEL_ALIASES)
+        self.assertIn("manifold-exec-14b", MODEL_ALIASES)
         self.assertIn("manifold-exec-gemma4-12b", MODEL_ALIASES)
+        self.assertEqual(
+            MODEL_ALIASES["manifold-exec-4b"]["head_file"], "qwen3_4b_exec_ir160.safetensors"
+        )
+        self.assertEqual(
+            MODEL_ALIASES["manifold-exec-4b"]["gate_file"],
+            "qwen3_4b_h18_single_pass_gate.safetensors",
+        )
+        self.assertEqual(MODEL_ALIASES["manifold-exec-4b"]["layer_split"], 18)
+        self.assertEqual(
+            MODEL_ALIASES["manifold-exec-14b"]["gate_file"],
+            "qwen3_14b_h20_single_pass_gate.safetensors",
+        )
+        self.assertEqual(
+            MODEL_ALIASES["manifold-exec-14b"]["interface_extractor_file"],
+            "qwen3_14b_h20_interface_extractor.safetensors",
+        )
+        self.assertEqual(
+            MODEL_ALIASES["manifold-exec-14b"]["drafter_file"],
+            "qwen3_14b_h20_ir160_drafter.safetensors",
+        )
+        self.assertEqual(
+            MODEL_ALIASES["manifold-exec-14b"]["projector_file"],
+            "qwen3_14b_h20_vocab_result_projector.safetensors",
+        )
         with AutoExecutableModel.from_pretrained("manifold-exec-4b") as model:
             self.assertEqual(model.model_id, "manifold-exec-4b")
             out = model.run(

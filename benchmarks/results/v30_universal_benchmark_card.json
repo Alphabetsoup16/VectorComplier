@@ -4,18 +4,28 @@
   "headline_metrics": [
     {
       "label": "Flagship 14B d20 RLOO (160-tok, Promoted)",
-      "value": "196G / 218F /296 \u00b7 Sealed 1,000: 482s/576e (loops 48/96 & 48/96, 0 traps, 242.798 ms)",
-      "source": "flagship_qwen3_14b_v39_depth20_ir160_rloo_results.json"
+      "value": "196G / 218F /296 \u00b7 Sealed 1,000: 483s/583e (0 traps, 238.84 ms)",
+      "source": "flagship_qwen3_14b_v40_depth20_ir160_rloo_results.json"
     },
     {
-      "label": "Mid 8B d18 SFT (160-tok, Promoted)",
-      "value": "187G / 219F /296 \u00b7 Sealed 1,000: 421s/521e (0 traps, 274.797 ms)",
-      "source": "flagship_qwen3_8b_v39_depth18_ir160_sft_results.json"
+      "label": "Compact 4B d18 RLOO (160-tok, Promoted)",
+      "value": "200G / 218F /296 \u00b7 Sealed 1,000: 476s/555e (0 traps, 240.77 ms)",
+      "source": "flagship_qwen3_4b_v40_depth18_ir160_rloo_results.json"
     },
     {
-      "label": "Local MLX M1 pilot_120 (14B d20 RLOO)",
-      "value": "81% ans / 77% strict \u00b7 100/100 routed \u00b7 20/20 0.0-diff bypass \u00b7 476.84 ms p50",
+      "label": "Mid 8B d18 RLOO (160-tok, Promoted)",
+      "value": "183G / 213F /296 \u00b7 Sealed 1,000: 457s/546e (0 traps, 252.68 ms)",
+      "source": "flagship_qwen3_8b_v40_depth18_ir160_rloo_results.json"
+    },
+    {
+      "label": "Local MLX M1 pilot_120 (H20 single-pass)",
+      "value": "96% ans / 94% strict \u00b7 100/100 routed \u00b7 20/20 0.0-diff bypass \u00b7 0 traps \u00b7 457.33 ms p50",
       "source": "m1_pilot_120_qwen3_14b_d20_ir160_results.json"
+    },
+    {
+      "label": "H20 160-tok Rust Speculative Drafter",
+      "value": "40/40 parity \u00b7 89.8% accept (273/304) \u00b7 34/40 PLB_40 \u00b7 1.64x speedup (173.5 -> 106.0 ms)",
+      "source": "speculative_h20_ir160_results.json"
     },
     {
       "label": "M5 Depth Curve (Qwen3-8B, 6/6)",

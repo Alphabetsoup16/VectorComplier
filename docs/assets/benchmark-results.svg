@@ -11,40 +11,40 @@
 
   <g font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5">
     <!-- Bar 1 -->
-    <text x="56" y="150" font-weight="700" fill="#F8FAFC">Frozen Qwen3-14B: Exact Math, Hex, Arrays &amp; JSON</text>
+    <text x="56" y="150" font-weight="700" fill="#F8FAFC">Qwen3-14B Local Pilot (100 compute, H20 single-pass)</text>
     <rect x="56" y="160" width="388" height="20" rx="6" fill="#1E293B"/>
-    <rect x="56" y="160" width="388" height="20" rx="6" fill="#34D399"/>
-    <text x="456" y="175" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="12.0" font-weight="700" fill="#6EE7B7">20/20 (100%)</text>
+    <rect x="56" y="160" width="372.5" height="20" rx="6" fill="#34D399"/>
+    <text x="456" y="175" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="12.0" font-weight="700" fill="#6EE7B7">96% / 94% st.</text>
 
     <!-- Bar 2 -->
-    <text x="56" y="202" font-weight="700" fill="#F8FAFC">Prose + Multi-Step + Normal Chat Bypass (0.0 diff)</text>
+    <text x="56" y="202" font-weight="700" fill="#F8FAFC">H20 Gate Routing &amp; Bypass (1,320 unseen, 0.0 diff)</text>
     <rect x="56" y="212" width="388" height="20" rx="6" fill="#1E293B"/>
     <rect x="56" y="212" width="388" height="20" rx="6" fill="#A78BFA"/>
-    <text x="456" y="227" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="12.0" font-weight="700" fill="#DDD6FE">14/14 (100%)</text>
+    <text x="456" y="227" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="12.0" font-weight="700" fill="#DDD6FE">1,320/1,320</text>
 
     <!-- Bar 3 -->
-    <text x="56" y="256" font-weight="700" fill="#F8FAFC">Qwen3-14B (160-tok RLOO, 296 tasks, 0 code tok)</text>
+    <text x="56" y="256" font-weight="700" fill="#F8FAFC">Qwen3-14B (50%-depth 160-tok RLOO, 296 tasks)</text>
     <rect x="56" y="266" width="388" height="20" rx="6" fill="#1E293B"/>
     <rect x="56" y="266" width="285.8" height="20" rx="6" fill="#38BDF8"/>
     <text x="456" y="281" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="11.8" font-weight="700" fill="#38BDF8">218/296 (73.6%)</text>
 
     <!-- Bar 4 -->
-    <text x="56" y="308" fill="#CBD5E1">Qwen3-8B (160-tok) vs. Qwen3-4B (30.7 MB)</text>
+    <text x="56" y="308" fill="#CBD5E1">Qwen3-4B (18/36L RLOO) vs. Qwen3-8B (18/36L RLOO)</text>
     <rect x="56" y="318" width="388" height="10" rx="4" fill="#1E293B"/>
-    <rect x="56" y="318" width="287.1" height="10" rx="4" fill="#60A5FA"/>
+    <rect x="56" y="318" width="285.8" height="10" rx="4" fill="#60A5FA"/>
     <rect x="56" y="332" width="388" height="10" rx="4" fill="#1E293B"/>
-    <rect x="56" y="332" width="235.9" height="10" rx="4" fill="#818CF8"/>
-    <text x="456" y="332" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="11.8" font-weight="700" fill="#C7D2FE">219 vs. 180</text>
+    <rect x="56" y="332" width="279.2" height="10" rx="4" fill="#818CF8"/>
+    <text x="456" y="332" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="11.8" font-weight="700" fill="#C7D2FE">218 vs. 213</text>
 
     <!-- Bar 5 -->
-    <text x="56" y="366" font-weight="700" fill="#F8FAFC">vs. Grammar-Constrained Codegen (same 1.5B data)</text>
+    <text x="56" y="366" font-weight="700" fill="#F8FAFC">H20 Rust Drafter (PLB_40: 40/40 parity, 1.64&#215; faster)</text>
     <rect x="56" y="376" width="388" height="20" rx="6" fill="#1E293B"/>
-    <rect x="56" y="376" width="310.4" height="20" rx="6" fill="#FBBF24"/>
-    <text x="456" y="391" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="12.0" font-weight="700" fill="#FDE68A">32/40 (6.4&#215;)</text>
+    <rect x="56" y="376" width="348.4" height="20" rx="6" fill="#FBBF24"/>
+    <text x="456" y="391" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="12.0" font-weight="700" fill="#FDE68A">89.8% accept</text>
   </g>
 
   <rect x="56" y="414" width="520" height="34" rx="8" fill="#111C33" stroke="#334155"/>
-  <text x="316" y="435" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="10.4" font-weight="700" fill="#6EE7B7">Sealed 1,000: 482s/576e (0 traps) &#183; Loops 48/96 &#183; Router 100%</text>
+  <text x="316" y="435" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, monospace" font-size="10.2" font-weight="700" fill="#6EE7B7">Sealed 1,000: 14B 483s/583e &#183; 4B 476s/555e &#183; 8B 457s/546e (0 traps)</text>
 
   <!-- RIGHT PANEL -->
   <rect x="616" y="88" width="548" height="378" rx="14" fill="#0D1526" stroke="#334155"/>

@@ -1,0 +1,186 @@
+{
+  "schema_version": 1,
+  "suite": "SpeculativeDrafter_H20_IR160_PLB40",
+  "backbone": "Qwen3-14B-4bit",
+  "layer_split": 20,
+  "vocab_size": 160,
+  "teacher_head": "qwen3_14b_v40_depth20_ir160_rloo.safetensors",
+  "drafter_ckpt": "qwen3_14b_v40_h20_ir160_drafter.safetensors",
+  "drafter_bytes": 39329936,
+  "drafter_mb": 39.33,
+  "plb_40": {
+    "tasks": 40,
+    "solved_greedy": 34,
+    "solved_speculative": 34,
+    "solve_rate": 0.85,
+    "speculative_exact_parity": "40/40",
+    "speculative_parity_ok": true,
+    "accept_rate": 0.898,
+    "accepted_over_total": "273/304",
+    "median_greedy_ms": 173.5,
+    "median_spec_ms": 105.97,
+    "speedup_x": 1.637,
+    "by_family": {
+      "i32_core": {
+        "solved": 7,
+        "valid": 8,
+        "total": 8,
+        "parity": 8
+      },
+      "typed_i64": {
+        "solved": 8,
+        "valid": 8,
+        "total": 8,
+        "parity": 8
+      },
+      "typed_f32": {
+        "solved": 8,
+        "valid": 8,
+        "total": 8,
+        "parity": 8
+      },
+      "memory_i32": {
+        "solved": 7,
+        "valid": 8,
+        "total": 8,
+        "parity": 8
+      },
+      "loop_i32": {
+        "solved": 4,
+        "valid": 8,
+        "total": 8,
+        "parity": 8
+      }
+    },
+    "mismatches": []
+  },
+  "cloud_metrics": {
+    "schema_version": 1,
+    "backbone": "Qwen/Qwen3-14B",
+    "teacher_ckpt": "qwen3_14b_v40_depth20_ir160_rloo.safetensors",
+    "init_drafter": null,
+    "warm_loaded_tensors": 0,
+    "train_rows": 27873,
+    "val_rows": 1360,
+    "baseline": {
+      "val_tok": 0.0027,
+      "teacher_agree": 0.0031,
+      "val_sig": 0.1875
+    },
+    "best": {
+      "epoch": 10,
+      "loss": 0.1321,
+      "kl": 0.0748,
+      "val_tok": 0.9326,
+      "teacher_agree": 0.9312,
+      "val_sig": 0.9941,
+      "is_best": true,
+      "elapsed_s": 413.0
+    },
+    "history": [
+      {
+        "epoch": 1,
+        "loss": 2.6142,
+        "kl": 3.3059,
+        "val_tok": 0.8407,
+        "teacher_agree": 0.8463,
+        "val_sig": 0.986,
+        "is_best": true,
+        "elapsed_s": 43.0
+      },
+      {
+        "epoch": 2,
+        "loss": 0.5104,
+        "kl": 0.5638,
+        "val_tok": 0.9003,
+        "teacher_agree": 0.9001,
+        "val_sig": 0.9919,
+        "is_best": true,
+        "elapsed_s": 84.4
+      },
+      {
+        "epoch": 3,
+        "loss": 0.3218,
+        "kl": 0.3172,
+        "val_tok": 0.9166,
+        "teacher_agree": 0.912,
+        "val_sig": 0.9919,
+        "is_best": true,
+        "elapsed_s": 125.9
+      },
+      {
+        "epoch": 4,
+        "loss": 0.25,
+        "kl": 0.2244,
+        "val_tok": 0.9238,
+        "teacher_agree": 0.9179,
+        "val_sig": 0.9897,
+        "is_best": true,
+        "elapsed_s": 168.2
+      },
+      {
+        "epoch": 5,
+        "loss": 0.2068,
+        "kl": 0.1691,
+        "val_tok": 0.9272,
+        "teacher_agree": 0.9267,
+        "val_sig": 0.9963,
+        "is_best": true,
+        "elapsed_s": 207.7
+      },
+      {
+        "epoch": 6,
+        "loss": 0.1769,
+        "kl": 0.1316,
+        "val_tok": 0.928,
+        "teacher_agree": 0.9306,
+        "val_sig": 0.9919,
+        "is_best": true,
+        "elapsed_s": 247.6
+      },
+      {
+        "epoch": 7,
+        "loss": 0.1555,
+        "kl": 0.1043,
+        "val_tok": 0.933,
+        "teacher_agree": 0.9287,
+        "val_sig": 0.9926,
+        "is_best": true,
+        "elapsed_s": 289.5
+      },
+      {
+        "epoch": 8,
+        "loss": 0.1415,
+        "kl": 0.0869,
+        "val_tok": 0.933,
+        "teacher_agree": 0.9293,
+        "val_sig": 0.9941,
+        "is_best": true,
+        "elapsed_s": 331.1
+      },
+      {
+        "epoch": 9,
+        "loss": 0.1351,
+        "kl": 0.0786,
+        "val_tok": 0.9329,
+        "teacher_agree": 0.9309,
+        "val_sig": 0.9941,
+        "is_best": true,
+        "elapsed_s": 371.9
+      },
+      {
+        "epoch": 10,
+        "loss": 0.1321,
+        "kl": 0.0748,
+        "val_tok": 0.9326,
+        "teacher_agree": 0.9312,
+        "val_sig": 0.9941,
+        "is_best": true,
+        "elapsed_s": 413.0
+      }
+    ],
+    "ckpt_bytes": 39329936,
+    "total_seconds": 662.8
+  },
+  "total_seconds": 16.7
+}

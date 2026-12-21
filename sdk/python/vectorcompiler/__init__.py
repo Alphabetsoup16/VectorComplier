@@ -45,6 +45,14 @@ from .executable_head import (
     inspect_checkpoint_header,
 )
 from .gpu import run_metal_shader_mlx
+from .interface_extractor import (
+    INTERFACE_EXTRACTOR_ARCH,
+    InferredInterface,
+    NeuralInterfaceExtractor,
+    NeuralInterfacePrediction,
+    canonical_sig_id,
+    infer_interface_from_prompt,
+)
 from .latent import LatentSession, encode_f16_b64
 from .latent_gate import (
     RESULT_SYMBOLS,
@@ -108,6 +116,7 @@ from .ternary import (
 __all__ = [
     "AGENT_PRESETS",
     "CAND_FEATURE_DIM",
+    "INTERFACE_EXTRACTOR_ARCH",
     "MODEL_ALIASES",
     "PROMPT_CONDITIONING_NONE",
     "PROMPT_CONDITIONING_SIG_HEADER_V1",
@@ -132,6 +141,7 @@ __all__ = [
     "ExecutionResultSpec",
     "GateVerdict",
     "HierarchicalLatentPlanner",
+    "InferredInterface",
     "InterleavedLatentExecutor",
     "InterleavedRunResult",
     "LatentRepairHead",
@@ -144,6 +154,8 @@ __all__ = [
     "MlxPrefillTap",
     "MlxQwenResidualBackend",
     "ModuleOutline",
+    "NeuralInterfaceExtractor",
+    "NeuralInterfacePrediction",
     "PlannedFuncSpec",
     "PyTorchLayerTapHook",
     "RerankResult",
@@ -165,6 +177,7 @@ __all__ = [
     "attach_executable_head",
     "build_agent_launch_env",
     "build_verdict_assumptions",
+    "canonical_sig_id",
     "classify_request",
     "compute_rloo_advantages",
     "compute_tis_importance_weights",
@@ -184,6 +197,7 @@ __all__ = [
     "find_manifold_binary",
     "format_row_prompt",
     "format_sig_header_v1",
+    "infer_interface_from_prompt",
     "inspect_checkpoint_header",
     "load_native_wasm_head_metadata",
     "load_safetensors_selective",

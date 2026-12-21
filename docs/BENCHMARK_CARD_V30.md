@@ -6,9 +6,12 @@ Generated programmatically by [`benchmarks/v30_benchmark_card/generate_card.py`]
 
 | Metric | Verified Result | Source |
 |---|---|---|
-| **Flagship 14B d20 RLOO (160-tok, Promoted)** | 196G / 218F /296 · Sealed 1,000: 482s/576e (loops 48/96 & 48/96, 0 traps, 242.798 ms) | `flagship_qwen3_14b_v39_depth20_ir160_rloo_results.json` |
-| **Mid 8B d18 SFT (160-tok, Promoted)** | 187G / 219F /296 · Sealed 1,000: 421s/521e (0 traps, 274.797 ms) | `flagship_qwen3_8b_v39_depth18_ir160_sft_results.json` |
-| **Local MLX M1 pilot_120 (14B d20 RLOO)** | 81% ans / 77% strict · 100/100 routed · 20/20 0.0-diff bypass · 476.84 ms p50 | `m1_pilot_120_qwen3_14b_d20_ir160_results.json` |
+| **Flagship 14B d20 RLOO (160-tok, Promoted)** | 196G / 218F /296 · Sealed 1,000: 483s/583e (0 traps, 238.84 ms) | `flagship_qwen3_14b_v40_depth20_ir160_rloo_results.json` |
+| **Compact 4B d18 RLOO (160-tok, Promoted)** | 200G / 218F /296 · Sealed 1,000: 476s/555e (0 traps, 240.77 ms) | `flagship_qwen3_4b_v40_depth18_ir160_rloo_results.json` |
+| **Mid 8B d18 RLOO (160-tok, Promoted)** | 183G / 213F /296 · Sealed 1,000: 457s/546e (0 traps, 252.68 ms) | `flagship_qwen3_8b_v40_depth18_ir160_rloo_results.json` |
+| **Local MLX M1 pilot_120 (H20 single-pass)** | 96% ans / 94% strict · 100/100 routed · 20/20 0.0-diff bypass · 0 traps · 457.33 ms p50 (`237.65 ms` direct) | `m1_pilot_120_qwen3_14b_d20_ir160_results.json` |
+| **H20 160-tok Rust Speculative Drafter** | 40/40 parity · 89.8% accept (273/304) · 34/40 PLB_40 · 1.64× speedup (173.5 → 106.0 ms) | `speculative_h20_ir160_results.json` |
+| **H20 Auxiliary Heads (FP32/Ternary Gate, Extractor, Projector)** | Gates 1,320/1,320 (0.062 / 0.682 ms) · Extractor 1.91 MiB (sig 98.25%, fmt 100%) · Projector 30/30 | `h20_single_pass_aux_heads_v40_results.json` |
 | **M5 Depth Curve (Qwen3-8B, 6/6)** | 18/36L (50%): 171G/193F, 229e, 226.033 ms vs 36/36L: 173G/197F, 234e, 487.44 ms | `m5_layer_depth_ablation_qwen3_8b_results.json` |
 | **1.58-Bit Ternary QAT (Gate & Drafter)** | Gate 673.3 KB (15.31x, 1100/1100 routed) · Drafter 5.82 MB (6.75x, 40/40 parity, 249/309) | `ternary_qat_v38_results.json` |
 | **Full-Vocab Readout (14B v33 / 4B v36)** | 14B (5.04 MB): G1 20/20 (base 3/20) · 4B (2.52 MiB): G1 20/20 (base 0/20) | `interleaved_readout_v33_results.json / interleaved_readout_qwen3_4b_v36_results.json` |
@@ -27,9 +30,11 @@ Generated programmatically by [`benchmarks/v30_benchmark_card/generate_card.py`]
 
 | Checkpoint | Backbone | Valid | Greedy `256` | `FLEx-Bo8` | Sealed C1 | `PLB_40` | `Ord_20` | `Slice_16` | `Comp_20` | `Algo_160` | `Ext_40` / Sealed C2 |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| **Qwen3-14B d20 RLOO (160-tok, promoted)** | `Qwen/Qwen3-14B (20/40L)` | 296/296 | 171/256 | 189/256 | C1 239s/286e | 34/40 (38F) | 20/20 (20F) | 14/16 (16F) | 20/20 (20F) | 83/160 (95F) | 25/40/29/40 · C2 243s/290e |
-| **Qwen3-14B d20 SFT (160-tok)** | `Qwen/Qwen3-14B (20/40L)` | 296/296 | 171/256 | 190/256 | C1 226s/271e | 33/40 (39F) | 20/20 (20F) | 14/16 (15F) | 20/20 (20F) | 84/160 (96F) | 24/40/29/40 · C2 231s/277e |
-| **Qwen3-8B d18 SFT (160-tok, promoted)** | `Qwen/Qwen3-8B (18/36L)` | 296/296 | 161/256 | 190/256 | C1 208s/258e | 35/40 (38F) | 20/20 (20F) | 12/16 (14F) | 13/20 (19F) | 81/160 (99F) | 26/40/29/40 · C2 213s/263e |
+| **Qwen3-14B d20 RLOO (160-tok, promoted)** | `Qwen/Qwen3-14B (20/40L)` | 296/296 | 171/256 | 189/256 | C1 238s/288e | 34/40 (39F) | 20/20 (20F) | 14/16 (16F) | 20/20 (20F) | 83/160 (94F) | 25/40/29/40 · C2 245s/295e |
+| **Qwen3-4B d18 RLOO (160-tok, promoted)** | `Qwen/Qwen3-4B (18/36L)` | 296/296 | 172/256 | 189/256 | C1 236s/277e | 39/40 (39F) | 19/20 (19F) | 11/16 (12F) | 18/20 (20F) | 85/160 (99F) | 28/40/29/40 · C2 240s/278e |
+| **Qwen3-8B d18 RLOO (160-tok, promoted)** | `Qwen/Qwen3-8B (18/36L)` | 296/296 | 159/256 | 186/256 | C1 228s/276e | 35/40 (37F) | 20/20 (20F) | 11/16 (15F) | 14/20 (19F) | 79/160 (95F) | 24/40/27/40 · C2 229s/270e |
+| **Qwen3-14B d20 RLOO (prior v39)** | `Qwen/Qwen3-14B (20/40L)` | 296/296 | 171/256 | 189/256 | C1 239s/286e | 34/40 (38F) | 20/20 (20F) | 14/16 (16F) | 20/20 (20F) | 83/160 (95F) | 25/40/29/40 · C2 243s/290e |
+| **Qwen3-8B d18 SFT (prior v39)** | `Qwen/Qwen3-8B (18/36L)` | 296/296 | 161/256 | 190/256 | C1 208s/258e | 35/40 (38F) | 20/20 (20F) | 12/16 (14F) | 13/20 (19F) | 81/160 (99F) | 26/40/29/40 · C2 213s/263e |
 
 ## Legacy `120`-Token Native Executable Head Matrix (`256` Core + Sealed `ExternalTransfer_40`)
 

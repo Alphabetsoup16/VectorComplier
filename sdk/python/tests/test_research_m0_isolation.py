@@ -79,18 +79,25 @@ class ResearchM0IsolationTest(unittest.TestCase):
     def test_infer_interface_from_prompt_loops_slices_and_constants(self) -> None:
         from benchmarks.research_v1.single_stack_runner import infer_interface_from_prompt
 
-        loop_if = infer_interface_from_prompt("Compute the sum 1 + 2 + ... + 15 iteratively.")
+        loop_if = infer_interface_from_prompt(
+            "Compute the sum 1 + 2 + ... + 15 iteratively.", iter_locals=3
+        )
         self.assertEqual(loop_if.locs, ["i32", "i32", "i32"])
+        self.assertEqual(loop_if.sig_id, 4)
         self.assertEqual([a["value"] for a in loop_if.typed_args], [15])
         self.assertFalse(loop_if.has_memory)
 
-        fib_if = infer_interface_from_prompt("Compute Fibonacci(12) with F(0)=0, F(1)=1.")
+        fib_if = infer_interface_from_prompt(
+            "Compute Fibonacci(12) with F(0)=0, F(1)=1.", iter_locals=3
+        )
         self.assertEqual(fib_if.locs, ["i32", "i32", "i32"])
+        self.assertEqual(fib_if.sig_id, 4)
         self.assertEqual([a["value"] for a in fib_if.typed_args], [12])
 
         # Ordinal arguments stay as args while positional nouns remain literals
-        ord_fib = infer_interface_from_prompt("Compute the 10th Fibonacci number.")
+        ord_fib = infer_interface_from_prompt("Compute the 10th Fibonacci number.", iter_locals=3)
         self.assertEqual(ord_fib.locs, ["i32", "i32", "i32"])
+        self.assertEqual(ord_fib.sig_id, 4)
         self.assertEqual([a["value"] for a in ord_fib.typed_args], [10])
         ord_tri = infer_interface_from_prompt("Compute the 12th triangular number.")
         self.assertEqual([a["value"] for a in ord_tri.typed_args], [12])
@@ -106,23 +113,27 @@ class ResearchM0IsolationTest(unittest.TestCase):
         self.assertEqual([a["value"] for a in collatz_if.typed_args], [27])
         dsum_if = infer_interface_from_prompt("Compute the digit sum of 98765.")
         self.assertEqual([a["value"] for a in dsum_if.typed_args], [98765])
-        powmod_if = infer_interface_from_prompt("Compute 7^13 mod 100.")
+        powmod_if = infer_interface_from_prompt("Compute 7^13 mod 100.", iter_locals=3)
         self.assertEqual(powmod_if.locs, ["i32", "i32", "i32"])
+        self.assertEqual(powmod_if.sig_id, 4)
         self.assertEqual([a["value"] for a in powmod_if.typed_args], [7])
         self.assertIn("mod 100", powmod_if.spec_prompt)
 
         coeff_if = infer_interface_from_prompt("Compute i32 4 * 17 + 9.")
         self.assertEqual([a["value"] for a in coeff_if.typed_args], [17, 9])
+        self.assertEqual(coeff_if.sig_id, 0)
         self.assertIn("4 * a + b", coeff_if.spec_prompt)
 
         bit_if = infer_interface_from_prompt("Compute (4321 & 255) << 8.")
         self.assertEqual([a["value"] for a in bit_if.typed_args], [4321])
+        self.assertEqual(bit_if.sig_id, 0)
         self.assertIn("& 255", bit_if.spec_prompt)
         self.assertIn("<< 8", bit_if.spec_prompt)
 
         slice_if = infer_interface_from_prompt("Find the maximum of [3, 9, -2, 7].")
         self.assertTrue(slice_if.has_memory)
-        self.assertEqual(slice_if.locs, ["i32", "i32"])
+        self.assertEqual(slice_if.sig_id, 3)
+        self.assertEqual(slice_if.locs, ["i32", "i32", "i32", "i32"])
         self.assertEqual(
             slice_if.typed_args,
             [{"type": "i32", "value": 0}, {"type": "i32", "value": 4}],

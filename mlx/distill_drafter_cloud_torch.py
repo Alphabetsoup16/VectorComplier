@@ -32,7 +32,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-TYPED_VOCAB_SIZE = 120
+DEFAULT_TYPED_VOCAB_SIZE = 160
 TYPED_BOS_ID = 1
 MAX_SIGS = 8
 ATTN_TARGETS = ("q_proj", "k_proj", "v_proj", "o_proj")
@@ -242,10 +242,15 @@ def main() -> None:
     )
     n_think = int(t_meta.get("num_think_tokens", 0))
     add_special = str(t_meta.get("add_special_tokens", "false")).lower() == "true"
+    typed_vocab_size = int(t_meta.get("vocab_size", DEFAULT_TYPED_VOCAB_SIZE))
+    if typed_vocab_size not in (120, 127, 160):
+        raise ValueError(f"Unsupported teacher vocab_size={typed_vocab_size}")
+    train_rows = [r for r in train_rows if all(0 <= int(x) < typed_vocab_size for x in r["ids"])]
+    val_rows = [r for r in val_rows if all(0 <= int(x) < typed_vocab_size for x in r["ids"])]
 
     print(
         f"Loading teacher backbone {args.backbone} (split={layer_split}, rank={lora_rank}, "
-        f"think={n_think}, targets={list(lora_targets)})...",
+        f"vocab={typed_vocab_size}, think={n_think}, targets={list(lora_targets)})...",
         flush=True,
     )
     tok = AutoTokenizer.from_pretrained(args.backbone, trust_remote_code=False)
@@ -567,14 +572,14 @@ def main() -> None:
             self.enc_pos_emb = nn.Parameter(torch.randn(max_enc, d_model_dim) * 0.02)
             self.kv_ln = nn.LayerNorm(d_model_dim, eps=1e-5)
             self.sig_head = nn.Linear(d_model_dim, MAX_SIGS)
-            self.tok_emb = nn.Embedding(TYPED_VOCAB_SIZE, d_model_dim)
+            self.tok_emb = nn.Embedding(typed_vocab_size, d_model_dim)
             self.dec_pos_emb = nn.Embedding(max_seq + 1, d_model_dim)
             self.sig_emb = nn.Embedding(MAX_SIGS, d_model_dim)
             self.blocks = nn.ModuleList(
                 [_DirectBlock(d_model_dim, n_hd, d_ff_dim) for _ in range(n_lay)]
             )
             self.ln_f = nn.LayerNorm(d_model_dim, eps=1e-5)
-            self.lm_head = nn.Linear(d_model_dim, TYPED_VOCAB_SIZE)
+            self.lm_head = nn.Linear(d_model_dim, typed_vocab_size)
 
         def forward(
             self,
@@ -638,7 +643,7 @@ def main() -> None:
         w_inp = torch.full((bsz_b, w_len), TYPED_BOS_ID, dtype=torch.long)
         w_tgt = torch.zeros((bsz_b, w_len), dtype=torch.long)
         w_mask = torch.zeros((bsz_b, w_len), dtype=torch.float32)
-        t_arr = torch.zeros((bsz_b, w_len, TYPED_VOCAB_SIZE), dtype=torch.float32)
+        t_arr = torch.zeros((bsz_b, w_len, typed_vocab_size), dtype=torch.float32)
         for bi, idx in enumerate(indices):
             r = rows[idx]
             hc = h_map[str(r["_cond_prompt"])].float()
@@ -678,12 +683,12 @@ def main() -> None:
             "n_layers": "8",
             "n_heads": "6",
             "d_ff": "1280",
-            "vocab_size": str(TYPED_VOCAB_SIZE),
+            "vocab_size": str(typed_vocab_size),
             "max_seq_len": str(args.max_seq_len),
             "max_enc_len": str(args.max_prompt_len),
             "max_sigs": str(MAX_SIGS),
             "source_model": source_model_label,
-            "source_layer": f"layer_{layer_split}_macro120_{cond_mode}",
+            "source_layer": f"layer_{layer_split}_macro{typed_vocab_size}_{cond_mode}",
             "distill_kl_weight": str(args.kl_weight),
             "distill_ce_weight": str(args.ce_weight),
             "distill_temperature": str(args.temperature),
@@ -756,7 +761,7 @@ def main() -> None:
                 sl_f = sl.float()
                 tl_f = tl.float()
                 ce = F.cross_entropy(
-                    sl_f.reshape(-1, TYPED_VOCAB_SIZE),
+                    sl_f.reshape(-1, typed_vocab_size),
                     wt.reshape(-1),
                     reduction="none",
                     label_smoothing=0.01,

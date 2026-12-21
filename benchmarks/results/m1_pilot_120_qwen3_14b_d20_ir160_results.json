@@ -1,11 +1,199 @@
 {
   "protocol_version": "research_v1",
-  "milestone": "M1_single_stack_autonomous_pilot_120_d20_ir160",
-  "backbone": "Qwen3-14B-4bit (MLX Apple Silicon)",
+  "milestone": "m1_pilot_120_h20_single_pass_v40",
+  "model_dir": "/tmp/vc-cache/qwen3-14b-4bit",
+  "head_ckpt": "qwen3_14b_v40_depth20_ir160_rloo.safetensors",
+  "gate_ckpt": "qwen3_14b_v40_h20_single_pass_gate.safetensors",
+  "interface_extractor_ckpt": "qwen3_14b_v40_h20_interface_extractor.safetensors",
+  "proj_ckpt": "qwen3_14b_v40_h20_vocab_result_projector.safetensors",
   "layer_split": 20,
   "vocab_size": 160,
+  "mode": "autonomous_full",
+  "summary": {
+    "answer_accuracy_no_rescue_ci": {
+      "macro_ci95_high": 1.0,
+      "macro_ci95_low": 0.88,
+      "macro_mean": 0.96,
+      "micro_ci95_high": 1.0,
+      "micro_ci95_low": 0.88,
+      "micro_mean": 0.96,
+      "n_families": 5.0,
+      "n_items": 100.0
+    },
+    "compute_requests": 100,
+    "non_compute_bypass_ok": 20,
+    "non_compute_requests": 20,
+    "predictions_sha256": "1ba335f88950d44069759e9688ee68aec3d290238faa1e132ae8a57d8c3aa30a",
+    "protocol_version": "research_v1",
+    "reconciled_requests": 120,
+    "run_id": "m1_pilot120_v40_auto_autonomous_full",
+    "seed": 11,
+    "strict_autonomous_ci": {
+      "macro_ci95_high": 1.0,
+      "macro_ci95_low": 0.86,
+      "macro_mean": 0.94,
+      "micro_ci95_high": 1.0,
+      "micro_ci95_low": 0.86,
+      "micro_mean": 0.94,
+      "n_families": 5.0,
+      "n_items": 100.0
+    },
+    "targets_sha256": "118d7388600ecdbe9fe758d696561b10fc8e3db5e1ad727d7da3234f91531b2c",
+    "terminal_outcomes": {
+      "bypass_ok": 20,
+      "solved": 94,
+      "wrong_answer": 6
+    },
+    "total_requests": 120,
+    "upstream_rescues": 0
+  },
+  "runtime_stats": {
+    "routed_compute": 100,
+    "bypass_non_compute": 20,
+    "bypass_zero_diff": 20,
+    "traps": 0,
+    "upstream_rescues": 0,
+    "latency_ms": {
+      "prefill": {
+        "p50": 22.31,
+        "p95": 24.9,
+        "mean": 21.77
+      },
+      "gate": {
+        "p50": 0.24,
+        "p95": 0.32,
+        "mean": 0.25
+      },
+      "extract": {
+        "p50": 23.76,
+        "p95": 48.26,
+        "mean": 27.02
+      },
+      "decode": {
+        "p50": 186.73,
+        "p95": 767.28,
+        "mean": 257.27
+      },
+      "compile": {
+        "p50": 0.0,
+        "p95": 0.0,
+        "mean": 0.0
+      },
+      "execute": {
+        "p50": 0.72,
+        "p95": 1.32,
+        "mean": 1.08
+      },
+      "readout": {
+        "p50": 194.29,
+        "p95": 445.07,
+        "mean": 211.04
+      },
+      "total": {
+        "p50": 457.33,
+        "p95": 990.7,
+        "mean": 518.67
+      }
+    }
+  },
+  "direct_serialize": {
+    "summary": {
+      "answer_accuracy_no_rescue_ci": {
+        "macro_ci95_high": 1.0,
+        "macro_ci95_low": 0.88,
+        "macro_mean": 0.96,
+        "micro_ci95_high": 1.0,
+        "micro_ci95_low": 0.88,
+        "micro_mean": 0.96,
+        "n_families": 5.0,
+        "n_items": 100.0
+      },
+      "compute_requests": 100,
+      "non_compute_bypass_ok": 20,
+      "non_compute_requests": 20,
+      "predictions_sha256": "2a634b6c6598714eecd70c25281f643d53caf8de93327b58cd404aa22036718a",
+      "protocol_version": "research_v1",
+      "reconciled_requests": 120,
+      "run_id": "m1_pilot120_v40_ds_direct_serialize",
+      "seed": 11,
+      "strict_autonomous_ci": {
+        "macro_ci95_high": 1.0,
+        "macro_ci95_low": 0.86,
+        "macro_mean": 0.94,
+        "micro_ci95_high": 1.0,
+        "micro_ci95_low": 0.86,
+        "micro_mean": 0.94,
+        "n_families": 5.0,
+        "n_items": 100.0
+      },
+      "targets_sha256": "118d7388600ecdbe9fe758d696561b10fc8e3db5e1ad727d7da3234f91531b2c",
+      "terminal_outcomes": {
+        "bypass_ok": 20,
+        "solved": 94,
+        "wrong_answer": 6
+      },
+      "total_requests": 120,
+      "upstream_rescues": 0
+    },
+    "runtime_stats": {
+      "routed_compute": 100,
+      "bypass_non_compute": 20,
+      "bypass_zero_diff": 20,
+      "traps": 0,
+      "upstream_rescues": 0,
+      "latency_ms": {
+        "prefill": {
+          "p50": 22.77,
+          "p95": 24.95,
+          "mean": 22.0
+        },
+        "gate": {
+          "p50": 0.24,
+          "p95": 0.29,
+          "mean": 0.25
+        },
+        "extract": {
+          "p50": 24.13,
+          "p95": 50.74,
+          "mean": 27.61
+        },
+        "decode": {
+          "p50": 190.26,
+          "p95": 757.58,
+          "mean": 258.19
+        },
+        "compile": {
+          "p50": 0.0,
+          "p95": 0.0,
+          "mean": 0.0
+        },
+        "execute": {
+          "p50": 0.71,
+          "p95": 0.94,
+          "mean": 0.75
+        },
+        "readout": {
+          "p50": 0.0,
+          "p95": 0.0,
+          "mean": 0.0
+        },
+        "total": {
+          "p50": 237.65,
+          "p95": 818.3,
+          "mean": 309.03
+        }
+      }
+    }
+  },
+  "legacy_baseline_pilot_120": {
+    "head_ckpt": "qwen3_14b_v39_depth20_ir160_rloo.safetensors",
+    "answer_accuracy_no_rescue": 0.81,
+    "strict_autonomous": 0.77,
+    "p50_latency_ms": 476.84
+  },
+  "backbone": "Qwen3-14B-4bit (MLX Apple Silicon)",
   "head_checkpoint": "qwen3_14b_exec_ir160.safetensors",
-  "source_checkpoint": "qwen3_14b_v39_depth20_ir160_rloo.safetensors",
+  "source_checkpoint": "qwen3_14b_v40_depth20_ir160_rloo.safetensors",
   "seed": 11,
   "total_requests": 120,
   "compute_requests": 100,
@@ -13,52 +201,15 @@
   "bypass_exact_zero_logit_diff": "20/20",
   "bypass_first_token_max_logit_diff": 0.0,
   "latency_ms_compute": {
-    "p50": 476.84,
-    "p95": 914.63
+    "p50": 457.33,
+    "p95": 990.7,
+    "mean": 518.67
   },
   "checkpoints": {
-    "gate_sha256": "4daa15ff5659fb8ad5ad3f01ef8e9030cbec7b4095a26e10bb9f3917411d93d8",
-    "head_sha256": "47013af97c79d5de84620d7f1d72f65f268cb684a0b1b09d905f8ff414c92c6e",
-    "proj_sha256": "6df8be624ff21605bab47de1940121304b51e46ebea6991c7508e8854296b29f"
+    "gate_sha256": "3ff8d797339dba41230cecfc4ee275ded7de4933ff2c71f43a0e18123b4cf6d3",
+    "interface_extractor_sha256": "f64cab4463b546d45988949cfb125339377c7158ecd793ceba834af74e412187",
+    "head_sha256": "225f9943915cd1a4acc20a7f13f8b877eb75edda7b18e702d8ccf1e3f964358f",
+    "proj_sha256": "926db6814c6787b02a1c71ad59f5f0d7fa123a08687314297e8aa747b55ee891"
   },
-  "summary": {
-    "answer_accuracy_no_rescue_ci": {
-      "macro_ci95_high": 0.95,
-      "macro_ci95_low": 0.59,
-      "macro_mean": 0.81,
-      "micro_ci95_high": 0.95,
-      "micro_ci95_low": 0.59,
-      "micro_mean": 0.81,
-      "n_families": 5.0,
-      "n_items": 100.0
-    },
-    "compute_requests": 100,
-    "non_compute_bypass_ok": 20,
-    "non_compute_requests": 20,
-    "predictions_sha256": "10a0ff82692638260e8d72d37ac3cbb5db2b1dda98613cc31f22709bd35b5233",
-    "protocol_version": "research_v1",
-    "reconciled_requests": 120,
-    "run_id": "m1_pilot_120_d20_ir160_rloo_autonomous_full",
-    "seed": 11,
-    "strict_autonomous_ci": {
-      "macro_ci95_high": 0.91,
-      "macro_ci95_low": 0.58,
-      "macro_mean": 0.77,
-      "micro_ci95_high": 0.91,
-      "micro_ci95_low": 0.58,
-      "micro_mean": 0.77,
-      "n_families": 5.0,
-      "n_items": 100.0
-    },
-    "targets_sha256": "118d7388600ecdbe9fe758d696561b10fc8e3db5e1ad727d7da3234f91531b2c",
-    "terminal_outcomes": {
-      "bypass_ok": 20,
-      "solved": 77,
-      "trap": 1,
-      "wrong_answer": 22
-    },
-    "total_requests": 120,
-    "upstream_rescues": 0
-  },
-  "checkpoint_sha256": "272d9b812edb1c4ec5c802bae4a7100405e947f4eb1ca46640153057fde4266c"
+  "checkpoint_sha256": "225f9943915cd1a4acc20a7f13f8b877eb75edda7b18e702d8ccf1e3f964358f"
 }

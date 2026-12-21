@@ -4,11 +4,11 @@ A standardized, lightweight (**`0.30%–0.55%`** of backbone parameters: `30.7 M
 
 Schema: [`schemas/executable_head_spec_v1.schema.json`](../schemas/executable_head_spec_v1.schema.json)
 Reference manifests & checkpoints:
-- `Qwen/Qwen3-4B` (`layer_split=28/36`, `d=2560`, `15.34M` params / `30.7 MB` head, `5.28 MB` `v37` gate, `2.52 MiB` full-vocab projector)
-- `Qwen/Qwen3-8B` (`layer_split=18/36`, `50%` depth, `d=4096`, `45.02M` params / `85.90 MiB` `160`-tok head `qwen3_8b_exec_ir160.safetensors`)
+- `Qwen/Qwen3-4B` (`layer_split=18/36`, `50%` depth, `d=2560`, `160`-tok `qwen3_4b_exec_ir160.safetensors`, `qwen3_4b_h18_single_pass_gate.safetensors`, `2.52 MiB` full-vocab projector)
+- `Qwen/Qwen3-8B` (`layer_split=18/36`, `50%` depth, `d=4096`, `160`-tok `qwen3_8b_exec_ir160.safetensors`)
 - `google/gemma-4-12B-it` *(experimental)* (`layer_split=40/48`, `d=3840`, `22.86M` params / `45.7 MB` head — bit-exact `gemma4_unified` forward support verified; deeper adapter research ongoing for global `k_eq_v` MQA-1 layers)
 - [`models/executable_head_llama31_8b_v30.json`](../models/executable_head_llama31_8b_v30.json) (`NousResearch/Meta-Llama-3.1-8B-Instruct`, `layer_split=24/32`, `d=4096`)
-- [`models/executable_head_qwen3_14b_v30.json`](../models/executable_head_qwen3_14b_v30.json) (`Qwen/Qwen3-14B`, `layer_split=20/40`, `50%` depth, `d=5120`, `140.91 MB` total bundle)
+- [`models/executable_head_qwen3_14b_v30.json`](../models/executable_head_qwen3_14b_v30.json) (`Qwen/Qwen3-14B`, `layer_split=20/40`, `50%` depth, `d=5120`, `140.91 MiB` core bundle / `142.82 MiB` w/ `H_20` interface extractor / `180.33 MiB` w/ `H_20` drafter)
 
 ---
 
@@ -27,10 +27,11 @@ flowchart LR
 
 | Component | Arch ID | Required | Role | `Qwen3-14B` Size |
 |---|---|---|---|---:|
-| **1. Decision Gate** | `vc_single_pass_gate_v1` | Yes | Attention-pool + MLP binary (`noul`) execute gate + 3-class mode classifier (`chat_prose`, `tool_or_repo`, `latent_compute`) on `H_split` | `2.64M` params (`10.06 MB` F32) |
+| **1. Decision Gate** | `vc_single_pass_gate_v1` | Yes | Attention-pool + MLP binary execute gate + 3-class mode classifier (`chat_prose`, `tool_or_repo`, `latent_compute`) on `H_20` (`qwen3_14b_h20_single_pass_gate.safetensors`: `1,320/1,320`, `0.062 ms`; optional 1.58-bit `qwen3_14b_h20_ternary_gate.safetensors`: `673.3 KiB`, `1,320/1,320`, `0.682 ms`) | `2.64M` params (`10.06 MiB` F32) / `0.66 MiB` ternary |
+| **1b. Interface Extractor** | `vc_interface_extractor_v1` | Optional | Neural prompt-to-signature/locals/memory extractor on `H_20` (`qwen3_14b_h20_interface_extractor.safetensors`: `mem=99.75%`, `locs=95.0%`, `rtype=99.25%`, `sig=98.25%`, `fmt=100.0%`) paired with canonical `reuse_identical` parser (`0/100` param mismatches on `pilot_120`) | `1.00M` params (`1.91 MiB` F16) |
 | **2. Native Wasm Head** | `qwen25_native_wasm_head_v1` | Yes | Upper-layer rank-32 all-7-proj LoRA + `wasm_emb` / `sig_emb` / `think_emb` / `wasm_head` over canonical `160`-tok `Macro-IR v4` WebAssembly MVP (`qwen3_14b_exec_ir160.safetensors`, `layer_split=20/40`; backward-compatible with `120`/`127`-tok) | `65.95M` params (`125.81 MiB` F16/F32) |
-| **3. Speculative Drafter** | `direct_latent_decoder_v1` | Optional *(legacy `120`-tok)* | Cross-attention Rust drafter (`8L, d=384`) for legacy `120`-tok `split=32` checkpoints only (`40/40` parity, `56.6%` accept, `50.5 ms` PLB; retired from active public bundle) | `19.52M` params (`39.3 MB` F16/F32) |
-| **4. Result Projector** | `vc_vocab_result_projector_v1` / `vc_aligned_result_projector_v2` | Optional | **Full-vocab prototype adapter (`2.52 MiB` on `Qwen3-4B` / `5.04 MB` on `Qwen3-14B` F32)** — `20/20` multi-type (`int`/`bool`/`hex`/`array`/`JSON`), `4/4` prose, `4/4` dual-step, `9–10/10` counterfactual, `6/6` `0.0`-diff bypass — or factored `16`-symbol scalar projector (`15.42 MB` F32) | `2.52–5.04 MB` (vocab) / `15.42 MB` (scalar) |
+| **3. Speculative Drafter** | `direct_latent_decoder_v1` | Optional | Cross-attention Rust `H_20` `160`-token drafter (`8L, d=384`, `qwen3_14b_h20_ir160_drafter.safetensors`): **`40/40` exact greedy parity**, **`89.8%` (`273/304`) acceptance**, **`1.64×` speedup** (`173.5 → 106.0 ms` on `PLB_40`) | `19.55M` params (`37.51 MiB` F16/F32) |
+| **4. Result Projector** | `vc_vocab_result_projector_v1` | Optional | Dedicated `H_20` full-vocab prototype adapter (`qwen3_14b_h20_vocab_result_projector.safetensors`: `30/30` exact readout at `layer_end=20`, `mean_ce=0.0005`; `96%` ans / `94%` strict on `M1` `pilot_120`) — or `2.52 MiB` on `Qwen3-4B` | `1.32M` params (`5.04 MiB` F32) |
 
 ---
 
@@ -47,15 +48,15 @@ All engines connect over the same length-prefixed binary wire protocol **`latent
 
   bundle = attach_executable_head(
       "models/executable_head_qwen3_14b_v30.json",
-      gate_weights="/path/to/qwen3_14b_v37_single_pass_gate.safetensors",
-      projector_weights="/path/to/qwen3_14b_v33_vocab_result_projector.safetensors",
+      gate_weights="/path/to/qwen3_14b_h20_single_pass_gate.safetensors",
+      projector_weights="/path/to/qwen3_14b_h20_vocab_result_projector.safetensors",
   )
   print(bundle.readiness_report())
   ```
 - **CLI Inspection:**
   ```bash
   vectorcompiler inspect-head models/executable_head_qwen3_14b_v30.json
-  vectorcompiler inspect-head /path/to/qwen3_14b_v37_single_pass_gate.safetensors --json
+  vectorcompiler inspect-head /path/to/qwen3_14b_h20_single_pass_gate.safetensors --json
   vectorcompiler benchmark-card
   ```
 
