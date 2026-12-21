@@ -400,6 +400,7 @@ def main() -> None:
     parser.add_argument("--layer-split", type=int, default=20)
     parser.add_argument("--cal-limit", type=int, default=240)
     parser.add_argument("--repair-samples", type=int, default=3)
+    parser.add_argument("--margin-scale", type=float, default=6.0)
     parser.add_argument(
         "--out",
         type=Path,
@@ -613,7 +614,7 @@ def main() -> None:
                 )
 
             # 3. Calibrate SplitConformalGuard in BOTH modes on n >= 200 dev samples
-            g_cov = SplitConformalGuard().calibrate(
+            g_cov = SplitConformalGuard(margin_scale=args.margin_scale).calibrate(
                 cal_samples,
                 alpha=0.10,
                 escalate_alpha=0.05,
@@ -621,7 +622,7 @@ def main() -> None:
                 calibration_source=f"{args.val_jsonl.name}_dev_split",
                 seed=41003,
             )
-            g_risk = SplitConformalGuard().calibrate(
+            g_risk = SplitConformalGuard(margin_scale=args.margin_scale).calibrate(
                 cal_samples,
                 alpha=0.05,
                 escalate_alpha=0.15,
@@ -1002,6 +1003,7 @@ def main() -> None:
             "mean_margin_p50": round(float(np.median(cal_mean_margins)), 3),
             "zobs_failures_harvested": len(zobs_pairs),
             "repair_head_saved": bool(repair_head is not None),
+            "margin_scale": args.margin_scale,
             "coverage_guard_thresholds": [
                 round(g_cov.threshold_execute, 6),
                 round(g_cov.threshold_escalate, 6),

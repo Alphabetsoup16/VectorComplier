@@ -1,0 +1,55 @@
+{
+  "protocol_version": "research_v1",
+  "milestone": "flagship_v39_ir160_rloo",
+  "backbone": "Qwen/Qwen3-14B",
+  "layer_split": 20,
+  "vocab_size": 160,
+  "init_ckpt": "qwen3_14b_v43_depth20_ir160_sft.safetensors",
+  "checkpoint_repo": "swolf616/vectorcompiler-v13",
+  "checkpoint_path": "qwen3_14b_v43_depth20_ir160_sft.safetensors",
+  "best_step": 0,
+  "skipped_full_eval_reason": "best_step_0_matches_init_ckpt",
+  "rl_val_total": 260,
+  "rl_val_baseline": 143,
+  "rl_val_best": 143,
+  "rl_val_best_acc": 0.55,
+  "frontier_filter": {
+    "enabled": true,
+    "mode": "online_goldilocks_retirement",
+    "total_pool": 3820,
+    "retired_total": 592,
+    "retired_saturated": 572,
+    "retired_zero_no_gold": 20
+  },
+  "history": [
+    {
+      "step": 0,
+      "rl_val_hits": 143,
+      "rl_val_acc": 0.55,
+      "is_best": true
+    },
+    {
+      "step": 30,
+      "rl_val_hits": 143,
+      "rl_val_acc": 0.55,
+      "is_best": false
+    },
+    {
+      "step": 60,
+      "rl_val_hits": 141,
+      "rl_val_acc": 0.5423,
+      "is_best": false
+    },
+    {
+      "step": 90,
+      "rl_val_hits": 139,
+      "rl_val_acc": 0.5346,
+      "is_best": false
+    }
+  ],
+  "cache_seconds": 44.89,
+  "rl_seconds": 2306.69,
+  "eval_seconds": 0.0,
+  "wall_seconds": 2380.91,
+  "peak_vram_gb": 31.33
+}

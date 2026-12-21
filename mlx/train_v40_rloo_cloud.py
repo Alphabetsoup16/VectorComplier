@@ -1902,6 +1902,7 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=11)
     parser.add_argument("--flex-k", type=int, default=8)
     parser.add_argument("--dataset-dir", default="v40")
+    parser.add_argument("--realworld-suite", type=Path, default=None)
     parser.add_argument("--rl-pool-limit", type=int, default=3000)
     parser.add_argument("--val-sample-size", type=int, default=260)
     parser.add_argument("--interface-extractor-ckpt", default="")
@@ -1988,9 +1989,20 @@ def main() -> None:
     rng.shuffle(p_v38_rl)
     rng.shuffle(p_artrl)
     rng.shuffle(p_tmpl)
+    p_new_first = [r for r in p_v38_rl if str(r.get("source") or "").startswith(("v42_", "v43_"))]
+    p_v40_rest = [
+        r for r in p_v38_rl if not str(r.get("source") or "").startswith(("v42_", "v43_"))
+    ]
+    new_cap = min(len(p_new_first), int(args.rl_pool_limit * 0.30))
+    v40_cap = max(0, args.rl_pool_limit - new_cap)
     seen_p: set[str] = set()
     rl_pool: list[dict[str, Any]] = []
-    for src_rows, cap in ((p_v38_rl, args.rl_pool_limit), (p_artrl, 200), (p_tmpl, 120)):
+    for src_rows, cap in (
+        (p_new_first, new_cap),
+        (p_v40_rest, v40_cap),
+        (p_artrl, 200),
+        (p_tmpl, 120),
+    ):
         taken = 0
         for r in src_rows:
             k = hashlib.sha256(str(r["prompt"]).strip().encode("utf-8")).hexdigest()
@@ -2009,14 +2021,32 @@ def main() -> None:
         args.data_dir / args.dataset_dir / f"{args.dataset_dir}_sft_val.jsonl", require_cases=True
     )
     v_long = [r for r in v38_val_all if len(r.get("ids") or []) > 48]
-    v_rest = [r for r in v38_val_all if len(r.get("ids") or []) <= 48]
+    v_rest_new = [
+        r
+        for r in v38_val_all
+        if len(r.get("ids") or []) <= 48 and str(r.get("source") or "").startswith(("v42_", "v43_"))
+    ]
+    v_rest_base = [
+        r
+        for r in v38_val_all
+        if len(r.get("ids") or []) <= 48
+        and not str(r.get("source") or "").startswith(("v42_", "v43_"))
+    ]
     rng.shuffle(v_long)
-    rng.shuffle(v_rest)
+    rng.shuffle(v_rest_new)
+    rng.shuffle(v_rest_base)
     v_take = max(0, args.val_sample_size - 100)
+    long_take = min(len(v_long), 40)
+    rem = max(0, v_take - long_take)
+    new_take = min(len(v_rest_new), rem // 2)
+    base_take = min(len(v_rest_base), rem - new_take)
+    if new_take + base_take < rem:
+        if len(v_rest_new) > new_take:
+            new_take = min(len(v_rest_new), rem - base_take)
+        else:
+            base_take = min(len(v_rest_base), rem - new_take)
     rl_val = (
-        pre_artrl_val[:100]
-        + v_long[: min(len(v_long), 40)]
-        + v_rest[: max(0, v_take - min(len(v_long), 40))]
+        pre_artrl_val[:100] + v_long[:long_take] + v_rest_new[:new_take] + v_rest_base[:base_take]
     )
 
     sft_all = [
@@ -2621,6 +2651,73 @@ def main() -> None:
             )
             iface_tens_opt, _ = _load_iface_extractor_np(_ip)
             print(f"Loaded neural interface extractor {args.interface_extractor_ckpt}", flush=True)
+        rw_res: dict[str, Any] | None = None
+        if args.realworld_suite is not None and args.realworld_suite.is_file():
+            rw_suite = json.loads(args.realworld_suite.read_text(encoding="utf-8"))
+            rw_tasks = list(rw_suite["tasks"])
+            h_rw = _cache_hidden_states(
+                model,
+                tokenizer,
+                [_format_sig_header_v1(t) for t in rw_tasks],
+                args.layer_split,
+                device,
+            )
+            rw_solved = 0
+            rw_valid = 0
+            rw_by_cat: dict[str, dict[str, int]] = defaultdict(
+                lambda: {"solved": 0, "valid": 0, "total": 0}
+            )
+            for ri, t in enumerate(rw_tasks):
+                pt = list(t["param_types"])
+                rt = str(t["result_type"])
+                sid = int(
+                    t["sig_id"]
+                    if t.get("sig_id") is not None
+                    else _sig_id_for(pt, rt, list(t.get("locals") or []), bool(t.get("has_memory")))
+                )
+                init_kvs, logits0, t_tot = head._prefill_kv(h_rw[ri].unsqueeze(0), sid)
+                _, mod, _, _ = head._decode_from_kv(init_kvs, logits0, t_tot, t, pool)
+                typed_cases: list[dict[str, Any]] = []
+                for c in t["hidden_cases"]:
+                    tc: dict[str, Any] = {
+                        "args": [
+                            a
+                            if isinstance(a, dict)
+                            else {"type": pt[i] if i < len(pt) else "i32", "value": int(a)}
+                            for i, a in enumerate(c["args"])
+                        ],
+                        "expect": c["expect"]
+                        if isinstance(c["expect"], dict)
+                        else {"type": rt, "value": int(c["expect"])},
+                    }
+                    if c.get("memory_hex") is not None:
+                        tc["memory_hex"] = c["memory_hex"]
+                    if c.get("expect_memory_hex") is not None:
+                        tc["expect_memory_hex"] = c["expect_memory_hex"]
+                    typed_cases.append(tc)
+                ok = bool(
+                    mod is not None and pool.eval_cases_detailed(mod, typed_cases)["all_passed"]
+                )
+                rw_valid += int(mod is not None)
+                rw_solved += int(ok)
+                cm = rw_by_cat[str(t.get("category") or "other")]
+                cm["total"] += 1
+                cm["valid"] += int(mod is not None)
+                cm["solved"] += int(ok)
+            del h_rw
+            rw_res = {
+                "tasks": len(rw_tasks),
+                "valid": rw_valid,
+                "solved": rw_solved,
+                "solve_rate": round(rw_solved / max(1, len(rw_tasks)), 4),
+                "by_category": dict(sorted(rw_by_cat.items())),
+            }
+            cat_summary = {k: f"{v['solved']}/{v['total']}" for k, v in sorted(rw_by_cat.items())}
+            print(
+                f"  [realworld_40] {rw_solved}/{len(rw_tasks)} valid={rw_valid} "
+                f"({100.0 * rw_solved / max(1, len(rw_tasks)):.1f}%) cats={cat_summary}",
+                flush=True,
+            )
         m2_c1 = _eval_m2_cohort(
             "m2_c1",
             args.data_dir / "research_v1" / "sealed_600_cohort_1",
@@ -2705,6 +2802,8 @@ def main() -> None:
             "m2_sealed_600_cohort_1_prompt_only": m2_c1,
             "m2_sealed_600_cohort_2_prompt_only": m2_c2,
         }
+        if rw_res is not None:
+            result["real_world_bench_v1"] = rw_res
         out_path = Path("/tmp") / Path(args.hf_results_path).name
         out_path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
         print(

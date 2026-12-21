@@ -330,6 +330,28 @@ class SplitConformalGuardTest(unittest.TestCase):
         probe = ConformalFeatures(gate_prob=0.72, gate_margin=1.2, first_token_margin=1.2)
         self.assertEqual(reloaded.predict(probe), g_noisy.predict(probe))
 
+    def test_margin_scale_prevents_logit_saturation_and_roundtrips(self) -> None:
+        g_unit = SplitConformalGuard(margin_scale=1.0)
+        g_scaled = SplitConformalGuard(margin_scale=6.0)
+        low_m = ConformalFeatures(gate_prob=0.98, first_token_margin=4.0, mean_token_margin=4.0)
+        high_m = ConformalFeatures(gate_prob=0.98, first_token_margin=14.0, mean_token_margin=14.0)
+        gap_unit = g_unit.nonconformity_score(low_m) - g_unit.nonconformity_score(high_m)
+        gap_scaled = g_scaled.nonconformity_score(low_m) - g_scaled.nonconformity_score(high_m)
+        self.assertGreater(gap_scaled, gap_unit * 5.0)
+
+        with tempfile.TemporaryDirectory() as tmpd:
+            p = Path(tmpd) / "scaled_guard.json"
+            g_scaled.save(p)
+            reloaded = SplitConformalGuard.load(p)
+        self.assertAlmostEqual(reloaded.margin_scale, 6.0, places=6)
+        self.assertAlmostEqual(
+            reloaded.nonconformity_score(low_m), g_scaled.nonconformity_score(low_m), places=9
+        )
+        with self.assertRaises(ValueError):
+            SplitConformalGuard(margin_scale=0.0)
+        with self.assertRaises(ValueError):
+            SplitConformalGuard(margin_scale=-2.0)
+
 
 if __name__ == "__main__":
     unittest.main()

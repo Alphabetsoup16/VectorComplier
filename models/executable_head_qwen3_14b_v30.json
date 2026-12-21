@@ -72,7 +72,11 @@
   },
   "verified_benchmarks": {
     "flagship_14b_d20_ir160_rloo": "benchmarks/results/flagship_qwen3_14b_v40_depth20_ir160_rloo_results.json",
-    "flagship_4b_d18_ir160_rloo": "benchmarks/results/flagship_qwen3_4b_v40_depth18_ir160_rloo_results.json",
+    "flagship_4b_d18_ir160_rloo": "benchmarks/results/flagship_qwen3_4b_v43_depth18_ir160_rloo_results.json",
+    "flagship_14b_d20_ir160_sft_candidate": "benchmarks/results/flagship_qwen3_14b_v43_depth20_ir160_soup_eval_results.json",
+    "calibrated_closed_loop": "benchmarks/results/calibrated_closed_loop_v41_results.json",
+    "dflash_h20_ir160": "benchmarks/results/dflash_h20_ir160_results.json",
+    "real_world_bench_v1": "benchmarks/results/real_world_bench_v1_results.json",
     "flagship_8b_d18_ir160_rloo": "benchmarks/results/flagship_qwen3_8b_v40_depth18_ir160_rloo_results.json",
     "h20_aux_heads": "benchmarks/results/h20_single_pass_aux_heads_v40_results.json",
     "speculative_h20_ir160": "benchmarks/results/speculative_h20_ir160_results.json",

@@ -87,7 +87,7 @@ A program that always returns `50` gets the ticket order right once. Change the 
 
 ![Of 1,000 tasks, 483 passed all available checks, 100 matched the first answer but failed on new inputs, and 417 missed the first answer.](docs/assets/unseen-tasks.svg)
 
-**583 programs matched the first answer.** Of those, **483** also passed every available hidden check. The [evaluator](mlx/train_v40_rloo_cloud.py) recorded **zero WebAssembly traps** on the 1,000 initial runs. Using the same 50%-depth recipe, [Qwen3-4B](benchmarks/results/flagship_qwen3_4b_v40_depth18_ir160_rloo_results.json) matched **555** (**476** strict) and [Qwen3-8B](benchmarks/results/flagship_qwen3_8b_v40_depth18_ir160_rloo_results.json) matched **546** (**457** strict), each with zero traps. A program can run successfully and still give the wrong answer.
+**583 programs matched the first answer.** Of those, **483** also passed every available hidden check. The [evaluator](mlx/train_v40_rloo_cloud.py) recorded **zero WebAssembly traps** on the 1,000 initial runs. Using the same 50%-depth recipe, [Qwen3-4B](benchmarks/results/flagship_qwen3_4b_v43_depth18_ir160_rloo_results.json) matched **550** (**477** strict, **`200/225`** on ExecutableBench-296) and [Qwen3-8B](benchmarks/results/flagship_qwen3_8b_v40_depth18_ir160_rloo_results.json) matched **546** (**457** strict), each with zero traps. A program can run successfully and still give the wrong answer.
 
 ### How well did it work on Apple Silicon?
 
@@ -95,11 +95,11 @@ In a [separate Apple Silicon pilot](benchmarks/results/m1_pilot_120_qwen3_14b_d2
 
 | Acceleration / Runtime Layer | Verified Measurement | Source |
 | --- | --- | --- |
-| **DFlash 4-layer parallel block drafter** (`B=8`, `10.9M` params) | **`40/40` exact parity** · `77.36 ms` vs `176.13 ms` greedy (**`2.277×`**) & `104.70 ms` AR spec (`1.682×`), `1.98` mean rounds | [`dflash_h20_ir160_results.json`](benchmarks/results/dflash_h20_ir160_results.json) |
+| **DFlash 4-layer parallel block drafter** (`B=8`, `10.9M` params) | **`40/40` exact parity** · `80.57 ms` vs `184.18 ms` greedy (**`2.286×`**) & `110.90 ms` AR spec (`1.661×`), `1.98` mean rounds | [`dflash_h20_ir160_results.json`](benchmarks/results/dflash_h20_ir160_results.json) |
 | **In-process PyO3 bridge (`vc-py`)** | `mask_step` **`42.55×`** (`0.0022 ms`) · `compile_wasm` **`928.37×`** (`0.0038 ms`) · Wasm exec `2.54–2.89×` | [`vc_py_native_accel_results.json`](benchmarks/results/vc_py_native_accel_results.json) |
 | **Parameterized `WasmRatchetCache`** | **`40/40` warm hits** · `0` neural decodes · `100%` Wasmtime re-exec · **`0.358 ms` p50** (`0.537 ms` p95) | [`wave5_phase3_runtime_mlx_results.json`](benchmarks/results/wave5_phase3_runtime_mlx_results.json) |
-| **Calibrated 4-tier engine** (`pilot_120`, leak-free observable margins) | `90` correct / `5` wrong / `5` abstained (**`94.74%` cond. acc.**) · **`4` live `z_obs` rescues** · `20/20` warm cache hits | [`calibrated_closed_loop_v41_results.json`](benchmarks/results/calibrated_closed_loop_v41_results.json) |
-| **`RealWorldBench_v1`** (`40` production-domain tasks, [`examples/real_world_workflows.py`](examples/real_world_workflows.py)) | Raw `14B`: **`8/40`** (`20.0%`, `40/40` valid) · Calibrated `14B`: **`9` correct** (`+2` `z_obs` rescues), `26` abstained (**`64.29%` cond. acc.**) · Raw `4B`: **`6/40`** (`15.0%`) | [`real_world_bench_v1_results.json`](benchmarks/results/real_world_bench_v1_results.json) |
+| **Calibrated 4-tier engine** (`pilot_120`, leak-free observable margins) | `86` correct / `5` wrong / `9` abstained (**`94.51%` cond. acc.**) · **`11` live `z_obs` rescues** · `20/20` warm cache hits | [`calibrated_closed_loop_v41_results.json`](benchmarks/results/calibrated_closed_loop_v41_results.json) |
+| **`RealWorldBench_v1`** (`40` production-domain tasks, [`examples/real_world_workflows.py`](examples/real_world_workflows.py)) | Promoted `14B`: **`8/40`** (`20.0%`, `40/40` valid) · Calibrated `14B`: **`8` correct** (`+2` `z_obs` rescues), `29` abstained (**`72.73%` cond. acc.**) · Promoted `4B`: **`7/40`** MLX 4-bit (**`9/40`** bf16) | [`real_world_bench_v1_results.json`](benchmarks/results/real_world_bench_v1_results.json) |
 
 **What does verification guarantee?** Validation checks the program’s structure. Tests check specific inputs. Z3 can prove a stated property, such as equivalence to a reference function. Choosing the right reference for a request remains a separate problem. [Verification assumptions](docs/THREAT_MODEL.md) · [Sandbox and security](docs/SECURITY.md)
 

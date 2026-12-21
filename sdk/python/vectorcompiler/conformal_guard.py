@@ -244,7 +244,12 @@ def _select_risk_controlled_threshold(
 class SplitConformalGuard:
     """Distribution-free split-conformal guard for local latent execution vs abstention."""
 
-    def __init__(self, *, weights: Mapping[str, float] | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        weights: Mapping[str, float] | None = None,
+        margin_scale: float = 1.0,
+    ) -> None:
         merged = dict(_DEFAULT_WEIGHTS)
         if weights is not None:
             for k, v in weights.items():
@@ -256,7 +261,11 @@ class SplitConformalGuard:
                 merged[k] = fv
         if sum(merged.values()) <= 0.0:
             raise ValueError("At least one conformal feature weight must be > 0")
+        ms = float(margin_scale)
+        if not math.isfinite(ms) or ms <= 0.0:
+            raise ValueError(f"margin_scale must be finite and > 0, got {margin_scale!r}")
         self._weights: dict[str, float] = merged
+        self._margin_scale: float = ms
 
         self._calibrated: bool = False
         self._mode: CalibrationMode = "coverage_on_correct"
@@ -309,6 +318,10 @@ class SplitConformalGuard:
         return self._calibration_n
 
     @property
+    def margin_scale(self) -> float:
+        return self._margin_scale
+
+    @property
     def calibrated_at(self) -> str | None:
         return self._calibrated_at
 
@@ -318,8 +331,8 @@ class SplitConformalGuard:
         gate_margin_risk = (
             _sigmoid_neg(features.gate_margin) if features.gate_margin is not None else gate_risk
         )
-        first_tok_risk = _sigmoid_neg(features.first_token_margin)
-        mean_tok_risk = _sigmoid_neg(features.mean_token_margin)
+        first_tok_risk = _sigmoid_neg(features.first_token_margin / self._margin_scale)
+        mean_tok_risk = _sigmoid_neg(features.mean_token_margin / self._margin_scale)
 
         weighted_sum = (
             self._weights["gate_prob"] * gate_risk
@@ -520,6 +533,7 @@ class SplitConformalGuard:
             "mode": self._mode,
             "delta": self._delta,
             "weights": dict(self._weights),
+            "margin_scale": self._margin_scale,
             "alpha": self._alpha,
             "escalate_alpha": self._escalate_alpha,
             "threshold_execute": self._threshold_execute,
@@ -535,7 +549,11 @@ class SplitConformalGuard:
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> SplitConformalGuard:
         raw_weights = data.get("weights")
-        guard = cls(weights=raw_weights if isinstance(raw_weights, Mapping) else None)
+        raw_margin_scale = float(data.get("margin_scale", 1.0))
+        guard = cls(
+            weights=raw_weights if isinstance(raw_weights, Mapping) else None,
+            margin_scale=raw_margin_scale,
+        )
         if bool(data.get("calibrated", False)):
             source = _validate_calibration_source(str(data.get("calibration_source", "")))
             raw_mode = str(data.get("mode", "coverage_on_correct"))

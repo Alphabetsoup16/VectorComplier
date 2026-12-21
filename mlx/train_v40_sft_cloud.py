@@ -1642,6 +1642,73 @@ def _run_self_test() -> None:
     print(f"Self-test PASSED (loss={loss.item():.4f}, vocab={TYPED_VOCAB_SIZE}, ckpt verified).")
 
 
+def _eval_realworld_suite(
+    rw_path: Path,
+    model: Any,
+    tokenizer: Any,
+    head: Any,
+    pool: Any,
+    layer_split: int,
+    device: torch.device,
+) -> dict[str, Any]:
+    suite = json.loads(rw_path.read_text(encoding="utf-8"))
+    tasks = list(suite["tasks"])
+    rw_prompts = [_format_sig_header_v1(t) for t in tasks]
+    h_rw = _cache_hidden_states(model, tokenizer, rw_prompts, layer_split, device)
+    solved = 0
+    valid = 0
+    by_cat: dict[str, dict[str, int]] = defaultdict(lambda: {"solved": 0, "valid": 0, "total": 0})
+    for ri, t in enumerate(tasks):
+        pt = list(t["param_types"])
+        rt = str(t["result_type"])
+        sid = int(
+            t["sig_id"]
+            if t.get("sig_id") is not None
+            else _sig_id_for(pt, rt, list(t.get("locals") or []), bool(t.get("has_memory")))
+        )
+        init_kvs, logits0, t_tot = head._prefill_kv(h_rw[ri].unsqueeze(0), sid)
+        _, mod = head._decode_from_kv(init_kvs, logits0, t_tot, t, pool)
+        typed_cases: list[dict[str, Any]] = []
+        for c in t["hidden_cases"]:
+            tc: dict[str, Any] = {
+                "args": [
+                    a
+                    if isinstance(a, dict)
+                    else {"type": pt[i] if i < len(pt) else "i32", "value": int(a)}
+                    for i, a in enumerate(c["args"])
+                ],
+                "expect": c["expect"]
+                if isinstance(c["expect"], dict)
+                else {"type": rt, "value": int(c["expect"])},
+            }
+            if c.get("memory_hex") is not None:
+                tc["memory_hex"] = c["memory_hex"]
+            if c.get("expect_memory_hex") is not None:
+                tc["expect_memory_hex"] = c["expect_memory_hex"]
+            typed_cases.append(tc)
+        ok = bool(mod is not None and pool.eval_cases_detailed(mod, typed_cases)["all_passed"])
+        valid += int(mod is not None)
+        solved += int(ok)
+        cm = by_cat[str(t.get("category") or "other")]
+        cm["total"] += 1
+        cm["valid"] += int(mod is not None)
+        cm["solved"] += int(ok)
+    del h_rw
+    cat_summary = {k: f"{v['solved']}/{v['total']}" for k, v in sorted(by_cat.items())}
+    print(
+        f"  [realworld_40] {solved}/{len(tasks)} valid={valid} "
+        f"({100.0 * solved / max(1, len(tasks)):.1f}%) cats={cat_summary}",
+        flush=True,
+    )
+    return {
+        "tasks": len(tasks),
+        "valid": valid,
+        "solved": solved,
+        "solve_rate": round(solved / max(1, len(tasks)), 4),
+        "by_category": dict(sorted(by_cat.items())),
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--backbone", required=False, default="Qwen/Qwen3-8B")
@@ -1650,11 +1717,14 @@ def main() -> None:
     parser.add_argument("--batch-size", type=int, default=16)
     parser.add_argument("--grad-accum", type=int, default=2)
     parser.add_argument("--lr", type=float, default=2.5e-4)
+    parser.add_argument("--label-smoothing", type=float, default=0.0)
     parser.add_argument("--seed", type=int, default=11)
     parser.add_argument("--flex-k", type=int, default=8)
     parser.add_argument("--use-ckpt", action="store_true")
     parser.add_argument("--data-dir", type=Path, default=Path("/vcdata"))
     parser.add_argument("--dataset-dir", default="v40")
+    parser.add_argument("--realworld-suite", type=Path, default=None)
+    parser.add_argument("--skip-heavy-eval", action="store_true")
     parser.add_argument("--init-repo", default="")
     parser.add_argument("--init-ckpt", default="")
     parser.add_argument("--train-gate-out", default="")
@@ -1700,17 +1770,20 @@ def main() -> None:
     for p in model.parameters():
         p.requires_grad_(False)
 
-    # Load v38 train & val
-    train_rows = [
-        r
-        for line in (args.data_dir / args.dataset_dir / f"{args.dataset_dir}_sft_train.jsonl")
-        .read_text(encoding="utf-8")
-        .splitlines()
-        if line.strip()
-        for r in [json.loads(line)]
-        if any(2 <= int(x) < TYPED_VOCAB_SIZE for x in (r.get("ids") or []))
-    ]
-    random.Random(args.seed).shuffle(train_rows)
+    # Load v38 train & val (skip train when --epochs 0 for fast eval-only verification)
+    if args.epochs > 0:
+        train_rows = [
+            r
+            for line in (args.data_dir / args.dataset_dir / f"{args.dataset_dir}_sft_train.jsonl")
+            .read_text(encoding="utf-8")
+            .splitlines()
+            if line.strip()
+            for r in [json.loads(line)]
+            if any(2 <= int(x) < TYPED_VOCAB_SIZE for x in (r.get("ids") or []))
+        ]
+        random.Random(args.seed).shuffle(train_rows)
+    else:
+        train_rows = []
     val_rows = [
         r
         for line in (args.data_dir / args.dataset_dir / f"{args.dataset_dir}_sft_val.jsonl")
@@ -1722,11 +1795,16 @@ def main() -> None:
     ]
     print(f"Loaded v38 train={len(train_rows)}, v38_val_with_cases={len(val_rows)}", flush=True)
 
-    t_c0 = time.perf_counter()
-    tr_prompts = [_format_sig_header_v1(r) for r in train_rows]
-    h_tr = _cache_hidden_states(model, tokenizer, tr_prompts, args.layer_split, device)
-    cache_s = round(time.perf_counter() - t_c0, 2)
-    print(f"Cached {len(h_tr)} train prompt states in {cache_s:.1f}s", flush=True)
+    if args.epochs > 0:
+        t_c0 = time.perf_counter()
+        tr_prompts = [_format_sig_header_v1(r) for r in train_rows]
+        h_tr = _cache_hidden_states(model, tokenizer, tr_prompts, args.layer_split, device)
+        cache_s = round(time.perf_counter() - t_c0, 2)
+        print(f"Cached {len(h_tr)} train prompt states in {cache_s:.1f}s", flush=True)
+    else:
+        h_tr = []
+        cache_s = 0.0
+        print("Skipping train hidden-state caching (--epochs 0 eval-only mode)", flush=True)
 
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
@@ -1805,7 +1883,28 @@ def main() -> None:
             winp = torch.zeros((len(batch_idx), max_w - 1), dtype=torch.long)
             wtgt = torch.full((len(batch_idx), max_w - 1), -100, dtype=torch.long)
             sids = torch.tensor(
-                [min(7, max(0, int(train_rows[i].get("sig_id", 2)))) for i in batch_idx],
+                [
+                    min(
+                        7,
+                        max(
+                            0,
+                            int(
+                                train_rows[i]["sig_id"]
+                                if train_rows[i].get("sig_id") is not None
+                                else _sig_id_for(
+                                    list(train_rows[i].get("param_types") or ["i32"]),
+                                    str(train_rows[i].get("result_type") or "i32"),
+                                    list(train_rows[i].get("locals") or []),
+                                    bool(
+                                        train_rows[i].get("has_memory")
+                                        or train_rows[i].get("memory_pages") is not None
+                                    ),
+                                )
+                            ),
+                        ),
+                    )
+                    for i in batch_idx
+                ],
                 dtype=torch.long,
                 device=device,
             )
@@ -1825,6 +1924,7 @@ def main() -> None:
                 logits.reshape(-1, TYPED_VOCAB_SIZE),
                 wtgt.to(device).reshape(-1),
                 ignore_index=-100,
+                label_smoothing=float(args.label_smoothing),
             )
             (loss / float(args.grad_accum)).backward()
             ep_loss += float(loss.item())
@@ -1847,27 +1947,37 @@ def main() -> None:
         round(torch.cuda.max_memory_allocated() / 1e9, 2) if device.type == "cuda" else 0.0
     )
 
-    # Free train prompt cache before saving & evaluating
-    del h_tr
-    torch.cuda.empty_cache()
+    if args.epochs > 0:
+        avg_loss_fallback = epoch_losses[-1]
+        del h_tr
+        torch.cuda.empty_cache()
+    else:
+        epoch_losses = [0.0]
+        avg_loss_fallback = 0.0
+        train_s = 0.0
+        del h_tr
+        torch.cuda.empty_cache()
 
     # CRITICAL: Save & immediately upload MLX-compatible .safetensors checkpoint BEFORE eval!
-    ckpt_file = Path("/tmp") / Path(args.hf_ckpt_path).name
-    head.save_mlx_compatible_safetensors(ckpt_file, source_model=args.backbone)
     token_u = os.environ.get("HF_TOKEN")
-    if token_u and args.hf_model_repo:
-        print(
-            f"Uploading checkpoint immediately -> {args.hf_model_repo}/{args.hf_ckpt_path}",
-            flush=True,
-        )
-        HfApi(token=token_u).upload_file(
-            path_or_fileobj=str(ckpt_file),
-            path_in_repo=args.hf_ckpt_path,
-            repo_id=args.hf_model_repo,
-            repo_type="model",
-            commit_message=f"feat(ir160): {args.backbone} split={args.layer_split} v40 Macro-IR v4 ({args.epochs}ep, loss={epoch_losses[-1]})",
-        )
-        print("  [ckpt-upload] OK", flush=True)
+    if args.epochs > 0:
+        ckpt_file = Path("/tmp") / Path(args.hf_ckpt_path).name
+        head.save_mlx_compatible_safetensors(ckpt_file, source_model=args.backbone)
+        if token_u and args.hf_model_repo:
+            print(
+                f"Uploading checkpoint immediately -> {args.hf_model_repo}/{args.hf_ckpt_path}",
+                flush=True,
+            )
+            HfApi(token=token_u).upload_file(
+                path_or_fileobj=str(ckpt_file),
+                path_in_repo=args.hf_ckpt_path,
+                repo_id=args.hf_model_repo,
+                repo_type="model",
+                commit_message=f"feat(ir160): {args.backbone} split={args.layer_split} v40 Macro-IR v4 ({args.epochs}ep, loss={avg_loss_fallback})",
+            )
+            print("  [ckpt-upload] OK", flush=True)
+    else:
+        print("Skipping checkpoint save/upload (--epochs 0 eval-only mode)", flush=True)
 
     # Full 4-suite evaluation
     try:
@@ -1913,7 +2023,12 @@ def main() -> None:
                 eval_296.append(tc)
         ev_prompts = [_format_sig_header_v1(r) for r in eval_296]
         h_ev = _cache_hidden_states(model, tokenizer, ev_prompts, args.layer_split, device)
-        prefill_ms_all = _measure_prefill_ms(model, tokenizer, ev_prompts, args.layer_split, device)
+        if args.skip_heavy_eval:
+            prefill_ms_all = [0.0] * len(eval_296)
+        else:
+            prefill_ms_all = _measure_prefill_ms(
+                model, tokenizer, ev_prompts, args.layer_split, device
+            )
 
         greedy_296 = 0
         flex_296 = 0
@@ -1944,17 +2059,27 @@ def main() -> None:
                     _c[key] = bool(pool.eval_cases_detailed(mod, _cases)["all_passed"])
                 return _c[key]
 
-            g_mod, cands, d_ms = head.decode_greedy_and_flex(
-                h_ev[ei].unsqueeze(0),
-                int(task.get("sig_id", 2)),
-                task,
-                pool,
-                flex_k=args.flex_k,
-                pass_fn=_pass_fn,
-            )
+            if args.skip_heavy_eval:
+                t_d0 = time.perf_counter()
+                init_kvs, logits0, t_tot = head._prefill_kv(
+                    h_ev[ei].unsqueeze(0), int(task.get("sig_id", 2))
+                )
+                _, g_mod = head._decode_from_kv(init_kvs, logits0, t_tot, task, pool)
+                d_ms = (time.perf_counter() - t_d0) * 1000.0
+                g_ok = _pass_fn(g_mod)
+                f_ok = g_ok
+            else:
+                g_mod, cands, d_ms = head.decode_greedy_and_flex(
+                    h_ev[ei].unsqueeze(0),
+                    int(task.get("sig_id", 2)),
+                    task,
+                    pool,
+                    flex_k=args.flex_k,
+                    pass_fn=_pass_fn,
+                )
+                g_ok = _pass_fn(g_mod)
+                f_ok = g_ok or any(_pass_fn(cm) for cm in cands[1:])
             decode_ms_all.append(d_ms)
-            g_ok = _pass_fn(g_mod)
-            f_ok = g_ok or any(_pass_fn(cm) for cm in cands[1:])
             valid_296 += int(g_mod is not None)
             greedy_296 += int(g_ok)
             flex_296 += int(f_ok)
@@ -1980,26 +2105,41 @@ def main() -> None:
         del h_ev
 
         # 3 & 4. M2 sealed_600_cohort_1 and cohort_2 (fixed ordinal parser, iter_locals=4)
-        m2_c1 = _eval_m2_cohort(
-            "m2_c1",
-            args.data_dir / "research_v1" / "sealed_600_cohort_1",
-            model,
-            tokenizer,
-            head,
-            pool,
-            args.layer_split,
-            device,
-        )
-        m2_c2 = _eval_m2_cohort(
-            "m2_c2",
-            args.data_dir / "research_v1" / "sealed_600_cohort_2",
-            model,
-            tokenizer,
-            head,
-            pool,
-            args.layer_split,
-            device,
-        )
+        rw_res: dict[str, Any] | None = None
+        if args.realworld_suite is not None and args.realworld_suite.is_file():
+            rw_res = _eval_realworld_suite(
+                args.realworld_suite, model, tokenizer, head, pool, args.layer_split, device
+            )
+        if args.skip_heavy_eval:
+            skipped_m2: dict[str, Any] = {
+                "skipped": True,
+                "strict_hidden_exact": 0,
+                "raw_wasm_exact": 0,
+                "compute_total": 0,
+            }
+            m2_c1 = dict(skipped_m2)
+            m2_c2 = dict(skipped_m2)
+        else:
+            m2_c1 = _eval_m2_cohort(
+                "m2_c1",
+                args.data_dir / "research_v1" / "sealed_600_cohort_1",
+                model,
+                tokenizer,
+                head,
+                pool,
+                args.layer_split,
+                device,
+            )
+            m2_c2 = _eval_m2_cohort(
+                "m2_c2",
+                args.data_dir / "research_v1" / "sealed_600_cohort_2",
+                model,
+                tokenizer,
+                head,
+                pool,
+                args.layer_split,
+                device,
+            )
 
         eval_s = round(time.perf_counter() - t_ev0, 2)
         prefill_w = prefill_ms_all[5:]
@@ -2023,6 +2163,8 @@ def main() -> None:
             "batch_size": args.batch_size,
             "grad_accum": args.grad_accum,
             "lr": args.lr,
+            "label_smoothing": args.label_smoothing,
+            "dataset_dir": args.dataset_dir,
             "use_ckpt": args.use_ckpt,
             "seed": args.seed,
             "iter_locals_m2": 4,
@@ -2073,6 +2215,8 @@ def main() -> None:
             "m2_sealed_600_cohort_1_prompt_only": m2_c1,
             "m2_sealed_600_cohort_2_prompt_only": m2_c2,
         }
+        if rw_res is not None:
+            result["real_world_bench_v1"] = rw_res
         out_path = Path("/tmp") / Path(args.hf_results_path).name
         out_path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
         print(

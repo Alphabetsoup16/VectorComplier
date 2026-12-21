@@ -12,8 +12,8 @@
       "valid": 40,
       "solved": 8,
       "solve_rate": 0.2,
-      "decode_p50_ms": 849.27,
-      "warm_ratchet_p50_ms": 0.679,
+      "decode_p50_ms": 922.67,
+      "warm_ratchet_p50_ms": 0.735,
       "dsse_receipts_verified": "1/1",
       "by_category": {
         "financial_fixed_point": {
@@ -39,7 +39,77 @@
       }
     },
     {
+      "model": "qwen3-14b-sft-candidate",
+      "head_ckpt": "qwen3_14b_v43_depth20_ir160_sft.safetensors",
+      "layer_split": 20,
+      "vocab_size": 160,
+      "tasks": 40,
+      "valid": 40,
+      "solved": 11,
+      "solve_rate": 0.275,
+      "decode_p50_ms": 654.47,
+      "warm_ratchet_p50_ms": 1.07,
+      "dsse_receipts_verified": "5/5",
+      "by_category": {
+        "financial_fixed_point": {
+          "solved": 1,
+          "valid": 10,
+          "total": 10
+        },
+        "checksum_hash_codec": {
+          "solved": 2,
+          "valid": 10,
+          "total": 10
+        },
+        "streaming_etl_slices": {
+          "solved": 6,
+          "valid": 10,
+          "total": 10
+        },
+        "policy_agent_microkernels": {
+          "solved": 2,
+          "valid": 10,
+          "total": 10
+        }
+      }
+    },
+    {
       "model": "qwen3-4b-flagship",
+      "head_ckpt": "qwen3_4b_v43_depth18_ir160_rloo.safetensors",
+      "layer_split": 18,
+      "vocab_size": 160,
+      "tasks": 40,
+      "valid": 40,
+      "solved": 7,
+      "solve_rate": 0.175,
+      "decode_p50_ms": 232.18,
+      "warm_ratchet_p50_ms": 0.786,
+      "dsse_receipts_verified": "2/2",
+      "by_category": {
+        "financial_fixed_point": {
+          "solved": 0,
+          "valid": 10,
+          "total": 10
+        },
+        "checksum_hash_codec": {
+          "solved": 3,
+          "valid": 10,
+          "total": 10
+        },
+        "streaming_etl_slices": {
+          "solved": 4,
+          "valid": 10,
+          "total": 10
+        },
+        "policy_agent_microkernels": {
+          "solved": 0,
+          "valid": 10,
+          "total": 10
+        }
+      }
+    },
+    {
+      "model": "qwen3-4b-prev-baseline",
       "head_ckpt": "qwen3_4b_exec_ir160.safetensors",
       "layer_split": 18,
       "vocab_size": 160,
@@ -47,8 +117,8 @@
       "valid": 40,
       "solved": 6,
       "solve_rate": 0.15,
-      "decode_p50_ms": 190.1,
-      "warm_ratchet_p50_ms": 0.593,
+      "decode_p50_ms": 215.43,
+      "warm_ratchet_p50_ms": 0.707,
       "dsse_receipts_verified": "1/1",
       "by_category": {
         "financial_fixed_point": {
@@ -72,42 +142,7 @@
           "total": 10
         }
       }
-    },
-    {
-      "model": "qwen3-4b-rust-sft-ablation",
-      "head_ckpt": "qwen3_4b_v41_depth18_ir160_sft.safetensors",
-      "layer_split": 18,
-      "vocab_size": 160,
-      "tasks": 40,
-      "valid": 40,
-      "solved": 4,
-      "solve_rate": 0.1,
-      "decode_p50_ms": 263.44,
-      "warm_ratchet_p50_ms": 0.6,
-      "dsse_receipts_verified": "1/1",
-      "by_category": {
-        "financial_fixed_point": {
-          "solved": 0,
-          "valid": 10,
-          "total": 10
-        },
-        "checksum_hash_codec": {
-          "solved": 2,
-          "valid": 10,
-          "total": 10
-        },
-        "streaming_etl_slices": {
-          "solved": 2,
-          "valid": 10,
-          "total": 10
-        },
-        "policy_agent_microkernels": {
-          "solved": 0,
-          "valid": 10,
-          "total": 10
-        }
-      }
     }
   ],
-  "total_seconds": 86.45
+  "total_seconds": 154.15
 }
