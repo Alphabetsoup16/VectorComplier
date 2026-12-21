@@ -267,8 +267,8 @@ class RatchetCacheBehaviorTest(unittest.TestCase):
         self.assertEqual(entry.ir_sha256, compute_ir_sha256(ir))
         self.assertEqual(entry.wasm_sha256, compute_wasm_sha256(wasm))
 
-        # Tamper with wasm_bytes in memory
-        entry.wasm_bytes = b"\x00asm\x01\x00\x00\x00TAMPERED"
+        # Tamper with wasm_bytes in internal cache storage (simulating corruption)
+        cache._entries[entry.cache_key].wasm_bytes = b"\x00asm\x01\x00\x00\x00TAMPERED"
         lk = cache.lookup("Compute add(10, 20)", param_types=["i32", "i32"], result_type="i32")
         self.assertFalse(lk.hit)
         self.assertTrue(lk.invalidated)
@@ -276,7 +276,7 @@ class RatchetCacheBehaviorTest(unittest.TestCase):
         self.assertEqual(len(cache), 0)
         self.assertEqual(cache.stats()["invalidations"], 1)
 
-        # Re-insert and tamper with ir_module
+        # Re-insert and tamper with ir_module in internal storage
         entry2 = cache.put(
             "Compute add(2, 3)",
             ir_module={"op": "add", "arity": 2},
@@ -285,13 +285,48 @@ class RatchetCacheBehaviorTest(unittest.TestCase):
             result_type="i32",
             verified=True,
         )
-        assert entry2.ir_module is not None
-        entry2.ir_module["op"] = "sub"
+        internal2 = cache._entries[entry2.cache_key]
+        assert internal2.ir_module is not None
+        internal2.ir_module["op"] = "sub"
         lk2 = cache.lookup("Compute add(5, 6)", param_types=["i32", "i32"], result_type="i32")
         self.assertFalse(lk2.hit)
         self.assertTrue(lk2.invalidated)
         self.assertEqual(lk2.reason, "ir_sha256_mismatch")
         self.assertEqual(cache.stats()["invalidations"], 2)
+
+    def test_nested_mutation_isolation(self) -> None:
+        cache = WasmRatchetCache(max_entries=8)
+        caller_ir: dict[str, Any] = {"fn": "sum", "ops": [{"op": "add", "args": [0, 1]}]}
+        caller_meta: dict[str, Any] = {"tags": ["fast", {"tier": 1}]}
+        put_entry = cache.put(
+            "Compute sum(3, 4)",
+            ir_module=caller_ir,
+            metadata=caller_meta,
+            verified=True,
+        )
+        # Mutate caller originals and returned put_entry deeply
+        caller_ir["ops"][0]["args"].append(999)
+        caller_meta["tags"][1]["tier"] = 999
+        assert put_entry.ir_module is not None
+        put_entry.ir_module["ops"][0]["op"] = "corrupted"
+        put_entry.metadata["tags"].append("mutated")
+
+        lk1 = cache.lookup("Compute sum(10, 20)")
+        self.assertTrue(lk1.hit)
+        assert lk1.entry is not None and lk1.entry.ir_module is not None
+        self.assertEqual(lk1.entry.ir_module["ops"], [{"op": "add", "args": [0, 1]}])
+        self.assertEqual(lk1.entry.metadata["tags"], ["fast", {"tier": 1}])
+
+        # Mutate the lookup-returned entry deeply; subsequent lookups stay valid
+        lk1.entry.ir_module["ops"][0]["op"] = "mutated_after_lookup"
+        lk1.entry.metadata["tags"][1]["tier"] = -1
+
+        lk2 = cache.lookup("Compute sum(30, 40)")
+        self.assertTrue(lk2.hit)
+        assert lk2.entry is not None and lk2.entry.ir_module is not None
+        self.assertEqual(lk2.entry.ir_module["ops"][0]["op"], "add")
+        self.assertEqual(lk2.entry.metadata["tags"][1]["tier"], 1)
+        self.assertEqual(cache.stats()["invalidations"], 0)
 
     def test_lru_eviction_and_recency_refresh(self) -> None:
         cache = WasmRatchetCache(max_entries=2)
@@ -316,17 +351,21 @@ class RatchetCacheBehaviorTest(unittest.TestCase):
         strict.put("Compute fib(5)", ir_module={"fn": "fib"}, verified=True)
         self.assertTrue(strict.lookup("Compute fib(9)").hit)
 
-        # Persisted unverified entry loaded into a require_verified=True cache is rejected on lookup
+        # Persisted unverified entry loaded into a require_verified=True cache is skipped on load
         with tempfile.TemporaryDirectory() as tmpd:
             path = Path(tmpd) / "cache.json"
             permissive = WasmRatchetCache(max_entries=8, require_verified=False)
+            permissive.put("Compute keep_verified(1)", ir_module={"fn": "v"}, verified=True)
             permissive.put("Compute fact(4)", ir_module={"fn": "fact"}, verified=False)
             permissive.save(path)
 
-            reloaded = WasmRatchetCache(max_entries=8, require_verified=True, persist_path=path)
+            # Even with max_entries=1, unverified entry must NOT evict the valid verified entry
+            reloaded = WasmRatchetCache(max_entries=1, require_verified=True, persist_path=path)
+            self.assertEqual(len(reloaded), 1)
+            self.assertTrue(reloaded.lookup("Compute keep_verified(9)").hit)
             lk = reloaded.lookup("Compute fact(7)")
             self.assertFalse(lk.hit)
-            self.assertEqual(lk.reason, "unverified_rejected")
+            self.assertEqual(lk.reason, "miss")
 
     def test_disk_persistence_roundtrip_and_disk_tamper_detection(self) -> None:
         with tempfile.TemporaryDirectory() as tmpd:
@@ -351,16 +390,30 @@ class RatchetCacheBehaviorTest(unittest.TestCase):
             self.assertEqual(lk.entry.wasm_bytes, wasm)
             self.assertEqual(lk.call_args, (1023,))
 
-            # Tamper with persisted JSON on disk (flip verified flag)
+            # Tamper with persisted JSON on disk (flip verified flag) + add a valid entry
+            c1.put(
+                "Compute keep_me(1)",
+                ir_module={"fn": "keep"},
+                wasm_bytes=wasm,
+                param_types=["i32"],
+                result_type="i32",
+                verified=True,
+                decode_ms=5.0,
+            )
             raw = json.loads(path.read_text(encoding="utf-8"))
+            # Tamper with the second entry (popcount was first, keep_me second -> flip popcount)
             raw["entries"][0]["verified"] = False
             path.write_text(json.dumps(raw), encoding="utf-8")
 
-            c3 = WasmRatchetCache(max_entries=16, persist_path=path)
+            # Tampered entry is skipped and counted on load, never evicting the valid entry
+            c3 = WasmRatchetCache(max_entries=1, persist_path=path)
+            self.assertEqual(len(c3), 1)
+            self.assertEqual(c3.stats()["invalidations"], 1)
+            self.assertTrue(
+                c3.lookup("Compute keep_me(4)", param_types=["i32"], result_type="i32").hit
+            )
             tampered = c3.lookup("Compute popcount(99)", param_types=["i32"], result_type="i32")
             self.assertFalse(tampered.hit)
-            self.assertTrue(tampered.invalidated)
-            self.assertEqual(tampered.reason, "entry_integrity_mismatch")
 
     def test_thread_safety_under_concurrent_access(self) -> None:
         cache = WasmRatchetCache(max_entries=64)
@@ -458,6 +511,7 @@ class RatchetServerIntegrationTest(unittest.TestCase):
             self.assertEqual(len(rt.compile_calls), 1)
 
             # 3. Parametric repeat WITH incoming typed_cases -> MUST still run runtime/Wasmtime
+            #    and MUST NOT inflate hit/saved_decode_ms telemetry!
             r3 = self._post_json(
                 f"{base}/v1/latent/compile",
                 {
@@ -473,17 +527,57 @@ class RatchetServerIntegrationTest(unittest.TestCase):
                 },
             )
             self.assertTrue(r3["ok"])
-            self.assertTrue(r3["ratchet_cache"]["hit"])
+            self.assertFalse(r3["ratchet_cache"]["hit"])
             self.assertFalse(r3["ratchet_cache"]["skipped_neural_decode"])
             self.assertEqual(len(rt.compile_calls), 2)
 
-            # 4. /health exposes live ratchet_cache stats
+            # 4. /health exposes honest ratchet_cache stats (only 1 true skipped-decode hit!)
             with urllib.request.urlopen(f"{base}/health", timeout=5) as resp:
                 health = json.loads(resp.read().decode("utf-8"))
             self.assertIn("ratchet_cache", health)
-            self.assertEqual(health["ratchet_cache"]["hits"], 2)
+            self.assertEqual(health["ratchet_cache"]["hits"], 1)
             self.assertEqual(health["ratchet_cache"]["misses"], 1)
+            self.assertAlmostEqual(health["ratchet_cache"]["saved_decode_ms"], 14.5, places=3)
             self.assertEqual(health["ratchet_cache"]["size"], 1)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_server_honest_telemetry_when_typed_cases_forces_full_compile(self) -> None:
+        rt = _FakeServerRuntime()
+        cache = WasmRatchetCache(max_entries=32)
+        srv = create_latent_http_server(
+            rt,  # type: ignore[arg-type]
+            host="127.0.0.1",
+            port=0,
+            ratchet_cache=cache,
+        )
+        port = srv.server_address[1]
+        thr = threading.Thread(target=srv.serve_forever, daemon=True)
+        thr.start()
+        try:
+            base = f"http://127.0.0.1:{port}"
+            for arg in (10, 20, 30):
+                resp = self._post_json(
+                    f"{base}/v1/latent/compile",
+                    {
+                        "prompt": f"Compute fib({arg})",
+                        "param_types": ["i32"],
+                        "result_type": "i32",
+                        "typed_cases": [
+                            {
+                                "args": [{"type": "i32", "value": arg}],
+                                "expect": {"type": "i32", "value": arg},
+                            }
+                        ],
+                    },
+                )
+                self.assertTrue(resp["ok"])
+                self.assertFalse(resp["ratchet_cache"]["hit"])
+                self.assertFalse(resp["ratchet_cache"]["skipped_neural_decode"])
+            self.assertEqual(len(rt.compile_calls), 3)
+            self.assertEqual(cache.stats()["hits"], 0)
+            self.assertEqual(cache.stats()["saved_decode_ms"], 0.0)
         finally:
             srv.shutdown()
             srv.server_close()

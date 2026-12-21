@@ -11,6 +11,7 @@ from vectorcompiler.conformal_guard import (
     ConformalCalibrationSample,
     ConformalFeatures,
     SplitConformalGuard,
+    clopper_pearson_upper_bound,
     compute_finite_sample_quantile,
 )
 
@@ -226,6 +227,108 @@ class SplitConformalGuardTest(unittest.TestCase):
             interface_confidence=0.88,
         )
         self.assertEqual(reloaded.predict(probe), guard.predict(probe))
+
+    def test_risk_controlled_mode_tightens_on_low_score_failures_and_roundtrips(self) -> None:
+        # 50 clean low-risk passing samples + 10 moderate-risk passing samples
+        clean_samples: list[ConformalCalibrationSample] = []
+        for idx in range(50):
+            frac = idx / 49.0
+            clean_samples.append(
+                ConformalCalibrationSample(
+                    features=ConformalFeatures(
+                        gate_prob=0.99 - 0.05 * frac,
+                        gate_margin=5.0 - 0.5 * frac,
+                        first_token_margin=5.0 - 0.5 * frac,
+                        mean_token_margin=5.0 - 0.5 * frac,
+                        interface_confidence=0.99,
+                    ),
+                    correct=True,
+                )
+            )
+        for idx in range(10):
+            frac = idx / 9.0
+            clean_samples.append(
+                ConformalCalibrationSample(
+                    features=ConformalFeatures(
+                        gate_prob=0.75 - 0.15 * frac,
+                        gate_margin=1.5 - 0.8 * frac,
+                        first_token_margin=1.5 - 0.8 * frac,
+                        mean_token_margin=1.5 - 0.8 * frac,
+                        interface_confidence=0.80,
+                    ),
+                    correct=True,
+                )
+            )
+
+        # Clopper-Pearson UCB sanity check: 0 errors in 59 trials at delta=0.05 -> < 0.05
+        self.assertLess(clopper_pearson_upper_bound(0, 59, delta=0.05), 0.05)
+        self.assertAlmostEqual(clopper_pearson_upper_bound(5, 5, delta=0.05), 1.0, places=6)
+
+        g_clean = SplitConformalGuard().calibrate(
+            clean_samples,
+            alpha=0.10,
+            escalate_alpha=0.05,
+            mode="risk_controlled",
+            delta=0.05,
+            calibration_source="dev_val_clean",
+        )
+        self.assertEqual(g_clean.mode, "risk_controlled")
+        self.assertGreater(g_clean.threshold_execute, 0.0)
+
+        # Inject failures into the moderate-risk band -> risk_controlled MUST tighten threshold_execute
+        noisy_samples = list(clean_samples)
+        for _ in range(8):
+            noisy_samples.append(
+                ConformalCalibrationSample(
+                    features=ConformalFeatures(
+                        gate_prob=0.72,
+                        gate_margin=1.2,
+                        first_token_margin=1.2,
+                        mean_token_margin=1.2,
+                        interface_confidence=0.78,
+                    ),
+                    correct=False,
+                )
+            )
+        g_noisy = SplitConformalGuard().calibrate(
+            noisy_samples,
+            alpha=0.10,
+            escalate_alpha=0.05,
+            mode="risk_controlled",
+            delta=0.05,
+            calibration_source="dev_val_with_failures",
+        )
+        self.assertLess(g_noisy.threshold_execute, g_clean.threshold_execute)
+
+        # If every sample fails (no prefix satisfies UCB <= alpha), falls back conservatively to 0.0
+        all_fail = [
+            ConformalCalibrationSample(
+                features=ConformalFeatures(gate_prob=0.95, first_token_margin=4.0),
+                correct=False,
+            )
+            for _ in range(10)
+        ]
+        g_fail = SplitConformalGuard().calibrate(
+            all_fail,
+            alpha=0.10,
+            escalate_alpha=0.05,
+            mode="risk_controlled",
+            delta=0.05,
+            calibration_source="dev_val_all_fail",
+        )
+        self.assertEqual(g_fail.threshold_execute, 0.0)
+        self.assertEqual(g_fail.threshold_escalate, 0.0)
+
+        # JSON save/load round-trip preserves mode, delta, and predictions
+        with tempfile.TemporaryDirectory() as tmpd:
+            out_path = Path(tmpd) / "risk_guard.json"
+            g_noisy.save(out_path)
+            reloaded = SplitConformalGuard.load(out_path)
+        self.assertEqual(reloaded.mode, "risk_controlled")
+        self.assertAlmostEqual(reloaded.delta, 0.05, places=6)
+        self.assertEqual(reloaded.to_dict(), g_noisy.to_dict())
+        probe = ConformalFeatures(gate_prob=0.72, gate_margin=1.2, first_token_margin=1.2)
+        self.assertEqual(reloaded.predict(probe), g_noisy.predict(probe))
 
 
 if __name__ == "__main__":

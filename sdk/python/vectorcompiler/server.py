@@ -200,60 +200,69 @@ def create_latent_http_server(
                     slice_params=req.get("slice_params"),
                 )
 
-        lookup = ratchet_cache.lookup(
-            prompt,
-            param_types=req.get("param_types"),
-            result_type=req.get("result_type"),
-            locals=req.get("locals"),
-            has_memory=bool(req.get("memory_pages")),
-            memory_pages=req.get("memory_pages"),
-        )
         has_typed_cases = bool(req.get("typed_cases"))
         wants_component = bool(req.get("emit_component", False))
-        entry = lookup.entry
-        cached_decompile_ok = (decompile_lang is None) or (
-            entry is not None
-            and entry.metadata.get("decompile_lang") == decompile_lang
-            and entry.metadata.get("decompile") is not None
-        )
-        # Invariant: never bypass Wasmtime execution for incoming typed_cases.
-        if (
-            lookup.hit
-            and entry is not None
-            and not has_typed_cases
-            and not wants_component
-            and cached_decompile_ok
-        ):
-            return {
-                "ok": True,
-                "module": entry.ir_module,
-                "wasm_bytes": entry.metadata.get("wasm_bytes_len"),
-                "ir_sha256": entry.ir_sha256,
-                "link_strategy": entry.metadata.get("link_strategy") or "ratchet_cache_hit",
-                "solved_cases": None,
-                "cases_passed": None,
-                "cases_total": None,
-                "formal_equivalent": entry.metadata.get("formal_equivalent"),
-                "decompile": (
-                    entry.metadata.get("decompile") if decompile_lang is not None else None
+        sig_kwargs: dict[str, Any] = {
+            "param_types": req.get("param_types"),
+            "result_type": req.get("result_type"),
+            "locals": req.get("locals"),
+            "has_memory": bool(req.get("memory_pages")),
+            "memory_pages": req.get("memory_pages"),
+        }
+
+        # Invariant: never bypass Wasmtime execution for incoming typed_cases or
+        # component emission, and never record a cache hit / saved_decode_ms when
+        # neural decoding is not actually skipped.
+        can_skip_decode = (not has_typed_cases) and (not wants_component)
+        if can_skip_decode:
+            lookup = ratchet_cache.lookup(
+                prompt,
+                **sig_kwargs,
+                accept_entry=lambda e: (
+                    (decompile_lang is None)
+                    or (
+                        e.metadata.get("decompile_lang") == decompile_lang
+                        and e.metadata.get("decompile") is not None
+                    )
                 ),
-                "telemetry": {
-                    "llm_ms": 0.0,
-                    "manifold_ms": 0.0,
-                    "turn2_used": False,
-                    "code_tokens_emitted": 0,
-                    "ratchet_hit": True,
-                },
-                "ratchet_cache": {
-                    "hit": True,
-                    "cache_key": lookup.cache_key,
-                    "parameterized": lookup.canonical.parameterized,
-                    "extracted_args": list(lookup.call_args),
-                    "requires_execution": True,
-                    "skipped_neural_decode": True,
-                    "invalidated": False,
-                },
-            }
+            )
+            entry = lookup.entry
+            if lookup.hit and entry is not None:
+                return {
+                    "ok": True,
+                    "module": entry.ir_module,
+                    "wasm_bytes": entry.metadata.get("wasm_bytes_len"),
+                    "ir_sha256": entry.ir_sha256,
+                    "link_strategy": entry.metadata.get("link_strategy") or "ratchet_cache_hit",
+                    "solved_cases": None,
+                    "cases_passed": None,
+                    "cases_total": None,
+                    "formal_equivalent": entry.metadata.get("formal_equivalent"),
+                    "decompile": (
+                        entry.metadata.get("decompile") if decompile_lang is not None else None
+                    ),
+                    "telemetry": {
+                        "llm_ms": 0.0,
+                        "manifold_ms": 0.0,
+                        "turn2_used": False,
+                        "code_tokens_emitted": 0,
+                        "ratchet_hit": True,
+                    },
+                    "ratchet_cache": {
+                        "hit": True,
+                        "cache_key": lookup.cache_key,
+                        "parameterized": lookup.canonical.parameterized,
+                        "extracted_args": list(lookup.call_args),
+                        "requires_execution": True,
+                        "skipped_neural_decode": True,
+                        "invalidated": False,
+                    },
+                }
+            canon = lookup.canonical
+            invalidated = lookup.invalidated
+        else:
+            canon = ratchet_cache.canonicalize(prompt, **sig_kwargs)
+            invalidated = False
 
         with lock:
             res = runtime.compile_from_prompt(
@@ -271,7 +280,7 @@ def create_latent_http_server(
                 slice_params=req.get("slice_params"),
             )
 
-        if not lookup.hit and res.get("ok") and res.get("ir_sha256"):
+        if res.get("ok") and res.get("ir_sha256"):
             is_verified = bool(res.get("solved_cases") or res.get("formal_equivalent"))
             if (not ratchet_cache.require_verified) or is_verified:
                 telemetry = res.get("telemetry") or {}
@@ -282,11 +291,7 @@ def create_latent_http_server(
                         if isinstance(res.get("module"), dict)
                         else None,
                         ir_sha256=str(res["ir_sha256"]),
-                        param_types=req.get("param_types"),
-                        result_type=req.get("result_type"),
-                        locals=req.get("locals"),
-                        has_memory=bool(req.get("memory_pages")),
-                        memory_pages=req.get("memory_pages"),
+                        **sig_kwargs,
                         verified=is_verified,
                         decode_ms=float(telemetry.get("llm_ms") or 0.0),
                         metadata={
@@ -302,13 +307,13 @@ def create_latent_http_server(
                     pass
 
         res["ratchet_cache"] = {
-            "hit": lookup.hit,
-            "cache_key": lookup.cache_key,
-            "parameterized": lookup.canonical.parameterized,
-            "extracted_args": list(lookup.call_args),
+            "hit": False,
+            "cache_key": canon.cache_key,
+            "parameterized": canon.parameterized,
+            "extracted_args": list(canon.extracted_args),
             "requires_execution": True,
             "skipped_neural_decode": False,
-            "invalidated": lookup.invalidated,
+            "invalidated": invalidated,
         }
         return res
 

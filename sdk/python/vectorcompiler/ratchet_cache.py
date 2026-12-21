@@ -18,6 +18,7 @@ inputs.
 from __future__ import annotations
 
 import base64
+import copy
 import hashlib
 import json
 import os
@@ -719,6 +720,26 @@ class WasmRatchetCache:
             memory_pages=memory_pages,
         )
 
+    @staticmethod
+    def _clone_entry(entry: RatchetEntry) -> RatchetEntry:
+        """Return an isolated copy so callers cannot mutate cached dicts/lists in place."""
+        return RatchetEntry(
+            cache_key=entry.cache_key,
+            canonical_template=entry.canonical_template,
+            signature=entry.signature,
+            ir_sha256=entry.ir_sha256,
+            ir_module=copy.deepcopy(entry.ir_module) if entry.ir_module is not None else None,
+            wasm_sha256=entry.wasm_sha256,
+            wasm_bytes=entry.wasm_bytes,
+            verified=entry.verified,
+            decode_ms=entry.decode_ms,
+            metadata=copy.deepcopy(entry.metadata),
+            created_at=entry.created_at,
+            hit_count=entry.hit_count,
+            ir_module_sha256=entry.ir_module_sha256,
+            entry_sha256=entry.entry_sha256,
+        )
+
     def _verify_entry_integrity(self, key: str, entry: RatchetEntry) -> tuple[bool, str]:
         if entry.cache_key != key:
             return False, "cache_key_mismatch"
@@ -777,7 +798,7 @@ class WasmRatchetCache:
         if decode_ms < 0.0:
             raise ValueError(f"decode_ms must be >= 0, got {decode_ms}")
 
-        ir_dict = dict(ir_module) if ir_module is not None else None
+        ir_dict = copy.deepcopy(dict(ir_module)) if ir_module is not None else None
         computed_ir_sha = compute_ir_sha256(ir_dict) if ir_dict is not None else None
         ir_module_sha: str | None = None
 
@@ -845,7 +866,7 @@ class WasmRatchetCache:
             wasm_bytes=wasm_raw,
             verified=bool(verified),
             decode_ms=float(decode_ms),
-            metadata=dict(metadata) if metadata is not None else {},
+            metadata=copy.deepcopy(dict(metadata)) if metadata is not None else {},
             ir_module_sha256=ir_module_sha,
             entry_sha256=envelope,
         )
@@ -860,7 +881,85 @@ class WasmRatchetCache:
                 self._evictions += 1
             if self._auto_persist and self._persist_path is not None:
                 self.save(self._persist_path)
-        return entry
+        return self._clone_entry(entry)
+
+    def peek(
+        self,
+        prompt: str,
+        *,
+        sig_id: int | None = None,
+        param_types: Sequence[str] | None = None,
+        result_type: str | None = None,
+        has_memory: bool = False,
+        locals: Sequence[str] | None = None,
+        memory_pages: int | None = None,
+    ) -> RatchetLookup:
+        """Inspect a cached entry without incrementing hit/miss/saved-latency counters.
+
+        Still enforces SHA-256 integrity verification (invalidating tampered entries)
+        and ``require_verified``, and returns a deep-copied entry.
+        """
+        canon = self.canonicalize(
+            prompt,
+            sig_id=sig_id,
+            param_types=param_types,
+            result_type=result_type,
+            has_memory=has_memory,
+            locals=locals,
+            memory_pages=memory_pages,
+        )
+        with self._lock:
+            entry = self._entries.get(canon.cache_key)
+            if entry is None:
+                return RatchetLookup(
+                    hit=False,
+                    cache_key=canon.cache_key,
+                    canonical=canon,
+                    entry=None,
+                    call_args=canon.extracted_args,
+                    requires_execution=True,
+                    skip_neural_decode=False,
+                    invalidated=False,
+                    reason="miss",
+                )
+            ok, reason = self._verify_entry_integrity(canon.cache_key, entry)
+            if not ok:
+                self._entries.pop(canon.cache_key, None)
+                self._invalidations += 1
+                return RatchetLookup(
+                    hit=False,
+                    cache_key=canon.cache_key,
+                    canonical=canon,
+                    entry=None,
+                    call_args=canon.extracted_args,
+                    requires_execution=True,
+                    skip_neural_decode=False,
+                    invalidated=True,
+                    reason=reason,
+                )
+            if self._require_verified and not entry.verified:
+                return RatchetLookup(
+                    hit=False,
+                    cache_key=canon.cache_key,
+                    canonical=canon,
+                    entry=None,
+                    call_args=canon.extracted_args,
+                    requires_execution=True,
+                    skip_neural_decode=False,
+                    invalidated=False,
+                    reason="unverified_rejected",
+                )
+            return RatchetLookup(
+                hit=True,
+                cache_key=canon.cache_key,
+                canonical=canon,
+                entry=self._clone_entry(entry),
+                call_args=canon.extracted_args,
+                requires_execution=True,
+                skip_neural_decode=True,
+                invalidated=False,
+                reason="hit",
+            )
 
     def lookup(
         self,
@@ -872,8 +971,14 @@ class WasmRatchetCache:
         has_memory: bool = False,
         locals: Sequence[str] | None = None,
         memory_pages: int | None = None,
+        accept_entry: Callable[[RatchetEntry], bool] | None = None,
     ) -> RatchetLookup:
-        """Look up a prompt + signature, verifying SHA-256 integrity on every read."""
+        """Look up a prompt + signature, verifying SHA-256 integrity on every read.
+
+        If ``accept_entry`` is provided and returns ``False`` for the matched entry,
+        the lookup is treated as a miss so ``hits`` and ``saved_decode_ms`` are only
+        recorded when the caller can actually skip neural decoding.
+        """
         canon = self.canonicalize(
             prompt,
             sig_id=sig_id,
@@ -930,15 +1035,31 @@ class WasmRatchetCache:
                     reason="unverified_rejected",
                 )
 
+            cloned = self._clone_entry(entry)
+            if accept_entry is not None and not accept_entry(cloned):
+                self._misses += 1
+                return RatchetLookup(
+                    hit=False,
+                    cache_key=canon.cache_key,
+                    canonical=canon,
+                    entry=None,
+                    call_args=canon.extracted_args,
+                    requires_execution=True,
+                    skip_neural_decode=False,
+                    invalidated=False,
+                    reason="entry_predicate_rejected",
+                )
+
             self._entries.move_to_end(canon.cache_key)
             entry.hit_count += 1
+            cloned.hit_count = entry.hit_count
             self._hits += 1
             self._saved_decode_ms += entry.decode_ms
             return RatchetLookup(
                 hit=True,
                 cache_key=canon.cache_key,
                 canonical=canon,
-                entry=entry,
+                entry=cloned,
                 call_args=canon.extracted_args,
                 requires_execution=True,
                 skip_neural_decode=True,
@@ -1050,7 +1171,7 @@ class WasmRatchetCache:
         return target
 
     def load(self, path: str | Path | None = None) -> int:
-        """Load persisted cache entries from JSON, verifying structure on load."""
+        """Load persisted cache entries from JSON, verifying integrity and verification policy."""
         source = Path(path) if path is not None else self._persist_path
         if source is None:
             raise ValueError("No persistence path provided and persist_path is not configured")
@@ -1061,7 +1182,13 @@ class WasmRatchetCache:
         with self._lock:
             self._entries.clear()
             for entry in loaded:
-                self._entries[entry.cache_key] = entry
+                ok, _reason = self._verify_entry_integrity(entry.cache_key, entry)
+                if not ok:
+                    self._invalidations += 1
+                    continue
+                if self._require_verified and not entry.verified:
+                    continue
+                self._entries[entry.cache_key] = self._clone_entry(entry)
                 while len(self._entries) > self._max_entries:
                     self._entries.popitem(last=False)
                     self._evictions += 1
