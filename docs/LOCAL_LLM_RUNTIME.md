@@ -131,6 +131,12 @@ Key runtime optimizations in [`mlx_runtime.py`](../sdk/python/vectorcompiler/mlx
 - **Compiled Shapeless FlashAttention:** Wraps all `layer_end` blocks in `mx.compile(..., shapeless=True)` with `mx.unflatten` / `mx.flatten` and `mx.fast.scaled_dot_product_attention(..., mask="causal")`.
 - **Single-Pass `DirectLatentWasmDecoder` & Path Cache:** Encodes `H_14` cross-attention K/V memory once per request (`encode_memory_prefix` / `encode_sequence`) and caches explicit `adapter_weights` paths on `ManifoldEngine`.
 
+- **DFlash-v2 Parallel Block Speculative Decoding, `vc-py` & Calibrated 4-Tier Engine:**
+  - **DFlash-v2 (`qwen3_14b_h20_dflash_drafter.safetensors`, `10.90M` params, `B=8`):** Uses `QwenNativeWasmHeadMLX.forward_kv_block_step` for incremental parallel block verification (`dflash_h20_ir160_results.json`): **`40/40` exact greedy parity**, `34/40` solved, **`77.36 ms` median vs `176.13 ms` greedy (`2.277×`) and `104.70 ms` AR speculative (`1.682×`)**, `1.98` mean rounds, `26` motif-accepted tokens.
+  - **In-Process PyO3 Accelerator (`crates/vc-py`, `vectorcompiler.native_accel`):** Optional `abi3-py310` wheel accelerating `mask_step` (`0.0936 → 0.0022 ms`, **`42.55×`**), `compile_wasm_arith` (`3.5278 → 0.0038 ms`, **`928.37×`**), `execute_wasm_arith` (**`2.89×`**), and `execute_wasm_loop` (**`2.54×`**) with transparent `ManifoldClient` fallback (`vc_py_native_accel_results.json`).
+  - **Lower-KV Prefix Reuse, `WasmRatchetCache` & `CalibratedExecutionEngine`:** Live MLX `pilot_120` (`wave5_phase3_runtime_mlx_results.json`, `calibrated_closed_loop_v41_results.json`): `LowerKvPrefixCache` `1.377×` p50 / `1.63×` p95 lower prefill (`0` mismatches); `CompiledStepBudgetCache` (`256 MiB`) `99.56%` hit rate / `0.999×` decode (memory-bandwidth bound); `WasmRatchetCache` `40/40` warm hits (`0.358 ms` p50, `0` neural decodes, `100%` Wasmtime re-exec); leak-free `CalibratedExecutionEngine` + `qwen3_14b_h20_zobs_repair_head.safetensors` (`94.74%` cond. acc. on `pilot_120` with `4` live `z_obs` rescues; `64.29%` cond. acc. on `RealWorldBench_v1` via `65%` honest abstention + `2` rescues).
+  - **Learned Wavefront DAG Outliner (`qwen3_14b_h20_dag_outliner.safetensors`, `2.63 MB`) & `StitchMotifCodec` (`models/stitch_motifs_ir160_v1.json`):** `95.83%` binary / `93.33%` topology val acc, `17.87%` lossless compression on `long_gt_48`, and strict typed-case `require_behavioral_verify=True` non-regression fallback (`learned_dag_and_motifs_v41_results.json`).
+
 ---
 
 ## 4. Custom Backends (`ResidualExtractor`)

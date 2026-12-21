@@ -55,10 +55,12 @@ def _find_vectorc_binary() -> str:
 
 
 def _try_import_native() -> Any | None:
-    try:
-        return importlib.import_module("vectorcompiler._vc_py")
-    except ImportError:
-        return None
+    for mod_name in ("vectorcompiler._vc_py", "_vc_py"):
+        try:
+            return importlib.import_module(mod_name)
+        except ImportError:
+            continue
+    return None
 
 
 def has_native_accel(*, native_module: Any | None = None) -> bool:

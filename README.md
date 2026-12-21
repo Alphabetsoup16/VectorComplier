@@ -91,7 +91,15 @@ A program that always returns `50` gets the ticket order right once. Change the 
 
 ### How well did it work on Apple Silicon?
 
-In a [separate Apple Silicon pilot](benchmarks/results/m1_pilot_120_qwen3_14b_d20_ir160_results.json), the 4-bit Qwen3-14B single-pass stack answered **96 of 100** compute requests correctly. **94** passed the [stricter checks](benchmarks/research_v1/scorer_worker.py), including live execution without fallback and zero traps. Median compute request time was **457 ms** (**238 ms** with direct output serialization, identical accuracy). All 20 ordinary conversation prompts skipped execution with `0.0` logit difference. A [companion Rust speculative drafter](benchmarks/results/speculative_h20_ir160_results.json) matched the 14B verifier **40/40** greedily on `PLB_40` with **89.8%** token acceptance (**1.64×** speedup, `173.5 → 106.0 ms`).
+In a [separate Apple Silicon pilot](benchmarks/results/m1_pilot_120_qwen3_14b_d20_ir160_results.json), the 4-bit Qwen3-14B single-pass stack answered **96 of 100** compute requests correctly. **94** passed the [stricter checks](benchmarks/research_v1/scorer_worker.py), including live execution without fallback and zero traps. Median compute request time was **457 ms** (**238 ms** with direct output serialization, identical accuracy). All 20 ordinary conversation prompts skipped execution with `0.0` logit difference.
+
+| Acceleration / Runtime Layer | Verified Measurement | Source |
+| --- | --- | --- |
+| **DFlash 4-layer parallel block drafter** (`B=8`, `10.9M` params) | **`40/40` exact parity** · `77.36 ms` vs `176.13 ms` greedy (**`2.277×`**) & `104.70 ms` AR spec (`1.682×`), `1.98` mean rounds | [`dflash_h20_ir160_results.json`](benchmarks/results/dflash_h20_ir160_results.json) |
+| **In-process PyO3 bridge (`vc-py`)** | `mask_step` **`42.55×`** (`0.0022 ms`) · `compile_wasm` **`928.37×`** (`0.0038 ms`) · Wasm exec `2.54–2.89×` | [`vc_py_native_accel_results.json`](benchmarks/results/vc_py_native_accel_results.json) |
+| **Parameterized `WasmRatchetCache`** | **`40/40` warm hits** · `0` neural decodes · `100%` Wasmtime re-exec · **`0.358 ms` p50** (`0.537 ms` p95) | [`wave5_phase3_runtime_mlx_results.json`](benchmarks/results/wave5_phase3_runtime_mlx_results.json) |
+| **Calibrated 4-tier engine** (`pilot_120`, leak-free observable margins) | `90` correct / `5` wrong / `5` abstained (**`94.74%` cond. acc.**) · **`4` live `z_obs` rescues** · `20/20` warm cache hits | [`calibrated_closed_loop_v41_results.json`](benchmarks/results/calibrated_closed_loop_v41_results.json) |
+| **`RealWorldBench_v1`** (`40` production-domain tasks, [`examples/real_world_workflows.py`](examples/real_world_workflows.py)) | Raw `14B`: **`8/40`** (`20.0%`, `40/40` valid) · Calibrated `14B`: **`9` correct** (`+2` `z_obs` rescues), `26` abstained (**`64.29%` cond. acc.**) · Raw `4B`: **`6/40`** (`15.0%`) | [`real_world_bench_v1_results.json`](benchmarks/results/real_world_bench_v1_results.json) |
 
 **What does verification guarantee?** Validation checks the program’s structure. Tests check specific inputs. Z3 can prove a stated property, such as equivalence to a reference function. Choosing the right reference for a request remains a separate problem. [Verification assumptions](docs/THREAT_MODEL.md) · [Sandbox and security](docs/SECURITY.md)
 

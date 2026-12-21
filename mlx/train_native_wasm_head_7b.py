@@ -312,6 +312,37 @@ class QwenNativeWasmHeadMLX(nn.Module):
         logits = self.wasm_head(h_out.astype(mx.float32))[0, 0]
         return logits, new_kv
 
+    def forward_kv_block_step(
+        self,
+        tok_ids: list[int],
+        kv_cache: list[tuple[mx.array, mx.array]],
+        offset: int,
+        ext: Qwen25CoderExtractor,
+    ) -> tuple[mx.array, list[tuple[mx.array, mx.array]]]:
+        """Multi-token (`B=1, T=len(tok_ids)`) KV-cached parallel verification step."""
+        w = ext.weights
+        dtype = ext.act_dtype
+        t_q = len(tok_ids)
+        if t_q == 0:
+            raise ValueError("tok_ids must be non-empty")
+        x = (self.wasm_emb(mx.array([tok_ids], dtype=mx.int32)) * self.emb_scale).astype(dtype)
+        if t_q == 1:
+            mask_4d: Any = None
+        else:
+            t_k = offset + t_q
+            q_pos = mx.arange(offset, offset + t_q, dtype=mx.int32)[:, None]
+            k_pos = mx.arange(0, t_k, dtype=mx.int32)[None, :]
+            mask_4d = mx.where(
+                k_pos <= q_pos, mx.array(0.0, dtype=dtype), mx.array(-1e4, dtype=dtype)
+            )[None, None, :, :]
+        new_kv: list[tuple[mx.array, mx.array]] = []
+        for idx, li in enumerate(range(self.layer_split, self.n_layers)):
+            x, kv = self._run_layer(x, li, ext, mask_4d=mask_4d, kv=kv_cache[idx], offset=offset)
+            new_kv.append(kv)
+        h_out = mx.fast.rms_norm(x, w["model.norm.weight"], ext.rms_eps)
+        logits = self.wasm_head(h_out.astype(mx.float32))[0]  # [t_q, vocab_size]
+        return logits, new_kv
+
 
 def _save_native_head_checkpoint(
     model: QwenNativeWasmHeadMLX, path: Path, *, source_model: str

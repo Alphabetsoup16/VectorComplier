@@ -10,6 +10,12 @@ Generated programmatically by [`benchmarks/v30_benchmark_card/generate_card.py`]
 | **Compact 4B d18 RLOO (160-tok, Promoted)** | 200G / 218F /296 · Sealed 1,000: 476s/555e (0 traps, 240.77 ms) | `flagship_qwen3_4b_v40_depth18_ir160_rloo_results.json` |
 | **Mid 8B d18 RLOO (160-tok, Promoted)** | 183G / 213F /296 · Sealed 1,000: 457s/546e (0 traps, 252.68 ms) | `flagship_qwen3_8b_v40_depth18_ir160_rloo_results.json` |
 | **Local MLX M1 pilot_120 (H20 single-pass)** | 96% ans / 94% strict · 100/100 routed · 20/20 0.0-diff bypass · 0 traps · 457.33 ms p50 (`237.65 ms` direct) | `m1_pilot_120_qwen3_14b_d20_ir160_results.json` |
+| **H20 DFlash-v2 4L Parallel Block Drafter (`B=8`)** | 40/40 parity · 34/40 PLB_40 · **77.36 ms vs 176.13 ms greedy (2.277×)** · 1.98 rounds · 26 motif tokens | `dflash_h20_ir160_results.json` |
+| **PyO3 Native Bridge (`crates/vc-py`)** | `mask_step` 42.55× (0.0022 ms) · `compile_wasm` 928.37× (0.0038 ms) · exec 2.54–2.89× (100% equiv.) | `vc_py_native_accel_results.json` |
+| **MLX Runtime Stack (`pilot_120`, `Qwen3-14B-4bit`)** | Lower-KV 1.377× p50 / 1.63× p95 prefill (0 diff) · `mx.compile` 0.999× · Ratchet 40/40 hits (0.358 ms p50) | `wave5_phase3_runtime_mlx_results.json` |
+| **Calibrated 4-Tier Engine (`n=240` dev, leak-free)** | `pilot_120`: 90 ok / 5 wrong / 5 abstain (**94.74%** cond acc, 4 rescues) · `RW_v1`: 9 ok / 5 wrong / 26 abstain (**64.29%** cond acc, 2 rescues) | `calibrated_closed_loop_v41_results.json` |
+| **DAG Outliner & Stitch Motifs (train-only)** | 95.83% bin / 93.33% topo (2.63 MB) · 16 motifs: 23/23 lossless `long_gt_48` (**17.87%**, 1.218×) · 0 regressions | `learned_dag_and_motifs_v41_results.json` |
+| **`RealWorldBench_v1` (40 production tasks)** | Raw `14B`: **8/40** (20.0%) · Raw `4B`: **6/40** (15.0%) · `4B` Rust-SFT ablation (held back): 4/40 (10.0%) | `real_world_bench_v1_results.json` |
 | **H20 160-tok Rust Speculative Drafter** | 40/40 parity · 89.8% accept (273/304) · 34/40 PLB_40 · 1.64× speedup (173.5 → 106.0 ms) | `speculative_h20_ir160_results.json` |
 | **H20 Auxiliary Heads (FP32/Ternary Gate, Extractor, Projector)** | Gates 1,320/1,320 (0.062 / 0.682 ms) · Extractor 1.91 MiB (sig 98.25%, fmt 100%) · Projector 30/30 | `h20_single_pass_aux_heads_v40_results.json` |
 | **M5 Depth Curve (Qwen3-8B, 6/6)** | 18/36L (50%): 171G/193F, 229e, 226.033 ms vs 36/36L: 173G/197F, 234e, 487.44 ms | `m5_layer_depth_ablation_qwen3_8b_results.json` |

@@ -1,0 +1,411 @@
+{
+  "schema_version": 1,
+  "base_vocab_size": 160,
+  "extended_vocab_size": 176,
+  "source": "v40_sft_train_only",
+  "metadata": {
+    "train_rows": 27862
+  },
+  "motifs": [
+    {
+      "macro_id": 160,
+      "name": "stitch_motif_00",
+      "tokens": [
+        "i32_const_1",
+        "br_if_1",
+        "end",
+        "end"
+      ],
+      "token_ids": [
+        15,
+        71,
+        3,
+        3
+      ],
+      "length": 4,
+      "count": 3855,
+      "tokens_saved": 11565
+    },
+    {
+      "macro_id": 161,
+      "name": "stitch_motif_01",
+      "tokens": [
+        "i32_const_0",
+        "local_get_0",
+        "for_lt_l2"
+      ],
+      "token_ids": [
+        14,
+        62,
+        106
+      ],
+      "length": 3,
+      "count": 2984,
+      "tokens_saved": 5968
+    },
+    {
+      "macro_id": 162,
+      "name": "stitch_motif_02",
+      "tokens": [
+        "local_set_2",
+        "loop_void",
+        "local_get_2",
+        "local_get_0",
+        "i32_le_s",
+        "if_void"
+      ],
+      "token_ids": [
+        67,
+        9,
+        66,
+        62,
+        131,
+        10
+      ],
+      "length": 6,
+      "count": 1096,
+      "tokens_saved": 5480
+    },
+    {
+      "macro_id": 163,
+      "name": "stitch_motif_03",
+      "tokens": [
+        "local_get_2",
+        "i32_const_1",
+        "i32_add",
+        "local_set_2",
+        "i32_const_1",
+        "br_if_1",
+        "end",
+        "end"
+      ],
+      "token_ids": [
+        66,
+        15,
+        25,
+        67,
+        15,
+        71,
+        3,
+        3
+      ],
+      "length": 8,
+      "count": 1224,
+      "tokens_saved": 4896
+    },
+    {
+      "macro_id": 164,
+      "name": "stitch_motif_04",
+      "tokens": [
+        "for_end",
+        "local_get_1",
+        "return"
+      ],
+      "token_ids": [
+        110,
+        64,
+        2
+      ],
+      "length": 3,
+      "count": 2398,
+      "tokens_saved": 4796
+    },
+    {
+      "macro_id": 165,
+      "name": "stitch_motif_05",
+      "tokens": [
+        "zero_l2",
+        "i32_const_0",
+        "local_get_1",
+        "for_lt_l3",
+        "local_get_0",
+        "local_get_3"
+      ],
+      "token_ids": [
+        115,
+        14,
+        64,
+        107,
+        62,
+        68
+      ],
+      "length": 6,
+      "count": 853,
+      "tokens_saved": 4265
+    },
+    {
+      "macro_id": 166,
+      "name": "stitch_motif_06",
+      "tokens": [
+        "for_end",
+        "local_get_2",
+        "return"
+      ],
+      "token_ids": [
+        110,
+        66,
+        2
+      ],
+      "length": 3,
+      "count": 1881,
+      "tokens_saved": 3762
+    },
+    {
+      "macro_id": 167,
+      "name": "stitch_motif_07",
+      "tokens": [
+        "local_get_3",
+        "i32_const_1",
+        "i32_add",
+        "local_set_3",
+        "i32_const_1",
+        "br_if_1",
+        "end",
+        "end"
+      ],
+      "token_ids": [
+        68,
+        15,
+        25,
+        69,
+        15,
+        71,
+        3,
+        3
+      ],
+      "length": 8,
+      "count": 869,
+      "tokens_saved": 3476
+    },
+    {
+      "macro_id": 168,
+      "name": "stitch_motif_08",
+      "tokens": [
+        "i32_const_0",
+        "i32_gt_s",
+        "br_if_0",
+        "end",
+        "local_get_0"
+      ],
+      "token_ids": [
+        14,
+        38,
+        70,
+        3,
+        62
+      ],
+      "length": 5,
+      "count": 757,
+      "tokens_saved": 3028
+    },
+    {
+      "macro_id": 169,
+      "name": "stitch_motif_09",
+      "tokens": [
+        "zero_l2",
+        "i32_const_0",
+        "local_get_0",
+        "for_lt_l3",
+        "i32_const_0",
+        "local_get_1",
+        "for_lt_l4"
+      ],
+      "token_ids": [
+        115,
+        14,
+        62,
+        107,
+        14,
+        64,
+        108
+      ],
+      "length": 7,
+      "count": 450,
+      "tokens_saved": 2700
+    },
+    {
+      "macro_id": 170,
+      "name": "stitch_motif_10",
+      "tokens": [
+        "local_set_1",
+        "loop_void",
+        "local_get_1",
+        "local_get_0",
+        "i32_le_s",
+        "if_void"
+      ],
+      "token_ids": [
+        65,
+        9,
+        64,
+        62,
+        131,
+        10
+      ],
+      "length": 6,
+      "count": 517,
+      "tokens_saved": 2585
+    },
+    {
+      "macro_id": 171,
+      "name": "stitch_motif_11",
+      "tokens": [
+        "local_set_3",
+        "loop_void",
+        "local_get_3",
+        "local_get_1",
+        "i32_le_s",
+        "if_void"
+      ],
+      "token_ids": [
+        69,
+        9,
+        68,
+        64,
+        131,
+        10
+      ],
+      "length": 6,
+      "count": 487,
+      "tokens_saved": 2435
+    },
+    {
+      "macro_id": 172,
+      "name": "stitch_motif_12",
+      "tokens": [
+        "zero_l1",
+        "i32_const_1",
+        "local_get_0",
+        "i32_const_1",
+        "i32_add",
+        "for_lt_l2",
+        "local_get_2"
+      ],
+      "token_ids": [
+        114,
+        15,
+        62,
+        15,
+        25,
+        106,
+        66
+      ],
+      "length": 7,
+      "count": 338,
+      "tokens_saved": 2028
+    },
+    {
+      "macro_id": 173,
+      "name": "stitch_motif_13",
+      "tokens": [
+        "local_set_0",
+        "local_get_2",
+        "i32_const_1",
+        "i32_sub",
+        "local_set_2",
+        "local_get_2",
+        "i32_const_0",
+        "i32_gt_s",
+        "br_if_0",
+        "end",
+        "local_get_0"
+      ],
+      "token_ids": [
+        63,
+        66,
+        15,
+        26,
+        67,
+        66,
+        14,
+        38,
+        70,
+        3,
+        62
+      ],
+      "length": 11,
+      "count": 320,
+      "tokens_saved": 1920
+    },
+    {
+      "macro_id": 174,
+      "name": "stitch_motif_14",
+      "tokens": [
+        "i32_add",
+        "local_set_4",
+        "end",
+        "local_get_3",
+        "i32_const_1",
+        "i32_add",
+        "local_set_3",
+        "i32_const_1",
+        "br_if_1",
+        "end",
+        "end",
+        "local_get_2",
+        "i32_const_1",
+        "i32_add",
+        "local_set_2",
+        "i32_const_1",
+        "br_if_1",
+        "end",
+        "end",
+        "local_get_4",
+        "return"
+      ],
+      "token_ids": [
+        25,
+        98,
+        3,
+        68,
+        15,
+        25,
+        69,
+        15,
+        71,
+        3,
+        3,
+        66,
+        15,
+        25,
+        67,
+        15,
+        71,
+        3,
+        3,
+        97,
+        2
+      ],
+      "length": 21,
+      "count": 310,
+      "tokens_saved": 1860
+    },
+    {
+      "macro_id": 175,
+      "name": "stitch_motif_15",
+      "tokens": [
+        "local_get_1",
+        "i32_const_1",
+        "i32_add",
+        "local_set_1",
+        "i32_const_1",
+        "br_if_1",
+        "end",
+        "end"
+      ],
+      "token_ids": [
+        64,
+        15,
+        25,
+        65,
+        15,
+        71,
+        3,
+        3
+      ],
+      "length": 8,
+      "count": 463,
+      "tokens_saved": 1852
+    }
+  ]
+}

@@ -102,7 +102,8 @@ _ADD_IR: dict[str, Any] = {
 
 class NativeAccelTest(unittest.TestCase):
     def test_detection_helper(self) -> None:
-        self.assertFalse(has_native_accel())
+        with mock.patch("vectorcompiler.native_accel._try_import_native", return_value=None):
+            self.assertFalse(has_native_accel())
         self.assertTrue(has_native_accel(native_module=_MockNativeModule()))
         incomplete = types.SimpleNamespace(mask_step=lambda *a: None)
         self.assertFalse(has_native_accel(native_module=incomplete))
@@ -135,7 +136,8 @@ class NativeAccelTest(unittest.TestCase):
 
     def test_transparent_fallback_to_manifold_client(self) -> None:
         client = _MockManifoldClient()
-        backend = AccelBackend(client=client, native_module=None, prefer_native=True)
+        with mock.patch("vectorcompiler.native_accel._try_import_native", return_value=None):
+            backend = AccelBackend(client=client, native_module=None, prefer_native=True)
 
         self.assertFalse(backend.is_native)
         self.assertEqual(backend.backend_name, "manifold_subprocess")

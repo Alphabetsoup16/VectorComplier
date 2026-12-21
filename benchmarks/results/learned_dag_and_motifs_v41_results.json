@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "suite": "learned_dag_and_motifs_v41",
+  "backbone": "Qwen3-14B-4bit",
+  "layer_split": 20,
+  "outliner_ckpt": "qwen3_14b_h20_dag_outliner.safetensors",
+  "outliner_mb": 2.63,
+  "outliner_params": 1312138,
+  "outliner_val_n": 120,
+  "outliner_val_binary_acc": 0.9583,
+  "outliner_val_topo_acc": 0.9333,
+  "stitch_motifs_count": 16,
+  "stitch_motifs_on_long_gt_48": {
+    "programs": 23,
+    "roundtrip_ok": 23,
+    "roundtrip_lossless": true,
+    "raw_tokens": 1209,
+    "compressed_tokens": 993,
+    "tokens_saved": 216,
+    "savings_pct": 17.87,
+    "compression_ratio_x": 1.218
+  },
+  "long_gt_48": {
+    "tasks": 23,
+    "flat_valid": 23,
+    "flat_solved": 1,
+    "rule_triggered": 9,
+    "rule_solved": 0,
+    "learned_dag_triggered": 18,
+    "learned_dag_verified_decomposed": 0,
+    "learned_dag_fallback_to_flat": 18,
+    "learned_dag_solved": 1,
+    "predicted_topology_hist": {
+      "nested_loop_2stage": 18,
+      "flat": 5
+    }
+  },
+  "compositional_bench_v1": {
+    "tasks": 20,
+    "flat_valid": 20,
+    "flat_solved": 6,
+    "rule_triggered": 0,
+    "rule_solved": 0,
+    "learned_dag_triggered": 20,
+    "learned_dag_verified_decomposed": 0,
+    "learned_dag_fallback_to_flat": 20,
+    "learned_dag_solved": 6,
+    "predicted_topology_hist": {
+      "diamond_2_to_1": 20
+    }
+  },
+  "total_seconds": 180.83
+}

@@ -1475,6 +1475,8 @@ class MlxQwenResidualBackend:
         generated: list[int] = []
         stop_reason = "max_tokens"
         cur_tok = int(np.argmax(first_logits_np)) if all_finite else -1
+        compile_budget_cache = self._compile_budget_cache
+        n_upper_layers = max(0, int(self._n_layers) - int(layer_end))
         for step in range(max(0, int(max_new_tokens))):
             if cur_tok < 0 or cur_tok in stop_set:
                 stop_reason = "stop_token"
@@ -1492,11 +1494,64 @@ class MlxQwenResidualBackend:
             kv_lower = new_kv_lower
 
             up_offset = p_len + inj_count + step
-            new_kv_upper: list[tuple[Any, Any]] = []
-            for idx, li in enumerate(range(layer_end, self._n_layers)):
-                hs, kv_u = self._run_block_with_kv(hs, li, {}, 1.0, up_offset, kv_upper[idx])
-                new_kv_upper.append(kv_u)
-            kv_upper = new_kv_upper
+            if compile_budget_cache is not None and n_upper_layers > 0:
+                kv_bucket_pow2 = 1 << max(4, (up_offset + 1).bit_length())
+                c_key = (int(layer_end), int(self._n_layers), kv_bucket_pow2)
+                est_bytes = max(1, n_upper_layers * 256 * 1024)
+
+                def _make_upper_step(
+                    _layer_end: int = int(layer_end),
+                    _n_layers: int = int(self._n_layers),
+                ) -> Any:
+                    def _step_fn(
+                        h_in: Any,
+                        off_val: Any,
+                        *flat_kv: Any,
+                    ) -> tuple[Any, ...]:
+                        cur_h = h_in
+                        out_kv: list[Any] = []
+                        for u_idx, u_li in enumerate(range(_layer_end, _n_layers)):
+                            cur_h, (kn, vn) = self._run_block_with_kv(
+                                cur_h,
+                                u_li,
+                                {},
+                                1.0,
+                                off_val,
+                                (flat_kv[2 * u_idx], flat_kv[2 * u_idx + 1]),
+                            )
+                            out_kv.extend((kn, vn))
+                        return (cur_h, *out_kv)
+
+                    return mx.compile(_step_fn)
+
+                compiled_upper = compile_budget_cache.get_or_compile(
+                    c_key, est_bytes, _make_upper_step
+                )
+                flat_past: list[Any] = []
+                for k_u, v_u in kv_upper:
+                    flat_past.extend((k_u, v_u))
+                try:
+                    c_out = compiled_upper(hs, up_offset, *flat_past)
+                    hs = c_out[0]
+                    kv_upper = [
+                        (c_out[1 + 2 * u_idx], c_out[2 + 2 * u_idx])
+                        for u_idx in range(n_upper_layers)
+                    ]
+                except Exception:
+                    compile_budget_cache.invalidate(c_key)
+                    new_kv_upper_fb: list[tuple[Any, Any]] = []
+                    for idx, li in enumerate(range(layer_end, self._n_layers)):
+                        hs, kv_u = self._run_block_with_kv(
+                            hs, li, {}, 1.0, up_offset, kv_upper[idx]
+                        )
+                        new_kv_upper_fb.append(kv_u)
+                    kv_upper = new_kv_upper_fb
+            else:
+                new_kv_upper: list[tuple[Any, Any]] = []
+                for idx, li in enumerate(range(layer_end, self._n_layers)):
+                    hs, kv_u = self._run_block_with_kv(hs, li, {}, 1.0, up_offset, kv_upper[idx])
+                    new_kv_upper.append(kv_u)
+                kv_upper = new_kv_upper
 
             logits_s_f32 = self._lm_head_logits(hs).astype(mx.float32)
             mx.eval(logits_s_f32)
@@ -1509,7 +1564,7 @@ class MlxQwenResidualBackend:
         decode_ms = (time.perf_counter() - t_dec) * 1000.0
         total_ms = (time.perf_counter() - t_start) * 1000.0
 
-        return {
+        out_payload: dict[str, Any] = {
             "text": self.decode_token_ids(generated),
             "token_ids": generated,
             "stop_reason": stop_reason,
@@ -1522,6 +1577,9 @@ class MlxQwenResidualBackend:
             "decode_ms": round(decode_ms, 3),
             "total_ms": round(total_ms, 3),
         }
+        if compile_budget_cache is not None:
+            out_payload["compile_cache_stats"] = compile_budget_cache.stats()
+        return out_payload
 
     def resume_upper_layers(
         self,

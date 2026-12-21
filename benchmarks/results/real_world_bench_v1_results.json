@@ -1,0 +1,113 @@
+{
+  "schema_version": 1,
+  "suite": "RealWorldBench_v1",
+  "total_tasks": 40,
+  "runs": [
+    {
+      "model": "qwen3-14b-flagship",
+      "head_ckpt": "qwen3_14b_exec_ir160.safetensors",
+      "layer_split": 20,
+      "vocab_size": 160,
+      "tasks": 40,
+      "valid": 40,
+      "solved": 8,
+      "solve_rate": 0.2,
+      "decode_p50_ms": 849.27,
+      "warm_ratchet_p50_ms": 0.679,
+      "dsse_receipts_verified": "1/1",
+      "by_category": {
+        "financial_fixed_point": {
+          "solved": 0,
+          "valid": 10,
+          "total": 10
+        },
+        "checksum_hash_codec": {
+          "solved": 2,
+          "valid": 10,
+          "total": 10
+        },
+        "streaming_etl_slices": {
+          "solved": 6,
+          "valid": 10,
+          "total": 10
+        },
+        "policy_agent_microkernels": {
+          "solved": 0,
+          "valid": 10,
+          "total": 10
+        }
+      }
+    },
+    {
+      "model": "qwen3-4b-flagship",
+      "head_ckpt": "qwen3_4b_exec_ir160.safetensors",
+      "layer_split": 18,
+      "vocab_size": 160,
+      "tasks": 40,
+      "valid": 40,
+      "solved": 6,
+      "solve_rate": 0.15,
+      "decode_p50_ms": 190.1,
+      "warm_ratchet_p50_ms": 0.593,
+      "dsse_receipts_verified": "1/1",
+      "by_category": {
+        "financial_fixed_point": {
+          "solved": 0,
+          "valid": 10,
+          "total": 10
+        },
+        "checksum_hash_codec": {
+          "solved": 2,
+          "valid": 10,
+          "total": 10
+        },
+        "streaming_etl_slices": {
+          "solved": 4,
+          "valid": 10,
+          "total": 10
+        },
+        "policy_agent_microkernels": {
+          "solved": 0,
+          "valid": 10,
+          "total": 10
+        }
+      }
+    },
+    {
+      "model": "qwen3-4b-rust-sft-ablation",
+      "head_ckpt": "qwen3_4b_v41_depth18_ir160_sft.safetensors",
+      "layer_split": 18,
+      "vocab_size": 160,
+      "tasks": 40,
+      "valid": 40,
+      "solved": 4,
+      "solve_rate": 0.1,
+      "decode_p50_ms": 263.44,
+      "warm_ratchet_p50_ms": 0.6,
+      "dsse_receipts_verified": "1/1",
+      "by_category": {
+        "financial_fixed_point": {
+          "solved": 0,
+          "valid": 10,
+          "total": 10
+        },
+        "checksum_hash_codec": {
+          "solved": 2,
+          "valid": 10,
+          "total": 10
+        },
+        "streaming_etl_slices": {
+          "solved": 2,
+          "valid": 10,
+          "total": 10
+        },
+        "policy_agent_microkernels": {
+          "solved": 0,
+          "valid": 10,
+          "total": 10
+        }
+      }
+    }
+  ],
+  "total_seconds": 86.45
+}

@@ -13,6 +13,13 @@ from .block_drafter import (
     masked_greedy_argmax,
     verify_block_greedy,
 )
+from .calibrated_engine import (
+    CalibratedExecutionEngine,
+    CalibratedPolicyConfig,
+    CalibratedRunResult,
+    CandidateArtifact,
+    ExecOutcome,
+)
 from .client import (
     ManifoldClient,
     ManifoldError,
@@ -28,6 +35,16 @@ from .conformal_guard import (
     SplitConformalGuard,
     clopper_pearson_upper_bound,
     compute_finite_sample_quantile,
+)
+from .dag_outliner import (
+    DAG_OUTLINER_ARCH,
+    DAG_TOPOLOGIES,
+    CompositionalDagExecutor,
+    CompositionalExecResult,
+    DagOutlinePrediction,
+    LearnedWavefrontOutliner,
+    StageSpec,
+    default_stage_specs_for_topology,
 )
 from .decomposer import (
     CAND_FEATURE_DIM,
@@ -99,6 +116,7 @@ from .mlx_runtime import (
     load_native_wasm_head_metadata,
     load_safetensors_selective,
 )
+from .motif_codec import CODEC_SCHEMA_VERSION, CodecMotif, StitchMotifCodec
 from .native_accel import AccelBackend, has_native_accel
 from .planner import (
     HierarchicalLatentPlanner,
@@ -148,6 +166,9 @@ from .ternary import (
 __all__ = [
     "AGENT_PRESETS",
     "CAND_FEATURE_DIM",
+    "CODEC_SCHEMA_VERSION",
+    "DAG_OUTLINER_ARCH",
+    "DAG_TOPOLOGIES",
     "INTERFACE_EXTRACTOR_ARCH",
     "MODEL_ALIASES",
     "PROMPT_CONDITIONING_NONE",
@@ -168,14 +189,23 @@ __all__ = [
     "BlockDraftConfig",
     "BlockSpeculativeResult",
     "BlockVerifyStep",
+    "CalibratedExecutionEngine",
+    "CalibratedPolicyConfig",
+    "CalibratedRunResult",
+    "CandidateArtifact",
     "CandidateRerankerHead",
     "CanonicalPrompt",
     "CheckpointHeaderInfo",
+    "CodecMotif",
     "CompiledStepBudgetCache",
+    "CompositionalDagExecutor",
+    "CompositionalExecResult",
     "ConformalCalibrationSample",
     "ConformalDecision",
     "ConformalFeatures",
+    "DagOutlinePrediction",
     "EngineTapConfig",
+    "ExecOutcome",
     "ExecutableHeadBundle",
     "ExecutableHeadSpec",
     "ExecutableOutput",
@@ -188,6 +218,7 @@ __all__ = [
     "InterleavedRunResult",
     "LatentRepairHead",
     "LatentSession",
+    "LearnedWavefrontOutliner",
     "LocalLatentRuntime",
     "LowerKvPrefixCache",
     "MacroMotif",
@@ -215,6 +246,8 @@ __all__ = [
     "SglangHiddenStateTap",
     "SinglePassLatentGate",
     "SplitConformalGuard",
+    "StageSpec",
+    "StitchMotifCodec",
     "TapCapture",
     "TernarySinglePassGate",
     "UpstreamForwarder",
@@ -241,6 +274,7 @@ __all__ = [
     "compute_wavefront_levels",
     "configure_mlx_metal_env",
     "create_latent_http_server",
+    "default_stage_specs_for_topology",
     "detect_model_profile",
     "encode_execution_feedback",
     "encode_execution_result",
