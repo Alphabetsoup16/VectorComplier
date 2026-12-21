@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="340" viewBox="0 0 1200 340" role="img" aria-labelledby="title desc">
+<title id="title">Four questions for Execution Models</title>
+<desc id="desc">Test autonomous answers, unseen inputs, speed at equal accuracy and which components matter at scale.</desc>
+<defs>
+<linearGradient id="bg" x2="1" y2=".55"><stop stop-color="#080f20"/><stop offset="1" stop-color="#132848"/></linearGradient>
+<linearGradient id="line"><stop stop-color="#74f5db"/><stop offset=".5" stop-color="#83bdff"/><stop offset="1" stop-color="#b5a6ff"/></linearGradient>
+</defs>
+<rect width="1200" height="340" rx="24" fill="url(#bg)"/>
+<text x="44" y="55" font-family="Helvetica Neue,Arial,sans-serif" font-size="22" font-weight="bold" letter-spacing="3" fill="#74f5db" text-anchor="start">OPEN RESEARCH QUESTIONS</text>
+<path d="M150 144H1050" stroke="url(#line)" stroke-width="3" stroke-dasharray="6 9"/><g transform="translate(150 144)" stroke="#74f5db" fill="#122542"><circle r="54" opacity=".3"/><circle r="47" stroke-width="2"/><path d="M-26 -12H10L1 -21M10 -12L1 -3M26 12H-10L-1 3M-10 12L-1 21" fill="none" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></g><text x="150" y="236" font-family="Helvetica Neue,Arial,sans-serif" font-size="29" font-weight="bold" letter-spacing="0" fill="#74f5db" text-anchor="middle">Autonomy</text>
+<text x="150" y="276" font-family="Helvetica Neue,Arial,sans-serif" font-size="24" font-weight="normal" letter-spacing="0" fill="#f5f8ff" text-anchor="middle">Can it answer</text>
+<text x="150" y="307" font-family="Helvetica Neue,Arial,sans-serif" font-size="24" font-weight="normal" letter-spacing="0" fill="#f5f8ff" text-anchor="middle">without fallback?</text>
+<g transform="translate(450 144)" stroke="#83bdff" fill="#122542"><circle r="54" opacity=".3"/><circle r="47" stroke-width="2"/><path d="M-24 -20H-7V-3H-24Z M7 -20H24V-3H7Z M-24 7H-7V24H-24Z M15 6V24M6 15H24" fill="none" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></g><text x="450" y="236" font-family="Helvetica Neue,Arial,sans-serif" font-size="29" font-weight="bold" letter-spacing="0" fill="#83bdff" text-anchor="middle">Generalization</text>
+<text x="450" y="276" font-family="Helvetica Neue,Arial,sans-serif" font-size="24" font-weight="normal" letter-spacing="0" fill="#f5f8ff" text-anchor="middle">Does the rule work</text>
+<text x="450" y="307" font-family="Helvetica Neue,Arial,sans-serif" font-size="24" font-weight="normal" letter-spacing="0" fill="#f5f8ff" text-anchor="middle">on unseen inputs?</text>
+<g transform="translate(750 144)" stroke="#b5a6ff" fill="#122542"><circle r="54" opacity=".3"/><circle r="47" stroke-width="2"/><path d="M-27 12A27 27 0 1 1 27 12M0 9L15 -9M-16 9H-20M16 9H20M0 -12V-8" fill="none" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></g><text x="750" y="236" font-family="Helvetica Neue,Arial,sans-serif" font-size="29" font-weight="bold" letter-spacing="0" fill="#b5a6ff" text-anchor="middle">Efficiency</text>
+<text x="750" y="276" font-family="Helvetica Neue,Arial,sans-serif" font-size="24" font-weight="normal" letter-spacing="0" fill="#f5f8ff" text-anchor="middle">Is it faster at the</text>
+<text x="750" y="307" font-family="Helvetica Neue,Arial,sans-serif" font-size="24" font-weight="normal" letter-spacing="0" fill="#f5f8ff" text-anchor="middle">same accuracy?</text>
+<g transform="translate(1050 144)" stroke="#ffda9d" fill="#122542"><circle r="54" opacity=".3"/><circle r="47" stroke-width="2"/><path d="M-25 21V8H-15V21ZM-5 21V-6H5V21ZM15 21V-21H25V21Z" fill="none" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></g><text x="1050" y="236" font-family="Helvetica Neue,Arial,sans-serif" font-size="29" font-weight="bold" letter-spacing="0" fill="#ffda9d" text-anchor="middle">Scaling</text>
+<text x="1050" y="276" font-family="Helvetica Neue,Arial,sans-serif" font-size="24" font-weight="normal" letter-spacing="0" fill="#f5f8ff" text-anchor="middle">Which parts help</text>
+<text x="1050" y="307" font-family="Helvetica Neue,Arial,sans-serif" font-size="24" font-weight="normal" letter-spacing="0" fill="#f5f8ff" text-anchor="middle">as models grow?</text>
+
+</svg>
