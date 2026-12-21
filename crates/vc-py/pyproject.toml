@@ -1,0 +1,15 @@
+[build-system]
+requires = ["maturin>=1.7,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "vectorcompiler-native"
+version = "0.1.0"
+description = "Optional PyO3 abi3-py310 native accelerator for VectorCompiler mask, Wasm lowering, and Wasmtime execution."
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
+
+[tool.maturin]
+module-name = "vectorcompiler._vc_py"
+features = ["pyo3/extension-module"]
+strip = true

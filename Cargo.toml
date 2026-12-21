@@ -11,6 +11,7 @@ members = [
     "crates/vc-manifold",
     "crates/vc-cli",
 ]
+exclude = ["crates/vc-py"]
 
 [workspace.package]
 version = "6.1.1"

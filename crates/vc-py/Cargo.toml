@@ -1,0 +1,22 @@
+[package]
+name = "vc-py"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+description = "Opt-in standalone PyO3 abi3-py310 Python extension for VectorCompiler mask/lower/verify hot paths."
+
+# Standalone workspace root so `crates/vc-py` stays isolated from root Cargo CI.
+[workspace]
+
+[lib]
+name = "_vc_py"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = { version = "0.23", features = ["extension-module", "abi3-py310"] }
+serde_json = "1.0"
+vc-ir = { path = "../vc-ir" }
+vc-lower-wasm = { path = "../vc-lower-wasm" }
+vc-verify = { path = "../vc-verify" }
+vc-manifold = { path = "../vc-manifold" }

@@ -10,7 +10,8 @@ import os
 import re
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections import OrderedDict
+from collections.abc import Callable, Hashable, Sequence
 from pathlib import Path
 from typing import Any, Protocol, TypeVar
 
@@ -107,6 +108,232 @@ def load_safetensors_selective(
 _T = TypeVar("_T")
 
 
+class CompiledStepBudgetCache:
+    """Thread-safe byte-budget LRU manager for shape/bucket-keyed compiled decode steps."""
+
+    def __init__(self, max_bytes: int) -> None:
+        if max_bytes < 1:
+            raise ValueError(f"max_bytes must be >= 1, got {max_bytes}")
+        self._max_bytes = int(max_bytes)
+        self._lock = threading.RLock()
+        self._entries: OrderedDict[Hashable, tuple[Any, int]] = OrderedDict()
+        self._used_bytes = 0
+        self._peak_bytes = 0
+        self._hits = 0
+        self._misses = 0
+        self._compiles = 0
+        self._evictions = 0
+        self._evicted_bytes = 0
+        self._oversized_bypasses = 0
+
+    @classmethod
+    def from_megabytes(cls, budget_mb: float) -> CompiledStepBudgetCache:
+        if not math.isfinite(budget_mb) or budget_mb <= 0.0:
+            raise ValueError(f"budget_mb must be finite and > 0, got {budget_mb!r}")
+        return cls(max(1, round(budget_mb * 1024.0 * 1024.0)))
+
+    @property
+    def max_bytes(self) -> int:
+        return self._max_bytes
+
+    @property
+    def used_bytes(self) -> int:
+        with self._lock:
+            return self._used_bytes
+
+    def __len__(self) -> int:
+        with self._lock:
+            return len(self._entries)
+
+    def get_or_compile(
+        self,
+        key: Hashable,
+        estimated_bytes: int,
+        factory: Callable[[], _T],
+    ) -> _T:
+        """Return a cached compiled callable for `key`, compiling and LRU-evicting on miss."""
+        est = int(estimated_bytes)
+        if est < 0:
+            raise ValueError(f"estimated_bytes must be >= 0, got {estimated_bytes}")
+        with self._lock:
+            existing = self._entries.get(key)
+            if existing is not None:
+                self._entries.move_to_end(key)
+                self._hits += 1
+                fn: _T = existing[0]
+                return fn
+            self._misses += 1
+
+        compiled = factory()
+        with self._lock:
+            self._compiles += 1
+            if est > self._max_bytes:
+                self._oversized_bypasses += 1
+                return compiled
+            prev = self._entries.pop(key, None)
+            if prev is not None:
+                self._used_bytes -= prev[1]
+            while self._entries and (self._used_bytes + est) > self._max_bytes:
+                _ev_key, (_ev_fn, ev_bytes) = self._entries.popitem(last=False)
+                self._used_bytes -= ev_bytes
+                self._evictions += 1
+                self._evicted_bytes += ev_bytes
+            self._entries[key] = (compiled, est)
+            self._used_bytes += est
+            if self._used_bytes > self._peak_bytes:
+                self._peak_bytes = self._used_bytes
+        return compiled
+
+    def invalidate(self, key: Hashable) -> bool:
+        with self._lock:
+            removed = self._entries.pop(key, None)
+            if removed is None:
+                return False
+            self._used_bytes -= removed[1]
+            return True
+
+    def clear(self) -> None:
+        with self._lock:
+            self._entries.clear()
+            self._used_bytes = 0
+
+    def stats(self) -> dict[str, Any]:
+        with self._lock:
+            total = self._hits + self._misses
+            hit_rate = (self._hits / total) if total > 0 else 0.0
+            return {
+                "hits": self._hits,
+                "misses": self._misses,
+                "compiles": self._compiles,
+                "evictions": self._evictions,
+                "evicted_bytes": self._evicted_bytes,
+                "oversized_bypasses": self._oversized_bypasses,
+                "entries": len(self._entries),
+                "used_bytes": self._used_bytes,
+                "peak_bytes": self._peak_bytes,
+                "max_bytes": self._max_bytes,
+                "hit_rate": round(hit_rate, 6),
+            }
+
+
+class LowerKvPrefixCache:
+    """Gate-to-readout lower-layer KV prefix cache (`0..layer_end-1`).
+
+    Computes the longest common token prefix ``p_len`` between a cached lower-KV
+    prompt and an incoming readout prompt, returning axis-2 sliced KV tensors
+    ``(k[:, :, :p_len, :], v[:, :, :p_len, :])`` plus sliced lower hidden states
+    ``h_lo[:, :p_len, :]`` when available.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._token_ids: tuple[int, ...] = ()
+        self._kv_lower: list[tuple[Any, Any]] | None = None
+        self._h_lo: Any | None = None
+        self._layer_end: int = 0
+        self._has_lora: bool = False
+        self._stores: int = 0
+        self._hits: int = 0
+        self._misses: int = 0
+        self._reused_tokens: int = 0
+
+    @staticmethod
+    def longest_common_prefix(cached_ids: Sequence[int], incoming_ids: Sequence[int]) -> int:
+        limit = min(len(cached_ids), len(incoming_ids))
+        p_len = 0
+        while p_len < limit and int(cached_ids[p_len]) == int(incoming_ids[p_len]):
+            p_len += 1
+        return p_len
+
+    def store(
+        self,
+        token_ids: Sequence[int],
+        kv_lower: Sequence[tuple[Any, Any]],
+        *,
+        layer_end: int,
+        h_lo: Any | None = None,
+        has_lora: bool = False,
+    ) -> None:
+        if layer_end < 0:
+            raise ValueError(f"layer_end must be >= 0, got {layer_end}")
+        if len(kv_lower) != layer_end:
+            raise ValueError(
+                f"kv_lower length ({len(kv_lower)}) must equal layer_end ({layer_end})"
+            )
+        with self._lock:
+            self._token_ids = tuple(int(t) for t in token_ids)
+            self._kv_lower = [(k, v) for k, v in kv_lower]
+            self._h_lo = h_lo
+            self._layer_end = int(layer_end)
+            self._has_lora = bool(has_lora)
+            self._stores += 1
+
+    def match(
+        self,
+        incoming_ids: Sequence[int],
+        *,
+        layer_end: int,
+        require_no_lora: bool = True,
+    ) -> tuple[list[tuple[Any, Any]] | None, Any | None, int]:
+        """Return ``(sliced_kv_lower, sliced_h_lo, p_len)`` for the longest matching prefix."""
+        with self._lock:
+            if (
+                self._kv_lower is None
+                or self._layer_end != int(layer_end)
+                or len(self._kv_lower) != int(layer_end)
+                or (require_no_lora and self._has_lora)
+            ):
+                self._misses += 1
+                return None, None, 0
+
+            p_len = self.longest_common_prefix(self._token_ids, incoming_ids)
+            if p_len > 0 and self._kv_lower:
+                k0 = self._kv_lower[0][0]
+                shape = getattr(k0, "shape", None)
+                if shape is not None and len(shape) >= 3:
+                    p_len = min(p_len, int(shape[2]))
+            if p_len > 0 and self._h_lo is not None:
+                h_shape = getattr(self._h_lo, "shape", None)
+                if h_shape is not None and len(h_shape) >= 2:
+                    p_len = min(p_len, int(h_shape[1]))
+
+            if p_len <= 0:
+                self._misses += 1
+                return None, None, 0
+
+            sliced_kv: list[tuple[Any, Any]] = [
+                (k[:, :, :p_len, :], v[:, :, :p_len, :]) for k, v in self._kv_lower
+            ]
+            sliced_h = self._h_lo[:, :p_len, :] if self._h_lo is not None else None
+            self._hits += 1
+            self._reused_tokens += p_len
+            return sliced_kv, sliced_h, p_len
+
+    def clear(self) -> None:
+        with self._lock:
+            self._token_ids = ()
+            self._kv_lower = None
+            self._h_lo = None
+            self._layer_end = 0
+            self._has_lora = False
+
+    invalidate = clear
+
+    def stats(self) -> dict[str, Any]:
+        with self._lock:
+            total = self._hits + self._misses
+            hit_rate = (self._hits / total) if total > 0 else 0.0
+            return {
+                "stores": self._stores,
+                "hits": self._hits,
+                "misses": self._misses,
+                "hit_rate": round(hit_rate, 6),
+                "reused_tokens": self._reused_tokens,
+                "cached_tokens": len(self._token_ids),
+                "layer_end": self._layer_end,
+            }
+
+
 class ResidualExtractor(Protocol):
     """Protocol implemented by local LLM backends exposing hidden-state sequences."""
 
@@ -167,6 +394,8 @@ class MlxQwenResidualBackend:
         feedback_lora_weights: str | Path | None = None,
         native_wasm_head_weights: str | Path | None = None,
         load_upper_tail: bool = False,
+        reuse_lower_kv: bool = False,
+        compile_decode_budget_mb: float | None = None,
     ) -> None:
         self.model_dir = Path(model_dir)
         self.max_enc_len = max_enc_len
@@ -188,6 +417,15 @@ class MlxQwenResidualBackend:
         self._layer_start = layer_start
         self._layer_end = layer_end
         self._load_upper_tail = bool(load_upper_tail)
+        self._reuse_lower_kv = bool(reuse_lower_kv)
+        self._lower_kv_cache: LowerKvPrefixCache | None = (
+            LowerKvPrefixCache() if self._reuse_lower_kv else None
+        )
+        self._compile_budget_cache: CompiledStepBudgetCache | None = (
+            CompiledStepBudgetCache.from_megabytes(compile_decode_budget_mb)
+            if compile_decode_budget_mb is not None
+            else None
+        )
         self._tie_word_embeddings = False
         self._loaded = False
         self._id_to_tok: dict[int, str] | None = None
@@ -226,12 +464,28 @@ class MlxQwenResidualBackend:
 
     def close(self) -> None:
         """Release the dedicated MLX worker thread cleanly."""
+        if self._lower_kv_cache is not None:
+            self._lower_kv_cache.clear()
+        if self._compile_budget_cache is not None:
+            self._compile_budget_cache.clear()
         with self._executor_lock:
             executor = self._mlx_executor
             self._mlx_executor = None
             self._mlx_thread_id = None
         if executor is not None:
             executor.shutdown(wait=True)
+
+    @property
+    def lower_kv_cache(self) -> LowerKvPrefixCache | None:
+        return self._lower_kv_cache
+
+    @property
+    def compile_budget_cache(self) -> CompiledStepBudgetCache | None:
+        return self._compile_budget_cache
+
+    def clear_lower_kv_cache(self) -> None:
+        if self._lower_kv_cache is not None:
+            self._lower_kv_cache.clear()
 
     @staticmethod
     def _load_mid_lora_state(
@@ -719,6 +973,53 @@ class MlxQwenResidualBackend:
         """Extract `(H_{layer_start}, H_{layer_end})` float16 `[T, d_model]` sequences via compiled Metal."""
         return self._run_on_mlx_thread(lambda: self._extract_mid_pair_on_thread(prompt))
 
+    def extract_mid_pair_with_kv(
+        self, prompt: str
+    ) -> tuple[Any, Any, list[tuple[Any, Any]], list[int]]:
+        """Extract `(H_{layer_start}, H_{layer_end}, kv_lower, token_ids)` and populate lower-KV cache when enabled."""
+        return self._run_on_mlx_thread(lambda: self._extract_mid_pair_with_kv_on_thread(prompt))
+
+    def _extract_mid_pair_with_kv_on_thread(
+        self, prompt: str
+    ) -> tuple[Any, Any, list[tuple[Any, Any]], list[int]]:
+        self._ensure_loaded_on_thread()
+        mx = self._mx
+        np = self._np
+        ids = self._encode_prompt(prompt)
+        tok_mx = mx.array([ids], dtype=mx.int32)
+        h = self._embed_rows(tok_mx)
+        layer_start = int(self._layer_start) if self._layer_start is not None else 0
+        layer_end = int(self._layer_end) if self._layer_end is not None else 0
+        t1_map, t1_scale = self._turn1_lora
+        h_start = h
+        kv_lower: list[tuple[Any, Any]] = []
+        for li in range(layer_end):
+            adp_map = {} if li < layer_start else t1_map
+            adp_scale = 1.0 if li < layer_start else t1_scale
+            h, kv_l = self._run_block_with_kv(h, li, adp_map, adp_scale, 0, None)
+            kv_lower.append(kv_l)
+            if li + 1 == layer_start:
+                h_start = h
+        hs_f16 = h_start[0].astype(mx.float16)
+        he_f16 = h[0].astype(mx.float16)
+        eval_items: list[Any] = [h, hs_f16, he_f16]
+        for k_t, v_t in kv_lower:
+            eval_items.extend((k_t, v_t))
+        mx.eval(eval_items)
+        if self._lower_kv_cache is not None:
+            self._lower_kv_cache.store(
+                ids,
+                kv_lower,
+                layer_end=layer_end,
+                h_lo=h,
+                has_lora=bool(t1_map),
+            )
+        hs_np = np.ascontiguousarray(np.array(hs_f16, copy=False), dtype=np.float16)
+        he_np = np.ascontiguousarray(np.array(he_f16, copy=False), dtype=np.float16)
+        self._last_prompt = prompt
+        self._last_h_start = hs_np
+        return hs_np, he_np, kv_lower, ids
+
     def tokenize_prompt(self, prompt: str) -> list[int]:
         """Encode `prompt` using the loaded tokenizer truncated to `max_enc_len`."""
         self._ensure_loaded()
@@ -1081,18 +1382,53 @@ class MlxQwenResidualBackend:
         ids = self._encode_prompt(prompt)
         p_len = len(ids)
 
-        # 1. Lower prefill (layers 0..layer_end-1) with KV cache
+        # 1. Lower prefill (layers 0..layer_end-1) with optional lower-KV prefix reuse
         t_lo = time.perf_counter()
-        tok_mx = mx.array([ids], dtype=mx.int32)
-        h_lo = self._embed_rows(tok_mx)
-        kv_lower: list[tuple[Any, Any]] = []
-        for li in range(layer_end):
-            h_lo, kv_l = self._run_block_with_kv(h_lo, li, {}, 1.0, 0, None)
-            kv_lower.append(kv_l)
-        eval_lo: list[Any] = [h_lo]
-        for k_t, v_t in kv_lower:
-            eval_lo.extend((k_t, v_t))
-        mx.eval(eval_lo)
+        lower_kv_reused_tokens = 0
+        reused_kv: list[tuple[Any, Any]] | None = None
+        reused_h_prefix: Any | None = None
+        if self._lower_kv_cache is not None:
+            reused_kv, reused_h_prefix, candidate_p = self._lower_kv_cache.match(
+                ids, layer_end=layer_end, require_no_lora=True
+            )
+            if reused_kv is not None and reused_h_prefix is not None and candidate_p > 0:
+                lower_kv_reused_tokens = candidate_p
+
+        if (
+            lower_kv_reused_tokens == p_len
+            and reused_kv is not None
+            and reused_h_prefix is not None
+        ):
+            h_lo = reused_h_prefix
+            kv_lower = reused_kv
+        else:
+            suffix_ids = ids[lower_kv_reused_tokens:]
+            tok_mx = mx.array([suffix_ids], dtype=mx.int32)
+            h_suf = self._embed_rows(tok_mx)
+            kv_lower = []
+            for li in range(layer_end):
+                past_layer_kv = (
+                    reused_kv[li]
+                    if (reused_kv is not None and lower_kv_reused_tokens > 0)
+                    else None
+                )
+                h_suf, kv_l = self._run_block_with_kv(
+                    h_suf, li, {}, 1.0, lower_kv_reused_tokens, past_layer_kv
+                )
+                kv_lower.append(kv_l)
+            h_lo = (
+                mx.concatenate([reused_h_prefix, h_suf], axis=1)
+                if (reused_h_prefix is not None and lower_kv_reused_tokens > 0)
+                else h_suf
+            )
+            eval_lo: list[Any] = [h_lo]
+            for k_t, v_t in kv_lower:
+                eval_lo.extend((k_t, v_t))
+            mx.eval(eval_lo)
+            if self._lower_kv_cache is not None:
+                self._lower_kv_cache.store(
+                    ids, kv_lower, layer_end=layer_end, h_lo=h_lo, has_lora=False
+                )
         prefill_lower_ms = (time.perf_counter() - t_lo) * 1000.0
 
         # 2. Optional mid-forward-pass injection + upper prefill (layers layer_end..n_layers-1)
@@ -1178,6 +1514,7 @@ class MlxQwenResidualBackend:
             "token_ids": generated,
             "stop_reason": stop_reason,
             "injected_count": inj_count,
+            "lower_kv_reused_tokens": lower_kv_reused_tokens,
             "first_logits_last": first_logits_np,
             "all_finite": all_finite,
             "prefill_lower_ms": round(prefill_lower_ms, 3),
