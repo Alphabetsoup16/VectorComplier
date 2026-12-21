@@ -1,28 +1,30 @@
-![VectorCompiler — From language models to runnable programs.](docs/assets/hero-banner.svg)
+![VectorCompiler — Execution Models. Generate once. Run without the model.](docs/assets/hero-banner.svg)
 
-# Can a language model build a program without writing source code?
+# Execution Models turn a request into a program you can keep
 
-Ask a model to multiply two numbers and add a third. What if you could keep the calculation, change the numbers and run it again without asking the model?
+Eight tickets at six dollars each plus a two-dollar booking fee cost **$50**. What would you want back from an AI if you had a thousand more orders to price?
 
-**VectorCompiler** turns a supported language model’s internal signals into a small [WebAssembly](https://webassembly.org/) program. A trained decoder selects instructions like multiply and add. The compiler checks them, and Wasmtime runs the program in a sandbox. You can save the program as a reusable `.wasm` file.
+With **VectorCompiler**, you can keep the rule `quantity × price + fee`. Save it as a small [WebAssembly](https://webassembly.org/) program, check it against examples and run it for every order **without calling the model again**.
+
+We call these systems **Execution Models**. A trained decoder reads a language model’s internal signals and selects program instructions directly, skipping the step of writing source code as text.
 
 **Research preview** · [Rust compiler](crates/vc-lower-wasm) · [Python SDK](sdk/python/README.md) · [Apache 2.0](LICENSE)
 
 | I want to… | Start here |
 | --- | --- |
 | See an example without installing anything | [Explore prepared examples](https://huggingface.co/spaces/swolf616/vectorcompiler-demo) |
-| Run a program on my machine | [Try the local demo](#one-program-two-calculations) |
-| Understand what the model learns | [Follow a request](#from-a-request-to-an-answer) |
+| Run a program on my machine | [Try the local demo](#try-the-compiler) |
+| See how an Execution Model works | [Follow a request](#from-a-request-to-an-answer) |
 | Check the evidence | [Read the results](#what-the-tests-show) · [Evaluation protocol](docs/RESEARCH_PROTOCOL.md) |
 | Connect an app or coding agent | [Python](sdk/python/README.md) · [Command line and MCP](docs/MANIFOLD_MCP.md) · [Local serving](docs/LOCAL_LLM_RUNTIME.md) |
 
-## One program, two calculations
+## Try the compiler
 
-Give the compiler a few examples of a rule, then run the program it produces. Here the rule is `a × b + c`.
+Our local demo produced a **46-byte program** for `a × b + c`. Start with the numbers from a [research prompt](benchmarks/research_v1/pilot_120/prompts.jsonl#L7), then reuse the program for the ticket order.
 
 ![The same mul-add.wasm file computes 317 × 241 + 19 = 76416 and 8 × 6 + 2 = 50.](docs/assets/execution-trace.svg)
 
-You'll need Git, Rust via rustup ([pinned toolchain](rust-toolchain.toml)), Python 3.10+, Z3 and the Wasmtime CLI. On macOS with Homebrew, `brew install z3 wasmtime` supplies the last two. This demo uses the SDK in the checkout and skips model weights.
+You'll need Git, Rust via rustup ([pinned toolchain](rust-toolchain.toml)), Python 3.10+, Z3 and the Wasmtime CLI. On macOS with Homebrew, `brew install z3 wasmtime` supplies the last two. This **compiler demo** uses examples instead of model weights. The [model experiment](#from-a-request-to-an-answer) starts from a prompt.
 
 ```sh
 git clone https://github.com/Alphabetsoup16/VectorComplier.git
@@ -31,30 +33,34 @@ cargo build --release --locked --bin manifold --bin vectorc
 python3 scripts/demo_wasmtime.py --fast --out mul-add.wasm
 ```
 
-Look for `76416` on the output line. Now give the same file three different numbers.
+Look for `76416` on the output line. Now run the ticket order and two [pilot test cases](benchmarks/research_v1/pilot_120/targets.jsonl#L7) with the same file.
 
 ```sh
 wasmtime --invoke run mul-add.wasm 8 6 2
 # 50
+wasmtime --invoke run mul-add.wasm 7 6 5
+# 47
+wasmtime --invoke run mul-add.wasm -4 9 11
+# -25
 ```
 
 **Check the mode in the Z3 line.** The [demo script](scripts/demo_wasmtime.py) tries to infer the program from five input/output examples. `mode=synthesized` means it found a candidate. If synthesis fails, `mode=ref_ir` means it used the built-in reference. In both cases Z3 checks equivalence to that reference under 32-bit integer arithmetic.
 
 ## From a request to an answer
 
-The [language model experiment](benchmarks/research_v1/single_stack_runner.py) starts with a prompt. It adds trained components to a model whose original weights stay fixed.
+The [Execution Model pilot](benchmarks/research_v1/single_stack_runner.py) adds trained components to Qwen3 while keeping its original weights fixed. Its prompts are deliberately precise. One asks `Compute i32 317 * 241 + 19.` Here `i32` means a 32-bit integer. The ticket order is an illustration of that arithmetic.
 
 1. **Decide whether to calculate.** A routing model looks at the language model’s internal state. Ordinary conversation can skip execution.
 2. **Build a program.** The system infers the inputs and their types. A decoder selects [typed instructions](docs/PROGRAM_IR.md) one at a time. For example, it can only add integers when two compatible values are available.
 3. **Run and report.** Wasmtime runs the program with a work limit. An adapter passes the formatted result back to the model so it can finish the answer.
 
-The decoder skips spelling out source code as text. It still makes a sequence of decisions, and a valid program can implement the wrong rule.
+The same approach is being tested on bit operations, loops and arrays. The hard part is choosing a rule that still works when the inputs change.
 
 [Architecture](docs/ARCHITECTURE.md) · [Model components](docs/EXECUTABLE_HEAD_SPEC.md) · [Training and search](docs/MLX_AND_LATENT_SEARCH.md) · [Checkpoints](https://huggingface.co/swolf616/vectorcompiler)
 
 ## What the tests show
 
-Getting one answer right and learning a reusable rule are different tests. A program that always returns `76416` would pass the first example above and fail the second.
+A program that always returns `76416` gets the first answer right and every other example above wrong. That’s why we test the generated program on additional inputs.
 
 | Qwen3-14B experiment | Matched the answer | Passed stricter checks |
 | --- | ---: | ---: |
