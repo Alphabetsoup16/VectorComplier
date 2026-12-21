@@ -2,7 +2,7 @@
 
 All notable changes to VectorCompiler (`manifold` + `vectorc` + `vectorcompiler` Python SDK) are documented in this file.
 
-## [Unreleased]
+## [6.6.0] - 2026-12-21
 
 ### Added & Verified
 - **Multi-Arg Production-Domain Corpus (`mlx/build_v42_corpus.py --tag v43`), `margin_scale` Calibration & `Qwen3-4B` Promotion:**
