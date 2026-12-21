@@ -1,13 +1,13 @@
 {
   "spec_version": 1,
   "head_id": "vc-executable-head-qwen3-14b-v30",
-  "description": "Complete drop-in universal executable modality for Qwen/Qwen3-14B (v37 single-pass gate, v31 unified RLOO native Wasm head, v36 KL speculative drafter, and v33 full-vocab interleaved result projector).",
+  "description": "Complete drop-in universal executable modality for Qwen/Qwen3-14B (v37 single-pass gate, 50%-depth 160-token WebAssembly MVP RLOO native Wasm head, and v33 full-vocab interleaved result projector).",
   "backbone": {
     "family": "qwen3",
     "source_model": "Qwen/Qwen3-14B",
     "d_model": 5120,
     "n_layers": 40,
-    "layer_split": 32,
+    "layer_split": 20,
     "tap_dtype": "f16",
     "add_special_tokens": false,
     "max_prompt_len": 96,
@@ -24,19 +24,11 @@
     },
     "wasm_head": {
       "arch": "qwen25_native_wasm_head_v1",
-      "checkpoint": "qwen3_14b_v31_unified_rloo.safetensors",
+      "checkpoint": "qwen3_14b_exec_ir160.safetensors",
       "hf_repo": "swolf616/vectorcompiler",
-      "param_count": 27000953,
+      "param_count": 65945761,
       "dtype": "mixed",
-      "size_mb": 51.51
-    },
-    "speculative_drafter": {
-      "arch": "direct_latent_decoder_v1",
-      "checkpoint": "direct_latent_decoder_qwen3_14b_v36_kl_drafter.safetensors",
-      "hf_repo": "swolf616/vectorcompiler",
-      "param_count": 19520896,
-      "dtype": "mixed",
-      "size_mb": 37.45
+      "size_mb": 125.81
     },
     "result_projector": {
       "arch": "vc_vocab_result_projector_v1",
@@ -56,12 +48,16 @@
     "zero_code_tokens": true
   },
   "parameter_budget": {
-    "total_head_params": 50481021,
+    "total_head_params": 69904933,
     "backbone_params": 14768307200,
-    "pct_of_backbone": 0.342,
-    "total_size_mb": 104.06
+    "pct_of_backbone": 0.473,
+    "total_size_mb": 140.91
   },
   "verified_benchmarks": {
+    "flagship_14b_d20_ir160_rloo": "benchmarks/results/flagship_qwen3_14b_v39_depth20_ir160_rloo_results.json",
+    "flagship_14b_d20_ir160_sft": "benchmarks/results/flagship_qwen3_14b_v39_depth20_ir160_sft_results.json",
+    "flagship_8b_d18_ir160_sft": "benchmarks/results/flagship_qwen3_8b_v39_depth18_ir160_sft_results.json",
+    "m1_pilot_120_d20_ir160": "benchmarks/results/m1_pilot_120_qwen3_14b_d20_ir160_results.json",
     "v31_unified_rloo": "benchmarks/results/flagship_qwen3_14b_v31_unified_rloo_results.json",
     "v17_sft_greedy_peak": "benchmarks/results/flagship_qwen3_14b_v17_sft_turn2_results.json",
     "interleaved_readout_v33": "benchmarks/results/interleaved_readout_v33_results.json",

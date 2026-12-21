@@ -52,18 +52,27 @@ MODEL_ALIASES: dict[str, dict[str, Any]] = {
         "d_model": 4096,
         "head_size_mb": 50.05,
     },
+    "manifold-exec-qwen3-8b": {
+        "backbone": "Qwen/Qwen3-8B",
+        "hf_repo": "swolf616/vectorcompiler",
+        "head_file": "qwen3_8b_exec_ir160.safetensors",
+        "layer_split": 18,
+        "n_layers": 36,
+        "d_model": 4096,
+        "vocab_size": 160,
+        "head_size_mb": 85.90,
+    },
     "manifold-exec-14b": {
         "backbone": "Qwen/Qwen3-14B",
         "hf_repo": "swolf616/vectorcompiler",
-        "head_file": "qwen3_14b_v17_sft.safetensors",
-        "rl_head_file": "qwen3_14b_v31_unified_rloo.safetensors",
+        "head_file": "qwen3_14b_exec_ir160.safetensors",
         "gate_file": "qwen3_14b_v37_single_pass_gate.safetensors",
         "projector_file": "qwen3_14b_v33_vocab_result_projector.safetensors",
-        "drafter_file": "direct_latent_decoder_qwen3_14b_v36_kl_drafter.safetensors",
-        "layer_split": 32,
+        "layer_split": 20,
         "n_layers": 40,
         "d_model": 5120,
-        "head_size_mb": 104.06,
+        "vocab_size": 160,
+        "head_size_mb": 125.81,
     },
     "manifold-exec-gemma4-12b": {
         "backbone": "google/gemma-4-12B-it",
@@ -194,8 +203,9 @@ class AutoExecutableModel:
         vectorc_bin: str | Path | None = None,
         cache_dir: str | Path | None = None,
     ) -> AutoExecutableModel:
-        """Resolve a model alias (`manifold-exec-4b`, `manifold-exec-8b`, `manifold-exec-14b`,
-        `manifold-exec-gemma4-12b`) or local directory and prepare the verified Wasm engine.
+        """Resolve a model alias (`manifold-exec-4b`, `manifold-exec-8b`, `manifold-exec-qwen3-8b`,
+        `manifold-exec-14b`, `manifold-exec-gemma4-12b`) or local directory and prepare the
+        verified Wasm engine.
         """
         raw = str(model_id_or_path).strip()
         key = raw.lower()

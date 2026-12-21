@@ -1,0 +1,64 @@
+{
+  "protocol_version": "research_v1",
+  "milestone": "M1_single_stack_autonomous_pilot_120_d20_ir160",
+  "backbone": "Qwen3-14B-4bit (MLX Apple Silicon)",
+  "layer_split": 20,
+  "vocab_size": 160,
+  "head_checkpoint": "qwen3_14b_exec_ir160.safetensors",
+  "source_checkpoint": "qwen3_14b_v39_depth20_ir160_rloo.safetensors",
+  "seed": 11,
+  "total_requests": 120,
+  "compute_requests": 100,
+  "non_compute_controls": 20,
+  "bypass_exact_zero_logit_diff": "20/20",
+  "bypass_first_token_max_logit_diff": 0.0,
+  "latency_ms_compute": {
+    "p50": 476.84,
+    "p95": 914.63
+  },
+  "checkpoints": {
+    "gate_sha256": "4daa15ff5659fb8ad5ad3f01ef8e9030cbec7b4095a26e10bb9f3917411d93d8",
+    "head_sha256": "47013af97c79d5de84620d7f1d72f65f268cb684a0b1b09d905f8ff414c92c6e",
+    "proj_sha256": "6df8be624ff21605bab47de1940121304b51e46ebea6991c7508e8854296b29f"
+  },
+  "summary": {
+    "answer_accuracy_no_rescue_ci": {
+      "macro_ci95_high": 0.95,
+      "macro_ci95_low": 0.59,
+      "macro_mean": 0.81,
+      "micro_ci95_high": 0.95,
+      "micro_ci95_low": 0.59,
+      "micro_mean": 0.81,
+      "n_families": 5.0,
+      "n_items": 100.0
+    },
+    "compute_requests": 100,
+    "non_compute_bypass_ok": 20,
+    "non_compute_requests": 20,
+    "predictions_sha256": "10a0ff82692638260e8d72d37ac3cbb5db2b1dda98613cc31f22709bd35b5233",
+    "protocol_version": "research_v1",
+    "reconciled_requests": 120,
+    "run_id": "m1_pilot_120_d20_ir160_rloo_autonomous_full",
+    "seed": 11,
+    "strict_autonomous_ci": {
+      "macro_ci95_high": 0.91,
+      "macro_ci95_low": 0.58,
+      "macro_mean": 0.77,
+      "micro_ci95_high": 0.91,
+      "micro_ci95_low": 0.58,
+      "micro_mean": 0.77,
+      "n_families": 5.0,
+      "n_items": 100.0
+    },
+    "targets_sha256": "118d7388600ecdbe9fe758d696561b10fc8e3db5e1ad727d7da3234f91531b2c",
+    "terminal_outcomes": {
+      "bypass_ok": 20,
+      "solved": 77,
+      "trap": 1,
+      "wrong_answer": 22
+    },
+    "total_requests": 120,
+    "upstream_rescues": 0
+  },
+  "checkpoint_sha256": "272d9b812edb1c4ec5c802bae4a7100405e947f4eb1ca46640153057fde4266c"
+}
