@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import tempfile
 import unittest
+from pathlib import Path
 from typing import Any
 
 from vectorcompiler.mlx_runtime import (
@@ -186,6 +189,47 @@ class LowerKvPrefixCacheTest(unittest.TestCase):
         self.assertIsNotNone(optin_be.compile_budget_cache)
         assert optin_be.compile_budget_cache is not None
         self.assertEqual(optin_be.compile_budget_cache.max_bytes, 4 * 1024 * 1024)
+
+    def test_split_kv_persistence_roundtrip_dedup_and_tamper(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpd:
+            kv_dir = Path(tmpd) / "lower_kv"
+            ids = [10, 20, 30, 40]
+            kv = [
+                (_make_kv_tensor(ids, layer=0, kind=0), _make_kv_tensor(ids, layer=0, kind=1)),
+                (_make_kv_tensor(ids, layer=1, kind=0), _make_kv_tensor(ids, layer=1, kind=1)),
+            ]
+            h = _make_h_tensor(ids, layer_end=2)
+            cache = LowerKvPrefixCache(persist_dir=kv_dir, auto_persist=True)
+            cache.store(ids, kv, layer_end=2, h_lo=h, has_lora=False)
+
+            meta_path = kv_dir / "meta.json"
+            self.assertTrue(meta_path.is_file())
+            bins = list((kv_dir / "data").glob("*.bin"))
+            self.assertEqual(len(bins), 1)
+            ino = bins[0].stat().st_ino
+
+            # Storing identical tensors skips rewriting the immutable blob
+            cache.save_split()
+            self.assertEqual(bins[0].stat().st_ino, ino)
+
+            # Fresh instance auto-loads persisted state
+            reloaded = LowerKvPrefixCache(persist_dir=kv_dir)
+            self.assertEqual(reloaded.stats()["cached_tokens"], 4)
+            self.assertEqual(reloaded.stats()["layer_end"], 2)
+
+            # Tamper blob -> fail-closed invalidation
+            bins[0].write_bytes(b"TAMPERED")
+            bad = LowerKvPrefixCache(persist_dir=kv_dir)
+            self.assertEqual(bad.stats()["cached_tokens"], 0)
+            self.assertEqual(bad.stats()["invalidations"], 1)
+
+            # Tamper meta.json -> fail-closed invalidation
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            meta["token_ids"] = [99, 99, 99]
+            meta_path.write_text(json.dumps(meta), encoding="utf-8")
+            bad2 = LowerKvPrefixCache(persist_dir=kv_dir)
+            self.assertEqual(bad2.stats()["cached_tokens"], 0)
+            self.assertEqual(bad2.stats()["invalidations"], 1)
 
 
 if __name__ == "__main__":

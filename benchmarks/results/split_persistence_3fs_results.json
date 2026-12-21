@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "suite": "split_persistence_3fs_benchmark",
+  "ratchet_cache_128_entries": {
+    "json_file_bytes": 213381,
+    "split_meta_bytes": 126475,
+    "split_total_bytes": 173725,
+    "json_save_p50_ms": 0.952,
+    "split_save_dedup_p50_ms": 3.168,
+    "json_load_p50_ms": 2.49,
+    "split_load_p50_ms": 12.304,
+    "save_speedup_x": 0.3,
+    "meta_size_reduction_x": 1.69
+  },
+  "lower_kv_prefix_20L_seq48_f16": {
+    "total_bytes": 4431862,
+    "meta_bytes": 8182,
+    "cold_save_ms": 3.244,
+    "dedup_save_ms": 1.736,
+    "load_p50_ms": 1.682
+  }
+}

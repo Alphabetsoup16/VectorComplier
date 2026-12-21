@@ -653,13 +653,70 @@ def _format_live_result(val: int, output_format: str) -> str:
     return str(v32)
 
 
+def _try_import_native_batch() -> Any | None:
+    import importlib
+
+    for mod_name in ("vectorcompiler._vc_py", "_vc_py"):
+        try:
+            mod = importlib.import_module(mod_name)
+        except ImportError:
+            continue
+        if callable(getattr(mod, "mask_step_batch", None)) and callable(
+            getattr(mod, "eval_cases_batch", None)
+        ):
+            return mod
+    return None
+
+
+def _maybe_install_vc_py_wheel(data_dir: Path) -> bool:
+    import sys
+
+    if _try_import_native_batch() is not None:
+        return True
+    candidates: list[Path] = []
+    env_whl = os.environ.get("VC_PY_WHEEL")
+    if env_whl:
+        candidates.append(Path(env_whl))
+    bin_dir = data_dir / "bin"
+    if bin_dir.is_dir():
+        candidates.extend(sorted(bin_dir.glob("vectorcompiler_native-*.whl")))
+    for whl in candidates:
+        if not whl.is_file():
+            continue
+        proc = subprocess.run(
+            [sys.executable, "-m", "pip", "install", "--no-deps", "--quiet", str(whl)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode == 0 and _try_import_native_batch() is not None:
+            print(f"Installed native PyO3 accelerator wheel: {whl.name}", flush=True)
+            return True
+    return False
+
+
 class _ManifoldPool:
-    def __init__(self, binary: Path, *, n_mask: int = 4, n_exec: int = 4) -> None:
+    def __init__(
+        self,
+        binary: Path,
+        *,
+        n_mask: int = 4,
+        n_exec: int = 4,
+        prefer_native: bool = True,
+    ) -> None:
+        self._binary = binary
+        self._env = {**os.environ, "RUST_LOG": "error"}
+        self._native: Any | None = _try_import_native_batch() if prefer_native else None
         self._mask_procs: list[subprocess.Popen[str]] = []
         self._exec_procs: list[subprocess.Popen[str]] = []
         self._mask_q: queue.Queue[subprocess.Popen[str]] = queue.Queue()
         self._exec_q: queue.Queue[subprocess.Popen[str]] = queue.Queue()
-        env = {**os.environ, "RUST_LOG": "error"}
+        if self._native is not None:
+            print(
+                f"ManifoldPool: using native PyO3 batch accelerator ({self._native.abi_version()})",
+                flush=True,
+            )
+            return
         for _ in range(n_mask):
             p = subprocess.Popen(
                 [str(binary), "mask-server"],
@@ -668,44 +725,85 @@ class _ManifoldPool:
                 stderr=subprocess.DEVNULL,
                 text=True,
                 bufsize=1,
-                env=env,
+                env=self._env,
             )
             self._mask_procs.append(p)
             self._mask_q.put(p)
         for _ in range(n_exec):
-            p = subprocess.Popen(
-                [str(binary), "mcp"],
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                text=True,
-                bufsize=1,
-                env=env,
+            self._spawn_exec_proc()
+
+    def _spawn_exec_proc(self) -> subprocess.Popen[str]:
+        p = subprocess.Popen(
+            [str(self._binary), "mcp"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            bufsize=1,
+            env=self._env,
+        )
+        assert p.stdin is not None and p.stdout is not None
+        p.stdin.write(
+            json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "initialize",
+                    "params": {
+                        "protocolVersion": "2024-11-05",
+                        "capabilities": {},
+                        "clientInfo": {"name": "vc-v38-flagship", "version": "1.0"},
+                    },
+                }
             )
-            assert p.stdin is not None and p.stdout is not None
-            p.stdin.write(
-                json.dumps(
+            + "\n"
+        )
+        p.stdin.flush()
+        p.stdout.readline()
+        p.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
+        p.stdin.flush()
+        self._exec_procs.append(p)
+        self._exec_q.put(p)
+        return p
+
+    @staticmethod
+    def _build_mask_req(
+        task: dict[str, Any], prefix_names: list[str], *, decode: bool
+    ) -> tuple[dict[str, Any], list[dict[str, Any]] | None, list[dict[str, Any]] | None]:
+        locs = list(task.get("locals") or [])
+        has_mem = bool(task.get("has_memory")) or (task.get("memory_pages") is not None)
+        helpers = list(task.get("helpers") or []) or None
+        imports = list(task.get("imports") or []) or None
+        f_helpers = [h["sig"] if isinstance(h.get("sig"), dict) else h for h in (helpers or [])]
+        f_imports = []
+        for imp in imports or []:
+            if isinstance(imp.get("params"), int):
+                f_imports.append(imp)
+            else:
+                sig = imp.get("sig") or {}
+                f_imports.append(
                     {
-                        "jsonrpc": "2.0",
-                        "id": 1,
-                        "method": "initialize",
-                        "params": {
-                            "protocolVersion": "2024-11-05",
-                            "capabilities": {},
-                            "clientInfo": {"name": "vc-v38-flagship", "version": "1.0"},
-                        },
+                        "module": imp["module"],
+                        "name": imp["name"],
+                        "params": len(sig.get("params") or []),
+                        "result": str((sig.get("results") or ["i32"])[0]),
                     }
                 )
-                + "\n"
-            )
-            p.stdin.flush()
-            p.stdout.readline()
-            p.stdin.write(
-                json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n"
-            )
-            p.stdin.flush()
-            self._exec_procs.append(p)
-            self._exec_q.put(p)
+        req = {
+            "mode": "typed_wasm",
+            "param_types": list(task["param_types"]),
+            "result_type": str(task["result_type"]),
+            "num_locals": len(locs),
+            "locals": locs,
+            "allow_memory": has_mem,
+            "max_body_tokens": MAX_SEQ_LEN,
+            "max_control_depth": 6,
+            "imports": f_imports,
+            "helpers": f_helpers,
+            "prefix_names": prefix_names,
+            "decode": decode,
+        }
+        return req, helpers, imports
 
     def close(self) -> None:
         for p in (*self._mask_procs, *self._exec_procs):
@@ -716,45 +814,52 @@ class _ManifoldPool:
             except Exception:
                 p.kill()
 
+    def query_mask_batch(
+        self, items: list[tuple[dict[str, Any], list[str], bool]]
+    ) -> list[tuple[list[int], dict[str, Any] | None]]:
+        if not items:
+            return []
+        if self._native is not None:
+            reqs: list[dict[str, Any]] = []
+            extras: list[tuple[list[dict[str, Any]] | None, list[dict[str, Any]] | None]] = []
+            for task, prefix_names, decode in items:
+                req, helpers, imports = self._build_mask_req(task, prefix_names, decode=decode)
+                reqs.append(req)
+                extras.append((helpers, imports))
+            raw = self._native.mask_step_batch(json.dumps(reqs, separators=(",", ":")))
+            parsed = json.loads(raw)
+            out: list[tuple[list[int], dict[str, Any] | None]] = []
+            for resp, (helpers, imports) in zip(parsed, extras, strict=True):
+                if not isinstance(resp, dict) or not resp.get("ok"):
+                    out.append(([], None))
+                    continue
+                ids = [
+                    TYPED_NAME_TO_ID[n]
+                    for n in (resp.get("valid_token_names") or [])
+                    if n in TYPED_NAME_TO_ID
+                ]
+                mod = resp.get("module") if isinstance(resp.get("module"), dict) else None
+                if mod is not None:
+                    if helpers:
+                        mod["helpers"] = helpers
+                    if imports:
+                        mod["imports"] = imports
+                out.append((ids, mod))
+            return out
+        return [
+            self.query_mask(task, prefix_names, decode=decode)
+            for task, prefix_names, decode in items
+        ]
+
     def query_mask(
         self, task: dict[str, Any], prefix_names: list[str], *, decode: bool
     ) -> tuple[list[int], dict[str, Any] | None]:
+        if self._native is not None:
+            return self.query_mask_batch([(task, prefix_names, decode)])[0]
         proc = self._mask_q.get()
         try:
             assert proc.stdin is not None and proc.stdout is not None
-            locs = list(task.get("locals") or [])
-            has_mem = bool(task.get("has_memory")) or (task.get("memory_pages") is not None)
-            helpers = list(task.get("helpers") or []) or None
-            imports = list(task.get("imports") or []) or None
-            f_helpers = [h["sig"] if isinstance(h.get("sig"), dict) else h for h in (helpers or [])]
-            f_imports = []
-            for imp in imports or []:
-                if isinstance(imp.get("params"), int):
-                    f_imports.append(imp)
-                else:
-                    sig = imp.get("sig") or {}
-                    f_imports.append(
-                        {
-                            "module": imp["module"],
-                            "name": imp["name"],
-                            "params": len(sig.get("params") or []),
-                            "result": str((sig.get("results") or ["i32"])[0]),
-                        }
-                    )
-            req = {
-                "mode": "typed_wasm",
-                "param_types": list(task["param_types"]),
-                "result_type": str(task["result_type"]),
-                "num_locals": len(locs),
-                "locals": locs,
-                "allow_memory": has_mem,
-                "max_body_tokens": MAX_SEQ_LEN,
-                "max_control_depth": 6,
-                "imports": f_imports,
-                "helpers": f_helpers,
-                "prefix_names": prefix_names,
-                "decode": decode,
-            }
+            req, helpers, imports = self._build_mask_req(task, prefix_names, decode=decode)
             proc.stdin.write(json.dumps(req, separators=(",", ":")) + "\n")
             proc.stdin.flush()
             line = proc.stdout.readline()
@@ -779,9 +884,34 @@ class _ManifoldPool:
         finally:
             self._mask_q.put(proc)
 
+    def eval_cases_batch(
+        self, items: list[tuple[dict[str, Any] | None, list[dict[str, Any]]]]
+    ) -> list[dict[str, Any]]:
+        if not items:
+            return []
+        if self._native is not None:
+            reqs = [
+                {"ir": mod if isinstance(mod, dict) else None, "cases": cases, "fuel": 300_000}
+                for mod, cases in items
+            ]
+            raw = self._native.eval_cases_batch(json.dumps(reqs, separators=(",", ":")))
+            parsed = json.loads(raw)
+            return [
+                {
+                    "all_passed": bool(r.get("all_passed", False)),
+                    "pass_rate": float(r.get("pass_rate", 0.0)),
+                    "trapped": bool(r.get("trapped", False)),
+                    "passed": int(r.get("passed", 0)),
+                }
+                for r in parsed
+            ]
+        return [self.eval_cases_detailed(mod, cases) for mod, cases in items]
+
     def eval_cases_detailed(
         self, mod: dict[str, Any] | None, cases: list[dict[str, Any]]
     ) -> dict[str, Any]:
+        if self._native is not None:
+            return self.eval_cases_batch([(mod, cases)])[0]
         if not isinstance(mod, dict) or not cases:
             return {"all_passed": False, "pass_rate": 0.0, "trapped": False, "passed": 0}
         proc = self._exec_q.get()
@@ -883,6 +1013,8 @@ class _ManifoldPool:
     ) -> tuple[bool, int | None, bool]:
         if not isinstance(mod, dict):
             return False, None, False
+        if not self._exec_procs:
+            self._spawn_exec_proc()
         proc = self._exec_q.get()
         try:
             assert proc.stdin is not None and proc.stdout is not None
@@ -1732,6 +1864,7 @@ def main() -> None:
     parser.add_argument("--hf-ckpt-path", default="")
     parser.add_argument("--hf-results-repo", default="swolf616/vectorcompiler-data-v13")
     parser.add_argument("--hf-results-path", default="")
+    parser.add_argument("--disable-native-accel", action="store_true")
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--self-test-first", action="store_true")
     args = parser.parse_args()
@@ -1754,7 +1887,11 @@ def main() -> None:
     manifold_bin = Path("/tmp/manifold")
     shutil.copy2(args.data_dir / "bin" / "manifold-linux-x86_64", manifold_bin)
     manifold_bin.chmod(0o755)
-    pool = _ManifoldPool(manifold_bin, n_mask=4, n_exec=4)
+    if not args.disable_native_accel:
+        _maybe_install_vc_py_wheel(args.data_dir)
+    pool = _ManifoldPool(
+        manifold_bin, n_mask=4, n_exec=4, prefer_native=not args.disable_native_accel
+    )
 
     print(
         f"Loading frozen {args.backbone} (split={args.layer_split}, epochs={args.epochs}, "

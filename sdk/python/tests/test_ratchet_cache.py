@@ -583,5 +583,83 @@ class RatchetServerIntegrationTest(unittest.TestCase):
             srv.server_close()
 
 
+class RatchetSplitPersistenceTest(unittest.TestCase):
+    def test_split_roundtrip_write_once_tamper_and_gc(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpd:
+            split_dir = Path(tmpd) / "ratchet_store"
+            cache = WasmRatchetCache(
+                max_entries=16,
+                require_verified=True,
+                persist_path=split_dir,
+                auto_persist=True,
+                storage_format="split",
+            )
+            ir_a = {"program_ir_version": 2, "export_name": "run", "tag": "a"}
+            wasm_a = b"\x00asm\x01\x00\x00\x00A"
+            ir_b = {"program_ir_version": 2, "export_name": "run", "tag": "b"}
+            wasm_b = b"\x00asm\x01\x00\x00\x00B"
+            cache.put(
+                "Compute alpha(1)",
+                ir_module=ir_a,
+                wasm_bytes=wasm_a,
+                verified=True,
+                decode_ms=10.0,
+            )
+            meta_file = split_dir / "meta.json"
+            self.assertTrue(meta_file.is_file())
+            meta_raw = json.loads(meta_file.read_text(encoding="utf-8"))
+            self.assertEqual(meta_raw["format"], "split_v1")
+            self.assertNotIn("wasm_bytes_b64", meta_raw["entries"][0])
+            self.assertNotIn("ir_module", meta_raw["entries"][0])
+
+            wasm_blobs = list((split_dir / "data" / "wasm").glob("*.wasm"))
+            self.assertEqual(len(wasm_blobs), 1)
+            inode_a = wasm_blobs[0].stat().st_ino
+
+            # Adding entry B MUST NOT rewrite entry A's immutable blob!
+            cache.put(
+                "Compute beta(2)",
+                ir_module=ir_b,
+                wasm_bytes=wasm_b,
+                verified=True,
+                decode_ms=12.0,
+            )
+            self.assertEqual(wasm_blobs[0].stat().st_ino, inode_a)
+
+            # Drop an orphan blob and save_split -> GC removes orphan
+            orphan = split_dir / "data" / "wasm" / ("0" * 64 + ".wasm")
+            orphan.write_bytes(b"orphan")
+            cache.save_split(gc_orphans=True)
+            self.assertFalse(orphan.exists())
+
+            # Reload in a fresh cache instance (simulated restart)
+            reloaded = WasmRatchetCache(
+                max_entries=16,
+                require_verified=True,
+                persist_path=split_dir,
+                storage_format="split",
+            )
+            self.assertEqual(len(reloaded), 2)
+            lk = reloaded.lookup("Compute alpha(99)")
+            self.assertTrue(lk.hit and lk.requires_execution and lk.entry is not None)
+            assert lk.entry is not None
+            self.assertEqual(lk.entry.wasm_bytes, wasm_a)
+            self.assertEqual(lk.entry.ir_module, ir_a)
+            self.assertEqual(lk.call_args, (99,))
+
+            # Tamper with entry A's Wasm blob on disk -> fail-closed invalidation on reload
+            wasm_blobs[0].write_bytes(b"CORRUPTED")
+            reloaded2 = WasmRatchetCache(
+                max_entries=16,
+                require_verified=True,
+                persist_path=split_dir,
+                storage_format="split",
+            )
+            self.assertEqual(len(reloaded2), 1)
+            self.assertEqual(reloaded2.stats()["invalidations"], 1)
+            self.assertFalse(reloaded2.lookup("Compute alpha(1)").hit)
+            self.assertTrue(reloaded2.lookup("Compute beta(5)").hit)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -17,6 +17,7 @@ crate-type = ["cdylib"]
 pyo3 = { version = "0.23", features = ["extension-module", "abi3-py310"] }
 serde_json = "1.0"
 vc-ir = { path = "../vc-ir" }
+vc-link = { path = "../vc-link" }
 vc-lower-wasm = { path = "../vc-lower-wasm" }
 vc-verify = { path = "../vc-verify" }
 vc-manifold = { path = "../vc-manifold" }

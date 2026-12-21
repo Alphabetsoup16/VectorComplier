@@ -117,7 +117,7 @@ from .mlx_runtime import (
     load_safetensors_selective,
 )
 from .motif_codec import CODEC_SCHEMA_VERSION, CodecMotif, StitchMotifCodec
-from .native_accel import AccelBackend, has_native_accel
+from .native_accel import AccelBackend, has_native_accel, has_native_batch_accel
 from .planner import (
     HierarchicalLatentPlanner,
     ModuleOutline,
@@ -289,6 +289,7 @@ __all__ = [
     "format_row_prompt",
     "format_sig_header_v1",
     "has_native_accel",
+    "has_native_batch_accel",
     "infer_interface_from_prompt",
     "inspect_checkpoint_header",
     "load_native_wasm_head_metadata",

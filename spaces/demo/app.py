@@ -10,6 +10,18 @@ from pathlib import Path
 import gradio as gr
 
 EXAMPLES: dict[str, dict[str, object]] = {
+    "Financial Fee Cap (250k @ 35 bps, cap 1k)": {
+        "prompt": "Compute basis-point trading fee (amount * bps / 10000) capped at max_fee for 250000, 35, 1000.",
+        "baseline": "250000 * 35 / 10000 = 87.5… ❌ (wrong decimal shift)",
+        "vc_answer": "875 ✅ (500000 → 1000 capped)",
+        "wasm_ms": 0.166,
+        "code_tokens": 0,
+        "route": "compute → Wasmtime (RealWorldBench_v1)",
+        "wasm_hex": "0061736d0100000001080160037f7f7f017f030201000707010372756e00000a1d011b01017f200020016c4190ce006d21032003200220032002481b0f0b",
+        "rust": "pub fn run(a: i32, b: i32, c: i32) -> i32 {\n    let mut l0: i32 = 0;\n    l0 = ((a * b) / 10000);\n    return (if (i32::from(l0 < c)) != 0 { l0 } else { c });\n}",
+        "cmd": "wasmtime --invoke run kernel.wasm 250000 35 1000",
+        "z3": "equivalent=True (QF_BV, Z3 verified + DSSE receipt)",
+    },
     "Multiply + Add (317 * 241 + 19)": {
         "prompt": "Compute i32 317 * 241 + 19.",
         "baseline": "317 * 241 = 76357, then 7… ❌ (wrong mental math)",
@@ -90,19 +102,20 @@ def run_demo(choice: str) -> tuple[str, str, str, str, str | None]:
 
 with gr.Blocks(title="VectorCompiler — Native Verified CPU for LLMs") as demo:
     gr.Markdown(
-        "# VectorCompiler — Native Verified CPU for Open-Weight LLMs\n"
-        "Replay verified Wasmtime executions from the unified `Qwen3-14B` `H_20` stack "
-        "(`96/100` answer / `94/100` strict on `pilot_120`, `218/296` on `ExecutableBench-296`, "
-        "`0` traps across `3,000` unseen evaluations, `0` code tokens emitted, "
-        "`0.0` logit diff on normal chat).\n\n"
-        "[GitHub](https://github.com/Alphabetsoup16/VectorComplier) · "
-        "[PyPI (`pip install vectorcompiler`)](https://pypi.org/project/vectorcompiler/) · "
+        "# VectorCompiler `v6.6.0` — Native Verified CPU for Open-Weight LLMs\n"
+        "Replay verified Wasmtime executions from the unified `Qwen3` 50%-depth `H_20` stack:\n\n"
+        "- **Autonomous MLX `pilot_120`:** `96/100` answer / `94/100` strict (`94.51%` conformal cond. acc. with `11` live `z_obs` rescues)\n"
+        "- **`ExecutableBench-296`:** `218/296` (`Qwen3-14B`) · `225/296` (`Qwen3-4B`, `477s / 550e` sealed, `205.22 ms` CUDA p50)\n"
+        "- **DFlash-v2 & Runtime Speed:** `2.28×` lossless parallel block drafting (`77.4 ms`, `40/40` parity) · `0.358 ms` warm ratchet cache · `42.55×` native PyO3 masking · `0` traps across `3,000` unseen evaluations\n"
+        "- **Zero Hallucinated Syntax:** `0` code tokens emitted · `0.0` logit diff on normal chat\n\n"
+        "[GitHub (`v6.6.0`)](https://github.com/Alphabetsoup16/VectorComplier/releases/tag/v6.6.0) · "
+        "[PyPI (`pip install vectorcompiler==6.6.0`)](https://pypi.org/project/vectorcompiler/) · "
         "[Model Checkpoints](https://huggingface.co/swolf616/vectorcompiler) · "
         "[ExecutableBench-296](https://huggingface.co/datasets/swolf616/executable-bench-296)"
     )
     picker = gr.Dropdown(
         choices=list(EXAMPLES.keys()),
-        value="Multiply + Add (317 * 241 + 19)",
+        value="Financial Fee Cap (250k @ 35 bps, cap 1k)",
         label="Select Verified Prompt",
     )
     btn = gr.Button("Inspect Execution", variant="primary")

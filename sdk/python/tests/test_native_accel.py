@@ -10,7 +10,12 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from vectorcompiler.native_accel import AccelBackend, _find_vectorc_binary, has_native_accel
+from vectorcompiler.native_accel import (
+    AccelBackend,
+    _find_vectorc_binary,
+    has_native_accel,
+    has_native_batch_accel,
+)
 
 
 class _MockNativeModule:
@@ -65,6 +70,42 @@ class _MockNativeModule:
     ) -> int:
         self.calls.append(("execute_wasm", (wasm_bytes, args, export, fuel, max_wall_ms)))
         return sum(args)
+
+    def mask_step_batch(self, requests_json: str) -> str:
+        reqs = json.loads(requests_json)
+        self.calls.append(("mask_step_batch", len(reqs)))
+        return json.dumps(
+            [
+                {
+                    "ok": True,
+                    "valid_token_ids": [0, 2],
+                    "valid_token_names": ["local_get_0", "i32_add"],
+                    "valid_mask": [True, False, True],
+                    "vocab_size": 3,
+                    "is_finished": False,
+                    "steps_taken": len(r.get("token_ids") or r.get("prefix_names") or []),
+                    "control_depth": 0,
+                    "module": None,
+                }
+                for r in reqs
+            ]
+        )
+
+    def eval_cases_batch(self, requests_json: str) -> str:
+        reqs = json.loads(requests_json)
+        self.calls.append(("eval_cases_batch", len(reqs)))
+        return json.dumps(
+            [
+                {
+                    "all_passed": True,
+                    "pass_rate": 1.0,
+                    "trapped": False,
+                    "passed": len(r.get("cases") or []),
+                    "total": len(r.get("cases") or []),
+                }
+                for r in reqs
+            ]
+        )
 
 
 class _MockManifoldClient:
@@ -229,6 +270,188 @@ class NativeAccelTest(unittest.TestCase):
             self.assertTrue(res.get("ok"))
             self.assertEqual(res.get("result"), 42)
             self.assertEqual(res.get("backend"), "manifold_subprocess")
+
+    def test_batch_mock_dispatch_and_live_pyo3_parity(self) -> None:
+        native = _MockNativeModule()
+        self.assertTrue(has_native_batch_accel(native_module=native))
+        self.assertFalse(has_native_batch_accel(native_module=types.SimpleNamespace()))
+
+        client = _MockManifoldClient()
+        backend = AccelBackend(client=client, native_module=native, prefer_native=True)
+        mr = backend.mask_step_batch(
+            [{"param_types": ["i32", "i32"], "result_type": "i32", "prefix_names": []}]
+        )
+        self.assertEqual(mr[0]["backend"], "native_pyo3")
+        self.assertTrue(mr[0]["ok"])
+
+        er = backend.eval_cases_batch([{"ir": _ADD_IR, "cases": [{"args": [2, 3], "expect": 5}]}])
+        self.assertEqual(er[0]["backend"], "native_pyo3")
+        self.assertTrue(er[0]["all_passed"])
+        self.assertEqual(client.calls, [])
+
+        # Live parity test when _vc_py v2 is installed in the current environment
+        if not has_native_batch_accel():
+            self.skipTest("native _vc_py batch extension not installed")
+
+        i64_add_ir: dict[str, Any] = {
+            "program_ir_version": 2,
+            "export_name": "run",
+            "func": {
+                "sig": {"params": ["i64", "i64"], "results": ["i64"]},
+                "locals": [],
+                "body": [
+                    {"op": "local_get", "index": 0},
+                    {"op": "local_get", "index": 1},
+                    {"op": "i64_add"},
+                    {"op": "return"},
+                ],
+            },
+        }
+        f32_mul_ir: dict[str, Any] = {
+            "program_ir_version": 2,
+            "export_name": "run",
+            "func": {
+                "sig": {"params": ["f32", "f32"], "results": ["f32"]},
+                "locals": [],
+                "body": [
+                    {"op": "local_get", "index": 0},
+                    {"op": "local_get", "index": 1},
+                    {"op": "f32_mul"},
+                    {"op": "return"},
+                ],
+            },
+        }
+        popcnt_import_ir: dict[str, Any] = {
+            "program_ir_version": 2,
+            "export_name": "run",
+            "imports": [
+                {
+                    "module": "std.bits",
+                    "name": "popcnt",
+                    "sig": {"params": ["i32"], "results": ["i32"]},
+                }
+            ],
+            "func": {
+                "sig": {"params": ["i32"], "results": ["i32"]},
+                "locals": [],
+                "body": [
+                    {"op": "local_get", "index": 0},
+                    {"op": "call_import", "index": 0},
+                    {"op": "return"},
+                ],
+            },
+        }
+        mem_store_ir: dict[str, Any] = {
+            "program_ir_version": 2,
+            "export_name": "run",
+            "memory_pages": 1,
+            "func": {
+                "sig": {"params": ["i32", "i32"], "results": ["i32"]},
+                "locals": [],
+                "body": [
+                    {"op": "local_get", "index": 0},
+                    {"op": "local_get", "index": 1},
+                    {"op": "i32_store8", "offset": 0},
+                    {"op": "local_get", "index": 0},
+                    {"op": "i32_load8_u", "offset": 0},
+                    {"op": "return"},
+                ],
+            },
+        }
+        trap_div0_ir: dict[str, Any] = {
+            "program_ir_version": 2,
+            "export_name": "run",
+            "func": {
+                "sig": {"params": ["i32", "i32"], "results": ["i32"]},
+                "locals": [],
+                "body": [
+                    {"op": "local_get", "index": 0},
+                    {"op": "local_get", "index": 1},
+                    {"op": "i32_div_s"},
+                    {"op": "return"},
+                ],
+            },
+        }
+        eval_reqs = [
+            {"ir": _ADD_IR, "cases": [{"args": [20, 22], "expect": 42}]},
+            {
+                "ir": i64_add_ir,
+                "cases": [
+                    {
+                        "args": [
+                            {"type": "i64", "value": 10_000_000_000},
+                            {"type": "i64", "value": 5_000_000_000},
+                        ],
+                        "expect": {"type": "i64", "value": 15_000_000_000},
+                    }
+                ],
+            },
+            {
+                "ir": f32_mul_ir,
+                "cases": [
+                    {
+                        "args": [
+                            {"type": "f32", "value": 1.5},
+                            {"type": "f32", "value": 4.0},
+                        ],
+                        "expect": {"type": "f32", "value": 6.0},
+                    }
+                ],
+            },
+            {
+                "ir": popcnt_import_ir,
+                "cases": [
+                    {"args": [0b10110101], "expect": 5},
+                    {"args": [0], "expect": 0},
+                ],
+            },
+            {
+                "ir": mem_store_ir,
+                "cases": [
+                    {
+                        "args": [0, 0xAB],
+                        "memory_hex": "0000000000000000",
+                        "expect": 0xAB,
+                        "expect_memory_hex": "ab000000",
+                    }
+                ],
+            },
+            {"ir": trap_div0_ir, "cases": [{"args": [10, 0], "expect": 0}]},
+        ]
+        mask_reqs = [
+            {
+                "param_types": ["i32", "i32"],
+                "result_type": "i32",
+                "prefix_names": ["local_get_0", "local_get_1", "i32_add", "return"],
+                "decode": True,
+            },
+            {
+                "param_types": ["i32"],
+                "result_type": "i32",
+                "helpers": [{"params": ["i32"], "results": ["i32"]}],
+                "prefix_names": ["local_get_0"],
+                "decode": False,
+            },
+        ]
+        with (
+            AccelBackend(prefer_native=True) as nat,
+            AccelBackend(prefer_native=False) as sub,
+        ):
+            self.assertTrue(nat.is_native)
+            nat_m = nat.mask_step_batch(mask_reqs)
+            self.assertTrue(nat_m[0]["ok"] and nat_m[0]["is_finished"])
+            self.assertIsNotNone(nat_m[0]["module"])
+            self.assertTrue(nat_m[1]["ok"] and not nat_m[1]["is_finished"])
+            self.assertIn("valid_token_names", nat_m[1])
+
+            nat_e = nat.eval_cases_batch(eval_reqs)
+            sub_e = sub.eval_cases_batch(eval_reqs)
+            for idx, (nr, sr) in enumerate(zip(nat_e, sub_e, strict=True)):
+                self.assertEqual(nr["all_passed"], sr["all_passed"], f"idx={idx}")
+                self.assertEqual(nr["passed"], sr["passed"], f"idx={idx}")
+                self.assertEqual(nr["trapped"], sr["trapped"], f"idx={idx}")
+            self.assertTrue(all(nat_e[i]["all_passed"] for i in range(5)))
+            self.assertTrue(nat_e[5]["trapped"] and not nat_e[5]["all_passed"])
 
 
 if __name__ == "__main__":

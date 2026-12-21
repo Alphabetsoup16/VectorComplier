@@ -2,28 +2,632 @@
 //!
 //! Exposes direct in-process access to:
 //! - `mask_step`: typed Wasm stack-automaton step & valid-token mask (`vc-ir`)
+//! - `mask_step_batch`: GIL-released parallel batch masking & optional IR decoding
 //! - `compile_wasm`: IR JSON validation + Wasm lowering (`vc-ir`, `vc-lower-wasm`)
 //! - `execute_wasm`: sandboxed Wasmtime execution with fuel & wall-clock limits (`vc-verify`)
+//! - `eval_cases_batch`: GIL-released parallel compile-once multi-case verification
 //! - `supported_protocols`: MCP protocol versions exported by `vc-manifold`
+
+use std::sync::OnceLock;
 
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict};
-use vc_ir::{validate_module, Module, TypedStackMaskState, TypedValConfig, ValType};
+use serde_json::{json, Map, Value};
+use vc_ir::{
+    validate_module, FuncSig, ImportDecl, Module, TypedStackMaskState, TypedValConfig, ValType,
+    MAX_MEMORY_PAGES,
+};
+use vc_link::{index_builtin_packs, LatentSymbolTable};
 use vc_lower_wasm::lower_module;
 use vc_manifold::SUPPORTED_PROTOCOLS;
-use vc_verify::{CompiledModule, Limits};
+use vc_verify::{CompileLimits, CompiledModule, HostRegistry, Limits, WasmPolicy, WasmScalar};
+
+static BUILTIN_HOST_REG: OnceLock<Result<HostRegistry, String>> = OnceLock::new();
+
+fn builtin_host_registry() -> Result<&'static HostRegistry, String> {
+    BUILTIN_HOST_REG
+        .get_or_init(|| {
+            let mut table = LatentSymbolTable::new();
+            index_builtin_packs(&mut table, None)
+                .map_err(|err| format!("failed to index builtin packs: {err:#}"))?;
+            table
+                .build_host_registry(None, 300_000)
+                .map_err(|err| format!("failed to build builtin host registry: {err:#}"))
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
 
 fn parse_val_type(raw: &str) -> PyResult<ValType> {
+    parse_val_type_str(raw).map_err(PyValueError::new_err)
+}
+
+fn parse_val_type_str(raw: &str) -> Result<ValType, String> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "i32" => Ok(ValType::I32),
         "i64" => Ok(ValType::I64),
         "f32" => Ok(ValType::F32),
         "f64" => Ok(ValType::F64),
-        other => Err(PyValueError::new_err(format!(
+        other => Err(format!(
             "unsupported Wasm value type `{other}`; expected i32, i64, f32, or f64"
-        ))),
+        )),
     }
+}
+
+fn decode_hex_bytes(raw: &str) -> Result<Vec<u8>, String> {
+    let cleaned: Vec<u8> = raw
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace())
+        .collect();
+    if cleaned.len() % 2 != 0 {
+        return Err("hex string must have even length".to_string());
+    }
+    let mut out = Vec::with_capacity(cleaned.len() / 2);
+    for pair in cleaned.chunks_exact(2) {
+        let hi = hex_nibble(pair[0]).ok_or_else(|| "invalid hex digit".to_string())?;
+        let lo = hex_nibble(pair[1]).ok_or_else(|| "invalid hex digit".to_string())?;
+        out.push((hi << 4) | lo);
+    }
+    Ok(out)
+}
+
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn parse_helpers_value(val: Option<&Value>) -> Result<Vec<FuncSig>, String> {
+    let Some(arr) = val.and_then(Value::as_array) else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::with_capacity(arr.len());
+    for (idx, item) in arr.iter().enumerate() {
+        let sig_val = item
+            .as_object()
+            .and_then(|obj| obj.get("sig"))
+            .unwrap_or(item);
+        let sig: FuncSig = serde_json::from_value(sig_val.clone())
+            .map_err(|err| format!("invalid helper[{idx}]: {err}"))?;
+        if sig.results.len() != 1 {
+            return Err(format!(
+                "helper[{idx}] must have exactly 1 scalar result"
+            ));
+        }
+        out.push(sig);
+    }
+    Ok(out)
+}
+
+fn parse_imports_value(val: Option<&Value>) -> Result<Vec<ImportDecl>, String> {
+    let Some(arr) = val.and_then(Value::as_array) else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::with_capacity(arr.len());
+    for (idx, item) in arr.iter().enumerate() {
+        let Some(obj) = item.as_object() else {
+            return Err(format!("import[{idx}] must be an object"));
+        };
+        if let Some(params_n) = obj.get("params").and_then(Value::as_u64) {
+            let module = obj
+                .get("module")
+                .and_then(Value::as_str)
+                .ok_or_else(|| format!("import[{idx}] missing `module`"))?;
+            let name = obj
+                .get("name")
+                .and_then(Value::as_str)
+                .ok_or_else(|| format!("import[{idx}] missing `name`"))?;
+            let res_ty = obj
+                .get("result")
+                .and_then(Value::as_str)
+                .map(parse_val_type_str)
+                .transpose()?
+                .unwrap_or(ValType::I32);
+            out.push(ImportDecl {
+                module: module.to_string(),
+                name: name.to_string(),
+                sig: FuncSig {
+                    params: vec![ValType::I32; params_n as usize],
+                    results: vec![res_ty],
+                },
+            });
+        } else {
+            let imp: ImportDecl = serde_json::from_value(item.clone())
+                .map_err(|err| format!("invalid import[{idx}]: {err}"))?;
+            out.push(imp);
+        }
+    }
+    Ok(out)
+}
+
+fn eval_single_mask_request(req: &Value) -> Value {
+    match eval_single_mask_request_inner(req) {
+        Ok(val) => val,
+        Err(err) => json!({ "ok": false, "error": err }),
+    }
+}
+
+fn eval_single_mask_request_inner(req: &Value) -> Result<Value, String> {
+    let obj = req
+        .as_object()
+        .ok_or_else(|| "mask request must be a JSON object".to_string())?;
+
+    let params: Vec<ValType> = match obj.get("param_types").and_then(Value::as_array) {
+        Some(arr) => arr
+            .iter()
+            .map(|v| parse_val_type_str(v.as_str().unwrap_or("")))
+            .collect::<Result<Vec<_>, _>>()?,
+        None => {
+            let n = obj.get("num_params").and_then(Value::as_u64).unwrap_or(2) as usize;
+            vec![ValType::I32; n]
+        }
+    };
+
+    let result = match obj.get("result_type").and_then(Value::as_str) {
+        Some(r) => parse_val_type_str(r)?,
+        None => ValType::I32,
+    };
+
+    let locals: Vec<ValType> = match obj.get("locals").and_then(Value::as_array) {
+        Some(arr) => arr
+            .iter()
+            .map(|v| parse_val_type_str(v.as_str().unwrap_or("")))
+            .collect::<Result<Vec<_>, _>>()?,
+        None => {
+            let n = obj.get("num_locals").and_then(Value::as_u64).unwrap_or(0) as usize;
+            vec![ValType::I32; n]
+        }
+    };
+
+    let allow_memory = obj
+        .get("allow_memory")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let allow_arena = obj
+        .get("allow_arena")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let requested_pages = obj
+        .get("memory_pages")
+        .and_then(Value::as_u64)
+        .map(|p| (p as u32).clamp(1, MAX_MEMORY_PAGES));
+    let memory_pages = if allow_arena || allow_memory || requested_pages.is_some() {
+        Some(requested_pages.unwrap_or(1))
+    } else {
+        None
+    };
+
+    let max_tokens = obj
+        .get("max_body_tokens")
+        .or_else(|| obj.get("max_tokens"))
+        .and_then(Value::as_u64)
+        .unwrap_or(48) as usize;
+    let max_control_depth = obj
+        .get("max_control_depth")
+        .and_then(Value::as_u64)
+        .unwrap_or(6) as usize;
+    let want_decode = obj.get("decode").and_then(Value::as_bool).unwrap_or(false);
+
+    let helpers_raw = obj.get("helpers").filter(|v| v.is_array());
+    let imports_raw = obj.get("imports").filter(|v| v.is_array());
+    let helpers_sig = parse_helpers_value(helpers_raw)?;
+    let imports_decl = parse_imports_value(imports_raw)?;
+
+    let cfg = TypedValConfig {
+        params,
+        result,
+        locals,
+        memory_pages,
+        imports: imports_decl,
+        helpers: helpers_sig,
+        max_tokens,
+        max_control_depth,
+        allow_arena,
+    };
+
+    let mut state = TypedStackMaskState::new(cfg)
+        .map_err(|err| format!("failed to initialize mask state: {err}"))?;
+    let vocab_names: Vec<String> = state.vocab().iter().map(vc_ir::TypedToken::name).collect();
+
+    let mut token_ids: Vec<usize> = Vec::new();
+    if let Some(pnames) = obj.get("prefix_names").and_then(Value::as_array) {
+        for v in pnames {
+            let name = v
+                .as_str()
+                .ok_or_else(|| "prefix_names entries must be strings".to_string())?;
+            let id = vocab_names
+                .iter()
+                .position(|n| n == name)
+                .ok_or_else(|| format!("unknown typed_wasm token name `{name}`"))?;
+            token_ids.push(id);
+        }
+    } else if let Some(tids) = obj.get("token_ids").and_then(Value::as_array) {
+        for v in tids {
+            let id = v
+                .as_u64()
+                .ok_or_else(|| "token_ids entries must be non-negative integers".to_string())?
+                as usize;
+            token_ids.push(id);
+        }
+    }
+
+    for (idx, tok_id) in token_ids.into_iter().enumerate() {
+        state
+            .step(tok_id)
+            .map_err(|err| format!("invalid token id {tok_id} at step {idx}: {err}"))?;
+    }
+
+    let valid_mask = state.valid_mask();
+    let mut valid_token_ids = Vec::new();
+    let mut valid_token_names = Vec::new();
+    for (idx, ok) in valid_mask.iter().copied().enumerate() {
+        if ok {
+            valid_token_ids.push(idx);
+            valid_token_names.push(vocab_names[idx].clone());
+        }
+    }
+    let vocab_size = state.vocab_size();
+    let is_finished = state.is_finished();
+    let steps_taken = state.steps_taken();
+    let control_depth = state.control_depth();
+
+    let module_val = if want_decode && is_finished {
+        let m = state
+            .into_module("run")
+            .map_err(|err| format!("IR decode failed: {err}"))?;
+        let mut mv = serde_json::to_value(m)
+            .map_err(|err| format!("IR serialization failed: {err}"))?;
+        if let Value::Object(ref mut map) = mv {
+            if let Some(h) = helpers_raw {
+                if !h.as_array().is_some_and(Vec::is_empty) {
+                    map.insert("helpers".to_string(), h.clone());
+                }
+            }
+            if let Some(imp) = imports_raw {
+                if !imp.as_array().is_some_and(Vec::is_empty) {
+                    map.insert("imports".to_string(), imp.clone());
+                }
+            }
+        }
+        Some(mv)
+    } else {
+        None
+    };
+
+    Ok(json!({
+        "ok": true,
+        "valid_token_ids": valid_token_ids,
+        "valid_token_names": valid_token_names,
+        "valid_mask": valid_mask,
+        "vocab_size": vocab_size,
+        "is_finished": is_finished,
+        "steps_taken": steps_taken,
+        "control_depth": control_depth,
+        "module": module_val,
+    }))
+}
+
+fn parse_scalar_arg(val: &Value) -> Result<WasmScalar, String> {
+    if let Some(obj) = val.as_object() {
+        if let (Some(ty), Some(inner)) = (obj.get("type").and_then(Value::as_str), obj.get("value")) {
+            return match ty {
+                "i32" => inner
+                    .as_i64()
+                    .ok_or_else(|| "i32 arg value must be integer".to_string())
+                    .map(|n| WasmScalar::I32(n as i32)),
+                "i64" => inner
+                    .as_i64()
+                    .ok_or_else(|| "i64 arg value must be integer".to_string())
+                    .map(WasmScalar::I64),
+                "f32" => inner
+                    .as_f64()
+                    .ok_or_else(|| "f32 arg value must be number".to_string())
+                    .map(|x| WasmScalar::F32(x as f32)),
+                "f64" => inner
+                    .as_f64()
+                    .ok_or_else(|| "f64 arg value must be number".to_string())
+                    .map(WasmScalar::F64),
+                other => Err(format!("unsupported scalar arg type `{other}`")),
+            };
+        }
+    }
+    if let Some(n) = val.as_i64() {
+        return Ok(WasmScalar::I32(n as i32));
+    }
+    if let Some(u) = val.as_u64() {
+        return Ok(WasmScalar::I32(u as i32));
+    }
+    Err(format!("unsupported arg value: {val}"))
+}
+
+fn scalar_matches_expect(got: WasmScalar, want: Option<&Value>) -> bool {
+    let Some(want) = want else {
+        return false;
+    };
+    if let Some(obj) = want.as_object() {
+        if let (Some(ty), Some(wv)) = (obj.get("type").and_then(Value::as_str), obj.get("value")) {
+            return match (got, ty) {
+                (WasmScalar::I32(gv), "i32") => wv.as_i64().is_some_and(|w| i64::from(gv) == w),
+                (WasmScalar::I64(gv), "i64") => wv.as_i64().is_some_and(|w| gv == w),
+                (WasmScalar::F32(gv), "f32") => wv
+                    .as_f64()
+                    .is_some_and(|w| !gv.is_nan() && !w.is_nan() && (f64::from(gv) - w).abs() <= 1e-4),
+                (WasmScalar::F64(gv), "f64") => wv
+                    .as_f64()
+                    .is_some_and(|w| !gv.is_nan() && !w.is_nan() && (gv - w).abs() <= 1e-4),
+                _ => false,
+            };
+        }
+    }
+    if let Some(w_int) = want.as_i64() {
+        return match got {
+            WasmScalar::I32(gv) => i64::from(gv) == w_int,
+            WasmScalar::I64(gv) => gv == w_int,
+            WasmScalar::F32(gv) => !gv.is_nan() && f64::from(gv) == w_int as f64,
+            WasmScalar::F64(gv) => !gv.is_nan() && gv == w_int as f64,
+        };
+    }
+    if let Some(w_flt) = want.as_f64() {
+        return match got {
+            WasmScalar::I32(gv) => f64::from(gv) == w_flt,
+            WasmScalar::I64(gv) => gv as f64 == w_flt,
+            WasmScalar::F32(gv) => !gv.is_nan() && !w_flt.is_nan() && f64::from(gv) == w_flt,
+            WasmScalar::F64(gv) => !gv.is_nan() && !w_flt.is_nan() && gv == w_flt,
+        };
+    }
+    false
+}
+
+fn eval_single_cases_request(req: &Value) -> Value {
+    let empty_cases: &[Value] = &[];
+    let Some(obj) = req.as_object() else {
+        return json!({
+            "all_passed": false,
+            "pass_rate": 0.0,
+            "trapped": false,
+            "passed": 0,
+            "total": 0
+        });
+    };
+    let cases = obj
+        .get("cases")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(empty_cases);
+    let total = cases.len();
+    if total == 0 {
+        return json!({
+            "all_passed": false,
+            "pass_rate": 0.0,
+            "trapped": false,
+            "passed": 0,
+            "total": 0
+        });
+    }
+    let Some(ir_val) = obj.get("ir").filter(|v| v.is_object()) else {
+        return json!({
+            "all_passed": false,
+            "pass_rate": 0.0,
+            "trapped": false,
+            "passed": 0,
+            "total": total
+        });
+    };
+    let module: Module = match serde_json::from_value(ir_val.clone()) {
+        Ok(m) => m,
+        Err(_) => {
+            return json!({
+                "all_passed": false,
+                "pass_rate": 0.0,
+                "trapped": false,
+                "passed": 0,
+                "total": total
+            });
+        }
+    };
+    if validate_module(&module).is_err() {
+        return json!({
+            "all_passed": false,
+            "pass_rate": 0.0,
+            "trapped": false,
+            "passed": 0,
+            "total": total
+        });
+    }
+    let wasm = match lower_module(&module) {
+        Ok(w) => w,
+        Err(_) => {
+            return json!({
+                "all_passed": false,
+                "pass_rate": 0.0,
+                "trapped": false,
+                "passed": 0,
+                "total": total
+            });
+        }
+    };
+    let has_imports = !module.imports.is_empty();
+    let policy = WasmPolicy {
+        allow_imports: has_imports,
+        allow_memory: module.memory_pages.is_some(),
+        allow_tables: false,
+    };
+    let compiled = match CompiledModule::new_with_policy(&wasm, policy, CompileLimits::default()) {
+        Ok(c) => c,
+        Err(_) => {
+            return json!({
+                "all_passed": false,
+                "pass_rate": 0.0,
+                "trapped": false,
+                "passed": 0,
+                "total": total
+            });
+        }
+    };
+
+    let fuel = obj.get("fuel").and_then(Value::as_u64).unwrap_or(300_000);
+    let max_wall_ms = obj
+        .get("max_wall_ms")
+        .and_then(|v| if v.is_null() { None } else { v.as_u64() })
+        .or_else(|| {
+            if obj.contains_key("max_wall_ms") {
+                None
+            } else {
+                Some(5_000)
+            }
+        });
+    let export = obj
+        .get("export")
+        .and_then(Value::as_str)
+        .unwrap_or("run");
+    let limits = Limits { fuel, max_wall_ms };
+
+    let reg_opt: Option<&HostRegistry> = if has_imports {
+        match builtin_host_registry() {
+            Ok(reg) => Some(reg),
+            Err(_) => {
+                return json!({
+                    "all_passed": false,
+                    "pass_rate": 0.0,
+                    "trapped": false,
+                    "passed": 0,
+                    "total": total
+                });
+            }
+        }
+    } else {
+        None
+    };
+
+    let mut passed = 0usize;
+    let mut trapped = false;
+    for case in cases {
+        let Some(cobj) = case.as_object() else {
+            continue;
+        };
+        let raw_args = cobj
+            .get("args")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let args: Vec<WasmScalar> = match raw_args.iter().map(parse_scalar_arg).collect() {
+            Ok(a) => a,
+            Err(_) => continue,
+        };
+        let mem_hex_opt = cobj.get("memory_hex").and_then(Value::as_str);
+        let exp_mem_opt = cobj.get("expect_memory_hex").and_then(Value::as_str);
+        let read_mem_len_opt = cobj.get("read_memory_len").and_then(Value::as_u64);
+        let wants_mem = compiled.has_memory()
+            || mem_hex_opt.is_some()
+            || exp_mem_opt.is_some()
+            || read_mem_len_opt.is_some();
+
+        if wants_mem {
+            let init_mem = match mem_hex_opt {
+                Some(h) => match decode_hex_bytes(h) {
+                    Ok(b) => b,
+                    Err(_) => continue,
+                },
+                None => Vec::new(),
+            };
+            let exp_mem_bytes = match exp_mem_opt {
+                Some(h) => match decode_hex_bytes(h) {
+                    Ok(b) => Some(b),
+                    Err(_) => continue,
+                },
+                None => None,
+            };
+            let read_len = if let Some(n) = read_mem_len_opt {
+                n as usize
+            } else if let Some(ref eb) = exp_mem_bytes {
+                eb.len().max(8)
+            } else {
+                init_mem.len()
+            };
+            match compiled.invoke_scalar_with_memory_readback(
+                export, &args, &init_mem, read_len, limits, reg_opt,
+            ) {
+                Ok((got, _fuel_used, out_mem)) => {
+                    let scalar_ok = scalar_matches_expect(got, cobj.get("expect"));
+                    let mem_ok = match exp_mem_bytes {
+                        Some(ref eb) => out_mem.len() >= eb.len() && out_mem[..eb.len()] == eb[..],
+                        None => true,
+                    };
+                    if scalar_ok && mem_ok {
+                        passed += 1;
+                    }
+                }
+                Err(_) => {
+                    trapped = true;
+                }
+            }
+        } else {
+            let exec_res = if let Some(reg) = reg_opt {
+                compiled.invoke_scalar_return_with_host(export, &args, limits, reg)
+            } else {
+                compiled.invoke_scalar_return(export, &args, limits)
+            };
+            match exec_res {
+                Ok(got) => {
+                    if scalar_matches_expect(got, cobj.get("expect")) {
+                        passed += 1;
+                    }
+                }
+                Err(_) => {
+                    trapped = true;
+                }
+            }
+        }
+    }
+
+    json!({
+        "all_passed": passed == total,
+        "pass_rate": (passed as f64) / (total as f64),
+        "trapped": trapped,
+        "passed": passed,
+        "total": total,
+    })
+}
+
+fn map_batch_parallel<F>(items: &[Value], min_parallel: usize, f: F) -> Vec<Value>
+where
+    F: Fn(&Value) -> Value + Sync,
+{
+    if items.len() < min_parallel {
+        return items.iter().map(f).collect();
+    }
+    let max_threads = std::thread::available_parallelism()
+        .map(std::num::NonZeroUsize::get)
+        .unwrap_or(1)
+        .min(8)
+        .min(items.len());
+    if max_threads <= 1 {
+        return items.iter().map(f).collect();
+    }
+    let chunk_size = items.len().div_ceil(max_threads);
+    let mut results = vec![Value::Object(Map::new()); items.len()];
+    std::thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(max_threads);
+        for (in_chunk, out_chunk) in items
+            .chunks(chunk_size)
+            .zip(results.chunks_mut(chunk_size))
+        {
+            let f_ref = &f;
+            handles.push(scope.spawn(move || {
+                for (inp, out) in in_chunk.iter().zip(out_chunk.iter_mut()) {
+                    *out = f_ref(inp);
+                }
+            }));
+        }
+        for handle in handles {
+            let _ = handle.join();
+        }
+    });
+    results
 }
 
 /// Replay `token_ids` through `vc_ir::TypedStackMaskState` and return the next valid mask & state.
@@ -92,6 +696,16 @@ fn mask_step<'py>(
     Ok(out)
 }
 
+/// Evaluate a JSON batch of typed mask requests in parallel with the Python GIL released.
+#[pyfunction]
+fn mask_step_batch(py: Python<'_>, requests_json: &str) -> PyResult<String> {
+    let parsed: Vec<Value> = serde_json::from_str(requests_json)
+        .map_err(|err| PyValueError::new_err(format!("invalid requests JSON array: {err}")))?;
+    let out = py.allow_threads(move || map_batch_parallel(&parsed, 8, eval_single_mask_request));
+    serde_json::to_string(&out)
+        .map_err(|err| PyRuntimeError::new_err(format!("failed to serialize batch response: {err}")))
+}
+
 /// Validate a Program IR v2 JSON string and lower it into core WebAssembly bytes.
 #[pyfunction]
 fn compile_wasm<'py>(py: Python<'py>, ir_json: &str) -> PyResult<Bound<'py, PyBytes>> {
@@ -126,6 +740,16 @@ fn execute_wasm(
     .map_err(|err| PyRuntimeError::new_err(format!("Wasmtime execution failed: {err}")))
 }
 
+/// Compile once and verify a JSON batch of candidate IR modules across all cases with GIL released.
+#[pyfunction]
+fn eval_cases_batch(py: Python<'_>, requests_json: &str) -> PyResult<String> {
+    let parsed: Vec<Value> = serde_json::from_str(requests_json)
+        .map_err(|err| PyValueError::new_err(format!("invalid requests JSON array: {err}")))?;
+    let out = py.allow_threads(move || map_batch_parallel(&parsed, 4, eval_single_cases_request));
+    serde_json::to_string(&out)
+        .map_err(|err| PyRuntimeError::new_err(format!("failed to serialize batch response: {err}")))
+}
+
 /// Return MCP protocol versions supported by the linked `vc-manifold` crate.
 #[pyfunction]
 fn supported_protocols() -> Vec<String> {
@@ -135,14 +759,16 @@ fn supported_protocols() -> Vec<String> {
 /// Return the PyO3 extension ABI version marker.
 #[pyfunction]
 fn abi_version() -> &'static str {
-    "abi3-py310-v1"
+    "abi3-py310-v2"
 }
 
 #[pymodule]
 fn _vc_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(mask_step, m)?)?;
+    m.add_function(wrap_pyfunction!(mask_step_batch, m)?)?;
     m.add_function(wrap_pyfunction!(compile_wasm, m)?)?;
     m.add_function(wrap_pyfunction!(execute_wasm, m)?)?;
+    m.add_function(wrap_pyfunction!(eval_cases_batch, m)?)?;
     m.add_function(wrap_pyfunction!(supported_protocols, m)?)?;
     m.add_function(wrap_pyfunction!(abi_version, m)?)?;
     Ok(())

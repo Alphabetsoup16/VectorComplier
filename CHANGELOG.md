@@ -2,6 +2,13 @@
 
 All notable changes to VectorCompiler (`manifold` + `vectorc` + `vectorcompiler` Python SDK) are documented in this file.
 
+## [Unreleased]
+
+### Added & Verified
+- **Batched GIL-Released PyO3 Accelerator (`crates/vc-py` `abi3-py310-v2` + `native_accel`):** Added `mask_step_batch` and compile-once `eval_cases_batch` (with `std::thread::scope` parallelism, `vc-link` builtin `HostRegistry`, linear memory readback, `i32`/`i64`/`f32`/`f64`, helpers, and traps) in `crates/vc-py`, re-exported `has_native_batch_accel`, and wired automatic native batching (+ `--disable-native-accel` fallback and optional wheel auto-install) into `mlx/train_v40_{rloo,sft}_cloud.py`. Verified `100%` parity (`vc_py_batch_accel_results.json`): `eval_cases_batch` (`16×6 = 96` cases) **`1.667 ms` vs `32.926 ms` (`19.76×` speedup)**; `mask_step_batch` (`16` streams) `0.591 ms` vs `0.626 ms` (`1.06×`, zero subprocesses).
+- **3FS-Inspired Split `data/ + meta.json` NVMe Persistence (`WasmRatchetCache` & `LowerKvPrefixCache`):** Added immutable content-addressed `data/{wasm,ir}/` + atomic `meta.json` persistence (`save_split`/`load_split`, `storage_format="split"`, write-once size-check skip-if-exists, orphan GC, fail-closed SHA-256 tamper rejection on load) to `WasmRatchetCache`, and `data/<sha256>.bin` + `meta.json` persistence (`lower_kv_persist_dir` opt-in on `MlxQwenResidualBackend`) to `LowerKvPrefixCache`. Recorded `split_persistence_3fs_results.json` (`LowerKvPrefixCache` `4.43 MB` `20L` cache: `3.244 ms` cold save, `1.736 ms` dedup save, `1.682 ms` reload, `8.18 KB` manifest = `541.7×` smaller than data; `WasmRatchetCache` 128-entry manifest `1.69×` smaller, `3.168 ms` dedup save vs `0.952 ms` monolithic JSON).
+- **Refreshed Public Hugging Face Space & Multi-Tenant `vLLM`/`SGLang` Demo:** Added the Wasmtime-verified `RealWorldBench_v1` `Financial Fee Cap (250k @ 35 bps, cap 1k)` (`62 B` `.wasm`, Z3 `equivalent=True`) and `v6.6.0` highlights to `spaces/demo/app.py` (pushed live to `swolf616/vectorcompiler-demo`), and added runnable zero-GPU `examples/vllm_sglang_multi_tenant_demo.py` demonstrating isolated multi-tenant split-persisted caches, `VllmHiddenStateTap`/`SglangHiddenStateTap` prefill capture & decode skips, `SplitConformalGuard`, and `0.0`-diff chat bypass.
+
 ## [6.6.0] - 2026-12-21
 
 ### Added & Verified

@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import concurrent.futures
+import hashlib
 import itertools
 import json
 import math
 import os
 import re
+import tempfile
 import threading
 import time
 from collections import OrderedDict
@@ -225,17 +227,27 @@ class LowerKvPrefixCache:
     ``h_lo[:, :p_len, :]`` when available.
     """
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        persist_dir: str | Path | None = None,
+        auto_persist: bool = False,
+    ) -> None:
         self._lock = threading.RLock()
         self._token_ids: tuple[int, ...] = ()
         self._kv_lower: list[tuple[Any, Any]] | None = None
         self._h_lo: Any | None = None
         self._layer_end: int = 0
         self._has_lora: bool = False
+        self._persist_dir: Path | None = Path(persist_dir) if persist_dir is not None else None
+        self._auto_persist: bool = bool(auto_persist)
         self._stores: int = 0
         self._hits: int = 0
         self._misses: int = 0
+        self._invalidations: int = 0
         self._reused_tokens: int = 0
+        if self._persist_dir is not None and (self._persist_dir / "meta.json").is_file():
+            self.load_split(self._persist_dir)
 
     @staticmethod
     def longest_common_prefix(cached_ids: Sequence[int], incoming_ids: Sequence[int]) -> int:
@@ -267,6 +279,8 @@ class LowerKvPrefixCache:
             self._layer_end = int(layer_end)
             self._has_lora = bool(has_lora)
             self._stores += 1
+            if self._auto_persist and self._persist_dir is not None:
+                self.save_split(self._persist_dir)
 
     def match(
         self,
@@ -327,11 +341,256 @@ class LowerKvPrefixCache:
                 "stores": self._stores,
                 "hits": self._hits,
                 "misses": self._misses,
+                "invalidations": self._invalidations,
                 "hit_rate": round(hit_rate, 6),
                 "reused_tokens": self._reused_tokens,
                 "cached_tokens": len(self._token_ids),
                 "layer_end": self._layer_end,
             }
+
+    @staticmethod
+    def _atomic_write_bytes(target: Path, data: bytes) -> None:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=f".{target.name}.", suffix=".tmp", dir=str(target.parent)
+        )
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(data)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_name, target)
+        except BaseException:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
+
+    @staticmethod
+    def _compute_manifest_sha256(
+        *,
+        token_ids: list[int],
+        layer_end: int,
+        has_lora: bool,
+        blob_sha256: str,
+        encoding: str,
+        tensors: list[dict[str, Any]],
+    ) -> str:
+        payload = json.dumps(
+            {
+                "token_ids": token_ids,
+                "layer_end": layer_end,
+                "has_lora": bool(has_lora),
+                "blob_sha256": blob_sha256.lower(),
+                "encoding": encoding,
+                "tensors": tensors,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=True,
+        ).encode("utf-8")
+        return hashlib.sha256(payload).hexdigest()
+
+    def save_split(self, dir_path: str | Path | None = None, *, gc_orphans: bool = True) -> Path:
+        """Persist lower-layer KV tensors to immutable ``data/<sha256>.bin`` + atomic ``meta.json``."""
+        target_dir = Path(dir_path) if dir_path is not None else self._persist_dir
+        if target_dir is None:
+            raise ValueError("No persistence directory provided and persist_dir is not configured")
+        data_dir = target_dir / "data"
+        data_dir.mkdir(parents=True, exist_ok=True)
+
+        with self._lock:
+            if self._kv_lower is None:
+                raise ValueError("Cannot persist empty LowerKvPrefixCache")
+            named_tensors: list[tuple[str, Any]] = []
+            for li, (k, v) in enumerate(self._kv_lower):
+                named_tensors.append((f"k_{li}", k))
+                named_tensors.append((f"v_{li}", v))
+            if self._h_lo is not None:
+                named_tensors.append(("h_lo", self._h_lo))
+
+            encoding = "numpy_bin"
+            np_mod: Any = None
+            try:
+                import numpy as _np
+
+                np_mod = _np
+            except ImportError:
+                np_mod = None
+
+            arrays: list[tuple[str, Any]] = []
+            if np_mod is not None:
+                try:
+                    for name, ten in named_tensors:
+                        arr = np_mod.ascontiguousarray(np_mod.asarray(ten))
+                        if arr.dtype == object:
+                            raise TypeError("object array unsupported for numpy_bin")
+                        arrays.append((name, arr))
+                except Exception:
+                    encoding = "json_raw"
+            else:
+                encoding = "json_raw"
+
+            chunks: list[bytes] = []
+            tensor_meta: list[dict[str, Any]] = []
+            offset = 0
+            if encoding == "numpy_bin":
+                for name, arr in arrays:
+                    raw_b = arr.tobytes()
+                    tensor_meta.append(
+                        {
+                            "name": name,
+                            "shape": [int(d) for d in arr.shape],
+                            "dtype": str(arr.dtype),
+                            "offset": offset,
+                            "nbytes": len(raw_b),
+                        }
+                    )
+                    chunks.append(raw_b)
+                    offset += len(raw_b)
+            else:
+                for name, ten in named_tensors:
+                    raw_data = ten.tolist() if hasattr(ten, "tolist") else ten.data
+                    raw_b = json.dumps(raw_data, separators=(",", ":"), ensure_ascii=True).encode(
+                        "utf-8"
+                    )
+                    shape = [int(d) for d in getattr(ten, "shape", ())]
+                    tensor_meta.append(
+                        {
+                            "name": name,
+                            "shape": shape,
+                            "dtype": "json",
+                            "offset": offset,
+                            "nbytes": len(raw_b),
+                        }
+                    )
+                    chunks.append(raw_b)
+                    offset += len(raw_b)
+
+            blob_bytes = b"".join(chunks)
+            blob_sha = hashlib.sha256(blob_bytes).hexdigest().lower()
+            blob_name = f"{blob_sha}.bin"
+            blob_path = data_dir / blob_name
+            skip_write = blob_path.is_file() and blob_path.stat().st_size == len(blob_bytes)
+            if not skip_write:
+                self._atomic_write_bytes(blob_path, blob_bytes)
+
+            tok_list = [int(t) for t in self._token_ids]
+            entry_sha = self._compute_manifest_sha256(
+                token_ids=tok_list,
+                layer_end=self._layer_end,
+                has_lora=self._has_lora,
+                blob_sha256=blob_sha,
+                encoding=encoding,
+                tensors=tensor_meta,
+            )
+            meta = {
+                "version": 1,
+                "format": "split_kv_v1",
+                "token_ids": tok_list,
+                "layer_end": self._layer_end,
+                "has_lora": bool(self._has_lora),
+                "blob_file": f"data/{blob_name}",
+                "blob_sha256": blob_sha,
+                "encoding": encoding,
+                "tensors": tensor_meta,
+                "entry_sha256": entry_sha,
+            }
+            meta_bytes = (json.dumps(meta, indent=2, sort_keys=True) + "\n").encode("utf-8")
+            self._atomic_write_bytes(target_dir / "meta.json", meta_bytes)
+
+            if gc_orphans:
+                for p in data_dir.glob("*.bin"):
+                    if p.name != blob_name:
+                        p.unlink(missing_ok=True)
+        return target_dir
+
+    def load_split(self, dir_path: str | Path | None = None, *, as_mlx: bool = False) -> bool:
+        """Load persisted lower-KV cache with fail-closed SHA-256 verification."""
+        source_dir = Path(dir_path) if dir_path is not None else self._persist_dir
+        if source_dir is None:
+            raise ValueError("No persistence directory provided and persist_dir is not configured")
+        meta_path = source_dir / "meta.json"
+
+        def _fail() -> bool:
+            with self._lock:
+                self.clear()
+                self._invalidations += 1
+            return False
+
+        try:
+            raw = json.loads(meta_path.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict) or raw.get("format") != "split_kv_v1":
+                return _fail()
+            tok_list = [int(t) for t in raw["token_ids"]]
+            layer_end = int(raw["layer_end"])
+            has_lora = bool(raw["has_lora"])
+            blob_sha = str(raw["blob_sha256"]).lower()
+            encoding = str(raw["encoding"])
+            tensors_meta = list(raw["tensors"])
+            expected_entry = self._compute_manifest_sha256(
+                token_ids=tok_list,
+                layer_end=layer_end,
+                has_lora=has_lora,
+                blob_sha256=blob_sha,
+                encoding=encoding,
+                tensors=tensors_meta,
+            )
+            if str(raw.get("entry_sha256", "")).lower() != expected_entry:
+                return _fail()
+            blob_path = (source_dir / str(raw["blob_file"])).resolve()
+            if source_dir.resolve() not in blob_path.parents or not blob_path.is_file():
+                return _fail()
+            blob_bytes = blob_path.read_bytes()
+            if hashlib.sha256(blob_bytes).hexdigest().lower() != blob_sha:
+                return _fail()
+
+            mx_mod: Any = None
+            if as_mlx:
+                import mlx.core as _mx
+
+                mx_mod = _mx
+
+            loaded: dict[str, Any] = {}
+            if encoding == "numpy_bin":
+                import numpy as np
+
+                for spec in tensors_meta:
+                    off = int(spec["offset"])
+                    nb = int(spec["nbytes"])
+                    shape = tuple(int(d) for d in spec["shape"])
+                    dtype = np.dtype(str(spec["dtype"]))
+                    arr = (
+                        np.frombuffer(blob_bytes[off : off + nb], dtype=dtype).reshape(shape).copy()
+                    )
+                    loaded[str(spec["name"])] = mx_mod.array(arr) if mx_mod is not None else arr
+            elif encoding == "json_raw":
+                for spec in tensors_meta:
+                    off = int(spec["offset"])
+                    nb = int(spec["nbytes"])
+                    data = json.loads(blob_bytes[off : off + nb].decode("utf-8"))
+                    if mx_mod is not None:
+                        import numpy as np
+
+                        loaded[str(spec["name"])] = mx_mod.array(np.asarray(data))
+                    else:
+                        loaded[str(spec["name"])] = data
+            else:
+                return _fail()
+
+            kv_lower = [(loaded[f"k_{li}"], loaded[f"v_{li}"]) for li in range(layer_end)]
+            h_lo = loaded.get("h_lo")
+        except Exception:
+            return _fail()
+
+        with self._lock:
+            self._token_ids = tuple(tok_list)
+            self._kv_lower = kv_lower
+            self._h_lo = h_lo
+            self._layer_end = layer_end
+            self._has_lora = has_lora
+        return True
 
 
 class ResidualExtractor(Protocol):
@@ -395,6 +654,7 @@ class MlxQwenResidualBackend:
         native_wasm_head_weights: str | Path | None = None,
         load_upper_tail: bool = False,
         reuse_lower_kv: bool = False,
+        lower_kv_persist_dir: str | Path | None = None,
         compile_decode_budget_mb: float | None = None,
     ) -> None:
         self.model_dir = Path(model_dir)
@@ -418,8 +678,16 @@ class MlxQwenResidualBackend:
         self._layer_end = layer_end
         self._load_upper_tail = bool(load_upper_tail)
         self._reuse_lower_kv = bool(reuse_lower_kv)
+        self._lower_kv_persist_dir = (
+            Path(lower_kv_persist_dir) if lower_kv_persist_dir is not None else None
+        )
         self._lower_kv_cache: LowerKvPrefixCache | None = (
-            LowerKvPrefixCache() if self._reuse_lower_kv else None
+            LowerKvPrefixCache(
+                persist_dir=self._lower_kv_persist_dir,
+                auto_persist=self._lower_kv_persist_dir is not None,
+            )
+            if self._reuse_lower_kv
+            else None
         )
         self._compile_budget_cache: CompiledStepBudgetCache | None = (
             CompiledStepBudgetCache.from_megabytes(compile_decode_budget_mb)

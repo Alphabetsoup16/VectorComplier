@@ -30,7 +30,7 @@ from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, Literal, TypeVar
 
 T = TypeVar("T")
 
@@ -662,13 +662,19 @@ class WasmRatchetCache:
         require_verified: bool = False,
         persist_path: str | Path | None = None,
         auto_persist: bool = False,
+        storage_format: Literal["auto", "json", "split"] = "auto",
     ) -> None:
         if max_entries < 1:
             raise ValueError(f"max_entries must be >= 1, got {max_entries}")
+        if storage_format not in ("auto", "json", "split"):
+            raise ValueError(
+                f"storage_format must be 'auto', 'json', or 'split', got {storage_format!r}"
+            )
         self._max_entries = int(max_entries)
         self._require_verified = bool(require_verified)
         self._persist_path = Path(persist_path) if persist_path is not None else None
         self._auto_persist = bool(auto_persist)
+        self._storage_format: Literal["auto", "json", "split"] = storage_format
         self._lock = threading.RLock()
         self._entries: OrderedDict[str, RatchetEntry] = OrderedDict()
 
@@ -679,8 +685,19 @@ class WasmRatchetCache:
         self._evictions = 0
         self._saved_decode_ms = 0.0
 
-        if self._persist_path is not None and self._persist_path.is_file():
-            self.load(self._persist_path)
+        if self._persist_path is not None:
+            if self._use_split_storage(self._persist_path):
+                if (self._persist_path / "meta.json").is_file():
+                    self.load_split(self._persist_path)
+            elif self._persist_path.is_file():
+                self.load(self._persist_path)
+
+    def _use_split_storage(self, path: Path) -> bool:
+        if self._storage_format == "split":
+            return True
+        if self._storage_format == "json":
+            return False
+        return bool(path.is_dir())
 
     @property
     def max_entries(self) -> int:
@@ -880,7 +897,10 @@ class WasmRatchetCache:
                 self._entries.popitem(last=False)
                 self._evictions += 1
             if self._auto_persist and self._persist_path is not None:
-                self.save(self._persist_path)
+                if self._use_split_storage(self._persist_path):
+                    self.save_split(self._persist_path)
+                else:
+                    self.save(self._persist_path)
         return self._clone_entry(entry)
 
     def peek(
@@ -1109,7 +1129,10 @@ class WasmRatchetCache:
                 return False
             self._invalidations += 1
             if self._auto_persist and self._persist_path is not None:
-                self.save(self._persist_path)
+                if self._use_split_storage(self._persist_path):
+                    self.save_split(self._persist_path)
+                else:
+                    self.save(self._persist_path)
             return True
 
     def clear(self) -> None:
@@ -1182,6 +1205,201 @@ class WasmRatchetCache:
         with self._lock:
             self._entries.clear()
             for entry in loaded:
+                ok, _reason = self._verify_entry_integrity(entry.cache_key, entry)
+                if not ok:
+                    self._invalidations += 1
+                    continue
+                if self._require_verified and not entry.verified:
+                    continue
+                self._entries[entry.cache_key] = self._clone_entry(entry)
+                while len(self._entries) > self._max_entries:
+                    self._entries.popitem(last=False)
+                    self._evictions += 1
+            return len(self._entries)
+
+    @staticmethod
+    def _atomic_write_bytes(target: Path, data: bytes) -> None:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=f".{target.name}.", suffix=".tmp", dir=str(target.parent)
+        )
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(data)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_name, target)
+        except BaseException:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
+
+    @classmethod
+    def _write_blob_once(
+        cls,
+        target: Path,
+        data: bytes,
+        expected_sha256: str,
+        *,
+        verify_existing: bool = False,
+    ) -> bool:
+        """Write immutable content-addressed blob once; skip rewrite if already present."""
+        exp = expected_sha256.lower()
+        if target.is_file() and target.stat().st_size == len(data):
+            if not verify_existing:
+                return False
+            existing = target.read_bytes()
+            if hashlib.sha256(existing).hexdigest().lower() == exp:
+                return False
+        cls._atomic_write_bytes(target, data)
+        return True
+
+    def save_split(self, dir_path: str | Path | None = None, *, gc_orphans: bool = True) -> Path:
+        """Persist immutable blobs under ``data/{wasm,ir}/`` and compact index at ``meta.json``."""
+        target_dir = Path(dir_path) if dir_path is not None else self._persist_path
+        if target_dir is None:
+            raise ValueError("No persistence directory provided and persist_path is not configured")
+        wasm_dir = target_dir / "data" / "wasm"
+        ir_dir = target_dir / "data" / "ir"
+        wasm_dir.mkdir(parents=True, exist_ok=True)
+        ir_dir.mkdir(parents=True, exist_ok=True)
+
+        referenced_wasm: set[str] = set()
+        referenced_ir: set[str] = set()
+
+        with self._lock:
+            meta_entries: list[dict[str, Any]] = []
+            for entry in self._entries.values():
+                wasm_rel: str | None = None
+                ir_rel: str | None = None
+                if entry.wasm_bytes is not None and entry.wasm_sha256 is not None:
+                    w_sha = entry.wasm_sha256.lower()
+                    w_name = f"{w_sha}.wasm"
+                    self._write_blob_once(wasm_dir / w_name, entry.wasm_bytes, w_sha)
+                    referenced_wasm.add(w_name)
+                    wasm_rel = f"data/wasm/{w_name}"
+                if entry.ir_module is not None:
+                    ir_bytes = json.dumps(
+                        entry.ir_module, sort_keys=True, separators=(",", ":"), ensure_ascii=True
+                    ).encode("utf-8")
+                    i_sha = hashlib.sha256(ir_bytes).hexdigest().lower()
+                    i_name = f"{i_sha}.json"
+                    self._write_blob_once(ir_dir / i_name, ir_bytes, i_sha)
+                    referenced_ir.add(i_name)
+                    ir_rel = f"data/ir/{i_name}"
+                meta_entries.append(
+                    {
+                        "cache_key": entry.cache_key,
+                        "canonical_template": entry.canonical_template,
+                        "signature": entry.signature.to_dict(),
+                        "ir_sha256": entry.ir_sha256,
+                        "ir_blob": ir_rel,
+                        "ir_module_sha256": entry.ir_module_sha256,
+                        "wasm_sha256": entry.wasm_sha256,
+                        "wasm_blob": wasm_rel,
+                        "verified": bool(entry.verified),
+                        "decode_ms": float(entry.decode_ms),
+                        "metadata": dict(entry.metadata),
+                        "created_at": float(entry.created_at),
+                        "hit_count": int(entry.hit_count),
+                        "entry_sha256": entry.entry_sha256,
+                    }
+                )
+
+            meta_payload = {
+                "version": 2,
+                "format": "split_v1",
+                "max_entries": self._max_entries,
+                "require_verified": self._require_verified,
+                "entries": meta_entries,
+            }
+            meta_bytes = (json.dumps(meta_payload, indent=2, sort_keys=True) + "\n").encode("utf-8")
+            self._atomic_write_bytes(target_dir / "meta.json", meta_bytes)
+
+            if gc_orphans:
+                for p in wasm_dir.glob("*.wasm"):
+                    if p.name not in referenced_wasm:
+                        p.unlink(missing_ok=True)
+                for p in ir_dir.glob("*.json"):
+                    if p.name not in referenced_ir:
+                        p.unlink(missing_ok=True)
+        return target_dir
+
+    def load_split(self, dir_path: str | Path | None = None) -> int:
+        """Load entries from split ``data/{wasm,ir}/`` + ``meta.json`` with fail-closed SHA-256 checks."""
+        source_dir = Path(dir_path) if dir_path is not None else self._persist_path
+        if source_dir is None:
+            raise ValueError("No persistence directory provided and persist_path is not configured")
+        meta_path = source_dir / "meta.json"
+        raw = json.loads(meta_path.read_text(encoding="utf-8"))
+        if (
+            not isinstance(raw, dict)
+            or raw.get("format") != "split_v1"
+            or not isinstance(raw.get("entries"), list)
+        ):
+            raise ValueError(f"Invalid split ratchet cache metadata in {meta_path}")
+
+        root_resolved = source_dir.resolve()
+        with self._lock:
+            self._entries.clear()
+            for item in raw["entries"]:
+                try:
+                    wasm_bytes: bytes | None = None
+                    wasm_rel = item.get("wasm_blob")
+                    if wasm_rel is not None:
+                        wp = (source_dir / str(wasm_rel)).resolve()
+                        if root_resolved not in wp.parents or not wp.is_file():
+                            self._invalidations += 1
+                            continue
+                        wasm_bytes = wp.read_bytes()
+
+                    ir_module: dict[str, Any] | None = None
+                    ir_rel = item.get("ir_blob")
+                    if ir_rel is not None:
+                        ip = (source_dir / str(ir_rel)).resolve()
+                        if root_resolved not in ip.parents or not ip.is_file():
+                            self._invalidations += 1
+                            continue
+                        loaded_ir = json.loads(ip.read_text(encoding="utf-8"))
+                        if not isinstance(loaded_ir, Mapping):
+                            self._invalidations += 1
+                            continue
+                        ir_module = dict(loaded_ir)
+
+                    entry = RatchetEntry(
+                        cache_key=str(item["cache_key"]),
+                        canonical_template=str(item["canonical_template"]),
+                        signature=RatchetSignature.from_dict(item["signature"]),
+                        ir_sha256=str(item["ir_sha256"]),
+                        ir_module=ir_module,
+                        wasm_sha256=(
+                            str(item["wasm_sha256"])
+                            if item.get("wasm_sha256") is not None
+                            else None
+                        ),
+                        wasm_bytes=wasm_bytes,
+                        verified=bool(item.get("verified", False)),
+                        decode_ms=float(item.get("decode_ms", 0.0)),
+                        metadata=(
+                            dict(item["metadata"])
+                            if isinstance(item.get("metadata"), Mapping)
+                            else {}
+                        ),
+                        created_at=float(item.get("created_at", 0.0)),
+                        hit_count=int(item.get("hit_count", 0)),
+                        ir_module_sha256=(
+                            str(item["ir_module_sha256"])
+                            if item.get("ir_module_sha256") is not None
+                            else None
+                        ),
+                        entry_sha256=str(item.get("entry_sha256", "")),
+                    )
+                except Exception:
+                    self._invalidations += 1
+                    continue
+
                 ok, _reason = self._verify_entry_integrity(entry.cache_key, entry)
                 if not ok:
                     self._invalidations += 1

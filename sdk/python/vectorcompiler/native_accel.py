@@ -19,7 +19,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal
 
-from .client import ManifoldClient, find_manifold_binary
+from .client import ManifoldClient, ManifoldError, find_manifold_binary
 
 
 def _find_vectorc_binary() -> str:
@@ -70,6 +70,16 @@ def has_native_accel(*, native_module: Any | None = None) -> bool:
         return False
     return all(
         callable(getattr(mod, name, None)) for name in ("mask_step", "compile_wasm", "execute_wasm")
+    )
+
+
+def has_native_batch_accel(*, native_module: Any | None = None) -> bool:
+    """Return ``True`` when ``_vc_py`` exposes batched GIL-released mask/verify endpoints."""
+    mod = native_module if native_module is not None else _try_import_native()
+    if mod is None:
+        return False
+    return all(
+        callable(getattr(mod, name, None)) for name in ("mask_step_batch", "eval_cases_batch")
     )
 
 
@@ -257,3 +267,148 @@ class AccelBackend:
                 out["result"] = out["result_scalar"]["value"]
         out.setdefault("backend", "manifold_subprocess")
         return out
+
+    def mask_step_batch(self, requests: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+        """Evaluate a batch of mask requests in parallel via PyO3 or fall back per item."""
+        req_list = [dict(r) for r in requests]
+        if not req_list:
+            return []
+        if self._native is not None and has_native_batch_accel(native_module=self._native):
+            raw = self._native.mask_step_batch(json.dumps(req_list, separators=(",", ":")))
+            parsed = json.loads(raw)
+            out: list[dict[str, Any]] = []
+            for item in parsed:
+                entry = (
+                    dict(item) if isinstance(item, Mapping) else {"ok": False, "error": str(item)}
+                )
+                entry.setdefault("backend", "native_pyo3")
+                out.append(entry)
+            return out
+
+        results: list[dict[str, Any]] = []
+        for req in req_list:
+            tok_ids = req.get("token_ids") or []
+            res = self.mask_step(
+                req.get("param_types") or ["i32", "i32"],
+                str(req.get("result_type", "i32")),
+                tok_ids,
+                locals=req.get("locals"),
+                memory_pages=req.get("memory_pages"),
+                max_tokens=int(req.get("max_body_tokens") or req.get("max_tokens") or 48),
+                max_control_depth=int(req.get("max_control_depth", 6)),
+                allow_arena=bool(req.get("allow_arena", False)),
+            )
+            results.append(res)
+        return results
+
+    def eval_cases_batch(self, requests: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+        """Compile once and verify candidate IR modules across all cases via PyO3 or fallback."""
+        req_list = [dict(r) for r in requests]
+        if not req_list:
+            return []
+        if self._native is not None and has_native_batch_accel(native_module=self._native):
+            raw = self._native.eval_cases_batch(json.dumps(req_list, separators=(",", ":")))
+            parsed = json.loads(raw)
+            out: list[dict[str, Any]] = []
+            for item in parsed:
+                entry = (
+                    dict(item)
+                    if isinstance(item, Mapping)
+                    else {"all_passed": False, "pass_rate": 0.0, "trapped": False, "passed": 0}
+                )
+                entry.setdefault("backend", "native_pyo3")
+                out.append(entry)
+            return out
+
+        client = self._get_client()
+        results = []
+        for req in req_list:
+            ir_mod = req.get("ir")
+            cases = list(req.get("cases") or [])
+            total = len(cases)
+            if not isinstance(ir_mod, Mapping) or total == 0:
+                results.append(
+                    {
+                        "all_passed": False,
+                        "pass_rate": 0.0,
+                        "trapped": False,
+                        "passed": 0,
+                        "total": total,
+                        "backend": "manifold_subprocess",
+                    }
+                )
+                continue
+            has_imp = bool(ir_mod.get("imports"))
+            fuel = int(req.get("fuel", 300_000))
+            passed = 0
+            trapped = False
+            for case in cases:
+                raw_args = case.get("args") or []
+                typed_args = [
+                    a
+                    if isinstance(a, Mapping) and "type" in a
+                    else {"type": "i32", "value": int(a)}
+                    for a in raw_args
+                ]
+                run_kwargs: dict[str, Any] = {
+                    "ir": dict(ir_mod),
+                    "typed_args": typed_args,
+                    "fuel": fuel,
+                    "link_builtin": has_imp,
+                    "trace": False,
+                }
+                if case.get("memory_hex") is not None:
+                    run_kwargs["memory_hex"] = str(case["memory_hex"])
+                exp_mem = case.get("expect_memory_hex")
+                if exp_mem is not None:
+                    run_kwargs["expect_memory_hex"] = str(exp_mem)
+                    run_kwargs["read_memory_len"] = int(
+                        case.get("read_memory_len") or max(8, len(str(exp_mem)) // 2)
+                    )
+                elif case.get("read_memory_len") is not None:
+                    run_kwargs["read_memory_len"] = int(case["read_memory_len"])
+                try:
+                    run_out = client.run(**run_kwargs)
+                except ManifoldError as exc:
+                    if "trap" in str(exc).lower():
+                        trapped = True
+                    continue
+                if (
+                    not isinstance(run_out, Mapping)
+                    or not run_out.get("ok")
+                    or run_out.get("trapped")
+                ):
+                    if isinstance(run_out, Mapping) and run_out.get("trapped"):
+                        trapped = True
+                    continue
+                got = run_out.get("result_scalar") or {}
+                gv = got.get("value")
+                want = case.get("expect")
+                scalar_ok = False
+                if gv is not None:
+                    if isinstance(want, Mapping):
+                        ty, wv = want.get("type"), want.get("value")
+                        if got.get("type") == ty and wv is not None:
+                            if ty in ("i32", "i64"):
+                                scalar_ok = int(gv) == int(wv)
+                            else:
+                                fv = float(gv)
+                                scalar_ok = fv == fv and abs(fv - float(wv)) <= 1e-4
+                    elif gv == want:
+                        scalar_ok = True
+                if exp_mem is not None:
+                    if scalar_ok and bool(run_out.get("matched_expect", False)):
+                        passed += 1
+                elif scalar_ok:
+                    passed += 1
+            results.append(
+                {
+                    "all_passed": passed == total,
+                    "pass_rate": passed / total,
+                    "trapped": trapped,
+                    "passed": passed,
+                    "total": total,
+                    "backend": "manifold_subprocess",
+                }
+            )
+        return results
