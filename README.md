@@ -6,7 +6,9 @@
 
 How? A trained decoder reads the model’s internal state and picks instructions like multiply and add. The compiler turns those choices into a program you can save, test and run again **without calling the model**.
 
-**What does zero mean?** On [40 programming tasks](benchmarks/results/controlled_text_baselines_v7_results.json), the text decoder used **53.85 output tokens per program** on average to spell out instructions. The direct decoder used **0** for that step. It still selects instructions internally, and any written answer still uses tokens.
+On [136 programming tasks](#what-the-tests-show), the Execution Model produced **136 valid programs** and solved **83** on the first try. The same base model trained to write WebAssembly instructions as text solved **34**. The text method took **13.68× as long** to generate and test a program at the median.
+
+**What does zero mean?** The Execution Model emitted **0 text tokens** to write each program. It still selected instructions internally, averaging 18.37 internal tokens per program. A written reply still uses text tokens.
 
 **Research preview** · [Rust compiler](crates/vc-lower-wasm) · [Python SDK](sdk/python/README.md) · [Apache 2.0](LICENSE)
 
@@ -62,25 +64,34 @@ The same approach is being tested on bit operations, loops and arrays. The hard 
 
 ## What the tests show
 
-### How much time does skipping source code save?
+### How fast can the model build and test a program?
 
-In the [40-task comparison](benchmarks/results/controlled_text_baselines_v7_results.json) with Qwen2.5-Coder-1.5B, the direct decoder produced valid WebAssembly on **40 of 40** first attempts and solved **32** tasks. Grammar-constrained Wasm text also produced 40 valid programs and solved **30**.
+We gave each method the same 136 tasks, including the input and output types, and one attempt per task. All three used Qwen3-4B on the same GPU. **Valid** means the program passed a structural check. **Solved** means it also passed every supplied test.
 
-![On 40 tasks, direct generation averaged zero code tokens and took 22.79 ms at the median, versus 53.85 tokens and 146.21 ms for constrained text. Direct solved 32 versus 30. Across four suites, direct solved 59 versus 76.](docs/assets/decoder-comparison.svg)
+![Execution Model, constrained Wasm text and base Python averaged 0, 91.3 and 27.99 text tokens. Their median times were 79.13, 1,079.25 and 698.79 ms. They produced 136, 98 and 134 valid programs and solved 83, 34 and 72 tasks respectively.](docs/assets/decoder-comparison.svg)
 
-The median time for the text method was **6.4 times** that of the warm direct decoder on those 40 tasks. The timing and token counts cover that suite only. Across all four suites, including the original 40 tasks, text led **76/96 to 59/96**. The next challenge is keeping the speed advantage as accuracy improves.
+The Execution Model took **79 ms** at the median. The text model, which followed rules for writing valid instructions, took **1.08 seconds**. Asking the original model to write Python gave a stronger comparison. It solved **72 tasks**, close enough that this test cannot establish a clear accuracy advantage over Python.
+
+<details>
+<summary>How we measured speed and accuracy</summary>
+
+The [paired evaluation](benchmarks/results/m3_sealed_and_paired_qwen3_4b_results.json) covers six methods. The chart shows three. The [timer](mlx/eval_m3_sealed_and_paired_cloud.py#L1518-L1599) includes generation and test execution after five warmups. It excludes a conversational reply. The ratio of medians for grammar-constrained Wasm text versus the native RLOO head was **13.68×** (95% confidence interval **10.17–20.20×**). The chart uses the lower of the two middle times for p50. The ratio uses their average, so dividing the displayed times gives a slightly different result.
+
+On a separate 60-task subset in each of two evaluations, Python given concrete arguments and a tool caller given a schema both outscored the 4B Execution Model. The [earlier 1.5B study](benchmarks/results/controlled_text_baselines_v7_results.json) also favored constrained text across four suites, 76/96 versus 59/96.
+
+</details>
 
 ### Does the program work on new inputs?
 
-A program that always returns `76416` gets the first answer right and every other example above wrong. That’s why we test the generated program on additional inputs.
+A program that always returns `50` gets the ticket order right once. Change the number of tickets and it fails. To catch that mistake, we tested a larger model, **Qwen3-14B**, on [two groups of 500 unseen tasks](benchmarks/results/flagship_qwen3_14b_v39_depth20_ir160_rloo_results.json). We scored the program’s output directly.
 
-| Qwen3-14B experiment | Matched the answer | Passed stricter checks |
-| --- | ---: | ---: |
-| [Local pilot, 100 compute requests](benchmarks/results/m1_pilot_120_qwen3_14b_d20_ir160_results.json) | 81 / 100 | 77 / 100 |
-| [Two larger groups, 500 compute requests each](benchmarks/results/flagship_qwen3_14b_v39_depth20_ir160_rloo_results.json) | 576 / 1,000 | 482 / 1,000 |
+![Of 1,000 tasks, 482 passed all available checks, 94 matched the first answer but failed on new inputs, and 424 missed the first answer.](docs/assets/unseen-tasks.svg)
 
-- **Local pilot.** The scorer accepts the expected answer inside a sentence. The [strict score](benchmarks/research_v1/scorer_worker.py) requires the right route, valid live execution, an answer match and all available hidden checks without fallback. All 20 additional conversation controls bypassed execution. Median compute request time was **477 ms** on Apple Silicon with 4-bit weights.
-- **Larger evaluation.** This [separate test](mlx/train_v39_rloo_cloud.py) scores the formatted output of the generated program directly. It skips the language model’s final response, so the rows measure different things.
+**576 programs matched the first answer.** Of those, **482** also passed every available hidden check. The [evaluator](mlx/train_v39_rloo_cloud.py#L1473-L1500) recorded **zero WebAssembly traps** on the 1,000 initial runs. A program can run successfully and still give the wrong answer.
+
+### How well did it work on Apple Silicon?
+
+In a [separate Apple Silicon pilot](benchmarks/results/m1_pilot_120_qwen3_14b_d20_ir160_results.json), the 4-bit Qwen3-14B system answered **81 of 100** compute requests correctly. **77** passed the [stricter checks](benchmarks/research_v1/scorer_worker.py), including live execution without fallback. Median compute request time was **477 ms**. All 20 ordinary conversation prompts skipped execution.
 
 **What does verification guarantee?** Validation checks the program’s structure. Tests check specific inputs. Z3 can prove a stated property, such as equivalence to a reference function. Choosing the right reference for a request remains a separate problem. [Verification assumptions](docs/THREAT_MODEL.md) · [Sandbox and security](docs/SECURITY.md)
 
@@ -88,7 +99,7 @@ A program that always returns `76416` gets the first answer right and every othe
 
 ## What comes next
 
-Of the 576 programs that gave the right first answer in the larger evaluation, **94 failed on new inputs**. One goal is to close that gap. Another is to measure how long it takes to get a correct program when we count retries and verification.
+Longer programs are the next challenge. On [ExecutableBench-296](benchmarks/results/flagship_qwen3_14b_v39_depth20_ir160_rloo_results.json), Qwen3-14B solved **196 of 296** tasks in one try. Checking up to eight candidates against the tests raised that to **218**. Both approaches solved just **1 of 23** tasks whose reference programs exceeded 48 internal tokens.
 
 ![Research goals include answering without fallback, handling unseen inputs, measuring speed at equal accuracy and isolating which components help as models grow.](docs/assets/research-questions.svg)
 
