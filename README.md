@@ -1,4 +1,4 @@
-![VectorCompiler — Execution Models. Runnable WebAssembly. Zero source-code tokens.](docs/assets/hero-banner.svg)
+![VectorCompiler — Execution Models. Runnable WebAssembly. Zero source-code tokens.](docs/assets/execution-models.svg)
 
 # Execution Models generate programs with zero source-code tokens
 
@@ -62,7 +62,15 @@ The same approach is being tested on bit operations, loops and arrays. The hard 
 
 ## What the tests show
 
-The [40-task comparison](benchmarks/results/controlled_text_baselines_v7_results.json) used Qwen2.5-Coder-1.5B. The direct decoder solved **32/40** on the first attempt versus **30/40** for grammar-constrained Wasm text. Across all four shared suites the text decoder led **76/96 to 59/96**. Skipping text generation saves code tokens, but it doesn’t guarantee accuracy.
+### How much time does skipping source code save?
+
+In the [40-task comparison](benchmarks/results/controlled_text_baselines_v7_results.json) with Qwen2.5-Coder-1.5B, the direct decoder produced valid WebAssembly on **40 of 40** first attempts and solved **32** tasks. Grammar-constrained Wasm text also produced 40 valid programs and solved **30**.
+
+![On 40 tasks, direct generation averaged zero code tokens and took 22.79 ms at the median, versus 53.85 tokens and 146.21 ms for constrained text. Direct solved 32 versus 30. Across four suites, direct solved 59 versus 76.](docs/assets/decoder-comparison.svg)
+
+The median time for the text method was **6.4 times** that of the warm direct decoder on those 40 tasks. The timing and token counts cover that suite only. Across all four suites, including the original 40 tasks, text led **76/96 to 59/96**. The next challenge is keeping the speed advantage as accuracy improves.
+
+### Does the program work on new inputs?
 
 A program that always returns `76416` gets the first answer right and every other example above wrong. That’s why we test the generated program on additional inputs.
 
@@ -72,11 +80,19 @@ A program that always returns `76416` gets the first answer right and every othe
 | [Two larger groups, 500 compute requests each](benchmarks/results/flagship_qwen3_14b_v39_depth20_ir160_rloo_results.json) | 576 / 1,000 | 482 / 1,000 |
 
 - **Local pilot.** The scorer accepts the expected answer inside a sentence. The [strict score](benchmarks/research_v1/scorer_worker.py) requires the right route, valid live execution, an answer match and all available hidden checks without fallback. All 20 additional conversation controls bypassed execution. Median compute request time was **477 ms** on Apple Silicon with 4-bit weights.
-- **Larger evaluation.** This [separate test](mlx/train_v39_rloo_cloud.py) scores the formatted output of the generated program directly. Of the 576 matches, 94 failed additional hidden cases. It skips the language model’s final response, so the rows measure different things.
+- **Larger evaluation.** This [separate test](mlx/train_v39_rloo_cloud.py) scores the formatted output of the generated program directly. It skips the language model’s final response, so the rows measure different things.
 
 **What does verification guarantee?** Validation checks the program’s structure. Tests check specific inputs. Z3 can prove a stated property, such as equivalence to a reference function. Choosing the right reference for a request remains a separate problem. [Verification assumptions](docs/THREAT_MODEL.md) · [Sandbox and security](docs/SECURITY.md)
 
-[Benchmark records](benchmarks/results) · [ExecutableBench-296](https://huggingface.co/datasets/swolf616/executable-bench-296) · [Research roadmap](https://github.com/Alphabetsoup16/VectorComplier/issues/9)
+[Benchmark records](benchmarks/results) · [ExecutableBench-296](https://huggingface.co/datasets/swolf616/executable-bench-296)
+
+## What comes next
+
+Of the 576 programs that gave the right first answer in the larger evaluation, **94 failed on new inputs**. One goal is to close that gap. Another is to measure how long it takes to get a correct program when we count retries and verification.
+
+![Research goals include answering without fallback, handling unseen inputs, measuring speed at equal accuracy and isolating which components help as models grow.](docs/assets/research-questions.svg)
+
+Follow the [research roadmap](https://github.com/Alphabetsoup16/VectorComplier/issues/9) for the proposed experiments and criteria for success.
 
 ## Build on VectorCompiler
 

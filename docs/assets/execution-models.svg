@@ -188,8 +188,8 @@
 <path transform="translate(181 110) scale(0.6)" fill="#ffda9d" d="M0 -12 Q1 -1 10 0 Q1 1 0 12 Q-1 1 -10 0 Q-1 -1 0 -12"/>
 <path transform="translate(-191 -113) scale(0.5)" fill="#ffda9d" d="M0 -12 Q1 -1 10 0 Q1 1 0 12 Q-1 1 -10 0 Q-1 -1 0 -12"/>
 </g>
-<text x="58" y="87" font-family="Helvetica Neue,Arial,sans-serif" font-size="17" font-weight="bold" letter-spacing="3.6" fill="#7ff9dd" text-anchor="start">EXECUTION MODELS</text>
-<text x="52" y="192" font-family="Helvetica Neue,Arial,sans-serif" font-size="82" font-weight="bold" letter-spacing="-3.0" fill="#f3f7ff" text-anchor="start">VectorCompiler</text>
-<text x="58" y="253" font-family="Helvetica Neue,Arial,sans-serif" font-size="25" font-weight="normal" letter-spacing="-0.4" fill="#d2e4fd" text-anchor="start">Runnable WebAssembly. Zero source-code tokens.</text>
-
+<text x="56" y="69" font-family="Helvetica Neue,Arial,sans-serif" font-size="21" font-weight="bold" letter-spacing="4" fill="#74f5db" text-anchor="start">EXECUTION MODELS</text>
+<text x="50" y="167" font-family="Helvetica Neue,Arial,sans-serif" font-size="78" font-weight="bold" letter-spacing="-3" fill="#f5f8ff" text-anchor="start">VectorCompiler</text>
+<text x="55" y="237" font-family="Helvetica Neue,Arial,sans-serif" font-size="35" font-weight="normal" letter-spacing="-0.8" fill="#f5f8ff" text-anchor="start">Runnable WebAssembly.</text>
+<text x="55" y="284" font-family="Helvetica Neue,Arial,sans-serif" font-size="35" font-weight="bold" letter-spacing="-0.8" fill="#74f5db" text-anchor="start">Zero source-code tokens.</text>
 </svg>

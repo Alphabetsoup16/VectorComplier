@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="367" viewBox="0 0 1200 367" role="img" aria-labelledby="title desc">
+<title id="title">Direct versus grammar-constrained Wasm text</title>
+<desc id="desc">Mean code tokens and median times cover the 40-task suite. The last column includes three more suites.</desc>
+<defs>
+<linearGradient id="bg" x2="1" y2=".55"><stop stop-color="#080f20"/><stop offset="1" stop-color="#132848"/></linearGradient>
+<linearGradient id="line"><stop stop-color="#74f5db"/><stop offset=".5" stop-color="#83bdff"/><stop offset="1" stop-color="#b5a6ff"/></linearGradient>
+</defs>
+<rect width="1200" height="367" rx="24" fill="url(#bg)"/>
+<text x="44" y="55" font-family="Helvetica Neue,Arial,sans-serif" font-size="22" font-weight="bold" letter-spacing="3" fill="#74f5db" text-anchor="start">FIRST ATTEMPT</text>
+<text x="1156" y="55" font-family="Helvetica Neue,Arial,sans-serif" font-size="23" font-weight="normal" letter-spacing="0" fill="#c1d1ea" text-anchor="end">Qwen2.5-Coder-1.5B</text>
+<circle cx="54" cy="178" r="8" fill="#74f5db"/><text x="78" y="187" font-family="Helvetica Neue,Arial,sans-serif" font-size="29" font-weight="bold" letter-spacing="0" fill="#74f5db" text-anchor="start">Direct</text>
+<circle cx="54" cy="278" r="8" fill="#b5a6ff"/><text x="78" y="287" font-family="Helvetica Neue,Arial,sans-serif" font-size="29" font-weight="bold" letter-spacing="0" fill="#b5a6ff" text-anchor="start">Wasm text</text>
+<text x="355" y="116" font-family="Helvetica Neue,Arial,sans-serif" font-size="23" font-weight="bold" letter-spacing="0" fill="#c1d1ea" text-anchor="middle">Mean code tokens</text>
+<text x="355" y="190" font-family="Helvetica Neue,Arial,sans-serif" font-size="32" font-weight="bold" letter-spacing="0" fill="#f5f8ff" text-anchor="middle">0</text>
+<rect x="263" y="208" width="184.00" height="10" rx="5" fill="#2b4161"/>
+<rect x="263" y="208" width="0.00" height="10" rx="5" fill="#74f5db"/>
+<text x="355" y="290" font-family="Helvetica Neue,Arial,sans-serif" font-size="32" font-weight="bold" letter-spacing="0" fill="#f5f8ff" text-anchor="middle">53.85</text>
+<rect x="263" y="308" width="184.00" height="10" rx="5" fill="#2b4161"/>
+<rect x="263" y="308" width="165.14" height="10" rx="5" fill="#b5a6ff"/>
+<text x="587" y="116" font-family="Helvetica Neue,Arial,sans-serif" font-size="23" font-weight="bold" letter-spacing="0" fill="#c1d1ea" text-anchor="middle">Median time</text>
+<text x="587" y="190" font-family="Helvetica Neue,Arial,sans-serif" font-size="32" font-weight="bold" letter-spacing="0" fill="#f5f8ff" text-anchor="middle">22.79 ms</text>
+<rect x="495" y="208" width="184.00" height="10" rx="5" fill="#2b4161"/>
+<rect x="495" y="208" width="26.21" height="10" rx="5" fill="#74f5db"/>
+<text x="587" y="290" font-family="Helvetica Neue,Arial,sans-serif" font-size="32" font-weight="bold" letter-spacing="0" fill="#f5f8ff" text-anchor="middle">146.21 ms</text>
+<rect x="495" y="308" width="184.00" height="10" rx="5" fill="#2b4161"/>
+<rect x="495" y="308" width="168.14" height="10" rx="5" fill="#b5a6ff"/>
+<text x="819" y="116" font-family="Helvetica Neue,Arial,sans-serif" font-size="23" font-weight="bold" letter-spacing="0" fill="#c1d1ea" text-anchor="middle">40-task suite</text>
+<text x="819" y="190" font-family="Helvetica Neue,Arial,sans-serif" font-size="32" font-weight="bold" letter-spacing="0" fill="#f5f8ff" text-anchor="middle">32 / 40</text>
+<rect x="727" y="208" width="184.00" height="10" rx="5" fill="#2b4161"/>
+<rect x="727" y="208" width="147.20" height="10" rx="5" fill="#74f5db"/>
+<text x="819" y="290" font-family="Helvetica Neue,Arial,sans-serif" font-size="32" font-weight="bold" letter-spacing="0" fill="#f5f8ff" text-anchor="middle">30 / 40</text>
+<rect x="727" y="308" width="184.00" height="10" rx="5" fill="#2b4161"/>
+<rect x="727" y="308" width="138.00" height="10" rx="5" fill="#b5a6ff"/>
+<text x="1051" y="116" font-family="Helvetica Neue,Arial,sans-serif" font-size="23" font-weight="bold" letter-spacing="0" fill="#c1d1ea" text-anchor="middle">All four suites</text>
+<text x="1051" y="190" font-family="Helvetica Neue,Arial,sans-serif" font-size="32" font-weight="bold" letter-spacing="0" fill="#f5f8ff" text-anchor="middle">59 / 96</text>
+<rect x="959" y="208" width="184.00" height="10" rx="5" fill="#2b4161"/>
+<rect x="959" y="208" width="113.08" height="10" rx="5" fill="#74f5db"/>
+<text x="1051" y="290" font-family="Helvetica Neue,Arial,sans-serif" font-size="32" font-weight="bold" letter-spacing="0" fill="#f5f8ff" text-anchor="middle">76 / 96</text>
+<rect x="959" y="308" width="184.00" height="10" rx="5" fill="#2b4161"/>
+<rect x="959" y="308" width="145.67" height="10" rx="5" fill="#b5a6ff"/>
+
+</svg>
