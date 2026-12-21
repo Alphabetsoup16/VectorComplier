@@ -14,7 +14,7 @@ VectorCompiler bridges natural-language / latent hidden states and verified WebA
    - **I/O or Formal Verification (`manifold` CLI / MCP):** Use `manifold synth`, `manifold superopt`, `manifold verify`, `manifold run`, or `manifold link` (`emit_component`, `compose`).
    - **Hybrid Coding Agent Session (`manifold launch`):** Route multi-file repo/tool-use turns to your primary upstream LLM while compiling pure compute kernels locally in latent space (`0` code tokens):
      ```bash
-     manifold launch claude --model-dir /path/to/Qwen2.5-Coder-7B-Instruct-4bit \
+     manifold launch claude --model-dir /path/to/Qwen3-14B-4bit \
        --route-mode hybrid --upstream-url https://api.anthropic.com
      ```
 2. **Always supply executable contracts when correctness matters:**

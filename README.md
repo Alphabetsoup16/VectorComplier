@@ -108,15 +108,12 @@ How well does a tiny plug-in head compile natural-language requests directly int
 
 | Base Model *(Frozen)* | Add-On Size | Single-Pass *(256 core)* | With Search & Retry *(256 core)* | Unseen Harder Tasks *(40 OOD)* | Total *(296)* | Report |
 |---|---:|---:|---:|---:|---:|---|
-| **`Qwen3-4B`** *(RLOO, `bf16`)* | **`30.7 MB`** | **`136 / 256`** | `157 / 256` | **`23 / 40`** | **`180 / 296`** | [`qwen3_4b_rloo`](benchmarks/results/flagship_qwen3_4b_exec_rloo_bf16_results.json) |
-| **`Qwen3-4B`** *(SFT, `bf16`)* | **`30.7 MB`** | `135 / 256` | `157 / 256` | `22 / 40` | `179 / 296` | [`qwen3_4b_bf16`](benchmarks/results/flagship_qwen3_4b_exec_bf16_results.json) |
-| **`Llama-3.1-8B`** *(`bf16`)* | `50.05 MB` | `127 / 256` | `154 / 256` | `22 / 40` | **`176 / 296`** | [`llama31_8b_bf16`](benchmarks/results/flagship_llama31_8b_v19_sft_results.json) |
-| **`Qwen3-14B`** *(`bf16`)* | `104.06 MB` | `130 / 256` | `161 / 256` | `23 / 40` | **`184 / 296`** | [`qwen3_14b_bf16`](benchmarks/results/flagship_qwen3_14b_v17_sft_bf16_results.json) |
-| **`Qwen3-14B`** *(4-bit MLX)* | `104.06 MB` | `140 / 256`* | `163 / 256` | `25 / 40` | `188 / 296` | [`v31_rloo`](benchmarks/results/flagship_qwen3_14b_v31_unified_rloo_results.json) |
-| **`Qwen3-8B`** *(50% depth, 160-tok, `bf16`)* | `85.90 MB` | `161 / 256` | `190 / 256` | `26 / 40` | **`219 / 296`** | [`qwen3_8b_exec_ir160`](benchmarks/results/flagship_qwen3_8b_v39_depth18_ir160_sft_results.json) |
-| **`Qwen3-14B`** *(50% depth, 160-tok, `bf16`, RLOO)* | `125.81 MB` | **`171 / 256`** | `189 / 256` | `25 / 40` | **`218 / 296`** | [`qwen3_14b_exec_ir160`](benchmarks/results/flagship_qwen3_14b_v39_depth20_ir160_rloo_results.json) |
+| **`Qwen3-4B`** *(RLOO, `120`-tok, `bf16`)* | **`30.7 MB`** | `136 / 256` | `157 / 256` | `23 / 40` | `180 / 296` | [`qwen3_4b_rloo`](benchmarks/results/flagship_qwen3_4b_exec_rloo_bf16_results.json) |
+| **`Llama-3.1-8B`** *(SFT, `120`-tok, `bf16`)* | `50.05 MB` | `127 / 256` | `154 / 256` | `22 / 40` | `176 / 296` | [`llama31_8b_bf16`](benchmarks/results/flagship_llama31_8b_v19_sft_results.json) |
+| **`Qwen3-8B`** *(50% depth, `160`-tok, `bf16`)* | `85.90 MB` | `161 / 256` | **`190 / 256`** | **`26 / 40`** | **`219 / 296`** | [`qwen3_8b_exec_ir160`](benchmarks/results/flagship_qwen3_8b_v39_depth18_ir160_sft_results.json) |
+| **`Qwen3-14B`** *(50% depth, `160`-tok, `bf16`, RLOO)* | `125.81 MB` | **`171 / 256`** | `189 / 256` | `25 / 40` | **`218 / 296`** | [`qwen3_14b_exec_ir160`](benchmarks/results/flagship_qwen3_14b_v39_depth20_ir160_rloo_results.json) |
 
-<sub>*`140/256` single-pass is the `120`-token SFT checkpoint ([`v17_sft`](benchmarks/results/flagship_qwen3_14b_v17_sft_results.json)); `163/256` + `25/40` = `188/296` is tied by both the self-distilled and RL-refined `120`-token checkpoints. The `160`-token WebAssembly MVP **`Qwen3-14B` RLOO** (`20/40` layers, `0.45%` of backbone, `qwen3_14b_exec_ir160.safetensors`) reaches **`196/296` (`66.2%`) single-pass** and **`218/296` (`73.6%`) `FLEx-Bo8`** (`20/20` `Order_20`, `20/20` `Comp_20`, **`14/16` greedy / `16/16` `FLEx` `Slice_16`**, `83/160` greedy / `95/160` `FLEx` `Algo_160`, **`242.8 ms` p50**, `0` code tokens, `100%` valid Wasm). The **`Qwen3-8B` SFT** (`18/36` layers, `0.55%` of backbone, `qwen3_8b_exec_ir160.safetensors`) reaches **`187/296` (`63.2%`) single-pass** and **`219/296` (`74.0%`) `FLEx-Bo8`** (`26/40` greedy / `29/40` `FLEx` unseen `ExternalTransfer_40`). On a controlled `1.5B` comparison using the **exact same training data**, latent compilation also beat grammar-constrained text codegen: **`32/40` vs. `30/40`** at **`6.4×` lower median latency (`9.8×` p95)** ([`controlled_text_baselines_v7`](benchmarks/results/controlled_text_baselines_v7_results.json)).</sub>
+<sub>The flagship `160`-token WebAssembly MVP **`Qwen3-14B` RLOO** (`20/40` layers, `0.45%` of backbone, `qwen3_14b_exec_ir160.safetensors`) reaches **`196/296` (`66.2%`) single-pass** and **`218/296` (`73.6%`) `FLEx-Bo8`** (`20/20` `Order_20`, `20/20` `Comp_20`, **`14/16` greedy / `16/16` `FLEx` `Slice_16`**, `83/160` greedy / `95/160` `FLEx` `Algo_160`, **`242.8 ms` p50**, `0` code tokens, `100%` valid Wasm). The **`Qwen3-8B` SFT** (`18/36` layers, `0.55%` of backbone, `qwen3_8b_exec_ir160.safetensors`) reaches **`187/296` (`63.2%`) single-pass** and **`219/296` (`74.0%`) `FLEx-Bo8`** (`26/40` greedy / `29/40` `FLEx` unseen `ExternalTransfer_40`). On a controlled `1.5B` comparison using the **exact same training data**, latent compilation also beat grammar-constrained text codegen: **`32/40` vs. `30/40`** at **`6.4×` lower median latency (`9.8×` p95)** ([`controlled_text_baselines_v7`](benchmarks/results/controlled_text_baselines_v7_results.json)).</sub>
 
 ### 3. Speed, Safety & Real-World Compilation
 
@@ -156,7 +153,8 @@ See [`docs/BENCHMARK_CARD_V30.md`](docs/BENCHMARK_CARD_V30.md) for the auto-gene
 | Experiment / Suite | Result | Report |
 |---|---:|---|
 | Universal head parameter budget (`v30`) | `0.360%` `Qwen3-14B` (`53.20M` / `114.44 MB`) · `0.301%` `Llama-3.1-8B` (`24.13M` / `50.05 MB`) | [`BENCHMARK_CARD_V30.md`](docs/BENCHMARK_CARD_V30.md) |
-| Unified KL-RLOO (`v31`, 4-bit `Qwen3-14B`) | `127/256` greedy · `161/256` `FLEx-Bo8` · `163/256` T2 + `25/40` OOD (`188/296`) | [`flagship_qwen3_14b_v31_unified_rloo_results.json`](benchmarks/results/flagship_qwen3_14b_v31_unified_rloo_results.json) |
+| Unified KL-RLOO (`v31`, legacy `120`-tok 4-bit `Qwen3-14B`) | `127/256` greedy · `161/256` `FLEx-Bo8` · `163/256` T2 + `25/40` OOD (`188/296`) | [`flagship_qwen3_14b_v31_unified_rloo_results.json`](benchmarks/results/flagship_qwen3_14b_v31_unified_rloo_results.json) |
+| Legacy `120`-tok `Qwen3-14B` `bf16` & `Qwen3-4B` SFT | `184/296` (`14B` `bf16`, `130/161` + `23/40`) · `179/296` (`4B` SFT, `135/157` + `22/40`) | [`v17_bf16`](benchmarks/results/flagship_qwen3_14b_v17_sft_bf16_results.json) · [`4b_sft`](benchmarks/results/flagship_qwen3_4b_exec_bf16_results.json) |
 | Async `REINFORCE-K` flywheel (`v26`) | `138/256` G · `159/256` `FLEx-Bo8` · `160/256` T2 (`1.92×` faster than online GRPO, `0.1621` NLL) | [`flagship_qwen3_14b_v26_reinforce_k_results.json`](benchmarks/results/flagship_qwen3_14b_v26_reinforce_k_results.json) |
 | Wavefront, `z_obs` repair & Stitch motifs (`v35`) | `6/6` `multi_loop_long` · `19/22` (`86.4%`) repair vs. `4/22` blind · `30.7%` `long_gt_48` compression | [`wavefront_decompose_v35_results.json`](benchmarks/results/wavefront_decompose_v35_results.json) |
 | Scalar interleaved readout (`v29`, `15.42 MB`) | `20/20` exact (vs. `0/20` base `14B`), `10/10` counterfactuals, `6/6` `0.0`-diff bypass | [`interleaved_readout_v29_results.json`](benchmarks/results/interleaved_readout_v29_results.json) |
@@ -202,7 +200,8 @@ bash scripts/demo.sh
 ```python
 from vectorcompiler import AutoExecutableModel
 
-with AutoExecutableModel.from_pretrained("manifold-exec-4b") as model:
+# Aliases: "manifold-exec-14b", "manifold-exec-qwen3-8b", "manifold-exec-4b", "manifold-exec-8b"
+with AutoExecutableModel.from_pretrained("manifold-exec-14b") as model:
     out = model.run("Compute i32 a * b + c", io="2,3,5->11; 7,4,1->29; 0,9,4->4", args=[317, 241, 19])
     print(out.answer)          # 76416
     out.save_wasm("kernel.wasm")
@@ -293,7 +292,7 @@ One schema source of truth powers **7 strictly validated tools**: `manifold_synt
 ## Contributing, Citation & License
 
 - **Roadmap & Live Hub:** See [`docs/ROADMAP.md`](docs/ROADMAP.md#upcoming-public-release-milestones) and [Issue #9](https://github.com/Alphabetsoup16/VectorComplier/issues/9) for upcoming research milestones. Live public releases: [PyPI (`vectorcompiler`)](https://pypi.org/project/vectorcompiler/) · [HF Checkpoints (`swolf616/vectorcompiler`)](https://huggingface.co/swolf616/vectorcompiler) · [`ExecutableBench-296`](https://huggingface.co/datasets/swolf616/executable-bench-296) · [Live Gradio Demo](https://huggingface.co/spaces/swolf616/vectorcompiler-demo).
-- **Contributing:** PRs and issues welcome — please use the templates in [`.github/`](.github/) and verify `python3 scripts/dev.py check` passes (all 11 gates). See [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md).
+- **Contributing:** PRs and issues welcome — please use the templates in [`.github/`](.github/) and verify `python3 scripts/dev.py check` passes (all 12 gates). See [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md).
 - **Citation:** Use GitHub's **"Cite this repository"** button or [`CITATION.cff`](CITATION.cff).
 - **License:** [Apache License, Version 2.0](LICENSE) ([`NOTICE`](NOTICE)).
 

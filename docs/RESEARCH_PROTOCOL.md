@@ -1,8 +1,10 @@
 # Research Evaluation Protocol (`research_v1`)
 
-This protocol freezes the measurement boundary, isolation guarantees, verdict semantics, and statistical reporting standards for [Issue #9](https://github.com/Alphabetsoup16/VectorComplier/issues/9) (`M0–M4`).
+This protocol freezes the measurement boundary, isolation guarantees, verdict semantics, and statistical reporting standards for [Issue #9](https://github.com/Alphabetsoup16/VectorComplier/issues/9) (`M0–M5`).
 
 **Research Question:** *Can a frozen language model with a typed execution head answer unfamiliar computational requests more efficiently at comparable accuracy than strong text and tool baselines, without access to the answer or hidden tests?*
+
+> **Milestone `M5` note:** All 6/6 `Qwen3-8B` layer-depth ablations, `160`-token `Macro-IR v4` WebAssembly MVP evaluations (`ExecutableBench-296` + dual sealed 500-compute cohorts), and local Apple Silicon MLX `M1` `pilot_120` checks follow the exact same process-isolated rules (`0` `sealed_600` reads in any corpus builder, fixed `expect_memory_hex` `read_memory_len` execution verification, and strict non-regression selection).
 
 ---
 

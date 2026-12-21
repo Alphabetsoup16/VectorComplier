@@ -1,6 +1,8 @@
 # Local-LLM Latent Runtime & OpenAI / Anthropic Server
 
-VectorCompiler ships **local-LLM-first** on Apple Silicon MLX and open-weight coding backbones (`Qwen2.5-Coder-7B-Instruct-4bit` flagship & `Qwen2.5-Coder-1.5B-Instruct-4bit`), letting local agents compile natural-language requests from continuous hidden states (`H_14`) directly into verified WebAssembly modules and Canonical-ABI **Component Model `.component.wasm`** binaries with **`0` code tokens emitted**.
+VectorCompiler ships **local-LLM-first** on Apple Silicon MLX and open-weight coding backbones — **`Qwen3-14B-4bit`** (`layer_split=20`, `160`-tok `Macro-IR v4`, `qwen3_14b_exec_ir160.safetensors`), **`Qwen3-8B`** (`layer_split=18`, `160`-tok, `qwen3_8b_exec_ir160.safetensors`), **`Qwen3-4B`** (`layer_split=28`, `qwen3_4b_exec_rloo.safetensors`), and **`Llama-3.1-8B`** (`layer_split=24`, `llama31_8b_v19_sft.safetensors`) — plus legacy `Qwen2.5-Coder` compatibility, letting local agents compile natural-language requests from continuous hidden states directly into verified WebAssembly modules and Canonical-ABI **Component Model `.component.wasm`** binaries with **`0` code tokens emitted**.
+
+Use `AutoExecutableModel.from_pretrained("manifold-exec-14b")` (or `"manifold-exec-qwen3-8b"`, `"manifold-exec-4b"`, `"manifold-exec-8b"`) for the high-level Python loader, or `LocalLatentRuntime` below for low-level MLX runtime control.
 
 ---
 

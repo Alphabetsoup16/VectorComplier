@@ -24,7 +24,8 @@ pip install "vectorcompiler[mlx]"
 ```python
 from vectorcompiler import AutoExecutableModel
 
-with AutoExecutableModel.from_pretrained("manifold-exec-4b") as model:
+# Aliases: "manifold-exec-14b", "manifold-exec-qwen3-8b", "manifold-exec-4b", "manifold-exec-8b"
+with AutoExecutableModel.from_pretrained("manifold-exec-14b") as model:
     out = model.run(
         "Compute i32 a * b + c", io="2,3,5->11; 7,4,1->29; 0,9,4->4", args=[317, 241, 19]
     )
@@ -81,14 +82,14 @@ wasmtime --invoke run kernel.wasm 317 241 19
 # 76416
 ```
 
-### 5. Drop-in Universal Executable Head (`0.30%–0.36%` of backbone params)
+### 5. Drop-in Universal Executable Head (`0.30%–0.55%` of backbone params)
 
 Inspect any `executable_head_spec_v1` manifest or `.safetensors` head checkpoint without loading gigabytes of weights:
 
 ```python
 from vectorcompiler import ExecutableHeadSpec, inspect_checkpoint_header
 
-info = inspect_checkpoint_header("qwen3_14b_v31_unified_rloo.safetensors")
+info = inspect_checkpoint_header("qwen3_14b_exec_ir160.safetensors")
 print(info.head_type, info.layer_split, info.num_params)
 ```
 

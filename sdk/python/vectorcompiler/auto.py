@@ -35,7 +35,6 @@ MODEL_ALIASES: dict[str, dict[str, Any]] = {
         "backbone": "Qwen/Qwen3-4B",
         "hf_repo": "swolf616/vectorcompiler",
         "head_file": "qwen3_4b_exec_rloo.safetensors",
-        "sft_head_file": "qwen3_4b_exec_sft.safetensors",
         "gate_file": "qwen3_4b_v37_single_pass_gate.safetensors",
         "projector_file": "qwen3_4b_v33_vocab_result_projector.safetensors",
         "layer_split": 28,

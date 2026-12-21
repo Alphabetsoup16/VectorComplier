@@ -101,7 +101,51 @@ def _native_summary(fname: str, label: str, backbone: str) -> dict[str, Any]:
     }
 
 
+def _ir160_summary(fname: str, label: str, backbone: str) -> dict[str, Any]:
+    d = _load(fname)
+    ev = d["eval_296"]
+    bs = ev["by_suite"]
+    c1 = d["m2_sealed_600_cohort_1_prompt_only"]
+    c2 = d["m2_sealed_600_cohort_2_prompt_only"]
+    return {
+        "label": label,
+        "backbone": backbone,
+        "valid_256": f"{ev['valid']}/296",
+        "greedy_256": f"{ev['core_256_greedy']}/256",
+        "plb_40": f"{bs['plb_40']['greedy']}/40 ({bs['plb_40']['flex']}F)",
+        "plb_med_ms": d["latency_ms_cuda"]["total_p50"],
+        "order_20": f"{bs['order_20']['greedy']}/20 ({bs['order_20']['flex']}F)",
+        "slice_16": f"{bs['slice_16']['greedy']}/16 ({bs['slice_16']['flex']}F)",
+        "comp_20": f"{bs['comp_20']['greedy']}/20 ({bs['comp_20']['flex']}F)",
+        "algo_160": f"{bs['algo_160']['greedy']}/160 ({bs['algo_160']['flex']}F)",
+        "ext_40_greedy": f"{ev['ext_40_greedy']}/40",
+        "flex_bo8_256": f"{ev['core_256_flex_bo8']}/256",
+        "ext_40_flex": f"{ev['ext_40_flex_bo8']}/40",
+        "turn2_256": f"C1 {c1['strict_hidden_exact']}s/{c1['raw_wasm_exact']}e",
+        "ext_40_turn2": f"C2 {c2['strict_hidden_exact']}s/{c2['raw_wasm_exact']}e",
+        "code_tokens_emitted": 0,
+        "source": fname,
+    }
+
+
 def main() -> None:
+    models_ir160 = [
+        _ir160_summary(
+            "flagship_qwen3_14b_v39_depth20_ir160_rloo_results.json",
+            "Qwen3-14B d20 RLOO (160-tok, promoted)",
+            "Qwen/Qwen3-14B (20/40L)",
+        ),
+        _ir160_summary(
+            "flagship_qwen3_14b_v39_depth20_ir160_sft_results.json",
+            "Qwen3-14B d20 SFT (160-tok)",
+            "Qwen/Qwen3-14B (20/40L)",
+        ),
+        _ir160_summary(
+            "flagship_qwen3_8b_v39_depth18_ir160_sft_results.json",
+            "Qwen3-8B d18 SFT (160-tok, promoted)",
+            "Qwen/Qwen3-8B (18/36L)",
+        ),
+    ]
     models = [
         _native_summary("flagship_qwen3_14b_v13_results.json", "v13 SFT", "Qwen3-14B-4bit"),
         _native_summary("flagship_qwen3_14b_v15_sft_results.json", "v15 SFT", "Qwen3-14B-4bit"),
@@ -135,13 +179,96 @@ def main() -> None:
     simd = _load("simd_gpu_bench_v1_results.json")
     inter_v28 = _load("interleaved_bench_v1_results.json")
     inter_v29 = _load("interleaved_readout_v29_results.json")
+    inter_v33 = _load("interleaved_readout_v33_results.json")
+    inter_4b = _load("interleaved_readout_qwen3_4b_v36_results.json")
+    m5_depth = _load("m5_layer_depth_ablation_qwen3_8b_results.json")
+    m1_d20 = _load("m1_pilot_120_qwen3_14b_d20_ir160_results.json")
+    r14_ir160 = _load("flagship_qwen3_14b_v39_depth20_ir160_rloo_results.json")
+    s8_ir160 = _load("flagship_qwen3_8b_v39_depth18_ir160_sft_results.json")
+    tern = _load("ternary_qat_v38_results.json")
 
     q14_spec = json.loads((ROOT / "models" / "executable_head_qwen3_14b_v30.json").read_text())
     l8_spec = json.loads((ROOT / "models" / "executable_head_llama31_8b_v30.json").read_text())
 
+    d18 = m5_depth["completed_arms"]["split18_18l"]
+    d36 = m5_depth["completed_arms"]["split0_36l_full"]
+    r14_c1 = r14_ir160["m2_sealed_600_cohort_1_prompt_only"]
+    r14_c2 = r14_ir160["m2_sealed_600_cohort_2_prompt_only"]
+    s8_c1 = s8_ir160["m2_sealed_600_cohort_1_prompt_only"]
+    s8_c2 = s8_ir160["m2_sealed_600_cohort_2_prompt_only"]
+    g_qat = tern["experiment_b1_gate"]["qat_ternary_158b"]
+    dr_qat = tern["experiment_b2_drafter"]["qat_ternary_158b"]
+
     headline_metrics = [
         {
-            "label": "Peak Greedy (256)",
+            "label": "Flagship 14B d20 RLOO (160-tok, Promoted)",
+            "value": (
+                f"{r14_ir160['eval_296']['greedy_solved']}G / "
+                f"{r14_ir160['eval_296']['flex_bo8_solved']}F /296 · "
+                f"Sealed 1,000: {r14_c1['strict_hidden_exact'] + r14_c2['strict_hidden_exact']}s/"
+                f"{r14_c1['raw_wasm_exact'] + r14_c2['raw_wasm_exact']}e "
+                f"(loops {r14_c1['by_stratum']['loops_and_recurrences']['exact']}/96 & "
+                f"{r14_c2['by_stratum']['loops_and_recurrences']['exact']}/96, 0 traps, "
+                f"{r14_ir160['latency_ms_cuda']['total_p50']} ms)"
+            ),
+            "source": "flagship_qwen3_14b_v39_depth20_ir160_rloo_results.json",
+        },
+        {
+            "label": "Mid 8B d18 SFT (160-tok, Promoted)",
+            "value": (
+                f"{s8_ir160['eval_296']['greedy_solved']}G / "
+                f"{s8_ir160['eval_296']['flex_bo8_solved']}F /296 · "
+                f"Sealed 1,000: {s8_c1['strict_hidden_exact'] + s8_c2['strict_hidden_exact']}s/"
+                f"{s8_c1['raw_wasm_exact'] + s8_c2['raw_wasm_exact']}e (0 traps, "
+                f"{s8_ir160['latency_ms_cuda']['total_p50']} ms)"
+            ),
+            "source": "flagship_qwen3_8b_v39_depth18_ir160_sft_results.json",
+        },
+        {
+            "label": "Local MLX M1 pilot_120 (14B d20 RLOO)",
+            "value": (
+                f"{int(round(m1_d20['summary']['answer_accuracy_no_rescue_ci']['micro_mean'] * 100))}% ans / "
+                f"{int(round(m1_d20['summary']['strict_autonomous_ci']['micro_mean'] * 100))}% strict · "
+                f"{m1_d20['compute_requests']}/100 routed · "
+                f"{m1_d20['bypass_exact_zero_logit_diff']} 0.0-diff bypass · "
+                f"{m1_d20['latency_ms_compute']['p50']} ms p50"
+            ),
+            "source": "m1_pilot_120_qwen3_14b_d20_ir160_results.json",
+        },
+        {
+            "label": "M5 Depth Curve (Qwen3-8B, 6/6)",
+            "value": (
+                f"18/36L (50%): {d18['eval_296']['greedy_solved']}G/"
+                f"{d18['eval_296']['flex_bo8_solved']}F, "
+                f"{d18['m2_sealed_600_cohort_1_prompt_only']['raw_wasm_exact']}e, "
+                f"{d18['latency_ms_cuda']['total_p50']} ms vs 36/36L: "
+                f"{d36['eval_296']['greedy_solved']}G/{d36['eval_296']['flex_bo8_solved']}F, "
+                f"{d36['m2_sealed_600_cohort_1_prompt_only']['raw_wasm_exact']}e, "
+                f"{d36['latency_ms_cuda']['total_p50']} ms"
+            ),
+            "source": "m5_layer_depth_ablation_qwen3_8b_results.json",
+        },
+        {
+            "label": "1.58-Bit Ternary QAT (Gate & Drafter)",
+            "value": (
+                f"Gate {g_qat['kb']} KB ({g_qat['compression_x']}x, {g_qat['compute_routed']} routed) · "
+                f"Drafter {dr_qat['packed_mb']} MB ({dr_qat['compression_x']}x, "
+                f"{dr_qat['speculative_exact_parity']} parity, {dr_qat['accepted_over_total']})"
+            ),
+            "source": "ternary_qat_v38_results.json",
+        },
+        {
+            "label": "Full-Vocab Readout (14B v33 / 4B v36)",
+            "value": (
+                f"14B (5.04 MB): G1 {inter_v33['gate1_typed_wasmtime']['interleaved_exact_match']} "
+                f"(base {inter_v33['gate1_typed_wasmtime']['baseline_exact_match']}) · "
+                f"4B (2.52 MiB): G1 {inter_4b['gate1_typed_wasmtime']['interleaved_exact_match']} "
+                f"(base {inter_4b['gate1_typed_wasmtime']['baseline_exact_match']})"
+            ),
+            "source": "interleaved_readout_v33_results.json / interleaved_readout_qwen3_4b_v36_results.json",
+        },
+        {
+            "label": "Legacy 120-tok Peak Greedy (256)",
             "value": "140/256 (v17 SFT, Qwen3-14B-4bit)",
             "source": "flagship_qwen3_14b_v17_sft_turn2_results.json",
         },
@@ -220,7 +347,11 @@ def main() -> None:
         "schema_version": 1,
         "milestone": "v30",
         "headline_metrics": headline_metrics,
+        "model_matrix_ir160": models_ir160,
         "model_matrix": models,
+        "m5_layer_depth_ablation": m5_depth,
+        "m1_pilot_120_d20_ir160": m1_d20,
+        "ternary_qat_v38": tern,
         "era2_structured_software": {
             "arena_bench_v1": arena,
             "module_bench_v1": module,
@@ -257,7 +388,24 @@ def main() -> None:
     lines.extend(
         [
             "",
-            "## Native Executable Head Matrix (`256` Core + Sealed `ExternalTransfer_40`)",
+            "## Flagship 50%-Depth `160`-Token WebAssembly MVP Heads (`Macro-IR v4`)",
+            "",
+            "| Checkpoint | Backbone | Valid | Greedy `256` | `FLEx-Bo8` | Sealed C1 | `PLB_40` | `Ord_20` | `Slice_16` | `Comp_20` | `Algo_160` | `Ext_40` / Sealed C2 |",
+            "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        ]
+    )
+    for m in models_ir160:
+        lines.append(
+            f"| **{m['label']}** | `{m['backbone']}` | {m['valid_256']} | {m['greedy_256']} | "
+            f"{m['flex_bo8_256']} | {m['turn2_256']} | {m['plb_40']} | "
+            f"{m['order_20']} | {m['slice_16']} | {m['comp_20']} | {m['algo_160']} | "
+            f"{m['ext_40_greedy']}/{m['ext_40_flex']} · {m['ext_40_turn2']} |"
+        )
+
+    lines.extend(
+        [
+            "",
+            "## Legacy `120`-Token Native Executable Head Matrix (`256` Core + Sealed `ExternalTransfer_40`)",
             "",
             "| Checkpoint | Backbone | Valid | Greedy `256` | `FLEx-Bo8` | Turn-2 `8+8` | `PLB_40` | `Ord_20` | `Slice_16` | `Comp_20` | `Algo_160` | `Ext_40` (G / F / T2) |",
             "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
@@ -285,7 +433,7 @@ def main() -> None:
             "",
             "## Drop-In Parameter Budget (`executable_head_spec_v1`)",
             "",
-            f"- **`Qwen3-14B` (`v30`):** `{q14_spec['parameter_budget']['total_head_params']:,}` params (`{q14_spec['parameter_budget']['pct_of_backbone']:.3f}%` of `14.8B`, `{q14_spec['parameter_budget']['total_size_mb']:.2f} MB`)",
+            f"- **`Qwen3-14B` (`160`-tok, `layer_split=20`):** `{q14_spec['parameter_budget']['total_head_params']:,}` params (`{q14_spec['parameter_budget']['pct_of_backbone']:.3f}%` of `14.8B`, `{q14_spec['parameter_budget']['total_size_mb']:.2f} MB`)",
             f"- **`Llama-3.1-8B-Instruct` (`v30`):** `{l8_spec['parameter_budget']['total_head_params']:,}` params (`{l8_spec['parameter_budget']['pct_of_backbone']:.3f}%` of `8.0B`, `{l8_spec['parameter_budget']['total_size_mb']:.2f} MB`)",
             "",
             "See [`docs/EXECUTABLE_HEAD_SPEC.md`](EXECUTABLE_HEAD_SPEC.md) for attachment recipes across `MLX`, `vLLM`, and `SGLang`.",
