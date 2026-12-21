@@ -2,7 +2,17 @@
 
 from __future__ import annotations
 
+from .adaptive_spec import AdaptiveDraftController, MacroPrefixMotifTable
 from .auto import MODEL_ALIASES, AutoExecutableModel, ExecutableOutput, VerificationVerdict
+from .block_drafter import (
+    BlockDraftConfig,
+    BlockSpeculativeResult,
+    BlockVerifyStep,
+    autoregressive_masked_greedy_decode,
+    block_speculative_decode,
+    masked_greedy_argmax,
+    verify_block_greedy,
+)
 from .client import (
     ManifoldClient,
     ManifoldError,
@@ -10,6 +20,14 @@ from .client import (
     ensure_manifold_binary,
     ensure_model_asset,
     find_manifold_binary,
+)
+from .conformal_guard import (
+    ConformalCalibrationSample,
+    ConformalDecision,
+    ConformalFeatures,
+    SplitConformalGuard,
+    clopper_pearson_upper_bound,
+    compute_finite_sample_quantile,
 )
 from .decomposer import (
     CAND_FEATURE_DIM,
@@ -72,13 +90,16 @@ from .latent_gate import (
 from .launch import AGENT_PRESETS, AgentPreset, build_agent_launch_env
 from .mask import MaskOracle, apply_mask_to_logits
 from .mlx_runtime import (
+    CompiledStepBudgetCache,
     LocalLatentRuntime,
+    LowerKvPrefixCache,
     MlxQwenResidualBackend,
     ResidualExtractor,
     configure_mlx_metal_env,
     load_native_wasm_head_metadata,
     load_safetensors_selective,
 )
+from .native_accel import AccelBackend, has_native_accel
 from .planner import (
     HierarchicalLatentPlanner,
     ModuleOutline,
@@ -90,6 +111,17 @@ from .prompt_conditioning import (
     PROMPT_CONDITIONING_SIG_HEADER_V1,
     format_row_prompt,
     format_sig_header_v1,
+)
+from .ratchet_cache import (
+    CanonicalPrompt,
+    RatchetEntry,
+    RatchetLookup,
+    RatchetSignature,
+    RatchetStats,
+    WasmRatchetCache,
+    canonicalize_prompt,
+    compute_ir_sha256,
+    compute_wasm_sha256,
 )
 from .reinforce_k import (
     AsyncReplayBuffer,
@@ -124,6 +156,8 @@ __all__ = [
     "TERNARY_GATE_ARCH",
     "TRAP_KINDS",
     "ZOBS_FEATURE_DIM",
+    "AccelBackend",
+    "AdaptiveDraftController",
     "AgentPreset",
     "AlignedResultProjector",
     "AsyncReplayBuffer",
@@ -131,8 +165,16 @@ __all__ = [
     "AutonomousPlanResult",
     "AutonomousWavefrontPlanner",
     "BackboneVocabResultProjector",
+    "BlockDraftConfig",
+    "BlockSpeculativeResult",
+    "BlockVerifyStep",
     "CandidateRerankerHead",
+    "CanonicalPrompt",
     "CheckpointHeaderInfo",
+    "CompiledStepBudgetCache",
+    "ConformalCalibrationSample",
+    "ConformalDecision",
+    "ConformalFeatures",
     "EngineTapConfig",
     "ExecutableHeadBundle",
     "ExecutableHeadSpec",
@@ -147,7 +189,9 @@ __all__ = [
     "LatentRepairHead",
     "LatentSession",
     "LocalLatentRuntime",
+    "LowerKvPrefixCache",
     "MacroMotif",
+    "MacroPrefixMotifTable",
     "ManifoldClient",
     "ManifoldError",
     "MaskOracle",
@@ -158,6 +202,10 @@ __all__ = [
     "NeuralInterfacePrediction",
     "PlannedFuncSpec",
     "PyTorchLayerTapHook",
+    "RatchetEntry",
+    "RatchetLookup",
+    "RatchetSignature",
+    "RatchetStats",
     "RerankResult",
     "ResidualExtractor",
     "ResultResidualProjector",
@@ -166,21 +214,30 @@ __all__ = [
     "RouteDecision",
     "SglangHiddenStateTap",
     "SinglePassLatentGate",
+    "SplitConformalGuard",
     "TapCapture",
     "TernarySinglePassGate",
     "UpstreamForwarder",
     "VerificationVerdict",
     "VllmHiddenStateTap",
+    "WasmRatchetCache",
     "WavefrontDecomposer",
     "apply_macro_motifs",
     "apply_mask_to_logits",
     "attach_executable_head",
+    "autoregressive_masked_greedy_decode",
+    "block_speculative_decode",
     "build_agent_launch_env",
     "build_verdict_assumptions",
     "canonical_sig_id",
+    "canonicalize_prompt",
     "classify_request",
+    "clopper_pearson_upper_bound",
+    "compute_finite_sample_quantile",
+    "compute_ir_sha256",
     "compute_rloo_advantages",
     "compute_tis_importance_weights",
+    "compute_wasm_sha256",
     "compute_wavefront_levels",
     "configure_mlx_metal_env",
     "create_latent_http_server",
@@ -197,10 +254,12 @@ __all__ = [
     "find_manifold_binary",
     "format_row_prompt",
     "format_sig_header_v1",
+    "has_native_accel",
     "infer_interface_from_prompt",
     "inspect_checkpoint_header",
     "load_native_wasm_head_metadata",
     "load_safetensors_selective",
+    "masked_greedy_argmax",
     "mine_macro_motifs",
     "pack_ternary_2bit",
     "quantize_absmean_ternary",
@@ -208,7 +267,8 @@ __all__ = [
     "run_metal_shader_mlx",
     "sglang_model_runner_snippet",
     "unpack_ternary_2bit",
+    "verify_block_greedy",
     "vllm_worker_patch_snippet",
 ]
 
-__version__ = "6.1.1"
+__version__ = "6.5.0"

@@ -2,9 +2,18 @@
 
 All notable changes to VectorCompiler (`manifold` + `vectorc` + `vectorcompiler` Python SDK) are documented in this file.
 
-## [Unreleased] - Unified 50%-Depth `160`-Token Family & `H_20` Single-Pass Stack
+## [6.5.0] - 2026-12-21
 
-### Added, Promoted & Verified
+### Runtime & Speed Foundations (Phase 1–2)
+- **Verified Wasm Ratchet Cache (`vectorcompiler.ratchet_cache`):** Deep-copy safe, SHA-256 tamper-verified LRU cache with optional persistence, parameterized prompt canonicalization, mandatory Wasmtime execution invariant, and opt-in `server.py` wiring with honest hit telemetry.
+- **Conformal Escalation Guard (`vectorcompiler.conformal_guard`):** Split-conformal abstention/escalation guard supporting both `coverage_on_correct` and Clopper-Pearson `risk_controlled` modes with sealed-cohort split-hygiene rejection.
+- **Adaptive Speculative Decoding & Motif Prefixes (`vectorcompiler.adaptive_spec`):** EMA/hysteresis/latency-ceiling `AdaptiveDraftController` and `MacroPrefixMotifTable` for deterministic prefix continuations.
+- **Lower-Layer KV Prefix Reuse & Compile Budget (`vectorcompiler.mlx_runtime`):** Opt-in `LowerKvPrefixCache` (`extract_mid_pair_with_kv`, `lower_kv_reused_tokens`) and byte-budget LRU `CompiledStepBudgetCache`.
+- **Parallel Block Speculative Verification (`vectorcompiler.block_drafter` + `mlx/train_dflash_block_drafter_cloud.py`):** Exact greedy-parity DFlash-style block verifier (`verify_block_greedy`, `block_speculative_decode`) and 4-layer bidirectional block-masked cross-attention HF trainer (`arch=dflash_block_drafter_v1`).
+- **Opt-In PyO3 Native Accelerator Bridge (`crates/vc-py/` + `vectorcompiler.native_accel`):** Standalone `abi3-py310` scaffold (`exclude = ["crates/vc-py"]`) with live-verified `ManifoldClient` + `vectorc compile` fallback (`mask_step`, `compile_wasm`, `execute_wasm`).
+- **Unified Public Exports & Version Sync:** Re-exported all new runtime/speed modules from `vectorcompiler/__init__.py` and replaced hardcoded `"6.0.0"` responses in `server.py` and `cli.py` with `SDK_VERSION`.
+
+### Unified 50%-Depth `160`-Token Family & `H_20` Single-Pass Stack
 - **Unified `Qwen3-{14B,8B,4B}` 50%-Depth `160`-Token `FLEx+RLOO` Family (`0` traps across 3,000 sealed evaluations):**
   - **`Qwen3-14B` (`20/40L`, `125.81 MiB`, `qwen3_14b_exec_ir160.safetensors`):** `eval_296 = 196G / 218F` (`plb 39F`, `order 20/20`, `slice 14G/16F`, `comp 20/20`, `long_gt_48 2F`), sealed `1,000 = 483s / 583e` (C1 `238s/288e`, C2 `245s/295e`, all-time best), CUDA p50 `238.84 ms`, `rl_val 113→121/260`.
   - **`Qwen3-4B` (`18/36L`, `64.67 MiB`, `qwen3_4b_exec_ir160.safetensors` + `qwen3_4b_h18_single_pass_gate.safetensors`):** `eval_296 = 200G / 218F` (`plb 39/39`, `cmp 18/20`, `algo 85/99`), sealed `1,000 = 476s / 555e` (C1 `236s/277e`, C2 `240s/278e`, `+301s/+314e` over legacy `4B`), CUDA p50 `240.77 ms`.
@@ -18,7 +27,7 @@ All notable changes to VectorCompiler (`manifold` + `vectorc` + `vectorcompiler`
 - **Public HF Promotion & Legacy Pruning:** Promoted all 9 winning checkpoints to `swolf616/vectorcompiler` with clean public names; pruned 4 legacy public checkpoints, 7 superseded private checkpoints, and stale `/tmp` caches.
 - **README Overhaul (#10):** Merged clearer newcomer/developer/researcher `README.md` with matching SVG banner, execution trace diagram, and social card.
 
-## [Unreleased] - Research v1.1 Follow-Up (`M1–M4`, HF Collection, [Issue #9](https://github.com/Alphabetsoup16/VectorComplier/issues/9))
+### Research v1.1 Follow-Up (`M1–M5`, HF Collection, [Issue #9](https://github.com/Alphabetsoup16/VectorComplier/issues/9))
 
 ### Removed & Cleaned (Legacy Model Pruning)
 - **Hugging Face Checkpoints & Legacy Corpora:** Removed 5 superseded `Qwen3-14B` checkpoints from public [`swolf616/vectorcompiler`](https://huggingface.co/swolf616/vectorcompiler) (`v18_sft`, `v26_reinforce_k`, `v28_single_pass_gate`, `v29_aligned_result_projector`, `v17_drafter`; kept all 11 active checkpoints + documented `v37` gates in the model card), removed 24 superseded legacy/smoke files from private `swolf616/vectorcompiler-v13`, and removed 26 superseded `v13`–`v16`/`v18`/`v26` corpus files from private `swolf616/vectorcompiler-data-v13` (keeping `v17/`, `research_v1/`, `benchmarks/`, and `bin/`).
@@ -50,7 +59,7 @@ All notable changes to VectorCompiler (`manifold` + `vectorc` + `vectorcompiler`
 - **`M4` `FLEx` Real-Failure `z_obs` Reranker (`m4_flex_rerank_qwen3_4b_results.json`, HF `6b280c171ba84414f287d2b9`):** Public-cases-only `FLEx` (`flex_alpha=2.2`) lifted mixed-outcome pools from `5/120` (`temp=0.45`) to **`53/120`** (`7.483/8` unique). On 48 held-out tasks: **`live_zobs_repair` `19/48` (100% of oracle `pass@8`)** vs. `16/48` no-feedback (`3 vs 0`, `p=0.25`), `15/48` greedy, and `10/48` shuffled control (`9 vs 0`, exact **`p=0.003906`**).
 - **`M4` Stage B Multi-Size Scaling (`m4_stageb_scaling_qwen3_{8b,14b}_results.json`, 27/27 cells):** Completed 3-seed nested scaling (`10%`/`30%`/`100%` of `23,181` dedup tasks, 4 ep, 8 trainable upper layers, `rank=32`, `lr=2.5e-4`) across `Qwen/Qwen3-4B` (`3.04%→20.16%→30.97% ± 0.85%`, `+6.22 pp`/dbl), **`Qwen/Qwen3-8B` (`2.82%→20.16%→32.55% ± 0.52%`, `95/96/98`, `+7.13 pp`/dbl — beats all 3 `4B` seeds)**, and `Qwen/Qwen3-14B` (`2.70%→20.27%→29.96% ± 1.70%`, `88/94/84`, `+5.58 pp`/dbl). Added `--layer-split`, `--fractions`, `--seeds`, `--skip-part-cd`, and per-cell partial uploads to `mlx/run_m4_scaling_and_ablations_cloud.py`.
 
-## [Unreleased] - Research v1 Evidence (`M0–M4`, [Issue #9](https://github.com/Alphabetsoup16/VectorComplier/issues/9))
+### Research v1 Evidence (`M0–M4`, [Issue #9](https://github.com/Alphabetsoup16/VectorComplier/issues/9))
 
 ### Added & Verified
 - **`M0` Measurement Boundary & Verdict Semantics (`a2fbbfd`):** Added `docs/RESEARCH_PROTOCOL.md`, process-isolated `benchmarks/research_v1/{protocol,generator_worker,scorer_worker,smoke_isolation}.py`, `legacy_manifest.json` (`checker_assisted_legacy` labels), threat-model `VerificationVerdict` (`schema_version=2`) in `sdk/python/vectorcompiler/auto.py`, and Gate 11 offline isolation smoke (`9/9` checks) in `scripts/dev.py`.

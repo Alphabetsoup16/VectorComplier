@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from .client import ManifoldError, ensure_model_asset
+from .client import SDK_VERSION, ManifoldError, ensure_model_asset
 from .mlx_runtime import LocalLatentRuntime, MlxQwenResidualBackend, configure_mlx_metal_env
 from .ratchet_cache import WasmRatchetCache
 from .router import (
@@ -434,7 +434,7 @@ def create_latent_http_server(
                 native_meta = getattr(runtime.backend, "native_head_metadata", None)
                 health_payload: dict[str, Any] = {
                     "ok": True,
-                    "version": "6.0.0",
+                    "version": SDK_VERSION,
                     "runtime": "vectorcompiler-local-latent",
                     "model": MODEL_ID,
                     "route_mode": effective_mode,

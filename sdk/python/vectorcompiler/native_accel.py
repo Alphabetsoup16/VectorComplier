@@ -9,13 +9,49 @@ transparently falls back to ``ManifoldClient``.
 
 from __future__ import annotations
 
-import base64
 import importlib
 import json
+import os
+import shutil
+import subprocess
+import tempfile
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any, Literal
 
-from .client import ManifoldClient
+from .client import ManifoldClient, find_manifold_binary
+
+
+def _find_vectorc_binary() -> str:
+    """Locate the `vectorc` CLI executable for fallback IR -> Wasm compilation."""
+    env_bin = os.environ.get("VECTORC_BIN")
+    if env_bin and Path(env_bin).is_file():
+        return env_bin
+
+    manifold_cmd = find_manifold_binary()
+    if manifold_cmd and Path(manifold_cmd[0]).is_file():
+        sibling = Path(manifold_cmd[0]).with_name("vectorc")
+        if sibling.is_file():
+            return str(sibling)
+
+    repo = Path(__file__).resolve().parents[3]
+    for profile in ("release", "debug"):
+        cand = repo / "target" / profile / "vectorc"
+        if cand.is_file():
+            return str(cand)
+
+    local_bin = Path.home() / ".local" / "bin" / "vectorc"
+    if local_bin.is_file():
+        return str(local_bin)
+
+    which_bin = shutil.which("vectorc")
+    if which_bin:
+        return which_bin
+
+    raise FileNotFoundError(
+        "vectorc binary not found for fallback compile_wasm; build via `cargo build --release -p vc-cli` "
+        "or set VECTORC_BIN"
+    )
 
 
 def _try_import_native() -> Any | None:
@@ -114,17 +150,27 @@ class AccelBackend:
             return out
 
         client = self._get_client()
-        raw = client.mask(
-            param_types=p_types,
-            result_type=str(result_type),
-            token_ids=t_ids,
-            locals=loc_list,
-            memory_pages=memory_pages,
-            max_tokens=int(max_tokens),
-            max_control_depth=int(max_control_depth),
-            allow_arena=bool(allow_arena),
-        )
+        mask_kwargs: dict[str, Any] = {
+            "mode": "typed_wasm",
+            "num_params": len(p_types),
+            "num_locals": len(loc_list) if loc_list is not None else 0,
+            "param_types": p_types,
+            "result_type": str(result_type),
+            "prefix_tokens": t_ids,
+            "max_body_tokens": int(max_tokens),
+            "max_control_depth": int(max_control_depth),
+            "allow_arena": bool(allow_arena),
+            "allow_memory": bool(allow_arena or (memory_pages is not None and memory_pages > 0)),
+            "decode": False,
+        }
+        if memory_pages is not None and int(memory_pages) >= 1:
+            mask_kwargs["memory_pages"] = int(memory_pages)
+        raw = client.mask(**mask_kwargs)
         out = dict(raw) if isinstance(raw, Mapping) else {"result": raw}
+        if "valid_mask" not in out and "mask" in out:
+            out["valid_mask"] = out["mask"]
+        if "is_finished" not in out and "finished" in out:
+            out["is_finished"] = out["finished"]
         out.setdefault("backend", "manifold_subprocess")
         return out
 
@@ -134,18 +180,22 @@ class AccelBackend:
             raw = self._native.compile_wasm(json.dumps(dict(ir_module), sort_keys=True))
             return bytes(raw)
 
-        client = self._get_client()
-        resp = client.call_tool("manifold_lower", {"ir": dict(ir_module)})
-        if isinstance(resp, (bytes, bytearray)):
-            return bytes(resp)
-        if isinstance(resp, Mapping):
-            if isinstance(resp.get("wasm_bytes"), (bytes, bytearray)):
-                return bytes(resp["wasm_bytes"])
-            if isinstance(resp.get("wasm_b64"), str):
-                return base64.b64decode(resp["wasm_b64"].encode("ascii"))
-            if isinstance(resp.get("wasm_hex"), str):
-                return bytes.fromhex(resp["wasm_hex"])
-        raise RuntimeError(f"Fallback manifold_lower returned unexpected payload: {type(resp)}")
+        vectorc_bin = _find_vectorc_binary()
+        with tempfile.TemporaryDirectory() as tmpd:
+            tmp = Path(tmpd)
+            ir_path = tmp / "module.vcir"
+            wasm_path = tmp / "module.wasm"
+            ir_path.write_text(json.dumps(dict(ir_module), sort_keys=True), encoding="utf-8")
+            proc = subprocess.run(
+                [vectorc_bin, "compile", "--input", str(ir_path), "--output", str(wasm_path)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if proc.returncode != 0:
+                detail = (proc.stderr or proc.stdout).strip()
+                raise RuntimeError(f"Fallback vectorc compile failed ({proc.returncode}): {detail}")
+            return wasm_path.read_bytes()
 
     def execute_wasm(
         self,
@@ -181,11 +231,27 @@ class AccelBackend:
         client = self._get_client()
         if ir_module is None and wasm_bytes is None:
             raise ValueError("execute_wasm requires either `wasm_bytes` or `ir_module`")
-        raw = client.run(
-            args=arg_list,
-            ir=dict(ir_module) if ir_module is not None else None,
-            fuel=int(fuel),
-        )
+        if ir_module is not None:
+            raw = client.run(
+                args=arg_list,
+                ir=dict(ir_module),
+                fuel=int(fuel),
+            )
+        else:
+            assert wasm_bytes is not None
+            with tempfile.TemporaryDirectory() as tmpd:
+                wasm_path = Path(tmpd) / "module.wasm"
+                wasm_path.write_bytes(bytes(wasm_bytes))
+                raw = client.run(
+                    args=arg_list,
+                    wasm_path=str(wasm_path),
+                    fuel=int(fuel),
+                )
         out = dict(raw) if isinstance(raw, Mapping) else {"ok": True, "result": raw}
+        if "result" not in out:
+            if out.get("result_i32") is not None:
+                out["result"] = out["result_i32"]
+            elif isinstance(out.get("result_scalar"), Mapping) and "value" in out["result_scalar"]:
+                out["result"] = out["result_scalar"]["value"]
         out.setdefault("backend", "manifold_subprocess")
         return out

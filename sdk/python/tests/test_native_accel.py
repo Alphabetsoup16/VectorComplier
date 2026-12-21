@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
-import base64
 import json
+import os
 import types
 import unittest
+from pathlib import Path
 from typing import Any
+from unittest import mock
 
-from vectorcompiler.native_accel import AccelBackend, has_native_accel
+from vectorcompiler.native_accel import AccelBackend, _find_vectorc_binary, has_native_accel
 
 
 class _MockNativeModule:
@@ -72,11 +74,7 @@ class _MockManifoldClient:
 
     def mask(self, **kwargs: Any) -> dict[str, Any]:
         self.calls.append(("mask", kwargs))
-        return {"valid_mask": [True, True, False], "vocab_size": 3}
-
-    def call_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        self.calls.append(("call_tool", (name, arguments)))
-        return {"wasm_b64": base64.b64encode(b"\x00asm\x01\x00\x00\x00subproc").decode("ascii")}
+        return {"mask": [True, True, False], "finished": False, "vocab_size": 3}
 
     def run(self, **kwargs: Any) -> dict[str, Any]:
         self.calls.append(("run", kwargs))
@@ -84,6 +82,22 @@ class _MockManifoldClient:
 
     def close(self) -> None:
         self.closed = True
+
+
+_ADD_IR: dict[str, Any] = {
+    "program_ir_version": 2,
+    "export_name": "run",
+    "func": {
+        "sig": {"params": ["i32", "i32"], "results": ["i32"]},
+        "locals": [],
+        "body": [
+            {"op": "local_get", "index": 0},
+            {"op": "local_get", "index": 1},
+            {"op": "i32_add"},
+            {"op": "return"},
+        ],
+    },
+}
 
 
 class NativeAccelTest(unittest.TestCase):
@@ -126,17 +140,59 @@ class NativeAccelTest(unittest.TestCase):
         self.assertFalse(backend.is_native)
         self.assertEqual(backend.backend_name, "manifold_subprocess")
 
-        m = backend.mask_step(["i32"], "i32", [3])
+        m = backend.mask_step(["i32"], "i32", [3], locals=["i32"], memory_pages=2)
         self.assertEqual(m["backend"], "manifold_subprocess")
         self.assertEqual(m["valid_mask"], [True, True, False])
+        self.assertFalse(m["is_finished"])
+        mask_kwargs = client.calls[0][1]
+        self.assertEqual(mask_kwargs["mode"], "typed_wasm")
+        self.assertEqual(mask_kwargs["prefix_tokens"], [3])
+        self.assertEqual(mask_kwargs["max_body_tokens"], 48)
+        self.assertEqual(mask_kwargs["num_params"], 1)
+        self.assertEqual(mask_kwargs["num_locals"], 1)
+        self.assertEqual(mask_kwargs["memory_pages"], 2)
+        self.assertTrue(mask_kwargs["allow_memory"])
+        self.assertFalse(mask_kwargs["decode"])
+        self.assertNotIn("token_ids", mask_kwargs)
+        self.assertNotIn("max_tokens", mask_kwargs)
+        self.assertNotIn("locals", mask_kwargs)
 
-        wasm = backend.compile_wasm({"program_ir_version": 2})
+        with (
+            mock.patch("vectorcompiler.native_accel.subprocess.run") as run_mock,
+            mock.patch(
+                "vectorcompiler.native_accel._find_vectorc_binary", return_value="/mock/vectorc"
+            ),
+        ):
+
+            def _fake_compile(cmd: list[str], **_kw: Any) -> Any:
+                out_idx = cmd.index("--output") + 1
+                Path(cmd[out_idx]).write_bytes(b"\x00asm\x01\x00\x00\x00subproc")
+                return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+            run_mock.side_effect = _fake_compile
+            wasm = backend.compile_wasm(_ADD_IR)
         self.assertEqual(wasm, b"\x00asm\x01\x00\x00\x00subproc")
 
-        res = backend.execute_wasm(ir_module={"program_ir_version": 2}, args=[5, 6], fuel=20_000)
+        res = backend.execute_wasm(ir_module=_ADD_IR, args=[5, 6], fuel=20_000)
         self.assertEqual(res["result"], 11)
         self.assertEqual(res["backend"], "manifold_subprocess")
-        self.assertEqual([c[0] for c in client.calls], ["mask", "call_tool", "run"])
+        self.assertIn("ir", client.calls[1][1])
+
+        # execute_wasm with raw wasm_bytes passes wasm_path instead of dropping bytes
+        seen_wasm_exists: list[bool] = []
+        orig_run = client.run
+
+        def _capture_run(**kwargs: Any) -> dict[str, Any]:
+            wp = kwargs.get("wasm_path")
+            seen_wasm_exists.append(bool(wp and Path(wp).is_file()))
+            return orig_run(**kwargs)
+
+        client.run = _capture_run  # type: ignore[method-assign]
+        res_bytes = backend.execute_wasm(wasm_bytes=wasm, args=[10, 32], fuel=20_000)
+        self.assertEqual(res_bytes["result"], 42)
+        self.assertEqual(seen_wasm_exists, [True])
+
+        self.assertEqual([c[0] for c in client.calls], ["mask", "run", "run"])
 
         # prefer_native=False forces fallback even when a native module is provided
         forced_fallback = AccelBackend(
@@ -146,6 +202,31 @@ class NativeAccelTest(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             backend.execute_wasm(args=[1, 2])
+
+    def test_live_fallback_integration_when_binaries_exist(self) -> None:
+        try:
+            vectorc_bin = _find_vectorc_binary()
+        except FileNotFoundError:
+            self.skipTest("vectorc binary not built locally")
+        manifold_bin = Path(vectorc_bin).with_name("manifold")
+        if not manifold_bin.is_file() and not os.environ.get("MANIFOLD_BIN"):
+            self.skipTest("manifold binary not built locally")
+
+        with AccelBackend(prefer_native=False) as backend:
+            m = backend.mask_step(["i32", "i32"], "i32", [])
+            self.assertEqual(m["backend"], "manifold_subprocess")
+            self.assertIn("valid_mask", m)
+            self.assertIn("is_finished", m)
+            self.assertIsInstance(m["valid_mask"], list)
+            self.assertGreater(len(m["valid_mask"]), 0)
+
+            wasm = backend.compile_wasm(_ADD_IR)
+            self.assertTrue(wasm.startswith(b"\x00asm\x01\x00\x00\x00"))
+
+            res = backend.execute_wasm(wasm_bytes=wasm, args=[20, 22], fuel=50_000)
+            self.assertTrue(res.get("ok"))
+            self.assertEqual(res.get("result"), 42)
+            self.assertEqual(res.get("backend"), "manifold_subprocess")
 
 
 if __name__ == "__main__":

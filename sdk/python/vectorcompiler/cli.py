@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from .client import ManifoldClient, ManifoldError, ensure_manifold_binary
+from .client import SDK_VERSION, ManifoldClient, ManifoldError, ensure_manifold_binary
 from .executable_head import ExecutableHeadSpec, inspect_checkpoint_header
 
 
@@ -64,7 +64,7 @@ def run_doctor() -> dict[str, Any]:
     mcp_cmd = f"{binary_path} mcp" if binary_path else "manifold mcp"
     return {
         "ok": bool(binary_path and wasmtime_ok),
-        "version": "6.0.0",
+        "version": SDK_VERSION,
         "manifold_binary": binary_path,
         "wasmtime_probe_ok": wasmtime_ok,
         "cached_models_count": len(models),
