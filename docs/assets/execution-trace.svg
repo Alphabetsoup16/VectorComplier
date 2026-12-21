@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="294" viewBox="0 0 1200 294" role="img" aria-labelledby="title desc">
+<title id="title">Compile once and run twice</title>
+<desc id="desc">The same program multiplies the first two inputs and adds the third. 317 times 241 plus 19 gives 76416. 8 times 6 plus 2 gives 50.</desc>
+<rect width="1200" height="294" fill="#0c172c"/>
+<defs><linearGradient id="pipe"><stop stop-color="#a5a6ff"/><stop offset=".55" stop-color="#73c8ff"/><stop offset="1" stop-color="#7ff9dd"/></linearGradient></defs>
+<path d="M80 112 H300 Q368 112 398 146 H795 Q835 146 876 112 H1120 M80 208 H300 Q368 208 398 146 M795 146 Q835 146 876 208 H1120" fill="none" stroke="url(#pipe)" stroke-width="3"/>
+<rect x="397" y="93" width="405" height="107" rx="17" fill="#172f4a" stroke="#73c8ff" stroke-width="2"/>
+<text x="194" y="53" font-family="Helvetica Neue,Arial,sans-serif" font-size="22" font-weight="bold" letter-spacing="3" fill="#b7b9ff" text-anchor="middle">INPUTS</text>
+<text x="600" y="53" font-family="Helvetica Neue,Arial,sans-serif" font-size="22" font-weight="bold" letter-spacing="3" fill="#98ceff" text-anchor="middle">ONE PROGRAM</text>
+<text x="1006" y="53" font-family="Helvetica Neue,Arial,sans-serif" font-size="22" font-weight="bold" letter-spacing="3" fill="#7ff9dd" text-anchor="middle">RESULT</text>
+<rect x="76" y="83" width="236" height="58" rx="10" fill="#0c172c"/><text x="194" y="124" font-family="Helvetica Neue,Arial,sans-serif" font-size="37" font-weight="bold" letter-spacing="0" fill="#f2f5ff" text-anchor="middle">317, 241, 19</text>
+<rect x="888" y="83" width="236" height="58" rx="10" fill="#0c172c"/><text x="1006" y="124" font-family="Helvetica Neue,Arial,sans-serif" font-size="37" font-weight="bold" letter-spacing="0" fill="#acffea" text-anchor="middle">76416</text>
+<path d="M884 104 l10 8 -10 8" stroke="#7ff9dd" stroke-width="3" fill="none"/><circle cx="313" cy="112" r="5" fill="#b7b9ff"/><rect x="76" y="179" width="236" height="58" rx="10" fill="#0c172c"/><text x="194" y="220" font-family="Helvetica Neue,Arial,sans-serif" font-size="37" font-weight="bold" letter-spacing="0" fill="#f2f5ff" text-anchor="middle">8, 6, 2</text>
+<rect x="888" y="179" width="236" height="58" rx="10" fill="#0c172c"/><text x="1006" y="220" font-family="Helvetica Neue,Arial,sans-serif" font-size="37" font-weight="bold" letter-spacing="0" fill="#acffea" text-anchor="middle">50</text>
+<path d="M884 200 l10 8 -10 8" stroke="#7ff9dd" stroke-width="3" fill="none"/><circle cx="313" cy="208" r="5" fill="#b7b9ff"/><text x="600" y="161" font-family="Helvetica Neue,Arial,sans-serif" font-size="46" font-weight="bold" letter-spacing="0" fill="#f4f9ff" text-anchor="middle">a × b + c</text>
+<text x="600" y="253" font-family="Helvetica Neue,Arial,sans-serif" font-size="27" font-weight="normal" letter-spacing="0" fill="#b5c7e7" text-anchor="middle">mul-add.wasm</text>
+
+</svg>
