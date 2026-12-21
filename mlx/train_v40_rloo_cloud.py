@@ -2027,6 +2027,11 @@ def main() -> None:
     parser.add_argument("--layer-split", type=int, default=20)
     parser.add_argument("--init-repo", default="")
     parser.add_argument("--init-ckpt", default="qwen3_14b_v39_depth20_ir160_sft.safetensors")
+    parser.add_argument("--soup-repo", default="")
+    parser.add_argument("--soup-ckpt", default="")
+    parser.add_argument("--soup-alpha", type=float, default=0.50)
+    parser.add_argument("--ref-repo", default="")
+    parser.add_argument("--ref-ckpt", default="")
     parser.add_argument("--steps", type=int, default=120)
     parser.add_argument("--eval-every", type=int, default=30)
     parser.add_argument("--batch-size", type=int, default=4)
@@ -2034,6 +2039,7 @@ def main() -> None:
     parser.add_argument("--lr", type=float, default=1.5e-5)
     parser.add_argument("--kl-beta", type=float, default=0.06)
     parser.add_argument("--retain-sft-weight", type=float, default=0.35)
+    parser.add_argument("--retain-label-smoothing", type=float, default=0.0)
     parser.add_argument("--flex-alpha", type=float, default=1.8)
     parser.add_argument("--temperature", type=float, default=0.65)
     parser.add_argument("--frontier-filter", action="store_true")
@@ -2115,7 +2121,47 @@ def main() -> None:
         )
     )
     head.load_mlx_compatible_safetensors(init_path)
-    ref_state = head.snapshot_trainable_cpu()
+    if args.soup_ckpt:
+        soup_a = float(args.soup_alpha)
+        if not (0.0 <= soup_a <= 1.0):
+            raise ValueError(f"--soup-alpha must be in [0, 1], got {soup_a}")
+        init_state = head.snapshot_trainable_cpu()
+        soup_path = Path(
+            hf_hub_download(
+                repo_id=(args.soup_repo or args.hf_model_repo),
+                filename=args.soup_ckpt,
+                token=token_u,
+            )
+        )
+        head.load_mlx_compatible_safetensors(soup_path)
+        soup_state = head.snapshot_trainable_cpu()
+        blended = {
+            k: (soup_a * init_state[k].float() + (1.0 - soup_a) * soup_state[k].float()).to(
+                init_state[k].dtype
+            )
+            for k in init_state
+        }
+        head.restore_trainable_cpu(blended)
+        print(
+            f"Blended weight soup: {soup_a:.2f}*{args.init_ckpt} + "
+            f"{1.0 - soup_a:.2f}*{args.soup_ckpt}",
+            flush=True,
+        )
+    if args.ref_ckpt:
+        cur_init = head.snapshot_trainable_cpu()
+        ref_path = Path(
+            hf_hub_download(
+                repo_id=(args.ref_repo or args.hf_model_repo),
+                filename=args.ref_ckpt,
+                token=token_u,
+            )
+        )
+        head.load_mlx_compatible_safetensors(ref_path)
+        ref_state = head.snapshot_trainable_cpu()
+        head.restore_trainable_cpu(cur_init)
+        print(f"Loaded independent KL ref_state from {args.ref_ckpt}", flush=True)
+    else:
+        ref_state = head.snapshot_trainable_cpu()
     # Frozen shadow reference head parameters on CPU, swapped temporarily via forward-only no_grad cache
     print(f"Loaded init checkpoint {args.init_ckpt} and saved CPU ref_state", flush=True)
 
@@ -2392,7 +2438,7 @@ def main() -> None:
             hard_gold_ris: list[int] = []
             collected = 0
             draws = 0
-            max_draws = args.batch_size * 2
+            max_draws = args.batch_size * 6
             while collected < args.batch_size and draws < max_draws:
                 if not rl_order:
                     avail = [i for i in active_indices if i not in retired]
@@ -2532,13 +2578,16 @@ def main() -> None:
                     wtgt[j, :wl] = torch.tensor(tk[1:], dtype=torch.long)
                 lg = head.forward_batch(hp, vp, sids, winp.to(device))
                 hloss = 0.25 * F.cross_entropy(
-                    lg.reshape(-1, TYPED_VOCAB_SIZE), wtgt.to(device).reshape(-1), ignore_index=-100
+                    lg.reshape(-1, TYPED_VOCAB_SIZE),
+                    wtgt.to(device).reshape(-1),
+                    ignore_index=-100,
+                    label_smoothing=float(args.retain_label_smoothing),
                 )
                 hloss.backward()
                 did_grad = True
 
-            # Continuous SFT retention batch (0.35 weight)
-            if args.retain_sft_weight > 0.0 and sft_retain:
+            # Continuous SFT retention batch (only when RL step has active trajectories!)
+            if args.retain_sft_weight > 0.0 and sft_retain and all_trajs:
                 ret_sub = [(sft_cursor + k) % len(sft_retain) for k in range(4)]
                 sft_cursor = (sft_cursor + 4) % len(sft_retain)
                 max_p = max(int(h_sft[ri].shape[0]) for ri in ret_sub)
@@ -2572,7 +2621,10 @@ def main() -> None:
                     wtgt[j, :wl] = torch.tensor(tk[1:], dtype=torch.long)
                 lg = head.forward_batch(hp, vp, sids, winp.to(device))
                 rloss = args.retain_sft_weight * F.cross_entropy(
-                    lg.reshape(-1, TYPED_VOCAB_SIZE), wtgt.to(device).reshape(-1), ignore_index=-100
+                    lg.reshape(-1, TYPED_VOCAB_SIZE),
+                    wtgt.to(device).reshape(-1),
+                    ignore_index=-100,
+                    label_smoothing=float(args.retain_label_smoothing),
                 )
                 rloss.backward()
                 did_grad = True
@@ -2624,7 +2676,7 @@ def main() -> None:
         frontier_stats["retired_saturated"] = retired_sat
         frontier_stats["retired_zero_no_gold"] = retired_zero
 
-        if best_step == 0:
+        if best_step == 0 and not args.soup_ckpt:
             result = {
                 "protocol_version": "research_v1",
                 "milestone": "flagship_v39_ir160_rloo",
@@ -2632,6 +2684,10 @@ def main() -> None:
                 "layer_split": args.layer_split,
                 "vocab_size": TYPED_VOCAB_SIZE,
                 "init_ckpt": args.init_ckpt,
+                "soup_ckpt": args.soup_ckpt,
+                "soup_alpha": float(args.soup_alpha) if args.soup_ckpt else None,
+                "ref_ckpt": args.ref_ckpt or args.init_ckpt,
+                "retain_label_smoothing": float(args.retain_label_smoothing),
                 "checkpoint_repo": args.hf_model_repo,
                 "checkpoint_path": args.init_ckpt,
                 "best_step": 0,
@@ -2898,6 +2954,10 @@ def main() -> None:
             "layer_split": args.layer_split,
             "vocab_size": TYPED_VOCAB_SIZE,
             "init_ckpt": args.init_ckpt,
+            "soup_ckpt": args.soup_ckpt,
+            "soup_alpha": float(args.soup_alpha) if args.soup_ckpt else None,
+            "ref_ckpt": args.ref_ckpt or args.init_ckpt,
+            "retain_label_smoothing": float(args.retain_label_smoothing),
             "checkpoint_repo": args.hf_model_repo,
             "checkpoint_path": args.hf_ckpt_path,
             "best_step": best_step,

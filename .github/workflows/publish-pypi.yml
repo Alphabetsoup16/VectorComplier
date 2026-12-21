@@ -39,7 +39,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="${GITHUB_REF_NAME}"
-          for _ in $(seq 1 30); do
+          for _ in $(seq 1 90); do
             if gh release view "${TAG}" >/dev/null 2>&1; then
               gh release upload "${TAG}" sdk/python/dist/* --clobber
               exit 0

@@ -288,7 +288,9 @@ def cmd_check(args: argparse.Namespace) -> None:
         for top in ("benchmarks", "models", "docs", "sdk", "crates"):
             base = ROOT / top
             for fp in base.rglob("*"):
-                if not fp.is_file() or "__pycache__" in fp.parts:
+                if not fp.is_file() or any(
+                    p in ("__pycache__", "target", ".hypothesis") for p in fp.parts
+                ):
                     continue
                 if fp.suffix in (".safetensors", ".wasm", ".png", ".pyc"):
                     continue

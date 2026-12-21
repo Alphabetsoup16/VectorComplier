@@ -1,0 +1,53 @@
+{
+  "protocol_version": "research_v1",
+  "milestone": "flagship_v39_ir160_rloo",
+  "backbone": "Qwen/Qwen3-14B",
+  "layer_split": 20,
+  "vocab_size": 160,
+  "init_ckpt": "qwen3_14b_v43_depth20_ir160_sft.safetensors",
+  "soup_ckpt": "",
+  "soup_alpha": null,
+  "ref_ckpt": "qwen3_14b_exec_ir160.safetensors",
+  "retain_label_smoothing": 0.02,
+  "checkpoint_repo": "swolf616/vectorcompiler-v13",
+  "checkpoint_path": "qwen3_14b_v43_depth20_ir160_sft.safetensors",
+  "best_step": 0,
+  "skipped_full_eval_reason": "best_step_0_matches_init_ckpt",
+  "rl_val_total": 260,
+  "rl_val_baseline": 138,
+  "rl_val_best": 138,
+  "rl_val_best_acc": 0.5308,
+  "frontier_filter": {
+    "enabled": true,
+    "mode": "online_goldilocks_retirement",
+    "total_pool": 3820,
+    "retired_total": 815,
+    "retired_saturated": 779,
+    "retired_zero_no_gold": 36
+  },
+  "history": [
+    {
+      "step": 0,
+      "rl_val_hits": 138,
+      "rl_val_acc": 0.5308,
+      "is_best": true
+    },
+    {
+      "step": 30,
+      "rl_val_hits": 136,
+      "rl_val_acc": 0.5231,
+      "is_best": false
+    },
+    {
+      "step": 60,
+      "rl_val_hits": 138,
+      "rl_val_acc": 0.5308,
+      "is_best": false
+    }
+  ],
+  "cache_seconds": 45.41,
+  "rl_seconds": 2953.55,
+  "eval_seconds": 0.0,
+  "wall_seconds": 3030.55,
+  "peak_vram_gb": 31.28
+}
