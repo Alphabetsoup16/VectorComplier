@@ -1203,6 +1203,134 @@ class _DepthAwareNativeHead(nn.Module):
         return tok_ids, mod, valid_hist, beh_lps
 
     @torch.no_grad()
+    def _decode_batch_from_kv(
+        self,
+        init_kvs: list[tuple[torch.Tensor, torch.Tensor]],
+        logits0: np.ndarray,
+        t_tot: int,
+        task: dict[str, Any],
+        pool: _ManifoldPool,
+        *,
+        temps: list[float],
+        rng_np: np.random.Generator | None = None,
+        flex_state: _FlexState | None = None,
+        n_done: int = 0,
+        flex_alpha: float = 1.8,
+        record_masks: bool = False,
+    ) -> list[tuple[list[int], dict[str, Any] | None, list[list[int]], list[float]]]:
+        bsz = len(temps)
+        if bsz == 0:
+            return []
+        kvs = [(pk.expand(bsz, -1, -1, -1), pv.expand(bsz, -1, -1, -1)) for pk, pv in init_kvs]
+        alive = [True] * bsz
+        tok_ids: list[list[int]] = [[] for _ in range(bsz)]
+        tok_names: list[list[str]] = [[] for _ in range(bsz)]
+        valid_hist: list[list[list[int]]] = [[] for _ in range(bsz)]
+        beh_lps: list[list[float]] = [[] for _ in range(bsz)]
+        logits = np.broadcast_to(logits0[None, :], (bsz, logits0.shape[-1])).copy()
+        offset = t_tot
+        n_rep = self.n_heads // self.n_kv_heads
+        for step in range(MAX_SEQ_LEN):
+            if not any(alive):
+                break
+            next_ids = [0] * bsz
+            for b in range(bsz):
+                if not alive[b]:
+                    continue
+                valid_ids, _ = pool.query_mask(task, tok_names[b], decode=False)
+                if not valid_ids:
+                    alive[b] = False
+                    continue
+                eff_logits = (
+                    flex_state.apply(
+                        logits[b], valid_ids, tok_ids[b], step, n_done, flex_alpha=flex_alpha
+                    )
+                    if flex_state is not None
+                    else logits[b]
+                )
+                if temps[b] > 0.0 and len(valid_ids) > 1 and rng_np is not None:
+                    vals = np.array(
+                        [float(eff_logits[v]) / temps[b] for v in valid_ids], dtype=np.float64
+                    )
+                    vals -= vals.max()
+                    probs = np.exp(vals)
+                    probs /= probs.sum()
+                    pick_idx = int(rng_np.choice(len(valid_ids), p=probs))
+                    best_id = valid_ids[pick_idx]
+                else:
+                    best_id = max(valid_ids, key=lambda v: float(eff_logits[v]))
+                if record_masks:
+                    valid_hist[b].append(list(valid_ids))
+                    max_lv = max(float(logits[b][v]) for v in valid_ids)
+                    raw_v = np.array(
+                        [float(logits[b][v]) - max_lv for v in valid_ids], dtype=np.float64
+                    )
+                    lse = math.log(float(np.exp(raw_v).sum()))
+                    beh_lps[b].append(float((float(logits[b][best_id]) - max_lv) - lse))
+                tok_ids[b].append(best_id)
+                tname = TYPED_VOCAB_NAMES[best_id]
+                tok_names[b].append(tname)
+                if tname == "return":
+                    alive[b] = False
+                else:
+                    next_ids[b] = best_id
+            if not any(alive):
+                break
+            nxt_t = torch.tensor(next_ids, dtype=torch.long, device=self.device).unsqueeze(1)
+            step_x = (self.wasm_emb(nxt_t) * self.emb_scale).to(self.act_dtype)
+            pos1 = torch.full((bsz, 1), offset, dtype=torch.long, device=self.device)
+            c1, s1 = self.inner.rotary_emb(step_x, pos1)
+            cu1, su1 = c1.unsqueeze(1).to(self.act_dtype), s1.unsqueeze(1).to(self.act_dtype)
+            new_kvs: list[tuple[torch.Tensor, torch.Tensor]] = []
+            for idx, li in enumerate(range(self.layer_split, self.n_layers)):
+                layer = self.inner.layers[li]
+                res = step_x
+                hn = layer.input_layernorm(step_x)
+                attn = layer.self_attn
+                q = (
+                    self._proj(hn, li, "q_proj", attn.q_proj)
+                    .view(bsz, 1, self.n_heads, self.head_dim)
+                    .transpose(1, 2)
+                )
+                k = (
+                    self._proj(hn, li, "k_proj", attn.k_proj)
+                    .view(bsz, 1, self.n_kv_heads, self.head_dim)
+                    .transpose(1, 2)
+                )
+                v = (
+                    self._proj(hn, li, "v_proj", attn.v_proj)
+                    .view(bsz, 1, self.n_kv_heads, self.head_dim)
+                    .transpose(1, 2)
+                )
+                if getattr(attn, "q_norm", None) is not None:
+                    q = attn.q_norm(q)
+                if getattr(attn, "k_norm", None) is not None:
+                    k = attn.k_norm(k)
+                q = (q * cu1) + (_rotate_half(q) * su1)
+                k = (k * cu1) + (_rotate_half(k) * su1)
+                pk, pv = kvs[idx]
+                k = torch.cat([pk, k], dim=2)
+                v = torch.cat([pv, v], dim=2)
+                new_kvs.append((k, v))
+                att = F.scaled_dot_product_attention(
+                    q, _repeat_kv(k, n_rep), _repeat_kv(v, n_rep), is_causal=False
+                )
+                att = att.transpose(1, 2).contiguous().view(bsz, 1, self.n_heads * self.head_dim)
+                step_x = res + self._proj(att, li, "o_proj", attn.o_proj)
+                mn = layer.post_attention_layernorm(step_x)
+                g = F.silu(self._proj(mn, li, "gate_proj", layer.mlp.gate_proj))
+                u = self._proj(mn, li, "up_proj", layer.mlp.up_proj)
+                step_x = step_x + self._proj(g * u, li, "down_proj", layer.mlp.down_proj)
+            kvs = new_kvs
+            offset += 1
+            logits = self.wasm_head(self.inner.norm(step_x[:, 0, :]).float()).cpu().numpy()
+        out: list[tuple[list[int], dict[str, Any] | None, list[list[int]], list[float]]] = []
+        for b in range(bsz):
+            _, mod = pool.query_mask(task, tok_names[b], decode=True)
+            out.append((tok_ids[b], mod, valid_hist[b], beh_lps[b]))
+        return out
+
+    @torch.no_grad()
     def decode_greedy_and_flex(
         self,
         h_prompt: torch.Tensor,
@@ -1467,6 +1595,41 @@ def _run_self_test() -> None:
         p = Path(td) / "rloo.safetensors"
         head.save_mlx_compatible_safetensors(p, source_model="Qwen/Qwen3-test")
         head.load_mlx_compatible_safetensors(p)
+
+    # Verify batched KV decode matches single-stream decode exactly.
+    class _DummyPool:
+        def query_mask(
+            self, _task: dict[str, Any], tok_names: list[str], *, decode: bool = False
+        ) -> tuple[list[int], dict[str, Any] | None]:
+            if decode:
+                return [], {"dummy": len(tok_names)}
+            return ([2] if len(tok_names) >= 3 else [14, 15, 25, 2]), None
+
+    head.eval()
+    init_kvs, logits0, t_tot = head._prefill_kv(hp[:1], 1)
+    dummy_pool = _DummyPool()
+    s_ids, _, s_vh, s_lp = head._decode_from_kv(
+        init_kvs,
+        logits0,
+        t_tot,
+        {},
+        dummy_pool,
+        temp=0.0,
+        record_masks=True,  # type: ignore[arg-type]
+    )
+    b_res = head._decode_batch_from_kv(
+        init_kvs,
+        logits0,
+        t_tot,
+        {},
+        dummy_pool,  # type: ignore[arg-type]
+        temps=[0.0, 0.0],
+        record_masks=True,
+    )
+    for b_ids, _, b_vh, b_lp in b_res:
+        assert b_ids == s_ids, f"batched ids {b_ids} != single {s_ids}"
+        assert b_vh == s_vh
+        assert np.allclose(b_lp, s_lp, atol=1e-5), f"batched lps {b_lp} != single {s_lp}"
     print(f"Self-test PASSED (loss={loss.item():.4f}, rloo_sum={sum(adv):.2e}).", flush=True)
 
 
@@ -1584,7 +1747,7 @@ def main() -> None:
     v38_val_all = _load_jsonl_rows(args.data_dir / "v38" / "v38_sft_val.jsonl", require_cases=True)
     v38_val_sub = list(v38_val_all)
     rng.shuffle(v38_val_sub)
-    rl_val = pre_artrl_val + v38_val_sub[:150]
+    rl_val = pre_artrl_val[:100] + v38_val_sub[:100]
 
     sft_all = [
         r
@@ -1632,41 +1795,27 @@ def main() -> None:
         cases = list(row["cases"])
         gold_ids = [int(x) for x in (row.get("ids") or []) if 2 <= int(x) < TYPED_VOCAB_SIZE]
         gold_len = len(gold_ids) if gold_ids else None
-        g1 = args.group_size // 2
+        g1 = max(1, args.group_size // 2)
+        g2 = max(0, args.group_size - g1)
         fstate = _FlexState()
         trajs: list[dict[str, Any]] = []
-        for gi in range(args.group_size):
-            if gi == 0:
-                t_ids, mod, vhist, blps = head._decode_from_kv(
-                    init_kvs, logits0, t_tot, row, pool, temp=0.0, record_masks=True
-                )
-            elif gi < g1:
-                t_ids, mod, vhist, blps = head._decode_from_kv(
-                    init_kvs,
-                    logits0,
-                    t_tot,
-                    row,
-                    pool,
-                    temp=args.temperature,
-                    rng_np=rng_np,
-                    record_masks=True,
-                )
-            else:
-                t_ids, mod, vhist, blps = head._decode_from_kv(
-                    init_kvs,
-                    logits0,
-                    t_tot,
-                    row,
-                    pool,
-                    temp=min(0.95, args.temperature + 0.10),
-                    rng_np=rng_np,
-                    flex_state=fstate,
-                    n_done=gi - g1 + 1,
-                    flex_alpha=args.flex_alpha,
-                    record_masks=True,
-                )
+
+        temps1 = [0.0] + [args.temperature] * (g1 - 1)
+        wave1 = head._decode_batch_from_kv(
+            init_kvs,
+            logits0,
+            t_tot,
+            row,
+            pool,
+            temps=temps1,
+            rng_np=rng_np,
+            flex_state=None,
+            record_masks=True,
+        )
+        for t_ids, mod, vhist, blps in wave1:
             res = pool.eval_cases_detailed(mod, cases)
             rew = _compute_reward(res, t_ids, gold_len=gold_len)
+            ok = bool(res["all_passed"] and not res["trapped"])
             trajs.append(
                 {
                     "row_idx": row_idx,
@@ -1674,11 +1823,42 @@ def main() -> None:
                     "valid_hist": vhist,
                     "beh_lps": blps,
                     "reward": rew,
-                    "all_passed": bool(res["all_passed"] and not res["trapped"]),
+                    "all_passed": ok,
                 }
             )
-            if not trajs[-1]["all_passed"]:
+            if not ok:
                 fstate.record(t_ids)
+
+        if g2 > 0:
+            n_done = max(1, sum(1 for t in trajs if not t["all_passed"]))
+            temps2 = [min(0.95, args.temperature + 0.10)] * g2
+            wave2 = head._decode_batch_from_kv(
+                init_kvs,
+                logits0,
+                t_tot,
+                row,
+                pool,
+                temps=temps2,
+                rng_np=rng_np,
+                flex_state=fstate,
+                n_done=n_done,
+                flex_alpha=args.flex_alpha,
+                record_masks=True,
+            )
+            for t_ids, mod, vhist, blps in wave2:
+                res = pool.eval_cases_detailed(mod, cases)
+                rew = _compute_reward(res, t_ids, gold_len=gold_len)
+                ok = bool(res["all_passed"] and not res["trapped"])
+                trajs.append(
+                    {
+                        "row_idx": row_idx,
+                        "tok_ids": t_ids,
+                        "valid_hist": vhist,
+                        "beh_lps": blps,
+                        "reward": rew,
+                        "all_passed": ok,
+                    }
+                )
         return trajs
 
     def _compute_ref_logits_for_batch(
@@ -1718,62 +1898,86 @@ def main() -> None:
         )
 
         active_indices = list(range(len(rl_pool)))
-        frontier_stats: dict[str, Any] = {"enabled": False}
-        if args.frontier_filter:
-            t_ff = time.perf_counter()
-            frontier_idx: list[int] = []
-            zero_gold_idx: list[int] = []
-            sat_cnt = 0
-            zero_cnt = 0
-            for ri in range(len(rl_pool)):
-                trs = _rollout_group(ri)
-                pc = sum(1 for t in trs if t["all_passed"])
-                if pc >= args.group_size:
-                    sat_cnt += 1
-                elif pc >= 1:
-                    frontier_idx.append(ri)
-                else:
-                    zero_cnt += 1
-                    if rl_pool[ri].get("ids"):
-                        zero_gold_idx.append(ri)
-            rng.shuffle(zero_gold_idx)
-            zero_keep = zero_gold_idx[: max(0, round(zero_cnt * 0.20))]
-            if len(frontier_idx) + len(zero_keep) >= 24:
-                active_indices = frontier_idx + zero_keep
-            frontier_stats = {
-                "enabled": True,
-                "total_scanned": len(rl_pool),
-                "frontier_1_to_7": len(frontier_idx),
-                "zero_all": zero_cnt,
-                "zero_keep": len(zero_keep),
-                "saturated_dropped": sat_cnt,
-                "active_pool": len(active_indices),
-                "elapsed_s": round(time.perf_counter() - t_ff, 1),
-            }
-            print(f"[frontier-filter] {json.dumps(frontier_stats)}", flush=True)
+        retired: set[int] = set()
+        retired_sat = 0
+        retired_zero = 0
+        frontier_stats: dict[str, Any] = {
+            "enabled": bool(args.frontier_filter),
+            "mode": "online_goldilocks_retirement" if args.frontier_filter else "disabled",
+            "total_pool": len(rl_pool),
+        }
+        ckpt_file = Path("/tmp") / Path(args.hf_ckpt_path).name
+
+        def _upload_ckpt(step_tag: int, hits_tag: int) -> None:
+            if not (token_u and args.hf_model_repo):
+                return
+            try:
+                head.save_mlx_compatible_safetensors(ckpt_file, source_model=args.backbone)
+                print(
+                    f"Uploading best RLOO ckpt (step={step_tag}) -> "
+                    f"{args.hf_model_repo}/{args.hf_ckpt_path}",
+                    flush=True,
+                )
+                HfApi(token=token_u).upload_file(
+                    path_or_fileobj=str(ckpt_file),
+                    path_in_repo=args.hf_ckpt_path,
+                    repo_id=args.hf_model_repo,
+                    repo_type="model",
+                    commit_message=(
+                        f"feat(v39-rloo): {args.backbone} split={args.layer_split} "
+                        f"best_step={step_tag} rl_val={hits_tag}/{len(rl_val)}"
+                    ),
+                )
+                print(f"  [ckpt-upload step={step_tag}] OK", flush=True)
+            except Exception as exc:
+                print(f"  [ckpt-upload step={step_tag}] WARN: {exc}", flush=True)
 
         # Online RLOO training loop
         rl_order: list[int] = []
         sft_cursor = 0
         for step in range(1, args.steps + 1):
-            if len(rl_order) < args.batch_size:
-                rl_order = list(active_indices)
-                rng.shuffle(rl_order)
-            batch_ris = [rl_order.pop() for _ in range(args.batch_size)]
-
             head.eval()
             all_trajs: list[dict[str, Any]] = []
             hard_gold_ris: list[int] = []
-            for ri in batch_ris:
+            collected = 0
+            draws = 0
+            max_draws = args.batch_size * 2
+            while collected < args.batch_size and draws < max_draws:
+                if not rl_order:
+                    avail = [i for i in active_indices if i not in retired]
+                    if len(avail) < args.batch_size:
+                        retired.clear()
+                        avail = list(active_indices)
+                    rl_order = avail
+                    rng.shuffle(rl_order)
+                ri = rl_order.pop()
+                if ri in retired:
+                    continue
+                draws += 1
                 trs = _rollout_group(ri)
                 rews = [t["reward"] for t in trs]
                 advs = _rloo_advantages(rews)
-                if max(rews) < 1.0 and rl_pool[ri].get("ids"):
+                has_gold = bool(rl_pool[ri].get("ids"))
+                if args.frontier_filter:
+                    if all(t["all_passed"] for t in trs):
+                        retired.add(ri)
+                        retired_sat += 1
+                        continue
+                    if max(rews) < 1.0 and not has_gold and rng.random() < 0.80:
+                        retired.add(ri)
+                        retired_zero += 1
+                        continue
+                has_var = any(
+                    abs(a) > 1e-6 and bool(t["tok_ids"]) for t, a in zip(trs, advs, strict=True)
+                )
+                if max(rews) < 1.0 and has_gold:
                     hard_gold_ris.append(ri)
-                for t, a in zip(trs, advs, strict=True):
-                    if abs(a) > 1e-6 and t["tok_ids"]:
-                        t["adv"] = a
-                        all_trajs.append(t)
+                if has_var or (max(rews) < 1.0 and has_gold):
+                    collected += 1
+                    for t, a in zip(trs, advs, strict=True):
+                        if abs(a) > 1e-6 and t["tok_ids"]:
+                            t["adv"] = a
+                            all_trajs.append(t)
 
             head.train()
             opt.zero_grad(set_to_none=True)
@@ -1928,9 +2132,10 @@ def main() -> None:
             sched.step()
             opt.zero_grad(set_to_none=True)
 
-            if step % 15 == 0:
+            if step % 10 == 0:
                 print(
                     f"  [step {step:03d}/{args.steps}] active_trajs={len(all_trajs)} "
+                    f"retired={len(retired)} (sat={retired_sat}, zero={retired_zero}) "
                     f"pg={np.mean(step_pg_vals) if step_pg_vals else 0.0:.4f} "
                     f"kl={np.mean(step_kl_vals) if step_kl_vals else 0.0:.4f} "
                     f"elapsed={time.perf_counter() - t_rl0:.1f}s",
@@ -1953,8 +2158,10 @@ def main() -> None:
                 history.append(
                     {"step": step, "rl_val_hits": hits, "rl_val_acc": acc, "is_best": is_best}
                 )
+                if is_best:
+                    _upload_ckpt(best_step, best_hits)
 
-        # Free RL prompt caches, restore BEST checkpoint, save & upload BEFORE full 4-suite eval
+        # Free RL prompt caches, restore BEST checkpoint, finalize frontier stats
         h_rl.clear()
         h_rl_val.clear()
         h_sft.clear()
@@ -1962,25 +2169,61 @@ def main() -> None:
         head.restore_trainable_cpu(best_state)
         rl_seconds = round(time.perf_counter() - t_rl0, 2)
         peak_vram_gb = round(torch.cuda.max_memory_allocated() / 1e9, 2)
+        frontier_stats["retired_total"] = len(retired)
+        frontier_stats["retired_saturated"] = retired_sat
+        frontier_stats["retired_zero_no_gold"] = retired_zero
 
-        ckpt_file = Path("/tmp") / Path(args.hf_ckpt_path).name
-        head.save_mlx_compatible_safetensors(ckpt_file, source_model=args.backbone)
-        if token_u and args.hf_model_repo:
+        if best_step == 0:
+            result = {
+                "protocol_version": "research_v1",
+                "milestone": "flagship_v39_ir160_rloo",
+                "backbone": args.backbone,
+                "layer_split": args.layer_split,
+                "vocab_size": TYPED_VOCAB_SIZE,
+                "init_ckpt": args.init_ckpt,
+                "checkpoint_repo": args.hf_model_repo,
+                "checkpoint_path": args.init_ckpt,
+                "best_step": 0,
+                "skipped_full_eval_reason": "best_step_0_matches_init_ckpt",
+                "rl_val_total": len(rl_val),
+                "rl_val_baseline": base_hits,
+                "rl_val_best": best_hits,
+                "rl_val_best_acc": best_acc,
+                "frontier_filter": frontier_stats,
+                "history": history,
+                "cache_seconds": cache_s,
+                "rl_seconds": rl_seconds,
+                "eval_seconds": 0.0,
+                "wall_seconds": round(time.perf_counter() - t_all0, 2),
+                "peak_vram_gb": peak_vram_gb,
+            }
+            out_path = Path("/tmp") / Path(args.hf_results_path).name
+            out_path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
             print(
-                f"Uploading best RLOO ckpt (step={best_step}) -> {args.hf_model_repo}/{args.hf_ckpt_path}",
+                f"[DONE RLOO {args.backbone} best_step=0] "
+                f"rl_val={base_hits}->{best_hits}/{len(rl_val)} (skipped redundant 4-suite eval) "
+                f"vram={peak_vram_gb}GB",
                 flush=True,
             )
-            HfApi(token=token_u).upload_file(
-                path_or_fileobj=str(ckpt_file),
-                path_in_repo=args.hf_ckpt_path,
-                repo_id=args.hf_model_repo,
-                repo_type="model",
-                commit_message=(
-                    f"feat(v39-rloo): {args.backbone} split={args.layer_split} "
-                    f"best_step={best_step} rl_val={best_hits}/{len(rl_val)}"
-                ),
-            )
-            print("  [ckpt-upload] OK", flush=True)
+            if token_u and args.hf_results_repo:
+                HfApi(token=token_u).upload_file(
+                    path_or_fileobj=str(out_path),
+                    path_in_repo=args.hf_results_path,
+                    repo_id=args.hf_results_repo,
+                    repo_type="dataset",
+                    commit_message=(
+                        f"feat(v39-rloo): {args.backbone} split={args.layer_split} "
+                        f"best_step=0 (no rl_val gain over init)"
+                    ),
+                )
+                print(
+                    f"  [results-upload] -> {args.hf_results_repo}/{args.hf_results_path}",
+                    flush=True,
+                )
+            return
+
+        head.save_mlx_compatible_safetensors(ckpt_file, source_model=args.backbone)
+        _upload_ckpt(best_step, best_hits)
 
         # Full 4-suite evaluation on BEST checkpoint
         head.eval()
