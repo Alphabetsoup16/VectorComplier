@@ -1,0 +1,477 @@
+"""Split-conformal abstention & deopt guard (Wave 5 Pillar #4).
+
+Pure-stdlib implementation providing finite-sample split-conformal calibration
+over neural-gate and Macro-IR decoding confidence signals to route each request
+into one of three actions:
+
+- ``"execute"``: nonconformity score is within the ``1 - alpha`` conforming
+  region; execute the local latent Wasm artifact directly.
+- ``"escalate_flex"``: borderline nonconformity score between ``threshold_execute``
+  and ``threshold_escalate``; escalate to flexible / higher-effort synthesis.
+- ``"abstain_fallback"``: nonconformity score exceeds ``threshold_escalate``;
+  abstain from local execution and fall back to the upstream LLM.
+
+Split hygiene
+-------------
+Calibration strictly rejects any ``calibration_source`` referencing sealed
+evaluation cohorts (e.g., ``sealed_600``) to prevent test-set leakage.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import re
+import tempfile
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Literal
+
+ConformalAction = Literal["execute", "escalate_flex", "abstain_fallback"]
+
+_SEALED_SOURCE_RE = re.compile(
+    r"sealed[_\-\s]?600|sealed[_\-\s]?cohort|sealed[_\-\s]?eval|sealed[_\-\s]?test",
+    re.IGNORECASE,
+)
+
+_DEFAULT_WEIGHTS: dict[str, float] = {
+    "gate_prob": 0.35,
+    "gate_margin": 0.15,
+    "first_token_margin": 0.25,
+    "mean_token_margin": 0.15,
+    "interface_confidence": 0.10,
+}
+
+
+def _sigmoid_neg(x: float) -> float:
+    """Numerically stable ``1 / (1 + exp(x))`` in ``(0, 1)``, decreasing in ``x``."""
+    clamped = max(-40.0, min(40.0, float(x)))
+    return 1.0 / (1.0 + math.exp(clamped))
+
+
+def _validate_calibration_source(source: str) -> str:
+    if not isinstance(source, str) or not source.strip():
+        raise ValueError("`calibration_source` must be a non-empty provenance string")
+    cleaned = source.strip()
+    if _SEALED_SOURCE_RE.search(cleaned):
+        raise ValueError(
+            f"Split-hygiene violation: calibration_source {cleaned!r} references "
+            "a sealed evaluation cohort; calibrate only on a dedicated validation/calibration split"
+        )
+    return cleaned
+
+
+@dataclass(frozen=True, slots=True)
+class ConformalFeatures:
+    """Confidence features emitted by the neural gate and Macro-IR decoder."""
+
+    gate_prob: float
+    gate_margin: float | None = None
+    first_token_margin: float = 0.0
+    mean_token_margin: float = 0.0
+    interface_confidence: float | None = None
+
+    def __post_init__(self) -> None:
+        if not math.isfinite(self.gate_prob) or not (0.0 <= self.gate_prob <= 1.0):
+            raise ValueError(f"gate_prob must be finite in [0, 1], got {self.gate_prob!r}")
+        if self.gate_margin is not None and not math.isfinite(self.gate_margin):
+            raise ValueError(f"gate_margin must be finite, got {self.gate_margin!r}")
+        if not math.isfinite(self.first_token_margin):
+            raise ValueError(f"first_token_margin must be finite, got {self.first_token_margin!r}")
+        if not math.isfinite(self.mean_token_margin):
+            raise ValueError(f"mean_token_margin must be finite, got {self.mean_token_margin!r}")
+        if self.interface_confidence is not None and (
+            not math.isfinite(self.interface_confidence)
+            or not (0.0 <= self.interface_confidence <= 1.0)
+        ):
+            raise ValueError(
+                f"interface_confidence must be finite in [0, 1], got {self.interface_confidence!r}"
+            )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "gate_prob": float(self.gate_prob),
+            "gate_margin": float(self.gate_margin) if self.gate_margin is not None else None,
+            "first_token_margin": float(self.first_token_margin),
+            "mean_token_margin": float(self.mean_token_margin),
+            "interface_confidence": (
+                float(self.interface_confidence) if self.interface_confidence is not None else None
+            ),
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> ConformalFeatures:
+        return cls(
+            gate_prob=float(data["gate_prob"]),
+            gate_margin=(
+                float(data["gate_margin"]) if data.get("gate_margin") is not None else None
+            ),
+            first_token_margin=float(data.get("first_token_margin", 0.0)),
+            mean_token_margin=float(data.get("mean_token_margin", 0.0)),
+            interface_confidence=(
+                float(data["interface_confidence"])
+                if data.get("interface_confidence") is not None
+                else None
+            ),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class ConformalCalibrationSample:
+    """Labeled calibration observation pairing features with ground-truth validity."""
+
+    features: ConformalFeatures
+    correct: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class ConformalDecision:
+    """Three-way routing decision produced by ``SplitConformalGuard.predict``."""
+
+    action: ConformalAction
+    nonconformity_score: float
+    threshold_execute: float
+    threshold_escalate: float
+    alpha: float
+    reason: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "action": self.action,
+            "nonconformity_score": round(self.nonconformity_score, 6),
+            "threshold_execute": round(self.threshold_execute, 6),
+            "threshold_escalate": round(self.threshold_escalate, 6),
+            "alpha": float(self.alpha),
+            "reason": self.reason,
+        }
+
+
+def compute_finite_sample_quantile(sorted_scores: Sequence[float], alpha: float) -> float:
+    """Compute the exact finite-sample split-conformal quantile over sorted scores.
+
+    Uses ``q_idx = min(n, math.ceil((n + 1) * (1 - alpha))) - 1`` over ascending
+    nonconformity scores ``sorted_scores`` of length ``n``.
+    """
+    n = len(sorted_scores)
+    if n == 0:
+        raise ValueError("Cannot compute conformal quantile over an empty calibration set")
+    if not math.isfinite(alpha) or not (0.0 < alpha < 1.0):
+        raise ValueError(f"alpha must be finite in (0, 1), got {alpha!r}")
+    q_idx = min(n, math.ceil((n + 1) * (1.0 - alpha))) - 1
+    q_idx = max(0, q_idx)
+    return float(sorted_scores[q_idx])
+
+
+class SplitConformalGuard:
+    """Distribution-free split-conformal guard for local latent execution vs abstention."""
+
+    def __init__(self, *, weights: Mapping[str, float] | None = None) -> None:
+        merged = dict(_DEFAULT_WEIGHTS)
+        if weights is not None:
+            for k, v in weights.items():
+                if k not in merged:
+                    raise ValueError(f"Unknown conformal feature weight {k!r}")
+                fv = float(v)
+                if not math.isfinite(fv) or fv < 0.0:
+                    raise ValueError(f"Weight {k!r} must be finite and >= 0, got {v!r}")
+                merged[k] = fv
+        if sum(merged.values()) <= 0.0:
+            raise ValueError("At least one conformal feature weight must be > 0")
+        self._weights: dict[str, float] = merged
+
+        self._calibrated: bool = False
+        self._alpha: float = 0.10
+        self._escalate_alpha: float = 0.05
+        self._threshold_execute: float = 0.0
+        self._threshold_escalate: float = 0.0
+        self._calibration_source: str = ""
+        self._calibration_n: int = 0
+        self._calibration_total_n: int = 0
+        self._calibration_failure_n: int = 0
+        self._calibrated_at: str | None = None
+        self._seed: int | None = None
+
+    @property
+    def is_calibrated(self) -> bool:
+        return self._calibrated
+
+    @property
+    def alpha(self) -> float:
+        return self._alpha
+
+    @property
+    def escalate_alpha(self) -> float:
+        return self._escalate_alpha
+
+    @property
+    def threshold_execute(self) -> float:
+        return self._threshold_execute
+
+    @property
+    def threshold_escalate(self) -> float:
+        return self._threshold_escalate
+
+    @property
+    def calibration_source(self) -> str:
+        return self._calibration_source
+
+    @property
+    def calibration_n(self) -> int:
+        return self._calibration_n
+
+    @property
+    def calibrated_at(self) -> str | None:
+        return self._calibrated_at
+
+    def nonconformity_score(self, features: ConformalFeatures) -> float:
+        """Compute bounded monotone nonconformity score in ``[0, 1]`` (higher = riskier)."""
+        gate_risk = 1.0 - features.gate_prob
+        gate_margin_risk = (
+            _sigmoid_neg(features.gate_margin) if features.gate_margin is not None else gate_risk
+        )
+        first_tok_risk = _sigmoid_neg(features.first_token_margin)
+        mean_tok_risk = _sigmoid_neg(features.mean_token_margin)
+
+        weighted_sum = (
+            self._weights["gate_prob"] * gate_risk
+            + self._weights["gate_margin"] * gate_margin_risk
+            + self._weights["first_token_margin"] * first_tok_risk
+            + self._weights["mean_token_margin"] * mean_tok_risk
+        )
+        active_weight = (
+            self._weights["gate_prob"]
+            + self._weights["gate_margin"]
+            + self._weights["first_token_margin"]
+            + self._weights["mean_token_margin"]
+        )
+        if features.interface_confidence is not None:
+            weighted_sum += self._weights["interface_confidence"] * (
+                1.0 - features.interface_confidence
+            )
+            active_weight += self._weights["interface_confidence"]
+
+        if active_weight <= 0.0:
+            return gate_risk
+        return float(weighted_sum / active_weight)
+
+    @staticmethod
+    def _coerce_sample(
+        sample: ConformalCalibrationSample
+        | ConformalFeatures
+        | tuple[ConformalFeatures, bool]
+        | Mapping[str, Any],
+    ) -> ConformalCalibrationSample:
+        if isinstance(sample, ConformalCalibrationSample):
+            return sample
+        if isinstance(sample, ConformalFeatures):
+            return ConformalCalibrationSample(features=sample, correct=True)
+        if isinstance(sample, tuple) and len(sample) == 2:
+            feat, ok = sample
+            if not isinstance(feat, ConformalFeatures):
+                raise TypeError("Tuple calibration sample must be (ConformalFeatures, bool)")
+            return ConformalCalibrationSample(features=feat, correct=bool(ok))
+        if isinstance(sample, Mapping):
+            raw_feat = sample.get("features")
+            if isinstance(raw_feat, ConformalFeatures):
+                feat = raw_feat
+            elif isinstance(raw_feat, Mapping):
+                feat = ConformalFeatures.from_dict(raw_feat)
+            else:
+                feat = ConformalFeatures.from_dict(sample)
+            return ConformalCalibrationSample(
+                features=feat, correct=bool(sample.get("correct", True))
+            )
+        raise TypeError(f"Unsupported calibration sample type: {type(sample).__name__}")
+
+    def calibrate(
+        self,
+        samples: Sequence[
+            ConformalCalibrationSample
+            | ConformalFeatures
+            | tuple[ConformalFeatures, bool]
+            | Mapping[str, Any]
+        ],
+        *,
+        alpha: float = 0.10,
+        escalate_alpha: float = 0.05,
+        calibration_source: str = "unspecified_calibration_split",
+        seed: int | None = None,
+        calibrated_at: str | None = None,
+    ) -> SplitConformalGuard:
+        """Calibrate execute and escalate thresholds using split-conformal quantiles.
+
+        Parameters
+        ----------
+        samples:
+            Non-empty sequence of calibration samples (``ConformalCalibrationSample``,
+            ``(ConformalFeatures, bool)``, ``ConformalFeatures``, or dicts).
+        alpha:
+            Miscoverage level in ``(0, 1)`` for the immediate ``"execute"`` threshold.
+        escalate_alpha:
+            Tail miscoverage level in ``(0, alpha]`` for ``"escalate_flex"`` vs
+            ``"abstain_fallback"``.
+        calibration_source:
+            Provenance identifier for the calibration split. Sealed cohort
+            identifiers (e.g., ``sealed_600``) are strictly rejected.
+        seed:
+            Optional random seed recorded for split provenance.
+        calibrated_at:
+            Optional ISO-8601 timestamp string (defaults to current UTC time).
+        """
+        clean_source = _validate_calibration_source(calibration_source)
+        if not math.isfinite(alpha) or not (0.0 < alpha < 1.0):
+            raise ValueError(f"alpha must be finite in (0, 1), got {alpha!r}")
+        if not math.isfinite(escalate_alpha) or not (0.0 < escalate_alpha <= alpha):
+            raise ValueError(
+                f"escalate_alpha must be finite in (0, alpha={alpha}], got {escalate_alpha!r}"
+            )
+        if not samples:
+            raise ValueError("Calibration set must be non-empty")
+
+        coerced = [self._coerce_sample(s) for s in samples]
+        correct_scores = sorted(
+            self.nonconformity_score(item.features) for item in coerced if item.correct
+        )
+        if not correct_scores:
+            raise ValueError(
+                "Calibration set must contain at least one correct (passing) sample "
+                "to compute split-conformal coverage thresholds"
+            )
+
+        q_exec = compute_finite_sample_quantile(correct_scores, alpha)
+        q_esc = compute_finite_sample_quantile(correct_scores, escalate_alpha)
+
+        self._alpha = float(alpha)
+        self._escalate_alpha = float(escalate_alpha)
+        self._threshold_execute = q_exec
+        self._threshold_escalate = max(q_exec, q_esc)
+        self._calibration_source = clean_source
+        self._calibration_n = len(correct_scores)
+        self._calibration_total_n = len(coerced)
+        self._calibration_failure_n = len(coerced) - len(correct_scores)
+        self._seed = int(seed) if seed is not None else None
+        self._calibrated_at = (
+            calibrated_at
+            if calibrated_at is not None
+            else datetime.now(timezone.utc).isoformat(timespec="seconds")
+        )
+        self._calibrated = True
+        return self
+
+    def predict(self, features: ConformalFeatures) -> ConformalDecision:
+        """Route a candidate execution into ``execute``, ``escalate_flex``, or ``abstain_fallback``."""
+        if not self._calibrated:
+            raise RuntimeError("SplitConformalGuard must be calibrated before calling predict()")
+        score = self.nonconformity_score(features)
+        if score <= self._threshold_execute:
+            return ConformalDecision(
+                action="execute",
+                nonconformity_score=score,
+                threshold_execute=self._threshold_execute,
+                threshold_escalate=self._threshold_escalate,
+                alpha=self._alpha,
+                reason="within_conformal_execute_threshold",
+            )
+        if score <= self._threshold_escalate:
+            return ConformalDecision(
+                action="escalate_flex",
+                nonconformity_score=score,
+                threshold_execute=self._threshold_execute,
+                threshold_escalate=self._threshold_escalate,
+                alpha=self._alpha,
+                reason="borderline_conformal_escalate_band",
+            )
+        return ConformalDecision(
+            action="abstain_fallback",
+            nonconformity_score=score,
+            threshold_execute=self._threshold_execute,
+            threshold_escalate=self._threshold_escalate,
+            alpha=self._alpha,
+            reason="exceeds_conformal_abstain_threshold",
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "version": 1,
+            "calibrated": self._calibrated,
+            "weights": dict(self._weights),
+            "alpha": self._alpha,
+            "escalate_alpha": self._escalate_alpha,
+            "threshold_execute": self._threshold_execute,
+            "threshold_escalate": self._threshold_escalate,
+            "calibration_source": self._calibration_source,
+            "calibration_n": self._calibration_n,
+            "calibration_total_n": self._calibration_total_n,
+            "calibration_failure_n": self._calibration_failure_n,
+            "calibrated_at": self._calibrated_at,
+            "seed": self._seed,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> SplitConformalGuard:
+        raw_weights = data.get("weights")
+        guard = cls(weights=raw_weights if isinstance(raw_weights, Mapping) else None)
+        if bool(data.get("calibrated", False)):
+            source = _validate_calibration_source(str(data.get("calibration_source", "")))
+            alpha = float(data["alpha"])
+            escalate_alpha = float(data["escalate_alpha"])
+            if not (0.0 < alpha < 1.0):
+                raise ValueError(f"Invalid alpha in serialized guard: {alpha!r}")
+            if not (0.0 < escalate_alpha <= alpha):
+                raise ValueError(f"Invalid escalate_alpha in serialized guard: {escalate_alpha!r}")
+            calib_n = int(data["calibration_n"])
+            if calib_n < 1:
+                raise ValueError(f"Invalid calibration_n in serialized guard: {calib_n!r}")
+            t_exec = float(data["threshold_execute"])
+            t_esc = float(data["threshold_escalate"])
+            if not (math.isfinite(t_exec) and math.isfinite(t_esc)) or t_exec > t_esc:
+                raise ValueError(
+                    f"Invalid thresholds in serialized guard: execute={t_exec}, escalate={t_esc}"
+                )
+            guard._calibrated = True
+            guard._alpha = alpha
+            guard._escalate_alpha = escalate_alpha
+            guard._threshold_execute = t_exec
+            guard._threshold_escalate = t_esc
+            guard._calibration_source = source
+            guard._calibration_n = calib_n
+            guard._calibration_total_n = int(data.get("calibration_total_n", calib_n))
+            guard._calibration_failure_n = int(data.get("calibration_failure_n", 0))
+            guard._calibrated_at = (
+                str(data["calibrated_at"]) if data.get("calibrated_at") is not None else None
+            )
+            guard._seed = int(data["seed"]) if data.get("seed") is not None else None
+        return guard
+
+    def save(self, path: str | Path) -> Path:
+        """Atomically persist the calibrated guard configuration to JSON."""
+        target = Path(path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        encoded = json.dumps(self.to_dict(), indent=2, sort_keys=True) + "\n"
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=f".{target.name}.", suffix=".tmp", dir=str(target.parent)
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(encoded)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_name, target)
+        except BaseException:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
+        return target
+
+    @classmethod
+    def load(cls, path: str | Path) -> SplitConformalGuard:
+        """Load a ``SplitConformalGuard`` from a JSON file with split-hygiene validation."""
+        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+        if not isinstance(raw, Mapping):
+            raise ValueError(f"Expected JSON object in {path}")
+        return cls.from_dict(raw)

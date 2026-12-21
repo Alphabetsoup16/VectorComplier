@@ -13,6 +13,7 @@ from typing import Any
 
 from .client import ManifoldError, ensure_model_asset
 from .mlx_runtime import LocalLatentRuntime, MlxQwenResidualBackend, configure_mlx_metal_env
+from .ratchet_cache import WasmRatchetCache
 from .router import (
     UpstreamForwarder,
     build_verdict_assumptions,
@@ -146,6 +147,7 @@ def create_latent_http_server(
     upstream_url: str | None = None,
     upstream_api_key: str | None = None,
     upstream_model: str | None = None,
+    ratchet_cache: WasmRatchetCache | None = None,
 ) -> ThreadingHTTPServer:
     """Create a thread-safe OpenAI & Anthropic-compatible HTTP server backed by `LocalLatentRuntime`."""
     norm_mode = route_mode.strip().lower()
@@ -174,6 +176,141 @@ def create_latent_http_server(
     def _bump_route(key: str) -> None:
         with counts_lock:
             route_counts[key] = route_counts.get(key, 0) + 1
+
+    def _compile_with_optional_ratchet(
+        prompt: str,
+        req: dict[str, Any],
+        *,
+        decompile_lang: str | None,
+    ) -> dict[str, Any]:
+        if ratchet_cache is None:
+            with lock:
+                return runtime.compile_from_prompt(
+                    prompt,
+                    param_types=req.get("param_types"),
+                    result_type=req.get("result_type"),
+                    typed_cases=req.get("typed_cases"),
+                    locals=req.get("locals"),
+                    memory_pages=req.get("memory_pages"),
+                    effort=str(req.get("effort", "fast")),
+                    budget_ms=int(req.get("budget_ms", 3000)),
+                    decompile=decompile_lang,
+                    emit_component=bool(req.get("emit_component", False)),
+                    verify_component=bool(req.get("verify_component", False)),
+                    slice_params=req.get("slice_params"),
+                )
+
+        lookup = ratchet_cache.lookup(
+            prompt,
+            param_types=req.get("param_types"),
+            result_type=req.get("result_type"),
+            locals=req.get("locals"),
+            has_memory=bool(req.get("memory_pages")),
+            memory_pages=req.get("memory_pages"),
+        )
+        has_typed_cases = bool(req.get("typed_cases"))
+        wants_component = bool(req.get("emit_component", False))
+        entry = lookup.entry
+        cached_decompile_ok = (decompile_lang is None) or (
+            entry is not None
+            and entry.metadata.get("decompile_lang") == decompile_lang
+            and entry.metadata.get("decompile") is not None
+        )
+        # Invariant: never bypass Wasmtime execution for incoming typed_cases.
+        if (
+            lookup.hit
+            and entry is not None
+            and not has_typed_cases
+            and not wants_component
+            and cached_decompile_ok
+        ):
+            return {
+                "ok": True,
+                "module": entry.ir_module,
+                "wasm_bytes": entry.metadata.get("wasm_bytes_len"),
+                "ir_sha256": entry.ir_sha256,
+                "link_strategy": entry.metadata.get("link_strategy") or "ratchet_cache_hit",
+                "solved_cases": None,
+                "cases_passed": None,
+                "cases_total": None,
+                "formal_equivalent": entry.metadata.get("formal_equivalent"),
+                "decompile": (
+                    entry.metadata.get("decompile") if decompile_lang is not None else None
+                ),
+                "telemetry": {
+                    "llm_ms": 0.0,
+                    "manifold_ms": 0.0,
+                    "turn2_used": False,
+                    "code_tokens_emitted": 0,
+                    "ratchet_hit": True,
+                },
+                "ratchet_cache": {
+                    "hit": True,
+                    "cache_key": lookup.cache_key,
+                    "parameterized": lookup.canonical.parameterized,
+                    "extracted_args": list(lookup.call_args),
+                    "requires_execution": True,
+                    "skipped_neural_decode": True,
+                    "invalidated": False,
+                },
+            }
+
+        with lock:
+            res = runtime.compile_from_prompt(
+                prompt,
+                param_types=req.get("param_types"),
+                result_type=req.get("result_type"),
+                typed_cases=req.get("typed_cases"),
+                locals=req.get("locals"),
+                memory_pages=req.get("memory_pages"),
+                effort=str(req.get("effort", "fast")),
+                budget_ms=int(req.get("budget_ms", 3000)),
+                decompile=decompile_lang,
+                emit_component=bool(req.get("emit_component", False)),
+                verify_component=bool(req.get("verify_component", False)),
+                slice_params=req.get("slice_params"),
+            )
+
+        if not lookup.hit and res.get("ok") and res.get("ir_sha256"):
+            is_verified = bool(res.get("solved_cases") or res.get("formal_equivalent"))
+            if (not ratchet_cache.require_verified) or is_verified:
+                telemetry = res.get("telemetry") or {}
+                try:
+                    ratchet_cache.put(
+                        prompt,
+                        ir_module=res.get("module")
+                        if isinstance(res.get("module"), dict)
+                        else None,
+                        ir_sha256=str(res["ir_sha256"]),
+                        param_types=req.get("param_types"),
+                        result_type=req.get("result_type"),
+                        locals=req.get("locals"),
+                        has_memory=bool(req.get("memory_pages")),
+                        memory_pages=req.get("memory_pages"),
+                        verified=is_verified,
+                        decode_ms=float(telemetry.get("llm_ms") or 0.0),
+                        metadata={
+                            "link_strategy": res.get("link_strategy"),
+                            "wasm_bytes_len": res.get("wasm_bytes"),
+                            "formal_equivalent": res.get("formal_equivalent"),
+                            "decompile_lang": decompile_lang,
+                            "decompile": res.get("decompile"),
+                        },
+                        allow_external_ir_sha256=True,
+                    )
+                except ValueError:
+                    pass
+
+        res["ratchet_cache"] = {
+            "hit": lookup.hit,
+            "cache_key": lookup.cache_key,
+            "parameterized": lookup.canonical.parameterized,
+            "extracted_args": list(lookup.call_args),
+            "requires_execution": True,
+            "skipped_neural_decode": False,
+            "invalidated": lookup.invalidated,
+        }
+        return res
 
     class _Handler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: object) -> None:
@@ -276,21 +413,7 @@ def create_latent_http_server(
             prompt = _extract_last_user_prompt(req.get("messages"))
             decompile_raw = req.get("decompile")
             decompile_lang = "rust" if decompile_raw is None else str(decompile_raw)
-            with lock:
-                res = runtime.compile_from_prompt(
-                    prompt,
-                    param_types=req.get("param_types"),
-                    result_type=req.get("result_type"),
-                    typed_cases=req.get("typed_cases"),
-                    locals=req.get("locals"),
-                    memory_pages=req.get("memory_pages"),
-                    effort=str(req.get("effort", "fast")),
-                    budget_ms=int(req.get("budget_ms", 3000)),
-                    decompile=decompile_lang,
-                    emit_component=bool(req.get("emit_component", False)),
-                    verify_component=bool(req.get("verify_component", False)),
-                    slice_params=req.get("slice_params"),
-                )
+            res = _compile_with_optional_ratchet(prompt, req, decompile_lang=decompile_lang)
             res["verdict_assumptions"] = build_verdict_assumptions(
                 res,
                 typed_cases=req.get("typed_cases"),
@@ -304,20 +427,20 @@ def create_latent_http_server(
                 with counts_lock:
                     counts_copy = dict(route_counts)
                 native_meta = getattr(runtime.backend, "native_head_metadata", None)
-                self._send_json(
-                    HTTPStatus.OK,
-                    {
-                        "ok": True,
-                        "version": "6.0.0",
-                        "runtime": "vectorcompiler-local-latent",
-                        "model": MODEL_ID,
-                        "route_mode": effective_mode,
-                        "upstream_configured": forwarder is not None,
-                        "route_counts": counts_copy,
-                        "native_head": native_meta,
-                        "capabilities": ["compile", "plan_module", "arena_v3", "component_wit"],
-                    },
-                )
+                health_payload: dict[str, Any] = {
+                    "ok": True,
+                    "version": "6.0.0",
+                    "runtime": "vectorcompiler-local-latent",
+                    "model": MODEL_ID,
+                    "route_mode": effective_mode,
+                    "upstream_configured": forwarder is not None,
+                    "route_counts": counts_copy,
+                    "native_head": native_meta,
+                    "capabilities": ["compile", "plan_module", "arena_v3", "component_wit"],
+                }
+                if ratchet_cache is not None:
+                    health_payload["ratchet_cache"] = ratchet_cache.stats()
+                self._send_json(HTTPStatus.OK, health_payload)
             elif path == "/v1/models":
                 self._send_json(
                     HTTPStatus.OK,
@@ -379,21 +502,9 @@ def create_latent_http_server(
                     )
                     return
                 try:
-                    with lock:
-                        res = runtime.compile_from_prompt(
-                            prompt,
-                            param_types=req.get("param_types"),
-                            result_type=req.get("result_type"),
-                            typed_cases=req.get("typed_cases"),
-                            locals=req.get("locals"),
-                            memory_pages=req.get("memory_pages"),
-                            effort=str(req.get("effort", "fast")),
-                            budget_ms=int(req.get("budget_ms", 3000)),
-                            decompile=req.get("decompile"),
-                            emit_component=bool(req.get("emit_component", False)),
-                            verify_component=bool(req.get("verify_component", False)),
-                            slice_params=req.get("slice_params"),
-                        )
+                    res = _compile_with_optional_ratchet(
+                        prompt, req, decompile_lang=req.get("decompile")
+                    )
                     res["verdict_assumptions"] = build_verdict_assumptions(
                         res,
                         typed_cases=req.get("typed_cases"),
