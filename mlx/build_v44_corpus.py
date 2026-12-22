@@ -1769,7 +1769,9 @@ def _build_slice_and_multiarg_specs(rng: random.Random) -> list[SpecItem]:
                         cases,
                         desc_s,
                         f"sum({f'b*{mult}+{bias}' if is_sum else mult + bias} for b in u8[ptr:ptr+len] if b {csym} thresh)",
-                        f"scan len unsigned bytes at ptr and accumulate when byte {csym} thresh",
+                        f"scan len unsigned bytes at ptr and sum (byte * {mult} + {bias}) when byte {csym} thresh"
+                        if is_sum
+                        else f"scan len unsigned bytes at ptr and add {mult + bias} when byte {csym} thresh",
                         "streaming byte-array ETL",
                     )
 
@@ -1856,7 +1858,9 @@ def _build_slice_and_multiarg_specs(rng: random.Random) -> list[SpecItem]:
                     cases,
                     f"{'Sum x*' + str(w_mul) if is_sum else 'Add ' + str(w_mul)} for i32 entries in (buf, count) where x {csym} cutoff.",
                     f"sum({'x*' + str(w_mul) if is_sum else w_mul} for x in i32[buf:buf+4*count] if x {csym} cutoff)",
-                    f"scan count i32 entries and accumulate when x {csym} cutoff",
+                    f"scan count i32 entries and sum x * {w_mul} when x {csym} cutoff"
+                    if is_sum
+                    else f"scan count i32 entries and add {w_mul} when x {csym} cutoff",
                     "telemetry slice filtering",
                 )
 
@@ -1945,7 +1949,7 @@ def _build_slice_and_multiarg_specs(rng: random.Random) -> list[SpecItem]:
                     cases,
                     f"Sum {fn_w}((x * rate) / {denom} + {flat_fee}, bound) across i32 slice (ptr, len).",
                     f"sum({fn_w}((x * rate) / {denom} + {flat_fee}, bound) for x in i32[ptr:ptr+4*len])",
-                    f"compute each scaled fee with flat {flat_fee}, apply {fn_w} with bound, and sum",
+                    f"compute (x * rate) / {denom} + {flat_fee}, apply {fn_w} with bound, and sum across slice",
                     "batch invoice billing",
                 )
 
@@ -2364,7 +2368,7 @@ def _build_slice_and_multiarg_specs(rng: random.Random) -> list[SpecItem]:
             cases_b64,
             f"Compute 64-bit |a - b| {'+ 1' if j % 2 else '- 1'}.",
             f"|a - b| {'+ 1' if j % 2 else '- 1'}",
-            "compute absolute difference of 64-bit values and adjust by 1",
+            f"compute absolute difference of 64-bit values and {'add 1' if j % 2 else 'subtract 1'}",
             "64-bit distance metrics",
             n_prompts=2,
         )
@@ -2482,7 +2486,7 @@ def _build_slice_and_multiarg_specs(rng: random.Random) -> list[SpecItem]:
             cases_br2,
             f"Find first index in i32 slice (ptr, len) where x {csym} target, or return -1.",
             f"next((i for i, x in enumerate(a) if x {csym} target), -1)",
-            f"scan array with early-exit br_if_2 when x {csym} target, returning index or -1",
+            f"scan array with early exit on first match when x {csym} target, returning index or -1",
             "early-exit record lookup",
             n_prompts=3,
         )
@@ -2766,7 +2770,7 @@ def _build_dag_v44_specs(rng: random.Random) -> list[SpecItem]:
                 result_type="i32",
                 summary=f"Combine helper 0 ({le0}) and helper 1 ({le1}) using call_local: h0(a,b) {csym} h1(a,b).",
                 formula=f"h0(a,b) {csym} h1(a,b) where h0={le0}, h1={le1}",
-                steps=f"call helper 0 on (a,b), call helper 1 on (a,b), then combine with {cn}",
+                steps=f"call helper 0 ({le0}) on (a,b), call helper 1 ({le1}) on (a,b), then combine with {cn}",
                 domain_ctx="diamond DAG composition",
                 count=2,
             )
@@ -2812,14 +2816,15 @@ def _build_dag_v44_specs(rng: random.Random) -> list[SpecItem]:
             {"args": [a, b], "expect": _i32(sum(h[4](a, b) for h in hs_sel))}
             for a, b in pair_cases_i32
         ]
+        h_defs = ", ".join(f"h{k}={h[5]}" for k, h in enumerate(hs_sel))
         prs = _paraphrase(
             rng,
             param_names=["a", "b"],
             param_types=["i32", "i32"],
             result_type="i32",
-            summary="Sum outputs of all 4 helpers (call_local_0 through call_local_3) on (a, b).",
-            formula="h0(a,b) + h1(a,b) + h2(a,b) + h3(a,b)",
-            steps="invoke helpers 0, 1, 2, and 3 on (a, b) and sum all four results",
+            summary=f"Sum outputs of all 4 helpers on (a, b): {h_defs}.",
+            formula=f"h0(a,b) + h1(a,b) + h2(a,b) + h3(a,b) where {h_defs}",
+            steps=f"invoke helpers 0..3 ({h_defs}) on (a, b) and sum all four results",
             domain_ctx="4-way helper fan-in",
             count=3,
         )
@@ -2874,7 +2879,7 @@ def _build_dag_v44_specs(rng: random.Random) -> list[SpecItem]:
             result_type="i64",
             summary=f"64-bit composition using helper 0 ({hexpr}): {fm}.",
             formula=f"h0(x)={hexpr}; return {fm}",
-            steps=f"call i64 helper 0 ({hexpr}) and combine via {op_s}",
+            steps=f"call i64 helper 0 ({hexpr}) and combine via {op_s} as {fm}",
             domain_ctx="typed 64-bit DAG composition",
             count=2,
         )
@@ -2929,7 +2934,7 @@ def _build_dag_v44_specs(rng: random.Random) -> list[SpecItem]:
             result_type="f32",
             summary=f"Float32 composition using helper 0 (x*x): {fm}.",
             formula=f"h0(x)=x*x; return {fm}",
-            steps=f"call f32 helper 0 (x*x) and apply {op_s}",
+            steps=f"call f32 helper 0 (x*x) and apply {op_s} as {fm}",
             domain_ctx="typed float DAG composition",
             count=2,
         )
@@ -3067,7 +3072,7 @@ def _build_dag_v44_specs(rng: random.Random) -> list[SpecItem]:
             param_types=["i32"],
             result_type="i32",
             summary=f"Loop i=0..n-1 folding helper 0 ({sexpr}) starting from acc={init_v}.",
-            formula=f"acc={init_v}; for i in 0..n: acc=h0(acc,i)",
+            formula=f"acc={init_v}; for i in 0..n: acc=h0(acc,i) where h0(acc,i)={sexpr}",
             steps=f"initialize acc={init_v} and call step kernel helper 0 ({sexpr}) n times",
             domain_ctx="loop-over-helper DAG",
             count=4,
@@ -3293,7 +3298,7 @@ def _build_dag_v44_specs(rng: random.Random) -> list[SpecItem]:
             result_type="i32",
             summary=f"Loop i=0..a-1 summing helper 0(i, b) = i*b + {k}.",
             formula=f"sum(h0(i, b) for i in 0..a), h0(i,b)=i*b+{k}",
-            steps="iterate i from 0 to a-1 and add helper 0(i, b) to accumulator",
+            steps=f"iterate i from 0 to a-1 and add helper 0(i, b) = i*b + {k} to accumulator",
             domain_ctx="2-stage loop reduction",
             count=3,
         )
@@ -3516,9 +3521,9 @@ def _build_long_gt48_specs(rng: random.Random) -> list[SpecItem]:
             param_names=["n"],
             param_types=["i32"],
             result_type="i32",
-            summary=f"Maintain running state cur over i=1..n-1 with mod-{k_mod} and parity branches, returning cumulative sum of cur.",
+            summary=f"Maintain running state cur over i=1..n-1 with cur += i*{a_w}+{bonus} if i%{k_mod}==0 else (i*{b_w} if even else i&3), returning cumulative sum of cur.",
             formula=f"cur+=i*{a_w}+{bonus} if i%{k_mod}==0 else (i*{b_w} if even else i&3); return sum(cur)",
-            steps=f"loop i from 1 to n-1 updating cur on mod-{k_mod} / even / odd cases and summing cur into total",
+            steps=f"loop i from 1 to n-1 adding i*{a_w}+{bonus} if i%{k_mod}==0, i*{b_w} if even, else i&3 to cur and summing cur into total",
             domain_ctx="stateful prefix recurrence",
             count=4,
         )
