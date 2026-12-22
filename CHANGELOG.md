@@ -4,6 +4,22 @@ All notable changes to VectorCompiler (`manifold` + `vectorc` + `vectorcompiler`
 
 ## [Unreleased]
 
+## [6.8.0] - 2026-12-22
+
+### Added & Fixed
+- **Single-Command Verified Neural Runner (`vectorcompiler.neural` + `AutoExecutableModel(..., backend="mlx"|"torch")`):**
+  - Added lazy-dependency `PinnedHeadArtifact` / `resolve_pinned_head(...)`, `MlxNativeWasmBackend`, and `TorchNativeWasmBackend` with exact `Macro-IR v4` (`160`) / `v5` (`172`) vocab parity and SHA-256 tamper verification.
+  - Verified live on Apple Silicon MLX (`Qwen3-14B-4bit` + promoted `qwen3_14b_exec_v5_ir172.safetensors` `v9.4`): prompt-only `"Given i32 a and b, return a * b + 17."` compiled to `[local_get 0, local_get 1, i32_mul, i32_const 17, i32_add, return]`, executed in Wasmtime (`137`), `code_tokens_emitted=0`, `child_llm_head_loaded=True`, `requested_head_matches_child=True`.
+- **Truthful Child-Process Provenance & Fail-Closed Guard (`manifold mcp`, `auto.py`, `publish-pypi.yml`):**
+  - Added `ManifoldEngine::runtime_provenance()` to `initialize.serverInfo.provenance` (reports backend, binary version, `llm_exec_head_loaded`, and basename/SHA-256 of loaded `typed_decoder_v2.safetensors` with zero host paths).
+  - Pinned exact HF commit revisions and SHA-256 digests on `MODEL_ALIASES` (`manifold-exec-14b-v5`: `f3c662e9e21c157257a9d88f5ee5a39336a7295e` / `d59a62e9b625...`; `manifold-exec-4b-v5`: `aadbdf10579a312a60a1bcbc8b201fce824a6ad4` / `717f19a4c391...`; plus `ir160` Qwen3 digests).
+  - Added `RuntimeProvenance` on `ExecutableOutput`, `require_neural_head=True` fail-closed check on `backend="rust"`, `test_release_card_hygiene.py`, and strengthened PyPI publish clean-install wheel smoke.
+- **Promoted `Qwen3-14B v9.4` (`Macro-IR v5`), Two-Seed `4B v9.4`, Capped Pilot & `confirmation_v2` Baseline:**
+  - Promoted `qwen3_14b_exec_v5_ir172.safetensors` (`v9.4`: `1,091/1,206` val, `204/296` greedy, `15/40 / 37.5%` `RealWorldBench_v2`, `+6/-1` vs `v9.2`, zero regressions).
+  - Replicated `4B v9.4` `RW_v2=10/40` across 2 seeds (`seed=101` hit `212/296` greedy, `algo_160=99/160`).
+  - Fixed `if_else` Wasm control-frame parity in `trace_repair.py`; capped frozen `4B v9.2` pilot recorded `12/12` live trace fidelity, `4/12` ranking changed, `0/12` solved, and `0/2` `P1.1` wins (`0` wrong accepts).
+  - Built & scored untouched zero-overlap `confirmation_v2` (`12` tasks, `96/96` live Wasmtime cases, `0/0` overlap): `0–2/12` across all 5 checkpoints (`14B v9.4` `0/12`, `0` wrong accepts).
+
 ## [6.7.0] - 2026-12-22
 
 ### Added & Verified

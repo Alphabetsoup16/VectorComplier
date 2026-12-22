@@ -1,0 +1,49 @@
+{
+  "manifest_version": 1,
+  "split_name": "confirmation_v3",
+  "policy_frozen": true,
+  "usage_rules": [
+    "Never use confirmation_v3 failures as repair hints, persistent witnesses, or curriculum data.",
+    "Score confirmation_v3 only once per frozen policy candidate."
+  ],
+  "groups": [
+    {
+      "group_id": "conf3_two_pass_slice_norm",
+      "algorithm_family": "two_pass_minmax_normalization",
+      "reserved_task_ids": [
+        "conf3_above_minmax_mid_i32",
+        "conf3_sum_above_min_i32",
+        "conf3_strictly_interior_minmax_i32"
+      ]
+    },
+    {
+      "group_id": "conf3_filtered_scale_etl",
+      "algorithm_family": "filtered_scaled_etl",
+      "reserved_task_ids": [
+        "conf3_excess_capped_sum_i32",
+        "conf3_even_weighted_cap_sum_i32",
+        "conf3_range_divisible_count_i32"
+      ]
+    },
+    {
+      "group_id": "conf3_bitflag_state_policy",
+      "algorithm_family": "bitflag_state_policy",
+      "reserved_task_ids": [
+        "conf3_perm_budget_gate_i32",
+        "conf3_sla_penalty_bands_i32",
+        "conf3_backoff_bounded_mask_i32"
+      ]
+    },
+    {
+      "group_id": "conf3_helper_and_pair_scan",
+      "algorithm_family": "valley_twosum_and_run_scan",
+      "reserved_task_ids": [
+        "conf3_local_valley_count_i32",
+        "conf3_two_sum_pair_count_i32",
+        "conf3_longest_nondec_run_i32"
+      ]
+    }
+  ],
+  "total_reserved_tasks": 12,
+  "manifest_sha256": "c7b8caded772436b319c803a07e6216f07000f168fcb150bc3f44d84c33bc2ef"
+}

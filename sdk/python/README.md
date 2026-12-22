@@ -19,28 +19,25 @@ pip install "vectorcompiler[mlx]"
 
 ## Quick Start
 
-### 1. Exact `v9.4` (`Macro-IR v5`) Neural Checkpoint Reproduction (Pinned)
+### 1. Single-Command Verified Neural Execution (`v9.4` / `Macro-IR v5`, Pinned)
 
-To reproduce the `Qwen3-14B v9.4` (`Macro-IR v5`, `172`-token) weights reported on the model card (`204/296` `eval_296`, `1,091/1,206` `val_1206`, `15/40` `RealWorldBench_v2`), download the **pinned** checkpoint revision and verify its SHA-256 before loading with the PyTorch/MLX runner:
+Run the promoted `Qwen3-14B v9.4` (`Macro-IR v5`, `172`-token: `204/296` `eval_296`, `1,091/1,206` `val_1206`, `15/40` `RealWorldBench_v2`) directly with SHA-256 verification and truthful `RuntimeProvenance`:
 
 ```python
-import hashlib
-from pathlib import Path
-from huggingface_hub import hf_hub_download
+from vectorcompiler import AutoExecutableModel
 
-ckpt = Path(
-    hf_hub_download(
-        repo_id="swolf616/vectorcompiler",
-        filename="qwen3_14b_exec_v5_ir172.safetensors",
-        revision="f3c662e9e21c157257a9d88f5ee5a39336a7295e",
-    )
-)
-sha = hashlib.sha256(ckpt.read_bytes()).hexdigest()
-assert sha == "d59a62e9b6255f8a026cd4878a479a545a2c348f225379ea97983c6bfb49bba7", sha
-print("Verified pinned v9.4 head:", ckpt.name, sha[:16])
+# Downloads pinned revision f3c662e9e21c157257a9d88f5ee5a39336a7295e and verifies SHA-256
+# d59a62e9b6255f8a026cd4878a479a545a2c348f225379ea97983c6bfb49bba7 before loading.
+with AutoExecutableModel.from_pretrained(
+    "manifold-exec-14b-v5",
+    backend="mlx",  # or backend="torch"
+    backbone_path="/path/to/qwen3-14b-4bit",  # omit for backend="torch" HF download
+    require_neural_head=True,
+) as model:
+    out = model.run("Given i32 a and b, return a * b + 17.", args=[12, 10])
+    print(out.answer)  # 137
+    print(out.provenance.to_dict())  # child_llm_head_loaded=True, requested_head_matches_child=True
 ```
-
-Run evaluation with `Qwen/Qwen3-14B` via the repository's PyTorch evaluator (`mlx/train_v40_sft_cloud.py --epochs 0 --backbone Qwen/Qwen3-14B --layer-split 20 --ir-vocab-version v5 --init-repo swolf616/vectorcompiler --init-ckpt qwen3_14b_exec_v5_ir172.safetensors ...`).
 
 ### 2. Zero-Dependency Rust/Wasmtime SDK (`AutoExecutableModel` + `manifold`)
 

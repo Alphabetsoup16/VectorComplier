@@ -46,9 +46,11 @@ SUITE_PATH = REPO_ROOT / "benchmarks" / "research_v1" / "confirmation_v2_suite.j
 MANIFEST_PATH = REPO_ROOT / "benchmarks" / "research_v1" / "confirmation_v2_manifest.json"
 
 
-def _load_and_verify_suite() -> dict[str, Any]:
-    suite = json.loads(SUITE_PATH.read_text(encoding="utf-8"))
-    manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+def _load_and_verify_suite(
+    suite_path: Path = SUITE_PATH, manifest_path: Path = MANIFEST_PATH
+) -> dict[str, Any]:
+    suite = json.loads(suite_path.read_text(encoding="utf-8"))
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     assert suite["manifest_sha256"] == manifest["manifest_sha256"]
     exp_ids = [tid for g in manifest["groups"] for tid in g["reserved_task_ids"]]
     got_ids = [t["id"] for t in suite["tasks"]]
@@ -56,10 +58,13 @@ def _load_and_verify_suite() -> dict[str, Any]:
     return suite
 
 
-def _run_self_test() -> None:
-    suite = _load_and_verify_suite()
+def _run_self_test(suite_path: Path = SUITE_PATH, manifest_path: Path = MANIFEST_PATH) -> None:
+    suite = _load_and_verify_suite(suite_path, manifest_path)
     assert len(suite["tasks"]) == 12
-    print(f"eval_confirmation_v2_cloud self-test PASSED (tasks={len(suite['tasks'])}).")
+    print(
+        f"eval_confirmation_v2_cloud self-test PASSED "
+        f"(suite={suite.get('suite')}, tasks={len(suite['tasks'])})."
+    )
 
 
 def _parse_specs(raw_specs: list[str]) -> list[dict[str, Any]]:
@@ -90,7 +95,7 @@ def _run_gpu(args: argparse.Namespace) -> dict[str, Any]:
     sft_mod._configure_ir_vocab("v5")
     t0 = time.perf_counter()
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    suite = _load_and_verify_suite()
+    suite = _load_and_verify_suite(args.suite, args.manifest)
     tasks: list[dict[str, Any]] = list(suite["tasks"])
     specs = _parse_specs(args.model)
 
@@ -267,6 +272,8 @@ def _run_gpu(args: argparse.Namespace) -> dict[str, Any]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--suite", type=Path, default=SUITE_PATH)
+    parser.add_argument("--manifest", type=Path, default=MANIFEST_PATH)
     parser.add_argument("--model", action="append", default=[])
     parser.add_argument("--hf-results-repo", default="swolf616/vectorcompiler-data-v13")
     parser.add_argument(
@@ -280,10 +287,10 @@ def main() -> int:
     args = parser.parse_args()
 
     if args.self_test:
-        _run_self_test()
+        _run_self_test(args.suite, args.manifest)
         return 0
     if args.self_test_first:
-        _run_self_test()
+        _run_self_test(args.suite, args.manifest)
     if not args.model:
         raise SystemExit("error: at least one --model spec required")
     _run_gpu(args)

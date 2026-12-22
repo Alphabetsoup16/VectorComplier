@@ -102,15 +102,15 @@ def run_demo(choice: str) -> tuple[str, str, str, str, str | None]:
 
 with gr.Blocks(title="VectorCompiler — Native Verified CPU for LLMs") as demo:
     gr.Markdown(
-        "# VectorCompiler `v6.7.0` — Native Verified CPU for Open-Weight LLMs\n"
+        "# VectorCompiler `v6.8.0` — Native Verified CPU for Open-Weight LLMs\n"
         "Replay verified Wasmtime executions from the unified `Qwen3` 50%-depth `H_20` stack:\n\n"
         "- **Macro-IR v5 (`172`-tok):** `Qwen3-14B v9.4` **`204/296`** (`1,091/1,206` val, **`15/40` `RealWorldBench_v2` / `37.5%`**) · `Qwen3-4B` **`208/296`** (`1,121/1,206` val, `AlgoBench 94→107/160` `bo8`, `p=0.000244`)\n"
         "- **Autonomous MLX `pilot_120`:** `96/100` answer / `94/100` strict (`94.51%` conformal cond. acc. with `11` live `z_obs` rescues)\n"
         "- **`ExecutableBench-296` (`ir160`):** `218/296` (`Qwen3-14B`) · `225/296` (`Qwen3-4B`, `477s / 550e` sealed, `205.22 ms` CUDA p50)\n"
         "- **DFlash-v2, Reuse & Runtime Speed:** `2.28×` lossless parallel block drafting (`77.4 ms`, `40/40` parity) · `0.358 ms` warm ratchet cache · **`70.2%`** P1b helper reuse (`0` wrong reuse) · `42.55×` native PyO3 masking · `0` traps across `3,000` unseen evaluations\n"
         "- **Zero Hallucinated Syntax:** `0` code tokens emitted · `0.0` logit diff on normal chat\n\n"
-        "[GitHub (`v6.7.0`)](https://github.com/Alphabetsoup16/VectorComplier/releases/tag/v6.7.0) · "
-        "[PyPI (`pip install vectorcompiler==6.7.0`)](https://pypi.org/project/vectorcompiler/) · "
+        "[GitHub (`v6.8.0`)](https://github.com/Alphabetsoup16/VectorComplier/releases/tag/v6.8.0) · "
+        "[PyPI (`pip install vectorcompiler==6.8.0`)](https://pypi.org/project/vectorcompiler/) · "
         "[Model Checkpoints](https://huggingface.co/swolf616/vectorcompiler) · "
         "[ExecutableBench-296](https://huggingface.co/datasets/swolf616/executable-bench-296)"
     )

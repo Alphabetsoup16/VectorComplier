@@ -134,6 +134,7 @@ from .mlx_runtime import (
 )
 from .motif_codec import CODEC_SCHEMA_VERSION, CodecMotif, StitchMotifCodec
 from .native_accel import AccelBackend, has_native_accel, has_native_batch_accel
+from .neural import PinnedHeadArtifact, resolve_pinned_head
 from .p2_decision_gate import (
     build_frozen_group_splits,
     build_reserved_confirmation_manifest,
@@ -276,6 +277,7 @@ __all__ = [
     "ModuleOutline",
     "NeuralInterfaceExtractor",
     "NeuralInterfacePrediction",
+    "PinnedHeadArtifact",
     "PlannedFuncSpec",
     "PyTorchLayerTapHook",
     "RatchetEntry",
@@ -360,6 +362,7 @@ __all__ = [
     "pack_ternary_2bit",
     "parse_stage_specs_json",
     "quantize_absmean_ternary",
+    "resolve_pinned_head",
     "resolve_server_assets",
     "run_general_trace_repair",
     "run_loop_structure_cpu_diagnostic",
@@ -376,4 +379,4 @@ __all__ = [
     "vllm_worker_patch_snippet",
 ]
 
-__version__ = "6.7.0"
+__version__ = "6.8.0"

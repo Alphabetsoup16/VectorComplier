@@ -635,6 +635,9 @@ def load_native_wasm_head_metadata(path: str | Path) -> dict[str, Any]:
         "max_prompt_len": int(meta.get("max_prompt_len", 64)),
         "add_special_tokens": str(meta.get("add_special_tokens", "false")).lower() == "true",
         "source_model": str(meta.get("source_model", "")),
+        "ir_vocab_version": str(
+            meta.get("ir_vocab_version", "v5" if int(meta["vocab_size"]) >= 172 else "v4")
+        ),
     }
 
 

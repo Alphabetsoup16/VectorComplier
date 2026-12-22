@@ -4,7 +4,7 @@
 class Manifold < Formula
   desc "Latent-first Wasm neural compiler, egg e-graph optimizer, and Z3 MCP/CLI"
   homepage "https://github.com/Alphabetsoup16/VectorComplier"
-  version "6.7.0"
+  version "6.8.0"
   license any_of: ["MIT", "Apache-2.0"]
 
   depends_on "z3" => :recommended

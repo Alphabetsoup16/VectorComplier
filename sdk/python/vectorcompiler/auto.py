@@ -269,13 +269,22 @@ class AutoExecutableModel:
         manifold_bin: Path | None = None,
         vectorc_bin: Path | None = None,
         cache_dir: Path | None = None,
+        backend: str = "rust",
+        backbone_path: Path | str | None = None,
+        head_artifact: Any = None,
+        neural_backend: Any = None,
     ) -> None:
         self.model_id = str(model_id)
         self.spec = dict(spec)
+        self._backend_kind = str(backend).lower()
+        self._backbone_path = backbone_path
+        self._head_artifact = head_artifact
+        self._neural_backend = neural_backend
         self._manifold_bin = manifold_bin
         self._vectorc_bin = vectorc_bin
         self._cache_dir = cache_dir
         self._client: ManifoldClient | None = None
+        self._oracle: Any = None
 
     @classmethod
     def from_pretrained(
@@ -285,15 +294,22 @@ class AutoExecutableModel:
         manifold_bin: str | Path | None = None,
         vectorc_bin: str | Path | None = None,
         cache_dir: str | Path | None = None,
+        backend: str = "rust",
+        backbone_path: str | Path | None = None,
+        head_path: str | Path | None = None,
+        revision: str | None = None,
+        verify_sha256: bool = True,
         require_neural_head: bool = False,
     ) -> AutoExecutableModel:
         """Resolve a model alias (`manifold-exec-4b`, `manifold-exec-4b-v5`, `manifold-exec-8b`,
         `manifold-exec-qwen3-8b`, `manifold-exec-14b`, `manifold-exec-14b-v5`,
-        `manifold-exec-gemma4-12b`) or local directory and prepare the local Rust `manifold`
-        verified Wasm engine.
+        `manifold-exec-gemma4-12b`) or local directory.
 
-        Pass `require_neural_head=True` to fail closed: the zero-dependency `manifold mcp`
-        backend does not load PyTorch/MLX `Qwen3` + `qwen3_*_exec_*.safetensors` heads.
+        - `backend="rust"` (default): zero-dependency Rust `manifold mcp` synthesizer/verifier.
+          Passing `require_neural_head=True` with `backend="rust"` fails closed.
+        - `backend="mlx"` / `backend="torch"`: downloads & SHA-256-verifies the pinned
+          safetensors head and runs true neural hidden-state → masked Macro-IR → Wasmtime
+          execution with `child_llm_head_loaded=True` in `ExecutableOutput.provenance`.
         """
         raw = str(model_id_or_path).strip()
         key = raw.lower()
@@ -308,17 +324,21 @@ class AutoExecutableModel:
             spec = {"backbone": raw, "hf_repo": raw}
             resolved_id = raw
 
-        if require_neural_head:
+        bkind = str(backend).strip().lower()
+        if bkind not in ("rust", "mlx", "torch"):
+            raise ValueError(f"Unsupported backend={backend!r}; expected 'rust', 'mlx', or 'torch'")
+
+        if bkind == "rust" and require_neural_head:
             hf_repo = spec.get("hf_repo") or raw
             head_file = spec.get("head_file") or "<unspecified>"
-            hf_rev = spec.get("hf_revision") or "main"
+            hf_rev = revision or spec.get("hf_revision") or "main"
             head_sha = spec.get("head_sha256") or "<unpinned>"
             raise RuntimeError(
                 f"Cannot load neural head for `{resolved_id}` inside the zero-dependency "
                 "`AutoExecutableModel` (`manifold mcp`) backend: it runs the local Rust "
                 "synthesizer/verifier and does NOT load PyTorch/MLX backbones or safetensors heads. "
-                f"For neural execution, download `{hf_repo}/{head_file}` at pinned "
-                f"`revision={hf_rev}` (sha256={head_sha}) and run via the PyTorch/MLX runner."
+                f"Pass `backend='mlx'` or `backend='torch'`, or download `{hf_repo}/{head_file}` "
+                f"at pinned `revision={hf_rev}` (sha256={head_sha})."
             )
 
         m_bin = _find_local_binary("manifold", manifold_bin)
@@ -328,12 +348,31 @@ class AutoExecutableModel:
             if cache_dir is not None
             else Path.home() / ".cache" / "vectorcompiler" / "models"
         )
+        head_artifact: Any = None
+        neural_backend: Any = None
+        if bkind in ("mlx", "torch"):
+            from .neural import build_neural_backend, resolve_pinned_head
+
+            head_artifact = resolve_pinned_head(
+                resolved_id,
+                spec,
+                head_path=head_path,
+                revision=revision,
+                verify_sha256=verify_sha256,
+            )
+            neural_backend = build_neural_backend(
+                bkind, head_artifact, backbone_path=backbone_path or spec.get("backbone")
+            )
         return cls(
             resolved_id,
             spec,
             manifold_bin=m_bin,
             vectorc_bin=v_bin,
             cache_dir=c_dir,
+            backend=bkind,
+            backbone_path=backbone_path,
+            head_artifact=head_artifact,
+            neural_backend=neural_backend,
         )
 
     def _get_client(self) -> ManifoldClient:
@@ -391,6 +430,12 @@ class AutoExecutableModel:
         self.close()
 
     def close(self) -> None:
+        if self._oracle is not None:
+            self._oracle.close()
+            self._oracle = None
+        if self._neural_backend is not None and hasattr(self._neural_backend, "close"):
+            self._neural_backend.close()
+            self._neural_backend = None
         if self._client is not None:
             self._client.close()
             self._client = None
@@ -442,6 +487,47 @@ class AutoExecutableModel:
         """
         t0 = time.perf_counter()
         mc = self._get_client()
+
+        if ir is None and self._neural_backend is not None and self._head_artifact is not None:
+            from .mask import MaskOracle
+            from .neural import run_neural_inference
+
+            if self._oracle is None:
+                self._oracle = MaskOracle(mode="typed_wasm", binary=self._manifold_bin)
+                self._oracle.__enter__()
+            v_bin = self._vectorc_bin or _find_local_binary("vectorc")
+            if v_bin is None:
+                raise FileNotFoundError(
+                    "Could not locate `vectorc` binary. Build with `cargo build --release --bin vectorc`."
+                )
+            out_neural: ExecutableOutput = run_neural_inference(
+                prompt=prompt,
+                backend=self._neural_backend,
+                artifact=self._head_artifact,
+                mc=mc,
+                oracle=self._oracle,
+                vectorc_bin=v_bin,
+                args=args,
+                param_types=param_types,
+                result_type=result_type,
+                reference_ir=reference_ir,
+                safety_contract=safety_contract,
+                verify=verify,
+                requested_model_id=self.model_id,
+                requested_head_file=(
+                    str(self.spec["head_file"]) if self.spec.get("head_file") else None
+                ),
+                requested_hf_revision=(
+                    str(self.spec["hf_revision"]) if self.spec.get("hf_revision") else None
+                ),
+                requested_head_sha256=(
+                    str(self.spec["head_sha256"]) if self.spec.get("head_sha256") else None
+                ),
+                provenance_cls=RuntimeProvenance,
+                verdict_cls=VerificationVerdict,
+                output_cls=ExecutableOutput,
+            )
+            return out_neural
 
         test_agreement: bool | None = None
         if ir is not None:
