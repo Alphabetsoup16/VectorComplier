@@ -297,6 +297,8 @@ impl ManifoldEngine {
             max_tokens: typed_dec.config().max_seq_len,
             max_control_depth: 2,
             allow_arena: false,
+            i32_lits: vec![],
+            i64_lits: vec![],
         };
 
         let mut total_evals = 0usize;

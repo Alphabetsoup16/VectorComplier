@@ -229,6 +229,8 @@ fn build_rich_program(rng: &mut SplitMix64) -> Option<(usize, &'static str, Modu
                 max_tokens: 18,
                 max_control_depth: 2,
                 allow_arena: false,
+                i32_lits: vec![],
+                i64_lits: vec![],
             };
             let _ = &mut cfg;
             // Construct a fast valid memory + if_else kernel with varied immediate constants
@@ -293,6 +295,8 @@ fn build_rich_program(rng: &mut SplitMix64) -> Option<(usize, &'static str, Modu
                 max_tokens: 14,
                 max_control_depth: 1,
                 allow_arena: false,
+                i32_lits: vec![],
+                i64_lits: vec![],
             };
             let mut st = TypedStackMaskState::new(cfg).ok()?;
             let mut steps = 0usize;
@@ -1403,6 +1407,8 @@ fn build_vocab_aligned_typed_memory(rng: &mut SplitMix64) -> Option<(Vec<String>
             max_tokens: 34,
             max_control_depth: 1,
             allow_arena: false,
+            i32_lits: vec![],
+            i64_lits: vec![],
         };
         let mut runner = TypedStackMaskState::new(cfg).ok()?;
         let o0 = OFFSETS[rng.next_usize(OFFSETS.len())];
@@ -1557,6 +1563,8 @@ fn build_vocab_aligned_typed_memory(rng: &mut SplitMix64) -> Option<(Vec<String>
         max_tokens: 28,
         max_control_depth: 1,
         allow_arena: false,
+        i32_lits: vec![],
+        i64_lits: vec![],
     };
     let mut runner = TypedStackMaskState::new(cfg).ok()?;
     let idx_of = |v: &[TypedToken], name: &str| v.iter().position(|t| t.name() == name);
@@ -1619,6 +1627,8 @@ fn build_vocab_aligned_f32_memory(rng: &mut SplitMix64) -> Option<(Vec<String>, 
             max_tokens: 30,
             max_control_depth: 1,
             allow_arena: false,
+            i32_lits: vec![],
+            i64_lits: vec![],
         };
         let mut runner = TypedStackMaskState::new(cfg).ok()?;
         let idx_of = |v: &[TypedToken], name: &str| v.iter().position(|t| t.name() == name);
@@ -1688,6 +1698,8 @@ fn build_vocab_aligned_f32_memory(rng: &mut SplitMix64) -> Option<(Vec<String>, 
         max_tokens: 28,
         max_control_depth: 1,
         allow_arena: false,
+        i32_lits: vec![],
+        i64_lits: vec![],
     };
     let mut runner = TypedStackMaskState::new(cfg).ok()?;
     let idx_of = |v: &[TypedToken], name: &str| v.iter().position(|t| t.name() == name);
@@ -1751,6 +1763,8 @@ fn build_f32_local_piecewise(
         max_tokens: 32,
         max_control_depth: 1,
         allow_arena: false,
+        i32_lits: vec![],
+        i64_lits: vec![],
     };
     let mut runner = TypedStackMaskState::new(cfg).ok()?;
     let idx_of = |v: &[TypedToken], name: &str| v.iter().position(|t| t.name() == name);
@@ -1849,6 +1863,8 @@ fn build_vocab_aligned_typed_loop(rng: &mut SplitMix64) -> Option<(Vec<String>, 
         max_tokens: 34,
         max_control_depth: 2,
         allow_arena: false,
+        i32_lits: vec![],
+        i64_lits: vec![],
     };
     if unary_only && cnt_slot >= 3 {
         cfg.locals.clear();
@@ -1980,6 +1996,8 @@ fn build_branchless_typed_pattern(
         max_tokens: 36,
         max_control_depth: 2,
         allow_arena: false,
+        i32_lits: vec![],
+        i64_lits: vec![],
     };
     let mut runner = TypedStackMaskState::new(cfg).ok()?;
     let idx_of = |v: &[TypedToken], name: &str| v.iter().position(|t| t.name() == name);
@@ -2158,6 +2176,8 @@ fn build_typed_candidate(
                     max_tokens: max_stop,
                     max_control_depth: 1,
                     allow_arena: false,
+                    i32_lits: vec![],
+                    i64_lits: vec![],
                 },
                 rng,
                 min_stop,
@@ -2191,6 +2211,8 @@ fn build_typed_candidate(
                     max_tokens: max_stop,
                     max_control_depth: 1,
                     allow_arena: false,
+                    i32_lits: vec![],
+                    i64_lits: vec![],
                 },
                 rng,
                 min_stop,
@@ -2232,6 +2254,8 @@ fn build_typed_candidate(
                     max_tokens: max_stop,
                     max_control_depth: 1,
                     allow_arena: false,
+                    i32_lits: vec![],
+                    i64_lits: vec![],
                 },
                 rng,
                 min_stop,
@@ -2256,6 +2280,8 @@ fn build_typed_candidate(
                         max_tokens: 20,
                         max_control_depth: 1,
                         allow_arena: false,
+                        i32_lits: vec![],
+                        i64_lits: vec![],
                     },
                     rng,
                     min_stop,

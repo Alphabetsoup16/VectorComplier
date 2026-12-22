@@ -9,6 +9,9 @@ use crate::ast::{Func, FuncSig, ImportDecl, Instr, Module, ValType, PROGRAM_IR_V
 use crate::tokens::TokenError;
 use crate::validate::validate_module;
 
+pub const MAX_I32_LITS: usize = 8;
+pub const MAX_I64_LITS: usize = 4;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TypedValConfig {
     pub params: Vec<ValType>,
@@ -20,6 +23,8 @@ pub struct TypedValConfig {
     pub max_tokens: usize,
     pub max_control_depth: usize,
     pub allow_arena: bool,
+    pub i32_lits: Vec<i32>,
+    pub i64_lits: Vec<i64>,
 }
 
 impl TypedValConfig {
@@ -49,6 +54,8 @@ impl Default for TypedValConfig {
             max_tokens: 48,
             max_control_depth: 3,
             allow_arena: false,
+            i32_lits: Vec::new(),
+            i64_lits: Vec::new(),
         }
     }
 }
@@ -170,6 +177,8 @@ pub enum TypedToken {
     StoreU8Idx,
     StoreI32Idx,
     StoreI64Idx,
+    I32Lit(u8),
+    I64Lit(u8),
 }
 
 impl TypedToken {
@@ -286,6 +295,8 @@ impl TypedToken {
             Self::StoreU8Idx => "store_u8_idx".into(),
             Self::StoreI32Idx => "store_i32_idx".into(),
             Self::StoreI64Idx => "store_i64_idx".into(),
+            Self::I32Lit(k) => format!("i32_lit_{k}"),
+            Self::I64Lit(k) => format!("i64_lit_{k}"),
         }
     }
 }
@@ -482,6 +493,12 @@ impl TypedStackMaskState {
             vocab.push(TypedToken::StoreU8Idx);
             vocab.push(TypedToken::StoreI32Idx);
             vocab.push(TypedToken::StoreI64Idx);
+        }
+        for k in 0..cfg.i32_lits.len().min(MAX_I32_LITS) {
+            vocab.push(TypedToken::I32Lit(k as u8));
+        }
+        for k in 0..cfg.i64_lits.len().min(MAX_I64_LITS) {
+            vocab.push(TypedToken::I64Lit(k as u8));
         }
 
         let mut cfg = cfg;
@@ -716,6 +733,20 @@ impl TypedStackMaskState {
             TypedToken::I32Const(_) => st.push(ValType::I32),
             TypedToken::I64Const(_) => st.push(ValType::I64),
             TypedToken::F32Const(_) => st.push(ValType::F32),
+            TypedToken::I32Lit(k) => {
+                let idx = *k as usize;
+                if idx >= MAX_I32_LITS || idx >= self.cfg.i32_lits.len() {
+                    return None;
+                }
+                st.push(ValType::I32);
+            }
+            TypedToken::I64Lit(k) => {
+                let idx = *k as usize;
+                if idx >= MAX_I64_LITS || idx >= self.cfg.i64_lits.len() {
+                    return None;
+                }
+                st.push(ValType::I64);
+            }
             TypedToken::I32Add
             | TypedToken::I32Sub
             | TypedToken::I32Mul
@@ -1258,6 +1289,36 @@ impl TypedStackMaskState {
                 ]);
                 self.stack = next_st;
             }
+            TypedToken::I32Lit(k) => {
+                let idx = k as usize;
+                let value = *self
+                    .cfg
+                    .i32_lits
+                    .get(idx)
+                    .filter(|_| idx < MAX_I32_LITS)
+                    .ok_or(TokenError::MaskedToken("i32_lit"))?;
+                let target = self
+                    .frames
+                    .last_mut()
+                    .map_or(&mut self.root_body, |f| &mut f.body);
+                target.push(Instr::I32Const { value });
+                self.stack = next_st;
+            }
+            TypedToken::I64Lit(k) => {
+                let idx = k as usize;
+                let value = *self
+                    .cfg
+                    .i64_lits
+                    .get(idx)
+                    .filter(|_| idx < MAX_I64_LITS)
+                    .ok_or(TokenError::MaskedToken("i64_lit"))?;
+                let target = self
+                    .frames
+                    .last_mut()
+                    .map_or(&mut self.root_body, |f| &mut f.body);
+                target.push(Instr::I64Const { value });
+                self.stack = next_st;
+            }
             TypedToken::Else => {
                 if let Some(top) = next_fr.last_mut() {
                     top.then_body = std::mem::take(&mut top.body);
@@ -1598,7 +1659,9 @@ fn typed_token_to_instr(tok: &TypedToken) -> Result<Instr, TokenError> {
         | TypedToken::ArenaRemaining
         | TypedToken::StoreU8Idx
         | TypedToken::StoreI32Idx
-        | TypedToken::StoreI64Idx => {
+        | TypedToken::StoreI64Idx
+        | TypedToken::I32Lit(_)
+        | TypedToken::I64Lit(_) => {
             return Err(TokenError::UnsupportedInstr("control-frame-marker"))
         }
     })
@@ -1803,6 +1866,8 @@ mod tests {
                 max_tokens: 28,
                 max_control_depth: 3,
                 allow_arena: false,
+                i32_lits: vec![],
+                i64_lits: vec![],
             },
             TypedValConfig {
                 params: vec![ValType::F32, ValType::F32],
@@ -1817,6 +1882,8 @@ mod tests {
                 max_tokens: 24,
                 max_control_depth: 2,
                 allow_arena: false,
+                i32_lits: vec![],
+                i64_lits: vec![],
             },
         ];
 
@@ -1863,6 +1930,8 @@ mod tests {
             max_tokens: 12,
             max_control_depth: 1,
             allow_arena: false,
+            i32_lits: vec![],
+            i64_lits: vec![],
         };
         let mut st = TypedStackMaskState::new(cfg.clone()).unwrap();
         let names: Vec<String> = st.vocab().iter().map(TypedToken::name).collect();
@@ -1911,6 +1980,8 @@ mod tests {
             max_tokens: 16,
             max_control_depth: 1,
             allow_arena: false,
+            i32_lits: vec![],
+            i64_lits: vec![],
         };
         let st = TypedStackMaskState::new(cfg.clone()).unwrap();
         let names: Vec<String> = st.vocab().iter().map(TypedToken::name).collect();
@@ -1957,6 +2028,8 @@ mod tests {
             max_tokens: 128,
             max_control_depth: 4,
             allow_arena: false,
+            i32_lits: vec![],
+            i64_lits: vec![],
         };
         let mut st = TypedStackMaskState::new(cfg.clone()).unwrap();
         let names: Vec<String> = st.vocab().iter().map(TypedToken::name).collect();
@@ -2060,6 +2133,8 @@ mod tests {
             max_tokens: 64,
             max_control_depth: 4,
             allow_arena: false,
+            i32_lits: vec![],
+            i64_lits: vec![],
         };
         let mut st = TypedStackMaskState::new(cfg.clone()).unwrap();
         let names: Vec<String> = st.vocab().iter().map(TypedToken::name).collect();
@@ -2127,6 +2202,8 @@ mod tests {
             max_tokens: 48,
             max_control_depth: 3,
             allow_arena: false,
+            i32_lits: Vec::new(),
+            i64_lits: Vec::new(),
         };
         let mut st = TypedStackMaskState::new(cfg.clone()).unwrap();
         let names: Vec<String> = st.vocab().iter().map(TypedToken::name).collect();
@@ -2263,6 +2340,8 @@ mod tests {
             max_tokens: 128,
             max_control_depth: 4,
             allow_arena: false,
+            i32_lits: vec![],
+            i64_lits: vec![],
         };
         let mut st = TypedStackMaskState::new(cfg.clone()).unwrap();
         let names: Vec<String> = st.vocab().iter().map(TypedToken::name).collect();
@@ -2356,5 +2435,176 @@ mod tests {
         let rt_names = ir_body_to_typed_token_names(&m.func.body).expect("roundtrip names");
         let want: Vec<String> = seq_names.iter().map(|s| (*s).to_string()).collect();
         assert_eq!(rt_names, want);
+    }
+
+    #[test]
+    fn macro_ir_v5_prompt_literals_empty_vocab_identical_and_slots_gated() {
+        let empty_cfg = TypedValConfig {
+            params: vec![ValType::I32, ValType::I32],
+            result: ValType::I32,
+            locals: vec![ValType::I32; 6],
+            memory_pages: Some(1),
+            imports: vec![],
+            helpers: vec![],
+            max_tokens: 64,
+            max_control_depth: 4,
+            allow_arena: true,
+            i32_lits: vec![],
+            i64_lits: vec![],
+        };
+        let empty_st = TypedStackMaskState::new(empty_cfg).unwrap();
+        let empty_names: Vec<String> = empty_st.vocab().iter().map(TypedToken::name).collect();
+        for name in &empty_names {
+            assert!(
+                !name.starts_with("i32_lit_") && !name.starts_with("i64_lit_"),
+                "empty lit config must not register `{name}`"
+            );
+        }
+
+        // Partial table: only i32_lit_0..2 and i64_lit_0..1 registered.
+        let partial_cfg = TypedValConfig {
+            params: vec![ValType::I32],
+            result: ValType::I32,
+            locals: vec![],
+            memory_pages: None,
+            imports: vec![],
+            helpers: vec![],
+            max_tokens: 32,
+            max_control_depth: 2,
+            allow_arena: false,
+            i32_lits: vec![0x811C_9DC5u32 as i32, 65521, -1_640_531_535],
+            i64_lits: vec![0x1234_5678_9ABC_DEF0i64, -42],
+        };
+        let partial_st = TypedStackMaskState::new(partial_cfg).unwrap();
+        let partial_names: Vec<String> = partial_st.vocab().iter().map(TypedToken::name).collect();
+        for k in 0..3 {
+            assert!(partial_names.contains(&format!("i32_lit_{k}")));
+        }
+        for k in 3..8 {
+            assert!(!partial_names.contains(&format!("i32_lit_{k}")));
+        }
+        for k in 0..2 {
+            assert!(partial_names.contains(&format!("i64_lit_{k}")));
+        }
+        for k in 2..4 {
+            assert!(!partial_names.contains(&format!("i64_lit_{k}")));
+        }
+
+        // Oversized tables capped at 8 i32 and 4 i64 slots.
+        let capped_cfg = TypedValConfig {
+            i32_lits: (1000..1012).collect(),
+            i64_lits: (2000..2008).collect(),
+            ..Default::default()
+        };
+        let capped_st = TypedStackMaskState::new(capped_cfg).unwrap();
+        let capped_names: Vec<String> = capped_st.vocab().iter().map(TypedToken::name).collect();
+        assert!(capped_names.contains(&"i32_lit_7".to_string()));
+        assert!(!capped_names.contains(&"i32_lit_8".to_string()));
+        assert!(capped_names.contains(&"i64_lit_3".to_string()));
+        assert!(!capped_names.contains(&"i64_lit_4".to_string()));
+    }
+
+    #[test]
+    fn macro_ir_v5_i32_and_i64_lits_lower_validate_and_mask() {
+        let i32_vals = vec![
+            0x811C_9DC5u32 as i32,
+            0x0100_0193,
+            65521,
+            10000,
+            5000,
+            5381,
+            0x85EB_CA6Bu32 as i32,
+            0xC2B2_AE35u32 as i32,
+        ];
+        let i64_vals = vec![
+            1_000_000_000_000i64,
+            0x517C_C1B7_2722_0A95i64,
+            -999_999_999i64,
+            i64::MAX,
+        ];
+        let cfg = TypedValConfig {
+            params: vec![ValType::I32],
+            result: ValType::I32,
+            locals: vec![],
+            memory_pages: None,
+            imports: vec![],
+            helpers: vec![],
+            max_tokens: 64,
+            max_control_depth: 2,
+            allow_arena: false,
+            i32_lits: i32_vals.clone(),
+            i64_lits: i64_vals.clone(),
+        };
+        let mut st = TypedStackMaskState::new(cfg.clone()).unwrap();
+        let names: Vec<String> = st.vocab().iter().map(TypedToken::name).collect();
+        let idx = |n: &str| names.iter().position(|x| x == n).unwrap();
+
+        // When only 1 token remains (max_tokens boundary), lit tokens must be masked out.
+        let mut near_end = TypedStackMaskState::new(TypedValConfig {
+            max_tokens: 4,
+            i32_lits: vec![65521],
+            i64_lits: vec![123_456_789],
+            ..Default::default()
+        })
+        .unwrap();
+        let ne_names: Vec<String> = near_end.vocab().iter().map(TypedToken::name).collect();
+        let ne_idx = |n: &str| ne_names.iter().position(|x| x == n).unwrap();
+        assert!(near_end.valid_mask()[ne_idx("i32_lit_0")]);
+        assert!(near_end.valid_mask()[ne_idx("i64_lit_0")]);
+        near_end.step(ne_idx("i32_lit_0")).unwrap();
+        near_end.step(ne_idx("i32_lit_0")).unwrap();
+        // Now 2 steps remain and stack has 2 i32s: must i32_add/drop + return, so pushing a lit is masked.
+        assert!(!near_end.valid_mask()[ne_idx("i32_lit_0")]);
+        assert!(!near_end.valid_mask()[ne_idx("i64_lit_0")]);
+
+        let seq_names = [
+            "i32_lit_0",
+            "i32_lit_1",
+            "i32_xor",
+            "i32_lit_2",
+            "i32_add",
+            "i32_lit_3",
+            "i32_add",
+            "i32_lit_4",
+            "i32_add",
+            "i32_lit_5",
+            "i32_add",
+            "i32_lit_6",
+            "i32_add",
+            "i32_lit_7",
+            "i32_add",
+            "i64_lit_0",
+            "i64_lit_1",
+            "i64_xor",
+            "i64_lit_2",
+            "i64_add",
+            "i64_lit_3",
+            "i64_add",
+            "i32_wrap_i64",
+            "i32_add",
+            "return",
+        ];
+        let mut seq = Vec::new();
+        for tok in seq_names {
+            let tid = idx(tok);
+            assert!(st.valid_mask()[tid], "token `{tok}` masked unexpectedly");
+            st.step(tid).unwrap();
+            seq.push(tid);
+        }
+        let m = st.into_module("run").expect("v5 lit module");
+        validate_module(&m).expect("v5 lit module validates");
+        for v in &i32_vals {
+            assert!(
+                m.func.body.contains(&Instr::I32Const { value: *v }),
+                "missing lowered i32 const {v}"
+            );
+        }
+        for v in &i64_vals {
+            assert!(
+                m.func.body.contains(&Instr::I64Const { value: *v }),
+                "missing lowered i64 const {v}"
+            );
+        }
+        assert_eq!(decode_typed_tokens(cfg, &seq, "run").unwrap(), m);
     }
 }

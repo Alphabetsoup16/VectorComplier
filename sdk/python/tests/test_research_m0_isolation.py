@@ -168,8 +168,12 @@ class ResearchM0IsolationTest(unittest.TestCase):
         m = re.search(r"pub const TYPED_VOCAB_NAMES:.*?\[(.*?)\];", rs_txt, re.S)
         self.assertIsNotNone(m)
         assert m is not None
-        rust_160 = re.findall(r'"([^"]+)"', m.group(1))
-        self.assertEqual(len(rust_160), 160)
+        rust_172 = re.findall(r'"([^"]+)"', m.group(1))
+        self.assertEqual(len(rust_172), 172)
+        self.assertEqual(
+            rust_172[160:],
+            [f"i32_lit_{i}" for i in range(8)] + [f"i64_lit_{i}" for i in range(4)],
+        )
 
         checked = 0
         for py_path in sorted((ROOT / "mlx").glob("*.py")):
@@ -183,13 +187,13 @@ class ResearchM0IsolationTest(unittest.TestCase):
                     vals = list(ast.literal_eval(node.value))
                     self.assertIn(
                         len(vals),
-                        (120, 127, 160),
+                        (120, 127, 160, 172),
                         f"Unexpected TYPED_VOCAB_NAMES len={len(vals)} in {py_path.name}",
                     )
                     self.assertEqual(
                         vals,
-                        rust_160[: len(vals)],
-                        f"TYPED_VOCAB_NAMES mismatch vs Rust canonical 160 in {py_path.name}",
+                        rust_172[: len(vals)],
+                        f"TYPED_VOCAB_NAMES mismatch vs Rust canonical 172 in {py_path.name}",
                     )
                     checked += 1
         self.assertGreaterEqual(checked, 8)

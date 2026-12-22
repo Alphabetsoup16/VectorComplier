@@ -49,6 +49,8 @@ fn sample_typed_cfg(sig_id: usize, max_tokens: usize) -> TypedValConfig {
         max_tokens,
         max_control_depth: 2,
         allow_arena: false,
+        i32_lits: vec![],
+        i64_lits: vec![],
     }
 }
 

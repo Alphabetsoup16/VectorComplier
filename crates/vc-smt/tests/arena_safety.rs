@@ -20,6 +20,8 @@ fn build_arena_mod(
         max_tokens: 96,
         max_control_depth: 6,
         allow_arena: true,
+        i32_lits: vec![],
+        i64_lits: vec![],
     };
     let mut st = TypedStackMaskState::new(cfg).expect("arena mask state");
     let vocab: Vec<String> = st.vocab().iter().map(TypedToken::name).collect();

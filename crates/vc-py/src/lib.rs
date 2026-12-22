@@ -43,6 +43,56 @@ fn parse_val_type(raw: &str) -> PyResult<ValType> {
     parse_val_type_str(raw).map_err(PyValueError::new_err)
 }
 
+fn parse_i32_lit_value(v: &Value) -> Result<i32, String> {
+    if let Some(u) = v.as_u64() {
+        if let Ok(u32_val) = u32::try_from(u) {
+            return Ok(u32_val as i32);
+        }
+        return Err(format!("i32_lits entry `{u}` out of i32/u32 range"));
+    }
+    if let Some(i) = v.as_i64() {
+        if let Ok(i32_val) = i32::try_from(i) {
+            return Ok(i32_val);
+        }
+        return Err(format!("i32_lits entry `{i}` out of i32/u32 range"));
+    }
+    Err("i32_lits entries must be integers".to_string())
+}
+
+fn parse_i32_lits_value(val: Option<&Value>) -> Result<Vec<i32>, String> {
+    match val {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Array(arr)) => arr
+            .iter()
+            .take(vc_ir::MAX_I32_LITS)
+            .map(parse_i32_lit_value)
+            .collect(),
+        Some(_) => Err("`i32_lits` must be an array of integers".to_string()),
+    }
+}
+
+fn parse_i64_lit_value(v: &Value) -> Result<i64, String> {
+    if let Some(i) = v.as_i64() {
+        return Ok(i);
+    }
+    if let Some(u) = v.as_u64() {
+        return Ok(u as i64);
+    }
+    Err("i64_lits entries must be integers".to_string())
+}
+
+fn parse_i64_lits_value(val: Option<&Value>) -> Result<Vec<i64>, String> {
+    match val {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Array(arr)) => arr
+            .iter()
+            .take(vc_ir::MAX_I64_LITS)
+            .map(parse_i64_lit_value)
+            .collect(),
+        Some(_) => Err("`i64_lits` must be an array of integers".to_string()),
+    }
+}
+
 fn parse_val_type_str(raw: &str) -> Result<ValType, String> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "i32" => Ok(ValType::I32),
@@ -216,6 +266,8 @@ fn eval_single_mask_request_inner(req: &Value) -> Result<Value, String> {
     let imports_raw = obj.get("imports").filter(|v| v.is_array());
     let helpers_sig = parse_helpers_value(helpers_raw)?;
     let imports_decl = parse_imports_value(imports_raw)?;
+    let i32_lits = parse_i32_lits_value(obj.get("i32_lits"))?;
+    let i64_lits = parse_i64_lits_value(obj.get("i64_lits"))?;
 
     let cfg = TypedValConfig {
         params,
@@ -227,6 +279,8 @@ fn eval_single_mask_request_inner(req: &Value) -> Result<Value, String> {
         max_tokens,
         max_control_depth,
         allow_arena,
+        i32_lits,
+        i64_lits,
     };
 
     let mut state = TypedStackMaskState::new(cfg)
@@ -640,7 +694,9 @@ where
     memory_pages = None,
     max_tokens = 48,
     max_control_depth = 3,
-    allow_arena = false
+    allow_arena = false,
+    i32_lits = None,
+    i64_lits = None
 ))]
 fn mask_step<'py>(
     py: Python<'py>,
@@ -652,6 +708,8 @@ fn mask_step<'py>(
     max_tokens: usize,
     max_control_depth: usize,
     allow_arena: bool,
+    i32_lits: Option<Vec<i64>>,
+    i64_lits: Option<Vec<i64>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let params = param_types
         .iter()
@@ -663,6 +721,27 @@ fn mask_step<'py>(
         .iter()
         .map(|s| parse_val_type(s))
         .collect::<PyResult<Vec<_>>>()?;
+    let parsed_i32_lits: Vec<i32> = i32_lits
+        .unwrap_or_default()
+        .into_iter()
+        .take(vc_ir::MAX_I32_LITS)
+        .map(|v| {
+            if let Ok(i32_val) = i32::try_from(v) {
+                Ok(i32_val)
+            } else if let Ok(u32_val) = u32::try_from(v) {
+                Ok(u32_val as i32)
+            } else {
+                Err(PyValueError::new_err(format!(
+                    "i32_lits entry `{v}` out of i32/u32 range"
+                )))
+            }
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+    let parsed_i64_lits: Vec<i64> = i64_lits
+        .unwrap_or_default()
+        .into_iter()
+        .take(vc_ir::MAX_I64_LITS)
+        .collect();
 
     let cfg = TypedValConfig {
         params,
@@ -674,6 +753,8 @@ fn mask_step<'py>(
         max_tokens,
         max_control_depth,
         allow_arena,
+        i32_lits: parsed_i32_lits,
+        i64_lits: parsed_i64_lits,
     };
 
     let mut state = TypedStackMaskState::new(cfg)

@@ -27,7 +27,8 @@ pub const TYPED_VOCAB_SIZE_V4: usize = 97;
 pub const TYPED_VOCAB_SIZE_V5: usize = 105;
 pub const TYPED_VOCAB_SIZE_V6: usize = 120;
 pub const TYPED_VOCAB_SIZE_V7: usize = 127;
-pub const TYPED_VOCAB_SIZE: usize = 160;
+pub const TYPED_VOCAB_SIZE_V8: usize = 160;
+pub const TYPED_VOCAB_SIZE: usize = 172;
 
 /// Canonical fixed typed-Wasm vocabulary aligned 1:1 with `mlx/train_typed_v2.py`.
 pub const TYPED_VOCAB_NAMES: [&str; TYPED_VOCAB_SIZE] = [
@@ -191,6 +192,18 @@ pub const TYPED_VOCAB_NAMES: [&str; TYPED_VOCAB_SIZE] = [
     "f32_ge",
     "i64_extend_i32_u",
     "i64_ne",
+    "i32_lit_0",
+    "i32_lit_1",
+    "i32_lit_2",
+    "i32_lit_3",
+    "i32_lit_4",
+    "i32_lit_5",
+    "i32_lit_6",
+    "i32_lit_7",
+    "i64_lit_0",
+    "i64_lit_1",
+    "i64_lit_2",
+    "i64_lit_3",
 ];
 
 /// Map a typed token canonical name to its ID in `0..TYPED_VOCAB_SIZE`.
@@ -257,9 +270,10 @@ impl TypedTransformerConfig {
                     | TYPED_VOCAB_SIZE_V5
                     | TYPED_VOCAB_SIZE_V6
                     | TYPED_VOCAB_SIZE_V7
+                    | TYPED_VOCAB_SIZE_V8
                     | TYPED_VOCAB_SIZE
             ),
-            "model vocab_size ({}) != expected {TYPED_VOCAB_SIZE_V2}, {TYPED_VOCAB_SIZE_V3}, {TYPED_VOCAB_SIZE_V4}, {TYPED_VOCAB_SIZE_V5}, {TYPED_VOCAB_SIZE_V6}, {TYPED_VOCAB_SIZE_V7}, or {TYPED_VOCAB_SIZE}",
+            "model vocab_size ({}) != expected {TYPED_VOCAB_SIZE_V2}, {TYPED_VOCAB_SIZE_V3}, {TYPED_VOCAB_SIZE_V4}, {TYPED_VOCAB_SIZE_V5}, {TYPED_VOCAB_SIZE_V6}, {TYPED_VOCAB_SIZE_V7}, {TYPED_VOCAB_SIZE_V8}, or {TYPED_VOCAB_SIZE}",
             cfg.vocab_size
         );
         ensure!(
@@ -960,6 +974,8 @@ mod tests {
                 max_tokens: 48,
                 max_control_depth: 3,
                 allow_arena: false,
+                i32_lits: vec![],
+                i64_lits: vec![],
             },
             TypedValConfig {
                 params: vec![ValType::I64, ValType::I64],
@@ -971,6 +987,8 @@ mod tests {
                 max_tokens: 48,
                 max_control_depth: 3,
                 allow_arena: false,
+                i32_lits: vec![],
+                i64_lits: vec![],
             },
             TypedValConfig {
                 params: vec![ValType::F32, ValType::F32],
@@ -982,6 +1000,8 @@ mod tests {
                 max_tokens: 48,
                 max_control_depth: 3,
                 allow_arena: false,
+                i32_lits: vec![],
+                i64_lits: vec![],
             },
         ];
         for cfg in cfgs {
@@ -1096,6 +1116,8 @@ mod tests {
                 max_tokens: max_seq_len,
                 max_control_depth: 2,
                 allow_arena: false,
+                i32_lits: vec![],
+                i64_lits: vec![],
             };
             let (_ids, m) = dec.decode_typed_module(&z, sig_id, cfg, "run").unwrap();
             vc_ir::validate_module(&m).expect("decoded typed module validates");
@@ -1118,6 +1140,8 @@ mod tests {
             max_tokens: 32,
             max_control_depth: 2,
             allow_arena: false,
+            i32_lits: vec![],
+            i64_lits: vec![],
         };
         let a = dec
             .decode_typed_module_candidates(&z, 1, cfg.clone(), "run", 16, 42)
@@ -1242,6 +1266,8 @@ mod tests {
             max_tokens: max_seq_len,
             max_control_depth: 2,
             allow_arena: false,
+            i32_lits: vec![],
+            i64_lits: vec![],
         };
         let (toks, m, logp) = dec
             .decode_typed_module_with_parts(&z, &parts, 3, cfg.clone(), "run")
@@ -1284,6 +1310,8 @@ mod tests {
             max_tokens: 32,
             max_control_depth: 2,
             allow_arena: false,
+            i32_lits: vec![],
+            i64_lits: vec![],
         };
 
         let greedy = dec
@@ -1453,6 +1481,8 @@ mod tests {
             max_tokens: 4,
             max_control_depth: 1,
             allow_arena: false,
+            i32_lits: vec![],
+            i64_lits: vec![],
         };
         let z = vec![0.0f32; EMBEDDING_DIM];
         let (toks, m, _) = dec
