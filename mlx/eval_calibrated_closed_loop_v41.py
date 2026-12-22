@@ -256,6 +256,32 @@ def _case_pass_frac(
     return passed / float(len(cases))
 
 
+EVAL_MODE_LABELS: dict[str, str] = {
+    "prompt_only": "prompt_only_disjoint_scoring",
+    "disjoint_public_example": "one_public_example_disjoint_scoring",
+    "public_test_assisted": "public_test_assisted_overlapping_scoring",
+    "legacy_overlapping_v41": "one_example_assisted_overlapping_scoring",
+}
+
+
+def split_rw_cases_for_mode(
+    typed_cases: list[dict[str, Any]], mode: str
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], bool]:
+    """Split typed cases into `(public_cases, score_cases, cases_overlap)` for `mode`."""
+    cases = list(typed_cases)
+    if mode == "prompt_only":
+        return [], cases, False
+    if mode == "disjoint_public_example":
+        if len(cases) >= 2:
+            return cases[:1], cases[1:], False
+        return cases[:1], cases, True
+    if mode == "public_test_assisted":
+        return cases, cases, True
+    if mode == "legacy_overlapping_v41":
+        return cases[:1], cases, True
+    raise ValueError(f"Unknown eval mode {mode!r}; expected one of {sorted(EVAL_MODE_LABELS)}")
+
+
 def _rw_cases_to_typed(
     param_types: list[str], result_type: str, cases: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
@@ -357,8 +383,9 @@ def _make_repair_fn(
                 continue
             toks = cands_feat[idx][0]
             pf = cands_feat[idx][1]
-            # Only return candidate if it passes public checks when present
-            pub_ok = (pf >= 1.0) if eval_cases else True
+            # Only return candidate if it passes public checks when present;
+            # keep execution validity distinct from public-test verification.
+            pub_ok: bool | None = (pf >= 1.0) if eval_cases else None
             if eval_cases and not pub_ok:
                 continue
             feats = ConformalFeatures(
@@ -401,6 +428,12 @@ def main() -> None:
     parser.add_argument("--cal-limit", type=int, default=240)
     parser.add_argument("--repair-samples", type=int, default=3)
     parser.add_argument("--margin-scale", type=float, default=6.0)
+    parser.add_argument(
+        "--eval-mode",
+        choices=tuple(sorted(EVAL_MODE_LABELS)),
+        default="disjoint_public_example",
+        help="RealWorldBench public/scoring case split mode.",
+    )
     parser.add_argument(
         "--out",
         type=Path,
@@ -887,16 +920,23 @@ def main() -> None:
                     conformal_guard=guard,
                 )
                 acc_ok = acc_wrong = abst = rep_ok = 0
+                any_overlap = False
                 nonconf_scores: list[float] = []
                 for item in rw_decoded:
                     t = item["task"]
                     toks = tuple(TYPED_VOCAB_NAMES[i] for i in item["ids"])
-                    pub_cases = item["typed_cases"][:1]
-                    pub_ok = (
-                        _check_cases(mc, item["mod"], pub_cases)
-                        if item["mod"] is not None
-                        else False
+                    pub_cases, score_cases, is_overlap = split_rw_cases_for_mode(
+                        item["typed_cases"], args.eval_mode
                     )
+                    any_overlap = any_overlap or is_overlap
+                    if pub_cases:
+                        pub_ok: bool | None = (
+                            _check_cases(mc, item["mod"], pub_cases)
+                            if item["mod"] is not None
+                            else False
+                        )
+                    else:
+                        pub_ok = None
                     cand_art = CandidateArtifact(
                         ir_module=item["mod"],
                         features=item["feats"],
@@ -904,18 +944,42 @@ def main() -> None:
                         tokens=toks,
                         public_tests_passed=pub_ok,
                     )
+                    exec_src = (
+                        pub_cases[0]
+                        if pub_cases
+                        else (item["typed_cases"][0] if item["typed_cases"] else None)
+                    )
+                    exec_inputs: dict[str, Any] | None = (
+                        {
+                            "args": list(exec_src["args"]),
+                            **(
+                                {"memory_hex": exec_src["memory_hex"]}
+                                if exec_src.get("memory_hex") is not None
+                                else {}
+                            ),
+                        }
+                        if exec_src is not None
+                        else None
+                    )
 
                     def _ex_rw(
-                        ir_m: Any, _a: Any, _tc0: dict[str, Any] = pub_cases[0]
+                        ir_m: Any, _a: Any, _ei: dict[str, Any] | None = exec_inputs
                     ) -> ExecOutcome:
+                        if _ei is None:
+                            return ExecOutcome(
+                                ok=False,
+                                trapped=False,
+                                trap_kind="missing_args",
+                                error="no_exec_case",
+                            )
                         te0 = time.perf_counter()
                         rk: dict[str, Any] = {
                             "ir": dict(ir_m),
-                            "typed_args": list(_tc0["args"]),
+                            "typed_args": list(_ei["args"]),
                             "fuel": 200_000,
                         }
-                        if _tc0.get("memory_hex") is not None:
-                            rk["memory_hex"] = _tc0["memory_hex"]
+                        if _ei.get("memory_hex") is not None:
+                            rk["memory_hex"] = _ei["memory_hex"]
                         rx = mc.run(**rk)
                         ems = (time.perf_counter() - te0) * 1000.0
                         if not rx.get("ok") or rx.get("trapped"):
@@ -945,7 +1009,7 @@ def main() -> None:
                         t["prompt"],
                         param_types=t["param_types"],
                         result_type=t["result_type"],
-                        args=list(pub_cases[0]["args"]),
+                        args=list(exec_inputs["args"]) if exec_inputs is not None else [],
                         has_memory=t["has_memory"],
                         locals=t["locals"],
                         decode_fn=lambda ca=cand_art: ca,
@@ -956,24 +1020,34 @@ def main() -> None:
                         nonconf_scores.append(float(res.conformal_decision.nonconformity_score))
                     if res.abstained:
                         abst += 1
-                    elif res.ok and _check_cases(mc, res.ir_module, item["typed_cases"]):
+                    elif res.ok and _check_cases(mc, res.ir_module, score_cases):
                         acc_ok += 1
                         if res.tier == "zobs_repair_path":
                             rep_ok += 1
                     else:
                         acc_wrong += 1
 
+                tot_tasks = max(1, len(rw_decoded))
                 tot_acc = acc_ok + acc_wrong
                 out_d = {
                     "mode": label,
+                    "eval_mode": args.eval_mode,
+                    "eval_mode_label": EVAL_MODE_LABELS[args.eval_mode],
+                    "cases_overlap": any_overlap,
                     "tasks": len(rw_decoded),
                     "accepted_correct": acc_ok,
                     "accepted_wrong": acc_wrong,
                     "abstained": abst,
                     "repaired_correct": rep_ok,
-                    "wrong_accept_rate": round(acc_wrong / max(1, len(rw_decoded)), 4),
+                    "coverage": round(tot_acc / tot_tasks, 4),
+                    "overall_correct": round(acc_ok / tot_tasks, 4),
+                    "wrong_over_accepted": round(acc_wrong / max(1, tot_acc), 4),
+                    "wrong_over_all": round(acc_wrong / tot_tasks, 4),
+                    "wrong_accept_rate": round(acc_wrong / tot_tasks, 4),
                     "conditional_accuracy": round(acc_ok / max(1, tot_acc), 4),
-                    "abstention_rate": round(abst / max(1, len(rw_decoded)), 4),
+                    "abstention_rate": round(abst / tot_tasks, 4),
+                    "cal_exec_labeled": cal_case_labeled,
+                    "cal_token_fallback_labeled": len(cal_samples) - cal_case_labeled,
                     "nonconf_p50": round(float(np.median(nonconf_scores)), 4)
                     if nonconf_scores
                     else None,
@@ -991,6 +1065,9 @@ def main() -> None:
     results = {
         "schema_version": 2,
         "suite": "calibrated_closed_loop_v41",
+        "eval_mode": args.eval_mode,
+        "eval_mode_label": EVAL_MODE_LABELS[args.eval_mode],
+        "cases_overlap": bool(rw_cov["cases_overlap"] or rw_risk["cases_overlap"]),
         "leak_free_observable_margins": True,
         "backbone": "Qwen3-14B-4bit",
         "layer_split": args.layer_split,
@@ -998,6 +1075,8 @@ def main() -> None:
             "source": f"{args.val_jsonl.name}_dev_split",
             "n": len(cal_samples),
             "wasmtime_case_labeled": cal_case_labeled,
+            "cal_exec_labeled": cal_case_labeled,
+            "cal_token_fallback_labeled": len(cal_samples) - cal_case_labeled,
             "acc": round(cal_acc, 4),
             "first_margin_p50": round(float(np.median(cal_first_margins)), 3),
             "mean_margin_p50": round(float(np.median(cal_mean_margins)), 3),
