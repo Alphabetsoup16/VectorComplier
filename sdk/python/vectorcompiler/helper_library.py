@@ -840,6 +840,278 @@ def _run_matches_expect(res: dict[str, Any], expect: Any) -> bool:
     return isinstance(got, dict) and bool(got.get("value") == expect)
 
 
+def _body_calls_local_index(body: Any, target_index: int) -> bool:
+    """Recursively check whether an IR instruction list calls `call_local(target_index)`."""
+    if not isinstance(body, list):
+        return False
+    for node in body:
+        if not isinstance(node, dict):
+            continue
+        op = node.get("op")
+        if op == "call_local" and int(node.get("index", -1)) == target_index:
+            return True
+        if _body_calls_local_index(node.get("body"), target_index):
+            return True
+        if _body_calls_local_index(node.get("then_body"), target_index):
+            return True
+        if _body_calls_local_index(node.get("else_body"), target_index):
+            return True
+    return False
+
+
+def _const_body_for_result(result_type: str, value: int | float) -> list[dict[str, Any]]:
+    """Build a valid constant-returning IR body for controlled return perturbation checks."""
+    if result_type == "i32":
+        return [{"op": "i32_const", "value": int(value)}, {"op": "return"}]
+    if result_type == "i64":
+        return [{"op": "i64_const", "value": int(value)}, {"op": "return"}]
+    if result_type == "f32":
+        return [{"op": "f32_const", "value": float(value)}, {"op": "return"}]
+    return [{"op": "f64_const", "value": float(value)}, {"op": "return"}]
+
+
+def _extract_result_signature(res: dict[str, Any]) -> tuple[bool, bool, str | None, Any]:
+    """Return `(ok, trapped, scalar_type, scalar_value)` for output-sensitivity comparison."""
+    ok = bool(res.get("ok"))
+    trapped = bool(res.get("trapped")) or (not ok and "trap" in str(res.get("error", "")).lower())
+    got = res.get("result_scalar")
+    if isinstance(got, dict):
+        return ok, trapped, str(got.get("type")), got.get("value")
+    if "result_i32" in res and res["result_i32"] is not None:
+        return ok, trapped, "i32", res["result_i32"]
+    return ok, trapped, None, None
+
+
+def inspect_helper_execution(
+    mc: ManifoldClient,
+    ir_module: dict[str, Any],
+    cases: Sequence[Any],
+    *,
+    helper_func_index: int = 0,
+    fuel: int = 200_000,
+    check_output_sensitivity: bool = False,
+) -> dict[str, Any]:
+    """Inspect static presence, dynamic execution, and optional output sensitivity of a local helper.
+
+    Separates three distinct evidence properties on isolated, fresh Wasmtime calls:
+    - `static_target_present`: whether root or a later helper contains `call_local(helper_func_index)`.
+    - `execution_status`: `"inapplicable"` | `"unknown"` | `"not_executed"` | `"executed_some_cases"`
+      | `"executed_all_cases"`. Unavailable cases or pre-existing traps/failures always return `"unknown"`.
+    - `output_sensitivity`: `"inapplicable"` | `"not_tested"` | `"not_executed"`
+      | `"output_sensitive"` | `"discarded_or_insensitive"`. Controlled return perturbation tests
+      sensitivity on the given cases only; it does not prove general semantic necessity.
+    """
+    imports = ir_module.get("imports")
+    import_count = len(imports) if isinstance(imports, list) else 0
+    helpers = ir_module.get("helpers")
+    helper_count = len(helpers) if isinstance(helpers, list) else 0
+
+    if not isinstance(helpers, list) or not (0 <= helper_func_index < helper_count):
+        return {
+            "helper_func_index": helper_func_index,
+            "import_count": import_count,
+            "wasm_func_index": None,
+            "static_target_present": False,
+            "execution_status": "inapplicable",
+            "orig_all_passed": None,
+            "preexisting_trap": False,
+            "cases_tested": 0,
+            "cases_executed": 0,
+            "case_executed": [],
+            "output_sensitivity": "inapplicable",
+            "sensitivity_note": None,
+        }
+
+    func_body = (ir_module.get("func") or {}).get("body")
+    static_target_present = _body_calls_local_index(func_body, helper_func_index)
+    if not static_target_present:
+        for later_idx in range(helper_func_index + 1, helper_count):
+            later_h = helpers[later_idx]
+            if isinstance(later_h, dict) and _body_calls_local_index(
+                later_h.get("body"), helper_func_index
+            ):
+                static_target_present = True
+                break
+
+    wasm_func_index = import_count + helper_func_index
+    if not cases:
+        return {
+            "helper_func_index": helper_func_index,
+            "import_count": import_count,
+            "wasm_func_index": wasm_func_index,
+            "static_target_present": static_target_present,
+            "execution_status": "unknown",
+            "orig_all_passed": None,
+            "preexisting_trap": False,
+            "cases_tested": 0,
+            "cases_executed": 0,
+            "case_executed": [],
+            "output_sensitivity": "not_tested",
+            "sensitivity_note": None,
+        }
+
+    normalized_cases: list[tuple[list[int] | None, list[dict[str, Any]] | None, Any]] = []
+    orig_outputs: list[tuple[bool, bool, str | None, Any]] = []
+    for idx, case in enumerate(cases):
+        i32_args, typed_args, expect = _normalize_case(case)
+        normalized_cases.append((i32_args, typed_args, expect))
+        try:
+            orig_res = mc.run(
+                args=i32_args,
+                typed_args=typed_args,
+                ir=ir_module,
+                fuel=fuel,
+                link_builtin=import_count > 0,
+            )
+        except ManifoldError as exc:
+            err_l = str(exc).lower()
+            is_trap = (
+                "trapped" in err_l
+                or "wasm trap" in err_l
+                or "divide by zero" in err_l
+                or "out of fuel" in err_l
+                or "all fuel consumed" in err_l
+                or "out of bounds memory" in err_l
+            )
+            return {
+                "helper_func_index": helper_func_index,
+                "import_count": import_count,
+                "wasm_func_index": wasm_func_index,
+                "static_target_present": static_target_present,
+                "execution_status": "unknown",
+                "orig_all_passed": False,
+                "preexisting_trap": is_trap,
+                "cases_tested": idx + 1,
+                "cases_executed": 0,
+                "case_executed": [],
+                "output_sensitivity": "not_tested",
+                "sensitivity_note": None,
+            }
+        is_orig_trap = bool(orig_res.get("trapped")) or (
+            not orig_res.get("ok") and "trap" in str(orig_res.get("error", "")).lower()
+        )
+        if not _run_matches_expect(orig_res, expect):
+            return {
+                "helper_func_index": helper_func_index,
+                "import_count": import_count,
+                "wasm_func_index": wasm_func_index,
+                "static_target_present": static_target_present,
+                "execution_status": "unknown",
+                "orig_all_passed": False,
+                "preexisting_trap": is_orig_trap,
+                "cases_tested": idx + 1,
+                "cases_executed": 0,
+                "case_executed": [],
+                "output_sensitivity": "not_tested",
+                "sensitivity_note": None,
+            }
+        orig_outputs.append(_extract_result_signature(orig_res))
+
+    target_helper = helpers[helper_func_index]
+    results = target_helper.get("sig", {}).get("results", ["i32"])
+    ret_type = str(results[0]) if results else "i32"
+
+    poisoned = copy.deepcopy(ir_module)
+    poisoned["helpers"][helper_func_index]["body"] = _poison_body_for_result(ret_type)
+
+    case_executed: list[bool] = []
+    for i32_args, typed_args, _expect in normalized_cases:
+        try:
+            poison_res = mc.run(
+                args=i32_args,
+                typed_args=typed_args,
+                ir=poisoned,
+                fuel=fuel,
+                link_builtin=import_count > 0,
+            )
+        except ManifoldError as exc:
+            err_l = str(exc).lower()
+            if "trapped" in err_l or "wasm trap" in err_l or "integer divide by zero" in err_l:
+                case_executed.append(True)
+                continue
+            return {
+                "helper_func_index": helper_func_index,
+                "import_count": import_count,
+                "wasm_func_index": wasm_func_index,
+                "static_target_present": static_target_present,
+                "execution_status": "unknown",
+                "orig_all_passed": True,
+                "preexisting_trap": False,
+                "cases_tested": len(normalized_cases),
+                "cases_executed": sum(1 for x in case_executed if x),
+                "case_executed": case_executed,
+                "output_sensitivity": "not_tested",
+                "sensitivity_note": None,
+            }
+        did_trap = bool(poison_res.get("trapped")) or (
+            not poison_res.get("ok") and "trap" in str(poison_res.get("error", "")).lower()
+        )
+        case_executed.append(did_trap)
+
+    cases_executed = sum(1 for x in case_executed if x)
+    if cases_executed == len(normalized_cases):
+        execution_status = "executed_all_cases"
+    elif cases_executed > 0:
+        execution_status = "executed_some_cases"
+    else:
+        execution_status = "not_executed"
+
+    sensitivity_note: str | None = None
+    if not check_output_sensitivity:
+        output_sensitivity = "not_tested"
+    elif cases_executed == 0:
+        output_sensitivity = "not_executed"
+        sensitivity_note = (
+            "controlled_return_perturbation_on_given_cases_only_not_general_necessity"
+        )
+    else:
+        sensitivity_note = (
+            "controlled_return_perturbation_on_given_cases_only_not_general_necessity"
+        )
+        perturb_vals: tuple[int | float, ...] = (
+            (0.0, 1.0, 1337.0) if ret_type in ("f32", "f64") else (0, 1, 1337)
+        )
+        any_changed = False
+        for pv in perturb_vals:
+            perturbed = copy.deepcopy(ir_module)
+            perturbed["helpers"][helper_func_index]["body"] = _const_body_for_result(ret_type, pv)
+            for c_idx, (i32_args, typed_args, _expect) in enumerate(normalized_cases):
+                if not case_executed[c_idx]:
+                    continue
+                try:
+                    p_res = mc.run(
+                        args=i32_args,
+                        typed_args=typed_args,
+                        ir=perturbed,
+                        fuel=fuel,
+                        link_builtin=import_count > 0,
+                    )
+                except ManifoldError:
+                    any_changed = True
+                    break
+                if _extract_result_signature(p_res) != orig_outputs[c_idx]:
+                    any_changed = True
+                    break
+            if any_changed:
+                break
+        output_sensitivity = "output_sensitive" if any_changed else "discarded_or_insensitive"
+
+    return {
+        "helper_func_index": helper_func_index,
+        "import_count": import_count,
+        "wasm_func_index": wasm_func_index,
+        "static_target_present": static_target_present,
+        "execution_status": execution_status,
+        "orig_all_passed": True,
+        "preexisting_trap": False,
+        "cases_tested": len(normalized_cases),
+        "cases_executed": cases_executed,
+        "case_executed": case_executed,
+        "output_sensitivity": output_sensitivity,
+        "sensitivity_note": sensitivity_note,
+    }
+
+
 def verify_helper_actually_executed(
     mc: ManifoldClient,
     ir_module: dict[str, Any],
@@ -858,47 +1130,14 @@ def verify_helper_actually_executed(
     3. A trap proves control flow dynamically entered `helpers[helper_func_index]`. Dead or
        unreachable `call_local` sites never trap and therefore return `False`.
     """
-    helpers = ir_module.get("helpers")
-    if not isinstance(helpers, list) or not (0 <= helper_func_index < len(helpers)):
-        return False
-    if not cases:
-        return False
-
-    poisoned = copy.deepcopy(ir_module)
-    target_helper = poisoned["helpers"][helper_func_index]
-    results = target_helper.get("sig", {}).get("results", ["i32"])
-    ret_type = str(results[0]) if results else "i32"
-    target_helper["body"] = _poison_body_for_result(ret_type)
-
-    trapped_count = 0
-    for case in cases:
-        i32_args, typed_args, expect = _normalize_case(case)
-        orig_res = mc.run(
-            args=i32_args,
-            typed_args=typed_args,
-            ir=ir_module,
-            fuel=fuel,
-        )
-        if not _run_matches_expect(orig_res, expect):
-            return False
-        try:
-            poison_res = mc.run(
-                args=i32_args,
-                typed_args=typed_args,
-                ir=poisoned,
-                fuel=fuel,
-            )
-        except ManifoldError as exc:
-            err_l = str(exc).lower()
-            if "trapped" in err_l or "wasm trap" in err_l or "integer divide by zero" in err_l:
-                trapped_count += 1
-                continue
-            return False
-        if bool(poison_res.get("trapped")) or (
-            not poison_res.get("ok") and "trap" in str(poison_res.get("error", "")).lower()
-        ):
-            trapped_count += 1
-
+    info = inspect_helper_execution(
+        mc,
+        ir_module,
+        cases,
+        helper_func_index=helper_func_index,
+        fuel=fuel,
+        check_output_sensitivity=False,
+    )
     if require_all_cases:
-        return trapped_count == len(cases)
-    return trapped_count > 0
+        return bool(info["execution_status"] == "executed_all_cases")
+    return bool(info["execution_status"] in ("executed_all_cases", "executed_some_cases"))

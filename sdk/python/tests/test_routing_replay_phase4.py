@@ -14,6 +14,7 @@ from vectorcompiler.routing_replay import (
     ALLOWED_PRE_DECISION_FEATURES,
     FORBIDDEN_DECISION_KEYS,
     HardwareProfile,
+    audit_literal_extraction_methods,
     build_default_hardware_profiles,
     evaluate_routing_policies,
     extract_pre_decision_features,
@@ -92,11 +93,33 @@ def test_escalation_double_cost_and_hindsight_separation() -> None:
         "fixed_4b_v90_v5",
         "fixed_14b_v81b",
         "pre_decision_escalate_mem_or_multi_param",
+        "direct_select_mem_or_multi_param_to_14b",
         "pre_decision_escalate_literals_to_v90",
+        "direct_select_literals_to_v90",
     }
     for pol in by_name.values():
         assert pol["deployable"] is True
         assert pol["kind"] == "deployable_pre_decision_policy"
+
+    # Direct selection must reproduce the literal-escalation policy task-for-task with 108 fewer calls.
+    eq = rep["direct_vs_escalation_equivalence"]
+    assert eq["all_tasks_equal"] is True
+    assert eq["escalation_model_calls"] == 268
+    assert eq["direct_model_calls"] == 160
+    assert eq["calls_saved"] == 108
+    assert eq["calls_saved_pct"] == pytest.approx(40.3, abs=0.05)
+    assert by_name["direct_select_literals_to_v90"]["solved"] == 91
+    assert by_name["direct_select_literals_to_v90"]["model_calls"] == 160
+    assert by_name["pre_decision_escalate_literals_to_v90"]["solved"] == 91
+    assert by_name["pre_decision_escalate_literals_to_v90"]["model_calls"] == 268
+
+    # Post-inference escalation controls must be segregated from deployable policies.
+    post_esc = rep["post_inference_escalation_controls"]
+    assert len(post_esc) == 2
+    for ctrl in post_esc:
+        assert ctrl["deployable"] is False
+        assert ctrl["kind"] == "offline_post_inference_escalation_verifier_oracle"
+        assert "proxy" in ctrl["caveat"].lower()
 
     # Double-cost check on escalation to 14B: total = n*cost_4b + n_esc*cost_14b!
     esc_14b = by_name["pre_decision_escalate_mem_or_multi_param"]
@@ -230,7 +253,9 @@ def test_eval_phase4_cli_output_is_deterministic_and_matches_committed_json() ->
         assert out_path.read_text(encoding="utf-8") == committed
 
     parsed = json.loads(committed)
+    assert parsed["schema_version"] == 2
     assert len(parsed["runs_loaded"]) == 8
+    assert parsed["routing_evaluation"]["direct_vs_escalation_equivalence"]["all_tasks_equal"]
     assert (
         parsed["routing_evaluation"]["hindsight_ceilings"]["all_8_union"]["eval_296_solved"] == 234
     )
@@ -240,3 +265,22 @@ def test_eval_phase4_cli_output_is_deterministic_and_matches_committed_json() ->
     assert parsed["group_split_conformal"]["by_result_type_and_memory"][
         "insufficient_support_groups"
     ]
+
+
+def test_audit_literal_extraction_methods_edge_cases() -> None:
+    tasks = [
+        {"id": "t_types", "prompt": "Take i32 x and f32 y in a 64-bit mask."},
+        {"id": "t_quoted", "prompt": "Check byte in '0'..'9' and clamp to 127."},
+        {"id": "t_neg_rep", "prompt": "Add -5, -5, and 17 to 4x4 buffer."},
+    ]
+    outcomes = {
+        "v81_4b_exp_b": {"t_types": 1, "t_quoted": 0, "t_neg_rep": 1},
+        "v90_4b_v5_pilot_sft": {"t_types": 0, "t_quoted": 1, "t_neg_rep": 1},
+    }
+    audit = audit_literal_extraction_methods(tasks, outcomes, threshold=2)
+    assert audit["total"] == 3
+    assert "t_types" in audit["changed_task_ids"]
+    assert "t_quoted" in audit["changed_task_ids"]
+    by_id = {row["task_id"]: row for row in audit["changed_examples"]}
+    assert by_id["t_types"]["semantic_literal_count"] == 0
+    assert by_id["t_quoted"]["extracted_i32_lits"] == [127]

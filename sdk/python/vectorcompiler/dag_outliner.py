@@ -10,11 +10,14 @@ via `ManifoldClient.plan_module` and verifying end-to-end in Wasmtime.
 
 from __future__ import annotations
 
+import hashlib
 import itertools
 import json
 import math
 import re
-from collections.abc import Callable, Sequence
+import time
+from collections import defaultdict
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -33,6 +36,8 @@ else:
         np = None  # type: ignore[assignment]
 
 DAG_OUTLINER_ARCH = "vc_dag_outliner_v1"
+DAG_EVIDENCE_SCHEMA_VERSION = 2
+COMBINATION_ORDERS: tuple[str, ...] = ("product", "breadth_balanced", "best_first_rank")
 
 DAG_TOPOLOGIES: tuple[str, ...] = (
     "flat",
@@ -105,6 +110,17 @@ class CompositionalExecResult:
     candidates_evaluated: int = 0
     helper_calls_verified: bool = False
     stages_summary: list[dict[str, Any]] = field(default_factory=list)
+    evidence_schema_version: int = DAG_EVIDENCE_SCHEMA_VERSION
+    helper_call_requirement: str = "inapplicable"
+    static_target_present: bool | None = None
+    helper_execution_status: str = "unknown"
+    helper_execution_details: list[dict[str, Any]] = field(default_factory=list)
+    behavior_checked: bool = False
+    hidden_outcome: str = "unknown"
+    combination_order: str = "product"
+    attempt_records: list[dict[str, Any]] = field(default_factory=list)
+    attempt_failure_counts: dict[str, int] = field(default_factory=dict)
+    search_coverage: dict[str, Any] = field(default_factory=dict)
 
 
 class LearnedWavefrontOutliner:
@@ -744,6 +760,142 @@ def default_stage_specs_for_topology(
     ]
 
 
+def _body_calls_local_index(body: Any, target_index: int) -> bool:
+    """Recursively check whether an IR instruction list calls `call_local(target_index)`."""
+    if not isinstance(body, list):
+        return False
+    for node in body:
+        if not isinstance(node, dict):
+            continue
+        if node.get("op") == "call_local" and int(node.get("index", -1)) == target_index:
+            return True
+        if _body_calls_local_index(node.get("body"), target_index):
+            return True
+        if _body_calls_local_index(node.get("then_body"), target_index):
+            return True
+        if _body_calls_local_index(node.get("else_body"), target_index):
+            return True
+    return False
+
+
+def _linked_helpers_static_present(ir_module: Any) -> bool:
+    """Return True iff `ir_module` has helpers and every helper index is called statically."""
+    if not isinstance(ir_module, dict):
+        return False
+    helpers = ir_module.get("helpers")
+    if not isinstance(helpers, list) or not helpers:
+        return False
+    root_body = (ir_module.get("func") or {}).get("body")
+    for h_idx in range(len(helpers)):
+        found = _body_calls_local_index(root_body, h_idx)
+        if not found:
+            for later_idx in range(h_idx + 1, len(helpers)):
+                later_h = helpers[later_idx]
+                if isinstance(later_h, dict) and _body_calls_local_index(
+                    later_h.get("body"), h_idx
+                ):
+                    found = True
+                    break
+        if not found:
+            return False
+    return True
+
+
+def _aggregate_helper_exec_status(details: Sequence[dict[str, Any]]) -> str:
+    """Conservative aggregation across local helper execution inspection records."""
+    if not details:
+        return "inapplicable"
+    statuses = {str(d.get("execution_status") or "unknown") for d in details}
+    if "unknown" in statuses:
+        return "unknown"
+    if "not_executed" in statuses:
+        return "not_executed"
+    if "executed_some_cases" in statuses:
+        return "executed_some_cases"
+    if statuses == {"executed_all_cases"}:
+        return "executed_all_cases"
+    return "inapplicable"
+
+
+def _tuples_with_exact_sum(dims: Sequence[int], target_sum: int) -> Iterator[tuple[int, ...]]:
+    """Yield index tuples `r` with `0 <= r[i] < dims[i]` and `sum(r) == target_sum`."""
+    if not dims:
+        if target_sum == 0:
+            yield ()
+        return
+    d0 = dims[0]
+    rest = dims[1:]
+    rest_max = sum(d - 1 for d in rest)
+    lo = max(0, target_sum - rest_max)
+    hi = min(d0 - 1, target_sum)
+    for v in range(lo, hi + 1):
+        for tail in _tuples_with_exact_sum(rest, target_sum - v):
+            yield (v, *tail)
+
+
+def _iter_stage_combinations(
+    stage_beams: Sequence[Sequence[Any]],
+    *,
+    order: str = "product",
+    max_combinations: int = 48,
+) -> Iterator[tuple[tuple[int, ...], tuple[Any, ...]]]:
+    """Deterministically yield `(rank_tuple, combo)` up to `max_combinations`.
+
+    Orders:
+    - `"product"`: legacy lexicographic Cartesian product.
+    - `"breadth_balanced"`: increasing shell `max(ranks)`, tie-break by `(sum(ranks), ranks)`.
+    - `"best_first_rank"`: increasing `sum(ranks)`, tie-break by `(max(ranks), ranks)`.
+    """
+    if order not in COMBINATION_ORDERS:
+        raise ValueError(f"Unsupported combination_order {order!r}; expected {COMBINATION_ORDERS}")
+    cap = max(1, int(max_combinations))
+    dims = [len(b) for b in stage_beams]
+    if not dims or any(d <= 0 for d in dims):
+        return
+
+    yielded = 0
+    if order == "product":
+        for ranks in itertools.product(*(range(d) for d in dims)):
+            if yielded >= cap:
+                return
+            yielded += 1
+            yield ranks, tuple(stage_beams[i][r] for i, r in enumerate(ranks))
+        return
+
+    if order == "breadth_balanced":
+        max_dim = max(dims)
+        for shell in range(max_dim):
+            # Generate only tuples whose max rank equals `shell`.
+            bounded_dims = [min(d, shell + 1) for d in dims]
+            shell_tuples = [
+                ranks
+                for ranks in itertools.product(*(range(bd) for bd in bounded_dims))
+                if max(ranks) == shell
+            ]
+            shell_tuples.sort(key=lambda r: (sum(r), r))
+            for ranks in shell_tuples:
+                if yielded >= cap:
+                    return
+                yielded += 1
+                yield ranks, tuple(stage_beams[i][r] for i, r in enumerate(ranks))
+            if yielded >= cap:
+                return
+        return
+
+    # "best_first_rank": increasing sum(ranks), tie-break by (max(ranks), ranks)
+    max_sum = sum(d - 1 for d in dims)
+    for total_r in range(max_sum + 1):
+        sum_tuples = list(_tuples_with_exact_sum(dims, total_r))
+        sum_tuples.sort(key=lambda r: (max(r), r))
+        for ranks in sum_tuples:
+            if yielded >= cap:
+                return
+            yielded += 1
+            yield ranks, tuple(stage_beams[i][r] for i, r in enumerate(ranks))
+        if yielded >= cap:
+            return
+
+
 def _classify_dag_error(msg: str) -> str:
     """Map raw linker/verifier/runtime error text to a stable diagnostic subcategory."""
     low = str(msg or "").lower()
@@ -863,8 +1015,15 @@ class CompositionalDagExecutor:
         max_stage_beam: int = 4,
         max_combinations: int = 48,
         require_helper_call: bool = True,
+        combination_order: str = "product",
+        verify_helper_execution_runtime: bool = False,
+        check_helper_output_sensitivity: bool = False,
     ) -> CompositionalExecResult:
         """Predict DAG structure, synthesize stages neurally, link & verify; fall back to flat."""
+        if combination_order not in COMBINATION_ORDERS:
+            raise ValueError(
+                f"Unsupported combination_order {combination_order!r}; expected {COMBINATION_ORDERS}"
+            )
         pred = self._outliner.predict(h_split, threshold=self._threshold)
         if not pred.should_decompose and stage_specs_override is None:
             flat_ir = flat_synth_fn()
@@ -877,6 +1036,12 @@ class CompositionalDagExecutor:
                 stage_count=1,
                 wavefront_levels=[[export_name]],
                 reason="outliner_selected_flat",
+                helper_call_requirement="inapplicable",
+                static_target_present=None,
+                helper_execution_status="inapplicable",
+                behavior_checked=False,
+                hidden_outcome="unknown",
+                combination_order=combination_order,
             )
 
         if stage_specs_override is not None:
@@ -900,11 +1065,24 @@ class CompositionalDagExecutor:
             )
 
         name_to_sig: dict[str, dict[str, Any]] = {}
-        stage_beams: list[list[tuple[PlannedFuncSpec, bool]]] = []
+        stage_beams: list[list[tuple[PlannedFuncSpec, bool, str]]] = []
         stages_summary: list[dict[str, Any]] = []
         enforce_call = bool(require_helper_call and len(specs) >= 2 and not imports)
+        if len(specs) < 2 or bool(imports):
+            helper_call_requirement = "inapplicable"
+        elif require_helper_call:
+            helper_call_requirement = "required"
+        else:
+            helper_call_requirement = "optional"
+
+        selected_edges = [[dep, sp.name] for sp in specs for dep in sp.depends_on]
+        attempt_records: list[dict[str, Any]] = []
+        attempt_failure_counts: dict[str, int] = defaultdict(int)
+        distinct_reached: list[set[int]] = [set() for _ in specs]
+        total_possible = 0
         reason = "dag_no_verified_candidate"
         cands_evaluated = 0
+        combos_tried = 0
         try:
             for idx, sp in enumerate(specs):
                 is_root = idx == len(specs) - 1
@@ -920,7 +1098,7 @@ class CompositionalDagExecutor:
                     raise RuntimeError(f"stage synthesis returned no candidates for {sp.name}")
 
                 deduped: list[
-                    tuple[dict[str, Any], tuple[str, ...], list[dict[str, Any]], bool]
+                    tuple[dict[str, Any], tuple[str, ...], list[dict[str, Any]], bool, str]
                 ] = []
                 seen_bodies: set[str] = set()
                 for cand in raw_cands:
@@ -931,8 +1109,9 @@ class CompositionalDagExecutor:
                     if key in seen_bodies:
                         continue
                     seen_bodies.add(key)
+                    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:12]
                     uses_call = _body_uses_call_local(body)
-                    deduped.append((wrapped, locs, body, uses_call))
+                    deduped.append((wrapped, locs, body, uses_call, digest))
 
                 if is_root and enforce_call:
                     with_call = [d for d in deduped if d[3]]
@@ -946,7 +1125,7 @@ class CompositionalDagExecutor:
                         tuple[
                             int,
                             int,
-                            tuple[dict[str, Any], tuple[str, ...], list[dict[str, Any]], bool],
+                            tuple[dict[str, Any], tuple[str, ...], list[dict[str, Any]], bool, str],
                         ]
                     ] = []
                     for order_i, item in enumerate(deduped):
@@ -959,8 +1138,8 @@ class CompositionalDagExecutor:
                     best_unit = -1
 
                 beam_cap = 1 if sp.fixed_ir is not None else max(1, int(max_stage_beam))
-                beam_entries: list[tuple[PlannedFuncSpec, bool]] = []
-                for wrapped, locs, _body, uses_call in deduped[:beam_cap]:
+                beam_entries: list[tuple[PlannedFuncSpec, bool, str]] = []
+                for wrapped, locs, _body, uses_call, digest in deduped[:beam_cap]:
                     beam_entries.append(
                         (
                             PlannedFuncSpec(
@@ -973,6 +1152,7 @@ class CompositionalDagExecutor:
                                 effect="mem_write" if sp.has_memory else "pure",
                             ),
                             uses_call,
+                            digest,
                         )
                     )
                 stage_beams.append(beam_entries)
@@ -992,20 +1172,44 @@ class CompositionalDagExecutor:
                     "results": [sp.result],
                 }
 
+            total_possible = math.prod(len(b) for b in stage_beams) if stage_beams else 0
             mem_pages = 1 if (has_memory or any(s.has_memory for s in specs)) else None
             best_partial_pass = -1
             best_partial_tot = 0
             last_err = ""
-            combos_tried = 0
-            for combo in itertools.product(*stage_beams):
-                if combos_tried >= max(1, int(max_combinations)):
-                    break
+            for rank_tuple, combo in _iter_stage_combinations(
+                stage_beams,
+                order=combination_order,
+                max_combinations=max(1, int(max_combinations)),
+            ):
                 combos_tried += 1
                 cands_evaluated += 1
+                t_attempt = time.perf_counter()
+                for s_i, r_i in enumerate(rank_tuple):
+                    distinct_reached[s_i].add(r_i)
                 planned = tuple(item[0] for item in combo)
+                digests = [item[2] for item in combo]
                 root_uses_call = bool(combo[-1][1])
                 if enforce_call and not root_uses_call:
                     last_err = "root_missing_call_local"
+                    attempt_failure_counts["static_call_gate"] += 1
+                    attempt_records.append(
+                        {
+                            "combo_index": combos_tried,
+                            "stage_names": [p.name for p in planned],
+                            "stage_ranks": list(rank_tuple),
+                            "stage_candidate_digests": digests,
+                            "selected_edges": selected_edges,
+                            "check_source": "static_call_gate",
+                            "rejection_stage": "static_call_gate",
+                            "e2e_passed": 0,
+                            "e2e_total": 0,
+                            "error_category": "root_missing_call_local",
+                            "error_detail": "root_missing_call_local",
+                            "elapsed_ms": round((time.perf_counter() - t_attempt) * 1000.0, 3),
+                            "fallback_triggered": False,
+                        }
+                    )
                     continue
                 outline = ModuleOutline(
                     export_name=export_name,
@@ -1020,6 +1224,37 @@ class CompositionalDagExecutor:
                     ver = self._decomposer.execute_outline(outline)
                 except Exception as exc:
                     last_err = str(exc)
+                    err_cat = _classify_dag_error(last_err)
+                    if err_cat == "trap_fuel":
+                        rej = "trap_fuel"
+                    elif err_cat == "trap_oob":
+                        rej = "trap_oob"
+                    elif err_cat == "e2e_mismatch":
+                        rej = "e2e_mismatch"
+                    elif "trap" in last_err.lower():
+                        rej = "trap_other"
+                    else:
+                        rej = "link_error"
+                    attempt_failure_counts[rej] += 1
+                    attempt_records.append(
+                        {
+                            "combo_index": combos_tried,
+                            "stage_names": [p.name for p in planned],
+                            "stage_ranks": list(rank_tuple),
+                            "stage_candidate_digests": digests,
+                            "selected_edges": selected_edges,
+                            "check_source": "public_e2e"
+                            if (e2e_cases or e2e_typed_cases)
+                            else "link_only",
+                            "rejection_stage": rej,
+                            "e2e_passed": 0,
+                            "e2e_total": 0,
+                            "error_category": err_cat,
+                            "error_detail": last_err[:160],
+                            "elapsed_ms": round((time.perf_counter() - t_attempt) * 1000.0, 3),
+                            "fallback_triggered": False,
+                        }
+                    )
                     continue
                 if ver.get("ok"):
                     e2e_tot = int(ver.get("e2e_total") or 0)
@@ -1029,26 +1264,177 @@ class CompositionalDagExecutor:
                         if e2e_pass > best_partial_pass:
                             best_partial_pass = e2e_pass
                             best_partial_tot = e2e_tot
+                        attempt_failure_counts["e2e_mismatch"] += 1
+                        attempt_records.append(
+                            {
+                                "combo_index": combos_tried,
+                                "stage_names": [p.name for p in planned],
+                                "stage_ranks": list(rank_tuple),
+                                "stage_candidate_digests": digests,
+                                "selected_edges": selected_edges,
+                                "check_source": "public_e2e",
+                                "rejection_stage": "e2e_mismatch",
+                                "e2e_passed": e2e_pass,
+                                "e2e_total": e2e_tot,
+                                "error_category": "e2e_mismatch",
+                                "error_detail": f"e2e_partial:{e2e_pass}/{e2e_tot}",
+                                "elapsed_ms": round((time.perf_counter() - t_attempt) * 1000.0, 3),
+                                "fallback_triggered": False,
+                            }
+                        )
                         continue
                     if require_behavioral_verify and not e2e_ok:
                         reason = "dag_link_only_no_e2e_cases"
+                        attempt_failure_counts["no_e2e_cases"] += 1
+                        attempt_records.append(
+                            {
+                                "combo_index": combos_tried,
+                                "stage_names": [p.name for p in planned],
+                                "stage_ranks": list(rank_tuple),
+                                "stage_candidate_digests": digests,
+                                "selected_edges": selected_edges,
+                                "check_source": "link_only",
+                                "rejection_stage": "no_e2e_cases",
+                                "e2e_passed": e2e_pass,
+                                "e2e_total": e2e_tot,
+                                "error_category": "no_e2e_cases",
+                                "error_detail": reason,
+                                "elapsed_ms": round((time.perf_counter() - t_attempt) * 1000.0, 3),
+                                "fallback_triggered": False,
+                            }
+                        )
                         continue
+
+                    linked_mod = ver.get("linked_ir") or ver.get("module")
+                    if helper_call_requirement == "inapplicable":
+                        static_present: bool | None = None
+                        exec_status = "inapplicable"
+                        exec_details: list[dict[str, Any]] = []
+                    else:
+                        static_present = _linked_helpers_static_present(linked_mod)
+                        if verify_helper_execution_runtime and isinstance(linked_mod, dict):
+                            from .helper_library import inspect_helper_execution
+
+                            public_cases: list[Any] = (
+                                list(e2e_typed_cases) if e2e_typed_cases else list(e2e_cases or [])
+                            )
+                            linked_helpers = linked_mod.get("helpers")
+                            n_helpers = (
+                                len(linked_helpers) if isinstance(linked_helpers, list) else 0
+                            )
+                            exec_details = [
+                                inspect_helper_execution(
+                                    self._client,
+                                    linked_mod,
+                                    public_cases,
+                                    helper_func_index=h_idx,
+                                    check_output_sensitivity=check_helper_output_sensitivity,
+                                )
+                                for h_idx in range(n_helpers)
+                            ]
+                            exec_status = (
+                                _aggregate_helper_exec_status(exec_details)
+                                if exec_details
+                                else "not_executed"
+                            )
+                        else:
+                            exec_status = "unknown"
+                            exec_details = []
+
+                    if helper_call_requirement != "required":
+                        legacy_verified = False
+                    elif verify_helper_execution_runtime:
+                        legacy_verified = bool(
+                            static_present
+                            and exec_status in ("executed_all_cases", "executed_some_cases")
+                        )
+                    else:
+                        legacy_verified = bool(static_present)
+
+                    attempt_records.append(
+                        {
+                            "combo_index": combos_tried,
+                            "stage_names": [p.name for p in planned],
+                            "stage_ranks": list(rank_tuple),
+                            "stage_candidate_digests": digests,
+                            "selected_edges": selected_edges,
+                            "check_source": "public_e2e" if e2e_ok else "link_only",
+                            "rejection_stage": "accepted",
+                            "e2e_passed": e2e_pass,
+                            "e2e_total": e2e_tot,
+                            "error_category": "",
+                            "error_detail": "",
+                            "elapsed_ms": round((time.perf_counter() - t_attempt) * 1000.0, 3),
+                            "fallback_triggered": False,
+                        }
+                    )
+                    search_coverage = {
+                        "combination_order": combination_order,
+                        "max_combinations": int(max_combinations),
+                        "combinations_evaluated": combos_tried,
+                        "total_possible_combinations": total_possible,
+                        "distinct_stage_candidates_reached": {
+                            sp.name: len(distinct_reached[i]) for i, sp in enumerate(specs)
+                        },
+                        "first_passing_stage_ranks": list(rank_tuple),
+                        "fallback_triggered": False,
+                    }
                     return CompositionalExecResult(
                         ok=True,
                         used_decomposition=True,
                         fallback_to_flat=False,
                         prediction=pred,
-                        ir_module=ver.get("linked_ir") or ver.get("module"),
+                        ir_module=linked_mod,
                         stage_count=len(planned),
                         wavefront_levels=list(ver.get("wavefront_levels") or []),
                         wasm_bytes=int(ver.get("wasm_bytes") or 0),
                         reason="decomposed_verified" if e2e_ok else "decomposed_linked_only",
                         e2e_verified=e2e_ok,
                         candidates_evaluated=cands_evaluated,
-                        helper_calls_verified=bool(root_uses_call if enforce_call else True),
+                        helper_calls_verified=legacy_verified,
                         stages_summary=stages_summary,
+                        evidence_schema_version=DAG_EVIDENCE_SCHEMA_VERSION,
+                        helper_call_requirement=helper_call_requirement,
+                        static_target_present=static_present,
+                        helper_execution_status=exec_status,
+                        helper_execution_details=exec_details,
+                        behavior_checked=bool(e2e_ok),
+                        hidden_outcome="unknown",
+                        combination_order=combination_order,
+                        attempt_records=attempt_records,
+                        attempt_failure_counts=dict(sorted(attempt_failure_counts.items())),
+                        search_coverage=search_coverage,
                     )
                 last_err = str(ver.get("error", "unknown"))
+                err_cat = _classify_dag_error(last_err)
+                if err_cat == "trap_fuel":
+                    rej = "trap_fuel"
+                elif err_cat in ("trap_oob", "other") and "trap" in last_err.lower():
+                    rej = "trap_other"
+                elif err_cat == "e2e_mismatch":
+                    rej = "e2e_mismatch"
+                else:
+                    rej = "link_error"
+                attempt_failure_counts[rej] += 1
+                attempt_records.append(
+                    {
+                        "combo_index": combos_tried,
+                        "stage_names": [p.name for p in planned],
+                        "stage_ranks": list(rank_tuple),
+                        "stage_candidate_digests": digests,
+                        "selected_edges": selected_edges,
+                        "check_source": "public_e2e"
+                        if (e2e_cases or e2e_typed_cases)
+                        else "link_only",
+                        "rejection_stage": rej,
+                        "e2e_passed": 0,
+                        "e2e_total": 0,
+                        "error_category": err_cat,
+                        "error_detail": last_err[:160],
+                        "elapsed_ms": round((time.perf_counter() - t_attempt) * 1000.0, 3),
+                        "fallback_triggered": False,
+                    }
+                )
 
             if best_partial_pass >= 0:
                 reason = f"dag_e2e_partial:{best_partial_pass}/{best_partial_tot}"
@@ -1060,7 +1446,19 @@ class CompositionalDagExecutor:
         except Exception as exc:
             subcat = _classify_dag_error(str(exc))
             reason = f"dag_exec_error:{subcat}:{str(exc)[:120]}"
+            attempt_failure_counts[subcat] += 1
 
+        fb_search_coverage = {
+            "combination_order": combination_order,
+            "max_combinations": int(max_combinations),
+            "combinations_evaluated": combos_tried,
+            "total_possible_combinations": total_possible,
+            "distinct_stage_candidates_reached": {
+                sp.name: len(distinct_reached[i]) for i, sp in enumerate(specs)
+            },
+            "first_passing_stage_ranks": None,
+            "fallback_triggered": True,
+        }
         flat_ir = flat_synth_fn()
         return CompositionalExecResult(
             ok=flat_ir is not None,
@@ -1074,4 +1472,17 @@ class CompositionalDagExecutor:
             candidates_evaluated=cands_evaluated,
             helper_calls_verified=False,
             stages_summary=stages_summary,
+            evidence_schema_version=DAG_EVIDENCE_SCHEMA_VERSION,
+            helper_call_requirement=helper_call_requirement,
+            static_target_present=None if helper_call_requirement == "inapplicable" else False,
+            helper_execution_status=(
+                "inapplicable" if helper_call_requirement == "inapplicable" else "not_executed"
+            ),
+            helper_execution_details=[],
+            behavior_checked=False,
+            hidden_outcome="unknown",
+            combination_order=combination_order,
+            attempt_records=attempt_records,
+            attempt_failure_counts=dict(sorted(attempt_failure_counts.items())),
+            search_coverage=fb_search_coverage,
         )
