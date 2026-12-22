@@ -1,0 +1,1733 @@
+{
+  "protocol_version": "research_v1",
+  "diagnostic_schema_version": 2,
+  "diagnostic": "phase2d_structure_roles",
+  "backbone": "Qwen/Qwen3-4B",
+  "layer_split": 18,
+  "checkpoint_repo": "swolf616/vectorcompiler-v13",
+  "checkpoint_path": "qwen3_4b_v92_v5_sft.safetensors",
+  "ir_vocab_version": "v5",
+  "vocab_size": 172,
+  "vocab_coverage_audit": [
+    {
+      "task_id": "p2b_short_single_count_gt",
+      "length_bucket": "short",
+      "loop_structure": "single_loop",
+      "multi_loop_kind": "none",
+      "actual_ir_len": 28,
+      "max_local_index": 3,
+      "requested_prefix_len": 5,
+      "reached_loop_void": true,
+      "stop_reason": "reached_loop_void",
+      "v4_prefix_truncates": false
+    },
+    {
+      "task_id": "p2b_short_single_mem_sum_gt",
+      "length_bucket": "short",
+      "loop_structure": "single_loop",
+      "multi_loop_kind": "none",
+      "actual_ir_len": 47,
+      "max_local_index": 6,
+      "requested_prefix_len": 23,
+      "reached_loop_void": true,
+      "stop_reason": "reached_loop_void",
+      "v4_prefix_truncates": false
+    },
+    {
+      "task_id": "p2b_long_single_mem_clamp_weighted",
+      "length_bucket": "long",
+      "loop_structure": "single_loop",
+      "multi_loop_kind": "none",
+      "actual_ir_len": 66,
+      "max_local_index": 6,
+      "requested_prefix_len": 23,
+      "reached_loop_void": true,
+      "stop_reason": "reached_loop_void",
+      "v4_prefix_truncates": false
+    },
+    {
+      "task_id": "p2b_long_single_pure_banded",
+      "length_bucket": "long",
+      "loop_structure": "single_loop",
+      "multi_loop_kind": "none",
+      "actual_ir_len": 66,
+      "max_local_index": 5,
+      "requested_prefix_len": 23,
+      "reached_loop_void": true,
+      "stop_reason": "reached_loop_void",
+      "v4_prefix_truncates": false
+    },
+    {
+      "task_id": "p2b_short_multi_seq2pass_count",
+      "length_bucket": "short",
+      "loop_structure": "multi_loop",
+      "multi_loop_kind": "sequential_2pass",
+      "actual_ir_len": 51,
+      "max_local_index": 4,
+      "requested_prefix_len": 7,
+      "reached_loop_void": true,
+      "stop_reason": "reached_loop_void",
+      "v4_prefix_truncates": false
+    },
+    {
+      "task_id": "p2b_long_multi_seq2pass_above_avg",
+      "length_bucket": "long",
+      "loop_structure": "multi_loop",
+      "multi_loop_kind": "sequential_2pass",
+      "actual_ir_len": 85,
+      "max_local_index": 7,
+      "requested_prefix_len": 25,
+      "reached_loop_void": true,
+      "stop_reason": "reached_loop_void",
+      "v4_prefix_truncates": false
+    },
+    {
+      "task_id": "p2b_short_multi_nested2d_count",
+      "length_bucket": "short",
+      "loop_structure": "multi_loop",
+      "multi_loop_kind": "nested_2d",
+      "actual_ir_len": 45,
+      "max_local_index": 5,
+      "requested_prefix_len": 5,
+      "reached_loop_void": true,
+      "stop_reason": "reached_loop_void",
+      "v4_prefix_truncates": false
+    },
+    {
+      "task_id": "p2b_long_multi_nested2d_mem_sum",
+      "length_bucket": "long",
+      "loop_structure": "multi_loop",
+      "multi_loop_kind": "nested_2d",
+      "actual_ir_len": 85,
+      "max_local_index": 9,
+      "requested_prefix_len": 28,
+      "reached_loop_void": false,
+      "stop_reason": "local_index_gt_7:8",
+      "v4_prefix_truncates": true
+    }
+  ],
+  "deployable_arms": {
+    "baseline": {
+      "arm": "baseline",
+      "diagnostic_only": false,
+      "legacy_arm_alias": null,
+      "total": 8,
+      "valid": 8,
+      "solved": 0,
+      "solve_rate": 0.0,
+      "failure_counts": {
+        "trap_other": 2,
+        "wrong_output": 6
+      },
+      "by_length_bucket": {
+        "long": {
+          "solved": 0,
+          "total": 4
+        },
+        "short": {
+          "solved": 0,
+          "total": 4
+        }
+      },
+      "by_loop_structure": {
+        "multi_loop": {
+          "solved": 0,
+          "total": 4
+        },
+        "single_loop": {
+          "solved": 0,
+          "total": 4
+        }
+      },
+      "by_multi_loop_kind": {
+        "nested_2d": {
+          "solved": 0,
+          "total": 2
+        },
+        "none": {
+          "solved": 0,
+          "total": 4
+        },
+        "sequential_2pass": {
+          "solved": 0,
+          "total": 2
+        }
+      },
+      "tasks": [
+        {
+          "task_id": "p2b_short_single_count_gt",
+          "structure_group": "grp_single_threshold_count",
+          "length_bucket": "short",
+          "loop_structure": "single_loop",
+          "multi_loop_kind": "none",
+          "actual_ir_len": 28,
+          "pred_len": 35,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "hint_source": "prompt_only",
+          "prefix_requested_len": 0,
+          "prefix_stop_reason": "none",
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "forced_trace": {
+            "requested_prefix_tokens": [],
+            "requested_prefix_len": 0,
+            "actually_forced_tokens": [],
+            "actually_forced_len": 0,
+            "forced_truncated": false,
+            "first_rejected_token": null,
+            "reached_loop_void": false
+          },
+          "outcome": "trap_other",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_short_single_mem_sum_gt",
+          "structure_group": "grp_single_mem_slice_sum",
+          "length_bucket": "short",
+          "loop_structure": "single_loop",
+          "multi_loop_kind": "none",
+          "actual_ir_len": 47,
+          "pred_len": 127,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "hint_source": "prompt_only",
+          "prefix_requested_len": 0,
+          "prefix_stop_reason": "none",
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "forced_trace": {
+            "requested_prefix_tokens": [],
+            "requested_prefix_len": 0,
+            "actually_forced_tokens": [],
+            "actually_forced_len": 0,
+            "forced_truncated": false,
+            "first_rejected_token": null,
+            "reached_loop_void": false
+          },
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_long_single_mem_clamp_weighted",
+          "structure_group": "grp_single_mem_clamp_weighted",
+          "length_bucket": "long",
+          "loop_structure": "single_loop",
+          "multi_loop_kind": "none",
+          "actual_ir_len": 66,
+          "pred_len": 39,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "hint_source": "prompt_only",
+          "prefix_requested_len": 0,
+          "prefix_stop_reason": "none",
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "forced_trace": {
+            "requested_prefix_tokens": [],
+            "requested_prefix_len": 0,
+            "actually_forced_tokens": [],
+            "actually_forced_len": 0,
+            "forced_truncated": false,
+            "first_rejected_token": null,
+            "reached_loop_void": false
+          },
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_long_single_pure_banded",
+          "structure_group": "grp_single_pure_banded",
+          "length_bucket": "long",
+          "loop_structure": "single_loop",
+          "multi_loop_kind": "none",
+          "actual_ir_len": 66,
+          "pred_len": 86,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "hint_source": "prompt_only",
+          "prefix_requested_len": 0,
+          "prefix_stop_reason": "none",
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "forced_trace": {
+            "requested_prefix_tokens": [],
+            "requested_prefix_len": 0,
+            "actually_forced_tokens": [],
+            "actually_forced_len": 0,
+            "forced_truncated": false,
+            "first_rejected_token": null,
+            "reached_loop_void": false
+          },
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_short_multi_seq2pass_count",
+          "structure_group": "grp_multi_seq2pass_threshold",
+          "length_bucket": "short",
+          "loop_structure": "multi_loop",
+          "multi_loop_kind": "sequential_2pass",
+          "actual_ir_len": 51,
+          "pred_len": 50,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "hint_source": "prompt_only",
+          "prefix_requested_len": 0,
+          "prefix_stop_reason": "none",
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "forced_trace": {
+            "requested_prefix_tokens": [],
+            "requested_prefix_len": 0,
+            "actually_forced_tokens": [],
+            "actually_forced_len": 0,
+            "forced_truncated": false,
+            "first_rejected_token": null,
+            "reached_loop_void": false
+          },
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_long_multi_seq2pass_above_avg",
+          "structure_group": "grp_multi_seq2pass_above_avg",
+          "length_bucket": "long",
+          "loop_structure": "multi_loop",
+          "multi_loop_kind": "sequential_2pass",
+          "actual_ir_len": 85,
+          "pred_len": 24,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "hint_source": "prompt_only",
+          "prefix_requested_len": 0,
+          "prefix_stop_reason": "none",
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "forced_trace": {
+            "requested_prefix_tokens": [],
+            "requested_prefix_len": 0,
+            "actually_forced_tokens": [],
+            "actually_forced_len": 0,
+            "forced_truncated": false,
+            "first_rejected_token": null,
+            "reached_loop_void": false
+          },
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_short_multi_nested2d_count",
+          "structure_group": "grp_multi_nested2d_count",
+          "length_bucket": "short",
+          "loop_structure": "multi_loop",
+          "multi_loop_kind": "nested_2d",
+          "actual_ir_len": 45,
+          "pred_len": 42,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "hint_source": "prompt_only",
+          "prefix_requested_len": 0,
+          "prefix_stop_reason": "none",
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "forced_trace": {
+            "requested_prefix_tokens": [],
+            "requested_prefix_len": 0,
+            "actually_forced_tokens": [],
+            "actually_forced_len": 0,
+            "forced_truncated": false,
+            "first_rejected_token": null,
+            "reached_loop_void": false
+          },
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_long_multi_nested2d_mem_sum",
+          "structure_group": "grp_multi_nested2d_mem_sum",
+          "length_bucket": "long",
+          "loop_structure": "multi_loop",
+          "multi_loop_kind": "nested_2d",
+          "actual_ir_len": 85,
+          "pred_len": 33,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "hint_source": "prompt_only",
+          "prefix_requested_len": 0,
+          "prefix_stop_reason": "none",
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "forced_trace": {
+            "requested_prefix_tokens": [],
+            "requested_prefix_len": 0,
+            "actually_forced_tokens": [],
+            "actually_forced_len": 0,
+            "forced_truncated": false,
+            "first_rejected_token": null,
+            "reached_loop_void": false
+          },
+          "outcome": "trap_other",
+          "trap_reason": ""
+        }
+      ]
+    },
+    "roles_only": {
+      "arm": "roles_only",
+      "diagnostic_only": false,
+      "legacy_arm_alias": null,
+      "total": 8,
+      "valid": 8,
+      "solved": 0,
+      "solve_rate": 0.0,
+      "failure_counts": {
+        "trap_other": 3,
+        "wrong_output": 5
+      },
+      "by_length_bucket": {
+        "long": {
+          "solved": 0,
+          "total": 4
+        },
+        "short": {
+          "solved": 0,
+          "total": 4
+        }
+      },
+      "by_loop_structure": {
+        "multi_loop": {
+          "solved": 0,
+          "total": 4
+        },
+        "single_loop": {
+          "solved": 0,
+          "total": 4
+        }
+      },
+      "by_multi_loop_kind": {
+        "nested_2d": {
+          "solved": 0,
+          "total": 2
+        },
+        "none": {
+          "solved": 0,
+          "total": 4
+        },
+        "sequential_2pass": {
+          "solved": 0,
+          "total": 2
+        }
+      },
+      "tasks": [
+        {
+          "task_id": "p2b_short_single_count_gt",
+          "structure_group": "grp_single_threshold_count",
+          "length_bucket": "short",
+          "loop_structure": "single_loop",
+          "multi_loop_kind": "none",
+          "actual_ir_len": 28,
+          "pred_len": 36,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "hint_source": "fixture_metadata_contract",
+          "prefix_requested_len": 0,
+          "prefix_stop_reason": "none",
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "forced_trace": {
+            "requested_prefix_tokens": [],
+            "requested_prefix_len": 0,
+            "actually_forced_tokens": [],
+            "actually_forced_len": 0,
+            "forced_truncated": false,
+            "first_rejected_token": null,
+            "reached_loop_void": false
+          },
+          "outcome": "trap_other",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_short_single_mem_sum_gt",
+          "structure_group": "grp_single_mem_slice_sum",
+          "length_bucket": "short",
+          "loop_structure": "single_loop",
+          "multi_loop_kind": "none",
+          "actual_ir_len": 47,
+          "pred_len": 34,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "hint_source": "fixture_metadata_contract",
+          "prefix_requested_len": 0,
+          "prefix_stop_reason": "none",
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "forced_trace": {
+            "requested_prefix_tokens": [],
+            "requested_prefix_len": 0,
+            "actually_forced_tokens": [],
+            "actually_forced_len": 0,
+            "forced_truncated": false,
+            "first_rejected_token": null,
+            "reached_loop_void": false
+          },
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_long_single_mem_clamp_weighted",
+          "structure_group": "grp_single_mem_clamp_weighted",
+          "length_bucket": "long",
+          "loop_structure": "single_loop",
+          "multi_loop_kind": "none",
+          "actual_ir_len": 66,
+          "pred_len": 128,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "hint_source": "fixture_metadata_contract",
+          "prefix_requested_len": 0,
+          "prefix_stop_reason": "none",
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "forced_trace": {
+            "requested_prefix_tokens": [],
+            "requested_prefix_len": 0,
+            "actually_forced_tokens": [],
+            "actually_forced_len": 0,
+            "forced_truncated": false,
+            "first_rejected_token": null,
+            "reached_loop_void": false
+          },
+          "outcome": "trap_other",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_long_single_pure_banded",
+          "structure_group": "grp_single_pure_banded",
+          "length_bucket": "long",
+          "loop_structure": "single_loop",
+          "multi_loop_kind": "none",
+          "actual_ir_len": 66,
+          "pred_len": 127,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "hint_source": "fixture_metadata_contract",
+          "prefix_requested_len": 0,
+          "prefix_stop_reason": "none",
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "forced_trace": {
+            "requested_prefix_tokens": [],
+            "requested_prefix_len": 0,
+            "actually_forced_tokens": [],
+            "actually_forced_len": 0,
+            "forced_truncated": false,
+            "first_rejected_token": null,
+            "reached_loop_void": false
+          },
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_short_multi_seq2pass_count",
+          "structure_group": "grp_multi_seq2pass_threshold",
+          "length_bucket": "short",
+          "loop_structure": "multi_loop",
+          "multi_loop_kind": "sequential_2pass",
+          "actual_ir_len": 51,
+          "pred_len": 29,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "hint_source": "fixture_metadata_contract",
+          "prefix_requested_len": 0,
+          "prefix_stop_reason": "none",
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "forced_trace": {
+            "requested_prefix_tokens": [],
+            "requested_prefix_len": 0,
+            "actually_forced_tokens": [],
+            "actually_forced_len": 0,
+            "forced_truncated": false,
+            "first_rejected_token": null,
+            "reached_loop_void": false
+          },
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_long_multi_seq2pass_above_avg",
+          "structure_group": "grp_multi_seq2pass_above_avg",
+          "length_bucket": "long",
+          "loop_structure": "multi_loop",
+          "multi_loop_kind": "sequential_2pass",
+          "actual_ir_len": 85,
+          "pred_len": 128,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "hint_source": "fixture_metadata_contract",
+          "prefix_requested_len": 0,
+          "prefix_stop_reason": "none",
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "forced_trace": {
+            "requested_prefix_tokens": [],
+            "requested_prefix_len": 0,
+            "actually_forced_tokens": [],
+            "actually_forced_len": 0,
+            "forced_truncated": false,
+            "first_rejected_token": null,
+            "reached_loop_void": false
+          },
+          "outcome": "trap_other",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_short_multi_nested2d_count",
+          "structure_group": "grp_multi_nested2d_count",
+          "length_bucket": "short",
+          "loop_structure": "multi_loop",
+          "multi_loop_kind": "nested_2d",
+          "actual_ir_len": 45,
+          "pred_len": 40,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "hint_source": "fixture_metadata_contract",
+          "prefix_requested_len": 0,
+          "prefix_stop_reason": "none",
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "forced_trace": {
+            "requested_prefix_tokens": [],
+            "requested_prefix_len": 0,
+            "actually_forced_tokens": [],
+            "actually_forced_len": 0,
+            "forced_truncated": false,
+            "first_rejected_token": null,
+            "reached_loop_void": false
+          },
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_long_multi_nested2d_mem_sum",
+          "structure_group": "grp_multi_nested2d_mem_sum",
+          "length_bucket": "long",
+          "loop_structure": "multi_loop",
+          "multi_loop_kind": "nested_2d",
+          "actual_ir_len": 85,
+          "pred_len": 33,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "hint_source": "fixture_metadata_contract",
+          "prefix_requested_len": 0,
+          "prefix_stop_reason": "none",
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "forced_trace": {
+            "requested_prefix_tokens": [],
+            "requested_prefix_len": 0,
+            "actually_forced_tokens": [],
+            "actually_forced_len": 0,
+            "forced_truncated": false,
+            "first_rejected_token": null,
+            "reached_loop_void": false
+          },
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        }
+      ]
+    },
+    "structure_only": {
+      "arm": "structure_only",
+      "diagnostic_only": false,
+      "legacy_arm_alias": null,
+      "total": 8,
+      "valid": 8,
+      "solved": 0,
+      "solve_rate": 0.0,
+      "failure_counts": {
+        "trap_other": 3,
+        "wrong_output": 5
+      },
+      "by_length_bucket": {
+        "long": {
+          "solved": 0,
+          "total": 4
+        },
+        "short": {
+          "solved": 0,
+          "total": 4
+        }
+      },
+      "by_loop_structure": {
+        "multi_loop": {
+          "solved": 0,
+          "total": 4
+        },
+        "single_loop": {
+          "solved": 0,
+          "total": 4
+        }
+      },
+      "by_multi_loop_kind": {
+        "nested_2d": {
+          "solved": 0,
+          "total": 2
+        },
+        "none": {
+          "solved": 0,
+          "total": 4
+        },
+        "sequential_2pass": {
+          "solved": 0,
+          "total": 2
+        }
+      },
+      "tasks": [
+        {
+          "task_id": "p2b_short_single_count_gt",
+          "structure_group": "grp_single_threshold_count",
+          "length_bucket": "short",
+          "loop_structure": "single_loop",
+          "multi_loop_kind": "none",
+          "actual_ir_len": 28,
+          "pred_len": 25,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "hint_source": "fixture_metadata_loop_kind",
+          "prefix_requested_len": 0,
+          "prefix_stop_reason": "none",
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "forced_trace": {
+            "requested_prefix_tokens": [],
+            "requested_prefix_len": 0,
+            "actually_forced_tokens": [],
+            "actually_forced_len": 0,
+            "forced_truncated": false,
+            "first_rejected_token": null,
+            "reached_loop_void": false
+          },
+          "outcome": "trap_other",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_short_single_mem_sum_gt",
+          "structure_group": "grp_single_mem_slice_sum",
+          "length_bucket": "short",
+          "loop_structure": "single_loop",
+          "multi_loop_kind": "none",
+          "actual_ir_len": 47,
+          "pred_len": 34,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "hint_source": "fixture_metadata_loop_kind",
+          "prefix_requested_len": 0,
+          "prefix_stop_reason": "none",
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "forced_trace": {
+            "requested_prefix_tokens": [],
+            "requested_prefix_len": 0,
+            "actually_forced_tokens": [],
+            "actually_forced_len": 0,
+            "forced_truncated": false,
+            "first_rejected_token": null,
+            "reached_loop_void": false
+          },
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_long_single_mem_clamp_weighted",
+          "structure_group": "grp_single_mem_clamp_weighted",
+          "length_bucket": "long",
+          "loop_structure": "single_loop",
+          "multi_loop_kind": "none",
+          "actual_ir_len": 66,
+          "pred_len": 127,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "hint_source": "fixture_metadata_loop_kind",
+          "prefix_requested_len": 0,
+          "prefix_stop_reason": "none",
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "forced_trace": {
+            "requested_prefix_tokens": [],
+            "requested_prefix_len": 0,
+            "actually_forced_tokens": [],
+            "actually_forced_len": 0,
+            "forced_truncated": false,
+            "first_rejected_token": null,
+            "reached_loop_void": false
+          },
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_long_single_pure_banded",
+          "structure_group": "grp_single_pure_banded",
+          "length_bucket": "long",
+          "loop_structure": "single_loop",
+          "multi_loop_kind": "none",
+          "actual_ir_len": 66,
+          "pred_len": 127,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "hint_source": "fixture_metadata_loop_kind",
+          "prefix_requested_len": 0,
+          "prefix_stop_reason": "none",
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "forced_trace": {
+            "requested_prefix_tokens": [],
+            "requested_prefix_len": 0,
+            "actually_forced_tokens": [],
+            "actually_forced_len": 0,
+            "forced_truncated": false,
+            "first_rejected_token": null,
+            "reached_loop_void": false
+          },
+          "outcome": "trap_other",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_short_multi_seq2pass_count",
+          "structure_group": "grp_multi_seq2pass_threshold",
+          "length_bucket": "short",
+          "loop_structure": "multi_loop",
+          "multi_loop_kind": "sequential_2pass",
+          "actual_ir_len": 51,
+          "pred_len": 83,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "hint_source": "fixture_metadata_loop_kind",
+          "prefix_requested_len": 0,
+          "prefix_stop_reason": "none",
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "forced_trace": {
+            "requested_prefix_tokens": [],
+            "requested_prefix_len": 0,
+            "actually_forced_tokens": [],
+            "actually_forced_len": 0,
+            "forced_truncated": false,
+            "first_rejected_token": null,
+            "reached_loop_void": false
+          },
+          "outcome": "trap_other",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_long_multi_seq2pass_above_avg",
+          "structure_group": "grp_multi_seq2pass_above_avg",
+          "length_bucket": "long",
+          "loop_structure": "multi_loop",
+          "multi_loop_kind": "sequential_2pass",
+          "actual_ir_len": 85,
+          "pred_len": 39,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "hint_source": "fixture_metadata_loop_kind",
+          "prefix_requested_len": 0,
+          "prefix_stop_reason": "none",
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "forced_trace": {
+            "requested_prefix_tokens": [],
+            "requested_prefix_len": 0,
+            "actually_forced_tokens": [],
+            "actually_forced_len": 0,
+            "forced_truncated": false,
+            "first_rejected_token": null,
+            "reached_loop_void": false
+          },
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_short_multi_nested2d_count",
+          "structure_group": "grp_multi_nested2d_count",
+          "length_bucket": "short",
+          "loop_structure": "multi_loop",
+          "multi_loop_kind": "nested_2d",
+          "actual_ir_len": 45,
+          "pred_len": 40,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "hint_source": "fixture_metadata_loop_kind",
+          "prefix_requested_len": 0,
+          "prefix_stop_reason": "none",
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "forced_trace": {
+            "requested_prefix_tokens": [],
+            "requested_prefix_len": 0,
+            "actually_forced_tokens": [],
+            "actually_forced_len": 0,
+            "forced_truncated": false,
+            "first_rejected_token": null,
+            "reached_loop_void": false
+          },
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_long_multi_nested2d_mem_sum",
+          "structure_group": "grp_multi_nested2d_mem_sum",
+          "length_bucket": "long",
+          "loop_structure": "multi_loop",
+          "multi_loop_kind": "nested_2d",
+          "actual_ir_len": 85,
+          "pred_len": 128,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "hint_source": "fixture_metadata_loop_kind",
+          "prefix_requested_len": 0,
+          "prefix_stop_reason": "none",
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "forced_trace": {
+            "requested_prefix_tokens": [],
+            "requested_prefix_len": 0,
+            "actually_forced_tokens": [],
+            "actually_forced_len": 0,
+            "forced_truncated": false,
+            "first_rejected_token": null,
+            "reached_loop_void": false
+          },
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        }
+      ]
+    },
+    "both": {
+      "arm": "both",
+      "diagnostic_only": false,
+      "legacy_arm_alias": null,
+      "total": 8,
+      "valid": 8,
+      "solved": 0,
+      "solve_rate": 0.0,
+      "failure_counts": {
+        "trap_other": 2,
+        "wrong_output": 6
+      },
+      "by_length_bucket": {
+        "long": {
+          "solved": 0,
+          "total": 4
+        },
+        "short": {
+          "solved": 0,
+          "total": 4
+        }
+      },
+      "by_loop_structure": {
+        "multi_loop": {
+          "solved": 0,
+          "total": 4
+        },
+        "single_loop": {
+          "solved": 0,
+          "total": 4
+        }
+      },
+      "by_multi_loop_kind": {
+        "nested_2d": {
+          "solved": 0,
+          "total": 2
+        },
+        "none": {
+          "solved": 0,
+          "total": 4
+        },
+        "sequential_2pass": {
+          "solved": 0,
+          "total": 2
+        }
+      },
+      "tasks": [
+        {
+          "task_id": "p2b_short_single_count_gt",
+          "structure_group": "grp_single_threshold_count",
+          "length_bucket": "short",
+          "loop_structure": "single_loop",
+          "multi_loop_kind": "none",
+          "actual_ir_len": 28,
+          "pred_len": 25,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "hint_source": "fixture_metadata_contract_and_loop_kind",
+          "prefix_requested_len": 0,
+          "prefix_stop_reason": "none",
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "forced_trace": {
+            "requested_prefix_tokens": [],
+            "requested_prefix_len": 0,
+            "actually_forced_tokens": [],
+            "actually_forced_len": 0,
+            "forced_truncated": false,
+            "first_rejected_token": null,
+            "reached_loop_void": false
+          },
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_short_single_mem_sum_gt",
+          "structure_group": "grp_single_mem_slice_sum",
+          "length_bucket": "short",
+          "loop_structure": "single_loop",
+          "multi_loop_kind": "none",
+          "actual_ir_len": 47,
+          "pred_len": 34,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "hint_source": "fixture_metadata_contract_and_loop_kind",
+          "prefix_requested_len": 0,
+          "prefix_stop_reason": "none",
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "forced_trace": {
+            "requested_prefix_tokens": [],
+            "requested_prefix_len": 0,
+            "actually_forced_tokens": [],
+            "actually_forced_len": 0,
+            "forced_truncated": false,
+            "first_rejected_token": null,
+            "reached_loop_void": false
+          },
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_long_single_mem_clamp_weighted",
+          "structure_group": "grp_single_mem_clamp_weighted",
+          "length_bucket": "long",
+          "loop_structure": "single_loop",
+          "multi_loop_kind": "none",
+          "actual_ir_len": 66,
+          "pred_len": 128,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "hint_source": "fixture_metadata_contract_and_loop_kind",
+          "prefix_requested_len": 0,
+          "prefix_stop_reason": "none",
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "forced_trace": {
+            "requested_prefix_tokens": [],
+            "requested_prefix_len": 0,
+            "actually_forced_tokens": [],
+            "actually_forced_len": 0,
+            "forced_truncated": false,
+            "first_rejected_token": null,
+            "reached_loop_void": false
+          },
+          "outcome": "trap_other",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_long_single_pure_banded",
+          "structure_group": "grp_single_pure_banded",
+          "length_bucket": "long",
+          "loop_structure": "single_loop",
+          "multi_loop_kind": "none",
+          "actual_ir_len": 66,
+          "pred_len": 127,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "hint_source": "fixture_metadata_contract_and_loop_kind",
+          "prefix_requested_len": 0,
+          "prefix_stop_reason": "none",
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "forced_trace": {
+            "requested_prefix_tokens": [],
+            "requested_prefix_len": 0,
+            "actually_forced_tokens": [],
+            "actually_forced_len": 0,
+            "forced_truncated": false,
+            "first_rejected_token": null,
+            "reached_loop_void": false
+          },
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_short_multi_seq2pass_count",
+          "structure_group": "grp_multi_seq2pass_threshold",
+          "length_bucket": "short",
+          "loop_structure": "multi_loop",
+          "multi_loop_kind": "sequential_2pass",
+          "actual_ir_len": 51,
+          "pred_len": 25,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "hint_source": "fixture_metadata_contract_and_loop_kind",
+          "prefix_requested_len": 0,
+          "prefix_stop_reason": "none",
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "forced_trace": {
+            "requested_prefix_tokens": [],
+            "requested_prefix_len": 0,
+            "actually_forced_tokens": [],
+            "actually_forced_len": 0,
+            "forced_truncated": false,
+            "first_rejected_token": null,
+            "reached_loop_void": false
+          },
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_long_multi_seq2pass_above_avg",
+          "structure_group": "grp_multi_seq2pass_above_avg",
+          "length_bucket": "long",
+          "loop_structure": "multi_loop",
+          "multi_loop_kind": "sequential_2pass",
+          "actual_ir_len": 85,
+          "pred_len": 128,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "hint_source": "fixture_metadata_contract_and_loop_kind",
+          "prefix_requested_len": 0,
+          "prefix_stop_reason": "none",
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "forced_trace": {
+            "requested_prefix_tokens": [],
+            "requested_prefix_len": 0,
+            "actually_forced_tokens": [],
+            "actually_forced_len": 0,
+            "forced_truncated": false,
+            "first_rejected_token": null,
+            "reached_loop_void": false
+          },
+          "outcome": "trap_other",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_short_multi_nested2d_count",
+          "structure_group": "grp_multi_nested2d_count",
+          "length_bucket": "short",
+          "loop_structure": "multi_loop",
+          "multi_loop_kind": "nested_2d",
+          "actual_ir_len": 45,
+          "pred_len": 40,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "hint_source": "fixture_metadata_contract_and_loop_kind",
+          "prefix_requested_len": 0,
+          "prefix_stop_reason": "none",
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "forced_trace": {
+            "requested_prefix_tokens": [],
+            "requested_prefix_len": 0,
+            "actually_forced_tokens": [],
+            "actually_forced_len": 0,
+            "forced_truncated": false,
+            "first_rejected_token": null,
+            "reached_loop_void": false
+          },
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_long_multi_nested2d_mem_sum",
+          "structure_group": "grp_multi_nested2d_mem_sum",
+          "length_bucket": "long",
+          "loop_structure": "multi_loop",
+          "multi_loop_kind": "nested_2d",
+          "actual_ir_len": 85,
+          "pred_len": 33,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "hint_source": "fixture_metadata_contract_and_loop_kind",
+          "prefix_requested_len": 0,
+          "prefix_stop_reason": "none",
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "forced_trace": {
+            "requested_prefix_tokens": [],
+            "requested_prefix_len": 0,
+            "actually_forced_tokens": [],
+            "actually_forced_len": 0,
+            "forced_truncated": false,
+            "first_rejected_token": null,
+            "reached_loop_void": false
+          },
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        }
+      ]
+    }
+  },
+  "diagnostic_only_arms": {
+    "reference_prefix_predicted_body": {
+      "arm": "reference_prefix_predicted_body",
+      "diagnostic_only": true,
+      "legacy_arm_alias": "oracle_structure_predicted_body",
+      "total": 8,
+      "valid": 8,
+      "solved": 0,
+      "solve_rate": 0.0,
+      "failure_counts": {
+        "trap_other": 4,
+        "wrong_output": 4
+      },
+      "by_length_bucket": {
+        "long": {
+          "solved": 0,
+          "total": 4
+        },
+        "short": {
+          "solved": 0,
+          "total": 4
+        }
+      },
+      "by_loop_structure": {
+        "multi_loop": {
+          "solved": 0,
+          "total": 4
+        },
+        "single_loop": {
+          "solved": 0,
+          "total": 4
+        }
+      },
+      "by_multi_loop_kind": {
+        "nested_2d": {
+          "solved": 0,
+          "total": 2
+        },
+        "none": {
+          "solved": 0,
+          "total": 4
+        },
+        "sequential_2pass": {
+          "solved": 0,
+          "total": 2
+        }
+      },
+      "tasks": [
+        {
+          "task_id": "p2b_short_single_count_gt",
+          "structure_group": "grp_single_threshold_count",
+          "length_bucket": "short",
+          "loop_structure": "single_loop",
+          "multi_loop_kind": "none",
+          "actual_ir_len": 28,
+          "pred_len": 35,
+          "valid_ir": true,
+          "diagnostic_only": true,
+          "hint_source": "reference_ir_prefix_forced_decode",
+          "prefix_requested_len": 5,
+          "prefix_stop_reason": "reached_loop_void",
+          "oracle_prefix_len": 5,
+          "oracle_reaches_loop_void": true,
+          "forced_trace": {
+            "requested_prefix_tokens": [
+              "i32_const_0",
+              "local_set_2",
+              "i32_const_0",
+              "local_set_3",
+              "loop_void"
+            ],
+            "requested_prefix_len": 5,
+            "actually_forced_tokens": [
+              "i32_const_0",
+              "local_set_2",
+              "i32_const_0",
+              "local_set_3",
+              "loop_void"
+            ],
+            "actually_forced_len": 5,
+            "forced_truncated": false,
+            "first_rejected_token": null,
+            "reached_loop_void": true
+          },
+          "outcome": "trap_other",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_short_single_mem_sum_gt",
+          "structure_group": "grp_single_mem_slice_sum",
+          "length_bucket": "short",
+          "loop_structure": "single_loop",
+          "multi_loop_kind": "none",
+          "actual_ir_len": 47,
+          "pred_len": 49,
+          "valid_ir": true,
+          "diagnostic_only": true,
+          "hint_source": "reference_ir_prefix_forced_decode",
+          "prefix_requested_len": 23,
+          "prefix_stop_reason": "reached_loop_void",
+          "oracle_prefix_len": 23,
+          "oracle_reaches_loop_void": true,
+          "forced_trace": {
+            "requested_prefix_tokens": [
+              "i32_const_0",
+              "local_set_3",
+              "i32_const_0",
+              "local_set_4",
+              "local_get_1",
+              "i32_const_0",
+              "local_get_1",
+              "i32_const_0",
+              "i32_gt_s",
+              "select",
+              "local_set_5",
+              "local_get_5",
+              "i32_const_16",
+              "i32_const_32",
+              "i32_mul",
+              "local_get_5",
+              "i32_const_16",
+              "i32_const_32",
+              "i32_mul",
+              "i32_lt_s",
+              "select",
+              "local_set_5",
+              "loop_void"
+            ],
+            "requested_prefix_len": 23,
+            "actually_forced_tokens": [
+              "i32_const_0",
+              "local_set_3",
+              "i32_const_0",
+              "local_set_4",
+              "local_get_1",
+              "i32_const_0",
+              "local_get_1",
+              "i32_const_0",
+              "i32_gt_s",
+              "select",
+              "local_set_5",
+              "local_get_5",
+              "i32_const_16",
+              "i32_const_32",
+              "i32_mul",
+              "local_get_5",
+              "i32_const_16",
+              "i32_const_32",
+              "i32_mul",
+              "i32_lt_s",
+              "select",
+              "local_set_5",
+              "loop_void"
+            ],
+            "actually_forced_len": 23,
+            "forced_truncated": false,
+            "first_rejected_token": null,
+            "reached_loop_void": true
+          },
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_long_single_mem_clamp_weighted",
+          "structure_group": "grp_single_mem_clamp_weighted",
+          "length_bucket": "long",
+          "loop_structure": "single_loop",
+          "multi_loop_kind": "none",
+          "actual_ir_len": 66,
+          "pred_len": 127,
+          "valid_ir": true,
+          "diagnostic_only": true,
+          "hint_source": "reference_ir_prefix_forced_decode",
+          "prefix_requested_len": 23,
+          "prefix_stop_reason": "reached_loop_void",
+          "oracle_prefix_len": 23,
+          "oracle_reaches_loop_void": true,
+          "forced_trace": {
+            "requested_prefix_tokens": [
+              "i32_const_0",
+              "local_set_3",
+              "i32_const_0",
+              "local_set_4",
+              "local_get_1",
+              "i32_const_0",
+              "local_get_1",
+              "i32_const_0",
+              "i32_gt_s",
+              "select",
+              "local_set_5",
+              "local_get_5",
+              "i32_const_16",
+              "i32_const_32",
+              "i32_mul",
+              "local_get_5",
+              "i32_const_16",
+              "i32_const_32",
+              "i32_mul",
+              "i32_lt_s",
+              "select",
+              "local_set_5",
+              "loop_void"
+            ],
+            "requested_prefix_len": 23,
+            "actually_forced_tokens": [
+              "i32_const_0",
+              "local_set_3",
+              "i32_const_0",
+              "local_set_4",
+              "local_get_1",
+              "i32_const_0",
+              "local_get_1",
+              "i32_const_0",
+              "i32_gt_s",
+              "select",
+              "local_set_5",
+              "local_get_5",
+              "i32_const_16",
+              "i32_const_32",
+              "i32_mul",
+              "local_get_5",
+              "i32_const_16",
+              "i32_const_32",
+              "i32_mul",
+              "i32_lt_s",
+              "select",
+              "local_set_5",
+              "loop_void"
+            ],
+            "actually_forced_len": 23,
+            "forced_truncated": false,
+            "first_rejected_token": null,
+            "reached_loop_void": true
+          },
+          "outcome": "trap_other",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_long_single_pure_banded",
+          "structure_group": "grp_single_pure_banded",
+          "length_bucket": "long",
+          "loop_structure": "single_loop",
+          "multi_loop_kind": "none",
+          "actual_ir_len": 66,
+          "pred_len": 128,
+          "valid_ir": true,
+          "diagnostic_only": true,
+          "hint_source": "reference_ir_prefix_forced_decode",
+          "prefix_requested_len": 23,
+          "prefix_stop_reason": "reached_loop_void",
+          "oracle_prefix_len": 23,
+          "oracle_reaches_loop_void": true,
+          "forced_trace": {
+            "requested_prefix_tokens": [
+              "i32_const_0",
+              "local_set_3",
+              "i32_const_0",
+              "local_set_4",
+              "local_get_0",
+              "i32_const_0",
+              "local_get_0",
+              "i32_const_0",
+              "i32_gt_s",
+              "select",
+              "local_set_5",
+              "local_get_5",
+              "i32_const_16",
+              "i32_const_32",
+              "i32_mul",
+              "local_get_5",
+              "i32_const_16",
+              "i32_const_32",
+              "i32_mul",
+              "i32_lt_s",
+              "select",
+              "local_set_5",
+              "loop_void"
+            ],
+            "requested_prefix_len": 23,
+            "actually_forced_tokens": [
+              "i32_const_0",
+              "local_set_3",
+              "i32_const_0",
+              "local_set_4",
+              "local_get_0",
+              "i32_const_0",
+              "local_get_0",
+              "i32_const_0",
+              "i32_gt_s",
+              "select",
+              "local_set_5",
+              "local_get_5",
+              "i32_const_16",
+              "i32_const_32",
+              "i32_mul",
+              "local_get_5",
+              "i32_const_16",
+              "i32_const_32",
+              "i32_mul",
+              "i32_lt_s",
+              "select",
+              "local_set_5",
+              "loop_void"
+            ],
+            "actually_forced_len": 23,
+            "forced_truncated": false,
+            "first_rejected_token": null,
+            "reached_loop_void": true
+          },
+          "outcome": "trap_other",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_short_multi_seq2pass_count",
+          "structure_group": "grp_multi_seq2pass_threshold",
+          "length_bucket": "short",
+          "loop_structure": "multi_loop",
+          "multi_loop_kind": "sequential_2pass",
+          "actual_ir_len": 51,
+          "pred_len": 25,
+          "valid_ir": true,
+          "diagnostic_only": true,
+          "hint_source": "reference_ir_prefix_forced_decode",
+          "prefix_requested_len": 7,
+          "prefix_stop_reason": "reached_loop_void",
+          "oracle_prefix_len": 7,
+          "oracle_reaches_loop_void": true,
+          "forced_trace": {
+            "requested_prefix_tokens": [
+              "i32_const_0",
+              "local_set_2",
+              "i32_const_0",
+              "local_set_3",
+              "i32_const_0",
+              "local_set_4",
+              "loop_void"
+            ],
+            "requested_prefix_len": 7,
+            "actually_forced_tokens": [
+              "i32_const_0",
+              "local_set_2",
+              "i32_const_0",
+              "local_set_3",
+              "i32_const_0",
+              "local_set_4",
+              "loop_void"
+            ],
+            "actually_forced_len": 7,
+            "forced_truncated": false,
+            "first_rejected_token": null,
+            "reached_loop_void": true
+          },
+          "outcome": "trap_other",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_long_multi_seq2pass_above_avg",
+          "structure_group": "grp_multi_seq2pass_above_avg",
+          "length_bucket": "long",
+          "loop_structure": "multi_loop",
+          "multi_loop_kind": "sequential_2pass",
+          "actual_ir_len": 85,
+          "pred_len": 51,
+          "valid_ir": true,
+          "diagnostic_only": true,
+          "hint_source": "reference_ir_prefix_forced_decode",
+          "prefix_requested_len": 25,
+          "prefix_stop_reason": "reached_loop_void",
+          "oracle_prefix_len": 25,
+          "oracle_reaches_loop_void": true,
+          "forced_trace": {
+            "requested_prefix_tokens": [
+              "i32_const_0",
+              "local_set_2",
+              "i32_const_0",
+              "local_set_3",
+              "i32_const_0",
+              "local_set_4",
+              "local_get_1",
+              "i32_const_0",
+              "local_get_1",
+              "i32_const_0",
+              "i32_gt_s",
+              "select",
+              "local_set_5",
+              "local_get_5",
+              "i32_const_16",
+              "i32_const_16",
+              "i32_mul",
+              "local_get_5",
+              "i32_const_16",
+              "i32_const_16",
+              "i32_mul",
+              "i32_lt_s",
+              "select",
+              "local_set_5",
+              "loop_void"
+            ],
+            "requested_prefix_len": 25,
+            "actually_forced_tokens": [
+              "i32_const_0",
+              "local_set_2",
+              "i32_const_0",
+              "local_set_3",
+              "i32_const_0",
+              "local_set_4",
+              "local_get_1",
+              "i32_const_0",
+              "local_get_1",
+              "i32_const_0",
+              "i32_gt_s",
+              "select",
+              "local_set_5",
+              "local_get_5",
+              "i32_const_16",
+              "i32_const_16",
+              "i32_mul",
+              "local_get_5",
+              "i32_const_16",
+              "i32_const_16",
+              "i32_mul",
+              "i32_lt_s",
+              "select",
+              "local_set_5",
+              "loop_void"
+            ],
+            "actually_forced_len": 25,
+            "forced_truncated": false,
+            "first_rejected_token": null,
+            "reached_loop_void": true
+          },
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_short_multi_nested2d_count",
+          "structure_group": "grp_multi_nested2d_count",
+          "length_bucket": "short",
+          "loop_structure": "multi_loop",
+          "multi_loop_kind": "nested_2d",
+          "actual_ir_len": 45,
+          "pred_len": 128,
+          "valid_ir": true,
+          "diagnostic_only": true,
+          "hint_source": "reference_ir_prefix_forced_decode",
+          "prefix_requested_len": 5,
+          "prefix_stop_reason": "reached_loop_void",
+          "oracle_prefix_len": 5,
+          "oracle_reaches_loop_void": true,
+          "forced_trace": {
+            "requested_prefix_tokens": [
+              "i32_const_0",
+              "local_set_3",
+              "i32_const_0",
+              "local_set_4",
+              "loop_void"
+            ],
+            "requested_prefix_len": 5,
+            "actually_forced_tokens": [
+              "i32_const_0",
+              "local_set_3",
+              "i32_const_0",
+              "local_set_4",
+              "loop_void"
+            ],
+            "actually_forced_len": 5,
+            "forced_truncated": false,
+            "first_rejected_token": null,
+            "reached_loop_void": true
+          },
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_long_multi_nested2d_mem_sum",
+          "structure_group": "grp_multi_nested2d_mem_sum",
+          "length_bucket": "long",
+          "loop_structure": "multi_loop",
+          "multi_loop_kind": "nested_2d",
+          "actual_ir_len": 85,
+          "pred_len": 29,
+          "valid_ir": true,
+          "diagnostic_only": true,
+          "hint_source": "reference_ir_prefix_forced_decode",
+          "prefix_requested_len": 28,
+          "prefix_stop_reason": "local_index_gt_7:8",
+          "oracle_prefix_len": 28,
+          "oracle_reaches_loop_void": false,
+          "forced_trace": {
+            "requested_prefix_tokens": [
+              "i32_const_0",
+              "local_set_4",
+              "i32_const_0",
+              "local_set_5",
+              "local_get_1",
+              "i32_const_0",
+              "local_get_1",
+              "i32_const_0",
+              "i32_gt_s",
+              "select",
+              "local_set_7",
+              "local_get_7",
+              "i32_const_8",
+              "i32_const_8",
+              "i32_mul",
+              "local_get_7",
+              "i32_const_8",
+              "i32_const_8",
+              "i32_mul",
+              "i32_lt_s",
+              "select",
+              "local_set_7",
+              "local_get_2",
+              "i32_const_0",
+              "local_get_2",
+              "i32_const_0",
+              "i32_gt_s",
+              "select"
+            ],
+            "requested_prefix_len": 28,
+            "actually_forced_tokens": [
+              "i32_const_0",
+              "local_set_4",
+              "i32_const_0",
+              "local_set_5",
+              "local_get_1",
+              "i32_const_0",
+              "local_get_1",
+              "i32_const_0",
+              "i32_gt_s",
+              "select",
+              "local_set_7",
+              "local_get_7",
+              "i32_const_8",
+              "i32_const_8",
+              "i32_mul",
+              "local_get_7",
+              "i32_const_8",
+              "i32_const_8",
+              "i32_mul",
+              "i32_lt_s",
+              "select",
+              "local_set_7",
+              "local_get_2",
+              "i32_const_0",
+              "local_get_2",
+              "i32_const_0",
+              "i32_gt_s",
+              "select"
+            ],
+            "actually_forced_len": 28,
+            "forced_truncated": false,
+            "first_rejected_token": null,
+            "reached_loop_void": false
+          },
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        }
+      ]
+    }
+  },
+  "wall_seconds": 99.56
+}

@@ -1,0 +1,1525 @@
+{
+  "candidates_file": "p0b_long_gt_48_dev_candidates.jsonl",
+  "funnel": {
+    "all_stages_have_candidates": 17,
+    "any_stage_empty_candidates": 0,
+    "dag_triggered": 17,
+    "planner_fallback_default": 4,
+    "planner_parsed": 13,
+    "total_tasks": 23
+  },
+  "live_flat_flex_k12_hidden": 5,
+  "live_flat_greedy_hidden": 2,
+  "live_results_file": "p0b_long_gt_48_recapture_product_results.json",
+  "orders": {
+    "best_first_rank_32": {
+      "attempt_failure_counts": {
+        "e2e_mismatch": 257,
+        "root_missing_call_local": 3,
+        "trap_fuel": 103
+      },
+      "combination_order": "best_first_rank",
+      "decomposed_hidden_pass_count": 0,
+      "decomposed_hidden_pass_ids": [],
+      "helper_execution_status_hist": {
+        "not_executed": 17
+      },
+      "max_combinations": 32,
+      "reproduction_mismatches": [],
+      "runtime_exec_hidden_pass_count": 0,
+      "runtime_exec_hidden_pass_ids": [],
+      "task_failure_counts": {
+        "e2e_mismatch": 12,
+        "root_missing_call_local": 3,
+        "trap_fuel": 10
+      },
+      "tasks": [
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 8,
+            "trap_fuel": 8
+          },
+          "combinations_evaluated": 16,
+          "distinct_stage_candidates_reached": {
+            "loop_driver": 2,
+            "step_kernel": 8
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:trap_fuel:plan_module failed: execute typed case 1 on `run`: wasm invoke trapped: error while executing at wasm backtrace:\n    0: ",
+          "static_target_present": false,
+          "task_id": "algo_long_01_nested_tri_sum",
+          "total_possible_combinations": 16,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 22,
+            "trap_fuel": 10
+          },
+          "combinations_evaluated": 32,
+          "distinct_stage_candidates_reached": {
+            "helper_0": 7,
+            "root": 7
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:e2e_mismatch:plan_module failed: typed case 0 failed on `run`: expected=I32(0), got=I32(4)\nHint: Verify acyclicity, effects, arena me",
+          "static_target_present": false,
+          "task_id": "algo_long_02_nested_grid_xor3",
+          "total_possible_combinations": 64,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 26,
+            "trap_fuel": 6
+          },
+          "combinations_evaluated": 32,
+          "distinct_stage_candidates_reached": {
+            "check_pair": 6,
+            "count_pairs": 7
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:e2e_mismatch:plan_module failed: typed case 3 failed on `run`: expected=I32(2), got=I32(0)\nHint: Verify acyclicity, effects, arena me",
+          "static_target_present": false,
+          "task_id": "algo_long_03_nested_pairs_mod3",
+          "total_possible_combinations": 42,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 32
+          },
+          "combinations_evaluated": 32,
+          "distinct_stage_candidates_reached": {
+            "count_primes": 7,
+            "is_prime": 5
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:e2e_mismatch:plan_module failed: typed case 2 failed on `run`: expected=I32(1), got=I32(0)\nHint: Verify acyclicity, effects, arena me",
+          "static_target_present": false,
+          "task_id": "algo_long_04_count_primes",
+          "total_possible_combinations": 35,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 22,
+            "trap_fuel": 2
+          },
+          "combinations_evaluated": 24,
+          "distinct_stage_candidates_reached": {
+            "bit_sum": 8,
+            "sum_loop": 3
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:e2e_mismatch:plan_module failed: typed case 1 failed on `run`: expected=I32(2), got=I32(0)\nHint: Verify acyclicity, effects, arena me",
+          "static_target_present": false,
+          "task_id": "algo_long_06_sum_popcounts",
+          "total_possible_combinations": 24,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "trap_fuel": 16
+          },
+          "combinations_evaluated": 16,
+          "distinct_stage_candidates_reached": {
+            "loop_driver": 2,
+            "step_kernel": 8
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:trap_fuel:plan_module failed: execute typed case 1 on `run`: wasm invoke trapped: error while executing at wasm backtrace:\n    0: ",
+          "static_target_present": false,
+          "task_id": "algo_long_07_digit_sum_b10",
+          "total_possible_combinations": 16,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 1,
+            "trap_fuel": 31
+          },
+          "combinations_evaluated": 32,
+          "distinct_stage_candidates_reached": {
+            "modular_step": 6,
+            "sum_modular_powers": 7
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:trap_fuel:plan_module failed: execute typed case 0 on `run`: wasm invoke trapped: error while executing at wasm backtrace:\n    0: ",
+          "static_target_present": false,
+          "task_id": "algo_long_09_mod_pow",
+          "total_possible_combinations": 48,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "root_missing_call_local": 1
+          },
+          "combinations_evaluated": 0,
+          "distinct_stage_candidates_reached": {
+            "helper_0": 0,
+            "root": 0
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_exec_error:root_missing_call_local:root stage root omitted required call_local",
+          "static_target_present": false,
+          "task_id": "algo_long_10_nested_mul_mod10",
+          "total_possible_combinations": 0,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 22,
+            "trap_fuel": 10
+          },
+          "combinations_evaluated": 32,
+          "distinct_stage_candidates_reached": {
+            "divisor_sum": 7,
+            "nested_sum": 7
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:trap_fuel:plan_module failed: execute typed case 1 on `run`: wasm invoke trapped: error while executing at wasm backtrace:\n    0: ",
+          "static_target_present": false,
+          "task_id": "algo_long_11_sum_divisor_counts",
+          "total_possible_combinations": 56,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 28,
+            "trap_fuel": 4
+          },
+          "combinations_evaluated": 32,
+          "distinct_stage_candidates_reached": {
+            "count_points": 7,
+            "is_valid_point": 7
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:e2e_mismatch:plan_module failed: typed case 1 failed on `run`: expected=I32(0), got=I32(1)\nHint: Verify acyclicity, effects, arena me",
+          "static_target_present": false,
+          "task_id": "algo_long_12_lattice_circle_quad",
+          "total_possible_combinations": 64,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "root_missing_call_local": 1
+          },
+          "combinations_evaluated": 0,
+          "distinct_stage_candidates_reached": {
+            "stage_0": 0,
+            "stage_1": 0
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_exec_error:root_missing_call_local:root stage stage_1 omitted required call_local",
+          "static_target_present": false,
+          "task_id": "algo_long_14_alt_weighted_sq",
+          "total_possible_combinations": 0,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 8
+          },
+          "combinations_evaluated": 8,
+          "distinct_stage_candidates_reached": {
+            "loop_driver": 1,
+            "step_kernel": 8
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:e2e_mismatch:plan_module failed: typed case 0 failed on `run`: expected=I32(0), got=I32(1)\nHint: Verify acyclicity, effects, arena me",
+          "static_target_present": false,
+          "task_id": "algo_long_15_tribonacci_dp",
+          "total_possible_combinations": 8,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "trap_fuel": 8
+          },
+          "combinations_evaluated": 8,
+          "distinct_stage_candidates_reached": {
+            "is_coprime": 8,
+            "sum_coprimes": 1
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:trap_fuel:plan_module failed: execute typed case 0 on `run`: wasm invoke trapped: error while executing at wasm backtrace:\n    0: ",
+          "static_target_present": false,
+          "task_id": "algo_long_16_count_coprime_pairs",
+          "total_possible_combinations": 8,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "root_missing_call_local": 1
+          },
+          "combinations_evaluated": 0,
+          "distinct_stage_candidates_reached": {
+            "loop_driver": 0,
+            "step_kernel": 0
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_exec_error:root_missing_call_local:root stage loop_driver omitted required call_local",
+          "static_target_present": false,
+          "task_id": "algo_long_17_hash_mix_8r",
+          "total_possible_combinations": 0,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 24,
+            "trap_fuel": 8
+          },
+          "combinations_evaluated": 32,
+          "distinct_stage_candidates_reached": {
+            "helper_0": 8,
+            "root": 4
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:trap_fuel:plan_module failed: execute typed case 0 on `run`: wasm invoke trapped: error while executing at wasm backtrace:\n    0: ",
+          "static_target_present": false,
+          "task_id": "algo_long_18_sum_fact_mod10",
+          "total_possible_combinations": 32,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 32
+          },
+          "combinations_evaluated": 32,
+          "distinct_stage_candidates_reached": {
+            "check_even_bit": 8,
+            "sum_pairs": 4
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:e2e_mismatch:plan_module failed: typed case 1 failed on `run`: expected=I32(0), got=I32(1)\nHint: Verify acyclicity, effects, arena me",
+          "static_target_present": false,
+          "task_id": "algo_long_19_nested_triangle_even_xor",
+          "total_possible_combinations": 32,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 32
+          },
+          "combinations_evaluated": 32,
+          "distinct_stage_candidates_reached": {
+            "compute_step": 8,
+            "nested_loop_2stage": 4
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:e2e_mismatch:plan_module failed: typed case 1 failed on `run`: expected=I32(1), got=I32(0)\nHint: Verify acyclicity, effects, arena me",
+          "static_target_present": false,
+          "task_id": "algo_long_20_mod3_mod10_dispatch",
+          "total_possible_combinations": 32,
+          "used_decomposition": false
+        }
+      ],
+      "total_combinations_evaluated": 360,
+      "total_possible_combinations": 477,
+      "triggered_tasks": 17,
+      "verified_decomposed_count": 0,
+      "verified_decomposed_ids": []
+    },
+    "breadth_balanced_32": {
+      "attempt_failure_counts": {
+        "e2e_mismatch": 257,
+        "root_missing_call_local": 3,
+        "trap_fuel": 103
+      },
+      "combination_order": "breadth_balanced",
+      "decomposed_hidden_pass_count": 0,
+      "decomposed_hidden_pass_ids": [],
+      "helper_execution_status_hist": {
+        "not_executed": 17
+      },
+      "max_combinations": 32,
+      "reproduction_mismatches": [],
+      "runtime_exec_hidden_pass_count": 0,
+      "runtime_exec_hidden_pass_ids": [],
+      "task_failure_counts": {
+        "e2e_mismatch": 11,
+        "root_missing_call_local": 3,
+        "trap_fuel": 10
+      },
+      "tasks": [
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 8,
+            "trap_fuel": 8
+          },
+          "combinations_evaluated": 16,
+          "distinct_stage_candidates_reached": {
+            "loop_driver": 2,
+            "step_kernel": 8
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:trap_fuel:plan_module failed: execute typed case 1 on `run`: wasm invoke trapped: error while executing at wasm backtrace:\n    0: ",
+          "static_target_present": false,
+          "task_id": "algo_long_01_nested_tri_sum",
+          "total_possible_combinations": 16,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 22,
+            "trap_fuel": 10
+          },
+          "combinations_evaluated": 32,
+          "distinct_stage_candidates_reached": {
+            "helper_0": 6,
+            "root": 6
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:trap_fuel:plan_module failed: execute typed case 1 on `run`: wasm invoke trapped: error while executing at wasm backtrace:\n    0: ",
+          "static_target_present": false,
+          "task_id": "algo_long_02_nested_grid_xor3",
+          "total_possible_combinations": 64,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 26,
+            "trap_fuel": 6
+          },
+          "combinations_evaluated": 32,
+          "distinct_stage_candidates_reached": {
+            "check_pair": 6,
+            "count_pairs": 6
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:e2e_mismatch:plan_module failed: typed case 0 failed on `run`: expected=I32(0), got=I32(1)\nHint: Verify acyclicity, effects, arena me",
+          "static_target_present": false,
+          "task_id": "algo_long_03_nested_pairs_mod3",
+          "total_possible_combinations": 42,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 32
+          },
+          "combinations_evaluated": 32,
+          "distinct_stage_candidates_reached": {
+            "count_primes": 7,
+            "is_prime": 5
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:e2e_mismatch:plan_module failed: typed case 2 failed on `run`: expected=I32(1), got=I32(0)\nHint: Verify acyclicity, effects, arena me",
+          "static_target_present": false,
+          "task_id": "algo_long_04_count_primes",
+          "total_possible_combinations": 35,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 22,
+            "trap_fuel": 2
+          },
+          "combinations_evaluated": 24,
+          "distinct_stage_candidates_reached": {
+            "bit_sum": 8,
+            "sum_loop": 3
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:e2e_mismatch:plan_module failed: typed case 1 failed on `run`: expected=I32(2), got=I32(0)\nHint: Verify acyclicity, effects, arena me",
+          "static_target_present": false,
+          "task_id": "algo_long_06_sum_popcounts",
+          "total_possible_combinations": 24,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "trap_fuel": 16
+          },
+          "combinations_evaluated": 16,
+          "distinct_stage_candidates_reached": {
+            "loop_driver": 2,
+            "step_kernel": 8
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:trap_fuel:plan_module failed: execute typed case 1 on `run`: wasm invoke trapped: error while executing at wasm backtrace:\n    0: ",
+          "static_target_present": false,
+          "task_id": "algo_long_07_digit_sum_b10",
+          "total_possible_combinations": 16,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "trap_fuel": 32
+          },
+          "combinations_evaluated": 32,
+          "distinct_stage_candidates_reached": {
+            "modular_step": 6,
+            "sum_modular_powers": 6
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:trap_fuel:plan_module failed: execute typed case 0 on `run`: wasm invoke trapped: error while executing at wasm backtrace:\n    0: ",
+          "static_target_present": false,
+          "task_id": "algo_long_09_mod_pow",
+          "total_possible_combinations": 48,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "root_missing_call_local": 1
+          },
+          "combinations_evaluated": 0,
+          "distinct_stage_candidates_reached": {
+            "helper_0": 0,
+            "root": 0
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_exec_error:root_missing_call_local:root stage root omitted required call_local",
+          "static_target_present": false,
+          "task_id": "algo_long_10_nested_mul_mod10",
+          "total_possible_combinations": 0,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 24,
+            "trap_fuel": 8
+          },
+          "combinations_evaluated": 32,
+          "distinct_stage_candidates_reached": {
+            "divisor_sum": 6,
+            "nested_sum": 6
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:e2e_mismatch:plan_module failed: typed case 1 failed on `run`: expected=I32(3), got=I32(0)\nHint: Verify acyclicity, effects, arena me",
+          "static_target_present": false,
+          "task_id": "algo_long_11_sum_divisor_counts",
+          "total_possible_combinations": 56,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 27,
+            "trap_fuel": 5
+          },
+          "combinations_evaluated": 32,
+          "distinct_stage_candidates_reached": {
+            "count_points": 6,
+            "is_valid_point": 6
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:e2e_mismatch:plan_module failed: typed case 1 failed on `run`: expected=I32(0), got=I32(6)\nHint: Verify acyclicity, effects, arena me",
+          "static_target_present": false,
+          "task_id": "algo_long_12_lattice_circle_quad",
+          "total_possible_combinations": 64,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "root_missing_call_local": 1
+          },
+          "combinations_evaluated": 0,
+          "distinct_stage_candidates_reached": {
+            "stage_0": 0,
+            "stage_1": 0
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_exec_error:root_missing_call_local:root stage stage_1 omitted required call_local",
+          "static_target_present": false,
+          "task_id": "algo_long_14_alt_weighted_sq",
+          "total_possible_combinations": 0,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 8
+          },
+          "combinations_evaluated": 8,
+          "distinct_stage_candidates_reached": {
+            "loop_driver": 1,
+            "step_kernel": 8
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:e2e_mismatch:plan_module failed: typed case 0 failed on `run`: expected=I32(0), got=I32(1)\nHint: Verify acyclicity, effects, arena me",
+          "static_target_present": false,
+          "task_id": "algo_long_15_tribonacci_dp",
+          "total_possible_combinations": 8,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "trap_fuel": 8
+          },
+          "combinations_evaluated": 8,
+          "distinct_stage_candidates_reached": {
+            "is_coprime": 8,
+            "sum_coprimes": 1
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:trap_fuel:plan_module failed: execute typed case 0 on `run`: wasm invoke trapped: error while executing at wasm backtrace:\n    0: ",
+          "static_target_present": false,
+          "task_id": "algo_long_16_count_coprime_pairs",
+          "total_possible_combinations": 8,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "root_missing_call_local": 1
+          },
+          "combinations_evaluated": 0,
+          "distinct_stage_candidates_reached": {
+            "loop_driver": 0,
+            "step_kernel": 0
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_exec_error:root_missing_call_local:root stage loop_driver omitted required call_local",
+          "static_target_present": false,
+          "task_id": "algo_long_17_hash_mix_8r",
+          "total_possible_combinations": 0,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 24,
+            "trap_fuel": 8
+          },
+          "combinations_evaluated": 32,
+          "distinct_stage_candidates_reached": {
+            "helper_0": 8,
+            "root": 4
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:trap_fuel:plan_module failed: execute typed case 0 on `run`: wasm invoke trapped: error while executing at wasm backtrace:\n    0: ",
+          "static_target_present": false,
+          "task_id": "algo_long_18_sum_fact_mod10",
+          "total_possible_combinations": 32,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 32
+          },
+          "combinations_evaluated": 32,
+          "distinct_stage_candidates_reached": {
+            "check_even_bit": 8,
+            "sum_pairs": 4
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:e2e_mismatch:plan_module failed: typed case 1 failed on `run`: expected=I32(0), got=I32(1)\nHint: Verify acyclicity, effects, arena me",
+          "static_target_present": false,
+          "task_id": "algo_long_19_nested_triangle_even_xor",
+          "total_possible_combinations": 32,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 32
+          },
+          "combinations_evaluated": 32,
+          "distinct_stage_candidates_reached": {
+            "compute_step": 8,
+            "nested_loop_2stage": 4
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:e2e_mismatch:plan_module failed: typed case 1 failed on `run`: expected=I32(1), got=I32(0)\nHint: Verify acyclicity, effects, arena me",
+          "static_target_present": false,
+          "task_id": "algo_long_20_mod3_mod10_dispatch",
+          "total_possible_combinations": 32,
+          "used_decomposition": false
+        }
+      ],
+      "total_combinations_evaluated": 360,
+      "total_possible_combinations": 477,
+      "triggered_tasks": 17,
+      "verified_decomposed_count": 0,
+      "verified_decomposed_ids": []
+    },
+    "full_enumeration": {
+      "attempt_failure_counts": {
+        "e2e_mismatch": 323,
+        "root_missing_call_local": 3,
+        "trap_fuel": 154
+      },
+      "combination_order": "product",
+      "decomposed_hidden_pass_count": 0,
+      "decomposed_hidden_pass_ids": [],
+      "helper_execution_status_hist": {
+        "not_executed": 17
+      },
+      "max_combinations": 1024,
+      "reproduction_mismatches": [],
+      "runtime_exec_hidden_pass_count": 0,
+      "runtime_exec_hidden_pass_ids": [],
+      "task_failure_counts": {
+        "e2e_mismatch": 12,
+        "root_missing_call_local": 3,
+        "trap_fuel": 10
+      },
+      "tasks": [
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 8,
+            "trap_fuel": 8
+          },
+          "combinations_evaluated": 16,
+          "distinct_stage_candidates_reached": {
+            "loop_driver": 2,
+            "step_kernel": 8
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:trap_fuel:plan_module failed: execute typed case 1 on `run`: wasm invoke trapped: error while executing at wasm backtrace:\n    0: ",
+          "static_target_present": false,
+          "task_id": "algo_long_01_nested_tri_sum",
+          "total_possible_combinations": 16,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 40,
+            "trap_fuel": 24
+          },
+          "combinations_evaluated": 64,
+          "distinct_stage_candidates_reached": {
+            "helper_0": 8,
+            "root": 8
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:e2e_mismatch:plan_module failed: typed case 0 failed on `run`: expected=I32(0), got=I32(4)\nHint: Verify acyclicity, effects, arena me",
+          "static_target_present": false,
+          "task_id": "algo_long_02_nested_grid_xor3",
+          "total_possible_combinations": 64,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 36,
+            "trap_fuel": 6
+          },
+          "combinations_evaluated": 42,
+          "distinct_stage_candidates_reached": {
+            "check_pair": 6,
+            "count_pairs": 7
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:e2e_mismatch:plan_module failed: typed case 3 failed on `run`: expected=I32(2), got=I32(0)\nHint: Verify acyclicity, effects, arena me",
+          "static_target_present": false,
+          "task_id": "algo_long_03_nested_pairs_mod3",
+          "total_possible_combinations": 42,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 35
+          },
+          "combinations_evaluated": 35,
+          "distinct_stage_candidates_reached": {
+            "count_primes": 7,
+            "is_prime": 5
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:e2e_mismatch:plan_module failed: typed case 2 failed on `run`: expected=I32(1), got=I32(0)\nHint: Verify acyclicity, effects, arena me",
+          "static_target_present": false,
+          "task_id": "algo_long_04_count_primes",
+          "total_possible_combinations": 35,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 22,
+            "trap_fuel": 2
+          },
+          "combinations_evaluated": 24,
+          "distinct_stage_candidates_reached": {
+            "bit_sum": 8,
+            "sum_loop": 3
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:e2e_mismatch:plan_module failed: typed case 1 failed on `run`: expected=I32(2), got=I32(0)\nHint: Verify acyclicity, effects, arena me",
+          "static_target_present": false,
+          "task_id": "algo_long_06_sum_popcounts",
+          "total_possible_combinations": 24,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "trap_fuel": 16
+          },
+          "combinations_evaluated": 16,
+          "distinct_stage_candidates_reached": {
+            "loop_driver": 2,
+            "step_kernel": 8
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:trap_fuel:plan_module failed: execute typed case 1 on `run`: wasm invoke trapped: error while executing at wasm backtrace:\n    0: ",
+          "static_target_present": false,
+          "task_id": "algo_long_07_digit_sum_b10",
+          "total_possible_combinations": 16,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 2,
+            "trap_fuel": 46
+          },
+          "combinations_evaluated": 48,
+          "distinct_stage_candidates_reached": {
+            "modular_step": 6,
+            "sum_modular_powers": 8
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:trap_fuel:plan_module failed: execute typed case 0 on `run`: wasm invoke trapped: error while executing at wasm backtrace:\n    0: ",
+          "static_target_present": false,
+          "task_id": "algo_long_09_mod_pow",
+          "total_possible_combinations": 48,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "root_missing_call_local": 1
+          },
+          "combinations_evaluated": 0,
+          "distinct_stage_candidates_reached": {
+            "helper_0": 0,
+            "root": 0
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_exec_error:root_missing_call_local:root stage root omitted required call_local",
+          "static_target_present": false,
+          "task_id": "algo_long_10_nested_mul_mod10",
+          "total_possible_combinations": 0,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 28,
+            "trap_fuel": 28
+          },
+          "combinations_evaluated": 56,
+          "distinct_stage_candidates_reached": {
+            "divisor_sum": 8,
+            "nested_sum": 7
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:trap_fuel:plan_module failed: execute typed case 1 on `run`: wasm invoke trapped: error while executing at wasm backtrace:\n    0: ",
+          "static_target_present": false,
+          "task_id": "algo_long_11_sum_divisor_counts",
+          "total_possible_combinations": 56,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 56,
+            "trap_fuel": 8
+          },
+          "combinations_evaluated": 64,
+          "distinct_stage_candidates_reached": {
+            "count_points": 8,
+            "is_valid_point": 8
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:e2e_mismatch:plan_module failed: typed case 2 failed on `run`: expected=I32(1), got=I32(0)\nHint: Verify acyclicity, effects, arena me",
+          "static_target_present": false,
+          "task_id": "algo_long_12_lattice_circle_quad",
+          "total_possible_combinations": 64,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "root_missing_call_local": 1
+          },
+          "combinations_evaluated": 0,
+          "distinct_stage_candidates_reached": {
+            "stage_0": 0,
+            "stage_1": 0
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_exec_error:root_missing_call_local:root stage stage_1 omitted required call_local",
+          "static_target_present": false,
+          "task_id": "algo_long_14_alt_weighted_sq",
+          "total_possible_combinations": 0,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 8
+          },
+          "combinations_evaluated": 8,
+          "distinct_stage_candidates_reached": {
+            "loop_driver": 1,
+            "step_kernel": 8
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:e2e_mismatch:plan_module failed: typed case 0 failed on `run`: expected=I32(0), got=I32(1)\nHint: Verify acyclicity, effects, arena me",
+          "static_target_present": false,
+          "task_id": "algo_long_15_tribonacci_dp",
+          "total_possible_combinations": 8,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "trap_fuel": 8
+          },
+          "combinations_evaluated": 8,
+          "distinct_stage_candidates_reached": {
+            "is_coprime": 8,
+            "sum_coprimes": 1
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:trap_fuel:plan_module failed: execute typed case 0 on `run`: wasm invoke trapped: error while executing at wasm backtrace:\n    0: ",
+          "static_target_present": false,
+          "task_id": "algo_long_16_count_coprime_pairs",
+          "total_possible_combinations": 8,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "root_missing_call_local": 1
+          },
+          "combinations_evaluated": 0,
+          "distinct_stage_candidates_reached": {
+            "loop_driver": 0,
+            "step_kernel": 0
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_exec_error:root_missing_call_local:root stage loop_driver omitted required call_local",
+          "static_target_present": false,
+          "task_id": "algo_long_17_hash_mix_8r",
+          "total_possible_combinations": 0,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 24,
+            "trap_fuel": 8
+          },
+          "combinations_evaluated": 32,
+          "distinct_stage_candidates_reached": {
+            "helper_0": 8,
+            "root": 4
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:trap_fuel:plan_module failed: execute typed case 0 on `run`: wasm invoke trapped: error while executing at wasm backtrace:\n    0: ",
+          "static_target_present": false,
+          "task_id": "algo_long_18_sum_fact_mod10",
+          "total_possible_combinations": 32,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 32
+          },
+          "combinations_evaluated": 32,
+          "distinct_stage_candidates_reached": {
+            "check_even_bit": 8,
+            "sum_pairs": 4
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:e2e_mismatch:plan_module failed: typed case 1 failed on `run`: expected=I32(0), got=I32(1)\nHint: Verify acyclicity, effects, arena me",
+          "static_target_present": false,
+          "task_id": "algo_long_19_nested_triangle_even_xor",
+          "total_possible_combinations": 32,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 32
+          },
+          "combinations_evaluated": 32,
+          "distinct_stage_candidates_reached": {
+            "compute_step": 8,
+            "nested_loop_2stage": 4
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:e2e_mismatch:plan_module failed: typed case 1 failed on `run`: expected=I32(1), got=I32(0)\nHint: Verify acyclicity, effects, arena me",
+          "static_target_present": false,
+          "task_id": "algo_long_20_mod3_mod10_dispatch",
+          "total_possible_combinations": 32,
+          "used_decomposition": false
+        }
+      ],
+      "total_combinations_evaluated": 477,
+      "total_possible_combinations": 477,
+      "triggered_tasks": 17,
+      "verified_decomposed_count": 0,
+      "verified_decomposed_ids": []
+    },
+    "product_32": {
+      "attempt_failure_counts": {
+        "e2e_mismatch": 257,
+        "root_missing_call_local": 3,
+        "trap_fuel": 103
+      },
+      "combination_order": "product",
+      "decomposed_hidden_pass_count": 0,
+      "decomposed_hidden_pass_ids": [],
+      "helper_execution_status_hist": {
+        "not_executed": 17
+      },
+      "max_combinations": 32,
+      "reproduction_mismatches": [],
+      "runtime_exec_hidden_pass_count": 0,
+      "runtime_exec_hidden_pass_ids": [],
+      "task_failure_counts": {
+        "e2e_mismatch": 12,
+        "root_missing_call_local": 3,
+        "trap_fuel": 10
+      },
+      "tasks": [
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 8,
+            "trap_fuel": 8
+          },
+          "combinations_evaluated": 16,
+          "distinct_stage_candidates_reached": {
+            "loop_driver": 2,
+            "step_kernel": 8
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:trap_fuel:plan_module failed: execute typed case 1 on `run`: wasm invoke trapped: error while executing at wasm backtrace:\n    0: ",
+          "static_target_present": false,
+          "task_id": "algo_long_01_nested_tri_sum",
+          "total_possible_combinations": 16,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 20,
+            "trap_fuel": 12
+          },
+          "combinations_evaluated": 32,
+          "distinct_stage_candidates_reached": {
+            "helper_0": 4,
+            "root": 8
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:e2e_mismatch:plan_module failed: typed case 0 failed on `run`: expected=I32(0), got=I32(4)\nHint: Verify acyclicity, effects, arena me",
+          "static_target_present": false,
+          "task_id": "algo_long_02_nested_grid_xor3",
+          "total_possible_combinations": 64,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 27,
+            "trap_fuel": 5
+          },
+          "combinations_evaluated": 32,
+          "distinct_stage_candidates_reached": {
+            "check_pair": 5,
+            "count_pairs": 7
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:e2e_mismatch:plan_module failed: execute typed case 1 on `run`: wasm invoke trapped: error while executing at wasm backtrace:\n    0: ",
+          "static_target_present": false,
+          "task_id": "algo_long_03_nested_pairs_mod3",
+          "total_possible_combinations": 42,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 32
+          },
+          "combinations_evaluated": 32,
+          "distinct_stage_candidates_reached": {
+            "count_primes": 7,
+            "is_prime": 5
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:e2e_mismatch:plan_module failed: typed case 2 failed on `run`: expected=I32(1), got=I32(0)\nHint: Verify acyclicity, effects, arena me",
+          "static_target_present": false,
+          "task_id": "algo_long_04_count_primes",
+          "total_possible_combinations": 35,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 22,
+            "trap_fuel": 2
+          },
+          "combinations_evaluated": 24,
+          "distinct_stage_candidates_reached": {
+            "bit_sum": 8,
+            "sum_loop": 3
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:e2e_mismatch:plan_module failed: typed case 1 failed on `run`: expected=I32(2), got=I32(0)\nHint: Verify acyclicity, effects, arena me",
+          "static_target_present": false,
+          "task_id": "algo_long_06_sum_popcounts",
+          "total_possible_combinations": 24,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "trap_fuel": 16
+          },
+          "combinations_evaluated": 16,
+          "distinct_stage_candidates_reached": {
+            "loop_driver": 2,
+            "step_kernel": 8
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:trap_fuel:plan_module failed: execute typed case 1 on `run`: wasm invoke trapped: error while executing at wasm backtrace:\n    0: ",
+          "static_target_present": false,
+          "task_id": "algo_long_07_digit_sum_b10",
+          "total_possible_combinations": 16,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 1,
+            "trap_fuel": 31
+          },
+          "combinations_evaluated": 32,
+          "distinct_stage_candidates_reached": {
+            "modular_step": 4,
+            "sum_modular_powers": 8
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:trap_fuel:plan_module failed: execute typed case 0 on `run`: wasm invoke trapped: error while executing at wasm backtrace:\n    0: ",
+          "static_target_present": false,
+          "task_id": "algo_long_09_mod_pow",
+          "total_possible_combinations": 48,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "root_missing_call_local": 1
+          },
+          "combinations_evaluated": 0,
+          "distinct_stage_candidates_reached": {
+            "helper_0": 0,
+            "root": 0
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_exec_error:root_missing_call_local:root stage root omitted required call_local",
+          "static_target_present": false,
+          "task_id": "algo_long_10_nested_mul_mod10",
+          "total_possible_combinations": 0,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 23,
+            "trap_fuel": 9
+          },
+          "combinations_evaluated": 32,
+          "distinct_stage_candidates_reached": {
+            "divisor_sum": 5,
+            "nested_sum": 7
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:e2e_mismatch:plan_module failed: typed case 1 failed on `run`: expected=I32(3), got=I32(0)\nHint: Verify acyclicity, effects, arena me",
+          "static_target_present": false,
+          "task_id": "algo_long_11_sum_divisor_counts",
+          "total_possible_combinations": 56,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 28,
+            "trap_fuel": 4
+          },
+          "combinations_evaluated": 32,
+          "distinct_stage_candidates_reached": {
+            "count_points": 8,
+            "is_valid_point": 4
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:e2e_mismatch:plan_module failed: typed case 2 failed on `run`: expected=I32(1), got=I32(0)\nHint: Verify acyclicity, effects, arena me",
+          "static_target_present": false,
+          "task_id": "algo_long_12_lattice_circle_quad",
+          "total_possible_combinations": 64,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "root_missing_call_local": 1
+          },
+          "combinations_evaluated": 0,
+          "distinct_stage_candidates_reached": {
+            "stage_0": 0,
+            "stage_1": 0
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_exec_error:root_missing_call_local:root stage stage_1 omitted required call_local",
+          "static_target_present": false,
+          "task_id": "algo_long_14_alt_weighted_sq",
+          "total_possible_combinations": 0,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 8
+          },
+          "combinations_evaluated": 8,
+          "distinct_stage_candidates_reached": {
+            "loop_driver": 1,
+            "step_kernel": 8
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:e2e_mismatch:plan_module failed: typed case 0 failed on `run`: expected=I32(0), got=I32(1)\nHint: Verify acyclicity, effects, arena me",
+          "static_target_present": false,
+          "task_id": "algo_long_15_tribonacci_dp",
+          "total_possible_combinations": 8,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "trap_fuel": 8
+          },
+          "combinations_evaluated": 8,
+          "distinct_stage_candidates_reached": {
+            "is_coprime": 8,
+            "sum_coprimes": 1
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:trap_fuel:plan_module failed: execute typed case 0 on `run`: wasm invoke trapped: error while executing at wasm backtrace:\n    0: ",
+          "static_target_present": false,
+          "task_id": "algo_long_16_count_coprime_pairs",
+          "total_possible_combinations": 8,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "root_missing_call_local": 1
+          },
+          "combinations_evaluated": 0,
+          "distinct_stage_candidates_reached": {
+            "loop_driver": 0,
+            "step_kernel": 0
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_exec_error:root_missing_call_local:root stage loop_driver omitted required call_local",
+          "static_target_present": false,
+          "task_id": "algo_long_17_hash_mix_8r",
+          "total_possible_combinations": 0,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 24,
+            "trap_fuel": 8
+          },
+          "combinations_evaluated": 32,
+          "distinct_stage_candidates_reached": {
+            "helper_0": 8,
+            "root": 4
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:trap_fuel:plan_module failed: execute typed case 0 on `run`: wasm invoke trapped: error while executing at wasm backtrace:\n    0: ",
+          "static_target_present": false,
+          "task_id": "algo_long_18_sum_fact_mod10",
+          "total_possible_combinations": 32,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 32
+          },
+          "combinations_evaluated": 32,
+          "distinct_stage_candidates_reached": {
+            "check_even_bit": 8,
+            "sum_pairs": 4
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:e2e_mismatch:plan_module failed: typed case 1 failed on `run`: expected=I32(0), got=I32(1)\nHint: Verify acyclicity, effects, arena me",
+          "static_target_present": false,
+          "task_id": "algo_long_19_nested_triangle_even_xor",
+          "total_possible_combinations": 32,
+          "used_decomposition": false
+        },
+        {
+          "attempt_failure_counts": {
+            "e2e_mismatch": 32
+          },
+          "combinations_evaluated": 32,
+          "distinct_stage_candidates_reached": {
+            "compute_step": 8,
+            "nested_loop_2stage": 4
+          },
+          "e2e_verified": false,
+          "first_passing_stage_ranks": null,
+          "helper_call_requirement": "required",
+          "helper_execution_status": "not_executed",
+          "hidden_pass": false,
+          "reason": "dag_verify_failed:e2e_mismatch:plan_module failed: typed case 1 failed on `run`: expected=I32(1), got=I32(0)\nHint: Verify acyclicity, effects, arena me",
+          "static_target_present": false,
+          "task_id": "algo_long_20_mod3_mod10_dispatch",
+          "total_possible_combinations": 32,
+          "used_decomposition": false
+        }
+      ],
+      "total_combinations_evaluated": 360,
+      "total_possible_combinations": 477,
+      "triggered_tasks": 17,
+      "verified_decomposed_count": 0,
+      "verified_decomposed_ids": []
+    }
+  },
+  "replay": "p0b_long_gt_48_search_order_replay",
+  "schema_version": 1
+}

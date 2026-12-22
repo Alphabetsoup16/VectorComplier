@@ -306,6 +306,11 @@ def main() -> None:
     parser.add_argument("--load-outliner-ckpt", type=Path, default=None)
     parser.add_argument("--skip-long", action="store_true")
     parser.add_argument(
+        "--skip-comp",
+        action="store_true",
+        help="Skip CompositionalBench_v1 evaluation (useful for targeted long_gt_48 recapture).",
+    )
+    parser.add_argument(
         "--use-backbone-planner", action=argparse.BooleanOptionalAction, default=True
     )
     parser.add_argument(
@@ -631,6 +636,8 @@ def main() -> None:
                     topo_hist[pred.topology] = topo_hist.get(pred.topology, 0) + 1
 
                     task_planner_ok: bool | None = None
+                    captured_planned_specs: list[dict[str, Any]] | None = None
+                    captured_stage_candidates: dict[str, list[dict[str, Any]]] = {}
 
                     def _plan_fn(
                         p_in: str,
@@ -640,6 +647,7 @@ def main() -> None:
                         hm_in: bool,
                     ) -> list[StageSpec] | None:
                         nonlocal planner_attempted, planner_parsed, task_planner_ok
+                        nonlocal captured_planned_specs
                         if stage_planner is None:
                             return None
                         planner_attempted += 1
@@ -649,6 +657,21 @@ def main() -> None:
                         if res_sp:
                             planner_parsed += 1
                             task_planner_ok = True
+                            if args.save_dev_candidates_path is not None:
+                                captured_planned_specs = [
+                                    {
+                                        "name": s.name,
+                                        "prompt": s.prompt,
+                                        "params": list(s.params),
+                                        "result": s.result,
+                                        "locals": list(s.locals),
+                                        "depends_on": list(s.depends_on),
+                                        "has_memory": bool(s.has_memory),
+                                        "unit_cases": list(s.unit_cases),
+                                        "fixed_ir": s.fixed_ir,
+                                    }
+                                    for s in res_sp
+                                ]
                         else:
                             task_planner_ok = False
                         return res_sp
@@ -658,6 +681,7 @@ def main() -> None:
                         h_list: list[dict[str, Any]],
                         _idx: int = idx_t,
                         _imp: list[dict[str, Any]] | None = imports,
+                        _cap: dict[str, list[dict[str, Any]]] = captured_stage_candidates,
                     ) -> list[dict[str, Any]]:
                         s_hdr = format_sig_header_v1(
                             sp.prompt,
@@ -669,7 +693,7 @@ def main() -> None:
                             imports=_imp if (is_comp and _imp) else None,
                         )
                         _, hs = backend.extract_mid_pair(s_hdr)
-                        return _sample_stage_candidates(
+                        cands = _sample_stage_candidates(
                             head_model,
                             ext_shim,
                             oracle,
@@ -684,6 +708,9 @@ def main() -> None:
                             k=args.stage_k,
                             seed=51009 + _idx * 17,
                         )
+                        if args.save_dev_candidates_path is not None:
+                            _cap[sp.name] = list(cands)
+                        return cands
 
                     e2e_typed_pub = _to_planned_typed_cases(pub_cases, limit=6)
                     e2e_i32_pub = _to_i32_e2e_cases(pub_cases, limit=6) if not e2e_typed_pub else []
@@ -723,23 +750,43 @@ def main() -> None:
                             ) + int(fv)
                             dag_task_failure_counts[fk] = dag_task_failure_counts.get(fk, 0) + 1
                     if args.save_dev_candidates_path is not None:
-                        dev_candidate_records.append(
-                            {
-                                "suite": suite_name,
-                                "task_id": tid,
-                                "topology": pred.topology,
-                                "combination_order": d_res.combination_order,
-                                "used_decomposition": bool(d_res.used_decomposition),
-                                "fallback_to_flat": bool(d_res.fallback_to_flat),
-                                "reason": str(d_res.reason),
-                                "helper_call_requirement": d_res.helper_call_requirement,
-                                "static_target_present": d_res.static_target_present,
-                                "helper_execution_status": d_res.helper_execution_status,
-                                "search_coverage": d_res.search_coverage,
-                                "attempt_failure_counts": d_res.attempt_failure_counts,
-                                "attempt_records": d_res.attempt_records[:64],
-                            }
-                        )
+                        # Strictly public-only snapshot for offline CPU search-order replay.
+                        dev_rec = {
+                            "suite": suite_name,
+                            "task_id": tid,
+                            "topology": pred.topology,
+                            "should_decompose": bool(pred.should_decompose),
+                            "decompose_prob": round(float(pred.decompose_prob), 6),
+                            "planner_ok": task_planner_ok,
+                            "param_types": list(pt),
+                            "result_type": rt,
+                            "has_memory": hm,
+                            "imports": list(imports or []),
+                            "flat_greedy_valid": bool(flat_mod is not None),
+                            "flat_flex_k": int(args.stage_k),
+                            "max_stage_beam": min(max(1, int(args.max_stage_beam)), args.stage_k),
+                            "max_combinations": max(16, int(args.max_stage_beam) * 4),
+                            "require_helper_call": not bool(imports and is_comp),
+                            "e2e_typed_cases": list(e2e_typed_pub),
+                            "e2e_i32_cases": list(e2e_i32_pub),
+                            "planned_specs": captured_planned_specs,
+                            "stage_candidates": captured_stage_candidates,
+                            "combination_order": d_res.combination_order,
+                            "used_decomposition": bool(d_res.used_decomposition),
+                            "fallback_to_flat": bool(d_res.fallback_to_flat),
+                            "reason": str(d_res.reason),
+                            "helper_call_requirement": d_res.helper_call_requirement,
+                            "static_target_present": d_res.static_target_present,
+                            "helper_execution_status": d_res.helper_execution_status,
+                            "search_coverage": d_res.search_coverage,
+                            "attempt_failure_counts": d_res.attempt_failure_counts,
+                            "attempt_records": d_res.attempt_records[:64],
+                        }
+                        dev_candidate_records.append(dev_rec)
+                        cap_path = Path(args.save_dev_candidates_path)
+                        cap_path.parent.mkdir(parents=True, exist_ok=True)
+                        with cap_path.open("a", encoding="utf-8") as fh:
+                            fh.write(json.dumps(dev_rec, sort_keys=True) + "\n")
                     if d_res.used_decomposition and d_res.e2e_verified:
                         dag_used_verified += 1
                         if d_res.helper_calls_verified:
@@ -792,12 +839,6 @@ def main() -> None:
                 f"planner_parsed={planner_parsed}/{planner_attempted}",
                 flush=True,
             )
-            if args.save_dev_candidates_path is not None and dev_candidate_records:
-                cap_path = Path(args.save_dev_candidates_path)
-                cap_path.parent.mkdir(parents=True, exist_ok=True)
-                with cap_path.open("a", encoding="utf-8") as fh:
-                    for rec in dev_candidate_records:
-                        fh.write(json.dumps(rec, sort_keys=True) + "\n")
             return {
                 "evidence_schema_version": 2,
                 "combination_order": str(args.combination_order),
@@ -840,7 +881,11 @@ def main() -> None:
                 "predicted_topology_hist": topo_hist,
             }
 
-        if args.comp_prompt_mode == "both":
+        if args.skip_comp:
+            res_comp_pbe = None
+            res_comp_nl = None
+            res_comp = {"skipped": True}
+        elif args.comp_prompt_mode == "both":
             res_comp_pbe = _eval_suite(
                 comp_tasks, "CompositionalBench_v1_pbe", is_comp=True, comp_mode="pbe"
             )

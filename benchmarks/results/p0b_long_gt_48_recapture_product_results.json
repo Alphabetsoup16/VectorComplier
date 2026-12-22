@@ -1,0 +1,87 @@
+{
+  "schema_version": 2,
+  "suite": "learned_dag_and_motifs_v41",
+  "backbone": "Qwen3-14B-4bit",
+  "head_ckpt": "qwen3_14b_v81_b_repaired_sft.safetensors",
+  "layer_split": 20,
+  "stage_k": 12,
+  "max_stage_beam": 8,
+  "comp_prompt_mode": "pbe",
+  "allow_planner_unit_cases": true,
+  "use_backbone_planner": true,
+  "planner_median_ms": 7307.4,
+  "outliner_ckpt": "vc-dag-outliner-v91.safetensors",
+  "outliner_mb": 2.63,
+  "outliner_params": 1312138,
+  "outliner_val_n": 0,
+  "outliner_val_binary_acc": 0.0,
+  "outliner_val_topo_acc": 0.0,
+  "stitch_motifs_count": 16,
+  "stitch_motifs_on_long_gt_48": {
+    "programs": 23,
+    "roundtrip_ok": 23,
+    "roundtrip_lossless": true,
+    "raw_tokens": 1209,
+    "compressed_tokens": 993,
+    "tokens_saved": 216,
+    "savings_pct": 17.87,
+    "compression_ratio_x": 1.218
+  },
+  "long_gt_48": {
+    "evidence_schema_version": 2,
+    "combination_order": "product",
+    "verify_helper_execution_runtime": true,
+    "tasks": 23,
+    "flat_valid": 23,
+    "flat_solved_hidden": 2,
+    "flat_solved_all": 2,
+    "flat_flex_bok_k": 12,
+    "flat_flex_bok_solved_hidden": 5,
+    "flat_flex_bok_solved_all": 5,
+    "rule_triggered": 9,
+    "rule_solved_hidden": 0,
+    "planner_attempted": 17,
+    "planner_parsed": 13,
+    "learned_dag_triggered": 17,
+    "learned_dag_verified_decomposed": 0,
+    "learned_dag_helper_calls_verified": 0,
+    "learned_dag_helper_static_present_count": 0,
+    "learned_dag_helper_runtime_executed_count": 0,
+    "learned_dag_helper_runtime_unknown_count": 0,
+    "learned_dag_fallback_to_flat": 17,
+    "learned_dag_solved_hidden": 5,
+    "learned_dag_solved_all": 5,
+    "learned_dag_hidden_win_ids": [],
+    "learned_dag_decomposed_hidden_pass_ids": [],
+    "learned_dag_paired_wins_vs_flat_greedy": [],
+    "learned_dag_paired_wins_vs_flat_flex": [],
+    "learned_dag_vs_flat_regressions": [],
+    "learned_dag_vs_flex_regressions": [],
+    "learned_dag_fail_reasons": {
+      "dag_verify_failed:trap_fuel": 5,
+      "dag_verify_failed:e2e_mismatch": 9,
+      "dag_exec_error:root_missing_call_local": 3
+    },
+    "learned_dag_attempt_failure_counts": {
+      "e2e_mismatch": 257,
+      "root_missing_call_local": 3,
+      "trap_fuel": 103
+    },
+    "learned_dag_task_failure_counts": {
+      "e2e_mismatch": 12,
+      "root_missing_call_local": 3,
+      "trap_fuel": 10
+    },
+    "predicted_topology_hist": {
+      "nested_loop_2stage": 16,
+      "flat": 6,
+      "loop_over_helper": 1
+    }
+  },
+  "compositional_bench_v1": {
+    "skipped": true
+  },
+  "compositional_bench_v1_pbe": null,
+  "compositional_bench_v1_nl": null,
+  "total_seconds": 1381.44
+}
