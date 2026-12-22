@@ -1787,6 +1787,214 @@ class _DepthAwareNativeHead(nn.Module):
         return out
 
     @torch.no_grad()
+    def _prefill_kv_batch(
+        self,
+        h_prompts: list[torch.Tensor],
+        sig_ids: list[int],
+    ) -> tuple[
+        list[tuple[torch.Tensor, torch.Tensor]],
+        np.ndarray,
+        torch.Tensor,
+        torch.Tensor,
+    ]:
+        bsz = len(h_prompts)
+        p_lens = [int(h.shape[0]) for h in h_prompts]
+        max_p = max(p_lens)
+        hp = torch.zeros((bsz, max_p, self.d_model), dtype=self.act_dtype, device=self.device)
+        vp = torch.zeros((bsz, max_p), dtype=torch.bool, device=self.device)
+        for j, (hj, L) in enumerate(zip(h_prompts, p_lens, strict=True)):
+            hp[j, max_p - L :, :] = hj.to(device=self.device, dtype=self.act_dtype)
+            vp[j, max_p - L :] = True
+        sids = torch.tensor(sig_ids, dtype=torch.long, device=self.device)
+        se = (self.sig_emb(sids).unsqueeze(1) * self.emb_scale).to(self.act_dtype)
+        bos_ids = torch.full((bsz, 1), TYPED_BOS_ID, dtype=torch.long, device=self.device)
+        bos = (self.wasm_emb(bos_ids) * self.emb_scale).to(self.act_dtype)
+        parts = [hp, se]
+        if self.think_emb is not None:
+            parts.append(
+                (self.think_emb.unsqueeze(0).expand(bsz, -1, -1) * self.emb_scale).to(
+                    self.act_dtype
+                )
+            )
+        parts.append(bos)
+        x = torch.cat(parts, dim=1)
+        tail_len = x.shape[1] - max_p
+        attn_mask, cu, su = self._build_mask_and_rope(vp, tail_len)
+        tail_valid = torch.ones((bsz, tail_len), dtype=torch.bool, device=self.device)
+        valid_kv = torch.cat([vp, tail_valid], dim=1)
+        next_pos = valid_kv.long().sum(dim=1, keepdim=True)
+        bsz_cur, t_tot, _ = x.shape
+        n_rep = self.n_heads // self.n_kv_heads
+        kvs: list[tuple[torch.Tensor, torch.Tensor]] = []
+        for li in range(self.layer_split, self.n_layers):
+            layer = self.inner.layers[li]
+            res = x
+            hn = layer.input_layernorm(x)
+            attn = layer.self_attn
+            q = (
+                self._proj(hn, li, "q_proj", attn.q_proj)
+                .view(bsz_cur, t_tot, self.n_heads, self.head_dim)
+                .transpose(1, 2)
+            )
+            k = (
+                self._proj(hn, li, "k_proj", attn.k_proj)
+                .view(bsz_cur, t_tot, self.n_kv_heads, self.head_dim)
+                .transpose(1, 2)
+            )
+            v = (
+                self._proj(hn, li, "v_proj", attn.v_proj)
+                .view(bsz_cur, t_tot, self.n_kv_heads, self.head_dim)
+                .transpose(1, 2)
+            )
+            if getattr(attn, "q_norm", None) is not None:
+                q = attn.q_norm(q)
+            if getattr(attn, "k_norm", None) is not None:
+                k = attn.k_norm(k)
+            q = (q * cu) + (_rotate_half(q) * su)
+            k = (k * cu) + (_rotate_half(k) * su)
+            kvs.append((k, v))
+            att = F.scaled_dot_product_attention(
+                q, _repeat_kv(k, n_rep), _repeat_kv(v, n_rep), attn_mask=attn_mask
+            )
+            att = (
+                att.transpose(1, 2).contiguous().view(bsz_cur, t_tot, self.n_heads * self.head_dim)
+            )
+            x = res + self._proj(att, li, "o_proj", attn.o_proj)
+            mn = layer.post_attention_layernorm(x)
+            g = F.silu(self._proj(mn, li, "gate_proj", layer.mlp.gate_proj))
+            u = self._proj(mn, li, "up_proj", layer.mlp.up_proj)
+            x = x + self._proj(g * u, li, "down_proj", layer.mlp.down_proj)
+        logits0 = self.wasm_head(self.inner.norm(x[:, -1, :]).float()).cpu().numpy()
+        return kvs, logits0, valid_kv, next_pos
+
+    @torch.no_grad()
+    def decode_greedy_batch(
+        self,
+        h_prompts: list[torch.Tensor],
+        sig_ids: list[int],
+        tasks: list[dict[str, Any]],
+        pool: _ManifoldPool,
+        *,
+        batch_size: int = 32,
+        return_first_logits: bool = False,
+    ) -> (
+        list[tuple[list[int], dict[str, Any] | None]]
+        | tuple[list[tuple[list[int], dict[str, Any] | None]], list[np.ndarray]]
+    ):
+        n = len(tasks)
+        if n == 0:
+            return ([], []) if return_first_logits else []
+        eff_bs = max(1, int(batch_size))
+        self.eval()
+        sorted_order = sorted(range(n), key=lambda i: int(h_prompts[i].shape[0]))
+        tok_ids_out: list[list[int]] = [[] for _ in range(n)]
+        tok_names_out: list[list[str]] = [[] for _ in range(n)]
+        first_logits_out: list[np.ndarray] = [np.empty(0, dtype=np.float32) for _ in range(n)]
+        n_rep = self.n_heads // self.n_kv_heads
+        zero_val = torch.zeros(1, dtype=self.act_dtype, device=self.device)
+        neg_val = torch.full((1,), -60000.0, dtype=self.act_dtype, device=self.device)
+
+        for start in range(0, n, eff_bs):
+            chunk = sorted_order[start : start + eff_bs]
+            c_hp = [h_prompts[i] for i in chunk]
+            c_sid = [sig_ids[i] for i in chunk]
+            kvs, logits, valid_kv, next_pos = self._prefill_kv_batch(c_hp, c_sid)
+            if return_first_logits:
+                for row_j, orig_i in enumerate(chunk):
+                    first_logits_out[orig_i] = logits[row_j].copy()
+            active_orig = list(chunk)
+            for _step in range(MAX_SEQ_LEN):
+                if not active_orig:
+                    break
+                mask_results = pool.query_mask_batch(
+                    [(tasks[oi], tok_names_out[oi], False) for oi in active_orig]
+                )
+                keep_local: list[int] = []
+                next_ids: list[int] = []
+                for loc_j, (oi, (valid_ids, _)) in enumerate(
+                    zip(active_orig, mask_results, strict=True)
+                ):
+                    if not valid_ids:
+                        continue
+                    best_id = max(valid_ids, key=lambda v: float(logits[loc_j, v]))
+                    tok_ids_out[oi].append(best_id)
+                    tname = TYPED_VOCAB_NAMES[best_id]
+                    tok_names_out[oi].append(tname)
+                    if tname != "return":
+                        keep_local.append(loc_j)
+                        next_ids.append(best_id)
+                if not keep_local:
+                    break
+                if len(keep_local) < len(active_orig):
+                    k_idx = torch.tensor(keep_local, dtype=torch.long, device=self.device)
+                    kvs = [(pk.index_select(0, k_idx), pv.index_select(0, k_idx)) for pk, pv in kvs]
+                    valid_kv = valid_kv.index_select(0, k_idx)
+                    next_pos = next_pos.index_select(0, k_idx)
+                    active_orig = [active_orig[j] for j in keep_local]
+                b_act = len(active_orig)
+                nxt_t = torch.tensor(next_ids, dtype=torch.long, device=self.device).unsqueeze(1)
+                step_x = (self.wasm_emb(nxt_t) * self.emb_scale).to(self.act_dtype)
+                c1, s1 = self.inner.rotary_emb(step_x, next_pos)
+                cu1, su1 = c1.unsqueeze(1).to(self.act_dtype), s1.unsqueeze(1).to(self.act_dtype)
+                valid_kv = torch.cat(
+                    [valid_kv, torch.ones((b_act, 1), dtype=torch.bool, device=self.device)], dim=1
+                )
+                step_mask = torch.where(valid_kv[:, None, None, :], zero_val, neg_val)
+                new_kvs: list[tuple[torch.Tensor, torch.Tensor]] = []
+                for idx, li in enumerate(range(self.layer_split, self.n_layers)):
+                    layer = self.inner.layers[li]
+                    res = step_x
+                    hn = layer.input_layernorm(step_x)
+                    attn = layer.self_attn
+                    q = (
+                        self._proj(hn, li, "q_proj", attn.q_proj)
+                        .view(b_act, 1, self.n_heads, self.head_dim)
+                        .transpose(1, 2)
+                    )
+                    k = (
+                        self._proj(hn, li, "k_proj", attn.k_proj)
+                        .view(b_act, 1, self.n_kv_heads, self.head_dim)
+                        .transpose(1, 2)
+                    )
+                    v = (
+                        self._proj(hn, li, "v_proj", attn.v_proj)
+                        .view(b_act, 1, self.n_kv_heads, self.head_dim)
+                        .transpose(1, 2)
+                    )
+                    if getattr(attn, "q_norm", None) is not None:
+                        q = attn.q_norm(q)
+                    if getattr(attn, "k_norm", None) is not None:
+                        k = attn.k_norm(k)
+                    q = (q * cu1) + (_rotate_half(q) * su1)
+                    k = (k * cu1) + (_rotate_half(k) * su1)
+                    pk, pv = kvs[idx]
+                    k = torch.cat([pk, k], dim=2)
+                    v = torch.cat([pv, v], dim=2)
+                    new_kvs.append((k, v))
+                    att = F.scaled_dot_product_attention(
+                        q, _repeat_kv(k, n_rep), _repeat_kv(v, n_rep), attn_mask=step_mask
+                    )
+                    att = (
+                        att.transpose(1, 2)
+                        .contiguous()
+                        .view(b_act, 1, self.n_heads * self.head_dim)
+                    )
+                    step_x = res + self._proj(att, li, "o_proj", attn.o_proj)
+                    mn = layer.post_attention_layernorm(step_x)
+                    g = F.silu(self._proj(mn, li, "gate_proj", layer.mlp.gate_proj))
+                    u = self._proj(mn, li, "up_proj", layer.mlp.up_proj)
+                    step_x = step_x + self._proj(g * u, li, "down_proj", layer.mlp.down_proj)
+                kvs = new_kvs
+                next_pos = next_pos + 1
+                logits = self.wasm_head(self.inner.norm(step_x[:, 0, :]).float()).cpu().numpy()
+
+        dec_results = pool.query_mask_batch([(tasks[i], tok_names_out[i], True) for i in range(n)])
+        results = [(tok_ids_out[i], dec_results[i][1]) for i in range(n)]
+        if return_first_logits:
+            return results, first_logits_out
+        return results
+
+    @torch.no_grad()
     def decode_greedy_and_flex(
         self,
         h_prompt: torch.Tensor,
@@ -2015,6 +2223,22 @@ def _load_jsonl_rows(path: Path, *, require_cases: bool = False) -> list[dict[st
     return rows
 
 
+def _apply_require_call_gate(
+    row: dict[str, Any], tok_ids: list[int], ok: bool, rew: float
+) -> tuple[bool, float]:
+    """Enforce compositional call usage when `row.get('require_call')` is True."""
+    if not bool(row.get("require_call")):
+        return ok, rew
+    used_call = any(
+        0 <= int(t) < len(TYPED_VOCAB_NAMES)
+        and TYPED_VOCAB_NAMES[int(t)].startswith(("call_local", "call_import"))
+        for t in tok_ids
+    )
+    if not used_call:
+        return False, min(float(rew), 0.25)
+    return ok, rew
+
+
 def _run_self_test() -> None:
     import tempfile
 
@@ -2125,7 +2349,66 @@ def _run_self_test() -> None:
     head.train()
     ref_log_dev = head.forward_batch_with_ref_state(snap_dev, hp, vp, sids, winp)
     assert torch.equal(ref_log_cpu, ref_log_dev), "device shadow ref logits diverged from CPU swap"
-    print(f"Self-test PASSED (loss={loss.item():.4f}, rloo_sum={sum(adv):.2e}).", flush=True)
+
+    # Verify decode_greedy_batch matches single-item decode with active-row compaction.
+    class _VarLenPool:
+        def __init__(self) -> None:
+            self._seqs = [[14, 2], [15, 16, 2], [14, 15, 16, 17, 2], [15, 14, 17, 16, 15, 2]]
+
+        def query_mask(
+            self, task: dict[str, Any], names: list[str], *, decode: bool = False
+        ) -> tuple[list[int], dict[str, Any] | None]:
+            if decode:
+                return [], {"ok": True, "len": len(names)}
+            seq = self._seqs[task["idx"]]
+            step = len(names)
+            return (
+                ([], None) if step >= len(seq) else (sorted({seq[step], 14, 15, 16, 17, 2}), None)
+            )
+
+        def query_mask_batch(
+            self, items: list[tuple[dict[str, Any], list[str], bool]]
+        ) -> list[tuple[list[int], dict[str, Any] | None]]:
+            return [self.query_mask(t, nm, decode=d) for t, nm, d in items]
+
+    vp_pool = _VarLenPool()
+    p_hs = [torch.randn(L, 64) for L in (3, 9, 5, 7)]
+    p_sids = [0, 1, 2, 4]
+    p_tasks = [{"idx": i} for i in range(4)]
+    head.eval()
+    s_outs = []
+    s_l0s = []
+    for hi, si, tk in zip(p_hs, p_sids, p_tasks, strict=True):
+        ikv, l0, t_tot = head._prefill_kv(hi.unsqueeze(0), si)
+        ids_s, _, _, _ = head._decode_from_kv(ikv, l0, t_tot, tk, vp_pool, temp=0.0)  # type: ignore[arg-type]
+        s_outs.append(ids_s)
+        s_l0s.append(l0)
+    b_outs, b_l0s = head.decode_greedy_batch(
+        p_hs,
+        p_sids,
+        p_tasks,
+        vp_pool,
+        batch_size=4,
+        return_first_logits=True,  # type: ignore[arg-type]
+    )
+    max_l0_diff = max(float(np.max(np.abs(a - b))) for a, b in zip(s_l0s, b_l0s, strict=True))
+    assert max_l0_diff < 1e-4, f"batched prefill logit diff {max_l0_diff}"
+    for i, (si_ids, (bi_ids, _)) in enumerate(zip(s_outs, b_outs, strict=True)):
+        assert si_ids == bi_ids, f"decode_greedy_batch mismatch item {i}: {si_ids} vs {bi_ids}"
+
+    # Verify require_call anti-cheat gate.
+    call_tid = TYPED_NAME_TO_ID["call_local_0"]
+    assert _apply_require_call_gate({"require_call": True}, [14, 2], True, 1.05) == (False, 0.25)
+    assert _apply_require_call_gate({"require_call": True}, [call_tid, 2], True, 1.05) == (
+        True,
+        1.05,
+    )
+    assert _apply_require_call_gate({"require_call": False}, [14, 2], True, 1.05) == (True, 1.05)
+    print(
+        f"Self-test PASSED (loss={loss.item():.4f}, rloo_sum={sum(adv):.2e}, "
+        f"batch_l0_diff={max_l0_diff:.2e}).",
+        flush=True,
+    )
 
 
 def main() -> None:
@@ -2142,6 +2425,8 @@ def main() -> None:
     parser.add_argument("--ref-adapter-device", choices=["cpu", "gpu"], default="cpu")
     parser.add_argument("--eval-mode", choices=["full", "dev", "skip"], default="full")
     parser.add_argument("--dev-val-limit", type=int, default=0)
+    parser.add_argument("--eval-batch-size", type=int, default=1)
+    parser.add_argument("--save-task-outcomes", action="store_true")
     parser.add_argument("--profile-steps", action="store_true")
     parser.add_argument("--steps", type=int, default=120)
     parser.add_argument("--eval-every", type=int, default=30)
@@ -2162,6 +2447,10 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=11)
     parser.add_argument("--flex-k", type=int, default=8)
     parser.add_argument("--dataset-dir", default="v40")
+    parser.add_argument("--rl-pool-file", type=Path, default=None)
+    parser.add_argument("--include-legacy-v17-pools", action="store_true")
+    parser.add_argument("--val-file", type=Path, default=None)
+    parser.add_argument("--sft-train-file", type=Path, default=None)
     parser.add_argument("--realworld-suite", type=Path, default=None)
     parser.add_argument("--rl-pool-limit", type=int, default=3000)
     parser.add_argument("--val-sample-size", type=int, default=260)
@@ -2300,9 +2589,11 @@ def main() -> None:
     pre_artrl_val = _load_jsonl_rows(
         args.data_dir / "v17" / "v17_pre_artrl_ood_rl_val.jsonl", require_cases=True
     )
-    v38_val_raw = _load_jsonl_rows(
-        args.data_dir / args.dataset_dir / f"{args.dataset_dir}_sft_val.jsonl", require_cases=False
+    _NEW_SRC_PREFIXES = ("v42_", "v43_", "v44", "v81", "v82", "v83")
+    val_path = args.val_file or (
+        args.data_dir / args.dataset_dir / f"{args.dataset_dir}_sft_val.jsonl"
     )
+    v38_val_raw = _load_jsonl_rows(val_path, require_cases=False)
     v38_val_all = [r for r in v38_val_raw if r.get("cases")]
     val_norm_prompts: set[str] = {
         _norm_split_prompt(r["prompt"]) for r in (*v38_val_raw, *pre_artrl_val) if r.get("prompt")
@@ -2322,13 +2613,19 @@ def main() -> None:
         r
         for r in v38_val_all
         if len(r.get("ids") or []) <= 48
-        and str(r.get("source") or "").startswith(("v42_", "v43_", "v44_"))
+        and (
+            str(r.get("source") or "").startswith(_NEW_SRC_PREFIXES)
+            or str(r.get("family") or "").startswith(_NEW_SRC_PREFIXES)
+        )
     ]
     v_rest_base = [
         r
         for r in v38_val_all
         if len(r.get("ids") or []) <= 48
-        and not str(r.get("source") or "").startswith(("v42_", "v43_", "v44_"))
+        and not (
+            str(r.get("source") or "").startswith(_NEW_SRC_PREFIXES)
+            or str(r.get("family") or "").startswith(_NEW_SRC_PREFIXES)
+        )
     ]
     rng.shuffle(v_long)
     rng.shuffle(v_rest_new)
@@ -2347,11 +2644,12 @@ def main() -> None:
         pre_artrl_val[:100] + v_long[:long_take] + v_rest_new[:new_take] + v_rest_base[:base_take]
     )
 
+    sft_train_path = args.sft_train_file or (
+        args.data_dir / args.dataset_dir / f"{args.dataset_dir}_sft_train.jsonl"
+    )
     sft_all_raw = [
         r
-        for r in _load_jsonl_rows(
-            args.data_dir / args.dataset_dir / f"{args.dataset_dir}_sft_train.jsonl"
-        )
+        for r in _load_jsonl_rows(sft_train_path)
         if any(2 <= int(x) < TYPED_VOCAB_SIZE for x in (r.get("ids") or []))
     ]
     sft_train_norm_prompts: set[str] = {
@@ -2360,14 +2658,20 @@ def main() -> None:
 
     # Load RL pools and HARD-EXCLUDE every validation prompt, family (incl. artrl_ prefixes),
     # high 5-gram overlap on legacy v17 pools, and constant-output / all-zero tasks
-    p_v38_rl_raw = _load_jsonl_rows(
-        args.data_dir / args.dataset_dir / f"{args.dataset_dir}_rl_pool.jsonl", require_cases=True
+    rl_pool_path = args.rl_pool_file or (
+        args.data_dir / args.dataset_dir / f"{args.dataset_dir}_rl_pool.jsonl"
     )
-    p_artrl_raw = _load_jsonl_rows(
-        args.data_dir / "v17" / "v17_artrl_ood_rl_pool.jsonl", require_cases=True
+    p_v38_rl_raw = _load_jsonl_rows(rl_pool_path, require_cases=True)
+    use_legacy_v17 = (args.rl_pool_file is None) or bool(args.include_legacy_v17_pools)
+    p_artrl_raw = (
+        _load_jsonl_rows(args.data_dir / "v17" / "v17_artrl_ood_rl_pool.jsonl", require_cases=True)
+        if use_legacy_v17
+        else []
     )
-    p_tmpl_raw = _load_jsonl_rows(
-        args.data_dir / "v17" / "v17_template_rl_train.jsonl", require_cases=True
+    p_tmpl_raw = (
+        _load_jsonl_rows(args.data_dir / "v17" / "v17_template_rl_train.jsonl", require_cases=True)
+        if use_legacy_v17
+        else []
     )
     excl_rl_prompt = 0
     excl_rl_family = 0
@@ -2413,10 +2717,18 @@ def main() -> None:
     rng.shuffle(p_artrl)
     rng.shuffle(p_tmpl)
     p_new_first = [
-        r for r in p_v38_rl if str(r.get("source") or "").startswith(("v42_", "v43_", "v44_"))
+        r
+        for r in p_v38_rl
+        if str(r.get("source") or "").startswith(_NEW_SRC_PREFIXES)
+        or str(r.get("family") or "").startswith(_NEW_SRC_PREFIXES)
     ]
     p_v40_rest = [
-        r for r in p_v38_rl if not str(r.get("source") or "").startswith(("v42_", "v43_", "v44_"))
+        r
+        for r in p_v38_rl
+        if not (
+            str(r.get("source") or "").startswith(_NEW_SRC_PREFIXES)
+            or str(r.get("family") or "").startswith(_NEW_SRC_PREFIXES)
+        )
     ]
     base_target = min(len(p_v40_rest), int(args.rl_pool_limit * 0.70))
     new_cap = min(
@@ -2498,7 +2810,10 @@ def main() -> None:
         "rl_pool_in_sft_train_overlap": rl_in_sft_ov,
         "sft_retain_val_prompt_overlap": sft_prompt_ov,
         "rl_pool_new_count": sum(
-            1 for r in rl_pool if str(r.get("source") or "").startswith(("v42_", "v43_", "v44_"))
+            1
+            for r in rl_pool
+            if str(r.get("source") or "").startswith(_NEW_SRC_PREFIXES)
+            or str(r.get("family") or "").startswith(_NEW_SRC_PREFIXES)
         ),
         "rl_pool_by_source": dict(sorted(rl_pool_by_source.items())),
         "rl_pool_manifest_sha256": _manifest_sha(rl_pool),
@@ -2534,11 +2849,30 @@ def main() -> None:
     def _eval_rl_val() -> tuple[int, float]:
         head.eval()
         hits = 0
-        for vi, row in enumerate(rl_val):
-            init_kvs, logits0, t_tot = head._prefill_kv(h_rl_val[vi].unsqueeze(0), _row_sig_id(row))
-            _, mod, _, _ = head._decode_from_kv(init_kvs, logits0, t_tot, row, pool)
-            if pool.eval_cases_detailed(mod, list(row["cases"]))["all_passed"]:
-                hits += 1
+        if args.eval_batch_size > 1:
+            dec_out = head.decode_greedy_batch(
+                list(h_rl_val),
+                [_row_sig_id(r) for r in rl_val],
+                rl_val,
+                pool,
+                batch_size=args.eval_batch_size,
+            )
+            ev_res = pool.eval_cases_batch(
+                [(m, list(r["cases"])) for (_ids, m), r in zip(dec_out, rl_val, strict=True)]
+            )
+            hits = sum(
+                1
+                for (_ids, m), er in zip(dec_out, ev_res, strict=True)
+                if m is not None and er["all_passed"]
+            )
+        else:
+            for vi, row in enumerate(rl_val):
+                init_kvs, logits0, t_tot = head._prefill_kv(
+                    h_rl_val[vi].unsqueeze(0), _row_sig_id(row)
+                )
+                _, mod, _, _ = head._decode_from_kv(init_kvs, logits0, t_tot, row, pool)
+                if pool.eval_cases_detailed(mod, list(row["cases"]))["all_passed"]:
+                    hits += 1
         return hits, round(hits / max(1, len(rl_val)), 4)
 
     _mlx_dir = str(Path(__file__).resolve().parent)
@@ -2596,6 +2930,7 @@ def main() -> None:
                 0.05 if ((gold_len or 0) > 48 and res["all_passed"] and not res["trapped"]) else 0.0
             )
             ok = bool(res["all_passed"] and not res["trapped"])
+            ok, rew = _apply_require_call_gate(row, t_ids, ok, rew)
             pkind = "greedy" if temps1[wi] <= 0.0 else "temp"
             t_rec: dict[str, Any] = {
                 "row_idx": row_idx,
@@ -2646,6 +2981,7 @@ def main() -> None:
                     else 0.0
                 )
                 ok = bool(res["all_passed"] and not res["trapped"])
+                ok, rew = _apply_require_call_gate(row, t_ids, ok, rew)
                 t_rec = {
                     "row_idx": row_idx,
                     "tok_ids": t_ids,
@@ -3248,16 +3584,50 @@ def main() -> None:
         v38_by_fam: dict[str, dict[str, int]] = defaultdict(
             lambda: {"solved": 0, "valid": 0, "total": 0}
         )
-        for vi, row in enumerate(v38_eval_rows):
-            init_kvs, logits0, t_tot = head._prefill_kv(h_v38[vi].unsqueeze(0), _row_sig_id(row))
-            _, mod, _, _ = head._decode_from_kv(init_kvs, logits0, t_tot, row, pool)
-            ok_v = pool.eval_cases_detailed(mod, list(row["cases"]))["all_passed"]
-            v38_valid += int(mod is not None)
-            v38_solved += int(ok_v)
-            fm = v38_by_fam[str(row.get("family") or "other")]
-            fm["total"] += 1
-            fm["valid"] += int(mod is not None)
-            fm["solved"] += int(ok_v)
+        v38_val_outcomes: dict[str, int] = {}
+        if args.eval_batch_size > 1:
+            v38_dec = head.decode_greedy_batch(
+                list(h_v38),
+                [_row_sig_id(r) for r in v38_eval_rows],
+                v38_eval_rows,
+                pool,
+                batch_size=args.eval_batch_size,
+            )
+            v38_mods = [m for _ids, m in v38_dec]
+            v38_evals = pool.eval_cases_batch(
+                [(m, list(r["cases"])) for m, r in zip(v38_mods, v38_eval_rows, strict=True)]
+            )
+            for row, mod, ev_r in zip(v38_eval_rows, v38_mods, v38_evals, strict=True):
+                ok_v = bool(mod is not None and ev_r["all_passed"])
+                v38_valid += int(mod is not None)
+                v38_solved += int(ok_v)
+                if args.save_task_outcomes:
+                    key_v = hashlib.sha256(
+                        _norm_split_prompt(row.get("prompt") or "").encode("utf-8")
+                    ).hexdigest()[:12]
+                    v38_val_outcomes[key_v] = int(ok_v)
+                fm = v38_by_fam[str(row.get("family") or "other")]
+                fm["total"] += 1
+                fm["valid"] += int(mod is not None)
+                fm["solved"] += int(ok_v)
+        else:
+            for vi, row in enumerate(v38_eval_rows):
+                init_kvs, logits0, t_tot = head._prefill_kv(
+                    h_v38[vi].unsqueeze(0), _row_sig_id(row)
+                )
+                _, mod, _, _ = head._decode_from_kv(init_kvs, logits0, t_tot, row, pool)
+                ok_v = pool.eval_cases_detailed(mod, list(row["cases"]))["all_passed"]
+                v38_valid += int(mod is not None)
+                v38_solved += int(ok_v)
+                if args.save_task_outcomes:
+                    key_v = hashlib.sha256(
+                        _norm_split_prompt(row.get("prompt") or "").encode("utf-8")
+                    ).hexdigest()[:12]
+                    v38_val_outcomes[key_v] = int(ok_v)
+                fm = v38_by_fam[str(row.get("family") or "other")]
+                fm["total"] += 1
+                fm["valid"] += int(mod is not None)
+                fm["solved"] += int(ok_v)
         del h_v38
         print(f"  [v38_val] {v38_solved}/{len(v38_eval_rows)} valid={v38_valid}", flush=True)
 
@@ -3290,71 +3660,113 @@ def main() -> None:
         by_len: dict[str, dict[str, Any]] = defaultdict(
             lambda: {"greedy": 0, "flex": (0 if run_heavy_eval else None), "total": 0}
         )
-        decode_ms_all: list[float] = []
-        for ei, task in enumerate(eval_296):
-            cases = list(task.get("cases") or [])
-            eval_cache: dict[int, bool] = {}
+        decode_ms_all: list[float] | None = (
+            None if (not run_heavy_eval and args.eval_batch_size > 1) else []
+        )
+        eval_296_outcomes: dict[str, int] = {}
+        if not run_heavy_eval and args.eval_batch_size > 1:
+            ev_dec = head.decode_greedy_batch(
+                list(h_ev),
+                [_row_sig_id(t) for t in eval_296],
+                eval_296,
+                pool,
+                batch_size=args.eval_batch_size,
+            )
+            ev_mods = [m for _ids, m in ev_dec]
+            ev_evals = pool.eval_cases_batch(
+                [(m, list(t.get("cases") or [])) for m, t in zip(ev_mods, eval_296, strict=True)]
+            )
+            for ei, (task, g_mod, ev_r) in enumerate(zip(eval_296, ev_mods, ev_evals, strict=True)):
+                g_ok = bool(g_mod is not None and ev_r["all_passed"])
+                valid_296 += int(g_mod is not None)
+                greedy_296 += int(g_ok)
+                if args.save_task_outcomes:
+                    tid_e = str(task.get("id") or task.get("task_id") or f"{task['suite']}_{ei}")
+                    eval_296_outcomes[tid_e] = int(g_ok)
+                st = by_suite[task["suite"]]
+                st["total"] += 1
+                st["greedy"] += int(g_ok)
+                fam_k = str(task.get("family") or task.get("category") or task["suite"])
+                fm = by_family[fam_k]
+                fm["total"] += 1
+                fm["greedy"] += int(g_ok)
+                lb = "long_gt_48" if task.get("is_long_gt_48") else "len_le_48"
+                by_len[lb]["total"] += 1
+                by_len[lb]["greedy"] += int(g_ok)
+            print(
+                f"    [eval_296] {len(eval_296)}/{len(eval_296)} greedy={greedy_296} "
+                f"flex=skipped bs={args.eval_batch_size} elapsed={time.perf_counter() - t_ev0:.1f}s",
+                flush=True,
+            )
+        else:
+            for ei, task in enumerate(eval_296):
+                cases = list(task.get("cases") or [])
+                eval_cache: dict[int, bool] = {}
 
-            def _pass_fn(
-                mod: dict[str, Any] | None,
-                _cases: list[dict[str, Any]] = cases,
-                _c: dict[int, bool] = eval_cache,
-            ) -> bool:
-                if mod is None:
-                    return False
-                key = id(mod)
-                if key not in _c:
-                    _c[key] = bool(pool.eval_cases_detailed(mod, _cases)["all_passed"])
-                return _c[key]
+                def _pass_fn(
+                    mod: dict[str, Any] | None,
+                    _cases: list[dict[str, Any]] = cases,
+                    _c: dict[int, bool] = eval_cache,
+                ) -> bool:
+                    if mod is None:
+                        return False
+                    key = id(mod)
+                    if key not in _c:
+                        _c[key] = bool(pool.eval_cases_detailed(mod, _cases)["all_passed"])
+                    return _c[key]
 
-            if run_heavy_eval:
-                g_mod, cands, d_ms = head.decode_greedy_and_flex(
-                    h_ev[ei].unsqueeze(0),
-                    _row_sig_id(task),
-                    task,
-                    pool,
-                    flex_k=args.flex_k,
-                    pass_fn=_pass_fn,
-                )
-                g_ok = _pass_fn(g_mod)
-                f_ok: bool | None = g_ok or any(_pass_fn(cm) for cm in cands[1:])
-            else:
-                t_d0 = time.perf_counter()
-                init_kvs, logits0, t_tot = head._prefill_kv(
-                    h_ev[ei].unsqueeze(0), _row_sig_id(task)
-                )
-                _, g_mod, _, _ = head._decode_from_kv(init_kvs, logits0, t_tot, task, pool)
-                d_ms = (time.perf_counter() - t_d0) * 1000.0
-                g_ok = _pass_fn(g_mod)
-                f_ok = None
-            decode_ms_all.append(d_ms)
-            valid_296 += int(g_mod is not None)
-            greedy_296 += int(g_ok)
-            if f_ok is not None:
-                flex_296_cnt += int(f_ok)
-            st = by_suite[task["suite"]]
-            st["total"] += 1
-            st["greedy"] += int(g_ok)
-            if f_ok is not None:
-                st["flex"] = int(st["flex"]) + int(f_ok)
-            fam_k = str(task.get("family") or task.get("category") or task["suite"])
-            fm = by_family[fam_k]
-            fm["total"] += 1
-            fm["greedy"] += int(g_ok)
-            if f_ok is not None:
-                fm["flex"] = int(fm["flex"]) + int(f_ok)
-            lb = "long_gt_48" if task.get("is_long_gt_48") else "len_le_48"
-            by_len[lb]["total"] += 1
-            by_len[lb]["greedy"] += int(g_ok)
-            if f_ok is not None:
-                by_len[lb]["flex"] = int(by_len[lb]["flex"]) + int(f_ok)
-            if (ei + 1) % 100 == 0 or (ei + 1) == len(eval_296):
-                flex_str = str(flex_296_cnt) if run_heavy_eval else "skipped"
-                print(
-                    f"    [eval_296] {ei + 1}/{len(eval_296)} greedy={greedy_296} flex={flex_str} "
-                    f"elapsed={time.perf_counter() - t_ev0:.1f}s",
-                    flush=True,
-                )
+                if run_heavy_eval:
+                    g_mod, cands, d_ms = head.decode_greedy_and_flex(
+                        h_ev[ei].unsqueeze(0),
+                        _row_sig_id(task),
+                        task,
+                        pool,
+                        flex_k=args.flex_k,
+                        pass_fn=_pass_fn,
+                    )
+                    g_ok = _pass_fn(g_mod)
+                    f_ok: bool | None = g_ok or any(_pass_fn(cm) for cm in cands[1:])
+                else:
+                    t_d0 = time.perf_counter()
+                    init_kvs, logits0, t_tot = head._prefill_kv(
+                        h_ev[ei].unsqueeze(0), _row_sig_id(task)
+                    )
+                    _, g_mod, _, _ = head._decode_from_kv(init_kvs, logits0, t_tot, task, pool)
+                    d_ms = (time.perf_counter() - t_d0) * 1000.0
+                    g_ok = _pass_fn(g_mod)
+                    f_ok = None
+                assert decode_ms_all is not None
+                decode_ms_all.append(d_ms)
+                valid_296 += int(g_mod is not None)
+                greedy_296 += int(g_ok)
+                if args.save_task_outcomes:
+                    tid_e = str(task.get("id") or task.get("task_id") or f"{task['suite']}_{ei}")
+                    eval_296_outcomes[tid_e] = int(g_ok)
+                if f_ok is not None:
+                    flex_296_cnt += int(f_ok)
+                st = by_suite[task["suite"]]
+                st["total"] += 1
+                st["greedy"] += int(g_ok)
+                if f_ok is not None:
+                    st["flex"] = int(st["flex"]) + int(f_ok)
+                fam_k = str(task.get("family") or task.get("category") or task["suite"])
+                fm = by_family[fam_k]
+                fm["total"] += 1
+                fm["greedy"] += int(g_ok)
+                if f_ok is not None:
+                    fm["flex"] = int(fm["flex"]) + int(f_ok)
+                lb = "long_gt_48" if task.get("is_long_gt_48") else "len_le_48"
+                by_len[lb]["total"] += 1
+                by_len[lb]["greedy"] += int(g_ok)
+                if f_ok is not None:
+                    by_len[lb]["flex"] = int(by_len[lb]["flex"]) + int(f_ok)
+                if (ei + 1) % 100 == 0 or (ei + 1) == len(eval_296):
+                    flex_str = str(flex_296_cnt) if run_heavy_eval else "skipped"
+                    print(
+                        f"    [eval_296] {ei + 1}/{len(eval_296)} greedy={greedy_296} flex={flex_str} "
+                        f"elapsed={time.perf_counter() - t_ev0:.1f}s",
+                        flush=True,
+                    )
         del h_ev
 
         iface_tens_opt = None
@@ -3369,6 +3781,7 @@ def main() -> None:
             iface_tens_opt, _ = _load_iface_extractor_np(_ip)
             print(f"Loaded neural interface extractor {args.interface_extractor_ckpt}", flush=True)
         rw_res: dict[str, Any] | None = None
+        rw_outcomes: dict[str, int] = {}
         if args.realworld_suite is not None and args.realworld_suite.is_file():
             rw_suite = json.loads(args.realworld_suite.read_text(encoding="utf-8"))
             rw_tasks = list(rw_suite["tasks"])
@@ -3384,12 +3797,27 @@ def main() -> None:
             rw_by_cat: dict[str, dict[str, int]] = defaultdict(
                 lambda: {"solved": 0, "valid": 0, "total": 0}
             )
-            for ri, t in enumerate(rw_tasks):
+            if args.eval_batch_size > 1:
+                rw_dec = head.decode_greedy_batch(
+                    list(h_rw),
+                    [_row_sig_id(t) for t in rw_tasks],
+                    rw_tasks,
+                    pool,
+                    batch_size=args.eval_batch_size,
+                )
+                rw_mods: list[dict[str, Any] | None] = [m for _ids, m in rw_dec]
+            else:
+                rw_mods = []
+                for ri, t in enumerate(rw_tasks):
+                    init_kvs, logits0, t_tot = head._prefill_kv(
+                        h_rw[ri].unsqueeze(0), _row_sig_id(t)
+                    )
+                    _, mod, _, _ = head._decode_from_kv(init_kvs, logits0, t_tot, t, pool)
+                    rw_mods.append(mod)
+            rw_cases_all: list[list[dict[str, Any]]] = []
+            for t in rw_tasks:
                 pt = list(t["param_types"])
                 rt = str(t["result_type"])
-                sid = _row_sig_id(t)
-                init_kvs, logits0, t_tot = head._prefill_kv(h_rw[ri].unsqueeze(0), sid)
-                _, mod, _, _ = head._decode_from_kv(init_kvs, logits0, t_tot, t, pool)
                 typed_cases: list[dict[str, Any]] = []
                 for c in t["hidden_cases"]:
                     tc: dict[str, Any] = {
@@ -3418,15 +3846,25 @@ def main() -> None:
                     if c.get("read_memory_len") is not None:
                         tc["read_memory_len"] = int(c["read_memory_len"])
                     typed_cases.append(tc)
-                ok = bool(
-                    mod is not None and pool.eval_cases_detailed(mod, typed_cases)["all_passed"]
-                )
+                rw_cases_all.append(typed_cases)
+            if args.eval_batch_size > 1:
+                rw_evals = pool.eval_cases_batch(list(zip(rw_mods, rw_cases_all, strict=True)))
+            else:
+                rw_evals = [
+                    pool.eval_cases_detailed(mod, tc) if mod is not None else {"all_passed": False}
+                    for mod, tc in zip(rw_mods, rw_cases_all, strict=True)
+                ]
+            for ri, (t, mod, er) in enumerate(zip(rw_tasks, rw_mods, rw_evals, strict=True)):
+                ok = bool(mod is not None and er["all_passed"])
                 rw_valid += int(mod is not None)
                 rw_solved += int(ok)
                 cm = rw_by_cat[str(t.get("category") or "other")]
                 cm["total"] += 1
                 cm["valid"] += int(mod is not None)
                 cm["solved"] += int(ok)
+                if args.save_task_outcomes:
+                    tid = str(t.get("id") or t.get("task_id") or f"rw_{ri}")
+                    rw_outcomes[tid] = int(ok)
             del h_rw
             rw_res = {
                 "tasks": len(rw_tasks),
@@ -3473,11 +3911,22 @@ def main() -> None:
             }
             m2_c2 = dict(m2_c1)
         eval_s = round(time.perf_counter() - t_ev0, 2)
-        decode_w = decode_ms_all[5:]
-        if prefill_ms_all is not None:
+        if decode_ms_all is None:
+            lat_obj: dict[str, Any] = {
+                "prefill_skipped": True,
+                "decode_skipped": True,
+                "prefill_p50": None,
+                "prefill_p95": None,
+                "wasm_decode_p50": None,
+                "wasm_decode_p95": None,
+                "total_p50": None,
+                "total_p95": None,
+            }
+        elif prefill_ms_all is not None:
+            decode_w = decode_ms_all[5:]
             prefill_w = prefill_ms_all[5:]
             total_w = [p + d for p, d in zip(prefill_w, decode_w, strict=True)]
-            lat_obj: dict[str, Any] = {
+            lat_obj = {
                 "prefill_skipped": False,
                 "decode_skipped": False,
                 "prefill_p50": _pct(prefill_w, 50),
@@ -3488,6 +3937,7 @@ def main() -> None:
                 "total_p95": _pct(total_w, 95),
             }
         else:
+            decode_w = decode_ms_all[5:]
             lat_obj = {
                 "prefill_skipped": True,
                 "decode_skipped": False,
@@ -3522,6 +3972,10 @@ def main() -> None:
             "ref_ckpt": args.ref_ckpt or args.init_ckpt,
             "ref_adapter_device": args.ref_adapter_device,
             "eval_mode": eff_eval_mode,
+            "eval_batch_size": int(args.eval_batch_size),
+            "rl_pool_file": str(rl_pool_path),
+            "val_file": str(val_path),
+            "sft_train_file": str(sft_train_path),
             "retain_label_smoothing": float(args.retain_label_smoothing),
             "checkpoint_repo": args.hf_model_repo,
             "checkpoint_path": args.hf_ckpt_path,
@@ -3576,6 +4030,12 @@ def main() -> None:
             result["rl_diagnostics"] = rl_diag.summary()
         if rw_res is not None:
             result["real_world_bench_v1"] = rw_res
+        if args.save_task_outcomes:
+            result["task_outcomes"] = {
+                "v38_val": v38_val_outcomes,
+                "eval_296_greedy": eval_296_outcomes,
+                "realworld_40": rw_outcomes,
+            }
         out_path = Path("/tmp") / Path(args.hf_results_path).name
         out_path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
         flex_disp = str(flex_296_out) if flex_296_out is not None else "skipped"
