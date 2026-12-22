@@ -21,8 +21,112 @@ from .client import ManifoldClient, ManifoldError, encode_slice_memory, ensure_m
 from .latent import LatentSession
 
 _QWEN_PRETOK_RE = re.compile(
-    r"'s|'t|'re|'ve|'m|'ll|'d| ?[A-Za-z]+| ?[0-9]+| ?[^\sA-Za-z0-9]+|\s+(?!\S)|\s+"
+    r"(?i:'s|'t|'re|'ve|'m|'ll|'d)"
+    r"|[^\r\nA-Za-z0-9]?[A-Za-z]+"
+    r"|[0-9]"
+    r"| ?[^\sA-Za-z0-9]+[\r\n]*"
+    r"|\s*[\r\n]+"
+    r"|\s+(?!\S)"
+    r"|\s+"
 )
+
+
+def _qwen_bytes_to_unicode() -> dict[int, str]:
+    bs = (
+        list(range(ord("!"), ord("~") + 1))
+        + list(range(ord("¡"), ord("¬") + 1))
+        + list(range(ord("®"), ord("ÿ") + 1))
+    )
+    cs = bs[:]
+    n = 0
+    for b in range(256):
+        if b not in bs:
+            bs.append(b)
+            cs.append(256 + n)
+            n += 1
+    return {b: chr(c) for b, c in zip(bs, cs, strict=True)}
+
+
+class QwenBpeTokenizer:
+    """Lightweight pure-Python Qwen3 byte-level BPE tokenizer (no `transformers` dep)."""
+
+    def __init__(self, tokenizer_json_path: Path) -> None:
+        raw_bytes = Path(tokenizer_json_path).read_bytes()
+        self.sha256: str = hashlib.sha256(raw_bytes).hexdigest()
+        tok_data = json.loads(raw_bytes.decode("utf-8"))
+        vocab = tok_data["model"]["vocab"]
+        merges_raw = tok_data["model"]["merges"]
+        self._vocab: dict[str, int] = {str(k): int(v) for k, v in vocab.items()}
+        self._inv_vocab: dict[int, str] = {v: k for k, v in self._vocab.items()}
+        self._merges: dict[tuple[str, str], int] = {}
+        for rank, entry in enumerate(merges_raw):
+            parts = entry.split(" ") if isinstance(entry, str) else list(entry)
+            if len(parts) == 2:
+                self._merges[(parts[0], parts[1])] = rank
+        self._byte_to_unicode: dict[int, str] = _qwen_bytes_to_unicode()
+        self._unicode_to_byte: dict[str, int] = {v: k for k, v in self._byte_to_unicode.items()}
+        self._bpe_cache: dict[str, list[str]] = {}
+
+    def _bpe(self, token: str) -> list[str]:
+        cached = self._bpe_cache.get(token)
+        if cached is not None:
+            return cached
+        word = tuple(token)
+        if len(word) <= 1:
+            return list(word)
+        while True:
+            best_pair: tuple[str, str] | None = None
+            best_rank = 10**9
+            for a, b in itertools.pairwise(word):
+                rk = self._merges.get((a, b))
+                if rk is not None and rk < best_rank:
+                    best_rank = rk
+                    best_pair = (a, b)
+            if best_pair is None:
+                break
+            first, second = best_pair
+            merged: list[str] = []
+            i = 0
+            while i < len(word):
+                if i + 1 < len(word) and word[i] == first and word[i + 1] == second:
+                    merged.append(first + second)
+                    i += 2
+                else:
+                    merged.append(word[i])
+                    i += 1
+            word = tuple(merged)
+            if len(word) == 1:
+                break
+        res = list(word)
+        self._bpe_cache[token] = res
+        return res
+
+    def encode(self, text: str, *, max_len: int | None = None) -> list[int]:
+        ids: list[int] = []
+        for piece in _QWEN_PRETOK_RE.findall(text):
+            encoded = "".join(self._byte_to_unicode[b] for b in piece.encode("utf-8"))
+            for tok in self._bpe(encoded):
+                tid = self._vocab.get(tok)
+                if tid is not None:
+                    ids.append(int(tid))
+        return ids[:max_len] if max_len is not None else ids
+
+    def decode(self, ids: Sequence[int]) -> str:
+        buf = bytearray()
+        for tid in ids:
+            piece = self._inv_vocab.get(int(tid))
+            if piece is None:
+                continue
+            for ch in piece:
+                b = self._unicode_to_byte.get(ch)
+                if b is not None:
+                    buf.append(b)
+        return buf.decode("utf-8", errors="replace")
+
+
+def load_qwen_bpe_tokenizer(tokenizer_json_path: Path) -> QwenBpeTokenizer:
+    """Load a pure-Python Qwen3 BPE tokenizer from a local `tokenizer.json` file."""
+    return QwenBpeTokenizer(tokenizer_json_path)
 
 
 def configure_mlx_metal_env(
@@ -1158,19 +1262,7 @@ class MlxQwenResidualBackend:
 
     @staticmethod
     def _bytes_to_unicode() -> dict[int, str]:
-        bs = (
-            list(range(ord("!"), ord("~") + 1))
-            + list(range(ord("¡"), ord("¬") + 1))
-            + list(range(ord("®"), ord("ÿ") + 1))
-        )
-        cs = bs[:]
-        n = 0
-        for b in range(256):
-            if b not in bs:
-                bs.append(b)
-                cs.append(256 + n)
-                n += 1
-        return {b: chr(c) for b, c in zip(bs, cs, strict=True)}
+        return _qwen_bytes_to_unicode()
 
     def _bpe(self, token: str) -> list[str]:
         if token in self._bpe_cache:
