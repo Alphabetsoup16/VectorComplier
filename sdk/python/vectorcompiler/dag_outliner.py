@@ -388,10 +388,17 @@ def build_dag_outline_prompt(
     param_types: Sequence[str],
     result_type: str = "i32",
     has_memory: bool = False,
+    allow_unit_cases: bool = False,
 ) -> str:
     """Construct a compact structural JSON-planning prompt for multi-stage DAG decomposition."""
     pt_json = json.dumps([str(x) for x in param_types] or ["i32"])
     mem_s = "true" if has_memory else "false"
+    unit_clause = (
+        'include 2-3 tiny unit_cases on Stage 0 only as "unit_cases":[{"args":[...],"expect":...}]'
+        if allow_unit_cases
+        else "no unit_cases"
+    )
+    stage0_unit = ',"unit_cases":[{"args":[...],"expect":...}]' if allow_unit_cases else ""
     return (
         "Decompose this WebAssembly function into EXACTLY 2 compact acyclic stages "
         "(1 pure leaf helper first, 1 root driver last).\n"
@@ -400,8 +407,10 @@ def build_dag_outline_prompt(
         f"Root result: {result_type}\n"
         f"Uses linear memory: {mem_s}\n"
         f"Specification: {prompt}\n\n"
-        "Output ONLY a single-line compact JSON object (no markdown, no unit_cases, no extra wrapper stage):\n"
-        '{"stages":[{"name":"...","prompt":"...","params":[...],"locals":[...],"result":"...","has_memory":false,"depends_on":[]},'
+        f"Output ONLY a single-line compact JSON object (no markdown, {unit_clause}, no extra wrapper stage):\n"
+        '{"stages":[{"name":"...","prompt":"...","params":[...],"locals":[...],"result":"...","has_memory":false,"depends_on":[]'
+        f"{stage0_unit}"
+        "},"
         '{"name":"...","prompt":"... calling helper 0 (via call_local_0) ...","params":'
         f"{pt_json},"
         f'"locals":[...],"result":"{result_type}","has_memory":{mem_s},"depends_on":["<helper_name>"]'
@@ -735,6 +744,26 @@ def default_stage_specs_for_topology(
     ]
 
 
+def _classify_dag_error(msg: str) -> str:
+    """Map raw linker/verifier/runtime error text to a stable diagnostic subcategory."""
+    low = str(msg or "").lower()
+    if not low:
+        return "other"
+    if "omitted required call_local" in low or "root_missing_call_local" in low:
+        return "root_missing_call_local"
+    if "returned no candidates" in low or "no_candidates" in low:
+        return "no_candidates"
+    if "out of bounds" in low or "memory access" in low or "oob" in low:
+        return "trap_oob"
+    if "fuel" in low or "all fuel consumed" in low or "timeout" in low:
+        return "trap_fuel"
+    if "validation" in low or "failed validation" in low or "type mismatch" in low:
+        return "validation_err"
+    if any(k in low for k in ("expected", "mismatch", "case ", "failed verify", "got ")):
+        return "e2e_mismatch"
+    return "other"
+
+
 class CompositionalDagExecutor:
     """Executes learned DAG outlines by synthesizing each sub-stage with a neural head."""
 
@@ -1026,9 +1055,11 @@ class CompositionalDagExecutor:
             elif reason == "dag_link_only_no_e2e_cases":
                 pass
             elif last_err:
-                reason = f"dag_verify_failed:{last_err}"
+                subcat = _classify_dag_error(last_err)
+                reason = f"dag_verify_failed:{subcat}:{last_err[:120]}"
         except Exception as exc:
-            reason = f"dag_exec_error:{exc}"
+            subcat = _classify_dag_error(str(exc))
+            reason = f"dag_exec_error:{subcat}:{str(exc)[:120]}"
 
         flat_ir = flat_synth_fn()
         return CompositionalExecResult(

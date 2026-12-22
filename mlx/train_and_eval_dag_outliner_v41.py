@@ -291,6 +291,18 @@ def main() -> None:
     parser.add_argument("--layer-split", type=int, default=20)
     parser.add_argument("--train-limit", type=int, default=1000)
     parser.add_argument("--stage-k", type=int, default=12)
+    parser.add_argument("--max-stage-beam", type=int, default=4)
+    parser.add_argument(
+        "--comp-prompt-mode",
+        choices=["pbe", "nl", "both"],
+        default="pbe",
+        help="Prompt regime for CompositionalBench_v1: pbe (examples+helper), nl (operational NL matching comp_20), or both.",
+    )
+    parser.add_argument(
+        "--allow-planner-unit-cases",
+        action="store_true",
+        help="Allow the DAG stage planner to emit 2-3 compact unit_cases on Stage 0 helper.",
+    )
     parser.add_argument("--load-outliner-ckpt", type=Path, default=None)
     parser.add_argument("--skip-long", action="store_true")
     parser.add_argument(
@@ -363,7 +375,13 @@ def main() -> None:
         head_model, _head_meta = _load_native_head_checkpoint(args.head_ckpt, ext_shim)
         d_model = int(backend._d_model)
         stage_planner = (
-            MlxQwenStagePlanner(backend, max_new_tokens=220) if args.use_backbone_planner else None
+            MlxQwenStagePlanner(
+                backend,
+                max_new_tokens=(320 if args.allow_planner_unit_cases else 220),
+                allow_unit_cases=args.allow_planner_unit_cases,
+            )
+            if args.use_backbone_planner
+            else None
         )
 
         if args.load_outliner_ckpt is not None:
@@ -422,8 +440,18 @@ def main() -> None:
             )
 
         def _eval_suite(
-            tasks: list[dict[str, Any]], suite_name: str, *, is_comp: bool
+            tasks: list[dict[str, Any]],
+            suite_name: str,
+            *,
+            is_comp: bool,
+            comp_mode: str = "pbe",
         ) -> dict[str, Any]:
+            nl_prompt_map: dict[str, str] = {}
+            if is_comp and comp_mode == "nl":
+                from train_direct_v2_and_feedback import _comp_bench_prompts
+
+                for _t_nl, _p_nl in _comp_bench_prompts({"tasks": tasks}):
+                    nl_prompt_map[str(_t_nl["id"])] = _p_nl
             flat_valid = flat_solved_hid = flat_solved_all = 0
             flex_solved_hid = flex_solved_all = 0
             rule_triggered = rule_solved_hid = 0
@@ -448,6 +476,22 @@ def main() -> None:
                     override_specs: list[StageSpec] | None = None
                     if is_comp:
                         ptxt, override_specs = describe_compositional_task(t)
+                        if comp_mode == "nl" and tid in nl_prompt_map:
+                            ptxt = nl_prompt_map[tid]
+                            if override_specs:
+                                last_sp = override_specs[-1]
+                                override_specs = [
+                                    *override_specs[:-1],
+                                    StageSpec(
+                                        name=last_sp.name,
+                                        prompt=ptxt,
+                                        params=last_sp.params,
+                                        result=last_sp.result,
+                                        locals=last_sp.locals,
+                                        depends_on=last_sp.depends_on,
+                                        has_memory=last_sp.has_memory,
+                                    ),
+                                ]
                     else:
                         ptxt = str(t.get("prompt") or tid)
                     pt = list(t.get("param_types") or ["i32"])
@@ -641,8 +685,8 @@ def main() -> None:
                         require_behavioral_verify=True,
                         stage_specs_override=override_specs,
                         imports=imports if is_comp else None,
-                        max_stage_beam=min(4, args.stage_k),
-                        max_combinations=16,
+                        max_stage_beam=min(max(1, int(args.max_stage_beam)), args.stage_k),
+                        max_combinations=max(16, int(args.max_stage_beam) * 4),
                         require_helper_call=not bool(imports and is_comp),
                     )
                     if d_res.used_decomposition and d_res.e2e_verified:
@@ -653,7 +697,8 @@ def main() -> None:
                             dag_win_ids.append(tid)
                     if d_res.fallback_to_flat:
                         dag_fallback += 1
-                        r_key = str(d_res.reason).split(":")[0][:48]
+                        r_parts = str(d_res.reason).split(":")
+                        r_key = ":".join(r_parts[:2])[:64] if len(r_parts) > 1 else r_parts[0][:64]
                         dag_fail_reasons[r_key] = dag_fail_reasons.get(r_key, 0) + 1
                     hid_ok = _check_cases(mc, d_res.ir_module, hid_cases)
                     if hid_ok:
@@ -711,7 +756,20 @@ def main() -> None:
                 "predicted_topology_hist": topo_hist,
             }
 
-        res_comp = _eval_suite(comp_tasks, "CompositionalBench_v1", is_comp=True)
+        if args.comp_prompt_mode == "both":
+            res_comp_pbe = _eval_suite(
+                comp_tasks, "CompositionalBench_v1_pbe", is_comp=True, comp_mode="pbe"
+            )
+            res_comp_nl = _eval_suite(
+                comp_tasks, "CompositionalBench_v1_nl", is_comp=True, comp_mode="nl"
+            )
+            res_comp = res_comp_nl
+        else:
+            res_comp_pbe = None
+            res_comp_nl = None
+            res_comp = _eval_suite(
+                comp_tasks, "CompositionalBench_v1", is_comp=True, comp_mode=args.comp_prompt_mode
+            )
         res_long = (
             {"skipped": True}
             if args.skip_long
@@ -732,6 +790,9 @@ def main() -> None:
         "head_ckpt": args.head_ckpt.name,
         "layer_split": args.layer_split,
         "stage_k": args.stage_k,
+        "max_stage_beam": int(args.max_stage_beam),
+        "comp_prompt_mode": args.comp_prompt_mode,
+        "allow_planner_unit_cases": bool(args.allow_planner_unit_cases),
         "use_backbone_planner": bool(args.use_backbone_planner),
         "planner_median_ms": planner_med_ms,
         "outliner_ckpt": outliner_ckpt_path.name,
@@ -744,6 +805,8 @@ def main() -> None:
         "stitch_motifs_on_long_gt_48": motif_long_stats,
         "long_gt_48": res_long,
         "compositional_bench_v1": res_comp,
+        "compositional_bench_v1_pbe": res_comp_pbe,
+        "compositional_bench_v1_nl": res_comp_nl,
         "total_seconds": round(time.perf_counter() - t0, 2),
     }
     args.out.parent.mkdir(parents=True, exist_ok=True)

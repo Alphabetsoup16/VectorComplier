@@ -82,9 +82,16 @@ def _build_qwen3_nothink_ids(backend: Any, system_text: str, user_text: str) -> 
 class MlxQwenStagePlanner:
     """KV-cached JSON stage planner running on an existing `MlxQwenResidualBackend`."""
 
-    def __init__(self, backend: Any, *, max_new_tokens: int = 280) -> None:
+    def __init__(
+        self,
+        backend: Any,
+        *,
+        max_new_tokens: int = 280,
+        allow_unit_cases: bool = False,
+    ) -> None:
         self._backend = backend
         self._max_new_tokens = int(max_new_tokens)
+        self._allow_unit_cases = bool(allow_unit_cases)
         self._cache: dict[tuple[str, str, tuple[str, ...], str, bool], list[StageSpec] | None] = {}
         self.raw_outputs: dict[str, str] = {}
         self.timings_ms: list[float] = []
@@ -201,6 +208,7 @@ class MlxQwenStagePlanner:
             param_types=param_types,
             result_type=result_type,
             has_memory=has_memory,
+            allow_unit_cases=self._allow_unit_cases,
         )
         self._backend._ensure_loaded()
         prompt_ids = _build_qwen3_nothink_ids(self._backend, system_text, user_text)
@@ -351,9 +359,9 @@ def describe_compositional_task(task: dict[str, Any]) -> tuple[str, list[StageSp
         prompt = (
             f"Compose function ({p_names}) -> {rt} using "
             + " and ".join(h_descs)
-            + ". Must call helper 0"
-            + (" and helper 1" if len(helpers) > 1 else "")
-            + f" (via call_local). Examples: {io_str}."
+            + ". Must call helper 0 (via call_local_0)"
+            + (" and helper 1 (via call_local_1)" if len(helpers) > 1 else "")
+            + f". Examples: {io_str}."
         )
         root_spec = StageSpec(
             name="compose_root",
