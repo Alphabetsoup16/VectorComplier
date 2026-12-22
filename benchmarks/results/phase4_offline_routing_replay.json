@@ -1,0 +1,838 @@
+{
+  "calibrated_closed_loop_v41_reference": {
+    "backbone": "Qwen3-14B-4bit",
+    "dev_calibration": {
+      "acc": 0.5792,
+      "coverage_guard_thresholds": [
+        0.144547,
+        0.174487
+      ],
+      "first_margin_p50": 12.197,
+      "margin_scale": 6.0,
+      "mean_margin_p50": 12.546,
+      "n": 240,
+      "repair_head_saved": true,
+      "risk_guard_thresholds": [
+        0.0,
+        0.0
+      ],
+      "source": "v43_sft_val.jsonl_dev_split",
+      "wasmtime_case_labeled": 140,
+      "zobs_failures_harvested": 101
+    },
+    "leak_free_observable_margins": true,
+    "pilot_120_coverage_on_correct": {
+      "abstained": 9,
+      "abstention_rate": 0.09,
+      "accepted_correct": 86,
+      "accepted_wrong": 5,
+      "conditional_accuracy": 0.9451,
+      "first_margin_p50": 7.491,
+      "mean_margin_p50": 10.049,
+      "mode": "coverage_on_correct_010",
+      "n": 100,
+      "p50_ms": 0.57,
+      "repaired_correct": 11,
+      "tier_counts": {
+        "abstain": 9,
+        "conformal_fast_path": 80,
+        "ratchet_cache": 20,
+        "zobs_repair_path": 11
+      },
+      "warm_repeat_hits_of_20": 20,
+      "wrong_accept_rate": 0.05
+    },
+    "pilot_120_risk_controlled": {
+      "abstained": 100,
+      "abstention_rate": 1.0,
+      "accepted_correct": 0,
+      "accepted_wrong": 0,
+      "conditional_accuracy": 0.0,
+      "first_margin_p50": 7.491,
+      "mean_margin_p50": 10.049,
+      "mode": "risk_controlled_005",
+      "n": 100,
+      "p50_ms": 0.02,
+      "repaired_correct": 0,
+      "tier_counts": {
+        "abstain": 120,
+        "conformal_fast_path": 0,
+        "ratchet_cache": 0,
+        "zobs_repair_path": 0
+      },
+      "warm_repeat_hits_of_20": 0,
+      "wrong_accept_rate": 0.0
+    },
+    "real_world_bench_v1_coverage_on_correct": {
+      "abstained": 29,
+      "abstention_rate": 0.725,
+      "accepted_correct": 8,
+      "accepted_wrong": 3,
+      "conditional_accuracy": 0.7273,
+      "mode": "coverage_on_correct_010",
+      "nonconf_p50": 0.1752,
+      "repaired_correct": 2,
+      "tasks": 40,
+      "tier_counts": {
+        "abstain": 29,
+        "conformal_fast_path": 8,
+        "ratchet_cache": 0,
+        "zobs_repair_path": 3
+      },
+      "wrong_accept_rate": 0.075
+    },
+    "real_world_bench_v1_risk_controlled": {
+      "abstained": 40,
+      "abstention_rate": 1.0,
+      "accepted_correct": 0,
+      "accepted_wrong": 0,
+      "conditional_accuracy": 0.0,
+      "mode": "risk_controlled_005",
+      "nonconf_p50": 0.1752,
+      "repaired_correct": 0,
+      "tasks": 40,
+      "tier_counts": {
+        "abstain": 40,
+        "conformal_fast_path": 0,
+        "ratchet_cache": 0,
+        "zobs_repair_path": 0
+      },
+      "wrong_accept_rate": 0.0
+    },
+    "source_file": "calibrated_closed_loop_v41_results.json"
+  },
+  "group_split_conformal": {
+    "by_family": {
+      "alpha": 0.1,
+      "by_group": {
+        "multi_loop_long": {
+          "abstained": 18,
+          "abstained_due_to_support": false,
+          "accepted": 2,
+          "accepted_correct": 2,
+          "accepted_wrong": 0,
+          "conditional_accuracy": 1.0,
+          "coverage": 0.1,
+          "min_group_n": 15,
+          "n": 20,
+          "status": "ok",
+          "wrong_over_accepted": 0.0,
+          "wrong_over_all": 0.0
+        },
+        "slice_byte_scan": {
+          "abstained": 20,
+          "abstained_due_to_support": false,
+          "accepted": 0,
+          "accepted_correct": 0,
+          "accepted_wrong": 0,
+          "conditional_accuracy": null,
+          "coverage": 0.0,
+          "min_group_n": 15,
+          "n": 20,
+          "status": "ok",
+          "wrong_over_accepted": null,
+          "wrong_over_all": 0.0
+        },
+        "slice_i32_i64_algo": {
+          "abstained": 20,
+          "abstained_due_to_support": false,
+          "accepted": 0,
+          "accepted_correct": 0,
+          "accepted_wrong": 0,
+          "conditional_accuracy": null,
+          "coverage": 0.0,
+          "min_group_n": 15,
+          "n": 20,
+          "status": "ok",
+          "wrong_over_accepted": null,
+          "wrong_over_all": 0.0
+        }
+      },
+      "calibration_source": "phase4_algobench_family_group_split",
+      "delta": 0.05,
+      "escalate_alpha": 0.05,
+      "feature_source": "offline_replay_pre_decision_proxy_not_decoder_margins",
+      "insufficient_support_groups": [],
+      "min_group_n": 15,
+      "mode": "coverage_on_correct",
+      "overall_evaluation": {
+        "abstained": 58,
+        "abstained_due_to_support": false,
+        "accepted": 2,
+        "accepted_correct": 2,
+        "accepted_wrong": 0,
+        "conditional_accuracy": 1.0,
+        "coverage": 0.0333,
+        "min_group_n": 15,
+        "n": 60,
+        "status": "ok",
+        "wrong_over_accepted": 0.0,
+        "wrong_over_all": 0.0
+      },
+      "splits": {
+        "calibration_groups": [
+          "mbpp_bitwise",
+          "mbpp_i32_math",
+          "mbpp_i64_f32"
+        ],
+        "calibration_n": 60,
+        "development_groups": [
+          "compositional_dag",
+          "iter_loops_classic"
+        ],
+        "development_n": 40,
+        "evaluation_groups": [
+          "multi_loop_long",
+          "slice_byte_scan",
+          "slice_i32_i64_algo"
+        ],
+        "evaluation_n": 60
+      },
+      "thresholds": {
+        "escalate": 0.239947,
+        "execute": 0.239947
+      }
+    },
+    "by_result_type_and_memory": {
+      "alpha": 0.1,
+      "by_group": {
+        "f32_mem0": {
+          "abstained": 8,
+          "abstained_due_to_support": true,
+          "accepted": 0,
+          "accepted_correct": 0,
+          "accepted_wrong": 0,
+          "conditional_accuracy": null,
+          "coverage": 0.0,
+          "min_group_n": 15,
+          "n": 8,
+          "status": "insufficient_support",
+          "wrong_over_accepted": null,
+          "wrong_over_all": 0.0
+        },
+        "i32_mem1": {
+          "abstained": 24,
+          "abstained_due_to_support": false,
+          "accepted": 14,
+          "accepted_correct": 7,
+          "accepted_wrong": 7,
+          "conditional_accuracy": 0.5,
+          "coverage": 0.3684,
+          "min_group_n": 15,
+          "n": 38,
+          "status": "ok",
+          "wrong_over_accepted": 0.5,
+          "wrong_over_all": 0.1842
+        },
+        "i64_mem0": {
+          "abstained": 8,
+          "abstained_due_to_support": true,
+          "accepted": 0,
+          "accepted_correct": 0,
+          "accepted_wrong": 0,
+          "conditional_accuracy": null,
+          "coverage": 0.0,
+          "min_group_n": 15,
+          "n": 8,
+          "status": "insufficient_support",
+          "wrong_over_accepted": null,
+          "wrong_over_all": 0.0
+        },
+        "i64_mem1": {
+          "abstained": 2,
+          "abstained_due_to_support": true,
+          "accepted": 0,
+          "accepted_correct": 0,
+          "accepted_wrong": 0,
+          "conditional_accuracy": null,
+          "coverage": 0.0,
+          "min_group_n": 15,
+          "n": 2,
+          "status": "insufficient_support",
+          "wrong_over_accepted": null,
+          "wrong_over_all": 0.0
+        }
+      },
+      "calibration_source": "phase4_algobench_type_mem_group_split",
+      "delta": 0.05,
+      "escalate_alpha": 0.05,
+      "feature_source": "offline_replay_pre_decision_proxy_not_decoder_margins",
+      "insufficient_support_groups": [
+        "f32_mem0",
+        "i64_mem0",
+        "i64_mem1"
+      ],
+      "min_group_n": 15,
+      "mode": "coverage_on_correct",
+      "overall_evaluation": {
+        "abstained": 26,
+        "abstained_due_to_support": false,
+        "accepted": 30,
+        "accepted_correct": 21,
+        "accepted_wrong": 9,
+        "conditional_accuracy": 0.7,
+        "coverage": 0.5357,
+        "min_group_n": 15,
+        "n": 56,
+        "status": "ok",
+        "wrong_over_accepted": 0.3,
+        "wrong_over_all": 0.1607
+      },
+      "splits": {
+        "calibration_groups": [
+          "i32_mem0"
+        ],
+        "calibration_n": 104,
+        "development_groups": [],
+        "development_n": 0,
+        "evaluation_groups": [
+          "f32_mem0",
+          "i32_mem1",
+          "i64_mem0",
+          "i64_mem1"
+        ],
+        "evaluation_n": 56
+      },
+      "thresholds": {
+        "escalate": 0.341613,
+        "execute": 0.306946
+      }
+    }
+  },
+  "hardware_profiles": {
+    "v81_14b_exp_b": {
+      "cost_per_call_usd": 0.0035,
+      "decode_p50_ms": 260.431,
+      "key": {
+        "backend": "torch_eager_sdpa",
+        "device": "cuda_single_gpu",
+        "model_revision": "v81_14b_exp_b",
+        "precision": "bf16_base_fp32_adapter",
+        "residency": "resident"
+      },
+      "peak_vram_gb": 44.16,
+      "prefill_p50_ms": null,
+      "startup_ms": null,
+      "verify_p50_ms": null
+    },
+    "v81_4b_exp_a": {
+      "cost_per_call_usd": 0.001,
+      "decode_p50_ms": 210.388,
+      "key": {
+        "backend": "torch_eager_sdpa",
+        "device": "cuda_single_gpu",
+        "model_revision": "v81_4b_exp_a",
+        "precision": "bf16_base_fp32_adapter",
+        "residency": "resident"
+      },
+      "peak_vram_gb": 23.28,
+      "prefill_p50_ms": null,
+      "startup_ms": null,
+      "verify_p50_ms": null
+    },
+    "v81_4b_exp_b": {
+      "cost_per_call_usd": 0.001,
+      "decode_p50_ms": 204.998,
+      "key": {
+        "backend": "torch_eager_sdpa",
+        "device": "cuda_single_gpu",
+        "model_revision": "v81_4b_exp_b",
+        "precision": "bf16_base_fp32_adapter",
+        "residency": "resident"
+      },
+      "peak_vram_gb": 23.27,
+      "prefill_p50_ms": null,
+      "startup_ms": null,
+      "verify_p50_ms": null
+    },
+    "v81_4b_exp_c": {
+      "cost_per_call_usd": 0.001,
+      "decode_p50_ms": 225.435,
+      "key": {
+        "backend": "torch_eager_sdpa",
+        "device": "cuda_single_gpu",
+        "model_revision": "v81_4b_exp_c",
+        "precision": "bf16_base_fp32_adapter",
+        "residency": "resident"
+      },
+      "peak_vram_gb": 24.82,
+      "prefill_p50_ms": null,
+      "startup_ms": null,
+      "verify_p50_ms": null
+    },
+    "v82_4b_none_deconfound": {
+      "cost_per_call_usd": 0.001,
+      "decode_p50_ms": null,
+      "key": {
+        "backend": "torch_eager_sdpa",
+        "device": "cuda_single_gpu",
+        "model_revision": "v82_4b_none_deconfound",
+        "precision": "bf16_base_fp32_adapter",
+        "residency": "resident"
+      },
+      "peak_vram_gb": 23.47,
+      "prefill_p50_ms": null,
+      "startup_ms": null,
+      "verify_p50_ms": null
+    },
+    "v82_4b_targeted_sft": {
+      "cost_per_call_usd": 0.001,
+      "decode_p50_ms": null,
+      "key": {
+        "backend": "torch_eager_sdpa",
+        "device": "cuda_single_gpu",
+        "model_revision": "v82_4b_targeted_sft",
+        "precision": "bf16_base_fp32_adapter",
+        "residency": "resident"
+      },
+      "peak_vram_gb": 23.63,
+      "prefill_p50_ms": null,
+      "startup_ms": null,
+      "verify_p50_ms": null
+    },
+    "v83_4b_clean_rloo": {
+      "cost_per_call_usd": 0.001,
+      "decode_p50_ms": null,
+      "key": {
+        "backend": "torch_eager_sdpa",
+        "device": "cuda_single_gpu",
+        "model_revision": "v83_4b_clean_rloo",
+        "precision": "bf16_base_fp32_adapter",
+        "residency": "resident"
+      },
+      "peak_vram_gb": 9.55,
+      "prefill_p50_ms": null,
+      "startup_ms": null,
+      "verify_p50_ms": null
+    },
+    "v90_4b_v5_pilot_sft": {
+      "cost_per_call_usd": 0.001,
+      "decode_p50_ms": null,
+      "key": {
+        "backend": "torch_eager_sdpa",
+        "device": "cuda_single_gpu",
+        "model_revision": "v90_4b_v5_pilot_sft",
+        "precision": "bf16_base_fp32_adapter",
+        "residency": "resident"
+      },
+      "peak_vram_gb": 23.07,
+      "prefill_p50_ms": null,
+      "startup_ms": null,
+      "verify_p50_ms": null
+    }
+  },
+  "phase": "issue23_phase4_offline_routing_and_group_split_calibration",
+  "routing_evaluation": {
+    "anti_leakage": {
+      "allowed_features": [
+        "has_helpers",
+        "has_imports",
+        "has_memory",
+        "num_locals",
+        "num_params",
+        "prompt_len_chars",
+        "prompt_literal_count",
+        "result_type"
+      ],
+      "deployable_cohort": "algo_bench_v1_160",
+      "deployable_cohort_n": 160,
+      "forbidden_keys": [
+        "correct",
+        "family",
+        "hidden_cases",
+        "id",
+        "ids",
+        "is_long_gt_48",
+        "ref_len",
+        "solved",
+        "task_id"
+      ],
+      "note": "Only the 160 algo_bench_v1 tasks have committed pre-decision schema/prompt metadata joined here; full eval_296 baselines and hindsight unions cover all 296."
+    },
+    "deployable_policies": [
+      {
+        "avg_cost_usd": 0.001,
+        "cost_note": "proxy_unit_with_double_cost_on_escalation",
+        "decode_ms_complete": true,
+        "delta_vs_baseline_solved": 0,
+        "deployable": true,
+        "description": "Single-model baseline using v81_4b_exp_b.",
+        "escalation_rate": 0.0,
+        "escalations": 0,
+        "kind": "deployable_pre_decision_policy",
+        "measured_decode_ms_avg": 204.998,
+        "measured_decode_ms_total": 32799.68,
+        "name": "fixed_4b_v81b",
+        "paired_vs_baseline": {
+          "baseline_model": "v81_4b_exp_b",
+          "both": 90,
+          "neither": 70,
+          "only_baseline": 0,
+          "only_policy": 0
+        },
+        "peak_vram_gb_required": 23.27,
+        "route_counts": {
+          "v81_4b_exp_b": 160
+        },
+        "solve_rate": 0.5625,
+        "solved": 90,
+        "total": 160,
+        "total_cost_usd": 0.16
+      },
+      {
+        "avg_cost_usd": 0.001,
+        "cost_note": "proxy_unit_with_double_cost_on_escalation",
+        "decode_ms_complete": false,
+        "delta_vs_baseline_solved": -1,
+        "deployable": true,
+        "description": "Single-model policy using v90_4b_v5_pilot_sft.",
+        "escalation_rate": 0.0,
+        "escalations": 0,
+        "kind": "deployable_pre_decision_policy",
+        "measured_decode_ms_avg": null,
+        "measured_decode_ms_total": null,
+        "name": "fixed_4b_v90_v5",
+        "paired_vs_baseline": {
+          "baseline_model": "v81_4b_exp_b",
+          "both": 86,
+          "neither": 67,
+          "only_baseline": 4,
+          "only_policy": 3
+        },
+        "peak_vram_gb_required": 23.07,
+        "route_counts": {
+          "v90_4b_v5_pilot_sft": 160
+        },
+        "solve_rate": 0.5563,
+        "solved": 89,
+        "total": 160,
+        "total_cost_usd": 0.16
+      },
+      {
+        "avg_cost_usd": 0.0035,
+        "cost_note": "proxy_unit_with_double_cost_on_escalation",
+        "decode_ms_complete": true,
+        "delta_vs_baseline_solved": -4,
+        "deployable": true,
+        "description": "Single-model policy using v81_14b_exp_b.",
+        "escalation_rate": 0.0,
+        "escalations": 0,
+        "kind": "deployable_pre_decision_policy",
+        "measured_decode_ms_avg": 260.431,
+        "measured_decode_ms_total": 41668.96,
+        "name": "fixed_14b_v81b",
+        "paired_vs_baseline": {
+          "baseline_model": "v81_4b_exp_b",
+          "both": 73,
+          "neither": 57,
+          "only_baseline": 17,
+          "only_policy": 13
+        },
+        "peak_vram_gb_required": 44.16,
+        "route_counts": {
+          "v81_14b_exp_b": 160
+        },
+        "solve_rate": 0.5375,
+        "solved": 86,
+        "total": 160,
+        "total_cost_usd": 0.56
+      },
+      {
+        "avg_cost_usd": 0.002925,
+        "cost_note": "proxy_unit_with_double_cost_on_escalation",
+        "decode_ms_complete": true,
+        "delta_vs_baseline_solved": -1,
+        "deployable": true,
+        "description": "Runs v81_4b_exp_b first; escalates to v81_14b_exp_b when pre-decision `has_memory or num_params > 1` (double-charges both 4B and 14B).",
+        "escalation_rate": 0.55,
+        "escalations": 88,
+        "kind": "deployable_pre_decision_policy",
+        "measured_decode_ms_avg": 348.235,
+        "measured_decode_ms_total": 55717.608,
+        "name": "pre_decision_escalate_mem_or_multi_param",
+        "paired_vs_baseline": {
+          "baseline_model": "v81_4b_exp_b",
+          "both": 82,
+          "neither": 63,
+          "only_baseline": 8,
+          "only_policy": 7
+        },
+        "peak_vram_gb_required": 44.16,
+        "route_counts": {
+          "v81_4b_exp_b": 72,
+          "v81_4b_exp_b->v81_14b_exp_b": 88
+        },
+        "solve_rate": 0.5563,
+        "solved": 89,
+        "total": 160,
+        "total_cost_usd": 0.468
+      },
+      {
+        "avg_cost_usd": 0.001675,
+        "cost_note": "proxy_unit_with_double_cost_on_escalation",
+        "decode_ms_complete": false,
+        "delta_vs_baseline_solved": 1,
+        "deployable": true,
+        "description": "Runs v81_4b_exp_b first; escalates to v90_4b_v5_pilot_sft when pre-decision `prompt_literal_count >= 2` (double-charges both 4B calls).",
+        "escalation_rate": 0.675,
+        "escalations": 108,
+        "kind": "deployable_pre_decision_policy",
+        "measured_decode_ms_avg": null,
+        "measured_decode_ms_total": null,
+        "name": "pre_decision_escalate_literals_to_v90",
+        "paired_vs_baseline": {
+          "baseline_model": "v81_4b_exp_b",
+          "both": 88,
+          "neither": 67,
+          "only_baseline": 2,
+          "only_policy": 3
+        },
+        "peak_vram_gb_required": 23.27,
+        "route_counts": {
+          "v81_4b_exp_b": 52,
+          "v81_4b_exp_b->v90_4b_v5_pilot_sft": 108
+        },
+        "solve_rate": 0.5687,
+        "solved": 91,
+        "total": 160,
+        "total_cost_usd": 0.268
+      }
+    ],
+    "full_eval_296_baselines": {
+      "v81_14b_exp_b": {
+        "deployable": true,
+        "kind": "fixed_model_eval_296_baseline",
+        "solve_rate": 0.6757,
+        "solved": 200,
+        "total": 296,
+        "total_cost_usd": 1.036
+      },
+      "v81_4b_exp_a": {
+        "deployable": true,
+        "kind": "fixed_model_eval_296_baseline",
+        "solve_rate": 0.6858,
+        "solved": 203,
+        "total": 296,
+        "total_cost_usd": 0.296
+      },
+      "v81_4b_exp_b": {
+        "deployable": true,
+        "kind": "fixed_model_eval_296_baseline",
+        "solve_rate": 0.6858,
+        "solved": 203,
+        "total": 296,
+        "total_cost_usd": 0.296
+      },
+      "v81_4b_exp_c": {
+        "deployable": true,
+        "kind": "fixed_model_eval_296_baseline",
+        "solve_rate": 0.6757,
+        "solved": 200,
+        "total": 296,
+        "total_cost_usd": 0.296
+      },
+      "v82_4b_none_deconfound": {
+        "deployable": true,
+        "kind": "fixed_model_eval_296_baseline",
+        "solve_rate": 0.6858,
+        "solved": 203,
+        "total": 296,
+        "total_cost_usd": 0.296
+      },
+      "v82_4b_targeted_sft": {
+        "deployable": true,
+        "kind": "fixed_model_eval_296_baseline",
+        "solve_rate": 0.6655,
+        "solved": 197,
+        "total": 296,
+        "total_cost_usd": 0.296
+      },
+      "v83_4b_clean_rloo": {
+        "deployable": true,
+        "kind": "fixed_model_eval_296_baseline",
+        "solve_rate": 0.6689,
+        "solved": 198,
+        "total": 296,
+        "total_cost_usd": 0.296
+      },
+      "v90_4b_v5_pilot_sft": {
+        "deployable": true,
+        "kind": "fixed_model_eval_296_baseline",
+        "solve_rate": 0.6791,
+        "solved": 201,
+        "total": 296,
+        "total_cost_usd": 0.296
+      }
+    },
+    "hindsight_ceilings": {
+      "4b_v81b_or_14b_v81b": {
+        "algo_bench_v1_rate": 0.6438,
+        "algo_bench_v1_solved": 103,
+        "algo_bench_v1_total": 160,
+        "deployable": false,
+        "eval_296_rate": 0.7601,
+        "eval_296_solved": 225,
+        "eval_296_total": 296,
+        "kind": "hindsight_ceiling_only",
+        "models": [
+          "v81_4b_exp_b",
+          "v81_14b_exp_b"
+        ],
+        "name": "4b_v81b_or_14b_v81b"
+      },
+      "4b_v81b_or_4b_v90": {
+        "algo_bench_v1_rate": 0.5813,
+        "algo_bench_v1_solved": 93,
+        "algo_bench_v1_total": 160,
+        "deployable": false,
+        "eval_296_rate": 0.7027,
+        "eval_296_solved": 208,
+        "eval_296_total": 296,
+        "kind": "hindsight_ceiling_only",
+        "models": [
+          "v81_4b_exp_b",
+          "v90_4b_v5_pilot_sft"
+        ],
+        "name": "4b_v81b_or_4b_v90"
+      },
+      "all_8_union": {
+        "algo_bench_v1_rate": 0.6875,
+        "algo_bench_v1_solved": 110,
+        "algo_bench_v1_total": 160,
+        "deployable": false,
+        "eval_296_rate": 0.7905,
+        "eval_296_solved": 234,
+        "eval_296_total": 296,
+        "kind": "hindsight_ceiling_only",
+        "models": [
+          "v81_14b_exp_b",
+          "v81_4b_exp_a",
+          "v81_4b_exp_b",
+          "v81_4b_exp_c",
+          "v82_4b_none_deconfound",
+          "v82_4b_targeted_sft",
+          "v83_4b_clean_rloo",
+          "v90_4b_v5_pilot_sft"
+        ],
+        "name": "all_8_union"
+      }
+    }
+  },
+  "run_metadata": {
+    "v81_14b_exp_b": {
+      "backbone": "Qwen/Qwen3-14B",
+      "decode_p50_ms": 260.431,
+      "decode_p95_ms": 3385.207,
+      "decode_skipped": false,
+      "eval_seconds": 980.13,
+      "filename": "v81_14b_exp_b_repaired_results.json",
+      "layer_split": 20,
+      "peak_vram_gb": 44.16,
+      "prefill_p50_ms": null,
+      "prefill_skipped": true,
+      "solved_296": 200
+    },
+    "v81_4b_exp_a": {
+      "backbone": "Qwen/Qwen3-4B",
+      "decode_p50_ms": 210.388,
+      "decode_p95_ms": 1745.331,
+      "decode_skipped": false,
+      "eval_seconds": 810.29,
+      "filename": "v81_4b_exp_a_control_results.json",
+      "layer_split": 18,
+      "peak_vram_gb": 23.28,
+      "prefill_p50_ms": null,
+      "prefill_skipped": true,
+      "solved_296": 203
+    },
+    "v81_4b_exp_b": {
+      "backbone": "Qwen/Qwen3-4B",
+      "decode_p50_ms": 204.998,
+      "decode_p95_ms": 1261.409,
+      "decode_skipped": false,
+      "eval_seconds": 805.58,
+      "filename": "v81_4b_exp_b_repaired_results.json",
+      "layer_split": 18,
+      "peak_vram_gb": 23.27,
+      "prefill_p50_ms": null,
+      "prefill_skipped": true,
+      "solved_296": 203
+    },
+    "v81_4b_exp_c": {
+      "backbone": "Qwen/Qwen3-4B",
+      "decode_p50_ms": 225.435,
+      "decode_p95_ms": 1425.779,
+      "decode_skipped": false,
+      "eval_seconds": 785.36,
+      "filename": "v81_4b_exp_c_selected_results.json",
+      "layer_split": 18,
+      "peak_vram_gb": 24.82,
+      "prefill_p50_ms": null,
+      "prefill_skipped": true,
+      "solved_296": 200
+    },
+    "v82_4b_none_deconfound": {
+      "backbone": "Qwen/Qwen3-4B",
+      "decode_p50_ms": null,
+      "decode_p95_ms": null,
+      "decode_skipped": true,
+      "eval_seconds": 119.32,
+      "filename": "v82_4b_none_deconfound_results.json",
+      "layer_split": 18,
+      "peak_vram_gb": 23.47,
+      "prefill_p50_ms": null,
+      "prefill_skipped": true,
+      "solved_296": 203
+    },
+    "v82_4b_targeted_sft": {
+      "backbone": "Qwen/Qwen3-4B",
+      "decode_p50_ms": null,
+      "decode_p95_ms": null,
+      "decode_skipped": true,
+      "eval_seconds": 114.23,
+      "filename": "v82_4b_targeted_sft_results.json",
+      "layer_split": 18,
+      "peak_vram_gb": 23.63,
+      "prefill_p50_ms": null,
+      "prefill_skipped": true,
+      "solved_296": 197
+    },
+    "v83_4b_clean_rloo": {
+      "backbone": "Qwen/Qwen3-4B",
+      "decode_p50_ms": null,
+      "decode_p95_ms": null,
+      "decode_skipped": true,
+      "eval_seconds": 124.34,
+      "filename": "v83_4b_clean_rloo_results.json",
+      "layer_split": 18,
+      "peak_vram_gb": 9.55,
+      "prefill_p50_ms": null,
+      "prefill_skipped": true,
+      "solved_296": 198
+    },
+    "v90_4b_v5_pilot_sft": {
+      "backbone": "Qwen/Qwen3-4B",
+      "decode_p50_ms": null,
+      "decode_p95_ms": null,
+      "decode_skipped": true,
+      "eval_seconds": 110.59,
+      "filename": "v90_4b_v5_pilot_sft_results.json",
+      "layer_split": 18,
+      "peak_vram_gb": 23.07,
+      "prefill_p50_ms": null,
+      "prefill_skipped": true,
+      "solved_296": 201
+    }
+  },
+  "runs_loaded": [
+    "v81_14b_exp_b",
+    "v81_4b_exp_a",
+    "v81_4b_exp_b",
+    "v81_4b_exp_c",
+    "v82_4b_none_deconfound",
+    "v82_4b_targeted_sft",
+    "v83_4b_clean_rloo",
+    "v90_4b_v5_pilot_sft"
+  ],
+  "schema_version": 1
+}
