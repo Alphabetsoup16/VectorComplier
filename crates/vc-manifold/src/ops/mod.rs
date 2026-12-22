@@ -171,6 +171,35 @@ impl ManifoldEngine {
         }
     }
 
+    /// Return truthful runtime provenance for the active `manifold` process.
+    ///
+    /// Reports only assets actually configured/readable by this Rust process — never
+    /// echoes a caller-requested LLM executable head alias. Uses basename-only filenames
+    /// to avoid leaking host filesystem paths.
+    pub fn runtime_provenance(&self) -> Value {
+        let (typed_loaded, typed_file, typed_sha256) = match self.typed_weights_path.as_deref() {
+            Some(p) => {
+                let fname = p.file_name().and_then(|s| s.to_str()).map(str::to_owned);
+                match std::fs::read(p) {
+                    Ok(bytes) => (true, fname, Some(vc_verify::sha256_hex(&bytes))),
+                    Err(_) => (false, fname, None),
+                }
+            }
+            None => (false, None, None),
+        };
+        serde_json::json!({
+            "backend": "rust_manifold_mcp",
+            "binary_version": env!("CARGO_PKG_VERSION"),
+            "llm_exec_head_loaded": false,
+            "llm_exec_head_file": Value::Null,
+            "llm_exec_head_revision": Value::Null,
+            "llm_exec_head_sha256": Value::Null,
+            "typed_weights_loaded": typed_loaded,
+            "typed_weights_file": typed_file,
+            "typed_weights_sha256": typed_sha256,
+        })
+    }
+
     /// Single shared dispatcher called by BOTH `manifold` CLI and MCP `tools/call`.
     #[allow(clippy::needless_pass_by_value)]
     pub fn execute(&self, tool_name: &str, args: Value) -> Result<OpOutcome, OpError> {

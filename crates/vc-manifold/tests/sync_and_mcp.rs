@@ -91,6 +91,12 @@ fn mcp_stdio_lifecycle_tools_resources_prompts_and_cli_parity() {
     );
     assert_eq!(init["result"]["protocolVersion"], "2025-06-18");
     assert_eq!(init["result"]["serverInfo"]["name"], "manifold");
+    let prov = &init["result"]["serverInfo"]["provenance"];
+    assert_eq!(prov["backend"], "rust_manifold_mcp");
+    assert_eq!(prov["llm_exec_head_loaded"], false);
+    assert!(prov["llm_exec_head_file"].is_null());
+    assert!(prov["llm_exec_head_revision"].is_null());
+    assert!(prov["llm_exec_head_sha256"].is_null());
     assert!(init["result"]["instructions"]
         .as_str()
         .unwrap()

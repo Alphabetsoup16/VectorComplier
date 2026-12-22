@@ -3,7 +3,13 @@
 from __future__ import annotations
 
 from .adaptive_spec import AdaptiveDraftController, MacroPrefixMotifTable
-from .auto import MODEL_ALIASES, AutoExecutableModel, ExecutableOutput, VerificationVerdict
+from .auto import (
+    MODEL_ALIASES,
+    AutoExecutableModel,
+    ExecutableOutput,
+    RuntimeProvenance,
+    VerificationVerdict,
+)
 from .block_drafter import (
     BlockDraftConfig,
     BlockSpeculativeResult,
@@ -282,6 +288,7 @@ __all__ = [
     "RolloutGroup",
     "RolloutTrajectory",
     "RouteDecision",
+    "RuntimeProvenance",
     "SglangHiddenStateTap",
     "SinglePassLatentGate",
     "SplitConformalGuard",

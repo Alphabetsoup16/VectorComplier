@@ -13,6 +13,7 @@ from vectorcompiler import (
     AutonomousWavefrontPlanner,
     ExecutableOutput,
     ManifoldClient,
+    RuntimeProvenance,
     VerificationVerdict,
 )
 from vectorcompiler.cli import main as cli_main
@@ -96,6 +97,28 @@ class AutoAndPlannerTest(unittest.TestCase):
             self.assertFalse(out.z3_verified)
             self.assertEqual(out.verdict.tier, "verified_cases_bounded")
             self.assertEqual(out.verdict.solver_outcome, "self_check_only")
+
+            # Child-reported provenance must truthfully distinguish Rust MCP from neural head.
+            self.assertIsInstance(out.provenance, RuntimeProvenance)
+            assert out.provenance is not None
+            self.assertEqual(out.provenance.requested_model_id, "manifold-exec-4b")
+            self.assertEqual(out.provenance.requested_head_file, "qwen3_4b_exec_ir160.safetensors")
+            self.assertEqual(out.provenance.execution_backend, "rust_manifold_mcp")
+            self.assertFalse(out.provenance.child_llm_head_loaded)
+            self.assertIsNone(out.provenance.child_loaded_head_file)
+            self.assertIsNone(out.provenance.child_loaded_head_revision)
+            self.assertIsNone(out.provenance.child_loaded_head_sha256)
+            self.assertFalse(out.provenance.requested_head_matches_child)
+            self.assertTrue(out.provenance.child_server_version)
+
+            # Requesting require_neural_head=True must fail closed with pinned coordinates.
+            with self.assertRaises(RuntimeError) as ctx:
+                AutoExecutableModel.from_pretrained(
+                    "manifold-exec-14b-v5", require_neural_head=True
+                )
+            msg = str(ctx.exception)
+            self.assertIn("qwen3_14b_exec_v5_ir172.safetensors", msg)
+            self.assertIn("f3c662e9e21c157257a9d88f5ee5a39336a7295e", msg)
 
             # Supplying an independent reference_ir earns `formally_proven_z3`.
             ref_ir = {

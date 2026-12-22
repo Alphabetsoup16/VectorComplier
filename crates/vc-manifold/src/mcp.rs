@@ -104,7 +104,8 @@ impl McpServer {
                         "serverInfo": {
                             "name": "manifold",
                             "title": "Manifold — VectorCompiler Verified Compute & Latent Linker",
-                            "version": env!("CARGO_PKG_VERSION")
+                            "version": env!("CARGO_PKG_VERSION"),
+                            "provenance": self.engine.runtime_provenance()
                         },
                         "instructions": SERVER_INSTRUCTIONS
                     }),

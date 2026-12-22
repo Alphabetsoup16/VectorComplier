@@ -1,16 +1,21 @@
 """Zero-dependency high-level loader (`AutoExecutableModel.from_pretrained(...)`).
 
-Provides a 3-line public API for compiling verified WebAssembly from natural-language
-or I/O specifications with `0` emitted source-code tokens, saving standalone `.wasm`
-files for stock `wasmtime`, and lazily decompiling back to Rust/Python/C on demand:
+Provides a 3-line public API over the local Rust `manifold mcp` synthesizer/verifier
+and Wasmtime sandbox (zero mandatory Python deps, `0` emitted source-code tokens,
+standalone `.wasm` export, and lazy Rust/Python/C decompilation):
 
     from vectorcompiler import AutoExecutableModel
 
-    with AutoExecutableModel.from_pretrained("manifold-exec-4b") as model:
+    with AutoExecutableModel.from_pretrained("manifold-exec-14b-v5") as model:
         out = model.run("Compute i32 a * b + c", io="2,3,5->11; 7,4,1->29; 0,9,4->4", args=[317, 241, 19])
-        print(out.answer)          # 76416
+        print(out.answer)                 # 76416
+        print(out.provenance.to_dict())   # reports backend="rust_manifold_mcp", child_llm_head_loaded=False
         out.save_wasm("kernel.wasm")
-        print(out.wasmtime_command(317, 241, 19))
+
+Note: `AutoExecutableModel` does NOT download or run the PyTorch/MLX `Qwen3` backbone
+or neural `qwen3_*_exec_*.safetensors` head inside `manifold mcp`. Every
+`ExecutableOutput.provenance` reports what the child process actually loaded (pass
+`require_neural_head=True` to fail closed if you need neural-head execution).
 """
 
 from __future__ import annotations
@@ -35,6 +40,7 @@ MODEL_ALIASES: dict[str, dict[str, Any]] = {
         "backbone": "Qwen/Qwen3-4B",
         "hf_repo": "swolf616/vectorcompiler",
         "head_file": "qwen3_4b_exec_ir160.safetensors",
+        "head_sha256": "c18d1b88022e8031f8592c7de8f73f415cc7ac399ed61331f1707f9e688ed61e",
         "gate_file": "qwen3_4b_h18_single_pass_gate.safetensors",
         "projector_file": "qwen3_4b_v33_vocab_result_projector.safetensors",
         "layer_split": 18,
@@ -56,6 +62,7 @@ MODEL_ALIASES: dict[str, dict[str, Any]] = {
         "backbone": "Qwen/Qwen3-8B",
         "hf_repo": "swolf616/vectorcompiler",
         "head_file": "qwen3_8b_exec_ir160.safetensors",
+        "head_sha256": "98205f5a79308c1f797713d672f3fbf95041513a8801a7512ddf2a00c353bbbd",
         "layer_split": 18,
         "n_layers": 36,
         "d_model": 4096,
@@ -66,6 +73,7 @@ MODEL_ALIASES: dict[str, dict[str, Any]] = {
         "backbone": "Qwen/Qwen3-14B",
         "hf_repo": "swolf616/vectorcompiler",
         "head_file": "qwen3_14b_exec_ir160.safetensors",
+        "head_sha256": "225f9943915cd1a4acc20a7f13f8b877eb75edda7b18e702d8ccf1e3f964358f",
         "gate_file": "qwen3_14b_h20_single_pass_gate.safetensors",
         "ternary_gate_file": "qwen3_14b_h20_ternary_gate.safetensors",
         "interface_extractor_file": "qwen3_14b_h20_interface_extractor.safetensors",
@@ -83,7 +91,9 @@ MODEL_ALIASES: dict[str, dict[str, Any]] = {
     "manifold-exec-4b-v5": {
         "backbone": "Qwen/Qwen3-4B",
         "hf_repo": "swolf616/vectorcompiler",
+        "hf_revision": "aadbdf10579a312a60a1bcbc8b201fce824a6ad4",
         "head_file": "qwen3_4b_exec_v5_ir172.safetensors",
+        "head_sha256": "717f19a4c391b23b2ca15672ba163385a579d36babd4a544b2d007ba55e898d7",
         "gate_file": "qwen3_4b_h18_single_pass_gate.safetensors",
         "projector_file": "qwen3_4b_v33_vocab_result_projector.safetensors",
         "layer_split": 18,
@@ -96,7 +106,9 @@ MODEL_ALIASES: dict[str, dict[str, Any]] = {
     "manifold-exec-14b-v5": {
         "backbone": "Qwen/Qwen3-14B",
         "hf_repo": "swolf616/vectorcompiler",
+        "hf_revision": "f3c662e9e21c157257a9d88f5ee5a39336a7295e",
         "head_file": "qwen3_14b_exec_v5_ir172.safetensors",
+        "head_sha256": "d59a62e9b6255f8a026cd4878a479a545a2c348f225379ea97983c6bfb49bba7",
         "gate_file": "qwen3_14b_h20_single_pass_gate.safetensors",
         "ternary_gate_file": "qwen3_14b_h20_ternary_gate.safetensors",
         "interface_extractor_file": "qwen3_14b_h20_interface_extractor.safetensors",
@@ -171,6 +183,42 @@ class VerificationVerdict:
 
 
 @dataclass(frozen=True, slots=True)
+class RuntimeProvenance:
+    """Child-reported execution provenance separating requested alias from loaded weights."""
+
+    requested_model_id: str
+    requested_head_file: str | None
+    requested_hf_revision: str | None
+    requested_head_sha256: str | None
+    execution_backend: str
+    child_server_version: str
+    child_llm_head_loaded: bool
+    child_loaded_head_file: str | None
+    child_loaded_head_revision: str | None
+    child_loaded_head_sha256: str | None
+    child_typed_weights_file: str | None
+    child_typed_weights_sha256: str | None
+    requested_head_matches_child: bool
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "requested_model_id": self.requested_model_id,
+            "requested_head_file": self.requested_head_file,
+            "requested_hf_revision": self.requested_hf_revision,
+            "requested_head_sha256": self.requested_head_sha256,
+            "execution_backend": self.execution_backend,
+            "child_server_version": self.child_server_version,
+            "child_llm_head_loaded": self.child_llm_head_loaded,
+            "child_loaded_head_file": self.child_loaded_head_file,
+            "child_loaded_head_revision": self.child_loaded_head_revision,
+            "child_loaded_head_sha256": self.child_loaded_head_sha256,
+            "child_typed_weights_file": self.child_typed_weights_file,
+            "child_typed_weights_sha256": self.child_typed_weights_sha256,
+            "requested_head_matches_child": self.requested_head_matches_child,
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class ExecutableOutput:
     """Result returned by `AutoExecutableModel.run(...)`."""
 
@@ -184,6 +232,7 @@ class ExecutableOutput:
     mode: str = "synthesized"
     model_id: str = "manifold-exec-4b"
     verdict: VerificationVerdict | None = None
+    provenance: RuntimeProvenance | None = None
 
     def save_wasm(self, path: str | Path) -> Path:
         """Write standalone WebAssembly v1 bytes to `path` after verifying the magic header."""
@@ -236,10 +285,15 @@ class AutoExecutableModel:
         manifold_bin: str | Path | None = None,
         vectorc_bin: str | Path | None = None,
         cache_dir: str | Path | None = None,
+        require_neural_head: bool = False,
     ) -> AutoExecutableModel:
-        """Resolve a model alias (`manifold-exec-4b`, `manifold-exec-8b`, `manifold-exec-qwen3-8b`,
-        `manifold-exec-14b`, `manifold-exec-gemma4-12b`) or local directory and prepare the
+        """Resolve a model alias (`manifold-exec-4b`, `manifold-exec-4b-v5`, `manifold-exec-8b`,
+        `manifold-exec-qwen3-8b`, `manifold-exec-14b`, `manifold-exec-14b-v5`,
+        `manifold-exec-gemma4-12b`) or local directory and prepare the local Rust `manifold`
         verified Wasm engine.
+
+        Pass `require_neural_head=True` to fail closed: the zero-dependency `manifold mcp`
+        backend does not load PyTorch/MLX `Qwen3` + `qwen3_*_exec_*.safetensors` heads.
         """
         raw = str(model_id_or_path).strip()
         key = raw.lower()
@@ -253,6 +307,19 @@ class AutoExecutableModel:
         else:
             spec = {"backbone": raw, "hf_repo": raw}
             resolved_id = raw
+
+        if require_neural_head:
+            hf_repo = spec.get("hf_repo") or raw
+            head_file = spec.get("head_file") or "<unspecified>"
+            hf_rev = spec.get("hf_revision") or "main"
+            head_sha = spec.get("head_sha256") or "<unpinned>"
+            raise RuntimeError(
+                f"Cannot load neural head for `{resolved_id}` inside the zero-dependency "
+                "`AutoExecutableModel` (`manifold mcp`) backend: it runs the local Rust "
+                "synthesizer/verifier and does NOT load PyTorch/MLX backbones or safetensors heads. "
+                f"For neural execution, download `{hf_repo}/{head_file}` at pinned "
+                f"`revision={hf_rev}` (sha256={head_sha}) and run via the PyTorch/MLX runner."
+            )
 
         m_bin = _find_local_binary("manifold", manifold_bin)
         v_bin = _find_local_binary("vectorc", vectorc_bin)
@@ -274,6 +341,48 @@ class AutoExecutableModel:
             self._client = ManifoldClient(binary=self._manifold_bin)
             self._client.__enter__()
         return self._client
+
+    def runtime_provenance(self) -> RuntimeProvenance:
+        """Return child-reported runtime provenance from the active `manifold mcp` server."""
+        mc = self._get_client()
+        srv = mc.server_info.get("serverInfo")
+        srv_dict = srv if isinstance(srv, dict) else {}
+        prov_raw = srv_dict.get("provenance")
+        prov = prov_raw if isinstance(prov_raw, dict) else {}
+
+        req_head = self.spec.get("head_file")
+        req_rev = self.spec.get("hf_revision")
+        req_sha = self.spec.get("head_sha256")
+        child_backend = str(prov.get("backend") or "rust_manifold_mcp_unreported")
+        child_ver = str(prov.get("binary_version") or srv_dict.get("version") or "unknown")
+        child_llm_loaded = bool(prov.get("llm_exec_head_loaded", False))
+        child_head_file = prov.get("llm_exec_head_file")
+        child_head_rev = prov.get("llm_exec_head_revision")
+        child_head_sha = prov.get("llm_exec_head_sha256")
+        child_tw_file = prov.get("typed_weights_file")
+        child_tw_sha = prov.get("typed_weights_sha256")
+
+        matches = bool(
+            child_llm_loaded
+            and req_head is not None
+            and child_head_file == req_head
+            and (req_sha is None or child_head_sha == req_sha)
+        )
+        return RuntimeProvenance(
+            requested_model_id=self.model_id,
+            requested_head_file=str(req_head) if req_head is not None else None,
+            requested_hf_revision=str(req_rev) if req_rev is not None else None,
+            requested_head_sha256=str(req_sha) if req_sha is not None else None,
+            execution_backend=child_backend,
+            child_server_version=child_ver,
+            child_llm_head_loaded=child_llm_loaded,
+            child_loaded_head_file=str(child_head_file) if child_head_file is not None else None,
+            child_loaded_head_revision=str(child_head_rev) if child_head_rev is not None else None,
+            child_loaded_head_sha256=str(child_head_sha) if child_head_sha is not None else None,
+            child_typed_weights_file=str(child_tw_file) if child_tw_file is not None else None,
+            child_typed_weights_sha256=str(child_tw_sha) if child_tw_sha is not None else None,
+            requested_head_matches_child=matches,
+        )
 
     def __enter__(self) -> AutoExecutableModel:
         return self
@@ -445,4 +554,5 @@ class AutoExecutableModel:
             mode=mode,
             model_id=self.model_id,
             verdict=verdict,
+            provenance=self.runtime_provenance(),
         )

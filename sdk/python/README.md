@@ -19,17 +19,42 @@ pip install "vectorcompiler[mlx]"
 
 ## Quick Start
 
-### 1. Three-Line Quickstart (`AutoExecutableModel`)
+### 1. Exact `v9.4` (`Macro-IR v5`) Neural Checkpoint Reproduction (Pinned)
+
+To reproduce the `Qwen3-14B v9.4` (`Macro-IR v5`, `172`-token) weights reported on the model card (`204/296` `eval_296`, `1,091/1,206` `val_1206`, `15/40` `RealWorldBench_v2`), download the **pinned** checkpoint revision and verify its SHA-256 before loading with the PyTorch/MLX runner:
+
+```python
+import hashlib
+from pathlib import Path
+from huggingface_hub import hf_hub_download
+
+ckpt = Path(
+    hf_hub_download(
+        repo_id="swolf616/vectorcompiler",
+        filename="qwen3_14b_exec_v5_ir172.safetensors",
+        revision="f3c662e9e21c157257a9d88f5ee5a39336a7295e",
+    )
+)
+sha = hashlib.sha256(ckpt.read_bytes()).hexdigest()
+assert sha == "d59a62e9b6255f8a026cd4878a479a545a2c348f225379ea97983c6bfb49bba7", sha
+print("Verified pinned v9.4 head:", ckpt.name, sha[:16])
+```
+
+Run evaluation with `Qwen/Qwen3-14B` via the repository's PyTorch evaluator (`mlx/train_v40_sft_cloud.py --epochs 0 --backbone Qwen/Qwen3-14B --layer-split 20 --ir-vocab-version v5 --init-repo swolf616/vectorcompiler --init-ckpt qwen3_14b_exec_v5_ir172.safetensors ...`).
+
+### 2. Zero-Dependency Rust/Wasmtime SDK (`AutoExecutableModel` + `manifold`)
+
+> **Provenance note:** `AutoExecutableModel` talks to the local Rust `manifold mcp` server (`execution_backend="rust_manifold_mcp"`). It runs VectorCompiler's Rust synthesizer, Z3 prover, and Wasmtime sandbox — it does **not** download or load `Qwen3` or `qwen3_*_exec_*.safetensors` weights. Always inspect `out.provenance` (or pass `require_neural_head=True` to fail closed if you require neural-head execution).
 
 ```python
 from vectorcompiler import AutoExecutableModel
 
-# Aliases: "manifold-exec-14b", "manifold-exec-14b-v5", "manifold-exec-qwen3-8b", "manifold-exec-4b", "manifold-exec-4b-v5", "manifold-exec-8b"
-with AutoExecutableModel.from_pretrained("manifold-exec-14b") as model:
+with AutoExecutableModel.from_pretrained("manifold-exec-14b-v5") as model:
     out = model.run(
         "Compute i32 a * b + c", io="2,3,5->11; 7,4,1->29; 0,9,4->4", args=[317, 241, 19]
     )
     print(out.answer)  # 76416
+    print(out.provenance.to_dict())  # backend="rust_manifold_mcp", child_llm_head_loaded=False
     out.save_wasm("kernel.wasm")
     print(out.wasmtime_command(317, 241, 19))
 ```
