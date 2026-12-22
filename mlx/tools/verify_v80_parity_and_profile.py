@@ -279,7 +279,7 @@ def _bench_rloo_ref_adapter(
     import train_v40_rloo_cloud as rloo_mod
 
     torch.manual_seed(args.seed)
-    act_dtype = torch.float32
+    act_dtype = next(base_model.parameters()).dtype
     head = rloo_mod._DepthAwareNativeHead(
         base_model,
         layer_split=layer_split,
@@ -425,18 +425,22 @@ def _bench_sft_same_step(
 
     torch.manual_seed(args.seed + 101)
     n_rows = args.batch_size * args.grad_accum * 2
+    think_toks = 4 if not args.backbone else 8
+    act_dtype = next(base_model.parameters()).dtype
     lengths = generate_skewed_length_pairs(n_rows, seed=args.seed)
-    audit_res = plan(lengths, batch=args.batch_size, accum=args.grad_accum, seed=args.seed, think=4)
+    audit_res = plan(
+        lengths, batch=args.batch_size, accum=args.grad_accum, seed=args.seed, think=think_toks
+    )
 
     head = sft_mod._DepthAwareNativeHead(
         base_model,
         layer_split=layer_split,
         rank=8 if not args.backbone else 32,
         alpha=16.0 if not args.backbone else 64.0,
-        num_think=4 if not args.backbone else 8,
+        num_think=think_toks,
         use_ckpt=False,
         device=device,
-        act_dtype=torch.float32,
+        act_dtype=act_dtype,
     )
     with torch.no_grad():
         for name, p in head.named_parameters():
@@ -485,7 +489,12 @@ def _bench_sft_same_step(
         step_order[i : i + args.batch_size] for i in range(0, len(step_order), args.batch_size)
     ]
     mbs_bkt, w_map = build_same_step_microbatches(
-        lengths, step_order, args.batch_size, args.grad_accum, random.Random(args.seed), think=4
+        lengths,
+        step_order,
+        args.batch_size,
+        args.grad_accum,
+        random.Random(args.seed),
+        think=think_toks,
     )
     useful_toks = sum(lengths[i][1] for i in step_order)
 
