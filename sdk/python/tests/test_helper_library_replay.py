@@ -122,9 +122,7 @@ def test_builtin_std_manifest_matches_rust_host_registrations() -> None:
     host_rs = (
         Path(__file__).resolve().parents[3] / "crates" / "vc-verify" / "src" / "host.rs"
     ).read_text(encoding="utf-8")
-    pattern = re.compile(
-        r'reg\.register_i32\(\s*"([^"]+)",\s*"([^"]+)",', re.MULTILINE
-    )
+    pattern = re.compile(r'reg\.register_i32\(\s*"([^"]+)",\s*"([^"]+)",', re.MULTILINE)
     rust_keys = {f"{mod}::{name}" for mod, name in pattern.findall(host_rs)}
     manifest_keys = {entry.builtin_export for entry in BUILTIN_STD_MANIFEST}
     assert len(rust_keys) == 28
@@ -350,7 +348,9 @@ def test_mode_gating_disabled_and_shadow() -> None:
     # Disabled (default): never looks up or hits.
     disabled = VerifiedHelperLibrary()
     assert disabled.mode == "disabled"
-    disabled.register_local_ir(name="has_all", contract=contract, evidence=ev, ir_module=_has_all_ir())
+    disabled.register_local_ir(
+        name="has_all", contract=contract, evidence=ev, ir_module=_has_all_ir()
+    )
     d_res = disabled.lookup_explicit("bitmask.has_all", expected_contract=contract)
     assert not d_res.matched
     assert d_res.reason == "mode_disabled"
@@ -358,7 +358,9 @@ def test_mode_gating_disabled_and_shadow() -> None:
 
     # Shadow: records shadow_hits, shadow_only=True, still invokes synth callback.
     shadow = VerifiedHelperLibrary(mode="shadow")
-    shadow.register_local_ir(name="has_all", contract=contract, evidence=ev, ir_module=_has_all_ir())
+    shadow.register_local_ir(
+        name="has_all", contract=contract, evidence=ev, ir_module=_has_all_ir()
+    )
     called = 0
 
     def _fallback() -> dict[str, Any]:
@@ -465,10 +467,18 @@ def test_tenant_isolation_corruption_rollback_and_limits() -> None:
 
     lib = VerifiedHelperLibrary(mode="enabled", namespace="tenant_a")
     lib.register_local_ir(
-        name="has_all", contract=contract, evidence=ev, ir_module=_has_all_ir(), namespace="tenant_a"
+        name="has_all",
+        contract=contract,
+        evidence=ev,
+        ir_module=_has_all_ir(),
+        namespace="tenant_a",
     )
-    assert lib.lookup_explicit("bitmask.has_all", expected_contract=contract, namespace="tenant_a").matched
-    assert not lib.lookup_explicit("bitmask.has_all", expected_contract=contract, namespace="tenant_b").matched
+    assert lib.lookup_explicit(
+        "bitmask.has_all", expected_contract=contract, namespace="tenant_a"
+    ).matched
+    assert not lib.lookup_explicit(
+        "bitmask.has_all", expected_contract=contract, namespace="tenant_b"
+    ).matched
 
     # Snapshot gen-1 -> gen-2 -> corrupt primary -> automatic rollback to gen-1 .prev.json.
     with tempfile.TemporaryDirectory() as tmpd:
@@ -548,7 +558,9 @@ def test_tenant_isolation_corruption_rollback_and_limits() -> None:
                         ],
                     },
                 }
-                bounded.register_local_ir(name=f"add_{i}", contract=c_i, evidence=ev, ir_module=ir_i)
+                bounded.register_local_ir(
+                    name=f"add_{i}", contract=c_i, evidence=ev, ir_module=ir_i
+                )
             assert bounded.entry_count == cap
             c_overflow = HelperContract(
                 role="math.overflow",

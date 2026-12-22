@@ -39,9 +39,7 @@ EvidenceStatus = Literal[
 
 HELPER_LIBRARY_SCHEMA_VERSION = 1
 
-_PROMOTABLE_STATUSES = frozenset(
-    {"contract_tested", "differential_verified", "formal_proved"}
-)
+_PROMOTABLE_STATUSES = frozenset({"contract_tested", "differential_verified", "formal_proved"})
 _VALID_MODES = frozenset({"disabled", "shadow", "enabled"})
 _VALID_EFFECTS = frozenset({"pure", "mem_read", "mem_write"})
 _VALID_PROVIDER_KINDS = frozenset({"local_ir", "builtin_import"})
@@ -831,8 +829,10 @@ def _run_matches_expect(res: dict[str, Any], expect: Any) -> bool:
         return True
     if isinstance(expect, dict):
         got = res.get("result_scalar")
-        return isinstance(got, dict) and got.get("type") == expect.get("type") and (
-            got.get("value") == expect.get("value")
+        return (
+            isinstance(got, dict)
+            and got.get("type") == expect.get("type")
+            and (got.get("value") == expect.get("value"))
         )
     if "result_i32" in res and res["result_i32"] is not None:
         return bool(res["result_i32"] == expect)
