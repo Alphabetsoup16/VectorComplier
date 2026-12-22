@@ -295,9 +295,8 @@ def format_text_report(report: dict[str, Any]) -> str:
     fam_w = max(12, *(len(f) for f in report["families"]))
     short_names = [r["name"].replace("_results.json", "") for r in report["runs"]]
     col_ws = [max(7, len(sn)) for sn in short_names]
-    fhdr = (
-        f"  {'family':<{fam_w}}  {'n':>3}  {'union':>5}"
-        + "".join(f"  {sn:>{cw}}" for sn, cw in zip(short_names, col_ws, strict=True))
+    fhdr = f"  {'family':<{fam_w}}  {'n':>3}  {'union':>5}" + "".join(
+        f"  {sn:>{cw}}" for sn, cw in zip(short_names, col_ws, strict=True)
     )
     lines.append(fhdr)
     lines.append("  " + "-" * (len(fhdr) - 2))

@@ -93,7 +93,9 @@ class ReportPairedEval296Test(unittest.TestCase):
             r_skip.write_text(json.dumps({"parity_passed": True}), encoding="utf-8")
 
             report = build_paired_report([r_b, r_a, r_skip], suite_p, expected_count=4)
-            self.assertEqual(report["skipped_files_without_eval_296_greedy"], ["v8_profile_only.json"])
+            self.assertEqual(
+                report["skipped_files_without_eval_296_greedy"], ["v8_profile_only.json"]
+            )
             self.assertEqual(report["union"]["solved"], 4)
             self.assertIn(NON_ALGOBENCH_FAMILY, report["families"])
             self.assertEqual(report["family_totals"][NON_ALGOBENCH_FAMILY], 1)

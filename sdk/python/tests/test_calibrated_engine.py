@@ -262,9 +262,7 @@ class CalibratedEngineTest(unittest.TestCase):
         cache = WasmRatchetCache(max_entries=8, require_verified=True)
         exec_calls = 0
 
-        def _slow_repair(
-            _cand: CandidateArtifact, _last: ExecOutcome | None
-        ) -> CandidateArtifact:
+        def _slow_repair(_cand: CandidateArtifact, _last: ExecOutcome | None) -> CandidateArtifact:
             clock[0] += 0.025  # 25ms > 5ms budget
             return CandidateArtifact(ir_module=_ADD_IR, public_tests_passed=True)
 
@@ -355,9 +353,7 @@ class CalibratedEngineTest(unittest.TestCase):
         clock = [0.0]
         cache = WasmRatchetCache(max_entries=8, require_verified=True)
 
-        def _fast_repair(
-            _cand: CandidateArtifact, _last: ExecOutcome | None
-        ) -> CandidateArtifact:
+        def _fast_repair(_cand: CandidateArtifact, _last: ExecOutcome | None) -> CandidateArtifact:
             clock[0] += 0.002  # 2ms repair
             return CandidateArtifact(ir_module=_ADD_IR, public_tests_passed=True)
 
@@ -396,9 +392,7 @@ class CalibratedEngineTest(unittest.TestCase):
                 return ExecOutcome(ok=False, trapped=True, trap_kind="div_by_zero")
             return ExecOutcome(ok=True, value=1)
 
-        def _slow_repair(
-            _cand: CandidateArtifact, _last: ExecOutcome | None
-        ) -> CandidateArtifact:
+        def _slow_repair(_cand: CandidateArtifact, _last: ExecOutcome | None) -> CandidateArtifact:
             clock[0] += 0.020
             return CandidateArtifact(ir_module=_ADD_IR, public_tests_passed=True)
 
