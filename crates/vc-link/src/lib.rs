@@ -32,8 +32,9 @@ pub use resolver::{
     SynthLinkedConfig, SynthLinkedOutcome,
 };
 pub use symbol::{
-    default_builtin_contract, verify_contract_graph, LatentSymbol, LatentSymbolTable,
-    RoutineContract, SideEffectClass, SymbolProvider, SYMBOL_TABLE_VERSION,
+    compute_module_ir_sha256, compute_semantic_id, default_builtin_contract, verify_contract_graph,
+    LatentSymbol, LatentSymbolTable, RoutineContract, SideEffectClass, SymbolEvidence,
+    SymbolProvider, SYMBOL_TABLE_VERSION,
 };
 pub use wit::{
     emit_host_binding, emit_wit_for_module, parse_wit_str, HostLang, WitFuncDecl, WitParam,
@@ -342,6 +343,8 @@ interface filter {
             probe_outputs: Vec::new(),
             z_semantic_parts: Vec::new(),
             z_behavior_parts: Vec::new(),
+            semantic_id: None,
+            evidence: None,
         };
 
         // Side-effect capability refusal

@@ -8,18 +8,31 @@ use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use vc_bridge::EMBEDDING_DIM;
-use vc_ir::{FuncSig, ImportDecl, ValType};
+use vc_ir::{validate_module, FuncSig, ImportDecl, Module, ValType};
+use vc_lower_wasm::lower_module;
 use vc_verify::{HostFuncMeta, HostProviderKind, HostRegistry, HostValType};
 
 pub const SYMBOL_TABLE_VERSION: u32 = 1;
 
 /// Provenance of a symbol indexed inside [`LatentSymbolTable`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SymbolProvider {
     Builtin,
     WasmFile { path: String, sha256: String },
+    InlineIr { module: Module, ir_sha256: String },
     WitOnly { path: String },
+}
+
+/// Verification evidence recorded for a [`LatentSymbol`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SymbolEvidence {
+    pub status: String,
+    pub probes_passed: u32,
+    pub probes_total: u32,
+    pub checker_version: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assumptions: Vec<String>,
 }
 
 /// Side-effect capability class declared by a linked symbol contract.
@@ -156,6 +169,12 @@ pub struct LatentSymbol {
     /// Part-level behavioral embeddings across input regimes / spec-encoder parts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub z_behavior_parts: Vec<Vec<f32>>,
+    /// Stable content-addressed helper identity (`hlp_<16-hex>`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub semantic_id: Option<String>,
+    /// Verification evidence tier and probe summary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<SymbolEvidence>,
 }
 
 impl LatentSymbol {
@@ -238,6 +257,59 @@ impl LatentSymbolTable {
         }
     }
 
+    /// Insert or update a symbol keyed by its content-addressed `semantic_id`.
+    ///
+    /// Rejects conflicting aliases (same `(module, name)` mapped to a different `semantic_id`,
+    /// or same `semantic_id` mapped to an incompatible `sig` or `contract`).
+    pub fn upsert_by_semantic_id(&mut self, sym: LatentSymbol) -> Result<()> {
+        let Some(ref new_id) = sym.semantic_id else {
+            bail!(
+                "symbol `{}::{}` is missing required semantic_id",
+                sym.module,
+                sym.name
+            );
+        };
+        ensure!(
+            !new_id.trim().is_empty(),
+            "symbol `{}::{}` has empty semantic_id",
+            sym.module,
+            sym.name
+        );
+
+        let mut replace_idx: Option<usize> = None;
+        for (i, existing) in self.symbols.iter().enumerate() {
+            let same_name = existing.module == sym.module && existing.name == sym.name;
+            let same_id = existing.semantic_id.as_deref() == Some(new_id.as_str());
+            if same_name && !same_id {
+                bail!(
+                    "conflicting alias for `{}::{}`: existing semantic_id={:?}, incoming={new_id}",
+                    sym.module,
+                    sym.name,
+                    existing.semantic_id
+                );
+            }
+            if same_id && (existing.sig != sym.sig || existing.contract != sym.contract) {
+                bail!(
+                    "incompatible contract/sig for semantic_id `{new_id}`: existing `{}::{}`, incoming `{}::{}`",
+                    existing.module,
+                    existing.name,
+                    sym.module,
+                    sym.name
+                );
+            }
+            if same_name && same_id {
+                replace_idx = Some(i);
+            }
+        }
+
+        if let Some(i) = replace_idx {
+            self.symbols[i] = sym;
+        } else {
+            self.symbols.push(sym);
+        }
+        Ok(())
+    }
+
     pub fn find(&self, module: &str, name: &str) -> Option<&LatentSymbol> {
         self.symbols
             .iter()
@@ -246,8 +318,8 @@ impl LatentSymbolTable {
 
     /// Reconstruct a verified [`HostRegistry`] containing all executable providers in `self`.
     ///
-    /// External `.wasm` libraries have their SHA-256 hash verified against the indexed digest
-    /// before loading into the sandbox.
+    /// External `.wasm` libraries and inline IR modules have their SHA-256 hash verified before
+    /// loading into the sandbox. `WitOnly` symbols remain strictly non-executable.
     pub fn build_host_registry(
         &self,
         base_dir: Option<&Path>,
@@ -256,6 +328,7 @@ impl LatentSymbolTable {
         let mut reg = HostRegistry::new();
         let builtins = HostRegistry::builtin_std();
         let mut seen_wasm: BTreeMap<(String, String), String> = BTreeMap::new();
+        let mut inline_ir_entries: Vec<(&LatentSymbol, &Module, &str)> = Vec::new();
         let mut builtin_keys: Vec<(String, String)> = Vec::new();
 
         for sym in &self.symbols {
@@ -265,6 +338,9 @@ impl LatentSymbolTable {
                 }
                 SymbolProvider::WasmFile { path, sha256 } => {
                     seen_wasm.insert((path.clone(), sym.module.clone()), sha256.clone());
+                }
+                SymbolProvider::InlineIr { module, ir_sha256 } => {
+                    inline_ir_entries.push((sym, module, ir_sha256.as_str()));
                 }
                 SymbolProvider::WitOnly { .. } => {}
             }
@@ -309,8 +385,109 @@ impl LatentSymbolTable {
             reg.register_wasm_library(&ns, &bytes, fuel_per_call)?;
         }
 
+        for (sym, module, expected_sha) in inline_ir_entries {
+            let actual_sha = compute_module_ir_sha256(module)?;
+            ensure!(
+                actual_sha == expected_sha,
+                "SHA-256 mismatch for inline IR symbol `{}::{}`: expected {expected_sha}, got {actual_sha}",
+                sym.module,
+                sym.name
+            );
+            ensure!(
+                module.imports.is_empty(),
+                "inline IR symbol `{}::{}` must not declare imports (got {})",
+                sym.module,
+                sym.name,
+                module.imports.len()
+            );
+            ensure!(
+                module.export_name == sym.name,
+                "inline IR export_name `{}` does not match symbol name `{}`",
+                module.export_name,
+                sym.name
+            );
+            ensure!(
+                module.func.sig == sym.sig,
+                "inline IR signature for `{}::{}` does not match indexed symbol signature",
+                sym.module,
+                sym.name
+            );
+            validate_module(module).with_context(|| {
+                format!("validate inline IR symbol `{}::{}`", sym.module, sym.name)
+            })?;
+            let wasm_bytes = lower_module(module).with_context(|| {
+                format!("lower inline IR symbol `{}::{}`", sym.module, sym.name)
+            })?;
+            reg.register_wasm_library(&sym.module, &wasm_bytes, fuel_per_call)?;
+        }
+
         Ok(reg)
     }
+}
+
+/// Compute a deterministic content-addressed helper identity (`hlp_<16-hex>`).
+pub fn compute_semantic_id(
+    canonical_key: &str,
+    sig: &FuncSig,
+    contract: Option<&RoutineContract>,
+    ir_version: u32,
+) -> String {
+    fn feed_str(h: &mut Sha256, s: &str) {
+        h.update((s.len() as u64).to_le_bytes());
+        h.update(s.as_bytes());
+    }
+    fn feed_valtype(h: &mut Sha256, t: ValType) {
+        let tag = match t {
+            ValType::I32 => 1u8,
+            ValType::I64 => 2u8,
+            ValType::F32 => 3u8,
+            ValType::F64 => 4u8,
+        };
+        h.update([tag]);
+    }
+    let mut h = Sha256::new();
+    h.update(ir_version.to_le_bytes());
+    feed_str(&mut h, canonical_key);
+    h.update((sig.params.len() as u64).to_le_bytes());
+    for p in &sig.params {
+        feed_valtype(&mut h, *p);
+    }
+    h.update((sig.results.len() as u64).to_le_bytes());
+    for r in &sig.results {
+        feed_valtype(&mut h, *r);
+    }
+    match contract {
+        None => h.update([0u8]),
+        Some(c) => {
+            h.update([1u8]);
+            let eff = match c.side_effect {
+                SideEffectClass::Pure => 0u8,
+                SideEffectClass::MemRead => 1u8,
+                SideEffectClass::MemWrite => 2u8,
+            };
+            h.update([eff]);
+            match c.result_range {
+                None => h.update([0u8]),
+                Some((lo, hi)) => {
+                    h.update([1u8]);
+                    h.update(lo.to_le_bytes());
+                    h.update(hi.to_le_bytes());
+                }
+            }
+            h.update((c.callees.len() as u64).to_le_bytes());
+            for callee in &c.callees {
+                feed_str(&mut h, callee);
+            }
+        }
+    }
+    let digest = hex::encode(h.finalize());
+    format!("hlp_{}", &digest[..16])
+}
+
+/// Compute SHA-256 hex digest over the canonical JSON serialization of a [`vc_ir::Module`].
+pub fn compute_module_ir_sha256(module: &Module) -> Result<String> {
+    let json = serde_json::to_vec(module).context("serialize module IR for sha256")?;
+    Ok(sha256_hex(&json))
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> String {

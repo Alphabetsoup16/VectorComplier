@@ -117,6 +117,8 @@ pub fn index_builtin_packs(
             probe_outputs,
             z_semantic_parts,
             z_behavior_parts,
+            semantic_id: None,
+            evidence: None,
         };
         table.upsert(sym);
     }
@@ -184,6 +186,8 @@ pub fn index_wasm_library(
             probe_outputs,
             z_semantic_parts,
             z_behavior_parts,
+            semantic_id: None,
+            evidence: None,
         };
         table.upsert(sym);
     }
@@ -221,6 +225,8 @@ pub fn index_wit_file(table: &mut LatentSymbolTable, wit_path: &Path) -> Result<
             probe_outputs: Vec::new(),
             z_semantic_parts,
             z_behavior_parts: Vec::new(),
+            semantic_id: None,
+            evidence: None,
         });
     }
     Ok(n)

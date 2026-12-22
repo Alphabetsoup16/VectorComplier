@@ -20,7 +20,10 @@ use crate::embed::{
     compute_behavioral_part_embeddings, compute_semantic_embedding,
     compute_semantic_part_embeddings, encode_io_latent, probe_inputs_for_arity,
 };
-use crate::symbol::{LatentSymbol, LatentSymbolTable, SymbolProvider};
+use crate::symbol::{
+    compute_module_ir_sha256, compute_semantic_id, LatentSymbol, LatentSymbolTable,
+    RoutineContract, SymbolEvidence, SymbolProvider,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum ExprNode {
@@ -306,8 +309,14 @@ pub fn mine_verified_library(
 
     let mut mined = Vec::new();
     let mut symbol_table = LatentSymbolTable::new();
-    for (idx, (gain, key, entry)) in ranked.into_iter().take(max_extracts.max(1)).enumerate() {
-        let name = format!("mined_fn_{idx}");
+    for (gain, key, entry) in ranked.into_iter().take(max_extracts.max(1)) {
+        let sig = FuncSig {
+            params: vec![ValType::I32; entry.arity],
+            results: vec![ValType::I32],
+        };
+        let contract = RoutineContract::default();
+        let semantic_id = compute_semantic_id(&key, &sig, Some(&contract), PROGRAM_IR_VERSION);
+        let name = format!("mined_{}", &semantic_id[4..16]);
         let mut body = Vec::new();
         entry.expr.emit_instrs(&mut body);
         body.push(Instr::Return);
@@ -318,10 +327,7 @@ pub fn mine_verified_library(
             memory_pages: None,
             helpers: vec![],
             func: Func {
-                sig: FuncSig {
-                    params: vec![ValType::I32; entry.arity],
-                    results: vec![ValType::I32],
-                },
+                sig,
                 locals: Vec::new(),
                 body,
             },
@@ -358,6 +364,7 @@ pub fn mine_verified_library(
         }
 
         let sha256 = hex::encode(Sha256::digest(&wasm_bytes));
+        let ir_sha256 = compute_module_ir_sha256(&sub_mod)?;
         let wasm_path_str = if let Some(dir) = out_wasm_dir {
             let p = dir.join(format!("{name}.wasm"));
             fs::write(&p, &wasm_bytes)?;
@@ -385,7 +392,6 @@ pub fn mine_verified_library(
         let z_behavior = encode_io_latent(entry.arity, &probe_refs, encoder)?;
         let z_semantic = compute_semantic_embedding("mined.lib", &name, &sig, &doc, &tags);
 
-        let contract = crate::symbol::RoutineContract::default();
         let z_semantic_parts = compute_semantic_part_embeddings(
             "mined.lib",
             &name,
@@ -396,6 +402,14 @@ pub fn mine_verified_library(
         );
         let z_behavior_parts =
             compute_behavioral_part_embeddings(entry.arity, &probes, &probe_outputs, encoder)?;
+
+        let evidence = SymbolEvidence {
+            status: "observed_probes".to_string(),
+            probes_passed: probe_outputs.len() as u32,
+            probes_total: probes.len() as u32,
+            checker_version: "vc-link-mine-v1".to_string(),
+            assumptions: vec!["arity_probe_subset".to_string()],
+        };
 
         symbol_table.upsert(LatentSymbol {
             module: "mined.lib".to_string(),
@@ -408,8 +422,9 @@ pub fn mine_verified_library(
                     path: p.clone(),
                     sha256: sha256.clone(),
                 },
-                None => SymbolProvider::WitOnly {
-                    path: format!("in-memory://{name}.wasm"),
+                None => SymbolProvider::InlineIr {
+                    module: sub_mod.clone(),
+                    ir_sha256,
                 },
             },
             contract: Some(contract),
@@ -418,6 +433,8 @@ pub fn mine_verified_library(
             probe_outputs,
             z_semantic_parts,
             z_behavior_parts,
+            semantic_id: Some(semantic_id),
+            evidence: Some(evidence),
         });
 
         mined.push(MinedSubroutine {
