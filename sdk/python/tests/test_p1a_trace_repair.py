@@ -261,3 +261,47 @@ def test_general_trace_repair_prioritizes_fuel_loop_bounds() -> None:
         )
         assert rep["repaired_public_passed"] is True
         assert rep["edits_tried"] <= 4
+
+
+def test_eval_p1a_frozen_sample_k_accepts_numpy_logits(monkeypatch: pytest.MonkeyPatch) -> None:
+    import contextlib
+    import types
+
+    import numpy as np
+
+    mlx_dir = str(Path(__file__).resolve().parents[3] / "mlx")
+    if mlx_dir not in sys.path:
+        sys.path.insert(0, mlx_dir)
+    import eval_p1a_frozen_cloud as ep
+
+    fake_torch = types.SimpleNamespace(no_grad=contextlib.nullcontext)
+    fake_sft = types.SimpleNamespace(_repeat_kv=lambda x, _n: x, _rotate_half=lambda x: x)
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    monkeypatch.setitem(sys.modules, "train_v40_sft_cloud", fake_sft)
+
+    class _FakeHead:
+        def _prefill_kv(self, _h_prompt: object, _sig_id: int) -> tuple[list[object], object, int]:
+            # Exact numpy ndarray return type matching train_v40_sft_cloud._prefill_kv
+            return [], np.array([0.1, 2.0, -0.5], dtype=np.float32), 4
+
+    class _FakePool:
+        def query_mask(
+            self, _task: dict[str, object], tok_names: list[str], *, decode: bool = False
+        ) -> tuple[list[int], dict[str, object] | None]:
+            if decode:
+                return [], {"tokens": list(tok_names)}
+            return [1], None
+
+    cands = ep._sample_k_candidates_gpu(
+        _FakeHead(),
+        None,
+        0,
+        {},
+        _FakePool(),
+        vocab_names=("noop", "return", "i32_add"),
+        max_seq_len=4,
+        k=3,
+        seed=7,
+    )
+    assert len(cands) == 3
+    assert all(c == {"tokens": ["return"]} for c in cands)

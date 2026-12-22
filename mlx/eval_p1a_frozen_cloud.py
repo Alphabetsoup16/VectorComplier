@@ -187,9 +187,9 @@ def _sample_k_candidates_gpu(
     ) -> dict[str, Any] | None:
         from train_v40_sft_cloud import _repeat_kv, _rotate_half
 
-        kvs = [(kk.clone(), vv.clone()) for kk, vv in init_kvs]
+        kvs = list(init_kvs)
         offset = t_tot
-        logits = logits0.clone()
+        logits = logits0.copy()
         tok_names: list[str] = []
         name_to_id = {n: i for i, n in enumerate(vocab_names)}
 

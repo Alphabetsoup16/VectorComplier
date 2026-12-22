@@ -2655,9 +2655,15 @@ def main() -> None:
         """Operator-preserving prompt normalization (keeps + - * / % & | ^ << >> < > <= >= == !=)."""
         return re.sub(r"\s+", " ", str(text).strip().lower()).rstrip(".").strip()
 
-    pre_artrl_val = _load_jsonl_rows(
-        args.data_dir / "v17" / "v17_pre_artrl_ood_rl_val.jsonl", require_cases=True
-    )
+    pre_artrl_path = args.data_dir / "v17" / "v17_pre_artrl_ood_rl_val.jsonl"
+    if pre_artrl_path.exists():
+        pre_artrl_val = _load_jsonl_rows(pre_artrl_path, require_cases=True)
+    else:
+        pre_artrl_val = []
+        print(
+            "[split] optional pre_artrl_val missing, building rl_val from val_file only",
+            flush=True,
+        )
     _NEW_SRC_PREFIXES = ("v42_", "v43_", "v44", "v81", "v82", "v83")
     val_path = args.val_file or (
         args.data_dir / args.dataset_dir / f"{args.dataset_dir}_sft_val.jsonl"
@@ -2699,7 +2705,7 @@ def main() -> None:
     rng.shuffle(v_long)
     rng.shuffle(v_rest_new)
     rng.shuffle(v_rest_base)
-    v_take = max(0, args.val_sample_size - 100)
+    v_take = max(0, args.val_sample_size - min(len(pre_artrl_val), 100))
     long_take = min(len(v_long), 40)
     rem = max(0, v_take - long_take)
     new_take = min(len(v_rest_new), rem // 2)
