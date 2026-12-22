@@ -1,0 +1,175 @@
+"""CPU & live-Wasmtime tests for Issue #23 P1a bounded tracing and local repair."""
+
+from __future__ import annotations
+
+import copy
+import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import pytest
+from vectorcompiler.client import ManifoldClient
+from vectorcompiler.trace_repair import (
+    build_p1a_fixture_suite,
+    localize_earliest_divergence,
+    run_local_repair,
+    trace_program_ir_execution,
+)
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+EVAL_TOOL = REPO_ROOT / "mlx" / "tools" / "eval_p1a_trace_repair.py"
+COMMITTED_JSON = REPO_ROOT / "benchmarks" / "results" / "p1a_trace_repair_vertical_slice.json"
+
+
+def test_p1a_positive_mean_bug_a_vs_bug_b_separation_and_repair() -> None:
+    fixtures = {f["fixture_id"]: f for f in build_p1a_fixture_suite()}
+    bug_a = fixtures["posmean_bug_a_counter_on_nonpositive"]
+    bug_b = fixtures["posmean_bug_b_div_by_length"]
+
+    with ManifoldClient() as mc:
+        # Both bugs return 2 on [2, -1, 6] and pass [2, 6] -> 4.
+        for fx in (bug_a, bug_b):
+            r_fail = mc.run(
+                args=fx["public_cases"][0]["args"],
+                ir=fx["ir_module"],
+                memory_hex=fx["public_cases"][0]["memory_hex"],
+            )
+            r_pass = mc.run(
+                args=fx["public_cases"][1]["args"],
+                ir=fx["ir_module"],
+                memory_hex=fx["public_cases"][1]["memory_hex"],
+            )
+            assert r_fail["result_i32"] == 2
+            assert r_pass["result_i32"] == 4
+
+        rep_a = run_local_repair(
+            mc,
+            {k: v for k, v in bug_a.items() if k != "hidden_cases"},
+            strategy="trace_directed_repair",
+        )
+        rep_b = run_local_repair(
+            mc,
+            {k: v for k, v in bug_b.items() if k != "hidden_cases"},
+            strategy="trace_directed_repair",
+        )
+        assert rep_a.repaired_public_passed and rep_a.evidence_status == "contract_tested"
+        assert rep_b.repaired_public_passed and rep_b.evidence_status == "contract_tested"
+        assert rep_a.localization is not None and rep_b.localization is not None
+        assert rep_a.localization.discrepancy_kind == "count_advanced_on_nonpositive"
+        assert rep_a.localization.earliest_logical_index == 1
+        assert rep_a.applied_edit_kind == "accumulator_update"
+        assert rep_b.localization.discrepancy_kind == "wrong_division_operand"
+        assert rep_b.applied_edit_kind == "operand_binding"
+
+
+def test_p1a_controls_ring_buffer_fidelity_and_hidden_isolation() -> None:
+    fixtures = {f["fixture_id"]: f for f in build_p1a_fixture_suite()}
+    clean = fixtures["posmean_control_clean"]
+    rev = fixtures["posmean_control_equivalent_reverse"]
+    two_bug = fixtures["posmean_control_two_bug_a_plus_b"]
+    bug_a = fixtures["posmean_bug_a_counter_on_nonpositive"]
+
+    with ManifoldClient() as mc:
+        # Clean & equivalent controls make 0 edits.
+        for fx in (clean, rev):
+            r = run_local_repair(
+                mc,
+                {k: v for k, v in fx.items() if k != "hidden_cases"},
+                strategy="trace_directed_repair",
+            )
+            assert r.initial_public_passed and r.edit_count_tried == 0 and r.trace_calls == 0
+
+        # Equivalent reverse loop abstains on dev-oracle intermediate comparison.
+        tr_fwd = trace_program_ir_execution(
+            mc,
+            clean["ir_module"],
+            args=clean["public_cases"][0]["args"],
+            memory_hex=clean["public_cases"][0]["memory_hex"],
+            local_names=clean["local_names"],
+            evidence_source="dev_oracle",
+        )
+        tr_rev = trace_program_ir_execution(
+            mc,
+            rev["ir_module"],
+            args=rev["public_cases"][0]["args"],
+            memory_hex=rev["public_cases"][0]["memory_hex"],
+            local_names=rev["local_names"],
+            evidence_source="dev_oracle",
+        )
+        assert tr_fwd.trace_matches_wasmtime and tr_rev.trace_matches_wasmtime
+        fwd_states = [
+            {k: int(v) for k, v in ev.observations.items() if isinstance(v, int)}
+            for ev in tr_fwd.events
+            if ev.event == "loop_iter"
+        ]
+        div_eq = localize_earliest_divergence(
+            tr_rev,
+            expected_value=clean["public_cases"][0]["expect"],
+            dev_oracle_states=fwd_states,
+            evidence_source="dev_oracle",
+        )
+        assert not div_eq.aligned
+        assert div_eq.alignment_status == "unaligned_equivalent_order"
+
+        # Two-bug fixture cannot be falsely passed by a single edit.
+        r_two = run_local_repair(
+            mc,
+            {k: v for k, v in two_bug.items() if k != "hidden_cases"},
+            strategy="trace_directed_repair",
+        )
+        assert not r_two.repaired_public_passed
+
+        # Ring buffer enforces max_events and max_bytes without storing raw memory hex.
+        tr_cap = trace_program_ir_execution(
+            mc,
+            bug_a["ir_module"],
+            args=bug_a["public_cases"][0]["args"],
+            memory_hex=bug_a["public_cases"][0]["memory_hex"],
+            local_names=bug_a["local_names"],
+            max_events=2,
+            max_bytes=512,
+        )
+        assert tr_cap.truncated is True
+        assert tr_cap.events_dropped > 0
+        assert tr_cap.peak_bytes <= 512
+        assert "memory_hex" not in json.dumps(tr_cap.to_dict())
+
+        # Trace fidelity guard abstains when trace disagrees with Wasmtime.
+        bad_tr = copy.deepcopy(tr_cap)
+        object.__setattr__(bad_tr, "trace_matches_wasmtime", False)
+        div_bad = localize_earliest_divergence(bad_tr, expected_value=4)
+        assert not div_bad.aligned
+        assert div_bad.alignment_status == "abstained_trace_mismatch"
+
+        # Hidden-case rejection guard.
+        with pytest.raises(ValueError, match="Isolation violation"):
+            run_local_repair(mc, bug_a, strategy="trace_directed_repair")
+
+
+def test_p1a_hidden_case_mutation_invariance_and_cli_determinism() -> None:
+    fixtures = {f["fixture_id"]: f for f in build_p1a_fixture_suite()}
+    bug_a = fixtures["posmean_bug_a_counter_on_nonpositive"]
+    pub_only = {k: v for k, v in bug_a.items() if k != "hidden_cases"}
+    with ManifoldClient() as mc:
+        r1 = run_local_repair(mc, copy.deepcopy(pub_only), strategy="trace_directed_repair")
+        r2 = run_local_repair(mc, copy.deepcopy(pub_only), strategy="trace_directed_repair")
+        assert r1.to_dict() == r2.to_dict()
+
+    assert COMMITTED_JSON.exists()
+    committed = COMMITTED_JSON.read_text(encoding="utf-8")
+    with tempfile.TemporaryDirectory() as tmpd:
+        out_path = Path(tmpd) / "p1a.json"
+        subprocess.run([sys.executable, str(EVAL_TOOL), "--out", str(out_path)], check=True)
+        assert out_path.read_text(encoding="utf-8") == committed
+
+    parsed = json.loads(committed)
+    td = parsed["strategy_summary"]["trace_directed_repair"]
+    assert td["localization_hits"] == 8 and td["localization_total"] == 8
+    assert td["single_bug_hidden_solved"] == 8
+    assert td["false_edits_on_clean_controls"] == 0
+    assert td["new_wrong_accepts"] == 0
+    assert (
+        td["total_edits_tried"] < parsed["strategy_summary"]["current_repair"]["total_edits_tried"]
+    )
