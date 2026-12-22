@@ -32,6 +32,7 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import time
 from collections import defaultdict
 from collections.abc import Callable
@@ -1800,7 +1801,33 @@ def _run_self_test() -> None:
     assert _infer_interface_from_prompt("Compute the 10th Fibonacci number.", iter_locals=4)[
         "locals"
     ] == ["i32", "i32", "i32", "i32"]
-    print(f"Self-test PASSED (loss={loss.item():.4f}, vocab={TYPED_VOCAB_SIZE}, ckpt verified).")
+    # Verify weighted CE matches unbucketed microbatch-mean CE gradients exactly.
+    head.zero_grad(set_to_none=True)
+    loss_ref = F.cross_entropy(
+        logits.reshape(-1, TYPED_VOCAB_SIZE), wtgt.reshape(-1), ignore_index=-100
+    )
+    (loss_ref / 2.0).backward()
+    ref_grads = {
+        k: p.grad.detach().clone()
+        for k, p in head.named_parameters()
+        if p.requires_grad and p.grad is not None
+    }
+    head.zero_grad(set_to_none=True)
+    active_cnt = int((wtgt != -100).sum().item())
+    w_row = 1.0 / float(active_cnt * 2)
+    loss_w = _compute_weighted_ce_loss(logits, wtgt, [w_row, w_row])
+    loss_w.backward()
+    max_gdiff = max(
+        float((ref_grads[k] - p.grad).abs().max().item())
+        for k, p in head.named_parameters()
+        if k in ref_grads and p.grad is not None
+    )
+    assert max_gdiff < 1e-6, f"weighted CE grad diff {max_gdiff}"
+    assert _build_skipped_m2()["strict_hidden_exact"] is None
+    assert _format_latency_result(None, [1.0, 2.0], prefill_skipped=True)["prefill_p50"] is None
+    print(
+        f"Self-test PASSED (loss={loss.item():.4f}, weighted_gdiff={max_gdiff:.2e}, vocab={TYPED_VOCAB_SIZE}, ckpt verified)."
+    )
 
 
 def _eval_realworld_suite(
@@ -1871,6 +1898,150 @@ def _eval_realworld_suite(
     }
 
 
+def _build_skipped_m2() -> dict[str, Any]:
+    return {
+        "skipped": True,
+        "strict_hidden_exact": None,
+        "raw_wasm_exact": None,
+        "compute_total": None,
+    }
+
+
+def _compute_weighted_ce_loss(
+    logits: torch.Tensor,
+    targets: torch.Tensor,
+    row_weights: list[float],
+    *,
+    label_smoothing: float = 0.0,
+) -> torch.Tensor:
+    """Compute exact per-token weighted cross-entropy preserving microbatch-mean weights."""
+    bsz, seq_len, vocab_sz = logits.shape
+    per_tok = F.cross_entropy(
+        logits.reshape(-1, vocab_sz),
+        targets.reshape(-1),
+        ignore_index=-100,
+        label_smoothing=float(label_smoothing),
+        reduction="none",
+    ).view(bsz, seq_len)
+    w_t = torch.tensor(row_weights, dtype=per_tok.dtype, device=per_tok.device).unsqueeze(1)
+    active = (targets != -100).to(per_tok.dtype)
+    return (per_tok * active * w_t).sum()
+
+
+def _format_eval_296_result(
+    *,
+    eval_296_total: int,
+    valid_296: int,
+    greedy_296: int,
+    flex_296: int | None,
+    by_suite: dict[str, dict[str, Any]],
+    by_family: dict[str, dict[str, Any]],
+    by_len: dict[str, dict[str, Any]],
+    flex_skipped: bool,
+    skipped: bool = False,
+) -> tuple[dict[str, Any], int | None, int | None, int | None, int | None]:
+    if skipped:
+        return (
+            {
+                "skipped": True,
+                "flex_skipped": True,
+                "valid": None,
+                "greedy_solved": None,
+                "greedy_acc": None,
+                "flex_bo8_solved": None,
+                "flex_bo8_acc": None,
+                "core_256_greedy": None,
+                "core_256_flex_bo8": None,
+                "ext_40_greedy": None,
+                "ext_40_flex_bo8": None,
+                "by_suite": {},
+                "by_ref_len": {},
+                "iter_loops_classic": {},
+                "multi_loop_long": {},
+            },
+            None,
+            None,
+            None,
+            None,
+        )
+    core_g = sum(int(v["greedy"]) for k, v in by_suite.items() if k != "external_transfer_40")
+    ext_g = int(by_suite["external_transfer_40"]["greedy"])
+    if flex_skipped or flex_296 is None:
+        core_f: int | None = None
+        ext_f: int | None = None
+        flex_solved_out: int | None = None
+        flex_acc_out: float | None = None
+    else:
+        core_f = sum(int(v["flex"]) for k, v in by_suite.items() if k != "external_transfer_40")
+        ext_f = int(by_suite["external_transfer_40"]["flex"])
+        flex_solved_out = flex_296
+        flex_acc_out = round(flex_296 / max(1, eval_296_total), 5)
+    return (
+        {
+            "skipped": False,
+            "flex_skipped": bool(flex_skipped),
+            "valid": valid_296,
+            "greedy_solved": greedy_296,
+            "greedy_acc": round(greedy_296 / max(1, eval_296_total), 5),
+            "flex_bo8_solved": flex_solved_out,
+            "flex_bo8_acc": flex_acc_out,
+            "core_256_greedy": core_g,
+            "core_256_flex_bo8": core_f,
+            "ext_40_greedy": ext_g,
+            "ext_40_flex_bo8": ext_f,
+            "by_suite": dict(by_suite),
+            "by_ref_len": dict(by_len),
+            "iter_loops_classic": dict(by_family.get("iter_loops_classic", {})),
+            "multi_loop_long": dict(by_family.get("multi_loop_long", {})),
+        },
+        core_g,
+        core_f,
+        ext_g,
+        ext_f,
+    )
+
+
+def _format_latency_result(
+    prefill_w: list[float] | None,
+    decode_w: list[float] | None,
+    *,
+    prefill_skipped: bool,
+) -> dict[str, Any]:
+    if decode_w is None:
+        return {
+            "prefill_skipped": True,
+            "decode_skipped": True,
+            "prefill_p50": None,
+            "prefill_p95": None,
+            "wasm_decode_p50": None,
+            "wasm_decode_p95": None,
+            "total_p50": None,
+            "total_p95": None,
+        }
+    if prefill_skipped or prefill_w is None:
+        return {
+            "prefill_skipped": True,
+            "decode_skipped": False,
+            "prefill_p50": None,
+            "prefill_p95": None,
+            "wasm_decode_p50": _pct(decode_w, 50),
+            "wasm_decode_p95": _pct(decode_w, 95),
+            "total_p50": None,
+            "total_p95": None,
+        }
+    total_w = [p + d for p, d in zip(prefill_w, decode_w, strict=True)]
+    return {
+        "prefill_skipped": False,
+        "decode_skipped": False,
+        "prefill_p50": _pct(prefill_w, 50),
+        "prefill_p95": _pct(prefill_w, 95),
+        "wasm_decode_p50": _pct(decode_w, 50),
+        "wasm_decode_p95": _pct(decode_w, 95),
+        "total_p50": _pct(total_w, 50),
+        "total_p95": _pct(total_w, 95),
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--backbone", required=False, default="Qwen/Qwen3-8B")
@@ -1887,6 +2058,15 @@ def main() -> None:
     parser.add_argument("--dataset-dir", default="v40")
     parser.add_argument("--realworld-suite", type=Path, default=None)
     parser.add_argument("--skip-heavy-eval", action="store_true")
+    parser.add_argument("--eval-mode", choices=["full", "dev", "skip"], default="full")
+    parser.add_argument("--dev-val-limit", type=int, default=0)
+    parser.add_argument(
+        "--length-bucket-mode",
+        choices=["none", "same_step", "same_step_token_mean"],
+        default="none",
+    )
+    parser.add_argument("--dump-lengths-out", type=Path, default=None)
+    parser.add_argument("--profile-steps", action="store_true")
     parser.add_argument("--init-repo", default="")
     parser.add_argument("--init-ckpt", default="")
     parser.add_argument("--train-gate-out", default="")
@@ -2039,16 +2219,71 @@ def main() -> None:
     opt_steps = 0
     total_train_toks = 0
     epoch_losses: list[float] = []
+    padded_positions_total = 0
+    useful_positions_total = 0
+    prof_data_pack_ms: list[float] = []
+    prof_fwd_bwd_ms: list[float] = []
+    prof_opt_step_ms: list[float] = []
+    prof_step_ms: list[float] = []
+
+    _mlx_dir = str(Path(__file__).resolve().parent)
+    if _mlx_dir not in sys.path:
+        sys.path.insert(0, _mlx_dir)
+
+    if args.dump_lengths_out is not None:
+        from tools.batch_audit import dump_length_pairs
+
+        dump_length_pairs(
+            h_tr,
+            train_rows,
+            args.dump_lengths_out,
+            max_seq_len=MAX_SEQ_LEN,
+            vocab_size=TYPED_VOCAB_SIZE,
+        )
+        print(f"Dumped train length pairs -> {args.dump_lengths_out}", flush=True)
+
+    train_lengths: list[tuple[int, int]] = [
+        (
+            int(h_tr[i].shape[0]),
+            max(
+                1,
+                min(MAX_SEQ_LEN, sum(2 <= int(x) < TYPED_VOCAB_SIZE for x in train_rows[i]["ids"])),
+            ),
+        )
+        for i in range(len(train_rows))
+    ]
+    use_bucketing = args.length_bucket_mode != "none"
+    if use_bucketing:
+        from tools.batch_audit import (
+            build_same_step_microbatches,
+            build_same_step_token_mean_microbatches,
+        )
+
     for ep in range(1, args.epochs + 1):
         order = list(range(len(train_rows)))
         rng.shuffle(order)
+        if args.length_bucket_mode == "same_step":
+            microbatches, row_weight_map = build_same_step_microbatches(
+                train_lengths, order, args.batch_size, args.grad_accum, rng, think=head.num_think
+            )
+        elif args.length_bucket_mode == "same_step_token_mean":
+            microbatches, row_weight_map = build_same_step_token_mean_microbatches(
+                train_lengths, order, args.batch_size, args.grad_accum, rng, think=head.num_think
+            )
+        else:
+            microbatches = [
+                order[bi : bi + args.batch_size] for bi in range(0, len(order), args.batch_size)
+            ]
+            row_weight_map = {}
+
         head.train()
         opt.zero_grad(set_to_none=True)
         ep_loss = 0.0
         n_mb = 0
         micro_count = 0
-        for bi in range(0, len(order), args.batch_size):
-            batch_idx = order[bi : bi + args.batch_size]
+        t_step_cur = time.perf_counter()
+        for mb_i, batch_idx in enumerate(microbatches):
+            t_pk0 = time.perf_counter() if args.profile_steps else 0.0
             max_p = max(int(h_tr[i].shape[0]) for i in batch_idx)
             toks_list = [
                 [
@@ -2079,23 +2314,52 @@ def main() -> None:
                 winp[j, :wlen] = torch.tensor(tk[:-1], dtype=torch.long)
                 wtgt[j, :wlen] = torch.tensor(tk[1:], dtype=torch.long)
                 total_train_toks += wlen
+                if args.profile_steps:
+                    useful_positions_total += L + wlen + head.num_think + 1
+            if args.profile_steps:
+                padded_positions_total += len(batch_idx) * (max_p + max_w - 1 + head.num_think + 1)
+                prof_data_pack_ms.append((time.perf_counter() - t_pk0) * 1000.0)
 
+            t_fb0 = time.perf_counter() if args.profile_steps else 0.0
             logits = head.forward_batch(hp, vp, sids, winp.to(device))
-            loss = F.cross_entropy(
-                logits.reshape(-1, TYPED_VOCAB_SIZE),
-                wtgt.to(device).reshape(-1),
-                ignore_index=-100,
-                label_smoothing=float(args.label_smoothing),
-            )
-            (loss / float(args.grad_accum)).backward()
-            ep_loss += float(loss.item())
+            if use_bucketing:
+                row_ws = [row_weight_map[idx] for idx in batch_idx]
+                scaled_loss = _compute_weighted_ce_loss(
+                    logits,
+                    wtgt.to(device),
+                    row_ws,
+                    label_smoothing=float(args.label_smoothing),
+                )
+                scaled_loss.backward()
+                ep_loss += float(scaled_loss.item()) * float(args.grad_accum)
+            else:
+                loss = F.cross_entropy(
+                    logits.reshape(-1, TYPED_VOCAB_SIZE),
+                    wtgt.to(device).reshape(-1),
+                    ignore_index=-100,
+                    label_smoothing=float(args.label_smoothing),
+                )
+                (loss / float(args.grad_accum)).backward()
+                ep_loss += float(loss.item())
+            if args.profile_steps:
+                if device.type == "cuda":
+                    torch.cuda.synchronize()
+                prof_fwd_bwd_ms.append((time.perf_counter() - t_fb0) * 1000.0)
             n_mb += 1
             micro_count += 1
-            if micro_count == args.grad_accum or (bi + args.batch_size) >= len(order):
+            if micro_count == args.grad_accum or (mb_i + 1) >= len(microbatches):
+                t_op0 = time.perf_counter() if args.profile_steps else 0.0
                 torch.nn.utils.clip_grad_norm_(head.parameters(), 1.0)
                 opt.step()
                 sched.step()
                 opt.zero_grad(set_to_none=True)
+                if args.profile_steps:
+                    if device.type == "cuda":
+                        torch.cuda.synchronize()
+                    now_t = time.perf_counter()
+                    prof_opt_step_ms.append((now_t - t_op0) * 1000.0)
+                    prof_step_ms.append((now_t - t_step_cur) * 1000.0)
+                    t_step_cur = now_t
                 opt_steps += 1
                 micro_count = 0
         avg_loss = round(ep_loss / max(1, n_mb), 4)
@@ -2121,10 +2385,12 @@ def main() -> None:
 
     # CRITICAL: Save & immediately upload MLX-compatible .safetensors checkpoint BEFORE eval!
     token_u = os.environ.get("HF_TOKEN")
+    ckpt_upload_s = 0.0
     if args.epochs > 0:
         ckpt_file = Path("/tmp") / Path(args.hf_ckpt_path).name
         head.save_mlx_compatible_safetensors(ckpt_file, source_model=args.backbone)
         if token_u and args.hf_model_repo:
+            t_up0 = time.perf_counter()
             print(
                 f"Uploading checkpoint immediately -> {args.hf_model_repo}/{args.hf_ckpt_path}",
                 flush=True,
@@ -2136,179 +2402,263 @@ def main() -> None:
                 repo_type="model",
                 commit_message=f"feat(ir160): {args.backbone} split={args.layer_split} v40 Macro-IR v4 ({args.epochs}ep, loss={avg_loss_fallback})",
             )
+            ckpt_upload_s = round(time.perf_counter() - t_up0, 2)
             print("  [ckpt-upload] OK", flush=True)
     else:
         print("Skipping checkpoint save/upload (--epochs 0 eval-only mode)", flush=True)
 
-    # Full 4-suite evaluation
+    # Evaluation (full | dev | skip; --skip-heavy-eval preserves backward compatibility)
+    eff_eval_mode = str(args.eval_mode)
+    run_heavy_eval = eff_eval_mode == "full" and not bool(args.skip_heavy_eval)
     try:
         head.eval()
         t_ev0 = time.perf_counter()
-
-        # 1. Held-out v38_val (Macro-IR v4 Wasmtime execution accuracy)
-        v38_prompts = [_format_sig_header_v1(r) for r in val_rows]
-        h_v38 = _cache_hidden_states(model, tokenizer, v38_prompts, args.layer_split, device)
-        v38_solved = 0
-        v38_valid = 0
-        v38_by_fam: dict[str, dict[str, int]] = defaultdict(
-            lambda: {"solved": 0, "valid": 0, "total": 0}
-        )
-        for vi, row in enumerate(val_rows):
-            init_kvs, logits0, t_tot = head._prefill_kv(h_v38[vi].unsqueeze(0), _row_sig_id(row))
-            _, mod = head._decode_from_kv(init_kvs, logits0, t_tot, row, pool)
-            ok_v = pool.eval_cases_detailed(mod, list(row["cases"]))["all_passed"]
-            v38_valid += int(mod is not None)
-            v38_solved += int(ok_v)
-            fm = v38_by_fam[str(row.get("family") or "other")]
-            fm["total"] += 1
-            fm["valid"] += int(mod is not None)
-            fm["solved"] += int(ok_v)
-        del h_v38
-        print(
-            f"  [v38_val] {v38_solved}/{len(val_rows)} valid={v38_valid} "
-            f"({100.0 * v38_solved / max(1, len(val_rows)):.1f}%)",
-            flush=True,
-        )
-
-        # 2. ExecutableBench-296 (Greedy + exact early-exit FLEx-Bo8 + CUDA latency)
-        bundle = json.loads(
-            (args.data_dir / "benchmarks" / "eval_bundle_296.json").read_text(encoding="utf-8")
-        )
-        eval_296: list[dict[str, Any]] = []
-        for sk, tasks in bundle["suites"].items():
-            for t in tasks:
-                tc = dict(t)
-                tc["suite"] = sk
-                eval_296.append(tc)
-        ev_prompts = [_format_sig_header_v1(r) for r in eval_296]
-        h_ev = _cache_hidden_states(model, tokenizer, ev_prompts, args.layer_split, device)
-        if args.skip_heavy_eval:
-            prefill_ms_all = [0.0] * len(eval_296)
-        else:
-            prefill_ms_all = _measure_prefill_ms(
-                model, tokenizer, ev_prompts, args.layer_split, device
-            )
-
-        greedy_296 = 0
-        flex_296 = 0
-        valid_296 = 0
-        by_suite: dict[str, dict[str, int]] = defaultdict(
-            lambda: {"greedy": 0, "flex": 0, "total": 0}
-        )
-        by_family: dict[str, dict[str, int]] = defaultdict(
-            lambda: {"greedy": 0, "flex": 0, "total": 0}
-        )
-        by_len: dict[str, dict[str, int]] = defaultdict(
-            lambda: {"greedy": 0, "flex": 0, "total": 0}
-        )
-        decode_ms_all: list[float] = []
-        for ei, task in enumerate(eval_296):
-            cases = list(task.get("cases") or [])
-            eval_cache: dict[int, bool] = {}
-
-            def _pass_fn(
-                mod: dict[str, Any] | None,
-                _cases: list[dict[str, Any]] = cases,
-                _c: dict[int, bool] = eval_cache,
-            ) -> bool:
-                if mod is None:
-                    return False
-                key = id(mod)
-                if key not in _c:
-                    _c[key] = bool(pool.eval_cases_detailed(mod, _cases)["all_passed"])
-                return _c[key]
-
-            if args.skip_heavy_eval:
-                t_d0 = time.perf_counter()
-                init_kvs, logits0, t_tot = head._prefill_kv(
-                    h_ev[ei].unsqueeze(0), _row_sig_id(task)
-                )
-                _, g_mod = head._decode_from_kv(init_kvs, logits0, t_tot, task, pool)
-                d_ms = (time.perf_counter() - t_d0) * 1000.0
-                g_ok = _pass_fn(g_mod)
-                f_ok = g_ok
-            else:
-                g_mod, cands, d_ms = head.decode_greedy_and_flex(
-                    h_ev[ei].unsqueeze(0),
-                    _row_sig_id(task),
-                    task,
-                    pool,
-                    flex_k=args.flex_k,
-                    pass_fn=_pass_fn,
-                )
-                g_ok = _pass_fn(g_mod)
-                f_ok = g_ok or any(_pass_fn(cm) for cm in cands[1:])
-            decode_ms_all.append(d_ms)
-            valid_296 += int(g_mod is not None)
-            greedy_296 += int(g_ok)
-            flex_296 += int(f_ok)
-            st = by_suite[task["suite"]]
-            st["total"] += 1
-            st["greedy"] += int(g_ok)
-            st["flex"] += int(f_ok)
-            fam_k = str(task.get("family") or task.get("category") or task["suite"])
-            fm = by_family[fam_k]
-            fm["total"] += 1
-            fm["greedy"] += int(g_ok)
-            fm["flex"] += int(f_ok)
-            lb = "long_gt_48" if task.get("is_long_gt_48") else "len_le_48"
-            by_len[lb]["total"] += 1
-            by_len[lb]["greedy"] += int(g_ok)
-            by_len[lb]["flex"] += int(f_ok)
-            if (ei + 1) % 100 == 0 or (ei + 1) == len(eval_296):
-                print(
-                    f"    [eval_296] {ei + 1}/{len(eval_296)} greedy={greedy_296} flex={flex_296} "
-                    f"elapsed={time.perf_counter() - t_ev0:.1f}s",
-                    flush=True,
-                )
-        del h_ev
-
-        # 3 & 4. M2 sealed_600_cohort_1 and cohort_2 (fixed ordinal parser, iter_locals=4)
+        v38_val_result: dict[str, Any]
+        eval_296_result: dict[str, Any]
+        latency_result: dict[str, Any]
         rw_res: dict[str, Any] | None = None
-        if args.realworld_suite is not None and args.realworld_suite.is_file():
-            rw_res = _eval_realworld_suite(
-                args.realworld_suite, model, tokenizer, head, pool, args.layer_split, device
-            )
-        if args.skip_heavy_eval:
-            skipped_m2: dict[str, Any] = {
+        m2_c1: dict[str, Any]
+        m2_c2: dict[str, Any]
+        v38_solved: int | None = None
+        greedy_296: int | None = None
+        flex_296_out: int | None = None
+        core_g: int | None = None
+        core_f: int | None = None
+        ext_g: int | None = None
+        ext_f: int | None = None
+        val_eval_rows: list[dict[str, Any]] = []
+
+        if eff_eval_mode == "skip":
+            print("Skipping all post-training evaluation (--eval-mode skip)", flush=True)
+            v38_val_result = {
                 "skipped": True,
-                "strict_hidden_exact": 0,
-                "raw_wasm_exact": 0,
-                "compute_total": 0,
+                "total": None,
+                "valid": None,
+                "solved": None,
+                "acc": None,
+                "by_family": {},
             }
-            m2_c1 = dict(skipped_m2)
-            m2_c2 = dict(skipped_m2)
+            eval_296_result, core_g, core_f, ext_g, ext_f = _format_eval_296_result(
+                eval_296_total=0,
+                valid_296=0,
+                greedy_296=0,
+                flex_296=None,
+                by_suite={},
+                by_family={},
+                by_len={},
+                flex_skipped=True,
+                skipped=True,
+            )
+            latency_result = _format_latency_result(None, None, prefill_skipped=True)
+            m2_c1 = _build_skipped_m2()
+            m2_c2 = _build_skipped_m2()
         else:
-            m2_c1 = _eval_m2_cohort(
-                "m2_c1",
-                args.data_dir / "research_v1" / "sealed_600_cohort_1",
-                model,
-                tokenizer,
-                head,
-                pool,
-                args.layer_split,
-                device,
+            # 1. Held-out v38_val (optionally capped in dev mode)
+            if eff_eval_mode == "dev":
+                dev_cap = args.dev_val_limit if args.dev_val_limit > 0 else 260
+                if len(val_rows) > dev_cap:
+                    dev_rng = random.Random(args.seed + 991)
+                    idxs = list(range(len(val_rows)))
+                    dev_rng.shuffle(idxs)
+                    val_eval_rows = [val_rows[i] for i in sorted(idxs[:dev_cap])]
+                else:
+                    val_eval_rows = list(val_rows)
+            else:
+                val_eval_rows = list(val_rows)
+
+            v38_prompts = [_format_sig_header_v1(r) for r in val_eval_rows]
+            h_v38 = _cache_hidden_states(model, tokenizer, v38_prompts, args.layer_split, device)
+            v38_solved = 0
+            v38_valid = 0
+            v38_by_fam: dict[str, dict[str, int]] = defaultdict(
+                lambda: {"solved": 0, "valid": 0, "total": 0}
             )
-            m2_c2 = _eval_m2_cohort(
-                "m2_c2",
-                args.data_dir / "research_v1" / "sealed_600_cohort_2",
-                model,
-                tokenizer,
-                head,
-                pool,
-                args.layer_split,
-                device,
+            for vi, row in enumerate(val_eval_rows):
+                init_kvs, logits0, t_tot = head._prefill_kv(
+                    h_v38[vi].unsqueeze(0), _row_sig_id(row)
+                )
+                _, mod = head._decode_from_kv(init_kvs, logits0, t_tot, row, pool)
+                ok_v = pool.eval_cases_detailed(mod, list(row["cases"]))["all_passed"]
+                v38_valid += int(mod is not None)
+                v38_solved += int(ok_v)
+                fm = v38_by_fam[str(row.get("family") or "other")]
+                fm["total"] += 1
+                fm["valid"] += int(mod is not None)
+                fm["solved"] += int(ok_v)
+            del h_v38
+            v38_val_result = {
+                "skipped": False,
+                "subset": eff_eval_mode == "dev" and len(val_eval_rows) < len(val_rows),
+                "total": len(val_eval_rows),
+                "valid": v38_valid,
+                "solved": v38_solved,
+                "acc": round(v38_solved / max(1, len(val_eval_rows)), 5),
+                "by_family": dict(sorted(v38_by_fam.items())),
+            }
+            print(
+                f"  [v38_val] {v38_solved}/{len(val_eval_rows)} valid={v38_valid} "
+                f"({100.0 * v38_solved / max(1, len(val_eval_rows)):.1f}%)",
+                flush=True,
             )
+
+            # 2. ExecutableBench-296 (Greedy; FLEx-Bo8 + prefill timing only in full mode)
+            bundle = json.loads(
+                (args.data_dir / "benchmarks" / "eval_bundle_296.json").read_text(encoding="utf-8")
+            )
+            eval_296: list[dict[str, Any]] = []
+            for sk, tasks in bundle["suites"].items():
+                for t in tasks:
+                    tc = dict(t)
+                    tc["suite"] = sk
+                    eval_296.append(tc)
+            ev_prompts = [_format_sig_header_v1(r) for r in eval_296]
+            h_ev = _cache_hidden_states(model, tokenizer, ev_prompts, args.layer_split, device)
+            if run_heavy_eval:
+                prefill_ms_all: list[float] | None = _measure_prefill_ms(
+                    model, tokenizer, ev_prompts, args.layer_split, device
+                )
+            else:
+                prefill_ms_all = None
+
+            greedy_296 = 0
+            flex_296_cnt = 0
+            valid_296 = 0
+            by_suite: dict[str, dict[str, Any]] = defaultdict(
+                lambda: {
+                    "greedy": 0,
+                    "flex": (0 if run_heavy_eval else None),
+                    "total": 0,
+                }
+            )
+            by_family: dict[str, dict[str, Any]] = defaultdict(
+                lambda: {
+                    "greedy": 0,
+                    "flex": (0 if run_heavy_eval else None),
+                    "total": 0,
+                }
+            )
+            by_len: dict[str, dict[str, Any]] = defaultdict(
+                lambda: {
+                    "greedy": 0,
+                    "flex": (0 if run_heavy_eval else None),
+                    "total": 0,
+                }
+            )
+            decode_ms_all: list[float] = []
+            for ei, task in enumerate(eval_296):
+                cases = list(task.get("cases") or [])
+                eval_cache: dict[int, bool] = {}
+
+                def _pass_fn(
+                    mod: dict[str, Any] | None,
+                    _cases: list[dict[str, Any]] = cases,
+                    _c: dict[int, bool] = eval_cache,
+                ) -> bool:
+                    if mod is None:
+                        return False
+                    key = id(mod)
+                    if key not in _c:
+                        _c[key] = bool(pool.eval_cases_detailed(mod, _cases)["all_passed"])
+                    return _c[key]
+
+                if not run_heavy_eval:
+                    t_d0 = time.perf_counter()
+                    init_kvs, logits0, t_tot = head._prefill_kv(
+                        h_ev[ei].unsqueeze(0), _row_sig_id(task)
+                    )
+                    _, g_mod = head._decode_from_kv(init_kvs, logits0, t_tot, task, pool)
+                    d_ms = (time.perf_counter() - t_d0) * 1000.0
+                    g_ok = _pass_fn(g_mod)
+                    f_ok: bool | None = None
+                else:
+                    g_mod, cands, d_ms = head.decode_greedy_and_flex(
+                        h_ev[ei].unsqueeze(0),
+                        _row_sig_id(task),
+                        task,
+                        pool,
+                        flex_k=args.flex_k,
+                        pass_fn=_pass_fn,
+                    )
+                    g_ok = _pass_fn(g_mod)
+                    f_ok = g_ok or any(_pass_fn(cm) for cm in cands[1:])
+                decode_ms_all.append(d_ms)
+                valid_296 += int(g_mod is not None)
+                greedy_296 += int(g_ok)
+                if f_ok is not None:
+                    flex_296_cnt += int(f_ok)
+                st = by_suite[task["suite"]]
+                st["total"] += 1
+                st["greedy"] += int(g_ok)
+                if f_ok is not None:
+                    st["flex"] = int(st["flex"]) + int(f_ok)
+                fam_k = str(task.get("family") or task.get("category") or task["suite"])
+                fm = by_family[fam_k]
+                fm["total"] += 1
+                fm["greedy"] += int(g_ok)
+                if f_ok is not None:
+                    fm["flex"] = int(fm["flex"]) + int(f_ok)
+                lb = "long_gt_48" if task.get("is_long_gt_48") else "len_le_48"
+                by_len[lb]["total"] += 1
+                by_len[lb]["greedy"] += int(g_ok)
+                if f_ok is not None:
+                    by_len[lb]["flex"] = int(by_len[lb]["flex"]) + int(f_ok)
+                if (ei + 1) % 100 == 0 or (ei + 1) == len(eval_296):
+                    flex_str = str(flex_296_cnt) if run_heavy_eval else "skipped"
+                    print(
+                        f"    [eval_296] {ei + 1}/{len(eval_296)} greedy={greedy_296} "
+                        f"flex={flex_str} elapsed={time.perf_counter() - t_ev0:.1f}s",
+                        flush=True,
+                    )
+            del h_ev
+            flex_296_out = flex_296_cnt if run_heavy_eval else None
+            eval_296_result, core_g, core_f, ext_g, ext_f = _format_eval_296_result(
+                eval_296_total=len(eval_296),
+                valid_296=valid_296,
+                greedy_296=greedy_296,
+                flex_296=flex_296_out,
+                by_suite=dict(by_suite),
+                by_family=dict(by_family),
+                by_len=dict(by_len),
+                flex_skipped=not run_heavy_eval,
+                skipped=False,
+            )
+            latency_result = _format_latency_result(
+                prefill_ms_all[5:] if prefill_ms_all is not None else None,
+                decode_ms_all[5:],
+                prefill_skipped=not run_heavy_eval,
+            )
+
+            # 3 & 4. M2 sealed_600_cohort_1 and cohort_2 (fixed ordinal parser, iter_locals=4)
+            if args.realworld_suite is not None and args.realworld_suite.is_file():
+                rw_res = _eval_realworld_suite(
+                    args.realworld_suite, model, tokenizer, head, pool, args.layer_split, device
+                )
+            if not run_heavy_eval:
+                m2_c1 = _build_skipped_m2()
+                m2_c2 = _build_skipped_m2()
+            else:
+                m2_c1 = _eval_m2_cohort(
+                    "m2_c1",
+                    args.data_dir / "research_v1" / "sealed_600_cohort_1",
+                    model,
+                    tokenizer,
+                    head,
+                    pool,
+                    args.layer_split,
+                    device,
+                )
+                m2_c2 = _eval_m2_cohort(
+                    "m2_c2",
+                    args.data_dir / "research_v1" / "sealed_600_cohort_2",
+                    model,
+                    tokenizer,
+                    head,
+                    pool,
+                    args.layer_split,
+                    device,
+                )
 
         eval_s = round(time.perf_counter() - t_ev0, 2)
-        prefill_w = prefill_ms_all[5:]
-        decode_w = decode_ms_all[5:]
-        total_w = [p + d for p, d in zip(prefill_w, decode_w, strict=True)]
-        core_g = sum(v["greedy"] for k, v in by_suite.items() if k != "external_transfer_40")
-        core_f = sum(v["flex"] for k, v in by_suite.items() if k != "external_transfer_40")
-        ext_g = by_suite["external_transfer_40"]["greedy"]
-        ext_f = by_suite["external_transfer_40"]["flex"]
-
         result = {
             "protocol_version": "research_v1",
             "milestone": "flagship_v40_ir160",
@@ -2321,6 +2671,8 @@ def main() -> None:
             "epochs": args.epochs,
             "batch_size": args.batch_size,
             "grad_accum": args.grad_accum,
+            "length_bucket_mode": args.length_bucket_mode,
+            "eval_mode": eff_eval_mode,
             "lr": args.lr,
             "label_smoothing": args.label_smoothing,
             "dataset_dir": args.dataset_dir,
@@ -2337,54 +2689,75 @@ def main() -> None:
             "peak_vram_gb": peak_vram_gb,
             "cache_seconds": cache_s,
             "train_seconds": train_s,
+            "ckpt_upload_seconds": ckpt_upload_s,
             "eval_seconds": eval_s,
             "wall_seconds": round(time.perf_counter() - t_all0, 2),
             "checkpoint_repo": args.hf_model_repo,
             "checkpoint_path": args.hf_ckpt_path,
-            "v38_val_greedy": {
-                "total": len(val_rows),
-                "valid": v38_valid,
-                "solved": v38_solved,
-                "acc": round(v38_solved / max(1, len(val_rows)), 5),
-                "by_family": dict(sorted(v38_by_fam.items())),
-            },
-            "eval_296": {
-                "valid": valid_296,
-                "greedy_solved": greedy_296,
-                "greedy_acc": round(greedy_296 / len(eval_296), 5),
-                "flex_bo8_solved": flex_296,
-                "flex_bo8_acc": round(flex_296 / len(eval_296), 5),
-                "core_256_greedy": core_g,
-                "core_256_flex_bo8": core_f,
-                "ext_40_greedy": ext_g,
-                "ext_40_flex_bo8": ext_f,
-                "by_suite": dict(by_suite),
-                "by_ref_len": dict(by_len),
-                "iter_loops_classic": dict(by_family.get("iter_loops_classic", {})),
-                "multi_loop_long": dict(by_family.get("multi_loop_long", {})),
-            },
-            "latency_ms_cuda": {
-                "prefill_p50": _pct(prefill_w, 50),
-                "prefill_p95": _pct(prefill_w, 95),
-                "wasm_decode_p50": _pct(decode_w, 50),
-                "wasm_decode_p95": _pct(decode_w, 95),
-                "total_p50": _pct(total_w, 50),
-                "total_p95": _pct(total_w, 95),
-            },
+            "v38_val_greedy": v38_val_result,
+            "eval_296": eval_296_result,
+            "latency_ms_cuda": latency_result,
             "m2_sealed_600_cohort_1_prompt_only": m2_c1,
             "m2_sealed_600_cohort_2_prompt_only": m2_c2,
         }
+        if args.profile_steps:
+            pad_frac = (
+                round(1.0 - float(useful_positions_total) / float(padded_positions_total), 5)
+                if padded_positions_total > 0
+                else None
+            )
+            result["profile"] = {
+                "cache_seconds": cache_s,
+                "train_seconds": train_s,
+                "ckpt_upload_seconds": ckpt_upload_s,
+                "eval_seconds": eval_s,
+                "useful_target_toks_per_sec": round(total_train_toks / max(1e-6, train_s), 2)
+                if train_s > 0
+                else None,
+                "padded_positions": padded_positions_total,
+                "useful_positions": useful_positions_total,
+                "padding_fraction": pad_frac,
+                "data_pack_ms_p50": _pct(prof_data_pack_ms, 50) if prof_data_pack_ms else None,
+                "data_pack_ms_p95": _pct(prof_data_pack_ms, 95) if prof_data_pack_ms else None,
+                "fwd_bwd_ms_p50": _pct(prof_fwd_bwd_ms, 50) if prof_fwd_bwd_ms else None,
+                "fwd_bwd_ms_p95": _pct(prof_fwd_bwd_ms, 95) if prof_fwd_bwd_ms else None,
+                "opt_step_ms_p50": _pct(prof_opt_step_ms, 50) if prof_opt_step_ms else None,
+                "opt_step_ms_p95": _pct(prof_opt_step_ms, 95) if prof_opt_step_ms else None,
+                "train_step_ms_p50": _pct(prof_step_ms, 50) if prof_step_ms else None,
+                "train_step_ms_p95": _pct(prof_step_ms, 95) if prof_step_ms else None,
+            }
         if rw_res is not None:
             result["real_world_bench_v1"] = rw_res
         out_path = Path("/tmp") / Path(args.hf_results_path).name
         out_path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+        v38_str = f"{v38_solved}/{len(val_eval_rows)}" if v38_solved is not None else "skipped"
+        ev_str = (
+            f"{greedy_296}/{flex_296_out if flex_296_out is not None else 'skipped'}"
+            f" (core={core_g}/{core_f if core_f is not None else 'skipped'}, "
+            f"ext={ext_g}/{ext_f if ext_f is not None else 'skipped'})"
+            if greedy_296 is not None
+            else "skipped"
+        )
+        m2_c1_str = (
+            "skipped"
+            if m2_c1.get("skipped")
+            else f"{m2_c1['strict_hidden_exact']}s/{m2_c1['raw_wasm_exact']}e/{m2_c1['compute_total']}"
+        )
+        m2_c2_str = (
+            "skipped"
+            if m2_c2.get("skipped")
+            else f"{m2_c2['strict_hidden_exact']}s/{m2_c2['raw_wasm_exact']}e/{m2_c2['compute_total']}"
+        )
+        p50_str = (
+            f"{latency_result['total_p50']}ms"
+            if latency_result.get("total_p50") is not None
+            else "skipped"
+        )
         print(
             f"[DONE {args.backbone} split={args.layer_split}] "
-            f"v38_val={v38_solved}/{len(val_rows)} | "
-            f"eval_296={greedy_296}/{flex_296} (core={core_g}/{core_f}, ext={ext_g}/{ext_f}) | "
-            f"m2_c1={m2_c1['strict_hidden_exact']}s/{m2_c1['raw_wasm_exact']}e/{m2_c1['compute_total']} | "
-            f"m2_c2={m2_c2['strict_hidden_exact']}s/{m2_c2['raw_wasm_exact']}e/{m2_c2['compute_total']} | "
-            f"p50={result['latency_ms_cuda']['total_p50']}ms train={train_s}s vram={peak_vram_gb}GB",
+            f"v38_val={v38_str} | eval_296={ev_str} | "
+            f"m2_c1={m2_c1_str} | m2_c2={m2_c2_str} | "
+            f"p50={p50_str} train={train_s}s vram={peak_vram_gb}GB",
             flush=True,
         )
         if token_u and args.hf_results_repo:
@@ -2393,7 +2766,7 @@ def main() -> None:
                 path_in_repo=args.hf_results_path,
                 repo_id=args.hf_results_repo,
                 repo_type="dataset",
-                commit_message=f"feat(ir160): {args.backbone} split={args.layer_split} v40 results ({greedy_296}/{flex_296} /296)",
+                commit_message=f"feat(ir160): {args.backbone} split={args.layer_split} v40 results ({ev_str})",
             )
             print(
                 f"  [results-upload] -> {args.hf_results_repo}/{args.hf_results_path}", flush=True
