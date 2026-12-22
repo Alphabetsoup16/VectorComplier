@@ -6,7 +6,7 @@
     "v44_sft_train_rows": 36929,
     "v44_sft_val_rows": 1882,
     "v44_sft_val_with_cases": 1206,
-    "v44_rl_pool_rows": 10647,
+    "v44_rl_pool_rows": 2844,
     "new_unique_rows": 10080
   },
   "gates": {
@@ -114,8 +114,9 @@
     },
     "gate_8_rl_pool_discrimination": {
       "pass": true,
-      "new_rl_rows": 9554,
-      "total_rl_rows": 10647,
+      "new_rl_rows": 2844,
+      "total_rl_rows": 2844,
+      "rl_sft_train_shared_norm_prompts": 0,
       "all_distinct_output_pct": 100.0,
       "new_distinct_output_pct": 100.0
     },
@@ -137,5 +138,5 @@
       "total_gates": 9
     }
   },
-  "elapsed_s": 3.63
+  "elapsed_s": 2.01
 }

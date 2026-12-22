@@ -441,15 +441,18 @@ def main() -> None:
         },
     }
 
-    # Gate 8: RL Pool discrimination (>= 99.5% ALL rl_pool rows have >= 2 distinct (scalar,mem) outputs)
+    # Gate 8: RL Pool discrimination & zero SFT-train memorization
+    all_tr_nps = {_norm_p(r["prompt"]) for r in tr_rows if r.get("prompt")}
+    rl_tr_prompt_ov = sum(1 for r in rl_rows if _norm_p(r["prompt"]) in all_tr_nps)
     rl_disc = sum(1 for r in rl_rows if _distinct_expect_count(r.get("cases") or []) >= 2)
     rl_disc_pct = round(100.0 * rl_disc / max(1, len(rl_rows)), 2)
     new_rl_disc = sum(1 for r in new_rl if _distinct_expect_count(r.get("cases") or []) >= 2)
     new_rl_disc_pct = round(100.0 * new_rl_disc / max(1, len(new_rl)), 2)
     gates["gate_8_rl_pool_discrimination"] = {
-        "pass": len(new_rl) >= 9000 and rl_disc_pct >= 100.0,
+        "pass": (len(rl_rows) >= 2500 and rl_disc_pct >= 100.0 and rl_tr_prompt_ov == 0),
         "new_rl_rows": len(new_rl),
         "total_rl_rows": len(rl_rows),
+        "rl_sft_train_shared_norm_prompts": rl_tr_prompt_ov,
         "all_distinct_output_pct": rl_disc_pct,
         "new_distinct_output_pct": new_rl_disc_pct,
     }

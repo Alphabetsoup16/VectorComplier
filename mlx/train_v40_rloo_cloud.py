@@ -2094,6 +2094,7 @@ def main() -> None:
     parser.add_argument("--flex-alpha", type=float, default=1.8)
     parser.add_argument("--temperature", type=float, default=0.65)
     parser.add_argument("--frontier-filter", action="store_true")
+    parser.add_argument("--exclude-sft-train", action="store_true")
     parser.add_argument("--seed", type=int, default=11)
     parser.add_argument("--flex-k", type=int, default=8)
     parser.add_argument("--dataset-dir", default="v40")
@@ -2271,6 +2272,17 @@ def main() -> None:
         pre_artrl_val[:100] + v_long[:long_take] + v_rest_new[:new_take] + v_rest_base[:base_take]
     )
 
+    sft_all_raw = [
+        r
+        for r in _load_jsonl_rows(
+            args.data_dir / args.dataset_dir / f"{args.dataset_dir}_sft_train.jsonl"
+        )
+        if any(2 <= int(x) < TYPED_VOCAB_SIZE for x in (r.get("ids") or []))
+    ]
+    sft_train_norm_prompts: set[str] = {
+        _norm_split_prompt(r["prompt"]) for r in sft_all_raw if r.get("prompt")
+    }
+
     # Load RL pools and HARD-EXCLUDE every validation prompt, family (incl. artrl_ prefixes),
     # high 5-gram overlap on legacy v17 pools, and constant-output / all-zero tasks
     p_v38_rl_raw = _load_jsonl_rows(
@@ -2286,16 +2298,20 @@ def main() -> None:
     excl_rl_family = 0
     excl_rl_5gram = 0
     excl_rl_const_out = 0
+    excl_rl_in_sft = 0
 
     def _filter_rl_rows(
         rows: list[dict[str, Any]], *, check_5gram: bool = False
     ) -> list[dict[str, Any]]:
-        nonlocal excl_rl_prompt, excl_rl_family, excl_rl_5gram, excl_rl_const_out
+        nonlocal excl_rl_prompt, excl_rl_family, excl_rl_5gram, excl_rl_const_out, excl_rl_in_sft
         kept: list[dict[str, Any]] = []
         for r in rows:
             np_ = _norm_split_prompt(r.get("prompt") or "")
             if not np_ or np_ in val_norm_prompts:
                 excl_rl_prompt += 1
+                continue
+            if args.exclude_sft_train and np_ in sft_train_norm_prompts:
+                excl_rl_in_sft += 1
                 continue
             fam = str(r.get("family") or "").strip()
             fam_base = re.sub(r"^artrl_(?:zero_fail|saturated)_", "", fam)
@@ -2352,13 +2368,6 @@ def main() -> None:
             if taken >= cap:
                 break
 
-    sft_all_raw = [
-        r
-        for r in _load_jsonl_rows(
-            args.data_dir / args.dataset_dir / f"{args.dataset_dir}_sft_train.jsonl"
-        )
-        if any(2 <= int(x) < TYPED_VOCAB_SIZE for x in (r.get("ids") or []))
-    ]
     excl_sft_prompt = 0
     sft_all: list[dict[str, Any]] = []
     for r in sft_all_raw:
@@ -2379,9 +2388,14 @@ def main() -> None:
     sft_prompt_ov = sum(
         1 for r in sft_retain if _norm_split_prompt(r["prompt"]) in val_norm_prompts
     )
+    rl_in_sft_ov = sum(
+        1 for r in rl_pool if _norm_split_prompt(r["prompt"]) in sft_train_norm_prompts
+    )
     assert rl_prompt_ov == 0, f"Split hygiene violation: {rl_prompt_ov} RL prompts in val"
     assert rl_fam_ov == 0, f"Split hygiene violation: {rl_fam_ov} RL families in val"
     assert sft_prompt_ov == 0, f"Split hygiene violation: {sft_prompt_ov} SFT retain prompts in val"
+    if args.exclude_sft_train:
+        assert rl_in_sft_ov == 0, f"Unseen-RL violation: {rl_in_sft_ov} RL prompts in sft_train"
 
     def _manifest_sha(rows: list[dict[str, Any]]) -> str:
         h = hashlib.sha256()
@@ -2402,9 +2416,11 @@ def main() -> None:
         "excluded_rl_family_overlap": excl_rl_family,
         "excluded_rl_5gram_overlap": excl_rl_5gram,
         "excluded_rl_const_output": excl_rl_const_out,
+        "excluded_rl_in_sft_train": excl_rl_in_sft,
         "excluded_sft_retain_prompt_overlap": excl_sft_prompt,
         "rl_pool_val_prompt_overlap": rl_prompt_ov,
         "rl_pool_val_family_overlap": rl_fam_ov,
+        "rl_pool_in_sft_train_overlap": rl_in_sft_ov,
         "sft_retain_val_prompt_overlap": sft_prompt_ov,
         "rl_pool_new_count": sum(
             1 for r in rl_pool if str(r.get("source") or "").startswith(("v42_", "v43_", "v44_"))
@@ -2415,8 +2431,8 @@ def main() -> None:
     }
     print(
         f"[split-hygiene] excluded rl_prompt={excl_rl_prompt} rl_family={excl_rl_family} "
-        f"rl_5gram={excl_rl_5gram} rl_const_out={excl_rl_const_out} "
-        f"sft_retain_prompt={excl_sft_prompt} | verified overlap=0/0/0 | "
+        f"rl_5gram={excl_rl_5gram} rl_const_out={excl_rl_const_out} rl_in_sft={excl_rl_in_sft} "
+        f"sft_retain_prompt={excl_sft_prompt} | verified overlap=0/0/0 in_sft_train={rl_in_sft_ov} | "
         f"max_prompt_len={MAX_PROMPT_LEN} | "
         f"rl_pool_sha={split_hygiene['rl_pool_manifest_sha256']} rl_val_sha={split_hygiene['rl_val_manifest_sha256']}",
         flush=True,
@@ -2809,7 +2825,7 @@ def main() -> None:
             if did_grad:
                 torch.nn.utils.clip_grad_norm_(head.parameters(), 1.0)
                 opt.step()
-            sched.step()
+                sched.step()
             opt.zero_grad(set_to_none=True)
 
             if step % 10 == 0:
