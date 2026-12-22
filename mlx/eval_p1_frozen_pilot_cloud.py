@@ -246,14 +246,27 @@ def _observe_upstream_public(
     return passed, tuple(obs)
 
 
-def _run_self_test() -> None:
+def _prepare_optional_manifold_bin(data_dir: Path, bin_subdir: str) -> Path | None:
+    sub = data_dir / bin_subdir
+    for name in ("manifold", "manifold-linux-x86_64"):
+        cand = sub / name
+        if cand.is_file():
+            dst = Path("/tmp/manifold")
+            if cand.resolve() != dst.resolve():
+                shutil.copy2(cand, dst)
+            dst.chmod(0o755)
+            return dst
+    return None
+
+
+def _run_self_test(binary: Path | None = None) -> None:
     suite_path = REPO_ROOT / "benchmarks" / "algo_bench_v1" / "suite.json"
     tasks, fam_to_split = _select_pilot_dev_tasks(suite_path)
     assert len(tasks) == 12
     assert all(fam_to_split[str(t["family"])] == "development" for t in tasks)
     specs = _build_p11_pilot_specs()
     assert len(specs) == 2
-    with ManifoldClient() as mc:
+    with ManifoldClient(binary=binary) as mc:
         for sp in specs:
             p0, obs = _observe_upstream_public(
                 mc, sp["trusted_upstream"], sp["stage0_public_cases"]
@@ -770,10 +783,10 @@ def main() -> int:
     args = parser.parse_args()
 
     if args.self_test:
-        _run_self_test()
+        _run_self_test(binary=_prepare_optional_manifold_bin(args.data_dir, args.native_bin_subdir))
         return 0
     if args.self_test_first:
-        _run_self_test()
+        _run_self_test(binary=_prepare_optional_manifold_bin(args.data_dir, args.native_bin_subdir))
     _run_gpu_pilot(args)
     return 0
 
