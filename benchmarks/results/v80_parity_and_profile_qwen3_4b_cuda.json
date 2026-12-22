@@ -1,0 +1,93 @@
+{
+  "schema_version": 1,
+  "milestone": "issue12_v80_parity_and_profile",
+  "device": "cuda",
+  "backbone": "Qwen/Qwen3-4B",
+  "config": {
+    "warmup": 5,
+    "steps": 15,
+    "seed": 11,
+    "hidden_size": 256,
+    "num_layers": 6,
+    "layer_split": 18,
+    "batch_size": 4,
+    "grad_accum": 4,
+    "logit_tol": 1e-06,
+    "grad_tol": 0.05,
+    "logp_tol": 1e-06
+  },
+  "parity_passed": false,
+  "failures": [
+    "sft max_grad_diff=0.12749576568603516 > 0.05"
+  ],
+  "self_tests": null,
+  "rloo_ref_adapter": {
+    "diffs": {
+      "keys_match": true,
+      "max_logit_diff": 0.0,
+      "max_kl_diff": 0.0,
+      "max_grad_diff": 0.0,
+      "max_param_diff": 0.0
+    },
+    "measured_timings": {
+      "cpu_swap_ms_p50": 189.1073,
+      "cpu_swap_ms_p95": 235.0946,
+      "device_ref_ms_p50": 26.0139,
+      "device_ref_ms_p95": 26.2363,
+      "speedup_x": 7.269
+    },
+    "memory": {
+      "adapter_resident_mb": 135.56,
+      "cpu_swap_peak_mb": 8755.87,
+      "device_ref_peak_mb": 8755.87
+    }
+  },
+  "sft_same_step_bucketing": {
+    "diffs": {
+      "max_grad_diff": 0.12749576568603516,
+      "max_param_diff": 0.00020000338554382324
+    },
+    "padding_audit": {
+      "rows": 32,
+      "steps": 2,
+      "shuffled": {
+        "positions": 7388,
+        "attention_cells": 1708804,
+        "padding_fraction": 0.43733,
+        "max_batch_positions": 972
+      },
+      "same_step": {
+        "positions": 4908,
+        "attention_cells": 957308,
+        "padding_fraction": 0.15302,
+        "max_batch_positions": 984
+      },
+      "windowed": {
+        "positions": 5004,
+        "attention_cells": 976964,
+        "padding_fraction": 0.16926,
+        "max_batch_positions": 992
+      }
+    },
+    "measured_timings": {
+      "timed_warmup": 5,
+      "timed_steps": 15,
+      "none_step_ms_p50": 306.9256,
+      "none_step_ms_p95": 307.8563,
+      "same_step_ms_p50": 314.5045,
+      "same_step_ms_p95": 319.5033,
+      "none_useful_toks_per_sec": 2925.8,
+      "same_step_useful_toks_per_sec": 2855.3,
+      "speedup_x": 0.976
+    }
+  },
+  "analytical_3_action_logp": {
+    "valid_actions": [
+      0,
+      2,
+      3
+    ],
+    "max_logp_diff": 2.3148847638765346e-07,
+    "max_kl_diff": 0.0
+  }
+}
