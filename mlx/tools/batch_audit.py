@@ -119,6 +119,43 @@ def build_same_step_token_mean_microbatches(
     return new_mbs, weights
 
 
+def build_windowed_microbatches(
+    lengths: list[tuple[int, int]],
+    order: list[int],
+    batch_size: int,
+    grad_accum: int,
+    rng: random.Random,
+    *,
+    window: int = 32,
+    think: int = 8,
+) -> tuple[list[list[int]], dict[int, float]]:
+    """Regroup examples across a multi-step window to minimize padding.
+
+    Splits ``order`` into windows of ``window * batch_size`` examples, groups each
+    window into length-matched microbatches, and assigns every active target token in
+    the window equal weight ``1.0 / mean_step_toks`` where ``mean_step_toks`` is the
+    window's total active target tokens divided by the number of optimizer steps in
+    the window (so the average optimizer-step weight sum is exactly ``1.0``).
+    """
+    if batch_size < 1 or grad_accum < 1 or window < 1 or think < 0:
+        raise ValueError("invalid batch_size, grad_accum, window, or think")
+    if not order:
+        return [], {}
+    win_size = window * batch_size
+    new_mbs: list[list[int]] = []
+    weights: dict[int, float] = {}
+    for block in _chunks(order, win_size):
+        grouped = _choose_block_grouping(lengths, block, batch_size, rng, think=think)
+        total_toks = sum(max(1, int(lengths[i][1])) for i in block)
+        n_steps = max(1, math.ceil(len(grouped) / grad_accum))
+        mean_step_toks = float(total_toks) / float(n_steps)
+        w = 1.0 / mean_step_toks
+        for i in block:
+            weights[i] = w
+        new_mbs.extend(grouped)
+    return new_mbs, weights
+
+
 def dump_length_pairs(
     h_list: list[Any],
     rows: list[dict[str, Any]],
