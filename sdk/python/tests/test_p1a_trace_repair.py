@@ -305,3 +305,28 @@ def test_eval_p1a_frozen_sample_k_accepts_numpy_logits(monkeypatch: pytest.Monke
     )
     assert len(cands) == 3
     assert all(c == {"tokens": ["return"]} for c in cands)
+
+    # Bit-exact early stop on public pass stops after candidate 0 and preserves selection.
+    calls: list[dict[str, object] | None] = []
+
+    def _stop_on_pass(mod: dict[str, object] | None) -> bool:
+        calls.append(mod)
+        return mod == {"tokens": ["return"]}
+
+    early = ep._sample_k_candidates_gpu(
+        _FakeHead(),
+        None,
+        0,
+        {},
+        _FakePool(),
+        vocab_names=("noop", "return", "i32_add"),
+        max_seq_len=4,
+        k=12,
+        seed=7,
+        stop_fn=_stop_on_pass,
+    )
+    assert len(early) == 1 and len(calls) == 1
+    full_scored = [(m, {"passed": 4, "all_passed": True}) for m in cands]
+    early_scored = [(m, {"passed": 4, "all_passed": True}) for m in early]
+    assert ep._select_best_public(early_scored[:8]) == ep._select_best_public(full_scored[:8])
+    assert ep._select_best_public(early_scored) == ep._select_best_public(full_scored)

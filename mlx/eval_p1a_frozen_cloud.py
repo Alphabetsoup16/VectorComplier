@@ -33,6 +33,7 @@ import shutil
 import sys
 import time
 from collections import defaultdict
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -172,6 +173,7 @@ def _sample_k_candidates_gpu(
     max_seq_len: int,
     k: int = 12,
     seed: int = 44,
+    stop_fn: Callable[[dict[str, Any] | None], bool] | None = None,
 ) -> list[dict[str, Any] | None]:
     """Decode K=12 candidates: 1 greedy + 4 top-2 prefix forks + 7 temp=0.55 samples."""
     import numpy as np
@@ -277,16 +279,25 @@ def _sample_k_candidates_gpu(
         return mod
 
     # 1 greedy
-    out_mods.append(_rollout([], None, 0.0, record_forks=True))
+    m0 = _rollout([], None, 0.0, record_forks=True)
+    out_mods.append(m0)
+    if stop_fn is not None and stop_fn(m0):
+        return out_mods
     # 4 lowest-margin prefix forks
     fork_points.sort(key=lambda item: item[0])
     n_forks = min(4, max(0, k - 1), len(fork_points))
     for fi in range(n_forks):
         _m, pref, alt = fork_points[fi]
-        out_mods.append(_rollout(pref, alt, 0.0 if fi < 2 else 0.25, record_forks=False))
+        mf = _rollout(pref, alt, 0.0 if fi < 2 else 0.25, record_forks=False)
+        out_mods.append(mf)
+        if stop_fn is not None and stop_fn(mf):
+            return out_mods
     # Remaining temp=0.55 samples
     while len(out_mods) < k:
-        out_mods.append(_rollout([], None, 0.55, record_forks=False))
+        ms = _rollout([], None, 0.55, record_forks=False)
+        out_mods.append(ms)
+        if stop_fn is not None and stop_fn(ms):
+            return out_mods
     return out_mods[:k]
 
 
@@ -408,7 +419,18 @@ def _run_gpu_eval(args: argparse.Namespace) -> dict[str, Any]:
             hid_cases = list(task.get("hidden_cases") or [])
             assert pub_cases and hid_cases, f"Task {tid} missing disjoint public/hidden cases"
 
-            cands = _sample_k_candidates_gpu(
+            scored_12: list[tuple[dict[str, Any] | None, dict[str, Any]]] = []
+
+            def _record_and_check(
+                mod: dict[str, Any] | None,
+                _pub: list[dict[str, Any]] = pub_cases,
+                _sc: list[tuple[dict[str, Any] | None, dict[str, Any]]] = scored_12,
+            ) -> bool:
+                ev = _eval_pub(mod, _pub)
+                _sc.append((mod, ev))
+                return bool(ev["all_passed"])
+
+            _sample_k_candidates_gpu(
                 head,
                 h_list[idx].unsqueeze(0),
                 sft_mod._row_sig_id(task),
@@ -418,8 +440,8 @@ def _run_gpu_eval(args: argparse.Namespace) -> dict[str, Any]:
                 max_seq_len=sft_mod.MAX_SEQ_LEN,
                 k=12,
                 seed=44 + idx * 17,
+                stop_fn=_record_and_check,
             )
-            scored_12 = [(m, _eval_pub(m, pub_cases)) for m in cands]
 
             # Public-only selection for all 6 arms (hidden_cases strictly NOT touched yet!).
             m_g, ev_g = scored_12[0]
