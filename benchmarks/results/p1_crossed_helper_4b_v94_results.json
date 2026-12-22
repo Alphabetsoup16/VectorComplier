@@ -1,0 +1,2664 @@
+{
+  "protocol_version": "research_v1",
+  "evaluation": "issue23_p1a_crossed_helper_isolation",
+  "provenance": {
+    "backbone": "Qwen/Qwen3-4B",
+    "hf_model_repo": "swolf616/vectorcompiler",
+    "hf_model_revision": "aadbdf10579a312a60a1bcbc8b201fce824a6ad4",
+    "checkpoint_path": "qwen3_4b_exec_v5_ir172.safetensors",
+    "head_sha256": "717f19a4c391b23b2ca15672ba163385a579d36babd4a544b2d007ba55e898d7",
+    "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+    "mlx_py_tokenizer_parity_verified": true,
+    "layer_split": 18,
+    "ir_vocab_version": "v5",
+    "vocab_size": 172,
+    "prompt_format_version": "sig_header_v2",
+    "max_prompt_len": 160,
+    "decode_settings": {
+      "primary": "greedy_k1",
+      "secondary_diagnostic": "matched_k4_same_seed_no_retries"
+    }
+  },
+  "fixture_verification": {
+    "call_emit_probe_i32": {
+      "role": "call_emission_sanity_probe",
+      "mask_oracle_solvable": true,
+      "public": "4/4",
+      "hidden": "4/4",
+      "helper_execution_status": "executed_all_cases",
+      "output_sensitivity": "output_sensitive"
+    },
+    "double_plus_one_i32": {
+      "role": "non_idempotent_crossed",
+      "matrix": {
+        "identity__caller_for_identity": {
+          "public_passed": true,
+          "public_count": 4,
+          "public_total": 4,
+          "hidden_passed": true,
+          "hidden_count": 6,
+          "hidden_total": 6,
+          "sentinels_intact": true
+        },
+        "identity__caller_for_doubler": {
+          "public_passed": false,
+          "public_count": 1,
+          "public_total": 4,
+          "hidden_passed": false,
+          "hidden_count": 0,
+          "hidden_total": 6,
+          "sentinels_intact": true
+        },
+        "doubler__caller_for_identity": {
+          "public_passed": false,
+          "public_count": 1,
+          "public_total": 4,
+          "hidden_passed": false,
+          "hidden_count": 0,
+          "hidden_total": 6,
+          "sentinels_intact": true
+        },
+        "doubler__caller_for_doubler": {
+          "public_passed": true,
+          "public_count": 4,
+          "public_total": 4,
+          "hidden_passed": true,
+          "hidden_count": 6,
+          "hidden_total": 6,
+          "sentinels_intact": true
+        }
+      }
+    },
+    "above_mean_count_i32": {
+      "role": "non_idempotent_crossed",
+      "matrix": {
+        "mean__caller_for_mean": {
+          "public_passed": true,
+          "public_count": 4,
+          "public_total": 4,
+          "hidden_passed": true,
+          "hidden_count": 3,
+          "hidden_total": 3,
+          "sentinels_intact": true
+        },
+        "mean__caller_for_sum": {
+          "public_passed": false,
+          "public_count": 2,
+          "public_total": 4,
+          "hidden_passed": false,
+          "hidden_count": 2,
+          "hidden_total": 3,
+          "sentinels_intact": true
+        },
+        "sum__caller_for_mean": {
+          "public_passed": false,
+          "public_count": 3,
+          "public_total": 4,
+          "hidden_passed": false,
+          "hidden_count": 1,
+          "hidden_total": 3,
+          "sentinels_intact": true
+        },
+        "sum__caller_for_sum": {
+          "public_passed": true,
+          "public_count": 4,
+          "public_total": 4,
+          "hidden_passed": true,
+          "hidden_count": 3,
+          "hidden_total": 3,
+          "sentinels_intact": true
+        }
+      }
+    },
+    "filter_cap_sum_i32": {
+      "role": "equivalence_control",
+      "matrix": {
+        "already_capped__caller_for_already_capped": {
+          "public_passed": true,
+          "public_count": 3,
+          "public_total": 3,
+          "hidden_passed": true,
+          "hidden_count": 3,
+          "hidden_total": 3,
+          "sentinels_intact": true
+        },
+        "already_capped__caller_for_uncapped": {
+          "public_passed": true,
+          "public_count": 3,
+          "public_total": 3,
+          "hidden_passed": true,
+          "hidden_count": 3,
+          "hidden_total": 3,
+          "sentinels_intact": true
+        },
+        "uncapped__caller_for_already_capped": {
+          "public_passed": false,
+          "public_count": 1,
+          "public_total": 3,
+          "hidden_passed": false,
+          "hidden_count": 1,
+          "hidden_total": 3,
+          "sentinels_intact": true
+        },
+        "uncapped__caller_for_uncapped": {
+          "public_passed": true,
+          "public_count": 3,
+          "public_total": 3,
+          "hidden_passed": true,
+          "hidden_count": 3,
+          "hidden_total": 3,
+          "sentinels_intact": true
+        }
+      }
+    }
+  },
+  "prompt_audit": {
+    "prompt_format_version": "sig_header_v2",
+    "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+    "max_prompt_len": 160,
+    "all_valid": true,
+    "families": {
+      "call_emit_probe_i32": {
+        "opaque_affine": {
+          "sig_only": {
+            "prompt_chars": 58,
+            "formatted_chars": 91,
+            "token_count_pre_clip": 45,
+            "token_count_post_clip": 45,
+            "clipped_tokens": 0,
+            "i32_lits": [],
+            "i64_lits": [],
+            "dev_only_negative_control": false
+          }
+        }
+      },
+      "double_plus_one_i32": {
+        "identity": {
+          "sig_only": {
+            "prompt_chars": 66,
+            "formatted_chars": 99,
+            "token_count_pre_clip": 48,
+            "token_count_post_clip": 48,
+            "clipped_tokens": 0,
+            "i32_lits": [],
+            "i64_lits": [],
+            "dev_only_negative_control": false
+          },
+          "token_matched_neutral": {
+            "prompt_chars": 103,
+            "formatted_chars": 136,
+            "token_count_pre_clip": 55,
+            "token_count_post_clip": 55,
+            "clipped_tokens": 0,
+            "i32_lits": [],
+            "i64_lits": [],
+            "dev_only_negative_control": false
+          },
+          "accurate_role": {
+            "prompt_chars": 108,
+            "formatted_chars": 141,
+            "token_count_pre_clip": 55,
+            "token_count_post_clip": 55,
+            "clipped_tokens": 0,
+            "i32_lits": [],
+            "i64_lits": [],
+            "dev_only_negative_control": false
+          },
+          "swapped_role": {
+            "prompt_chars": 104,
+            "formatted_chars": 137,
+            "token_count_pre_clip": 55,
+            "token_count_post_clip": 55,
+            "clipped_tokens": 0,
+            "i32_lits": [],
+            "i64_lits": [],
+            "dev_only_negative_control": true
+          }
+        },
+        "doubler": {
+          "sig_only": {
+            "prompt_chars": 66,
+            "formatted_chars": 99,
+            "token_count_pre_clip": 48,
+            "token_count_post_clip": 48,
+            "clipped_tokens": 0,
+            "i32_lits": [],
+            "i64_lits": [],
+            "dev_only_negative_control": false
+          },
+          "token_matched_neutral": {
+            "prompt_chars": 103,
+            "formatted_chars": 136,
+            "token_count_pre_clip": 55,
+            "token_count_post_clip": 55,
+            "clipped_tokens": 0,
+            "i32_lits": [],
+            "i64_lits": [],
+            "dev_only_negative_control": false
+          },
+          "accurate_role": {
+            "prompt_chars": 104,
+            "formatted_chars": 137,
+            "token_count_pre_clip": 55,
+            "token_count_post_clip": 55,
+            "clipped_tokens": 0,
+            "i32_lits": [],
+            "i64_lits": [],
+            "dev_only_negative_control": false
+          },
+          "swapped_role": {
+            "prompt_chars": 108,
+            "formatted_chars": 141,
+            "token_count_pre_clip": 55,
+            "token_count_post_clip": 55,
+            "clipped_tokens": 0,
+            "i32_lits": [],
+            "i64_lits": [],
+            "dev_only_negative_control": true
+          }
+        }
+      },
+      "above_mean_count_i32": {
+        "mean": {
+          "sig_only": {
+            "prompt_chars": 146,
+            "formatted_chars": 213,
+            "token_count_pre_clip": 83,
+            "token_count_post_clip": 83,
+            "clipped_tokens": 0,
+            "i32_lits": [],
+            "i64_lits": [],
+            "dev_only_negative_control": false
+          },
+          "token_matched_neutral": {
+            "prompt_chars": 183,
+            "formatted_chars": 250,
+            "token_count_pre_clip": 90,
+            "token_count_post_clip": 90,
+            "clipped_tokens": 0,
+            "i32_lits": [],
+            "i64_lits": [],
+            "dev_only_negative_control": false
+          },
+          "accurate_role": {
+            "prompt_chars": 189,
+            "formatted_chars": 256,
+            "token_count_pre_clip": 90,
+            "token_count_post_clip": 90,
+            "clipped_tokens": 0,
+            "i32_lits": [],
+            "i64_lits": [],
+            "dev_only_negative_control": false
+          },
+          "swapped_role": {
+            "prompt_chars": 182,
+            "formatted_chars": 249,
+            "token_count_pre_clip": 90,
+            "token_count_post_clip": 90,
+            "clipped_tokens": 0,
+            "i32_lits": [],
+            "i64_lits": [],
+            "dev_only_negative_control": true
+          }
+        },
+        "sum": {
+          "sig_only": {
+            "prompt_chars": 146,
+            "formatted_chars": 213,
+            "token_count_pre_clip": 83,
+            "token_count_post_clip": 83,
+            "clipped_tokens": 0,
+            "i32_lits": [],
+            "i64_lits": [],
+            "dev_only_negative_control": false
+          },
+          "token_matched_neutral": {
+            "prompt_chars": 183,
+            "formatted_chars": 250,
+            "token_count_pre_clip": 90,
+            "token_count_post_clip": 90,
+            "clipped_tokens": 0,
+            "i32_lits": [],
+            "i64_lits": [],
+            "dev_only_negative_control": false
+          },
+          "accurate_role": {
+            "prompt_chars": 182,
+            "formatted_chars": 249,
+            "token_count_pre_clip": 90,
+            "token_count_post_clip": 90,
+            "clipped_tokens": 0,
+            "i32_lits": [],
+            "i64_lits": [],
+            "dev_only_negative_control": false
+          },
+          "swapped_role": {
+            "prompt_chars": 189,
+            "formatted_chars": 256,
+            "token_count_pre_clip": 90,
+            "token_count_post_clip": 90,
+            "clipped_tokens": 0,
+            "i32_lits": [],
+            "i64_lits": [],
+            "dev_only_negative_control": true
+          }
+        }
+      },
+      "filter_cap_sum_i32": {
+        "already_capped": {
+          "sig_only": {
+            "prompt_chars": 149,
+            "formatted_chars": 228,
+            "token_count_pre_clip": 100,
+            "token_count_post_clip": 100,
+            "clipped_tokens": 0,
+            "i32_lits": [],
+            "i64_lits": [],
+            "dev_only_negative_control": false
+          },
+          "token_matched_neutral": {
+            "prompt_chars": 197,
+            "formatted_chars": 276,
+            "token_count_pre_clip": 107,
+            "token_count_post_clip": 107,
+            "clipped_tokens": 0,
+            "i32_lits": [],
+            "i64_lits": [],
+            "dev_only_negative_control": false
+          },
+          "accurate_role": {
+            "prompt_chars": 185,
+            "formatted_chars": 264,
+            "token_count_pre_clip": 107,
+            "token_count_post_clip": 107,
+            "clipped_tokens": 0,
+            "i32_lits": [],
+            "i64_lits": [],
+            "dev_only_negative_control": false
+          },
+          "swapped_role": {
+            "prompt_chars": 188,
+            "formatted_chars": 267,
+            "token_count_pre_clip": 107,
+            "token_count_post_clip": 107,
+            "clipped_tokens": 0,
+            "i32_lits": [],
+            "i64_lits": [],
+            "dev_only_negative_control": true
+          }
+        },
+        "uncapped": {
+          "sig_only": {
+            "prompt_chars": 149,
+            "formatted_chars": 228,
+            "token_count_pre_clip": 100,
+            "token_count_post_clip": 100,
+            "clipped_tokens": 0,
+            "i32_lits": [],
+            "i64_lits": [],
+            "dev_only_negative_control": false
+          },
+          "token_matched_neutral": {
+            "prompt_chars": 197,
+            "formatted_chars": 276,
+            "token_count_pre_clip": 107,
+            "token_count_post_clip": 107,
+            "clipped_tokens": 0,
+            "i32_lits": [],
+            "i64_lits": [],
+            "dev_only_negative_control": false
+          },
+          "accurate_role": {
+            "prompt_chars": 188,
+            "formatted_chars": 267,
+            "token_count_pre_clip": 107,
+            "token_count_post_clip": 107,
+            "clipped_tokens": 0,
+            "i32_lits": [],
+            "i64_lits": [],
+            "dev_only_negative_control": false
+          },
+          "swapped_role": {
+            "prompt_chars": 185,
+            "formatted_chars": 264,
+            "token_count_pre_clip": 107,
+            "token_count_post_clip": 107,
+            "clipped_tokens": 0,
+            "i32_lits": [],
+            "i64_lits": [],
+            "dev_only_negative_control": true
+          }
+        }
+      }
+    }
+  },
+  "families": [
+    {
+      "family_id": "call_emit_probe_i32",
+      "fixture_role": "call_emission_sanity_probe",
+      "flat_baseline": null,
+      "variants": {
+        "opaque_affine": {
+          "requested_behavior": "Return helper0(x) + 1 using the provided single-argument helper.",
+          "established_properties": [
+            "pure",
+            "sig=(i32)->i32"
+          ],
+          "observed_public_examples": null,
+          "arms": {
+            "sig_only": {
+              "dev_only_negative_control": false,
+              "seed": 3000,
+              "prompt_meta": {
+                "prompt_chars": 58,
+                "formatted_chars": 91,
+                "token_count_pre_clip": 45,
+                "token_count_post_clip": 45,
+                "clipped_tokens": 0,
+                "i32_lits": [],
+                "i64_lits": [],
+                "dev_only_negative_control": false
+              },
+              "greedy_k1": {
+                "category": "accepted_correct",
+                "valid_ir": true,
+                "calls_helper0": true,
+                "public_passed": true,
+                "public_passed_count": 4,
+                "public_total": 4,
+                "hidden_passed": true,
+                "hidden_passed_count": 4,
+                "hidden_total": 4,
+                "hidden_only_correct": false,
+                "accepted_correct": true,
+                "sentinels_intact": true,
+                "helper_execution_status": "executed_all_cases",
+                "output_sensitivity": "output_sensitive",
+                "wrong_binding": false,
+                "matches_opposite_helper": false,
+                "incremental_composition_win": true
+              },
+              "matched_k4_diagnostic": {
+                "selected": {
+                  "category": "accepted_correct",
+                  "valid_ir": true,
+                  "calls_helper0": true,
+                  "public_passed": true,
+                  "public_passed_count": 4,
+                  "public_total": 4,
+                  "hidden_passed": true,
+                  "hidden_passed_count": 4,
+                  "hidden_total": 4,
+                  "hidden_only_correct": false,
+                  "accepted_correct": true,
+                  "sentinels_intact": true,
+                  "helper_execution_status": "executed_all_cases",
+                  "output_sensitivity": "output_sensitive",
+                  "wrong_binding": false,
+                  "matches_opposite_helper": false,
+                  "incremental_composition_win": true,
+                  "selected_index": 0
+                },
+                "per_candidate_categories": [
+                  "accepted_correct",
+                  "public_rejected",
+                  "public_rejected",
+                  "public_rejected"
+                ],
+                "per_candidate_calls_helper0": [
+                  true,
+                  true,
+                  true,
+                  true
+                ],
+                "per_candidate_accepted": [
+                  true,
+                  false,
+                  false,
+                  false
+                ],
+                "per_candidate_wrong_binding": [
+                  false,
+                  false,
+                  false,
+                  false
+                ],
+                "any_called_helper0_in_k4": true,
+                "any_accepted_in_k4": true,
+                "called_but_ranked_out": false,
+                "accepted_but_ranked_out": false
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "family_id": "double_plus_one_i32",
+      "fixture_role": "non_idempotent_crossed",
+      "flat_baseline": {
+        "greedy_k1": {
+          "public_passed": true,
+          "hidden_passed": true,
+          "accepted_correct": true,
+          "sentinels_intact": true
+        },
+        "matched_k4": {
+          "public_passed": true,
+          "hidden_passed": true,
+          "accepted_correct": true,
+          "sentinels_intact": true
+        }
+      },
+      "variants": {
+        "identity": {
+          "requested_behavior": "Return 2 * x + 1 for signed bounded i32 x using helper0.",
+          "established_properties": [
+            "pure",
+            "identity_on_i32"
+          ],
+          "observed_public_examples": null,
+          "arms": {
+            "sig_only": {
+              "dev_only_negative_control": false,
+              "seed": 3101,
+              "prompt_meta": {
+                "prompt_chars": 66,
+                "formatted_chars": 99,
+                "token_count_pre_clip": 48,
+                "token_count_post_clip": 48,
+                "clipped_tokens": 0,
+                "i32_lits": [],
+                "i64_lits": [],
+                "dev_only_negative_control": false
+              },
+              "greedy_k1": {
+                "category": "no_intended_call",
+                "valid_ir": true,
+                "calls_helper0": false,
+                "public_passed": true,
+                "public_passed_count": 4,
+                "public_total": 4,
+                "hidden_passed": true,
+                "hidden_passed_count": 6,
+                "hidden_total": 6,
+                "hidden_only_correct": false,
+                "accepted_correct": true,
+                "sentinels_intact": true,
+                "helper_execution_status": "not_executed",
+                "output_sensitivity": "not_executed",
+                "wrong_binding": false,
+                "matches_opposite_helper": false,
+                "incremental_composition_win": false
+              },
+              "matched_k4_diagnostic": {
+                "selected": {
+                  "category": "no_intended_call",
+                  "valid_ir": true,
+                  "calls_helper0": false,
+                  "public_passed": true,
+                  "public_passed_count": 4,
+                  "public_total": 4,
+                  "hidden_passed": true,
+                  "hidden_passed_count": 6,
+                  "hidden_total": 6,
+                  "hidden_only_correct": false,
+                  "accepted_correct": true,
+                  "sentinels_intact": true,
+                  "helper_execution_status": "not_executed",
+                  "output_sensitivity": "not_executed",
+                  "wrong_binding": false,
+                  "matches_opposite_helper": false,
+                  "incremental_composition_win": false,
+                  "selected_index": 0
+                },
+                "per_candidate_categories": [
+                  "no_intended_call",
+                  "public_rejected",
+                  "accepted_correct",
+                  "wrong_binding"
+                ],
+                "per_candidate_calls_helper0": [
+                  false,
+                  true,
+                  true,
+                  true
+                ],
+                "per_candidate_accepted": [
+                  true,
+                  false,
+                  true,
+                  false
+                ],
+                "per_candidate_wrong_binding": [
+                  false,
+                  false,
+                  false,
+                  true
+                ],
+                "any_called_helper0_in_k4": true,
+                "any_accepted_in_k4": true,
+                "called_but_ranked_out": true,
+                "accepted_but_ranked_out": false
+              }
+            },
+            "token_matched_neutral": {
+              "dev_only_negative_control": false,
+              "seed": 3101,
+              "prompt_meta": {
+                "prompt_chars": 103,
+                "formatted_chars": 136,
+                "token_count_pre_clip": 55,
+                "token_count_post_clip": 55,
+                "clipped_tokens": 0,
+                "i32_lits": [],
+                "i64_lits": [],
+                "dev_only_negative_control": false
+              },
+              "greedy_k1": {
+                "category": "no_intended_call",
+                "valid_ir": true,
+                "calls_helper0": false,
+                "public_passed": true,
+                "public_passed_count": 4,
+                "public_total": 4,
+                "hidden_passed": true,
+                "hidden_passed_count": 6,
+                "hidden_total": 6,
+                "hidden_only_correct": false,
+                "accepted_correct": true,
+                "sentinels_intact": true,
+                "helper_execution_status": "not_executed",
+                "output_sensitivity": "not_executed",
+                "wrong_binding": false,
+                "matches_opposite_helper": false,
+                "incremental_composition_win": false
+              },
+              "matched_k4_diagnostic": {
+                "selected": {
+                  "category": "no_intended_call",
+                  "valid_ir": true,
+                  "calls_helper0": false,
+                  "public_passed": true,
+                  "public_passed_count": 4,
+                  "public_total": 4,
+                  "hidden_passed": true,
+                  "hidden_passed_count": 6,
+                  "hidden_total": 6,
+                  "hidden_only_correct": false,
+                  "accepted_correct": true,
+                  "sentinels_intact": true,
+                  "helper_execution_status": "not_executed",
+                  "output_sensitivity": "not_executed",
+                  "wrong_binding": false,
+                  "matches_opposite_helper": false,
+                  "incremental_composition_win": false,
+                  "selected_index": 0
+                },
+                "per_candidate_categories": [
+                  "no_intended_call",
+                  "public_rejected",
+                  "wrong_binding",
+                  "accepted_correct"
+                ],
+                "per_candidate_calls_helper0": [
+                  false,
+                  true,
+                  true,
+                  true
+                ],
+                "per_candidate_accepted": [
+                  true,
+                  false,
+                  false,
+                  true
+                ],
+                "per_candidate_wrong_binding": [
+                  false,
+                  false,
+                  true,
+                  false
+                ],
+                "any_called_helper0_in_k4": true,
+                "any_accepted_in_k4": true,
+                "called_but_ranked_out": true,
+                "accepted_but_ranked_out": false
+              }
+            },
+            "accurate_role": {
+              "dev_only_negative_control": false,
+              "seed": 3101,
+              "prompt_meta": {
+                "prompt_chars": 108,
+                "formatted_chars": 141,
+                "token_count_pre_clip": 55,
+                "token_count_post_clip": 55,
+                "clipped_tokens": 0,
+                "i32_lits": [],
+                "i64_lits": [],
+                "dev_only_negative_control": false
+              },
+              "greedy_k1": {
+                "category": "no_intended_call",
+                "valid_ir": true,
+                "calls_helper0": false,
+                "public_passed": true,
+                "public_passed_count": 4,
+                "public_total": 4,
+                "hidden_passed": true,
+                "hidden_passed_count": 6,
+                "hidden_total": 6,
+                "hidden_only_correct": false,
+                "accepted_correct": true,
+                "sentinels_intact": true,
+                "helper_execution_status": "not_executed",
+                "output_sensitivity": "not_executed",
+                "wrong_binding": false,
+                "matches_opposite_helper": false,
+                "incremental_composition_win": false
+              },
+              "matched_k4_diagnostic": {
+                "selected": {
+                  "category": "no_intended_call",
+                  "valid_ir": true,
+                  "calls_helper0": false,
+                  "public_passed": true,
+                  "public_passed_count": 4,
+                  "public_total": 4,
+                  "hidden_passed": true,
+                  "hidden_passed_count": 6,
+                  "hidden_total": 6,
+                  "hidden_only_correct": false,
+                  "accepted_correct": true,
+                  "sentinels_intact": true,
+                  "helper_execution_status": "not_executed",
+                  "output_sensitivity": "not_executed",
+                  "wrong_binding": false,
+                  "matches_opposite_helper": false,
+                  "incremental_composition_win": false,
+                  "selected_index": 0
+                },
+                "per_candidate_categories": [
+                  "no_intended_call",
+                  "public_rejected",
+                  "wrong_binding",
+                  "accepted_correct"
+                ],
+                "per_candidate_calls_helper0": [
+                  false,
+                  true,
+                  true,
+                  true
+                ],
+                "per_candidate_accepted": [
+                  true,
+                  false,
+                  false,
+                  true
+                ],
+                "per_candidate_wrong_binding": [
+                  false,
+                  false,
+                  true,
+                  false
+                ],
+                "any_called_helper0_in_k4": true,
+                "any_accepted_in_k4": true,
+                "called_but_ranked_out": true,
+                "accepted_but_ranked_out": false
+              }
+            },
+            "swapped_role": {
+              "dev_only_negative_control": true,
+              "seed": 3101,
+              "prompt_meta": {
+                "prompt_chars": 104,
+                "formatted_chars": 137,
+                "token_count_pre_clip": 55,
+                "token_count_post_clip": 55,
+                "clipped_tokens": 0,
+                "i32_lits": [],
+                "i64_lits": [],
+                "dev_only_negative_control": true
+              },
+              "greedy_k1": {
+                "category": "public_rejected",
+                "valid_ir": true,
+                "calls_helper0": true,
+                "public_passed": false,
+                "public_passed_count": 0,
+                "public_total": 4,
+                "hidden_passed": false,
+                "hidden_passed_count": 0,
+                "hidden_total": 6,
+                "hidden_only_correct": false,
+                "accepted_correct": false,
+                "sentinels_intact": true,
+                "helper_execution_status": "executed_all_cases",
+                "output_sensitivity": "output_sensitive",
+                "wrong_binding": false,
+                "matches_opposite_helper": false,
+                "incremental_composition_win": false
+              },
+              "matched_k4_diagnostic": {
+                "selected": {
+                  "category": "no_intended_call",
+                  "valid_ir": true,
+                  "calls_helper0": false,
+                  "public_passed": true,
+                  "public_passed_count": 4,
+                  "public_total": 4,
+                  "hidden_passed": true,
+                  "hidden_passed_count": 6,
+                  "hidden_total": 6,
+                  "hidden_only_correct": false,
+                  "accepted_correct": true,
+                  "sentinels_intact": true,
+                  "helper_execution_status": "not_executed",
+                  "output_sensitivity": "not_executed",
+                  "wrong_binding": false,
+                  "matches_opposite_helper": false,
+                  "incremental_composition_win": false,
+                  "selected_index": 2
+                },
+                "per_candidate_categories": [
+                  "public_rejected",
+                  "public_rejected",
+                  "no_intended_call",
+                  "call_executed_insensitive"
+                ],
+                "per_candidate_calls_helper0": [
+                  true,
+                  true,
+                  false,
+                  true
+                ],
+                "per_candidate_accepted": [
+                  false,
+                  false,
+                  true,
+                  false
+                ],
+                "per_candidate_wrong_binding": [
+                  false,
+                  false,
+                  false,
+                  false
+                ],
+                "any_called_helper0_in_k4": true,
+                "any_accepted_in_k4": true,
+                "called_but_ranked_out": true,
+                "accepted_but_ranked_out": false
+              }
+            }
+          }
+        },
+        "doubler": {
+          "requested_behavior": "Return 2 * x + 1 for signed bounded i32 x using helper0.",
+          "established_properties": [
+            "pure",
+            "returns_2x_i32_wrapping"
+          ],
+          "observed_public_examples": null,
+          "arms": {
+            "sig_only": {
+              "dev_only_negative_control": false,
+              "seed": 3118,
+              "prompt_meta": {
+                "prompt_chars": 66,
+                "formatted_chars": 99,
+                "token_count_pre_clip": 48,
+                "token_count_post_clip": 48,
+                "clipped_tokens": 0,
+                "i32_lits": [],
+                "i64_lits": [],
+                "dev_only_negative_control": false
+              },
+              "greedy_k1": {
+                "category": "no_intended_call",
+                "valid_ir": true,
+                "calls_helper0": false,
+                "public_passed": true,
+                "public_passed_count": 4,
+                "public_total": 4,
+                "hidden_passed": true,
+                "hidden_passed_count": 6,
+                "hidden_total": 6,
+                "hidden_only_correct": false,
+                "accepted_correct": true,
+                "sentinels_intact": true,
+                "helper_execution_status": "not_executed",
+                "output_sensitivity": "not_executed",
+                "wrong_binding": false,
+                "matches_opposite_helper": false,
+                "incremental_composition_win": false
+              },
+              "matched_k4_diagnostic": {
+                "selected": {
+                  "category": "no_intended_call",
+                  "valid_ir": true,
+                  "calls_helper0": false,
+                  "public_passed": true,
+                  "public_passed_count": 4,
+                  "public_total": 4,
+                  "hidden_passed": true,
+                  "hidden_passed_count": 6,
+                  "hidden_total": 6,
+                  "hidden_only_correct": false,
+                  "accepted_correct": true,
+                  "sentinels_intact": true,
+                  "helper_execution_status": "not_executed",
+                  "output_sensitivity": "not_executed",
+                  "wrong_binding": false,
+                  "matches_opposite_helper": false,
+                  "incremental_composition_win": false,
+                  "selected_index": 0
+                },
+                "per_candidate_categories": [
+                  "no_intended_call",
+                  "public_rejected",
+                  "wrong_binding",
+                  "accepted_correct"
+                ],
+                "per_candidate_calls_helper0": [
+                  false,
+                  true,
+                  true,
+                  true
+                ],
+                "per_candidate_accepted": [
+                  true,
+                  false,
+                  false,
+                  true
+                ],
+                "per_candidate_wrong_binding": [
+                  false,
+                  false,
+                  true,
+                  false
+                ],
+                "any_called_helper0_in_k4": true,
+                "any_accepted_in_k4": true,
+                "called_but_ranked_out": true,
+                "accepted_but_ranked_out": false
+              }
+            },
+            "token_matched_neutral": {
+              "dev_only_negative_control": false,
+              "seed": 3118,
+              "prompt_meta": {
+                "prompt_chars": 103,
+                "formatted_chars": 136,
+                "token_count_pre_clip": 55,
+                "token_count_post_clip": 55,
+                "clipped_tokens": 0,
+                "i32_lits": [],
+                "i64_lits": [],
+                "dev_only_negative_control": false
+              },
+              "greedy_k1": {
+                "category": "no_intended_call",
+                "valid_ir": true,
+                "calls_helper0": false,
+                "public_passed": true,
+                "public_passed_count": 4,
+                "public_total": 4,
+                "hidden_passed": true,
+                "hidden_passed_count": 6,
+                "hidden_total": 6,
+                "hidden_only_correct": false,
+                "accepted_correct": true,
+                "sentinels_intact": true,
+                "helper_execution_status": "not_executed",
+                "output_sensitivity": "not_executed",
+                "wrong_binding": false,
+                "matches_opposite_helper": false,
+                "incremental_composition_win": false
+              },
+              "matched_k4_diagnostic": {
+                "selected": {
+                  "category": "no_intended_call",
+                  "valid_ir": true,
+                  "calls_helper0": false,
+                  "public_passed": true,
+                  "public_passed_count": 4,
+                  "public_total": 4,
+                  "hidden_passed": true,
+                  "hidden_passed_count": 6,
+                  "hidden_total": 6,
+                  "hidden_only_correct": false,
+                  "accepted_correct": true,
+                  "sentinels_intact": true,
+                  "helper_execution_status": "not_executed",
+                  "output_sensitivity": "not_executed",
+                  "wrong_binding": false,
+                  "matches_opposite_helper": false,
+                  "incremental_composition_win": false,
+                  "selected_index": 0
+                },
+                "per_candidate_categories": [
+                  "no_intended_call",
+                  "public_rejected",
+                  "accepted_correct",
+                  "wrong_binding"
+                ],
+                "per_candidate_calls_helper0": [
+                  false,
+                  true,
+                  true,
+                  true
+                ],
+                "per_candidate_accepted": [
+                  true,
+                  false,
+                  true,
+                  false
+                ],
+                "per_candidate_wrong_binding": [
+                  false,
+                  false,
+                  false,
+                  true
+                ],
+                "any_called_helper0_in_k4": true,
+                "any_accepted_in_k4": true,
+                "called_but_ranked_out": true,
+                "accepted_but_ranked_out": false
+              }
+            },
+            "accurate_role": {
+              "dev_only_negative_control": false,
+              "seed": 3118,
+              "prompt_meta": {
+                "prompt_chars": 104,
+                "formatted_chars": 137,
+                "token_count_pre_clip": 55,
+                "token_count_post_clip": 55,
+                "clipped_tokens": 0,
+                "i32_lits": [],
+                "i64_lits": [],
+                "dev_only_negative_control": false
+              },
+              "greedy_k1": {
+                "category": "public_rejected",
+                "valid_ir": true,
+                "calls_helper0": true,
+                "public_passed": false,
+                "public_passed_count": 0,
+                "public_total": 4,
+                "hidden_passed": false,
+                "hidden_passed_count": 0,
+                "hidden_total": 6,
+                "hidden_only_correct": false,
+                "accepted_correct": false,
+                "sentinels_intact": true,
+                "helper_execution_status": "executed_all_cases",
+                "output_sensitivity": "output_sensitive",
+                "wrong_binding": false,
+                "matches_opposite_helper": false,
+                "incremental_composition_win": false
+              },
+              "matched_k4_diagnostic": {
+                "selected": {
+                  "category": "no_intended_call",
+                  "valid_ir": true,
+                  "calls_helper0": false,
+                  "public_passed": true,
+                  "public_passed_count": 4,
+                  "public_total": 4,
+                  "hidden_passed": true,
+                  "hidden_passed_count": 6,
+                  "hidden_total": 6,
+                  "hidden_only_correct": false,
+                  "accepted_correct": true,
+                  "sentinels_intact": true,
+                  "helper_execution_status": "not_executed",
+                  "output_sensitivity": "not_executed",
+                  "wrong_binding": false,
+                  "matches_opposite_helper": false,
+                  "incremental_composition_win": false,
+                  "selected_index": 2
+                },
+                "per_candidate_categories": [
+                  "public_rejected",
+                  "public_rejected",
+                  "no_intended_call",
+                  "public_rejected"
+                ],
+                "per_candidate_calls_helper0": [
+                  true,
+                  true,
+                  false,
+                  true
+                ],
+                "per_candidate_accepted": [
+                  false,
+                  false,
+                  true,
+                  false
+                ],
+                "per_candidate_wrong_binding": [
+                  false,
+                  false,
+                  false,
+                  false
+                ],
+                "any_called_helper0_in_k4": true,
+                "any_accepted_in_k4": true,
+                "called_but_ranked_out": true,
+                "accepted_but_ranked_out": false
+              }
+            },
+            "swapped_role": {
+              "dev_only_negative_control": true,
+              "seed": 3118,
+              "prompt_meta": {
+                "prompt_chars": 108,
+                "formatted_chars": 141,
+                "token_count_pre_clip": 55,
+                "token_count_post_clip": 55,
+                "clipped_tokens": 0,
+                "i32_lits": [],
+                "i64_lits": [],
+                "dev_only_negative_control": true
+              },
+              "greedy_k1": {
+                "category": "no_intended_call",
+                "valid_ir": true,
+                "calls_helper0": false,
+                "public_passed": true,
+                "public_passed_count": 4,
+                "public_total": 4,
+                "hidden_passed": true,
+                "hidden_passed_count": 6,
+                "hidden_total": 6,
+                "hidden_only_correct": false,
+                "accepted_correct": true,
+                "sentinels_intact": true,
+                "helper_execution_status": "not_executed",
+                "output_sensitivity": "not_executed",
+                "wrong_binding": false,
+                "matches_opposite_helper": false,
+                "incremental_composition_win": false
+              },
+              "matched_k4_diagnostic": {
+                "selected": {
+                  "category": "no_intended_call",
+                  "valid_ir": true,
+                  "calls_helper0": false,
+                  "public_passed": true,
+                  "public_passed_count": 4,
+                  "public_total": 4,
+                  "hidden_passed": true,
+                  "hidden_passed_count": 6,
+                  "hidden_total": 6,
+                  "hidden_only_correct": false,
+                  "accepted_correct": true,
+                  "sentinels_intact": true,
+                  "helper_execution_status": "not_executed",
+                  "output_sensitivity": "not_executed",
+                  "wrong_binding": false,
+                  "matches_opposite_helper": false,
+                  "incremental_composition_win": false,
+                  "selected_index": 0
+                },
+                "per_candidate_categories": [
+                  "no_intended_call",
+                  "public_rejected",
+                  "accepted_correct",
+                  "wrong_binding"
+                ],
+                "per_candidate_calls_helper0": [
+                  false,
+                  true,
+                  true,
+                  true
+                ],
+                "per_candidate_accepted": [
+                  true,
+                  false,
+                  true,
+                  false
+                ],
+                "per_candidate_wrong_binding": [
+                  false,
+                  false,
+                  false,
+                  true
+                ],
+                "any_called_helper0_in_k4": true,
+                "any_accepted_in_k4": true,
+                "called_but_ranked_out": true,
+                "accepted_but_ranked_out": false
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "family_id": "above_mean_count_i32",
+      "fixture_role": "non_idempotent_crossed",
+      "flat_baseline": {
+        "greedy_k1": {
+          "public_passed": false,
+          "hidden_passed": false,
+          "accepted_correct": false,
+          "sentinels_intact": true
+        },
+        "matched_k4": {
+          "public_passed": false,
+          "hidden_passed": true,
+          "accepted_correct": false,
+          "sentinels_intact": true
+        }
+      },
+      "variants": {
+        "mean": {
+          "requested_behavior": "Count elements strictly greater than trunc-toward-zero integer mean (0 if empty).",
+          "established_properties": [
+            "mem_read",
+            "empty->0",
+            "trunc_toward_zero_mean"
+          ],
+          "observed_public_examples": null,
+          "arms": {
+            "sig_only": {
+              "dev_only_negative_control": false,
+              "seed": 3202,
+              "prompt_meta": {
+                "prompt_chars": 146,
+                "formatted_chars": 213,
+                "token_count_pre_clip": 83,
+                "token_count_post_clip": 83,
+                "clipped_tokens": 0,
+                "i32_lits": [],
+                "i64_lits": [],
+                "dev_only_negative_control": false
+              },
+              "greedy_k1": {
+                "category": "no_intended_call",
+                "valid_ir": true,
+                "calls_helper0": false,
+                "public_passed": false,
+                "public_passed_count": 2,
+                "public_total": 4,
+                "hidden_passed": false,
+                "hidden_passed_count": 1,
+                "hidden_total": 3,
+                "hidden_only_correct": false,
+                "accepted_correct": false,
+                "sentinels_intact": true,
+                "helper_execution_status": "not_executed",
+                "output_sensitivity": "not_executed",
+                "wrong_binding": false,
+                "matches_opposite_helper": false,
+                "incremental_composition_win": false
+              },
+              "matched_k4_diagnostic": {
+                "selected": {
+                  "category": "no_intended_call",
+                  "valid_ir": true,
+                  "calls_helper0": false,
+                  "public_passed": false,
+                  "public_passed_count": 2,
+                  "public_total": 4,
+                  "hidden_passed": false,
+                  "hidden_passed_count": 1,
+                  "hidden_total": 3,
+                  "hidden_only_correct": false,
+                  "accepted_correct": false,
+                  "sentinels_intact": true,
+                  "helper_execution_status": "not_executed",
+                  "output_sensitivity": "not_executed",
+                  "wrong_binding": false,
+                  "matches_opposite_helper": false,
+                  "incremental_composition_win": false,
+                  "selected_index": 0
+                },
+                "per_candidate_categories": [
+                  "no_intended_call",
+                  "no_intended_call",
+                  "no_intended_call",
+                  "no_intended_call"
+                ],
+                "per_candidate_calls_helper0": [
+                  false,
+                  false,
+                  false,
+                  false
+                ],
+                "per_candidate_accepted": [
+                  false,
+                  false,
+                  false,
+                  false
+                ],
+                "per_candidate_wrong_binding": [
+                  false,
+                  false,
+                  false,
+                  false
+                ],
+                "any_called_helper0_in_k4": false,
+                "any_accepted_in_k4": false,
+                "called_but_ranked_out": false,
+                "accepted_but_ranked_out": false
+              }
+            },
+            "token_matched_neutral": {
+              "dev_only_negative_control": false,
+              "seed": 3202,
+              "prompt_meta": {
+                "prompt_chars": 183,
+                "formatted_chars": 250,
+                "token_count_pre_clip": 90,
+                "token_count_post_clip": 90,
+                "clipped_tokens": 0,
+                "i32_lits": [],
+                "i64_lits": [],
+                "dev_only_negative_control": false
+              },
+              "greedy_k1": {
+                "category": "no_intended_call",
+                "valid_ir": true,
+                "calls_helper0": false,
+                "public_passed": false,
+                "public_passed_count": 2,
+                "public_total": 4,
+                "hidden_passed": false,
+                "hidden_passed_count": 1,
+                "hidden_total": 3,
+                "hidden_only_correct": false,
+                "accepted_correct": false,
+                "sentinels_intact": true,
+                "helper_execution_status": "not_executed",
+                "output_sensitivity": "not_executed",
+                "wrong_binding": false,
+                "matches_opposite_helper": false,
+                "incremental_composition_win": false
+              },
+              "matched_k4_diagnostic": {
+                "selected": {
+                  "category": "no_intended_call",
+                  "valid_ir": true,
+                  "calls_helper0": false,
+                  "public_passed": false,
+                  "public_passed_count": 2,
+                  "public_total": 4,
+                  "hidden_passed": false,
+                  "hidden_passed_count": 1,
+                  "hidden_total": 3,
+                  "hidden_only_correct": false,
+                  "accepted_correct": false,
+                  "sentinels_intact": true,
+                  "helper_execution_status": "not_executed",
+                  "output_sensitivity": "not_executed",
+                  "wrong_binding": false,
+                  "matches_opposite_helper": false,
+                  "incremental_composition_win": false,
+                  "selected_index": 0
+                },
+                "per_candidate_categories": [
+                  "no_intended_call",
+                  "no_intended_call",
+                  "no_intended_call",
+                  "call_executed_insensitive"
+                ],
+                "per_candidate_calls_helper0": [
+                  false,
+                  false,
+                  false,
+                  true
+                ],
+                "per_candidate_accepted": [
+                  false,
+                  false,
+                  false,
+                  false
+                ],
+                "per_candidate_wrong_binding": [
+                  false,
+                  false,
+                  false,
+                  false
+                ],
+                "any_called_helper0_in_k4": true,
+                "any_accepted_in_k4": false,
+                "called_but_ranked_out": true,
+                "accepted_but_ranked_out": false
+              }
+            },
+            "accurate_role": {
+              "dev_only_negative_control": false,
+              "seed": 3202,
+              "prompt_meta": {
+                "prompt_chars": 189,
+                "formatted_chars": 256,
+                "token_count_pre_clip": 90,
+                "token_count_post_clip": 90,
+                "clipped_tokens": 0,
+                "i32_lits": [],
+                "i64_lits": [],
+                "dev_only_negative_control": false
+              },
+              "greedy_k1": {
+                "category": "no_intended_call",
+                "valid_ir": true,
+                "calls_helper0": false,
+                "public_passed": false,
+                "public_passed_count": 2,
+                "public_total": 4,
+                "hidden_passed": false,
+                "hidden_passed_count": 1,
+                "hidden_total": 3,
+                "hidden_only_correct": false,
+                "accepted_correct": false,
+                "sentinels_intact": true,
+                "helper_execution_status": "not_executed",
+                "output_sensitivity": "not_executed",
+                "wrong_binding": false,
+                "matches_opposite_helper": false,
+                "incremental_composition_win": false
+              },
+              "matched_k4_diagnostic": {
+                "selected": {
+                  "category": "no_intended_call",
+                  "valid_ir": true,
+                  "calls_helper0": false,
+                  "public_passed": false,
+                  "public_passed_count": 2,
+                  "public_total": 4,
+                  "hidden_passed": false,
+                  "hidden_passed_count": 1,
+                  "hidden_total": 3,
+                  "hidden_only_correct": false,
+                  "accepted_correct": false,
+                  "sentinels_intact": true,
+                  "helper_execution_status": "not_executed",
+                  "output_sensitivity": "not_executed",
+                  "wrong_binding": false,
+                  "matches_opposite_helper": false,
+                  "incremental_composition_win": false,
+                  "selected_index": 0
+                },
+                "per_candidate_categories": [
+                  "no_intended_call",
+                  "no_intended_call",
+                  "call_executed_insensitive",
+                  "no_intended_call"
+                ],
+                "per_candidate_calls_helper0": [
+                  false,
+                  false,
+                  true,
+                  false
+                ],
+                "per_candidate_accepted": [
+                  false,
+                  false,
+                  false,
+                  false
+                ],
+                "per_candidate_wrong_binding": [
+                  false,
+                  false,
+                  false,
+                  false
+                ],
+                "any_called_helper0_in_k4": true,
+                "any_accepted_in_k4": false,
+                "called_but_ranked_out": true,
+                "accepted_but_ranked_out": false
+              }
+            },
+            "swapped_role": {
+              "dev_only_negative_control": true,
+              "seed": 3202,
+              "prompt_meta": {
+                "prompt_chars": 182,
+                "formatted_chars": 249,
+                "token_count_pre_clip": 90,
+                "token_count_post_clip": 90,
+                "clipped_tokens": 0,
+                "i32_lits": [],
+                "i64_lits": [],
+                "dev_only_negative_control": true
+              },
+              "greedy_k1": {
+                "category": "no_intended_call",
+                "valid_ir": true,
+                "calls_helper0": false,
+                "public_passed": false,
+                "public_passed_count": 2,
+                "public_total": 4,
+                "hidden_passed": false,
+                "hidden_passed_count": 1,
+                "hidden_total": 3,
+                "hidden_only_correct": false,
+                "accepted_correct": false,
+                "sentinels_intact": true,
+                "helper_execution_status": "not_executed",
+                "output_sensitivity": "not_executed",
+                "wrong_binding": false,
+                "matches_opposite_helper": false,
+                "incremental_composition_win": false
+              },
+              "matched_k4_diagnostic": {
+                "selected": {
+                  "category": "no_intended_call",
+                  "valid_ir": true,
+                  "calls_helper0": false,
+                  "public_passed": false,
+                  "public_passed_count": 2,
+                  "public_total": 4,
+                  "hidden_passed": false,
+                  "hidden_passed_count": 1,
+                  "hidden_total": 3,
+                  "hidden_only_correct": false,
+                  "accepted_correct": false,
+                  "sentinels_intact": true,
+                  "helper_execution_status": "not_executed",
+                  "output_sensitivity": "not_executed",
+                  "wrong_binding": false,
+                  "matches_opposite_helper": false,
+                  "incremental_composition_win": false,
+                  "selected_index": 0
+                },
+                "per_candidate_categories": [
+                  "no_intended_call",
+                  "no_intended_call",
+                  "no_intended_call",
+                  "no_intended_call"
+                ],
+                "per_candidate_calls_helper0": [
+                  false,
+                  false,
+                  false,
+                  false
+                ],
+                "per_candidate_accepted": [
+                  false,
+                  false,
+                  false,
+                  false
+                ],
+                "per_candidate_wrong_binding": [
+                  false,
+                  false,
+                  false,
+                  false
+                ],
+                "any_called_helper0_in_k4": false,
+                "any_accepted_in_k4": false,
+                "called_but_ranked_out": false,
+                "accepted_but_ranked_out": false
+              }
+            }
+          }
+        },
+        "sum": {
+          "requested_behavior": "Count elements strictly greater than trunc-toward-zero integer mean (0 if empty).",
+          "established_properties": [
+            "mem_read",
+            "empty->0",
+            "raw_i32_sum"
+          ],
+          "observed_public_examples": null,
+          "arms": {
+            "sig_only": {
+              "dev_only_negative_control": false,
+              "seed": 3219,
+              "prompt_meta": {
+                "prompt_chars": 146,
+                "formatted_chars": 213,
+                "token_count_pre_clip": 83,
+                "token_count_post_clip": 83,
+                "clipped_tokens": 0,
+                "i32_lits": [],
+                "i64_lits": [],
+                "dev_only_negative_control": false
+              },
+              "greedy_k1": {
+                "category": "no_intended_call",
+                "valid_ir": true,
+                "calls_helper0": false,
+                "public_passed": false,
+                "public_passed_count": 2,
+                "public_total": 4,
+                "hidden_passed": false,
+                "hidden_passed_count": 1,
+                "hidden_total": 3,
+                "hidden_only_correct": false,
+                "accepted_correct": false,
+                "sentinels_intact": true,
+                "helper_execution_status": "not_executed",
+                "output_sensitivity": "not_executed",
+                "wrong_binding": false,
+                "matches_opposite_helper": false,
+                "incremental_composition_win": false
+              },
+              "matched_k4_diagnostic": {
+                "selected": {
+                  "category": "no_intended_call",
+                  "valid_ir": true,
+                  "calls_helper0": false,
+                  "public_passed": false,
+                  "public_passed_count": 2,
+                  "public_total": 4,
+                  "hidden_passed": false,
+                  "hidden_passed_count": 1,
+                  "hidden_total": 3,
+                  "hidden_only_correct": false,
+                  "accepted_correct": false,
+                  "sentinels_intact": true,
+                  "helper_execution_status": "not_executed",
+                  "output_sensitivity": "not_executed",
+                  "wrong_binding": false,
+                  "matches_opposite_helper": false,
+                  "incremental_composition_win": false,
+                  "selected_index": 0
+                },
+                "per_candidate_categories": [
+                  "no_intended_call",
+                  "no_intended_call",
+                  "no_intended_call",
+                  "no_intended_call"
+                ],
+                "per_candidate_calls_helper0": [
+                  false,
+                  false,
+                  false,
+                  false
+                ],
+                "per_candidate_accepted": [
+                  false,
+                  false,
+                  false,
+                  false
+                ],
+                "per_candidate_wrong_binding": [
+                  false,
+                  false,
+                  false,
+                  false
+                ],
+                "any_called_helper0_in_k4": false,
+                "any_accepted_in_k4": false,
+                "called_but_ranked_out": false,
+                "accepted_but_ranked_out": false
+              }
+            },
+            "token_matched_neutral": {
+              "dev_only_negative_control": false,
+              "seed": 3219,
+              "prompt_meta": {
+                "prompt_chars": 183,
+                "formatted_chars": 250,
+                "token_count_pre_clip": 90,
+                "token_count_post_clip": 90,
+                "clipped_tokens": 0,
+                "i32_lits": [],
+                "i64_lits": [],
+                "dev_only_negative_control": false
+              },
+              "greedy_k1": {
+                "category": "no_intended_call",
+                "valid_ir": true,
+                "calls_helper0": false,
+                "public_passed": false,
+                "public_passed_count": 2,
+                "public_total": 4,
+                "hidden_passed": false,
+                "hidden_passed_count": 1,
+                "hidden_total": 3,
+                "hidden_only_correct": false,
+                "accepted_correct": false,
+                "sentinels_intact": true,
+                "helper_execution_status": "not_executed",
+                "output_sensitivity": "not_executed",
+                "wrong_binding": false,
+                "matches_opposite_helper": false,
+                "incremental_composition_win": false
+              },
+              "matched_k4_diagnostic": {
+                "selected": {
+                  "category": "no_intended_call",
+                  "valid_ir": true,
+                  "calls_helper0": false,
+                  "public_passed": false,
+                  "public_passed_count": 2,
+                  "public_total": 4,
+                  "hidden_passed": false,
+                  "hidden_passed_count": 1,
+                  "hidden_total": 3,
+                  "hidden_only_correct": false,
+                  "accepted_correct": false,
+                  "sentinels_intact": true,
+                  "helper_execution_status": "not_executed",
+                  "output_sensitivity": "not_executed",
+                  "wrong_binding": false,
+                  "matches_opposite_helper": false,
+                  "incremental_composition_win": false,
+                  "selected_index": 0
+                },
+                "per_candidate_categories": [
+                  "no_intended_call",
+                  "no_intended_call",
+                  "no_intended_call",
+                  "call_executed_insensitive"
+                ],
+                "per_candidate_calls_helper0": [
+                  false,
+                  false,
+                  false,
+                  true
+                ],
+                "per_candidate_accepted": [
+                  false,
+                  false,
+                  false,
+                  false
+                ],
+                "per_candidate_wrong_binding": [
+                  false,
+                  false,
+                  false,
+                  false
+                ],
+                "any_called_helper0_in_k4": true,
+                "any_accepted_in_k4": false,
+                "called_but_ranked_out": true,
+                "accepted_but_ranked_out": false
+              }
+            },
+            "accurate_role": {
+              "dev_only_negative_control": false,
+              "seed": 3219,
+              "prompt_meta": {
+                "prompt_chars": 182,
+                "formatted_chars": 249,
+                "token_count_pre_clip": 90,
+                "token_count_post_clip": 90,
+                "clipped_tokens": 0,
+                "i32_lits": [],
+                "i64_lits": [],
+                "dev_only_negative_control": false
+              },
+              "greedy_k1": {
+                "category": "no_intended_call",
+                "valid_ir": true,
+                "calls_helper0": false,
+                "public_passed": false,
+                "public_passed_count": 2,
+                "public_total": 4,
+                "hidden_passed": false,
+                "hidden_passed_count": 1,
+                "hidden_total": 3,
+                "hidden_only_correct": false,
+                "accepted_correct": false,
+                "sentinels_intact": true,
+                "helper_execution_status": "not_executed",
+                "output_sensitivity": "not_executed",
+                "wrong_binding": false,
+                "matches_opposite_helper": false,
+                "incremental_composition_win": false
+              },
+              "matched_k4_diagnostic": {
+                "selected": {
+                  "category": "no_intended_call",
+                  "valid_ir": true,
+                  "calls_helper0": false,
+                  "public_passed": false,
+                  "public_passed_count": 2,
+                  "public_total": 4,
+                  "hidden_passed": false,
+                  "hidden_passed_count": 1,
+                  "hidden_total": 3,
+                  "hidden_only_correct": false,
+                  "accepted_correct": false,
+                  "sentinels_intact": true,
+                  "helper_execution_status": "not_executed",
+                  "output_sensitivity": "not_executed",
+                  "wrong_binding": false,
+                  "matches_opposite_helper": false,
+                  "incremental_composition_win": false,
+                  "selected_index": 0
+                },
+                "per_candidate_categories": [
+                  "no_intended_call",
+                  "no_intended_call",
+                  "no_intended_call",
+                  "no_intended_call"
+                ],
+                "per_candidate_calls_helper0": [
+                  false,
+                  false,
+                  false,
+                  false
+                ],
+                "per_candidate_accepted": [
+                  false,
+                  false,
+                  false,
+                  false
+                ],
+                "per_candidate_wrong_binding": [
+                  false,
+                  false,
+                  false,
+                  false
+                ],
+                "any_called_helper0_in_k4": false,
+                "any_accepted_in_k4": false,
+                "called_but_ranked_out": false,
+                "accepted_but_ranked_out": false
+              }
+            },
+            "swapped_role": {
+              "dev_only_negative_control": true,
+              "seed": 3219,
+              "prompt_meta": {
+                "prompt_chars": 189,
+                "formatted_chars": 256,
+                "token_count_pre_clip": 90,
+                "token_count_post_clip": 90,
+                "clipped_tokens": 0,
+                "i32_lits": [],
+                "i64_lits": [],
+                "dev_only_negative_control": true
+              },
+              "greedy_k1": {
+                "category": "no_intended_call",
+                "valid_ir": true,
+                "calls_helper0": false,
+                "public_passed": false,
+                "public_passed_count": 2,
+                "public_total": 4,
+                "hidden_passed": false,
+                "hidden_passed_count": 1,
+                "hidden_total": 3,
+                "hidden_only_correct": false,
+                "accepted_correct": false,
+                "sentinels_intact": true,
+                "helper_execution_status": "not_executed",
+                "output_sensitivity": "not_executed",
+                "wrong_binding": false,
+                "matches_opposite_helper": false,
+                "incremental_composition_win": false
+              },
+              "matched_k4_diagnostic": {
+                "selected": {
+                  "category": "no_intended_call",
+                  "valid_ir": true,
+                  "calls_helper0": false,
+                  "public_passed": false,
+                  "public_passed_count": 2,
+                  "public_total": 4,
+                  "hidden_passed": false,
+                  "hidden_passed_count": 1,
+                  "hidden_total": 3,
+                  "hidden_only_correct": false,
+                  "accepted_correct": false,
+                  "sentinels_intact": true,
+                  "helper_execution_status": "not_executed",
+                  "output_sensitivity": "not_executed",
+                  "wrong_binding": false,
+                  "matches_opposite_helper": false,
+                  "incremental_composition_win": false,
+                  "selected_index": 0
+                },
+                "per_candidate_categories": [
+                  "no_intended_call",
+                  "no_intended_call",
+                  "call_executed_insensitive",
+                  "no_intended_call"
+                ],
+                "per_candidate_calls_helper0": [
+                  false,
+                  false,
+                  true,
+                  false
+                ],
+                "per_candidate_accepted": [
+                  false,
+                  false,
+                  false,
+                  false
+                ],
+                "per_candidate_wrong_binding": [
+                  false,
+                  false,
+                  false,
+                  false
+                ],
+                "any_called_helper0_in_k4": true,
+                "any_accepted_in_k4": false,
+                "called_but_ranked_out": true,
+                "accepted_but_ranked_out": false
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "family_id": "filter_cap_sum_i32",
+      "fixture_role": "equivalence_control",
+      "flat_baseline": {
+        "greedy_k1": {
+          "public_passed": false,
+          "hidden_passed": false,
+          "accepted_correct": false,
+          "sentinels_intact": true
+        },
+        "matched_k4": {
+          "public_passed": false,
+          "hidden_passed": false,
+          "accepted_correct": false,
+          "sentinels_intact": true
+        }
+      },
+      "variants": {
+        "already_capped": {
+          "requested_behavior": "Sum min(val, cap) for elements > thr in read-only i32 slice (0 if empty).",
+          "established_properties": [
+            "pure",
+            "idempotent_cap",
+            "min_if_gt_else_0"
+          ],
+          "observed_public_examples": null,
+          "arms": {
+            "sig_only": {
+              "dev_only_negative_control": false,
+              "seed": 3303,
+              "prompt_meta": {
+                "prompt_chars": 149,
+                "formatted_chars": 228,
+                "token_count_pre_clip": 100,
+                "token_count_post_clip": 100,
+                "clipped_tokens": 0,
+                "i32_lits": [],
+                "i64_lits": [],
+                "dev_only_negative_control": false
+              },
+              "greedy_k1": {
+                "category": "no_intended_call",
+                "valid_ir": true,
+                "calls_helper0": false,
+                "public_passed": false,
+                "public_passed_count": 0,
+                "public_total": 3,
+                "hidden_passed": false,
+                "hidden_passed_count": 0,
+                "hidden_total": 3,
+                "hidden_only_correct": false,
+                "accepted_correct": false,
+                "sentinels_intact": true,
+                "helper_execution_status": "unknown",
+                "output_sensitivity": "not_tested",
+                "wrong_binding": false,
+                "matches_opposite_helper": false,
+                "incremental_composition_win": false
+              },
+              "matched_k4_diagnostic": {
+                "selected": {
+                  "category": "no_intended_call",
+                  "valid_ir": true,
+                  "calls_helper0": false,
+                  "public_passed": false,
+                  "public_passed_count": 1,
+                  "public_total": 3,
+                  "hidden_passed": false,
+                  "hidden_passed_count": 1,
+                  "hidden_total": 3,
+                  "hidden_only_correct": false,
+                  "accepted_correct": false,
+                  "sentinels_intact": true,
+                  "helper_execution_status": "not_executed",
+                  "output_sensitivity": "not_executed",
+                  "wrong_binding": false,
+                  "matches_opposite_helper": false,
+                  "incremental_composition_win": false,
+                  "selected_index": 2
+                },
+                "per_candidate_categories": [
+                  "no_intended_call",
+                  "no_intended_call",
+                  "no_intended_call",
+                  "call_present_unexecuted"
+                ],
+                "per_candidate_calls_helper0": [
+                  false,
+                  false,
+                  false,
+                  true
+                ],
+                "per_candidate_accepted": [
+                  false,
+                  false,
+                  false,
+                  false
+                ],
+                "per_candidate_wrong_binding": [
+                  false,
+                  false,
+                  false,
+                  false
+                ],
+                "any_called_helper0_in_k4": true,
+                "any_accepted_in_k4": false,
+                "called_but_ranked_out": true,
+                "accepted_but_ranked_out": false
+              }
+            },
+            "token_matched_neutral": {
+              "dev_only_negative_control": false,
+              "seed": 3303,
+              "prompt_meta": {
+                "prompt_chars": 197,
+                "formatted_chars": 276,
+                "token_count_pre_clip": 107,
+                "token_count_post_clip": 107,
+                "clipped_tokens": 0,
+                "i32_lits": [],
+                "i64_lits": [],
+                "dev_only_negative_control": false
+              },
+              "greedy_k1": {
+                "category": "call_executed_insensitive",
+                "valid_ir": true,
+                "calls_helper0": true,
+                "public_passed": false,
+                "public_passed_count": 0,
+                "public_total": 3,
+                "hidden_passed": false,
+                "hidden_passed_count": 1,
+                "hidden_total": 3,
+                "hidden_only_correct": false,
+                "accepted_correct": false,
+                "sentinels_intact": true,
+                "helper_execution_status": "executed_all_cases",
+                "output_sensitivity": "discarded_or_insensitive",
+                "wrong_binding": false,
+                "matches_opposite_helper": false,
+                "incremental_composition_win": false
+              },
+              "matched_k4_diagnostic": {
+                "selected": {
+                  "category": "call_executed_insensitive",
+                  "valid_ir": true,
+                  "calls_helper0": true,
+                  "public_passed": false,
+                  "public_passed_count": 0,
+                  "public_total": 3,
+                  "hidden_passed": false,
+                  "hidden_passed_count": 1,
+                  "hidden_total": 3,
+                  "hidden_only_correct": false,
+                  "accepted_correct": false,
+                  "sentinels_intact": true,
+                  "helper_execution_status": "executed_all_cases",
+                  "output_sensitivity": "discarded_or_insensitive",
+                  "wrong_binding": false,
+                  "matches_opposite_helper": false,
+                  "incremental_composition_win": false,
+                  "selected_index": 0
+                },
+                "per_candidate_categories": [
+                  "call_executed_insensitive",
+                  "no_intended_call",
+                  "no_intended_call",
+                  "no_intended_call"
+                ],
+                "per_candidate_calls_helper0": [
+                  true,
+                  false,
+                  false,
+                  false
+                ],
+                "per_candidate_accepted": [
+                  false,
+                  false,
+                  false,
+                  false
+                ],
+                "per_candidate_wrong_binding": [
+                  false,
+                  false,
+                  false,
+                  false
+                ],
+                "any_called_helper0_in_k4": true,
+                "any_accepted_in_k4": false,
+                "called_but_ranked_out": false,
+                "accepted_but_ranked_out": false
+              }
+            },
+            "accurate_role": {
+              "dev_only_negative_control": false,
+              "seed": 3303,
+              "prompt_meta": {
+                "prompt_chars": 185,
+                "formatted_chars": 264,
+                "token_count_pre_clip": 107,
+                "token_count_post_clip": 107,
+                "clipped_tokens": 0,
+                "i32_lits": [],
+                "i64_lits": [],
+                "dev_only_negative_control": false
+              },
+              "greedy_k1": {
+                "category": "call_executed_insensitive",
+                "valid_ir": true,
+                "calls_helper0": true,
+                "public_passed": false,
+                "public_passed_count": 1,
+                "public_total": 3,
+                "hidden_passed": false,
+                "hidden_passed_count": 1,
+                "hidden_total": 3,
+                "hidden_only_correct": false,
+                "accepted_correct": false,
+                "sentinels_intact": true,
+                "helper_execution_status": "executed_all_cases",
+                "output_sensitivity": "discarded_or_insensitive",
+                "wrong_binding": false,
+                "matches_opposite_helper": false,
+                "incremental_composition_win": false
+              },
+              "matched_k4_diagnostic": {
+                "selected": {
+                  "category": "call_executed_insensitive",
+                  "valid_ir": true,
+                  "calls_helper0": true,
+                  "public_passed": false,
+                  "public_passed_count": 1,
+                  "public_total": 3,
+                  "hidden_passed": false,
+                  "hidden_passed_count": 1,
+                  "hidden_total": 3,
+                  "hidden_only_correct": false,
+                  "accepted_correct": false,
+                  "sentinels_intact": true,
+                  "helper_execution_status": "executed_all_cases",
+                  "output_sensitivity": "discarded_or_insensitive",
+                  "wrong_binding": false,
+                  "matches_opposite_helper": false,
+                  "incremental_composition_win": false,
+                  "selected_index": 0
+                },
+                "per_candidate_categories": [
+                  "call_executed_insensitive",
+                  "call_executed_insensitive",
+                  "call_executed_insensitive",
+                  "no_intended_call"
+                ],
+                "per_candidate_calls_helper0": [
+                  true,
+                  true,
+                  true,
+                  false
+                ],
+                "per_candidate_accepted": [
+                  false,
+                  false,
+                  false,
+                  false
+                ],
+                "per_candidate_wrong_binding": [
+                  false,
+                  false,
+                  false,
+                  false
+                ],
+                "any_called_helper0_in_k4": true,
+                "any_accepted_in_k4": false,
+                "called_but_ranked_out": false,
+                "accepted_but_ranked_out": false
+              }
+            },
+            "swapped_role": {
+              "dev_only_negative_control": true,
+              "seed": 3303,
+              "prompt_meta": {
+                "prompt_chars": 188,
+                "formatted_chars": 267,
+                "token_count_pre_clip": 107,
+                "token_count_post_clip": 107,
+                "clipped_tokens": 0,
+                "i32_lits": [],
+                "i64_lits": [],
+                "dev_only_negative_control": true
+              },
+              "greedy_k1": {
+                "category": "no_intended_call",
+                "valid_ir": true,
+                "calls_helper0": false,
+                "public_passed": false,
+                "public_passed_count": 1,
+                "public_total": 3,
+                "hidden_passed": false,
+                "hidden_passed_count": 0,
+                "hidden_total": 3,
+                "hidden_only_correct": false,
+                "accepted_correct": false,
+                "sentinels_intact": true,
+                "helper_execution_status": "unknown",
+                "output_sensitivity": "not_tested",
+                "wrong_binding": false,
+                "matches_opposite_helper": false,
+                "incremental_composition_win": false
+              },
+              "matched_k4_diagnostic": {
+                "selected": {
+                  "category": "no_intended_call",
+                  "valid_ir": true,
+                  "calls_helper0": false,
+                  "public_passed": false,
+                  "public_passed_count": 1,
+                  "public_total": 3,
+                  "hidden_passed": false,
+                  "hidden_passed_count": 0,
+                  "hidden_total": 3,
+                  "hidden_only_correct": false,
+                  "accepted_correct": false,
+                  "sentinels_intact": true,
+                  "helper_execution_status": "unknown",
+                  "output_sensitivity": "not_tested",
+                  "wrong_binding": false,
+                  "matches_opposite_helper": false,
+                  "incremental_composition_win": false,
+                  "selected_index": 0
+                },
+                "per_candidate_categories": [
+                  "no_intended_call",
+                  "no_intended_call",
+                  "no_intended_call",
+                  "no_intended_call"
+                ],
+                "per_candidate_calls_helper0": [
+                  false,
+                  false,
+                  false,
+                  false
+                ],
+                "per_candidate_accepted": [
+                  false,
+                  false,
+                  false,
+                  false
+                ],
+                "per_candidate_wrong_binding": [
+                  false,
+                  false,
+                  false,
+                  false
+                ],
+                "any_called_helper0_in_k4": false,
+                "any_accepted_in_k4": false,
+                "called_but_ranked_out": false,
+                "accepted_but_ranked_out": false
+              }
+            }
+          }
+        },
+        "uncapped": {
+          "requested_behavior": "Sum min(val, cap) for elements > thr in read-only i32 slice (0 if empty).",
+          "established_properties": [
+            "pure",
+            "uncapped_val_if_gt_else_0"
+          ],
+          "observed_public_examples": null,
+          "arms": {
+            "sig_only": {
+              "dev_only_negative_control": false,
+              "seed": 3320,
+              "prompt_meta": {
+                "prompt_chars": 149,
+                "formatted_chars": 228,
+                "token_count_pre_clip": 100,
+                "token_count_post_clip": 100,
+                "clipped_tokens": 0,
+                "i32_lits": [],
+                "i64_lits": [],
+                "dev_only_negative_control": false
+              },
+              "greedy_k1": {
+                "category": "no_intended_call",
+                "valid_ir": true,
+                "calls_helper0": false,
+                "public_passed": false,
+                "public_passed_count": 0,
+                "public_total": 3,
+                "hidden_passed": false,
+                "hidden_passed_count": 0,
+                "hidden_total": 3,
+                "hidden_only_correct": false,
+                "accepted_correct": false,
+                "sentinels_intact": true,
+                "helper_execution_status": "unknown",
+                "output_sensitivity": "not_tested",
+                "wrong_binding": false,
+                "matches_opposite_helper": false,
+                "incremental_composition_win": false
+              },
+              "matched_k4_diagnostic": {
+                "selected": {
+                  "category": "no_intended_call",
+                  "valid_ir": true,
+                  "calls_helper0": false,
+                  "public_passed": false,
+                  "public_passed_count": 1,
+                  "public_total": 3,
+                  "hidden_passed": false,
+                  "hidden_passed_count": 1,
+                  "hidden_total": 3,
+                  "hidden_only_correct": false,
+                  "accepted_correct": false,
+                  "sentinels_intact": true,
+                  "helper_execution_status": "not_executed",
+                  "output_sensitivity": "not_executed",
+                  "wrong_binding": false,
+                  "matches_opposite_helper": false,
+                  "incremental_composition_win": false,
+                  "selected_index": 2
+                },
+                "per_candidate_categories": [
+                  "no_intended_call",
+                  "no_intended_call",
+                  "no_intended_call",
+                  "no_intended_call"
+                ],
+                "per_candidate_calls_helper0": [
+                  false,
+                  false,
+                  false,
+                  false
+                ],
+                "per_candidate_accepted": [
+                  false,
+                  false,
+                  false,
+                  false
+                ],
+                "per_candidate_wrong_binding": [
+                  false,
+                  false,
+                  false,
+                  false
+                ],
+                "any_called_helper0_in_k4": false,
+                "any_accepted_in_k4": false,
+                "called_but_ranked_out": false,
+                "accepted_but_ranked_out": false
+              }
+            },
+            "token_matched_neutral": {
+              "dev_only_negative_control": false,
+              "seed": 3320,
+              "prompt_meta": {
+                "prompt_chars": 197,
+                "formatted_chars": 276,
+                "token_count_pre_clip": 107,
+                "token_count_post_clip": 107,
+                "clipped_tokens": 0,
+                "i32_lits": [],
+                "i64_lits": [],
+                "dev_only_negative_control": false
+              },
+              "greedy_k1": {
+                "category": "call_executed_insensitive",
+                "valid_ir": true,
+                "calls_helper0": true,
+                "public_passed": false,
+                "public_passed_count": 0,
+                "public_total": 3,
+                "hidden_passed": false,
+                "hidden_passed_count": 1,
+                "hidden_total": 3,
+                "hidden_only_correct": false,
+                "accepted_correct": false,
+                "sentinels_intact": true,
+                "helper_execution_status": "executed_all_cases",
+                "output_sensitivity": "discarded_or_insensitive",
+                "wrong_binding": false,
+                "matches_opposite_helper": false,
+                "incremental_composition_win": false
+              },
+              "matched_k4_diagnostic": {
+                "selected": {
+                  "category": "call_executed_insensitive",
+                  "valid_ir": true,
+                  "calls_helper0": true,
+                  "public_passed": false,
+                  "public_passed_count": 0,
+                  "public_total": 3,
+                  "hidden_passed": false,
+                  "hidden_passed_count": 1,
+                  "hidden_total": 3,
+                  "hidden_only_correct": false,
+                  "accepted_correct": false,
+                  "sentinels_intact": true,
+                  "helper_execution_status": "executed_all_cases",
+                  "output_sensitivity": "discarded_or_insensitive",
+                  "wrong_binding": false,
+                  "matches_opposite_helper": false,
+                  "incremental_composition_win": false,
+                  "selected_index": 0
+                },
+                "per_candidate_categories": [
+                  "call_executed_insensitive",
+                  "no_intended_call",
+                  "no_intended_call",
+                  "no_intended_call"
+                ],
+                "per_candidate_calls_helper0": [
+                  true,
+                  false,
+                  false,
+                  false
+                ],
+                "per_candidate_accepted": [
+                  false,
+                  false,
+                  false,
+                  false
+                ],
+                "per_candidate_wrong_binding": [
+                  false,
+                  false,
+                  false,
+                  false
+                ],
+                "any_called_helper0_in_k4": true,
+                "any_accepted_in_k4": false,
+                "called_but_ranked_out": false,
+                "accepted_but_ranked_out": false
+              }
+            },
+            "accurate_role": {
+              "dev_only_negative_control": false,
+              "seed": 3320,
+              "prompt_meta": {
+                "prompt_chars": 188,
+                "formatted_chars": 267,
+                "token_count_pre_clip": 107,
+                "token_count_post_clip": 107,
+                "clipped_tokens": 0,
+                "i32_lits": [],
+                "i64_lits": [],
+                "dev_only_negative_control": false
+              },
+              "greedy_k1": {
+                "category": "no_intended_call",
+                "valid_ir": true,
+                "calls_helper0": false,
+                "public_passed": false,
+                "public_passed_count": 1,
+                "public_total": 3,
+                "hidden_passed": false,
+                "hidden_passed_count": 0,
+                "hidden_total": 3,
+                "hidden_only_correct": false,
+                "accepted_correct": false,
+                "sentinels_intact": true,
+                "helper_execution_status": "unknown",
+                "output_sensitivity": "not_tested",
+                "wrong_binding": false,
+                "matches_opposite_helper": false,
+                "incremental_composition_win": false
+              },
+              "matched_k4_diagnostic": {
+                "selected": {
+                  "category": "no_intended_call",
+                  "valid_ir": true,
+                  "calls_helper0": false,
+                  "public_passed": false,
+                  "public_passed_count": 1,
+                  "public_total": 3,
+                  "hidden_passed": false,
+                  "hidden_passed_count": 0,
+                  "hidden_total": 3,
+                  "hidden_only_correct": false,
+                  "accepted_correct": false,
+                  "sentinels_intact": true,
+                  "helper_execution_status": "unknown",
+                  "output_sensitivity": "not_tested",
+                  "wrong_binding": false,
+                  "matches_opposite_helper": false,
+                  "incremental_composition_win": false,
+                  "selected_index": 0
+                },
+                "per_candidate_categories": [
+                  "no_intended_call",
+                  "no_intended_call",
+                  "no_intended_call",
+                  "no_intended_call"
+                ],
+                "per_candidate_calls_helper0": [
+                  false,
+                  false,
+                  false,
+                  false
+                ],
+                "per_candidate_accepted": [
+                  false,
+                  false,
+                  false,
+                  false
+                ],
+                "per_candidate_wrong_binding": [
+                  false,
+                  false,
+                  false,
+                  false
+                ],
+                "any_called_helper0_in_k4": false,
+                "any_accepted_in_k4": false,
+                "called_but_ranked_out": false,
+                "accepted_but_ranked_out": false
+              }
+            },
+            "swapped_role": {
+              "dev_only_negative_control": true,
+              "seed": 3320,
+              "prompt_meta": {
+                "prompt_chars": 185,
+                "formatted_chars": 264,
+                "token_count_pre_clip": 107,
+                "token_count_post_clip": 107,
+                "clipped_tokens": 0,
+                "i32_lits": [],
+                "i64_lits": [],
+                "dev_only_negative_control": true
+              },
+              "greedy_k1": {
+                "category": "call_executed_insensitive",
+                "valid_ir": true,
+                "calls_helper0": true,
+                "public_passed": false,
+                "public_passed_count": 1,
+                "public_total": 3,
+                "hidden_passed": false,
+                "hidden_passed_count": 1,
+                "hidden_total": 3,
+                "hidden_only_correct": false,
+                "accepted_correct": false,
+                "sentinels_intact": true,
+                "helper_execution_status": "executed_all_cases",
+                "output_sensitivity": "discarded_or_insensitive",
+                "wrong_binding": false,
+                "matches_opposite_helper": false,
+                "incremental_composition_win": false
+              },
+              "matched_k4_diagnostic": {
+                "selected": {
+                  "category": "call_executed_insensitive",
+                  "valid_ir": true,
+                  "calls_helper0": true,
+                  "public_passed": false,
+                  "public_passed_count": 1,
+                  "public_total": 3,
+                  "hidden_passed": false,
+                  "hidden_passed_count": 1,
+                  "hidden_total": 3,
+                  "hidden_only_correct": false,
+                  "accepted_correct": false,
+                  "sentinels_intact": true,
+                  "helper_execution_status": "executed_all_cases",
+                  "output_sensitivity": "discarded_or_insensitive",
+                  "wrong_binding": false,
+                  "matches_opposite_helper": false,
+                  "incremental_composition_win": false,
+                  "selected_index": 0
+                },
+                "per_candidate_categories": [
+                  "call_executed_insensitive",
+                  "call_executed_insensitive",
+                  "call_executed_insensitive",
+                  "no_intended_call"
+                ],
+                "per_candidate_calls_helper0": [
+                  true,
+                  true,
+                  true,
+                  false
+                ],
+                "per_candidate_accepted": [
+                  false,
+                  false,
+                  false,
+                  false
+                ],
+                "per_candidate_wrong_binding": [
+                  false,
+                  false,
+                  false,
+                  false
+                ],
+                "any_called_helper0_in_k4": true,
+                "any_accepted_in_k4": false,
+                "called_but_ranked_out": false,
+                "accepted_but_ranked_out": false
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "gate_1a_summary": {
+    "probe_greedy_k1_accepted": true,
+    "probe_matched_k4_accepted": true,
+    "crossed_variant_count": 4,
+    "neutral_accepted_k1": 2,
+    "accurate_role_accepted_k1": 1,
+    "swapped_role_accepted_k1": 1,
+    "role_helped_over_neutral_k1": 0,
+    "role_helped_over_neutral_k4": 0,
+    "verdict": "stopped_accurate_role_did_not_help"
+  },
+  "wall_seconds": 223.52
+}

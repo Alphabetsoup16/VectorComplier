@@ -692,9 +692,7 @@ def validate_crossed_prompt_arms(
                 if arm in ("token_matched_neutral", "accurate_role", "swapped_role"):
                     matched_lengths[arm] = pre_len
             if matched_lengths and len(set(matched_lengths.values())) != 1:
-                raise ValueError(
-                    f"Token count mismatch in {fam_id}/{vid}: {matched_lengths}"
-                )
+                raise ValueError(f"Token count mismatch in {fam_id}/{vid}: {matched_lengths}")
             fam_out[vid] = arm_records
         audit["families"][fam_id] = fam_out
     return audit
@@ -716,16 +714,28 @@ def _verify_crossed_fixtures_wasmtime(
         mem_pages = int(sp["memory_pages"] or 1)
         if role == "call_emission_sanity_probe":
             var = sp["variants"][0]
-            linked = _link_helper_root(var["helper_ir"], var["ref_caller_ir"], memory_pages=mem_pages)
+            linked = _link_helper_root(
+                var["helper_ir"], var["ref_caller_ir"], memory_pages=mem_pages
+            )
             pub_ok, pub_n, pub_s = _eval_guarded_cases(mc, linked, pub)
             hid_ok, hid_n, hid_s = _eval_guarded_cases(mc, linked, hid)
             if not (pub_ok and hid_ok and pub_s and hid_s):
-                raise ValueError(f"Probe failed live Wasmtime: pub={pub_n}/{len(pub)} hid={hid_n}/{len(hid)}")
+                raise ValueError(
+                    f"Probe failed live Wasmtime: pub={pub_n}/{len(pub)} hid={hid_n}/{len(hid)}"
+                )
             exec_info = inspect_helper_execution(
-                mc, linked, pub, helper_func_index=0, fuel=50_000, check_output_sensitivity=True,
+                mc,
+                linked,
+                pub,
+                helper_func_index=0,
+                fuel=50_000,
+                check_output_sensitivity=True,
                 require_orig_pass=True,
             )
-            if exec_info.get("execution_status") != "executed_all_cases" or exec_info.get("output_sensitivity") != "output_sensitive":
+            if (
+                exec_info.get("execution_status") != "executed_all_cases"
+                or exec_info.get("output_sensitivity") != "output_sensitive"
+            ):
                 raise ValueError(f"Probe helper execution check failed: {exec_info}")
             # Confirm MaskOracle accepts the minimal 1-call body sequence.
             seq = ["local_get_0", "call_local_0", "i32_const_1", "i32_add", "return"]
@@ -819,8 +829,12 @@ def _run_crossed_self_test(binary: Path | None = None) -> None:
         }
         tok_note = "no_local_tokenizer_json"
     assert prompt_audit["all_valid"] is True
-    assert matrix["double_plus_one_i32"]["matrix"]["identity__caller_for_doubler"]["public_count"] == 1
-    assert matrix["double_plus_one_i32"]["matrix"]["doubler__caller_for_identity"]["public_count"] == 1
+    assert (
+        matrix["double_plus_one_i32"]["matrix"]["identity__caller_for_doubler"]["public_count"] == 1
+    )
+    assert (
+        matrix["double_plus_one_i32"]["matrix"]["doubler__caller_for_identity"]["public_count"] == 1
+    )
     print(
         f"eval_p1_frozen_pilot_cloud crossed_helper self-test PASSED "
         f"(families={len(specs)}, {tok_note})."
@@ -961,7 +975,11 @@ def _select_best_crossed_scored(
     )
     for i in range(1, len(records)):
         r = records[i]
-        key = (int(r["public_passed"] and r["sentinels_intact"]), int(r["public_passed_count"]), int(r["valid_ir"]))
+        key = (
+            int(r["public_passed"] and r["sentinels_intact"]),
+            int(r["public_passed_count"]),
+            int(r["valid_ir"]),
+        )
         if key > best_key:
             best_key = key
             best_idx = i
@@ -993,7 +1011,9 @@ def _run_gpu_crossed_helper(args: argparse.Namespace) -> dict[str, Any]:
     try:
         tokenizer = AutoTokenizer.from_pretrained(args.backbone)
         tok_json_path = Path(
-            hf_hub_download(repo_id=args.backbone, filename="tokenizer.json", token=os.environ.get("HF_TOKEN"))
+            hf_hub_download(
+                repo_id=args.backbone, filename="tokenizer.json", token=os.environ.get("HF_TOKEN")
+            )
         )
         tokenizer_sha256 = hashlib.sha256(tok_json_path.read_bytes()).hexdigest()
 
@@ -1059,9 +1079,13 @@ def _run_gpu_crossed_helper(args: argparse.Namespace) -> dict[str, Any]:
         head.load_mlx_compatible_safetensors(ckpt_path)
         head.eval()
 
-        def _gen_cands_matched(task_dict: dict[str, Any], *, k: int, seed: int) -> list[dict[str, Any] | None]:
+        def _gen_cands_matched(
+            task_dict: dict[str, Any], *, k: int, seed: int
+        ) -> list[dict[str, Any] | None]:
             fmt_p = sft_mod._format_prompt_for_active_ir(task_dict)
-            h_p = sft_mod._cache_hidden_states(model, tokenizer, [fmt_p], args.layer_split, device)[0]
+            h_p = sft_mod._cache_hidden_states(model, tokenizer, [fmt_p], args.layer_split, device)[
+                0
+            ]
             return _sample_k_candidates_gpu(
                 head,
                 h_p.unsqueeze(0),
@@ -1092,7 +1116,9 @@ def _run_gpu_crossed_helper(args: argparse.Namespace) -> dict[str, Any]:
                     fh_ok, _, fh_s = _eval_guarded_cases(tracer_mc, cm, sp["hidden_cases"])
                     f_scored.append((fp_ok and fp_s, fp_cnt, fh_ok and fh_s, fp_s and fh_s))
                 flat_g_acc = bool(f_scored[0][0] and f_scored[0][2])
-                best_f_idx = max(range(len(f_scored)), key=lambda i: (int(f_scored[i][0]), int(f_scored[i][1])))
+                best_f_idx = max(
+                    range(len(f_scored)), key=lambda i: (int(f_scored[i][0]), int(f_scored[i][1]))
+                )
                 flat_bo4_acc = bool(f_scored[best_f_idx][0] and f_scored[best_f_idx][2])
                 flat_summary = {
                     "greedy_k1": {
@@ -1130,7 +1156,8 @@ def _run_gpu_crossed_helper(args: argparse.Namespace) -> dict[str, Any]:
                     k4_rec["selected_index"] = best_k4_idx
                     k4_rec["incremental_composition_win"] = bool(
                         k4_rec["accepted_correct"]
-                        and k4_rec["helper_execution_status"] in ("executed_all_cases", "executed_some_cases")
+                        and k4_rec["helper_execution_status"]
+                        in ("executed_all_cases", "executed_some_cases")
                         and k4_rec["output_sensitivity"] == "output_sensitive"
                         and not flat_bo4_acc
                     )
@@ -1150,8 +1177,12 @@ def _run_gpu_crossed_helper(args: argparse.Namespace) -> dict[str, Any]:
                             "per_candidate_wrong_binding": [r["wrong_binding"] for r in scored_all],
                             "any_called_helper0_in_k4": any_called_k4,
                             "any_accepted_in_k4": any_accepted_k4,
-                            "called_but_ranked_out": bool(any_called_k4 and not k4_rec["calls_helper0"]),
-                            "accepted_but_ranked_out": bool(any_accepted_k4 and not k4_rec["accepted_correct"]),
+                            "called_but_ranked_out": bool(
+                                any_called_k4 and not k4_rec["calls_helper0"]
+                            ),
+                            "accepted_but_ranked_out": bool(
+                                any_accepted_k4 and not k4_rec["accepted_correct"]
+                            ),
                         },
                     }
                     print(
@@ -1176,9 +1207,19 @@ def _run_gpu_crossed_helper(args: argparse.Namespace) -> dict[str, Any]:
             )
 
         # Evaluate Hard Stop Gate 1A objectively from the data.
-        probe_res = next(f for f in family_results if f["fixture_role"] == "call_emission_sanity_probe")
-        probe_g1_acc = bool(probe_res["variants"]["opaque_affine"]["arms"]["sig_only"]["greedy_k1"]["accepted_correct"])
-        probe_k4_acc = bool(probe_res["variants"]["opaque_affine"]["arms"]["sig_only"]["matched_k4_diagnostic"]["selected"]["accepted_correct"])
+        probe_res = next(
+            f for f in family_results if f["fixture_role"] == "call_emission_sanity_probe"
+        )
+        probe_g1_acc = bool(
+            probe_res["variants"]["opaque_affine"]["arms"]["sig_only"]["greedy_k1"][
+                "accepted_correct"
+            ]
+        )
+        probe_k4_acc = bool(
+            probe_res["variants"]["opaque_affine"]["arms"]["sig_only"]["matched_k4_diagnostic"][
+                "selected"
+            ]["accepted_correct"]
+        )
         crossed_fams = [f for f in family_results if f["fixture_role"] == "non_idempotent_crossed"]
         role_helped_g1 = 0
         role_helped_k4 = 0
@@ -1196,8 +1237,14 @@ def _run_gpu_crossed_helper(args: argparse.Namespace) -> dict[str, Any]:
                 swapped_acc_g1 += int(s_g1)
                 if r_g1 and not n_g1:
                     role_helped_g1 += 1
-                n_k4 = bool(a["token_matched_neutral"]["matched_k4_diagnostic"]["selected"]["accepted_correct"])
-                r_k4 = bool(a["accurate_role"]["matched_k4_diagnostic"]["selected"]["accepted_correct"])
+                n_k4 = bool(
+                    a["token_matched_neutral"]["matched_k4_diagnostic"]["selected"][
+                        "accepted_correct"
+                    ]
+                )
+                r_k4 = bool(
+                    a["accurate_role"]["matched_k4_diagnostic"]["selected"]["accepted_correct"]
+                )
                 if r_k4 and not n_k4:
                     role_helped_k4 += 1
 
@@ -1256,11 +1303,15 @@ def _run_gpu_crossed_helper(args: argparse.Namespace) -> dict[str, Any]:
                 repo_type="dataset",
                 commit_message="feat(issue-23): P1A crossed-helper isolation frozen 4B v9.4 results",
             )
-            print(f"  [results-upload] -> {args.hf_results_repo}/{args.hf_results_path}", flush=True)
+            print(
+                f"  [results-upload] -> {args.hf_results_repo}/{args.hf_results_path}", flush=True
+            )
         return result
     finally:
         tracer_mc.close()
         pool.close()
+
+
 def _run_self_test(binary: Path | None = None) -> None:
     suite_path = REPO_ROOT / "benchmarks" / "algo_bench_v1" / "suite.json"
     tasks, fam_to_split = _select_pilot_dev_tasks(suite_path)
