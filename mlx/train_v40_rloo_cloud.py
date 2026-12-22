@@ -34,6 +34,7 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import time
 from collections import defaultdict
 from collections.abc import Callable
@@ -1663,6 +1664,7 @@ class _DepthAwareNativeHead(nn.Module):
         n_done: int = 0,
         flex_alpha: float = 1.8,
         record_masks: bool = False,
+        out_prop_lps: list[list[float]] | None = None,
     ) -> list[tuple[list[int], dict[str, Any] | None, list[list[int]], list[float]]]:
         bsz = len(temps)
         if bsz == 0:
@@ -1673,6 +1675,9 @@ class _DepthAwareNativeHead(nn.Module):
         tok_names: list[list[str]] = [[] for _ in range(bsz)]
         valid_hist: list[list[list[int]]] = [[] for _ in range(bsz)]
         beh_lps: list[list[float]] = [[] for _ in range(bsz)]
+        if out_prop_lps is not None:
+            out_prop_lps.clear()
+            out_prop_lps.extend([[] for _ in range(bsz)])
         logits = np.broadcast_to(logits0[None, :], (bsz, logits0.shape[-1])).copy()
         offset = t_tot
         n_rep = self.n_heads // self.n_kv_heads
@@ -1704,8 +1709,10 @@ class _DepthAwareNativeHead(nn.Module):
                     probs /= probs.sum()
                     pick_idx = int(rng_np.choice(len(valid_ids), p=probs))
                     best_id = valid_ids[pick_idx]
+                    prop_lp = float(math.log(max(1e-30, float(probs[pick_idx]))))
                 else:
                     best_id = max(valid_ids, key=lambda v: float(eff_logits[v]))
+                    prop_lp = 0.0
                 if record_masks:
                     valid_hist[b].append(list(valid_ids))
                     max_lv = max(float(logits[b][v]) for v in valid_ids)
@@ -1714,6 +1721,8 @@ class _DepthAwareNativeHead(nn.Module):
                     )
                     lse = math.log(float(np.exp(raw_v).sum()))
                     beh_lps[b].append(float((float(logits[b][best_id]) - max_lv) - lse))
+                    if out_prop_lps is not None:
+                        out_prop_lps[b].append(prop_lp)
                 tok_ids[b].append(best_id)
                 tname = TYPED_VOCAB_NAMES[best_id]
                 tok_names[b].append(tname)
@@ -2146,6 +2155,9 @@ def main() -> None:
     parser.add_argument("--flex-alpha", type=float, default=1.8)
     parser.add_argument("--temperature", type=float, default=0.65)
     parser.add_argument("--frontier-filter", action="store_true")
+    parser.add_argument("--preserve-partial-var-groups", action="store_true")
+    parser.add_argument("--pure-masked-control", action="store_true")
+    parser.add_argument("--log-rl-diagnostics", action="store_true")
     parser.add_argument("--exclude-sft-train", action="store_true")
     parser.add_argument("--seed", type=int, default=11)
     parser.add_argument("--flex-k", type=int, default=8)
@@ -2529,6 +2541,17 @@ def main() -> None:
                 hits += 1
         return hits, round(hits / max(1, len(rl_val)), 4)
 
+    _mlx_dir = str(Path(__file__).resolve().parent)
+    if _mlx_dir not in sys.path:
+        sys.path.insert(0, _mlx_dir)
+    from tools.rl_diagnostics import (
+        RLDiagnosticsTracker,
+        build_rollout_schedule,
+        should_retire_all_fail_group,
+    )
+
+    rl_diag = RLDiagnosticsTracker() if args.log_rl_diagnostics else None
+
     def _rollout_group(row_idx: int) -> list[dict[str, Any]]:
         row = rl_pool[row_idx]
         t_pf0 = time.perf_counter() if args.profile_steps else 0.0
@@ -2538,13 +2561,18 @@ def main() -> None:
         cases = list(row["cases"])
         gold_ids = [int(x) for x in (row.get("ids") or []) if 2 <= int(x) < TYPED_VOCAB_SIZE]
         gold_len = len(gold_ids) if gold_ids else None
-        g1 = max(1, args.group_size // 2)
-        g2 = max(0, args.group_size - g1)
+        temps1, temps2, use_flex = build_rollout_schedule(
+            args.group_size,
+            args.temperature,
+            pure_masked_control=args.pure_masked_control,
+        )
         fstate = _FlexState()
         trajs: list[dict[str, Any]] = []
+        wave1_trajs: list[dict[str, Any]] = []
+        wave2_trajs: list[dict[str, Any]] = []
 
-        temps1 = [0.0] + [args.temperature] * (g1 - 1)
         t_w10 = time.perf_counter() if args.profile_steps else 0.0
+        w1_prop_lps: list[list[float]] | None = [] if rl_diag is not None else None
         wave1 = head._decode_batch_from_kv(
             init_kvs,
             logits0,
@@ -2555,6 +2583,7 @@ def main() -> None:
             rng_np=rng_np,
             flex_state=None,
             record_masks=True,
+            out_prop_lps=w1_prop_lps,
         )
         if args.profile_steps:
             prof_acc["rollout_decode_ms"].append((time.perf_counter() - t_w10) * 1000.0)
@@ -2562,28 +2591,32 @@ def main() -> None:
         wave1_res = pool.eval_cases_batch([(mod, cases) for _t, mod, _v, _l in wave1])
         if args.profile_steps:
             prof_acc["wasm_exec_ms"].append((time.perf_counter() - t_e10) * 1000.0)
-        for (t_ids, _mod, vhist, blps), res in zip(wave1, wave1_res, strict=True):
+        for wi, ((t_ids, _mod, vhist, blps), res) in enumerate(zip(wave1, wave1_res, strict=True)):
             rew = _compute_reward(res, t_ids, gold_len=gold_len) + (
                 0.05 if ((gold_len or 0) > 48 and res["all_passed"] and not res["trapped"]) else 0.0
             )
             ok = bool(res["all_passed"] and not res["trapped"])
-            trajs.append(
-                {
-                    "row_idx": row_idx,
-                    "tok_ids": t_ids,
-                    "valid_hist": vhist,
-                    "beh_lps": blps,
-                    "reward": rew,
-                    "all_passed": ok,
-                }
-            )
-            if not ok:
+            pkind = "greedy" if temps1[wi] <= 0.0 else "temp"
+            t_rec: dict[str, Any] = {
+                "row_idx": row_idx,
+                "tok_ids": t_ids,
+                "valid_hist": vhist,
+                "beh_lps": blps,
+                "reward": rew,
+                "all_passed": ok,
+                "proposal_kind": pkind,
+            }
+            if w1_prop_lps is not None:
+                t_rec["prop_lps"] = w1_prop_lps[wi]
+            trajs.append(t_rec)
+            wave1_trajs.append(t_rec)
+            if not ok and use_flex:
                 fstate.record(t_ids)
 
-        if g2 > 0:
+        if temps2:
             n_done = max(1, sum(1 for t in trajs if not t["all_passed"]))
-            temps2 = [min(0.95, args.temperature + 0.10)] * g2
             t_w20 = time.perf_counter() if args.profile_steps else 0.0
+            w2_prop_lps: list[list[float]] | None = [] if rl_diag is not None else None
             wave2 = head._decode_batch_from_kv(
                 init_kvs,
                 logits0,
@@ -2592,10 +2625,11 @@ def main() -> None:
                 pool,
                 temps=temps2,
                 rng_np=rng_np,
-                flex_state=fstate,
+                flex_state=(fstate if use_flex else None),
                 n_done=n_done,
                 flex_alpha=args.flex_alpha,
                 record_masks=True,
+                out_prop_lps=w2_prop_lps,
             )
             if args.profile_steps:
                 prof_acc["rollout_decode_ms"].append((time.perf_counter() - t_w20) * 1000.0)
@@ -2603,23 +2637,35 @@ def main() -> None:
             wave2_res = pool.eval_cases_batch([(mod, cases) for _t, mod, _v, _l in wave2])
             if args.profile_steps:
                 prof_acc["wasm_exec_ms"].append((time.perf_counter() - t_e20) * 1000.0)
-            for (t_ids, _mod, vhist, blps), res in zip(wave2, wave2_res, strict=True):
+            for wi, ((t_ids, _mod, vhist, blps), res) in enumerate(
+                zip(wave2, wave2_res, strict=True)
+            ):
                 rew = _compute_reward(res, t_ids, gold_len=gold_len) + (
                     0.05
                     if ((gold_len or 0) > 48 and res["all_passed"] and not res["trapped"])
                     else 0.0
                 )
                 ok = bool(res["all_passed"] and not res["trapped"])
-                trajs.append(
-                    {
-                        "row_idx": row_idx,
-                        "tok_ids": t_ids,
-                        "valid_hist": vhist,
-                        "beh_lps": blps,
-                        "reward": rew,
-                        "all_passed": ok,
-                    }
-                )
+                t_rec = {
+                    "row_idx": row_idx,
+                    "tok_ids": t_ids,
+                    "valid_hist": vhist,
+                    "beh_lps": blps,
+                    "reward": rew,
+                    "all_passed": ok,
+                    "proposal_kind": "flex" if use_flex else "temp",
+                }
+                if w2_prop_lps is not None:
+                    t_rec["prop_lps"] = w2_prop_lps[wi]
+                trajs.append(t_rec)
+                wave2_trajs.append(t_rec)
+        if rl_diag is not None:
+            rl_diag.record_group(
+                family=str(row.get("family") or "other"),
+                gold_len=gold_len,
+                wave1_trajs=wave1_trajs,
+                wave2_trajs=wave2_trajs,
+            )
         return trajs
 
     prof_acc: dict[str, list[float]] = defaultdict(list)
@@ -2727,18 +2773,24 @@ def main() -> None:
                 advs = _rloo_advantages(rews)
                 has_gold = bool(rl_pool[ri].get("ids"))
                 use_hg = bool(args.hard_gold_weight > 0.0 and has_gold)
+                has_var = any(
+                    abs(a) > 1e-6 and bool(t["tok_ids"]) for t, a in zip(trs, advs, strict=True)
+                )
                 if args.frontier_filter:
                     if all(t["all_passed"] for t in trs):
                         retired.add(ri)
                         retired_sat += 1
                         continue
-                    if max(rews) < 1.0 and not use_hg and rng.random() < 0.80:
+                    if max(rews) < 1.0 and should_retire_all_fail_group(
+                        max(rews),
+                        has_var,
+                        use_hg,
+                        rng.random(),
+                        preserve_partial_var=args.preserve_partial_var_groups,
+                    ):
                         retired.add(ri)
                         retired_zero += 1
                         continue
-                has_var = any(
-                    abs(a) > 1e-6 and bool(t["tok_ids"]) for t, a in zip(trs, advs, strict=True)
-                )
                 if max(rews) < 1.0 and use_hg:
                     hard_gold_ris.append(ri)
                 if has_var or (max(rews) < 1.0 and use_hg):
@@ -2814,6 +2866,17 @@ def main() -> None:
                     cur_log = head.forward_batch(hp, vp, sids, winp_d)
                     tlp, kl = _masked_kl_and_logp(cur_log, ref_log, acts_d, vm_d)
                     ratio = (tlp - beh_d).clamp(-4.0, 4.0).exp()
+                    if rl_diag is not None:
+                        r_cpu = ratio.detach().cpu().numpy()
+                        m_cpu = seq_m.numpy().astype(bool)
+                        r_vals: list[float] = []
+                        r_kinds: list[str] = []
+                        for j, t in enumerate(sub):
+                            kj = str(t.get("proposal_kind") or "unknown")
+                            row_rs = r_cpu[j][m_cpu[j]]
+                            r_vals.extend(float(x) for x in row_rs)
+                            r_kinds.extend([kj] * int(row_rs.size))
+                        rl_diag.record_update_ratios(r_vals, r_kinds)
                     obj1 = ratio * adv_d
                     obj2 = ratio.clamp(0.80, 1.28) * adv_d
                     pg_sum = -(torch.minimum(obj1, obj2) * sm_d).sum()
@@ -3024,6 +3087,8 @@ def main() -> None:
             }
             if args.profile_steps:
                 result["profile"] = _profile_summary()
+            if rl_diag is not None:
+                result["rl_diagnostics"] = rl_diag.summary()
             out_path = Path("/tmp") / Path(args.hf_results_path).name
             out_path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
             print(
@@ -3133,6 +3198,8 @@ def main() -> None:
             }
             if args.profile_steps:
                 result["profile"] = _profile_summary()
+            if rl_diag is not None:
+                result["rl_diagnostics"] = rl_diag.summary()
             out_path = Path("/tmp") / Path(args.hf_results_path).name
             out_path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
             print(
@@ -3505,6 +3572,8 @@ def main() -> None:
         }
         if args.profile_steps:
             result["profile"] = _profile_summary()
+        if rl_diag is not None:
+            result["rl_diagnostics"] = rl_diag.summary()
         if rw_res is not None:
             result["real_world_bench_v1"] = rw_res
         out_path = Path("/tmp") / Path(args.hf_results_path).name
