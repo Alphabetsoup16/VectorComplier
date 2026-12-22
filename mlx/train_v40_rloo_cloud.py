@@ -2985,6 +2985,12 @@ def main() -> None:
         frontier_stats["retired_saturated"] = retired_sat
         frontier_stats["retired_zero_no_gold"] = retired_zero
 
+        def _profile_summary() -> dict[str, Any]:
+            return {f"{k}_p50": _pct(v, 50) for k, v in sorted(prof_acc.items()) if v} | {
+                f"{k}_p95": _pct(v, 95) for k, v in sorted(prof_acc.items()) if v
+            }
+
+        eff_eval_mode = str(args.eval_mode)
         if best_step == 0 and not args.soup_ckpt:
             result = {
                 "protocol_version": "research_v1",
@@ -2996,6 +3002,8 @@ def main() -> None:
                 "soup_ckpt": args.soup_ckpt,
                 "soup_alpha": float(args.soup_alpha) if args.soup_ckpt else None,
                 "ref_ckpt": args.ref_ckpt or args.init_ckpt,
+                "ref_adapter_device": args.ref_adapter_device,
+                "eval_mode": eff_eval_mode,
                 "retain_label_smoothing": float(args.retain_label_smoothing),
                 "checkpoint_repo": args.hf_model_repo,
                 "checkpoint_path": args.init_ckpt,
@@ -3014,6 +3022,8 @@ def main() -> None:
                 "wall_seconds": round(time.perf_counter() - t_all0, 2),
                 "peak_vram_gb": peak_vram_gb,
             }
+            if args.profile_steps:
+                result["profile"] = _profile_summary()
             out_path = Path("/tmp") / Path(args.hf_results_path).name
             out_path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
             print(
@@ -3043,12 +3053,6 @@ def main() -> None:
             head.save_mlx_compatible_safetensors(ckpt_file, source_model=args.backbone)
             _upload_ckpt(best_step, best_hits)
 
-        def _profile_summary() -> dict[str, Any]:
-            return {f"{k}_p50": _pct(v, 50) for k, v in sorted(prof_acc.items()) if v} | {
-                f"{k}_p95": _pct(v, 95) for k, v in sorted(prof_acc.items()) if v
-            }
-
-        eff_eval_mode = str(args.eval_mode)
         if eff_eval_mode == "skip":
             result = {
                 "protocol_version": "research_v1",

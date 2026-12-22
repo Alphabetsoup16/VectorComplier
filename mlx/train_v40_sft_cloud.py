@@ -32,6 +32,7 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import time
 from collections import defaultdict
 from collections.abc import Callable
@@ -2225,6 +2226,10 @@ def main() -> None:
     prof_opt_step_ms: list[float] = []
     prof_step_ms: list[float] = []
 
+    _mlx_dir = str(Path(__file__).resolve().parent)
+    if _mlx_dir not in sys.path:
+        sys.path.insert(0, _mlx_dir)
+
     if args.dump_lengths_out is not None:
         from tools.batch_audit import dump_length_pairs
 
@@ -2299,7 +2304,6 @@ def main() -> None:
                 dtype=torch.long,
                 device=device,
             )
-            mb_active_toks = 0
             for j, idx in enumerate(batch_idx):
                 hj = h_tr[idx]
                 L = int(hj.shape[0])
@@ -2310,7 +2314,6 @@ def main() -> None:
                 winp[j, :wlen] = torch.tensor(tk[:-1], dtype=torch.long)
                 wtgt[j, :wlen] = torch.tensor(tk[1:], dtype=torch.long)
                 total_train_toks += wlen
-                mb_active_toks += wlen
                 if args.profile_steps:
                     useful_positions_total += L + wlen + head.num_think + 1
             if args.profile_steps:
