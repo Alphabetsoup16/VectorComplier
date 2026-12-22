@@ -220,3 +220,149 @@ def test_p0_crossed_helper_fixtures_and_prompt_validation() -> None:
                 tokenizer_sha256=tok.sha256,
                 max_prompt_len=40,
             )
+
+
+def _mk_gate_rec(
+    *,
+    accepted: bool,
+    calls_helper0: bool = False,
+    exec_status: str = "not_executed",
+    sensitivity: str = "not_tested",
+) -> dict[str, object]:
+    return {
+        "accepted_correct": accepted,
+        "calls_helper0": calls_helper0,
+        "helper_execution_status": exec_status,
+        "output_sensitivity": sensitivity,
+    }
+
+
+def _mk_gate_families(
+    *,
+    probe_g1: dict[str, object],
+    probe_k4: dict[str, object],
+    variants: dict[str, tuple[dict[str, object], dict[str, object], dict[str, object]]],
+) -> list[dict[str, object]]:
+    return [
+        {
+            "family_id": "call_emit_probe_i32",
+            "fixture_role": "call_emission_sanity_probe",
+            "variants": {
+                "opaque_affine": {
+                    "arms": {
+                        "sig_only": {
+                            "greedy_k1": probe_g1,
+                            "matched_k4_diagnostic": {"selected": probe_k4},
+                        }
+                    }
+                }
+            },
+        },
+        {
+            "family_id": "double_plus_one_i32",
+            "fixture_role": "non_idempotent_crossed",
+            "variants": {
+                vid: {
+                    "arms": {
+                        "token_matched_neutral": {
+                            "greedy_k1": n_rec,
+                            "matched_k4_diagnostic": {"selected": n_rec},
+                        },
+                        "accurate_role": {
+                            "greedy_k1": r_rec,
+                            "matched_k4_diagnostic": {"selected": r_rec},
+                        },
+                        "swapped_role": {
+                            "greedy_k1": s_rec,
+                            "matched_k4_diagnostic": {"selected": s_rec},
+                        },
+                    }
+                }
+                for vid, (n_rec, r_rec, s_rec) in variants.items()
+            },
+        },
+    ]
+
+
+def test_gate_1a_requires_helper_dependency_and_tracks_neutral_only_losses() -> None:
+    import eval_p1_frozen_pilot_cloud as pilot
+
+    helper_ok = _mk_gate_rec(
+        accepted=True,
+        calls_helper0=True,
+        exec_status="executed_all_cases",
+        sensitivity="output_sensitive",
+    )
+    # Probe passing only by ordinary inline correctness MUST fail Gate 1A.
+    inline_probe = _mk_gate_rec(accepted=True, calls_helper0=False)
+    insensitive_probe = _mk_gate_rec(
+        accepted=True,
+        calls_helper0=True,
+        exec_status="executed_all_cases",
+        sensitivity="output_insensitive",
+    )
+    for bad_probe in (inline_probe, insensitive_probe):
+        fams = _mk_gate_families(
+            probe_g1=bad_probe,
+            probe_k4=bad_probe,
+            variants={
+                "v1": (_mk_gate_rec(accepted=False), helper_ok, _mk_gate_rec(accepted=False))
+            },
+        )
+        summary = pilot.compute_gate_1a_summary(fams)
+        assert summary["probe_greedy_k1_accepted"] is True
+        assert summary["probe_greedy_k1_helper_verified"] is False
+        assert summary["verdict"] == "stopped_call_emission_probe_failed"
+
+    # Neutral-only loss yields negative net delta and stops.
+    loss_fams = _mk_gate_families(
+        probe_g1=helper_ok,
+        probe_k4=helper_ok,
+        variants={
+            "v1": (
+                _mk_gate_rec(accepted=True),
+                _mk_gate_rec(accepted=False),
+                _mk_gate_rec(accepted=False),
+            )
+        },
+    )
+    loss_sum = pilot.compute_gate_1a_summary(loss_fams)
+    assert loss_sum["role_only_wins_k1"] == 0
+    assert loss_sum["neutral_only_wins_k1"] == 1
+    assert loss_sum["net_role_minus_neutral_k1"] == -1
+    assert loss_sum["verdict"] == "stopped_accurate_role_did_not_help"
+
+    # Balanced 1 win + 1 loss (net 0) also stops.
+    tie_fams = _mk_gate_families(
+        probe_g1=helper_ok,
+        probe_k4=helper_ok,
+        variants={
+            "v1": (
+                _mk_gate_rec(accepted=True),
+                _mk_gate_rec(accepted=False),
+                _mk_gate_rec(accepted=False),
+            ),
+            "v2": (
+                _mk_gate_rec(accepted=False),
+                _mk_gate_rec(accepted=True),
+                _mk_gate_rec(accepted=False),
+            ),
+        },
+    )
+    tie_sum = pilot.compute_gate_1a_summary(tie_fams)
+    assert tie_sum["role_only_wins_k1"] == 1
+    assert tie_sum["neutral_only_wins_k1"] == 1
+    assert tie_sum["net_role_minus_neutral_k1"] == 0
+    assert tie_sum["verdict"] == "stopped_accurate_role_did_not_help"
+
+    # Committed v9.2 results JSON matches compute_gate_1a_summary verbatim.
+    res_path = REPO_ROOT / "benchmarks" / "results" / "p1_crossed_helper_4b_v92_results.json"
+    saved = json.loads(res_path.read_text(encoding="utf-8"))
+    assert saved["provenance"]["checkpoint_label"] == "qwen3_4b_v92_v5_ir172"
+    recomputed = pilot.compute_gate_1a_summary(saved["families"])
+    assert saved["gate_1a_summary"] == recomputed
+    assert recomputed["probe_greedy_k1_helper_verified"] is True
+    assert recomputed["role_only_wins_k1"] == 0
+    assert recomputed["neutral_only_wins_k1"] == 1
+    assert recomputed["net_role_minus_neutral_k1"] == -1
+    assert recomputed["verdict"] == "stopped_accurate_role_did_not_help"

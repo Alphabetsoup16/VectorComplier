@@ -986,6 +986,112 @@ def _select_best_crossed_scored(
     return best_idx, records[best_idx]
 
 
+def _is_helper_dependent_pass(rec: dict[str, Any]) -> bool:
+    """Return True only when a candidate passed, called helper0, executed, and depended on it."""
+    return bool(
+        rec.get("accepted_correct")
+        and rec.get("calls_helper0")
+        and rec.get("helper_execution_status") in ("executed_all_cases", "executed_some_cases")
+        and rec.get("output_sensitivity") == "output_sensitive"
+    )
+
+
+def compute_gate_1a_summary(family_results: list[dict[str, Any]]) -> dict[str, Any]:
+    """Compute Gate 1A with verified helper dependency on the probe and bidirectional deltas."""
+    probe_res = next(f for f in family_results if f["fixture_role"] == "call_emission_sanity_probe")
+    probe_arms = probe_res["variants"]["opaque_affine"]["arms"]["sig_only"]
+    probe_g1 = probe_arms["greedy_k1"]
+    probe_k4 = probe_arms["matched_k4_diagnostic"]["selected"]
+    probe_g1_acc = bool(probe_g1.get("accepted_correct"))
+    probe_k4_acc = bool(probe_k4.get("accepted_correct"))
+    probe_g1_helper = _is_helper_dependent_pass(probe_g1)
+    probe_k4_helper = _is_helper_dependent_pass(probe_k4)
+
+    crossed_fams = [f for f in family_results if f["fixture_role"] == "non_idempotent_crossed"]
+    neutral_acc_g1 = 0
+    role_acc_g1 = 0
+    swapped_acc_g1 = 0
+    role_only_g1 = 0
+    neutral_only_g1 = 0
+    role_only_k4 = 0
+    neutral_only_k4 = 0
+    role_only_helper_g1 = 0
+    neutral_only_helper_g1 = 0
+    role_only_helper_k4 = 0
+    neutral_only_helper_k4 = 0
+
+    for f in crossed_fams:
+        for v in f["variants"].values():
+            a = v["arms"]
+            n_g1_rec = a["token_matched_neutral"]["greedy_k1"]
+            r_g1_rec = a["accurate_role"]["greedy_k1"]
+            s_g1_rec = a["swapped_role"]["greedy_k1"]
+            n_g1 = bool(n_g1_rec.get("accepted_correct"))
+            r_g1 = bool(r_g1_rec.get("accepted_correct"))
+            s_g1 = bool(s_g1_rec.get("accepted_correct"))
+            neutral_acc_g1 += int(n_g1)
+            role_acc_g1 += int(r_g1)
+            swapped_acc_g1 += int(s_g1)
+            if r_g1 and not n_g1:
+                role_only_g1 += 1
+            if n_g1 and not r_g1:
+                neutral_only_g1 += 1
+
+            n_g1_h = _is_helper_dependent_pass(n_g1_rec)
+            r_g1_h = _is_helper_dependent_pass(r_g1_rec)
+            if r_g1_h and not n_g1_h:
+                role_only_helper_g1 += 1
+            if n_g1_h and not r_g1_h:
+                neutral_only_helper_g1 += 1
+
+            n_k4_rec = a["token_matched_neutral"]["matched_k4_diagnostic"]["selected"]
+            r_k4_rec = a["accurate_role"]["matched_k4_diagnostic"]["selected"]
+            n_k4 = bool(n_k4_rec.get("accepted_correct"))
+            r_k4 = bool(r_k4_rec.get("accepted_correct"))
+            if r_k4 and not n_k4:
+                role_only_k4 += 1
+            if n_k4 and not r_k4:
+                neutral_only_k4 += 1
+
+            n_k4_h = _is_helper_dependent_pass(n_k4_rec)
+            r_k4_h = _is_helper_dependent_pass(r_k4_rec)
+            if r_k4_h and not n_k4_h:
+                role_only_helper_k4 += 1
+            if n_k4_h and not r_k4_h:
+                neutral_only_helper_k4 += 1
+
+    net_g1 = role_only_g1 - neutral_only_g1
+    net_k4 = role_only_k4 - neutral_only_k4
+    if not probe_g1_helper and not probe_k4_helper:
+        gate_verdict = "stopped_call_emission_probe_failed"
+    elif net_g1 <= 0 and net_k4 <= 0:
+        gate_verdict = "stopped_accurate_role_did_not_help"
+    else:
+        gate_verdict = "informative_proceed_to_p1b_review"
+
+    return {
+        "probe_greedy_k1_accepted": probe_g1_acc,
+        "probe_greedy_k1_helper_verified": probe_g1_helper,
+        "probe_matched_k4_accepted": probe_k4_acc,
+        "probe_matched_k4_helper_verified": probe_k4_helper,
+        "crossed_variant_count": sum(len(f["variants"]) for f in crossed_fams),
+        "neutral_accepted_k1": neutral_acc_g1,
+        "accurate_role_accepted_k1": role_acc_g1,
+        "swapped_role_accepted_k1": swapped_acc_g1,
+        "role_only_wins_k1": role_only_g1,
+        "neutral_only_wins_k1": neutral_only_g1,
+        "net_role_minus_neutral_k1": net_g1,
+        "role_only_wins_k4": role_only_k4,
+        "neutral_only_wins_k4": neutral_only_k4,
+        "net_role_minus_neutral_k4": net_k4,
+        "role_only_helper_wins_k1": role_only_helper_g1,
+        "neutral_only_helper_wins_k1": neutral_only_helper_g1,
+        "role_only_helper_wins_k4": role_only_helper_k4,
+        "neutral_only_helper_wins_k4": neutral_only_helper_k4,
+        "verdict": gate_verdict,
+    }
+
+
 def _run_gpu_crossed_helper(args: argparse.Namespace) -> dict[str, Any]:
     import torch
     import train_v40_sft_cloud as sft_mod
@@ -1207,53 +1313,10 @@ def _run_gpu_crossed_helper(args: argparse.Namespace) -> dict[str, Any]:
             )
 
         # Evaluate Hard Stop Gate 1A objectively from the data.
-        probe_res = next(
-            f for f in family_results if f["fixture_role"] == "call_emission_sanity_probe"
+        gate_1a_summary = compute_gate_1a_summary(family_results)
+        checkpoint_label = (
+            "qwen3_4b_v92_v5_ir172" if head_sha256 == DEFAULT_CROSSED_HEAD_SHA256 else "custom"
         )
-        probe_g1_acc = bool(
-            probe_res["variants"]["opaque_affine"]["arms"]["sig_only"]["greedy_k1"][
-                "accepted_correct"
-            ]
-        )
-        probe_k4_acc = bool(
-            probe_res["variants"]["opaque_affine"]["arms"]["sig_only"]["matched_k4_diagnostic"][
-                "selected"
-            ]["accepted_correct"]
-        )
-        crossed_fams = [f for f in family_results if f["fixture_role"] == "non_idempotent_crossed"]
-        role_helped_g1 = 0
-        role_helped_k4 = 0
-        neutral_acc_g1 = 0
-        role_acc_g1 = 0
-        swapped_acc_g1 = 0
-        for f in crossed_fams:
-            for v in f["variants"].values():
-                a = v["arms"]
-                n_g1 = bool(a["token_matched_neutral"]["greedy_k1"]["accepted_correct"])
-                r_g1 = bool(a["accurate_role"]["greedy_k1"]["accepted_correct"])
-                s_g1 = bool(a["swapped_role"]["greedy_k1"]["accepted_correct"])
-                neutral_acc_g1 += int(n_g1)
-                role_acc_g1 += int(r_g1)
-                swapped_acc_g1 += int(s_g1)
-                if r_g1 and not n_g1:
-                    role_helped_g1 += 1
-                n_k4 = bool(
-                    a["token_matched_neutral"]["matched_k4_diagnostic"]["selected"][
-                        "accepted_correct"
-                    ]
-                )
-                r_k4 = bool(
-                    a["accurate_role"]["matched_k4_diagnostic"]["selected"]["accepted_correct"]
-                )
-                if r_k4 and not n_k4:
-                    role_helped_k4 += 1
-
-        if not probe_g1_acc and not probe_k4_acc:
-            gate_verdict = "stopped_call_emission_probe_failed"
-        elif role_helped_g1 == 0 and role_helped_k4 == 0:
-            gate_verdict = "stopped_accurate_role_did_not_help"
-        else:
-            gate_verdict = "informative_proceed_to_p1b_review"
 
         result: dict[str, Any] = {
             "protocol_version": "research_v1",
@@ -1263,6 +1326,7 @@ def _run_gpu_crossed_helper(args: argparse.Namespace) -> dict[str, Any]:
                 "hf_model_repo": args.hf_model_repo,
                 "hf_model_revision": args.hf_model_revision,
                 "checkpoint_path": args.hf_ckpt_path,
+                "checkpoint_label": checkpoint_label,
                 "head_sha256": head_sha256,
                 "tokenizer_sha256": tokenizer_sha256,
                 "mlx_py_tokenizer_parity_verified": True,
@@ -1279,17 +1343,7 @@ def _run_gpu_crossed_helper(args: argparse.Namespace) -> dict[str, Any]:
             "fixture_verification": fixture_matrix,
             "prompt_audit": prompt_audit,
             "families": family_results,
-            "gate_1a_summary": {
-                "probe_greedy_k1_accepted": probe_g1_acc,
-                "probe_matched_k4_accepted": probe_k4_acc,
-                "crossed_variant_count": sum(len(f["variants"]) for f in crossed_fams),
-                "neutral_accepted_k1": neutral_acc_g1,
-                "accurate_role_accepted_k1": role_acc_g1,
-                "swapped_role_accepted_k1": swapped_acc_g1,
-                "role_helped_over_neutral_k1": role_helped_g1,
-                "role_helped_over_neutral_k4": role_helped_k4,
-                "verdict": gate_verdict,
-            },
+            "gate_1a_summary": gate_1a_summary,
             "wall_seconds": round(time.perf_counter() - t0, 2),
         }
         out_path = Path("/tmp") / Path(args.hf_results_path).name
@@ -1301,7 +1355,7 @@ def _run_gpu_crossed_helper(args: argparse.Namespace) -> dict[str, Any]:
                 path_in_repo=args.hf_results_path,
                 repo_id=args.hf_results_repo,
                 repo_type="dataset",
-                commit_message="feat(issue-23): P1A crossed-helper isolation frozen 4B v9.4 results",
+                commit_message="feat(issue-23): P1A crossed-helper isolation frozen 4B results",
             )
             print(
                 f"  [results-upload] -> {args.hf_results_repo}/{args.hf_results_path}", flush=True
@@ -1853,7 +1907,7 @@ def main() -> int:
         if not args.expected_head_sha256:
             args.expected_head_sha256 = DEFAULT_CROSSED_HEAD_SHA256
         if args.hf_results_path == "research_v1/p1_frozen_4b_v92_capped_pilot_results.json":
-            args.hf_results_path = "research_v1/p1_crossed_helper_4b_v94_results.json"
+            args.hf_results_path = "research_v1/p1_crossed_helper_4b_v92_results.json"
         if args.self_test:
             _run_crossed_self_test(binary=bin_path)
             return 0

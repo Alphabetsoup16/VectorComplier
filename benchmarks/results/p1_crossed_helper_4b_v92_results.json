@@ -17,7 +17,8 @@
     "decode_settings": {
       "primary": "greedy_k1",
       "secondary_diagnostic": "matched_k4_same_seed_no_retries"
-    }
+    },
+    "checkpoint_label": "qwen3_4b_v92_v5_ir172"
   },
   "fixture_verification": {
     "call_emit_probe_i32": {
@@ -2651,13 +2652,23 @@
   ],
   "gate_1a_summary": {
     "probe_greedy_k1_accepted": true,
+    "probe_greedy_k1_helper_verified": true,
     "probe_matched_k4_accepted": true,
+    "probe_matched_k4_helper_verified": true,
     "crossed_variant_count": 4,
     "neutral_accepted_k1": 2,
     "accurate_role_accepted_k1": 1,
     "swapped_role_accepted_k1": 1,
-    "role_helped_over_neutral_k1": 0,
-    "role_helped_over_neutral_k4": 0,
+    "role_only_wins_k1": 0,
+    "neutral_only_wins_k1": 1,
+    "net_role_minus_neutral_k1": -1,
+    "role_only_wins_k4": 0,
+    "neutral_only_wins_k4": 0,
+    "net_role_minus_neutral_k4": 0,
+    "role_only_helper_wins_k1": 0,
+    "neutral_only_helper_wins_k1": 0,
+    "role_only_helper_wins_k4": 0,
+    "neutral_only_helper_wins_k4": 0,
     "verdict": "stopped_accurate_role_did_not_help"
   },
   "wall_seconds": 223.52
