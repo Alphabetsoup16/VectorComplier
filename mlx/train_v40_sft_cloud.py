@@ -2145,9 +2145,13 @@ def main() -> None:
     val_rows = [r for r in val_rows_raw if r.get("cases")]
     val_norm_prompts = {_norm_split_prompt(r["prompt"]) for r in val_rows_raw if r.get("prompt")}
     val_new_families = {
-        str(r["family"])
+        str(r["family"]).strip()
         for r in val_rows_raw
-        if r.get("family") and str(r["family"]).startswith(("v44", "v81"))
+        if r.get("family")
+        and (
+            str(r["family"]).strip().startswith(("v44", "v81"))
+            or str(r.get("source") or "").strip().startswith(("v44", "v81"))
+        )
     }
     excl_sft_val_overlap = 0
     excl_sft_val_fam = 0
@@ -2167,7 +2171,7 @@ def main() -> None:
             if _norm_split_prompt(r.get("prompt") or "") in val_norm_prompts:
                 excl_sft_val_overlap += 1
                 continue
-            fam = str(r.get("family") or "")
+            fam = str(r.get("family") or "").strip()
             if fam and fam in val_new_families:
                 excl_sft_val_fam += 1
                 continue
