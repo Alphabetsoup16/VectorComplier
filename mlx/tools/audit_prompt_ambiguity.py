@@ -191,6 +191,40 @@ def _collect_v44_pure_spec_items(seed: int = 44) -> list[dict[str, Any]]:
     return out
 
 
+def audit_rust_spec_collisions(seed: int = 44) -> dict[str, Any]:
+    """Find normalized prompts shared by distinct Bucket A Rust specs pre-dedup."""
+    import build_v44_corpus as b44
+    from build_v44_extra_buckets import build_extra_rust_specs
+
+    rng = random.Random(seed)
+    specs = b44._build_v44_rust_specs(rng) + build_extra_rust_specs(
+        rng, b44.RustSpecV44, b44._paraphrase, b44._expand_scalar_test_args
+    )
+    by_prompt: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    for sp in specs:
+        for pr in sp.prompts:
+            by_prompt[norm_prompt_exact(pr)].append((sp.name, sp.rust_sig_body))
+    collisions: list[dict[str, Any]] = []
+    for np_, grp in sorted(by_prompt.items()):
+        srcs = {src for _, src in grp}
+        if len(srcs) > 1:
+            collisions.append(
+                {
+                    "norm_prompt": np_,
+                    "n_rows": len(grp),
+                    "n_distinct_programs": len(srcs),
+                    "families": sorted({nm for nm, _ in grp})[:8],
+                }
+            )
+    return {
+        "total_rust_specs": len(specs),
+        "total_unique_norm_prompts": len(by_prompt),
+        "colliding_norm_prompts": len(collisions),
+        "total_colliding_rows": sum(c["n_rows"] for c in collisions),
+        "examples": collisions[:15],
+    }
+
+
 def _read_jsonl(path: Path) -> list[dict[str, Any]]:
     return [
         json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()
@@ -221,6 +255,7 @@ def main() -> None:
     else:
         items = _collect_v44_pure_spec_items(seed=args.seed)
         report = audit_prompt_collisions(items)
+        report["bucket_a_rust"] = audit_rust_spec_collisions(seed=args.seed)
 
     text = json.dumps(report, indent=2)
     if args.json_out is not None:

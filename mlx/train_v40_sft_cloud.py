@@ -23,6 +23,7 @@ BEFORE running eval (so trained weights are preserved even if eval is interrupte
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -1840,6 +1841,8 @@ def _eval_realworld_suite(
     pool: Any,
     layer_split: int,
     device: torch.device,
+    *,
+    save_outcomes: bool = False,
 ) -> dict[str, Any]:
     suite = json.loads(rw_path.read_text(encoding="utf-8"))
     tasks = list(suite["tasks"])
@@ -1848,6 +1851,7 @@ def _eval_realworld_suite(
     solved = 0
     valid = 0
     by_cat: dict[str, dict[str, int]] = defaultdict(lambda: {"solved": 0, "valid": 0, "total": 0})
+    outcomes: dict[str, int] = {}
     for ri, t in enumerate(tasks):
         pt = list(t["param_types"])
         rt = str(t["result_type"])
@@ -1884,6 +1888,9 @@ def _eval_realworld_suite(
         cm["total"] += 1
         cm["valid"] += int(mod is not None)
         cm["solved"] += int(ok)
+        if save_outcomes:
+            tid = str(t.get("id") or t.get("task_id") or f"rw_{ri}")
+            outcomes[tid] = int(ok)
     del h_rw
     cat_summary = {k: f"{v['solved']}/{v['total']}" for k, v in sorted(by_cat.items())}
     print(
@@ -1891,13 +1898,16 @@ def _eval_realworld_suite(
         f"({100.0 * solved / max(1, len(tasks)):.1f}%) cats={cat_summary}",
         flush=True,
     )
-    return {
+    out_rw: dict[str, Any] = {
         "tasks": len(tasks),
         "valid": valid,
         "solved": solved,
         "solve_rate": round(solved / max(1, len(tasks)), 4),
         "by_category": dict(sorted(by_cat.items())),
     }
+    if save_outcomes:
+        out_rw["outcomes"] = outcomes
+    return out_rw
 
 
 def _build_skipped_m2() -> dict[str, Any]:
@@ -2058,6 +2068,10 @@ def main() -> None:
     parser.add_argument("--use-ckpt", action="store_true")
     parser.add_argument("--data-dir", type=Path, default=Path("/vcdata"))
     parser.add_argument("--dataset-dir", default="v40")
+    parser.add_argument("--train-file", type=Path, default=None)
+    parser.add_argument("--val-file", type=Path, default=None)
+    parser.add_argument("--max-train-tokens", type=int, default=0)
+    parser.add_argument("--save-task-outcomes", action="store_true")
     parser.add_argument("--realworld-suite", type=Path, default=None)
     parser.add_argument("--skip-heavy-eval", action="store_true")
     parser.add_argument("--eval-mode", choices=["full", "dev", "skip"], default="full")
@@ -2120,22 +2134,30 @@ def main() -> None:
         p.requires_grad_(False)
 
     # Load & FREEZE validation split FIRST before loading train split
+    val_path = args.val_file or (
+        args.data_dir / args.dataset_dir / f"{args.dataset_dir}_sft_val.jsonl"
+    )
     val_rows_raw = [
         json.loads(line)
-        for line in (args.data_dir / args.dataset_dir / f"{args.dataset_dir}_sft_val.jsonl")
-        .read_text(encoding="utf-8")
-        .splitlines()
+        for line in val_path.read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
     val_rows = [r for r in val_rows_raw if r.get("cases")]
     val_norm_prompts = {_norm_split_prompt(r["prompt"]) for r in val_rows_raw if r.get("prompt")}
+    val_new_families = {
+        str(r["family"])
+        for r in val_rows_raw
+        if r.get("family") and str(r["family"]).startswith(("v44", "v81"))
+    }
     excl_sft_val_overlap = 0
+    excl_sft_val_fam = 0
     if args.epochs > 0:
+        train_path = args.train_file or (
+            args.data_dir / args.dataset_dir / f"{args.dataset_dir}_sft_train.jsonl"
+        )
         train_rows_raw = [
             r
-            for line in (args.data_dir / args.dataset_dir / f"{args.dataset_dir}_sft_train.jsonl")
-            .read_text(encoding="utf-8")
-            .splitlines()
+            for line in train_path.read_text(encoding="utf-8").splitlines()
             if line.strip()
             for r in [json.loads(line)]
             if any(2 <= int(x) < TYPED_VOCAB_SIZE for x in (r.get("ids") or []))
@@ -2145,14 +2167,19 @@ def main() -> None:
             if _norm_split_prompt(r.get("prompt") or "") in val_norm_prompts:
                 excl_sft_val_overlap += 1
                 continue
+            fam = str(r.get("family") or "")
+            if fam and fam in val_new_families:
+                excl_sft_val_fam += 1
+                continue
             train_rows.append(r)
         assert not any(
             _norm_split_prompt(r.get("prompt") or "") in val_norm_prompts for r in train_rows
         ), "SFT split hygiene violation"
         random.Random(args.seed).shuffle(train_rows)
         print(
-            f"[split-hygiene] sft_excl_val_prompt={excl_sft_val_overlap} verified_overlap=0 "
-            f"max_prompt_len={MAX_PROMPT_LEN}",
+            f"[split-hygiene] train={train_path} val={val_path} "
+            f"sft_excl_val_prompt={excl_sft_val_overlap} sft_excl_val_family={excl_sft_val_fam} "
+            f"verified_overlap=0 max_prompt_len={MAX_PROMPT_LEN}",
             flush=True,
         )
     else:
@@ -2206,7 +2233,16 @@ def main() -> None:
 
     opt = torch.optim.AdamW(head.parameters(), lr=args.lr, weight_decay=0.01)
     eff_bsz = args.batch_size * args.grad_accum
-    est_opt_steps = max(1, args.epochs * math.ceil(len(train_rows) / eff_bsz))
+    if args.max_train_tokens > 0 and train_rows:
+        mean_toks = sum(
+            max(1, min(MAX_SEQ_LEN, sum(2 <= int(x) < TYPED_VOCAB_SIZE for x in r["ids"])))
+            for r in train_rows
+        ) / float(len(train_rows))
+        est_opt_steps = max(
+            1, math.ceil(float(args.max_train_tokens) / max(1.0, eff_bsz * mean_toks))
+        )
+    else:
+        est_opt_steps = max(1, args.epochs * math.ceil(len(train_rows) / eff_bsz))
     warmup_steps = max(1, int(0.05 * est_opt_steps))
 
     def _lr_lambda(step: int) -> float:
@@ -2364,9 +2400,13 @@ def main() -> None:
                     t_step_cur = now_t
                 opt_steps += 1
                 micro_count = 0
+                if args.max_train_tokens > 0 and total_train_toks >= args.max_train_tokens:
+                    break
         avg_loss = round(ep_loss / max(1, n_mb), 4)
         epoch_losses.append(avg_loss)
-        print(f"  ep {ep}/{args.epochs} loss={avg_loss:.4f}", flush=True)
+        print(f"  ep {ep}/{args.epochs} loss={avg_loss:.4f} toks={total_train_toks}", flush=True)
+        if args.max_train_tokens > 0 and total_train_toks >= args.max_train_tokens:
+            break
     if device.type == "cuda":
         torch.cuda.synchronize()
     train_s = round(time.perf_counter() - t_tr0, 2)
@@ -2475,6 +2515,7 @@ def main() -> None:
             v38_by_fam: dict[str, dict[str, int]] = defaultdict(
                 lambda: {"solved": 0, "valid": 0, "total": 0}
             )
+            v38_val_outcomes: dict[str, int] = {}
             for vi, row in enumerate(val_eval_rows):
                 init_kvs, logits0, t_tot = head._prefill_kv(
                     h_v38[vi].unsqueeze(0), _row_sig_id(row)
@@ -2483,6 +2524,11 @@ def main() -> None:
                 ok_v = pool.eval_cases_detailed(mod, list(row["cases"]))["all_passed"]
                 v38_valid += int(mod is not None)
                 v38_solved += int(ok_v)
+                if args.save_task_outcomes:
+                    key_v = hashlib.sha256(
+                        _norm_split_prompt(row.get("prompt") or "").encode("utf-8")
+                    ).hexdigest()[:12]
+                    v38_val_outcomes[key_v] = int(ok_v)
                 fm = v38_by_fam[str(row.get("family") or "other")]
                 fm["total"] += 1
                 fm["valid"] += int(mod is not None)
@@ -2547,6 +2593,7 @@ def main() -> None:
                 }
             )
             decode_ms_all: list[float] = []
+            eval_296_outcomes: dict[str, int] = {}
             for ei, task in enumerate(eval_296):
                 cases = list(task.get("cases") or [])
                 eval_cache: dict[int, bool] = {}
@@ -2586,6 +2633,9 @@ def main() -> None:
                 decode_ms_all.append(d_ms)
                 valid_296 += int(g_mod is not None)
                 greedy_296 += int(g_ok)
+                if args.save_task_outcomes:
+                    tid_e = str(task.get("id") or task.get("task_id") or f"{task['suite']}_{ei}")
+                    eval_296_outcomes[tid_e] = int(g_ok)
                 if f_ok is not None:
                     flex_296_cnt += int(f_ok)
                 st = by_suite[task["suite"]]
@@ -2633,7 +2683,14 @@ def main() -> None:
             # 3 & 4. M2 sealed_600_cohort_1 and cohort_2 (fixed ordinal parser, iter_locals=4)
             if args.realworld_suite is not None and args.realworld_suite.is_file():
                 rw_res = _eval_realworld_suite(
-                    args.realworld_suite, model, tokenizer, head, pool, args.layer_split, device
+                    args.realworld_suite,
+                    model,
+                    tokenizer,
+                    head,
+                    pool,
+                    args.layer_split,
+                    device,
+                    save_outcomes=args.save_task_outcomes,
                 )
             if not run_heavy_eval:
                 m2_c1 = _build_skipped_m2()
@@ -2702,6 +2759,12 @@ def main() -> None:
             "m2_sealed_600_cohort_1_prompt_only": m2_c1,
             "m2_sealed_600_cohort_2_prompt_only": m2_c2,
         }
+        if args.save_task_outcomes and eff_eval_mode != "skip":
+            result["task_outcomes"] = {
+                "v38_val": v38_val_outcomes,
+                "eval_296_greedy": eval_296_outcomes,
+                "realworld_40": (rw_res.get("outcomes", {}) if rw_res else {}),
+            }
         if args.profile_steps:
             pad_frac = (
                 round(1.0 - float(useful_positions_total) / float(padded_positions_total), 5)

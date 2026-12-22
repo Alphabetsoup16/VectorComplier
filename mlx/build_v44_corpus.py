@@ -732,7 +732,7 @@ def _build_v44_rust_specs(rng: random.Random) -> list[RustSpecV44]:
                     ["i64", "i64", "i64"],
                     "i64",
                     f"High-precision i64 {unit} fee capped at {c}.",
-                    f"min(({a} * {b}) / {denom}, {c})",
+                    f"i64: min(({a} * {b}) / {denom}, {c})",
                     f"compute 64-bit fee {a}*{b}/{denom} and cap at {c}",
                     "high-value clearinghouses",
                     [
@@ -944,7 +944,7 @@ def _build_v44_rust_specs(rng: random.Random) -> list[RustSpecV44]:
             "i32",
             f"Circuit breaker scaling errors by {k_const * 10}/total and tripping at >= thresh.",
             f"1 if total>0 and (errs*{k_const * 10})/total >= thresh else 0",
-            "guard total<=0; trip (1) if scaled error ratio >= thresh",
+            f"guard total<=0; trip (1) if (errs * {k_const * 10}) / total >= thresh",
             "service circuit breakers",
             [(5, 100, 5), (20, 100, 10), (0, 0, 1), (1, 10, 5), (50, 100, 100), (3, 10, 1)],
         )
@@ -1368,7 +1368,7 @@ def _build_v44_rust_specs(rng: random.Random) -> list[RustSpecV44]:
             ["i64", "i64", "i64"],
             "i64",
             f"64-bit affine clamp: clamp(x * {c_mul} + {c_off}, lo, hi).",
-            f"clamp(x * {c_mul} + {c_off}, lo, hi)",
+            f"i64: clamp(x * {c_mul} + {c_off}, lo, hi)",
             f"compute 64-bit x*{c_mul}+{c_off} and clamp into [lo, hi]",
             "64-bit ledger guards",
             [

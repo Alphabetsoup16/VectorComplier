@@ -358,7 +358,7 @@ def build_extra_rust_specs(
             "i32",
             f"One Adler-style checksum step mod {65521 if k % 2 == 0 else (251 + k)} packing (s2<<16)|s1.",
             f"s1=(a+(byte_v&255))%{65521 if k % 2 == 0 else (251 + k)}; s2=(b+s1)%{65521 if k % 2 == 0 else (251 + k)}; (s2<<16)|s1",
-            "advance rolling sums modulo modulus and pack into 32-bit word",
+            f"advance rolling sums modulo {65521 if k % 2 == 0 else (251 + k)} and pack (s2<<16)|s1",
             "stream checksums",
             [(1, 0, 65), (10, 20, 255), (0, 0, 0), (500, 1000, 42), (65520, 10, 5), (250, 100, 99)],
         )
@@ -371,7 +371,7 @@ def build_extra_rust_specs(
             "i64",
             f"64-bit SplitMix-style round with shifts {12 + (k % 20)} and {7 + (k % 17)}.",
             f"y=(x^(x>>u {12 + (k % 20)}))*c; y^(y>>u {7 + (k % 17)})",
-            "xor-shift right, multiply by c, and xor-shift right again",
+            f"xor-shift right {12 + (k % 20)}, multiply by c, and xor-shift right {7 + (k % 17)}",
             "64-bit avalanche hashing",
             [(1, 31), (123456789, 1000003), (0, 7), (-1, 13), (42, 99), (987654321, 17)],
         )
@@ -404,7 +404,7 @@ def build_extra_rust_specs(
             "i32",
             f"One-bit CRC step with polynomial {0x8000 | (k * 137)}.",
             f"x=crc^(b&255); (x>>u 1)^{0x8000 | (k * 137)} if x&1 else (x>>u 1)",
-            "XOR low byte into crc, shift right 1, XOR polynomial if LSB was 1",
+            f"XOR low byte into crc, shift right 1, XOR {0x8000 | (k * 137)} if LSB was 1",
             "CRC step logic",
             [(0, 1), (1, 0), (255, 255), (42, 17), (100, 3), (0x1234, 0x56)],
         )
@@ -435,9 +435,9 @@ def build_extra_rust_specs(
             ["a", "b", "c"],
             ["i32", "i32", "i32"],
             "i32",
-            f"Pack three masked fields into a 32-bit word (shifts 0, {min(16, (k % 8) + 4)}, {min(24, (k % 8) + 12)}).",
-            "pack3(a, b, c)",
-            "mask and shift a, b, c into disjoint bitfields and OR them together",
+            f"Pack (a&{(1 << min(8, (k % 6) + 2)) - 1}) | ((b&255)<<{min(16, (k % 8) + 4)}) | ((c&255)<<{min(24, (k % 8) + 12)}).",
+            f"(a&{(1 << min(8, (k % 6) + 2)) - 1}) | ((b&255)<<{min(16, (k % 8) + 4)}) | ((c&255)<<{min(24, (k % 8) + 12)})",
+            f"mask a with {(1 << min(8, (k % 6) + 2)) - 1}, shift b by {min(16, (k % 8) + 4)}, shift c by {min(24, (k % 8) + 12)}, and OR together",
             "compact header serialization",
             [(1, 2, 3), (255, 128, 64), (0, 1, 0), (15, 255, 1), (7, 9, 11), (10, 20, 30)],
         )

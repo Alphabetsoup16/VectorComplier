@@ -13,6 +13,7 @@ from tools.audit_prompt_ambiguity import (  # noqa: E402
     _collect_v44_pure_spec_items,
     audit_composition_split,
     audit_prompt_collisions,
+    audit_rust_spec_collisions,
 )
 from tools.probe_audit import (  # noqa: E402
     audit,
@@ -136,6 +137,9 @@ def test_repaired_v44_corpus_templates_eliminate_all_collisions() -> None:
         rep = audit_prompt_collisions(items)
         assert rep["colliding_norm_prompts"] == 0, rep
         assert rep["total_colliding_rows"] == 0, rep
+        rust_rep = audit_rust_spec_collisions(seed=seed)
+        assert rust_rep["colliding_norm_prompts"] == 0, rust_rep
+        assert rust_rep["total_colliding_rows"] == 0, rust_rep
         for it in items:
             if it["family"].startswith("v44_b_br2_find_"):
                 for pr in it["prompts"]:
