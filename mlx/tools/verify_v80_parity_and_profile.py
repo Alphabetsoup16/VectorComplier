@@ -595,7 +595,7 @@ def _check_3_action_masked_logp(device: Any) -> dict[str, Any]:
 
     max_lp_diff = 0.0
     max_kl_diff = 0.0
-    cur_t = torch.tensor([[raw]], dtype=torch.float32, device=device)
+    cur_t = torch.from_numpy(raw[None, None, :].copy()).to(dtype=torch.float32, device=device)
     ref_t = cur_t.clone()
     vm = torch.zeros((1, 1, 5), dtype=torch.bool, device=device)
     for v in valid_ids:

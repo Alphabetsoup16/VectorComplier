@@ -1803,8 +1803,9 @@ def _run_self_test() -> None:
     ] == ["i32", "i32", "i32", "i32"]
     # Verify weighted CE matches unbucketed microbatch-mean CE gradients exactly.
     head.zero_grad(set_to_none=True)
+    logits_ref = head.forward_batch(hp, vp, sids, winp)
     loss_ref = F.cross_entropy(
-        logits.reshape(-1, TYPED_VOCAB_SIZE), wtgt.reshape(-1), ignore_index=-100
+        logits_ref.reshape(-1, TYPED_VOCAB_SIZE), wtgt.reshape(-1), ignore_index=-100
     )
     (loss_ref / 2.0).backward()
     ref_grads = {
@@ -1815,7 +1816,8 @@ def _run_self_test() -> None:
     head.zero_grad(set_to_none=True)
     active_cnt = int((wtgt != -100).sum().item())
     w_row = 1.0 / float(active_cnt * 2)
-    loss_w = _compute_weighted_ce_loss(logits, wtgt, [w_row, w_row])
+    logits_w = head.forward_batch(hp, vp, sids, winp)
+    loss_w = _compute_weighted_ce_loss(logits_w, wtgt, [w_row, w_row])
     loss_w.backward()
     max_gdiff = max(
         float((ref_grads[k] - p.grad).abs().max().item())
