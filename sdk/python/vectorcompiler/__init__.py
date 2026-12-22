@@ -44,7 +44,9 @@ from .dag_outliner import (
     DagOutlinePrediction,
     LearnedWavefrontOutliner,
     StageSpec,
+    build_dag_outline_prompt,
     default_stage_specs_for_topology,
+    parse_stage_specs_json,
 )
 from .decomposer import (
     CAND_FEATURE_DIM,
@@ -261,6 +263,7 @@ __all__ = [
     "autoregressive_masked_greedy_decode",
     "block_speculative_decode",
     "build_agent_launch_env",
+    "build_dag_outline_prompt",
     "build_verdict_assumptions",
     "canonical_sig_id",
     "canonicalize_prompt",
@@ -297,6 +300,7 @@ __all__ = [
     "masked_greedy_argmax",
     "mine_macro_motifs",
     "pack_ternary_2bit",
+    "parse_stage_specs_json",
     "quantize_absmean_ternary",
     "resolve_server_assets",
     "run_metal_shader_mlx",

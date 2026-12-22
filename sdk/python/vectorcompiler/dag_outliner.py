@@ -10,9 +10,12 @@ via `ManifoldClient.plan_module` and verifying end-to-end in Wasmtime.
 
 from __future__ import annotations
 
+import itertools
+import json
 import math
+import re
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -81,6 +84,8 @@ class StageSpec:
     locals: tuple[str, ...] = ()
     depends_on: tuple[str, ...] = ()
     has_memory: bool = False
+    unit_cases: tuple[dict[str, Any], ...] = ()
+    fixed_ir: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,6 +102,9 @@ class CompositionalExecResult:
     wasm_bytes: int = 0
     reason: str = ""
     e2e_verified: bool = False
+    candidates_evaluated: int = 0
+    helper_calls_verified: bool = False
+    stages_summary: list[dict[str, Any]] = field(default_factory=list)
 
 
 class LearnedWavefrontOutliner:
@@ -354,6 +362,265 @@ def _keep_gelu_import(_x: np.ndarray) -> np.ndarray:
     return _gelu_tanh(_x)
 
 
+_VALID_WASM_TYPES: frozenset[str] = frozenset({"i32", "i64", "f32"})
+_THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+_CODE_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL | re.IGNORECASE)
+
+
+def _body_uses_call_local(body: Sequence[dict[str, Any]]) -> bool:
+    """Return True if an IR body recursively contains at least one `call_local` op."""
+    for instr in body:
+        if not isinstance(instr, dict):
+            continue
+        if instr.get("op") == "call_local":
+            return True
+        for key in ("body", "then_body", "else_body"):
+            nested = instr.get(key)
+            if isinstance(nested, list) and _body_uses_call_local(nested):
+                return True
+    return False
+
+
+def build_dag_outline_prompt(
+    prompt: str,
+    topology: str,
+    *,
+    param_types: Sequence[str],
+    result_type: str = "i32",
+    has_memory: bool = False,
+) -> str:
+    """Construct a compact structural JSON-planning prompt for multi-stage DAG decomposition."""
+    pt_json = json.dumps([str(x) for x in param_types] or ["i32"])
+    mem_s = "true" if has_memory else "false"
+    return (
+        "Decompose this WebAssembly function into EXACTLY 2 compact acyclic stages "
+        "(1 pure leaf helper first, 1 root driver last).\n"
+        f"Topology: {topology}\n"
+        f"Root params: {pt_json}\n"
+        f"Root result: {result_type}\n"
+        f"Uses linear memory: {mem_s}\n"
+        f"Specification: {prompt}\n\n"
+        "Output ONLY a single-line compact JSON object (no markdown, no unit_cases, no extra wrapper stage):\n"
+        '{"stages":[{"name":"...","prompt":"...","params":[...],"locals":[...],"result":"...","has_memory":false,"depends_on":[]},'
+        '{"name":"...","prompt":"... calling helper 0 (via call_local_0) ...","params":'
+        f"{pt_json},"
+        f'"locals":[...],"result":"{result_type}","has_memory":{mem_s},"depends_on":["<helper_name>"]'
+        "}]}\n"
+        "Rules:\n"
+        "- Stage 0 (helper) must be the inner formula/predicate/step with exact math/bit ops and NO memory when possible.\n"
+        "- Stage 1 (root) must match Root params/result/memory, list Stage 0 in depends_on, and its prompt MUST explicitly say 'helper 0 (via call_local_0)' with exact loop bounds and accumulator.\n"
+        '- Valid types: i32, i64, f32. Keep locals minimal (e.g. ["i32","i32"] for 1 loop, ["i32","i32","i32"] for 2 loops or acc+i+j).'
+    )
+
+
+def _extract_json_object_text(text: str) -> str | None:
+    cleaned = _THINK_BLOCK_RE.sub("", text).strip()
+    fence = _CODE_FENCE_RE.search(cleaned)
+    if fence:
+        cleaned = fence.group(1).strip()
+    start = cleaned.find("{")
+    if start < 0:
+        return None
+    depth = 0
+    in_str = False
+    esc = False
+    for idx in range(start, len(cleaned)):
+        ch = cleaned[idx]
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return cleaned[start : idx + 1]
+    return None
+
+
+def _normalize_typed_unit_cases(
+    raw_cases: Any,
+    params: tuple[str, ...],
+    result: str,
+) -> tuple[dict[str, Any], ...]:
+    if not isinstance(raw_cases, list):
+        return ()
+    out: list[dict[str, Any]] = []
+    for item in raw_cases[:4]:
+        if not isinstance(item, dict):
+            continue
+        raw_args = item.get("args")
+        raw_exp = item.get("expect")
+        if not isinstance(raw_args, list) or len(raw_args) != len(params):
+            continue
+        norm_args: list[dict[str, Any]] = []
+        ok = True
+        for pt, av in zip(params, raw_args, strict=True):
+            if (
+                isinstance(av, dict)
+                and av.get("type") == pt
+                and isinstance(av.get("value"), (int, float))
+            ):
+                val = float(av["value"]) if pt == "f32" else int(av["value"])
+                norm_args.append({"type": pt, "value": val})
+            elif isinstance(av, (int, float)) and not isinstance(av, bool):
+                val = float(av) if pt == "f32" else int(av)
+                norm_args.append({"type": pt, "value": val})
+            else:
+                ok = False
+                break
+        if not ok:
+            continue
+        if (
+            isinstance(raw_exp, dict)
+            and raw_exp.get("type") == result
+            and isinstance(raw_exp.get("value"), (int, float))
+        ):
+            ev = float(raw_exp["value"]) if result == "f32" else int(raw_exp["value"])
+            norm_exp = {"type": result, "value": ev}
+        elif isinstance(raw_exp, (int, float)) and not isinstance(raw_exp, bool):
+            ev = float(raw_exp) if result == "f32" else int(raw_exp)
+            norm_exp = {"type": result, "value": ev}
+        else:
+            continue
+        case_d: dict[str, Any] = {"args": norm_args, "expect": norm_exp}
+        if item.get("memory_hex") is not None:
+            case_d["memory_hex"] = str(item["memory_hex"])
+        out.append(case_d)
+    return tuple(out)
+
+
+def parse_stage_specs_json(
+    text: str,
+    *,
+    fallback_param_types: Sequence[str],
+    fallback_result_type: str = "i32",
+    fallback_has_memory: bool = False,
+) -> list[StageSpec] | None:
+    """Parse and validate a JSON DAG stage plan emitted by a backbone LLM."""
+    blob = _extract_json_object_text(text)
+    if not blob:
+        return None
+    try:
+        parsed = json.loads(blob)
+    except json.JSONDecodeError:
+        return None
+    raw_stages = parsed.get("stages") if isinstance(parsed, dict) else None
+    if not isinstance(raw_stages, list) or not (2 <= len(raw_stages) <= 4):
+        return None
+
+    exp_pt = tuple(str(x) for x in fallback_param_types) or ("i32",)
+    exp_rt = str(fallback_result_type)
+    if exp_rt not in _VALID_WASM_TYPES or any(t not in _VALID_WASM_TYPES for t in exp_pt):
+        return None
+
+    # First pass: validate syntax/types independently of order, then topologically sort!
+    raw_entries: list[dict[str, Any]] = []
+    name_to_idx: dict[str, int] = {}
+    for idx, item in enumerate(raw_stages):
+        if not isinstance(item, dict):
+            return None
+        name = re.sub(r"[^a-z0-9_]+", "_", str(item.get("name") or f"stage_{idx}").lower()).strip(
+            "_"
+        )
+        if not name or name in name_to_idx:
+            name = f"stage_{idx}"
+        prompt = str(item.get("prompt") or "").strip()
+        if not prompt:
+            return None
+        raw_p = item.get("params")
+        raw_l = item.get("locals") or []
+        raw_r = str(item.get("result") or exp_rt)
+        if (
+            not isinstance(raw_p, list)
+            or not raw_p
+            or not all(str(x) in _VALID_WASM_TYPES for x in raw_p)
+        ):
+            return None
+        if not isinstance(raw_l, list) or not all(str(x) in _VALID_WASM_TYPES for x in raw_l):
+            return None
+        if raw_r not in _VALID_WASM_TYPES:
+            return None
+        raw_deps = item.get("depends_on") or []
+        if not isinstance(raw_deps, list):
+            return None
+        deps_clean = [re.sub(r"[^a-z0-9_]+", "_", str(dep).lower()).strip("_") for dep in raw_deps]
+        name_to_idx[name] = idx
+        raw_entries.append(
+            {
+                "name": name,
+                "prompt": prompt,
+                "params": tuple(str(x) for x in raw_p),
+                "locals": tuple(str(x) for x in raw_l[:6]),
+                "result": raw_r,
+                "has_memory": bool(item.get("has_memory", False)),
+                "deps": list(dict.fromkeys(d for d in deps_clean if d)),
+                "raw_unit_cases": item.get("unit_cases"),
+            }
+        )
+
+    # Validate dependency targets exist and topologically sort via Kahn's algorithm
+    in_deg: dict[str, int] = {e["name"]: 0 for e in raw_entries}
+    dependents: dict[str, list[str]] = {e["name"]: [] for e in raw_entries}
+    by_name = {e["name"]: e for e in raw_entries}
+    for e in raw_entries:
+        for d in e["deps"]:
+            if d not in name_to_idx or d == e["name"]:
+                return None
+            dependents[d].append(e["name"])
+            in_deg[e["name"]] += 1
+
+    ready = [e["name"] for e in raw_entries if in_deg[e["name"]] == 0]
+    ordered_names: list[str] = []
+    while ready:
+        cur = ready.pop(0)
+        ordered_names.append(cur)
+        for nxt in dependents[cur]:
+            in_deg[nxt] -= 1
+            if in_deg[nxt] == 0:
+                ready.append(nxt)
+    if len(ordered_names) != len(raw_entries):
+        return None  # cycle detected
+
+    specs: list[StageSpec] = []
+    seen_names: list[str] = []
+    for pos, nm in enumerate(ordered_names):
+        e = by_name[nm]
+        params = e["params"]
+        raw_r = e["result"]
+        deps = list(e["deps"])
+        hm = bool(e["has_memory"])
+        unit_cases = () if hm else _normalize_typed_unit_cases(e["raw_unit_cases"], params, raw_r)
+        is_root = pos == len(ordered_names) - 1
+        if is_root:
+            if params != exp_pt or raw_r != exp_rt:
+                return None
+            if not deps:
+                deps = list(seen_names)
+            hm = bool(hm or fallback_has_memory)
+        specs.append(
+            StageSpec(
+                name=nm,
+                prompt=e["prompt"],
+                params=params,
+                result=raw_r,
+                locals=e["locals"],
+                depends_on=tuple(deps),
+                has_memory=hm,
+                unit_cases=unit_cases,
+            )
+        )
+        seen_names.append(nm)
+    return specs
+
+
 def default_stage_specs_for_topology(
     topology: str,
     prompt: str,
@@ -389,21 +656,42 @@ def default_stage_specs_for_topology(
                 has_memory=has_memory,
             ),
         ]
-    if topology in ("loop_over_helper", "nested_loop_2stage"):
+    if topology == "nested_loop_2stage":
+        return [
+            StageSpec(
+                name="step_kernel",
+                prompt=f"Inner loop kernel computing contribution for one outer index: {prompt}",
+                params=("i32", "i32"),
+                result=result_type,
+                locals=("i32", "i32"),
+                has_memory=has_memory,
+            ),
+            StageSpec(
+                name="loop_driver",
+                prompt=f"Outer loop calling helper 0 (step_kernel) across range for: {prompt}",
+                params=pt,
+                result=result_type,
+                locals=("i32", "i32", "i32"),
+                depends_on=("step_kernel",),
+                has_memory=has_memory,
+            ),
+        ]
+    if topology == "loop_over_helper":
         return [
             StageSpec(
                 name="step_kernel",
                 prompt=f"Single iteration step kernel for: {prompt}",
                 params=("i32", "i32"),
                 result=result_type,
+                locals=("i32",),
                 has_memory=has_memory,
             ),
             StageSpec(
                 name="loop_driver",
-                prompt=f"Loop calling step_kernel (helper 0) over range for: {prompt}",
+                prompt=f"Loop calling helper 0 (step_kernel) over range for: {prompt}",
                 params=pt,
                 result=result_type,
-                locals=("i32", "i32"),
+                locals=("i32", "i32", "i32"),
                 depends_on=("step_kernel",),
                 has_memory=has_memory,
             ),
@@ -422,7 +710,7 @@ def default_stage_specs_for_topology(
                 prompt=f"Reduce memory slice applying helper 0 for: {prompt}",
                 params=pt if len(pt) >= 2 else ("i32", "i32"),
                 result=result_type,
-                locals=("i32", "i32"),
+                locals=("i32", "i32", "i32"),
                 depends_on=("elem_op",),
                 has_memory=True,
             ),
@@ -458,8 +746,68 @@ class CompositionalDagExecutor:
         threshold: float = 0.5,
     ) -> None:
         self._outliner = outliner
+        self._client = client
         self._decomposer = WavefrontDecomposer(client)
         self._threshold = float(threshold)
+
+    def _score_unit_cases(
+        self, ir_mod: dict[str, Any], unit_cases: Sequence[dict[str, Any]]
+    ) -> int:
+        if not unit_cases:
+            return 0
+        passed = 0
+        for case in unit_cases:
+            args_v = case.get("args")
+            exp_v = case.get("expect")
+            if not isinstance(args_v, list) or not isinstance(exp_v, dict):
+                continue
+            try:
+                run_mod = {**ir_mod, "export_name": "run"}
+                res = self._client.run(
+                    ir=run_mod,
+                    typed_args=args_v,
+                    memory_hex=case.get("memory_hex"),
+                    fuel=200_000,
+                )
+            except Exception:
+                continue
+            if not res.get("ok") or res.get("trapped"):
+                continue
+            got = res.get("result_scalar")
+            if not isinstance(got, dict) or got.get("type") != exp_v.get("type"):
+                continue
+            if exp_v.get("type") == "f32":
+                try:
+                    if math.isclose(
+                        float(got.get("value", 0.0)),
+                        float(exp_v["value"]),
+                        rel_tol=1e-5,
+                        abs_tol=1e-5,
+                    ):
+                        passed += 1
+                except (TypeError, ValueError):
+                    continue
+            elif got.get("value") == exp_v.get("value"):
+                passed += 1
+        return passed
+
+    @staticmethod
+    def _wrap_stage_ir(
+        sp: StageSpec, ir_mod: dict[str, Any]
+    ) -> tuple[dict[str, Any], tuple[str, ...], list[dict[str, Any]]]:
+        fn_node = ir_mod.get("func") or {}
+        body = list(fn_node.get("body") or [])
+        locs = tuple(str(x) for x in (fn_node.get("locals") or sp.locals))
+        wrapped = {
+            "program_ir_version": 2,
+            "export_name": sp.name,
+            "func": {
+                "sig": {"params": list(sp.params), "results": [sp.result]},
+                "locals": list(locs),
+                "body": body,
+            },
+        }
+        return wrapped, locs, body
 
     def execute(
         self,
@@ -476,6 +824,16 @@ class CompositionalDagExecutor:
         require_behavioral_verify: bool = False,
         stage_specs_override: list[StageSpec] | None = None,
         export_name: str = "run",
+        stage_planner_fn: Callable[
+            [str, DagOutlinePrediction, Sequence[str], str, bool], list[StageSpec] | None
+        ]
+        | None = None,
+        stage_candidates_fn: Callable[[StageSpec, list[dict[str, Any]]], list[dict[str, Any]]]
+        | None = None,
+        imports: list[dict[str, Any]] | None = None,
+        max_stage_beam: int = 4,
+        max_combinations: int = 48,
+        require_helper_call: bool = True,
     ) -> CompositionalExecResult:
         """Predict DAG structure, synthesize stages neurally, link & verify; fall back to flat."""
         pred = self._outliner.predict(h_split, threshold=self._threshold)
@@ -492,70 +850,160 @@ class CompositionalDagExecutor:
                 reason="outliner_selected_flat",
             )
 
-        specs = (
-            list(stage_specs_override)
-            if stage_specs_override is not None
-            else default_stage_specs_for_topology(
-                pred.topology,
-                prompt,
-                param_types=param_types,
-                result_type=result_type,
-                has_memory=has_memory,
+        if stage_specs_override is not None:
+            specs = list(stage_specs_override)
+        else:
+            planned_specs = (
+                stage_planner_fn(prompt, pred, param_types, result_type, has_memory)
+                if stage_planner_fn is not None
+                else None
             )
-        )
-        planned: list[PlannedFuncSpec] = []
+            specs = (
+                list(planned_specs)
+                if planned_specs
+                else default_stage_specs_for_topology(
+                    pred.topology,
+                    prompt,
+                    param_types=param_types,
+                    result_type=result_type,
+                    has_memory=has_memory,
+                )
+            )
+
         name_to_sig: dict[str, dict[str, Any]] = {}
+        stage_beams: list[list[tuple[PlannedFuncSpec, bool]]] = []
+        stages_summary: list[dict[str, Any]] = []
+        enforce_call = bool(require_helper_call and len(specs) >= 2 and not imports)
+        reason = "dag_no_verified_candidate"
+        cands_evaluated = 0
         try:
-            for sp in specs:
+            for idx, sp in enumerate(specs):
+                is_root = idx == len(specs) - 1
                 helpers = [name_to_sig[d] for d in sp.depends_on if d in name_to_sig]
-                ir_mod = stage_synth_fn(sp, helpers)
-                if ir_mod is None:
-                    raise RuntimeError(f"stage synthesis returned None for {sp.name}")
-                fn_node = ir_mod.get("func") or {}
-                body = list(fn_node.get("body") or [])
-                locs = tuple(str(x) for x in (fn_node.get("locals") or sp.locals))
-                planned.append(
-                    PlannedFuncSpec(
-                        name=sp.name,
-                        params=sp.params,
-                        result=sp.result,
-                        locals=locs,
-                        depends_on=sp.depends_on,
-                        ir={
-                            "program_ir_version": 2,
-                            "export_name": sp.name,
-                            "func": {
-                                "sig": {"params": list(sp.params), "results": [sp.result]},
-                                "locals": list(locs),
-                                "body": body,
-                            },
-                        },
-                        effect="mem_rw" if sp.has_memory else "pure",
+                if sp.fixed_ir is not None:
+                    raw_cands: list[dict[str, Any]] = [sp.fixed_ir]
+                elif stage_candidates_fn is not None:
+                    raw_cands = [c for c in stage_candidates_fn(sp, helpers) if isinstance(c, dict)]
+                else:
+                    one = stage_synth_fn(sp, helpers)
+                    raw_cands = [one] if isinstance(one, dict) else []
+                if not raw_cands:
+                    raise RuntimeError(f"stage synthesis returned no candidates for {sp.name}")
+
+                deduped: list[
+                    tuple[dict[str, Any], tuple[str, ...], list[dict[str, Any]], bool]
+                ] = []
+                seen_bodies: set[str] = set()
+                for cand in raw_cands:
+                    wrapped, locs, body = self._wrap_stage_ir(sp, cand)
+                    key = json.dumps(
+                        {"locals": locs, "body": body}, sort_keys=True, separators=(",", ":")
                     )
+                    if key in seen_bodies:
+                        continue
+                    seen_bodies.add(key)
+                    uses_call = _body_uses_call_local(body)
+                    deduped.append((wrapped, locs, body, uses_call))
+
+                if is_root and enforce_call:
+                    with_call = [d for d in deduped if d[3]]
+                    if with_call:
+                        deduped = with_call
+                    else:
+                        raise RuntimeError(f"root stage {sp.name} omitted required call_local")
+
+                if sp.fixed_ir is None and sp.unit_cases and len(deduped) > 1:
+                    scored: list[
+                        tuple[
+                            int,
+                            int,
+                            tuple[dict[str, Any], tuple[str, ...], list[dict[str, Any]], bool],
+                        ]
+                    ] = []
+                    for order_i, item in enumerate(deduped):
+                        sc = self._score_unit_cases(item[0], sp.unit_cases)
+                        scored.append((sc, -order_i, item))
+                    scored.sort(key=lambda t: (t[0], t[1]), reverse=True)
+                    deduped = [t[2] for t in scored]
+                    best_unit = scored[0][0]
+                else:
+                    best_unit = -1
+
+                beam_cap = 1 if sp.fixed_ir is not None else max(1, int(max_stage_beam))
+                beam_entries: list[tuple[PlannedFuncSpec, bool]] = []
+                for wrapped, locs, _body, uses_call in deduped[:beam_cap]:
+                    beam_entries.append(
+                        (
+                            PlannedFuncSpec(
+                                name=sp.name,
+                                params=sp.params,
+                                result=sp.result,
+                                locals=locs,
+                                depends_on=sp.depends_on,
+                                ir=wrapped,
+                                effect="mem_write" if sp.has_memory else "pure",
+                            ),
+                            uses_call,
+                        )
+                    )
+                stage_beams.append(beam_entries)
+                stages_summary.append(
+                    {
+                        "name": sp.name,
+                        "fixed": sp.fixed_ir is not None,
+                        "raw_candidates": len(raw_cands),
+                        "unique_candidates": len(deduped),
+                        "beam_kept": len(beam_entries),
+                        "unit_cases": len(sp.unit_cases),
+                        "best_unit_passed": best_unit if best_unit >= 0 else None,
+                    }
                 )
                 name_to_sig[sp.name] = {
                     "params": list(sp.params),
                     "results": [sp.result],
                 }
-            root_spec = planned[-1]
-            outline = ModuleOutline(
-                export_name=export_name,
-                functions=tuple(planned),
-                memory_pages=1 if (has_memory or any(s.has_memory for s in specs)) else None,
-                root=root_spec.name,
-                end_to_end_cases=list(e2e_cases or []),
-                end_to_end_typed_cases=list(e2e_typed_cases or []),
-            )
-            ver = self._decomposer.execute_outline(outline)
-            if ver.get("ok"):
-                e2e_tot = int(ver.get("e2e_total") or 0)
-                e2e_pass = int(ver.get("e2e_passed") or 0)
-                e2e_ok = e2e_tot > 0 and e2e_pass == e2e_tot
-                if e2e_tot > 0 and not e2e_ok:
-                    reason = f"dag_e2e_partial:{e2e_pass}/{e2e_tot}"
-                elif require_behavioral_verify and not e2e_ok:
-                    reason = "dag_link_only_no_e2e_cases"
-                else:
+
+            mem_pages = 1 if (has_memory or any(s.has_memory for s in specs)) else None
+            best_partial_pass = -1
+            best_partial_tot = 0
+            last_err = ""
+            combos_tried = 0
+            for combo in itertools.product(*stage_beams):
+                if combos_tried >= max(1, int(max_combinations)):
+                    break
+                combos_tried += 1
+                cands_evaluated += 1
+                planned = tuple(item[0] for item in combo)
+                root_uses_call = bool(combo[-1][1])
+                if enforce_call and not root_uses_call:
+                    last_err = "root_missing_call_local"
+                    continue
+                outline = ModuleOutline(
+                    export_name=export_name,
+                    functions=planned,
+                    memory_pages=mem_pages,
+                    imports=tuple(imports or ()),
+                    root=planned[-1].name,
+                    end_to_end_cases=list(e2e_cases or []),
+                    end_to_end_typed_cases=list(e2e_typed_cases or []),
+                )
+                try:
+                    ver = self._decomposer.execute_outline(outline)
+                except Exception as exc:
+                    last_err = str(exc)
+                    continue
+                if ver.get("ok"):
+                    e2e_tot = int(ver.get("e2e_total") or 0)
+                    e2e_pass = int(ver.get("e2e_passed") or 0)
+                    e2e_ok = e2e_tot > 0 and e2e_pass == e2e_tot
+                    if e2e_tot > 0 and not e2e_ok:
+                        if e2e_pass > best_partial_pass:
+                            best_partial_pass = e2e_pass
+                            best_partial_tot = e2e_tot
+                        continue
+                    if require_behavioral_verify and not e2e_ok:
+                        reason = "dag_link_only_no_e2e_cases"
+                        continue
                     return CompositionalExecResult(
                         ok=True,
                         used_decomposition=True,
@@ -567,9 +1015,18 @@ class CompositionalDagExecutor:
                         wasm_bytes=int(ver.get("wasm_bytes") or 0),
                         reason="decomposed_verified" if e2e_ok else "decomposed_linked_only",
                         e2e_verified=e2e_ok,
+                        candidates_evaluated=cands_evaluated,
+                        helper_calls_verified=bool(root_uses_call if enforce_call else True),
+                        stages_summary=stages_summary,
                     )
-            else:
-                reason = f"dag_verify_failed:{ver.get('error', 'unknown')}"
+                last_err = str(ver.get("error", "unknown"))
+
+            if best_partial_pass >= 0:
+                reason = f"dag_e2e_partial:{best_partial_pass}/{best_partial_tot}"
+            elif reason == "dag_link_only_no_e2e_cases":
+                pass
+            elif last_err:
+                reason = f"dag_verify_failed:{last_err}"
         except Exception as exc:
             reason = f"dag_exec_error:{exc}"
 
@@ -583,4 +1040,7 @@ class CompositionalDagExecutor:
             stage_count=1,
             wavefront_levels=[[export_name]],
             reason=reason,
+            candidates_evaluated=cands_evaluated,
+            helper_calls_verified=False,
+            stages_summary=stages_summary,
         )

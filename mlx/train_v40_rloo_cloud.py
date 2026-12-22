@@ -2178,9 +2178,11 @@ def main() -> None:
     rng.shuffle(p_v38_rl)
     rng.shuffle(p_artrl)
     rng.shuffle(p_tmpl)
-    p_new_first = [r for r in p_v38_rl if str(r.get("source") or "").startswith(("v42_", "v43_"))]
+    p_new_first = [
+        r for r in p_v38_rl if str(r.get("source") or "").startswith(("v42_", "v43_", "v44_"))
+    ]
     p_v40_rest = [
-        r for r in p_v38_rl if not str(r.get("source") or "").startswith(("v42_", "v43_"))
+        r for r in p_v38_rl if not str(r.get("source") or "").startswith(("v42_", "v43_", "v44_"))
     ]
     new_cap = min(len(p_new_first), int(args.rl_pool_limit * 0.30))
     v40_cap = max(0, args.rl_pool_limit - new_cap)
@@ -2213,13 +2215,14 @@ def main() -> None:
     v_rest_new = [
         r
         for r in v38_val_all
-        if len(r.get("ids") or []) <= 48 and str(r.get("source") or "").startswith(("v42_", "v43_"))
+        if len(r.get("ids") or []) <= 48
+        and str(r.get("source") or "").startswith(("v42_", "v43_", "v44_"))
     ]
     v_rest_base = [
         r
         for r in v38_val_all
         if len(r.get("ids") or []) <= 48
-        and not str(r.get("source") or "").startswith(("v42_", "v43_"))
+        and not str(r.get("source") or "").startswith(("v42_", "v43_", "v44_"))
     ]
     rng.shuffle(v_long)
     rng.shuffle(v_rest_new)

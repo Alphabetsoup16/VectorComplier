@@ -1,0 +1,128 @@
+{
+  "schema_version": 1,
+  "corpus": "v44_world_class_symbolic_dag_rust",
+  "all_gates_pass": true,
+  "totals": {
+    "v44_sft_train_rows": 37427,
+    "v44_sft_val_rows": 1886,
+    "v44_sft_val_with_cases": 1210,
+    "v44_rl_pool_rows": 13937,
+    "new_unique_rows": 10080
+  },
+  "gates": {
+    "gate_1_m0_zero_leakage": {
+      "pass": true,
+      "leaks": {},
+      "sealed_600_touched": false
+    },
+    "gate_2_train_val_disjoint": {
+      "pass": true,
+      "shared_families": 0,
+      "shared_norm_prompts": 0,
+      "new_train_families": 3135,
+      "new_val_families": 526
+    },
+    "gate_3_wasmtime_reverify_100pct": {
+      "pass": true,
+      "unique_programs_checked": 3491,
+      "wasm_ok": 3491,
+      "wasm_fail": 0,
+      "total_case_execs": 24421
+    },
+    "gate_4_min_case_density": {
+      "pass": true,
+      "min_cases_per_row": 6,
+      "rows_below_6_cases": 0
+    },
+    "gate_5_anti_mem_and_hygiene": {
+      "pass": true,
+      "dirty_prompts": 0,
+      "new_unique_rows": 10080,
+      "new_unique_programs": 3491,
+      "max_prompts_per_tok_seq": 6,
+      "one_arg_pct": 6.5,
+      "three_plus_arg_pct": 70.98,
+      "arity_counts": {
+        "1": 655,
+        "2": 2270,
+        "3": 5359,
+        "4": 1796
+      }
+    },
+    "gate_6_domain_and_stratum_balance": {
+      "pass": true,
+      "by_category": {
+        "bitwise_logic": 714,
+        "checksum_hash_codec": 1808,
+        "compositional_dag": 1288,
+        "financial_fixed_point": 2141,
+        "loop_i32": 596,
+        "policy_agent_microkernels": 1598,
+        "scalar_arith": 1123,
+        "streaming_etl_slices": 812
+      },
+      "long_gt_48_rows": 1273,
+      "thresholds": {
+        "financial_fixed_point": 800,
+        "policy_agent_microkernels": 700,
+        "checksum_hash_codec": 700,
+        "streaming_etl_slices": 700,
+        "compositional_dag": 1200,
+        "scalar_arith": 800,
+        "bitwise_logic": 500
+      }
+    },
+    "gate_7_vocab_and_type_coverage": {
+      "pass": true,
+      "bad_token_ids": 0,
+      "total_vocab_used_in_v44_train": "149/158",
+      "missing_tokens": [
+        "call_import_2",
+        "call_import_3",
+        "for_lt_l1",
+        "arena_alloc",
+        "arena_mark",
+        "arena_reset",
+        "arena_remaining",
+        "store_u8_idx",
+        "store_i64_idx"
+      ],
+      "i64_new_rows": 787,
+      "f32_new_rows": 122,
+      "new_call_local": {
+        "call_local_0": 1468,
+        "call_local_1": 579,
+        "call_local_2": 72,
+        "call_local_3": 12
+      },
+      "new_rare_tokens": {
+        "drop": 11,
+        "br_if_2": 64,
+        "block_void": 1123,
+        "block_i32": 10,
+        "block_i64": 7,
+        "block_f32": 6,
+        "for_lt_l1": 0,
+        "i64_store_0": 10
+      }
+    },
+    "gate_8_rl_pool_discrimination": {
+      "pass": true,
+      "new_rl_rows": 11137,
+      "total_rl_rows": 13937,
+      "distinct_output_pct": 100.0
+    },
+    "gate_9_cloud_trainer_readiness": {
+      "pass": true,
+      "rloo_has_v44_prefix": true,
+      "sft_schema_ok": true,
+      "same_basin_ref_supported": true
+    },
+    "gate_10_overall_summary": {
+      "pass": true,
+      "passed_gates": 9,
+      "total_gates": 9
+    }
+  },
+  "elapsed_s": 1.82
+}
