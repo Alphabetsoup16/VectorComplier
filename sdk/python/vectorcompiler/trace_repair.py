@@ -835,24 +835,28 @@ def _eval_ir_body(
             )
             branch_name = "then_body" if cond != 0 else "else_body"
             branch_body = node.get(branch_name)
-            _eval_ir_body(
-                branch_body or [],
-                locals_vec=locals_vec,
-                stack=stack,
-                mem=mem,
-                helpers=helpers,
-                buf=buf,
-                stage=stage,
-                local_names=local_names,
-                fuel_state=fuel_state,
-                loop_iter_counter=loop_iter_counter,
-                site_prefix=f"{cur_site}.{branch_name}",
-                loop_coords=loop_coords,
-                invocation_counter=inv_ctr,
-                invocation_id=invocation_id,
-                include_site_coords=include_site_coords,
-                mem_write_end=mem_write_end,
-            )
+            try:
+                _eval_ir_body(
+                    branch_body or [],
+                    locals_vec=locals_vec,
+                    stack=stack,
+                    mem=mem,
+                    helpers=helpers,
+                    buf=buf,
+                    stage=stage,
+                    local_names=local_names,
+                    fuel_state=fuel_state,
+                    loop_iter_counter=loop_iter_counter,
+                    site_prefix=f"{cur_site}.{branch_name}",
+                    loop_coords=loop_coords,
+                    invocation_counter=inv_ctr,
+                    invocation_id=invocation_id,
+                    include_site_coords=include_site_coords,
+                    mem_write_end=mem_write_end,
+                )
+            except _SignalBreak as br:
+                if br.depth > 0:
+                    raise _SignalBreak(br.depth - 1) from None
         elif op == "call_local":
             h_idx = int(node["index"])
             if h_idx < 0 or h_idx >= len(helpers):
@@ -896,6 +900,12 @@ def _eval_ir_body(
                 )
             except _SignalReturn:
                 pass
+            except _SignalBreak as br:
+                raise _EvalTrap(
+                    "invalid_module",
+                    f"unmatched branch depth {br.depth} in helper {h_idx}",
+                    site_path=cur_site,
+                ) from None
             h_ret = h_stack[-1] if h_stack else 0
             buf.emit(
                 stage=f"helper_{h_idx}",
@@ -1008,6 +1018,18 @@ def trace_program_ir_execution(
         )
     except _SignalReturn:
         pass
+    except _SignalBreak as br:
+        trapped = True
+        trap_kind = "invalid_module"
+        trace_status = "unavailable"
+        unavailable_reason = "invalid_module"
+        buf.emit(
+            stage=stage,
+            logical_index=loop_iter_counter[0],
+            event="trap",
+            observations={"trap_kind": trap_kind, "unmatched_br_depth": int(br.depth)},
+            site_path="body" if include_site_coords else "",
+        )
     except _EvalTrap as exc:
         trapped = True
         trap_kind = exc.kind

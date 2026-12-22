@@ -786,3 +786,72 @@ def test_p01_out_of_range_i32_memory_fidelity_and_eviction_policy() -> None:
             truncation_policy="ring_evict_prefix",
         )
         assert tr_ring.truncated is True and tr_ring.evicted_prefix_unknown is True
+
+
+def test_p01_if_else_branch_frame_and_loop_break_parity() -> None:
+    """`if_else` pushes a Wasm control frame: `br 0` exits the `if`, `br 1` breaks outer block/loop."""
+    ir_mod = {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+            "sig": {"params": ["i32"], "results": ["i32"]},
+            "locals": ["i32"],
+            "body": [
+                {
+                    "op": "block",
+                    "body": [
+                        {
+                            "op": "loop",
+                            "body": [
+                                {"op": "local_get", "index": 0},
+                                {"op": "local_get", "index": 1},
+                                {"op": "i32_le_s"},
+                                {
+                                    "op": "if_else",
+                                    "then_body": [
+                                        # br 0 exits only if_else; br 2 exits outer block!
+                                        {"op": "br", "depth": 0},
+                                        {"op": "i32_const", "value": 999},
+                                        {"op": "local_set", "index": 1},
+                                    ],
+                                    "else_body": [],
+                                },
+                                {"op": "local_get", "index": 1},
+                                {"op": "local_get", "index": 0},
+                                {"op": "i32_ge_s"},
+                                {
+                                    "op": "if_else",
+                                    "then_body": [{"op": "br", "depth": 2}],
+                                    "else_body": [],
+                                },
+                                {"op": "local_get", "index": 1},
+                                {"op": "i32_const", "value": 1},
+                                {"op": "i32_add"},
+                                {"op": "local_set", "index": 1},
+                                {"op": "br", "depth": 0},
+                            ],
+                        }
+                    ],
+                },
+                {"op": "local_get", "index": 1},
+                {"op": "return"},
+            ],
+        },
+    }
+    # Also ensure an unmatched top-level br never crashes with raw _SignalBreak.
+    bad_ir = {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+            "sig": {"params": [], "results": ["i32"]},
+            "locals": [],
+            "body": [{"op": "br", "depth": 0}, {"op": "i32_const", "value": 0}, {"op": "return"}],
+        },
+    }
+    with ManifoldClient() as mc:
+        tr = trace_program_ir_execution(mc, ir_mod, args=[4])
+        assert tr.trace_matches_wasmtime is True
+        assert tr.final_value == 4
+        tr_bad = trace_program_ir_execution(mc, bad_ir, args=[])
+        assert tr_bad.trace_matches_wasmtime is False
+        assert tr_bad.unavailable_reason == "invalid_module"
