@@ -1,13 +1,26 @@
-# Roadmap (`v6.0.0` & Frontier Integration Path)
+# Roadmap (`v6.8.0` Shipped & `v10` Breakthrough Path)
 
 VectorCompiler's mission is **true in-latent compilation**: letting models hypothesize, execute, debug, and link verified WebAssembly binaries inside continuous residual space with **0 code tokens emitted** unless a human explicitly requests decompilation. We build **local-LLM-first** today while designing the binary ABI and Component Model verification layer for frontier lab serving stacks.
 
 ```mermaid
 flowchart LR
   P4["Phase 4: v4.0.0 (Done)<br/>Direct Cross-Attn + Slices"] --> P5["Phase 5: v5.0.0 (Done)<br/>Components + Release Assets"]
-  P5 --> P6["Phase 6: v6.0.0 (Done)<br/>Local LLM Runtime + In-LLM T2"]
-  P6 --> P7["Phase 7: Next / Frontier<br/>vLLM & Serving Engine Hooks"]
+  P5 --> P6["Phase 6: v6.8.0 (Done)<br/>Neural Runner + PyPI + Provenance"]
+  P6 --> P7["Phase 7: v10 (Active #33)<br/>Diverse Rust Distillation + OOD Lift"]
 ```
+
+---
+
+## Current State (`v6.8.0`) & Next Milestone (`v10` — [Issue #33](https://github.com/Alphabetsoup16/VectorComplier/issues/33))
+
+- **Shipped (`v6.8.0`, PyPI + GitHub Release):** Single-command verified neural runner (`backend="mlx"|"torch"`), child-process `RuntimeProvenance` + fail-closed `require_neural_head=True`, exact Qwen3 BPE tokenizer parity, `Macro-IR v5` (`172`-token prompt-literal slot binding), and frozen one-shot evaluation suites (`confirmation_v2` historical, `confirmation_v3` untouched).
+- **Verified Headline Scores (`0` emitted code tokens, `0` wrong accepts):**
+  - `Qwen3-14B v9.4` (public pinned): `v44_val` **`1,091/1,206` (`90.5%`)**, `eval_296` **`204/296` (`68.9%` greedy)**, `RealWorldBench_v2` **`15/40` (`37.5%`)**, `confirmation_v2` `0/12`.
+  - `Qwen3-4B v9.4` (2 seeds): `eval_296` **`206–212/296` (`71.6%` greedy)**, `RealWorldBench_v2` **`10/40` (`25.0%`)**, `confirmation_v2` `0–2/12`.
+- **Pre-training gates concluded (`#9`, `#22`, `#23` closed):** All frozen-model micro-interventions (`P0b` beam order, `P0c` literal router, `P1a` local trace edits, `P1b` static motifs, `P1.1` stage prompting, `P1A` crossed-helper prompting, `v9.3` RLOO) cleanly stopped. `call_emit_probe_i32` confirmed `MaskOracle` and the head emit `call_local 0` cleanly.
+- **Active North Star ([#33](https://github.com/Alphabetsoup16/VectorComplier/issues/33)):** Untouched `confirmation_v3` **`>= 6/12` (`50%+`)**, `RealWorldBench_v2` **`25+/40`**, `eval_296` **`240+/296`** via:
+  1. **M1:** Diverse `#![no_std]` Rust -> `rustc -Oz` -> `Macro-IR v5` -> Wasmtime distillation + helper-call composition supervision (`0` exact & `0` 5-gram overlap vs all benchmarks).
+  2. **M2:** Capacity lift (`max_prompt_len=256`, `num_think=16`) + `4B`/`14B v10` SFT + offline Best-of-N ReST-EM + one-shot `confirmation_v3` check.
 
 ---
 
