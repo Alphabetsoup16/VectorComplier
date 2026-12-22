@@ -28,21 +28,21 @@ jobs:
           twine check dist/*
           python -m venv "${RUNNER_TEMP}/wheel-venv"
           "${RUNNER_TEMP}/wheel-venv/bin/pip" install --no-deps dist/*.whl
-          "${RUNNER_TEMP}/wheel-venv/bin/python" -c "
-import vectorcompiler as vc
-from vectorcompiler import AutoExecutableModel, MODEL_ALIASES, RuntimeProvenance
-spec = MODEL_ALIASES['manifold-exec-14b-v5']
-assert spec['hf_revision'] == 'f3c662e9e21c157257a9d88f5ee5a39336a7295e', spec
-assert spec['head_sha256'] == 'd59a62e9b6255f8a026cd4878a479a545a2c348f225379ea97983c6bfb49bba7', spec
-assert RuntimeProvenance is vc.RuntimeProvenance
-try:
-    AutoExecutableModel.from_pretrained('manifold-exec-14b-v5', require_neural_head=True)
-except RuntimeError as exc:
-    assert 'f3c662e9e21c157257a9d88f5ee5a39336a7295e' in str(exc), exc
-else:
-    raise AssertionError('require_neural_head=True must fail closed')
-print('wheel smoke OK:', vc.__version__, spec['head_file'], spec['hf_revision'][:12])
-"
+          "${RUNNER_TEMP}/wheel-venv/bin/python" - <<'PY'
+          import vectorcompiler as vc
+          from vectorcompiler import AutoExecutableModel, MODEL_ALIASES, RuntimeProvenance
+          spec = MODEL_ALIASES["manifold-exec-14b-v5"]
+          assert spec["hf_revision"] == "f3c662e9e21c157257a9d88f5ee5a39336a7295e", spec
+          assert spec["head_sha256"] == "d59a62e9b6255f8a026cd4878a479a545a2c348f225379ea97983c6bfb49bba7", spec
+          assert RuntimeProvenance is vc.RuntimeProvenance
+          try:
+              AutoExecutableModel.from_pretrained("manifold-exec-14b-v5", require_neural_head=True)
+          except RuntimeError as exc:
+              assert "f3c662e9e21c157257a9d88f5ee5a39336a7295e" in str(exc), exc
+          else:
+              raise AssertionError("require_neural_head=True must fail closed")
+          print("wheel smoke OK:", vc.__version__, spec["head_file"], spec["hf_revision"][:12])
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: python-dist
@@ -65,7 +65,7 @@ print('wheel smoke OK:', vc.__version__, spec['head_file'], spec['hf_revision'][
   publish-pypi:
     name: Publish to PyPI (OIDC Trusted Publishing)
     needs: build-python
-    if: startsWith(github.ref, 'refs/tags/v') && vars.PYPI_TRUSTED_PUBLISHER_ENABLED == 'true'
+    if: (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && vars.PYPI_TRUSTED_PUBLISHER_ENABLED == 'true'
     runs-on: ubuntu-latest
     environment:
       name: pypi
