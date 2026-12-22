@@ -1,0 +1,855 @@
+{
+  "protocol_version": "research_v1",
+  "diagnostic": "phase2d_structure_roles",
+  "backbone": "Qwen/Qwen3-4B",
+  "layer_split": 18,
+  "checkpoint_repo": "swolf616/vectorcompiler-v13",
+  "checkpoint_path": "qwen3_4b_v92_v5_sft.safetensors",
+  "ir_vocab_version": "v5",
+  "vocab_size": 172,
+  "deployable_arms": {
+    "baseline": {
+      "arm": "baseline",
+      "diagnostic_only": false,
+      "total": 8,
+      "valid": 8,
+      "solved": 0,
+      "solve_rate": 0.0,
+      "failure_counts": {
+        "trap_other": 2,
+        "wrong_output": 6
+      },
+      "by_length_bucket": {
+        "long": {
+          "solved": 0,
+          "total": 4
+        },
+        "short": {
+          "solved": 0,
+          "total": 4
+        }
+      },
+      "by_loop_structure": {
+        "multi_loop": {
+          "solved": 0,
+          "total": 4
+        },
+        "single_loop": {
+          "solved": 0,
+          "total": 4
+        }
+      },
+      "by_multi_loop_kind": {
+        "nested_2d": {
+          "solved": 0,
+          "total": 2
+        },
+        "none": {
+          "solved": 0,
+          "total": 4
+        },
+        "sequential_2pass": {
+          "solved": 0,
+          "total": 2
+        }
+      },
+      "tasks": [
+        {
+          "task_id": "p2b_short_single_count_gt",
+          "structure_group": "grp_single_threshold_count",
+          "length_bucket": "short",
+          "loop_structure": "single_loop",
+          "multi_loop_kind": "none",
+          "actual_ir_len": 28,
+          "pred_len": 35,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "outcome": "trap_other",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_short_single_mem_sum_gt",
+          "structure_group": "grp_single_mem_slice_sum",
+          "length_bucket": "short",
+          "loop_structure": "single_loop",
+          "multi_loop_kind": "none",
+          "actual_ir_len": 47,
+          "pred_len": 127,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_long_single_mem_clamp_weighted",
+          "structure_group": "grp_single_mem_clamp_weighted",
+          "length_bucket": "long",
+          "loop_structure": "single_loop",
+          "multi_loop_kind": "none",
+          "actual_ir_len": 66,
+          "pred_len": 39,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_long_single_pure_banded",
+          "structure_group": "grp_single_pure_banded",
+          "length_bucket": "long",
+          "loop_structure": "single_loop",
+          "multi_loop_kind": "none",
+          "actual_ir_len": 66,
+          "pred_len": 86,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_short_multi_seq2pass_count",
+          "structure_group": "grp_multi_seq2pass_threshold",
+          "length_bucket": "short",
+          "loop_structure": "multi_loop",
+          "multi_loop_kind": "sequential_2pass",
+          "actual_ir_len": 51,
+          "pred_len": 50,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_long_multi_seq2pass_above_avg",
+          "structure_group": "grp_multi_seq2pass_above_avg",
+          "length_bucket": "long",
+          "loop_structure": "multi_loop",
+          "multi_loop_kind": "sequential_2pass",
+          "actual_ir_len": 85,
+          "pred_len": 24,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_short_multi_nested2d_count",
+          "structure_group": "grp_multi_nested2d_count",
+          "length_bucket": "short",
+          "loop_structure": "multi_loop",
+          "multi_loop_kind": "nested_2d",
+          "actual_ir_len": 45,
+          "pred_len": 42,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_long_multi_nested2d_mem_sum",
+          "structure_group": "grp_multi_nested2d_mem_sum",
+          "length_bucket": "long",
+          "loop_structure": "multi_loop",
+          "multi_loop_kind": "nested_2d",
+          "actual_ir_len": 85,
+          "pred_len": 33,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "outcome": "trap_other",
+          "trap_reason": ""
+        }
+      ]
+    },
+    "roles_only": {
+      "arm": "roles_only",
+      "diagnostic_only": false,
+      "total": 8,
+      "valid": 8,
+      "solved": 0,
+      "solve_rate": 0.0,
+      "failure_counts": {
+        "trap_other": 3,
+        "wrong_output": 5
+      },
+      "by_length_bucket": {
+        "long": {
+          "solved": 0,
+          "total": 4
+        },
+        "short": {
+          "solved": 0,
+          "total": 4
+        }
+      },
+      "by_loop_structure": {
+        "multi_loop": {
+          "solved": 0,
+          "total": 4
+        },
+        "single_loop": {
+          "solved": 0,
+          "total": 4
+        }
+      },
+      "by_multi_loop_kind": {
+        "nested_2d": {
+          "solved": 0,
+          "total": 2
+        },
+        "none": {
+          "solved": 0,
+          "total": 4
+        },
+        "sequential_2pass": {
+          "solved": 0,
+          "total": 2
+        }
+      },
+      "tasks": [
+        {
+          "task_id": "p2b_short_single_count_gt",
+          "structure_group": "grp_single_threshold_count",
+          "length_bucket": "short",
+          "loop_structure": "single_loop",
+          "multi_loop_kind": "none",
+          "actual_ir_len": 28,
+          "pred_len": 36,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "outcome": "trap_other",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_short_single_mem_sum_gt",
+          "structure_group": "grp_single_mem_slice_sum",
+          "length_bucket": "short",
+          "loop_structure": "single_loop",
+          "multi_loop_kind": "none",
+          "actual_ir_len": 47,
+          "pred_len": 34,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_long_single_mem_clamp_weighted",
+          "structure_group": "grp_single_mem_clamp_weighted",
+          "length_bucket": "long",
+          "loop_structure": "single_loop",
+          "multi_loop_kind": "none",
+          "actual_ir_len": 66,
+          "pred_len": 128,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "outcome": "trap_other",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_long_single_pure_banded",
+          "structure_group": "grp_single_pure_banded",
+          "length_bucket": "long",
+          "loop_structure": "single_loop",
+          "multi_loop_kind": "none",
+          "actual_ir_len": 66,
+          "pred_len": 127,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_short_multi_seq2pass_count",
+          "structure_group": "grp_multi_seq2pass_threshold",
+          "length_bucket": "short",
+          "loop_structure": "multi_loop",
+          "multi_loop_kind": "sequential_2pass",
+          "actual_ir_len": 51,
+          "pred_len": 29,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_long_multi_seq2pass_above_avg",
+          "structure_group": "grp_multi_seq2pass_above_avg",
+          "length_bucket": "long",
+          "loop_structure": "multi_loop",
+          "multi_loop_kind": "sequential_2pass",
+          "actual_ir_len": 85,
+          "pred_len": 128,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "outcome": "trap_other",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_short_multi_nested2d_count",
+          "structure_group": "grp_multi_nested2d_count",
+          "length_bucket": "short",
+          "loop_structure": "multi_loop",
+          "multi_loop_kind": "nested_2d",
+          "actual_ir_len": 45,
+          "pred_len": 40,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_long_multi_nested2d_mem_sum",
+          "structure_group": "grp_multi_nested2d_mem_sum",
+          "length_bucket": "long",
+          "loop_structure": "multi_loop",
+          "multi_loop_kind": "nested_2d",
+          "actual_ir_len": 85,
+          "pred_len": 33,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        }
+      ]
+    },
+    "structure_only": {
+      "arm": "structure_only",
+      "diagnostic_only": false,
+      "total": 8,
+      "valid": 8,
+      "solved": 0,
+      "solve_rate": 0.0,
+      "failure_counts": {
+        "trap_other": 3,
+        "wrong_output": 5
+      },
+      "by_length_bucket": {
+        "long": {
+          "solved": 0,
+          "total": 4
+        },
+        "short": {
+          "solved": 0,
+          "total": 4
+        }
+      },
+      "by_loop_structure": {
+        "multi_loop": {
+          "solved": 0,
+          "total": 4
+        },
+        "single_loop": {
+          "solved": 0,
+          "total": 4
+        }
+      },
+      "by_multi_loop_kind": {
+        "nested_2d": {
+          "solved": 0,
+          "total": 2
+        },
+        "none": {
+          "solved": 0,
+          "total": 4
+        },
+        "sequential_2pass": {
+          "solved": 0,
+          "total": 2
+        }
+      },
+      "tasks": [
+        {
+          "task_id": "p2b_short_single_count_gt",
+          "structure_group": "grp_single_threshold_count",
+          "length_bucket": "short",
+          "loop_structure": "single_loop",
+          "multi_loop_kind": "none",
+          "actual_ir_len": 28,
+          "pred_len": 25,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "outcome": "trap_other",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_short_single_mem_sum_gt",
+          "structure_group": "grp_single_mem_slice_sum",
+          "length_bucket": "short",
+          "loop_structure": "single_loop",
+          "multi_loop_kind": "none",
+          "actual_ir_len": 47,
+          "pred_len": 34,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_long_single_mem_clamp_weighted",
+          "structure_group": "grp_single_mem_clamp_weighted",
+          "length_bucket": "long",
+          "loop_structure": "single_loop",
+          "multi_loop_kind": "none",
+          "actual_ir_len": 66,
+          "pred_len": 127,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_long_single_pure_banded",
+          "structure_group": "grp_single_pure_banded",
+          "length_bucket": "long",
+          "loop_structure": "single_loop",
+          "multi_loop_kind": "none",
+          "actual_ir_len": 66,
+          "pred_len": 127,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "outcome": "trap_other",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_short_multi_seq2pass_count",
+          "structure_group": "grp_multi_seq2pass_threshold",
+          "length_bucket": "short",
+          "loop_structure": "multi_loop",
+          "multi_loop_kind": "sequential_2pass",
+          "actual_ir_len": 51,
+          "pred_len": 83,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "outcome": "trap_other",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_long_multi_seq2pass_above_avg",
+          "structure_group": "grp_multi_seq2pass_above_avg",
+          "length_bucket": "long",
+          "loop_structure": "multi_loop",
+          "multi_loop_kind": "sequential_2pass",
+          "actual_ir_len": 85,
+          "pred_len": 39,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_short_multi_nested2d_count",
+          "structure_group": "grp_multi_nested2d_count",
+          "length_bucket": "short",
+          "loop_structure": "multi_loop",
+          "multi_loop_kind": "nested_2d",
+          "actual_ir_len": 45,
+          "pred_len": 40,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_long_multi_nested2d_mem_sum",
+          "structure_group": "grp_multi_nested2d_mem_sum",
+          "length_bucket": "long",
+          "loop_structure": "multi_loop",
+          "multi_loop_kind": "nested_2d",
+          "actual_ir_len": 85,
+          "pred_len": 128,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        }
+      ]
+    },
+    "both": {
+      "arm": "both",
+      "diagnostic_only": false,
+      "total": 8,
+      "valid": 8,
+      "solved": 0,
+      "solve_rate": 0.0,
+      "failure_counts": {
+        "trap_other": 2,
+        "wrong_output": 6
+      },
+      "by_length_bucket": {
+        "long": {
+          "solved": 0,
+          "total": 4
+        },
+        "short": {
+          "solved": 0,
+          "total": 4
+        }
+      },
+      "by_loop_structure": {
+        "multi_loop": {
+          "solved": 0,
+          "total": 4
+        },
+        "single_loop": {
+          "solved": 0,
+          "total": 4
+        }
+      },
+      "by_multi_loop_kind": {
+        "nested_2d": {
+          "solved": 0,
+          "total": 2
+        },
+        "none": {
+          "solved": 0,
+          "total": 4
+        },
+        "sequential_2pass": {
+          "solved": 0,
+          "total": 2
+        }
+      },
+      "tasks": [
+        {
+          "task_id": "p2b_short_single_count_gt",
+          "structure_group": "grp_single_threshold_count",
+          "length_bucket": "short",
+          "loop_structure": "single_loop",
+          "multi_loop_kind": "none",
+          "actual_ir_len": 28,
+          "pred_len": 25,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_short_single_mem_sum_gt",
+          "structure_group": "grp_single_mem_slice_sum",
+          "length_bucket": "short",
+          "loop_structure": "single_loop",
+          "multi_loop_kind": "none",
+          "actual_ir_len": 47,
+          "pred_len": 34,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_long_single_mem_clamp_weighted",
+          "structure_group": "grp_single_mem_clamp_weighted",
+          "length_bucket": "long",
+          "loop_structure": "single_loop",
+          "multi_loop_kind": "none",
+          "actual_ir_len": 66,
+          "pred_len": 128,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "outcome": "trap_other",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_long_single_pure_banded",
+          "structure_group": "grp_single_pure_banded",
+          "length_bucket": "long",
+          "loop_structure": "single_loop",
+          "multi_loop_kind": "none",
+          "actual_ir_len": 66,
+          "pred_len": 127,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_short_multi_seq2pass_count",
+          "structure_group": "grp_multi_seq2pass_threshold",
+          "length_bucket": "short",
+          "loop_structure": "multi_loop",
+          "multi_loop_kind": "sequential_2pass",
+          "actual_ir_len": 51,
+          "pred_len": 25,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_long_multi_seq2pass_above_avg",
+          "structure_group": "grp_multi_seq2pass_above_avg",
+          "length_bucket": "long",
+          "loop_structure": "multi_loop",
+          "multi_loop_kind": "sequential_2pass",
+          "actual_ir_len": 85,
+          "pred_len": 128,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "outcome": "trap_other",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_short_multi_nested2d_count",
+          "structure_group": "grp_multi_nested2d_count",
+          "length_bucket": "short",
+          "loop_structure": "multi_loop",
+          "multi_loop_kind": "nested_2d",
+          "actual_ir_len": 45,
+          "pred_len": 40,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_long_multi_nested2d_mem_sum",
+          "structure_group": "grp_multi_nested2d_mem_sum",
+          "length_bucket": "long",
+          "loop_structure": "multi_loop",
+          "multi_loop_kind": "nested_2d",
+          "actual_ir_len": 85,
+          "pred_len": 33,
+          "valid_ir": true,
+          "diagnostic_only": false,
+          "oracle_prefix_len": 0,
+          "oracle_reaches_loop_void": false,
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        }
+      ]
+    }
+  },
+  "diagnostic_only_arms": {
+    "oracle_structure_predicted_body": {
+      "arm": "oracle_structure_predicted_body",
+      "diagnostic_only": true,
+      "total": 8,
+      "valid": 8,
+      "solved": 0,
+      "solve_rate": 0.0,
+      "failure_counts": {
+        "trap_other": 4,
+        "wrong_output": 4
+      },
+      "by_length_bucket": {
+        "long": {
+          "solved": 0,
+          "total": 4
+        },
+        "short": {
+          "solved": 0,
+          "total": 4
+        }
+      },
+      "by_loop_structure": {
+        "multi_loop": {
+          "solved": 0,
+          "total": 4
+        },
+        "single_loop": {
+          "solved": 0,
+          "total": 4
+        }
+      },
+      "by_multi_loop_kind": {
+        "nested_2d": {
+          "solved": 0,
+          "total": 2
+        },
+        "none": {
+          "solved": 0,
+          "total": 4
+        },
+        "sequential_2pass": {
+          "solved": 0,
+          "total": 2
+        }
+      },
+      "tasks": [
+        {
+          "task_id": "p2b_short_single_count_gt",
+          "structure_group": "grp_single_threshold_count",
+          "length_bucket": "short",
+          "loop_structure": "single_loop",
+          "multi_loop_kind": "none",
+          "actual_ir_len": 28,
+          "pred_len": 35,
+          "valid_ir": true,
+          "diagnostic_only": true,
+          "oracle_prefix_len": 5,
+          "oracle_reaches_loop_void": true,
+          "outcome": "trap_other",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_short_single_mem_sum_gt",
+          "structure_group": "grp_single_mem_slice_sum",
+          "length_bucket": "short",
+          "loop_structure": "single_loop",
+          "multi_loop_kind": "none",
+          "actual_ir_len": 47,
+          "pred_len": 49,
+          "valid_ir": true,
+          "diagnostic_only": true,
+          "oracle_prefix_len": 23,
+          "oracle_reaches_loop_void": true,
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_long_single_mem_clamp_weighted",
+          "structure_group": "grp_single_mem_clamp_weighted",
+          "length_bucket": "long",
+          "loop_structure": "single_loop",
+          "multi_loop_kind": "none",
+          "actual_ir_len": 66,
+          "pred_len": 127,
+          "valid_ir": true,
+          "diagnostic_only": true,
+          "oracle_prefix_len": 23,
+          "oracle_reaches_loop_void": true,
+          "outcome": "trap_other",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_long_single_pure_banded",
+          "structure_group": "grp_single_pure_banded",
+          "length_bucket": "long",
+          "loop_structure": "single_loop",
+          "multi_loop_kind": "none",
+          "actual_ir_len": 66,
+          "pred_len": 128,
+          "valid_ir": true,
+          "diagnostic_only": true,
+          "oracle_prefix_len": 23,
+          "oracle_reaches_loop_void": true,
+          "outcome": "trap_other",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_short_multi_seq2pass_count",
+          "structure_group": "grp_multi_seq2pass_threshold",
+          "length_bucket": "short",
+          "loop_structure": "multi_loop",
+          "multi_loop_kind": "sequential_2pass",
+          "actual_ir_len": 51,
+          "pred_len": 25,
+          "valid_ir": true,
+          "diagnostic_only": true,
+          "oracle_prefix_len": 7,
+          "oracle_reaches_loop_void": true,
+          "outcome": "trap_other",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_long_multi_seq2pass_above_avg",
+          "structure_group": "grp_multi_seq2pass_above_avg",
+          "length_bucket": "long",
+          "loop_structure": "multi_loop",
+          "multi_loop_kind": "sequential_2pass",
+          "actual_ir_len": 85,
+          "pred_len": 51,
+          "valid_ir": true,
+          "diagnostic_only": true,
+          "oracle_prefix_len": 25,
+          "oracle_reaches_loop_void": true,
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_short_multi_nested2d_count",
+          "structure_group": "grp_multi_nested2d_count",
+          "length_bucket": "short",
+          "loop_structure": "multi_loop",
+          "multi_loop_kind": "nested_2d",
+          "actual_ir_len": 45,
+          "pred_len": 128,
+          "valid_ir": true,
+          "diagnostic_only": true,
+          "oracle_prefix_len": 5,
+          "oracle_reaches_loop_void": true,
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        },
+        {
+          "task_id": "p2b_long_multi_nested2d_mem_sum",
+          "structure_group": "grp_multi_nested2d_mem_sum",
+          "length_bucket": "long",
+          "loop_structure": "multi_loop",
+          "multi_loop_kind": "nested_2d",
+          "actual_ir_len": 85,
+          "pred_len": 29,
+          "valid_ir": true,
+          "diagnostic_only": true,
+          "oracle_prefix_len": 28,
+          "oracle_reaches_loop_void": false,
+          "outcome": "wrong_output",
+          "trap_reason": ""
+        }
+      ]
+    }
+  },
+  "wall_seconds": 99.0
+}
