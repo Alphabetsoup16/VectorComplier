@@ -503,7 +503,9 @@ def _shrink_value(
                         continue
                     buf[idx] = b_cand
                     steps_left[0] -= 1
-                    test_val: bytes | bytearray = bytes(buf) if isinstance(value, bytes) else bytearray(buf)
+                    test_val: bytes | bytearray = (
+                        bytes(buf) if isinstance(value, bytes) else bytearray(buf)
+                    )
                     if replace_and_check(test_val):
                         orig = b_cand
                     else:
@@ -840,7 +842,11 @@ def compare_repair_strategies(
         prioritized: list[str] = []
         seen: set[str] = set()
         for rec in ranked_recs:
-            if rec.outcome == "fixed" and rec.edit_attempted in base_edits and rec.edit_attempted not in seen:
+            if (
+                rec.outcome == "fixed"
+                and rec.edit_attempted in base_edits
+                and rec.edit_attempted not in seen
+            ):
                 prioritized.append(rec.edit_attempted)
                 seen.add(rec.edit_attempted)
         for edit in base_edits:

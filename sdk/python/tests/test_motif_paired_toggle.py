@@ -250,10 +250,22 @@ class MotifPairedToggleTest(unittest.TestCase):
     def test_paired_prefix_drafting_off_vs_on_exact_greedy_parity(self) -> None:
         # Target sequence contains repeated stitch motif spans (including trailing return=2).
         target = [
-            14, 62, 106,  # stitch_motif_01
-            67, 9, 66, 62, 131, 10,  # stitch_motif_02
-            15, 71, 3, 3,  # stitch_motif_00
-            110, 64, 2,  # stitch_motif_04 (ends with return=2)
+            14,
+            62,
+            106,  # stitch_motif_01
+            67,
+            9,
+            66,
+            62,
+            131,
+            10,  # stitch_motif_02
+            15,
+            71,
+            3,
+            3,  # stitch_motif_00
+            110,
+            64,
+            2,  # stitch_motif_04 (ends with return=2)
         ]
         cfg = BlockDraftConfig(vocab_size=160, bos_id=1, eos_id=2, block_size=8, max_seq_len=64)
 
@@ -324,7 +336,9 @@ class MotifPairedToggleTest(unittest.TestCase):
         target = [14, 62, 44, 64, 2]
         cfg = BlockDraftConfig(vocab_size=160, bos_id=1, eos_id=2, block_size=6, max_seq_len=32)
 
-        table = MacroPrefixMotifTable(min_prefix_len=2, max_prefix_len=4, min_count=1, min_confidence=0.9)
+        table = MacroPrefixMotifTable(
+            min_prefix_len=2, max_prefix_len=4, min_count=1, min_confidence=0.9
+        )
         table.ingest(0, (14, 62, 106, 67, 9))  # wrong continuation after (14, 62)
 
         v_ref = _CountingStubVerifier(target, vocab_size=160)

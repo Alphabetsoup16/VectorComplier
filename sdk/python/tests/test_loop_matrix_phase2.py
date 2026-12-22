@@ -193,9 +193,7 @@ class Phase2LoopMatrixAndTemplatesTest(unittest.TestCase):
                 mod = item["module"]
                 for idx, case in enumerate(item["cases"]):
                     res = _run_case(mc, mod, case)
-                    self.assertTrue(
-                        res["ok"], f"{item['task_id']} case {idx} failed: {res}"
-                    )
+                    self.assertTrue(res["ok"], f"{item['task_id']} case {idx} failed: {res}")
                     self.assertEqual(
                         res["result_i32"],
                         case["expect"],
@@ -244,12 +242,8 @@ class Phase2LoopMatrixAndTemplatesTest(unittest.TestCase):
             t2_mem = build_two_pass_reduction_ir(
                 bound=64, pass1="max", pass2="count_ge_pass1", use_memory=True, memory_pages=1
             )
-            self.assertEqual(
-                mc.run(args=[0, 0], ir=t2_mem, memory_hex="010505")["result_i32"], 0
-            )
-            self.assertEqual(
-                mc.run(args=[0, 1], ir=t2_mem, memory_hex="07")["result_i32"], 1
-            )
+            self.assertEqual(mc.run(args=[0, 0], ir=t2_mem, memory_hex="010505")["result_i32"], 0)
+            self.assertEqual(mc.run(args=[0, 1], ir=t2_mem, memory_hex="07")["result_i32"], 1)
             self.assertEqual(
                 mc.run(args=[1, 4], ir=t2_mem, memory_hex="ff01050205aa")["result_i32"], 2
             )
@@ -269,9 +263,7 @@ class Phase2LoopMatrixAndTemplatesTest(unittest.TestCase):
             self.assertEqual(mc.run(args=[0, 4, 0], ir=t3_pure)["result_i32"], 0)
             self.assertEqual(mc.run(args=[1, 1, -1], ir=t3_pure)["result_i32"], 1)
             self.assertEqual(mc.run(args=[3, 3, 2], ir=t3_pure)["result_i32"], 3)
-            self.assertEqual(
-                mc.run(args=[2147483647, 1, 15], ir=t3_pure)["result_i32"], 0
-            )
+            self.assertEqual(mc.run(args=[2147483647, 1, 15], ir=t3_pure)["result_i32"], 0)
 
             t3_mem = build_bounded_nested_loop_ir(
                 bound=16, predicate="ge", update="sum", use_memory=True, memory_pages=1

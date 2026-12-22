@@ -78,7 +78,9 @@ class FailureReplayBugFamiliesTest(unittest.TestCase):
             a, b = args
             return "swapped_args" if (b - a) != (a - b) else None
 
-        s1 = shrink_witness((42, -17), f_swapped, domain_check=lambda xs: all(-1000 <= v <= 1000 for v in xs))
+        s1 = shrink_witness(
+            (42, -17), f_swapped, domain_check=lambda xs: all(-1000 <= v <= 1000 for v in xs)
+        )
         self.assertEqual(f_swapped(s1), "swapped_args")
         self.assertLess(abs(s1[0]) + abs(s1[1]), 42 + 17)
         self.assertEqual(s1, shrink_witness((42, -17), f_swapped))  # deterministic
@@ -112,7 +114,9 @@ class FailureReplayBugFamiliesTest(unittest.TestCase):
             a, b = args
             return "i32_overflow" if _i32(a * b) != a * b else None
 
-        s4 = shrink_witness((100_000, 100_000), f_ovf, domain_check=lambda xs: xs[0] >= 0 and xs[1] >= 0)
+        s4 = shrink_witness(
+            (100_000, 100_000), f_ovf, domain_check=lambda xs: xs[0] >= 0 and xs[1] >= 0
+        )
         self.assertEqual(f_ovf(s4), "i32_overflow")
         self.assertLess(s4[0] * s4[1], 100_000 * 100_000)
 
@@ -275,7 +279,12 @@ class FailureReplayStoreAndHarnessTest(unittest.TestCase):
             bug_family="wrong_comparison",
             checker_version="vc-1",
             candidate_edits=("noop", "swap_args", "change_lt_to_le"),
-            witness={"contract_id": "c_bound", "semantic_tag": "range_check", "args": [5, 5], "expected": 1},
+            witness={
+                "contract_id": "c_bound",
+                "semantic_tag": "range_check",
+                "args": [5, 5],
+                "expected": 1,
+            },
             apply_and_run_one=lambda edit, _w: 1 if edit == "change_lt_to_le" else 0,
             apply_and_run_full=lambda edit: ReplayEvidence(
                 "contract_tested" if edit == "change_lt_to_le" else "failed",
@@ -297,8 +306,15 @@ class FailureReplayStoreAndHarnessTest(unittest.TestCase):
             bug_family="wrong_comparison",
             checker_version="vc-1",
             candidate_edits=("noop", "fix_upper_bound", "change_lt_to_le"),
-            witness={"contract_id": "c_bound", "semantic_tag": "range_check", "args": [5, 5], "expected": 1},
-            apply_and_run_one=lambda edit, _w: 1 if edit in {"change_lt_to_le", "fix_upper_bound"} else 0,
+            witness={
+                "contract_id": "c_bound",
+                "semantic_tag": "range_check",
+                "args": [5, 5],
+                "expected": 1,
+            },
+            apply_and_run_one=lambda edit, _w: (
+                1 if edit in {"change_lt_to_le", "fix_upper_bound"} else 0
+            ),
             apply_and_run_full=lambda edit: ReplayEvidence(
                 "contract_tested" if edit == "fix_upper_bound" else "failed",
                 6,

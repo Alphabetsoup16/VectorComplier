@@ -199,9 +199,7 @@ def assess_contract_ambiguity(
             if critical in missing:
                 reasons.append(f"Critical numeric policy '{critical}' is unknown")
         action = (
-            "clarify_or_abstain"
-            if ("overflow" in missing or "rounding" in missing)
-            else "proceed"
+            "clarify_or_abstain" if ("overflow" in missing or "rounding" in missing) else "proceed"
         )
 
     if action == "proceed" and not reasons:
@@ -521,9 +519,7 @@ def build_conditional_accumulation_ir(
         *_guarded_bound_emit(bound_local=bound_src, max_bound=bound, target_local=lim_l),
     ]
 
-    val_expr = (
-        [_lg(0), _lg(i_l), _op("i32_add"), _load8_u(0), _ls(val_l)] if use_memory else []
-    )
+    val_expr = [_lg(0), _lg(i_l), _op("i32_add"), _load8_u(0), _ls(val_l)] if use_memory else []
     if use_memory and inplace_clamp_max is not None:
         val_expr.extend(
             [
@@ -571,7 +567,16 @@ def build_conditional_accumulation_ir(
         _c(1),
         _br_if(1),
     ]
-    body.append(_loop([_lg(i_l), _lg(lim_l), _op("i32_lt_s"), _if_else([*val_expr, *cond_block, *step_tail], [])]))
+    body.append(
+        _loop(
+            [
+                _lg(i_l),
+                _lg(lim_l),
+                _op("i32_lt_s"),
+                _if_else([*val_expr, *cond_block, *step_tail], []),
+            ]
+        )
+    )
     body.extend(_emit_return_slot(acc_l, return_slot, weight))
 
     mod = _make_module_v2(
@@ -605,9 +610,13 @@ def build_two_pass_reduction_ir(
     Pure signature: ``(n, bias) -> i32``
     """
     if pass1 not in _VALID_PASS1_KINDS:
-        raise ValueError(f"Unsupported pass1 kind {pass1!r}; expected one of {sorted(_VALID_PASS1_KINDS)}")
+        raise ValueError(
+            f"Unsupported pass1 kind {pass1!r}; expected one of {sorted(_VALID_PASS1_KINDS)}"
+        )
     if pass2 not in _VALID_PASS2_KINDS:
-        raise ValueError(f"Unsupported pass2 kind {pass2!r}; expected one of {sorted(_VALID_PASS2_KINDS)}")
+        raise ValueError(
+            f"Unsupported pass2 kind {pass2!r}; expected one of {sorted(_VALID_PASS2_KINDS)}"
+        )
     eff_mem_pages = (memory_pages if memory_pages is not None else 1) if use_memory else None
     slots = LoopTemplateSlots(
         init=init,
@@ -673,7 +682,11 @@ def build_two_pass_reduction_ir(
         ]
 
     step_tail = [_lg(i_l), _c(step), _op("i32_add"), _ls(i_l), _c(1), _br_if(1)]
-    body.append(_loop([_lg(i_l), _lg(lim_l), _op("i32_lt_s"), _if_else([*load_val, *p1_upd, *step_tail], [])]))
+    body.append(
+        _loop(
+            [_lg(i_l), _lg(lim_l), _op("i32_lt_s"), _if_else([*load_val, *p1_upd, *step_tail], [])]
+        )
+    )
 
     # Reference scalar computed between Pass 1 and Pass 2 (safe div for lim == 0).
     if pass2 == "sum_gt_avg":
@@ -768,12 +781,26 @@ def build_bounded_nested_loop_ir(
     )
     if use_memory:
         params = ["i32", "i32", "i32", "i32"]  # 0: ptr, 1: rows, 2: cols, 3: threshold
-        locals_ = ["i32", "i32", "i32", "i32", "i32", "i32"]  # 4:acc, 5:i, 6:j, 7:rmax, 8:cmax, 9:val
+        locals_ = [
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+        ]  # 4:acc, 5:i, 6:j, 7:rmax, 8:cmax, 9:val
         acc_l, i_l, j_l, rmax_l, cmax_l, val_l = 4, 5, 6, 7, 8, 9
         rows_src, cols_src, thresh_l = 1, 2, 3
     else:
         params = ["i32", "i32", "i32"]  # 0: rows, 1: cols, 2: threshold
-        locals_ = ["i32", "i32", "i32", "i32", "i32", "i32"]  # 3:acc, 4:i, 5:j, 6:rmax, 7:cmax, 8:val
+        locals_ = [
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+        ]  # 3:acc, 4:i, 5:j, 6:rmax, 7:cmax, 8:val
         acc_l, i_l, j_l, rmax_l, cmax_l, val_l = 3, 4, 5, 6, 7, 8
         rows_src, cols_src, thresh_l = 0, 1, 2
     validate_loop_template_slots(slots, param_count=len(params), local_count=len(locals_))
@@ -788,7 +815,17 @@ def build_bounded_nested_loop_ir(
     ]
 
     val_expr = (
-        [_lg(0), _lg(i_l), _lg(cmax_l), _op("i32_mul"), _lg(j_l), _op("i32_add"), _op("i32_add"), _load8_u(0), _ls(val_l)]
+        [
+            _lg(0),
+            _lg(i_l),
+            _lg(cmax_l),
+            _op("i32_mul"),
+            _lg(j_l),
+            _op("i32_add"),
+            _op("i32_add"),
+            _load8_u(0),
+            _ls(val_l),
+        ]
         if use_memory
         else [_lg(i_l), _lg(j_l), _op("i32_add"), _ls(val_l)]
     )
@@ -872,7 +909,9 @@ def build_bounded_nested_loop_ir(
 # ---------------------------------------------------------------------------
 
 
-def _make_cap_check(module: Mapping[str, Any], *, fuel_budget: int = DEFAULT_FUEL_BUDGET) -> dict[str, Any]:
+def _make_cap_check(
+    module: Mapping[str, Any], *, fuel_budget: int = DEFAULT_FUEL_BUDGET
+) -> dict[str, Any]:
     toks = count_ir_tokens(module)
     func = module["func"]
     local_count = len(func["sig"]["params"]) + len(func["locals"])
@@ -1215,7 +1254,9 @@ def build_phase2_loop_matrix() -> list[dict[str, Any]]:
                         memory_layout="u8_contiguous",
                     ),
                     ArgRoleSpec("len", "i32", "slice_len", unit="bytes", signedness="signed"),
-                    ArgRoleSpec("threshold", "i32", "threshold", unit="byte_value", signedness="signed"),
+                    ArgRoleSpec(
+                        "threshold", "i32", "threshold", unit="byte_value", signedness="signed"
+                    ),
                 ),
                 result_type="i32",
                 rounding="none",
@@ -1254,7 +1295,9 @@ def build_phase2_loop_matrix() -> list[dict[str, Any]]:
                         memory_layout="u8_contiguous",
                     ),
                     ArgRoleSpec("len", "i32", "slice_len", unit="bytes", signedness="signed"),
-                    ArgRoleSpec("threshold", "i32", "threshold", unit="byte_value", signedness="signed"),
+                    ArgRoleSpec(
+                        "threshold", "i32", "threshold", unit="byte_value", signedness="signed"
+                    ),
                 ),
                 result_type="i32",
                 rounding="none",
@@ -1403,7 +1446,9 @@ def build_phase2_loop_matrix() -> list[dict[str, Any]]:
                 params=(
                     ArgRoleSpec("rows", "i32", "outer_bound", unit="rows", signedness="signed"),
                     ArgRoleSpec("cols", "i32", "inner_bound", unit="cols", signedness="signed"),
-                    ArgRoleSpec("threshold", "i32", "threshold", unit="index_sum", signedness="signed"),
+                    ArgRoleSpec(
+                        "threshold", "i32", "threshold", unit="index_sum", signedness="signed"
+                    ),
                 ),
                 result_type="i32",
                 rounding="none",
@@ -1443,7 +1488,9 @@ def build_phase2_loop_matrix() -> list[dict[str, Any]]:
                     ),
                     ArgRoleSpec("rows", "i32", "outer_bound", unit="rows", signedness="signed"),
                     ArgRoleSpec("cols", "i32", "inner_bound", unit="cols", signedness="signed"),
-                    ArgRoleSpec("threshold", "i32", "threshold", unit="byte_value", signedness="signed"),
+                    ArgRoleSpec(
+                        "threshold", "i32", "threshold", unit="byte_value", signedness="signed"
+                    ),
                 ),
                 result_type="i32",
                 rounding="none",
