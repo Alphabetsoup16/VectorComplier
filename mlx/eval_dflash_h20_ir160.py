@@ -315,6 +315,62 @@ def _dflash_verify_decode(
     return tok_ids, mod, elapsed_ms, acc_total, draft_total, rounds, motif_acc_total
 
 
+def _summarize_dflash_arm(
+    *,
+    motifs_enabled: bool,
+    n_tasks: int,
+    solved: int,
+    parity: int,
+    lats_ms: list[float],
+    acc_total: int,
+    draft_total: int,
+    rounds_total: int,
+    motif_acc_total: int,
+) -> dict[str, Any]:
+    med_ms = float(np.median(lats_ms)) if lats_ms else 0.0
+    wall_ms = float(sum(lats_ms))
+    return {
+        "motifs_enabled": motifs_enabled,
+        "tasks": n_tasks,
+        "solved": solved,
+        "proposed_tokens": draft_total,
+        "accepted_tokens": acc_total,
+        "accept_rate": round(acc_total / max(1, draft_total), 4),
+        "motif_accepted_tokens": motif_acc_total,
+        "verifier_forward_passes": rounds_total,
+        "mean_rounds": round(rounds_total / max(1, n_tasks), 2),
+        "wall_ms": round(wall_ms, 2),
+        "median_ms": round(med_ms, 2),
+        "greedy_exact_parity": f"{parity}/{n_tasks}",
+        "greedy_parity_ok": parity == n_tasks,
+    }
+
+
+def _build_motif_ablation_summary(
+    off_arm: dict[str, Any],
+    on_arm: dict[str, Any],
+) -> dict[str, Any]:
+    return {
+        "motifs_off": off_arm,
+        "motifs_on": on_arm,
+        "delta": {
+            "proposed_tokens": on_arm["proposed_tokens"] - off_arm["proposed_tokens"],
+            "accepted_tokens": on_arm["accepted_tokens"] - off_arm["accepted_tokens"],
+            "motif_accepted_tokens": (
+                on_arm["motif_accepted_tokens"] - off_arm["motif_accepted_tokens"]
+            ),
+            "verifier_forward_passes": (
+                on_arm["verifier_forward_passes"] - off_arm["verifier_forward_passes"]
+            ),
+            "wall_ms": round(on_arm["wall_ms"] - off_arm["wall_ms"], 2),
+            "median_ms": round(on_arm["median_ms"] - off_arm["median_ms"], 2),
+            "both_greedy_parity_ok": bool(
+                off_arm["greedy_parity_ok"] and on_arm["greedy_parity_ok"]
+            ),
+        },
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Evaluate DFlash-v2 4L block drafter on PLB_40")
     parser.add_argument("--model-dir", type=Path, default=Path("/tmp/vc-cache/qwen3-14b-4bit"))
@@ -323,6 +379,16 @@ def main() -> None:
     parser.add_argument("--dflash-ckpt", type=Path, required=True)
     parser.add_argument("--dflash-metrics", type=Path, default=None)
     parser.add_argument("--motif-codec", type=Path, default=None)
+    parser.add_argument(
+        "--disable-motifs",
+        action="store_true",
+        help="Run DFlash without MacroPrefixMotifTable prefix drafting.",
+    )
+    parser.add_argument(
+        "--motif-ablation",
+        action="store_true",
+        help="Run paired motifs=OFF then motifs=ON ablation with identical checkpoint and budget.",
+    )
     parser.add_argument("--layer-split", type=int, default=20)
     parser.add_argument(
         "--out",
@@ -331,15 +397,21 @@ def main() -> None:
     )
     args = parser.parse_args()
 
+    if args.motif_ablation and args.disable_motifs:
+        parser.error("--motif-ablation and --disable-motifs are mutually exclusive")
+    if args.motif_ablation and (args.motif_codec is None or not args.motif_codec.is_file()):
+        parser.error("--motif-ablation requires an existing --motif-codec file")
+
     t0 = time.perf_counter()
     plb_suite = json.loads(
         (ROOT / "benchmarks" / "prompt_latent_bench_v1" / "suite.json").read_text(encoding="utf-8")
     )
     plb_tasks = list(plb_suite["zero_shot_tasks"])
     dflash = DFlashBlockDrafterV2MLX(args.dflash_ckpt)
+    has_motif_codec = args.motif_codec is not None and args.motif_codec.is_file()
     motif_table = (
         StitchMotifCodec.load(args.motif_codec).to_prefix_motif_table()
-        if args.motif_codec is not None and args.motif_codec.is_file()
+        if (has_motif_codec and not args.disable_motifs and not args.motif_ablation)
         else None
     )
 
@@ -372,12 +444,14 @@ def main() -> None:
         solved_g = solved_df = 0
         ar_acc_n = ar_acc_d = 0
         df_acc_n = df_acc_d = df_rounds = df_motif_acc = 0
+        motif_ablation: dict[str, Any] | None = None
 
         with (
             MaskOracle(mode="typed_wasm", max_body_tokens=128, max_control_depth=6) as oracle,
             LatentSession() as latent,
             ManifoldClient() as mc,
         ):
+            baselines: list[tuple[dict[str, Any], np.ndarray, list[int]]] = []
             for task, h_np in plb_items:
                 pt = list(task["param_types"])
                 rt = str(task["result_type"])
@@ -415,32 +489,80 @@ def main() -> None:
                     imports=None,
                     drafter_max_enc_len=96,
                 )
-                d_ids, d_mod, d_ms, d_acc, d_tot, d_rnd, d_macc = _dflash_verify_decode(
-                    dflash,
-                    verifier_model,
-                    ext_shim,
-                    oracle,
-                    h_np,
-                    sig_id=sid,
-                    param_types=pt,
-                    result_type=rt,
-                    locs=locs,
-                    has_memory=hm,
-                    motif_table=motif_table,
-                )
                 ar_parity += int(s_ids == g_ids)
-                df_parity += int(d_ids == g_ids)
                 ar_acc_n += n_acc
                 ar_acc_d += n_tot
-                df_acc_n += d_acc
-                df_acc_d += d_tot
-                df_rounds += d_rnd
-                df_motif_acc += d_macc
                 g_lats.append(g_ms)
                 ar_lats.append(s_ms)
-                df_lats.append(d_ms)
                 solved_g += int(_check_cases(mc, g_mod, cases))
-                solved_df += int(_check_cases(mc, d_mod, cases))
+                baselines.append((task, h_np, g_ids))
+
+            def _eval_dflash_arm(arm_motif_table: Any | None) -> tuple[dict[str, Any], list[float]]:
+                a_lats: list[float] = []
+                a_parity = a_solved = 0
+                a_acc_n = a_acc_d = a_rounds = a_motif_acc = 0
+                for task, h_np, g_ids in baselines:
+                    pt = list(task["param_types"])
+                    rt = str(task["result_type"])
+                    locs = list(task.get("locals") or [])
+                    hm = bool(task.get("has_memory") or task.get("memory_pages") is not None)
+                    sid = int(task.get("sig_id", 0))
+                    cases = list(task.get("hidden_cases") or task.get("cases") or [])
+                    d_ids, d_mod, d_ms, d_acc, d_tot, d_rnd, d_macc = _dflash_verify_decode(
+                        dflash,
+                        verifier_model,
+                        ext_shim,
+                        oracle,
+                        h_np,
+                        sig_id=sid,
+                        param_types=pt,
+                        result_type=rt,
+                        locs=locs,
+                        has_memory=hm,
+                        motif_table=arm_motif_table,
+                        max_seq_len=128,
+                    )
+                    a_parity += int(d_ids == g_ids)
+                    a_acc_n += d_acc
+                    a_acc_d += d_tot
+                    a_rounds += d_rnd
+                    a_motif_acc += d_macc
+                    a_lats.append(d_ms)
+                    a_solved += int(_check_cases(mc, d_mod, cases))
+                summary = _summarize_dflash_arm(
+                    motifs_enabled=arm_motif_table is not None,
+                    n_tasks=len(baselines),
+                    solved=a_solved,
+                    parity=a_parity,
+                    lats_ms=a_lats,
+                    acc_total=a_acc_n,
+                    draft_total=a_acc_d,
+                    rounds_total=a_rounds,
+                    motif_acc_total=a_motif_acc,
+                )
+                return summary, a_lats
+
+            if args.motif_ablation:
+                off_arm, _ = _eval_dflash_arm(None)
+                fresh_table = StitchMotifCodec.load(args.motif_codec).to_prefix_motif_table()
+                on_arm, df_lats = _eval_dflash_arm(fresh_table)
+                motif_ablation = _build_motif_ablation_summary(off_arm, on_arm)
+                df_parity = int(on_arm["greedy_exact_parity"].split("/")[0])
+                solved_df = int(on_arm["solved"])
+                df_acc_n = int(on_arm["accepted_tokens"])
+                df_acc_d = int(on_arm["proposed_tokens"])
+                df_rounds = int(on_arm["verifier_forward_passes"])
+                df_motif_acc = int(on_arm["motif_accepted_tokens"])
+                motifs_enabled_out = True
+            else:
+                single_arm, df_lats = _eval_dflash_arm(motif_table)
+                df_parity = int(single_arm["greedy_exact_parity"].split("/")[0])
+                solved_df = int(single_arm["solved"])
+                df_acc_n = int(single_arm["accepted_tokens"])
+                df_acc_d = int(single_arm["proposed_tokens"])
+                df_rounds = int(single_arm["verifier_forward_passes"])
+                df_motif_acc = int(single_arm["motif_accepted_tokens"])
+                motifs_enabled_out = motif_table is not None
 
         med_g = float(np.median(g_lats))
         med_ar = float(np.median(ar_lats))
@@ -450,7 +572,7 @@ def main() -> None:
             if args.dflash_metrics is not None and args.dflash_metrics.is_file()
             else None
         )
-        out = {
+        out: dict[str, Any] = {
             "schema_version": 1,
             "suite": "DFlash_v2_4L_H20_IR160_PLB40",
             "backbone": "Qwen3-14B-4bit",
@@ -459,6 +581,7 @@ def main() -> None:
             "dflash_ckpt": args.dflash_ckpt.name,
             "dflash_mb": round(args.dflash_ckpt.stat().st_size / 1e6, 2),
             "vocab_size": int(head_meta.get("vocab_size", 160)),
+            "motifs_enabled": motifs_enabled_out,
             "plb_40": {
                 "tasks": len(plb_items),
                 "solved_greedy": solved_g,
@@ -480,9 +603,13 @@ def main() -> None:
             "cloud_metrics": cloud_m,
             "total_seconds": round(time.perf_counter() - t0, 2),
         }
+        if motif_ablation is not None:
+            out["motif_ablation"] = motif_ablation
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
         print(json.dumps(out["plb_40"], indent=2), flush=True)
+        if motif_ablation is not None:
+            print(json.dumps({"motif_ablation": motif_ablation}, indent=2), flush=True)
     finally:
         backend.close()
 
