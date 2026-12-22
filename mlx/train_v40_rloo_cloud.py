@@ -1658,8 +1658,6 @@ class _DepthAwareNativeHead(nn.Module):
                     if flex_state is not None
                     else logits[b]
                 )
-                probs_pick: np.ndarray | None = None
-                pick_idx_used = -1
                 if temps[b] > 0.0 and len(valid_ids) > 1 and rng_np is not None:
                     vals = np.array(
                         [float(eff_logits[v]) / temps[b] for v in valid_ids], dtype=np.float64
@@ -1669,23 +1667,16 @@ class _DepthAwareNativeHead(nn.Module):
                     probs /= probs.sum()
                     pick_idx = int(rng_np.choice(len(valid_ids), p=probs))
                     best_id = valid_ids[pick_idx]
-                    probs_pick = probs
-                    pick_idx_used = pick_idx
                 else:
                     best_id = max(valid_ids, key=lambda v: float(eff_logits[v]))
                 if record_masks:
                     valid_hist[b].append(list(valid_ids))
-                    if probs_pick is not None and pick_idx_used >= 0:
-                        beh_lps[b].append(
-                            float(math.log(max(float(probs_pick[pick_idx_used]), 1e-12)))
-                        )
-                    else:
-                        max_lv = max(float(logits[b][v]) for v in valid_ids)
-                        raw_v = np.array(
-                            [float(logits[b][v]) - max_lv for v in valid_ids], dtype=np.float64
-                        )
-                        lse = math.log(float(np.exp(raw_v).sum()))
-                        beh_lps[b].append(float((float(logits[b][best_id]) - max_lv) - lse))
+                    max_lv = max(float(logits[b][v]) for v in valid_ids)
+                    raw_v = np.array(
+                        [float(logits[b][v]) - max_lv for v in valid_ids], dtype=np.float64
+                    )
+                    lse = math.log(float(np.exp(raw_v).sum()))
+                    beh_lps[b].append(float((float(logits[b][best_id]) - max_lv) - lse))
                 tok_ids[b].append(best_id)
                 tname = TYPED_VOCAB_NAMES[best_id]
                 tok_names[b].append(tname)
@@ -2090,6 +2081,7 @@ def main() -> None:
     parser.add_argument("--lr", type=float, default=1.5e-5)
     parser.add_argument("--kl-beta", type=float, default=0.06)
     parser.add_argument("--retain-sft-weight", type=float, default=0.35)
+    parser.add_argument("--hard-gold-weight", type=float, default=0.25)
     parser.add_argument("--retain-label-smoothing", type=float, default=0.0)
     parser.add_argument("--flex-alpha", type=float, default=1.8)
     parser.add_argument("--temperature", type=float, default=0.65)
@@ -2644,21 +2636,22 @@ def main() -> None:
                 rews = [t["reward"] for t in trs]
                 advs = _rloo_advantages(rews)
                 has_gold = bool(rl_pool[ri].get("ids"))
+                use_hg = bool(args.hard_gold_weight > 0.0 and has_gold)
                 if args.frontier_filter:
                     if all(t["all_passed"] for t in trs):
                         retired.add(ri)
                         retired_sat += 1
                         continue
-                    if max(rews) < 1.0 and not has_gold and rng.random() < 0.80:
+                    if max(rews) < 1.0 and not use_hg and rng.random() < 0.80:
                         retired.add(ri)
                         retired_zero += 1
                         continue
                 has_var = any(
                     abs(a) > 1e-6 and bool(t["tok_ids"]) for t, a in zip(trs, advs, strict=True)
                 )
-                if max(rews) < 1.0 and has_gold:
+                if max(rews) < 1.0 and use_hg:
                     hard_gold_ris.append(ri)
-                if has_var or (max(rews) < 1.0 and has_gold):
+                if has_var or (max(rews) < 1.0 and use_hg):
                     collected += 1
                     for t, a in zip(trs, advs, strict=True):
                         if abs(a) > 1e-6 and t["tok_ids"]:
@@ -2737,8 +2730,8 @@ def main() -> None:
                 step_pg_vals.append(step_pg_acc)
                 step_kl_vals.append(step_kl_acc)
 
-            # Hard-group gold SFT anchor (only when max reward < 1.0 and gold ids exist)
-            if hard_gold_ris:
+            # Hard-group gold SFT anchor (disabled when --hard-gold-weight 0.0 for pure RLOO)
+            if hard_gold_ris and args.hard_gold_weight > 0.0:
                 hg_sub = hard_gold_ris[:4]
                 max_p = max(int(h_rl[ri].shape[0]) for ri in hg_sub)
                 tlist = [
@@ -2770,7 +2763,7 @@ def main() -> None:
                     winp[j, :wl] = torch.tensor(tk[:-1], dtype=torch.long)
                     wtgt[j, :wl] = torch.tensor(tk[1:], dtype=torch.long)
                 lg = head.forward_batch(hp, vp, sids, winp.to(device))
-                hloss = 0.25 * F.cross_entropy(
+                hloss = float(args.hard_gold_weight) * F.cross_entropy(
                     lg.reshape(-1, TYPED_VOCAB_SIZE),
                     wtgt.to(device).reshape(-1),
                     ignore_index=-100,
@@ -2856,6 +2849,14 @@ def main() -> None:
                 )
                 if is_best:
                     _upload_ckpt(best_step, best_hits)
+                step_kl_avg = float(np.mean(step_kl_vals)) if step_kl_vals else 0.0
+                if step_kl_avg > 0.35 and acc < base_acc - 0.02:
+                    print(
+                        f"[early-stop] KL drift ({step_kl_avg:.4f} > 0.35) + "
+                        f"rl_val regression ({acc:.4f} < {base_acc - 0.02:.4f})",
+                        flush=True,
+                    )
+                    break
 
         # Free RL prompt caches, restore BEST checkpoint, finalize frontier stats
         h_rl.clear()
