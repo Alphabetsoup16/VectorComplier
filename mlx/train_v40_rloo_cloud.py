@@ -1249,9 +1249,14 @@ class _DepthAwareNativeHead(nn.Module):
 
     def snapshot_trainable_cpu(self) -> dict[str, torch.Tensor]:
         return {
-            k: v.detach().cpu().clone()
-            for k, v in self.state_dict().items()
+            k: p.detach().cpu().clone()
+            for k, p in self.named_parameters()
             if not k.startswith("inner.")
+        }
+
+    def snapshot_trainable_device(self) -> dict[str, torch.Tensor]:
+        return {
+            k: p.detach().clone() for k, p in self.named_parameters() if not k.startswith("inner.")
         }
 
     def restore_trainable_cpu(self, state: dict[str, torch.Tensor]) -> None:
@@ -1260,6 +1265,31 @@ class _DepthAwareNativeHead(nn.Module):
             for k, t in state.items():
                 if k in own:
                     own[k].copy_(t.to(device=self.device, dtype=own[k].dtype))
+
+    @torch.no_grad()
+    def forward_batch_with_ref_state(
+        self,
+        ref_state_dev: dict[str, torch.Tensor],
+        h_prompt: torch.Tensor,
+        valid_p: torch.Tensor,
+        sig_ids: torch.Tensor,
+        w_inp: torch.Tensor,
+    ) -> torch.Tensor:
+        """Forward pass using an on-device frozen adapter dict with zero CPU/GPU copies."""
+        saved_data: list[tuple[nn.Parameter, torch.Tensor]] = []
+        own = dict(self.named_parameters())
+        try:
+            for k, ref_t in ref_state_dev.items():
+                p = own.get(k)
+                if p is not None:
+                    saved_data.append((p, p.data))
+                    p.data = ref_t
+            return self.forward_batch(
+                h_prompt, valid_p, sig_ids, w_inp, use_ckpt_override=False
+            ).detach()
+        finally:
+            for p, old_data in saved_data:
+                p.data = old_data
 
     def save_mlx_compatible_safetensors(self, path: Path, *, source_model: str) -> None:
         tensors: dict[str, torch.Tensor] = {
@@ -1410,6 +1440,8 @@ class _DepthAwareNativeHead(nn.Module):
         valid_p: torch.Tensor,
         sig_ids: torch.Tensor,
         w_inp: torch.Tensor,
+        *,
+        use_ckpt_override: bool | None = None,
     ) -> torch.Tensor:
         bsz, p_len, _ = h_prompt.shape
         hp = h_prompt.to(device=self.device, dtype=self.act_dtype)
@@ -1425,8 +1457,13 @@ class _DepthAwareNativeHead(nn.Module):
         parts.append(we)
         x = torch.cat(parts, dim=1)
         attn_mask, cu, su = self._build_mask_and_rope(valid_p, x.shape[1] - p_len)
+        do_ckpt = (
+            (self.use_ckpt and self.training)
+            if use_ckpt_override is None
+            else bool(use_ckpt_override)
+        )
         for li in range(self.layer_split, self.n_layers):
-            if self.use_ckpt and self.training:
+            if do_ckpt:
 
                 def _fn(
                     inp: torch.Tensor,
@@ -2060,6 +2097,25 @@ def _run_self_test() -> None:
         assert b_ids == s_ids, f"batched ids {b_ids} != single {s_ids}"
         assert b_vh == s_vh
         assert np.allclose(b_lp, s_lp, atol=1e-5), f"batched lps {b_lp} != single {s_lp}"
+    # Verify snapshot_trainable_cpu keys match non-inner state_dict keys and
+    # forward_batch_with_ref_state matches CPU swap bit-for-bit.
+    old_keys = {k for k in head.state_dict() if not k.startswith("inner.")}
+    snap_cpu = head.snapshot_trainable_cpu()
+    snap_dev = head.snapshot_trainable_device()
+    assert set(snap_cpu.keys()) == old_keys and set(snap_dev.keys()) == old_keys
+    with torch.no_grad():
+        for name, p in head.named_parameters():
+            if not name.startswith("inner."):
+                p.add_(torch.randn_like(p) * 0.02)
+    cur_cpu = head.snapshot_trainable_cpu()
+    head.restore_trainable_cpu(snap_cpu)
+    head.eval()
+    with torch.no_grad():
+        ref_log_cpu = head.forward_batch(hp, vp, sids, winp).detach()
+    head.restore_trainable_cpu(cur_cpu)
+    head.train()
+    ref_log_dev = head.forward_batch_with_ref_state(snap_dev, hp, vp, sids, winp)
+    assert torch.equal(ref_log_cpu, ref_log_dev), "device shadow ref logits diverged from CPU swap"
     print(f"Self-test PASSED (loss={loss.item():.4f}, rloo_sum={sum(adv):.2e}).", flush=True)
 
 
@@ -2074,6 +2130,10 @@ def main() -> None:
     parser.add_argument("--soup-alpha", type=float, default=0.50)
     parser.add_argument("--ref-repo", default="")
     parser.add_argument("--ref-ckpt", default="")
+    parser.add_argument("--ref-adapter-device", choices=["cpu", "gpu"], default="cpu")
+    parser.add_argument("--eval-mode", choices=["full", "dev", "skip"], default="full")
+    parser.add_argument("--dev-val-limit", type=int, default=0)
+    parser.add_argument("--profile-steps", action="store_true")
     parser.add_argument("--steps", type=int, default=120)
     parser.add_argument("--eval-every", type=int, default=30)
     parser.add_argument("--batch-size", type=int, default=4)
@@ -2206,8 +2266,19 @@ def main() -> None:
         print(f"Loaded independent KL ref_state from {args.ref_ckpt}", flush=True)
     else:
         ref_state = head.snapshot_trainable_cpu()
-    # Frozen shadow reference head parameters on CPU, swapped temporarily via forward-only no_grad cache
-    print(f"Loaded init checkpoint {args.init_ckpt} and saved CPU ref_state", flush=True)
+    ref_state_gpu: dict[str, torch.Tensor] | None = (
+        {k: t.to(device=device) for k, t in ref_state.items()}
+        if args.ref_adapter_device == "gpu"
+        else None
+    )
+    if ref_state_gpu is not None:
+        print(
+            f"Loaded init checkpoint {args.init_ckpt} and pinned ref_state on {device}",
+            flush=True,
+        )
+    else:
+        # Frozen shadow reference head parameters on CPU, swapped temporarily via forward-only no_grad cache
+        print(f"Loaded init checkpoint {args.init_ckpt} and saved CPU ref_state", flush=True)
 
     # Load & FREEZE validation sets FIRST before constructing RL or SFT-retention pools
     def _norm_split_prompt(text: str) -> str:
@@ -2460,7 +2531,10 @@ def main() -> None:
 
     def _rollout_group(row_idx: int) -> list[dict[str, Any]]:
         row = rl_pool[row_idx]
+        t_pf0 = time.perf_counter() if args.profile_steps else 0.0
         init_kvs, logits0, t_tot = head._prefill_kv(h_rl[row_idx].unsqueeze(0), _row_sig_id(row))
+        if args.profile_steps:
+            prof_acc["prefill_ms"].append((time.perf_counter() - t_pf0) * 1000.0)
         cases = list(row["cases"])
         gold_ids = [int(x) for x in (row.get("ids") or []) if 2 <= int(x) < TYPED_VOCAB_SIZE]
         gold_len = len(gold_ids) if gold_ids else None
@@ -2470,6 +2544,7 @@ def main() -> None:
         trajs: list[dict[str, Any]] = []
 
         temps1 = [0.0] + [args.temperature] * (g1 - 1)
+        t_w10 = time.perf_counter() if args.profile_steps else 0.0
         wave1 = head._decode_batch_from_kv(
             init_kvs,
             logits0,
@@ -2481,7 +2556,12 @@ def main() -> None:
             flex_state=None,
             record_masks=True,
         )
+        if args.profile_steps:
+            prof_acc["rollout_decode_ms"].append((time.perf_counter() - t_w10) * 1000.0)
+        t_e10 = time.perf_counter() if args.profile_steps else 0.0
         wave1_res = pool.eval_cases_batch([(mod, cases) for _t, mod, _v, _l in wave1])
+        if args.profile_steps:
+            prof_acc["wasm_exec_ms"].append((time.perf_counter() - t_e10) * 1000.0)
         for (t_ids, _mod, vhist, blps), res in zip(wave1, wave1_res, strict=True):
             rew = _compute_reward(res, t_ids, gold_len=gold_len) + (
                 0.05 if ((gold_len or 0) > 48 and res["all_passed"] and not res["trapped"]) else 0.0
@@ -2503,6 +2583,7 @@ def main() -> None:
         if g2 > 0:
             n_done = max(1, sum(1 for t in trajs if not t["all_passed"]))
             temps2 = [min(0.95, args.temperature + 0.10)] * g2
+            t_w20 = time.perf_counter() if args.profile_steps else 0.0
             wave2 = head._decode_batch_from_kv(
                 init_kvs,
                 logits0,
@@ -2516,7 +2597,12 @@ def main() -> None:
                 flex_alpha=args.flex_alpha,
                 record_masks=True,
             )
+            if args.profile_steps:
+                prof_acc["rollout_decode_ms"].append((time.perf_counter() - t_w20) * 1000.0)
+            t_e20 = time.perf_counter() if args.profile_steps else 0.0
             wave2_res = pool.eval_cases_batch([(mod, cases) for _t, mod, _v, _l in wave2])
+            if args.profile_steps:
+                prof_acc["wasm_exec_ms"].append((time.perf_counter() - t_e20) * 1000.0)
             for (t_ids, _mod, vhist, blps), res in zip(wave2, wave2_res, strict=True):
                 rew = _compute_reward(res, t_ids, gold_len=gold_len) + (
                     0.05
@@ -2536,9 +2622,13 @@ def main() -> None:
                 )
         return trajs
 
+    prof_acc: dict[str, list[float]] = defaultdict(list)
+
     def _compute_ref_logits_for_batch(
         hp: torch.Tensor, vp: torch.Tensor, sids: torch.Tensor, winp: torch.Tensor
     ) -> torch.Tensor:
+        if ref_state_gpu is not None:
+            return head.forward_batch_with_ref_state(ref_state_gpu, hp, vp, sids, winp)
         cur_state = head.snapshot_trainable_cpu()
         head.restore_trainable_cpu(ref_state)
         head.eval()
@@ -2714,7 +2804,13 @@ def main() -> None:
                     beh_d = beh_t.to(device)
                     adv_d = adv_t.to(device)
 
+                    t_ref0 = time.perf_counter() if args.profile_steps else 0.0
                     ref_log = _compute_ref_logits_for_batch(hp, vp, sids, winp_d)
+                    if args.profile_steps:
+                        if device.type == "cuda":
+                            torch.cuda.synchronize()
+                        prof_acc["ref_logits_ms"].append((time.perf_counter() - t_ref0) * 1000.0)
+                    t_pol0 = time.perf_counter() if args.profile_steps else 0.0
                     cur_log = head.forward_batch(hp, vp, sids, winp_d)
                     tlp, kl = _masked_kl_and_logp(cur_log, ref_log, acts_d, vm_d)
                     ratio = (tlp - beh_d).clamp(-4.0, 4.0).exp()
@@ -2724,6 +2820,12 @@ def main() -> None:
                     kl_sum = (kl * sm_d).sum()
                     loss = (pg_sum + args.kl_beta * kl_sum) / total_active_toks
                     loss.backward()
+                    if args.profile_steps:
+                        if device.type == "cuda":
+                            torch.cuda.synchronize()
+                        prof_acc["policy_fwd_bwd_ms"].append(
+                            (time.perf_counter() - t_pol0) * 1000.0
+                        )
                     did_grad = True
                     step_pg_acc += float(pg_sum.item()) / total_active_toks
                     step_kl_acc += float(kl_sum.item()) / total_active_toks
@@ -2805,6 +2907,7 @@ def main() -> None:
                     wl = len(tk) - 1
                     winp[j, :wl] = torch.tensor(tk[:-1], dtype=torch.long)
                     wtgt[j, :wl] = torch.tensor(tk[1:], dtype=torch.long)
+                t_ret0 = time.perf_counter() if args.profile_steps else 0.0
                 lg = head.forward_batch(hp, vp, sids, winp.to(device))
                 rloss = args.retain_sft_weight * F.cross_entropy(
                     lg.reshape(-1, TYPED_VOCAB_SIZE),
@@ -2813,12 +2916,21 @@ def main() -> None:
                     label_smoothing=float(args.retain_label_smoothing),
                 )
                 rloss.backward()
+                if args.profile_steps:
+                    if device.type == "cuda":
+                        torch.cuda.synchronize()
+                    prof_acc["retain_sft_ms"].append((time.perf_counter() - t_ret0) * 1000.0)
                 did_grad = True
 
             if did_grad:
+                t_op0 = time.perf_counter() if args.profile_steps else 0.0
                 torch.nn.utils.clip_grad_norm_(head.parameters(), 1.0)
                 opt.step()
                 sched.step()
+                if args.profile_steps:
+                    if device.type == "cuda":
+                        torch.cuda.synchronize()
+                    prof_acc["opt_step_ms"].append((time.perf_counter() - t_op0) * 1000.0)
             opt.zero_grad(set_to_none=True)
 
             if step % 10 == 0:
@@ -2832,7 +2944,10 @@ def main() -> None:
                 )
 
             if step % args.eval_every == 0 or step == args.steps:
+                t_ev_step0 = time.perf_counter() if args.profile_steps else 0.0
                 hits, acc = _eval_rl_val()
+                if args.profile_steps:
+                    prof_acc["val_eval_ms"].append((time.perf_counter() - t_ev_step0) * 1000.0)
                 is_best = acc > best_acc
                 if is_best:
                     best_acc = acc
@@ -2928,13 +3043,132 @@ def main() -> None:
             head.save_mlx_compatible_safetensors(ckpt_file, source_model=args.backbone)
             _upload_ckpt(best_step, best_hits)
 
-        # Full 4-suite evaluation on BEST checkpoint
+        def _profile_summary() -> dict[str, Any]:
+            return {f"{k}_p50": _pct(v, 50) for k, v in sorted(prof_acc.items()) if v} | {
+                f"{k}_p95": _pct(v, 95) for k, v in sorted(prof_acc.items()) if v
+            }
+
+        eff_eval_mode = str(args.eval_mode)
+        if eff_eval_mode == "skip":
+            result = {
+                "protocol_version": "research_v1",
+                "milestone": "flagship_v39_ir160_rloo",
+                "backbone": args.backbone,
+                "layer_split": args.layer_split,
+                "vocab_size": TYPED_VOCAB_SIZE,
+                "init_ckpt": args.init_ckpt,
+                "soup_ckpt": args.soup_ckpt,
+                "soup_alpha": float(args.soup_alpha) if args.soup_ckpt else None,
+                "ref_ckpt": args.ref_ckpt or args.init_ckpt,
+                "ref_adapter_device": args.ref_adapter_device,
+                "eval_mode": eff_eval_mode,
+                "retain_label_smoothing": float(args.retain_label_smoothing),
+                "checkpoint_repo": args.hf_model_repo,
+                "checkpoint_path": args.hf_ckpt_path,
+                "best_step": best_step,
+                "skipped_full_eval_reason": "eval_mode_skip",
+                "rl_val_total": len(rl_val),
+                "rl_val_baseline": base_hits,
+                "rl_val_best": best_hits,
+                "rl_val_best_acc": best_acc,
+                "split_hygiene": split_hygiene,
+                "frontier_filter": frontier_stats,
+                "history": history,
+                "cache_seconds": cache_s,
+                "rl_seconds": rl_seconds,
+                "eval_seconds": 0.0,
+                "wall_seconds": round(time.perf_counter() - t_all0, 2),
+                "peak_vram_gb": peak_vram_gb,
+                "v38_val_greedy": {
+                    "skipped": True,
+                    "total": None,
+                    "valid": None,
+                    "solved": None,
+                    "acc": None,
+                    "by_family": {},
+                },
+                "eval_296": {
+                    "skipped": True,
+                    "flex_skipped": True,
+                    "valid": None,
+                    "greedy_solved": None,
+                    "greedy_acc": None,
+                    "flex_bo8_solved": None,
+                    "flex_bo8_acc": None,
+                    "core_256_greedy": None,
+                    "core_256_flex_bo8": None,
+                    "ext_40_greedy": None,
+                    "ext_40_flex_bo8": None,
+                    "by_suite": {},
+                    "by_ref_len": {},
+                    "iter_loops_classic": {},
+                    "multi_loop_long": {},
+                },
+                "latency_ms_cuda": {
+                    "prefill_skipped": True,
+                    "decode_skipped": True,
+                    "prefill_p50": None,
+                    "prefill_p95": None,
+                    "wasm_decode_p50": None,
+                    "wasm_decode_p95": None,
+                    "total_p50": None,
+                    "total_p95": None,
+                },
+                "m2_sealed_600_cohort_1_prompt_only": {
+                    "skipped": True,
+                    "strict_hidden_exact": None,
+                    "raw_wasm_exact": None,
+                    "compute_total": None,
+                },
+                "m2_sealed_600_cohort_2_prompt_only": {
+                    "skipped": True,
+                    "strict_hidden_exact": None,
+                    "raw_wasm_exact": None,
+                    "compute_total": None,
+                },
+            }
+            if args.profile_steps:
+                result["profile"] = _profile_summary()
+            out_path = Path("/tmp") / Path(args.hf_results_path).name
+            out_path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+            print(
+                f"[DONE RLOO {args.backbone} best_step={best_step}] "
+                f"rl_val={base_hits}->{best_hits}/{len(rl_val)} (--eval-mode skip) "
+                f"vram={peak_vram_gb}GB",
+                flush=True,
+            )
+            if token_u and args.hf_results_repo:
+                HfApi(token=token_u).upload_file(
+                    path_or_fileobj=str(out_path),
+                    path_in_repo=args.hf_results_path,
+                    repo_id=args.hf_results_repo,
+                    repo_type="dataset",
+                    commit_message=(
+                        f"feat(v40-rloo): {args.backbone} split={args.layer_split} "
+                        f"best_step={best_step} (eval-mode skip)"
+                    ),
+                )
+            return
+
+        # Full or Dev evaluation on BEST checkpoint
+        run_heavy_eval = eff_eval_mode == "full"
         head.eval()
         t_ev0 = time.perf_counter()
+        if eff_eval_mode == "dev":
+            dev_cap = args.dev_val_limit if args.dev_val_limit > 0 else 260
+            if len(v38_val_all) > dev_cap:
+                dev_rng = random.Random(args.seed + 991)
+                idxs = list(range(len(v38_val_all)))
+                dev_rng.shuffle(idxs)
+                v38_eval_rows = [v38_val_all[i] for i in sorted(idxs[:dev_cap])]
+            else:
+                v38_eval_rows = list(v38_val_all)
+        else:
+            v38_eval_rows = list(v38_val_all)
         h_v38 = _cache_hidden_states(
             model,
             tokenizer,
-            [_format_sig_header_v1(r) for r in v38_val_all],
+            [_format_sig_header_v1(r) for r in v38_eval_rows],
             args.layer_split,
             device,
         )
@@ -2943,7 +3177,7 @@ def main() -> None:
         v38_by_fam: dict[str, dict[str, int]] = defaultdict(
             lambda: {"solved": 0, "valid": 0, "total": 0}
         )
-        for vi, row in enumerate(v38_val_all):
+        for vi, row in enumerate(v38_eval_rows):
             init_kvs, logits0, t_tot = head._prefill_kv(h_v38[vi].unsqueeze(0), _row_sig_id(row))
             _, mod, _, _ = head._decode_from_kv(init_kvs, logits0, t_tot, row, pool)
             ok_v = pool.eval_cases_detailed(mod, list(row["cases"]))["all_passed"]
@@ -2954,7 +3188,7 @@ def main() -> None:
             fm["valid"] += int(mod is not None)
             fm["solved"] += int(ok_v)
         del h_v38
-        print(f"  [v38_val] {v38_solved}/{len(v38_val_all)} valid={v38_valid}", flush=True)
+        print(f"  [v38_val] {v38_solved}/{len(v38_eval_rows)} valid={v38_valid}", flush=True)
 
         bundle = json.loads(
             (args.data_dir / "benchmarks" / "eval_bundle_296.json").read_text(encoding="utf-8")
@@ -2967,19 +3201,23 @@ def main() -> None:
                 eval_296.append(tc)
         ev_prompts = [_format_sig_header_v1(r) for r in eval_296]
         h_ev = _cache_hidden_states(model, tokenizer, ev_prompts, args.layer_split, device)
-        prefill_ms_all = _measure_prefill_ms(model, tokenizer, ev_prompts, args.layer_split, device)
+        prefill_ms_all: list[float] | None = (
+            _measure_prefill_ms(model, tokenizer, ev_prompts, args.layer_split, device)
+            if run_heavy_eval
+            else None
+        )
 
         greedy_296 = 0
-        flex_296 = 0
+        flex_296_cnt = 0
         valid_296 = 0
-        by_suite: dict[str, dict[str, int]] = defaultdict(
-            lambda: {"greedy": 0, "flex": 0, "total": 0}
+        by_suite: dict[str, dict[str, Any]] = defaultdict(
+            lambda: {"greedy": 0, "flex": (0 if run_heavy_eval else None), "total": 0}
         )
-        by_family: dict[str, dict[str, int]] = defaultdict(
-            lambda: {"greedy": 0, "flex": 0, "total": 0}
+        by_family: dict[str, dict[str, Any]] = defaultdict(
+            lambda: {"greedy": 0, "flex": (0 if run_heavy_eval else None), "total": 0}
         )
-        by_len: dict[str, dict[str, int]] = defaultdict(
-            lambda: {"greedy": 0, "flex": 0, "total": 0}
+        by_len: dict[str, dict[str, Any]] = defaultdict(
+            lambda: {"greedy": 0, "flex": (0 if run_heavy_eval else None), "total": 0}
         )
         decode_ms_all: list[float] = []
         for ei, task in enumerate(eval_296):
@@ -2998,43 +3236,58 @@ def main() -> None:
                     _c[key] = bool(pool.eval_cases_detailed(mod, _cases)["all_passed"])
                 return _c[key]
 
-            g_mod, cands, d_ms = head.decode_greedy_and_flex(
-                h_ev[ei].unsqueeze(0),
-                _row_sig_id(task),
-                task,
-                pool,
-                flex_k=args.flex_k,
-                pass_fn=_pass_fn,
-            )
+            if run_heavy_eval:
+                g_mod, cands, d_ms = head.decode_greedy_and_flex(
+                    h_ev[ei].unsqueeze(0),
+                    _row_sig_id(task),
+                    task,
+                    pool,
+                    flex_k=args.flex_k,
+                    pass_fn=_pass_fn,
+                )
+                g_ok = _pass_fn(g_mod)
+                f_ok: bool | None = g_ok or any(_pass_fn(cm) for cm in cands[1:])
+            else:
+                t_d0 = time.perf_counter()
+                init_kvs, logits0, t_tot = head._prefill_kv(
+                    h_ev[ei].unsqueeze(0), _row_sig_id(task)
+                )
+                _, g_mod, _, _ = head._decode_from_kv(init_kvs, logits0, t_tot, task, pool)
+                d_ms = (time.perf_counter() - t_d0) * 1000.0
+                g_ok = _pass_fn(g_mod)
+                f_ok = None
             decode_ms_all.append(d_ms)
-            g_ok = _pass_fn(g_mod)
-            f_ok = g_ok or any(_pass_fn(cm) for cm in cands[1:])
             valid_296 += int(g_mod is not None)
             greedy_296 += int(g_ok)
-            flex_296 += int(f_ok)
+            if f_ok is not None:
+                flex_296_cnt += int(f_ok)
             st = by_suite[task["suite"]]
             st["total"] += 1
             st["greedy"] += int(g_ok)
-            st["flex"] += int(f_ok)
+            if f_ok is not None:
+                st["flex"] = int(st["flex"]) + int(f_ok)
             fam_k = str(task.get("family") or task.get("category") or task["suite"])
             fm = by_family[fam_k]
             fm["total"] += 1
             fm["greedy"] += int(g_ok)
-            fm["flex"] += int(f_ok)
+            if f_ok is not None:
+                fm["flex"] = int(fm["flex"]) + int(f_ok)
             lb = "long_gt_48" if task.get("is_long_gt_48") else "len_le_48"
             by_len[lb]["total"] += 1
             by_len[lb]["greedy"] += int(g_ok)
-            by_len[lb]["flex"] += int(f_ok)
+            if f_ok is not None:
+                by_len[lb]["flex"] = int(by_len[lb]["flex"]) + int(f_ok)
             if (ei + 1) % 100 == 0 or (ei + 1) == len(eval_296):
+                flex_str = str(flex_296_cnt) if run_heavy_eval else "skipped"
                 print(
-                    f"    [eval_296] {ei + 1}/{len(eval_296)} greedy={greedy_296} flex={flex_296} "
+                    f"    [eval_296] {ei + 1}/{len(eval_296)} greedy={greedy_296} flex={flex_str} "
                     f"elapsed={time.perf_counter() - t_ev0:.1f}s",
                     flush=True,
                 )
         del h_ev
 
         iface_tens_opt = None
-        if args.interface_extractor_ckpt:
+        if run_heavy_eval and args.interface_extractor_ckpt:
             _ip = Path(
                 hf_hub_download(
                     repo_id=args.hf_model_repo,
@@ -3117,36 +3370,74 @@ def main() -> None:
                 f"({100.0 * rw_solved / max(1, len(rw_tasks)):.1f}%) cats={cat_summary}",
                 flush=True,
             )
-        m2_c1 = _eval_m2_cohort(
-            "m2_c1",
-            args.data_dir / "research_v1" / "sealed_600_cohort_1",
-            model,
-            tokenizer,
-            head,
-            pool,
-            args.layer_split,
-            device,
-            iface_tens=iface_tens_opt,
-        )
-        m2_c2 = _eval_m2_cohort(
-            "m2_c2",
-            args.data_dir / "research_v1" / "sealed_600_cohort_2",
-            model,
-            tokenizer,
-            head,
-            pool,
-            args.layer_split,
-            device,
-            iface_tens=iface_tens_opt,
-        )
+        if run_heavy_eval:
+            m2_c1 = _eval_m2_cohort(
+                "m2_c1",
+                args.data_dir / "research_v1" / "sealed_600_cohort_1",
+                model,
+                tokenizer,
+                head,
+                pool,
+                args.layer_split,
+                device,
+                iface_tens=iface_tens_opt,
+            )
+            m2_c2 = _eval_m2_cohort(
+                "m2_c2",
+                args.data_dir / "research_v1" / "sealed_600_cohort_2",
+                model,
+                tokenizer,
+                head,
+                pool,
+                args.layer_split,
+                device,
+                iface_tens=iface_tens_opt,
+            )
+        else:
+            m2_c1 = {
+                "skipped": True,
+                "strict_hidden_exact": None,
+                "raw_wasm_exact": None,
+                "compute_total": None,
+            }
+            m2_c2 = dict(m2_c1)
         eval_s = round(time.perf_counter() - t_ev0, 2)
-        prefill_w = prefill_ms_all[5:]
         decode_w = decode_ms_all[5:]
-        total_w = [p + d for p, d in zip(prefill_w, decode_w, strict=True)]
-        core_g = sum(v["greedy"] for k, v in by_suite.items() if k != "external_transfer_40")
-        core_f = sum(v["flex"] for k, v in by_suite.items() if k != "external_transfer_40")
-        ext_g = by_suite["external_transfer_40"]["greedy"]
-        ext_f = by_suite["external_transfer_40"]["flex"]
+        if prefill_ms_all is not None:
+            prefill_w = prefill_ms_all[5:]
+            total_w = [p + d for p, d in zip(prefill_w, decode_w, strict=True)]
+            lat_obj: dict[str, Any] = {
+                "prefill_skipped": False,
+                "decode_skipped": False,
+                "prefill_p50": _pct(prefill_w, 50),
+                "prefill_p95": _pct(prefill_w, 95),
+                "wasm_decode_p50": _pct(decode_w, 50),
+                "wasm_decode_p95": _pct(decode_w, 95),
+                "total_p50": _pct(total_w, 50),
+                "total_p95": _pct(total_w, 95),
+            }
+        else:
+            lat_obj = {
+                "prefill_skipped": True,
+                "decode_skipped": False,
+                "prefill_p50": None,
+                "prefill_p95": None,
+                "wasm_decode_p50": _pct(decode_w, 50),
+                "wasm_decode_p95": _pct(decode_w, 95),
+                "total_p50": None,
+                "total_p95": None,
+            }
+        core_g = sum(int(v["greedy"]) for k, v in by_suite.items() if k != "external_transfer_40")
+        ext_g = int(by_suite["external_transfer_40"]["greedy"])
+        core_f: int | None = (
+            sum(int(v["flex"]) for k, v in by_suite.items() if k != "external_transfer_40")
+            if run_heavy_eval
+            else None
+        )
+        ext_f: int | None = (
+            int(by_suite["external_transfer_40"]["flex"]) if run_heavy_eval else None
+        )
+        flex_296_out: int | None = flex_296_cnt if run_heavy_eval else None
 
         result = {
             "protocol_version": "research_v1",
@@ -3158,6 +3449,8 @@ def main() -> None:
             "soup_ckpt": args.soup_ckpt,
             "soup_alpha": float(args.soup_alpha) if args.soup_ckpt else None,
             "ref_ckpt": args.ref_ckpt or args.init_ckpt,
+            "ref_adapter_device": args.ref_adapter_device,
+            "eval_mode": eff_eval_mode,
             "retain_label_smoothing": float(args.retain_label_smoothing),
             "checkpoint_repo": args.hf_model_repo,
             "checkpoint_path": args.hf_ckpt_path,
@@ -3175,18 +3468,24 @@ def main() -> None:
             "wall_seconds": round(time.perf_counter() - t_all0, 2),
             "peak_vram_gb": peak_vram_gb,
             "v38_val_greedy": {
-                "total": len(v38_val_all),
+                "skipped": False,
+                "subset": eff_eval_mode == "dev" and len(v38_eval_rows) < len(v38_val_all),
+                "total": len(v38_eval_rows),
                 "valid": v38_valid,
                 "solved": v38_solved,
-                "acc": round(v38_solved / max(1, len(v38_val_all)), 5),
+                "acc": round(v38_solved / max(1, len(v38_eval_rows)), 5),
                 "by_family": dict(sorted(v38_by_fam.items())),
             },
             "eval_296": {
+                "skipped": False,
+                "flex_skipped": not run_heavy_eval,
                 "valid": valid_296,
                 "greedy_solved": greedy_296,
                 "greedy_acc": round(greedy_296 / len(eval_296), 5),
-                "flex_bo8_solved": flex_296,
-                "flex_bo8_acc": round(flex_296 / len(eval_296), 5),
+                "flex_bo8_solved": flex_296_out,
+                "flex_bo8_acc": (
+                    round(flex_296_out / len(eval_296), 5) if flex_296_out is not None else None
+                ),
                 "core_256_greedy": core_g,
                 "core_256_flex_bo8": core_f,
                 "ext_40_greedy": ext_g,
@@ -3196,29 +3495,36 @@ def main() -> None:
                 "iter_loops_classic": dict(by_family.get("iter_loops_classic", {})),
                 "multi_loop_long": dict(by_family.get("multi_loop_long", {})),
             },
-            "latency_ms_cuda": {
-                "prefill_p50": _pct(prefill_w, 50),
-                "prefill_p95": _pct(prefill_w, 95),
-                "wasm_decode_p50": _pct(decode_w, 50),
-                "wasm_decode_p95": _pct(decode_w, 95),
-                "total_p50": _pct(total_w, 50),
-                "total_p95": _pct(total_w, 95),
-            },
+            "latency_ms_cuda": lat_obj,
             "m2_sealed_600_cohort_1_prompt_only": m2_c1,
             "m2_sealed_600_cohort_2_prompt_only": m2_c2,
         }
+        if args.profile_steps:
+            result["profile"] = _profile_summary()
         if rw_res is not None:
             result["real_world_bench_v1"] = rw_res
         out_path = Path("/tmp") / Path(args.hf_results_path).name
         out_path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+        flex_disp = str(flex_296_out) if flex_296_out is not None else "skipped"
+        c1_disp = (
+            "skipped"
+            if m2_c1.get("skipped")
+            else f"{m2_c1['strict_hidden_exact']}s/{m2_c1['raw_wasm_exact']}e/500"
+        )
+        c2_disp = (
+            "skipped"
+            if m2_c2.get("skipped")
+            else f"{m2_c2['strict_hidden_exact']}s/{m2_c2['raw_wasm_exact']}e/500"
+        )
+        p50_disp = f"{lat_obj['total_p50']}ms" if lat_obj["total_p50"] is not None else "skipped"
         print(
             f"[DONE RLOO {args.backbone} best_step={best_step}] "
             f"rl_val={base_hits}->{best_hits}/{len(rl_val)} | "
-            f"v38_val={v38_solved}/{len(v38_val_all)} | "
-            f"eval_296={greedy_296}/{flex_296} (core={core_g}/{core_f}, ext={ext_g}/{ext_f}) | "
-            f"m2_c1={m2_c1['strict_hidden_exact']}s/{m2_c1['raw_wasm_exact']}e/500 | "
-            f"m2_c2={m2_c2['strict_hidden_exact']}s/{m2_c2['raw_wasm_exact']}e/500 | "
-            f"p50={result['latency_ms_cuda']['total_p50']}ms vram={peak_vram_gb}GB",
+            f"v38_val={v38_solved}/{len(v38_eval_rows)} | "
+            f"eval_296={greedy_296}/{flex_disp} (core={core_g}/{core_f if core_f is not None else 'skipped'}, "
+            f"ext={ext_g}/{ext_f if ext_f is not None else 'skipped'}) | "
+            f"m2_c1={c1_disp} | m2_c2={c2_disp} | "
+            f"p50={p50_disp} vram={peak_vram_gb}GB",
             flush=True,
         )
         if token_u and args.hf_results_repo:
@@ -3229,7 +3535,7 @@ def main() -> None:
                 repo_type="dataset",
                 commit_message=(
                     f"feat(v40-rloo): {args.backbone} split={args.layer_split} "
-                    f"({greedy_296}/{flex_296} /296, best_step={best_step})"
+                    f"({greedy_296}/{flex_disp} /296, best_step={best_step})"
                 ),
             )
             print(
