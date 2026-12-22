@@ -95,6 +95,38 @@
       "reason": "Direct selection saved 108 calls (40.3%) task-for-task, while semantic literal audit routed 0/160 vs legacy regex 108/160.",
       "status": "stopped"
     },
+    "P11_capped_4b_v92_stage_conditioned_2fam": {
+      "reason": "Capped P1.1 2-family slice: genuine_composition_win=0/2 (trusted_upstream diagnostic wins=0/2). Even with trusted upstream helpers, frozen 4B v9.2 did not invoke helper0 reliably.",
+      "status": "stopped"
+    },
+    "P1_capped_4b_v92_real_trace_repair_dev12": {
+      "calculated_gate": {
+        "criteria_checks": {
+          "evidence_complete": true,
+          "meets_min_gain": false,
+          "no_wrong_accept_increase": true,
+          "split_disjoint": true,
+          "usable_trace_coverage": true,
+          "zero_wrong_reuse": true
+        },
+        "gain_pct_points": 0.0,
+        "raw_pairs": {
+          "net": 0,
+          "only_arm": 0,
+          "only_control": 0
+        },
+        "reason": "arm=0/12 vs control=0/12 (pairs +0/-0, net=+0 / +0.00 pp, wrong_accepts=0 vs 0, wrong_reuse=0).",
+        "usable_traces": 12,
+        "verdict": "stopped",
+        "wrong_accept_risk": {
+          "arm_wrong_accepts": 0,
+          "control_wrong_accepts": 0
+        },
+        "wrong_reuse_count": 0
+      },
+      "reason": "Capped dev12 live-trace pilot: fidelity_passed=12/12, aligned=6/12, ranking_changed=4/12, solved=0/12 vs flat_bo12 0/12, wrong_accepts=0.",
+      "status": "stopped"
+    },
     "P1a_frozen_4b_v92_algobench160": {
       "calculated_gate": {
         "criteria_checks": {
@@ -175,6 +207,10 @@
       "reason": "Paired PLB_40 replay confirmed motifs=OFF beat motifs=ON on verifier rounds and total wall time (40/40 parity).",
       "status": "stopped"
     },
+    "P2_confirmation_v2_one_shot": {
+      "reason": "One-shot confirmation_v2 (12 tasks, 0/0 overlap): 4b_v92=1G/1bo8(wa=0/0), 4b_v94_s44=0G/0bo8(wa=0/0), 4b_v94_s101=1G/2bo8(wa=0/0), 14b_v92=0G/0bo8(wa=0/0), 14b_v94=0G/0bo8(wa=0/0). 14B v9.4 vs v9.2 delta: greedy +0, bo8 +0, wa=0.",
+      "status": "stopped"
+    },
     "P2_decision_gate": {
       "reason": "Calculated phase verdicts evaluated against equal-cost controls, usable trace coverage, wrong-accept risk, wrong-reuse safety, and split integrity. (Phase 2D v2 reference-prefix arm: 0/8)",
       "status": "demonstrated"
@@ -183,6 +219,10 @@
       "historical_note": "No reason to repeat that unchanged RLOO configuration.",
       "reason": "Leak-free RLOO from 4B v9.2 peaked at best_step=0 (rl_val 245->245/260; 0/0/0 val/family/SFT overlap).",
       "status": "stopped"
+    },
+    "P2_v94_two_seed_and_14b_promotion": {
+      "reason": "4B v9.4 replicated RW_v2 8->10/10/40 across 2 seeds (eval_296 206/212/296). 14B v9.4 passed promotion gate: val 1080->1091/1206, eval_296 197->204/296, RW_v2 10->15/40.",
+      "status": "demonstrated"
     }
   },
   "predeclared_criteria": {
@@ -209,7 +249,7 @@
     "primary_metric": "paired_hidden_solve_rate_on_unseen_long_groups"
   },
   "schema_version": 2,
-  "smallest_next_intervention": "Run capped frozen 4B intermediate-trace repair & P1.1 stage-conditioned pilot (<= 12 dev tasks, <= 12 stage candidates/task/arm, 1 bounded recovery inside allowance) before proposing any new training.",
+  "smallest_next_intervention": "Do not expand frozen-4B local repair or stage-conditioned search. Focus future research on unfamiliar multi-pass, policy, and nested-loop generalization (measured by a fresh reserved split, keeping confirmation_v2 one-shot frozen).",
   "training_gate_reason": "Training gated pending: residual_gap_verified=False, aggregate_leakage_audit_passed=False, matched_4b_controls_passed=False, independent_seeds_count=0<2.",
   "training_justified_now": false
 }

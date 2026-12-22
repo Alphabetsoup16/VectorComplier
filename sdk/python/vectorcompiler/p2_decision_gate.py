@@ -310,6 +310,13 @@ def evaluate_p2_decision_gate(
     p2d_v2 = _load_opt(results_dir / "phase2d_4b_v92_v2_structure_roles.json")
     dflash = _load_opt(results_dir / "dflash_h20_ir160_motif_ablation_results.json")
     v93_rloo = _load_opt(results_dir / "v93_4b_v5_rloo_results.json")
+    p1_pilot = _load_opt(results_dir / "p1_frozen_4b_v92_capped_pilot_results.json")
+    v92_4b = _load_opt(results_dir / "v92_4b_v5_sft_results.json")
+    v94_4b_s44 = _load_opt(results_dir / "v94_4b_v5_sft_results.json")
+    v94_4b_s101 = _load_opt(results_dir / "v94_4b_v5_sft_s101_results.json")
+    v92_14b = _load_opt(results_dir / "v92_14b_v5_sft_results.json")
+    v94_14b = _load_opt(results_dir / "v94_14b_v5_sft_results.json")
+    conf2 = _load_opt(results_dir / "confirmation_v2_frozen_results.json")
 
     splits = build_frozen_group_splits(
         algo_suite_path=algo_suite_path,
@@ -546,6 +553,129 @@ def evaluate_p2_decision_gate(
         ),
     }
 
+    if p1_pilot is not None:
+        pa_sum = (p1_pilot.get("part_a_dev12_trace_repair") or {}).get("summary") or {}
+        pb12 = pa_sum.get("flat_bo12") or {}
+        ptr4 = pa_sum.get("equal_budget_bo8_plus_4_trace") or {}
+        p_fn = ptr4.get("funnel") or {}
+        p_pair = ptr4.get("paired_vs_flat_bo12") or {}
+        pilot_a_gate = evaluate_paired_arm_gate(
+            arm_solved=int(ptr4.get("hidden_solved", 0)),
+            control_solved=int(pb12.get("hidden_solved", 0)),
+            total=int(ptr4.get("total", 0)),
+            only_arm=int(p_pair.get("only_arm", 0)),
+            only_control=int(p_pair.get("only_ref", 0)),
+            arm_wrong_accepts=int(ptr4.get("new_wrong_accepts", 0)),
+            control_wrong_accepts=int(pb12.get("new_wrong_accepts", 0)),
+            usable_traces=int(p_fn.get("fidelity_passed", 0)),
+            require_usable_traces=True,
+            split_disjoint=split_ok,
+        )
+        phases["P1_capped_4b_v92_real_trace_repair_dev12"] = {
+            "status": pilot_a_gate["verdict"],
+            "reason": (
+                f"Capped dev12 live-trace pilot: fidelity_passed={p_fn.get('fidelity_passed', 0)}/12, "
+                f"aligned={p_fn.get('aligned', 0)}/12, ranking_changed={p_fn.get('ranking_changed', 0)}/12, "
+                f"solved={ptr4.get('hidden_solved', 0)}/12 vs flat_bo12 {pb12.get('hidden_solved', 0)}/12, "
+                f"wrong_accepts={ptr4.get('new_wrong_accepts', 0)}."
+            ),
+            "calculated_gate": pilot_a_gate,
+        }
+
+        pb_fams = (p1_pilot.get("part_b_p11_stage_conditioned") or {}).get("families") or []
+        genuine_wins = sum(
+            1
+            for f in pb_fams
+            if any(
+                bool((arm_d or {}).get("genuine_composition_win"))
+                for arm_d in (f.get("deployable_arms") or {}).values()
+            )
+        )
+        trusted_wins = sum(
+            1
+            for f in pb_fams
+            if any(
+                bool((arm_d or {}).get("genuine_composition_win"))
+                for arm_d in (f.get("diagnostic_only_trusted_upstream_arms") or {}).values()
+            )
+        )
+        phases["P11_capped_4b_v92_stage_conditioned_2fam"] = {
+            "status": "demonstrated" if genuine_wins > 0 else "stopped",
+            "reason": (
+                f"Capped P1.1 2-family slice: genuine_composition_win={genuine_wins}/{len(pb_fams)} "
+                f"(trusted_upstream diagnostic wins={trusted_wins}/{len(pb_fams)}). "
+                "Even with trusted upstream helpers, frozen 4B v9.2 did not invoke helper0 reliably."
+            ),
+        }
+    else:
+        phases["P1_capped_4b_v92_real_trace_repair_dev12"] = {
+            "status": "inconclusive",
+            "reason": "p1_frozen_4b_v92_capped_pilot_results.json missing.",
+        }
+        phases["P11_capped_4b_v92_stage_conditioned_2fam"] = {
+            "status": "inconclusive",
+            "reason": "p1_frozen_4b_v92_capped_pilot_results.json missing.",
+        }
+
+    if all(x is not None for x in (v92_4b, v94_4b_s44, v94_4b_s101, v92_14b, v94_14b)):
+        assert v92_4b and v94_4b_s44 and v94_4b_s101 and v92_14b and v94_14b
+        rw_4b_92 = int(v92_4b["real_world_bench_v2"]["solved"])
+        rw_4b_44 = int(v94_4b_s44["real_world_bench_v2"]["solved"])
+        rw_4b_101 = int(v94_4b_s101["real_world_bench_v2"]["solved"])
+        e2_4b_44 = int(v94_4b_s44["eval_296"]["greedy_solved"])
+        e2_4b_101 = int(v94_4b_s101["eval_296"]["greedy_solved"])
+        val_14b_94 = int(v94_14b["v38_val_greedy"]["solved"])
+        e2_14b_94 = int(v94_14b["eval_296"]["greedy_solved"])
+        rw_14b_94 = int(v94_14b["real_world_bench_v2"]["solved"])
+        val_14b_92 = int(v92_14b["v38_val_greedy"]["solved"])
+        e2_14b_92 = int(v92_14b["eval_296"]["greedy_solved"])
+        rw_14b_92 = int(v92_14b["real_world_bench_v2"]["solved"])
+        two_seed_ok = (rw_4b_44 > rw_4b_92) and (rw_4b_101 > rw_4b_92)
+        promo_ok = (val_14b_94 >= 1080) and (e2_14b_94 >= 197) and (rw_14b_94 >= 11)
+        phases["P2_v94_two_seed_and_14b_promotion"] = {
+            "status": "demonstrated" if (two_seed_ok and promo_ok) else "stopped",
+            "reason": (
+                f"4B v9.4 replicated RW_v2 {rw_4b_92}->{rw_4b_44}/{rw_4b_101}/40 across 2 seeds "
+                f"(eval_296 {e2_4b_44}/{e2_4b_101}/296). 14B v9.4 passed promotion gate: "
+                f"val {val_14b_92}->{val_14b_94}/1206, eval_296 {e2_14b_92}->{e2_14b_94}/296, "
+                f"RW_v2 {rw_14b_92}->{rw_14b_94}/40."
+            ),
+        }
+    else:
+        phases["P2_v94_two_seed_and_14b_promotion"] = {
+            "status": "inconclusive",
+            "reason": "One or more v9.2/v9.4 4B/14B results JSONs missing.",
+        }
+
+    if conf2 is not None:
+        cm = conf2.get("models") or {}
+        m14_92 = cm.get("14b_v92") or {}
+        m14_94 = cm.get("14b_v94") or {}
+        g_92 = int(m14_92.get("greedy_hidden_solved", 0))
+        g_94 = int(m14_94.get("greedy_hidden_solved", 0))
+        b_92 = int(m14_92.get("bo8_hidden_solved", 0))
+        b_94 = int(m14_94.get("bo8_hidden_solved", 0))
+        wa_94 = int(m14_94.get("greedy_wrong_accepts", 0)) + int(m14_94.get("bo8_wrong_accepts", 0))
+        total_c2 = int(conf2.get("total_tasks", 12))
+        c2_ok = ((g_94 - g_92) >= 2 or (b_94 - b_92) >= 2) and wa_94 == 0
+        summary_scores = ", ".join(
+            f"{lbl}={d.get('greedy_hidden_solved', 0)}G/{d.get('bo8_hidden_solved', 0)}bo8"
+            f"(wa={d.get('greedy_wrong_accepts', 0)}/{d.get('bo8_wrong_accepts', 0)})"
+            for lbl, d in cm.items()
+        )
+        phases["P2_confirmation_v2_one_shot"] = {
+            "status": "demonstrated" if c2_ok else "stopped",
+            "reason": (
+                f"One-shot confirmation_v2 ({total_c2} tasks, 0/0 overlap): {summary_scores}. "
+                f"14B v9.4 vs v9.2 delta: greedy {g_94 - g_92:+d}, bo8 {b_94 - b_92:+d}, wa={wa_94}."
+            ),
+        }
+    else:
+        phases["P2_confirmation_v2_one_shot"] = {
+            "status": "inconclusive",
+            "reason": "confirmation_v2_frozen_results.json missing.",
+        }
+
     flags = training_flags or {}
     training_ok, training_reason = compute_training_gate(
         residual_gap_verified=bool(flags.get("residual_gap_verified", False)),
@@ -564,9 +694,9 @@ def evaluate_p2_decision_gate(
         "frozen_group_splits": splits,
         "phase_statuses": phases,
         "smallest_next_intervention": (
-            "Run capped frozen 4B intermediate-trace repair & P1.1 stage-conditioned pilot "
-            "(<= 12 dev tasks, <= 12 stage candidates/task/arm, 1 bounded recovery inside allowance) "
-            "before proposing any new training."
+            "Do not expand frozen-4B local repair or stage-conditioned search. "
+            "Focus future research on unfamiliar multi-pass, policy, and nested-loop generalization "
+            "(measured by a fresh reserved split, keeping confirmation_v2 one-shot frozen)."
         ),
         "training_justified_now": training_ok,
         "training_gate_reason": training_reason,

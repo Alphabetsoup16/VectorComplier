@@ -53,6 +53,10 @@ def test_p2_decision_gate_cli_determinism_and_verdicts() -> None:
     assert phases["P1a_frozen_4b_v92_intermediate_trace_repair"]["status"] == "inconclusive"
     assert phases["P1b_reuse_over_time"]["status"] == "demonstrated"
     assert phases["P1b_static_dflash_motifs"]["status"] == "stopped"
+    assert phases["P1_capped_4b_v92_real_trace_repair_dev12"]["status"] == "stopped"
+    assert phases["P11_capped_4b_v92_stage_conditioned_2fam"]["status"] == "stopped"
+    assert phases["P2_v94_two_seed_and_14b_promotion"]["status"] == "demonstrated"
+    assert phases["P2_confirmation_v2_one_shot"]["status"] == "stopped"
     assert parsed["training_justified_now"] is False
 
 

@@ -1,0 +1,120 @@
+{
+  "protocol_version": "research_v1",
+  "evaluation": "confirmation_v2_frozen_one_shot",
+  "one_shot_policy": "scored_once_per_checkpoint_never_tuned",
+  "manifest_sha256": "ac4c42f0fa87aeb6711d524875ea06e8e7c1be417a94acd86d700755902e5c7e",
+  "total_tasks": 12,
+  "ir_vocab_version": "v5",
+  "vocab_size": 172,
+  "provenance_note": "4b_v92, 4b_v94_s44, 4b_v94_s101, and 14b_v92 completed cleanly and printed summary metrics in job 6b2aecdcb24e6835cb6041ab before its 15m wall timeout while evaluating 14b_v94; 14b_v94 was scored once in follow-up job 6b2af0701ba84414f28b4be0 (zero re-scoring).",
+  "models": {
+    "4b_v92": {
+      "backbone": "Qwen/Qwen3-4B",
+      "layer_split": 18,
+      "checkpoint_path": "qwen3_4b_v92_v5_sft.safetensors",
+      "greedy_hidden_solved": 1,
+      "greedy_wrong_accepts": 0,
+      "bo8_hidden_solved": 1,
+      "bo8_wrong_accepts": 0,
+      "total": 12,
+      "provenance": "stdout_summary_from_6b2aecdcb24e6835cb6041ab_prior_to_15m_timeout"
+    },
+    "4b_v94_s44": {
+      "backbone": "Qwen/Qwen3-4B",
+      "layer_split": 18,
+      "checkpoint_path": "qwen3_4b_v94_v5_sft.safetensors",
+      "greedy_hidden_solved": 0,
+      "greedy_wrong_accepts": 0,
+      "bo8_hidden_solved": 0,
+      "bo8_wrong_accepts": 0,
+      "total": 12,
+      "provenance": "stdout_summary_from_6b2aecdcb24e6835cb6041ab_prior_to_15m_timeout"
+    },
+    "4b_v94_s101": {
+      "backbone": "Qwen/Qwen3-4B",
+      "layer_split": 18,
+      "checkpoint_path": "qwen3_4b_v94_v5_sft_s101.safetensors",
+      "greedy_hidden_solved": 1,
+      "greedy_wrong_accepts": 0,
+      "bo8_hidden_solved": 2,
+      "bo8_wrong_accepts": 0,
+      "total": 12,
+      "provenance": "stdout_summary_from_6b2aecdcb24e6835cb6041ab_prior_to_15m_timeout"
+    },
+    "14b_v92": {
+      "backbone": "Qwen/Qwen3-14B",
+      "layer_split": 20,
+      "checkpoint_path": "qwen3_14b_v92_v5_sft.safetensors",
+      "greedy_hidden_solved": 0,
+      "greedy_wrong_accepts": 0,
+      "bo8_hidden_solved": 0,
+      "bo8_wrong_accepts": 0,
+      "total": 12,
+      "provenance": "stdout_summary_from_6b2aecdcb24e6835cb6041ab_prior_to_15m_timeout"
+    },
+    "14b_v94": {
+      "backbone": "Qwen/Qwen3-14B",
+      "layer_split": 20,
+      "checkpoint_path": "qwen3_14b_v94_v5_sft.safetensors",
+      "greedy_public_solved": 0,
+      "greedy_hidden_solved": 0,
+      "greedy_wrong_accepts": 0,
+      "bo8_public_solved": 0,
+      "bo8_hidden_solved": 0,
+      "bo8_wrong_accepts": 0,
+      "total": 12,
+      "by_group": {
+        "conf2_branch_guard_policy": {
+          "total": 3,
+          "greedy_hid": 0,
+          "bo8_hid": 0
+        },
+        "conf2_nested_pair_scan": {
+          "total": 3,
+          "greedy_hid": 0,
+          "bo8_hid": 0
+        },
+        "conf2_slice_filter_cap_workflow": {
+          "total": 3,
+          "greedy_hid": 0,
+          "bo8_hid": 0
+        },
+        "conf2_slice_two_pass_stat": {
+          "total": 3,
+          "greedy_hid": 0,
+          "bo8_hid": 0
+        }
+      },
+      "greedy_outcomes": {
+        "conf2_above_median_approx_i32": 0,
+        "conf2_count_within_mad_i32": 0,
+        "conf2_eligible_capped_sum_i32": 0,
+        "conf2_escalation_tier_score_i32": 0,
+        "conf2_longest_positive_run_i32": 0,
+        "conf2_monotonic_segment_count_i32": 0,
+        "conf2_pair_inversion_count_i32": 0,
+        "conf2_quota_burst_gate_i32": 0,
+        "conf2_retry_jitter_window_i32": 0,
+        "conf2_tiered_rebate_cap_i32": 0,
+        "conf2_variance_scaled_sum_i32": 0,
+        "conf2_windowed_spike_count_i32": 0
+      },
+      "bo8_outcomes": {
+        "conf2_above_median_approx_i32": 0,
+        "conf2_count_within_mad_i32": 0,
+        "conf2_eligible_capped_sum_i32": 0,
+        "conf2_escalation_tier_score_i32": 0,
+        "conf2_longest_positive_run_i32": 0,
+        "conf2_monotonic_segment_count_i32": 0,
+        "conf2_pair_inversion_count_i32": 0,
+        "conf2_quota_burst_gate_i32": 0,
+        "conf2_retry_jitter_window_i32": 0,
+        "conf2_tiered_rebate_cap_i32": 0,
+        "conf2_variance_scaled_sum_i32": 0,
+        "conf2_windowed_spike_count_i32": 0
+      },
+      "provenance": "completed_in_single_checkpoint_job_6b2af0701ba84414f28b4be0_scored_once"
+    }
+  },
+  "wall_seconds_14b_v94_job": 189.0
+}
