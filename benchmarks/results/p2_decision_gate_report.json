@@ -1,0 +1,137 @@
+{
+  "frozen_group_splits": {
+    "development": {
+      "algo_families": [
+        "compositional_dag",
+        "mbpp_i32_math",
+        "slice_byte_scan"
+      ],
+      "loop_structure_groups": [
+        "grp_multi_nested2d_count",
+        "grp_multi_nested2d_mem_sum",
+        "grp_multi_seq2pass_above_avg",
+        "grp_multi_seq2pass_threshold"
+      ],
+      "p1a_fixture_groups": [
+        "positive_mean",
+        "slice_count_gt"
+      ],
+      "p1b_projects": [
+        "fee_proj_00",
+        "fee_proj_03",
+        "fee_proj_06",
+        "fee_proj_09",
+        "tel_proj_02",
+        "tel_proj_05",
+        "tel_proj_08"
+      ],
+      "rw_categories": [
+        "checksum_hash_codec"
+      ]
+    },
+    "disjointness_verified": true,
+    "research_validation": {
+      "algo_families": [
+        "iter_loops_classic",
+        "mbpp_i64_f32",
+        "slice_i32_i64_algo"
+      ],
+      "loop_structure_groups": [
+        "grp_single_mem_clamp_weighted",
+        "grp_single_mem_slice_sum"
+      ],
+      "p1a_fixture_groups": [],
+      "p1b_projects": [
+        "fee_proj_01",
+        "fee_proj_04",
+        "fee_proj_07",
+        "tel_proj_00",
+        "tel_proj_03",
+        "tel_proj_06",
+        "tel_proj_09"
+      ],
+      "rw_categories": [
+        "financial_fixed_point"
+      ]
+    },
+    "sealed_confirmation": {
+      "algo_families": [
+        "mbpp_bitwise",
+        "multi_loop_long"
+      ],
+      "loop_structure_groups": [
+        "grp_single_pure_banded",
+        "grp_single_threshold_count"
+      ],
+      "p1a_fixture_groups": [],
+      "p1b_projects": [
+        "fee_proj_02",
+        "fee_proj_05",
+        "fee_proj_08",
+        "tel_proj_01",
+        "tel_proj_04",
+        "tel_proj_07"
+      ],
+      "rw_categories": [
+        "policy_agent_microkernels",
+        "streaming_etl_slices"
+      ]
+    },
+    "split_schema_version": 1
+  },
+  "gate": "issue23_p2_decision_gate",
+  "phase_statuses": {
+    "P0a_evidence_integrity": {
+      "reason": "Split evidence fields, live-Wasmtime helper execution inspection (6+2 fixtures), mixed-failure aggregation, and sanitized candidate capture merged in PR #31.",
+      "status": "demonstrated"
+    },
+    "P0b_search_order_and_loop_diag": {
+      "reason": "Full enumeration (477/477 pairs) yielded 0/17 verified decompositions (attempt failures: {'e2e_mismatch': 323, 'root_missing_call_local': 3, 'trap_fuel': 154}; distinct tasks: {'e2e_mismatch': 12, 'root_missing_call_local': 3, 'trap_fuel': 10}). Phase 2D v2 confirmed 0/8 mask rejections during forced decode.",
+      "status": "stopped"
+    },
+    "P0c_direct_routing_and_literal_audit": {
+      "reason": "Direct selection saved 108 calls (40.3%) task-for-task, but semantic literal audit routed 0/160 vs legacy regex 108/160. Keep fixed 4B default.",
+      "status": "stopped"
+    },
+    "P1a_intermediate_trace_and_local_repair": {
+      "reason": "trace_directed_repair solved 8/8 single-bug fixtures on hidden cases (vs current_repair 8, random 8), false_edits=0, wrong_accepts=0.",
+      "status": "demonstrated"
+    },
+    "P1b_reuse_over_time": {
+      "reason": "20 projects x 12 requests (240 live Wasmtime calls): incremental_edits avoided 460 (54.76%) node syntheses vs reusable_plans 420 (50.0%), break_even_request=1, wrong_reuse=0.",
+      "status": "demonstrated"
+    },
+    "P1b_static_dflash_motifs": {
+      "reason": "Paired PLB_40 replay confirmed motifs=OFF beat motifs=ON on verifier rounds and total wall time (40/40 parity). Compression (17.87%) remains a separate result.",
+      "status": "stopped"
+    },
+    "P2_decision_gate": {
+      "reason": "Evidence-backed rule applied: search-order tuning and regex routing are stopped; trace-directed local repair (P1a) and incremental reuse (P1b) are demonstrated on CPU with zero wrong accepts/reuses. (Phase 2D v2 reference-prefix arm: 0/8)",
+      "status": "demonstrated"
+    }
+  },
+  "predeclared_criteria": {
+    "compute_guard": "equal total candidate/model-call budget vs strongest flat baseline",
+    "mandatory_report_separations": [
+      "first_request_success_vs_repeat_reuse_savings",
+      "prompt_only_vs_example_assisted",
+      "deployable_arms_vs_diagnostic_only_arms",
+      "legacy_best_of_12_vs_equal_total_cost_flat_control",
+      "representation_length_vs_verified_reuse_vs_speculative_speed"
+    ],
+    "max_wrong_accept_increase": 0.0,
+    "max_wrong_reuse_count": 0,
+    "minimum_useful_gain": "+3.0 percentage points OR >= 2 net paired hidden solves at equal total cost",
+    "pre_scaling_training_gates": [
+      "aggregate_leakage_audit_of_private_curriculum",
+      "matched_4b_controls_on_identical_splits",
+      "independent_random_seeds",
+      "confirmation_on_untouched_structure_groups"
+    ],
+    "primary_metric": "paired_hidden_solve_rate_on_unseen_long_groups"
+  },
+  "schema_version": 1,
+  "smallest_next_intervention": "Extend P1a trace-directed local repair to `trap_fuel` / loop-bound termination on long_gt_48 stage candidates before launching any new training. Keep any training proposal gated on aggregate private-curriculum leakage audit, matched 4B controls, independent seeds, and confirmation on untouched sealed groups.",
+  "training_gate_reason": "Not yet: P0b proved 0/477 valid beam pairs in frozen 14B v81_b stages, and P1a just demonstrated the smallest repair vertical slice on CPU. Next step is confirming body/termination repair on unseen development structures before scaling any SFT/RLOO.",
+  "training_justified_now": false
+}
