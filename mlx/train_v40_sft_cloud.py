@@ -212,6 +212,124 @@ TYPED_VOCAB_NAMES: tuple[str, ...] = (
 )
 TYPED_VOCAB_SIZE = len(TYPED_VOCAB_NAMES)
 TYPED_NAME_TO_ID = {n: i for i, n in enumerate(TYPED_VOCAB_NAMES)}
+TYPED_VOCAB_NAMES_V4 = TYPED_VOCAB_NAMES
+TYPED_VOCAB_V5_EXTRA: tuple[str, ...] = tuple(
+    [f"i32_lit_{i}" for i in range(8)] + [f"i64_lit_{i}" for i in range(4)]
+)
+TYPED_VOCAB_NAMES_V5: tuple[str, ...] = TYPED_VOCAB_NAMES_V4 + TYPED_VOCAB_V5_EXTRA
+
+# Active vocab globals (default v4 / 160 tokens; switched via --ir-vocab-version v5).
+ACTIVE_IR_VOCAB_VERSION = "v4"
+ACTIVE_VOCAB_NAMES: tuple[str, ...] = TYPED_VOCAB_NAMES_V4
+ACTIVE_VOCAB_SIZE: int = len(ACTIVE_VOCAB_NAMES)
+ACTIVE_NAME_TO_ID: dict[str, int] = dict(TYPED_NAME_TO_ID)
+
+
+def _configure_ir_vocab(version: str) -> None:
+    global ACTIVE_IR_VOCAB_VERSION, ACTIVE_VOCAB_NAMES, ACTIVE_VOCAB_SIZE, ACTIVE_NAME_TO_ID
+    if version == "v4":
+        ACTIVE_IR_VOCAB_VERSION = "v4"
+        ACTIVE_VOCAB_NAMES = TYPED_VOCAB_NAMES_V4
+    elif version == "v5":
+        ACTIVE_IR_VOCAB_VERSION = "v5"
+        ACTIVE_VOCAB_NAMES = TYPED_VOCAB_NAMES_V5
+    else:
+        raise ValueError(f"Unsupported ir_vocab_version={version!r}; expected 'v4' or 'v5'")
+    ACTIVE_VOCAB_SIZE = len(ACTIVE_VOCAB_NAMES)
+    ACTIVE_NAME_TO_ID = {n: i for i, n in enumerate(ACTIVE_VOCAB_NAMES)}
+
+
+_V5_BUILTIN_I32_CONSTS = frozenset({-1, 0, 1, 2, 3, 4, 8, 10, 16, 32, 100, 255})
+_V5_LIT_RE = re.compile(
+    r"(?<![A-Za-z0-9_])(?<!\d\.)(?<!\w\.)(?P<neg>-)?(?:(?P<hex>0[xX][0-9a-fA-F]+)|(?P<dec>[0-9]+))(?![A-Za-z0-9_])(?!\.[0-9])(?!-bit\b)",
+    re.IGNORECASE,
+)
+
+
+def _extract_prompt_literals_v5(prompt: str) -> tuple[list[int], list[int]]:
+    """Extract up to 8 i32 and 4 i64 prompt literals using shared SDK helper (with fallback)."""
+    sdk_root = Path(__file__).resolve().parents[1] / "sdk" / "python"
+    if sdk_root.is_dir() and str(sdk_root) not in sys.path:
+        sys.path.insert(0, str(sdk_root))
+    try:
+        from vectorcompiler.prompt_conditioning import extract_prompt_literals
+
+        i32_l, i64_l = extract_prompt_literals(prompt)
+        return [int(v) for v in i32_l], [int(v) for v in i64_l]
+    except ImportError:
+        pass
+    i32_lits: list[int] = []
+    i64_lits: list[int] = []
+    seen_i32: set[int] = set()
+    seen_i64: set[int] = set()
+    text = str(prompt)
+    for m in _V5_LIT_RE.finditer(text):
+        neg_raw = m.group("neg")
+        hex_raw = m.group("hex")
+        dec_raw = m.group("dec")
+        val = int(hex_raw, 16) if hex_raw is not None else int(dec_raw, 10)
+        if neg_raw is not None:
+            start = m.start()
+            prev = text[start - 1] if start > 0 else ""
+            if start == 0 or prev in " \t\n([,{:=;<>+-*/%&|^!~?":
+                val = -val
+        if val in _V5_BUILTIN_I32_CONSTS:
+            continue
+        if -0x80000000 <= val <= 0xFFFFFFFF:
+            wrapped = _i32(val)
+            if wrapped in _V5_BUILTIN_I32_CONSTS:
+                continue
+            if wrapped not in seen_i32 and len(i32_lits) < 8:
+                seen_i32.add(wrapped)
+                i32_lits.append(wrapped)
+        elif -0x8000000000000000 <= val <= 0xFFFFFFFFFFFFFFFF:
+            wrapped64 = _i64(val)
+            if wrapped64 not in seen_i64 and len(i64_lits) < 4:
+                seen_i64.add(wrapped64)
+                i64_lits.append(wrapped64)
+    return i32_lits, i64_lits
+
+
+def _resolve_task_lits_v5(task: dict[str, Any]) -> tuple[list[int], list[int]]:
+    """Return prompt-derived `(i32_lits, i64_lits)` and reject mismatched cached values."""
+    exp_i32, exp_i64 = _extract_prompt_literals_v5(str(task.get("prompt") or ""))
+    has_i32 = task.get("i32_lits") is not None
+    has_i64 = task.get("i64_lits") is not None
+    if has_i32 or has_i64:
+        got_i32 = [_i32(int(v)) for v in (task.get("i32_lits") or [])] if has_i32 else exp_i32
+        got_i64 = [_i64(int(v)) for v in (task.get("i64_lits") or [])] if has_i64 else exp_i64
+        if got_i32 != exp_i32 or got_i64 != exp_i64:
+            raise ValueError(
+                f"Cached prompt literals mismatch extract_prompt_literals(prompt) "
+                f"(cached=({got_i32}, {got_i64}) != extracted=({exp_i32}, {exp_i64}))"
+            )
+    return exp_i32, exp_i64
+
+
+def _format_sig_header_v2_row(row: dict[str, Any]) -> str:
+    """Format row prompt with `sig_header_v2` (sig_header_v1 + prompt-extracted literal table)."""
+    i32_lits, i64_lits = _resolve_task_lits_v5(row)
+    base = _format_sig_header_v1(row)
+    if not i32_lits and not i64_lits:
+        return base
+    raw = str(row["prompt"]).strip()
+    close_idx = base.find("] ")
+    if close_idx == -1:
+        return base
+    extra: list[str] = []
+    if i32_lits:
+        extra.append("lits:" + ",".join(f"L{k}={v}" for k, v in enumerate(i32_lits)))
+    if i64_lits:
+        extra.append("lits64:" + ",".join(f"M{k}={v}" for k, v in enumerate(i64_lits)))
+    return f"{base[:close_idx]} {' '.join(extra)}] {raw}"
+
+
+def _format_prompt_for_active_ir(row: dict[str, Any]) -> str:
+    if ACTIVE_IR_VOCAB_VERSION == "v5":
+        return _format_sig_header_v2_row(row)
+    return _format_sig_header_v1(row)
+
+
 MAX_SEQ_LEN = 128
 MAX_PROMPT_LEN = 160
 ALL_TARGETS = ("q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj")
@@ -698,7 +816,18 @@ def _try_import_native_batch() -> Any | None:
     return None
 
 
-def _maybe_install_vc_py_wheel(data_dir: Path) -> bool:
+def _resolve_manifold_bin(data_dir: Path, bin_subdir: str = "bin") -> Path:
+    sub = data_dir / bin_subdir
+    for name in ("manifold", "manifold-linux-x86_64"):
+        cand = sub / name
+        if cand.is_file():
+            return cand
+    raise FileNotFoundError(
+        f"No manifold binary found under {sub} (checked 'manifold' and 'manifold-linux-x86_64')"
+    )
+
+
+def _maybe_install_vc_py_wheel(data_dir: Path, *, bin_subdir: str = "bin") -> bool:
     import sys
 
     if _try_import_native_batch() is not None:
@@ -707,7 +836,7 @@ def _maybe_install_vc_py_wheel(data_dir: Path) -> bool:
     env_whl = os.environ.get("VC_PY_WHEEL")
     if env_whl:
         candidates.append(Path(env_whl))
-    bin_dir = data_dir / "bin"
+    bin_dir = data_dir / bin_subdir
     if bin_dir.is_dir():
         candidates.extend(sorted(bin_dir.glob("vectorcompiler_native-*.whl")))
     for whl in candidates:
@@ -819,7 +948,7 @@ class _ManifoldPool:
                         "result": str((sig.get("results") or ["i32"])[0]),
                     }
                 )
-        req = {
+        req: dict[str, Any] = {
             "mode": "typed_wasm",
             "param_types": list(task["param_types"]),
             "result_type": str(task["result_type"]),
@@ -833,6 +962,10 @@ class _ManifoldPool:
             "prefix_names": prefix_names,
             "decode": decode,
         }
+        if ACTIVE_IR_VOCAB_VERSION == "v5":
+            i32_lits, i64_lits = _resolve_task_lits_v5(task)
+            req["i32_lits"] = i32_lits
+            req["i64_lits"] = i64_lits
         return req, helpers, imports
 
     def close(self) -> None:
@@ -864,9 +997,9 @@ class _ManifoldPool:
                     out.append(([], None))
                     continue
                 ids = [
-                    TYPED_NAME_TO_ID[n]
+                    ACTIVE_NAME_TO_ID[n]
                     for n in (resp.get("valid_token_names") or [])
-                    if n in TYPED_NAME_TO_ID
+                    if n in ACTIVE_NAME_TO_ID
                 ]
                 mod = resp.get("module") if isinstance(resp.get("module"), dict) else None
                 if mod is not None:
@@ -900,9 +1033,9 @@ class _ManifoldPool:
                 return [], None
             res = resp.get("result") or resp
             ids = [
-                TYPED_NAME_TO_ID[n]
+                ACTIVE_NAME_TO_ID[n]
                 for n in (res.get("valid_token_names") or [])
-                if n in TYPED_NAME_TO_ID
+                if n in ACTIVE_NAME_TO_ID
             ]
             mod = res.get("module") if isinstance(res.get("module"), dict) else None
             if mod is not None:
@@ -1150,7 +1283,7 @@ class _FlexState:
 
 
 class _DepthAwareNativeHead(nn.Module):
-    """Upper-layer LoRA + native 160-token Macro-IR v4 Wasm head."""
+    """Upper-layer LoRA + native Macro-IR v4 (160) / v5 (172) Wasm head."""
 
     def __init__(
         self,
@@ -1179,10 +1312,12 @@ class _DepthAwareNativeHead(nn.Module):
         self.use_ckpt = bool(use_ckpt)
         self.device = device
         self.act_dtype = act_dtype
+        self.vocab_size = ACTIVE_VOCAB_SIZE
+        self.ir_vocab_version = ACTIVE_IR_VOCAB_VERSION
 
-        self.wasm_emb = nn.Embedding(TYPED_VOCAB_SIZE, self.d_model)
+        self.wasm_emb = nn.Embedding(self.vocab_size, self.d_model)
         self.sig_emb = nn.Embedding(8, self.d_model)
-        self.wasm_head = nn.Linear(self.d_model, TYPED_VOCAB_SIZE)
+        self.wasm_head = nn.Linear(self.d_model, self.vocab_size)
         nn.init.normal_(self.wasm_emb.weight, std=0.02)
         nn.init.normal_(self.sig_emb.weight, std=0.02)
         nn.init.normal_(self.wasm_head.weight, std=0.02)
@@ -1244,37 +1379,70 @@ class _DepthAwareNativeHead(nn.Module):
             "d_model": str(self.d_model),
             "layer_split": str(self.layer_split),
             "n_layers": str(self.n_layers),
-            "vocab_size": str(TYPED_VOCAB_SIZE),
+            "vocab_size": str(self.vocab_size),
+            "ir_vocab_version": self.ir_vocab_version,
             "max_sigs": "8",
             "lora_rank": str(self.rank),
             "lora_alpha": str(int(self.alpha)),
             "lora_targets": ",".join(ALL_TARGETS),
             "num_think_tokens": str(self.num_think),
-            "prompt_conditioning": "sig_header_v1",
+            "prompt_conditioning": (
+                "sig_header_v2" if self.ir_vocab_version == "v5" else "sig_header_v1"
+            ),
             "max_prompt_len": str(MAX_PROMPT_LEN),
         }
         path.parent.mkdir(parents=True, exist_ok=True)
         save_file(tensors, str(path), metadata=meta)
 
-    def load_mlx_compatible_safetensors(self, path: Path) -> None:
-        """Load weights saved by `save_mlx_compatible_safetensors` (exact warm-start)."""
+    def load_mlx_compatible_safetensors(
+        self, path: Path, *, allow_vocab_expand: bool = False
+    ) -> None:
+        """Load weights saved by `save_mlx_compatible_safetensors` (exact or v4->v5 expand)."""
         from safetensors import safe_open
 
         with safe_open(str(path), framework="pt", device="cpu") as fh:
             meta = dict(fh.metadata() or {})
-            if int(meta.get("vocab_size", 0)) != TYPED_VOCAB_SIZE:
+            src_vocab = int(meta.get("vocab_size", 0))
+            expanding_v4_to_v5 = (
+                allow_vocab_expand
+                and src_vocab == len(TYPED_VOCAB_NAMES_V4)
+                and self.vocab_size == len(TYPED_VOCAB_NAMES_V5)
+            )
+            if src_vocab != self.vocab_size and not expanding_v4_to_v5:
                 raise ValueError(
-                    f"Init ckpt vocab_size={meta.get('vocab_size')} != {TYPED_VOCAB_SIZE}"
+                    f"Init ckpt vocab_size={meta.get('vocab_size')} != {self.vocab_size}"
+                    + (
+                        " (pass --allow-vocab-expand to warm-start v5 172 from v4 160)"
+                        if src_vocab == len(TYPED_VOCAB_NAMES_V4)
+                        and self.vocab_size == len(TYPED_VOCAB_NAMES_V5)
+                        else ""
+                    )
                 )
             if int(meta.get("layer_split", -1)) != self.layer_split:
                 raise ValueError(
                     f"Init ckpt layer_split={meta.get('layer_split')} != {self.layer_split}"
                 )
             with torch.no_grad():
-                self.wasm_emb.weight.copy_(fh.get_tensor("wasm_emb.weight").to(self.device))
+                if expanding_v4_to_v5:
+                    src_emb = fh.get_tensor("wasm_emb.weight").to(self.device)
+                    src_hw = fh.get_tensor("wasm_head.weight").to(self.device)
+                    src_hb = fh.get_tensor("wasm_head.bias").to(self.device)
+                    self.wasm_emb.weight[:src_vocab].copy_(src_emb)
+                    nn.init.normal_(self.wasm_emb.weight[src_vocab:], std=0.02)
+                    self.wasm_head.weight[:src_vocab].copy_(src_hw)
+                    nn.init.normal_(self.wasm_head.weight[src_vocab:], std=0.02)
+                    self.wasm_head.bias[:src_vocab].copy_(src_hb)
+                    nn.init.zeros_(self.wasm_head.bias[src_vocab:])
+                    print(
+                        f"Expanded Wasm vocab head {src_vocab} -> {self.vocab_size} "
+                        f"(copied [:160], initialized [{src_vocab}:{self.vocab_size}])",
+                        flush=True,
+                    )
+                else:
+                    self.wasm_emb.weight.copy_(fh.get_tensor("wasm_emb.weight").to(self.device))
+                    self.wasm_head.weight.copy_(fh.get_tensor("wasm_head.weight").to(self.device))
+                    self.wasm_head.bias.copy_(fh.get_tensor("wasm_head.bias").to(self.device))
                 self.sig_emb.weight.copy_(fh.get_tensor("sig_emb.weight").to(self.device))
-                self.wasm_head.weight.copy_(fh.get_tensor("wasm_head.weight").to(self.device))
-                self.wasm_head.bias.copy_(fh.get_tensor("wasm_head.bias").to(self.device))
                 self.emb_scale.copy_(fh.get_tensor("emb_scale").reshape(1).to(self.device))
                 if self.think_emb is not None and "think_emb.weight" in fh.keys():  # noqa: SIM118
                     self.think_emb.copy_(fh.get_tensor("think_emb.weight").to(self.device))
@@ -1491,7 +1659,7 @@ class _DepthAwareNativeHead(nn.Module):
             )
             best_id = max(valid_ids, key=lambda v: float(eff_logits[v]))
             tok_ids.append(best_id)
-            tname = TYPED_VOCAB_NAMES[best_id]
+            tname = ACTIVE_VOCAB_NAMES[best_id]
             tok_names.append(tname)
             if tname == "return":
                 break
@@ -1684,7 +1852,7 @@ class _DepthAwareNativeHead(nn.Module):
                         continue
                     best_id = max(valid_ids, key=lambda v: float(logits[loc_j, v]))
                     tok_ids_out[oi].append(best_id)
-                    tname = TYPED_VOCAB_NAMES[best_id]
+                    tname = ACTIVE_VOCAB_NAMES[best_id]
                     tok_names_out[oi].append(tname)
                     if tname != "return":
                         keep_local.append(loc_j)
@@ -1896,7 +2064,7 @@ def _eval_m2_cohort(
         for obj in [json.loads(line)]
     }
     ifaces = [_infer_interface_from_prompt(p["prompt"], iter_locals=4) for p in prompts]
-    fmt_prompts = [_format_sig_header_v1(ifc) for ifc in ifaces]
+    fmt_prompts = [_format_prompt_for_active_ir(ifc) for ifc in ifaces]
     h_m2 = _cache_hidden_states(model, tokenizer, fmt_prompts, layer_split, device)
 
     m2_exact = 0
@@ -1992,25 +2160,97 @@ def _run_self_test() -> None:
     winp = torch.tensor([[1, 127, 159], [1, 148, 2]], dtype=torch.long)
     wtgt = torch.tensor([[127, 159, 2], [148, 2, -100]], dtype=torch.long)
     logits = head.forward_batch(hp, vp, sids, winp)
-    assert logits.shape == (2, 3, TYPED_VOCAB_SIZE)
+    assert logits.shape == (2, 3, ACTIVE_VOCAB_SIZE)
     loss = F.cross_entropy(
-        logits.reshape(-1, TYPED_VOCAB_SIZE), wtgt.reshape(-1), ignore_index=-100
+        logits.reshape(-1, ACTIVE_VOCAB_SIZE), wtgt.reshape(-1), ignore_index=-100
     )
     loss.backward()
     assert torch.isfinite(loss)
+    expected_pc = "sig_header_v2" if ACTIVE_IR_VOCAB_VERSION == "v5" else "sig_header_v1"
     with tempfile.TemporaryDirectory() as td:
         sp = Path(td) / "test.safetensors"
         head.save_mlx_compatible_safetensors(sp, source_model="Qwen/Qwen3-test")
         with safe_open(str(sp), framework="pt", device="cpu") as fh:
             meta = fh.metadata()
-            assert meta["vocab_size"] == "160" and meta["arch"] == "qwen25_native_wasm_head_v1"
-            assert fh.get_tensor("wasm_emb.weight").shape == (160, 64)
+            assert (
+                meta["vocab_size"] == str(ACTIVE_VOCAB_SIZE)
+                and meta["ir_vocab_version"] == ACTIVE_IR_VOCAB_VERSION
+                and meta["arch"] == "qwen25_native_wasm_head_v1"
+            )
+            assert fh.get_tensor("wasm_emb.weight").shape == (ACTIVE_VOCAB_SIZE, 64)
             assert fh.get_tensor("layers.2.self_attn.q_proj.lora_a").shape == (4, 64)
             assert fh.get_tensor("layers.2.self_attn.q_proj.lora_b").shape == (64, 4)
             assert fh.get_tensor("layers.3.mlp.down_proj.lora_a").shape == (4, 128)
             assert fh.get_tensor("layers.3.mlp.down_proj.lora_b").shape == (64, 4)
-            assert meta["prompt_conditioning"] == "sig_header_v1"
+            assert meta["prompt_conditioning"] == expected_pc
         head.load_mlx_compatible_safetensors(sp)
+        if ACTIVE_IR_VOCAB_VERSION == "v5":
+            # Verify v4 (160) -> v5 (172) vocab expansion copies [:160] exactly.
+            prev_ver = ACTIVE_IR_VOCAB_VERSION
+            _configure_ir_vocab("v4")
+            try:
+                head_v4 = _DepthAwareNativeHead(
+                    base,
+                    layer_split=2,
+                    rank=4,
+                    alpha=8.0,
+                    num_think=2,
+                    use_ckpt=False,
+                    device=device,
+                    act_dtype=torch.float32,
+                )
+                v4_sp = Path(td) / "v4_160.safetensors"
+                head_v4.save_mlx_compatible_safetensors(v4_sp, source_model="Qwen/Qwen3-test")
+            finally:
+                _configure_ir_vocab(prev_ver)
+            try:
+                head.load_mlx_compatible_safetensors(v4_sp, allow_vocab_expand=False)
+                raise AssertionError("Expected ValueError without allow_vocab_expand=True")
+            except ValueError:
+                pass
+            head.load_mlx_compatible_safetensors(v4_sp, allow_vocab_expand=True)
+            with torch.no_grad():
+                assert torch.equal(
+                    head.wasm_emb.weight[:160].cpu().to(torch.float16),
+                    head_v4.wasm_emb.weight.cpu().to(torch.float16),
+                )
+                assert torch.equal(
+                    head.wasm_head.weight[:160].cpu().to(torch.float16),
+                    head_v4.wasm_head.weight.cpu().to(torch.float16),
+                )
+                assert torch.equal(
+                    head.wasm_head.bias[:160].cpu().to(torch.float16),
+                    head_v4.wasm_head.bias.cpu().to(torch.float16),
+                )
+                assert torch.all(head.wasm_head.bias[160:] == 0)
+                assert torch.isfinite(head.wasm_emb.weight[160:]).all()
+                assert torch.isfinite(head.wasm_head.weight[160:]).all()
+            req, _, _ = _ManifoldPool._build_mask_req(
+                {
+                    "prompt": "Hash with 0x811C9DC5 and 65521",
+                    "param_types": ["i32"],
+                    "result_type": "i32",
+                },
+                [],
+                decode=False,
+            )
+            assert req["i32_lits"] == [-2128831035, 65521]
+            assert req["i64_lits"] == []
+            try:
+                _ManifoldPool._build_mask_req(
+                    {
+                        "prompt": "Hash with 65521",
+                        "param_types": ["i32"],
+                        "result_type": "i32",
+                        "i32_lits": [99999],
+                        "i64_lits": [],
+                    },
+                    [],
+                    decode=False,
+                )
+                raise AssertionError("Expected ValueError on mismatched cached i32_lits")
+            except ValueError:
+                pass
     assert _infer_interface_from_prompt("Compute the 10th Fibonacci number.", iter_locals=4)[
         "locals"
     ] == ["i32", "i32", "i32", "i32"]
@@ -2018,7 +2258,7 @@ def _run_self_test() -> None:
     head.zero_grad(set_to_none=True)
     logits_ref = head.forward_batch(hp, vp, sids, winp)
     loss_ref = F.cross_entropy(
-        logits_ref.reshape(-1, TYPED_VOCAB_SIZE), wtgt.reshape(-1), ignore_index=-100
+        logits_ref.reshape(-1, ACTIVE_VOCAB_SIZE), wtgt.reshape(-1), ignore_index=-100
     )
     (loss_ref / 2.0).backward()
     ref_grads = {
@@ -2093,7 +2333,8 @@ def _run_self_test() -> None:
         assert s_ids == b_ids, f"decode_greedy_batch mismatch item {i}: {s_ids} vs {b_ids}"
     print(
         f"Self-test PASSED (loss={loss.item():.4f}, weighted_gdiff={max_gdiff:.2e}, "
-        f"batch_l0_diff={max_l0_diff:.2e}, vocab={TYPED_VOCAB_SIZE}, ckpt verified)."
+        f"batch_l0_diff={max_l0_diff:.2e}, ir={ACTIVE_IR_VOCAB_VERSION}, "
+        f"vocab={ACTIVE_VOCAB_SIZE}, ckpt verified)."
     )
 
 
@@ -2140,7 +2381,7 @@ def _eval_realworld_suite(
     suite = json.loads(rw_path.read_text(encoding="utf-8"))
     _rw_key, rw_prov = _build_rw_suite_provenance(rw_path, suite)
     tasks = list(suite["tasks"])
-    rw_prompts = [_format_sig_header_v1(t) for t in tasks]
+    rw_prompts = [_format_prompt_for_active_ir(t) for t in tasks]
     h_rw = _cache_hidden_states(model, tokenizer, rw_prompts, layer_split, device)
     solved = 0
     valid = 0
@@ -2410,9 +2651,14 @@ def main() -> None:
     parser.add_argument("--hf-results-repo", default="swolf616/vectorcompiler-data-v13")
     parser.add_argument("--hf-results-path", default="")
     parser.add_argument("--disable-native-accel", action="store_true")
+    parser.add_argument("--ir-vocab-version", choices=["v4", "v5"], default="v4")
+    parser.add_argument("--native-bin-subdir", default="bin")
+    parser.add_argument("--allow-vocab-expand", action="store_true")
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--self-test-first", action="store_true")
     args = parser.parse_args()
+
+    _configure_ir_vocab(args.ir_vocab_version)
 
     if args.self_test:
         _run_self_test()
@@ -2430,17 +2676,20 @@ def main() -> None:
     torch.cuda.reset_peak_memory_stats()
 
     manifold_bin = Path("/tmp/manifold")
-    shutil.copy2(args.data_dir / "bin" / "manifold-linux-x86_64", manifold_bin)
+    src_manifold = _resolve_manifold_bin(args.data_dir, args.native_bin_subdir)
+    shutil.copy2(src_manifold, manifold_bin)
     manifold_bin.chmod(0o755)
+    print(f"Using manifold binary: {src_manifold}", flush=True)
     if not args.disable_native_accel:
-        _maybe_install_vc_py_wheel(args.data_dir)
+        _maybe_install_vc_py_wheel(args.data_dir, bin_subdir=args.native_bin_subdir)
     pool = _ManifoldPool(
         manifold_bin, n_mask=4, n_exec=4, prefer_native=not args.disable_native_accel
     )
 
     print(
         f"Loading frozen {args.backbone} (split={args.layer_split}, epochs={args.epochs}, "
-        f"bsz={args.batch_size}x{args.grad_accum}, ckpt={args.use_ckpt}, vocab={TYPED_VOCAB_SIZE}) "
+        f"bsz={args.batch_size}x{args.grad_accum}, ckpt={args.use_ckpt}, "
+        f"ir={ACTIVE_IR_VOCAB_VERSION}, vocab={ACTIVE_VOCAB_SIZE}) "
         f"on {torch.cuda.get_device_name(0)}...",
         flush=True,
     )
@@ -2483,7 +2732,7 @@ def main() -> None:
             for line in train_path.read_text(encoding="utf-8").splitlines()
             if line.strip()
             for r in [json.loads(line)]
-            if any(2 <= int(x) < TYPED_VOCAB_SIZE for x in (r.get("ids") or []))
+            if any(2 <= int(x) < ACTIVE_VOCAB_SIZE for x in (r.get("ids") or []))
         ]
         train_rows = []
         for r in train_rows_raw:
@@ -2511,7 +2760,7 @@ def main() -> None:
 
     if args.epochs > 0:
         t_c0 = time.perf_counter()
-        tr_prompts = [_format_sig_header_v1(r) for r in train_rows]
+        tr_prompts = [_format_prompt_for_active_ir(r) for r in train_rows]
         h_tr = _cache_hidden_states(model, tokenizer, tr_prompts, args.layer_split, device)
         cache_s = round(time.perf_counter() - t_c0, 2)
         print(f"Cached {len(h_tr)} train prompt states in {cache_s:.1f}s", flush=True)
@@ -2541,7 +2790,9 @@ def main() -> None:
                 token=os.environ.get("HF_TOKEN"),
             )
         )
-        head.load_mlx_compatible_safetensors(init_path)
+        head.load_mlx_compatible_safetensors(
+            init_path, allow_vocab_expand=bool(args.allow_vocab_expand)
+        )
         print(
             f"Warm-started from {args.init_repo or args.hf_model_repo}/{args.init_ckpt}", flush=True
         )
@@ -2558,7 +2809,7 @@ def main() -> None:
     eff_bsz = args.batch_size * args.grad_accum
     if args.max_train_tokens > 0 and train_rows:
         mean_toks = sum(
-            max(1, min(MAX_SEQ_LEN, sum(2 <= int(x) < TYPED_VOCAB_SIZE for x in r["ids"])))
+            max(1, min(MAX_SEQ_LEN, sum(2 <= int(x) < ACTIVE_VOCAB_SIZE for x in r["ids"])))
             for r in train_rows
         ) / float(len(train_rows))
         est_opt_steps = max(
@@ -2599,7 +2850,7 @@ def main() -> None:
             train_rows,
             args.dump_lengths_out,
             max_seq_len=MAX_SEQ_LEN,
-            vocab_size=TYPED_VOCAB_SIZE,
+            vocab_size=ACTIVE_VOCAB_SIZE,
         )
         print(f"Dumped train length pairs -> {args.dump_lengths_out}", flush=True)
 
@@ -2608,7 +2859,9 @@ def main() -> None:
             int(h_tr[i].shape[0]),
             max(
                 1,
-                min(MAX_SEQ_LEN, sum(2 <= int(x) < TYPED_VOCAB_SIZE for x in train_rows[i]["ids"])),
+                min(
+                    MAX_SEQ_LEN, sum(2 <= int(x) < ACTIVE_VOCAB_SIZE for x in train_rows[i]["ids"])
+                ),
             ),
         )
         for i in range(len(train_rows))
@@ -2660,7 +2913,7 @@ def main() -> None:
             toks_list = [
                 [
                     TYPED_BOS_ID,
-                    *[int(x) for x in train_rows[i]["ids"] if 2 <= int(x) < TYPED_VOCAB_SIZE][
+                    *[int(x) for x in train_rows[i]["ids"] if 2 <= int(x) < ACTIVE_VOCAB_SIZE][
                         :MAX_SEQ_LEN
                     ],
                 ]
@@ -2706,7 +2959,7 @@ def main() -> None:
                 ep_loss += float(scaled_loss.item()) * float(args.grad_accum)
             else:
                 loss = F.cross_entropy(
-                    logits.reshape(-1, TYPED_VOCAB_SIZE),
+                    logits.reshape(-1, ACTIVE_VOCAB_SIZE),
                     wtgt.to(device).reshape(-1),
                     ignore_index=-100,
                     label_smoothing=float(args.label_smoothing),
@@ -2842,7 +3095,7 @@ def main() -> None:
             else:
                 val_eval_rows = list(val_rows)
 
-            v38_prompts = [_format_sig_header_v1(r) for r in val_eval_rows]
+            v38_prompts = [_format_prompt_for_active_ir(r) for r in val_eval_rows]
             h_v38 = _cache_hidden_states(model, tokenizer, v38_prompts, args.layer_split, device)
             v38_solved = 0
             v38_valid = 0
@@ -2919,7 +3172,7 @@ def main() -> None:
                     tc = dict(t)
                     tc["suite"] = sk
                     eval_296.append(tc)
-            ev_prompts = [_format_sig_header_v1(r) for r in eval_296]
+            ev_prompts = [_format_prompt_for_active_ir(r) for r in eval_296]
             h_ev = _cache_hidden_states(model, tokenizer, ev_prompts, args.layer_split, device)
             if run_heavy_eval:
                 prefill_ms_all: list[float] | None = _measure_prefill_ms(
@@ -3134,7 +3387,10 @@ def main() -> None:
             "layer_split": head.layer_split,
             "n_active_layers": head.n_layers - head.layer_split,
             "active_pct": round(100.0 * (head.n_layers - head.layer_split) / head.n_layers, 2),
-            "vocab_size": TYPED_VOCAB_SIZE,
+            "ir_vocab_version": ACTIVE_IR_VOCAB_VERSION,
+            "vocab_size": ACTIVE_VOCAB_SIZE,
+            "native_bin_subdir": args.native_bin_subdir,
+            "allow_vocab_expand": bool(args.allow_vocab_expand),
             "epochs": args.epochs,
             "batch_size": args.batch_size,
             "grad_accum": args.grad_accum,
