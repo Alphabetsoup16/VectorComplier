@@ -330,3 +330,361 @@ def test_eval_p1a_frozen_sample_k_accepts_numpy_logits(monkeypatch: pytest.Monke
     early_scored = [(m, {"passed": 4, "all_passed": True}) for m in early]
     assert ep._select_best_public(early_scored[:8]) == ep._select_best_public(full_scored[:8])
     assert ep._select_best_public(early_scored) == ep._select_best_public(full_scored)
+
+
+def test_p01_coherent_mixed_case_aggregation_both_orders() -> None:
+    from vectorcompiler.trace_repair import aggregate_case_outcomes
+
+    # Order 1: case 0 wrong_output, case 1 fuel trap -> witness MUST be case 0 (not trapped!)
+    m1 = aggregate_case_outcomes(
+        [
+            {"case_index": 0, "passed": False, "trapped": False, "expected": 4, "observed": 2},
+            {"case_index": 1, "passed": False, "trapped": True, "trap_reason": "fuel exhausted"},
+            {"case_index": 2, "passed": True, "expected": 1, "observed": 1},
+        ]
+    )
+    assert m1["first_fail_idx"] == 0
+    assert m1["trapped"] is False
+    assert m1["trap_category"] == "none"
+    assert m1["trap_reason"] == ""
+    assert m1["any_case_trapped"] is True
+    assert m1["wrong_output_count"] == 1
+    assert m1["trapped_count"] == 1
+    assert m1["trap_categories"] == {"trap_fuel": 1}
+
+    # Order 2: case 0 fuel trap, case 1 oob trap, case 2 wrong_output -> witness MUST be case 0 trap_fuel
+    m2 = aggregate_case_outcomes(
+        [
+            {"case_index": 0, "passed": False, "trapped": True, "trap_reason": "fuel exhausted"},
+            {"case_index": 1, "passed": False, "trapped": True, "trap_reason": "out of bounds"},
+            {"case_index": 2, "passed": False, "trapped": False, "expected": 9, "observed": 3},
+        ]
+    )
+    assert m2["first_fail_idx"] == 0
+    assert m2["trapped"] is True
+    assert m2["trap_category"] == "trap_fuel"
+    assert m2["trapped_count"] == 2
+    assert m2["trap_categories"] == {"oob_memory": 1, "trap_fuel": 1}
+
+
+def test_p01_strict_trace_fidelity_rejects_unsupported_and_mismatched_traps() -> None:
+    from vectorcompiler.client import ManifoldError
+
+    class _MockMc:
+        def __init__(self, resp: dict[str, object] | Exception) -> None:
+            self._resp = resp
+
+        def run(self, **_kwargs: object) -> dict[str, object]:
+            if isinstance(self._resp, Exception):
+                raise self._resp
+            return self._resp
+
+    # 1. unsupported_op + mocked Wasmtime fuel trap MUST return trace_matches_wasmtime=False!
+    unsup_mod = {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+            "sig": {"params": ["i32"], "results": ["i32"]},
+            "locals": [],
+            "body": [{"op": "f32_const", "value": 1.0}, {"op": "return"}],
+        },
+    }
+    tr_unsup = trace_program_ir_execution(
+        _MockMc({"ok": False, "trapped": True, "trap_reason": "out of fuel"}),  # type: ignore[arg-type]
+        unsup_mod,
+        args=[1],
+        include_site_coords=True,
+    )
+    assert tr_unsup.trace_matches_wasmtime is False
+    assert tr_unsup.trace_status == "unavailable"
+    assert tr_unsup.unavailable_reason == "unsupported_op"
+
+    # 2. Transport error, missing result, and invalid module MUST be unavailable & False.
+    ok_mod = {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+            "sig": {"params": ["i32"], "results": ["i32"]},
+            "locals": [],
+            "body": [{"op": "local_get", "index": 0}, {"op": "return"}],
+        },
+    }
+    tr_err = trace_program_ir_execution(
+        _MockMc(ManifoldError("broken pipe transport")),  # type: ignore[arg-type]
+        ok_mod,
+        args=[7],
+    )
+    assert tr_err.trace_matches_wasmtime is False and tr_err.unavailable_reason == "transport_error"
+
+    tr_miss = trace_program_ir_execution(
+        _MockMc({"ok": True, "trapped": False}),  # type: ignore[arg-type]
+        ok_mod,
+        args=[7],
+    )
+    assert (
+        tr_miss.trace_matches_wasmtime is False and tr_miss.unavailable_reason == "missing_result"
+    )
+
+    tr_inv = trace_program_ir_execution(
+        _MockMc(ManifoldError("invalid module validation error")),  # type: ignore[arg-type]
+        ok_mod,
+        args=[7],
+    )
+    assert tr_inv.trace_matches_wasmtime is False and tr_inv.unavailable_reason == "invalid_module"
+
+    # 3. Interpreter step limit + Wasmtime fuel trap MUST NOT infer matching termination!
+    loop_mod = {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+            "sig": {"params": ["i32"], "results": ["i32"]},
+            "locals": [],
+            "body": [{"op": "loop", "body": [{"op": "br", "depth": 0}]}, {"op": "return"}],
+        },
+    }
+    tr_lim = trace_program_ir_execution(
+        _MockMc({"ok": False, "trapped": True, "trap_reason": "fuel exhausted"}),  # type: ignore[arg-type]
+        loop_mod,
+        args=[0],
+        fuel=10,
+    )
+    assert tr_lim.trace_matches_wasmtime is False
+    assert tr_lim.unavailable_reason == "interpreter_limit"
+
+    # 4. Non-i32 signature (i64 / f32) MUST NOT be silently coerced.
+    i64_mod = {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+            "sig": {"params": ["i64"], "results": ["i64"]},
+            "locals": [],
+            "body": [{"op": "local_get", "index": 0}, {"op": "return"}],
+        },
+    }
+    tr_i64 = trace_program_ir_execution(
+        _MockMc({"ok": True, "trapped": False, "result_i32": 0}),  # type: ignore[arg-type]
+        i64_mod,
+        args=[{"type": "i64", "value": 5}],
+    )
+    assert tr_i64.trace_matches_wasmtime is False
+    assert tr_i64.unavailable_reason == "unsupported_signature"
+
+
+def test_p01_p02_cloud_adapter_spy_typed_cases_and_no_client_skip(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from vectorcompiler import trace_repair as tr_mod
+
+    mlx_dir = str(Path(__file__).resolve().parents[3] / "mlx")
+    if mlx_dir not in sys.path:
+        sys.path.insert(0, mlx_dir)
+    import eval_p1a_frozen_cloud as ep
+
+    spy_calls: list[dict[str, object]] = []
+    orig_trace = tr_mod.trace_program_ir_execution
+
+    def _spy_trace(*args: object, **kwargs: object) -> object:
+        spy_calls.append({"args": args, "kwargs": kwargs})
+        return orig_trace(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(tr_mod, "trace_program_ir_execution", _spy_trace)
+
+    bug_mod = {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+            "sig": {"params": ["i32", "i32"], "results": ["i32"]},
+            "locals": [],
+            "body": [
+                {"op": "local_get", "index": 0},
+                {"op": "local_get", "index": 1},
+                {"op": "i32_ge_s"},
+                {"op": "return"},
+            ],
+        },
+    }
+    typed_pub = [
+        {
+            "args": [{"type": "i32", "value": 2}, {"type": "i32", "value": 2}],
+            "expect": {"type": "i32", "value": 0},
+        },
+        {
+            "args": [{"type": "i32", "value": 3}, {"type": "i32", "value": 2}],
+            "expect": {"type": "i32", "value": 1},
+        },
+    ]
+    typed_hid = [
+        {
+            "args": [{"type": "i32", "value": 7}, {"type": "i32", "value": 7}],
+            "expect": {"type": "i32", "value": 0},
+        }
+    ]
+    task = {
+        "id": "spy_typed_i32_task",
+        "family": "fam_a",
+        "public_cases": typed_pub,
+        "hidden_cases": typed_hid,
+    }
+
+    with ManifoldClient() as mc:
+
+        def _eval_pub(mod: dict[str, object] | None, cases: object) -> dict[str, object]:
+            assert isinstance(mod, dict) and isinstance(cases, list)
+            rows = []
+            for idx, c in enumerate(cases):
+                assert isinstance(c, dict)
+                r = mc.run(ir=mod, typed_args=c["args"], fuel=50_000)
+                exp_v = c["expect"]["value"]
+                got_v = (r.get("result_scalar") or {}).get("value")
+                rows.append(
+                    {
+                        "case_index": idx,
+                        "passed": bool(r.get("ok"))
+                        and not bool(r.get("trapped"))
+                        and got_v == exp_v,
+                        "trapped": bool(r.get("trapped")),
+                        "trap_reason": str(r.get("trap_reason") or ""),
+                        "expected": exp_v,
+                        "observed": got_v,
+                    }
+                )
+            return tr_mod.aggregate_case_outcomes(rows)
+
+        def _eval_hid(mod: dict[str, object] | None, cases: object) -> bool:
+            return bool(_eval_pub(mod, cases)["all_passed"])
+
+        # 1. With live client: spy proves tracer WAS entered on typed wrong_output witness!
+        rec_on = ep.evaluate_p1a_task_arms(
+            task,
+            [(bug_mod, _eval_pub(bug_mod, typed_pub))],
+            _eval_pub,
+            _eval_hid,
+            fam_to_split={"fam_a": "development"},
+            mc=mc,
+        )
+        assert len(spy_calls) >= 1
+        fn_t4 = rec_on["arm_results"]["equal_budget_bo8_plus_4_trace"]["funnel"]
+        assert fn_t4["captured"] is True and fn_t4["fidelity_passed"] is True
+        assert (
+            rec_on["arm_results"]["equal_budget_bo8_plus_4_trace"]["repaired_public_passed"] is True
+        )
+
+        # 2. Without client: explicit skip_reason='missing_client', never silently relabeled!
+        rec_off = ep.evaluate_p1a_task_arms(
+            task,
+            [(bug_mod, _eval_pub(bug_mod, typed_pub))],
+            _eval_pub,
+            _eval_hid,
+            fam_to_split={"fam_a": "development"},
+            mc=None,
+        )
+        fn_off = rec_off["arm_results"]["equal_budget_bo8_plus_4_trace"]["funnel"]
+        assert fn_off["skip_reason"] == "missing_client" and fn_off["captured"] is False
+
+        # 3. Hidden-case mutation invariance: mutating hidden_cases cannot change selected public repair!
+        task_mut = copy.deepcopy(task)
+        task_mut["hidden_cases"][0]["expect"]["value"] = 999
+        rec_mut = ep.evaluate_p1a_task_arms(
+            task_mut,
+            [(bug_mod, _eval_pub(bug_mod, typed_pub))],
+            _eval_pub,
+            _eval_hid,
+            fam_to_split={"fam_a": "development"},
+            mc=mc,
+        )
+        assert rec_mut["public_status"] == rec_on["public_status"]
+        assert (
+            rec_mut["arm_results"]["equal_budget_bo8_plus_4_trace"]["applied_edit"]
+            == rec_on["arm_results"]["equal_budget_bo8_plus_4_trace"]["applied_edit"]
+        )
+
+
+def test_p02_p12_general_trace_changes_ranking_and_structural_vs_local() -> None:
+    from vectorcompiler.trace_repair import (
+        aggregate_case_outcomes,
+        compare_structural_vs_local_vs_resampling,
+        run_general_trace_repair,
+    )
+
+    fixtures = {f["fixture_id"]: f for f in build_p1a_fixture_suite()}
+    bug_a = fixtures["posmean_bug_a_counter_on_nonpositive"]
+    bug_b = fixtures["posmean_bug_b_div_by_length"]
+    clean = fixtures["posmean_control_clean"]
+    two_bug = fixtures["posmean_control_two_bug_a_plus_b"]
+
+    with ManifoldClient() as mc:
+
+        def _eval_pub(mod: dict[str, object], cases: object) -> dict[str, object]:
+            assert isinstance(cases, list)
+            rows = []
+            for idx, c in enumerate(cases):
+                assert isinstance(c, dict)
+                r = mc.run(args=c["args"], ir=mod, memory_hex=c.get("memory_hex"), fuel=50_000)
+                ok = (
+                    bool(r.get("ok"))
+                    and not bool(r.get("trapped"))
+                    and r.get("result_i32") == c["expect"]
+                )
+                rows.append(
+                    {
+                        "case_index": idx,
+                        "passed": ok,
+                        "trapped": bool(r.get("trapped")),
+                        "trap_reason": str(r.get("trap_reason") or ""),
+                        "expected": c["expect"],
+                        "observed": r.get("result_i32"),
+                    }
+                )
+            return aggregate_case_outcomes(rows)
+
+        # Bug A and Bug B produce DIFFERENT earliest suspect sites & edit rankings on [2, -1, 6]!
+        ra = run_general_trace_repair(
+            _eval_pub,
+            bug_a["ir_module"],
+            bug_a["public_cases"],
+            strategy="trace_directed",
+            max_edits=4,
+            mc=mc,
+            local_names=bug_a["local_names"],
+            task_kind="positive_mean",
+            allow_structural_edits=True,
+        )
+        rb = run_general_trace_repair(
+            _eval_pub,
+            bug_b["ir_module"],
+            bug_b["public_cases"],
+            strategy="trace_directed",
+            max_edits=4,
+            mc=mc,
+            local_names=bug_b["local_names"],
+            task_kind="positive_mean",
+            allow_structural_edits=True,
+        )
+        assert ra["repaired_public_passed"] is True
+        assert rb["repaired_public_passed"] is True
+        assert ra["divergence"]["site_path"] != rb["divergence"]["site_path"]
+        assert ra["divergence"]["discrepancy_kind"] == "count_advanced_on_nonpositive"
+        assert rb["divergence"]["discrepancy_kind"] == "wrong_division_operand"
+        assert ra["funnel"]["ranking_changed"] is True
+
+        # Trace-disabled control yields explicit skip_reason='trace_disabled'.
+        r_dis = run_general_trace_repair(
+            _eval_pub,
+            bug_a["ir_module"],
+            bug_a["public_cases"],
+            strategy="trace_directed",
+            max_edits=4,
+            mc=mc,
+            enable_trace=False,
+        )
+        assert r_dis["funnel"]["skip_reason"] == "trace_disabled" and r_dis["trace_used"] is False
+
+        # Equal-cost comparison: structural region edit beats local-only without false edits!
+        cmp_rep = compare_structural_vs_local_vs_resampling(
+            mc, [bug_a, bug_b, clean, two_bug], budget=4
+        )
+        st_arm = cmp_rep["arms"]["structural_region_edit"]
+        loc_arm = cmp_rep["arms"]["local_instruction_edit"]
+        assert st_arm["false_edits"] == 0 and st_arm["regressions"] == 0
+        assert st_arm["hidden_solved"] >= loc_arm["hidden_solved"]
+        assert st_arm["avoided_synthesis"] == 2

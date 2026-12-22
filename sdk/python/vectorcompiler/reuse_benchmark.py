@@ -954,3 +954,219 @@ def run_reuse_over_time_benchmark(
             "reason": "Paired PLB_40 replay: motifs=OFF 72 rounds / 5.24s vs motifs=ON 79 rounds / 5.68s (40/40 parity both). 17.87% lossless compression tracked separately.",
         },
     }
+
+
+def run_real_cost_economics_benchmark(
+    *,
+    project_count: int = 4,
+    requests_per_project: int = 6,
+    alternate_order: bool = True,
+    max_plan_entries: int = 16,
+) -> dict[str, Any]:
+    """Measure real repeat-use economics (cold vs warm starts, misses, invalidation, isolation).
+
+    Strictly separates first-request solve cost from repeat-workflow savings and measures:
+    lookup time, validation time, context switches, peak memory (`tracemalloc`), cumulative
+    latency, p95 latency, model-call proxy count, internal steps, and measured break-even.
+    """
+    import tracemalloc
+
+    n_proj = max(2, min(5, int(project_count)))
+    n_req = max(3, int(requests_per_project))
+
+    # Build alternating fee (pure) and telemetry (memory-effecting) projects.
+    projects: list[dict[str, Any]] = []
+    for p_i in range(n_proj):
+        is_fee = (p_i % 2 == 0) if alternate_order else (p_i < (n_proj // 2))
+        ns = f"econ_proj_{p_i:02d}"
+        if is_fee:
+            reqs = []
+            for r_i in range(n_req):
+                # Force an explicit invalidation edit at request r_i == 3 (fee bps changes).
+                bps = 300 if r_i >= 3 else 250
+                plan = build_fee_pipeline_plan(
+                    plan_id="econ_fee",
+                    namespace=ns,
+                    min_amount=100,
+                    bps=bps,
+                    rounding="floor",
+                    overflow="i64_widened",
+                    cap_position="per_row",
+                )
+                vals = [50, 200 + r_i * 10, 400]
+                oracle = eval_fee_pipeline_oracle(
+                    vals,
+                    min_amount=100,
+                    bps=bps,
+                    cap=500,
+                    rounding="floor",
+                    overflow="i64_widened",
+                    cap_position="per_row",
+                )
+                reqs.append(
+                    {
+                        "req_idx": r_i,
+                        "plan": plan,
+                        "args": {"rows": vals, "cap": 500},
+                        "oracle": oracle,
+                        "is_invalidation": (r_i == 3),
+                        "is_fee": True,
+                    }
+                )
+            projects.append({"namespace": ns, "kind": "fee_pure", "requests": reqs})
+        else:
+            reqs = []
+            for r_i in range(n_req):
+                cmax = 80 if r_i >= 3 else 100
+                plan = build_telemetry_pipeline_plan(
+                    plan_id="econ_tel",
+                    namespace=ns,
+                    clamp_max=cmax,
+                    weight=3,
+                    bias=1,
+                )
+                vals = [-10, 40, 95 + r_i, 120]
+                thr = 50
+                oracle, _hex = eval_telemetry_pipeline_oracle(
+                    vals, clamp_max=cmax, threshold=thr, weight=3, bias=1
+                )
+                reqs.append(
+                    {
+                        "req_idx": r_i,
+                        "plan": plan,
+                        "args": {"values": vals, "threshold": thr},
+                        "oracle": oracle,
+                        "is_invalidation": (r_i == 3),
+                        "is_fee": False,
+                    }
+                )
+            projects.append({"namespace": ns, "kind": "telemetry_mem", "requests": reqs})
+
+    # Flatten requests in interleaved project order to measure switching & isolation.
+    stream: list[tuple[int, dict[str, Any]]] = []
+    for r_i in range(n_req):
+        order = list(range(n_proj))
+        if alternate_order and r_i % 2 == 1:
+            order.reverse()
+        for p_i in order:
+            stream.append((p_i, projects[p_i]["requests"][r_i]))
+
+    modes = ("clean_cold", "incremental_cold_then_warm")
+    results: dict[str, Any] = {}
+    with ManifoldClient() as mc:
+        clean_outputs: list[int] = []
+        for mode in modes:
+            cache = IncrementalPlanCache(
+                enabled=(mode != "clean_cold"), max_entries=max_plan_entries
+            )
+            tracemalloc.start()
+            lat_ms: list[float] = []
+            lookup_ms = 0.0
+            validate_ms = 0.0
+            model_calls = 0
+            internal_steps = 0
+            switches = 0
+            prev_ns = ""
+            wrong_reuse = 0
+            cold_calls = 0
+            warm_calls = 0
+            cum_mode_by_req = [0] * n_req
+            cum_clean_by_req = [0] * n_req
+
+            for idx, (_p_i, req) in enumerate(stream):
+                plan = req["plan"]
+                if prev_ns and prev_ns != plan.namespace:
+                    switches += 1
+                prev_ns = plan.namespace
+                t0 = time.perf_counter()
+                t_l0 = time.perf_counter()
+                _cached = cache.entry_count if mode != "clean_cold" else 0
+                lookup_ms += (time.perf_counter() - t_l0) * 1000.0
+
+                def _synth_node(node: Any, _is_fee: bool = req["is_fee"]) -> dict[str, Any]:
+                    nonlocal model_calls, internal_steps
+                    model_calls += 1
+                    ir = (
+                        synth_fee_pipeline_node_ir(node)
+                        if _is_fee
+                        else synth_telemetry_node_ir(node)
+                    )
+                    internal_steps += len((ir.get("func") or {}).get("body") or [])
+                    return ir
+
+                def _exec_plan(
+                    p: Any, irs: dict[str, Any], args: dict[str, Any], _is_fee: bool = req["is_fee"]
+                ) -> int:
+                    nonlocal validate_ms
+                    tv0 = time.perf_counter()
+                    if _is_fee:
+                        val = exec_fee_pipeline_wasmtime(mc, p, irs, args)
+                    else:
+                        val, _ = exec_telemetry_pipeline_wasmtime(mc, p, irs, args)
+                    validate_ms += (time.perf_counter() - tv0) * 1000.0
+                    return int(val)
+
+                calls_before = model_calls
+                exec_res = cache.execute_or_reuse(
+                    plan,
+                    synth_node_fn=_synth_node,
+                    exec_fn=_exec_plan,
+                    args=req["args"],
+                )
+                delta_calls = model_calls - calls_before
+                got = int(exec_res.value)
+                elapsed = (time.perf_counter() - t0) * 1000.0
+                lat_ms.append(elapsed)
+                r_i = int(req["req_idx"])
+                if r_i == 0:
+                    cold_calls += delta_calls
+                else:
+                    warm_calls += delta_calls
+                cum_mode_by_req[r_i] += delta_calls
+                cum_clean_by_req[r_i] += len(plan.nodes)
+
+                if mode == "clean_cold":
+                    clean_outputs.append(got)
+                    if got != int(req["oracle"]):
+                        wrong_reuse += 1
+                else:
+                    if got != int(req["oracle"]) or got != clean_outputs[idx]:
+                        wrong_reuse += 1
+
+            _cur_mem, peak_mem = tracemalloc.get_traced_memory()
+            tracemalloc.stop()
+
+            run_m = 0
+            run_c = 0
+            break_even_req: int | None = None
+            for ri in range(n_req):
+                run_m += cum_mode_by_req[ri]
+                run_c += cum_clean_by_req[ri]
+                if break_even_req is None and run_m < run_c:
+                    break_even_req = ri
+
+            results[mode] = {
+                "total_requests": len(stream),
+                "cold_first_request_model_calls": cold_calls,
+                "warm_repeat_model_calls": warm_calls,
+                "total_model_calls": model_calls,
+                "total_internal_steps": internal_steps,
+                "context_switches": switches,
+                "wrong_reuse_count": wrong_reuse,
+                "break_even_request": break_even_req,
+                "measured_lookup_ms": round(lookup_ms, 3),
+                "measured_validation_ms": round(validate_ms, 3),
+                "measured_cumulative_ms": round(sum(lat_ms), 3),
+                "measured_p95_ms": _percentile(lat_ms, 95.0),
+                "measured_peak_memory_bytes": int(peak_mem),
+            }
+
+    return {
+        "schema_version": 1,
+        "benchmark": "issue23_p13_real_cost_economics",
+        "project_count": n_proj,
+        "requests_per_project": n_req,
+        "alternate_order": alternate_order,
+        "separation_note": "cold_first_request_model_calls is reported separately from warm_repeat_model_calls.",
+        "modes": results,
+    }

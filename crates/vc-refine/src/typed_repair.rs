@@ -1165,6 +1165,321 @@ pub fn synthesize_typed_flexible_constants(
     None
 }
 
+/// Kind of bounded structural region edit with safety checks (Issue #23 P1.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StructuralEditKind {
+    MoveAccumUpdateIntoPredicate,
+    ReplaceDenominatorWithCheckedCount,
+    RepairSameTypeHelperArgSwap,
+}
+
+/// Candidate produced by a single bounded structural region edit.
+#[derive(Clone, Debug)]
+pub struct StructuralEditCandidate {
+    pub kind: StructuralEditKind,
+    pub site_path: String,
+    pub description: String,
+    pub module: Module,
+}
+
+fn has_unknown_effects(instrs: &[Instr]) -> bool {
+    for ins in instrs {
+        match ins {
+            Instr::I32Store { .. }
+            | Instr::I32Store8 { .. }
+            | Instr::I64Store { .. }
+            | Instr::F32Store { .. }
+            | Instr::CallLocal { .. }
+            | Instr::CallImport { .. }
+            | Instr::Br { .. }
+            | Instr::BrIf { .. }
+            | Instr::Return => return true,
+            Instr::Block { body, .. } | Instr::Loop { body, .. } => {
+                if has_unknown_effects(body) {
+                    return true;
+                }
+            }
+            Instr::IfElse {
+                then_body,
+                else_body,
+                ..
+            } if has_unknown_effects(then_body) || has_unknown_effects(else_body) => {
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+fn loop_induction_locals(loop_body: &[Instr]) -> BTreeSet<u32> {
+    let mut ind = BTreeSet::new();
+    for (i, ins) in loop_body.iter().enumerate() {
+        if matches!(ins, Instr::BrIf { .. }) {
+            let start = i.saturating_sub(3);
+            for prev in &loop_body[start..i] {
+                if let Instr::LocalGet { index } = prev {
+                    ind.insert(*index);
+                }
+            }
+        }
+    }
+    ind
+}
+
+fn local_type(module: &Module, index: u32) -> Option<ValType> {
+    let idx = index as usize;
+    let np = module.func.sig.params.len();
+    if idx < np {
+        Some(module.func.sig.params[idx])
+    } else {
+        module.func.locals.get(idx - np).copied()
+    }
+}
+
+fn resolve_mut_slice_any<'a>(
+    root: &'a mut Vec<Instr>,
+    path: &[(usize, u8)],
+) -> Option<&'a mut Vec<Instr>> {
+    let mut cur = root;
+    for &(idx, branch) in path {
+        cur = match cur.get_mut(idx)? {
+            Instr::Block { body, .. } | Instr::Loop { body, .. } => body,
+            Instr::IfElse {
+                then_body,
+                else_body,
+                ..
+            } => {
+                if branch == 2 {
+                    else_body
+                } else {
+                    then_body
+                }
+            }
+            _ => return None,
+        };
+    }
+    Some(cur)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collect_structural_edits_in_slice(
+    root: &Module,
+    body: &[Instr],
+    path: &[(usize, u8)],
+    site_prefix: &str,
+    in_loop: bool,
+    induction_locals: &BTreeSet<u32>,
+    guard_checked_local: Option<u32>,
+    out: &mut Vec<StructuralEditCandidate>,
+) {
+    for (i, ins) in body.iter().enumerate() {
+        let cur_site = format!("{site_prefix}[{i}]");
+
+        // 1. Move trailing accumulator update inside predicate `then_body`.
+        if in_loop && i + 4 < body.len() {
+            if let (
+                Instr::IfElse {
+                    result: None,
+                    then_body,
+                    else_body,
+                },
+                Instr::LocalGet { index: g_idx },
+                Instr::I32Const { value: 1 },
+                Instr::I32Add,
+                Instr::LocalSet { index: s_idx },
+            ) = (ins, &body[i + 1], &body[i + 2], &body[i + 3], &body[i + 4])
+            {
+                if g_idx == s_idx
+                    && local_type(root, *s_idx) == Some(ValType::I32)
+                    && !induction_locals.contains(s_idx)
+                    && !has_unknown_effects(then_body)
+                    && !has_unknown_effects(else_body)
+                {
+                    let mut cand = root.clone();
+                    if let Some(parent) = resolve_mut_slice_any(&mut cand.func.body, path) {
+                        let inc: Vec<Instr> = parent.drain(i + 1..i + 5).collect();
+                        if let Some(Instr::IfElse { then_body: tb, .. }) = parent.get_mut(i) {
+                            tb.extend(inc);
+                        }
+                        if is_valid_lowerable(&cand) {
+                            out.push(StructuralEditCandidate {
+                                kind: StructuralEditKind::MoveAccumUpdateIntoPredicate,
+                                site_path: cur_site.clone(),
+                                description: format!(
+                                    "move local[{s_idx}] increment inside if_else.then_body"
+                                ),
+                                module: cand,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Replace division denominator with checked guard count local.
+        if matches!(ins, Instr::I32DivS | Instr::I32DivU) && i >= 1 {
+            if let (Some(guard_k), Instr::LocalGet { index: den_idx }) =
+                (guard_checked_local, &body[i - 1])
+            {
+                if *den_idx != guard_k
+                    && local_type(root, *den_idx) == Some(ValType::I32)
+                    && local_type(root, guard_k) == Some(ValType::I32)
+                {
+                    let mut cand = root.clone();
+                    if let Some(parent) = resolve_mut_slice_any(&mut cand.func.body, path) {
+                        parent[i - 1] = Instr::LocalGet { index: guard_k };
+                        if is_valid_lowerable(&cand) {
+                            out.push(StructuralEditCandidate {
+                                kind: StructuralEditKind::ReplaceDenominatorWithCheckedCount,
+                                site_path: format!("{site_prefix}[{}]", i - 1),
+                                description: format!(
+                                    "replace divisor local[{den_idx}] with checked local[{guard_k}]"
+                                ),
+                                module: cand,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Repair same-type helper argument swap directly preceding `call_local`.
+        if let Instr::CallLocal { index: h_idx } = ins {
+            if i >= 2 {
+                if let (Instr::LocalGet { index: a }, Instr::LocalGet { index: b }) =
+                    (&body[i - 2], &body[i - 1])
+                {
+                    if a != b {
+                        if let Some(helper) = root.helpers.get(*h_idx as usize) {
+                            let hparams = &helper.sig.params;
+                            if hparams.len() >= 2 {
+                                let t_prev = hparams[hparams.len() - 2];
+                                let t_last = hparams[hparams.len() - 1];
+                                if t_prev == t_last
+                                    && local_type(root, *a) == Some(t_last)
+                                    && local_type(root, *b) == Some(t_last)
+                                {
+                                    let mut cand = root.clone();
+                                    if let Some(parent) =
+                                        resolve_mut_slice_any(&mut cand.func.body, path)
+                                    {
+                                        parent.swap(i - 2, i - 1);
+                                        if is_valid_lowerable(&cand) {
+                                            out.push(StructuralEditCandidate {
+                                                kind: StructuralEditKind::RepairSameTypeHelperArgSwap,
+                                                site_path: cur_site.clone(),
+                                                description: format!(
+                                                    "swap same-type helper[{h_idx}] args local[{a}] <-> local[{b}]"
+                                                ),
+                                                module: cand,
+                                            });
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        match ins {
+            Instr::Block { body: sub, .. } => {
+                let mut next_path = path.to_vec();
+                next_path.push((i, 0));
+                collect_structural_edits_in_slice(
+                    root,
+                    sub,
+                    &next_path,
+                    &format!("{cur_site}.body"),
+                    in_loop,
+                    induction_locals,
+                    guard_checked_local,
+                    out,
+                );
+            }
+            Instr::Loop { body: sub, .. } => {
+                let mut next_path = path.to_vec();
+                next_path.push((i, 0));
+                let mut next_ind = induction_locals.clone();
+                next_ind.extend(loop_induction_locals(sub));
+                collect_structural_edits_in_slice(
+                    root,
+                    sub,
+                    &next_path,
+                    &format!("{cur_site}.body"),
+                    true,
+                    &next_ind,
+                    guard_checked_local,
+                    out,
+                );
+            }
+            Instr::IfElse {
+                then_body,
+                else_body,
+                ..
+            } => {
+                let mut then_guard = guard_checked_local;
+                if i >= 3 {
+                    if let (
+                        Instr::LocalGet { index: k },
+                        Instr::I32Const { value: 0 },
+                        Instr::I32GtS | Instr::I32GtU,
+                    ) = (&body[i - 3], &body[i - 2], &body[i - 1])
+                    {
+                        then_guard = Some(*k);
+                    }
+                }
+                let mut then_path = path.to_vec();
+                then_path.push((i, 1));
+                collect_structural_edits_in_slice(
+                    root,
+                    then_body,
+                    &then_path,
+                    &format!("{cur_site}.then_body"),
+                    in_loop,
+                    induction_locals,
+                    then_guard,
+                    out,
+                );
+                let mut else_path = path.to_vec();
+                else_path.push((i, 2));
+                collect_structural_edits_in_slice(
+                    root,
+                    else_body,
+                    &else_path,
+                    &format!("{cur_site}.else_body"),
+                    in_loop,
+                    induction_locals,
+                    guard_checked_local,
+                    out,
+                );
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Generate bounded, dominance/type/effect/loop-progress-checked structural region edits.
+pub fn generate_bounded_structural_edits(module: &Module) -> Vec<StructuralEditCandidate> {
+    let mut out = Vec::new();
+    if validate_module(module).is_err() {
+        return out;
+    }
+    collect_structural_edits_in_slice(
+        module,
+        &module.func.body,
+        &[],
+        "body",
+        false,
+        &BTreeSet::new(),
+        None,
+        &mut out,
+    );
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1420,5 +1735,249 @@ mod tests {
         let repaired_clamp =
             repair_typed_candidate_structural(&buggy_f32, &clamp_cases).expect("repair f32 clamp");
         assert!(matches_all_cases(&repaired_clamp, &clamp_cases));
+    }
+
+    #[test]
+    fn bounded_structural_edit_moves_accum_inside_predicate_and_rejects_unsafe() {
+        // Safe: local 2 (`count`) is incremented unconditionally right after `if_else` inside loop.
+        let safe_mod = Module {
+            program_ir_version: PROGRAM_IR_VERSION,
+            export_name: "run".into(),
+            imports: vec![],
+            memory_pages: None,
+            helpers: vec![],
+            func: Func {
+                sig: FuncSig {
+                    params: vec![ValType::I32],
+                    results: vec![ValType::I32],
+                },
+                locals: vec![ValType::I32, ValType::I32], // 1=i, 2=count
+                body: vec![
+                    Instr::Block {
+                        result: None,
+                        body: vec![Instr::Loop {
+                            result: None,
+                            body: vec![
+                                Instr::LocalGet { index: 1 },
+                                Instr::LocalGet { index: 0 },
+                                Instr::I32GeS,
+                                Instr::BrIf { depth: 1 },
+                                Instr::LocalGet { index: 1 },
+                                Instr::I32Const { value: 1 },
+                                Instr::I32And,
+                                Instr::IfElse {
+                                    result: None,
+                                    then_body: vec![],
+                                    else_body: vec![],
+                                },
+                                Instr::LocalGet { index: 2 },
+                                Instr::I32Const { value: 1 },
+                                Instr::I32Add,
+                                Instr::LocalSet { index: 2 },
+                                Instr::LocalGet { index: 1 },
+                                Instr::I32Const { value: 1 },
+                                Instr::I32Add,
+                                Instr::LocalSet { index: 1 },
+                                Instr::I32Const { value: 1 },
+                                Instr::BrIf { depth: 0 },
+                            ],
+                        }],
+                    },
+                    Instr::LocalGet { index: 2 },
+                    Instr::Return,
+                ],
+            },
+        };
+        let edits = generate_bounded_structural_edits(&safe_mod);
+        let mv = edits
+            .iter()
+            .find(|e| e.kind == StructuralEditKind::MoveAccumUpdateIntoPredicate)
+            .expect("expected move-accum edit");
+        assert!(matches_all_cases(
+            &mv.module,
+            &[TypedRepairCase {
+                args: vec![ConcreteVal::I32(6)],
+                expect: ConcreteVal::I32(3),
+                init_mem: Vec::new(),
+            }]
+        ));
+
+        // Unsafe: moving loop induction local 1 must be rejected!
+        let mut ind_mod = safe_mod.clone();
+        if let Instr::Block { body, .. } = &mut ind_mod.func.body[0] {
+            if let Instr::Loop { body: lbody, .. } = &mut body[0] {
+                lbody.drain(8..12); // remove count++ so i++ sits directly after if_else
+            }
+        }
+        let ind_edits = generate_bounded_structural_edits(&ind_mod);
+        assert!(ind_edits
+            .iter()
+            .all(|e| e.kind != StructuralEditKind::MoveAccumUpdateIntoPredicate));
+
+        // Unsafe: moving across unknown effect (`I32Store`) inside `then_body` must be rejected!
+        let mut eff_mod = safe_mod.clone();
+        eff_mod.memory_pages = Some(1);
+        if let Instr::Block { body, .. } = &mut eff_mod.func.body[0] {
+            if let Instr::Loop { body: lbody, .. } = &mut body[0] {
+                if let Instr::IfElse { then_body, .. } = &mut lbody[7] {
+                    then_body.push(Instr::I32Const { value: 0 });
+                    then_body.push(Instr::I32Const { value: 1 });
+                    then_body.push(Instr::I32Store { offset: 0 });
+                }
+            }
+        }
+        let eff_edits = generate_bounded_structural_edits(&eff_mod);
+        assert!(eff_edits
+            .iter()
+            .all(|e| e.kind != StructuralEditKind::MoveAccumUpdateIntoPredicate));
+    }
+
+    #[test]
+    fn bounded_structural_edit_replaces_checked_denominator_only_when_guarded() {
+        let guarded = Module {
+            program_ir_version: PROGRAM_IR_VERSION,
+            export_name: "run".into(),
+            imports: vec![],
+            memory_pages: None,
+            helpers: vec![],
+            func: Func {
+                sig: FuncSig {
+                    params: vec![ValType::I32, ValType::I32, ValType::I32], // sum, len, count
+                    results: vec![ValType::I32],
+                },
+                locals: vec![],
+                body: vec![
+                    Instr::LocalGet { index: 2 },
+                    Instr::I32Const { value: 0 },
+                    Instr::I32GtS,
+                    Instr::IfElse {
+                        result: Some(ValType::I32),
+                        then_body: vec![
+                            Instr::LocalGet { index: 0 },
+                            Instr::LocalGet { index: 1 },
+                            Instr::I32DivS,
+                        ],
+                        else_body: vec![Instr::I32Const { value: 0 }],
+                    },
+                    Instr::Return,
+                ],
+            },
+        };
+        let edits = generate_bounded_structural_edits(&guarded);
+        let div_ed = edits
+            .iter()
+            .find(|e| e.kind == StructuralEditKind::ReplaceDenominatorWithCheckedCount)
+            .expect("expected checked-denominator edit");
+        assert!(matches_all_cases(
+            &div_ed.module,
+            &[TypedRepairCase {
+                args: vec![
+                    ConcreteVal::I32(8),
+                    ConcreteVal::I32(3),
+                    ConcreteVal::I32(2),
+                ],
+                expect: ConcreteVal::I32(4),
+                init_mem: Vec::new(),
+            }]
+        ));
+
+        // Unguarded division has no checked guard local -> must NOT emit replacement.
+        let unguarded = mod_with(
+            vec![ValType::I32, ValType::I32],
+            ValType::I32,
+            None,
+            vec![
+                Instr::LocalGet { index: 0 },
+                Instr::LocalGet { index: 1 },
+                Instr::I32DivS,
+                Instr::Return,
+            ],
+        );
+        assert!(generate_bounded_structural_edits(&unguarded).is_empty());
+    }
+
+    #[test]
+    fn bounded_structural_edit_swaps_same_type_helper_args_and_rejects_mismatched_types() {
+        let same_type = Module {
+            program_ir_version: PROGRAM_IR_VERSION,
+            export_name: "run".into(),
+            imports: vec![],
+            memory_pages: None,
+            helpers: vec![Func {
+                sig: FuncSig {
+                    params: vec![ValType::I32, ValType::I32],
+                    results: vec![ValType::I32],
+                },
+                locals: vec![],
+                body: vec![
+                    Instr::LocalGet { index: 0 },
+                    Instr::LocalGet { index: 1 },
+                    Instr::I32Sub,
+                    Instr::Return,
+                ],
+            }],
+            func: Func {
+                sig: FuncSig {
+                    params: vec![ValType::I32, ValType::I32],
+                    results: vec![ValType::I32],
+                },
+                locals: vec![],
+                body: vec![
+                    Instr::LocalGet { index: 1 },
+                    Instr::LocalGet { index: 0 },
+                    Instr::CallLocal { index: 0 },
+                    Instr::Return,
+                ],
+            },
+        };
+        let edits = generate_bounded_structural_edits(&same_type);
+        let sw = edits
+            .iter()
+            .find(|e| e.kind == StructuralEditKind::RepairSameTypeHelperArgSwap)
+            .expect("expected same-type arg swap");
+        assert!(matches_all_cases(
+            &sw.module,
+            &[TypedRepairCase {
+                args: vec![ConcreteVal::I32(10), ConcreteVal::I32(3)],
+                expect: ConcreteVal::I32(7),
+                init_mem: Vec::new(),
+            }]
+        ));
+
+        // Mismatched helper arg types (i32, i64) -> must NOT emit swap!
+        let mixed_type = Module {
+            program_ir_version: PROGRAM_IR_VERSION,
+            export_name: "run".into(),
+            imports: vec![],
+            memory_pages: None,
+            helpers: vec![Func {
+                sig: FuncSig {
+                    params: vec![ValType::I32, ValType::I64],
+                    results: vec![ValType::I64],
+                },
+                locals: vec![],
+                body: vec![
+                    Instr::LocalGet { index: 0 },
+                    Instr::I64ExtendI32S,
+                    Instr::LocalGet { index: 1 },
+                    Instr::I64Add,
+                    Instr::Return,
+                ],
+            }],
+            func: Func {
+                sig: FuncSig {
+                    params: vec![ValType::I32, ValType::I64],
+                    results: vec![ValType::I64],
+                },
+                locals: vec![],
+                body: vec![
+                    Instr::LocalGet { index: 0 },
+                    Instr::LocalGet { index: 1 },
+                    Instr::CallLocal { index: 0 },
+                    Instr::Return,
+                ],
+            },
+        };
+        assert!(generate_bounded_structural_edits(&mixed_type).is_empty());
     }
 }

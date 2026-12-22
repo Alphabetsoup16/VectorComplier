@@ -22,8 +22,9 @@ pub use souper::superoptimize_module;
 pub use spec::{Spec, SpecCase};
 pub use typed_enum::synthesize_typed_bottom_up;
 pub use typed_repair::{
-    repair_typed_candidate_constants, repair_typed_candidate_structural,
-    synthesize_typed_flexible_constants, TypedRepairCase,
+    generate_bounded_structural_edits, repair_typed_candidate_constants,
+    repair_typed_candidate_structural, synthesize_typed_flexible_constants,
+    StructuralEditCandidate, StructuralEditKind, TypedRepairCase,
 };
 
 #[cfg(test)]

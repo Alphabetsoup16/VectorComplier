@@ -104,10 +104,183 @@ class _SignalReturn(Exception):
 
 
 class _EvalTrap(Exception):
-    def __init__(self, kind: str, detail: str) -> None:
+    def __init__(self, kind: str, detail: str, site_path: str = "") -> None:
         super().__init__(detail)
         self.kind = kind
         self.detail = detail
+        self.site_path = site_path
+
+
+@dataclass(frozen=True, slots=True)
+class CaseWitnessRecord:
+    """Single coherent outcome record for one concrete case (never mixes fields across cases)."""
+
+    case_index: int
+    case_handle: str
+    outcome_kind: Literal["pass", "wrong_output", "trap", "invalid_ir", "error"]
+    expected: Any
+    observed: Any
+    trapped: bool
+    trap_category: str
+    trap_reason: str
+    stage: str = "root"
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def classify_trap_category(reason: str, *, is_error: bool = False) -> str:
+    """Map raw Wasmtime/runtime trap or error text to a comparable canonical category."""
+    low = str(reason or "").strip().lower()
+    if not low:
+        return "transport_error" if is_error else "trap_other"
+    if (
+        "invalid" in low
+        or "validation" in low
+        or "lower" in low
+        or "compile" in low
+        or "malformed" in low
+    ):
+        return "invalid_module"
+    if "fuel" in low or "exhaust" in low or "step limit" in low:
+        return "trap_fuel"
+    if "divide by zero" in low or "division by zero" in low or "rem by zero" in low:
+        return "div_by_zero"
+    if "overflow" in low:
+        return "int_overflow"
+    if "out of bounds" in low or "oob" in low or "memory" in low:
+        return "oob_memory"
+    if "missing result" in low:
+        return "missing_result"
+    if "transport" in low or "broken pipe" in low or "timeout" in low or "eof" in low:
+        return "transport_error"
+    if is_error:
+        return "transport_error"
+    return "trap_other"
+
+
+def aggregate_case_outcomes(case_outcomes: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    """Aggregate per-case outcomes while preserving ONE coherent failing witness record.
+
+    Fixes mixed-case aggregation where `first_fail_idx` could come from case 0 (wrong_output)
+    while `trap_reason` came from case 1 (trap_fuel).
+    """
+    total = len(case_outcomes)
+    passed = 0
+    wrong_output_count = 0
+    trapped_count = 0
+    error_count = 0
+    trap_categories: dict[str, int] = {}
+    witness: CaseWitnessRecord | None = None
+
+    for pos, raw in enumerate(case_outcomes):
+        idx = int(raw.get("case_index", pos))
+        ok = bool(raw.get("passed", False))
+        is_err = bool(raw.get("error")) and not bool(raw.get("trapped", False))
+        is_trap = bool(raw.get("trapped", False))
+        reason = str(raw.get("trap_reason") or raw.get("error") or "")
+        if ok and not is_trap and not is_err:
+            passed += 1
+            continue
+        if is_trap:
+            trapped_count += 1
+            cat = classify_trap_category(reason, is_error=False)
+            trap_categories[cat] = trap_categories.get(cat, 0) + 1
+            outcome_kind: Literal["pass", "wrong_output", "trap", "invalid_ir", "error"] = "trap"
+        elif is_err:
+            error_count += 1
+            cat = classify_trap_category(reason, is_error=True)
+            trap_categories[cat] = trap_categories.get(cat, 0) + 1
+            outcome_kind = "invalid_ir" if cat == "invalid_module" else "error"
+        else:
+            wrong_output_count += 1
+            cat = "none"
+            outcome_kind = "wrong_output"
+
+        if witness is None:
+            witness = CaseWitnessRecord(
+                case_index=idx,
+                case_handle=str(raw.get("case_handle") or f"case_{idx}"),
+                outcome_kind=outcome_kind,
+                expected=raw.get("expected"),
+                observed=raw.get("observed"),
+                trapped=is_trap or is_err,
+                trap_category=cat,
+                trap_reason=reason,
+                stage=str(raw.get("stage") or "root"),
+            )
+
+    w_dict = witness.to_dict() if witness is not None else None
+    return {
+        "all_passed": total > 0 and passed == total,
+        "passed": passed,
+        "total": total,
+        "wrong_output_count": wrong_output_count,
+        "trapped_count": trapped_count,
+        "error_count": error_count,
+        "trap_categories": dict(sorted(trap_categories.items())),
+        "any_case_trapped": (trapped_count + error_count) > 0,
+        "witness": w_dict,
+        # Witness-coherent legacy summary fields (never mixed across cases).
+        "first_fail_idx": witness.case_index if witness is not None else None,
+        "trapped": bool(witness.trapped) if witness is not None else False,
+        "trap_category": witness.trap_category if witness is not None else "none",
+        "trap_reason": witness.trap_reason if witness is not None else "",
+    }
+
+
+def _extract_checked_i32_val(raw: Any) -> int | None:
+    """Strictly extract an i32 integer value without coercing bool/float/i64/f32."""
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, int):
+        return _i32(raw)
+    if isinstance(raw, dict):
+        if str(raw.get("type") or "") != "i32":
+            return None
+        val = raw.get("value")
+        if isinstance(val, bool) or not isinstance(val, int):
+            return None
+        return _i32(val)
+    return None
+
+
+def normalize_i32_public_case(
+    ir_module: dict[str, Any],
+    case: dict[str, Any],
+) -> tuple[list[int] | None, int | None, str | None, str]:
+    """Validate checked i32-in/i32-out signature and normalize one public case without coercion.
+
+    Returns `(i32_args, expect_i32, memory_hex, status_reason)`.
+    """
+    if not isinstance(ir_module, dict) or not isinstance(ir_module.get("func"), dict):
+        return None, None, None, "invalid_module"
+    if ir_module.get("imports"):
+        return None, None, None, "unsupported_import"
+    sig = (ir_module.get("func") or {}).get("sig") or {}
+    params = list(sig.get("params") or [])
+    results = list(sig.get("results") or [])
+    if any(str(p) != "i32" for p in params) or results != ["i32"]:
+        return None, None, None, "unsupported_signature"
+
+    raw_args = case.get("args")
+    if not isinstance(raw_args, list) or len(raw_args) != len(params):
+        return None, None, None, "unsupported_signature"
+    norm_args: list[int] = []
+    for item in raw_args:
+        v = _extract_checked_i32_val(item)
+        if v is None:
+            return None, None, None, "unsupported_signature"
+        norm_args.append(v)
+
+    expect_val = _extract_checked_i32_val(case.get("expect"))
+    if case.get("expect") is not None and expect_val is None:
+        return None, None, None, "unsupported_signature"
+
+    mem_hex = case.get("memory_hex")
+    if mem_hex is not None and not isinstance(mem_hex, str):
+        return None, None, None, "unsupported_signature"
+    return norm_args, expect_val, mem_hex, "ok"
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,9 +292,25 @@ class TraceEvent:
     logical_index: int
     event: str
     observations: dict[str, int | str | bool]
+    site_path: str = ""
+    invocation_id: int = 0
+    loop_coords: tuple[int, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        out: dict[str, Any] = {
+            "seq": self.seq,
+            "stage": self.stage,
+            "logical_index": self.logical_index,
+            "event": self.event,
+            "observations": dict(self.observations),
+        }
+        if self.site_path:
+            out["site_path"] = self.site_path
+        if self.invocation_id:
+            out["invocation_id"] = self.invocation_id
+        if self.loop_coords:
+            out["loop_coords"] = list(self.loop_coords)
+        return out
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,9 +331,13 @@ class ExecutionTrace:
     final_value: int | None
     trace_matches_wasmtime: bool
     events: tuple[TraceEvent, ...]
+    trace_status: str = "ok"
+    unavailable_reason: str = ""
+    wasm_trap_category: str = "none"
+    evicted_prefix_unknown: bool = False
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "schema_version": self.schema_version,
             "program_digest": self.program_digest,
             "contract_digest": self.contract_digest,
@@ -160,6 +353,15 @@ class ExecutionTrace:
             "trace_matches_wasmtime": self.trace_matches_wasmtime,
             "events": [e.to_dict() for e in self.events],
         }
+        if self.trace_status != "ok":
+            out["trace_status"] = self.trace_status
+        if self.unavailable_reason:
+            out["unavailable_reason"] = self.unavailable_reason
+        if self.wasm_trap_category != "none":
+            out["wasm_trap_category"] = self.wasm_trap_category
+        if self.evicted_prefix_unknown:
+            out["evicted_prefix_unknown"] = self.evicted_prefix_unknown
+        return out
 
 
 @dataclass(frozen=True, slots=True)
@@ -270,6 +472,9 @@ class _BoundedTraceBuffer:
         logical_index: int,
         event: str,
         observations: dict[str, int | str | bool],
+        site_path: str = "",
+        invocation_id: int = 0,
+        loop_coords: tuple[int, ...] = (),
     ) -> None:
         ev = TraceEvent(
             seq=self._seq,
@@ -277,6 +482,9 @@ class _BoundedTraceBuffer:
             logical_index=int(logical_index),
             event=event,
             observations=dict(observations),
+            site_path=site_path,
+            invocation_id=invocation_id,
+            loop_coords=loop_coords,
         )
         self._seq += 1
         encoded_len = len(
@@ -295,6 +503,28 @@ class _BoundedTraceBuffer:
         return tuple(self._events)
 
 
+def _rotl32(a: int, b: int) -> int:
+    u, k = _u32(a), _u32(b) & 31
+    return _i32(((u << k) | (u >> ((32 - k) & 31))) & 0xFFFFFFFF)
+
+
+def _rotr32(a: int, b: int) -> int:
+    u, k = _u32(a), _u32(b) & 31
+    return _i32(((u >> k) | (u << ((32 - k) & 31))) & 0xFFFFFFFF)
+
+
+def _clz32(a: int) -> int:
+    u = _u32(a)
+    return 32 if u == 0 else 32 - u.bit_length()
+
+
+def _ctz32(a: int) -> int:
+    u = _u32(a)
+    if u == 0:
+        return 32
+    return (u & -u).bit_length() - 1
+
+
 def _eval_ir_body(
     body: Sequence[dict[str, Any]],
     *,
@@ -307,11 +537,18 @@ def _eval_ir_body(
     local_names: Sequence[str] | None,
     fuel_state: list[int],
     loop_iter_counter: list[int],
+    site_prefix: str = "body",
+    loop_coords: tuple[int, ...] = (),
+    invocation_counter: list[int] | None = None,
+    invocation_id: int = 0,
+    include_site_coords: bool = False,
 ) -> None:
-    for node in body:
+    inv_ctr = invocation_counter if invocation_counter is not None else [0]
+    for idx, node in enumerate(body):
+        cur_site = f"{site_prefix}[{idx}]"
         fuel_state[0] += 1
         if fuel_state[0] > fuel_state[1]:
-            raise _EvalTrap("trap_fuel", "fuel exhausted in trace evaluator")
+            raise _EvalTrap("trap_fuel", "fuel exhausted in trace evaluator", site_path=cur_site)
         op = str(node.get("op") or "")
         if op == "i32_const":
             stack.append(_i32(int(node["value"])))
@@ -320,8 +557,8 @@ def _eval_ir_body(
         elif op == "local_get":
             stack.append(locals_vec[int(node["index"])])
         elif op == "local_set":
-            idx = int(node["index"])
-            locals_vec[idx] = stack.pop()
+            lidx = int(node["index"])
+            locals_vec[lidx] = stack.pop()
         elif op == "drop":
             stack.pop()
         elif op == "select":
@@ -341,15 +578,25 @@ def _eval_ir_body(
         elif op == "i32_div_s":
             b, a = stack.pop(), stack.pop()
             if _i32(b) == 0:
-                raise _EvalTrap("div_by_zero", "integer divide by zero")
+                raise _EvalTrap("div_by_zero", "integer divide by zero", site_path=cur_site)
             if _i32(a) == -0x80000000 and _i32(b) == -1:
-                raise _EvalTrap("int_overflow", "signed i32 division overflow")
+                raise _EvalTrap("int_overflow", "signed i32 division overflow", site_path=cur_site)
             stack.append(_trunc_div_i32(a, b))
+        elif op == "i32_div_u":
+            b, a = stack.pop(), stack.pop()
+            if _u32(b) == 0:
+                raise _EvalTrap("div_by_zero", "integer divide by zero", site_path=cur_site)
+            stack.append(_i32(_u32(a) // _u32(b)))
         elif op == "i32_rem_s":
             b, a = stack.pop(), stack.pop()
             if _i32(b) == 0:
-                raise _EvalTrap("div_by_zero", "integer remainder by zero")
+                raise _EvalTrap("div_by_zero", "integer remainder by zero", site_path=cur_site)
             stack.append(_trunc_rem_i32(a, b))
+        elif op == "i32_rem_u":
+            b, a = stack.pop(), stack.pop()
+            if _u32(b) == 0:
+                raise _EvalTrap("div_by_zero", "integer remainder by zero", site_path=cur_site)
+            stack.append(_i32(_u32(a) % _u32(b)))
         elif op == "i32_and":
             b, a = stack.pop(), stack.pop()
             stack.append(_i32(a & b))
@@ -368,6 +615,18 @@ def _eval_ir_body(
         elif op == "i32_shr_u":
             b, a = stack.pop(), stack.pop()
             stack.append(_i32(_u32(a) >> (b & 31)))
+        elif op == "i32_rotl":
+            b, a = stack.pop(), stack.pop()
+            stack.append(_rotl32(a, b))
+        elif op == "i32_rotr":
+            b, a = stack.pop(), stack.pop()
+            stack.append(_rotr32(a, b))
+        elif op == "i32_clz":
+            stack.append(_clz32(stack.pop()))
+        elif op == "i32_ctz":
+            stack.append(_ctz32(stack.pop()))
+        elif op == "i32_popcnt":
+            stack.append(bin(_u32(stack.pop())).count("1"))
         elif op == "i32_eq":
             b, a = stack.pop(), stack.pop()
             stack.append(1 if _i32(a) == _i32(b) else 0)
@@ -380,15 +639,27 @@ def _eval_ir_body(
         elif op == "i32_lt_s":
             b, a = stack.pop(), stack.pop()
             stack.append(1 if _i32(a) < _i32(b) else 0)
+        elif op == "i32_lt_u":
+            b, a = stack.pop(), stack.pop()
+            stack.append(1 if _u32(a) < _u32(b) else 0)
         elif op == "i32_gt_s":
             b, a = stack.pop(), stack.pop()
             stack.append(1 if _i32(a) > _i32(b) else 0)
+        elif op == "i32_gt_u":
+            b, a = stack.pop(), stack.pop()
+            stack.append(1 if _u32(a) > _u32(b) else 0)
         elif op == "i32_le_s":
             b, a = stack.pop(), stack.pop()
             stack.append(1 if _i32(a) <= _i32(b) else 0)
+        elif op == "i32_le_u":
+            b, a = stack.pop(), stack.pop()
+            stack.append(1 if _u32(a) <= _u32(b) else 0)
         elif op == "i32_ge_s":
             b, a = stack.pop(), stack.pop()
             stack.append(1 if _i32(a) >= _i32(b) else 0)
+        elif op == "i32_ge_u":
+            b, a = stack.pop(), stack.pop()
+            stack.append(1 if _u32(a) >= _u32(b) else 0)
         elif op == "i64_add":
             b, a = stack.pop(), stack.pop()
             stack.append(_i64(a + b))
@@ -405,36 +676,42 @@ def _eval_ir_body(
         elif op == "i32_load":
             addr = stack.pop() + int(node.get("offset", 0))
             if addr < 0 or addr + 4 > len(mem):
-                raise _EvalTrap("oob_memory", f"i32_load oob at {addr}")
+                raise _EvalTrap("oob_memory", f"i32_load oob at {addr}", site_path=cur_site)
             stack.append(int(struct.unpack_from("<i", mem, addr)[0]))
         elif op == "i32_store":
             val = stack.pop()
             addr = stack.pop() + int(node.get("offset", 0))
             if addr < 0 or addr + 4 > len(mem):
-                raise _EvalTrap("oob_memory", f"i32_store oob at {addr}")
+                raise _EvalTrap("oob_memory", f"i32_store oob at {addr}", site_path=cur_site)
             struct.pack_into("<i", mem, addr, _i32(val))
             buf.emit(
                 stage=stage,
                 logical_index=loop_iter_counter[0],
                 event="memory_write",
                 observations={"addr": addr, "value": _i32(val)},
+                site_path=cur_site if include_site_coords else "",
+                invocation_id=invocation_id if include_site_coords else 0,
+                loop_coords=loop_coords if include_site_coords else (),
             )
         elif op == "i32_load8_u":
             addr = stack.pop() + int(node.get("offset", 0))
             if addr < 0 or addr + 1 > len(mem):
-                raise _EvalTrap("oob_memory", f"i32_load8_u oob at {addr}")
+                raise _EvalTrap("oob_memory", f"i32_load8_u oob at {addr}", site_path=cur_site)
             stack.append(int(mem[addr]))
         elif op == "i32_store8":
             val = stack.pop()
             addr = stack.pop() + int(node.get("offset", 0))
             if addr < 0 or addr + 1 > len(mem):
-                raise _EvalTrap("oob_memory", f"i32_store8 oob at {addr}")
+                raise _EvalTrap("oob_memory", f"i32_store8 oob at {addr}", site_path=cur_site)
             mem[addr] = int(val) & 0xFF
             buf.emit(
                 stage=stage,
                 logical_index=loop_iter_counter[0],
                 event="memory_write",
                 observations={"addr": addr, "value": int(mem[addr])},
+                site_path=cur_site if include_site_coords else "",
+                invocation_id=invocation_id if include_site_coords else 0,
+                loop_coords=loop_coords if include_site_coords else (),
             )
         elif op == "block":
             try:
@@ -449,20 +726,31 @@ def _eval_ir_body(
                     local_names=local_names,
                     fuel_state=fuel_state,
                     loop_iter_counter=loop_iter_counter,
+                    site_prefix=f"{cur_site}.body",
+                    loop_coords=loop_coords,
+                    invocation_counter=inv_ctr,
+                    invocation_id=invocation_id,
+                    include_site_coords=include_site_coords,
                 )
             except _SignalBreak as br:
                 if br.depth > 0:
                     raise _SignalBreak(br.depth - 1) from None
         elif op == "loop":
             sub = node.get("body") or []
+            local_iter = 0
             while True:
                 iter_idx = loop_iter_counter[0]
                 loop_iter_counter[0] += 1
+                nested_coords = (*loop_coords, local_iter)
+                local_iter += 1
                 buf.emit(
                     stage=stage,
                     logical_index=iter_idx,
                     event="loop_iter",
                     observations=_snapshot_locals(locals_vec, local_names),
+                    site_path=cur_site if include_site_coords else "",
+                    invocation_id=invocation_id if include_site_coords else 0,
+                    loop_coords=nested_coords if include_site_coords else (),
                 )
                 try:
                     _eval_ir_body(
@@ -476,6 +764,11 @@ def _eval_ir_body(
                         local_names=local_names,
                         fuel_state=fuel_state,
                         loop_iter_counter=loop_iter_counter,
+                        site_prefix=f"{cur_site}.body",
+                        loop_coords=nested_coords,
+                        invocation_counter=inv_ctr,
+                        invocation_id=invocation_id,
+                        include_site_coords=include_site_coords,
                     )
                     break
                 except _SignalBreak as br:
@@ -498,8 +791,12 @@ def _eval_ir_body(
                     "taken": "then" if cond != 0 else "else",
                     **_snapshot_locals(locals_vec, local_names),
                 },
+                site_path=cur_site if include_site_coords else "",
+                invocation_id=invocation_id if include_site_coords else 0,
+                loop_coords=loop_coords if include_site_coords else (),
             )
-            branch_body = node.get("then_body") if cond != 0 else node.get("else_body")
+            branch_name = "then_body" if cond != 0 else "else_body"
+            branch_body = node.get(branch_name)
             _eval_ir_body(
                 branch_body or [],
                 locals_vec=locals_vec,
@@ -511,19 +808,33 @@ def _eval_ir_body(
                 local_names=local_names,
                 fuel_state=fuel_state,
                 loop_iter_counter=loop_iter_counter,
+                site_prefix=f"{cur_site}.{branch_name}",
+                loop_coords=loop_coords,
+                invocation_counter=inv_ctr,
+                invocation_id=invocation_id,
+                include_site_coords=include_site_coords,
             )
         elif op == "call_local":
             h_idx = int(node["index"])
+            if h_idx < 0 or h_idx >= len(helpers):
+                raise _EvalTrap(
+                    "invalid_module", f"invalid helper index {h_idx}", site_path=cur_site
+                )
             h_fn = helpers[h_idx]
             h_params = h_fn.get("sig", {}).get("params") or []
             h_args = [stack.pop() for _ in range(len(h_params))][::-1]
             h_locals = h_args + [0] * len(h_fn.get("locals") or [])
             h_stack: list[int] = []
+            inv_ctr[0] += 1
+            child_inv = inv_ctr[0]
             buf.emit(
                 stage=f"helper_{h_idx}",
                 logical_index=loop_iter_counter[0],
                 event="helper_entry",
                 observations={f"a{i}": int(a) for i, a in enumerate(h_args)},
+                site_path=cur_site if include_site_coords else "",
+                invocation_id=child_inv if include_site_coords else 0,
+                loop_coords=loop_coords if include_site_coords else (),
             )
             try:
                 _eval_ir_body(
@@ -537,6 +848,11 @@ def _eval_ir_body(
                     local_names=None,
                     fuel_state=fuel_state,
                     loop_iter_counter=loop_iter_counter,
+                    site_prefix=f"helpers[{h_idx}].body",
+                    loop_coords=loop_coords,
+                    invocation_counter=inv_ctr,
+                    invocation_id=child_inv,
+                    include_site_coords=include_site_coords,
                 )
             except _SignalReturn:
                 pass
@@ -546,20 +862,28 @@ def _eval_ir_body(
                 logical_index=loop_iter_counter[0],
                 event="helper_return",
                 observations={"return": int(h_ret)},
+                site_path=cur_site if include_site_coords else "",
+                invocation_id=child_inv if include_site_coords else 0,
+                loop_coords=loop_coords if include_site_coords else (),
             )
             if h_fn.get("sig", {}).get("results"):
                 stack.append(h_ret)
         elif op == "return":
             raise _SignalReturn()
         else:
-            raise _EvalTrap("unsupported_op", f"unsupported op in trace evaluator: {op!r}")
+            raise _EvalTrap(
+                "unsupported_op", f"unsupported op in trace evaluator: {op!r}", site_path=cur_site
+            )
+
+
+_COMPARABLE_DET_TRAPS = frozenset({"div_by_zero", "int_overflow", "oob_memory"})
 
 
 def trace_program_ir_execution(
     mc: ManifoldClient,
     ir_module: dict[str, Any],
     *,
-    args: Sequence[int],
+    args: Sequence[Any],
     memory_hex: str | None = None,
     local_names: Sequence[str] | None = None,
     stage: str = "root",
@@ -569,26 +893,54 @@ def trace_program_ir_execution(
     max_events: int = 64,
     max_bytes: int = 16_384,
     fuel: int = 50_000,
+    include_site_coords: bool = False,
 ) -> ExecutionTrace:
-    """Trace a Program IR v2 module with strict ring-buffer caps and live Wasmtime parity check."""
-    prog_digest = compute_ir_sha256(ir_module)[:16]
+    """Trace a checked i32 Program IR v2 module with strict caps and Wasmtime fidelity check."""
+    prog_digest = compute_ir_sha256(ir_module)[:16] if isinstance(ir_module, dict) else "invalid"
+    norm_args, _exp, norm_mem_hex, norm_status = normalize_i32_public_case(
+        ir_module, {"args": list(args), "memory_hex": memory_hex}
+    )
+    if norm_status != "ok" or norm_args is None:
+        return ExecutionTrace(
+            schema_version=TRACE_SCHEMA_VERSION,
+            program_digest=prog_digest,
+            contract_digest=contract_digest,
+            case_handle=case_handle,
+            evidence_source=evidence_source,
+            truncated=False,
+            events_dropped=0,
+            peak_bytes=0,
+            fuel_used=0,
+            trapped=False,
+            trap_kind="none",
+            final_value=None,
+            trace_matches_wasmtime=False,
+            events=(),
+            trace_status="unavailable",
+            unavailable_reason=norm_status,
+            wasm_trap_category="none",
+            evicted_prefix_unknown=False,
+        )
+
     buf = _BoundedTraceBuffer(max_events=max_events, max_bytes=max_bytes)
 
     mem_pages = int(ir_module.get("memory_pages") or 0)
-    mem_size = max(mem_pages * 65536, (len(memory_hex) // 2 if memory_hex else 0))
+    mem_size = max(mem_pages * 65536, (len(norm_mem_hex) // 2 if norm_mem_hex else 0))
     mem = bytearray(mem_size)
-    if memory_hex:
-        raw = bytes.fromhex(memory_hex)
+    if norm_mem_hex:
+        raw = bytes.fromhex(norm_mem_hex)
         mem[: len(raw)] = raw
 
     fn = ir_module.get("func") or {}
-    locals_vec = [_i32(a) for a in args] + [0] * len(fn.get("locals") or [])
+    locals_vec = [_i32(a) for a in norm_args] + [0] * len(fn.get("locals") or [])
     stack: list[int] = []
     fuel_state = [0, max(1, int(fuel))]
     loop_iter_counter = [0]
     trapped = False
     trap_kind = "none"
     final_val: int | None = None
+    trace_status = "ok"
+    unavailable_reason = ""
 
     try:
         _eval_ir_body(
@@ -602,6 +954,11 @@ def trace_program_ir_execution(
             local_names=local_names,
             fuel_state=fuel_state,
             loop_iter_counter=loop_iter_counter,
+            site_prefix="body",
+            loop_coords=(),
+            invocation_counter=[0],
+            invocation_id=0,
+            include_site_coords=include_site_coords,
         )
     except _SignalReturn:
         pass
@@ -613,7 +970,17 @@ def trace_program_ir_execution(
             logical_index=loop_iter_counter[0],
             event="trap",
             observations={"trap_kind": trap_kind},
+            site_path=exc.site_path if include_site_coords else "",
         )
+        if trap_kind == "unsupported_op":
+            trace_status = "unavailable"
+            unavailable_reason = "unsupported_op"
+        elif trap_kind == "trap_fuel":
+            trace_status = "unavailable"
+            unavailable_reason = "interpreter_limit"
+        elif trap_kind == "invalid_module":
+            trace_status = "unavailable"
+            unavailable_reason = "invalid_module"
 
     if not trapped:
         final_val = _i32(stack[-1]) if stack else 0
@@ -622,25 +989,65 @@ def trace_program_ir_execution(
             logical_index=loop_iter_counter[0],
             event="root_exit",
             observations={"final_value": final_val, **_snapshot_locals(locals_vec, local_names)},
+            site_path="body" if include_site_coords else "",
         )
 
-    # Mandatory fidelity check against uninstrumented live Wasmtime.
+    # Mandatory strict fidelity check against uninstrumented live Wasmtime.
     wasm_trapped = False
+    wasm_trap_category = "none"
     wasm_val: int | None = None
+    wasm_error_reason = ""
     try:
         w_res = mc.run(
-            args=[int(a) for a in args],
+            args=[int(a) for a in norm_args],
             ir=ir_module,
-            memory_hex=memory_hex,
+            memory_hex=norm_mem_hex,
             fuel=fuel,
         )
-        wasm_trapped = bool(w_res.get("trapped")) or not bool(w_res.get("ok"))
-        if not wasm_trapped:
-            wasm_val = _i32(int(w_res.get("result_i32", 0)))
-    except ManifoldError:
-        wasm_trapped = True
+        if bool(w_res.get("trapped")):
+            wasm_trapped = True
+            wasm_trap_category = classify_trap_category(
+                str(w_res.get("trap_reason") or w_res.get("error") or ""), is_error=False
+            )
+        elif not bool(w_res.get("ok")):
+            wasm_trapped = True
+            wasm_trap_category = classify_trap_category(
+                str(w_res.get("error") or w_res.get("trap_reason") or ""), is_error=True
+            )
+            wasm_error_reason = wasm_trap_category
+        elif w_res.get("result_i32") is None:
+            wasm_error_reason = "missing_result"
+            wasm_trap_category = "missing_result"
+        else:
+            wasm_val = _i32(int(w_res["result_i32"]))
+    except ManifoldError as exc:
+        wasm_error_reason = classify_trap_category(str(exc), is_error=True)
+        wasm_trap_category = wasm_error_reason
 
-    matches_wasmtime = (trapped == wasm_trapped) and (trapped or final_val == wasm_val)
+    if trace_status != "ok":
+        matches_wasmtime = False
+    elif wasm_error_reason:
+        trace_status = "unavailable"
+        unavailable_reason = wasm_error_reason
+        matches_wasmtime = False
+    elif not trapped and not wasm_trapped:
+        matches_wasmtime = final_val == wasm_val
+        if not matches_wasmtime:
+            trace_status = "fidelity_mismatch"
+            unavailable_reason = "value_mismatch"
+    elif trapped and wasm_trapped:
+        # Only comparable deterministic traps can prove matching trap fidelity.
+        # Python step limit and Wasmtime fuel measure different work and never match.
+        matches_wasmtime = trap_kind in _COMPARABLE_DET_TRAPS and wasm_trap_category == trap_kind
+        if not matches_wasmtime:
+            trace_status = "fidelity_mismatch"
+            unavailable_reason = f"trap_mismatch:{trap_kind}!={wasm_trap_category}"
+    else:
+        matches_wasmtime = False
+        trace_status = "fidelity_mismatch"
+        unavailable_reason = "trap_status_mismatch"
+
+    evicted_prefix_unknown = bool(buf.truncated and buf.events_dropped > 0)
     return ExecutionTrace(
         schema_version=TRACE_SCHEMA_VERSION,
         program_digest=prog_digest,
@@ -656,6 +1063,10 @@ def trace_program_ir_execution(
         final_value=final_val,
         trace_matches_wasmtime=matches_wasmtime,
         events=buf.freeze(),
+        trace_status=trace_status,
+        unavailable_reason=unavailable_reason,
+        wasm_trap_category=wasm_trap_category,
+        evicted_prefix_unknown=evicted_prefix_unknown,
     )
 
 
@@ -1688,23 +2099,365 @@ def _trap_priority_order(trap_kind: str) -> tuple[EditKind, ...]:
     return ("comparator", "operand_binding", "accumulator_update", "loop_bound", "return_value")
 
 
+@dataclass(frozen=True, slots=True)
+class DivergenceRecord:
+    """Explicit structured divergence passed from trace localization into candidate ranking."""
+
+    aligned: bool
+    alignment_status: str
+    evidence_source: EvidenceSource
+    affected_value: str
+    site_path: str
+    suspect_site_paths: tuple[str, ...]
+    dependency_slice: tuple[str, ...]
+    discrepancy_kind: str
+    suggested_edit_kinds: tuple[EditKind, ...]
+    uncertainty: str
+    preconditions: tuple[str, ...]
+    detail: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "aligned": self.aligned,
+            "alignment_status": self.alignment_status,
+            "evidence_source": self.evidence_source,
+            "affected_value": self.affected_value,
+            "site_path": self.site_path,
+            "suspect_site_paths": list(self.suspect_site_paths),
+            "dependency_slice": list(self.dependency_slice),
+            "discrepancy_kind": self.discrepancy_kind,
+            "suggested_edit_kinds": list(self.suggested_edit_kinds),
+            "uncertainty": self.uncertainty,
+            "preconditions": list(self.preconditions),
+            "detail": self.detail,
+        }
+
+
+def _find_structural_sites(
+    ir_module: dict[str, Any],
+) -> dict[str, list[str]]:
+    """Locate structural sites (if_else w/ trailing inc, div_s denominator, call_local)."""
+    sites: dict[str, list[str]] = {
+        "trailing_inc_if": [],
+        "div_denom": [],
+        "call_local": [],
+        "loop_exit": [],
+    }
+
+    def _walk(body: list[dict[str, Any]], path: str, in_loop: bool) -> None:
+        for i, node in enumerate(body):
+            if not isinstance(node, dict):
+                continue
+            op = str(node.get("op") or "")
+            p = f"{path}[{i}]"
+            if (
+                in_loop
+                and op == "if_else"
+                and i + 4 < len(body)
+                and body[i + 1].get("op") == "local_get"
+                and body[i + 2].get("op") == "i32_const"
+                and body[i + 3].get("op") == "i32_add"
+                and body[i + 4].get("op") == "local_set"
+                and body[i + 1].get("index") == body[i + 4].get("index")
+            ):
+                sites["trailing_inc_if"].append(p)
+            if op in ("i32_div_s", "i32_div_u") and i >= 1 and body[i - 1].get("op") == "local_get":
+                sites["div_denom"].append(f"{path}[{i - 1}]")
+            if op == "call_local":
+                sites["call_local"].append(p)
+            if in_loop and op == "br_if" and i >= 1:
+                sites["loop_exit"].append(f"{path}[{i - 1}]")
+            if op in ("block", "loop"):
+                _walk(list(node.get("body") or []), f"{p}.body", in_loop or op == "loop")
+            elif op == "if_else":
+                _walk(list(node.get("then_body") or []), f"{p}.then_body", in_loop)
+                _walk(list(node.get("else_body") or []), f"{p}.else_body", in_loop)
+
+    _walk(list((ir_module.get("func") or {}).get("body") or []), "body", False)
+    return sites
+
+
+def _has_unknown_effects_py(body: Sequence[dict[str, Any]]) -> bool:
+    for node in body:
+        if not isinstance(node, dict):
+            continue
+        op = str(node.get("op") or "")
+        if op in (
+            "i32_store",
+            "i32_store8",
+            "i64_store",
+            "f32_store",
+            "call_local",
+            "call_import",
+            "br",
+            "br_if",
+            "return",
+        ):
+            return True
+        if op in ("block", "loop") and _has_unknown_effects_py(node.get("body") or []):
+            return True
+        if op == "if_else" and (
+            _has_unknown_effects_py(node.get("then_body") or [])
+            or _has_unknown_effects_py(node.get("else_body") or [])
+        ):
+            return True
+    return False
+
+
+def _loop_induction_locals_py(loop_body: Sequence[dict[str, Any]]) -> set[int]:
+    ind: set[int] = set()
+    for i, node in enumerate(loop_body):
+        if isinstance(node, dict) and node.get("op") == "br_if":
+            for j in range(max(0, i - 3), i):
+                prev = loop_body[j]
+                if isinstance(prev, dict) and prev.get("op") == "local_get":
+                    ind.add(int(prev["index"]))
+    return ind
+
+
+def localize_general_divergence(
+    trace: ExecutionTrace,
+    ir_module: dict[str, Any],
+    *,
+    expected_value: int | None,
+    input_values: Sequence[int] | None = None,
+    local_names: Sequence[str] | None = None,
+    task_kind: str = "generic",
+    evidence_source: EvidenceSource = "deployable_public",
+) -> DivergenceRecord:
+    """Locate earliest observed divergence with explicit suspect sites and dependency slice."""
+    if not trace.trace_matches_wasmtime or trace.trace_status != "ok":
+        return DivergenceRecord(
+            aligned=False,
+            alignment_status=f"abstained_{trace.unavailable_reason or trace.trace_status}",
+            evidence_source=evidence_source,
+            affected_value="unknown",
+            site_path="",
+            suspect_site_paths=(),
+            dependency_slice=(),
+            discrepancy_kind="trace_unavailable",
+            suggested_edit_kinds=(),
+            uncertainty="high",
+            preconditions=("trace_matches_wasmtime",),
+            detail=f"Trace unusable ({trace.trace_status}: {trace.unavailable_reason}); abstaining.",
+        )
+
+    if trace.evicted_prefix_unknown:
+        return DivergenceRecord(
+            aligned=False,
+            alignment_status="abstained_truncated_prefix",
+            evidence_source=evidence_source,
+            affected_value="unknown",
+            site_path="",
+            suspect_site_paths=(),
+            dependency_slice=(),
+            discrepancy_kind="evicted_prefix",
+            suggested_edit_kinds=(),
+            uncertainty="high",
+            preconditions=("complete_trace_prefix",),
+            detail="Trace was truncated and dropped events; prefix cannot be reliably aligned.",
+        )
+
+    if trace.trapped:
+        trap_ev = next((e for e in reversed(trace.events) if e.event == "trap"), None)
+        site = trap_ev.site_path if trap_ev else ""
+        kinds: tuple[EditKind, ...] = (
+            ("operand_binding", "loop_bound", "return_value")
+            if trace.trap_kind in ("div_by_zero", "oob_memory")
+            else ("loop_bound", "comparator", "return_value")
+        )
+        return DivergenceRecord(
+            aligned=True,
+            alignment_status="aligned_trap",
+            evidence_source=evidence_source,
+            affected_value=trace.trap_kind,
+            site_path=site,
+            suspect_site_paths=(site,) if site else (),
+            dependency_slice=(site,) if site else (),
+            discrepancy_kind=trace.trap_kind,
+            suggested_edit_kinds=kinds,
+            uncertainty="low" if site else "medium",
+            preconditions=("comparable_deterministic_trap",),
+            detail=f"Execution trapped with {trace.trap_kind} at {site or 'unknown'}.",
+        )
+
+    if expected_value is not None and trace.final_value == expected_value:
+        return DivergenceRecord(
+            aligned=False,
+            alignment_status="no_divergence",
+            evidence_source=evidence_source,
+            affected_value="final_value",
+            site_path="",
+            suspect_site_paths=(),
+            dependency_slice=(),
+            discrepancy_kind="none",
+            suggested_edit_kinds=(),
+            uncertainty="low",
+            preconditions=(),
+            detail="Observed output matches public expectation.",
+        )
+
+    struct_sites = _find_structural_sites(ir_module)
+    # 1. Named or unnamed positive_mean loop/branch vs division-denominator localization.
+    if task_kind == "positive_mean" and input_values is not None:
+        base_div = localize_earliest_divergence(
+            trace,
+            expected_value=expected_value,
+            input_values=input_values,
+            task_kind=task_kind,
+            evidence_source=evidence_source,
+        )
+        if base_div.discrepancy_kind == "count_advanced_on_nonpositive":
+            suspects = tuple(struct_sites["trailing_inc_if"])
+            return DivergenceRecord(
+                aligned=True,
+                alignment_status=base_div.alignment_status,
+                evidence_source=evidence_source,
+                affected_value="count",
+                site_path=suspects[0] if suspects else "",
+                suspect_site_paths=suspects,
+                dependency_slice=suspects,
+                discrepancy_kind=base_div.discrepancy_kind,
+                suggested_edit_kinds=("accumulator_update", "comparator"),
+                uncertainty="low" if suspects else "medium",
+                preconditions=("no_unknown_effects", "non_induction_local"),
+                detail=base_div.detail,
+            )
+        if base_div.discrepancy_kind == "wrong_division_operand":
+            suspects = tuple(struct_sites["div_denom"])
+            return DivergenceRecord(
+                aligned=True,
+                alignment_status=base_div.alignment_status,
+                evidence_source=evidence_source,
+                affected_value="divisor",
+                site_path=suspects[0] if suspects else "",
+                suspect_site_paths=suspects,
+                dependency_slice=suspects,
+                discrepancy_kind=base_div.discrepancy_kind,
+                suggested_edit_kinds=("operand_binding", "return_value"),
+                uncertainty="low" if suspects else "medium",
+                preconditions=("checked_count_divisor_guard",),
+                detail=base_div.detail,
+            )
+        if base_div.discrepancy_kind == "loop_bound_exceeded_length":
+            suspects = tuple(struct_sites["loop_exit"])
+            return DivergenceRecord(
+                aligned=True,
+                alignment_status=base_div.alignment_status,
+                evidence_source=evidence_source,
+                affected_value="loop_index",
+                site_path=suspects[0] if suspects else "",
+                suspect_site_paths=suspects,
+                dependency_slice=suspects,
+                discrepancy_kind=base_div.discrepancy_kind,
+                suggested_edit_kinds=("loop_bound",),
+                uncertainty="low" if suspects else "medium",
+                preconditions=("loop_progress_preserved",),
+                detail=base_div.detail,
+            )
+        if base_div.discrepancy_kind == "empty_qualifying_return":
+            return DivergenceRecord(
+                aligned=True,
+                alignment_status=base_div.alignment_status,
+                evidence_source=evidence_source,
+                affected_value="return_value",
+                site_path="",
+                suspect_site_paths=(),
+                dependency_slice=(),
+                discrepancy_kind=base_div.discrepancy_kind,
+                suggested_edit_kinds=("return_value", "comparator"),
+                uncertainty="medium",
+                preconditions=(),
+                detail=base_div.detail,
+            )
+
+    # 2. Helper boundary check (cheapest comparable boundary).
+    helper_calls = [e for e in trace.events if e.event in ("helper_entry", "helper_return")]
+    if helper_calls and struct_sites["call_local"]:
+        h_sites = tuple(struct_sites["call_local"])
+        return DivergenceRecord(
+            aligned=True,
+            alignment_status="aligned_helper_boundary",
+            evidence_source=evidence_source,
+            affected_value="helper_call",
+            site_path=h_sites[0],
+            suspect_site_paths=h_sites,
+            dependency_slice=tuple(e.site_path for e in helper_calls if e.site_path),
+            discrepancy_kind="helper_boundary_mismatch",
+            suggested_edit_kinds=("operand_binding", "comparator", "return_value"),
+            uncertainty="medium",
+            preconditions=("same_type_params_for_swap",),
+            detail=(
+                f"Observed {len(helper_calls)} helper boundary events before final mismatch "
+                f"({trace.final_value} != {expected_value})."
+            ),
+        )
+
+    # 3. Memory write boundary check.
+    mem_writes = [e for e in trace.events if e.event == "memory_write"]
+    if mem_writes:
+        mw_sites = tuple(dict.fromkeys(e.site_path for e in mem_writes if e.site_path))
+        return DivergenceRecord(
+            aligned=True,
+            alignment_status="aligned_memory_boundary",
+            evidence_source=evidence_source,
+            affected_value="memory_write",
+            site_path=mw_sites[0] if mw_sites else "",
+            suspect_site_paths=mw_sites,
+            dependency_slice=mw_sites,
+            discrepancy_kind="memory_write_mismatch",
+            suggested_edit_kinds=("operand_binding", "accumulator_update", "loop_bound"),
+            uncertainty="medium",
+            preconditions=(),
+            detail=f"Observed {len(mem_writes)} memory writes before final mismatch.",
+        )
+
+    # 4. Unnamed fallback: if structural trace cannot narrow to a site, mark abstained/ambiguous.
+    return DivergenceRecord(
+        aligned=False,
+        alignment_status="abstained_unaligned_output",
+        evidence_source=evidence_source,
+        affected_value="final_value",
+        site_path="",
+        suspect_site_paths=(),
+        dependency_slice=(),
+        discrepancy_kind="output_mismatch",
+        suggested_edit_kinds=("comparator", "operand_binding", "accumulator_update", "loop_bound"),
+        uncertainty="high",
+        preconditions=(),
+        detail=(
+            f"Final value {trace.final_value} != {expected_value}, but no intermediate invariant "
+            "localized a specific site."
+        ),
+    )
+
+
 def generate_general_local_edits(
     ir_module: dict[str, Any],
     *,
     trap_kind: str = "none",
     max_edits: int = 16,
+    divergence: DivergenceRecord | None = None,
+    gold_site_paths: Sequence[str] | None = None,
+    allow_structural_edits: bool = False,
 ) -> list[LocalEditCandidate]:
-    """Generate deduplicated single-site local IR edits across general Program IR v2 functions.
+    """Generate deduplicated single-site (and optional bounded structural) IR edits.
 
-    When `trap_kind != "blind"`, candidates are deterministically prioritized by failure class
-    (`trap_fuel` -> loop bounds/induction steps first; `oob_memory` -> bounds/loads first;
-    `wrong_output` -> comparators/operands/constants first).
+    Priority order:
+      - `gold_site_paths` (diagnostic only) -> matching sites first
+      - aligned `divergence` -> `divergence.suspect_site_paths` first, then suggested kinds
+      - `trap_kind != "blind"` -> historical failure-class priority ordering
     """
     if not isinstance(ir_module, dict) or not isinstance(ir_module.get("func"), dict):
         return []
 
     seen: set[str] = {compute_ir_sha256(ir_module)}
     raw_edits: list[LocalEditCandidate] = []
+    fn_sig = (ir_module.get("func") or {}).get("sig") or {}
+    all_locals = list(fn_sig.get("params") or []) + list(
+        (ir_module.get("func") or {}).get("locals") or []
+    )
+    helpers = list(ir_module.get("helpers") or [])
 
     def _add(kind: EditKind, desc: str, path: str, cand: dict[str, Any]) -> None:
         dig = compute_ir_sha256(cand)
@@ -1722,13 +2475,117 @@ def generate_general_local_edits(
         )
 
     def _visit(
-        body: list[dict[str, Any]], path: str, *, in_loop: bool, in_block_loop: bool
+        body: list[dict[str, Any]],
+        path: str,
+        *,
+        in_loop: bool,
+        in_block_loop: bool,
+        induction_locals: set[int],
+        guard_checked_local: int | None,
     ) -> None:
         for i, node in enumerate(body):
             if not isinstance(node, dict):
                 continue
             op = str(node.get("op") or "")
             p = f"{path}[{i}]"
+
+            # Optional P1.2 bounded structural region edits (guarded for safety).
+            if allow_structural_edits:
+                # 1. Move trailing accumulator update inside predicate then_body.
+                if (
+                    in_loop
+                    and op == "if_else"
+                    and node.get("result") is None
+                    and i + 4 < len(body)
+                    and isinstance(body[i + 1], dict)
+                    and isinstance(body[i + 2], dict)
+                    and isinstance(body[i + 3], dict)
+                    and isinstance(body[i + 4], dict)
+                    and body[i + 1].get("op") == "local_get"
+                    and body[i + 2].get("op") == "i32_const"
+                    and body[i + 3].get("op") == "i32_add"
+                    and body[i + 4].get("op") == "local_set"
+                    and body[i + 1].get("index") == body[i + 4].get("index")
+                ):
+                    c_idx = int(body[i + 4]["index"])
+                    if (
+                        c_idx < len(all_locals)
+                        and all_locals[c_idx] == "i32"
+                        and c_idx not in induction_locals
+                        and not _has_unknown_effects_py(node.get("then_body") or [])
+                        and not _has_unknown_effects_py(node.get("else_body") or [])
+                    ):
+                        c = copy.deepcopy(ir_module)
+                        target_if = _get_at_path(c, p)
+                        parent_list = _get_list_at_path(c, path)
+                        inc_nodes = parent_list[i + 1 : i + 5]
+                        del parent_list[i + 1 : i + 5]
+                        target_if["then_body"] = list(target_if.get("then_body") or []) + inc_nodes
+                        _add(
+                            "accumulator_update",
+                            f"structural: move local[{c_idx}] update inside if_else.then_body",
+                            p,
+                            c,
+                        )
+
+                # 2. Replace division denominator with checked guard count local.
+                if (
+                    op in ("i32_div_s", "i32_div_u")
+                    and guard_checked_local is not None
+                    and i >= 1
+                    and isinstance(body[i - 1], dict)
+                    and body[i - 1].get("op") == "local_get"
+                ):
+                    den_idx = int(body[i - 1]["index"])
+                    if (
+                        den_idx != guard_checked_local
+                        and den_idx < len(all_locals)
+                        and guard_checked_local < len(all_locals)
+                        and all_locals[den_idx] == "i32"
+                        and all_locals[guard_checked_local] == "i32"
+                    ):
+                        c = copy.deepcopy(ir_module)
+                        _set_at_path(
+                            c, f"{path}[{i - 1}]", {"op": "local_get", "index": guard_checked_local}
+                        )
+                        _add(
+                            "operand_binding",
+                            f"structural: replace divisor local[{den_idx}] with checked local[{guard_checked_local}]",
+                            f"{path}[{i - 1}]",
+                            c,
+                        )
+
+                # 3. Swap same-type adjacent helper call arguments.
+                if (
+                    op == "call_local"
+                    and i >= 2
+                    and isinstance(body[i - 2], dict)
+                    and isinstance(body[i - 1], dict)
+                    and body[i - 2].get("op") == "local_get"
+                    and body[i - 1].get("op") == "local_get"
+                ):
+                    a_idx = int(body[i - 2]["index"])
+                    b_idx = int(body[i - 1]["index"])
+                    h_idx = int(node.get("index", -1))
+                    if a_idx != b_idx and 0 <= h_idx < len(helpers):
+                        h_params = list((helpers[h_idx].get("sig") or {}).get("params") or [])
+                        if (
+                            len(h_params) >= 2
+                            and h_params[-2] == h_params[-1]
+                            and a_idx < len(all_locals)
+                            and b_idx < len(all_locals)
+                            and all_locals[a_idx] == h_params[-1]
+                            and all_locals[b_idx] == h_params[-1]
+                        ):
+                            c = copy.deepcopy(ir_module)
+                            _set_at_path(c, f"{path}[{i - 2}]", {"op": "local_get", "index": b_idx})
+                            _set_at_path(c, f"{path}[{i - 1}]", {"op": "local_get", "index": a_idx})
+                            _add(
+                                "operand_binding",
+                                f"structural: swap same-type helper[{h_idx}] args local[{a_idx}] <-> local[{b_idx}]",
+                                p,
+                                c,
+                            )
 
             # Loop exit br_if comparator flips (`trap_fuel` / `trap_oob` priority).
             if (
@@ -1826,26 +2683,53 @@ def generate_general_local_edits(
             if op == "block":
                 sub = list(node.get("body") or [])
                 has_loop_child = any(isinstance(s, dict) and s.get("op") == "loop" for s in sub)
-                _visit(sub, f"{p}.body", in_loop=in_loop, in_block_loop=has_loop_child)
-            elif op == "loop":
                 _visit(
-                    list(node.get("body") or []),
+                    sub,
+                    f"{p}.body",
+                    in_loop=in_loop,
+                    in_block_loop=has_loop_child,
+                    induction_locals=induction_locals,
+                    guard_checked_local=guard_checked_local,
+                )
+            elif op == "loop":
+                lsub = list(node.get("body") or [])
+                _visit(
+                    lsub,
                     f"{p}.body",
                     in_loop=True,
                     in_block_loop=in_block_loop,
+                    induction_locals=induction_locals | _loop_induction_locals_py(lsub),
+                    guard_checked_local=guard_checked_local,
                 )
             elif op == "if_else":
+                # Detect guard pattern: local_get(k), i32_const(0), i32_gt_s|i32_ne -> if_else
+                then_guard = guard_checked_local
+                if (
+                    i >= 3
+                    and isinstance(body[i - 3], dict)
+                    and isinstance(body[i - 2], dict)
+                    and isinstance(body[i - 1], dict)
+                    and body[i - 3].get("op") == "local_get"
+                    and body[i - 2].get("op") == "i32_const"
+                    and int(body[i - 2].get("value", -1)) == 0
+                    and body[i - 1].get("op") in ("i32_gt_s", "i32_ne", "i32_gt_u")
+                ):
+                    then_guard = int(body[i - 3]["index"])
                 _visit(
                     list(node.get("then_body") or []),
                     f"{p}.then_body",
                     in_loop=in_loop,
                     in_block_loop=in_block_loop,
+                    induction_locals=induction_locals,
+                    guard_checked_local=then_guard,
                 )
                 _visit(
                     list(node.get("else_body") or []),
                     f"{p}.else_body",
                     in_loop=in_loop,
                     in_block_loop=in_block_loop,
+                    induction_locals=induction_locals,
+                    guard_checked_local=guard_checked_local,
                 )
 
     _visit(
@@ -1853,26 +2737,69 @@ def generate_general_local_edits(
         "body",
         in_loop=False,
         in_block_loop=False,
+        induction_locals=set(),
+        guard_checked_local=None,
     )
 
-    if trap_kind != "blind":
+    def _site_matches(site: str, targets: Sequence[str]) -> bool:
+        return any(
+            site == t or site.startswith(t + ".") or t.startswith(site + ".") for t in targets
+        )
+
+    if gold_site_paths:
+        raw_edits.sort(
+            key=lambda e: (
+                0 if _site_matches(e.site_path, gold_site_paths) else 1,
+                0 if e.description.startswith("structural:") else 1,
+                e.site_path,
+                e.edit_kind,
+            )
+        )
+    elif divergence is not None and divergence.aligned:
+        order = divergence.suggested_edit_kinds or _trap_priority_order(trap_kind)
+        prio_rank = {k: idx for idx, k in enumerate(order)}
+        suspects = divergence.suspect_site_paths
+        raw_edits.sort(
+            key=lambda e: (
+                0 if (suspects and _site_matches(e.site_path, suspects)) else 1,
+                0 if e.description.startswith("structural:") else 1,
+                prio_rank.get(e.edit_kind, len(prio_rank)),
+                e.site_path,
+                e.edit_kind,
+            )
+        )
+    elif trap_kind != "blind":
         order = _trap_priority_order(trap_kind)
         prio_rank = {k: idx for idx, k in enumerate(order)}
         raw_edits.sort(
-            key=lambda e: (prio_rank.get(e.edit_kind, len(prio_rank)), e.site_path, e.edit_kind)
+            key=lambda e: (
+                prio_rank.get(e.edit_kind, len(prio_rank)),
+                e.site_path,
+                e.edit_kind,
+            )
         )
     return raw_edits[: max(0, int(max_edits))]
 
 
 def _classify_general_trap_kind(ev: dict[str, Any]) -> str:
+    w = ev.get("witness")
+    if isinstance(w, dict):
+        if not bool(w.get("trapped", False)):
+            return "wrong_output"
+        cat = str(w.get("trap_category") or "")
+        if cat and cat != "none":
+            return cat
     if not bool(ev.get("trapped", False)):
         return "wrong_output"
-    reason = str(ev.get("trap_reason") or "").lower()
-    if "fuel" in reason or "exhaust" in reason:
-        return "trap_fuel"
-    if "out of bounds" in reason or "oob" in reason or "memory" in reason:
-        return "oob_memory"
-    return "trap_other"
+    return classify_trap_category(str(ev.get("trap_reason") or ""))
+
+
+def _assert_no_hidden_in_cases(cases: Sequence[dict[str, Any]]) -> None:
+    for c in cases:
+        if isinstance(c, dict):
+            for k in c:
+                if "hidden" in str(k).lower():
+                    raise ValueError(f"Isolation violation: forbidden key {k!r} in repair cases")
 
 
 def run_general_trace_repair(
@@ -1880,16 +2807,44 @@ def run_general_trace_repair(
     ir_module: dict[str, Any] | None,
     pub_cases: Sequence[dict[str, Any]],
     *,
-    strategy: Literal["blind", "trace_directed"] = "trace_directed",
+    strategy: Literal[
+        "blind", "failure_class_only", "trace_directed", "gold_site"
+    ] = "trace_directed",
     max_edits: int = 4,
     mc: ManifoldClient | None = None,
     fuel: int = 50_000,
+    enable_trace: bool = True,
+    local_names: Sequence[str] | None = None,
+    task_kind: str = "generic",
+    gold_site_paths: Sequence[str] | None = None,
+    allow_structural_edits: bool = False,
 ) -> dict[str, Any]:
-    """Run witness-first local repair on an arbitrary frozen-model Program IR v2 module.
+    """Run witness-first repair on an arbitrary Program IR v2 module (public cases ONLY).
 
-    Strictly operates on `pub_cases` only. `eval_fn(mod, cases)` must return a dict with
-    `all_passed`, `passed`, `trapped`, `trap_reason`, and optionally `first_fail_idx`.
+    Explicitly separates:
+      - `blind`: unprioritized edits
+      - `failure_class_only`: historical P1a control (no intermediate tracing)
+      - `trace_directed`: real intermediate tracing on checked i32 cases for BOTH wrong_output & traps
+      - `gold_site`: diagnostic-only upper bound with caller-supplied fault sites
     """
+    _assert_no_hidden_in_cases(pub_cases)
+
+    def _base_funnel(skip_reason: str = "") -> dict[str, Any]:
+        return {
+            "eligible": False,
+            "attempted": False,
+            "captured": False,
+            "fidelity_passed": False,
+            "aligned": False,
+            "ranking_changed": False,
+            "edit_attempted": False,
+            "public_pass": False,
+            "skip_reason": skip_reason,
+            "trace_calls": 0,
+            "verifier_calls": 0,
+            "peak_trace_bytes": 0,
+        }
+
     if not isinstance(ir_module, dict) or not pub_cases:
         return {
             "initial_public_passed": False,
@@ -1898,11 +2853,21 @@ def run_general_trace_repair(
             "edits_tried": 0,
             "trap_kind": "invalid_ir",
             "trace_used": False,
+            "trace_usable": False,
+            "trace_status": "unavailable",
+            "unavailable_reason": "invalid_ir",
+            "witness": None,
+            "divergence": None,
+            "funnel": _base_funnel("invalid_ir"),
             "applied_edit": None,
         }
 
     init_ev = eval_fn(ir_module, pub_cases)
+    verifier_calls = len(pub_cases)
     if bool(init_ev.get("all_passed", False)):
+        f_ok = _base_funnel("already_passed")
+        f_ok["public_pass"] = True
+        f_ok["verifier_calls"] = verifier_calls
         return {
             "initial_public_passed": True,
             "repaired_public_passed": True,
@@ -1910,51 +2875,120 @@ def run_general_trace_repair(
             "edits_tried": 0,
             "trap_kind": "none",
             "trace_used": False,
+            "trace_usable": False,
+            "trace_status": "skipped",
+            "unavailable_reason": "",
+            "witness": None,
+            "divergence": None,
+            "funnel": f_ok,
             "applied_edit": None,
         }
 
     trap_kind = "blind" if strategy == "blind" else _classify_general_trap_kind(init_ev)
-    fail_idx_raw = init_ev.get("first_fail_idx")
-    fail_idx = int(fail_idx_raw) if isinstance(fail_idx_raw, int) else 0
+    witness_rec = init_ev.get("witness")
+    if isinstance(witness_rec, dict) and isinstance(witness_rec.get("case_index"), int):
+        fail_idx = int(witness_rec["case_index"])
+    else:
+        fail_idx_raw = init_ev.get("first_fail_idx")
+        fail_idx = int(fail_idx_raw) if isinstance(fail_idx_raw, int) else 0
     fail_idx = max(0, min(len(pub_cases) - 1, fail_idx))
-    witness = pub_cases[fail_idx]
+    witness_case = pub_cases[fail_idx]
+
+    funnel = _base_funnel("")
+    funnel["verifier_calls"] = verifier_calls
     trace_used = False
+    trace_usable = False
+    trace_status = "skipped"
+    unavailable_reason = ""
+    divergence: DivergenceRecord | None = None
 
-    if (
-        strategy == "trace_directed"
-        and mc is not None
-        and trap_kind == "trap_other"
-        and isinstance(witness.get("args"), list)
-        and (not witness["args"] or isinstance(witness["args"][0], int))
-    ):
-        tr = trace_program_ir_execution(
-            mc,
-            ir_module,
-            args=[int(a) for a in witness["args"]],
-            memory_hex=witness.get("memory_hex"),
-            max_events=32,
-            max_bytes=8_192,
-            fuel=fuel,
-        )
-        trace_used = True
-        if tr.trace_matches_wasmtime and tr.trapped:
-            trap_kind = tr.trap_kind
+    if strategy == "trace_directed":
+        if not enable_trace:
+            funnel["skip_reason"] = "trace_disabled"
+            trace_status = "disabled"
+        elif mc is None:
+            funnel["skip_reason"] = "missing_client"
+            trace_status = "unavailable"
+            unavailable_reason = "missing_client"
+        else:
+            norm_args, norm_exp, norm_mem, norm_status = normalize_i32_public_case(
+                ir_module, witness_case
+            )
+            if norm_status != "ok" or norm_args is None:
+                funnel["skip_reason"] = norm_status
+                trace_status = "unavailable"
+                unavailable_reason = norm_status
+            else:
+                funnel["eligible"] = True
+                funnel["attempted"] = True
+                funnel["trace_calls"] = 1
+                tr = trace_program_ir_execution(
+                    mc,
+                    ir_module,
+                    args=norm_args,
+                    memory_hex=norm_mem,
+                    local_names=local_names,
+                    case_handle=f"pub_{fail_idx}",
+                    max_events=64,
+                    max_bytes=16_384,
+                    fuel=fuel,
+                    include_site_coords=True,
+                )
+                trace_used = True
+                funnel["captured"] = True
+                funnel["peak_trace_bytes"] = tr.peak_bytes
+                trace_status = tr.trace_status
+                unavailable_reason = tr.unavailable_reason
+                if tr.trace_matches_wasmtime and tr.trace_status == "ok":
+                    funnel["fidelity_passed"] = True
+                    trace_usable = True
+                    if tr.trapped:
+                        trap_kind = tr.trap_kind
+                    divergence = localize_general_divergence(
+                        tr,
+                        ir_module,
+                        expected_value=norm_exp,
+                        input_values=witness_case.get("raw_elements"),
+                        local_names=local_names,
+                        task_kind=task_kind,
+                        evidence_source="deployable_public",
+                    )
+                    funnel["aligned"] = bool(divergence.aligned)
+                    if not divergence.aligned:
+                        funnel["skip_reason"] = divergence.alignment_status
+                else:
+                    funnel["skip_reason"] = unavailable_reason or trace_status
 
+    baseline_fc_cands = generate_general_local_edits(
+        ir_module,
+        trap_kind="blind" if strategy == "blind" else _classify_general_trap_kind(init_ev),
+        max_edits=max(1, int(max_edits)),
+        allow_structural_edits=allow_structural_edits,
+    )
     cands = generate_general_local_edits(
         ir_module,
         trap_kind=trap_kind,
         max_edits=max(1, int(max_edits)),
+        divergence=divergence if strategy == "trace_directed" else None,
+        gold_site_paths=gold_site_paths if strategy == "gold_site" else None,
+        allow_structural_edits=allow_structural_edits,
     )
+    funnel["ranking_changed"] = [c.ir_digest for c in cands] != [
+        c.ir_digest for c in baseline_fc_cands
+    ]
+
     tried = 0
     for cand in cands:
         tried += 1
-        # Witness-first uninstrumented check.
-        w_ev = eval_fn(cand.ir_module, [witness])
+        funnel["edit_attempted"] = True
+        w_ev = eval_fn(cand.ir_module, [witness_case])
+        funnel["verifier_calls"] += 1
         if not bool(w_ev.get("all_passed", False)):
             continue
-        # Full public revalidation uninstrumented.
         f_ev = eval_fn(cand.ir_module, pub_cases)
+        funnel["verifier_calls"] += len(pub_cases)
         if bool(f_ev.get("all_passed", False)):
+            funnel["public_pass"] = True
             return {
                 "initial_public_passed": False,
                 "repaired_public_passed": True,
@@ -1962,6 +2996,12 @@ def run_general_trace_repair(
                 "edits_tried": tried,
                 "trap_kind": trap_kind,
                 "trace_used": trace_used,
+                "trace_usable": trace_usable,
+                "trace_status": trace_status,
+                "unavailable_reason": unavailable_reason,
+                "witness": witness_rec,
+                "divergence": divergence.to_dict() if divergence is not None else None,
+                "funnel": funnel,
                 "applied_edit": {
                     "edit_kind": cand.edit_kind,
                     "description": cand.description,
@@ -1977,5 +3017,136 @@ def run_general_trace_repair(
         "edits_tried": tried,
         "trap_kind": trap_kind,
         "trace_used": trace_used,
+        "trace_usable": trace_usable,
+        "trace_status": trace_status,
+        "unavailable_reason": unavailable_reason,
+        "witness": witness_rec,
+        "divergence": divergence.to_dict() if divergence is not None else None,
+        "funnel": funnel,
         "applied_edit": None,
     }
+
+
+def compare_structural_vs_local_vs_resampling(
+    mc: ManifoldClient,
+    fixtures: Sequence[dict[str, Any]],
+    *,
+    budget: int = 6,
+) -> dict[str, Any]:
+    """Compare single typed structural edit, 1-instruction edit, and resampling at equal cost."""
+    arms = ("structural_region_edit", "local_instruction_edit", "resampling_control")
+    summary: dict[str, dict[str, Any]] = {}
+    for arm in arms:
+        hid_solved = 0
+        pub_solved = 0
+        false_edits = 0
+        avoided_synth = 0
+        regressions = 0
+        wrong_accepts = 0
+        single_bug_total = 0
+        clean_total = 0
+
+        def _eval_pub(mod: dict[str, Any], cases: Sequence[dict[str, Any]]) -> dict[str, Any]:
+            rows: list[dict[str, Any]] = []
+            for idx, c in enumerate(cases):
+                try:
+                    res = mc.run(
+                        args=[int(a) for a in c["args"]],
+                        ir=mod,
+                        memory_hex=c.get("memory_hex"),
+                        fuel=50_000,
+                    )
+                except ManifoldError as exc:
+                    rows.append(
+                        {
+                            "case_index": idx,
+                            "passed": False,
+                            "trapped": False,
+                            "error": str(exc),
+                            "expected": c["expect"],
+                            "observed": None,
+                        }
+                    )
+                    continue
+                ok = (
+                    bool(res.get("ok"))
+                    and not bool(res.get("trapped"))
+                    and res.get("result_i32") == c["expect"]
+                )
+                rows.append(
+                    {
+                        "case_index": idx,
+                        "passed": ok,
+                        "trapped": bool(res.get("trapped")),
+                        "trap_reason": str(res.get("trap_reason") or ""),
+                        "expected": c["expect"],
+                        "observed": None if res.get("trapped") else res.get("result_i32"),
+                    }
+                )
+            return aggregate_case_outcomes(rows)
+
+        for fx in fixtures:
+            pub_cases = list(fx["public_cases"])
+            hid_cases = list(fx["hidden_cases"])
+            kind = str(fx.get("kind", "single_bug"))
+            if kind == "single_bug":
+                single_bug_total += 1
+            elif kind in ("clean_control", "equivalent_control"):
+                clean_total += 1
+
+            init_ok = bool(_eval_pub(fx["ir_module"], pub_cases)["all_passed"])
+            if arm == "resampling_control":
+                # Simulated equal-budget independent resampling: uses provided alternate IRs if any.
+                alts = list(fx.get("resample_candidates") or [])[:budget]
+                selected = fx["ir_module"]
+                p_ok = init_ok
+                if not p_ok:
+                    for alt in alts:
+                        if bool(_eval_pub(alt, pub_cases)["all_passed"]):
+                            selected = alt
+                            p_ok = True
+                            break
+                rep_applied = selected is not fx["ir_module"]
+            else:
+                rep = run_general_trace_repair(
+                    _eval_pub,
+                    fx["ir_module"],
+                    pub_cases,
+                    strategy="trace_directed",
+                    max_edits=budget,
+                    mc=mc,
+                    local_names=fx.get("local_names"),
+                    task_kind=str(fx.get("task_kind", "generic")),
+                    allow_structural_edits=(arm == "structural_region_edit"),
+                )
+                selected = rep["selected_ir"]
+                p_ok = bool(rep["repaired_public_passed"])
+                rep_applied = rep["applied_edit"] is not None
+
+            h_ok = bool(_eval_pub(selected, hid_cases)["all_passed"])
+            if kind in ("clean_control", "equivalent_control") and rep_applied:
+                false_edits += 1
+            if kind == "single_bug" and p_ok and h_ok:
+                avoided_synth += 1
+            if init_ok and not h_ok:
+                regressions += 1
+            if p_ok and not h_ok:
+                wrong_accepts += 1
+            if p_ok:
+                pub_solved += 1
+            if h_ok:
+                hid_solved += 1
+
+        summary[arm] = {
+            "total_fixtures": len(fixtures),
+            "single_bug_total": single_bug_total,
+            "clean_control_total": clean_total,
+            "public_solved": pub_solved,
+            "hidden_solved": hid_solved,
+            "avoided_synthesis": avoided_synth,
+            "false_edits": false_edits,
+            "regressions": regressions,
+            "wrong_accepts": wrong_accepts,
+            "budget": budget,
+        }
+    return {"schema_version": 1, "budget": budget, "arms": summary}

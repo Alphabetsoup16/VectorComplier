@@ -1,0 +1,67 @@
+{
+  "groups": [
+    {
+      "algorithm_family": "two_pass_slice_statistics",
+      "group_id": "conf2_slice_two_pass_stat",
+      "helper_combination": "reduce_moment -> threshold_scan",
+      "prompt_lineage": "fresh_authoring_v2_stats",
+      "reserved_task_ids": [
+        "conf2_above_median_approx_i32",
+        "conf2_count_within_mad_i32",
+        "conf2_variance_scaled_sum_i32"
+      ],
+      "workflow": "first_request_single_shot"
+    },
+    {
+      "algorithm_family": "filtered_capped_aggregation",
+      "group_id": "conf2_slice_filter_cap_workflow",
+      "helper_combination": "row_eligibility -> clamp_cap -> fold",
+      "prompt_lineage": "fresh_authoring_v2_etl",
+      "reserved_task_ids": [
+        "conf2_eligible_capped_sum_i32",
+        "conf2_tiered_rebate_cap_i32",
+        "conf2_windowed_spike_count_i32"
+      ],
+      "workflow": "first_request_plus_edit_sequence"
+    },
+    {
+      "algorithm_family": "multi_rule_guard_decision",
+      "group_id": "conf2_branch_guard_policy",
+      "helper_combination": "flag_decode -> risk_tier -> limit_select",
+      "prompt_lineage": "fresh_authoring_v2_policy",
+      "reserved_task_ids": [
+        "conf2_quota_burst_gate_i32",
+        "conf2_escalation_tier_score_i32",
+        "conf2_retry_jitter_window_i32"
+      ],
+      "workflow": "first_request_single_shot"
+    },
+    {
+      "algorithm_family": "adjacent_and_pair_reduction",
+      "group_id": "conf2_nested_pair_scan",
+      "helper_combination": "pair_delta -> sign_filter -> max_run",
+      "prompt_lineage": "fresh_authoring_v2_seq",
+      "reserved_task_ids": [
+        "conf2_monotonic_segment_count_i32",
+        "conf2_pair_inversion_count_i32",
+        "conf2_longest_positive_run_i32"
+      ],
+      "workflow": "first_request_single_shot"
+    }
+  ],
+  "manifest_sha256": "ac4c42f0fa87aeb6711d524875ea06e8e7c1be417a94acd86d700755902e5c7e",
+  "manifest_version": 1,
+  "policy_frozen": true,
+  "split_name": "confirmation_v2",
+  "thresholds": {
+    "max_wrong_accept_increase": 0.0,
+    "max_wrong_reuse_count": 0,
+    "min_gain_pct_points": 3.0,
+    "min_net_paired_solves": 2
+  },
+  "total_reserved_tasks": 12,
+  "usage_rules": [
+    "Never use confirmation_v2 failures as repair hints, persistent witnesses, or curriculum data.",
+    "Score confirmation_v2 only once per frozen policy candidate."
+  ]
+}

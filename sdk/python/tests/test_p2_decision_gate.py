@@ -49,6 +49,126 @@ def test_p2_decision_gate_cli_determinism_and_verdicts() -> None:
     assert phases["P0b_search_order_and_loop_diag"]["status"] == "stopped"
     assert phases["P0c_direct_routing_and_literal_audit"]["status"] == "stopped"
     assert phases["P1a_intermediate_trace_and_local_repair"]["status"] == "demonstrated"
+    assert phases["P1a_frozen_4b_v92_algobench160"]["status"] == "stopped"
+    assert phases["P1a_frozen_4b_v92_intermediate_trace_repair"]["status"] == "inconclusive"
     assert phases["P1b_reuse_over_time"]["status"] == "demonstrated"
     assert phases["P1b_static_dflash_motifs"]["status"] == "stopped"
     assert parsed["training_justified_now"] is False
+
+
+def test_p2_decision_gate_independent_criterion_flips() -> None:
+    from vectorcompiler.p2_decision_gate import (
+        build_reserved_confirmation_manifest,
+        compute_training_gate,
+        evaluate_p2_decision_gate,
+        evaluate_paired_arm_gate,
+    )
+
+    # 1. Missing input -> inconclusive.
+    g_miss = evaluate_paired_arm_gate(
+        arm_solved=10,
+        control_solved=5,
+        total=10,
+        only_arm=5,
+        only_control=0,
+        arm_wrong_accepts=0,
+        control_wrong_accepts=0,
+        missing_inputs=("p1a_4b_v92_algobench160_repair_results.json",),
+    )
+    assert g_miss["verdict"] == "inconclusive"
+
+    # 2. Zero usable traces -> inconclusive (even with positive score!).
+    g_tr0 = evaluate_paired_arm_gate(
+        arm_solved=10,
+        control_solved=7,
+        total=10,
+        only_arm=3,
+        only_control=0,
+        arm_wrong_accepts=0,
+        control_wrong_accepts=0,
+        usable_traces=0,
+        require_usable_traces=True,
+    )
+    assert g_tr0["verdict"] == "inconclusive"
+
+    # 3. Net paired gain +1 vs +2 flips verdict independently!
+    g_1 = evaluate_paired_arm_gate(
+        arm_solved=108,
+        control_solved=107,
+        total=160,
+        only_arm=1,
+        only_control=0,
+        arm_wrong_accepts=3,
+        control_wrong_accepts=3,
+    )
+    g_2 = evaluate_paired_arm_gate(
+        arm_solved=109,
+        control_solved=107,
+        total=160,
+        only_arm=2,
+        only_control=0,
+        arm_wrong_accepts=3,
+        control_wrong_accepts=3,
+    )
+    assert g_1["verdict"] == "stopped" and g_2["verdict"] == "demonstrated"
+
+    # 4. Wrong-accept increase flips verdict to stopped.
+    g_wa = evaluate_paired_arm_gate(
+        arm_solved=110,
+        control_solved=107,
+        total=160,
+        only_arm=3,
+        only_control=0,
+        arm_wrong_accepts=4,
+        control_wrong_accepts=3,
+    )
+    assert g_wa["verdict"] == "stopped"
+
+    # 5. Wrong reuse > 0 flips verdict to stopped.
+    g_wr = evaluate_paired_arm_gate(
+        arm_solved=110,
+        control_solved=107,
+        total=160,
+        only_arm=3,
+        only_control=0,
+        arm_wrong_accepts=3,
+        control_wrong_accepts=3,
+        wrong_reuse_count=1,
+    )
+    assert g_wr["verdict"] == "stopped"
+
+    # 6. Empty results dir produces inconclusive statuses instead of crashing or hard-coding.
+    with tempfile.TemporaryDirectory() as tmpd:
+        rep_empty = evaluate_p2_decision_gate(
+            results_dir=Path(tmpd),
+            algo_suite_path=ALGO_SUITE,
+        )
+        assert (
+            rep_empty["phase_statuses"]["P1a_frozen_4b_v92_algobench160"]["status"]
+            == "inconclusive"
+        )
+        assert rep_empty["phase_statuses"]["P1b_reuse_over_time"]["status"] == "inconclusive"
+
+    # 7. Training gate flips to True ONLY when ALL 5 pre-scaling criteria hold.
+    all_ok = {
+        "residual_gap_verified": True,
+        "aggregate_leakage_audit_passed": True,
+        "matched_4b_controls_passed": True,
+        "independent_seeds_count": 2,
+        "untouched_confirmation_reserved": True,
+    }
+    assert compute_training_gate(**all_ok)[0] is True
+    for key in list(all_ok):
+        flipped = dict(all_ok)
+        flipped[key] = 1 if key == "independent_seeds_count" else False
+        assert compute_training_gate(**flipped)[0] is False, f"{key} failed to gate training!"
+
+    # 8. Reserved confirmation_v2 manifest exists and matches generator deterministically.
+    conf_path = REPO_ROOT / "benchmarks" / "research_v1" / "confirmation_v2_manifest.json"
+    assert conf_path.exists()
+    on_disk = json.loads(conf_path.read_text(encoding="utf-8"))
+    gen = build_reserved_confirmation_manifest()
+    assert on_disk == gen
+    algo_ids = {str(t["id"]) for t in json.loads(ALGO_SUITE.read_text(encoding="utf-8"))["tasks"]}
+    conf_ids = {tid for g in gen["groups"] for tid in g["reserved_task_ids"]}
+    assert not (conf_ids & algo_ids)

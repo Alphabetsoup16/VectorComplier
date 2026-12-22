@@ -82,39 +82,106 @@
   "gate": "issue23_p2_decision_gate",
   "phase_statuses": {
     "P0a_evidence_integrity": {
-      "reason": "Split evidence fields, live-Wasmtime helper execution inspection (6+2 fixtures), mixed-failure aggregation, and sanitized candidate capture merged in PR #31.",
+      "reason": "Split evidence fields, live-Wasmtime helper execution inspection, coherent mixed-case witness aggregation, and strict trace fidelity guards verified.",
       "status": "demonstrated"
     },
     "P0b_search_order_and_loop_diag": {
-      "reason": "Full enumeration (477/477 pairs) yielded 0/17 verified decompositions (attempt failures: {'e2e_mismatch': 323, 'root_missing_call_local': 3, 'trap_fuel': 154}; distinct tasks: {'e2e_mismatch': 12, 'root_missing_call_local': 3, 'trap_fuel': 10}). Phase 2D v2 confirmed 0/8 mask rejections during forced decode.",
+      "historical_note": "Stop tuning combination order on those same retained beams.",
+      "reason": "Full enumeration (477/477 pairs) yielded 0/17 verified decompositions.",
       "status": "stopped"
     },
     "P0c_direct_routing_and_literal_audit": {
-      "reason": "Direct selection saved 108 calls (40.3%) task-for-task, but semantic literal audit routed 0/160 vs legacy regex 108/160. Keep fixed 4B default.",
+      "historical_note": "Keep fixed 4B default and direct routing control.",
+      "reason": "Direct selection saved 108 calls (40.3%) task-for-task, while semantic literal audit routed 0/160 vs legacy regex 108/160.",
       "status": "stopped"
     },
     "P1a_frozen_4b_v92_algobench160": {
-      "reason": "On frozen 4B v9.2 AlgoBench_v1 (160 tasks): flat_greedy=94/160, flat_bo8=107/160 (p=0.000244), equal_budget_bo8_plus_4_trace=107/160 (177 edits, 0 public repairs), bo12_plus_6_trace=107/160 (256 edits). Residual failures are predominantly multi-instruction structural gaps (41/49 wrong_output, 8/49 trap_other, 0 trap_fuel) rather than 1-edit bugs.",
+      "calculated_gate": {
+        "criteria_checks": {
+          "evidence_complete": true,
+          "meets_min_gain": false,
+          "no_wrong_accept_increase": true,
+          "split_disjoint": true,
+          "usable_trace_coverage": true,
+          "zero_wrong_reuse": true
+        },
+        "gain_pct_points": 0.0,
+        "raw_pairs": {
+          "net": 0,
+          "only_arm": 0,
+          "only_control": 0
+        },
+        "reason": "arm=107/160 vs control=107/160 (pairs +0/-0, net=+0 / +0.00 pp, wrong_accepts=3 vs 3, wrong_reuse=0).",
+        "usable_traces": null,
+        "verdict": "stopped",
+        "wrong_accept_risk": {
+          "arm_wrong_accepts": 3,
+          "control_wrong_accepts": 3
+        },
+        "wrong_reuse_count": 0
+      },
+      "historical_note": "Historical run omitted mc; records 49 attempted rows out of 50 public misses. Reclassify this arm as failure-class-prioritized local editing.",
+      "reason": "Historical failure-class-prioritized local edits vs equal-cost flat_bo12: arm=107/160 vs control=107/160 (pairs +0/-0, net=+0 / +0.00 pp, wrong_accepts=3 vs 3, wrong_reuse=0). Risk: flat_bo8 had 3 wrong accepts vs flat_greedy 0.",
       "status": "stopped"
     },
+    "P1a_frozen_4b_v92_intermediate_trace_repair": {
+      "calculated_gate": {
+        "criteria_checks": {
+          "evidence_complete": true,
+          "split_disjoint": true,
+          "usable_trace_coverage": false
+        },
+        "reason": "Usable intermediate traces=0; cannot conclude on intermediate-state-guided repair without usable traces.",
+        "verdict": "inconclusive"
+      },
+      "reason": "Usable intermediate traces=0; cannot conclude on intermediate-state-guided repair without usable traces.",
+      "status": "inconclusive"
+    },
     "P1a_intermediate_trace_and_local_repair": {
-      "reason": "trace_directed_repair solved 8/8 single-bug fixtures on hidden cases (vs current_repair 8, random 8), false_edits=0, wrong_accepts=0.",
+      "calculated_gate": {
+        "criteria_checks": {
+          "evidence_complete": true,
+          "meets_min_gain": false,
+          "no_wrong_accept_increase": true,
+          "split_disjoint": true,
+          "usable_trace_coverage": true,
+          "zero_wrong_reuse": true
+        },
+        "gain_pct_points": 0.0,
+        "raw_pairs": {
+          "net": 0,
+          "only_arm": 0,
+          "only_control": 0
+        },
+        "reason": "arm=8/8 vs control=8/8 (pairs +0/-0, net=+0 / +0.00 pp, wrong_accepts=0 vs 0, wrong_reuse=0).",
+        "usable_traces": 8,
+        "verdict": "stopped",
+        "wrong_accept_risk": {
+          "arm_wrong_accepts": 0,
+          "control_wrong_accepts": 0
+        },
+        "wrong_reuse_count": 0
+      },
+      "reason": "CPU fixtures: trace_directed_repair solved 8/8 (vs current_repair 8), false_edits=0, wrong_accepts=0, localization_hits=8/8.",
       "status": "demonstrated"
     },
     "P1b_reuse_over_time": {
-      "reason": "20 projects x 12 requests (240 live Wasmtime calls): incremental_edits avoided 460 (54.76%) node syntheses vs reusable_plans 420 (50.0%), break_even_request=1, wrong_reuse=0.",
+      "historical_note": "Node-count/proxy-cost savings are separate from wall latency (~503ms clean vs ~539ms incremental) and separate from first-request solve rate.",
+      "reason": "240-request workload: incremental_edits avoided 460 (54.76%) node syntheses vs reusable_plans 420 (50.0%), wrong_reuse=0.",
       "status": "demonstrated"
     },
     "P1b_static_dflash_motifs": {
-      "reason": "Paired PLB_40 replay confirmed motifs=OFF beat motifs=ON on verifier rounds and total wall time (40/40 parity). Compression (17.87%) remains a separate result.",
+      "historical_note": "17.87% lossless compression tracked separately.",
+      "reason": "Paired PLB_40 replay confirmed motifs=OFF beat motifs=ON on verifier rounds and total wall time (40/40 parity).",
       "status": "stopped"
     },
     "P2_decision_gate": {
-      "reason": "Evidence-backed rule applied: search-order tuning, regex routing, 1-edit repair on multi-instruction frozen failures, and conservative v9.3 RLOO (best_step=0) are stopped; synthetic single-bug trace-directed repair (P1a) and incremental reuse (P1b) are demonstrated on CPU with zero wrong accepts/reuses. (Phase 2D v2 reference-prefix arm: 0/8)",
+      "reason": "Calculated phase verdicts evaluated against equal-cost controls, usable trace coverage, wrong-accept risk, wrong-reuse safety, and split integrity. (Phase 2D v2 reference-prefix arm: 0/8)",
       "status": "demonstrated"
     },
     "P2_v93_4b_v5_rloo_gate": {
-      "reason": "Conservative 60-step leak-free RLOO from 4B v9.2 finished at best_step=0 (rl_val 245->245/260; 0/0/0 val/family/SFT overlap). Retained 4B v9.2 as promoted Macro-IR v5 checkpoint.",
+      "historical_note": "No reason to repeat that unchanged RLOO configuration.",
+      "reason": "Leak-free RLOO from 4B v9.2 peaked at best_step=0 (rl_val 245->245/260; 0/0/0 val/family/SFT overlap).",
       "status": "stopped"
     }
   },
@@ -129,8 +196,11 @@
     ],
     "max_wrong_accept_increase": 0.0,
     "max_wrong_reuse_count": 0,
+    "min_gain_pct_points": 3.0,
+    "min_net_paired_solves": 2,
     "minimum_useful_gain": "+3.0 percentage points OR >= 2 net paired hidden solves at equal total cost",
     "pre_scaling_training_gates": [
+      "residual_gap_verified_by_substitution_and_trace_experiments",
       "aggregate_leakage_audit_of_private_curriculum",
       "matched_4b_controls_on_identical_splits",
       "independent_random_seeds",
@@ -138,8 +208,8 @@
     ],
     "primary_metric": "paired_hidden_solve_rate_on_unseen_long_groups"
   },
-  "schema_version": 1,
-  "smallest_next_intervention": "Target multi-instruction structural generation on multi_loop_long, compositional_dag, and slice_* families (41/49 of remaining AlgoBench_v1 failures), plus multi-step or stage-conditioned synthesis rather than 1-edit AST patches or more RLOO on saturated v9.2.",
-  "training_gate_reason": "No incremental RLOO on v9.2: v9.3 hit best_step=0 (rl_val 245->245/260), and frozen 1-edit repair gave +0 over bo8 (107/160). Next training must address multi-instruction structural generalization under frozen P2 splits and leakage audits.",
+  "schema_version": 2,
+  "smallest_next_intervention": "Run capped frozen 4B intermediate-trace repair & P1.1 stage-conditioned pilot (<= 12 dev tasks, <= 12 stage candidates/task/arm, 1 bounded recovery inside allowance) before proposing any new training.",
+  "training_gate_reason": "Training gated pending: residual_gap_verified=False, aggregate_leakage_audit_passed=False, matched_4b_controls_passed=False, independent_seeds_count=0<2.",
   "training_justified_now": false
 }

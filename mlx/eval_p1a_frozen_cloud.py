@@ -44,14 +44,19 @@ for _p in (SDK_ROOT, MLX_ROOT):
     if _p.is_dir() and str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
+from vectorcompiler.client import ManifoldClient  # noqa: E402
 from vectorcompiler.p2_decision_gate import build_frozen_group_splits  # noqa: E402
-from vectorcompiler.trace_repair import run_general_trace_repair  # noqa: E402
+from vectorcompiler.trace_repair import (  # noqa: E402
+    aggregate_case_outcomes,
+    run_general_trace_repair,
+)
 
 ARM_NAMES: tuple[str, ...] = (
     "flat_greedy",
     "flat_bo8",
     "flat_bo12",
     "equal_budget_bo8_plus_4_blind",
+    "equal_budget_bo8_plus_4_failure_class",
     "equal_budget_bo8_plus_4_trace",
     "bo12_plus_6_trace",
 )
@@ -99,7 +104,8 @@ def _select_best_public(
 
 
 def _run_self_test() -> None:
-    # Pure-CPU verification of 6-arm accounting, equal-budget math, and zero hidden-case access.
+    # Pure-CPU verification of typed AlgoBench cases, coherent mixed-case aggregation,
+    # explicit no-client skip, and zero hidden-case access.
     bug_mod = {
         "program_ir_version": 2,
         "export_name": "run",
@@ -115,51 +121,94 @@ def _run_self_test() -> None:
         },
     }
     pub_cases = [
-        {"args": [2, 2], "expect": 0},
-        {"args": [3, 2], "expect": 1},
+        {
+            "args": [{"type": "i32", "value": 2}, {"type": "i32", "value": 2}],
+            "expect": {"type": "i32", "value": 0},
+        },
+        {
+            "args": [{"type": "i32", "value": 3}, {"type": "i32", "value": 2}],
+            "expect": {"type": "i32", "value": 1},
+        },
     ]
-    hid_cases = [{"args": [5, 5], "expect": 0}]
-    seen_case_lists: list[Any] = []
+    hid_cases = [
+        {
+            "args": [{"type": "i32", "value": 5}, {"type": "i32", "value": 5}],
+            "expect": {"type": "i32", "value": 0},
+        }
+    ]
+    seen_pub_case_lists: list[Any] = []
+    seen_hid_case_lists: list[Any] = []
 
     def _mock_eval(mod: dict[str, Any] | None, cases: Any) -> dict[str, Any]:
-        seen_case_lists.append(cases)
         if not isinstance(mod, dict):
-            return {
-                "all_passed": False,
-                "passed": 0,
-                "trapped": False,
-                "trap_reason": "",
-                "first_fail_idx": 0,
-            }
+            return aggregate_case_outcomes(
+                [{"case_index": 0, "passed": False, "error": "invalid module"}]
+            )
         op = mod["func"]["body"][2]["op"]
-        passed = 0
-        first_fail: int | None = None
+        outcomes: list[dict[str, Any]] = []
         for idx, c in enumerate(cases):
-            a, b = c["args"]
+            a, b = int(c["args"][0]["value"]), int(c["args"][1]["value"])
+            exp = int(c["expect"]["value"])
             got = int(a > b) if op == "i32_gt_s" else int(a >= b)
-            if got == c["expect"]:
-                passed += 1
-            elif first_fail is None:
-                first_fail = idx
-        return {
-            "all_passed": passed == len(cases),
-            "passed": passed,
-            "trapped": False,
-            "trap_reason": "",
-            "first_fail_idx": first_fail,
-        }
+            outcomes.append(
+                {
+                    "case_index": idx,
+                    "passed": got == exp,
+                    "trapped": False,
+                    "trap_reason": "",
+                    "expected": exp,
+                    "observed": got,
+                }
+            )
+        return aggregate_case_outcomes(outcomes)
 
-    rep = run_general_trace_repair(
-        _mock_eval, bug_mod, pub_cases, strategy="trace_directed", max_edits=4
+    def _mock_pub(mod: dict[str, Any] | None, cases: Any) -> dict[str, Any]:
+        seen_pub_case_lists.append(cases)
+        return _mock_eval(mod, cases)
+
+    def _mock_hid(mod: dict[str, Any] | None, cases: Any) -> bool:
+        assert seen_pub_case_lists, "hidden eval called before public eval!"
+        seen_hid_case_lists.append(cases)
+        return bool(_mock_eval(mod, cases)["all_passed"])
+
+    # Verify mixed-case aggregation keeps witness 0 coherent (never steals case 1 trap).
+    mixed = aggregate_case_outcomes(
+        [
+            {"case_index": 0, "passed": False, "trapped": False, "expected": 4, "observed": 2},
+            {"case_index": 1, "passed": False, "trapped": True, "trap_reason": "out of fuel"},
+        ]
     )
-    assert rep["repaired_public_passed"] is True
-    assert rep["edits_tried"] <= 4
-    # Confirm hidden_cases were NEVER passed to eval_fn during repair!
-    assert all(c is not hid_cases and hid_cases[0] not in c for c in seen_case_lists)
+    assert (
+        mixed["first_fail_idx"] == 0
+        and mixed["trapped"] is False
+        and mixed["any_case_trapped"] is True
+    )
+
+    rep = evaluate_p1a_task_arms(
+        {
+            "id": "self_test_task",
+            "family": "self_test",
+            "public_cases": pub_cases,
+            "hidden_cases": hid_cases,
+        },
+        [(bug_mod, _mock_eval(bug_mod, pub_cases))],
+        _mock_pub,
+        _mock_hid,
+        fam_to_split={"self_test": "development"},
+        mc=None,
+    )
+    assert (
+        rep["arm_results"]["equal_budget_bo8_plus_4_trace"]["funnel"]["skip_reason"]
+        == "missing_client"
+    )
+    assert (
+        rep["arm_results"]["equal_budget_bo8_plus_4_failure_class"]["repaired_public_passed"]
+        is True
+    )
+    assert all(c is not hid_cases and hid_cases[0] not in c for c in seen_pub_case_lists)
+    assert len(seen_hid_case_lists) == len(ARM_NAMES)
     assert _mcnemar_exact_two_sided(0, 0) == 1.0
-    print(
-        f"eval_p1a_frozen_cloud self-test PASSED (edits={rep['edits_tried']}, arms={len(ARM_NAMES)})."
-    )
+    print(f"eval_p1a_frozen_cloud self-test PASSED (arms={len(ARM_NAMES)}).")
 
 
 def _sample_k_candidates_gpu(
@@ -305,34 +354,166 @@ def _eval_cases_pool(
     pool: Any, mod: dict[str, Any] | None, cases: list[dict[str, Any]]
 ) -> dict[str, Any]:
     if not isinstance(mod, dict) or not cases:
-        return {
-            "all_passed": False,
-            "passed": 0,
-            "trapped": False,
-            "trap_reason": "",
-            "first_fail_idx": 0,
-        }
-    passed = 0
-    trapped = False
-    trap_reason = ""
-    first_fail: int | None = None
+        return aggregate_case_outcomes(
+            [{"case_index": 0, "passed": False, "error": "invalid module"}]
+        )
+    per_case: list[dict[str, Any]] = []
     for idx, c in enumerate(cases):
         det = pool.eval_cases_detailed(mod, [c])
-        if bool(det.get("all_passed", False)):
-            passed += 1
-        else:
-            if first_fail is None:
-                first_fail = idx
-            if bool(det.get("trapped", False)):
-                trapped = True
-                if not trap_reason:
-                    trap_reason = str(det.get("trap_reason") or det.get("error") or "")
+        ok = bool(det.get("all_passed", False))
+        is_trap = bool(det.get("trapped", False))
+        err = str(det.get("error") or "")
+        reason = str(det.get("trap_reason") or err or "")
+        per_case.append(
+            {
+                "case_index": idx,
+                "case_handle": f"case_{idx}",
+                "passed": ok,
+                "trapped": is_trap,
+                "trap_reason": reason,
+                "error": "" if is_trap else err,
+                "expected": c.get("expect"),
+                "observed": det.get("result_scalar", det.get("result_i32")),
+            }
+        )
+    return aggregate_case_outcomes(per_case)
+
+
+def evaluate_p1a_task_arms(
+    task: dict[str, Any],
+    scored_12: list[tuple[dict[str, Any] | None, dict[str, Any]]],
+    eval_pub_fn: Callable[[dict[str, Any] | None, Any], dict[str, Any]],
+    eval_hid_fn: Callable[[dict[str, Any] | None, Any], bool],
+    *,
+    fam_to_split: dict[str, str],
+    mc: ManifoldClient | None = None,
+    fuel: int = 50_000,
+    allow_structural_edits: bool = False,
+) -> dict[str, Any]:
+    """Evaluate all 7 P1a arms for one task with strict public/hidden isolation & full reconciliation."""
+    tid = str(task["id"])
+    fam = str(task.get("family", ""))
+    is_long = bool(task.get("long_gt_48") or len(task.get("ref_tokens") or []) > 48)
+    pub_cases = list(task.get("public_cases") or [])
+    hid_cases = list(task.get("hidden_cases") or [])
+    assert pub_cases and hid_cases, f"Task {tid} missing disjoint public/hidden cases"
+
+    # Public-only selection (hidden_cases strictly NOT touched yet!).
+    m_g, ev_g = scored_12[0]
+    m_8, ev_8 = _select_best_public(scored_12[:8])
+    m_12, ev_12 = _select_best_public(scored_12)
+
+    r_blind = run_general_trace_repair(
+        eval_pub_fn,
+        m_8,
+        pub_cases,
+        strategy="blind",
+        max_edits=4,
+        mc=None,
+        fuel=fuel,
+        allow_structural_edits=allow_structural_edits,
+    )
+    r_fc4 = run_general_trace_repair(
+        eval_pub_fn,
+        m_8,
+        pub_cases,
+        strategy="failure_class_only",
+        max_edits=4,
+        mc=None,
+        fuel=fuel,
+        allow_structural_edits=allow_structural_edits,
+    )
+    r_trace4 = run_general_trace_repair(
+        eval_pub_fn,
+        m_8,
+        pub_cases,
+        strategy="trace_directed",
+        max_edits=4,
+        mc=mc,
+        fuel=fuel,
+        task_kind=str(task.get("task_kind", "generic")),
+        local_names=task.get("local_names"),
+        allow_structural_edits=allow_structural_edits,
+    )
+    r_trace6 = run_general_trace_repair(
+        eval_pub_fn,
+        m_12,
+        pub_cases,
+        strategy="trace_directed",
+        max_edits=6,
+        mc=mc,
+        fuel=fuel,
+        task_kind=str(task.get("task_kind", "generic")),
+        local_names=task.get("local_names"),
+        allow_structural_edits=allow_structural_edits,
+    )
+
+    repair_map = {
+        "equal_budget_bo8_plus_4_blind": r_blind,
+        "equal_budget_bo8_plus_4_failure_class": r_fc4,
+        "equal_budget_bo8_plus_4_trace": r_trace4,
+        "bo12_plus_6_trace": r_trace6,
+    }
+    chosen: dict[str, tuple[dict[str, Any] | None, bool, int]] = {
+        "flat_greedy": (m_g, bool(ev_g["all_passed"]), 0),
+        "flat_bo8": (m_8, bool(ev_8["all_passed"]), 0),
+        "flat_bo12": (m_12, bool(ev_12["all_passed"]), 0),
+        "equal_budget_bo8_plus_4_blind": (
+            r_blind["selected_ir"],
+            bool(r_blind["repaired_public_passed"]),
+            int(r_blind["edits_tried"]),
+        ),
+        "equal_budget_bo8_plus_4_failure_class": (
+            r_fc4["selected_ir"],
+            bool(r_fc4["repaired_public_passed"]),
+            int(r_fc4["edits_tried"]),
+        ),
+        "equal_budget_bo8_plus_4_trace": (
+            r_trace4["selected_ir"],
+            bool(r_trace4["repaired_public_passed"]),
+            int(r_trace4["edits_tried"]),
+        ),
+        "bo12_plus_6_trace": (
+            r_trace6["selected_ir"],
+            bool(r_trace6["repaired_public_passed"]),
+            int(r_trace6["edits_tried"]),
+        ),
+    }
+
+    # Isolated final hidden-case scoring AFTER all selections/repairs freeze.
+    per_arm_pub: dict[str, bool] = {}
+    per_arm_hid: dict[str, bool] = {}
+    per_arm_rep: dict[str, dict[str, Any]] = {}
+    for a_name, (mod_a, pub_ok, n_ed) in chosen.items():
+        hid_ok = bool(eval_hid_fn(mod_a, hid_cases)) if isinstance(mod_a, dict) else False
+        per_arm_pub[a_name] = pub_ok
+        per_arm_hid[a_name] = hid_ok
+        if a_name in repair_map:
+            rr = repair_map[a_name]
+            per_arm_rep[a_name] = {
+                "edits_tried": n_ed,
+                "repaired_public_passed": pub_ok,
+                "hidden_passed": hid_ok,
+                "trap_kind": rr["trap_kind"],
+                "trace_used": rr["trace_used"],
+                "trace_usable": rr["trace_usable"],
+                "trace_status": rr["trace_status"],
+                "unavailable_reason": rr["unavailable_reason"],
+                "applied_edit": rr["applied_edit"],
+                "funnel": rr["funnel"],
+            }
+
     return {
-        "all_passed": passed == len(cases),
-        "passed": passed,
-        "trapped": trapped,
-        "trap_reason": trap_reason,
-        "first_fail_idx": first_fail,
+        "task_id": tid,
+        "family": fam,
+        "p2_split": fam_to_split.get(fam, "unknown"),
+        "long_gt_48": is_long,
+        "public_status": per_arm_pub,
+        "hidden_status": per_arm_hid,
+        "bo8_witness": ev_8.get("witness"),
+        "bo12_witness": ev_12.get("witness"),
+        "arm_results": per_arm_rep,
+        "attempted_any_edit": any(int(repair_map[a]["edits_tried"]) > 0 for a in repair_map),
     }
 
 
@@ -355,6 +536,7 @@ def _run_gpu_eval(args: argparse.Namespace) -> dict[str, Any]:
     pool = sft_mod._ManifoldPool(
         manifold_bin, n_mask=2, n_exec=4, prefer_native=not args.disable_native_accel
     )
+    tracer_mc = ManifoldClient(binary=manifold_bin) if not args.disable_trace else None
 
     try:
         tokenizer = AutoTokenizer.from_pretrained(args.backbone)
@@ -402,13 +584,35 @@ def _run_gpu_eval(args: argparse.Namespace) -> dict[str, Any]:
         def _eval_pub(mod: dict[str, Any] | None, cases: Any) -> dict[str, Any]:
             return _eval_cases_pool(pool, mod, list(cases))
 
+        def _eval_hid(mod: dict[str, Any] | None, cases: Any) -> bool:
+            return bool(pool.eval_cases_detailed(mod, list(cases)).get("all_passed", False))
+
         arm_pub: dict[str, dict[str, bool]] = {a: {} for a in ARM_NAMES}
         arm_hid: dict[str, dict[str, bool]] = {a: {} for a in ARM_NAMES}
         arm_edits_total: dict[str, int] = defaultdict(int)
         arm_repairs_pub: dict[str, int] = defaultdict(int)
         arm_wrong_accepts: dict[str, int] = defaultdict(int)
+        arm_funnel: dict[str, dict[str, Any]] = {
+            a: {
+                "eligible": 0,
+                "attempted": 0,
+                "captured": 0,
+                "fidelity_passed": 0,
+                "aligned": 0,
+                "ranking_changed": 0,
+                "edit_attempted": 0,
+                "public_pass": 0,
+                "hidden_score": 0,
+                "trace_calls": 0,
+                "verifier_calls": 0,
+                "peak_trace_bytes": 0,
+                "skip_reasons": defaultdict(int),
+            }
+            for a in ARM_NAMES
+        }
         long_ids: set[str] = set()
         task_records: list[dict[str, Any]] = []
+        all_task_records: list[dict[str, Any]] = []
 
         for idx, task in enumerate(tasks):
             tid = str(task["id"])
@@ -416,8 +620,6 @@ def _run_gpu_eval(args: argparse.Namespace) -> dict[str, Any]:
             if is_long:
                 long_ids.add(tid)
             pub_cases = list(task.get("public_cases") or [])
-            hid_cases = list(task.get("hidden_cases") or [])
-            assert pub_cases and hid_cases, f"Task {tid} missing disjoint public/hidden cases"
 
             scored_12: list[tuple[dict[str, Any] | None, dict[str, Any]]] = []
 
@@ -443,87 +645,78 @@ def _run_gpu_eval(args: argparse.Namespace) -> dict[str, Any]:
                 stop_fn=_record_and_check,
             )
 
-            # Public-only selection for all 6 arms (hidden_cases strictly NOT touched yet!).
-            m_g, ev_g = scored_12[0]
-            m_8, ev_8 = _select_best_public(scored_12[:8])
-            m_12, ev_12 = _select_best_public(scored_12)
-
-            r_blind = run_general_trace_repair(
-                _eval_pub, m_8, pub_cases, strategy="blind", max_edits=4
+            t_rec = evaluate_p1a_task_arms(
+                task,
+                scored_12,
+                _eval_pub,
+                _eval_hid,
+                fam_to_split=fam_to_split,
+                mc=tracer_mc,
+                allow_structural_edits=bool(args.allow_structural_edits),
             )
-            r_trace4 = run_general_trace_repair(
-                _eval_pub, m_8, pub_cases, strategy="trace_directed", max_edits=4
-            )
-            r_trace6 = run_general_trace_repair(
-                _eval_pub, m_12, pub_cases, strategy="trace_directed", max_edits=6
-            )
+            all_task_records.append(t_rec)
 
-            chosen: dict[str, tuple[dict[str, Any] | None, bool, int]] = {
-                "flat_greedy": (m_g, bool(ev_g["all_passed"]), 0),
-                "flat_bo8": (m_8, bool(ev_8["all_passed"]), 0),
-                "flat_bo12": (m_12, bool(ev_12["all_passed"]), 0),
-                "equal_budget_bo8_plus_4_blind": (
-                    r_blind["selected_ir"],
-                    bool(r_blind["repaired_public_passed"]),
-                    int(r_blind["edits_tried"]),
-                ),
-                "equal_budget_bo8_plus_4_trace": (
-                    r_trace4["selected_ir"],
-                    bool(r_trace4["repaired_public_passed"]),
-                    int(r_trace4["edits_tried"]),
-                ),
-                "bo12_plus_6_trace": (
-                    r_trace6["selected_ir"],
-                    bool(r_trace6["repaired_public_passed"]),
-                    int(r_trace6["edits_tried"]),
-                ),
-            }
-
-            # Isolated final hidden-case scoring.
-            per_arm_hid: dict[str, bool] = {}
-            for a_name, (mod_a, pub_ok, n_ed) in chosen.items():
-                hid_ok = (
-                    bool(pool.eval_cases_detailed(mod_a, hid_cases).get("all_passed", False))
-                    if isinstance(mod_a, dict)
-                    else False
-                )
+            for a_name in ARM_NAMES:
+                pub_ok = bool(t_rec["public_status"][a_name])
+                hid_ok = bool(t_rec["hidden_status"][a_name])
                 arm_pub[a_name][tid] = pub_ok
                 arm_hid[a_name][tid] = hid_ok
-                arm_edits_total[a_name] += n_ed
-                if (
-                    a_name.endswith(("_blind", "_trace"))
-                    and pub_ok
-                    and (
-                        (a_name == "equal_budget_bo8_plus_4_blind" and not ev_8["all_passed"])
-                        or (a_name == "equal_budget_bo8_plus_4_trace" and not ev_8["all_passed"])
-                        or (a_name == "bo12_plus_6_trace" and not ev_12["all_passed"])
-                    )
-                ):
-                    arm_repairs_pub[a_name] += 1
                 if pub_ok and not hid_ok:
                     arm_wrong_accepts[a_name] += 1
-                per_arm_hid[a_name] = hid_ok
+                af = arm_funnel[a_name]
+                if pub_ok:
+                    af["public_pass"] += 1
+                if hid_ok:
+                    af["hidden_score"] += 1
+                if a_name in t_rec["arm_results"]:
+                    ar = t_rec["arm_results"][a_name]
+                    arm_edits_total[a_name] += int(ar["edits_tried"])
+                    base_ref = "flat_bo12" if a_name == "bo12_plus_6_trace" else "flat_bo8"
+                    if pub_ok and not t_rec["public_status"][base_ref]:
+                        arm_repairs_pub[a_name] += 1
+                    fn = ar["funnel"]
+                    for bk in (
+                        "eligible",
+                        "attempted",
+                        "captured",
+                        "fidelity_passed",
+                        "aligned",
+                        "ranking_changed",
+                        "edit_attempted",
+                    ):
+                        if fn.get(bk):
+                            af[bk] += 1
+                    af["trace_calls"] += int(fn.get("trace_calls", 0))
+                    af["verifier_calls"] += int(fn.get("verifier_calls", 0))
+                    af["peak_trace_bytes"] = max(
+                        af["peak_trace_bytes"], int(fn.get("peak_trace_bytes", 0))
+                    )
+                    sr = str(fn.get("skip_reason") or "")
+                    if sr:
+                        af["skip_reasons"][sr] += 1
 
-            if (
-                r_trace4["edits_tried"] > 0
-                or r_trace6["edits_tried"] > 0
-                or r_blind["edits_tried"] > 0
-            ):
+            if t_rec["attempted_any_edit"]:
+                r_b = t_rec["arm_results"]["equal_budget_bo8_plus_4_blind"]
+                r_fc = t_rec["arm_results"]["equal_budget_bo8_plus_4_failure_class"]
+                r_t4 = t_rec["arm_results"]["equal_budget_bo8_plus_4_trace"]
+                r_t6 = t_rec["arm_results"]["bo12_plus_6_trace"]
                 task_records.append(
                     {
                         "task_id": tid,
-                        "family": str(task.get("family", "")),
-                        "p2_split": fam_to_split.get(str(task.get("family", "")), "unknown"),
+                        "family": t_rec["family"],
+                        "p2_split": t_rec["p2_split"],
                         "long_gt_48": is_long,
-                        "flat_bo8_hid": per_arm_hid["flat_bo8"],
-                        "flat_bo12_hid": per_arm_hid["flat_bo12"],
-                        "blind4_applied": r_blind["applied_edit"],
-                        "blind4_hid": per_arm_hid["equal_budget_bo8_plus_4_blind"],
-                        "trace4_trap_kind": r_trace4["trap_kind"],
-                        "trace4_applied": r_trace4["applied_edit"],
-                        "trace4_hid": per_arm_hid["equal_budget_bo8_plus_4_trace"],
-                        "trace6_applied": r_trace6["applied_edit"],
-                        "trace6_hid": per_arm_hid["bo12_plus_6_trace"],
+                        "flat_bo8_hid": t_rec["hidden_status"]["flat_bo8"],
+                        "flat_bo12_hid": t_rec["hidden_status"]["flat_bo12"],
+                        "blind4_applied": r_b["applied_edit"],
+                        "blind4_hid": r_b["hidden_passed"],
+                        "fc4_applied": r_fc["applied_edit"],
+                        "fc4_hid": r_fc["hidden_passed"],
+                        "trace4_trap_kind": r_t4["trap_kind"],
+                        "trace4_applied": r_t4["applied_edit"],
+                        "trace4_hid": r_t4["hidden_passed"],
+                        "trace6_applied": r_t6["applied_edit"],
+                        "trace6_hid": r_t6["hidden_passed"],
                     }
                 )
 
@@ -534,6 +727,7 @@ def _run_gpu_eval(args: argparse.Namespace) -> dict[str, Any]:
                     f"bo8={sum(arm_hid['flat_bo8'].values())} "
                     f"bo12={sum(arm_hid['flat_bo12'].values())} "
                     f"eq_blind={sum(arm_hid['equal_budget_bo8_plus_4_blind'].values())} "
+                    f"eq_fc={sum(arm_hid['equal_budget_bo8_plus_4_failure_class'].values())} "
                     f"eq_trace={sum(arm_hid['equal_budget_bo8_plus_4_trace'].values())} "
                     f"bo12+t6={sum(arm_hid['bo12_plus_6_trace'].values())}",
                     flush=True,
@@ -556,6 +750,8 @@ def _run_gpu_eval(args: argparse.Namespace) -> dict[str, Any]:
                 }
                 for sp in ("development", "research_validation", "sealed_confirmation")
             }
+            af = dict(arm_funnel[a_name])
+            af["skip_reasons"] = dict(sorted(af["skip_reasons"].items()))
             summary[a_name] = {
                 "total": len(tasks),
                 "public_solved": sum(arm_pub[a_name].values()),
@@ -566,6 +762,7 @@ def _run_gpu_eval(args: argparse.Namespace) -> dict[str, Any]:
                 "new_wrong_accepts": arm_wrong_accepts[a_name],
                 "total_edits_tried": arm_edits_total[a_name],
                 "public_repairs_succeeded": arm_repairs_pub[a_name],
+                "funnel": af,
                 "by_p2_split": by_split,
                 "paired_vs_flat_bo12": _paired_vs(arm_hid[a_name], arm_hid["flat_bo12"]),
                 "paired_vs_flat_bo8": _paired_vs(arm_hid[a_name], arm_hid["flat_bo8"]),
@@ -579,8 +776,11 @@ def _run_gpu_eval(args: argparse.Namespace) -> dict[str, Any]:
             "checkpoint_path": args.hf_ckpt_path,
             "ir_vocab_version": sft_mod.ACTIVE_IR_VOCAB_VERSION,
             "vocab_size": sft_mod.ACTIVE_VOCAB_SIZE,
+            "trace_enabled": tracer_mc is not None,
+            "allow_structural_edits": bool(args.allow_structural_edits),
             "tasks": len(tasks),
             "summary": summary,
+            "all_task_records": all_task_records,
             "repaired_or_attempted_tasks": task_records,
             "wall_seconds": round(time.perf_counter() - t0, 2),
         }
@@ -600,6 +800,8 @@ def _run_gpu_eval(args: argparse.Namespace) -> dict[str, Any]:
             )
         return result
     finally:
+        if tracer_mc is not None:
+            tracer_mc.close()
         pool.close()
 
 
@@ -617,6 +819,8 @@ def main() -> int:
     parser.add_argument("--data-dir", type=Path, default=Path("/vcdata"))
     parser.add_argument("--native-bin-subdir", default="bin_v90")
     parser.add_argument("--disable-native-accel", action="store_true")
+    parser.add_argument("--disable-trace", action="store_true")
+    parser.add_argument("--allow-structural-edits", action="store_true")
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--self-test-first", action="store_true")
     args = parser.parse_args()

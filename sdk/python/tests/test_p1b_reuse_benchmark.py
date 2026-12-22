@@ -77,3 +77,20 @@ def test_p1b_benchmark_deterministic_counts_and_safety() -> None:
         st["helper_reuse"]["avoided_synth_nodes"] > st["incremental_edits"]["avoided_synth_nodes"]
     )
     assert committed["static_dflash_motifs_status"]["status"] == "stopped_for_speed"
+
+
+def test_p13_real_cost_economics_cold_warm_invalidation_isolation() -> None:
+    from vectorcompiler.reuse_benchmark import run_real_cost_economics_benchmark
+
+    rep = run_real_cost_economics_benchmark(
+        project_count=4, requests_per_project=6, alternate_order=True
+    )
+    clean = rep["modes"]["clean_cold"]
+    inc = rep["modes"]["incremental_cold_then_warm"]
+    assert clean["wrong_reuse_count"] == 0
+    assert inc["wrong_reuse_count"] == 0
+    assert inc["total_model_calls"] < clean["total_model_calls"]
+    assert inc["warm_repeat_model_calls"] < clean["warm_repeat_model_calls"]
+    assert inc["cold_first_request_model_calls"] == clean["cold_first_request_model_calls"]
+    assert inc["context_switches"] > 0
+    assert inc["measured_peak_memory_bytes"] > 0

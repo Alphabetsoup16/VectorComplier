@@ -29,6 +29,13 @@ from .client import (
     ensure_model_asset,
     find_manifold_binary,
 )
+from .composition_diag import (
+    build_private_capture_inventory,
+    run_loop_structure_cpu_diagnostic,
+    run_p03_composition_diagnostic,
+    run_substitution_matrix_cpu,
+    validate_composition_edge,
+)
 from .conformal_guard import (
     ConformalCalibrationSample,
     ConformalDecision,
@@ -121,7 +128,13 @@ from .mlx_runtime import (
 )
 from .motif_codec import CODEC_SCHEMA_VERSION, CodecMotif, StitchMotifCodec
 from .native_accel import AccelBackend, has_native_accel, has_native_batch_accel
-from .p2_decision_gate import build_frozen_group_splits, evaluate_p2_decision_gate
+from .p2_decision_gate import (
+    build_frozen_group_splits,
+    build_reserved_confirmation_manifest,
+    compute_training_gate,
+    evaluate_p2_decision_gate,
+    evaluate_paired_arm_gate,
+)
 from .planner import (
     HierarchicalLatentPlanner,
     ModuleOutline,
@@ -152,7 +165,7 @@ from .reinforce_k import (
     compute_rloo_advantages,
     compute_tis_importance_weights,
 )
-from .reuse_benchmark import run_reuse_over_time_benchmark
+from .reuse_benchmark import run_real_cost_economics_benchmark, run_reuse_over_time_benchmark
 from .router import (
     RouteDecision,
     UpstreamForwarder,
@@ -160,6 +173,12 @@ from .router import (
     classify_request,
 )
 from .server import create_latent_http_server, detect_model_profile, resolve_server_assets
+from .stage_conditioned import (
+    FROZEN_PILOT_CAP,
+    StageConditioningPacket,
+    build_neutral_length_matched_packet,
+    run_p11_vertical_slice_controls,
+)
 from .ternary import (
     TERNARY_GATE_ARCH,
     TernarySinglePassGate,
@@ -167,7 +186,17 @@ from .ternary import (
     quantize_absmean_ternary,
     unpack_ternary_2bit,
 )
-from .trace_repair import generate_general_local_edits, run_general_trace_repair
+from .trace_repair import (
+    CaseWitnessRecord,
+    DivergenceRecord,
+    aggregate_case_outcomes,
+    classify_trap_category,
+    compare_structural_vs_local_vs_resampling,
+    generate_general_local_edits,
+    localize_general_divergence,
+    normalize_i32_public_case,
+    run_general_trace_repair,
+)
 
 __all__ = [
     "AGENT_PRESETS",
@@ -175,6 +204,7 @@ __all__ = [
     "CODEC_SCHEMA_VERSION",
     "DAG_OUTLINER_ARCH",
     "DAG_TOPOLOGIES",
+    "FROZEN_PILOT_CAP",
     "INTERFACE_EXTRACTOR_ARCH",
     "MODEL_ALIASES",
     "PROMPT_CONDITIONING_NONE",
@@ -201,6 +231,7 @@ __all__ = [
     "CandidateArtifact",
     "CandidateRerankerHead",
     "CanonicalPrompt",
+    "CaseWitnessRecord",
     "CheckpointHeaderInfo",
     "CodecMotif",
     "CompiledStepBudgetCache",
@@ -210,6 +241,7 @@ __all__ = [
     "ConformalDecision",
     "ConformalFeatures",
     "DagOutlinePrediction",
+    "DivergenceRecord",
     "EngineTapConfig",
     "EvidenceRecord",
     "ExecOutcome",
@@ -253,6 +285,7 @@ __all__ = [
     "SglangHiddenStateTap",
     "SinglePassLatentGate",
     "SplitConformalGuard",
+    "StageConditioningPacket",
     "StageSpec",
     "StitchMotifCodec",
     "TapCapture",
@@ -262,6 +295,7 @@ __all__ = [
     "VllmHiddenStateTap",
     "WasmRatchetCache",
     "WavefrontDecomposer",
+    "aggregate_case_outcomes",
     "apply_macro_motifs",
     "apply_mask_to_logits",
     "attach_executable_head",
@@ -270,15 +304,21 @@ __all__ = [
     "build_agent_launch_env",
     "build_dag_outline_prompt",
     "build_frozen_group_splits",
+    "build_neutral_length_matched_packet",
+    "build_private_capture_inventory",
+    "build_reserved_confirmation_manifest",
     "build_verdict_assumptions",
     "canonical_sig_id",
     "canonicalize_prompt",
     "classify_request",
+    "classify_trap_category",
     "clopper_pearson_upper_bound",
+    "compare_structural_vs_local_vs_resampling",
     "compute_finite_sample_quantile",
     "compute_ir_sha256",
     "compute_rloo_advantages",
     "compute_tis_importance_weights",
+    "compute_training_gate",
     "compute_wasm_sha256",
     "compute_wavefront_levels",
     "configure_mlx_metal_env",
@@ -294,6 +334,7 @@ __all__ = [
     "ensure_manifold_binary",
     "ensure_model_asset",
     "evaluate_p2_decision_gate",
+    "evaluate_paired_arm_gate",
     "expand_macro_motifs",
     "find_manifold_binary",
     "format_row_prompt",
@@ -305,17 +346,25 @@ __all__ = [
     "inspect_checkpoint_header",
     "load_native_wasm_head_metadata",
     "load_safetensors_selective",
+    "localize_general_divergence",
     "masked_greedy_argmax",
     "mine_macro_motifs",
+    "normalize_i32_public_case",
     "pack_ternary_2bit",
     "parse_stage_specs_json",
     "quantize_absmean_ternary",
     "resolve_server_assets",
     "run_general_trace_repair",
+    "run_loop_structure_cpu_diagnostic",
     "run_metal_shader_mlx",
+    "run_p03_composition_diagnostic",
+    "run_p11_vertical_slice_controls",
+    "run_real_cost_economics_benchmark",
     "run_reuse_over_time_benchmark",
+    "run_substitution_matrix_cpu",
     "sglang_model_runner_snippet",
     "unpack_ternary_2bit",
+    "validate_composition_edge",
     "verify_block_greedy",
     "vllm_worker_patch_snippet",
 ]
