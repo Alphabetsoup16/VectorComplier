@@ -890,6 +890,7 @@ def inspect_helper_execution(
     helper_func_index: int = 0,
     fuel: int = 200_000,
     check_output_sensitivity: bool = False,
+    require_orig_pass: bool = True,
 ) -> dict[str, Any]:
     """Inspect static presence, dynamic execution, and optional output sensitivity of a local helper.
 
@@ -950,16 +951,22 @@ def inspect_helper_execution(
             "sensitivity_note": None,
         }
 
-    normalized_cases: list[tuple[list[int] | None, list[dict[str, Any]] | None, Any]] = []
+    normalized_cases: list[
+        tuple[list[int] | None, list[dict[str, Any]] | None, Any, str | None]
+    ] = []
     orig_outputs: list[tuple[bool, bool, str | None, Any]] = []
+    orig_all_passed = True
     for idx, case in enumerate(cases):
         i32_args, typed_args, expect = _normalize_case(case)
-        normalized_cases.append((i32_args, typed_args, expect))
+        mem_hex = case.get("memory_hex") if isinstance(case, dict) else None
+        mem_hex_opt = str(mem_hex) if isinstance(mem_hex, str) else None
+        normalized_cases.append((i32_args, typed_args, expect, mem_hex_opt))
         try:
             orig_res = mc.run(
                 args=i32_args,
                 typed_args=typed_args,
                 ir=ir_module,
+                memory_hex=mem_hex_opt,
                 fuel=fuel,
                 link_builtin=import_count > 0,
             )
@@ -990,21 +997,24 @@ def inspect_helper_execution(
         is_orig_trap = bool(orig_res.get("trapped")) or (
             not orig_res.get("ok") and "trap" in str(orig_res.get("error", "")).lower()
         )
-        if not _run_matches_expect(orig_res, expect):
-            return {
-                "helper_func_index": helper_func_index,
-                "import_count": import_count,
-                "wasm_func_index": wasm_func_index,
-                "static_target_present": static_target_present,
-                "execution_status": "unknown",
-                "orig_all_passed": False,
-                "preexisting_trap": is_orig_trap,
-                "cases_tested": idx + 1,
-                "cases_executed": 0,
-                "case_executed": [],
-                "output_sensitivity": "not_tested",
-                "sensitivity_note": None,
-            }
+        matched = _run_matches_expect(orig_res, expect)
+        if not matched:
+            orig_all_passed = False
+            if require_orig_pass or is_orig_trap or not bool(orig_res.get("ok")):
+                return {
+                    "helper_func_index": helper_func_index,
+                    "import_count": import_count,
+                    "wasm_func_index": wasm_func_index,
+                    "static_target_present": static_target_present,
+                    "execution_status": "unknown",
+                    "orig_all_passed": False,
+                    "preexisting_trap": is_orig_trap,
+                    "cases_tested": idx + 1,
+                    "cases_executed": 0,
+                    "case_executed": [],
+                    "output_sensitivity": "not_tested",
+                    "sensitivity_note": None,
+                }
         orig_outputs.append(_extract_result_signature(orig_res))
 
     target_helper = helpers[helper_func_index]
@@ -1015,12 +1025,13 @@ def inspect_helper_execution(
     poisoned["helpers"][helper_func_index]["body"] = _poison_body_for_result(ret_type)
 
     case_executed: list[bool] = []
-    for i32_args, typed_args, _expect in normalized_cases:
+    for i32_args, typed_args, _expect, mem_hex_opt in normalized_cases:
         try:
             poison_res = mc.run(
                 args=i32_args,
                 typed_args=typed_args,
                 ir=poisoned,
+                memory_hex=mem_hex_opt,
                 fuel=fuel,
                 link_builtin=import_count > 0,
             )
@@ -1035,7 +1046,7 @@ def inspect_helper_execution(
                 "wasm_func_index": wasm_func_index,
                 "static_target_present": static_target_present,
                 "execution_status": "unknown",
-                "orig_all_passed": True,
+                "orig_all_passed": orig_all_passed,
                 "preexisting_trap": False,
                 "cases_tested": len(normalized_cases),
                 "cases_executed": sum(1 for x in case_executed if x),
@@ -1075,7 +1086,7 @@ def inspect_helper_execution(
         for pv in perturb_vals:
             perturbed = copy.deepcopy(ir_module)
             perturbed["helpers"][helper_func_index]["body"] = _const_body_for_result(ret_type, pv)
-            for c_idx, (i32_args, typed_args, _expect) in enumerate(normalized_cases):
+            for c_idx, (i32_args, typed_args, _expect, mem_hex_opt) in enumerate(normalized_cases):
                 if not case_executed[c_idx]:
                     continue
                 try:
@@ -1083,6 +1094,7 @@ def inspect_helper_execution(
                         args=i32_args,
                         typed_args=typed_args,
                         ir=perturbed,
+                        memory_hex=mem_hex_opt,
                         fuel=fuel,
                         link_builtin=import_count > 0,
                     )
@@ -1102,7 +1114,7 @@ def inspect_helper_execution(
         "wasm_func_index": wasm_func_index,
         "static_target_present": static_target_present,
         "execution_status": execution_status,
-        "orig_all_passed": True,
+        "orig_all_passed": orig_all_passed,
         "preexisting_trap": False,
         "cases_tested": len(normalized_cases),
         "cases_executed": cases_executed,

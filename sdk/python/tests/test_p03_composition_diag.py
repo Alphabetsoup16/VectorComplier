@@ -29,8 +29,18 @@ def test_p03_substitution_matrix_and_cli_determinism() -> None:
     parsed = json.loads(committed)
     tasks = {t["task_id"]: t for t in parsed["substitution_matrix"]["tasks"]}
     assert tasks["above_mean_count_i32"]["diagnosis"] == "both_predicted_stages_fail_independently"
+    assert (
+        tasks["above_mean_count_i32"]["cells"]["trusted_helper__trusted_caller"][
+            "helper_execution_status"
+        ]
+        == "executed_all_cases"
+    )
     assert tasks["weighted_clamp_pair_i32"]["diagnosis"] == "binding_or_wiring_failure"
     dead = tasks["discarded_helper_return_control"]
+    assert (
+        dead["cells"]["trusted_helper__predicted_caller"]["helper_execution_status"]
+        == "executed_all_cases"
+    )
     assert dead["cells"]["trusted_helper__predicted_caller"]["executed_but_irrelevant"] is True
     assert dead["cells"]["trusted_helper__predicted_caller"]["discarded_return_detected"] is True
 

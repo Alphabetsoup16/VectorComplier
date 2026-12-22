@@ -230,18 +230,22 @@ def aggregate_case_outcomes(case_outcomes: Sequence[dict[str, Any]]) -> dict[str
 
 
 def _extract_checked_i32_val(raw: Any) -> int | None:
-    """Strictly extract an i32 integer value without coercing bool/float/i64/f32."""
+    """Strictly extract a signed i32 integer without coercing bool/float/i64/f32 or wrapping."""
     if isinstance(raw, bool):
         return None
     if isinstance(raw, int):
-        return _i32(raw)
+        if raw < -0x80000000 or raw > 0x7FFFFFFF:
+            return None
+        return raw
     if isinstance(raw, dict):
         if str(raw.get("type") or "") != "i32":
             return None
         val = raw.get("value")
         if isinstance(val, bool) or not isinstance(val, int):
             return None
-        return _i32(val)
+        if val < -0x80000000 or val > 0x7FFFFFFF:
+            return None
+        return val
     return None
 
 
@@ -455,14 +459,23 @@ def _snapshot_locals(
 
 
 class _BoundedTraceBuffer:
-    def __init__(self, *, max_events: int, max_bytes: int) -> None:
+    def __init__(
+        self,
+        *,
+        max_events: int,
+        max_bytes: int,
+        truncation_policy: Literal["drop_tail", "ring_evict_prefix"] = "drop_tail",
+    ) -> None:
         self._max_events = max(1, int(max_events))
         self._max_bytes = max(128, int(max_bytes))
+        self._truncation_policy = truncation_policy
         self._events: list[TraceEvent] = []
+        self._event_sizes: list[int] = []
         self._cur_bytes = 0
         self.peak_bytes = 0
         self.events_dropped = 0
         self.truncated = False
+        self.evicted_prefix_unknown = False
         self._seq = 0
 
     def emit(
@@ -490,11 +503,29 @@ class _BoundedTraceBuffer:
         encoded_len = len(
             json.dumps(ev.to_dict(), sort_keys=True, separators=(",", ":")).encode("utf-8")
         )
-        if len(self._events) >= self._max_events or self._cur_bytes + encoded_len > self._max_bytes:
+        if self._truncation_policy == "ring_evict_prefix":
+            while self._events and (
+                len(self._events) >= self._max_events
+                or self._cur_bytes + encoded_len > self._max_bytes
+            ):
+                self._events.pop(0)
+                self._cur_bytes -= self._event_sizes.pop(0)
+                self.events_dropped += 1
+                self.truncated = True
+                self.evicted_prefix_unknown = True
+            if self._cur_bytes + encoded_len > self._max_bytes:
+                self.events_dropped += 1
+                self.truncated = True
+                self.evicted_prefix_unknown = True
+                return
+        elif (
+            len(self._events) >= self._max_events or self._cur_bytes + encoded_len > self._max_bytes
+        ):
             self.truncated = True
             self.events_dropped += 1
             return
         self._events.append(ev)
+        self._event_sizes.append(encoded_len)
         self._cur_bytes += encoded_len
         if self._cur_bytes > self.peak_bytes:
             self.peak_bytes = self._cur_bytes
@@ -542,6 +573,7 @@ def _eval_ir_body(
     invocation_counter: list[int] | None = None,
     invocation_id: int = 0,
     include_site_coords: bool = False,
+    mem_write_end: list[int] | None = None,
 ) -> None:
     inv_ctr = invocation_counter if invocation_counter is not None else [0]
     for idx, node in enumerate(body):
@@ -684,6 +716,8 @@ def _eval_ir_body(
             if addr < 0 or addr + 4 > len(mem):
                 raise _EvalTrap("oob_memory", f"i32_store oob at {addr}", site_path=cur_site)
             struct.pack_into("<i", mem, addr, _i32(val))
+            if mem_write_end is not None and addr + 4 > mem_write_end[0]:
+                mem_write_end[0] = addr + 4
             buf.emit(
                 stage=stage,
                 logical_index=loop_iter_counter[0],
@@ -704,6 +738,8 @@ def _eval_ir_body(
             if addr < 0 or addr + 1 > len(mem):
                 raise _EvalTrap("oob_memory", f"i32_store8 oob at {addr}", site_path=cur_site)
             mem[addr] = int(val) & 0xFF
+            if mem_write_end is not None and addr + 1 > mem_write_end[0]:
+                mem_write_end[0] = addr + 1
             buf.emit(
                 stage=stage,
                 logical_index=loop_iter_counter[0],
@@ -731,6 +767,7 @@ def _eval_ir_body(
                     invocation_counter=inv_ctr,
                     invocation_id=invocation_id,
                     include_site_coords=include_site_coords,
+                    mem_write_end=mem_write_end,
                 )
             except _SignalBreak as br:
                 if br.depth > 0:
@@ -769,6 +806,7 @@ def _eval_ir_body(
                         invocation_counter=inv_ctr,
                         invocation_id=invocation_id,
                         include_site_coords=include_site_coords,
+                        mem_write_end=mem_write_end,
                     )
                     break
                 except _SignalBreak as br:
@@ -813,6 +851,7 @@ def _eval_ir_body(
                 invocation_counter=inv_ctr,
                 invocation_id=invocation_id,
                 include_site_coords=include_site_coords,
+                mem_write_end=mem_write_end,
             )
         elif op == "call_local":
             h_idx = int(node["index"])
@@ -853,6 +892,7 @@ def _eval_ir_body(
                     invocation_counter=inv_ctr,
                     invocation_id=child_inv,
                     include_site_coords=include_site_coords,
+                    mem_write_end=mem_write_end,
                 )
             except _SignalReturn:
                 pass
@@ -894,6 +934,7 @@ def trace_program_ir_execution(
     max_bytes: int = 16_384,
     fuel: int = 50_000,
     include_site_coords: bool = False,
+    truncation_policy: Literal["drop_tail", "ring_evict_prefix"] = "drop_tail",
 ) -> ExecutionTrace:
     """Trace a checked i32 Program IR v2 module with strict caps and Wasmtime fidelity check."""
     prog_digest = compute_ir_sha256(ir_module)[:16] if isinstance(ir_module, dict) else "invalid"
@@ -922,10 +963,13 @@ def trace_program_ir_execution(
             evicted_prefix_unknown=False,
         )
 
-    buf = _BoundedTraceBuffer(max_events=max_events, max_bytes=max_bytes)
+    buf = _BoundedTraceBuffer(
+        max_events=max_events, max_bytes=max_bytes, truncation_policy=truncation_policy
+    )
 
     mem_pages = int(ir_module.get("memory_pages") or 0)
-    mem_size = max(mem_pages * 65536, (len(norm_mem_hex) // 2 if norm_mem_hex else 0))
+    init_mem_len = len(norm_mem_hex) // 2 if norm_mem_hex else 0
+    mem_size = max(mem_pages * 65536, init_mem_len)
     mem = bytearray(mem_size)
     if norm_mem_hex:
         raw = bytes.fromhex(norm_mem_hex)
@@ -936,6 +980,7 @@ def trace_program_ir_execution(
     stack: list[int] = []
     fuel_state = [0, max(1, int(fuel))]
     loop_iter_counter = [0]
+    mem_write_end = [0]
     trapped = False
     trap_kind = "none"
     final_val: int | None = None
@@ -959,6 +1004,7 @@ def trace_program_ir_execution(
             invocation_counter=[0],
             invocation_id=0,
             include_site_coords=include_site_coords,
+            mem_write_end=mem_write_end,
         )
     except _SignalReturn:
         pass
@@ -997,13 +1043,22 @@ def trace_program_ir_execution(
     wasm_trap_category = "none"
     wasm_val: int | None = None
     wasm_error_reason = ""
+    wasm_mem_out_hex: str | None = None
+    read_mem_len: int | None = None
+    if mem_pages > 0 and not trapped and (init_mem_len > 0 or mem_write_end[0] > 0):
+        cand_len = min(len(mem), max(init_mem_len, mem_write_end[0]))
+        if cand_len > 0:
+            read_mem_len = cand_len
     try:
-        w_res = mc.run(
-            args=[int(a) for a in norm_args],
-            ir=ir_module,
-            memory_hex=norm_mem_hex,
-            fuel=fuel,
-        )
+        run_kwargs: dict[str, Any] = {
+            "args": [int(a) for a in norm_args],
+            "ir": ir_module,
+            "memory_hex": norm_mem_hex,
+            "fuel": fuel,
+        }
+        if read_mem_len is not None:
+            run_kwargs["read_memory_len"] = read_mem_len
+        w_res = mc.run(**run_kwargs)
         if bool(w_res.get("trapped")):
             wasm_trapped = True
             wasm_trap_category = classify_trap_category(
@@ -1020,6 +1075,8 @@ def trace_program_ir_execution(
             wasm_trap_category = "missing_result"
         else:
             wasm_val = _i32(int(w_res["result_i32"]))
+            if w_res.get("memory_out_hex") is not None:
+                wasm_mem_out_hex = str(w_res["memory_out_hex"]).lower()
     except ManifoldError as exc:
         wasm_error_reason = classify_trap_category(str(exc), is_error=True)
         wasm_trap_category = wasm_error_reason
@@ -1035,6 +1092,12 @@ def trace_program_ir_execution(
         if not matches_wasmtime:
             trace_status = "fidelity_mismatch"
             unavailable_reason = "value_mismatch"
+        elif read_mem_len is not None and wasm_mem_out_hex is not None:
+            interp_mem_hex = bytes(mem[:read_mem_len]).hex().lower()
+            if wasm_mem_out_hex != interp_mem_hex:
+                matches_wasmtime = False
+                trace_status = "fidelity_mismatch"
+                unavailable_reason = "memory_effect_mismatch"
     elif trapped and wasm_trapped:
         # Only comparable deterministic traps can prove matching trap fidelity.
         # Python step limit and Wasmtime fuel measure different work and never match.
@@ -1047,7 +1110,7 @@ def trace_program_ir_execution(
         trace_status = "fidelity_mismatch"
         unavailable_reason = "trap_status_mismatch"
 
-    evicted_prefix_unknown = bool(buf.truncated and buf.events_dropped > 0)
+    evicted_prefix_unknown = bool(buf.evicted_prefix_unknown)
     return ExecutionTrace(
         schema_version=TRACE_SCHEMA_VERSION,
         program_digest=prog_digest,

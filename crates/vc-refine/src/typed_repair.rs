@@ -1212,6 +1212,26 @@ fn has_unknown_effects(instrs: &[Instr]) -> bool {
     false
 }
 
+fn modifies_local(instrs: &[Instr], idx: u32) -> bool {
+    for ins in instrs {
+        match ins {
+            Instr::LocalSet { index } if *index == idx => return true,
+            Instr::Block { body, .. } | Instr::Loop { body, .. } if modifies_local(body, idx) => {
+                return true;
+            }
+            Instr::IfElse {
+                then_body,
+                else_body,
+                ..
+            } if modifies_local(then_body, idx) || modifies_local(else_body, idx) => {
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 fn loop_induction_locals(loop_body: &[Instr]) -> BTreeSet<u32> {
     let mut ind = BTreeSet::new();
     for (i, ins) in loop_body.iter().enumerate() {
@@ -1295,6 +1315,8 @@ fn collect_structural_edits_in_slice(
                     && !induction_locals.contains(s_idx)
                     && !has_unknown_effects(then_body)
                     && !has_unknown_effects(else_body)
+                    && !modifies_local(then_body, *s_idx)
+                    && !modifies_local(else_body, *s_idx)
                 {
                     let mut cand = root.clone();
                     if let Some(parent) = resolve_mut_slice_any(&mut cand.func.body, path) {
@@ -1425,7 +1447,7 @@ fn collect_structural_edits_in_slice(
                     if let (
                         Instr::LocalGet { index: k },
                         Instr::I32Const { value: 0 },
-                        Instr::I32GtS | Instr::I32GtU,
+                        Instr::I32GtS | Instr::I32GtU | Instr::I32Ne,
                     ) = (&body[i - 3], &body[i - 2], &body[i - 1])
                     {
                         then_guard = Some(*k);
@@ -1830,6 +1852,21 @@ mod tests {
         assert!(eff_edits
             .iter()
             .all(|e| e.kind != StructuralEditKind::MoveAccumUpdateIntoPredicate));
+
+        // Unsafe: moving count++ when then_body already writes count must be rejected!
+        let mut w_mod = safe_mod.clone();
+        if let Instr::Block { body, .. } = &mut w_mod.func.body[0] {
+            if let Instr::Loop { body: lbody, .. } = &mut body[0] {
+                if let Instr::IfElse { then_body, .. } = &mut lbody[7] {
+                    then_body.push(Instr::I32Const { value: 9 });
+                    then_body.push(Instr::LocalSet { index: 2 });
+                }
+            }
+        }
+        let w_edits = generate_bounded_structural_edits(&w_mod);
+        assert!(w_edits
+            .iter()
+            .all(|e| e.kind != StructuralEditKind::MoveAccumUpdateIntoPredicate));
     }
 
     #[test]
@@ -1894,6 +1931,13 @@ mod tests {
             ],
         );
         assert!(generate_bounded_structural_edits(&unguarded).is_empty());
+
+        // `I32Ne` zero guard matches Python parity and must emit checked-denominator edit.
+        let mut ne_guarded = guarded.clone();
+        ne_guarded.func.body[2] = Instr::I32Ne;
+        assert!(generate_bounded_structural_edits(&ne_guarded)
+            .iter()
+            .any(|e| e.kind == StructuralEditKind::ReplaceDenominatorWithCheckedCount));
     }
 
     #[test]

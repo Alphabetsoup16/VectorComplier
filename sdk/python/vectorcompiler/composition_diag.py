@@ -160,6 +160,7 @@ def _helper_exec_status(
         helper_func_index=0,
         fuel=fuel,
         check_output_sensitivity=False,
+        require_orig_pass=False,
     )
     return str(info.get("execution_status") or "not_executed")
 
@@ -235,7 +236,9 @@ def validate_composition_edge(
                 break
 
     # Detect helper-executed-but-irrelevant (dead/discarded return) failure mode.
-    irrelevant_call = (exec_status != "not_executed") and (not contributes)
+    irrelevant_call = (exec_status in ("executed_all_cases", "executed_some_cases")) and (
+        not contributes
+    )
     return {
         "sig_ok": sig_ok,
         "alias_ok": alias_ok,

@@ -688,3 +688,101 @@ def test_p02_p12_general_trace_changes_ranking_and_structural_vs_local() -> None
         assert st_arm["false_edits"] == 0 and st_arm["regressions"] == 0
         assert st_arm["hidden_solved"] >= loc_arm["hidden_solved"]
         assert st_arm["avoided_synthesis"] == 2
+
+
+def test_p01_out_of_range_i32_memory_fidelity_and_eviction_policy() -> None:
+    from vectorcompiler.trace_repair import normalize_i32_public_case
+
+    # 1. Out-of-range i32 integers MUST be rejected explicitly instead of silently wrapping.
+    id_mod = {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+            "sig": {"params": ["i32"], "results": ["i32"]},
+            "locals": [],
+            "body": [{"op": "local_get", "index": 0}, {"op": "return"}],
+        },
+    }
+    assert normalize_i32_public_case(id_mod, {"args": [1 << 40], "expect": 0})[3] == (
+        "unsupported_signature"
+    )
+    assert normalize_i32_public_case(
+        id_mod, {"args": [{"type": "i32", "value": -(1 << 32)}], "expect": 0}
+    )[3] == ("unsupported_signature")
+    assert normalize_i32_public_case(id_mod, {"args": [-0x80000000], "expect": 0x7FFFFFFF})[3] == (
+        "ok"
+    )
+
+    # 2. Observable linear-memory effect mismatch fails strict trace fidelity; exact match passes.
+    store_mod = {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "memory_pages": 1,
+        "func": {
+            "sig": {"params": ["i32", "i32"], "results": ["i32"]},
+            "locals": [],
+            "body": [
+                {"op": "local_get", "index": 0},
+                {"op": "local_get", "index": 1},
+                {"op": "i32_store", "offset": 0},
+                {"op": "local_get", "index": 1},
+                {"op": "return"},
+            ],
+        },
+    }
+
+    class _MockMemMc:
+        def __init__(self, mem_hex: str) -> None:
+            self._mem_hex = mem_hex
+
+        def run(self, **_kwargs: object) -> dict[str, object]:
+            return {
+                "ok": True,
+                "trapped": False,
+                "result_i32": 42,
+                "memory_out_hex": self._mem_hex,
+            }
+
+    tr_bad_mem = trace_program_ir_execution(
+        _MockMemMc("00000000"),  # type: ignore[arg-type]
+        store_mod,
+        args=[0, 42],
+        memory_hex="00000000",
+    )
+    assert tr_bad_mem.trace_matches_wasmtime is False
+    assert tr_bad_mem.unavailable_reason == "memory_effect_mismatch"
+
+    with ManifoldClient() as mc:
+        tr_ok_mem = trace_program_ir_execution(
+            mc,
+            store_mod,
+            args=[0, 42],
+            memory_hex="00000000",
+        )
+        assert tr_ok_mem.trace_matches_wasmtime is True
+
+        # 3. Truncation policy accurately distinguishes tail-drop vs prefix ring eviction.
+        fx = {f["fixture_id"]: f for f in build_p1a_fixture_suite()}[
+            "posmean_bug_a_counter_on_nonpositive"
+        ]
+        tr_tail = trace_program_ir_execution(
+            mc,
+            fx["ir_module"],
+            args=fx["public_cases"][0]["args"],
+            memory_hex=fx["public_cases"][0]["memory_hex"],
+            max_events=2,
+            max_bytes=512,
+            truncation_policy="drop_tail",
+        )
+        assert tr_tail.truncated is True and tr_tail.evicted_prefix_unknown is False
+
+        tr_ring = trace_program_ir_execution(
+            mc,
+            fx["ir_module"],
+            args=fx["public_cases"][0]["args"],
+            memory_hex=fx["public_cases"][0]["memory_hex"],
+            max_events=2,
+            max_bytes=512,
+            truncation_policy="ring_evict_prefix",
+        )
+        assert tr_ring.truncated is True and tr_ring.evicted_prefix_unknown is True
