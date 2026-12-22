@@ -487,32 +487,20 @@ def _run_self_test() -> None:
 
 def _run_gpu_eval(args: argparse.Namespace) -> dict[str, Any]:
     import torch
+    import train_v40_sft_cloud as sft_mod
     from huggingface_hub import HfApi, hf_hub_download
-    from train_v40_sft_cloud import (
-        ACTIVE_NAME_TO_ID,
-        ACTIVE_VOCAB_NAMES,
-        MAX_SEQ_LEN,
-        _cache_hidden_states,
-        _configure_ir_vocab,
-        _DepthAwareNativeHead,
-        _format_sig_header_v1,
-        _ManifoldPool,
-        _maybe_install_vc_py_wheel,
-        _resolve_manifold_bin,
-        _row_sig_id,
-    )
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
-    _configure_ir_vocab("v4")
+    sft_mod._configure_ir_vocab(args.ir_vocab_version)
     t0 = time.perf_counter()
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     manifold_bin = Path("/tmp/manifold")
-    src_bin = _resolve_manifold_bin(args.data_dir, args.native_bin_subdir)
+    src_bin = sft_mod._resolve_manifold_bin(args.data_dir, args.native_bin_subdir)
     shutil.copy2(src_bin, manifold_bin)
     manifold_bin.chmod(0o755)
     if not args.disable_native_accel:
-        _maybe_install_vc_py_wheel(args.data_dir, bin_subdir=args.native_bin_subdir)
-    pool = _ManifoldPool(
+        sft_mod._maybe_install_vc_py_wheel(args.data_dir, bin_subdir=args.native_bin_subdir)
+    pool = sft_mod._ManifoldPool(
         manifold_bin,
         n_mask=2,
         n_exec=2,
@@ -527,7 +515,7 @@ def _run_gpu_eval(args: argparse.Namespace) -> dict[str, Any]:
         for p in model.parameters():
             p.requires_grad_(False)
 
-        head = _DepthAwareNativeHead(
+        head = sft_mod._DepthAwareNativeHead(
             model,
             layer_split=args.layer_split,
             rank=32,
@@ -553,21 +541,23 @@ def _run_gpu_eval(args: argparse.Namespace) -> dict[str, Any]:
 
         for arm in ALL_ARMS:
             tasks = by_arm[arm]
-            fmt_prompts = [_format_sig_header_v1(t) for t in tasks]
-            h_list = _cache_hidden_states(model, tokenizer, fmt_prompts, args.layer_split, device)
+            fmt_prompts = [sft_mod._format_prompt_for_active_ir(t) for t in tasks]
+            h_list = sft_mod._cache_hidden_states(
+                model, tokenizer, fmt_prompts, args.layer_split, device
+            )
             records: list[dict[str, Any]] = []
             for idx, task in enumerate(tasks):
                 prefix = list(task["oracle_prefix_names"]) if arm == ORACLE_ARM else []
                 tok_ids, mod = _decode_with_optional_prefix(
                     head,
                     h_list[idx].unsqueeze(0),
-                    _row_sig_id(task),
+                    sft_mod._row_sig_id(task),
                     task,
                     pool,
                     prefix_names=prefix,
-                    vocab_names=ACTIVE_VOCAB_NAMES,
-                    name_to_id=ACTIVE_NAME_TO_ID,
-                    max_seq_len=MAX_SEQ_LEN,
+                    vocab_names=sft_mod.ACTIVE_VOCAB_NAMES,
+                    name_to_id=sft_mod.ACTIVE_NAME_TO_ID,
+                    max_seq_len=sft_mod.MAX_SEQ_LEN,
                 )
                 ev = _eval_task_wasmtime_detailed(pool, mod, list(task["cases"]))
                 outcome = classify_eval_failure(mod, ev)
@@ -607,8 +597,8 @@ def _run_gpu_eval(args: argparse.Namespace) -> dict[str, Any]:
             "layer_split": args.layer_split,
             "checkpoint_repo": args.hf_model_repo,
             "checkpoint_path": args.hf_ckpt_path,
-            "ir_vocab_version": "v4",
-            "vocab_size": 160,
+            "ir_vocab_version": sft_mod.ACTIVE_IR_VOCAB_VERSION,
+            "vocab_size": sft_mod.ACTIVE_VOCAB_SIZE,
             "deployable_arms": deployable_results,
             "diagnostic_only_arms": diagnostic_results,
             "wall_seconds": round(time.perf_counter() - t0, 2),
@@ -642,6 +632,7 @@ def main() -> int:
     )
     parser.add_argument("--backbone", default="Qwen/Qwen3-4B")
     parser.add_argument("--layer-split", type=int, default=18)
+    parser.add_argument("--ir-vocab-version", choices=["v4", "v5"], default="v4")
     parser.add_argument("--hf-model-repo", default="swolf616/vectorcompiler-v13")
     parser.add_argument("--hf-ckpt-path", default="qwen3_4b_v81_b_repaired_sft.safetensors")
     parser.add_argument("--hf-results-repo", default="swolf616/vectorcompiler-data-v13")

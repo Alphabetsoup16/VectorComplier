@@ -325,5 +325,11 @@ def test_verify_backend_accepts_is_finished_without_finished() -> None:
     backend._native = _StubNative()
     row = {"param_types": ["i32"], "result_type": "i32", "locals": [], "has_memory": False}
     mods = backend.decode_batch([(row, ["local_get_0", "return"], [], [])])
+    assert "--ir-vocab-version" in (
+        REPO_ROOT / "mlx" / "eval_phase2d_structure_roles_cloud.py"
+    ).read_text(encoding="utf-8")
+    assert "ACTIVE_VOCAB_NAMES" in (
+        REPO_ROOT / "mlx" / "eval_phase2d_structure_roles_cloud.py"
+    ).read_text(encoding="utf-8")
     assert len(mods) == 1 and isinstance(mods[0], dict)
     assert mods[0]["export_name"] == "run"
