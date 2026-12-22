@@ -24,7 +24,7 @@ pip install "vectorcompiler[mlx]"
 ```python
 from vectorcompiler import AutoExecutableModel
 
-# Aliases: "manifold-exec-14b", "manifold-exec-qwen3-8b", "manifold-exec-4b", "manifold-exec-8b"
+# Aliases: "manifold-exec-14b", "manifold-exec-14b-v5", "manifold-exec-qwen3-8b", "manifold-exec-4b", "manifold-exec-4b-v5", "manifold-exec-8b"
 with AutoExecutableModel.from_pretrained("manifold-exec-14b") as model:
     out = model.run(
         "Compute i32 a * b + c", io="2,3,5->11; 7,4,1->29; 0,9,4->4", args=[317, 241, 19]

@@ -21,9 +21,33 @@ from vectorcompiler.cli import main as cli_main
 class AutoAndPlannerTest(unittest.TestCase):
     def test_model_aliases_and_wasm_export(self) -> None:
         self.assertIn("manifold-exec-4b", MODEL_ALIASES)
+        self.assertIn("manifold-exec-4b-v5", MODEL_ALIASES)
         self.assertIn("manifold-exec-qwen3-8b", MODEL_ALIASES)
         self.assertIn("manifold-exec-14b", MODEL_ALIASES)
+        self.assertIn("manifold-exec-14b-v5", MODEL_ALIASES)
         self.assertIn("manifold-exec-gemma4-12b", MODEL_ALIASES)
+        self.assertEqual(
+            MODEL_ALIASES["manifold-exec-4b-v5"]["head_file"],
+            "qwen3_4b_exec_v5_ir172.safetensors",
+        )
+        self.assertEqual(MODEL_ALIASES["manifold-exec-4b-v5"]["vocab_size"], 172)
+        self.assertEqual(MODEL_ALIASES["manifold-exec-4b-v5"]["ir_vocab_version"], "v5")
+        self.assertEqual(
+            MODEL_ALIASES["manifold-exec-14b-v5"]["head_file"],
+            "qwen3_14b_exec_v5_ir172.safetensors",
+        )
+        self.assertEqual(MODEL_ALIASES["manifold-exec-14b-v5"]["vocab_size"], 172)
+        self.assertEqual(MODEL_ALIASES["manifold-exec-14b-v5"]["ir_vocab_version"], "v5")
+        import vectorcompiler as vc
+
+        for sym in (
+            "build_frozen_group_splits",
+            "evaluate_p2_decision_gate",
+            "generate_general_local_edits",
+            "run_general_trace_repair",
+            "run_reuse_over_time_benchmark",
+        ):
+            self.assertTrue(callable(getattr(vc, sym)), f"missing export: {sym}")
         self.assertEqual(
             MODEL_ALIASES["manifold-exec-4b"]["head_file"], "qwen3_4b_exec_ir160.safetensors"
         )

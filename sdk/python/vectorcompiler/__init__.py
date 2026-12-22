@@ -121,6 +121,7 @@ from .mlx_runtime import (
 )
 from .motif_codec import CODEC_SCHEMA_VERSION, CodecMotif, StitchMotifCodec
 from .native_accel import AccelBackend, has_native_accel, has_native_batch_accel
+from .p2_decision_gate import build_frozen_group_splits, evaluate_p2_decision_gate
 from .planner import (
     HierarchicalLatentPlanner,
     ModuleOutline,
@@ -151,6 +152,7 @@ from .reinforce_k import (
     compute_rloo_advantages,
     compute_tis_importance_weights,
 )
+from .reuse_benchmark import run_reuse_over_time_benchmark
 from .router import (
     RouteDecision,
     UpstreamForwarder,
@@ -165,6 +167,7 @@ from .ternary import (
     quantize_absmean_ternary,
     unpack_ternary_2bit,
 )
+from .trace_repair import generate_general_local_edits, run_general_trace_repair
 
 __all__ = [
     "AGENT_PRESETS",
@@ -266,6 +269,7 @@ __all__ = [
     "block_speculative_decode",
     "build_agent_launch_env",
     "build_dag_outline_prompt",
+    "build_frozen_group_splits",
     "build_verdict_assumptions",
     "canonical_sig_id",
     "canonicalize_prompt",
@@ -289,10 +293,12 @@ __all__ = [
     "encode_slice_memory",
     "ensure_manifold_binary",
     "ensure_model_asset",
+    "evaluate_p2_decision_gate",
     "expand_macro_motifs",
     "find_manifold_binary",
     "format_row_prompt",
     "format_sig_header_v1",
+    "generate_general_local_edits",
     "has_native_accel",
     "has_native_batch_accel",
     "infer_interface_from_prompt",
@@ -305,7 +311,9 @@ __all__ = [
     "parse_stage_specs_json",
     "quantize_absmean_ternary",
     "resolve_server_assets",
+    "run_general_trace_repair",
     "run_metal_shader_mlx",
+    "run_reuse_over_time_benchmark",
     "sglang_model_runner_snippet",
     "unpack_ternary_2bit",
     "verify_block_greedy",
