@@ -1,0 +1,2412 @@
+{
+  "protocol_version": "research_v1",
+  "evaluation": "issue23_p1_frozen_4b_v92_capped_pilot",
+  "backbone": "Qwen/Qwen3-4B",
+  "layer_split": 18,
+  "checkpoint_path": "qwen3_4b_v92_v5_sft.safetensors",
+  "ir_vocab_version": "v5",
+  "vocab_size": 172,
+  "pilot_cap": {
+    "max_dev_tasks": 12,
+    "max_stage_candidates_per_task_per_arm": 12,
+    "max_recoveries_inside_allowance": 1,
+    "max_internal_steps_per_candidate": 128,
+    "max_prompt_tokens_added": 256,
+    "max_verifier_wall_ms_per_task": 2000,
+    "max_trace_bytes_per_case": 16384,
+    "launched": true
+  },
+  "part_a_dev12_trace_repair": {
+    "split": "development",
+    "task_ids": [
+      "algo_math_15_sum_cubes_2",
+      "algo_math_19_piecewise_bonus",
+      "algo_u8_07_find_zero_u8",
+      "algo_u8_10_sum_even_indices",
+      "algo_u8_13_inplace_prefix_xor",
+      "algo_u8_14_inplace_reverse_u8",
+      "algo_u8_19_slice_total_bits_u8",
+      "algo_comp_02_helper_filter_odd_sum",
+      "algo_comp_03_helper_3stage_chain",
+      "algo_comp_05_helper_fold_mix2",
+      "algo_comp_06_helper_branch_sel",
+      "algo_comp_07_helper_norm2_3args"
+    ],
+    "trace_enabled": true,
+    "allow_structural_edits": true,
+    "summary": {
+      "flat_greedy": {
+        "total": 12,
+        "public_solved": 0,
+        "hidden_solved": 0,
+        "new_wrong_accepts": 0,
+        "total_edits_tried": 0,
+        "public_repairs_succeeded": 0,
+        "funnel": {
+          "eligible": 0,
+          "attempted": 0,
+          "captured": 0,
+          "fidelity_passed": 0,
+          "aligned": 0,
+          "ranking_changed": 0,
+          "edit_attempted": 0,
+          "public_pass": 0,
+          "hidden_score": 0,
+          "trace_calls": 0,
+          "verifier_calls": 0,
+          "peak_trace_bytes": 0,
+          "skip_reasons": {}
+        },
+        "paired_vs_flat_bo12": {
+          "n": 12,
+          "arm_solved": 0,
+          "ref_solved": 0,
+          "only_arm": 0,
+          "only_ref": 0,
+          "only_arm_ids": [],
+          "only_ref_ids": [],
+          "p_value": 1.0
+        },
+        "paired_vs_flat_bo8": {
+          "n": 12,
+          "arm_solved": 0,
+          "ref_solved": 0,
+          "only_arm": 0,
+          "only_ref": 0,
+          "only_arm_ids": [],
+          "only_ref_ids": [],
+          "p_value": 1.0
+        }
+      },
+      "flat_bo8": {
+        "total": 12,
+        "public_solved": 0,
+        "hidden_solved": 0,
+        "new_wrong_accepts": 0,
+        "total_edits_tried": 0,
+        "public_repairs_succeeded": 0,
+        "funnel": {
+          "eligible": 0,
+          "attempted": 0,
+          "captured": 0,
+          "fidelity_passed": 0,
+          "aligned": 0,
+          "ranking_changed": 0,
+          "edit_attempted": 0,
+          "public_pass": 0,
+          "hidden_score": 0,
+          "trace_calls": 0,
+          "verifier_calls": 0,
+          "peak_trace_bytes": 0,
+          "skip_reasons": {}
+        },
+        "paired_vs_flat_bo12": {
+          "n": 12,
+          "arm_solved": 0,
+          "ref_solved": 0,
+          "only_arm": 0,
+          "only_ref": 0,
+          "only_arm_ids": [],
+          "only_ref_ids": [],
+          "p_value": 1.0
+        },
+        "paired_vs_flat_bo8": {
+          "n": 12,
+          "arm_solved": 0,
+          "ref_solved": 0,
+          "only_arm": 0,
+          "only_ref": 0,
+          "only_arm_ids": [],
+          "only_ref_ids": [],
+          "p_value": 1.0
+        }
+      },
+      "flat_bo12": {
+        "total": 12,
+        "public_solved": 0,
+        "hidden_solved": 0,
+        "new_wrong_accepts": 0,
+        "total_edits_tried": 0,
+        "public_repairs_succeeded": 0,
+        "funnel": {
+          "eligible": 0,
+          "attempted": 0,
+          "captured": 0,
+          "fidelity_passed": 0,
+          "aligned": 0,
+          "ranking_changed": 0,
+          "edit_attempted": 0,
+          "public_pass": 0,
+          "hidden_score": 0,
+          "trace_calls": 0,
+          "verifier_calls": 0,
+          "peak_trace_bytes": 0,
+          "skip_reasons": {}
+        },
+        "paired_vs_flat_bo12": {
+          "n": 12,
+          "arm_solved": 0,
+          "ref_solved": 0,
+          "only_arm": 0,
+          "only_ref": 0,
+          "only_arm_ids": [],
+          "only_ref_ids": [],
+          "p_value": 1.0
+        },
+        "paired_vs_flat_bo8": {
+          "n": 12,
+          "arm_solved": 0,
+          "ref_solved": 0,
+          "only_arm": 0,
+          "only_ref": 0,
+          "only_arm_ids": [],
+          "only_ref_ids": [],
+          "p_value": 1.0
+        }
+      },
+      "equal_budget_bo8_plus_4_blind": {
+        "total": 12,
+        "public_solved": 0,
+        "hidden_solved": 0,
+        "new_wrong_accepts": 0,
+        "total_edits_tried": 39,
+        "public_repairs_succeeded": 0,
+        "funnel": {
+          "eligible": 0,
+          "attempted": 0,
+          "captured": 0,
+          "fidelity_passed": 0,
+          "aligned": 0,
+          "ranking_changed": 0,
+          "edit_attempted": 12,
+          "public_pass": 0,
+          "hidden_score": 0,
+          "trace_calls": 0,
+          "verifier_calls": 107,
+          "peak_trace_bytes": 0,
+          "skip_reasons": {}
+        },
+        "paired_vs_flat_bo12": {
+          "n": 12,
+          "arm_solved": 0,
+          "ref_solved": 0,
+          "only_arm": 0,
+          "only_ref": 0,
+          "only_arm_ids": [],
+          "only_ref_ids": [],
+          "p_value": 1.0
+        },
+        "paired_vs_flat_bo8": {
+          "n": 12,
+          "arm_solved": 0,
+          "ref_solved": 0,
+          "only_arm": 0,
+          "only_ref": 0,
+          "only_arm_ids": [],
+          "only_ref_ids": [],
+          "p_value": 1.0
+        }
+      },
+      "equal_budget_bo8_plus_4_failure_class": {
+        "total": 12,
+        "public_solved": 0,
+        "hidden_solved": 0,
+        "new_wrong_accepts": 0,
+        "total_edits_tried": 39,
+        "public_repairs_succeeded": 0,
+        "funnel": {
+          "eligible": 0,
+          "attempted": 0,
+          "captured": 0,
+          "fidelity_passed": 0,
+          "aligned": 0,
+          "ranking_changed": 0,
+          "edit_attempted": 12,
+          "public_pass": 0,
+          "hidden_score": 0,
+          "trace_calls": 0,
+          "verifier_calls": 107,
+          "peak_trace_bytes": 0,
+          "skip_reasons": {}
+        },
+        "paired_vs_flat_bo12": {
+          "n": 12,
+          "arm_solved": 0,
+          "ref_solved": 0,
+          "only_arm": 0,
+          "only_ref": 0,
+          "only_arm_ids": [],
+          "only_ref_ids": [],
+          "p_value": 1.0
+        },
+        "paired_vs_flat_bo8": {
+          "n": 12,
+          "arm_solved": 0,
+          "ref_solved": 0,
+          "only_arm": 0,
+          "only_ref": 0,
+          "only_arm_ids": [],
+          "only_ref_ids": [],
+          "p_value": 1.0
+        }
+      },
+      "equal_budget_bo8_plus_4_trace": {
+        "total": 12,
+        "public_solved": 0,
+        "hidden_solved": 0,
+        "new_wrong_accepts": 0,
+        "total_edits_tried": 39,
+        "public_repairs_succeeded": 0,
+        "funnel": {
+          "eligible": 12,
+          "attempted": 12,
+          "captured": 12,
+          "fidelity_passed": 12,
+          "aligned": 6,
+          "ranking_changed": 4,
+          "edit_attempted": 12,
+          "public_pass": 0,
+          "hidden_score": 0,
+          "trace_calls": 12,
+          "verifier_calls": 107,
+          "peak_trace_bytes": 2094,
+          "skip_reasons": {
+            "abstained_unaligned_output": 6
+          }
+        },
+        "paired_vs_flat_bo12": {
+          "n": 12,
+          "arm_solved": 0,
+          "ref_solved": 0,
+          "only_arm": 0,
+          "only_ref": 0,
+          "only_arm_ids": [],
+          "only_ref_ids": [],
+          "p_value": 1.0
+        },
+        "paired_vs_flat_bo8": {
+          "n": 12,
+          "arm_solved": 0,
+          "ref_solved": 0,
+          "only_arm": 0,
+          "only_ref": 0,
+          "only_arm_ids": [],
+          "only_ref_ids": [],
+          "p_value": 1.0
+        }
+      },
+      "bo12_plus_6_trace": {
+        "total": 12,
+        "public_solved": 0,
+        "hidden_solved": 0,
+        "new_wrong_accepts": 0,
+        "total_edits_tried": 53,
+        "public_repairs_succeeded": 0,
+        "funnel": {
+          "eligible": 12,
+          "attempted": 12,
+          "captured": 12,
+          "fidelity_passed": 12,
+          "aligned": 6,
+          "ranking_changed": 4,
+          "edit_attempted": 12,
+          "public_pass": 0,
+          "hidden_score": 0,
+          "trace_calls": 12,
+          "verifier_calls": 125,
+          "peak_trace_bytes": 2094,
+          "skip_reasons": {
+            "abstained_unaligned_output": 6
+          }
+        },
+        "paired_vs_flat_bo12": {
+          "n": 12,
+          "arm_solved": 0,
+          "ref_solved": 0,
+          "only_arm": 0,
+          "only_ref": 0,
+          "only_arm_ids": [],
+          "only_ref_ids": [],
+          "p_value": 1.0
+        },
+        "paired_vs_flat_bo8": {
+          "n": 12,
+          "arm_solved": 0,
+          "ref_solved": 0,
+          "only_arm": 0,
+          "only_ref": 0,
+          "only_arm_ids": [],
+          "only_ref_ids": [],
+          "p_value": 1.0
+        }
+      }
+    },
+    "all_task_records": [
+      {
+        "task_id": "algo_math_15_sum_cubes_2",
+        "family": "mbpp_i32_math",
+        "p2_split": "development",
+        "long_gt_48": false,
+        "public_status": {
+          "flat_greedy": false,
+          "flat_bo8": false,
+          "flat_bo12": false,
+          "equal_budget_bo8_plus_4_blind": false,
+          "equal_budget_bo8_plus_4_failure_class": false,
+          "equal_budget_bo8_plus_4_trace": false,
+          "bo12_plus_6_trace": false
+        },
+        "hidden_status": {
+          "flat_greedy": false,
+          "flat_bo8": false,
+          "flat_bo12": false,
+          "equal_budget_bo8_plus_4_blind": false,
+          "equal_budget_bo8_plus_4_failure_class": false,
+          "equal_budget_bo8_plus_4_trace": false,
+          "bo12_plus_6_trace": false
+        },
+        "bo8_witness": {
+          "case_index": 0,
+          "case_handle": "case_0",
+          "outcome_kind": "wrong_output",
+          "expected": {
+            "type": "i32",
+            "value": 370
+          },
+          "observed": null,
+          "trapped": false,
+          "trap_category": "none",
+          "trap_reason": "",
+          "stage": "root"
+        },
+        "bo12_witness": {
+          "case_index": 0,
+          "case_handle": "case_0",
+          "outcome_kind": "wrong_output",
+          "expected": {
+            "type": "i32",
+            "value": 370
+          },
+          "observed": null,
+          "trapped": false,
+          "trap_category": "none",
+          "trap_reason": "",
+          "stage": "root"
+        },
+        "arm_results": {
+          "equal_budget_bo8_plus_4_blind": {
+            "edits_tried": 1,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "blind",
+            "trace_used": false,
+            "trace_usable": false,
+            "trace_status": "skipped",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": false,
+              "attempted": false,
+              "captured": false,
+              "fidelity_passed": false,
+              "aligned": false,
+              "ranking_changed": false,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "",
+              "trace_calls": 0,
+              "verifier_calls": 5,
+              "peak_trace_bytes": 0
+            }
+          },
+          "equal_budget_bo8_plus_4_failure_class": {
+            "edits_tried": 1,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "wrong_output",
+            "trace_used": false,
+            "trace_usable": false,
+            "trace_status": "skipped",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": false,
+              "attempted": false,
+              "captured": false,
+              "fidelity_passed": false,
+              "aligned": false,
+              "ranking_changed": false,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "",
+              "trace_calls": 0,
+              "verifier_calls": 5,
+              "peak_trace_bytes": 0
+            }
+          },
+          "equal_budget_bo8_plus_4_trace": {
+            "edits_tried": 1,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "wrong_output",
+            "trace_used": true,
+            "trace_usable": true,
+            "trace_status": "ok",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": true,
+              "attempted": true,
+              "captured": true,
+              "fidelity_passed": true,
+              "aligned": false,
+              "ranking_changed": false,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "abstained_unaligned_output",
+              "trace_calls": 1,
+              "verifier_calls": 5,
+              "peak_trace_bytes": 129
+            }
+          },
+          "bo12_plus_6_trace": {
+            "edits_tried": 1,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "wrong_output",
+            "trace_used": true,
+            "trace_usable": true,
+            "trace_status": "ok",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": true,
+              "attempted": true,
+              "captured": true,
+              "fidelity_passed": true,
+              "aligned": false,
+              "ranking_changed": false,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "abstained_unaligned_output",
+              "trace_calls": 1,
+              "verifier_calls": 5,
+              "peak_trace_bytes": 129
+            }
+          }
+        },
+        "attempted_any_edit": true
+      },
+      {
+        "task_id": "algo_math_19_piecewise_bonus",
+        "family": "mbpp_i32_math",
+        "p2_split": "development",
+        "long_gt_48": false,
+        "public_status": {
+          "flat_greedy": false,
+          "flat_bo8": false,
+          "flat_bo12": false,
+          "equal_budget_bo8_plus_4_blind": false,
+          "equal_budget_bo8_plus_4_failure_class": false,
+          "equal_budget_bo8_plus_4_trace": false,
+          "bo12_plus_6_trace": false
+        },
+        "hidden_status": {
+          "flat_greedy": false,
+          "flat_bo8": false,
+          "flat_bo12": false,
+          "equal_budget_bo8_plus_4_blind": false,
+          "equal_budget_bo8_plus_4_failure_class": false,
+          "equal_budget_bo8_plus_4_trace": false,
+          "bo12_plus_6_trace": false
+        },
+        "bo8_witness": {
+          "case_index": 1,
+          "case_handle": "case_1",
+          "outcome_kind": "wrong_output",
+          "expected": {
+            "type": "i32",
+            "value": 40
+          },
+          "observed": null,
+          "trapped": false,
+          "trap_category": "none",
+          "trap_reason": "",
+          "stage": "root"
+        },
+        "bo12_witness": {
+          "case_index": 1,
+          "case_handle": "case_1",
+          "outcome_kind": "wrong_output",
+          "expected": {
+            "type": "i32",
+            "value": 40
+          },
+          "observed": null,
+          "trapped": false,
+          "trap_category": "none",
+          "trap_reason": "",
+          "stage": "root"
+        },
+        "arm_results": {
+          "equal_budget_bo8_plus_4_blind": {
+            "edits_tried": 2,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "blind",
+            "trace_used": false,
+            "trace_usable": false,
+            "trace_status": "skipped",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": false,
+              "attempted": false,
+              "captured": false,
+              "fidelity_passed": false,
+              "aligned": false,
+              "ranking_changed": false,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "",
+              "trace_calls": 0,
+              "verifier_calls": 6,
+              "peak_trace_bytes": 0
+            }
+          },
+          "equal_budget_bo8_plus_4_failure_class": {
+            "edits_tried": 2,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "wrong_output",
+            "trace_used": false,
+            "trace_usable": false,
+            "trace_status": "skipped",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": false,
+              "attempted": false,
+              "captured": false,
+              "fidelity_passed": false,
+              "aligned": false,
+              "ranking_changed": false,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "",
+              "trace_calls": 0,
+              "verifier_calls": 6,
+              "peak_trace_bytes": 0
+            }
+          },
+          "equal_budget_bo8_plus_4_trace": {
+            "edits_tried": 2,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "wrong_output",
+            "trace_used": true,
+            "trace_usable": true,
+            "trace_status": "ok",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": true,
+              "attempted": true,
+              "captured": true,
+              "fidelity_passed": true,
+              "aligned": false,
+              "ranking_changed": false,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "abstained_unaligned_output",
+              "trace_calls": 1,
+              "verifier_calls": 6,
+              "peak_trace_bytes": 130
+            }
+          },
+          "bo12_plus_6_trace": {
+            "edits_tried": 2,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "wrong_output",
+            "trace_used": true,
+            "trace_usable": true,
+            "trace_status": "ok",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": true,
+              "attempted": true,
+              "captured": true,
+              "fidelity_passed": true,
+              "aligned": false,
+              "ranking_changed": false,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "abstained_unaligned_output",
+              "trace_calls": 1,
+              "verifier_calls": 6,
+              "peak_trace_bytes": 130
+            }
+          }
+        },
+        "attempted_any_edit": true
+      },
+      {
+        "task_id": "algo_u8_07_find_zero_u8",
+        "family": "slice_byte_scan",
+        "p2_split": "development",
+        "long_gt_48": false,
+        "public_status": {
+          "flat_greedy": false,
+          "flat_bo8": false,
+          "flat_bo12": false,
+          "equal_budget_bo8_plus_4_blind": false,
+          "equal_budget_bo8_plus_4_failure_class": false,
+          "equal_budget_bo8_plus_4_trace": false,
+          "bo12_plus_6_trace": false
+        },
+        "hidden_status": {
+          "flat_greedy": false,
+          "flat_bo8": false,
+          "flat_bo12": false,
+          "equal_budget_bo8_plus_4_blind": false,
+          "equal_budget_bo8_plus_4_failure_class": false,
+          "equal_budget_bo8_plus_4_trace": false,
+          "bo12_plus_6_trace": false
+        },
+        "bo8_witness": {
+          "case_index": 2,
+          "case_handle": "case_2",
+          "outcome_kind": "wrong_output",
+          "expected": {
+            "type": "i32",
+            "value": 0
+          },
+          "observed": null,
+          "trapped": false,
+          "trap_category": "none",
+          "trap_reason": "",
+          "stage": "root"
+        },
+        "bo12_witness": {
+          "case_index": 2,
+          "case_handle": "case_2",
+          "outcome_kind": "wrong_output",
+          "expected": {
+            "type": "i32",
+            "value": 0
+          },
+          "observed": null,
+          "trapped": false,
+          "trap_category": "none",
+          "trap_reason": "",
+          "stage": "root"
+        },
+        "arm_results": {
+          "equal_budget_bo8_plus_4_blind": {
+            "edits_tried": 4,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "blind",
+            "trace_used": false,
+            "trace_usable": false,
+            "trace_status": "skipped",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": false,
+              "attempted": false,
+              "captured": false,
+              "fidelity_passed": false,
+              "aligned": false,
+              "ranking_changed": false,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "",
+              "trace_calls": 0,
+              "verifier_calls": 12,
+              "peak_trace_bytes": 0
+            }
+          },
+          "equal_budget_bo8_plus_4_failure_class": {
+            "edits_tried": 4,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "wrong_output",
+            "trace_used": false,
+            "trace_usable": false,
+            "trace_status": "skipped",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": false,
+              "attempted": false,
+              "captured": false,
+              "fidelity_passed": false,
+              "aligned": false,
+              "ranking_changed": false,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "",
+              "trace_calls": 0,
+              "verifier_calls": 12,
+              "peak_trace_bytes": 0
+            }
+          },
+          "equal_budget_bo8_plus_4_trace": {
+            "edits_tried": 4,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "wrong_output",
+            "trace_used": true,
+            "trace_usable": true,
+            "trace_status": "ok",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": true,
+              "attempted": true,
+              "captured": true,
+              "fidelity_passed": true,
+              "aligned": false,
+              "ranking_changed": false,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "abstained_unaligned_output",
+              "trace_calls": 1,
+              "verifier_calls": 12,
+              "peak_trace_bytes": 1808
+            }
+          },
+          "bo12_plus_6_trace": {
+            "edits_tried": 6,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "wrong_output",
+            "trace_used": true,
+            "trace_usable": true,
+            "trace_status": "ok",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": true,
+              "attempted": true,
+              "captured": true,
+              "fidelity_passed": true,
+              "aligned": false,
+              "ranking_changed": false,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "abstained_unaligned_output",
+              "trace_calls": 1,
+              "verifier_calls": 14,
+              "peak_trace_bytes": 1808
+            }
+          }
+        },
+        "attempted_any_edit": true
+      },
+      {
+        "task_id": "algo_u8_10_sum_even_indices",
+        "family": "slice_byte_scan",
+        "p2_split": "development",
+        "long_gt_48": false,
+        "public_status": {
+          "flat_greedy": false,
+          "flat_bo8": false,
+          "flat_bo12": false,
+          "equal_budget_bo8_plus_4_blind": false,
+          "equal_budget_bo8_plus_4_failure_class": false,
+          "equal_budget_bo8_plus_4_trace": false,
+          "bo12_plus_6_trace": false
+        },
+        "hidden_status": {
+          "flat_greedy": false,
+          "flat_bo8": false,
+          "flat_bo12": false,
+          "equal_budget_bo8_plus_4_blind": false,
+          "equal_budget_bo8_plus_4_failure_class": false,
+          "equal_budget_bo8_plus_4_trace": false,
+          "bo12_plus_6_trace": false
+        },
+        "bo8_witness": {
+          "case_index": 3,
+          "case_handle": "case_3",
+          "outcome_kind": "wrong_output",
+          "expected": {
+            "type": "i32",
+            "value": 25
+          },
+          "observed": null,
+          "trapped": false,
+          "trap_category": "none",
+          "trap_reason": "",
+          "stage": "root"
+        },
+        "bo12_witness": {
+          "case_index": 3,
+          "case_handle": "case_3",
+          "outcome_kind": "wrong_output",
+          "expected": {
+            "type": "i32",
+            "value": 25
+          },
+          "observed": null,
+          "trapped": false,
+          "trap_category": "none",
+          "trap_reason": "",
+          "stage": "root"
+        },
+        "arm_results": {
+          "equal_budget_bo8_plus_4_blind": {
+            "edits_tried": 4,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "blind",
+            "trace_used": false,
+            "trace_usable": false,
+            "trace_status": "skipped",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": false,
+              "attempted": false,
+              "captured": false,
+              "fidelity_passed": false,
+              "aligned": false,
+              "ranking_changed": false,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "",
+              "trace_calls": 0,
+              "verifier_calls": 8,
+              "peak_trace_bytes": 0
+            }
+          },
+          "equal_budget_bo8_plus_4_failure_class": {
+            "edits_tried": 4,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "wrong_output",
+            "trace_used": false,
+            "trace_usable": false,
+            "trace_status": "skipped",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": false,
+              "attempted": false,
+              "captured": false,
+              "fidelity_passed": false,
+              "aligned": false,
+              "ranking_changed": false,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "",
+              "trace_calls": 0,
+              "verifier_calls": 12,
+              "peak_trace_bytes": 0
+            }
+          },
+          "equal_budget_bo8_plus_4_trace": {
+            "edits_tried": 4,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "wrong_output",
+            "trace_used": true,
+            "trace_usable": true,
+            "trace_status": "ok",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": true,
+              "attempted": true,
+              "captured": true,
+              "fidelity_passed": true,
+              "aligned": false,
+              "ranking_changed": false,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "abstained_unaligned_output",
+              "trace_calls": 1,
+              "verifier_calls": 12,
+              "peak_trace_bytes": 2094
+            }
+          },
+          "bo12_plus_6_trace": {
+            "edits_tried": 6,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "wrong_output",
+            "trace_used": true,
+            "trace_usable": true,
+            "trace_status": "ok",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": true,
+              "attempted": true,
+              "captured": true,
+              "fidelity_passed": true,
+              "aligned": false,
+              "ranking_changed": false,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "abstained_unaligned_output",
+              "trace_calls": 1,
+              "verifier_calls": 14,
+              "peak_trace_bytes": 2094
+            }
+          }
+        },
+        "attempted_any_edit": true
+      },
+      {
+        "task_id": "algo_u8_13_inplace_prefix_xor",
+        "family": "slice_byte_scan",
+        "p2_split": "development",
+        "long_gt_48": false,
+        "public_status": {
+          "flat_greedy": false,
+          "flat_bo8": false,
+          "flat_bo12": false,
+          "equal_budget_bo8_plus_4_blind": false,
+          "equal_budget_bo8_plus_4_failure_class": false,
+          "equal_budget_bo8_plus_4_trace": false,
+          "bo12_plus_6_trace": false
+        },
+        "hidden_status": {
+          "flat_greedy": false,
+          "flat_bo8": false,
+          "flat_bo12": false,
+          "equal_budget_bo8_plus_4_blind": false,
+          "equal_budget_bo8_plus_4_failure_class": false,
+          "equal_budget_bo8_plus_4_trace": false,
+          "bo12_plus_6_trace": false
+        },
+        "bo8_witness": {
+          "case_index": 2,
+          "case_handle": "case_2",
+          "outcome_kind": "wrong_output",
+          "expected": {
+            "type": "i32",
+            "value": 0
+          },
+          "observed": null,
+          "trapped": false,
+          "trap_category": "none",
+          "trap_reason": "",
+          "stage": "root"
+        },
+        "bo12_witness": {
+          "case_index": 2,
+          "case_handle": "case_2",
+          "outcome_kind": "wrong_output",
+          "expected": {
+            "type": "i32",
+            "value": 0
+          },
+          "observed": null,
+          "trapped": false,
+          "trap_category": "none",
+          "trap_reason": "",
+          "stage": "root"
+        },
+        "arm_results": {
+          "equal_budget_bo8_plus_4_blind": {
+            "edits_tried": 4,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "blind",
+            "trace_used": false,
+            "trace_usable": false,
+            "trace_status": "skipped",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": false,
+              "attempted": false,
+              "captured": false,
+              "fidelity_passed": false,
+              "aligned": false,
+              "ranking_changed": false,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "",
+              "trace_calls": 0,
+              "verifier_calls": 8,
+              "peak_trace_bytes": 0
+            }
+          },
+          "equal_budget_bo8_plus_4_failure_class": {
+            "edits_tried": 4,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "wrong_output",
+            "trace_used": false,
+            "trace_usable": false,
+            "trace_status": "skipped",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": false,
+              "attempted": false,
+              "captured": false,
+              "fidelity_passed": false,
+              "aligned": false,
+              "ranking_changed": false,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "",
+              "trace_calls": 0,
+              "verifier_calls": 8,
+              "peak_trace_bytes": 0
+            }
+          },
+          "equal_budget_bo8_plus_4_trace": {
+            "edits_tried": 4,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "wrong_output",
+            "trace_used": true,
+            "trace_usable": true,
+            "trace_status": "ok",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": true,
+              "attempted": true,
+              "captured": true,
+              "fidelity_passed": true,
+              "aligned": false,
+              "ranking_changed": false,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "abstained_unaligned_output",
+              "trace_calls": 1,
+              "verifier_calls": 8,
+              "peak_trace_bytes": 1758
+            }
+          },
+          "bo12_plus_6_trace": {
+            "edits_tried": 6,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "wrong_output",
+            "trace_used": true,
+            "trace_usable": true,
+            "trace_status": "ok",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": true,
+              "attempted": true,
+              "captured": true,
+              "fidelity_passed": true,
+              "aligned": false,
+              "ranking_changed": false,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "abstained_unaligned_output",
+              "trace_calls": 1,
+              "verifier_calls": 10,
+              "peak_trace_bytes": 1758
+            }
+          }
+        },
+        "attempted_any_edit": true
+      },
+      {
+        "task_id": "algo_u8_14_inplace_reverse_u8",
+        "family": "slice_byte_scan",
+        "p2_split": "development",
+        "long_gt_48": true,
+        "public_status": {
+          "flat_greedy": false,
+          "flat_bo8": false,
+          "flat_bo12": false,
+          "equal_budget_bo8_plus_4_blind": false,
+          "equal_budget_bo8_plus_4_failure_class": false,
+          "equal_budget_bo8_plus_4_trace": false,
+          "bo12_plus_6_trace": false
+        },
+        "hidden_status": {
+          "flat_greedy": false,
+          "flat_bo8": false,
+          "flat_bo12": false,
+          "equal_budget_bo8_plus_4_blind": false,
+          "equal_budget_bo8_plus_4_failure_class": false,
+          "equal_budget_bo8_plus_4_trace": false,
+          "bo12_plus_6_trace": false
+        },
+        "bo8_witness": {
+          "case_index": 1,
+          "case_handle": "case_1",
+          "outcome_kind": "wrong_output",
+          "expected": {
+            "type": "i32",
+            "value": 0
+          },
+          "observed": null,
+          "trapped": false,
+          "trap_category": "none",
+          "trap_reason": "",
+          "stage": "root"
+        },
+        "bo12_witness": {
+          "case_index": 1,
+          "case_handle": "case_1",
+          "outcome_kind": "wrong_output",
+          "expected": {
+            "type": "i32",
+            "value": 0
+          },
+          "observed": null,
+          "trapped": false,
+          "trap_category": "none",
+          "trap_reason": "",
+          "stage": "root"
+        },
+        "arm_results": {
+          "equal_budget_bo8_plus_4_blind": {
+            "edits_tried": 4,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "blind",
+            "trace_used": false,
+            "trace_usable": false,
+            "trace_status": "skipped",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": false,
+              "attempted": false,
+              "captured": false,
+              "fidelity_passed": false,
+              "aligned": false,
+              "ranking_changed": false,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "",
+              "trace_calls": 0,
+              "verifier_calls": 16,
+              "peak_trace_bytes": 0
+            }
+          },
+          "equal_budget_bo8_plus_4_failure_class": {
+            "edits_tried": 4,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "wrong_output",
+            "trace_used": false,
+            "trace_usable": false,
+            "trace_status": "skipped",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": false,
+              "attempted": false,
+              "captured": false,
+              "fidelity_passed": false,
+              "aligned": false,
+              "ranking_changed": false,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "",
+              "trace_calls": 0,
+              "verifier_calls": 12,
+              "peak_trace_bytes": 0
+            }
+          },
+          "equal_budget_bo8_plus_4_trace": {
+            "edits_tried": 4,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "wrong_output",
+            "trace_used": true,
+            "trace_usable": true,
+            "trace_status": "ok",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": true,
+              "attempted": true,
+              "captured": true,
+              "fidelity_passed": true,
+              "aligned": true,
+              "ranking_changed": true,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "",
+              "trace_calls": 1,
+              "verifier_calls": 12,
+              "peak_trace_bytes": 1026
+            }
+          },
+          "bo12_plus_6_trace": {
+            "edits_tried": 6,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "wrong_output",
+            "trace_used": true,
+            "trace_usable": true,
+            "trace_status": "ok",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": true,
+              "attempted": true,
+              "captured": true,
+              "fidelity_passed": true,
+              "aligned": true,
+              "ranking_changed": true,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "",
+              "trace_calls": 1,
+              "verifier_calls": 14,
+              "peak_trace_bytes": 1026
+            }
+          }
+        },
+        "attempted_any_edit": true
+      },
+      {
+        "task_id": "algo_u8_19_slice_total_bits_u8",
+        "family": "slice_byte_scan",
+        "p2_split": "development",
+        "long_gt_48": false,
+        "public_status": {
+          "flat_greedy": false,
+          "flat_bo8": false,
+          "flat_bo12": false,
+          "equal_budget_bo8_plus_4_blind": false,
+          "equal_budget_bo8_plus_4_failure_class": false,
+          "equal_budget_bo8_plus_4_trace": false,
+          "bo12_plus_6_trace": false
+        },
+        "hidden_status": {
+          "flat_greedy": false,
+          "flat_bo8": false,
+          "flat_bo12": false,
+          "equal_budget_bo8_plus_4_blind": false,
+          "equal_budget_bo8_plus_4_failure_class": false,
+          "equal_budget_bo8_plus_4_trace": false,
+          "bo12_plus_6_trace": false
+        },
+        "bo8_witness": {
+          "case_index": 1,
+          "case_handle": "case_1",
+          "outcome_kind": "wrong_output",
+          "expected": {
+            "type": "i32",
+            "value": 3
+          },
+          "observed": null,
+          "trapped": false,
+          "trap_category": "none",
+          "trap_reason": "",
+          "stage": "root"
+        },
+        "bo12_witness": {
+          "case_index": 1,
+          "case_handle": "case_1",
+          "outcome_kind": "wrong_output",
+          "expected": {
+            "type": "i32",
+            "value": 3
+          },
+          "observed": null,
+          "trapped": false,
+          "trap_category": "none",
+          "trap_reason": "",
+          "stage": "root"
+        },
+        "arm_results": {
+          "equal_budget_bo8_plus_4_blind": {
+            "edits_tried": 4,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "blind",
+            "trace_used": false,
+            "trace_usable": false,
+            "trace_status": "skipped",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": false,
+              "attempted": false,
+              "captured": false,
+              "fidelity_passed": false,
+              "aligned": false,
+              "ranking_changed": false,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "",
+              "trace_calls": 0,
+              "verifier_calls": 8,
+              "peak_trace_bytes": 0
+            }
+          },
+          "equal_budget_bo8_plus_4_failure_class": {
+            "edits_tried": 4,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "wrong_output",
+            "trace_used": false,
+            "trace_usable": false,
+            "trace_status": "skipped",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": false,
+              "attempted": false,
+              "captured": false,
+              "fidelity_passed": false,
+              "aligned": false,
+              "ranking_changed": false,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "",
+              "trace_calls": 0,
+              "verifier_calls": 8,
+              "peak_trace_bytes": 0
+            }
+          },
+          "equal_budget_bo8_plus_4_trace": {
+            "edits_tried": 4,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "wrong_output",
+            "trace_used": true,
+            "trace_usable": true,
+            "trace_status": "ok",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": true,
+              "attempted": true,
+              "captured": true,
+              "fidelity_passed": true,
+              "aligned": false,
+              "ranking_changed": false,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "abstained_unaligned_output",
+              "trace_calls": 1,
+              "verifier_calls": 8,
+              "peak_trace_bytes": 1024
+            }
+          },
+          "bo12_plus_6_trace": {
+            "edits_tried": 6,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "wrong_output",
+            "trace_used": true,
+            "trace_usable": true,
+            "trace_status": "ok",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": true,
+              "attempted": true,
+              "captured": true,
+              "fidelity_passed": true,
+              "aligned": false,
+              "ranking_changed": false,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "abstained_unaligned_output",
+              "trace_calls": 1,
+              "verifier_calls": 10,
+              "peak_trace_bytes": 1024
+            }
+          }
+        },
+        "attempted_any_edit": true
+      },
+      {
+        "task_id": "algo_comp_02_helper_filter_odd_sum",
+        "family": "compositional_dag",
+        "p2_split": "development",
+        "long_gt_48": false,
+        "public_status": {
+          "flat_greedy": false,
+          "flat_bo8": false,
+          "flat_bo12": false,
+          "equal_budget_bo8_plus_4_blind": false,
+          "equal_budget_bo8_plus_4_failure_class": false,
+          "equal_budget_bo8_plus_4_trace": false,
+          "bo12_plus_6_trace": false
+        },
+        "hidden_status": {
+          "flat_greedy": false,
+          "flat_bo8": false,
+          "flat_bo12": false,
+          "equal_budget_bo8_plus_4_blind": false,
+          "equal_budget_bo8_plus_4_failure_class": false,
+          "equal_budget_bo8_plus_4_trace": false,
+          "bo12_plus_6_trace": false
+        },
+        "bo8_witness": {
+          "case_index": 1,
+          "case_handle": "case_1",
+          "outcome_kind": "wrong_output",
+          "expected": {
+            "type": "i32",
+            "value": 0
+          },
+          "observed": null,
+          "trapped": false,
+          "trap_category": "none",
+          "trap_reason": "",
+          "stage": "root"
+        },
+        "bo12_witness": {
+          "case_index": 1,
+          "case_handle": "case_1",
+          "outcome_kind": "wrong_output",
+          "expected": {
+            "type": "i32",
+            "value": 0
+          },
+          "observed": null,
+          "trapped": false,
+          "trap_category": "none",
+          "trap_reason": "",
+          "stage": "root"
+        },
+        "arm_results": {
+          "equal_budget_bo8_plus_4_blind": {
+            "edits_tried": 4,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "blind",
+            "trace_used": false,
+            "trace_usable": false,
+            "trace_status": "skipped",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": false,
+              "attempted": false,
+              "captured": false,
+              "fidelity_passed": false,
+              "aligned": false,
+              "ranking_changed": false,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "",
+              "trace_calls": 0,
+              "verifier_calls": 16,
+              "peak_trace_bytes": 0
+            }
+          },
+          "equal_budget_bo8_plus_4_failure_class": {
+            "edits_tried": 4,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "wrong_output",
+            "trace_used": false,
+            "trace_usable": false,
+            "trace_status": "skipped",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": false,
+              "attempted": false,
+              "captured": false,
+              "fidelity_passed": false,
+              "aligned": false,
+              "ranking_changed": false,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "",
+              "trace_calls": 0,
+              "verifier_calls": 16,
+              "peak_trace_bytes": 0
+            }
+          },
+          "equal_budget_bo8_plus_4_trace": {
+            "edits_tried": 4,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "wrong_output",
+            "trace_used": true,
+            "trace_usable": true,
+            "trace_status": "ok",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": true,
+              "attempted": true,
+              "captured": true,
+              "fidelity_passed": true,
+              "aligned": true,
+              "ranking_changed": true,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "",
+              "trace_calls": 1,
+              "verifier_calls": 16,
+              "peak_trace_bytes": 1130
+            }
+          },
+          "bo12_plus_6_trace": {
+            "edits_tried": 6,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "wrong_output",
+            "trace_used": true,
+            "trace_usable": true,
+            "trace_status": "ok",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": true,
+              "attempted": true,
+              "captured": true,
+              "fidelity_passed": true,
+              "aligned": true,
+              "ranking_changed": true,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "",
+              "trace_calls": 1,
+              "verifier_calls": 22,
+              "peak_trace_bytes": 1130
+            }
+          }
+        },
+        "attempted_any_edit": true
+      },
+      {
+        "task_id": "algo_comp_03_helper_3stage_chain",
+        "family": "compositional_dag",
+        "p2_split": "development",
+        "long_gt_48": false,
+        "public_status": {
+          "flat_greedy": false,
+          "flat_bo8": false,
+          "flat_bo12": false,
+          "equal_budget_bo8_plus_4_blind": false,
+          "equal_budget_bo8_plus_4_failure_class": false,
+          "equal_budget_bo8_plus_4_trace": false,
+          "bo12_plus_6_trace": false
+        },
+        "hidden_status": {
+          "flat_greedy": false,
+          "flat_bo8": false,
+          "flat_bo12": false,
+          "equal_budget_bo8_plus_4_blind": false,
+          "equal_budget_bo8_plus_4_failure_class": false,
+          "equal_budget_bo8_plus_4_trace": false,
+          "bo12_plus_6_trace": false
+        },
+        "bo8_witness": {
+          "case_index": 0,
+          "case_handle": "case_0",
+          "outcome_kind": "wrong_output",
+          "expected": {
+            "type": "i32",
+            "value": 100
+          },
+          "observed": null,
+          "trapped": false,
+          "trap_category": "none",
+          "trap_reason": "",
+          "stage": "root"
+        },
+        "bo12_witness": {
+          "case_index": 0,
+          "case_handle": "case_0",
+          "outcome_kind": "wrong_output",
+          "expected": {
+            "type": "i32",
+            "value": 100
+          },
+          "observed": null,
+          "trapped": false,
+          "trap_category": "none",
+          "trap_reason": "",
+          "stage": "root"
+        },
+        "arm_results": {
+          "equal_budget_bo8_plus_4_blind": {
+            "edits_tried": 1,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "blind",
+            "trace_used": false,
+            "trace_usable": false,
+            "trace_status": "skipped",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": false,
+              "attempted": false,
+              "captured": false,
+              "fidelity_passed": false,
+              "aligned": false,
+              "ranking_changed": false,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "",
+              "trace_calls": 0,
+              "verifier_calls": 5,
+              "peak_trace_bytes": 0
+            }
+          },
+          "equal_budget_bo8_plus_4_failure_class": {
+            "edits_tried": 1,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "wrong_output",
+            "trace_used": false,
+            "trace_usable": false,
+            "trace_status": "skipped",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": false,
+              "attempted": false,
+              "captured": false,
+              "fidelity_passed": false,
+              "aligned": false,
+              "ranking_changed": false,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "",
+              "trace_calls": 0,
+              "verifier_calls": 5,
+              "peak_trace_bytes": 0
+            }
+          },
+          "equal_budget_bo8_plus_4_trace": {
+            "edits_tried": 1,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "wrong_output",
+            "trace_used": true,
+            "trace_usable": true,
+            "trace_status": "ok",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": true,
+              "attempted": true,
+              "captured": true,
+              "fidelity_passed": true,
+              "aligned": true,
+              "ranking_changed": false,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "",
+              "trace_calls": 1,
+              "verifier_calls": 5,
+              "peak_trace_bytes": 401
+            }
+          },
+          "bo12_plus_6_trace": {
+            "edits_tried": 1,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "wrong_output",
+            "trace_used": true,
+            "trace_usable": true,
+            "trace_status": "ok",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": true,
+              "attempted": true,
+              "captured": true,
+              "fidelity_passed": true,
+              "aligned": true,
+              "ranking_changed": false,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "",
+              "trace_calls": 1,
+              "verifier_calls": 5,
+              "peak_trace_bytes": 401
+            }
+          }
+        },
+        "attempted_any_edit": true
+      },
+      {
+        "task_id": "algo_comp_05_helper_fold_mix2",
+        "family": "compositional_dag",
+        "p2_split": "development",
+        "long_gt_48": false,
+        "public_status": {
+          "flat_greedy": false,
+          "flat_bo8": false,
+          "flat_bo12": false,
+          "equal_budget_bo8_plus_4_blind": false,
+          "equal_budget_bo8_plus_4_failure_class": false,
+          "equal_budget_bo8_plus_4_trace": false,
+          "bo12_plus_6_trace": false
+        },
+        "hidden_status": {
+          "flat_greedy": false,
+          "flat_bo8": false,
+          "flat_bo12": false,
+          "equal_budget_bo8_plus_4_blind": false,
+          "equal_budget_bo8_plus_4_failure_class": false,
+          "equal_budget_bo8_plus_4_trace": false,
+          "bo12_plus_6_trace": false
+        },
+        "bo8_witness": {
+          "case_index": 1,
+          "case_handle": "case_1",
+          "outcome_kind": "wrong_output",
+          "expected": {
+            "type": "i32",
+            "value": 2
+          },
+          "observed": null,
+          "trapped": false,
+          "trap_category": "none",
+          "trap_reason": "",
+          "stage": "root"
+        },
+        "bo12_witness": {
+          "case_index": 1,
+          "case_handle": "case_1",
+          "outcome_kind": "wrong_output",
+          "expected": {
+            "type": "i32",
+            "value": 2
+          },
+          "observed": null,
+          "trapped": false,
+          "trap_category": "none",
+          "trap_reason": "",
+          "stage": "root"
+        },
+        "arm_results": {
+          "equal_budget_bo8_plus_4_blind": {
+            "edits_tried": 4,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "blind",
+            "trace_used": false,
+            "trace_usable": false,
+            "trace_status": "skipped",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": false,
+              "attempted": false,
+              "captured": false,
+              "fidelity_passed": false,
+              "aligned": false,
+              "ranking_changed": false,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "",
+              "trace_calls": 0,
+              "verifier_calls": 8,
+              "peak_trace_bytes": 0
+            }
+          },
+          "equal_budget_bo8_plus_4_failure_class": {
+            "edits_tried": 4,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "wrong_output",
+            "trace_used": false,
+            "trace_usable": false,
+            "trace_status": "skipped",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": false,
+              "attempted": false,
+              "captured": false,
+              "fidelity_passed": false,
+              "aligned": false,
+              "ranking_changed": false,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "",
+              "trace_calls": 0,
+              "verifier_calls": 8,
+              "peak_trace_bytes": 0
+            }
+          },
+          "equal_budget_bo8_plus_4_trace": {
+            "edits_tried": 4,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "wrong_output",
+            "trace_used": true,
+            "trace_usable": true,
+            "trace_status": "ok",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": true,
+              "attempted": true,
+              "captured": true,
+              "fidelity_passed": true,
+              "aligned": true,
+              "ranking_changed": true,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "",
+              "trace_calls": 1,
+              "verifier_calls": 8,
+              "peak_trace_bytes": 798
+            }
+          },
+          "bo12_plus_6_trace": {
+            "edits_tried": 6,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "wrong_output",
+            "trace_used": true,
+            "trace_usable": true,
+            "trace_status": "ok",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": true,
+              "attempted": true,
+              "captured": true,
+              "fidelity_passed": true,
+              "aligned": true,
+              "ranking_changed": true,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "",
+              "trace_calls": 1,
+              "verifier_calls": 10,
+              "peak_trace_bytes": 798
+            }
+          }
+        },
+        "attempted_any_edit": true
+      },
+      {
+        "task_id": "algo_comp_06_helper_branch_sel",
+        "family": "compositional_dag",
+        "p2_split": "development",
+        "long_gt_48": false,
+        "public_status": {
+          "flat_greedy": false,
+          "flat_bo8": false,
+          "flat_bo12": false,
+          "equal_budget_bo8_plus_4_blind": false,
+          "equal_budget_bo8_plus_4_failure_class": false,
+          "equal_budget_bo8_plus_4_trace": false,
+          "bo12_plus_6_trace": false
+        },
+        "hidden_status": {
+          "flat_greedy": false,
+          "flat_bo8": false,
+          "flat_bo12": false,
+          "equal_budget_bo8_plus_4_blind": false,
+          "equal_budget_bo8_plus_4_failure_class": false,
+          "equal_budget_bo8_plus_4_trace": false,
+          "bo12_plus_6_trace": false
+        },
+        "bo8_witness": {
+          "case_index": 0,
+          "case_handle": "case_0",
+          "outcome_kind": "wrong_output",
+          "expected": {
+            "type": "i32",
+            "value": 8
+          },
+          "observed": null,
+          "trapped": false,
+          "trap_category": "none",
+          "trap_reason": "",
+          "stage": "root"
+        },
+        "bo12_witness": {
+          "case_index": 0,
+          "case_handle": "case_0",
+          "outcome_kind": "wrong_output",
+          "expected": {
+            "type": "i32",
+            "value": 8
+          },
+          "observed": null,
+          "trapped": false,
+          "trap_category": "none",
+          "trap_reason": "",
+          "stage": "root"
+        },
+        "arm_results": {
+          "equal_budget_bo8_plus_4_blind": {
+            "edits_tried": 4,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "blind",
+            "trace_used": false,
+            "trace_usable": false,
+            "trace_status": "skipped",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": false,
+              "attempted": false,
+              "captured": false,
+              "fidelity_passed": false,
+              "aligned": false,
+              "ranking_changed": false,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "",
+              "trace_calls": 0,
+              "verifier_calls": 8,
+              "peak_trace_bytes": 0
+            }
+          },
+          "equal_budget_bo8_plus_4_failure_class": {
+            "edits_tried": 4,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "wrong_output",
+            "trace_used": false,
+            "trace_usable": false,
+            "trace_status": "skipped",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": false,
+              "attempted": false,
+              "captured": false,
+              "fidelity_passed": false,
+              "aligned": false,
+              "ranking_changed": false,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "",
+              "trace_calls": 0,
+              "verifier_calls": 8,
+              "peak_trace_bytes": 0
+            }
+          },
+          "equal_budget_bo8_plus_4_trace": {
+            "edits_tried": 4,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "wrong_output",
+            "trace_used": true,
+            "trace_usable": true,
+            "trace_status": "ok",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": true,
+              "attempted": true,
+              "captured": true,
+              "fidelity_passed": true,
+              "aligned": true,
+              "ranking_changed": true,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "",
+              "trace_calls": 1,
+              "verifier_calls": 8,
+              "peak_trace_bytes": 671
+            }
+          },
+          "bo12_plus_6_trace": {
+            "edits_tried": 4,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "wrong_output",
+            "trace_used": true,
+            "trace_usable": true,
+            "trace_status": "ok",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": true,
+              "attempted": true,
+              "captured": true,
+              "fidelity_passed": true,
+              "aligned": true,
+              "ranking_changed": true,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "",
+              "trace_calls": 1,
+              "verifier_calls": 8,
+              "peak_trace_bytes": 671
+            }
+          }
+        },
+        "attempted_any_edit": true
+      },
+      {
+        "task_id": "algo_comp_07_helper_norm2_3args",
+        "family": "compositional_dag",
+        "p2_split": "development",
+        "long_gt_48": false,
+        "public_status": {
+          "flat_greedy": false,
+          "flat_bo8": false,
+          "flat_bo12": false,
+          "equal_budget_bo8_plus_4_blind": false,
+          "equal_budget_bo8_plus_4_failure_class": false,
+          "equal_budget_bo8_plus_4_trace": false,
+          "bo12_plus_6_trace": false
+        },
+        "hidden_status": {
+          "flat_greedy": false,
+          "flat_bo8": false,
+          "flat_bo12": false,
+          "equal_budget_bo8_plus_4_blind": false,
+          "equal_budget_bo8_plus_4_failure_class": false,
+          "equal_budget_bo8_plus_4_trace": false,
+          "bo12_plus_6_trace": false
+        },
+        "bo8_witness": {
+          "case_index": 1,
+          "case_handle": "case_1",
+          "outcome_kind": "wrong_output",
+          "expected": {
+            "type": "i32",
+            "value": 28
+          },
+          "observed": null,
+          "trapped": false,
+          "trap_category": "none",
+          "trap_reason": "",
+          "stage": "root"
+        },
+        "bo12_witness": {
+          "case_index": 1,
+          "case_handle": "case_1",
+          "outcome_kind": "wrong_output",
+          "expected": {
+            "type": "i32",
+            "value": 28
+          },
+          "observed": null,
+          "trapped": false,
+          "trap_category": "none",
+          "trap_reason": "",
+          "stage": "root"
+        },
+        "arm_results": {
+          "equal_budget_bo8_plus_4_blind": {
+            "edits_tried": 3,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "blind",
+            "trace_used": false,
+            "trace_usable": false,
+            "trace_status": "skipped",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": false,
+              "attempted": false,
+              "captured": false,
+              "fidelity_passed": false,
+              "aligned": false,
+              "ranking_changed": false,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "",
+              "trace_calls": 0,
+              "verifier_calls": 7,
+              "peak_trace_bytes": 0
+            }
+          },
+          "equal_budget_bo8_plus_4_failure_class": {
+            "edits_tried": 3,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "wrong_output",
+            "trace_used": false,
+            "trace_usable": false,
+            "trace_status": "skipped",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": false,
+              "attempted": false,
+              "captured": false,
+              "fidelity_passed": false,
+              "aligned": false,
+              "ranking_changed": false,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "",
+              "trace_calls": 0,
+              "verifier_calls": 7,
+              "peak_trace_bytes": 0
+            }
+          },
+          "equal_budget_bo8_plus_4_trace": {
+            "edits_tried": 3,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "wrong_output",
+            "trace_used": true,
+            "trace_usable": true,
+            "trace_status": "ok",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": true,
+              "attempted": true,
+              "captured": true,
+              "fidelity_passed": true,
+              "aligned": true,
+              "ranking_changed": false,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "",
+              "trace_calls": 1,
+              "verifier_calls": 7,
+              "peak_trace_bytes": 1252
+            }
+          },
+          "bo12_plus_6_trace": {
+            "edits_tried": 3,
+            "repaired_public_passed": false,
+            "hidden_passed": false,
+            "trap_kind": "wrong_output",
+            "trace_used": true,
+            "trace_usable": true,
+            "trace_status": "ok",
+            "unavailable_reason": "",
+            "applied_edit": null,
+            "funnel": {
+              "eligible": true,
+              "attempted": true,
+              "captured": true,
+              "fidelity_passed": true,
+              "aligned": true,
+              "ranking_changed": false,
+              "edit_attempted": true,
+              "public_pass": false,
+              "skip_reason": "",
+              "trace_calls": 1,
+              "verifier_calls": 7,
+              "peak_trace_bytes": 1252
+            }
+          }
+        },
+        "attempted_any_edit": true
+      }
+    ]
+  },
+  "part_b_p11_stage_conditioned": {
+    "families": [
+      {
+        "family_id": "above_mean_count_i32",
+        "flat_greedy": {
+          "candidates_charged": 1,
+          "public_passed": false,
+          "hidden_passed": false,
+          "sentinels_intact": true
+        },
+        "flat_bo12": {
+          "candidates_charged": 12,
+          "public_passed": false,
+          "hidden_passed": true,
+          "sentinels_intact": true
+        },
+        "stage0_predicted_valid": true,
+        "stage0_predicted_public_passed": 2,
+        "stage0_public_total": 4,
+        "deployable_arms": {
+          "fixed_plan_sigs_only": {
+            "candidates_charged": 8,
+            "recoveries_used": 0,
+            "added_context_chars": 0,
+            "public_passed": false,
+            "public_passed_count": 2,
+            "public_total": 4,
+            "hidden_passed": false,
+            "sentinels_intact": true,
+            "helper_execution_status": "not_executed",
+            "output_sensitivity": "not_executed",
+            "genuine_composition_win": false
+          },
+          "fixed_plan_neutral_length_matched": {
+            "candidates_charged": 8,
+            "recoveries_used": 0,
+            "added_context_chars": 149,
+            "public_passed": false,
+            "public_passed_count": 2,
+            "public_total": 4,
+            "hidden_passed": false,
+            "sentinels_intact": true,
+            "helper_execution_status": "not_executed",
+            "output_sensitivity": "not_executed",
+            "genuine_composition_win": false
+          },
+          "fixed_plan_checked_behavior": {
+            "candidates_charged": 12,
+            "recoveries_used": 1,
+            "added_context_chars": 149,
+            "public_passed": false,
+            "public_passed_count": 2,
+            "public_total": 4,
+            "hidden_passed": false,
+            "sentinels_intact": true,
+            "helper_execution_status": "not_executed",
+            "output_sensitivity": "not_executed",
+            "genuine_composition_win": false
+          }
+        },
+        "diagnostic_only_trusted_upstream_arms": {
+          "fixed_plan_sigs_only": {
+            "candidates_charged": 4,
+            "recoveries_used": 0,
+            "added_context_chars": 0,
+            "public_passed": false,
+            "public_passed_count": 2,
+            "public_total": 4,
+            "hidden_passed": false,
+            "sentinels_intact": true,
+            "helper_execution_status": "not_executed",
+            "output_sensitivity": "not_executed",
+            "genuine_composition_win": false
+          },
+          "fixed_plan_neutral_length_matched": {
+            "candidates_charged": 4,
+            "recoveries_used": 0,
+            "added_context_chars": 149,
+            "public_passed": false,
+            "public_passed_count": 2,
+            "public_total": 4,
+            "hidden_passed": false,
+            "sentinels_intact": true,
+            "helper_execution_status": "not_executed",
+            "output_sensitivity": "not_executed",
+            "genuine_composition_win": false
+          },
+          "fixed_plan_checked_behavior": {
+            "candidates_charged": 8,
+            "recoveries_used": 1,
+            "added_context_chars": 149,
+            "public_passed": false,
+            "public_passed_count": 2,
+            "public_total": 4,
+            "hidden_passed": false,
+            "sentinels_intact": true,
+            "helper_execution_status": "not_executed",
+            "output_sensitivity": "not_executed",
+            "genuine_composition_win": false
+          }
+        }
+      },
+      {
+        "family_id": "filter_cap_sum_i32",
+        "flat_greedy": {
+          "candidates_charged": 1,
+          "public_passed": false,
+          "hidden_passed": false,
+          "sentinels_intact": true
+        },
+        "flat_bo12": {
+          "candidates_charged": 12,
+          "public_passed": false,
+          "hidden_passed": false,
+          "sentinels_intact": true
+        },
+        "stage0_predicted_valid": true,
+        "stage0_predicted_public_passed": 3,
+        "stage0_public_total": 4,
+        "deployable_arms": {
+          "fixed_plan_sigs_only": {
+            "candidates_charged": 8,
+            "recoveries_used": 0,
+            "added_context_chars": 0,
+            "public_passed": false,
+            "public_passed_count": 1,
+            "public_total": 3,
+            "hidden_passed": false,
+            "sentinels_intact": true,
+            "helper_execution_status": "not_executed",
+            "output_sensitivity": "not_executed",
+            "genuine_composition_win": false
+          },
+          "fixed_plan_neutral_length_matched": {
+            "candidates_charged": 8,
+            "recoveries_used": 0,
+            "added_context_chars": 152,
+            "public_passed": false,
+            "public_passed_count": 1,
+            "public_total": 3,
+            "hidden_passed": false,
+            "sentinels_intact": true,
+            "helper_execution_status": "not_executed",
+            "output_sensitivity": "not_executed",
+            "genuine_composition_win": false
+          },
+          "fixed_plan_checked_behavior": {
+            "candidates_charged": 12,
+            "recoveries_used": 1,
+            "added_context_chars": 152,
+            "public_passed": false,
+            "public_passed_count": 1,
+            "public_total": 3,
+            "hidden_passed": false,
+            "sentinels_intact": true,
+            "helper_execution_status": "unknown",
+            "output_sensitivity": "not_tested",
+            "genuine_composition_win": false
+          }
+        },
+        "diagnostic_only_trusted_upstream_arms": {
+          "fixed_plan_sigs_only": {
+            "candidates_charged": 4,
+            "recoveries_used": 0,
+            "added_context_chars": 0,
+            "public_passed": false,
+            "public_passed_count": 1,
+            "public_total": 3,
+            "hidden_passed": false,
+            "sentinels_intact": true,
+            "helper_execution_status": "not_executed",
+            "output_sensitivity": "not_executed",
+            "genuine_composition_win": false
+          },
+          "fixed_plan_neutral_length_matched": {
+            "candidates_charged": 4,
+            "recoveries_used": 0,
+            "added_context_chars": 152,
+            "public_passed": false,
+            "public_passed_count": 1,
+            "public_total": 3,
+            "hidden_passed": false,
+            "sentinels_intact": true,
+            "helper_execution_status": "not_executed",
+            "output_sensitivity": "not_executed",
+            "genuine_composition_win": false
+          },
+          "fixed_plan_checked_behavior": {
+            "candidates_charged": 8,
+            "recoveries_used": 1,
+            "added_context_chars": 152,
+            "public_passed": false,
+            "public_passed_count": 1,
+            "public_total": 3,
+            "hidden_passed": false,
+            "sentinels_intact": true,
+            "helper_execution_status": "unknown",
+            "output_sensitivity": "not_tested",
+            "genuine_composition_win": false
+          }
+        }
+      }
+    ]
+  },
+  "wall_seconds": 242.45
+}
