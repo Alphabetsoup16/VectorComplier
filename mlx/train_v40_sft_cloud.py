@@ -1833,9 +1833,7 @@ def _eval_realworld_suite(
                     if isinstance(a, dict)
                     else {
                         "type": pt[i] if i < len(pt) else "i32",
-                        "value": float(a)
-                        if (pt[i] if i < len(pt) else "i32") == "f32"
-                        else int(a),
+                        "value": float(a) if (pt[i] if i < len(pt) else "i32") == "f32" else int(a),
                     }
                     for i, a in enumerate(c["args"])
                 ],
@@ -1948,9 +1946,7 @@ def main() -> None:
         if line.strip()
     ]
     val_rows = [r for r in val_rows_raw if r.get("cases")]
-    val_norm_prompts = {
-        _norm_split_prompt(r["prompt"]) for r in val_rows_raw if r.get("prompt")
-    }
+    val_norm_prompts = {_norm_split_prompt(r["prompt"]) for r in val_rows_raw if r.get("prompt")}
     excl_sft_val_overlap = 0
     if args.epochs > 0:
         train_rows_raw = [
@@ -2158,9 +2154,7 @@ def main() -> None:
             lambda: {"solved": 0, "valid": 0, "total": 0}
         )
         for vi, row in enumerate(val_rows):
-            init_kvs, logits0, t_tot = head._prefill_kv(
-                h_v38[vi].unsqueeze(0), _row_sig_id(row)
-            )
+            init_kvs, logits0, t_tot = head._prefill_kv(h_v38[vi].unsqueeze(0), _row_sig_id(row))
             _, mod = head._decode_from_kv(init_kvs, logits0, t_tot, row, pool)
             ok_v = pool.eval_cases_detailed(mod, list(row["cases"]))["all_passed"]
             v38_valid += int(mod is not None)

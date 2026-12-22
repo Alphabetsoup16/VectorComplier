@@ -226,7 +226,9 @@ def main() -> None:
     va_internal_dups = len(all_va_list) - len(set(all_va_list))
     all_va_nps = set(all_va_list)
     if pre_ood_val_path.is_file():
-        all_va_nps |= {_norm_p(r["prompt"]) for r in _load_jsonl(pre_ood_val_path) if r.get("prompt")}
+        all_va_nps |= {
+            _norm_p(r["prompt"]) for r in _load_jsonl(pre_ood_val_path) if r.get("prompt")
+        }
     all_tr_va_prompt_ov = sum(1 for r in tr_rows if _norm_p(r["prompt"]) in all_va_nps)
     all_va_fams = {
         str(r.get("family") or "").strip() for r in va_rows if str(r.get("family") or "").strip()
@@ -467,7 +469,9 @@ def main() -> None:
     sig_mismatches = sum(
         1 for r in (*tr_rows, *va_rows, *rl_rows) if r.get("sig_id") != _canon_sig_id(r)
     )
-    max_est_prompt_toks = max((_est_prompt_tokens(r) for r in (*tr_rows, *va_rows, *rl_rows)), default=0)
+    max_est_prompt_toks = max(
+        (_est_prompt_tokens(r) for r in (*tr_rows, *va_rows, *rl_rows)), default=0
+    )
     over_160 = sum(1 for r in (*tr_rows, *va_rows, *rl_rows) if _est_prompt_tokens(r) > 160)
     sft_schema_ok = all(
         any(2 <= int(x) < _TYPED_VOCAB_SIZE for x in (r.get("ids") or [])) for r in new_tr

@@ -1676,7 +1676,9 @@ class _DepthAwareNativeHead(nn.Module):
                 if record_masks:
                     valid_hist[b].append(list(valid_ids))
                     if probs_pick is not None and pick_idx_used >= 0:
-                        beh_lps[b].append(float(math.log(max(float(probs_pick[pick_idx_used]), 1e-12))))
+                        beh_lps[b].append(
+                            float(math.log(max(float(probs_pick[pick_idx_used]), 1e-12)))
+                        )
                     else:
                         max_lv = max(float(logits[b][v]) for v in valid_ids)
                         raw_v = np.array(
@@ -2285,7 +2287,9 @@ def main() -> None:
     excl_rl_5gram = 0
     excl_rl_const_out = 0
 
-    def _filter_rl_rows(rows: list[dict[str, Any]], *, check_5gram: bool = False) -> list[dict[str, Any]]:
+    def _filter_rl_rows(
+        rows: list[dict[str, Any]], *, check_5gram: bool = False
+    ) -> list[dict[str, Any]]:
         nonlocal excl_rl_prompt, excl_rl_family, excl_rl_5gram, excl_rl_const_out
         kept: list[dict[str, Any]] = []
         for r in rows:
@@ -2440,9 +2444,7 @@ def main() -> None:
         head.eval()
         hits = 0
         for vi, row in enumerate(rl_val):
-            init_kvs, logits0, t_tot = head._prefill_kv(
-                h_rl_val[vi].unsqueeze(0), _row_sig_id(row)
-            )
+            init_kvs, logits0, t_tot = head._prefill_kv(h_rl_val[vi].unsqueeze(0), _row_sig_id(row))
             _, mod, _, _ = head._decode_from_kv(init_kvs, logits0, t_tot, row, pool)
             if pool.eval_cases_detailed(mod, list(row["cases"]))["all_passed"]:
                 hits += 1
@@ -2450,9 +2452,7 @@ def main() -> None:
 
     def _rollout_group(row_idx: int) -> list[dict[str, Any]]:
         row = rl_pool[row_idx]
-        init_kvs, logits0, t_tot = head._prefill_kv(
-            h_rl[row_idx].unsqueeze(0), _row_sig_id(row)
-        )
+        init_kvs, logits0, t_tot = head._prefill_kv(h_rl[row_idx].unsqueeze(0), _row_sig_id(row))
         cases = list(row["cases"])
         gold_ids = [int(x) for x in (row.get("ids") or []) if 2 <= int(x) < TYPED_VOCAB_SIZE]
         gold_len = len(gold_ids) if gold_ids else None
@@ -2927,9 +2927,7 @@ def main() -> None:
             lambda: {"solved": 0, "valid": 0, "total": 0}
         )
         for vi, row in enumerate(v38_val_all):
-            init_kvs, logits0, t_tot = head._prefill_kv(
-                h_v38[vi].unsqueeze(0), _row_sig_id(row)
-            )
+            init_kvs, logits0, t_tot = head._prefill_kv(h_v38[vi].unsqueeze(0), _row_sig_id(row))
             _, mod, _, _ = head._decode_from_kv(init_kvs, logits0, t_tot, row, pool)
             ok_v = pool.eval_cases_detailed(mod, list(row["cases"]))["all_passed"]
             v38_valid += int(mod is not None)
@@ -3067,7 +3065,10 @@ def main() -> None:
                         ],
                         "expect": c["expect"]
                         if isinstance(c["expect"], dict)
-                        else {"type": rt, "value": float(c["expect"]) if rt == "f32" else int(c["expect"])},
+                        else {
+                            "type": rt,
+                            "value": float(c["expect"]) if rt == "f32" else int(c["expect"]),
+                        },
                     }
                     if c.get("memory_hex") is not None:
                         tc["memory_hex"] = c["memory_hex"]
