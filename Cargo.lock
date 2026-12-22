@@ -1694,7 +1694,7 @@ checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
 
 [[package]]
 name = "vc-bridge"
-version = "6.6.0"
+version = "6.7.0"
 dependencies = [
  "anyhow",
  "hex",
@@ -1709,7 +1709,7 @@ dependencies = [
 
 [[package]]
 name = "vc-cli"
-version = "6.6.0"
+version = "6.7.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1730,7 +1730,7 @@ dependencies = [
 
 [[package]]
 name = "vc-ir"
-version = "6.6.0"
+version = "6.7.0"
 dependencies = [
  "hex",
  "proptest",
@@ -1742,7 +1742,7 @@ dependencies = [
 
 [[package]]
 name = "vc-link"
-version = "6.6.0"
+version = "6.7.0"
 dependencies = [
  "anyhow",
  "hex",
@@ -1760,7 +1760,7 @@ dependencies = [
 
 [[package]]
 name = "vc-lower-wasm"
-version = "6.6.0"
+version = "6.7.0"
 dependencies = [
  "anyhow",
  "proptest",
@@ -1777,7 +1777,7 @@ dependencies = [
 
 [[package]]
 name = "vc-manifold"
-version = "6.6.0"
+version = "6.7.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -1798,7 +1798,7 @@ dependencies = [
 
 [[package]]
 name = "vc-refine"
-version = "6.6.0"
+version = "6.7.0"
 dependencies = [
  "anyhow",
  "egg",
@@ -1814,7 +1814,7 @@ dependencies = [
 
 [[package]]
 name = "vc-smt"
-version = "6.6.0"
+version = "6.7.0"
 dependencies = [
  "anyhow",
  "proptest",
@@ -1828,7 +1828,7 @@ dependencies = [
 
 [[package]]
 name = "vc-verify"
-version = "6.6.0"
+version = "6.7.0"
 dependencies = [
  "anyhow",
  "base64",

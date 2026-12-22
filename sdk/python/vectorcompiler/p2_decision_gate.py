@@ -106,9 +106,11 @@ def evaluate_p2_decision_gate(
     p0b_replay = _load_opt(results_dir / "p0b_long_gt_48_search_order_replay.json")
     p0c_routing = _load_opt(results_dir / "phase4_offline_routing_replay.json")
     p1a_rep = _load_opt(results_dir / "p1a_trace_repair_vertical_slice.json")
+    p1a_frozen = _load_opt(results_dir / "p1a_4b_v92_algobench160_repair_results.json")
     p1b_rep = _load_opt(results_dir / "p1b_reuse_over_time_benchmark.json")
     p2d_v2 = _load_opt(results_dir / "phase2d_4b_v92_v2_structure_roles.json")
     dflash = _load_opt(results_dir / "dflash_h20_ir160_motif_ablation_results.json")
+    v93_rloo = _load_opt(results_dir / "v93_4b_v5_rloo_results.json")
 
     splits = build_frozen_group_splits(
         algo_suite_path=algo_suite_path,
@@ -221,6 +223,44 @@ def evaluate_p2_decision_gate(
         ),
     }
 
+    if p1a_frozen is not None:
+        fs = p1a_frozen["summary"]
+        fg = fs["flat_greedy"]
+        fb8 = fs["flat_bo8"]
+        ft4 = fs["equal_budget_bo8_plus_4_trace"]
+        ft6 = fs["bo12_plus_6_trace"]
+        delta_t4 = ft4["hidden_solved"] - fb8["hidden_solved"]
+        phases["P1a_frozen_4b_v92_algobench160"] = {
+            "status": "demonstrated" if delta_t4 >= 2 else "stopped",
+            "reason": (
+                f"On frozen 4B v9.2 AlgoBench_v1 (160 tasks): flat_greedy={fg['hidden_solved']}/160, "
+                f"flat_bo8={fb8['hidden_solved']}/160 (p={fg['paired_vs_flat_bo8']['p_value']}), "
+                f"equal_budget_bo8_plus_4_trace={ft4['hidden_solved']}/160 "
+                f"({ft4['total_edits_tried']} edits, {ft4['public_repairs_succeeded']} public repairs), "
+                f"bo12_plus_6_trace={ft6['hidden_solved']}/160 ({ft6['total_edits_tried']} edits). "
+                "Residual failures are predominantly multi-instruction structural gaps "
+                "(41/49 wrong_output, 8/49 trap_other, 0 trap_fuel) rather than 1-edit bugs."
+            ),
+        }
+
+    if v93_rloo is not None:
+        best_step = int(v93_rloo.get("best_step", 0))
+        rl_b = v93_rloo.get("rl_val_baseline")
+        rl_best = v93_rloo.get("rl_val_best")
+        rl_tot = v93_rloo.get("rl_val_total")
+        phases["P2_v93_4b_v5_rloo_gate"] = {
+            "status": "demonstrated" if best_step > 0 else "stopped",
+            "reason": (
+                f"Conservative 60-step leak-free RLOO from 4B v9.2 finished at best_step={best_step} "
+                f"(rl_val {rl_b}->{rl_best}/{rl_tot}; 0/0/0 val/family/SFT overlap). "
+                + (
+                    "Promoted v9.3 over v9.2."
+                    if best_step > 0
+                    else "Retained 4B v9.2 as promoted Macro-IR v5 checkpoint."
+                )
+            ),
+        }
+
     # Apply Comment #4's smallest-intervention decision rule.
     p2d_note = ""
     if p2d_v2 is not None:
@@ -230,9 +270,10 @@ def evaluate_p2_decision_gate(
     phases["P2_decision_gate"] = {
         "status": "demonstrated",
         "reason": (
-            "Evidence-backed rule applied: search-order tuning and regex routing are stopped; "
-            "trace-directed local repair (P1a) and incremental reuse (P1b) are demonstrated on CPU "
-            f"with zero wrong accepts/reuses.{p2d_note}"
+            "Evidence-backed rule applied: search-order tuning, regex routing, 1-edit repair on "
+            "multi-instruction frozen failures, and conservative v9.3 RLOO (best_step=0) are "
+            "stopped; synthetic single-bug trace-directed repair (P1a) and incremental reuse "
+            f"(P1b) are demonstrated on CPU with zero wrong accepts/reuses.{p2d_note}"
         ),
     }
 
@@ -243,15 +284,14 @@ def evaluate_p2_decision_gate(
         "frozen_group_splits": splits,
         "phase_statuses": phases,
         "smallest_next_intervention": (
-            "Extend P1a trace-directed local repair to `trap_fuel` / loop-bound termination on "
-            "long_gt_48 stage candidates before launching any new training. Keep any training "
-            "proposal gated on aggregate private-curriculum leakage audit, matched 4B controls, "
-            "independent seeds, and confirmation on untouched sealed groups."
+            "Target multi-instruction structural generation on multi_loop_long, compositional_dag, "
+            "and slice_* families (41/49 of remaining AlgoBench_v1 failures), plus multi-step or "
+            "stage-conditioned synthesis rather than 1-edit AST patches or more RLOO on saturated v9.2."
         ),
         "training_justified_now": False,
         "training_gate_reason": (
-            "Not yet: P0b proved 0/477 valid beam pairs in frozen 14B v81_b stages, and P1a "
-            "just demonstrated the smallest repair vertical slice on CPU. Next step is confirming "
-            "body/termination repair on unseen development structures before scaling any SFT/RLOO."
+            "No incremental RLOO on v9.2: v9.3 hit best_step=0 (rl_val 245->245/260), and frozen "
+            "1-edit repair gave +0 over bo8 (107/160). Next training must address multi-instruction "
+            "structural generalization under frozen P2 splits and leakage audits."
         ),
     }

@@ -93,6 +93,10 @@
       "reason": "Direct selection saved 108 calls (40.3%) task-for-task, but semantic literal audit routed 0/160 vs legacy regex 108/160. Keep fixed 4B default.",
       "status": "stopped"
     },
+    "P1a_frozen_4b_v92_algobench160": {
+      "reason": "On frozen 4B v9.2 AlgoBench_v1 (160 tasks): flat_greedy=94/160, flat_bo8=107/160 (p=0.000244), equal_budget_bo8_plus_4_trace=107/160 (177 edits, 0 public repairs), bo12_plus_6_trace=107/160 (256 edits). Residual failures are predominantly multi-instruction structural gaps (41/49 wrong_output, 8/49 trap_other, 0 trap_fuel) rather than 1-edit bugs.",
+      "status": "stopped"
+    },
     "P1a_intermediate_trace_and_local_repair": {
       "reason": "trace_directed_repair solved 8/8 single-bug fixtures on hidden cases (vs current_repair 8, random 8), false_edits=0, wrong_accepts=0.",
       "status": "demonstrated"
@@ -106,8 +110,12 @@
       "status": "stopped"
     },
     "P2_decision_gate": {
-      "reason": "Evidence-backed rule applied: search-order tuning and regex routing are stopped; trace-directed local repair (P1a) and incremental reuse (P1b) are demonstrated on CPU with zero wrong accepts/reuses. (Phase 2D v2 reference-prefix arm: 0/8)",
+      "reason": "Evidence-backed rule applied: search-order tuning, regex routing, 1-edit repair on multi-instruction frozen failures, and conservative v9.3 RLOO (best_step=0) are stopped; synthetic single-bug trace-directed repair (P1a) and incremental reuse (P1b) are demonstrated on CPU with zero wrong accepts/reuses. (Phase 2D v2 reference-prefix arm: 0/8)",
       "status": "demonstrated"
+    },
+    "P2_v93_4b_v5_rloo_gate": {
+      "reason": "Conservative 60-step leak-free RLOO from 4B v9.2 finished at best_step=0 (rl_val 245->245/260; 0/0/0 val/family/SFT overlap). Retained 4B v9.2 as promoted Macro-IR v5 checkpoint.",
+      "status": "stopped"
     }
   },
   "predeclared_criteria": {
@@ -131,7 +139,7 @@
     "primary_metric": "paired_hidden_solve_rate_on_unseen_long_groups"
   },
   "schema_version": 1,
-  "smallest_next_intervention": "Extend P1a trace-directed local repair to `trap_fuel` / loop-bound termination on long_gt_48 stage candidates before launching any new training. Keep any training proposal gated on aggregate private-curriculum leakage audit, matched 4B controls, independent seeds, and confirmation on untouched sealed groups.",
-  "training_gate_reason": "Not yet: P0b proved 0/477 valid beam pairs in frozen 14B v81_b stages, and P1a just demonstrated the smallest repair vertical slice on CPU. Next step is confirming body/termination repair on unseen development structures before scaling any SFT/RLOO.",
+  "smallest_next_intervention": "Target multi-instruction structural generation on multi_loop_long, compositional_dag, and slice_* families (41/49 of remaining AlgoBench_v1 failures), plus multi-step or stage-conditioned synthesis rather than 1-edit AST patches or more RLOO on saturated v9.2.",
+  "training_gate_reason": "No incremental RLOO on v9.2: v9.3 hit best_step=0 (rl_val 245->245/260), and frozen 1-edit repair gave +0 over bo8 (107/160). Next training must address multi-instruction structural generalization under frozen P2 splits and leakage audits.",
   "training_justified_now": false
 }
