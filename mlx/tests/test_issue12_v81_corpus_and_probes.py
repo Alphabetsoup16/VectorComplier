@@ -130,28 +130,13 @@ def test_audit_composition_split_detects_graph_leak() -> None:
     assert res["shared_composition_graphs"] == 1
 
 
-def test_repaired_v44_corpus_templates_eliminate_target_collisions() -> None:
-    items = _collect_v44_pure_spec_items(seed=44)
-    rep = audit_prompt_collisions(items)
-    # All repaired families inside build_v44_corpus.py must have 0 collisions.
-    repaired_prefixes = (
-        "v44_b_u8_",
-        "v44_b_i32_",
-        "v44_b_fin_sl_",
-        "v44_b_rare_block_i64_",
-        "v44_dag_dia_",
-        "v44_dag_fan4_",
-        "v44_dag_i64_",
-        "v44_dag_f32_",
-        "v44_dag_loop_",
-        "v44_dag_nested_",
-        "v44_long_dp_",
-    )
-    for ex in rep["examples"]:
-        assert not any(f.startswith(repaired_prefixes) for f in ex["families"]), ex
-    assert rep["by_source"].get("v44_slice_multiarg", 0) == 0
-    # Verify br_if_2 internal opcode leak is gone from slice prompts.
-    for it in items:
-        if it["family"].startswith("v44_b_br2_find_"):
-            for pr in it["prompts"]:
-                assert "br_if_2" not in pr
+def test_repaired_v44_corpus_templates_eliminate_all_collisions() -> None:
+    for seed in (44, 99):
+        items = _collect_v44_pure_spec_items(seed=seed)
+        rep = audit_prompt_collisions(items)
+        assert rep["colliding_norm_prompts"] == 0, rep
+        assert rep["total_colliding_rows"] == 0, rep
+        for it in items:
+            if it["family"].startswith("v44_b_br2_find_"):
+                for pr in it["prompts"]:
+                    assert "br_if_2" not in pr
