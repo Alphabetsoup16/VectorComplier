@@ -674,6 +674,10 @@ class MlxQwenResidualBackend:
             if self.native_wasm_head_weights is not None
             else None
         )
+        if self._native_head_meta is not None:
+            self.max_enc_len = max(
+                int(self.max_enc_len), int(self._native_head_meta.get("max_prompt_len", 64))
+            )
         self._layer_start = layer_start
         self._layer_end = layer_end
         self._load_upper_tail = bool(load_upper_tail)
@@ -1208,7 +1212,7 @@ class MlxQwenResidualBackend:
                     ids.append(int(tid))
         if not ids:
             ids.append(0)
-        return ids[-self.max_enc_len :]
+        return ids[: self.max_enc_len]
 
     def _embed_rows(self, tok_ids: Any) -> Any:
         self._ensure_loaded()

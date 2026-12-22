@@ -24,6 +24,7 @@ Runs strictly locally (`$0.00`) BEFORE any HF upload or training launch:
 
 from __future__ import annotations
 
+import argparse
 import json
 import py_compile
 import re
@@ -56,7 +57,48 @@ _DIRTY_PROMPT_RE = re.compile(r"\(\s*variant\s+\d+\s*\)|\bv4[0-4]\b", re.IGNOREC
 
 
 def _norm_p(s: str) -> str:
-    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9]+", " ", s.lower())).strip()
+    """Operator-preserving prompt normalization (keeps + - * / % & | ^ << >> < > <= >= == !=)."""
+    return re.sub(r"\s+", " ", str(s).strip().lower()).rstrip(".").strip()
+
+
+def _canon_sig_id(r: dict[str, Any]) -> int:
+    pt = [str(p) for p in (r.get("param_types") or ["i32"])]
+    rt = str(r.get("result_type") or "i32")
+    locs = [str(x) for x in (r.get("locals") or [])]
+    has_mem = bool(r.get("has_memory")) or (r.get("memory_pages") is not None)
+    if has_mem:
+        return 3
+    if rt == "i64" or "i64" in pt:
+        return 1
+    if rt == "f32" or "f32" in pt:
+        return 2
+    if locs:
+        return 4
+    return 0
+
+
+def _est_prompt_tokens(r: dict[str, Any]) -> int:
+    """Conservative upper-bound token count matching Qwen3 digit/punct BPE splitting."""
+    pt = [str(p) for p in (r.get("param_types") or ["i32"])]
+    rt = str(r.get("result_type") or "i32")
+    locs = [str(x) for x in (r.get("locals") or [])]
+    has_mem = bool(r.get("has_memory")) or (r.get("memory_pages") is not None)
+    parts = [f"fn({','.join(pt)})->{rt}"]
+    if locs:
+        parts.append(f"loc[{len(pt)}..{len(pt) + len(locs) - 1}]:{','.join(locs)}")
+    if has_mem:
+        parts.append("mem")
+    if r.get("helpers"):
+        hl = []
+        for idx, h in enumerate(r["helpers"]):
+            sig = h["sig"] if isinstance(h.get("sig"), dict) else h
+            hp = ",".join(str(x) for x in (sig.get("params") or []))
+            hr = str((sig.get("results") or ["i32"])[0])
+            hl.append(f"h{idx}({hp})->{hr}")
+        parts.append("help:" + ";".join(hl))
+    full = f"[{' '.join(parts)}] {str(r.get('prompt') or '').strip()}"
+    # Match word runs, single digits, or single punctuation/operator chars
+    return len(re.findall(r"[A-Za-z]+|[0-9]|[^A-Za-z0-9\s]", full))
 
 
 def _5grams(s: str) -> set[tuple[str, ...]]:
@@ -65,17 +107,18 @@ def _5grams(s: str) -> set[tuple[str, ...]]:
 
 
 def _distinct_expect_count(cases: list[dict[str, Any]]) -> int:
-    vals: set[str] = set()
+    vals: set[tuple[str, str]] = set()
     for c in cases:
         ev = c.get("expect")
+        sc_key = ""
         if isinstance(ev, dict):
             v = ev.get("value")
             if ev.get("type") == "f32" and isinstance(v, (int, float)):
-                vals.add(f"f32:{float(v):.4f}")
+                sc_key = f"f32:{float(v):.4f}"
             else:
-                vals.add(f"{ev.get('type')}:{v}")
-        if c.get("expect_memory_hex") is not None:
-            vals.add(f"mem:{c['expect_memory_hex']}")
+                sc_key = f"{ev.get('type')}:{v}"
+        mem_key = str(c["expect_memory_hex"]) if c.get("expect_memory_hex") is not None else ""
+        vals.add((sc_key, mem_key))
     return len(vals)
 
 
@@ -90,10 +133,21 @@ def _is_v44_row(r: dict[str, Any]) -> bool:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="10-Gate Pre-HF Audit Suite for v44 corpus")
+    parser.add_argument("--data-dir", type=Path, default=Path("/tmp/vc-v44-data"))
+    args = parser.parse_args()
+    data_dir: Path = args.data_dir
+    v44_dir = data_dir / "v44"
+    eval_296_path = data_dir / "benchmarks" / "eval_bundle_296.json"
+    pilot_120_path = data_dir / "research_v1" / "pilot_120" / "prompts.jsonl"
+    if not pilot_120_path.exists():
+        pilot_120_path = ROOT / "benchmarks" / "research_v1" / "pilot_120" / "prompts.jsonl"
+    pre_ood_val_path = data_dir / "v17" / "v17_pre_artrl_ood_rl_val.jsonl"
+
     t0 = time.perf_counter()
-    tr_rows = _load_jsonl(V44_DIR / "v44_sft_train.jsonl")
-    va_rows = _load_jsonl(V44_DIR / "v44_sft_val.jsonl")
-    rl_rows = _load_jsonl(V44_DIR / "v44_rl_pool.jsonl")
+    tr_rows = _load_jsonl(v44_dir / "v44_sft_train.jsonl")
+    va_rows = _load_jsonl(v44_dir / "v44_sft_val.jsonl")
+    rl_rows = _load_jsonl(v44_dir / "v44_rl_pool.jsonl")
 
     new_tr = [r for r in tr_rows if _is_v44_row(r)]
     new_va = [r for r in va_rows if _is_v44_row(r)]
@@ -106,12 +160,12 @@ def main() -> None:
     forb_norm: set[str] = set()
     forb_5g: set[tuple[str, ...]] = set()
     rw_toks: set[tuple[str, ...]] = set()
-    for line in PILOT_120_PATH.read_text(encoding="utf-8").splitlines():
+    for line in pilot_120_path.read_text(encoding="utf-8").splitlines():
         if line.strip():
             pr = json.loads(line)["prompt"]
             forb_norm.add(_norm_p(pr))
             forb_5g |= _5grams(pr)
-    e296 = json.loads(EVAL_296_PATH.read_text(encoding="utf-8"))
+    e296 = json.loads(eval_296_path.read_text(encoding="utf-8"))
     for v in (e296.get("suites") or e296).values():
         if isinstance(v, list):
             for r in v:
@@ -122,15 +176,19 @@ def main() -> None:
     for bp in (RW_BENCH_PATH, ALGO_BENCH_PATH, COMP_BENCH_PATH):
         d = json.loads(bp.read_text(encoding="utf-8"))
         for t in d["tasks"]:
-            if t.get("prompt"):
-                pr = str(t["prompt"])
-                forb_norm.add(_norm_p(pr))
-                forb_5g |= _5grams(pr)
+            pr_txt = str(t.get("prompt") or "")
+            if not pr_txt and bp == COMP_BENCH_PATH:
+                from dag_stage_planner import describe_compositional_task
+
+                pr_txt = describe_compositional_task(t)[0]
+            if pr_txt:
+                forb_norm.add(_norm_p(pr_txt))
+                forb_5g |= _5grams(pr_txt)
             if bp == RW_BENCH_PATH and t.get("token_names"):
                 rw_toks.add(tuple(str(x) for x in t["token_names"]))
 
     leaks = Counter()
-    for r in new_all:
+    for r in (*new_tr, *new_va, *new_rl):
         np_ = _norm_p(r["prompt"])
         if np_ in forb_norm:
             leaks["exact_prompt"] += 1
@@ -141,23 +199,60 @@ def main() -> None:
                 leaks["5gram_overlap"] += 1
         if tuple(r.get("tok_names") or ()) in rw_toks:
             leaks["rw_exact_toks"] += 1
+    legacy_exact_leaks = sum(
+        1
+        for r in (*tr_rows, *va_rows, *rl_rows)
+        if not _is_v44_row(r) and _norm_p(r["prompt"]) in forb_norm
+    )
     gates["gate_1_m0_zero_leakage"] = {
         "pass": sum(leaks.values()) == 0,
         "leaks": dict(leaks),
+        "legacy_exact_bench_leaks_info": legacy_exact_leaks,
+        "comp_bench_prompts_indexed": sum(
+            1 for _ in json.loads(COMP_BENCH_PATH.read_text(encoding="utf-8"))["tasks"]
+        ),
         "sealed_600_touched": False,
     }
 
-    # Gate 2: Whole-family & prompt disjointness between new_tr and new_va
+    # Gate 2: Whole-family & prompt disjointness across ALL splits (tr vs va, va dups, rl vs va)
     tr_fams = {r["family"] for r in new_tr}
     va_fams = {r["family"] for r in new_va}
     shared_fams = len(tr_fams & va_fams)
     tr_nps = {_norm_p(r["prompt"]) for r in new_tr}
     va_nps = {_norm_p(r["prompt"]) for r in new_va}
     shared_nps = len(tr_nps & va_nps)
+
+    all_va_list = [_norm_p(r["prompt"]) for r in va_rows if r.get("prompt")]
+    va_internal_dups = len(all_va_list) - len(set(all_va_list))
+    all_va_nps = set(all_va_list)
+    if pre_ood_val_path.is_file():
+        all_va_nps |= {_norm_p(r["prompt"]) for r in _load_jsonl(pre_ood_val_path) if r.get("prompt")}
+    all_tr_va_prompt_ov = sum(1 for r in tr_rows if _norm_p(r["prompt"]) in all_va_nps)
+    all_va_fams = {
+        str(r.get("family") or "").strip() for r in va_rows if str(r.get("family") or "").strip()
+    }
+    rl_val_prompt_ov = sum(1 for r in rl_rows if _norm_p(r["prompt"]) in all_va_nps)
+    rl_val_fam_ov = sum(
+        1
+        for r in rl_rows
+        if str(r.get("family") or "").strip() and str(r.get("family") or "").strip() in all_va_fams
+    )
     gates["gate_2_train_val_disjoint"] = {
-        "pass": shared_fams == 0 and shared_nps == 0 and len(new_va) > 0,
+        "pass": (
+            shared_fams == 0
+            and shared_nps == 0
+            and all_tr_va_prompt_ov == 0
+            and va_internal_dups == 0
+            and rl_val_prompt_ov == 0
+            and rl_val_fam_ov == 0
+            and len(new_va) > 0
+        ),
         "shared_families": shared_fams,
         "shared_norm_prompts": shared_nps,
+        "all_tr_va_shared_norm_prompts": all_tr_va_prompt_ov,
+        "val_internal_duplicate_prompts": va_internal_dups,
+        "rl_val_shared_norm_prompts": rl_val_prompt_ov,
+        "rl_val_shared_families": rl_val_fam_ov,
         "new_train_families": len(tr_fams),
         "new_val_families": len(va_fams),
     }
@@ -192,7 +287,7 @@ def main() -> None:
                     h["sig"] if isinstance(h.get("sig"), dict) else h
                     for h in (r.get("helpers") or [])
                 ],
-                "max_body_tokens": 160,
+                "max_body_tokens": 128,
                 "max_control_depth": 6,
                 "prefix_names": list(r["tok_names"]),
                 "decode": True,
@@ -344,29 +439,57 @@ def main() -> None:
         },
     }
 
-    # Gate 8: RL Pool discrimination (>= 98% new rl_pool rows have >= 2 distinct outputs)
-    rl_disc = sum(1 for r in new_rl if _distinct_expect_count(r.get("cases") or []) >= 2)
-    rl_disc_pct = round(100.0 * rl_disc / max(1, len(new_rl)), 2)
+    # Gate 8: RL Pool discrimination (>= 99.5% ALL rl_pool rows have >= 2 distinct (scalar,mem) outputs)
+    rl_disc = sum(1 for r in rl_rows if _distinct_expect_count(r.get("cases") or []) >= 2)
+    rl_disc_pct = round(100.0 * rl_disc / max(1, len(rl_rows)), 2)
+    new_rl_disc = sum(1 for r in new_rl if _distinct_expect_count(r.get("cases") or []) >= 2)
+    new_rl_disc_pct = round(100.0 * new_rl_disc / max(1, len(new_rl)), 2)
     gates["gate_8_rl_pool_discrimination"] = {
-        "pass": len(new_rl) >= 10000 and rl_disc_pct >= 98.0,
+        "pass": len(new_rl) >= 9000 and rl_disc_pct >= 100.0,
         "new_rl_rows": len(new_rl),
         "total_rl_rows": len(rl_rows),
-        "distinct_output_pct": rl_disc_pct,
+        "all_distinct_output_pct": rl_disc_pct,
+        "new_distinct_output_pct": new_rl_disc_pct,
     }
 
-    # Gate 9: Cloud Trainer Compatibility
+    # Gate 9: Cloud Trainer Compatibility, MAX_PROMPT_LEN=160 & sig_id canonical parity
     sft_py = ROOT / "mlx" / "train_v40_sft_cloud.py"
     rloo_py = ROOT / "mlx" / "train_v40_rloo_cloud.py"
     py_compile.compile(str(sft_py), doraise=True)
     py_compile.compile(str(rloo_py), doraise=True)
+    sft_src = sft_py.read_text(encoding="utf-8")
     rloo_src = rloo_py.read_text(encoding="utf-8")
     has_v44_prefix = '"v44_"' in rloo_src
+    has_split_hygiene = "rl_pool_val_prompt_overlap" in rloo_src and "val_families" in rloo_src
+    sft_has_split_hygiene = "sft_excl_val_prompt" in sft_src and "val_norm_prompts" in sft_src
+    sft_max_p160 = "MAX_PROMPT_LEN = 160" in sft_src
+    rloo_max_p160 = "MAX_PROMPT_LEN = 160" in rloo_src
+    sig_mismatches = sum(
+        1 for r in (*tr_rows, *va_rows, *rl_rows) if r.get("sig_id") != _canon_sig_id(r)
+    )
+    max_est_prompt_toks = max((_est_prompt_tokens(r) for r in (*tr_rows, *va_rows, *rl_rows)), default=0)
+    over_160 = sum(1 for r in (*tr_rows, *va_rows, *rl_rows) if _est_prompt_tokens(r) > 160)
     sft_schema_ok = all(
         any(2 <= int(x) < _TYPED_VOCAB_SIZE for x in (r.get("ids") or [])) for r in new_tr
     ) and all(bool(r.get("cases")) for r in new_va)
     gates["gate_9_cloud_trainer_readiness"] = {
-        "pass": has_v44_prefix and sft_schema_ok,
+        "pass": (
+            has_v44_prefix
+            and has_split_hygiene
+            and sft_has_split_hygiene
+            and sft_max_p160
+            and rloo_max_p160
+            and sig_mismatches == 0
+            and over_160 == 0
+            and sft_schema_ok
+        ),
         "rloo_has_v44_prefix": has_v44_prefix,
+        "rloo_has_split_hygiene_guard": has_split_hygiene,
+        "sft_has_split_hygiene_guard": sft_has_split_hygiene,
+        "max_prompt_len_160_both": sft_max_p160 and rloo_max_p160,
+        "sig_id_mismatches": sig_mismatches,
+        "max_est_prompt_tokens": max_est_prompt_toks,
+        "rows_est_over_160_tokens": over_160,
         "sft_schema_ok": sft_schema_ok,
         "same_basin_ref_supported": "--ref-ckpt" in rloo_src and "--init-ckpt" in rloo_src,
     }

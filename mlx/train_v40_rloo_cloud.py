@@ -214,7 +214,7 @@ TYPED_VOCAB_NAMES: tuple[str, ...] = (
 TYPED_VOCAB_SIZE = len(TYPED_VOCAB_NAMES)
 TYPED_NAME_TO_ID = {n: i for i, n in enumerate(TYPED_VOCAB_NAMES)}
 MAX_SEQ_LEN = 128
-MAX_PROMPT_LEN = 96
+MAX_PROMPT_LEN = 160
 ALL_TARGETS = ("q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj")
 MLP_PROJS = frozenset(("gate_proj", "up_proj", "down_proj"))
 
@@ -262,6 +262,36 @@ def _i32(x: int) -> int:
 def _i64(x: int) -> int:
     x &= 0xFFFFFFFFFFFFFFFF
     return x - 0x10000000000000000 if x >= 0x8000000000000000 else x
+
+
+def _row_sig_id(row: dict[str, Any]) -> int:
+    return _sig_id_for(
+        [str(p) for p in (row.get("param_types") or ["i32"])],
+        str(row.get("result_type") or "i32"),
+        [str(x) for x in (row.get("locals") or [])],
+        bool(row.get("has_memory")) or (row.get("memory_pages") is not None),
+    )
+
+
+def _distinct_expect_count(cases: list[dict[str, Any]]) -> int:
+    vals: set[tuple[str, str]] = set()
+    for c in cases:
+        ev = c.get("expect")
+        sc_key = ""
+        if isinstance(ev, dict):
+            v = ev.get("value")
+            if ev.get("type") == "f32" and isinstance(v, (int, float)):
+                sc_key = f"f32:{float(v):.4f}"
+            else:
+                sc_key = f"{ev.get('type')}:{v}"
+        mem_key = str(c["expect_memory_hex"]) if c.get("expect_memory_hex") is not None else ""
+        vals.add((sc_key, mem_key))
+    return len(vals)
+
+
+def _prompt_5grams(text: str) -> set[tuple[str, ...]]:
+    toks = re.findall(r"[a-z0-9]+", str(text).lower())
+    return {tuple(toks[i : i + 5]) for i in range(max(0, len(toks) - 4))}
 
 
 def _sig_id_for(
@@ -646,8 +676,19 @@ def _infer_interface_from_prompt(
     }
 
 
-def _format_live_result(val: int, output_format: str) -> str:
-    v32 = _i32(val)
+def _format_live_result(val: int | float, output_format: str, result_type: str = "i32") -> str:
+    if result_type == "f32" or isinstance(val, float):
+        return f"{float(val):.6g}"
+    if result_type == "i64":
+        v64 = _i64(int(val))
+        if output_format == "hex":
+            return hex(v64 & 0xFFFFFFFFFFFFFFFF)
+        if output_format == "bool":
+            return "true" if v64 != 0 else "false"
+        if output_format == "json_even":
+            return json.dumps({"value": v64, "even": (v64 % 2 == 0)}, separators=(",", ":"))
+        return str(v64)
+    v32 = _i32(int(val))
     if output_format == "hex":
         return hex(v32 & 0xFFFFFFFF)
     if output_format == "bool":
@@ -1058,7 +1099,8 @@ class _ManifoldPool:
             sc = out.get("result_scalar") or {}
             if sc.get("value") is None:
                 return False, None, False
-            return True, int(sc["value"]), False
+            val_out = float(sc["value"]) if sc.get("type") == "f32" else int(sc["value"])
+            return True, val_out, False
         finally:
             self._exec_q.put(proc)
 
@@ -1616,6 +1658,8 @@ class _DepthAwareNativeHead(nn.Module):
                     if flex_state is not None
                     else logits[b]
                 )
+                probs_pick: np.ndarray | None = None
+                pick_idx_used = -1
                 if temps[b] > 0.0 and len(valid_ids) > 1 and rng_np is not None:
                     vals = np.array(
                         [float(eff_logits[v]) / temps[b] for v in valid_ids], dtype=np.float64
@@ -1625,16 +1669,21 @@ class _DepthAwareNativeHead(nn.Module):
                     probs /= probs.sum()
                     pick_idx = int(rng_np.choice(len(valid_ids), p=probs))
                     best_id = valid_ids[pick_idx]
+                    probs_pick = probs
+                    pick_idx_used = pick_idx
                 else:
                     best_id = max(valid_ids, key=lambda v: float(eff_logits[v]))
                 if record_masks:
                     valid_hist[b].append(list(valid_ids))
-                    max_lv = max(float(logits[b][v]) for v in valid_ids)
-                    raw_v = np.array(
-                        [float(logits[b][v]) - max_lv for v in valid_ids], dtype=np.float64
-                    )
-                    lse = math.log(float(np.exp(raw_v).sum()))
-                    beh_lps[b].append(float((float(logits[b][best_id]) - max_lv) - lse))
+                    if probs_pick is not None and pick_idx_used >= 0:
+                        beh_lps[b].append(float(math.log(max(float(probs_pick[pick_idx_used]), 1e-12))))
+                    else:
+                        max_lv = max(float(logits[b][v]) for v in valid_ids)
+                        raw_v = np.array(
+                            [float(logits[b][v]) - max_lv for v in valid_ids], dtype=np.float64
+                        )
+                        lse = math.log(float(np.exp(raw_v).sum()))
+                        beh_lps[b].append(float((float(logits[b][best_id]) - max_lv) - lse))
                 tok_ids[b].append(best_id)
                 tname = TYPED_VOCAB_NAMES[best_id]
                 tok_names[b].append(tname)
@@ -2165,52 +2214,31 @@ def main() -> None:
     # Frozen shadow reference head parameters on CPU, swapped temporarily via forward-only no_grad cache
     print(f"Loaded init checkpoint {args.init_ckpt} and saved CPU ref_state", flush=True)
 
-    # Load combined RL pools + rl_val + SFT retention pool
-    p_v38_rl = _load_jsonl_rows(
-        args.data_dir / args.dataset_dir / f"{args.dataset_dir}_rl_pool.jsonl", require_cases=True
-    )
-    p_artrl = _load_jsonl_rows(
-        args.data_dir / "v17" / "v17_artrl_ood_rl_pool.jsonl", require_cases=True
-    )
-    p_tmpl = _load_jsonl_rows(
-        args.data_dir / "v17" / "v17_template_rl_train.jsonl", require_cases=True
-    )
-    rng.shuffle(p_v38_rl)
-    rng.shuffle(p_artrl)
-    rng.shuffle(p_tmpl)
-    p_new_first = [
-        r for r in p_v38_rl if str(r.get("source") or "").startswith(("v42_", "v43_", "v44_"))
-    ]
-    p_v40_rest = [
-        r for r in p_v38_rl if not str(r.get("source") or "").startswith(("v42_", "v43_", "v44_"))
-    ]
-    new_cap = min(len(p_new_first), int(args.rl_pool_limit * 0.30))
-    v40_cap = max(0, args.rl_pool_limit - new_cap)
-    seen_p: set[str] = set()
-    rl_pool: list[dict[str, Any]] = []
-    for src_rows, cap in (
-        (p_new_first, new_cap),
-        (p_v40_rest, v40_cap),
-        (p_artrl, 200),
-        (p_tmpl, 120),
-    ):
-        taken = 0
-        for r in src_rows:
-            k = hashlib.sha256(str(r["prompt"]).strip().encode("utf-8")).hexdigest()
-            if k in seen_p:
-                continue
-            seen_p.add(k)
-            rl_pool.append(r)
-            taken += 1
-            if taken >= cap:
-                break
+    # Load & FREEZE validation sets FIRST before constructing RL or SFT-retention pools
+    def _norm_split_prompt(text: str) -> str:
+        """Operator-preserving prompt normalization (keeps + - * / % & | ^ << >> < > <= >= == !=)."""
+        return re.sub(r"\s+", " ", str(text).strip().lower()).rstrip(".").strip()
 
     pre_artrl_val = _load_jsonl_rows(
         args.data_dir / "v17" / "v17_pre_artrl_ood_rl_val.jsonl", require_cases=True
     )
-    v38_val_all = _load_jsonl_rows(
-        args.data_dir / args.dataset_dir / f"{args.dataset_dir}_sft_val.jsonl", require_cases=True
+    v38_val_raw = _load_jsonl_rows(
+        args.data_dir / args.dataset_dir / f"{args.dataset_dir}_sft_val.jsonl", require_cases=False
     )
+    v38_val_all = [r for r in v38_val_raw if r.get("cases")]
+    val_norm_prompts: set[str] = {
+        _norm_split_prompt(r["prompt"]) for r in (*v38_val_raw, *pre_artrl_val) if r.get("prompt")
+    }
+    val_families: set[str] = {
+        str(r.get("family") or "").strip()
+        for r in (*v38_val_raw, *pre_artrl_val)
+        if str(r.get("family") or "").strip()
+    }
+    val_5grams: set[tuple[str, ...]] = set()
+    for _vr in (*v38_val_raw, *pre_artrl_val):
+        if _vr.get("prompt"):
+            val_5grams |= _prompt_5grams(_vr["prompt"])
+
     v_long = [r for r in v38_val_all if len(r.get("ids") or []) > 48]
     v_rest_new = [
         r
@@ -2241,18 +2269,157 @@ def main() -> None:
         pre_artrl_val[:100] + v_long[:long_take] + v_rest_new[:new_take] + v_rest_base[:base_take]
     )
 
-    sft_all = [
+    # Load RL pools and HARD-EXCLUDE every validation prompt, family (incl. artrl_ prefixes),
+    # high 5-gram overlap on legacy v17 pools, and constant-output / all-zero tasks
+    p_v38_rl_raw = _load_jsonl_rows(
+        args.data_dir / args.dataset_dir / f"{args.dataset_dir}_rl_pool.jsonl", require_cases=True
+    )
+    p_artrl_raw = _load_jsonl_rows(
+        args.data_dir / "v17" / "v17_artrl_ood_rl_pool.jsonl", require_cases=True
+    )
+    p_tmpl_raw = _load_jsonl_rows(
+        args.data_dir / "v17" / "v17_template_rl_train.jsonl", require_cases=True
+    )
+    excl_rl_prompt = 0
+    excl_rl_family = 0
+    excl_rl_5gram = 0
+    excl_rl_const_out = 0
+
+    def _filter_rl_rows(rows: list[dict[str, Any]], *, check_5gram: bool = False) -> list[dict[str, Any]]:
+        nonlocal excl_rl_prompt, excl_rl_family, excl_rl_5gram, excl_rl_const_out
+        kept: list[dict[str, Any]] = []
+        for r in rows:
+            np_ = _norm_split_prompt(r.get("prompt") or "")
+            if not np_ or np_ in val_norm_prompts:
+                excl_rl_prompt += 1
+                continue
+            fam = str(r.get("family") or "").strip()
+            fam_base = re.sub(r"^artrl_(?:zero_fail|saturated)_", "", fam)
+            if (fam and fam in val_families) or (fam_base and fam_base in val_families):
+                excl_rl_family += 1
+                continue
+            if check_5gram:
+                gs = _prompt_5grams(r.get("prompt") or "")
+                if len(gs) >= 3:
+                    ov = len(gs & val_5grams)
+                    if ov >= 2 and (ov / len(gs)) >= 0.50:
+                        excl_rl_5gram += 1
+                        continue
+            if _distinct_expect_count(r.get("cases") or []) < 2:
+                excl_rl_const_out += 1
+                continue
+            kept.append(r)
+        return kept
+
+    p_v38_rl = _filter_rl_rows(p_v38_rl_raw, check_5gram=False)
+    p_artrl = _filter_rl_rows(p_artrl_raw, check_5gram=True)
+    p_tmpl = _filter_rl_rows(p_tmpl_raw, check_5gram=True)
+    rng.shuffle(p_v38_rl)
+    rng.shuffle(p_artrl)
+    rng.shuffle(p_tmpl)
+    p_new_first = [
+        r for r in p_v38_rl if str(r.get("source") or "").startswith(("v42_", "v43_", "v44_"))
+    ]
+    p_v40_rest = [
+        r for r in p_v38_rl if not str(r.get("source") or "").startswith(("v42_", "v43_", "v44_"))
+    ]
+    base_target = min(len(p_v40_rest), int(args.rl_pool_limit * 0.70))
+    new_cap = min(
+        len(p_new_first),
+        max(int(args.rl_pool_limit * 0.30), args.rl_pool_limit - base_target),
+    )
+    v40_cap = min(len(p_v40_rest), max(0, args.rl_pool_limit - new_cap))
+    seen_p: set[str] = set()
+    rl_pool: list[dict[str, Any]] = []
+    for src_rows, cap in (
+        (p_new_first, new_cap),
+        (p_v40_rest, v40_cap),
+        (p_artrl, 200),
+        (p_tmpl, 120),
+    ):
+        taken = 0
+        for r in src_rows:
+            k = hashlib.sha256(_norm_split_prompt(r["prompt"]).encode("utf-8")).hexdigest()
+            if k in seen_p:
+                continue
+            seen_p.add(k)
+            rl_pool.append(r)
+            taken += 1
+            if taken >= cap:
+                break
+
+    sft_all_raw = [
         r
         for r in _load_jsonl_rows(
             args.data_dir / args.dataset_dir / f"{args.dataset_dir}_sft_train.jsonl"
         )
         if any(2 <= int(x) < TYPED_VOCAB_SIZE for x in (r.get("ids") or []))
     ]
+    excl_sft_prompt = 0
+    sft_all: list[dict[str, Any]] = []
+    for r in sft_all_raw:
+        if _norm_split_prompt(r.get("prompt") or "") in val_norm_prompts:
+            excl_sft_prompt += 1
+            continue
+        sft_all.append(r)
     rng.shuffle(sft_all)
     sft_retain = sft_all[:4000]
+
+    # Hard runtime split-hygiene assertions (zero val prompt or family leakage into RL)
+    rl_prompt_ov = sum(1 for r in rl_pool if _norm_split_prompt(r["prompt"]) in val_norm_prompts)
+    rl_fam_ov = sum(
+        1
+        for r in rl_pool
+        if str(r.get("family") or "").strip() and str(r.get("family") or "").strip() in val_families
+    )
+    sft_prompt_ov = sum(
+        1 for r in sft_retain if _norm_split_prompt(r["prompt"]) in val_norm_prompts
+    )
+    assert rl_prompt_ov == 0, f"Split hygiene violation: {rl_prompt_ov} RL prompts in val"
+    assert rl_fam_ov == 0, f"Split hygiene violation: {rl_fam_ov} RL families in val"
+    assert sft_prompt_ov == 0, f"Split hygiene violation: {sft_prompt_ov} SFT retain prompts in val"
+
+    def _manifest_sha(rows: list[dict[str, Any]]) -> str:
+        h = hashlib.sha256()
+        for r in rows:
+            h.update(_norm_split_prompt(r.get("prompt") or "").encode("utf-8"))
+            h.update(b"\n")
+        return h.hexdigest()[:16]
+
+    rl_pool_by_source: dict[str, int] = defaultdict(int)
+    for _r in rl_pool:
+        rl_pool_by_source[str(_r.get("source") or "unknown")[:16]] += 1
+    split_hygiene: dict[str, Any] = {
+        "max_prompt_len": MAX_PROMPT_LEN,
+        "frozen_val_total": len(v38_val_raw) + len(pre_artrl_val),
+        "frozen_val_norm_prompts": len(val_norm_prompts),
+        "frozen_val_families": len(val_families),
+        "excluded_rl_prompt_overlap": excl_rl_prompt,
+        "excluded_rl_family_overlap": excl_rl_family,
+        "excluded_rl_5gram_overlap": excl_rl_5gram,
+        "excluded_rl_const_output": excl_rl_const_out,
+        "excluded_sft_retain_prompt_overlap": excl_sft_prompt,
+        "rl_pool_val_prompt_overlap": rl_prompt_ov,
+        "rl_pool_val_family_overlap": rl_fam_ov,
+        "sft_retain_val_prompt_overlap": sft_prompt_ov,
+        "rl_pool_new_count": sum(
+            1 for r in rl_pool if str(r.get("source") or "").startswith(("v42_", "v43_", "v44_"))
+        ),
+        "rl_pool_by_source": dict(sorted(rl_pool_by_source.items())),
+        "rl_pool_manifest_sha256": _manifest_sha(rl_pool),
+        "rl_val_manifest_sha256": _manifest_sha(rl_val),
+    }
     print(
-        f"Pools: rl_candidates={len(rl_pool)}, rl_val={len(rl_val)}, "
-        f"v38_val_full={len(v38_val_all)}, sft_retain={len(sft_retain)}",
+        f"[split-hygiene] excluded rl_prompt={excl_rl_prompt} rl_family={excl_rl_family} "
+        f"rl_5gram={excl_rl_5gram} rl_const_out={excl_rl_const_out} "
+        f"sft_retain_prompt={excl_sft_prompt} | verified overlap=0/0/0 | "
+        f"max_prompt_len={MAX_PROMPT_LEN} | "
+        f"rl_pool_sha={split_hygiene['rl_pool_manifest_sha256']} rl_val_sha={split_hygiene['rl_val_manifest_sha256']}",
+        flush=True,
+    )
+    print(
+        f"Pools: rl_candidates={len(rl_pool)} (new={split_hygiene['rl_pool_new_count']}), "
+        f"rl_val={len(rl_val)}, v38_val_full={len(v38_val_all)}, sft_retain={len(sft_retain)}",
         flush=True,
     )
 
@@ -2274,7 +2441,7 @@ def main() -> None:
         hits = 0
         for vi, row in enumerate(rl_val):
             init_kvs, logits0, t_tot = head._prefill_kv(
-                h_rl_val[vi].unsqueeze(0), int(row.get("sig_id", 2))
+                h_rl_val[vi].unsqueeze(0), _row_sig_id(row)
             )
             _, mod, _, _ = head._decode_from_kv(init_kvs, logits0, t_tot, row, pool)
             if pool.eval_cases_detailed(mod, list(row["cases"]))["all_passed"]:
@@ -2284,7 +2451,7 @@ def main() -> None:
     def _rollout_group(row_idx: int) -> list[dict[str, Any]]:
         row = rl_pool[row_idx]
         init_kvs, logits0, t_tot = head._prefill_kv(
-            h_rl[row_idx].unsqueeze(0), int(row.get("sig_id", 2))
+            h_rl[row_idx].unsqueeze(0), _row_sig_id(row)
         )
         cases = list(row["cases"])
         gold_ids = [int(x) for x in (row.get("ids") or []) if 2 <= int(x) < TYPED_VOCAB_SIZE]
@@ -2407,8 +2574,10 @@ def main() -> None:
             "total_pool": len(rl_pool),
         }
         ckpt_file = Path("/tmp") / Path(args.hf_ckpt_path).name
+        last_uploaded_step = -1
 
         def _upload_ckpt(step_tag: int, hits_tag: int) -> None:
+            nonlocal last_uploaded_step
             if not (token_u and args.hf_model_repo):
                 return
             try:
@@ -2428,6 +2597,7 @@ def main() -> None:
                         f"best_step={step_tag} rl_val={hits_tag}/{len(rl_val)}"
                     ),
                 )
+                last_uploaded_step = step_tag
                 print(f"  [ckpt-upload step={step_tag}] OK", flush=True)
             except Exception as exc:
                 print(f"  [ckpt-upload step={step_tag}] WARN: {exc}", flush=True)
@@ -2485,10 +2655,12 @@ def main() -> None:
             step_kl_vals: list[float] = []
             step_pg_vals: list[float] = []
 
-            # Policy gradient + analytical masked KL in microbatches of 4 (low VRAM on 20L!)
+            # Policy gradient + analytical masked KL with global active-token normalization
             if all_trajs:
                 mb_sz = 4
-                n_chunks = math.ceil(len(all_trajs) / mb_sz)
+                total_active_toks = float(max(1, sum(len(t["tok_ids"]) for t in all_trajs)))
+                step_pg_acc = 0.0
+                step_kl_acc = 0.0
                 for ci in range(0, len(all_trajs), mb_sz):
                     sub = all_trajs[ci : ci + mb_sz]
                     max_p = max(int(h_rl[t["row_idx"]].shape[0]) for t in sub)
@@ -2502,7 +2674,7 @@ def main() -> None:
                     beh_t = torch.zeros((len(sub), max_w), dtype=torch.float32)
                     adv_t = torch.zeros((len(sub), 1), dtype=torch.float32)
                     sids = torch.tensor(
-                        [min(7, max(0, int(rl_pool[t["row_idx"]].get("sig_id", 2)))) for t in sub],
+                        [_row_sig_id(rl_pool[t["row_idx"]]) for t in sub],
                         dtype=torch.long,
                         device=device,
                     )
@@ -2539,13 +2711,15 @@ def main() -> None:
                     ratio = (tlp - beh_d).clamp(-4.0, 4.0).exp()
                     obj1 = ratio * adv_d
                     obj2 = ratio.clamp(0.80, 1.28) * adv_d
-                    pg = -(torch.minimum(obj1, obj2) * sm_d).sum() / sm_d.sum().clamp_min(1.0)
-                    kl_m = (kl * sm_d).sum() / sm_d.sum().clamp_min(1.0)
-                    loss = (pg + args.kl_beta * kl_m) / float(n_chunks)
+                    pg_sum = -(torch.minimum(obj1, obj2) * sm_d).sum()
+                    kl_sum = (kl * sm_d).sum()
+                    loss = (pg_sum + args.kl_beta * kl_sum) / total_active_toks
                     loss.backward()
                     did_grad = True
-                    step_pg_vals.append(float(pg.item()))
-                    step_kl_vals.append(float(kl_m.item()))
+                    step_pg_acc += float(pg_sum.item()) / total_active_toks
+                    step_kl_acc += float(kl_sum.item()) / total_active_toks
+                step_pg_vals.append(step_pg_acc)
+                step_kl_vals.append(step_kl_acc)
 
             # Hard-group gold SFT anchor (only when max reward < 1.0 and gold ids exist)
             if hard_gold_ris:
@@ -2566,7 +2740,7 @@ def main() -> None:
                 winp = torch.zeros((len(hg_sub), max_w - 1), dtype=torch.long)
                 wtgt = torch.full((len(hg_sub), max_w - 1), -100, dtype=torch.long)
                 sids = torch.tensor(
-                    [min(7, max(0, int(rl_pool[ri].get("sig_id", 2)))) for ri in hg_sub],
+                    [_row_sig_id(rl_pool[ri]) for ri in hg_sub],
                     dtype=torch.long,
                     device=device,
                 )
@@ -2589,8 +2763,8 @@ def main() -> None:
                 hloss.backward()
                 did_grad = True
 
-            # Continuous SFT retention batch (only when RL step has active trajectories!)
-            if args.retain_sft_weight > 0.0 and sft_retain and all_trajs:
+            # Continuous SFT retention batch when RL or hard-gold step runs
+            if args.retain_sft_weight > 0.0 and sft_retain and (all_trajs or hard_gold_ris):
                 ret_sub = [(sft_cursor + k) % len(sft_retain) for k in range(4)]
                 sft_cursor = (sft_cursor + 4) % len(sft_retain)
                 max_p = max(int(h_sft[ri].shape[0]) for ri in ret_sub)
@@ -2609,7 +2783,7 @@ def main() -> None:
                 winp = torch.zeros((len(ret_sub), max_w - 1), dtype=torch.long)
                 wtgt = torch.full((len(ret_sub), max_w - 1), -100, dtype=torch.long)
                 sids = torch.tensor(
-                    [min(7, max(0, int(sft_retain[ri].get("sig_id", 2)))) for ri in ret_sub],
+                    [_row_sig_id(sft_retain[ri]) for ri in ret_sub],
                     dtype=torch.long,
                     device=device,
                 )
@@ -2699,6 +2873,7 @@ def main() -> None:
                 "rl_val_baseline": base_hits,
                 "rl_val_best": best_hits,
                 "rl_val_best_acc": best_acc,
+                "split_hygiene": split_hygiene,
                 "frontier_filter": frontier_stats,
                 "history": history,
                 "cache_seconds": cache_s,
@@ -2732,8 +2907,9 @@ def main() -> None:
                 )
             return
 
-        head.save_mlx_compatible_safetensors(ckpt_file, source_model=args.backbone)
-        _upload_ckpt(best_step, best_hits)
+        if last_uploaded_step != best_step:
+            head.save_mlx_compatible_safetensors(ckpt_file, source_model=args.backbone)
+            _upload_ckpt(best_step, best_hits)
 
         # Full 4-suite evaluation on BEST checkpoint
         head.eval()
@@ -2752,7 +2928,7 @@ def main() -> None:
         )
         for vi, row in enumerate(v38_val_all):
             init_kvs, logits0, t_tot = head._prefill_kv(
-                h_v38[vi].unsqueeze(0), int(row.get("sig_id", 2))
+                h_v38[vi].unsqueeze(0), _row_sig_id(row)
             )
             _, mod, _, _ = head._decode_from_kv(init_kvs, logits0, t_tot, row, pool)
             ok_v = pool.eval_cases_detailed(mod, list(row["cases"]))["all_passed"]
@@ -2809,7 +2985,7 @@ def main() -> None:
 
             g_mod, cands, d_ms = head.decode_greedy_and_flex(
                 h_ev[ei].unsqueeze(0),
-                int(task.get("sig_id", 2)),
+                _row_sig_id(task),
                 task,
                 pool,
                 flex_k=args.flex_k,
@@ -2872,11 +3048,7 @@ def main() -> None:
             for ri, t in enumerate(rw_tasks):
                 pt = list(t["param_types"])
                 rt = str(t["result_type"])
-                sid = int(
-                    t["sig_id"]
-                    if t.get("sig_id") is not None
-                    else _sig_id_for(pt, rt, list(t.get("locals") or []), bool(t.get("has_memory")))
-                )
+                sid = _row_sig_id(t)
                 init_kvs, logits0, t_tot = head._prefill_kv(h_rw[ri].unsqueeze(0), sid)
                 _, mod, _, _ = head._decode_from_kv(init_kvs, logits0, t_tot, t, pool)
                 typed_cases: list[dict[str, Any]] = []
@@ -2885,17 +3057,24 @@ def main() -> None:
                         "args": [
                             a
                             if isinstance(a, dict)
-                            else {"type": pt[i] if i < len(pt) else "i32", "value": int(a)}
+                            else {
+                                "type": pt[i] if i < len(pt) else "i32",
+                                "value": float(a)
+                                if (pt[i] if i < len(pt) else "i32") == "f32"
+                                else int(a),
+                            }
                             for i, a in enumerate(c["args"])
                         ],
                         "expect": c["expect"]
                         if isinstance(c["expect"], dict)
-                        else {"type": rt, "value": int(c["expect"])},
+                        else {"type": rt, "value": float(c["expect"]) if rt == "f32" else int(c["expect"])},
                     }
                     if c.get("memory_hex") is not None:
                         tc["memory_hex"] = c["memory_hex"]
                     if c.get("expect_memory_hex") is not None:
                         tc["expect_memory_hex"] = c["expect_memory_hex"]
+                    if c.get("read_memory_len") is not None:
+                        tc["read_memory_len"] = int(c["read_memory_len"])
                     typed_cases.append(tc)
                 ok = bool(
                     mod is not None and pool.eval_cases_detailed(mod, typed_cases)["all_passed"]
@@ -2940,6 +3119,7 @@ def main() -> None:
             pool,
             args.layer_split,
             device,
+            iface_tens=iface_tens_opt,
         )
         eval_s = round(time.perf_counter() - t_ev0, 2)
         prefill_w = prefill_ms_all[5:]
@@ -2968,6 +3148,7 @@ def main() -> None:
             "rl_val_baseline": base_hits,
             "rl_val_best": best_hits,
             "rl_val_best_acc": best_acc,
+            "split_hygiene": split_hygiene,
             "frontier_filter": frontier_stats,
             "history": history,
             "cache_seconds": cache_s,

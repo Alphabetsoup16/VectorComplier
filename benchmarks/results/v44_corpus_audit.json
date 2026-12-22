@@ -3,22 +3,28 @@
   "corpus": "v44_world_class_symbolic_dag_rust",
   "all_gates_pass": true,
   "totals": {
-    "v44_sft_train_rows": 37427,
-    "v44_sft_val_rows": 1886,
-    "v44_sft_val_with_cases": 1210,
-    "v44_rl_pool_rows": 13937,
+    "v44_sft_train_rows": 36929,
+    "v44_sft_val_rows": 1882,
+    "v44_sft_val_with_cases": 1206,
+    "v44_rl_pool_rows": 10647,
     "new_unique_rows": 10080
   },
   "gates": {
     "gate_1_m0_zero_leakage": {
       "pass": true,
       "leaks": {},
+      "legacy_exact_bench_leaks_info": 0,
+      "comp_bench_prompts_indexed": 20,
       "sealed_600_touched": false
     },
     "gate_2_train_val_disjoint": {
       "pass": true,
       "shared_families": 0,
       "shared_norm_prompts": 0,
+      "all_tr_va_shared_norm_prompts": 0,
+      "val_internal_duplicate_prompts": 0,
+      "rl_val_shared_norm_prompts": 0,
+      "rl_val_shared_families": 0,
       "new_train_families": 3135,
       "new_val_families": 526
     },
@@ -108,13 +114,20 @@
     },
     "gate_8_rl_pool_discrimination": {
       "pass": true,
-      "new_rl_rows": 11137,
-      "total_rl_rows": 13937,
-      "distinct_output_pct": 100.0
+      "new_rl_rows": 9554,
+      "total_rl_rows": 10647,
+      "all_distinct_output_pct": 100.0,
+      "new_distinct_output_pct": 100.0
     },
     "gate_9_cloud_trainer_readiness": {
       "pass": true,
       "rloo_has_v44_prefix": true,
+      "rloo_has_split_hygiene_guard": true,
+      "sft_has_split_hygiene_guard": true,
+      "max_prompt_len_160_both": true,
+      "sig_id_mismatches": 0,
+      "max_est_prompt_tokens": 151,
+      "rows_est_over_160_tokens": 0,
       "sft_schema_ok": true,
       "same_basin_ref_supported": true
     },
@@ -124,5 +137,5 @@
       "total_gates": 9
     }
   },
-  "elapsed_s": 1.82
+  "elapsed_s": 3.63
 }

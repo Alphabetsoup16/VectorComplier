@@ -211,7 +211,7 @@ TYPED_VOCAB_NAMES: tuple[str, ...] = (
 TYPED_VOCAB_SIZE = len(TYPED_VOCAB_NAMES)
 TYPED_NAME_TO_ID = {n: i for i, n in enumerate(TYPED_VOCAB_NAMES)}
 MAX_SEQ_LEN = 128
-MAX_PROMPT_LEN = 96
+MAX_PROMPT_LEN = 160
 ALL_TARGETS = ("q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj")
 MLP_PROJS = frozenset(("gate_proj", "up_proj", "down_proj"))
 
@@ -259,6 +259,23 @@ def _i32(x: int) -> int:
 def _i64(x: int) -> int:
     x &= 0xFFFFFFFFFFFFFFFF
     return x - 0x10000000000000000 if x >= 0x8000000000000000 else x
+
+
+def _row_sig_id(row: dict[str, Any]) -> int:
+    return _sig_id_for(
+        [str(p) for p in (row.get("param_types") or ["i32"])],
+        str(row.get("result_type") or "i32"),
+        [str(x) for x in (row.get("locals") or [])],
+        bool(row.get("has_memory")) or (row.get("memory_pages") is not None),
+    )
+
+
+def _norm_split_prompt(text: str) -> str:
+    """Operator-preserving prompt normalization (keeps + - * / % & | ^ << >> < > <= >= == !=)."""
+    return re.sub(r"\s+", " ", str(text).strip().lower()).rstrip(".").strip()
+
+
+_EQ_CMP_RE = re.compile(r"(?:==|!=|\bequal to\b)", re.I)
 
 
 def _sig_id_for(
@@ -598,7 +615,7 @@ def _infer_interface_from_prompt(
         }
 
     token_matches = list(_INT_TOKEN_RE.finditer(prompt))
-    reuse_same = bool(_EXPLICIT_VAR_DEF_RE.search(prompt) or _RECURRENCE_CUE_RE.search(prompt))
+    reuse_same = not bool(_EQ_CMP_RE.search(prompt))
     symbolic, arg_vals = _substitute_args(
         prompt, token_matches, skip_literals=True, reuse_identical=reuse_same
     )
@@ -642,8 +659,19 @@ def _infer_interface_from_prompt(
     }
 
 
-def _format_live_result(val: int, output_format: str) -> str:
-    v32 = _i32(val)
+def _format_live_result(val: int | float, output_format: str, result_type: str = "i32") -> str:
+    if result_type == "f32" or isinstance(val, float):
+        return f"{float(val):.6g}"
+    if result_type == "i64":
+        v64 = _i64(int(val))
+        if output_format == "hex":
+            return hex(v64 & 0xFFFFFFFFFFFFFFFF)
+        if output_format == "bool":
+            return "true" if v64 != 0 else "false"
+        if output_format == "json_even":
+            return json.dumps({"value": v64, "even": (v64 % 2 == 0)}, separators=(",", ":"))
+        return str(v64)
+    v32 = _i32(int(val))
     if output_format == "hex":
         return hex(v32 & 0xFFFFFFFF)
     if output_format == "bool":
@@ -1055,7 +1083,8 @@ class _ManifoldPool:
             sc = out.get("result_scalar") or {}
             if sc.get("value") is None:
                 return False, None, False
-            return True, int(sc["value"]), False
+            val_out = float(sc["value"]) if sc.get("type") == "f32" else int(sc["value"])
+            return True, val_out, False
         finally:
             self._exec_q.put(proc)
 
@@ -1793,11 +1822,7 @@ def _eval_realworld_suite(
     for ri, t in enumerate(tasks):
         pt = list(t["param_types"])
         rt = str(t["result_type"])
-        sid = int(
-            t["sig_id"]
-            if t.get("sig_id") is not None
-            else _sig_id_for(pt, rt, list(t.get("locals") or []), bool(t.get("has_memory")))
-        )
+        sid = _row_sig_id(t)
         init_kvs, logits0, t_tot = head._prefill_kv(h_rw[ri].unsqueeze(0), sid)
         _, mod = head._decode_from_kv(init_kvs, logits0, t_tot, t, pool)
         typed_cases: list[dict[str, Any]] = []
@@ -1806,17 +1831,24 @@ def _eval_realworld_suite(
                 "args": [
                     a
                     if isinstance(a, dict)
-                    else {"type": pt[i] if i < len(pt) else "i32", "value": int(a)}
+                    else {
+                        "type": pt[i] if i < len(pt) else "i32",
+                        "value": float(a)
+                        if (pt[i] if i < len(pt) else "i32") == "f32"
+                        else int(a),
+                    }
                     for i, a in enumerate(c["args"])
                 ],
                 "expect": c["expect"]
                 if isinstance(c["expect"], dict)
-                else {"type": rt, "value": int(c["expect"])},
+                else {"type": rt, "value": float(c["expect"]) if rt == "f32" else int(c["expect"])},
             }
             if c.get("memory_hex") is not None:
                 tc["memory_hex"] = c["memory_hex"]
             if c.get("expect_memory_hex") is not None:
                 tc["expect_memory_hex"] = c["expect_memory_hex"]
+            if c.get("read_memory_len") is not None:
+                tc["read_memory_len"] = int(c["read_memory_len"])
             typed_cases.append(tc)
         ok = bool(mod is not None and pool.eval_cases_detailed(mod, typed_cases)["all_passed"])
         valid += int(mod is not None)
@@ -1907,9 +1939,21 @@ def main() -> None:
     for p in model.parameters():
         p.requires_grad_(False)
 
-    # Load v38 train & val (skip train when --epochs 0 for fast eval-only verification)
+    # Load & FREEZE validation split FIRST before loading train split
+    val_rows_raw = [
+        json.loads(line)
+        for line in (args.data_dir / args.dataset_dir / f"{args.dataset_dir}_sft_val.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
+        if line.strip()
+    ]
+    val_rows = [r for r in val_rows_raw if r.get("cases")]
+    val_norm_prompts = {
+        _norm_split_prompt(r["prompt"]) for r in val_rows_raw if r.get("prompt")
+    }
+    excl_sft_val_overlap = 0
     if args.epochs > 0:
-        train_rows = [
+        train_rows_raw = [
             r
             for line in (args.data_dir / args.dataset_dir / f"{args.dataset_dir}_sft_train.jsonl")
             .read_text(encoding="utf-8")
@@ -1918,18 +1962,23 @@ def main() -> None:
             for r in [json.loads(line)]
             if any(2 <= int(x) < TYPED_VOCAB_SIZE for x in (r.get("ids") or []))
         ]
+        train_rows = []
+        for r in train_rows_raw:
+            if _norm_split_prompt(r.get("prompt") or "") in val_norm_prompts:
+                excl_sft_val_overlap += 1
+                continue
+            train_rows.append(r)
+        assert not any(
+            _norm_split_prompt(r.get("prompt") or "") in val_norm_prompts for r in train_rows
+        ), "SFT split hygiene violation"
         random.Random(args.seed).shuffle(train_rows)
+        print(
+            f"[split-hygiene] sft_excl_val_prompt={excl_sft_val_overlap} verified_overlap=0 "
+            f"max_prompt_len={MAX_PROMPT_LEN}",
+            flush=True,
+        )
     else:
         train_rows = []
-    val_rows = [
-        r
-        for line in (args.data_dir / args.dataset_dir / f"{args.dataset_dir}_sft_val.jsonl")
-        .read_text(encoding="utf-8")
-        .splitlines()
-        if line.strip()
-        for r in [json.loads(line)]
-        if r.get("cases")
-    ]
     print(f"Loaded v38 train={len(train_rows)}, v38_val_with_cases={len(val_rows)}", flush=True)
 
     if args.epochs > 0:
@@ -2020,28 +2069,7 @@ def main() -> None:
             winp = torch.zeros((len(batch_idx), max_w - 1), dtype=torch.long)
             wtgt = torch.full((len(batch_idx), max_w - 1), -100, dtype=torch.long)
             sids = torch.tensor(
-                [
-                    min(
-                        7,
-                        max(
-                            0,
-                            int(
-                                train_rows[i]["sig_id"]
-                                if train_rows[i].get("sig_id") is not None
-                                else _sig_id_for(
-                                    list(train_rows[i].get("param_types") or ["i32"]),
-                                    str(train_rows[i].get("result_type") or "i32"),
-                                    list(train_rows[i].get("locals") or []),
-                                    bool(
-                                        train_rows[i].get("has_memory")
-                                        or train_rows[i].get("memory_pages") is not None
-                                    ),
-                                )
-                            ),
-                        ),
-                    )
-                    for i in batch_idx
-                ],
+                [_row_sig_id(train_rows[i]) for i in batch_idx],
                 dtype=torch.long,
                 device=device,
             )
@@ -2131,7 +2159,7 @@ def main() -> None:
         )
         for vi, row in enumerate(val_rows):
             init_kvs, logits0, t_tot = head._prefill_kv(
-                h_v38[vi].unsqueeze(0), int(row.get("sig_id", 2))
+                h_v38[vi].unsqueeze(0), _row_sig_id(row)
             )
             _, mod = head._decode_from_kv(init_kvs, logits0, t_tot, row, pool)
             ok_v = pool.eval_cases_detailed(mod, list(row["cases"]))["all_passed"]
@@ -2199,7 +2227,7 @@ def main() -> None:
             if args.skip_heavy_eval:
                 t_d0 = time.perf_counter()
                 init_kvs, logits0, t_tot = head._prefill_kv(
-                    h_ev[ei].unsqueeze(0), int(task.get("sig_id", 2))
+                    h_ev[ei].unsqueeze(0), _row_sig_id(task)
                 )
                 _, g_mod = head._decode_from_kv(init_kvs, logits0, t_tot, task, pool)
                 d_ms = (time.perf_counter() - t_d0) * 1000.0
@@ -2208,7 +2236,7 @@ def main() -> None:
             else:
                 g_mod, cands, d_ms = head.decode_greedy_and_flex(
                     h_ev[ei].unsqueeze(0),
-                    int(task.get("sig_id", 2)),
+                    _row_sig_id(task),
                     task,
                     pool,
                     flex_k=args.flex_k,

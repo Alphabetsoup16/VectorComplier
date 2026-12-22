@@ -141,18 +141,24 @@ def _paraphrase(
     return out
 
 
+def _norm_p_exact(s: str) -> str:
+    """Operator-preserving prompt normalization (keeps + - * / % & | ^ << >> < > <= >= == !=)."""
+    return re.sub(r"\s+", " ", str(s).strip().lower()).rstrip(".").strip()
+
+
 def _distinct_expect_count(cases: list[dict[str, Any]]) -> int:
-    vals: set[str] = set()
+    vals: set[tuple[str, str]] = set()
     for c in cases:
         ev = c.get("expect")
+        sc_key = ""
         if isinstance(ev, dict):
             v = ev.get("value")
             if ev.get("type") == "f32" and isinstance(v, (int, float)):
-                vals.add(f"f32:{float(v):.4f}")
+                sc_key = f"f32:{float(v):.4f}"
             else:
-                vals.add(f"{ev.get('type')}:{v}")
-        if c.get("expect_memory_hex") is not None:
-            vals.add(f"mem:{c['expect_memory_hex']}")
+                sc_key = f"{ev.get('type')}:{v}"
+        mem_key = str(c["expect_memory_hex"]) if c.get("expect_memory_hex") is not None else ""
+        vals.add((sc_key, mem_key))
     return len(vals)
 
 
@@ -3987,7 +3993,7 @@ def main() -> None:
     tok_seq_cnt: Counter[tuple[Any, ...]] = Counter()
     uniq_new: list[dict[str, Any]] = []
     for r in verified_rows:
-        np_ = _norm_p(r["prompt"])
+        np_ = _norm_p_exact(r["prompt"])
         if np_ in seen_np:
             continue
         helpers_sig = json.dumps(r.get("helpers") or [], sort_keys=True, separators=(",", ":"))
@@ -4040,16 +4046,68 @@ def main() -> None:
         if line.strip()
     ]
 
-    v44_train = v40_train + new_train
-    v44_val = v40_val + new_val
-    v44_rl = list(uniq_new) + v40_rl
+    def _canon_row_sig(r: dict[str, Any]) -> dict[str, Any]:
+        sid = _sig_id_for(
+            list(r.get("param_types") or ["i32"]),
+            str(r.get("result_type") or "i32"),
+            list(r.get("locals") or []),
+            bool(r.get("has_memory") or r.get("memory_pages") is not None),
+        )
+        if r.get("sig_id") != sid:
+            r = dict(r)
+            r["sig_id"] = sid
+        return r
+
+    def _dedup_exact(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        seen: set[str] = set()
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            k = _norm_p_exact(r.get("prompt") or "")
+            if not k or k in seen:
+                continue
+            seen.add(k)
+            out.append(_canon_row_sig(r))
+        return out
+
+    v44_val = _dedup_exact(v40_val + new_val)
+    val_norm_set = {_norm_p_exact(r["prompt"]) for r in v44_val if r.get("prompt")}
+    pre_ood_val_path = V40_DIR.parent / "v17" / "v17_pre_artrl_ood_rl_val.jsonl"
+    if pre_ood_val_path.is_file():
+        for line in pre_ood_val_path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                val_norm_set.add(_norm_p_exact(json.loads(line)["prompt"]))
+    val_fam_set = {
+        str(r.get("family") or "").strip() for r in v44_val if str(r.get("family") or "").strip()
+    }
+
+    v44_train = _dedup_exact(
+        [r for r in (v40_train + new_train) if _norm_p_exact(r["prompt"]) not in val_norm_set]
+    )
+    v44_rl = _dedup_exact(
+        [
+            r
+            for r in (list(new_train) + v40_rl)
+            if _norm_p_exact(r["prompt"]) not in val_norm_set
+            and str(r.get("family") or "").strip() not in val_fam_set
+            and _distinct_expect_count(r.get("cases") or []) >= 2
+        ]
+    )
     rng.shuffle(v44_train)
     rng.shuffle(v44_rl)
 
-    # 8. Final hard M0 assertion on new rows
+    # 8. Final hard M0 + split-hygiene assertions
     for r in uniq_new:
         blk = _is_blocked(r["prompt"], r["tok_names"])
         assert blk is None, f"M0 leak ({blk}): {r['prompt']!r}"
+    assert not any(_norm_p_exact(r["prompt"]) in val_norm_set for r in v44_train), (
+        "Train prompt leak into val"
+    )
+    assert not any(_norm_p_exact(r["prompt"]) in val_norm_set for r in v44_rl), (
+        "RL prompt leak into val"
+    )
+    assert not any(str(r.get("family") or "").strip() in val_fam_set for r in v44_rl), (
+        "RL family leak into val"
+    )
 
     def _dump(path: Path, rows: list[dict[str, Any]]) -> None:
         with path.open("w", encoding="utf-8") as fh:

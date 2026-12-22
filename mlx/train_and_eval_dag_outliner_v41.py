@@ -256,12 +256,13 @@ def _sample_stage_candidates(
 def _infer_stage_sig_id(sp: StageSpec) -> int:
     if sp.has_memory:
         return 3
+    params = list(getattr(sp, "params", ()) or ())
+    if sp.result == "i64" or "i64" in params:
+        return 1
+    if sp.result == "f32" or "f32" in params:
+        return 2
     if sp.locals:
         return 4
-    if sp.result == "i64":
-        return 1
-    if sp.result == "f32":
-        return 2
     return 0
 
 
@@ -460,7 +461,7 @@ def main() -> None:
                     hid_cases = list(t.get("hidden_cases") or pub_cases)
                     all_cases = pub_cases + list(t.get("hidden_cases") or [])
                     if not pub_cases:
-                        pub_cases = hid_cases[:2]
+                        raise ValueError(f"Task {tid} missing disjoint public_cases")
 
                     # Arm 1: Flat Qwen3-14B H_20 greedy decode
                     hdr = format_sig_header_v1(
