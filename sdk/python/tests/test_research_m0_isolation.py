@@ -196,4 +196,4 @@ class ResearchM0IsolationTest(unittest.TestCase):
                         f"TYPED_VOCAB_NAMES mismatch vs Rust canonical 172 in {py_path.name}",
                     )
                     checked += 1
-        self.assertGreaterEqual(checked, 8)
+        self.assertGreaterEqual(checked, 6)

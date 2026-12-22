@@ -61,6 +61,94 @@ def test_extract_prompt_literals_range_and_scaled_decimal() -> None:
     assert i64_l == []
 
 
+def test_extract_prompt_literals_skips_quoted_char_literals() -> None:
+    assert extract_prompt_literals(
+        "Count ASCII decimal digits ('0'..'9', 48..57) in byte slice (ptr, len)."
+    ) == ([48, 57], [])
+    assert extract_prompt_literals(
+        "Count ASCII uppercase letters ('A'..'Z', 65..90) in byte slice (ptr, len)."
+    ) == ([65, 90], [])
+    assert extract_prompt_literals("Check digit in '1'..'7' or value >= 1000.") == ([1000], [])
+    assert extract_prompt_literals("Ignore '0x41', '123', '-9', and 42' feet; keep 456.") == (
+        [456],
+        [],
+    )
+    assert extract_prompt_literals("Compute (-123) + x - 42 with a=-99.") == (
+        [-123, 42, -99],
+        [],
+    )
+    assert extract_prompt_literals("-46 at start; don't break 42.") == ([-46, 42], [])
+
+
+def test_train_v40_fallback_regex_matches_quoted_char_fix() -> None:
+    import ast
+    import re
+
+    src = (REPO_ROOT / "mlx" / "train_v40_sft_cloud.py").read_text(encoding="utf-8")
+    tree = ast.parse(src)
+    pattern: str | None = None
+    for node in tree.body:
+        if (
+            isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+            and node.targets[0].id == "_V5_LIT_RE"
+            and isinstance(node.value, ast.Call)
+            and node.value.args
+            and isinstance(node.value.args[0], ast.Constant)
+            and isinstance(node.value.args[0].value, str)
+        ):
+            pattern = node.value.args[0].value
+            break
+    assert pattern is not None, "_V5_LIT_RE pattern not found in train_v40_sft_cloud.py"
+    rx = re.compile(pattern, re.IGNORECASE)
+    for text, expected_tokens in [
+        ("Count ASCII decimal digits ('0'..'9', 48..57) in byte slice (ptr, len).", ["48", "57"]),
+        ("Check digit in '1'..'7' or value >= 1000.", ["1000"]),
+        ("Ignore '0x41', '123', '-9', and 42' feet; keep 456.", ["456"]),
+        ("Compute (-123) + x - 42 with a=-99.", ["-123", "42", "-99"]),
+    ]:
+        matches = [m.group(0) for m in rx.finditer(text)]
+        assert matches == expected_tokens, f"Mismatch for {text!r}: {matches} != {expected_tokens}"
+
+
+def test_all_40_real_world_bench_v2_prompts_no_quoted_digit_leaks() -> None:
+    suite = json.loads(
+        (REPO_ROOT / "benchmarks" / "real_world_bench_v2" / "suite.json").read_text()
+    )
+    tasks = suite["tasks"]
+    assert len(tasks) == 40
+
+    by_name = {t["name"]: t for t in tasks}
+    rw_21 = tasks[21]
+    assert rw_21["name"] == "ascii_digit_count"
+    i32_21, i64_21 = extract_prompt_literals(rw_21["prompt"])
+    assert (i32_21, i64_21) == ([48, 57], [])
+    v5_21 = rewrite_tokens_to_macro_ir_v5(rw_21["token_names"], i32_21, i64_21)
+    assert len(v5_21) < len(rw_21["token_names"])
+    assert "i32_lit_0" in v5_21
+    assert "i32_lit_1" in v5_21
+
+    assert extract_prompt_literals(by_name["ascii_uppercase_count"]["prompt"]) == ([65, 90], [])
+
+    import re
+
+    for task in tasks:
+        i32_l, i64_l = extract_prompt_literals(task["prompt"])
+        assert len(i32_l) <= 8
+        assert len(i64_l) <= 4
+        # Guard against single-quoted single-digit literals like '9' leaking into slot tables.
+        for quoted in re.findall(r"'(-?[0-9]+)'", task["prompt"]):
+            unquoted_count = len(
+                re.findall(rf"(?<!')(?<!\w){re.escape(quoted)}(?!')(?!\w)", task["prompt"])
+            )
+            if unquoted_count == 0:
+                val = int(quoted)
+                assert val not in i32_l and val not in i64_l, (
+                    f"Quoted char {quoted!r} leaked in {task['name']}: {i32_l}, {i64_l}"
+                )
+
+
 def test_sig_header_v1_unchanged_and_v2_appends_lits() -> None:
     raw = "Compute hash with 0x811C9DC5 and 65521."
     h1 = format_sig_header_v1(raw, param_types=["i32", "i32"], result_type="i32", has_memory=True)
