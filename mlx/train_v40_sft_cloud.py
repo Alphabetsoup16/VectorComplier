@@ -241,7 +241,7 @@ def _configure_ir_vocab(version: str) -> None:
 
 _V5_BUILTIN_I32_CONSTS = frozenset({-1, 0, 1, 2, 3, 4, 8, 10, 16, 32, 100, 255})
 _V5_LIT_RE = re.compile(
-    r"(?<![A-Za-z0-9_])(?<!\d\.)(?<!\w\.)(?P<neg>-)?(?:(?P<hex>0[xX][0-9a-fA-F]+)|(?P<dec>[0-9]+))(?![A-Za-z0-9_])(?!\.[0-9])(?!-bit\b)",
+    r"(?<![A-Za-z0-9_])(?<!\d\.)(?<!\w\.)(?<!')(?P<neg>-)?(?:(?P<hex>0[xX][0-9a-fA-F]+)|(?P<dec>[0-9]+))(?!')(?![A-Za-z0-9_])(?!\.[0-9])(?!-bit\b)",
     re.IGNORECASE,
 )
 

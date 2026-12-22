@@ -36,3 +36,9 @@ crates/vc-py/Cargo.lock
 Thumbs.db
 *.swp
 *~
+
+# Private research / curriculum generators (never commit)
+private/
+mlx/private/
+*_private*.py
+scratch/
