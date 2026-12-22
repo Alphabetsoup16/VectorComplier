@@ -135,6 +135,70 @@ fn compact_tokens_json_schema(enum_names: &[String], max_body: usize) -> Value {
     })
 }
 
+fn parse_i32_lits(args: &serde_json::Map<String, Value>) -> Result<Vec<i32>, OpError> {
+    match args.get("i32_lits") {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Array(arr)) => arr
+            .iter()
+            .take(vc_ir::MAX_I32_LITS)
+            .map(|v| {
+                if let Some(u) = v.as_u64() {
+                    if let Ok(u32_val) = u32::try_from(u) {
+                        return Ok(u32_val as i32);
+                    }
+                    return Err(OpError::new(
+                        format!("i32_lits entry `{u}` out of i32/u32 range"),
+                        "Pass signed i32 or unsigned u32 integers in `i32_lits` (max 8).",
+                    ));
+                }
+                if let Some(i) = v.as_i64() {
+                    if let Ok(i32_val) = i32::try_from(i) {
+                        return Ok(i32_val);
+                    }
+                    return Err(OpError::new(
+                        format!("i32_lits entry `{i}` out of i32/u32 range"),
+                        "Pass signed i32 or unsigned u32 integers in `i32_lits` (max 8).",
+                    ));
+                }
+                Err(OpError::new(
+                    "i32_lits entries must be integers",
+                    "Pass an array of up to 8 integers in `i32_lits`.",
+                ))
+            })
+            .collect(),
+        Some(_) => Err(OpError::new(
+            "`i32_lits` must be an array of integers",
+            "Pass an array of up to 8 integers in `i32_lits`.",
+        )),
+    }
+}
+
+fn parse_i64_lits(args: &serde_json::Map<String, Value>) -> Result<Vec<i64>, OpError> {
+    match args.get("i64_lits") {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Array(arr)) => arr
+            .iter()
+            .take(vc_ir::MAX_I64_LITS)
+            .map(|v| {
+                if let Some(i) = v.as_i64() {
+                    return Ok(i);
+                }
+                if let Some(u) = v.as_u64() {
+                    return Ok(u as i64);
+                }
+                Err(OpError::new(
+                    "i64_lits entries must be integers",
+                    "Pass an array of up to 4 integers in `i64_lits`.",
+                ))
+            })
+            .collect(),
+        Some(_) => Err(OpError::new(
+            "`i64_lits` must be an array of integers",
+            "Pass an array of up to 4 integers in `i64_lits`.",
+        )),
+    }
+}
+
 fn parse_mask_locals(
     obj: &serde_json::Map<String, Value>,
     fallback_count: usize,
@@ -331,6 +395,8 @@ pub(crate) fn evaluate_mask_request(
                 max_tokens: max_body,
                 max_control_depth: max_ctrl,
                 allow_arena,
+                i32_lits: parse_i32_lits(args)?,
+                i64_lits: parse_i64_lits(args)?,
             };
             let mut st = TypedStackMaskState::new(cfg).map_err(|e| {
                 OpError::new(
@@ -532,6 +598,8 @@ pub fn run_mask_server_stdio() -> anyhow::Result<()> {
                                             .unwrap_or(2)
                                             as usize,
                                         allow_arena: allow_arena_v,
+                                        i32_lits: parse_i32_lits(&obj).unwrap_or_default(),
+                                        i64_lits: parse_i64_lits(&obj).unwrap_or_default(),
                                     };
                                     TypedStackMaskState::new(cfg)
                                         .map(|s| {

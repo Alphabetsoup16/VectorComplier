@@ -209,6 +209,8 @@ fn eval_rerooter_split(
             max_tokens: dec.config().max_seq_len,
             max_control_depth: 2,
             allow_arena: false,
+            i32_lits: vec![],
+            i64_lits: vec![],
         };
         let part_refs: Vec<&[f32]> = t.parts.iter().map(Vec::as_slice).collect();
         let res = search_typed_root_lts(
@@ -532,6 +534,8 @@ fn main() -> Result<()> {
                 max_tokens: dec.config().max_seq_len,
                 max_control_depth: 2,
                 allow_arena: false,
+                i32_lits: vec![],
+                i64_lits: vec![],
             };
             let part_refs: Vec<&[f32]> = t.parts.iter().map(Vec::as_slice).collect();
             let res = search_typed_root_lts_with_trace(

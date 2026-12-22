@@ -37,6 +37,8 @@ fn main() -> anyhow::Result<()> {
         max_tokens: cfg.max_seq_len,
         max_control_depth: 2,
         allow_arena: false,
+        i32_lits: vec![],
+        i64_lits: vec![],
     };
 
     // Deterministic latent probe vectors + warmup

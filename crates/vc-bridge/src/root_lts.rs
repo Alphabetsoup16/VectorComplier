@@ -1314,6 +1314,8 @@ mod tests {
             max_tokens: 24,
             max_control_depth: 2,
             allow_arena: false,
+            i32_lits: vec![],
+            i64_lits: vec![],
         };
         let rr = RootLtsRerooter::wasm_structural_prior();
         let search_cfg = RootLtsConfig {

@@ -822,6 +822,8 @@ fn solve_residual_glue(
         max_tokens: decoder.config().max_seq_len,
         max_control_depth: 2,
         allow_arena: false,
+        i32_lits: vec![],
+        i64_lits: vec![],
     };
 
     let (mut mu, enc_parts) = if let Some(enc) = encoder.filter(|_| num_params <= MAX_TOKEN_PARAMS)
@@ -1164,6 +1166,8 @@ pub fn synthesize_linked(
             max_tokens: dec.config().max_seq_len,
             max_control_depth: 2,
             allow_arena: false,
+            i32_lits: vec![],
+            i64_lits: vec![],
         };
         let mut greedy_ranked: Vec<((f64, f64), ResidualCandidate)> =
             Vec::with_capacity(residual_candidates.len());

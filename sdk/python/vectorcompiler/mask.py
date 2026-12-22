@@ -27,6 +27,8 @@ class MaskOracle:
         max_control_depth: int = 2,
         imports: list[dict[str, Any]] | None = None,
         helpers: list[dict[str, Any]] | None = None,
+        i32_lits: list[int] | None = None,
+        i64_lits: list[int] | None = None,
         binary: str | Path | None = None,
         cwd: str | Path | None = None,
     ) -> None:
@@ -40,6 +42,8 @@ class MaskOracle:
         self.max_control_depth = max_control_depth
         self.imports = list(imports or [])
         self.helpers = list(helpers or [])
+        self.i32_lits = [int(v) for v in (i32_lits or [])][:8]
+        self.i64_lits = [int(v) for v in (i64_lits or [])][:4]
 
         cmd = [*find_manifold_binary(binary), "mask-server"]
         env = {**os.environ, "RUST_LOG": os.environ.get("RUST_LOG", "warn")}
@@ -98,6 +102,10 @@ class MaskOracle:
             req["allow_arena"] = True
         if self.memory_pages is not None:
             req["memory_pages"] = self.memory_pages
+        if self.i32_lits:
+            req["i32_lits"] = self.i32_lits
+        if self.i64_lits:
+            req["i64_lits"] = self.i64_lits
         self._proc.stdin.write(json.dumps(req, separators=(",", ":")) + "\n")
         self._proc.stdin.flush()
         line = self._proc.stdout.readline()

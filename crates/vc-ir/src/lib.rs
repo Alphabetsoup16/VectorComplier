@@ -34,6 +34,6 @@ pub use serde_json;
 pub use tokens::{eval_tokens_i32_fast, infer_shorthand_num_params, parse_token_shorthand};
 pub use typed_mask::{
     decode_typed_tokens, ir_body_to_typed_token_names, TypedControlKind, TypedStackMaskState,
-    TypedToken, TypedValConfig,
+    TypedToken, TypedValConfig, MAX_I32_LITS, MAX_I64_LITS,
 };
 pub use validate::{validate_func, validate_func_with_imports, validate_module, ValidationError};

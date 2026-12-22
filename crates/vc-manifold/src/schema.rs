@@ -754,6 +754,8 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     },
                     "allow_memory": { "type": "boolean", "default": false },
                     "allow_arena": { "type": "boolean", "default": false, "description": "Enable Macro-IR v3 deterministic bump-arena tokens (`arena_alloc`, `arena_mark`, `arena_reset`, `arena_remaining`, `store_*_idx`); implies linear memory." },
+                    "i32_lits": { "type": "array", "maxItems": 8, "items": { "type": "integer" }, "description": "Optional Macro-IR v5 prompt-extracted i32 literal slots (max 8; signed i32 or unsigned u32 wrapping)." },
+                    "i64_lits": { "type": "array", "maxItems": 4, "items": { "type": "integer" }, "description": "Optional Macro-IR v5 prompt-extracted i64 literal slots (max 4; signed i64 or unsigned u64 wrapping)." },
                     "memory_pages": { "type": "integer", "minimum": 1, "maximum": 16, "description": "Optional linear memory pages (64 KiB each) for `typed_wasm` mode." },
                     "max_body_tokens": { "type": "integer", "minimum": 4, "maximum": 128, "default": 16 },
                     "max_control_depth": { "type": "integer", "minimum": 0, "maximum": 6, "default": 2 },

@@ -137,6 +137,8 @@ fn v1_active_f16_checkpoints_load_and_decode_valid_modules() {
         max_tokens: dec_v2.config().max_seq_len,
         max_control_depth: 2,
         allow_arena: false,
+        i32_lits: vec![],
+        i64_lits: vec![],
     };
     let (_, module, _) = dec_v2
         .decode_typed_module_with_parts(
