@@ -288,7 +288,11 @@ class _VerifyBackend:
             parsed = json.loads(raw)
             out: list[dict[str, Any] | None] = []
             for resp, (helpers, imports) in zip(parsed, extras, strict=True):
-                if not isinstance(resp, dict) or not resp.get("ok") or not resp.get("finished"):
+                if (
+                    not isinstance(resp, dict)
+                    or not resp.get("ok")
+                    or not (resp.get("is_finished") or resp.get("finished"))
+                ):
                     out.append(None)
                     continue
                 mod = resp.get("module") if isinstance(resp.get("module"), dict) else None
@@ -311,7 +315,8 @@ class _VerifyBackend:
                 continue
             resp = json.loads(line)
             res = resp.get("result") or resp
-            if not resp.get("ok") or not res.get("finished"):
+            is_fin = bool(res.get("is_finished") or res.get("finished"))
+            if not resp.get("ok") or not is_fin:
                 out.append(None)
                 continue
             mod = res.get("module") if isinstance(res.get("module"), dict) else None

@@ -292,3 +292,38 @@ def test_eval_phase2d_self_test_and_oracle_prefixes() -> None:
             if mproc.stdin:
                 mproc.stdin.close()
             mproc.wait(timeout=3)
+
+
+def test_verify_backend_accepts_is_finished_without_finished() -> None:
+    """Regression test: PyO3 `_vc_py.mask_step_batch` emits `is_finished`, not `finished`."""
+    from tools.rewrite_v90_corpus import _VerifyBackend
+
+    class _StubNative:
+        @staticmethod
+        def abi_version() -> str:
+            return "stub-v5"
+
+        @staticmethod
+        def mask_step_batch(raw_reqs: str) -> str:
+            reqs = json.loads(raw_reqs)
+            return json.dumps(
+                [
+                    {
+                        "ok": True,
+                        "is_finished": True,
+                        "module": {"export_name": "run", "func": {"body": []}},
+                    }
+                    for _ in reqs
+                ]
+            )
+
+        @staticmethod
+        def eval_cases_batch(raw_reqs: str) -> str:
+            return json.dumps([{"all_passed": True} for _ in json.loads(raw_reqs)])
+
+    backend = _VerifyBackend(manifold_bin=None, prefer_native=False)
+    backend._native = _StubNative()
+    row = {"param_types": ["i32"], "result_type": "i32", "locals": [], "has_memory": False}
+    mods = backend.decode_batch([(row, ["local_get_0", "return"], [], [])])
+    assert len(mods) == 1 and isinstance(mods[0], dict)
+    assert mods[0]["export_name"] == "run"
