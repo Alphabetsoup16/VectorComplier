@@ -65,8 +65,9 @@ def build_phase4_report(
     suite_path: Path,
     v41_path: Path,
     min_group_n: int = 15,
+    include_v92: bool = False,
 ) -> dict[str, Any]:
-    outcomes, run_meta = load_eval_296_runs(results_dir)
+    outcomes, run_meta = load_eval_296_runs(results_dir, include_v92=include_v92)
     suite = json.loads(suite_path.read_text(encoding="utf-8"))
     suite_tasks: list[dict[str, Any]] = list(suite.get("tasks", []))
     profiles = build_default_hardware_profiles(run_meta)
@@ -138,7 +139,7 @@ def build_phase4_report(
     v41_ref = summarize_v41_closed_loop_reference(v41_path)
 
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "phase": "issue23_phase4_offline_routing_and_group_split_calibration",
         "runs_loaded": sorted(run_meta.keys()),
         "run_metadata": {k: run_meta[k] for k in sorted(run_meta.keys())},
@@ -179,6 +180,12 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         default=REPO_ROOT / "benchmarks" / "results" / "phase4_offline_routing_replay.json",
     )
+    parser.add_argument(
+        "--include-v92",
+        action="store_true",
+        default=False,
+        help="Include v92_4b_v5_sft and v92_14b_v5_sft (10 runs) instead of the frozen 8-run set.",
+    )
     args = parser.parse_args(argv)
 
     report = build_phase4_report(
@@ -186,6 +193,7 @@ def main(argv: list[str] | None = None) -> int:
         suite_path=args.suite,
         v41_path=args.v41_results,
         min_group_n=args.min_group_n,
+        include_v92=bool(args.include_v92),
     )
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")

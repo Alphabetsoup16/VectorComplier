@@ -33,6 +33,7 @@ from .conformal_guard import (
     ConformalFeatures,
     SplitConformalGuard,
 )
+from .prompt_conditioning import extract_prompt_literals
 
 EVAL_296_RUN_FILES: tuple[tuple[str, str], ...] = (
     ("v81_4b_exp_a", "v81_4b_exp_a_control_results.json"),
@@ -43,6 +44,11 @@ EVAL_296_RUN_FILES: tuple[tuple[str, str], ...] = (
     ("v82_4b_none_deconfound", "v82_4b_none_deconfound_results.json"),
     ("v83_4b_clean_rloo", "v83_4b_clean_rloo_results.json"),
     ("v90_4b_v5_pilot_sft", "v90_4b_v5_pilot_sft_results.json"),
+)
+EVAL_296_EXTENDED_RUN_FILES: tuple[tuple[str, str], ...] = (
+    *EVAL_296_RUN_FILES,
+    ("v92_4b_v5_sft", "v92_4b_v5_sft_results.json"),
+    ("v92_14b_v5_sft", "v92_14b_v5_sft_results.json"),
 )
 
 ALLOWED_PRE_DECISION_FEATURES: frozenset[str] = frozenset(
@@ -90,6 +96,13 @@ _RAW_PRE_DECISION_FIELDS: tuple[str, ...] = (
 )
 
 _LITERAL_RE = re.compile(r"-?\d+")
+LEGACY_DIGIT_LITERAL_RE = _LITERAL_RE
+
+
+def count_semantic_prompt_literals(prompt: str) -> int:
+    """Count non-builtin numeric literals via shared `extract_prompt_literals` (Macro-IR v5)."""
+    i32_lits, i64_lits = extract_prompt_literals(prompt)
+    return len(i32_lits) + len(i64_lits)
 
 
 @dataclass(frozen=True)
@@ -208,15 +221,18 @@ def _coerce_binary(value: Any, *, run_name: str, task_id: str) -> int:
 
 def load_eval_296_runs(
     results_dir: str | Path,
+    *,
+    include_v92: bool = False,
 ) -> tuple[dict[str, dict[str, int]], dict[str, dict[str, Any]]]:
-    """Load the 8 committed `eval_296` outcome JSONs and validate identical task-ID sets."""
+    """Load committed `eval_296` outcome JSONs (frozen 8 by default, 10 with `include_v92=True`)."""
     base = Path(results_dir)
     outcomes: dict[str, dict[str, int]] = {}
     meta: dict[str, dict[str, Any]] = {}
     ref_ids: set[str] | None = None
     ref_run = ""
+    run_files = EVAL_296_EXTENDED_RUN_FILES if include_v92 else EVAL_296_RUN_FILES
 
-    for run_name, filename in EVAL_296_RUN_FILES:
+    for run_name, filename in run_files:
         path = base / filename
         data = json.loads(path.read_text(encoding="utf-8"))
         raw_out = data.get("task_outcomes", {}).get("eval_296_greedy")
@@ -292,6 +308,7 @@ def _score_route_policy(
     profiles: Mapping[str, HardwareProfile],
     baseline_model: str,
     choose_route_fn: Callable[[dict[str, Any]], tuple[str, ...]],
+    policy_kind: str = "deployable_pre_decision_policy",
 ) -> dict[str, Any]:
     """Evaluate a deployable routing policy returning an ordered tuple of invoked models per task.
 
@@ -302,6 +319,7 @@ def _score_route_policy(
     n = len(task_ids)
     solved = 0
     escalations = 0
+    model_calls = 0
     total_cost = 0.0
     decode_sum = 0.0
     decode_complete = True
@@ -322,6 +340,7 @@ def _score_route_policy(
         if not chain:
             raise ValueError(f"policy {name!r} returned empty route chain")
         final_model = chain[-1]
+        model_calls += len(chain)
         if len(chain) > 1:
             escalations += 1
         route_key = "->".join(chain)
@@ -356,8 +375,9 @@ def _score_route_policy(
         "name": name,
         "description": description,
         "deployable": True,
-        "kind": "deployable_pre_decision_policy",
+        "kind": policy_kind,
         "total": n,
+        "model_calls": model_calls,
         "solved": solved,
         "solve_rate": round(solved / n, 4) if n else 0.0,
         "delta_vs_baseline_solved": solved - baseline_solved,
@@ -378,6 +398,164 @@ def _score_route_policy(
             "both": both,
             "neither": neither,
         },
+    }
+
+
+def _score_post_inference_escalation_policy(
+    *,
+    name: str,
+    description: str,
+    task_ids: Sequence[str],
+    outcomes: Mapping[str, Mapping[str, int]],
+    profiles: Mapping[str, HardwareProfile],
+    first_model: str,
+    second_model: str,
+    baseline_model: str = "v81_4b_exp_b",
+) -> dict[str, Any]:
+    """Offline post-inference escalation control (uses outcome=0 as verifier-failure proxy)."""
+    n = len(task_ids)
+    solved = 0
+    escalations = 0
+    model_calls = 0
+    total_cost = 0.0
+    only_policy = 0
+    only_baseline = 0
+    both = 0
+    neither = 0
+    for tid in task_ids:
+        first_ok = int(outcomes[first_model][tid])
+        total_cost += profiles[first_model].cost_per_call_usd
+        model_calls += 1
+        if first_ok:
+            p_ok = 1
+        else:
+            escalations += 1
+            model_calls += 1
+            total_cost += profiles[second_model].cost_per_call_usd
+            p_ok = int(outcomes[second_model][tid])
+        b_ok = int(outcomes[baseline_model][tid])
+        solved += p_ok
+        if p_ok and b_ok:
+            both += 1
+        elif p_ok and not b_ok:
+            only_policy += 1
+        elif not p_ok and b_ok:
+            only_baseline += 1
+        else:
+            neither += 1
+
+    baseline_solved = sum(int(outcomes[baseline_model][tid]) for tid in task_ids)
+    return {
+        "name": name,
+        "description": description,
+        "deployable": False,
+        "kind": "offline_post_inference_escalation_verifier_oracle",
+        "caveat": (
+            "Offline replay uses recorded outcome==0 as a proxy for a deployable verifier failure; "
+            "requires live public-check gating before deployment."
+        ),
+        "first_model": first_model,
+        "second_model": second_model,
+        "total": n,
+        "model_calls": model_calls,
+        "solved": solved,
+        "solve_rate": round(solved / n, 4) if n else 0.0,
+        "delta_vs_baseline_solved": solved - baseline_solved,
+        "escalations": escalations,
+        "escalation_rate": round(escalations / n, 4) if n else 0.0,
+        "total_cost_usd": round(total_cost, 6),
+        "avg_cost_usd": round(total_cost / n, 6) if n else 0.0,
+        "paired_vs_baseline": {
+            "baseline_model": baseline_model,
+            "only_policy": only_policy,
+            "only_baseline": only_baseline,
+            "both": both,
+            "neither": neither,
+        },
+    }
+
+
+def audit_literal_extraction_methods(
+    suite_tasks: Sequence[Mapping[str, Any]],
+    outcomes: Mapping[str, Mapping[str, int]],
+    *,
+    baseline_model: str = "v81_4b_exp_b",
+    target_model: str = "v90_4b_v5_pilot_sft",
+    threshold: int = 2,
+) -> dict[str, Any]:
+    """Compare legacy digit-regex literal counting vs semantic `extract_prompt_literals`."""
+    legacy_routed = 0
+    semantic_routed = 0
+    legacy_solved = 0
+    semantic_solved = 0
+    changed_ids: list[str] = []
+    changed_examples: list[dict[str, Any]] = []
+    only_semantic = 0
+    only_legacy = 0
+    both = 0
+    neither = 0
+    total = 0
+
+    for task in sorted(suite_tasks, key=lambda t: str(t.get("id") or t.get("task_id") or "")):
+        tid = str(task.get("id") or task.get("task_id") or "")
+        if not tid or tid not in outcomes[baseline_model]:
+            continue
+        total += 1
+        prompt = str(task.get("prompt") or "")
+        leg_cnt = len(LEGACY_DIGIT_LITERAL_RE.findall(prompt))
+        i32_lits, i64_lits = extract_prompt_literals(prompt)
+        sem_cnt = len(i32_lits) + len(i64_lits)
+        leg_go = leg_cnt >= threshold
+        sem_go = sem_cnt >= threshold
+        legacy_routed += int(leg_go)
+        semantic_routed += int(sem_go)
+        leg_ok = int(outcomes[target_model if leg_go else baseline_model][tid])
+        sem_ok = int(outcomes[target_model if sem_go else baseline_model][tid])
+        legacy_solved += leg_ok
+        semantic_solved += sem_ok
+        if leg_ok and sem_ok:
+            both += 1
+        elif sem_ok and not leg_ok:
+            only_semantic += 1
+        elif leg_ok and not sem_ok:
+            only_legacy += 1
+        else:
+            neither += 1
+        if leg_go != sem_go:
+            changed_ids.append(tid)
+            if len(changed_examples) < 20:
+                changed_examples.append(
+                    {
+                        "task_id": tid,
+                        "legacy_digit_count": leg_cnt,
+                        "semantic_literal_count": sem_cnt,
+                        "legacy_routed_target": leg_go,
+                        "semantic_routed_target": sem_go,
+                        "extracted_i32_lits": list(i32_lits),
+                        "extracted_i64_lits": list(i64_lits),
+                        "legacy_ok": bool(leg_ok),
+                        "semantic_ok": bool(sem_ok),
+                    }
+                )
+
+    return {
+        "total": total,
+        "threshold": threshold,
+        "baseline_model": baseline_model,
+        "target_model": target_model,
+        "legacy_routed_count": legacy_routed,
+        "semantic_routed_count": semantic_routed,
+        "changed_decision_count": len(changed_ids),
+        "changed_task_ids": changed_ids,
+        "legacy_direct_solved": legacy_solved,
+        "semantic_direct_solved": semantic_solved,
+        "paired_semantic_vs_legacy": {
+            "only_semantic": only_semantic,
+            "only_legacy": only_legacy,
+            "both": both,
+            "neither": neither,
+        },
+        "changed_examples": changed_examples,
     }
 
 
@@ -418,6 +596,16 @@ def evaluate_routing_policies(
     def _escalate_literals_to_v90(feat: dict[str, Any]) -> tuple[str, ...]:
         if feat["prompt_literal_count"] >= 2:
             return ("v81_4b_exp_b", "v90_4b_v5_pilot_sft")
+        return ("v81_4b_exp_b",)
+
+    def _direct_literals_to_v90(feat: dict[str, Any]) -> tuple[str, ...]:
+        if feat["prompt_literal_count"] >= 2:
+            return ("v90_4b_v5_pilot_sft",)
+        return ("v81_4b_exp_b",)
+
+    def _direct_mem_or_multi_param_to_14b(feat: dict[str, Any]) -> tuple[str, ...]:
+        if feat["has_memory"] or feat["num_params"] > 1:
+            return ("v81_14b_exp_b",)
         return ("v81_4b_exp_b",)
 
     deployable_policies = [
@@ -465,6 +653,19 @@ def evaluate_routing_policies(
             choose_route_fn=_escalate_mem_or_multi_param,
         ),
         _score_route_policy(
+            name="direct_select_mem_or_multi_param_to_14b",
+            description=(
+                "Single-call pre-decision selection: routes directly to v81_14b_exp_b when "
+                "`has_memory or num_params > 1`, else v81_4b_exp_b."
+            ),
+            task_ids=algo_ids,
+            features_by_id=features_by_id,
+            outcomes=outcomes,
+            profiles=profiles,
+            baseline_model=baseline_model,
+            choose_route_fn=_direct_mem_or_multi_param_to_14b,
+        ),
+        _score_route_policy(
             name="pre_decision_escalate_literals_to_v90",
             description=(
                 "Runs v81_4b_exp_b first; escalates to v90_4b_v5_pilot_sft when pre-decision "
@@ -477,7 +678,78 @@ def evaluate_routing_policies(
             baseline_model=baseline_model,
             choose_route_fn=_escalate_literals_to_v90,
         ),
+        _score_route_policy(
+            name="direct_select_literals_to_v90",
+            description=(
+                "Single-call pre-decision selection: routes directly to v90_4b_v5_pilot_sft when "
+                "`prompt_literal_count >= 2`, else v81_4b_exp_b (avoids redundant 4B call)."
+            ),
+            task_ids=algo_ids,
+            features_by_id=features_by_id,
+            outcomes=outcomes,
+            profiles=profiles,
+            baseline_model=baseline_model,
+            choose_route_fn=_direct_literals_to_v90,
+        ),
     ]
+
+    esc_lit_calls = sum(len(_escalate_literals_to_v90(features_by_id[tid])) for tid in algo_ids)
+    dir_lit_calls = sum(len(_direct_literals_to_v90(features_by_id[tid])) for tid in algo_ids)
+    mismatched_lit_tasks = [
+        tid
+        for tid in algo_ids
+        if int(outcomes[_direct_literals_to_v90(features_by_id[tid])[-1]][tid])
+        != int(outcomes[_escalate_literals_to_v90(features_by_id[tid])[-1]][tid])
+    ]
+    calls_saved = esc_lit_calls - dir_lit_calls
+    direct_vs_escalation_equivalence = {
+        "direct_policy": "direct_select_literals_to_v90",
+        "escalation_policy": "pre_decision_escalate_literals_to_v90",
+        "total_tasks": len(algo_ids),
+        "all_tasks_equal": len(mismatched_lit_tasks) == 0,
+        "mismatched_task_ids": mismatched_lit_tasks,
+        "escalation_model_calls": esc_lit_calls,
+        "direct_model_calls": dir_lit_calls,
+        "calls_saved": calls_saved,
+        "calls_saved_pct": round((calls_saved / esc_lit_calls) * 100.0, 2)
+        if esc_lit_calls
+        else 0.0,
+    }
+
+    post_inference_escalation_controls = [
+        _score_post_inference_escalation_policy(
+            name="post_inference_escalate_on_fail_4b_to_v90",
+            description=(
+                "Runs v81_4b_exp_b first; invokes v90_4b_v5_pilot_sft only when the first model fails."
+            ),
+            task_ids=algo_ids,
+            outcomes=outcomes,
+            profiles=profiles,
+            first_model="v81_4b_exp_b",
+            second_model="v90_4b_v5_pilot_sft",
+            baseline_model=baseline_model,
+        ),
+        _score_post_inference_escalation_policy(
+            name="post_inference_escalate_on_fail_4b_to_14b",
+            description=(
+                "Runs v81_4b_exp_b first; invokes v81_14b_exp_b only when the first model fails."
+            ),
+            task_ids=algo_ids,
+            outcomes=outcomes,
+            profiles=profiles,
+            first_model="v81_4b_exp_b",
+            second_model="v81_14b_exp_b",
+            baseline_model=baseline_model,
+        ),
+    ]
+
+    literal_extraction_audit = audit_literal_extraction_methods(
+        suite_tasks,
+        outcomes,
+        baseline_model=baseline_model,
+        target_model="v90_4b_v5_pilot_sft",
+        threshold=2,
+    )
 
     full_eval_296_baselines = {
         run_name: {
@@ -520,8 +792,14 @@ def evaluate_routing_policies(
         "4b_v81b_or_4b_v90": _union_entry(
             "4b_v81b_or_4b_v90", ("v81_4b_exp_b", "v90_4b_v5_pilot_sft")
         ),
-        "all_8_union": _union_entry("all_8_union", tuple(sorted(outcomes.keys()))),
+        "all_8_union": _union_entry(
+            "all_8_union", tuple(sorted(name for name, _ in EVAL_296_RUN_FILES))
+        ),
     }
+    if "v92_4b_v5_sft" in outcomes and "v92_14b_v5_sft" in outcomes:
+        hindsight_ceilings["all_10_union"] = _union_entry(
+            "all_10_union", tuple(sorted(outcomes.keys()))
+        )
 
     return {
         "anti_leakage": {
@@ -535,6 +813,9 @@ def evaluate_routing_policies(
             ),
         },
         "deployable_policies": deployable_policies,
+        "direct_vs_escalation_equivalence": direct_vs_escalation_equivalence,
+        "literal_extraction_audit": literal_extraction_audit,
+        "post_inference_escalation_controls": post_inference_escalation_controls,
         "full_eval_296_baselines": full_eval_296_baselines,
         "hindsight_ceilings": hindsight_ceilings,
     }

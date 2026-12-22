@@ -45,8 +45,11 @@ for _p in (SDK_ROOT, MLX_ROOT):
 from vectorcompiler.loop_matrix import build_phase2_loop_matrix, render_role_variants  # noqa: E402
 
 DEPLOYABLE_ARMS: tuple[str, ...] = ("baseline", "roles_only", "structure_only", "both")
-ORACLE_ARM = "oracle_structure_predicted_body"
+REFERENCE_PREFIX_ARM = "reference_prefix_predicted_body"
+LEGACY_ORACLE_ARM_ALIAS = "oracle_structure_predicted_body"
+ORACLE_ARM = REFERENCE_PREFIX_ARM
 ALL_ARMS: tuple[str, ...] = (*DEPLOYABLE_ARMS, ORACLE_ARM)
+DIAGNOSTIC_SCHEMA_VERSION = 2
 
 _STRUCTURE_HINTS: dict[str, str] = {
     "single_loop": "Loop topology: single_loop (one bounded loop with conditional accumulation).",
@@ -74,19 +77,38 @@ def _structure_hint_for_item(item: dict[str, Any]) -> str:
     return _STRUCTURE_HINTS[key]
 
 
-def _extract_reference_skeleton_prefix(item: dict[str, Any]) -> tuple[list[str], bool]:
-    """Translate leading Program IR v2 ops up to the first `loop_void` into Macro-IR v4 tokens.
+def _max_local_index_in_body(body: Any) -> int:
+    max_idx = -1
+    if not isinstance(body, list):
+        return max_idx
+    for node in body:
+        if not isinstance(node, dict):
+            continue
+        if node.get("op") in ("local_get", "local_set", "local_tee") and "index" in node:
+            max_idx = max(max_idx, int(node["index"]))
+        for k in ("body", "then_body", "else_body"):
+            sub = _max_local_index_in_body(node.get(k))
+            if sub > max_idx:
+                max_idx = sub
+    return max_idx
 
-    Returns `(prefix_tokens, reached_loop_void)`. Stops before any op that cannot be represented
-    in the frozen v4 160-token vocabulary (e.g. `local_set_8`).
-    """
+
+def _extract_reference_skeleton_prefix_detailed(item: dict[str, Any]) -> dict[str, Any]:
+    """Translate leading Program IR v2 ops up to the first `loop_void` with truncation metadata."""
     body = list(((item.get("module") or {}).get("func") or {}).get("body") or [])
+    max_loc = _max_local_index_in_body(body)
     prefix: list[str] = []
     for node in body:
         op = str(node.get("op") or "")
         if op == "loop":
             prefix.append("loop_void")
-            return prefix, True
+            return {
+                "prefix_tokens": prefix,
+                "reached_loop_void": True,
+                "stop_reason": "reached_loop_void",
+                "max_local_index": max_loc,
+                "body_node_count": len(body),
+            }
         if op == "i32_const":
             val = int(node["value"])
             if val in _BUILTIN_I32_CONSTS:
@@ -94,18 +116,75 @@ def _extract_reference_skeleton_prefix(item: dict[str, Any]) -> tuple[list[str],
             elif val in _FACTORED_CONSTS:
                 prefix.extend(_FACTORED_CONSTS[val])
             else:
-                return prefix, False
+                return {
+                    "prefix_tokens": prefix,
+                    "reached_loop_void": False,
+                    "stop_reason": f"unsupported_const:{val}",
+                    "max_local_index": max_loc,
+                    "body_node_count": len(body),
+                }
         elif op in ("local_get", "local_set"):
             idx = int(node["index"])
             if 0 <= idx <= 7:
                 prefix.append(f"{op}_{idx}")
             else:
-                return prefix, False
+                return {
+                    "prefix_tokens": prefix,
+                    "reached_loop_void": False,
+                    "stop_reason": f"local_index_gt_7:{idx}",
+                    "max_local_index": max_loc,
+                    "body_node_count": len(body),
+                }
         elif op in ("i32_gt_s", "i32_lt_s", "select", "i32_add", "i32_sub", "i32_mul"):
             prefix.append(op)
         else:
-            return prefix, False
-    return prefix, False
+            return {
+                "prefix_tokens": prefix,
+                "reached_loop_void": False,
+                "stop_reason": f"unsupported_op:{op}",
+                "max_local_index": max_loc,
+                "body_node_count": len(body),
+            }
+    return {
+        "prefix_tokens": prefix,
+        "reached_loop_void": False,
+        "stop_reason": "end_of_body",
+        "max_local_index": max_loc,
+        "body_node_count": len(body),
+    }
+
+
+def _extract_reference_skeleton_prefix(item: dict[str, Any]) -> tuple[list[str], bool]:
+    """Translate leading Program IR v2 ops up to the first `loop_void` into Macro-IR v4 tokens.
+
+    Returns `(prefix_tokens, reached_loop_void)`. Stops before any op that cannot be represented
+    in the frozen v4 160-token vocabulary (e.g. `local_set_8`).
+    """
+    det = _extract_reference_skeleton_prefix_detailed(item)
+    return list(det["prefix_tokens"]), bool(det["reached_loop_void"])
+
+
+def audit_matrix_vocab_coverage(items: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    """Pure-CPU audit of Phase 2 loop matrix length, local indices, and v4 prefix truncation."""
+    matrix = build_phase2_loop_matrix() if items is None else items
+    rows: list[dict[str, Any]] = []
+    for item in matrix:
+        det = _extract_reference_skeleton_prefix_detailed(item)
+        rows.append(
+            {
+                "task_id": item["task_id"],
+                "length_bucket": item["length_bucket"],
+                "loop_structure": item["loop_structure"],
+                "multi_loop_kind": item["multi_loop_kind"],
+                "actual_ir_len": int(item["actual_ir_len"]),
+                "max_local_index": int(det["max_local_index"]),
+                "requested_prefix_len": len(det["prefix_tokens"]),
+                "reached_loop_void": bool(det["reached_loop_void"]),
+                "stop_reason": str(det["stop_reason"]),
+                "v4_prefix_truncates": not bool(det["reached_loop_void"]),
+            }
+        )
+    return rows
 
 
 def build_arm_specs(items: list[dict[str, Any]] | None = None) -> dict[str, list[dict[str, Any]]]:
@@ -120,7 +199,10 @@ def build_arm_specs(items: list[dict[str, Any]] | None = None) -> dict[str, list
             render_role_variants(base_prompt, item["contract"])["extracted_role"]["prompt"]
         ).strip()
         struct_hint = _structure_hint_for_item(item)
-        oracle_prefix, reached_loop = _extract_reference_skeleton_prefix(item)
+        prefix_det = _extract_reference_skeleton_prefix_detailed(item)
+        oracle_prefix = list(prefix_det["prefix_tokens"])
+        reached_loop = bool(prefix_det["reached_loop_void"])
+        prefix_stop_reason = str(prefix_det["stop_reason"])
 
         base_meta: dict[str, Any] = {
             "task_id": item["task_id"],
@@ -138,19 +220,55 @@ def build_arm_specs(items: list[dict[str, Any]] | None = None) -> dict[str, list
         }
 
         arm_entries = [
-            ("baseline", base_prompt, [], False, False),
-            ("roles_only", role_prompt, [], False, False),
-            ("structure_only", f"{base_prompt} {struct_hint}", [], False, False),
-            ("both", f"{role_prompt} {struct_hint}", [], False, False),
-            (ORACLE_ARM, base_prompt, oracle_prefix, True, reached_loop),
+            ("baseline", base_prompt, [], False, False, "prompt_only", None),
+            ("roles_only", role_prompt, [], False, False, "fixture_metadata_contract", None),
+            (
+                "structure_only",
+                f"{base_prompt} {struct_hint}",
+                [],
+                False,
+                False,
+                "fixture_metadata_loop_kind",
+                None,
+            ),
+            (
+                "both",
+                f"{role_prompt} {struct_hint}",
+                [],
+                False,
+                False,
+                "fixture_metadata_contract_and_loop_kind",
+                None,
+            ),
+            (
+                REFERENCE_PREFIX_ARM,
+                base_prompt,
+                oracle_prefix,
+                True,
+                reached_loop,
+                "reference_ir_prefix_forced_decode",
+                LEGACY_ORACLE_ARM_ALIAS,
+            ),
         ]
-        for arm, prompt_txt, prefix_names, is_diag, reached in arm_entries:
+        for (
+            arm,
+            prompt_txt,
+            prefix_names,
+            is_diag,
+            reached,
+            hint_source,
+            legacy_alias,
+        ) in arm_entries:
             task = dict(base_meta)
             task["arm"] = arm
             task["prompt"] = prompt_txt
             task["diagnostic_only"] = is_diag
+            task["hint_source"] = hint_source
+            task["legacy_arm_alias"] = legacy_alias
             task["oracle_prefix_names"] = list(prefix_names)
             task["oracle_reaches_loop_void"] = reached
+            task["prefix_requested_len"] = len(prefix_names)
+            task["prefix_stop_reason"] = prefix_stop_reason if is_diag else "none"
             by_arm[arm].append(task)
     return by_arm
 
@@ -194,7 +312,8 @@ def summarize_arm_records(arm: str, records: list[dict[str, Any]]) -> dict[str, 
             bucket_map[key]["solved"] += ok
     return {
         "arm": arm,
-        "diagnostic_only": arm == ORACLE_ARM,
+        "diagnostic_only": arm == REFERENCE_PREFIX_ARM,
+        "legacy_arm_alias": LEGACY_ORACLE_ARM_ALIAS if arm == REFERENCE_PREFIX_ARM else None,
         "total": total,
         "valid": valid,
         "solved": solved,
@@ -299,7 +418,7 @@ def _eval_task_wasmtime_detailed(
     return dict(pool.eval_cases_detailed(mod, cases))
 
 
-def _decode_with_optional_prefix(
+def _decode_forced_prefix_and_complete(
     head: Any,
     h_prompt: Any,
     sig_id: int,
@@ -310,20 +429,35 @@ def _decode_with_optional_prefix(
     vocab_names: tuple[str, ...],
     name_to_id: dict[str, int],
     max_seq_len: int,
-) -> tuple[list[int], dict[str, Any] | None]:
-    """Greedy decode with `head`, optionally forcing `prefix_names` first (oracle arm)."""
+) -> tuple[list[int], dict[str, Any] | None, dict[str, Any]]:
+    """Greedy decode with `head`, forcing `prefix_names` first and returning full trace metadata."""
     import torch
 
     if not prefix_names:
         init_kvs, logits0, t_tot = head._prefill_kv(h_prompt, sig_id)
-        return head._decode_from_kv(init_kvs, logits0, t_tot, task, pool)
+        tok_ids, mod = head._decode_from_kv(init_kvs, logits0, t_tot, task, pool)
+        return (
+            tok_ids,
+            mod,
+            {
+                "requested_prefix_tokens": [],
+                "requested_prefix_len": 0,
+                "actually_forced_tokens": [],
+                "actually_forced_len": 0,
+                "forced_truncated": False,
+                "first_rejected_token": None,
+                "reached_loop_void": False,
+            },
+        )
 
     with torch.no_grad():
         init_kvs, logits, t_tot = head._prefill_kv(h_prompt, sig_id)
         kvs = list(init_kvs)
         offset = t_tot
-        tok_ids: list[int] = []
+        tok_ids = []
         tok_names: list[str] = []
+        actually_forced: list[str] = []
+        first_rejected: str | None = None
 
         def _step_token(tok_id: int) -> Any:
             nonlocal kvs, offset
@@ -385,12 +519,24 @@ def _decode_with_optional_prefix(
             valid_ids, _ = pool.query_mask(task, tok_names, decode=False)
             pid = name_to_id.get(pname)
             if pid is None or pid not in valid_ids:
+                first_rejected = pname
                 break
             tok_ids.append(pid)
             tok_names.append(pname)
+            actually_forced.append(pname)
             if pname == "return":
                 _, mod = pool.query_mask(task, tok_names, decode=True)
-                return tok_ids, mod
+                trace = {
+                    "requested_prefix_tokens": list(prefix_names),
+                    "requested_prefix_len": len(prefix_names),
+                    "actually_forced_tokens": actually_forced,
+                    "actually_forced_len": len(actually_forced),
+                    "forced_truncated": first_rejected is not None
+                    or len(actually_forced) < len(prefix_names),
+                    "first_rejected_token": first_rejected,
+                    "reached_loop_void": "loop_void" in actually_forced,
+                }
+                return tok_ids, mod, trace
             logits = _step_token(pid)
 
         # Let frozen 4B predict the remaining tokens greedily.
@@ -406,7 +552,44 @@ def _decode_with_optional_prefix(
                 break
             logits = _step_token(best_id)
         _, mod = pool.query_mask(task, tok_names, decode=True)
-        return tok_ids, mod
+        trace = {
+            "requested_prefix_tokens": list(prefix_names),
+            "requested_prefix_len": len(prefix_names),
+            "actually_forced_tokens": actually_forced,
+            "actually_forced_len": len(actually_forced),
+            "forced_truncated": first_rejected is not None
+            or len(actually_forced) < len(prefix_names),
+            "first_rejected_token": first_rejected,
+            "reached_loop_void": "loop_void" in actually_forced,
+        }
+        return tok_ids, mod, trace
+
+
+def _decode_with_optional_prefix(
+    head: Any,
+    h_prompt: Any,
+    sig_id: int,
+    task: dict[str, Any],
+    pool: Any,
+    *,
+    prefix_names: list[str],
+    vocab_names: tuple[str, ...],
+    name_to_id: dict[str, int],
+    max_seq_len: int,
+) -> tuple[list[int], dict[str, Any] | None]:
+    """Greedy decode with `head`, optionally forcing `prefix_names` first (diagnostic arm)."""
+    tok_ids, mod, _trace = _decode_forced_prefix_and_complete(
+        head,
+        h_prompt,
+        sig_id,
+        task,
+        pool,
+        prefix_names=prefix_names,
+        vocab_names=vocab_names,
+        name_to_id=name_to_id,
+        max_seq_len=max_seq_len,
+    )
+    return tok_ids, mod
 
 
 def _run_self_test() -> None:
@@ -479,9 +662,13 @@ def _run_self_test() -> None:
     )
     assert fake_summary["diagnostic_only"] is True
     assert ORACLE_ARM not in DEPLOYABLE_ARMS
+    coverage = audit_matrix_vocab_coverage(matrix)
+    assert len(coverage) == len(matrix)
+    assert all("stop_reason" in row and "max_local_index" in row for row in coverage)
+    trunc_n = sum(1 for row in coverage if row["v4_prefix_truncates"])
     print(
         f"Phase 2D self-test PASSED (matrix={len(matrix)}, arms={list(ALL_ARMS)}, "
-        f"oracle_segregated=True, failure_classifier=6/6)."
+        f"oracle_segregated=True, v4_prefix_truncated={trunc_n}/{len(matrix)}, failure_classifier=6/6)."
     )
 
 
@@ -548,7 +735,7 @@ def _run_gpu_eval(args: argparse.Namespace) -> dict[str, Any]:
             records: list[dict[str, Any]] = []
             for idx, task in enumerate(tasks):
                 prefix = list(task["oracle_prefix_names"]) if arm == ORACLE_ARM else []
-                tok_ids, mod = _decode_with_optional_prefix(
+                tok_ids, mod, forced_trace = _decode_forced_prefix_and_complete(
                     head,
                     h_list[idx].unsqueeze(0),
                     sft_mod._row_sig_id(task),
@@ -572,8 +759,12 @@ def _run_gpu_eval(args: argparse.Namespace) -> dict[str, Any]:
                         "pred_len": len(tok_ids),
                         "valid_ir": isinstance(mod, dict),
                         "diagnostic_only": arm == ORACLE_ARM,
+                        "hint_source": task["hint_source"],
+                        "prefix_requested_len": int(task["prefix_requested_len"]),
+                        "prefix_stop_reason": str(task["prefix_stop_reason"]),
                         "oracle_prefix_len": len(prefix),
                         "oracle_reaches_loop_void": bool(task["oracle_reaches_loop_void"]),
+                        "forced_trace": forced_trace,
                         "outcome": outcome,
                         "trap_reason": str(ev.get("trap_reason") or ""),
                     }
@@ -592,6 +783,7 @@ def _run_gpu_eval(args: argparse.Namespace) -> dict[str, Any]:
 
         result: dict[str, Any] = {
             "protocol_version": "research_v1",
+            "diagnostic_schema_version": DIAGNOSTIC_SCHEMA_VERSION,
             "diagnostic": "phase2d_structure_roles",
             "backbone": args.backbone,
             "layer_split": args.layer_split,
@@ -599,6 +791,7 @@ def _run_gpu_eval(args: argparse.Namespace) -> dict[str, Any]:
             "checkpoint_path": args.hf_ckpt_path,
             "ir_vocab_version": sft_mod.ACTIVE_IR_VOCAB_VERSION,
             "vocab_size": sft_mod.ACTIVE_VOCAB_SIZE,
+            "vocab_coverage_audit": audit_matrix_vocab_coverage(),
             "deployable_arms": deployable_results,
             "diagnostic_only_arms": diagnostic_results,
             "wall_seconds": round(time.perf_counter() - t0, 2),

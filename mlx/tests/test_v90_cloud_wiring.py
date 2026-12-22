@@ -21,7 +21,10 @@ for _p in (SDK_ROOT, MLX_ROOT, TOOLS_ROOT):
 
 from eval_phase2d_structure_roles_cloud import (  # noqa: E402
     DEPLOYABLE_ARMS,
+    LEGACY_ORACLE_ARM_ALIAS,
     ORACLE_ARM,
+    REFERENCE_PREFIX_ARM,
+    audit_matrix_vocab_coverage,
     build_arm_specs,
     classify_eval_failure,
 )
@@ -247,9 +250,26 @@ def test_eval_phase2d_self_test_and_oracle_prefixes() -> None:
     assert "self-test PASSED" in proc.stdout
 
     by_arm = build_arm_specs()
+    assert REFERENCE_PREFIX_ARM == "reference_prefix_predicted_body"
+    assert LEGACY_ORACLE_ARM_ALIAS == "oracle_structure_predicted_body"
+    assert ORACLE_ARM == REFERENCE_PREFIX_ARM
     assert ORACLE_ARM not in DEPLOYABLE_ARMS
     assert all(not t["diagnostic_only"] for arm in DEPLOYABLE_ARMS for t in by_arm[arm])
     assert all(t["diagnostic_only"] for t in by_arm[ORACLE_ARM])
+    assert all(t["hint_source"] == "prompt_only" for t in by_arm["baseline"])
+    assert all(t["hint_source"] == "fixture_metadata_contract" for t in by_arm["roles_only"])
+    assert all(t["hint_source"] == "fixture_metadata_loop_kind" for t in by_arm["structure_only"])
+    assert all(
+        t["hint_source"] == "fixture_metadata_contract_and_loop_kind" for t in by_arm["both"]
+    )
+    assert all(
+        t["legacy_arm_alias"] == LEGACY_ORACLE_ARM_ALIAS
+        and t["hint_source"] == "reference_ir_prefix_forced_decode"
+        for t in by_arm[ORACLE_ARM]
+    )
+    cov = audit_matrix_vocab_coverage()
+    assert len(cov) == 8
+    assert all("stop_reason" in row and "max_local_index" in row for row in cov)
     assert (
         classify_eval_failure(
             {"ok": True}, {"all_passed": False, "trapped": True, "trap_reason": "fuel"}

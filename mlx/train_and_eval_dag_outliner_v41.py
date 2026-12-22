@@ -308,6 +308,24 @@ def main() -> None:
     parser.add_argument(
         "--use-backbone-planner", action=argparse.BooleanOptionalAction, default=True
     )
+    parser.add_argument(
+        "--combination-order",
+        choices=["product", "breadth_balanced", "best_first_rank"],
+        default="product",
+        help="Deterministic stage beam combination search order (default: product).",
+    )
+    parser.add_argument(
+        "--verify-helper-execution-runtime",
+        action="store_true",
+        default=False,
+        help="Run isolated Wasmtime trap-poison checks to record dynamic helper execution.",
+    )
+    parser.add_argument(
+        "--save-dev-candidates-path",
+        type=Path,
+        default=None,
+        help="Optional path to save bounded, sanitized public-only per-attempt records for CPU replay.",
+    )
     args = parser.parse_args()
 
     t0 = time.perf_counter()
@@ -458,7 +476,14 @@ def main() -> None:
             dag_triggered = dag_used_verified = dag_call_verified = 0
             dag_fallback = dag_solved_hid = dag_solved_all = 0
             dag_win_ids: list[str] = []
+            dag_decomposed_hid_ids: set[str] = set()
             dag_fail_reasons: dict[str, int] = {}
+            dag_attempt_failure_counts: dict[str, int] = {}
+            dag_task_failure_counts: dict[str, int] = {}
+            dag_helper_static_present = 0
+            dag_helper_runtime_executed = 0
+            dag_helper_runtime_unknown = 0
+            dev_candidate_records: list[dict[str, Any]] = []
             topo_hist: dict[str, int] = {}
             planner_parsed = planner_attempted = 0
             flat_ids_hid: set[str] = set()
@@ -688,13 +713,49 @@ def main() -> None:
                         max_stage_beam=min(max(1, int(args.max_stage_beam)), args.stage_k),
                         max_combinations=max(16, int(args.max_stage_beam) * 4),
                         require_helper_call=not bool(imports and is_comp),
+                        combination_order=str(args.combination_order),
+                        verify_helper_execution_runtime=bool(args.verify_helper_execution_runtime),
                     )
+                    if d_res.attempt_failure_counts:
+                        for fk, fv in d_res.attempt_failure_counts.items():
+                            dag_attempt_failure_counts[fk] = dag_attempt_failure_counts.get(
+                                fk, 0
+                            ) + int(fv)
+                            dag_task_failure_counts[fk] = dag_task_failure_counts.get(fk, 0) + 1
+                    if args.save_dev_candidates_path is not None:
+                        dev_candidate_records.append(
+                            {
+                                "suite": suite_name,
+                                "task_id": tid,
+                                "topology": pred.topology,
+                                "combination_order": d_res.combination_order,
+                                "used_decomposition": bool(d_res.used_decomposition),
+                                "fallback_to_flat": bool(d_res.fallback_to_flat),
+                                "reason": str(d_res.reason),
+                                "helper_call_requirement": d_res.helper_call_requirement,
+                                "static_target_present": d_res.static_target_present,
+                                "helper_execution_status": d_res.helper_execution_status,
+                                "search_coverage": d_res.search_coverage,
+                                "attempt_failure_counts": d_res.attempt_failure_counts,
+                                "attempt_records": d_res.attempt_records[:64],
+                            }
+                        )
                     if d_res.used_decomposition and d_res.e2e_verified:
                         dag_used_verified += 1
                         if d_res.helper_calls_verified:
                             dag_call_verified += 1
+                        if d_res.static_target_present is True:
+                            dag_helper_static_present += 1
+                        if d_res.helper_execution_status in (
+                            "executed_all_cases",
+                            "executed_some_cases",
+                        ):
+                            dag_helper_runtime_executed += 1
+                        elif d_res.helper_execution_status == "unknown":
+                            dag_helper_runtime_unknown += 1
                         if _check_cases(mc, d_res.ir_module, hid_cases):
                             dag_win_ids.append(tid)
+                            dag_decomposed_hid_ids.add(tid)
                     if d_res.fallback_to_flat:
                         dag_fallback += 1
                         r_parts = str(d_res.reason).split(":")
@@ -731,7 +792,16 @@ def main() -> None:
                 f"planner_parsed={planner_parsed}/{planner_attempted}",
                 flush=True,
             )
+            if args.save_dev_candidates_path is not None and dev_candidate_records:
+                cap_path = Path(args.save_dev_candidates_path)
+                cap_path.parent.mkdir(parents=True, exist_ok=True)
+                with cap_path.open("a", encoding="utf-8") as fh:
+                    for rec in dev_candidate_records:
+                        fh.write(json.dumps(rec, sort_keys=True) + "\n")
             return {
+                "evidence_schema_version": 2,
+                "combination_order": str(args.combination_order),
+                "verify_helper_execution_runtime": bool(args.verify_helper_execution_runtime),
                 "tasks": len(tasks),
                 "flat_valid": flat_valid,
                 "flat_solved_hidden": flat_solved_hid,
@@ -746,13 +816,27 @@ def main() -> None:
                 "learned_dag_triggered": dag_triggered,
                 "learned_dag_verified_decomposed": dag_used_verified,
                 "learned_dag_helper_calls_verified": dag_call_verified,
+                "learned_dag_helper_static_present_count": dag_helper_static_present,
+                "learned_dag_helper_runtime_executed_count": dag_helper_runtime_executed,
+                "learned_dag_helper_runtime_unknown_count": dag_helper_runtime_unknown,
                 "learned_dag_fallback_to_flat": dag_fallback,
                 "learned_dag_solved_hidden": dag_solved_hid,
                 "learned_dag_solved_all": dag_solved_all,
                 "learned_dag_hidden_win_ids": dag_win_ids,
+                "learned_dag_decomposed_hidden_pass_ids": sorted(dag_decomposed_hid_ids),
+                "learned_dag_paired_wins_vs_flat_greedy": sorted(
+                    dag_decomposed_hid_ids - flat_ids_hid
+                ),
+                "learned_dag_paired_wins_vs_flat_flex": sorted(
+                    dag_decomposed_hid_ids - flex_ids_hid
+                ),
                 "learned_dag_vs_flat_regressions": sorted(flat_ids_hid - dag_ids_hid),
                 "learned_dag_vs_flex_regressions": sorted(flex_ids_hid - dag_ids_hid),
                 "learned_dag_fail_reasons": dag_fail_reasons,
+                "learned_dag_attempt_failure_counts": dict(
+                    sorted(dag_attempt_failure_counts.items())
+                ),
+                "learned_dag_task_failure_counts": dict(sorted(dag_task_failure_counts.items())),
                 "predicted_topology_hist": topo_hist,
             }
 
