@@ -173,3 +173,91 @@ def test_p1a_hidden_case_mutation_invariance_and_cli_determinism() -> None:
     assert (
         td["total_edits_tried"] < parsed["strategy_summary"]["current_repair"]["total_edits_tried"]
     )
+
+
+def test_general_trace_repair_prioritizes_fuel_loop_bounds() -> None:
+    from vectorcompiler.trace_repair import generate_general_local_edits, run_general_trace_repair
+
+    # Infinite loop caused by wrong br_if comparator (`i32_lt_s` instead of `i32_ge_s`).
+    fuel_mod = {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "func": {
+            "sig": {"params": ["i32"], "results": ["i32"]},
+            "locals": ["i32"],
+            "body": [
+                {
+                    "op": "block",
+                    "body": [
+                        {
+                            "op": "loop",
+                            "body": [
+                                {"op": "local_get", "index": 1},
+                                {"op": "local_get", "index": 0},
+                                {"op": "i32_lt_s"},
+                                {"op": "br_if", "depth": 1},
+                                {"op": "local_get", "index": 1},
+                                {"op": "i32_const", "value": 1},
+                                {"op": "i32_add"},
+                                {"op": "local_set", "index": 1},
+                                {"op": "br", "depth": 0},
+                            ],
+                        }
+                    ],
+                },
+                {"op": "local_get", "index": 1},
+                {"op": "return"},
+            ],
+        },
+    }
+    edits_fuel = generate_general_local_edits(fuel_mod, trap_kind="trap_fuel", max_edits=8)
+    assert edits_fuel
+    assert edits_fuel[0].edit_kind == "loop_bound"
+
+    with ManifoldClient() as mc:
+
+        def _eval(mod: dict[str, object], cases: object) -> dict[str, object]:
+            assert isinstance(cases, list)
+            passed = 0
+            trapped = False
+            reason = ""
+            first_fail: int | None = None
+            from vectorcompiler.client import ManifoldError
+
+            for idx, c in enumerate(cases):
+                assert isinstance(c, dict)
+                try:
+                    r = mc.run(args=c["args"], ir=mod, fuel=2_000)
+                except ManifoldError as exc:
+                    if first_fail is None:
+                        first_fail = idx
+                    trapped = True
+                    reason = str(exc)
+                    continue
+                if r.get("ok") and not r.get("trapped") and r.get("result_i32") == c["expect"]:
+                    passed += 1
+                else:
+                    if first_fail is None:
+                        first_fail = idx
+                    if r.get("trapped"):
+                        trapped = True
+                        reason = str(r.get("trap_reason") or "out of fuel")
+            return {
+                "all_passed": passed == len(cases),
+                "passed": passed,
+                "trapped": trapped,
+                "trap_reason": reason,
+                "first_fail_idx": first_fail,
+            }
+
+        rep = run_general_trace_repair(
+            _eval,
+            fuel_mod,
+            [{"args": [5], "expect": 5}, {"args": [0], "expect": 0}],
+            strategy="trace_directed",
+            max_edits=4,
+            mc=mc,
+            fuel=2_000,
+        )
+        assert rep["repaired_public_passed"] is True
+        assert rep["edits_tried"] <= 4

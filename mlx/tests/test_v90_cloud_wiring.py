@@ -353,3 +353,24 @@ def test_verify_backend_accepts_is_finished_without_finished() -> None:
     ).read_text(encoding="utf-8")
     assert len(mods) == 1 and isinstance(mods[0], dict)
     assert mods[0]["export_name"] == "run"
+
+
+def test_rloo_v5_wiring_and_p1a_frozen_cloud_self_test() -> None:
+    rloo_src = (REPO_ROOT / "mlx" / "train_v40_rloo_cloud.py").read_text(encoding="utf-8")
+    assert "TYPED_VOCAB_V5_EXTRA" in rloo_src
+    assert (
+        'parser.add_argument("--ir-vocab-version", choices=["v4", "v5"], default="v4")' in rloo_src
+    )
+    assert 'parser.add_argument("--native-bin-subdir", default="bin")' in rloo_src
+    assert "_format_prompt_for_active_ir" in rloo_src
+    assert 'req["i32_lits"]' in rloo_src
+    assert 'req["i64_lits"]' in rloo_src
+
+    proc_p1a = subprocess.run(
+        [sys.executable, str(MLX_ROOT / "eval_p1a_frozen_cloud.py"), "--self-test"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_p1a.returncode == 0, f"stderr={proc_p1a.stderr}\nstdout={proc_p1a.stdout}"
+    assert "self-test PASSED" in proc_p1a.stdout

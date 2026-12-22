@@ -1648,3 +1648,334 @@ def build_p1a_fixture_suite() -> list[dict[str, Any]]:
             "hidden_cases": sc_hidden,
         },
     ]
+
+
+_GENERAL_COMPARATOR_FLIPS: dict[str, tuple[tuple[str, EditKind], ...]] = {
+    "i32_gt_s": (("i32_ge_s", "comparator"), ("i32_lt_s", "comparator")),
+    "i32_ge_s": (("i32_gt_s", "comparator"), ("i32_le_s", "comparator")),
+    "i32_lt_s": (("i32_le_s", "comparator"), ("i32_gt_s", "comparator")),
+    "i32_le_s": (("i32_lt_s", "comparator"), ("i32_ge_s", "comparator")),
+    "i32_eq": (("i32_ne", "comparator"),),
+    "i32_ne": (("i32_eq", "comparator"),),
+}
+_GENERAL_LOOP_EXIT_FLIPS: dict[str, tuple[str, ...]] = {
+    "i32_lt_s": ("i32_ge_s", "i32_le_s"),
+    "i32_le_s": ("i32_gt_s", "i32_lt_s"),
+    "i32_gt_s": ("i32_ge_s", "i32_lt_s"),
+    "i32_ge_s": ("i32_gt_s", "i32_le_s"),
+}
+_GENERAL_ARITH_FLIPS: dict[str, tuple[tuple[str, EditKind], ...]] = {
+    "i32_shr_s": (("i32_shr_u", "comparator"),),
+    "i32_shr_u": (("i32_shr_s", "comparator"),),
+    "i32_div_s": (("i32_div_u", "comparator"),),
+    "i32_div_u": (("i32_div_s", "comparator"),),
+    "i32_rem_s": (("i32_rem_u", "comparator"),),
+    "i32_rem_u": (("i32_rem_s", "comparator"),),
+    "i32_add": (("i32_sub", "accumulator_update"),),
+    "i32_sub": (("i32_add", "accumulator_update"),),
+}
+_GENERAL_NON_COMM_OPS = frozenset(
+    {"i32_sub", "i32_div_s", "i32_lt_s", "i32_gt_s", "i32_shl", "i32_shr_s", "i32_shr_u"}
+)
+
+
+def _trap_priority_order(trap_kind: str) -> tuple[EditKind, ...]:
+    tk = str(trap_kind or "none").lower()
+    if "fuel" in tk:
+        return ("loop_bound", "accumulator_update", "comparator", "operand_binding", "return_value")
+    if "oob" in tk or "memory" in tk:
+        return ("loop_bound", "operand_binding", "comparator", "accumulator_update", "return_value")
+    return ("comparator", "operand_binding", "accumulator_update", "loop_bound", "return_value")
+
+
+def generate_general_local_edits(
+    ir_module: dict[str, Any],
+    *,
+    trap_kind: str = "none",
+    max_edits: int = 16,
+) -> list[LocalEditCandidate]:
+    """Generate deduplicated single-site local IR edits across general Program IR v2 functions.
+
+    When `trap_kind != "blind"`, candidates are deterministically prioritized by failure class
+    (`trap_fuel` -> loop bounds/induction steps first; `oob_memory` -> bounds/loads first;
+    `wrong_output` -> comparators/operands/constants first).
+    """
+    if not isinstance(ir_module, dict) or not isinstance(ir_module.get("func"), dict):
+        return []
+
+    seen: set[str] = {compute_ir_sha256(ir_module)}
+    raw_edits: list[LocalEditCandidate] = []
+
+    def _add(kind: EditKind, desc: str, path: str, cand: dict[str, Any]) -> None:
+        dig = compute_ir_sha256(cand)
+        if dig in seen:
+            return
+        seen.add(dig)
+        raw_edits.append(
+            LocalEditCandidate(
+                edit_kind=kind,
+                description=desc,
+                site_path=path,
+                ir_module=cand,
+                ir_digest=dig[:16],
+            )
+        )
+
+    def _visit(
+        body: list[dict[str, Any]], path: str, *, in_loop: bool, in_block_loop: bool
+    ) -> None:
+        for i, node in enumerate(body):
+            if not isinstance(node, dict):
+                continue
+            op = str(node.get("op") or "")
+            p = f"{path}[{i}]"
+
+            # Loop exit br_if comparator flips (`trap_fuel` / `trap_oob` priority).
+            if (
+                op in _GENERAL_LOOP_EXIT_FLIPS
+                and i + 1 < len(body)
+                and isinstance(body[i + 1], dict)
+                and body[i + 1].get("op") == "br_if"
+            ):
+                for rep_op in _GENERAL_LOOP_EXIT_FLIPS[op]:
+                    c = copy.deepcopy(ir_module)
+                    _set_at_path(c, p, {"op": rep_op})
+                    _add("loop_bound", f"loop exit {op} -> {rep_op}", p, c)
+
+            # Nested block > loop br_if depth flip (`0 <-> 1`).
+            if op == "br_if" and in_block_loop:
+                d = int(node.get("depth", 0))
+                if d in (0, 1):
+                    c = copy.deepcopy(ir_module)
+                    _set_at_path(c, p, {"op": "br_if", "depth": 1 - d})
+                    _add("loop_bound", f"br_if depth {d} -> {1 - d}", p, c)
+
+            # General comparator flips.
+            if op in _GENERAL_COMPARATOR_FLIPS:
+                for rep_op, kind in _GENERAL_COMPARATOR_FLIPS[op]:
+                    c = copy.deepcopy(ir_module)
+                    _set_at_path(c, p, {"op": rep_op})
+                    _add(kind, f"{op} -> {rep_op}", p, c)
+
+            # Arithmetic / signedness flips.
+            if op in _GENERAL_ARITH_FLIPS:
+                for rep_op, kind in _GENERAL_ARITH_FLIPS[op]:
+                    c = copy.deepcopy(ir_module)
+                    _set_at_path(c, p, {"op": rep_op})
+                    lbl_kind: EditKind = (
+                        "loop_bound"
+                        if in_loop
+                        and op in ("i32_add", "i32_sub")
+                        and i + 1 < len(body)
+                        and isinstance(body[i + 1], dict)
+                        and body[i + 1].get("op") == "local_set"
+                        else kind
+                    )
+                    _add(lbl_kind, f"{op} -> {rep_op}", p, c)
+
+            # Memory load/stride edits.
+            if op == "i32_load":
+                c = copy.deepcopy(ir_module)
+                _set_at_path(c, p, {"op": "i32_load8_u", "offset": int(node.get("offset", 0))})
+                _add("operand_binding", "i32_load -> i32_load8_u", p, c)
+            elif op == "i32_load8_u":
+                c = copy.deepcopy(ir_module)
+                _set_at_path(c, p, {"op": "i32_load", "offset": int(node.get("offset", 0))})
+                _add("operand_binding", "i32_load8_u -> i32_load", p, c)
+
+            # Small constant +/-1 tweaks (and stride 4 <-> 1 for memory OOB).
+            if op == "i32_const" and "value" in node:
+                val = int(node["value"])
+                for rep_val, kind in (
+                    ((1, "return_value"),)
+                    if val == 0
+                    else ((0, "return_value"), (2, "comparator"))
+                    if val == 1
+                    else ((1, "comparator"),)
+                    if val == 2
+                    else ((1, "operand_binding"),)
+                    if val == 4
+                    else ((0, "return_value"),)
+                    if val == -1
+                    else ()
+                ):
+                    c = copy.deepcopy(ir_module)
+                    _set_at_path(c, p, {"op": "i32_const", "value": rep_val})
+                    _add(kind, f"i32_const {val} -> {rep_val}", p, c)
+
+            # Adjacent local_get operand swap before non-commutative binary ops.
+            if (
+                op in _GENERAL_NON_COMM_OPS
+                and i >= 2
+                and isinstance(body[i - 2], dict)
+                and isinstance(body[i - 1], dict)
+                and body[i - 2].get("op") == "local_get"
+                and body[i - 1].get("op") == "local_get"
+                and body[i - 2].get("index") != body[i - 1].get("index")
+            ):
+                c = copy.deepcopy(ir_module)
+                _set_at_path(
+                    c, f"{path}[{i - 2}]", {"op": "local_get", "index": int(body[i - 1]["index"])}
+                )
+                _set_at_path(
+                    c, f"{path}[{i - 1}]", {"op": "local_get", "index": int(body[i - 2]["index"])}
+                )
+                _add("operand_binding", f"swap operands before {op}", p, c)
+
+            # Recurse into structured control-flow bodies.
+            if op == "block":
+                sub = list(node.get("body") or [])
+                has_loop_child = any(isinstance(s, dict) and s.get("op") == "loop" for s in sub)
+                _visit(sub, f"{p}.body", in_loop=in_loop, in_block_loop=has_loop_child)
+            elif op == "loop":
+                _visit(
+                    list(node.get("body") or []),
+                    f"{p}.body",
+                    in_loop=True,
+                    in_block_loop=in_block_loop,
+                )
+            elif op == "if_else":
+                _visit(
+                    list(node.get("then_body") or []),
+                    f"{p}.then_body",
+                    in_loop=in_loop,
+                    in_block_loop=in_block_loop,
+                )
+                _visit(
+                    list(node.get("else_body") or []),
+                    f"{p}.else_body",
+                    in_loop=in_loop,
+                    in_block_loop=in_block_loop,
+                )
+
+    _visit(
+        list((ir_module.get("func") or {}).get("body") or []),
+        "body",
+        in_loop=False,
+        in_block_loop=False,
+    )
+
+    if trap_kind != "blind":
+        order = _trap_priority_order(trap_kind)
+        prio_rank = {k: idx for idx, k in enumerate(order)}
+        raw_edits.sort(
+            key=lambda e: (prio_rank.get(e.edit_kind, len(prio_rank)), e.site_path, e.edit_kind)
+        )
+    return raw_edits[: max(0, int(max_edits))]
+
+
+def _classify_general_trap_kind(ev: dict[str, Any]) -> str:
+    if not bool(ev.get("trapped", False)):
+        return "wrong_output"
+    reason = str(ev.get("trap_reason") or "").lower()
+    if "fuel" in reason or "exhaust" in reason:
+        return "trap_fuel"
+    if "out of bounds" in reason or "oob" in reason or "memory" in reason:
+        return "oob_memory"
+    return "trap_other"
+
+
+def run_general_trace_repair(
+    eval_fn: Callable[[dict[str, Any], Sequence[dict[str, Any]]], dict[str, Any]],
+    ir_module: dict[str, Any] | None,
+    pub_cases: Sequence[dict[str, Any]],
+    *,
+    strategy: Literal["blind", "trace_directed"] = "trace_directed",
+    max_edits: int = 4,
+    mc: ManifoldClient | None = None,
+    fuel: int = 50_000,
+) -> dict[str, Any]:
+    """Run witness-first local repair on an arbitrary frozen-model Program IR v2 module.
+
+    Strictly operates on `pub_cases` only. `eval_fn(mod, cases)` must return a dict with
+    `all_passed`, `passed`, `trapped`, `trap_reason`, and optionally `first_fail_idx`.
+    """
+    if not isinstance(ir_module, dict) or not pub_cases:
+        return {
+            "initial_public_passed": False,
+            "repaired_public_passed": False,
+            "selected_ir": ir_module,
+            "edits_tried": 0,
+            "trap_kind": "invalid_ir",
+            "trace_used": False,
+            "applied_edit": None,
+        }
+
+    init_ev = eval_fn(ir_module, pub_cases)
+    if bool(init_ev.get("all_passed", False)):
+        return {
+            "initial_public_passed": True,
+            "repaired_public_passed": True,
+            "selected_ir": ir_module,
+            "edits_tried": 0,
+            "trap_kind": "none",
+            "trace_used": False,
+            "applied_edit": None,
+        }
+
+    trap_kind = "blind" if strategy == "blind" else _classify_general_trap_kind(init_ev)
+    fail_idx_raw = init_ev.get("first_fail_idx")
+    fail_idx = int(fail_idx_raw) if isinstance(fail_idx_raw, int) else 0
+    fail_idx = max(0, min(len(pub_cases) - 1, fail_idx))
+    witness = pub_cases[fail_idx]
+    trace_used = False
+
+    if (
+        strategy == "trace_directed"
+        and mc is not None
+        and trap_kind == "trap_other"
+        and isinstance(witness.get("args"), list)
+        and (not witness["args"] or isinstance(witness["args"][0], int))
+    ):
+        tr = trace_program_ir_execution(
+            mc,
+            ir_module,
+            args=[int(a) for a in witness["args"]],
+            memory_hex=witness.get("memory_hex"),
+            max_events=32,
+            max_bytes=8_192,
+            fuel=fuel,
+        )
+        trace_used = True
+        if tr.trace_matches_wasmtime and tr.trapped:
+            trap_kind = tr.trap_kind
+
+    cands = generate_general_local_edits(
+        ir_module,
+        trap_kind=trap_kind,
+        max_edits=max(1, int(max_edits)),
+    )
+    tried = 0
+    for cand in cands:
+        tried += 1
+        # Witness-first uninstrumented check.
+        w_ev = eval_fn(cand.ir_module, [witness])
+        if not bool(w_ev.get("all_passed", False)):
+            continue
+        # Full public revalidation uninstrumented.
+        f_ev = eval_fn(cand.ir_module, pub_cases)
+        if bool(f_ev.get("all_passed", False)):
+            return {
+                "initial_public_passed": False,
+                "repaired_public_passed": True,
+                "selected_ir": cand.ir_module,
+                "edits_tried": tried,
+                "trap_kind": trap_kind,
+                "trace_used": trace_used,
+                "applied_edit": {
+                    "edit_kind": cand.edit_kind,
+                    "description": cand.description,
+                    "site_path": cand.site_path,
+                    "candidate_digest": cand.ir_digest,
+                },
+            }
+
+    return {
+        "initial_public_passed": False,
+        "repaired_public_passed": False,
+        "selected_ir": ir_module,
+        "edits_tried": tried,
+        "trap_kind": trap_kind,
+        "trace_used": trace_used,
+        "applied_edit": None,
+    }

@@ -212,8 +212,61 @@ TYPED_VOCAB_NAMES: tuple[str, ...] = (
     "i64_extend_i32_u",
     "i64_ne",
 )
+TYPED_VOCAB_NAMES_V4: tuple[str, ...] = TYPED_VOCAB_NAMES
+TYPED_VOCAB_V5_EXTRA: tuple[str, ...] = tuple(
+    [f"i32_lit_{i}" for i in range(8)] + [f"i64_lit_{i}" for i in range(4)]
+)
+TYPED_VOCAB_NAMES_V5: tuple[str, ...] = TYPED_VOCAB_NAMES_V4 + TYPED_VOCAB_V5_EXTRA
+ACTIVE_IR_VOCAB_VERSION = "v4"
 TYPED_VOCAB_SIZE = len(TYPED_VOCAB_NAMES)
 TYPED_NAME_TO_ID = {n: i for i, n in enumerate(TYPED_VOCAB_NAMES)}
+
+
+def _configure_ir_vocab(version: str) -> None:
+    global ACTIVE_IR_VOCAB_VERSION, TYPED_VOCAB_NAMES, TYPED_VOCAB_SIZE, TYPED_NAME_TO_ID
+    if version == "v4":
+        ACTIVE_IR_VOCAB_VERSION = "v4"
+        TYPED_VOCAB_NAMES = TYPED_VOCAB_NAMES_V4
+    elif version == "v5":
+        ACTIVE_IR_VOCAB_VERSION = "v5"
+        TYPED_VOCAB_NAMES = TYPED_VOCAB_NAMES_V5
+    else:
+        raise ValueError(f"Unsupported ir_vocab_version={version!r}; expected 'v4' or 'v5'")
+    TYPED_VOCAB_SIZE = len(TYPED_VOCAB_NAMES)
+    TYPED_NAME_TO_ID = {n: i for i, n in enumerate(TYPED_VOCAB_NAMES)}
+
+
+def _extract_prompt_literals_v5(prompt: str) -> tuple[list[int], list[int]]:
+    import sys
+
+    sdk_root = Path(__file__).resolve().parents[1] / "sdk" / "python"
+    if sdk_root.is_dir() and str(sdk_root) not in sys.path:
+        sys.path.insert(0, str(sdk_root))
+    from vectorcompiler.prompt_conditioning import extract_prompt_literals
+
+    i32_l, i64_l = extract_prompt_literals(prompt)
+    return [int(v) for v in i32_l], [int(v) for v in i64_l]
+
+
+def _format_prompt_for_active_ir(row: dict[str, Any]) -> str:
+    base = _format_sig_header_v1(row)
+    if ACTIVE_IR_VOCAB_VERSION != "v5":
+        return base
+    i32_lits, i64_lits = _extract_prompt_literals_v5(str(row.get("prompt") or ""))
+    if not i32_lits and not i64_lits:
+        return base
+    raw = str(row["prompt"]).strip()
+    close_idx = base.find("] ")
+    if close_idx == -1:
+        return base
+    extra: list[str] = []
+    if i32_lits:
+        extra.append("lits:" + ",".join(f"L{k}={v}" for k, v in enumerate(i32_lits)))
+    if i64_lits:
+        extra.append("lits64:" + ",".join(f"M{k}={v}" for k, v in enumerate(i64_lits)))
+    return f"{base[:close_idx]} {' '.join(extra)}] {raw}"
+
+
 MAX_SEQ_LEN = 128
 MAX_PROMPT_LEN = 160
 ALL_TARGETS = ("q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj")
@@ -714,7 +767,7 @@ def _try_import_native_batch() -> Any | None:
     return None
 
 
-def _maybe_install_vc_py_wheel(data_dir: Path) -> bool:
+def _maybe_install_vc_py_wheel(data_dir: Path, *, bin_subdir: str = "bin") -> bool:
     import sys
 
     if _try_import_native_batch() is not None:
@@ -723,7 +776,7 @@ def _maybe_install_vc_py_wheel(data_dir: Path) -> bool:
     env_whl = os.environ.get("VC_PY_WHEEL")
     if env_whl:
         candidates.append(Path(env_whl))
-    bin_dir = data_dir / "bin"
+    bin_dir = data_dir / bin_subdir
     if bin_dir.is_dir():
         candidates.extend(sorted(bin_dir.glob("vectorcompiler_native-*.whl")))
     for whl in candidates:
@@ -849,6 +902,11 @@ class _ManifoldPool:
             "prefix_names": prefix_names,
             "decode": decode,
         }
+        if ACTIVE_IR_VOCAB_VERSION == "v5":
+            i32_lits, i64_lits = _extract_prompt_literals_v5(str(task.get("prompt") or ""))
+            req["ir_vocab_version"] = "v5"
+            req["i32_lits"] = i32_lits
+            req["i64_lits"] = i64_lits
         return req, helpers, imports
 
     def close(self) -> None:
@@ -1327,7 +1385,9 @@ class _DepthAwareNativeHead(nn.Module):
             "lora_alpha": str(int(self.alpha)),
             "lora_targets": ",".join(ALL_TARGETS),
             "num_think_tokens": str(self.num_think),
-            "prompt_conditioning": "sig_header_v1",
+            "prompt_conditioning": (
+                "sig_header_v2" if ACTIVE_IR_VOCAB_VERSION == "v5" else "sig_header_v1"
+            ),
             "max_prompt_len": str(MAX_PROMPT_LEN),
         }
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -2139,7 +2199,7 @@ def _eval_m2_cohort(
         for i, p in enumerate(prompts)
     ]
     del raw_hs
-    fmt_prompts = [_format_sig_header_v1(ifc) for ifc in ifaces]
+    fmt_prompts = [_format_prompt_for_active_ir(ifc) for ifc in ifaces]
     h_m2 = _cache_hidden_states(model, tokenizer, fmt_prompts, layer_split, device)
     m2_exact = 0
     m2_strict = 0
@@ -2277,7 +2337,7 @@ def _run_self_test() -> None:
     winp = torch.tensor([[1, 127, 159], [1, 148, 2]], dtype=torch.long)
     acts = torch.tensor([[127, 159, 2], [148, 2, 2]], dtype=torch.long)
     vmask = torch.zeros((2, 3, TYPED_VOCAB_SIZE), dtype=torch.bool)
-    vmask[..., :160] = True
+    vmask[..., :TYPED_VOCAB_SIZE] = True
     head.train()
     logits = head.forward_batch(hp, vp, sids, winp)
     tlp, kl = _masked_kl_and_logp(logits, logits.detach() - 0.01, acts, vmask)
@@ -2456,6 +2516,8 @@ def main() -> None:
     parser.add_argument("--val-sample-size", type=int, default=260)
     parser.add_argument("--interface-extractor-ckpt", default="")
     parser.add_argument("--data-dir", type=Path, default=Path("/vcdata"))
+    parser.add_argument("--ir-vocab-version", choices=["v4", "v5"], default="v4")
+    parser.add_argument("--native-bin-subdir", default="bin")
     parser.add_argument("--hf-model-repo", default="swolf616/vectorcompiler-v13")
     parser.add_argument("--hf-ckpt-path", default="qwen3_14b_v39_depth20_ir160_rloo.safetensors")
     parser.add_argument("--hf-results-repo", default="swolf616/vectorcompiler-data-v13")
@@ -2467,6 +2529,7 @@ def main() -> None:
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--self-test-first", action="store_true")
     args = parser.parse_args()
+    _configure_ir_vocab(args.ir_vocab_version)
 
     if args.self_test:
         _run_self_test()
@@ -2486,10 +2549,16 @@ def main() -> None:
     rng_np = np.random.default_rng(args.seed)
 
     manifold_bin = Path("/tmp/manifold")
-    shutil.copy2(args.data_dir / "bin" / "manifold-linux-x86_64", manifold_bin)
+    src_sub = args.data_dir / args.native_bin_subdir
+    src_bin = (
+        src_sub / "manifold"
+        if (src_sub / "manifold").is_file()
+        else src_sub / "manifold-linux-x86_64"
+    )
+    shutil.copy2(src_bin, manifold_bin)
     manifold_bin.chmod(0o755)
     if not args.disable_native_accel:
-        _maybe_install_vc_py_wheel(args.data_dir)
+        _maybe_install_vc_py_wheel(args.data_dir, bin_subdir=args.native_bin_subdir)
     pool = _ManifoldPool(
         manifold_bin, n_mask=4, n_exec=4, prefer_native=not args.disable_native_accel
     )
@@ -2835,13 +2904,25 @@ def main() -> None:
 
     t_c0 = time.perf_counter()
     h_rl = _cache_hidden_states(
-        model, tokenizer, [_format_sig_header_v1(r) for r in rl_pool], args.layer_split, device
+        model,
+        tokenizer,
+        [_format_prompt_for_active_ir(r) for r in rl_pool],
+        args.layer_split,
+        device,
     )
     h_rl_val = _cache_hidden_states(
-        model, tokenizer, [_format_sig_header_v1(r) for r in rl_val], args.layer_split, device
+        model,
+        tokenizer,
+        [_format_prompt_for_active_ir(r) for r in rl_val],
+        args.layer_split,
+        device,
     )
     h_sft = _cache_hidden_states(
-        model, tokenizer, [_format_sig_header_v1(r) for r in sft_retain], args.layer_split, device
+        model,
+        tokenizer,
+        [_format_prompt_for_active_ir(r) for r in sft_retain],
+        args.layer_split,
+        device,
     )
     cache_s = round(time.perf_counter() - t_c0, 2)
     print(f"Cached RL/val/retain prompt states in {cache_s:.1f}s", flush=True)
@@ -3575,7 +3656,7 @@ def main() -> None:
         h_v38 = _cache_hidden_states(
             model,
             tokenizer,
-            [_format_sig_header_v1(r) for r in v38_eval_rows],
+            [_format_prompt_for_active_ir(r) for r in v38_eval_rows],
             args.layer_split,
             device,
         )
@@ -3640,7 +3721,7 @@ def main() -> None:
                 tc = dict(t)
                 tc["suite"] = sk
                 eval_296.append(tc)
-        ev_prompts = [_format_sig_header_v1(r) for r in eval_296]
+        ev_prompts = [_format_prompt_for_active_ir(r) for r in eval_296]
         h_ev = _cache_hidden_states(model, tokenizer, ev_prompts, args.layer_split, device)
         prefill_ms_all: list[float] | None = (
             _measure_prefill_ms(model, tokenizer, ev_prompts, args.layer_split, device)
@@ -3814,7 +3895,7 @@ def main() -> None:
             h_rw = _cache_hidden_states(
                 model,
                 tokenizer,
-                [_format_sig_header_v1(t) for t in rw_tasks],
+                [_format_prompt_for_active_ir(t) for t in rw_tasks],
                 args.layer_split,
                 device,
             )
