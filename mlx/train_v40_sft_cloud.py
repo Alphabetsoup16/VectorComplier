@@ -2097,6 +2097,34 @@ def _run_self_test() -> None:
     )
 
 
+def _rw_suite_result_key(suite_name: str) -> str:
+    safe_key = re.sub(r"[^a-z0-9]+", "_", suite_name.lower()).strip("_") or "real_world_bench"
+    if safe_key.startswith("realworldbench"):
+        safe_key = "real_world_bench" + safe_key[len("realworldbench") :]
+    return safe_key
+
+
+def _build_rw_suite_provenance(rw_path: Path, suite: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    raw_bytes = rw_path.read_bytes()
+    content_sha256 = hashlib.sha256(raw_bytes).hexdigest()
+    raw_name = str(suite.get("suite") or suite.get("name") or suite.get("suite_name") or "").strip()
+    if not raw_name:
+        stem = rw_path.stem
+        raw_name = rw_path.parent.name if stem == "suite" and rw_path.parent.name else stem
+    schema_version = str(suite.get("schema_version") or "unknown")
+    tasks = list(suite.get("tasks") or [])
+    task_ids = [str(t.get("id") or t.get("task_id") or f"rw_{i}") for i, t in enumerate(tasks)]
+    prov = {
+        "suite_name": raw_name,
+        "schema_version": schema_version,
+        "content_sha256": content_sha256,
+        "source_path": str(rw_path),
+        "task_count": len(tasks),
+        "task_ids": task_ids,
+    }
+    return _rw_suite_result_key(raw_name), prov
+
+
 def _eval_realworld_suite(
     rw_path: Path,
     model: Any,
@@ -2110,6 +2138,7 @@ def _eval_realworld_suite(
     eval_batch_size: int = 1,
 ) -> dict[str, Any]:
     suite = json.loads(rw_path.read_text(encoding="utf-8"))
+    _rw_key, rw_prov = _build_rw_suite_provenance(rw_path, suite)
     tasks = list(suite["tasks"])
     rw_prompts = [_format_sig_header_v1(t) for t in tasks]
     h_rw = _cache_hidden_states(model, tokenizer, rw_prompts, layer_split, device)
@@ -2191,6 +2220,7 @@ def _eval_realworld_suite(
         "solved": solved,
         "solve_rate": round(solved / max(1, len(tasks)), 4),
         "by_category": dict(sorted(by_cat.items())),
+        "provenance": rw_prov,
     }
     if save_outcomes:
         out_rw["outcomes"] = outcomes
@@ -3174,7 +3204,13 @@ def main() -> None:
                 "train_step_ms_p95": _pct(prof_step_ms, 95) if prof_step_ms else None,
             }
         if rw_res is not None:
+            rw_prov = rw_res.get("provenance") or {}
+            rw_suite_key = _rw_suite_result_key(str(rw_prov.get("suite_name") or ""))
+            result["real_world_bench"] = rw_res
+            result[rw_suite_key] = rw_res
             result["real_world_bench_v1"] = rw_res
+            if rw_suite_key != "real_world_bench_v1":
+                result["real_world_bench_v1_legacy_alias_for"] = rw_suite_key
         out_path = Path("/tmp") / Path(args.hf_results_path).name
         out_path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
         v38_str = f"{v38_solved}/{len(val_eval_rows)}" if v38_solved is not None else "skipped"

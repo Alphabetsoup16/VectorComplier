@@ -3785,6 +3785,32 @@ def main() -> None:
         if args.realworld_suite is not None and args.realworld_suite.is_file():
             rw_suite = json.loads(args.realworld_suite.read_text(encoding="utf-8"))
             rw_tasks = list(rw_suite["tasks"])
+            rw_raw_name = str(
+                rw_suite.get("suite") or rw_suite.get("name") or rw_suite.get("suite_name") or ""
+            ).strip()
+            if not rw_raw_name:
+                rw_stem = args.realworld_suite.stem
+                rw_raw_name = (
+                    args.realworld_suite.parent.name
+                    if rw_stem == "suite" and args.realworld_suite.parent.name
+                    else rw_stem
+                )
+            rw_suite_key = (
+                re.sub(r"[^a-z0-9]+", "_", rw_raw_name.lower()).strip("_") or "real_world_bench"
+            )
+            if rw_suite_key.startswith("realworldbench"):
+                rw_suite_key = "real_world_bench" + rw_suite_key[len("realworldbench") :]
+            rw_prov: dict[str, Any] = {
+                "suite_name": rw_raw_name,
+                "schema_version": str(rw_suite.get("schema_version") or "unknown"),
+                "content_sha256": hashlib.sha256(args.realworld_suite.read_bytes()).hexdigest(),
+                "source_path": str(args.realworld_suite),
+                "task_count": len(rw_tasks),
+                "task_ids": [
+                    str(t.get("id") or t.get("task_id") or f"rw_{i}")
+                    for i, t in enumerate(rw_tasks)
+                ],
+            }
             h_rw = _cache_hidden_states(
                 model,
                 tokenizer,
@@ -3872,6 +3898,7 @@ def main() -> None:
                 "solved": rw_solved,
                 "solve_rate": round(rw_solved / max(1, len(rw_tasks)), 4),
                 "by_category": dict(sorted(rw_by_cat.items())),
+                "provenance": rw_prov,
             }
             cat_summary = {k: f"{v['solved']}/{v['total']}" for k, v in sorted(rw_by_cat.items())}
             print(
@@ -4029,7 +4056,11 @@ def main() -> None:
         if rl_diag is not None:
             result["rl_diagnostics"] = rl_diag.summary()
         if rw_res is not None:
+            result["real_world_bench"] = rw_res
+            result[rw_suite_key] = rw_res
             result["real_world_bench_v1"] = rw_res
+            if rw_suite_key != "real_world_bench_v1":
+                result["real_world_bench_v1_legacy_alias_for"] = rw_suite_key
         if args.save_task_outcomes:
             result["task_outcomes"] = {
                 "v38_val": v38_val_outcomes,

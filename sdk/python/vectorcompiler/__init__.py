@@ -18,6 +18,7 @@ from .calibrated_engine import (
     CalibratedPolicyConfig,
     CalibratedRunResult,
     CandidateArtifact,
+    EvidenceRecord,
     ExecOutcome,
 )
 from .client import (
@@ -207,6 +208,7 @@ __all__ = [
     "ConformalFeatures",
     "DagOutlinePrediction",
     "EngineTapConfig",
+    "EvidenceRecord",
     "ExecOutcome",
     "ExecutableHeadBundle",
     "ExecutableHeadSpec",
