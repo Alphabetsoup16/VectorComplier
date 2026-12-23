@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import threading
 import time
@@ -11,6 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+from ._contracts import z3_proven
 from .client import SDK_VERSION, ManifoldError, ensure_model_asset
 from .mlx_runtime import LocalLatentRuntime, MlxQwenResidualBackend, configure_mlx_metal_env
 from .ratchet_cache import WasmRatchetCache
@@ -213,16 +215,29 @@ def create_latent_http_server(
         # Invariant: never bypass Wasmtime execution for incoming typed_cases or
         # component emission, and never record a cache hit / saved_decode_ms when
         # neural decoding is not actually skipped.
-        can_skip_decode = (not has_typed_cases) and (not wants_component)
+        # Example-scoped results belong to their request. Only the runtime can
+        # attest that a proof covers the entire parameterized template.
+        binding = hashlib.sha256(prompt.encode()).hexdigest()
+        cacheable = not req.get("slice_params") and not req.get("verify_component")
+        can_skip_decode = cacheable and not has_typed_cases and not wants_component
         if can_skip_decode:
             lookup = ratchet_cache.lookup(
                 prompt,
                 **sig_kwargs,
                 accept_entry=lambda e: (
-                    (decompile_lang is None)
-                    or (
-                        e.metadata.get("decompile_lang") == decompile_lang
-                        and e.metadata.get("decompile") is not None
+                    (
+                        e.metadata.get("binding") == binding
+                        or (
+                            z3_proven(e.metadata)
+                            and e.metadata.get("parameterized_contract") is True
+                        )
+                    )
+                    and (
+                        (decompile_lang is None)
+                        or (
+                            e.metadata.get("decompile_lang") == decompile_lang
+                            and e.metadata.get("decompile") is not None
+                        )
                     )
                 ),
             )
@@ -237,7 +252,8 @@ def create_latent_http_server(
                     "solved_cases": None,
                     "cases_passed": None,
                     "cases_total": None,
-                    "formal_equivalent": entry.metadata.get("formal_equivalent"),
+                    "formal_equivalent": True if z3_proven(entry.metadata) else None,
+                    "solver": entry.metadata.get("solver"),
                     "decompile": (
                         entry.metadata.get("decompile") if decompile_lang is not None else None
                     ),
@@ -280,8 +296,13 @@ def create_latent_http_server(
                 slice_params=req.get("slice_params"),
             )
 
-        if res.get("ok") and res.get("ir_sha256"):
-            is_verified = bool(res.get("solved_cases") or res.get("formal_equivalent"))
+        if (
+            cacheable
+            and res.get("ok")
+            and res.get("ir_sha256")
+            and res.get("formal_equivalent") is not False
+        ):
+            is_verified = res.get("solved_cases") is True or z3_proven(res)
             if (not ratchet_cache.require_verified) or is_verified:
                 telemetry = res.get("telemetry") or {}
                 try:
@@ -297,7 +318,10 @@ def create_latent_http_server(
                         metadata={
                             "link_strategy": res.get("link_strategy"),
                             "wasm_bytes_len": res.get("wasm_bytes"),
-                            "formal_equivalent": res.get("formal_equivalent"),
+                            "formal_equivalent": True if z3_proven(res) else None,
+                            "solver": res.get("solver"),
+                            "binding": binding,
+                            "parameterized_contract": res.get("parameterized_contract") is True,
                             "decompile_lang": decompile_lang,
                             "decompile": res.get("decompile"),
                         },

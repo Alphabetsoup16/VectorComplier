@@ -19,7 +19,9 @@ production routing policy:
 
 from __future__ import annotations
 
+import hashlib
 import inspect
+import json
 import math
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -112,6 +114,8 @@ class CandidateArtifact:
     trap_kind: str = "none"
     tokens: tuple[str, ...] = ()
     metadata: dict[str, Any] = field(default_factory=dict)
+    # Set only for an independently established, input-universal contract.
+    proven_contract_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -184,7 +188,8 @@ class CalibratedExecutionEngine:
         *,
         param_types: Sequence[str],
         result_type: str = "i32",
-        args: Sequence[Any] = (),
+        args: Sequence[Any] | None = None,
+        contract_id: str | None = None,
         has_memory: bool = False,
         locals: Sequence[str] = (),
         decode_fn: Callable[[], CandidateArtifact],
@@ -194,6 +199,24 @@ class CalibratedExecutionEngine:
         """Execute one request through Tiers 0..3 with mandatory sandboxed Wasmtime execution."""
         t0 = self._clock()
 
+        # Explicit inputs always win, including an explicit empty sequence.
+        if args is None:
+            args = WasmRatchetCache.canonicalize(
+                prompt,
+                param_types=param_types,
+                result_type=result_type,
+                has_memory=has_memory,
+                locals=locals,
+            ).extracted_args
+        scope = ""
+        if self.policy.enable_ratchet_cache and self.ratchet_cache is not None:
+            try:
+                scope = hashlib.sha256(
+                    json.dumps([prompt, list(args), contract_id], allow_nan=False).encode()
+                ).hexdigest()
+            except (TypeError, ValueError):
+                # Unsupported input types can execute but must not alias a scalar.
+                pass
         # Tier 0: SHA-256-verified parameterized Wasm ratchet cache (always re-executes!)
         if self.policy.enable_ratchet_cache and self.ratchet_cache is not None:
             lkp = self.ratchet_cache.lookup(
@@ -202,10 +225,17 @@ class CalibratedExecutionEngine:
                 result_type=result_type,
                 has_memory=has_memory,
                 locals=locals,
+                accept_entry=lambda e: (
+                    (bool(scope) and e.metadata.get("binding") == scope)
+                    or (
+                        bool(contract_id)
+                        and e.verified
+                        and e.metadata.get("proven_contract_id") == contract_id
+                    )
+                ),
             )
             if lkp.hit and lkp.entry is not None and lkp.entry.ir_module is not None:
-                run_args = lkp.call_args if lkp.call_args else args
-                ex = exec_fn(lkp.entry.ir_module, run_args)
+                ex = exec_fn(lkp.entry.ir_module, args)
                 if ex.ok and not ex.trapped:
                     self._record("ratchet_cache")
                     return CalibratedRunResult(
@@ -275,6 +305,7 @@ class CalibratedExecutionEngine:
                 cache_admitted = self._maybe_admit_cache(
                     prompt,
                     cand=cand,
+                    scope=scope,
                     param_types=param_types,
                     result_type=result_type,
                     has_memory=has_memory,
@@ -346,6 +377,7 @@ class CalibratedExecutionEngine:
                         cache_admitted = self._maybe_admit_cache(
                             prompt,
                             cand=repaired,
+                            scope=scope,
                             param_types=param_types,
                             result_type=result_type,
                             has_memory=has_memory,
@@ -413,6 +445,7 @@ class CalibratedExecutionEngine:
         prompt: str,
         *,
         cand: CandidateArtifact,
+        scope: str,
         param_types: Sequence[str],
         result_type: str,
         has_memory: bool,
@@ -420,7 +453,7 @@ class CalibratedExecutionEngine:
     ) -> bool:
         if not self.policy.enable_ratchet_cache or self.ratchet_cache is None:
             return False
-        if cand.ir_module is None:
+        if cand.ir_module is None or not scope:
             return False
         if cand.evidence is not None:
             is_verified = cand.evidence.is_positive_verified()
@@ -442,6 +475,10 @@ class CalibratedExecutionEngine:
                 has_memory=has_memory,
                 locals=locals,
                 verified=is_verified,
+                metadata={
+                    "binding": scope,
+                    "proven_contract_id": cand.proven_contract_id if is_verified else None,
+                },
                 decode_ms=cand.decode_ms,
             )
         except ValueError:

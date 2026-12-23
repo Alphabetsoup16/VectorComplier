@@ -1578,7 +1578,7 @@ impl ManifoldEngine {
                     "Ensure reference IR signature matches typed parameters and result.",
                 )
             })?;
-            formal_equiv = Some(eq.equivalent);
+            formal_equiv = eq.formal_equivalence();
             solver_used = Some(eq.solver.clone());
             if eq.equivalent {
                 break;

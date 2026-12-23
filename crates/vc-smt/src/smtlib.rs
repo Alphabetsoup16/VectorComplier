@@ -55,6 +55,9 @@ pub fn default_builtin_import_contracts() -> Vec<ImportContract> {
 }
 
 struct SmtCtx {
+    // First observable trap. SMT arithmetic and array access alone are total.
+    trap: String,
+    memory_bytes: u64,
     bindings: Vec<(String, String)>,
     import_assertions: Vec<String>,
     next_id: usize,
@@ -70,6 +73,8 @@ struct SmtCtx {
 impl Default for SmtCtx {
     fn default() -> Self {
         Self {
+            trap: "#b000".into(),
+            memory_bytes: 0,
             bindings: Vec::new(),
             import_assertions: Vec::new(),
             next_id: 0,
@@ -85,6 +90,34 @@ impl Default for SmtCtx {
 }
 
 impl SmtCtx {
+    fn record_trap(&mut self, cond: &str, code: &str) {
+        let prior = &self.trap;
+        self.trap = self.fresh(format!(
+            "(ite (and (= {prior} #b000) {cond}) {code} {prior})"
+        ));
+    }
+
+    // Failed stores and instructions following a trap have no side effects.
+    fn commit_store(&mut self, updated: &str) {
+        self.mem = self.fresh(format!(
+            "(ite (= {} #b000) {updated} {})",
+            self.trap, self.mem
+        ));
+    }
+
+    fn check_access(&mut self, addr: &str, offset: u32, width: u64) {
+        // Wasm adds the immediate offset without wrapping the effective address.
+        let end = u64::from(offset) + width;
+        if end > self.memory_bytes {
+            self.record_trap("true", "#b011");
+        } else {
+            self.record_trap(
+                &format!("(bvugt {addr} (_ bv{} 32))", self.memory_bytes - end),
+                "#b011",
+            );
+        }
+    }
+
     fn fresh(&mut self, expr: String) -> String {
         let name = format!("v{}", self.next_id);
         self.next_id += 1;
@@ -176,7 +209,7 @@ fn emit_le_store(ctx: &mut SmtCtx, base_addr: &str, bv_val: &str, width_bytes: u
         };
         let byte_term = format!("((_ extract {hi} {lo}) {bv_val})");
         let next_mem = ctx.fresh(format!("(store {} {ea} {byte_term})", ctx.mem));
-        ctx.mem = next_mem;
+        ctx.commit_store(&next_mem);
     }
 }
 
@@ -441,6 +474,8 @@ fn lower_block_aware_list(
         if matches!(reach, Reach::Unreachable) {
             break;
         }
+        let prior_trap = ctx.trap.clone();
+        let prior_reach = reach.clone();
         let next_prev_const = match instr {
             Instr::I32Const { value } => Some(*value),
             _ => None,
@@ -716,6 +751,11 @@ fn lower_block_aware_list(
                 )?;
             }
         }
+        if ctx.trap != prior_trap {
+            if let Reach::Cond(path) = prior_reach {
+                ctx.trap = ctx.fresh(format!("(ite {path} {} {prior_trap})", ctx.trap));
+            }
+        }
         prev_i32_const = next_prev_const;
     }
     Ok(())
@@ -823,6 +863,37 @@ fn lower_instr_step(
     ctx: &mut SmtCtx,
     prev_i32_const: &mut Option<i32>,
 ) -> Result<()> {
+    match instr {
+        Instr::I32DivS
+        | Instr::I32DivU
+        | Instr::I32RemS
+        | Instr::I32RemU
+        | Instr::I64DivS
+        | Instr::I64DivU
+        | Instr::I64RemS
+        | Instr::I64RemU => {
+            let [.., lhs, rhs] = stack.as_slice() else {
+                bail!("missing division operands")
+            };
+            let bits = if matches!(
+                instr,
+                Instr::I32DivS | Instr::I32DivU | Instr::I32RemS | Instr::I32RemU
+            ) {
+                32
+            } else {
+                64
+            };
+            ctx.record_trap(&format!("(= {rhs} (_ bv0 {bits}))"), "#b001");
+            if matches!(instr, Instr::I32DivS | Instr::I64DivS) {
+                let min = 1u64 << (bits - 1);
+                ctx.record_trap(
+                    &format!("(and (= {lhs} (_ bv{min} {bits})) (= {rhs} (bvnot (_ bv0 {bits}))))"),
+                    "#b010",
+                );
+            }
+        }
+        _ => {}
+    }
     match instr {
         Instr::I32Const { value } => {
             stack.push(bv32_hex(*value));
@@ -1139,6 +1210,14 @@ fn lower_instr_step(
             let a = stack
                 .pop()
                 .ok_or_else(|| anyhow!("stack underflow at i32_trunc_f32_s"))?;
+            ctx.record_trap(
+                &format!(
+                    "(not (and (fp.geq {a} {}) (fp.lt {a} {})))",
+                    fp32_lit(-2_147_483_648.0),
+                    fp32_lit(2_147_483_648.0)
+                ),
+                "#b100",
+            );
             let res = ctx.fresh(format!("((_ fp.to_sbv 32) RTZ {a})"));
             stack.push(res);
         }
@@ -1147,6 +1226,7 @@ fn lower_instr_step(
             let addr = stack
                 .pop()
                 .ok_or_else(|| anyhow!("stack underflow at i32_load8_u"))?;
+            ctx.check_access(&addr, *offset, 1);
             let ea = mem_addr(&addr, *offset);
             let res = ctx.fresh(format!("((_ zero_extend 24) (select {} {ea}))", ctx.mem));
             stack.push(res);
@@ -1159,15 +1239,17 @@ fn lower_instr_step(
             let addr = stack
                 .pop()
                 .ok_or_else(|| anyhow!("stack underflow at i32_store8 addr"))?;
+            ctx.check_access(&addr, *offset, 1);
             let ea = mem_addr(&addr, *offset);
             let next_mem = ctx.fresh(format!("(store {} {ea} ((_ extract 7 0) {val}))", ctx.mem));
-            ctx.mem = next_mem;
+            ctx.commit_store(&next_mem);
         }
         Instr::I32Load { offset } => {
             ctx.uses_mem = true;
             let addr = stack
                 .pop()
                 .ok_or_else(|| anyhow!("stack underflow at i32_load"))?;
+            ctx.check_access(&addr, *offset, 4);
             let ea = mem_addr(&addr, *offset);
             let res = emit_le32_load(ctx, &ea);
             stack.push(res);
@@ -1180,6 +1262,7 @@ fn lower_instr_step(
             let addr = stack
                 .pop()
                 .ok_or_else(|| anyhow!("stack underflow at i32_store addr"))?;
+            ctx.check_access(&addr, *offset, 4);
             let ea = mem_addr(&addr, *offset);
             emit_le32_store(ctx, &ea, &val);
         }
@@ -1189,6 +1272,7 @@ fn lower_instr_step(
             let addr = stack
                 .pop()
                 .ok_or_else(|| anyhow!("stack underflow at f32_load"))?;
+            ctx.check_access(&addr, *offset, 4);
             let ea = mem_addr(&addr, *offset);
             let bv = emit_le32_load(ctx, &ea);
             let res = ctx.fresh(format!("((_ to_fp 8 24) {bv})"));
@@ -1204,6 +1288,7 @@ fn lower_instr_step(
                 .pop()
                 .ok_or_else(|| anyhow!("stack underflow at f32_store addr"))?;
             let bv = ctx.fresh(format!("(fp.to_ieee_bv {val})"));
+            ctx.check_access(&addr, *offset, 4);
             let ea = mem_addr(&addr, *offset);
             emit_le32_store(ctx, &ea, &bv);
         }
@@ -1212,6 +1297,7 @@ fn lower_instr_step(
             let addr = stack
                 .pop()
                 .ok_or_else(|| anyhow!("stack underflow at i64_load"))?;
+            ctx.check_access(&addr, *offset, 8);
             let ea = mem_addr(&addr, *offset);
             let res = emit_le64_load(ctx, &ea);
             stack.push(res);
@@ -1224,6 +1310,7 @@ fn lower_instr_step(
             let addr = stack
                 .pop()
                 .ok_or_else(|| anyhow!("stack underflow at i64_store addr"))?;
+            ctx.check_access(&addr, *offset, 8);
             let ea = mem_addr(&addr, *offset);
             emit_le64_store(ctx, &ea, &val);
         }
@@ -1233,6 +1320,7 @@ fn lower_instr_step(
             let addr = stack
                 .pop()
                 .ok_or_else(|| anyhow!("stack underflow at f64_load"))?;
+            ctx.check_access(&addr, *offset, 8);
             let ea = mem_addr(&addr, *offset);
             let bv = emit_le64_load(ctx, &ea);
             let res = ctx.fresh(format!("((_ to_fp 11 53) {bv})"));
@@ -1248,6 +1336,7 @@ fn lower_instr_step(
                 .pop()
                 .ok_or_else(|| anyhow!("stack underflow at f64_store addr"))?;
             let bv = ctx.fresh(format!("(fp.to_ieee_bv {val})"));
+            ctx.check_access(&addr, *offset, 8);
             let ea = mem_addr(&addr, *offset);
             emit_le64_store(ctx, &ea, &bv);
         }
@@ -1323,6 +1412,7 @@ fn lower_instr_step(
             let mut then_locals = locals.clone();
             let mut then_consts = const_locals.clone();
             let mut then_stack = stack.clone();
+            let pre_trap = ctx.trap.clone();
             lower_instr_list(
                 then_body,
                 env,
@@ -1332,6 +1422,7 @@ fn lower_instr_step(
                 ctx,
             )?;
             let then_mem = ctx.mem.clone();
+            let then_trap = std::mem::replace(&mut ctx.trap, pre_trap);
 
             ctx.mem = pre_mem;
             let mut else_locals = locals.clone();
@@ -1346,6 +1437,9 @@ fn lower_instr_step(
                 ctx,
             )?;
             let else_mem = ctx.mem.clone();
+            if then_trap != ctx.trap {
+                ctx.trap = ctx.fresh(format!("(ite {cond_nz} {then_trap} {})", ctx.trap));
+            }
             if then_mem == else_mem {
                 ctx.mem = then_mem;
             } else {
@@ -1492,6 +1586,7 @@ fn emit_bin(
 }
 
 pub(crate) struct LoweredSmt {
+    pub(crate) trap: String,
     pub(crate) ret_term: String,
     pub(crate) mem_term: String,
     pub(crate) import_assertions: Vec<String>,
@@ -1516,6 +1611,7 @@ pub(crate) fn module_to_smt_terms_with_ufs(
     let mut locals: Vec<String> = (0..n_params).map(|i| format!("p{i}")).collect();
     let mut ctx = SmtCtx {
         abstract_fp_div,
+        memory_bytes: u64::from(module.memory_pages.unwrap_or(0)) * 65536,
         ..SmtCtx::default()
     };
     for &p in &module.func.sig.params {
@@ -1557,6 +1653,11 @@ pub(crate) fn module_to_smt_terms_with_ufs(
         stack.len()
     );
     Ok(LoweredSmt {
+        trap: if ctx.trap == "#b000" {
+            ctx.trap.clone()
+        } else {
+            ctx.bind_term(ctx.trap.clone())
+        },
         ret_term: ctx.bind_term(stack[0].clone()),
         mem_term: ctx.bind_term(ctx.mem.clone()),
         import_assertions: ctx.import_assertions,
@@ -1687,11 +1788,29 @@ pub fn equivalence_query_smtlib_with_options(
         let _ = writeln!(smt, "(declare-const p{i} {ps})");
     }
 
+    let check_traps = spec_smt.trap != "#b000" || cand_smt.trap != "#b000";
+    if check_traps {
+        let _ = writeln!(
+            smt,
+            "(define-fun __spec_trap () (_ BitVec 3) {})",
+            spec_smt.trap
+        );
+        let _ = writeln!(
+            smt,
+            "(define-fun __cand_trap () (_ BitVec 3) {})",
+            cand_smt.trap
+        );
+    }
     let eq_ret = |a: &str, b: &str| {
-        if is_fp_type(ret_ty) {
+        let equal = if is_fp_type(ret_ty) {
             format!("(or (and (fp.isNaN {a}) (fp.isNaN {b})) (= {a} {b}))")
         } else {
             format!("(= {a} {b})")
+        };
+        if check_traps {
+            format!("(and (= __spec_trap __cand_trap) (or (distinct __spec_trap #b000) {equal}))")
+        } else {
+            equal
         }
     };
 

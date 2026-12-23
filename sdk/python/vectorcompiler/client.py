@@ -570,14 +570,17 @@ class ManifoldClient:
         signing_key: str | None = None,
         signing_key_file: str | Path | None = None,
         require_all_proven: bool = True,
+        proof_only: bool = False,
     ) -> dict[str, Any]:
-        """Prove Z3/Bitwuzla safety contracts and sign a DSSEv1 Ed25519 certificate bundle."""
+        """Check safety contracts and issue a signed bundle unless proof_only is requested."""
         payload: dict[str, Any] = {
             "contracts": list(contracts or []),
             "fuel": fuel,
             "solver": solver,
             "require_all_proven": require_all_proven,
         }
+        if proof_only:
+            payload["proof_only"] = True
         if ir is not None:
             payload["ir"] = ir
         if ir_path is not None:

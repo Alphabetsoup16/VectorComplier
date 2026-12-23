@@ -52,12 +52,26 @@ pub(crate) fn op_verify(args: &serde_json::Map<String, Value>) -> Result<OpOutco
                         "Ensure `.vcreceipt.json`, optional `.wasm`, and matching HMAC key or Ed25519 `public_key` match cleanly.",
                     )
                 })?;
+        // Older receipts stored sampled agreement under the formal flag. Validate
+        // their original bytes above, but do not elevate that legacy evidence.
+        let formal = rec.formal_equivalent.filter(|_| {
+            rec.solver.as_deref().is_some_and(|s| {
+                matches!(
+                    s,
+                    "z3" | "bitwuzla"
+                        | "z3+reflexive-ast"
+                        | "z3 (fp-div congruence)"
+                        | "z3 (QF_UFBV abstract)"
+                        | "bitwuzla (QF_UFBV abstract)"
+                )
+            })
+        });
         let summary = format!(
             "VERIFIED receipt={} scheme={} wasm={} equiv={:?}",
             rec_path,
             scheme,
             &rec.wasm_sha256[..12.min(rec.wasm_sha256.len())],
-            rec.formal_equivalent
+            formal
         );
         return Ok(OpOutcome {
             summary,
@@ -66,7 +80,7 @@ pub(crate) fn op_verify(args: &serde_json::Map<String, Value>) -> Result<OpOutco
                 "mode": "receipt",
                 "signature_scheme": scheme,
                 "equivalent": Value::Null,
-                "proven_formal": rec.formal_equivalent,
+                "proven_formal": formal,
                 "solver": rec.solver,
                 "counterexample": Value::Null,
                 "cases_checked": Value::Null,
@@ -75,7 +89,7 @@ pub(crate) fn op_verify(args: &serde_json::Map<String, Value>) -> Result<OpOutco
                 "schema_version": rec.schema_version,
                 "wasm_sha256": rec.wasm_sha256,
                 "ir_sha256": rec.ir_sha256,
-                "formal_equivalent": rec.formal_equivalent,
+                "formal_equivalent": formal,
                 "hmac_sha256": rec.hmac_sha256,
             }),
         });
@@ -142,7 +156,13 @@ pub(crate) fn op_verify(args: &serde_json::Map<String, Value>) -> Result<OpOutco
         )
     })?;
 
-    let summary = if report.equivalent {
+    let summary = if report.equivalent && !report.proven_formal {
+        format!(
+            "SAMPLED AGREEMENT (solver={}, cases={})",
+            report.solver,
+            report.cases_checked.unwrap_or(0)
+        )
+    } else if report.equivalent {
         format!(
             "EQUIVALENT (solver={}, formal={})",
             report.solver, report.proven_formal
@@ -169,7 +189,7 @@ pub(crate) fn op_verify(args: &serde_json::Map<String, Value>) -> Result<OpOutco
             &wasm,
             &cand_mod,
             Some(&spec_mod),
-            Some(report.equivalent),
+            report.formal_equivalence(),
             Some(&report.solver),
             passed,
             total,
@@ -193,7 +213,7 @@ pub(crate) fn op_verify(args: &serde_json::Map<String, Value>) -> Result<OpOutco
         "schema_version": Value::Null,
         "wasm_sha256": Value::Null,
         "ir_sha256": Value::Null,
-        "formal_equivalent": report.equivalent,
+        "formal_equivalent": report.formal_equivalence(),
         "hmac_sha256": Value::Null,
     });
     Ok(OpOutcome {
@@ -480,7 +500,21 @@ fn op_issue_certificate(args: &serde_json::Map<String, Value>) -> Result<OpOutco
     }
 
     let all_contracts_proven = verdicts.iter().all(|v| v.proven && v.proven_formal);
-    if !all_contracts_proven {
+    let proof_only = args
+        .get("proof_only")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if proof_only
+        && ["cert_out", "signing_key", "signing_key_file"]
+            .iter()
+            .any(|key| args.get(*key).is_some())
+    {
+        return Err(OpError::new(
+            "proof_only cannot issue a certificate",
+            "Omit signing options or disable proof_only.",
+        ));
+    }
+    if proof_only || !all_contracts_proven {
         if args.get("cert_out").is_some() && require_all_proven {
             return Err(OpError::new(
                 format!(
@@ -501,15 +535,20 @@ fn op_issue_certificate(args: &serde_json::Map<String, Value>) -> Result<OpOutco
         }
         return Ok(OpOutcome {
             summary: format!(
-                "CERTIFICATE REFUTED export={} proven={}/{}",
+                "{} export={} proven={}/{}",
+                if proof_only {
+                    "CONTRACT CHECK"
+                } else {
+                    "CERTIFICATE REFUTED"
+                },
                 module.export_name,
                 verdicts.iter().filter(|v| v.proven).count(),
                 verdicts.len()
             ),
             structured: json!({
                 "ok": true,
-                "mode": "certificate",
-                "all_contracts_proven": false,
+                "mode": if proof_only { "contract_check" } else { "certificate" },
+                "all_contracts_proven": all_contracts_proven,
                 "artifact_sha256": artifact_sha256,
                 "ir_sha256": ir_sha256,
                 "contracts": verdicts,

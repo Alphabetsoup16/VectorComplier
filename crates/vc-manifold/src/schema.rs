@@ -403,6 +403,7 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "signing_key": { "type": "string", "description": "Optional inline Ed25519 private signing key (32-byte hex/base64) for `DSSEv1` certificate signing." },
                     "cert_path": { "type": "string", "description": "Path to `.vccert.json` when verifying an existing signed safety certificate bundle." },
                     "cert_bundle": { "type": "object", "description": "Inline `DSSEv1` Ed25519 safety certificate bundle object to verify." },
+                    "proof_only": { "type":"boolean", "default":false, "description":"Return contract verdicts without issuing a certificate. Incompatible with explicit signing options." },
                     "require_all_proven": { "type": "boolean", "default": true, "description": "When true, fail closed if any safety contract is unproven or non-formal." }
                 }
             }),
