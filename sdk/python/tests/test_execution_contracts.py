@@ -61,6 +61,8 @@ def test_sampling_is_not_proof(model, tmp_path):
     res = client.verify(*pair, solver="fuzz", receipt_out=str(receipt))
     assert res["equivalent"] and res["formal_equivalent"] is None
     assert json.loads(receipt.read_text()).get("formal_equivalent") is None
+    replay = client.verify(receipt_path=str(receipt))
+    assert replay["formal_equivalent"] is None and replay["proven_formal"] is False
     assert not z3_proven(dict(res, formal_equivalent=True))
     assert build_verdict_assumptions(res)["tier"] != "formally_proven_z3"
     assert build_verdict_assumptions(client.verify(*pair, solver="z3"))["tier"] == "failed"
@@ -192,3 +194,119 @@ def test_safety_proof_does_not_issue_a_certificate(model):
     assert report["all_contracts_proven"] and report["cert_bundle"] is None
     with pytest.raises(ManifoldError, match="proof_only"):
         client.certify_contracts(safe, [contract], proof_only=True, cert_out="unused")
+
+
+def test_batch_export_and_memory(model):
+    client = model._get_client()
+    ir = dict(
+        module(k(0), dict(op="i32_load", offset=0), k(0), x, dict(op="i32_store", offset=0)),
+        memory_pages=1,
+        export_name="update",
+    )
+    assert client.run(ir=ir, args=[7], memory_hex="04000000")["result_i32"] == 4
+    out = model.run(ir=ir, args=[7], memory_hex="03000000", verify=False)
+    assert out.answer == 3
+    rows = out.run_batch([[9], [10]], client=client, memory_hex="03000000")
+    assert [r["result_i32"] for r in rows] == [3, 3]
+    assert out.run_batch([[7]], client=client)[0]["result_i32"] == 0
+
+
+@pytest.mark.parametrize("solver,typ", [("z3", "i32"), ("fuzz", "i32"), ("z3", "i64")])
+def test_mismatch_receipt(model, tmp_path, solver, typ):
+    path = str(tmp_path / "refuted.json")
+    client = model._get_client()
+    res = client.verify(
+        module(x, typ=typ),
+        module(dict(op=typ + "_const", value=0), typ=typ),
+        solver=solver,
+        receipt_out=path,
+    )
+    replay = client.verify(receipt_path=path)
+    assert res["formal_equivalent"] is False and replay["formal_equivalent"] is False
+    assert res["proven_formal"] is replay["proven_formal"]
+    if typ == "i64":
+        assert res["solver"] == replay["solver"] == "concrete refutation"
+
+
+def test_abstract_refutation_has_no_scalar_witness(model):
+    imports = [dict(module="std.bits", name="popcnt", sig=dict(params=["i32"], results=["i32"]))]
+    spec = dict(module(x, dict(op="call_import", index=0)), imports=imports)
+    candidate = dict(module(k(0)), imports=imports)
+    check = model._get_client().verify(spec, candidate, solver="z3")
+    assert check["formal_equivalent"] is False
+    assert check["counterexample"] is None
+
+
+def test_host_refutation_requires_different_outputs(model, tmp_path):
+    from vectorcompiler.client import ManifoldError
+
+    imports = [dict(module="std.bits", name="popcnt", sig=dict(params=["i32"], results=["i32"]))]
+    spec = dict(module(k(0), dict(op="call_import", index=0)), imports=imports)
+    client = model._get_client()
+    dest = tmp_path / "host.json"
+    # popcnt(0) is zero. A symbolic host can pick a different value.
+    with pytest.raises(ManifoldError, match="inconclusive"):
+        client.verify(
+            spec,
+            dict(module(k(0)), imports=imports),
+            solver="z3",
+            link_builtin=True,
+            receipt_out=str(dest),
+        )
+    assert not dest.exists()
+    mismatch = client.verify(
+        spec,
+        dict(module(k(1)), imports=imports),
+        solver="z3",
+        link_builtin=True,
+        receipt_out=str(dest),
+    )
+    witness = mismatch["counterexample"]
+    assert (witness["spec_output"], witness["candidate_output"]) == (0, 1)
+    replay = client.verify(receipt_path=str(dest))
+    assert replay["formal_equivalent"] is False and replay["solver"] == mismatch["solver"]
+
+
+def test_neural_custom_export(model, monkeypatch):
+    ir = dict(module(x), export_name="identity")
+    monkeypatch.setattr(
+        model,
+        "_neural_backend",
+        SimpleNamespace(backend_name="fixture", decode_greedy=lambda *a, **kw: ([], ir)),
+    )
+    monkeypatch.setattr(
+        model,
+        "_head_artifact",
+        SimpleNamespace(metadata={}, head_file="fixture", hf_revision="local", sha256="0" * 64),
+    )
+    monkeypatch.setattr(model, "_oracle", object())
+    out = model.run("Return x", param_types=["i32"], args=[23], verify=False)
+    assert out.answer == 23
+    assert out.run_batch([[42]], client=model._get_client())[0]["result_i32"] == 42
+
+
+def test_batch_rejects_tampered_bytes_and_recovers_after_trap(model):
+    from dataclasses import replace
+
+    from vectorcompiler.client import ManifoldError
+
+    out = model.run(ir=module(k(12), x, dict(op="i32_div_s")), verify=False)
+    client = model._get_client()
+    with pytest.raises(ValueError, match="digest"):
+        replace(out, wasm_bytes=out.wasm_bytes + b"x").run_batch([[2]], client=client)
+    with pytest.raises(ManifoldError):
+        out.run_batch([[2], [0], [4]], client=client)
+    assert out.run_batch([[4]], client=client)[0]["result_i32"] == 3
+
+
+def test_typed_abstract_receipt_keeps_scope(model, tmp_path):
+    client = model._get_client()
+    imports = [dict(module="opaque", name="external", sig=dict(params=["i64"], results=["i64"]))]
+    spec = dict(module(x, dict(op="call_import", index=0), typ="i64"), imports=imports)
+    candidate = dict(module(x, typ="i64"), imports=imports)
+    path = str(tmp_path / "abstract.json")
+    res = client.verify(spec, candidate, solver="z3", receipt_out=path)
+    replay = client.verify(receipt_path=path)
+    assert res["solver"] == replay["solver"] == "z3 (QF_UFBV abstract)"
+    assert res["formal_equivalent"] is replay["formal_equivalent"] is False
+    assert res["counterexample"] is None

@@ -977,6 +977,7 @@ def run_neural_inference(
     if args is not None:
         sig_params = list(((module_ir.get("func") or {}).get("sig") or {}).get("params") or [])
         run_res = mc.run(
+            export=module_ir.get("export_name") or "run",
             ir=module_ir,
             typed_args=typed_values(sig_params, args),
             fuel=100_000,
