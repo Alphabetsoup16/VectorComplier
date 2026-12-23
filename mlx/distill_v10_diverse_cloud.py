@@ -53,8 +53,8 @@ from vectorcompiler.prompt_conditioning import (  # noqa: E402
     extract_prompt_literals,
 )
 
-# `distill_rust_wasm_corpus` (transitively `mlx`) and `macro_ir_codec` are imported
-# lazily inside CPU-only lifting helpers so `--phase generate` runs cleanly on CUDA.
+# Pure-Python IR canonicalization helpers are inlined below so CPU lifting and
+# `--phase generate` never transitively import `mlx`. `macro_ir_codec` is optional.
 _TYPED_VOCAB_V5_CACHE: dict[str, int] | None = None
 
 
@@ -329,10 +329,244 @@ def _ngrams(text: str, n: int = 5) -> set[tuple[str, ...]]:
     return {tuple(toks[i : i + n]) for i in range(len(toks) - n + 1)}
 
 
+_VOCAB_I32_CONSTS: dict[int, str] = {
+    -1: "i32_const_-1",
+    0: "i32_const_0",
+    1: "i32_const_1",
+    2: "i32_const_2",
+    3: "i32_const_3",
+    4: "i32_const_4",
+    8: "i32_const_8",
+    10: "i32_const_10",
+    16: "i32_const_16",
+    255: "i32_const_255",
+}
+
+
+def _emit_i32_const(val: int, out: list[str]) -> bool:
+    """Emit a `105`-vocab token sequence pushing 32-bit signed constant `val`."""
+    # Wrap to signed 32-bit
+    val = ((val + (1 << 31)) % (1 << 32)) - (1 << 31)
+    if val in _VOCAB_I32_CONSTS:
+        out.append(_VOCAB_I32_CONSTS[val])
+        return True
+    # Common small integers, bitmasks, powers of 2
+    direct_pairs: dict[int, list[str]] = {
+        5: ["i32_const_4", "i32_const_1", "i32_add"],
+        6: ["i32_const_4", "i32_const_2", "i32_add"],
+        7: ["i32_const_8", "i32_const_-1", "i32_add"],
+        9: ["i32_const_8", "i32_const_1", "i32_add"],
+        11: ["i32_const_10", "i32_const_1", "i32_add"],
+        12: ["i32_const_8", "i32_const_4", "i32_add"],
+        13: ["i32_const_10", "i32_const_3", "i32_add"],
+        14: ["i32_const_16", "i32_const_2", "i32_sub"],
+        15: ["i32_const_16", "i32_const_1", "i32_sub"],
+        17: ["i32_const_16", "i32_const_1", "i32_add"],
+        18: ["i32_const_16", "i32_const_2", "i32_add"],
+        20: ["i32_const_16", "i32_const_4", "i32_add"],
+        24: ["i32_const_16", "i32_const_8", "i32_add"],
+        26: ["i32_const_16", "i32_const_10", "i32_add"],
+        30: ["i32_const_10", "i32_const_3", "i32_mul"],
+        31: ["i32_const_16", "i32_const_2", "i32_mul", "i32_const_1", "i32_sub"],
+        32: ["i32_const_16", "i32_const_2", "i32_mul"],
+        40: ["i32_const_10", "i32_const_4", "i32_mul"],
+        48: ["i32_const_16", "i32_const_3", "i32_mul"],
+        63: ["i32_const_16", "i32_const_4", "i32_mul", "i32_const_1", "i32_sub"],
+        64: ["i32_const_16", "i32_const_4", "i32_mul"],
+        80: ["i32_const_10", "i32_const_8", "i32_mul"],
+        100: ["i32_const_10", "i32_const_10", "i32_mul"],
+        127: ["i32_const_16", "i32_const_8", "i32_mul", "i32_const_1", "i32_sub"],
+        128: ["i32_const_16", "i32_const_8", "i32_mul"],
+        256: ["i32_const_16", "i32_const_16", "i32_mul"],
+        1000: ["i32_const_10", "i32_const_10", "i32_mul", "i32_const_10", "i32_mul"],
+        -2: ["i32_const_0", "i32_const_2", "i32_sub"],
+        -3: ["i32_const_0", "i32_const_3", "i32_sub"],
+        -4: ["i32_const_0", "i32_const_4", "i32_sub"],
+        -8: ["i32_const_0", "i32_const_8", "i32_sub"],
+        -10: ["i32_const_0", "i32_const_10", "i32_sub"],
+        -16: ["i32_const_0", "i32_const_16", "i32_sub"],
+    }
+    if val in direct_pairs:
+        out.extend(direct_pairs[val])
+        return True
+    # Any x in [-100, 100]: decompose via nearest anchor
+    for anchor, aname in (
+        (16, "i32_const_16"),
+        (10, "i32_const_10"),
+        (8, "i32_const_8"),
+        (4, "i32_const_4"),
+        (0, "i32_const_0"),
+        (255, "i32_const_255"),
+    ):
+        diff = val - anchor
+        if diff in _VOCAB_I32_CONSTS:
+            out.extend([aname, _VOCAB_I32_CONSTS[diff], "i32_add"])
+            return True
+    # Negative of representable positive small constant
+    if val < 0 and (-val) in direct_pairs and len(direct_pairs[-val]) <= 3:
+        out.append("i32_const_0")
+        out.extend(direct_pairs[-val])
+        out.append("i32_sub")
+        return True
+    return False
+
+
+def _collect_used_locals(instrs: list[dict[str, Any]], n_params: int) -> list[int]:
+    used: set[int] = set()
+
+    def _walk(seq: list[dict[str, Any]]) -> None:
+        for ins in seq:
+            op = ins.get("op")
+            if op in ("local_get", "local_set", "local_tee"):
+                idx = int(ins["index"])
+                if idx >= n_params:
+                    used.add(idx)
+            elif op in ("block", "loop"):
+                _walk(ins.get("body", []))
+            elif op == "if_else":
+                _walk(ins.get("then_body", []))
+                _walk(ins.get("else_body", []))
+
+    _walk(instrs)
+    return sorted(used)
+
+
+def _remap_locals_in_body(instrs: list[dict[str, Any]], mapping: dict[int, int]) -> None:
+    for ins in instrs:
+        op = ins.get("op")
+        if op in ("local_get", "local_set", "local_tee"):
+            idx = int(ins["index"])
+            if idx in mapping:
+                ins["index"] = mapping[idx]
+        elif op in ("block", "loop"):
+            _remap_locals_in_body(ins.get("body", []), mapping)
+        elif op == "if_else":
+            _remap_locals_in_body(ins.get("then_body", []), mapping)
+            _remap_locals_in_body(ins.get("else_body", []), mapping)
+
+
+def _rewrite_llvm_while_pattern(
+    body: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], int | None]:
+    """Recognize LLVM `rustc -Oz` top-level or nested block->loop(result i32)->exit-block lowering.
+
+    Transforms:
+      Block { body: [...pre..., Loop { result: Some(_), body: [Block { body: [...cond..., BrIf(0), LocalGet(acc), LocalSet(ret), Br(2)] }, ...step..., Br(0)] }, LocalSet(ret)] },
+      LocalGet(ret), Return
+    into canonical `loop_void <cond> if_void <step> br(1) end end LocalGet(acc) Return`
+    (dropping redundant `ret` local and eliminating `block_void` + `br_if_2`), OR drops dead
+    result from tail-`br 0` loops cleanly.
+    """
+    out = copy.deepcopy(body)
+
+    # Top-level single-block loop idiom: [Block([...pre..., Loop(..., body=[Block(...br_if(0), get acc, set ret, br(2)), ...rest..., br(0)]), set ret]), get ret, return]
+    if (
+        len(out) == 3
+        and out[0].get("op") == "block"
+        and out[1].get("op") == "local_get"
+        and out[2].get("op") == "return"
+    ):
+        blk_body = list(out[0].get("body") or [])
+        ret_idx = int(out[1]["index"])
+        if (
+            len(blk_body) >= 2
+            and blk_body[-1].get("op") == "local_set"
+            and int(blk_body[-1]["index"]) == ret_idx
+            and blk_body[-2].get("op") == "loop"
+        ):
+            pre = blk_body[:-2]
+            lp = blk_body[-2]
+            lbody = list(lp.get("body") or [])
+            if (
+                len(lbody) >= 3
+                and lbody[0].get("op") == "block"
+                and lbody[-1] == {"op": "br", "depth": 0}
+            ):
+                exit_blk = list(lbody[0].get("body") or [])
+                # Check suffix: br_if(0), local_get(acc), local_set(ret_idx), br(2)
+                if (
+                    len(exit_blk) >= 5
+                    and exit_blk[-1] == {"op": "br", "depth": 2}
+                    and exit_blk[-2] == {"op": "local_set", "index": ret_idx}
+                    and exit_blk[-3].get("op") == "local_get"
+                    and exit_blk[-4] == {"op": "br_if", "depth": 0}
+                ):
+                    acc_idx = int(exit_blk[-3]["index"])
+                    cond = exit_blk[:-4]
+                    rest = lbody[1:-1]
+                    # Only unwrap directly when `rest` has no `br` targeting outer Block (depth >= 1 at rest)
+                    # and `ret_idx` is not read inside `rest` or `pre`.
+                    ret_str = json.dumps({"index": ret_idx, "op": "local_get"})
+                    if ret_str not in json.dumps(pre) and ret_str not in json.dumps(rest):
+                        has_outer_br = any(
+                            ins.get("op") in ("br", "br_if") and int(ins.get("depth", 0)) >= 1
+                            for ins in rest
+                        )
+                        if not has_outer_br:
+                            can_unwrap_inner = not any(
+                                ins.get("op") in ("block", "loop", "if_else") for ins in rest
+                            )
+                            if can_unwrap_inner:
+                                canon_loop = {
+                                    "op": "loop",
+                                    "result": None,
+                                    "body": [
+                                        *cond,
+                                        {
+                                            "op": "if_else",
+                                            "result": None,
+                                            "then_body": [*rest, {"op": "br", "depth": 1}],
+                                            "else_body": [],
+                                        },
+                                    ],
+                                }
+                                return [
+                                    *pre,
+                                    canon_loop,
+                                    {"op": "local_get", "index": acc_idx},
+                                    {"op": "return"},
+                                ], None
+
+    def _clean_loops(seq: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        cleaned: list[dict[str, Any]] = []
+        i = 0
+        while i < len(seq):
+            ins = seq[i]
+            op = ins.get("op")
+            if op == "block":
+                ins["body"] = _clean_loops(ins.get("body", []))
+                cleaned.append(ins)
+            elif op == "if_else":
+                ins["then_body"] = _clean_loops(ins.get("then_body", []))
+                ins["else_body"] = _clean_loops(ins.get("else_body", []))
+                cleaned.append(ins)
+            elif op == "loop":
+                lbody = _clean_loops(ins.get("body", []))
+                # Unreachable after `br 0` -> convert result-bearing Loop to `loop_void`
+                if (
+                    ins.get("result") is not None
+                    and lbody
+                    and lbody[-1] == {"op": "br", "depth": 0}
+                    and i + 1 < len(seq)
+                    and seq[i + 1].get("op") in ("local_set", "drop")
+                ):
+                    ins["result"] = None
+                    ins["body"] = lbody
+                    cleaned.append(ins)
+                    i += 2  # skip unreachable local_set/drop after infinite loop
+                    continue
+                ins["body"] = lbody
+                cleaned.append(ins)
+            else:
+                cleaned.append(ins)
+            i += 1
+        return cleaned
+
+    return _clean_loops(out), None
+
+
 def _emit_i32_v5(val: int, out: list[str], i32_lits: list[int]) -> bool:
     """Emit a `172`-vocab token sequence for signed i32 `val` using builtins or `i32_lit_k`."""
-    from distill_rust_wasm_corpus import _emit_i32_const
-
     w = _i32(val)
     if _emit_i32_const(w, out):
         return True
@@ -460,13 +694,6 @@ def _canonicalize_v5_module(
     i32_lits: list[int],
     i64_lits: list[int],
 ) -> tuple[list[str], list[str], int | None] | None:
-    from distill_rust_wasm_corpus import (
-        _collect_used_locals,
-        _remap_locals_in_body,
-        _rewrite_llvm_while_pattern,
-    )
-    from macro_ir_codec import compress_to_macro_tokens
-
     v5_map = _v5_name_to_id()
     func = mod["func"]
     sig = func["sig"]
@@ -500,10 +727,12 @@ def _canonicalize_v5_module(
             continue
         mem_pages = 1 if mod.get("memory_pages") is not None else None
         try:
-            folded, _ = compress_to_macro_tokens(
+            from macro_ir_codec import compress_to_macro_tokens
+
+            folded = compress_to_macro_tokens(
                 toks,
                 param_types=params,
-                locals=compact_locals,
+                locs=compact_locals,
                 has_memory=mem_pages is not None,
             )
             if folded and len(folded) <= len(toks):
