@@ -144,3 +144,5 @@ with ManifoldClient() as client:
 A sampled match leaves `formal_equivalent` unset or null. A counterexample makes it false. Check the solver and the independent reference or contract before relying on a positive proof. A self-check alone only checks the candidate against itself.
 
 The calibrated engine gives explicit arguments precedence over prompt literals on every path. By default, cache reuse requires the same prompt and bound inputs. For a verified function that covers every input of its signature, a trusted caller can supply the same versioned `contract_id` on requests and `proven_contract_id` on the candidate. These identifiers are caller attestations. Never derive them from passing examples or model output. Change them when dependencies or assumptions change.
+
+Passing `safety_contract` to `model.run` checks the property without issuing a certificate. For the lower-level API use `client.certify_contracts(ir, [contract], proof_only=True)` and inspect `all_contracts_proven`. Signed issuance remains the default for `certify_contracts` and requires a signing key. Use matching SDK and Manifold builds.

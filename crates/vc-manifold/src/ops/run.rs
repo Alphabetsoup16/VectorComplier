@@ -500,7 +500,21 @@ fn op_issue_certificate(args: &serde_json::Map<String, Value>) -> Result<OpOutco
     }
 
     let all_contracts_proven = verdicts.iter().all(|v| v.proven && v.proven_formal);
-    if !all_contracts_proven {
+    let proof_only = args
+        .get("proof_only")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if proof_only
+        && ["cert_out", "signing_key", "signing_key_file"]
+            .iter()
+            .any(|key| args.get(*key).is_some())
+    {
+        return Err(OpError::new(
+            "proof_only cannot issue a certificate",
+            "Omit signing options or disable proof_only.",
+        ));
+    }
+    if proof_only || !all_contracts_proven {
         if args.get("cert_out").is_some() && require_all_proven {
             return Err(OpError::new(
                 format!(
@@ -521,15 +535,20 @@ fn op_issue_certificate(args: &serde_json::Map<String, Value>) -> Result<OpOutco
         }
         return Ok(OpOutcome {
             summary: format!(
-                "CERTIFICATE REFUTED export={} proven={}/{}",
+                "{} export={} proven={}/{}",
+                if proof_only {
+                    "CONTRACT CHECK"
+                } else {
+                    "CERTIFICATE REFUTED"
+                },
                 module.export_name,
                 verdicts.iter().filter(|v| v.proven).count(),
                 verdicts.len()
             ),
             structured: json!({
                 "ok": true,
-                "mode": "certificate",
-                "all_contracts_proven": false,
+                "mode": if proof_only { "contract_check" } else { "certificate" },
+                "all_contracts_proven": all_contracts_proven,
                 "artifact_sha256": artifact_sha256,
                 "ir_sha256": ir_sha256,
                 "contracts": verdicts,

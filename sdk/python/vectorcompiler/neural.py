@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ._contracts import typed_values, z3_proven
+from ._contracts import safety_outcome, typed_values, z3_proven
 from .client import ManifoldClient, ManifoldError
 from .interface_extractor import canonical_sig_id, infer_interface_from_prompt
 from .mask import MaskOracle
@@ -934,12 +934,14 @@ def run_neural_inference(
                 else ("refuted" if proof.get("equivalent") is False else "unknown")
             )
         elif safety_contract is not None:
-            cert = mc.certify_contracts(module_ir, [dict(safety_contract)])
-            contract_proven = bool(cert.get("all_proven"))
+            cert = mc.certify_contracts(
+                module_ir, [dict(safety_contract)], solver="z3", proof_only=True
+            )
             kind = str(safety_contract.get("kind") or "custom")
             stated_property = f"safety_contract:{kind}"
             domain = f"QF_BV:{eff_rtype}"
-            solver_outcome = "proven" if contract_proven else "refuted"
+            solver_outcome = safety_outcome(cert, kind)
+            contract_proven = solver_outcome == "proven"
         else:
             proof = mc.verify(module_ir, module_ir, solver="z3")
             self_check_ok = bool(proof.get("equivalent"))

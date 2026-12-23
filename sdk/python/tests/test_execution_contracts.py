@@ -176,3 +176,19 @@ def test_untaken_branch_and_memory_bounds(model):
             memory_pages=1,
         )
         assert model.run(ir=cand, reference_ir=ref).z3_verified is safe
+
+
+def test_safety_proof_does_not_issue_a_certificate(model):
+    from vectorcompiler.client import ManifoldError
+
+    contract = {"kind": "non_negative"}
+    safe = module(k(0))
+    trap = module(x, k(0), dict(op="i32_div_s"), dict(op="drop"), k(0))
+    assert model.run(ir=safe, safety_contract=contract).z3_verified
+    out = model.run(ir=trap, safety_contract=contract)
+    assert not out.z3_verified and out.verdict.solver_outcome == "refuted"
+    client = model._get_client()
+    report = client.certify_contracts(safe, [contract], proof_only=True)
+    assert report["all_contracts_proven"] and report["cert_bundle"] is None
+    with pytest.raises(ManifoldError, match="proof_only"):
+        client.certify_contracts(safe, [contract], proof_only=True, cert_out="unused")
