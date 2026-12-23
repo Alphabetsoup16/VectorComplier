@@ -1527,11 +1527,15 @@ class _DepthAwareNativeHead(nn.Module):
         return x + self._proj(g * u, li, "down_proj", layer.mlp.down_proj)
 
     def _build_mask_and_rope(
-        self, valid_p: torch.Tensor, tail_len: int
+        self,
+        valid_p: torch.Tensor,
+        tail_len: int,
+        *,
+        non_blocking: bool = False,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         bsz = valid_p.shape[0]
         tail_valid = torch.ones((bsz, tail_len), dtype=torch.bool, device=self.device)
-        valid_k = torch.cat([valid_p.to(self.device), tail_valid], dim=1)
+        valid_k = torch.cat([valid_p.to(self.device, non_blocking=non_blocking), tail_valid], dim=1)
         t_tot = valid_k.shape[1]
         ar = torch.arange(t_tot, device=self.device)
         causal = ar.unsqueeze(0) <= ar.unsqueeze(1)
@@ -1554,9 +1558,11 @@ class _DepthAwareNativeHead(nn.Module):
         valid_p: torch.Tensor,
         sig_ids: torch.Tensor,
         w_inp: torch.Tensor,
+        *,
+        non_blocking: bool = False,
     ) -> torch.Tensor:
         bsz, p_len, _ = h_prompt.shape
-        hp = h_prompt.to(device=self.device, dtype=self.act_dtype)
+        hp = h_prompt.to(device=self.device, dtype=self.act_dtype, non_blocking=non_blocking)
         se = (self.sig_emb(sig_ids).unsqueeze(1) * self.emb_scale).to(self.act_dtype)
         we = (self.wasm_emb(w_inp) * self.emb_scale).to(self.act_dtype)
         parts = [hp, se]
@@ -1568,7 +1574,9 @@ class _DepthAwareNativeHead(nn.Module):
             )
         parts.append(we)
         x = torch.cat(parts, dim=1)
-        attn_mask, cu, su = self._build_mask_and_rope(valid_p, x.shape[1] - p_len)
+        attn_mask, cu, su = self._build_mask_and_rope(
+            valid_p, x.shape[1] - p_len, non_blocking=non_blocking
+        )
         for li in range(self.layer_split, self.n_layers):
             if self.use_ckpt and self.training:
 
@@ -1585,6 +1593,204 @@ class _DepthAwareNativeHead(nn.Module):
             else:
                 x = self._run_layer(x, li, attn_mask, cu, su)
         h_w = self.inner.norm(x[:, p_len + 1 + self.num_think :, :]).float()
+        return self.wasm_head(h_w)
+
+    def _run_layer_packed(
+        self,
+        x: torch.Tensor,
+        li: int,
+        cu: torch.Tensor,
+        su: torch.Tensor,
+        *,
+        backend: str,
+        attn_mask: torch.Tensor | None = None,
+        cu_seqlens: torch.Tensor | None = None,
+        max_seqlen: int = 0,
+        varlen_fn: Callable[..., Any] | None = None,
+        causal_kwarg: str | None = None,
+    ) -> torch.Tensor:
+        _, t_tot, _ = x.shape
+        layer = self.inner.layers[li]
+        res = x
+        hn = layer.input_layernorm(x)
+        attn = layer.self_attn
+        q = (
+            self._proj(hn, li, "q_proj", attn.q_proj)
+            .view(1, t_tot, self.n_heads, self.head_dim)
+            .transpose(1, 2)
+        )
+        k = (
+            self._proj(hn, li, "k_proj", attn.k_proj)
+            .view(1, t_tot, self.n_kv_heads, self.head_dim)
+            .transpose(1, 2)
+        )
+        v = (
+            self._proj(hn, li, "v_proj", attn.v_proj)
+            .view(1, t_tot, self.n_kv_heads, self.head_dim)
+            .transpose(1, 2)
+        )
+        if getattr(attn, "q_norm", None) is not None:
+            q = attn.q_norm(q)
+        if getattr(attn, "k_norm", None) is not None:
+            k = attn.k_norm(k)
+        q = (q * cu) + (_rotate_half(q) * su)
+        k = (k * cu) + (_rotate_half(k) * su)
+        n_rep = self.n_heads // self.n_kv_heads
+        k_rep = _repeat_kv(k, n_rep)
+        v_rep = _repeat_kv(v, n_rep)
+        if backend == "varlen_attn":
+            assert varlen_fn is not None and cu_seqlens is not None
+            q_v = q.squeeze(0).transpose(0, 1).contiguous()
+            k_v = k_rep.squeeze(0).transpose(0, 1).contiguous()
+            v_v = v_rep.squeeze(0).transpose(0, 1).contiguous()
+            vk_kwargs: dict[str, Any] = (
+                {"window_size": (-1, 0)} if causal_kwarg == "window_size" else {"is_causal": True}
+            )
+            att_v = varlen_fn(
+                q_v, k_v, v_v, cu_seqlens, cu_seqlens, max_seqlen, max_seqlen, **vk_kwargs
+            )
+            if isinstance(att_v, tuple):
+                att_v = att_v[0]
+            att = att_v.contiguous().view(1, t_tot, self.n_heads * self.head_dim)
+        else:
+            assert attn_mask is not None
+            att = F.scaled_dot_product_attention(q, k_rep, v_rep, attn_mask=attn_mask)
+            att = att.transpose(1, 2).contiguous().view(1, t_tot, self.n_heads * self.head_dim)
+        x = res + self._proj(att, li, "o_proj", attn.o_proj)
+        mn = layer.post_attention_layernorm(x)
+        g = F.silu(self._proj(mn, li, "gate_proj", layer.mlp.gate_proj))
+        u = self._proj(mn, li, "up_proj", layer.mlp.up_proj)
+        return x + self._proj(g * u, li, "down_proj", layer.mlp.down_proj)
+
+    def forward_batch_packed(
+        self,
+        h_prompts: list[torch.Tensor],
+        sig_ids: torch.Tensor,
+        w_inps: list[list[int]],
+        layout: Any,
+        *,
+        backend: str,
+        causal_kwarg: str | None = None,
+        non_blocking: bool = False,
+    ) -> torch.Tensor:
+        """Forward a compact packed microbatch with zero padded tokens in linear/MLP layers."""
+        from tools.packed_batch import block_causal_mask_2d
+
+        use_pin = bool(non_blocking and self.device.type == "cuda")
+        hp_cat_cpu = torch.cat(h_prompts, dim=0)
+        if use_pin and hp_cat_cpu.device.type == "cpu":
+            hp_cat_cpu = hp_cat_cpu.pin_memory()
+        hp_cat = hp_cat_cpu.to(device=self.device, dtype=self.act_dtype, non_blocking=non_blocking)
+
+        se = (self.sig_emb(sig_ids) * self.emb_scale).to(self.act_dtype)
+        think_e = (
+            (self.think_emb * self.emb_scale).to(self.act_dtype)
+            if self.think_emb is not None
+            else None
+        )
+        flat_winp = [tok for seq in w_inps for tok in seq]
+        w_inp_cpu = torch.tensor(flat_winp, dtype=torch.long)
+        if use_pin:
+            w_inp_cpu = w_inp_cpu.pin_memory()
+        we_cat = (
+            self.wasm_emb(w_inp_cpu.to(device=self.device, non_blocking=non_blocking))
+            * self.emb_scale
+        ).to(self.act_dtype)
+
+        seq_parts: list[torch.Tensor] = []
+        p_off = 0
+        w_off = 0
+        for i, (lp, lw) in enumerate(zip(layout.prompt_lens, layout.target_lens, strict=True)):
+            seq_parts.append(hp_cat[p_off : p_off + lp])
+            p_off += lp
+            seq_parts.append(se[i : i + 1])
+            if think_e is not None:
+                seq_parts.append(think_e)
+            seq_parts.append(we_cat[w_off : w_off + lw])
+            w_off += lw
+        x = torch.cat(seq_parts, dim=0).unsqueeze(0)
+
+        pos = torch.as_tensor(layout.position_ids, dtype=torch.long, device=self.device).unsqueeze(
+            0
+        )
+        dummy = torch.empty(
+            (1, layout.total_tokens, self.d_model), dtype=self.act_dtype, device=self.device
+        )
+        cos, sin = self.inner.rotary_emb(dummy, pos)
+        cu = cos.unsqueeze(1).to(self.act_dtype)
+        su = sin.unsqueeze(1).to(self.act_dtype)
+
+        attn_mask: torch.Tensor | None = None
+        cu_seqlens_t: torch.Tensor | None = None
+        varlen_fn: Callable[..., Any] | None = None
+        if backend == "varlen_attn":
+            from torch.nn.attention.varlen import varlen_attn as _varlen_attn
+
+            varlen_fn = _varlen_attn
+            cu_seqlens_t = torch.as_tensor(layout.cu_seqlens, dtype=torch.int32, device=self.device)
+        elif backend == "block_causal_sdpa":
+            allow_2d = torch.as_tensor(
+                block_causal_mask_2d(layout.cu_seqlens), dtype=torch.bool, device=self.device
+            )
+            attn_mask = (
+                torch.where(
+                    allow_2d,
+                    torch.zeros(1, dtype=self.act_dtype, device=self.device),
+                    torch.full((1,), -60000.0, dtype=self.act_dtype, device=self.device),
+                )
+                .unsqueeze(0)
+                .unsqueeze(0)
+            )
+        else:
+            raise ValueError(f"Unsupported packed attention backend: {backend!r}")
+
+        for li in range(self.layer_split, self.n_layers):
+            if self.use_ckpt and self.training:
+
+                def _fn_packed(
+                    inp: torch.Tensor,
+                    _li: int = li,
+                    _c: torch.Tensor = cu,
+                    _s: torch.Tensor = su,
+                    _b: str = backend,
+                    _m: torch.Tensor | None = attn_mask,
+                    _cu: torch.Tensor | None = cu_seqlens_t,
+                    _ms: int = int(layout.max_seqlen),
+                    _vf: Callable[..., Any] | None = varlen_fn,
+                    _ck: str | None = causal_kwarg,
+                ) -> torch.Tensor:
+                    return self._run_layer_packed(
+                        inp,
+                        _li,
+                        _c,
+                        _s,
+                        backend=_b,
+                        attn_mask=_m,
+                        cu_seqlens=_cu,
+                        max_seqlen=_ms,
+                        varlen_fn=_vf,
+                        causal_kwarg=_ck,
+                    )
+
+                x = grad_ckpt(_fn_packed, x, use_reentrant=False)
+            else:
+                x = self._run_layer_packed(
+                    x,
+                    li,
+                    cu,
+                    su,
+                    backend=backend,
+                    attn_mask=attn_mask,
+                    cu_seqlens=cu_seqlens_t,
+                    max_seqlen=int(layout.max_seqlen),
+                    varlen_fn=varlen_fn,
+                    causal_kwarg=causal_kwarg,
+                )
+
+        gather_idx = torch.as_tensor(
+            layout.target_gather_indices, dtype=torch.long, device=self.device
+        )
+        h_w = self.inner.norm(x[0, gather_idx, :]).float()
         return self.wasm_head(h_w)
 
     @torch.no_grad()
@@ -2490,6 +2696,23 @@ def _eval_realworld_suite(
     return out_rw
 
 
+def _resolve_git_sha() -> str | None:
+    env_sha = os.environ.get("GIT_SHA") or os.environ.get("GITHUB_SHA")
+    if env_sha and env_sha.strip():
+        return env_sha.strip()
+    try:
+        out = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"],
+            cwd=str(Path(__file__).resolve().parent),
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=2.0,
+        ).strip()
+        return out or None
+    except Exception:
+        return None
+
+
 def _build_skipped_m2() -> dict[str, Any]:
     return {
         "skipped": True,
@@ -2679,12 +2902,17 @@ def main() -> None:
     parser.add_argument("--num-think", type=int, default=8)
     parser.add_argument("--max-prompt-len", type=int, default=160)
     parser.add_argument("--allow-think-expand", action="store_true")
+    parser.add_argument("--pinned-transfers", action="store_true")
+    parser.add_argument("--pack-sequences", action="store_true")
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--self-test-first", action="store_true")
     args = parser.parse_args()
 
+    num_think_requested = int(args.num_think)
+    max_prompt_len_requested = int(args.max_prompt_len)
     global MAX_PROMPT_LEN
-    MAX_PROMPT_LEN = int(args.max_prompt_len)
+    MAX_PROMPT_LEN = max_prompt_len_requested
+    max_prompt_len_resolved = int(MAX_PROMPT_LEN)
     _configure_ir_vocab(args.ir_vocab_version)
 
     if args.self_test:
@@ -2716,7 +2944,9 @@ def main() -> None:
     print(
         f"Loading frozen {args.backbone} (split={args.layer_split}, epochs={args.epochs}, "
         f"bsz={args.batch_size}x{args.grad_accum}, ckpt={args.use_ckpt}, "
-        f"ir={ACTIVE_IR_VOCAB_VERSION}, vocab={ACTIVE_VOCAB_SIZE}) "
+        f"ir={ACTIVE_IR_VOCAB_VERSION}, vocab={ACTIVE_VOCAB_SIZE}, "
+        f"num_think={num_think_requested}, max_prompt_len={max_prompt_len_resolved}, "
+        f"pinned_transfers={bool(args.pinned_transfers)}, pack_sequences={bool(args.pack_sequences)}) "
         f"on {torch.cuda.get_device_name(0)}...",
         flush=True,
     )
@@ -2862,6 +3092,7 @@ def main() -> None:
     epoch_losses: list[float] = []
     padded_positions_total = 0
     useful_positions_total = 0
+    allocated_positions_total = 0
     prof_data_pack_ms: list[float] = []
     prof_fwd_bwd_ms: list[float] = []
     prof_opt_step_ms: list[float] = []
@@ -2870,6 +3101,27 @@ def main() -> None:
     _mlx_dir = str(Path(__file__).resolve().parent)
     if _mlx_dir not in sys.path:
         sys.path.insert(0, _mlx_dir)
+
+    num_think_resolved = int(head.num_think)
+    use_pinned = bool(args.pinned_transfers) and device.type == "cuda"
+    packed_causal_kwarg: str | None = None
+    if args.pack_sequences:
+        from tools.packed_batch import build_packed_batch_layout, probe_packed_attention_backend
+
+        packed_probe = probe_packed_attention_backend(device.type)
+        packed_backend = str(packed_probe["selected_backend"])
+        packed_causal_kwarg = packed_probe.get("causal_kwarg")
+        if packed_backend not in ("varlen_attn", "block_causal_sdpa"):
+            raise RuntimeError(
+                f"--pack-sequences requested but no packed backend is available: {packed_probe}"
+            )
+        print(
+            f"[pack-sequences] enabled backend={packed_backend} "
+            f"causal_kwarg={packed_causal_kwarg} reason={packed_probe['reason']}",
+            flush=True,
+        )
+    else:
+        packed_backend = "dense_sdpa"
 
     if args.dump_lengths_out is not None:
         from tools.batch_audit import dump_length_pairs
@@ -2932,13 +3184,12 @@ def main() -> None:
 
         head.train()
         opt.zero_grad(set_to_none=True)
-        ep_loss = 0.0
+        ep_loss_t = torch.zeros((), device=device, dtype=torch.float32)
         n_mb = 0
         micro_count = 0
         t_step_cur = time.perf_counter()
         for mb_i, batch_idx in enumerate(microbatches):
             t_pk0 = time.perf_counter() if args.profile_steps else 0.0
-            max_p = max(int(h_tr[i].shape[0]) for i in batch_idx)
             toks_list = [
                 [
                     TYPED_BOS_ID,
@@ -2948,53 +3199,128 @@ def main() -> None:
                 ]
                 for i in batch_idx
             ]
-            max_w = max(len(t) for t in toks_list)
-            hp = torch.zeros((len(batch_idx), max_p, head.d_model), dtype=torch.float16)
-            vp = torch.zeros((len(batch_idx), max_p), dtype=torch.bool)
-            winp = torch.zeros((len(batch_idx), max_w - 1), dtype=torch.long)
-            wtgt = torch.full((len(batch_idx), max_w - 1), -100, dtype=torch.long)
-            sids = torch.tensor(
-                [_row_sig_id(train_rows[i]) for i in batch_idx],
-                dtype=torch.long,
-                device=device,
-            )
-            for j, idx in enumerate(batch_idx):
-                hj = h_tr[idx]
-                L = int(hj.shape[0])
-                hp[j, max_p - L :, :] = hj
-                vp[j, max_p - L :] = True
-                tk = toks_list[j]
-                wlen = len(tk) - 1
-                winp[j, :wlen] = torch.tensor(tk[:-1], dtype=torch.long)
-                wtgt[j, :wlen] = torch.tensor(tk[1:], dtype=torch.long)
-                total_train_toks += wlen
-                if args.profile_steps:
-                    useful_positions_total += L + wlen + head.num_think + 1
-            if args.profile_steps:
-                padded_positions_total += len(batch_idx) * (max_p + max_w - 1 + head.num_think + 1)
-                prof_data_pack_ms.append((time.perf_counter() - t_pk0) * 1000.0)
-
-            t_fb0 = time.perf_counter() if args.profile_steps else 0.0
-            logits = head.forward_batch(hp, vp, sids, winp.to(device))
-            if use_bucketing:
-                row_ws = [row_weight_map[idx] for idx in batch_idx]
-                scaled_loss = _compute_weighted_ce_loss(
-                    logits,
-                    wtgt.to(device),
-                    row_ws,
-                    label_smoothing=float(args.label_smoothing),
+            if use_pinned:
+                sids_cpu = torch.tensor(
+                    [_row_sig_id(train_rows[i]) for i in batch_idx],
+                    dtype=torch.long,
+                    pin_memory=True,
                 )
-                scaled_loss.backward()
-                ep_loss += float(scaled_loss.item()) * float(args.grad_accum)
+                sids = sids_cpu.to(device, non_blocking=True)
             else:
-                loss = F.cross_entropy(
-                    logits.reshape(-1, ACTIVE_VOCAB_SIZE),
-                    wtgt.to(device).reshape(-1),
-                    ignore_index=-100,
-                    label_smoothing=float(args.label_smoothing),
+                sids = torch.tensor(
+                    [_row_sig_id(train_rows[i]) for i in batch_idx],
+                    dtype=torch.long,
+                    device=device,
                 )
-                (loss / float(args.grad_accum)).backward()
-                ep_loss += float(loss.item())
+
+            if args.pack_sequences:
+                h_prompts = [h_tr[idx] for idx in batch_idx]
+                prompt_lens = [int(h.shape[0]) for h in h_prompts]
+                w_inps = [tk[:-1] for tk in toks_list]
+                flat_targets = [tok for tk in toks_list for tok in tk[1:]]
+                target_lens = [len(tk) - 1 for tk in toks_list]
+                layout = build_packed_batch_layout(
+                    prompt_lens, target_lens, num_think=head.num_think
+                )
+                total_train_toks += len(flat_targets)
+                useful_positions_total += layout.total_tokens
+                allocated_positions_total += layout.total_tokens
+                padded_positions_total = allocated_positions_total
+                wtgt_flat_cpu = torch.tensor(flat_targets, dtype=torch.long, pin_memory=use_pinned)
+                if args.profile_steps:
+                    prof_data_pack_ms.append((time.perf_counter() - t_pk0) * 1000.0)
+
+                t_fb0 = time.perf_counter() if args.profile_steps else 0.0
+                logits = head.forward_batch_packed(
+                    h_prompts,
+                    sids,
+                    w_inps,
+                    layout,
+                    backend=packed_backend,
+                    causal_kwarg=packed_causal_kwarg,
+                    non_blocking=use_pinned,
+                )
+                wtgt_dev = wtgt_flat_cpu.to(device, non_blocking=use_pinned)
+                if use_bucketing:
+                    tok_ws = [
+                        row_weight_map[batch_idx[int(sid)]] for sid in layout.target_sample_ids
+                    ]
+                    per_tok = F.cross_entropy(
+                        logits,
+                        wtgt_dev,
+                        ignore_index=-100,
+                        label_smoothing=float(args.label_smoothing),
+                        reduction="none",
+                    )
+                    w_t = torch.tensor(tok_ws, dtype=per_tok.dtype, device=per_tok.device)
+                    scaled_loss = (per_tok * w_t).sum()
+                    scaled_loss.backward()
+                    ep_loss_t.add_(scaled_loss.detach().float() * float(args.grad_accum))
+                else:
+                    loss = F.cross_entropy(
+                        logits,
+                        wtgt_dev,
+                        ignore_index=-100,
+                        label_smoothing=float(args.label_smoothing),
+                    )
+                    (loss / float(args.grad_accum)).backward()
+                    ep_loss_t.add_(loss.detach().float())
+            else:
+                max_p = max(int(h_tr[i].shape[0]) for i in batch_idx)
+                max_w = max(len(t) for t in toks_list)
+                hp = torch.zeros(
+                    (len(batch_idx), max_p, head.d_model),
+                    dtype=torch.float16,
+                    pin_memory=use_pinned,
+                )
+                vp = torch.zeros((len(batch_idx), max_p), dtype=torch.bool, pin_memory=use_pinned)
+                winp = torch.zeros(
+                    (len(batch_idx), max_w - 1), dtype=torch.long, pin_memory=use_pinned
+                )
+                wtgt = torch.full(
+                    (len(batch_idx), max_w - 1), -100, dtype=torch.long, pin_memory=use_pinned
+                )
+                for j, idx in enumerate(batch_idx):
+                    hj = h_tr[idx]
+                    L = int(hj.shape[0])
+                    hp[j, max_p - L :, :] = hj
+                    vp[j, max_p - L :] = True
+                    tk = toks_list[j]
+                    wlen = len(tk) - 1
+                    winp[j, :wlen] = torch.tensor(tk[:-1], dtype=torch.long)
+                    wtgt[j, :wlen] = torch.tensor(tk[1:], dtype=torch.long)
+                    total_train_toks += wlen
+                    useful_positions_total += L + wlen + head.num_think + 1
+                allocated_positions_total += len(batch_idx) * (
+                    max_p + max_w - 1 + head.num_think + 1
+                )
+                padded_positions_total = allocated_positions_total
+                if args.profile_steps:
+                    prof_data_pack_ms.append((time.perf_counter() - t_pk0) * 1000.0)
+
+                t_fb0 = time.perf_counter() if args.profile_steps else 0.0
+                winp_dev = winp.to(device, non_blocking=use_pinned)
+                wtgt_dev = wtgt.to(device, non_blocking=use_pinned)
+                logits = head.forward_batch(hp, vp, sids, winp_dev, non_blocking=use_pinned)
+                if use_bucketing:
+                    row_ws = [row_weight_map[idx] for idx in batch_idx]
+                    scaled_loss = _compute_weighted_ce_loss(
+                        logits,
+                        wtgt_dev,
+                        row_ws,
+                        label_smoothing=float(args.label_smoothing),
+                    )
+                    scaled_loss.backward()
+                    ep_loss_t.add_(scaled_loss.detach().float() * float(args.grad_accum))
+                else:
+                    loss = F.cross_entropy(
+                        logits.reshape(-1, ACTIVE_VOCAB_SIZE),
+                        wtgt_dev.reshape(-1),
+                        ignore_index=-100,
+                        label_smoothing=float(args.label_smoothing),
+                    )
+                    (loss / float(args.grad_accum)).backward()
+                    ep_loss_t.add_(loss.detach().float())
             if args.profile_steps:
                 if device.type == "cuda":
                     torch.cuda.synchronize()
@@ -3018,7 +3344,7 @@ def main() -> None:
                 micro_count = 0
                 if args.max_train_tokens > 0 and total_train_toks >= args.max_train_tokens:
                     break
-        avg_loss = round(ep_loss / max(1, n_mb), 4)
+        avg_loss = round(float(ep_loss_t.item()) / max(1, n_mb), 4)
         epoch_losses.append(avg_loss)
         print(f"  ep {ep}/{args.epochs} loss={avg_loss:.4f} toks={total_train_toks}", flush=True)
         if args.max_train_tokens > 0 and total_train_toks >= args.max_train_tokens:
@@ -3408,6 +3734,42 @@ def main() -> None:
                 )
 
         eval_s = round(time.perf_counter() - t_ev0, 2)
+        manifest_pad_frac = (
+            round(1.0 - float(useful_positions_total) / float(allocated_positions_total), 5)
+            if allocated_positions_total > 0
+            else None
+        )
+        gpu_name = torch.cuda.get_device_name(0) if device.type == "cuda" else "cpu"
+        gpu_vram_gb = (
+            round(torch.cuda.get_device_properties(0).total_memory / 1e9, 2)
+            if device.type == "cuda"
+            else 0.0
+        )
+        run_manifest = {
+            "git_sha": _resolve_git_sha(),
+            "gpu_name": gpu_name,
+            "gpu_vram_gb": gpu_vram_gb,
+            "cuda_version": torch.version.cuda,
+            "torch_version": torch.__version__,
+            "num_think_requested": num_think_requested,
+            "num_think_resolved": num_think_resolved,
+            "max_prompt_len_requested": max_prompt_len_requested,
+            "max_prompt_len_resolved": max_prompt_len_resolved,
+            "pinned_transfers": bool(use_pinned),
+            "pack_sequences": bool(args.pack_sequences),
+            "packed_attention_backend": packed_backend,
+            "useful_positions_total": int(useful_positions_total),
+            "allocated_positions_total": int(allocated_positions_total),
+            "padding_fraction": manifest_pad_frac,
+            "effective_updates": int(opt_steps),
+            "non_ignored_target_tokens": int(total_train_toks),
+            "backbone": args.backbone,
+            "seed": int(args.seed),
+            "batch_size": int(args.batch_size),
+            "grad_accum": int(args.grad_accum),
+            "length_bucket_mode": args.length_bucket_mode,
+            "precision": "bfloat16",
+        }
         result = {
             "protocol_version": "research_v1",
             "milestone": "flagship_v40_ir160",
@@ -3420,6 +3782,10 @@ def main() -> None:
             "vocab_size": ACTIVE_VOCAB_SIZE,
             "native_bin_subdir": args.native_bin_subdir,
             "allow_vocab_expand": bool(args.allow_vocab_expand),
+            "num_think_tokens_requested": num_think_requested,
+            "num_think_tokens_resolved": num_think_resolved,
+            "max_prompt_len_requested": max_prompt_len_requested,
+            "max_prompt_len_resolved": max_prompt_len_resolved,
             "epochs": args.epochs,
             "batch_size": args.batch_size,
             "grad_accum": args.grad_accum,
@@ -3450,6 +3816,7 @@ def main() -> None:
             "wall_seconds": round(time.perf_counter() - t_all0, 2),
             "checkpoint_repo": args.hf_model_repo,
             "checkpoint_path": args.hf_ckpt_path,
+            "run_manifest": run_manifest,
             "v38_val_greedy": v38_val_result,
             "eval_296": eval_296_result,
             "latency_ms_cuda": latency_result,
