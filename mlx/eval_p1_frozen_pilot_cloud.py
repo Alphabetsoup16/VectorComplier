@@ -1094,7 +1094,7 @@ def compute_gate_1a_summary(family_results: list[dict[str, Any]]) -> dict[str, A
 
 def _run_gpu_crossed_helper(args: argparse.Namespace) -> dict[str, Any]:
     import torch
-    import train_v40_sft_cloud as sft_mod
+    import torch_inference as sft_mod
     from huggingface_hub import HfApi, hf_hub_download
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
@@ -1400,7 +1400,7 @@ def _run_self_test(binary: Path | None = None) -> None:
 
 def _run_gpu_pilot(args: argparse.Namespace) -> dict[str, Any]:
     import torch
-    import train_v40_sft_cloud as sft_mod
+    import torch_inference as sft_mod
     from huggingface_hub import HfApi, hf_hub_download
     from transformers import AutoModelForCausalLM, AutoTokenizer
 

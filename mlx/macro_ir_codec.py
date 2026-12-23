@@ -25,7 +25,7 @@ if str(ROOT / "mlx") not in sys.path:
 if str(ROOT / "sdk" / "python") not in sys.path:
     sys.path.insert(0, str(ROOT / "sdk" / "python"))
 
-from distill_rust_wasm_corpus import _verify_tokens_with_oracle  # noqa: E402
+from benchmark_oracle import _verify_tokens_with_oracle  # noqa: E402
 from eval_typed_v1 import _scalar_matches  # noqa: E402
 from vectorcompiler import ManifoldClient, MaskOracle  # noqa: E402
 

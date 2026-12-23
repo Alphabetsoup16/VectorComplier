@@ -71,25 +71,18 @@ def test_windowed_microbatches_coverage_weights_and_padding() -> None:
         build_windowed_microbatches(lengths, order, batch_size=8, grad_accum=2, rng=rng, window=0)
 
 
-def test_windowed_empty_and_cli_flags_present() -> None:
+def test_windowed_empty() -> None:
     mbs, weights = build_windowed_microbatches(
         [], [], batch_size=4, grad_accum=2, rng=random.Random(1)
     )
     assert mbs == [] and weights == {}
-
-    src = (MLX_DIR / "train_v40_sft_cloud.py").read_text(encoding="utf-8")
-    assert '"--eval-batch-size"' in src
-    assert '"--length-bucket-window"' in src
-    assert '"windowed"' in src
-    assert "def decode_greedy_batch(" in src
-    assert "def _prefill_kv_batch(" in src
 
 
 def test_decode_greedy_batch_exact_parity_and_compaction() -> None:
     torch = pytest.importorskip("torch")
     np = pytest.importorskip("numpy")
     transformers = pytest.importorskip("transformers")
-    import train_v40_sft_cloud as sft_mod
+    import torch_inference as sft_mod
 
     torch.manual_seed(13)
     cfg = transformers.Qwen2Config(
@@ -169,38 +162,6 @@ def test_decode_greedy_batch_exact_parity_and_compaction() -> None:
     batch3_res = head.decode_greedy_batch(h_prompts, sig_ids, tasks, pool, batch_size=3)
     for i, ((s_ids, _), (b_ids, _)) in enumerate(zip(single_res, batch3_res, strict=True)):
         assert s_ids == b_ids, f"chunked item {i} token mismatch: {s_ids} vs {b_ids}"
-
-    # Verify windowed training microbatches run cleanly through forward/backward.
-    head.train()
-    lengths = [(p, m + 1) for p, m in zip(p_lens, max_lens, strict=True)]
-    mbs, w_map = build_windowed_microbatches(
-        lengths,
-        list(range(len(lengths))),
-        batch_size=2,
-        grad_accum=2,
-        rng=random.Random(3),
-        window=2,
-        think=2,
-    )
-    assert len(mbs) == 4
-    for mb in mbs:
-        max_p = max(int(h_prompts[i].shape[0]) for i in mb)
-        hp = torch.zeros((len(mb), max_p, 64), dtype=torch.float32)
-        vp = torch.zeros((len(mb), max_p), dtype=torch.bool)
-        max_w = max(lengths[i][1] for i in mb)
-        winp = torch.zeros((len(mb), max_w), dtype=torch.long)
-        wtgt = torch.full((len(mb), max_w), -100, dtype=torch.long)
-        for j, idx in enumerate(mb):
-            L = int(h_prompts[idx].shape[0])
-            hp[j, max_p - L :, :] = h_prompts[idx]
-            vp[j, max_p - L :] = True
-            wl = lengths[idx][1]
-            winp[j, :wl] = 1
-            wtgt[j, :wl] = 2
-        lg = head.forward_batch(hp, vp, torch.tensor([sig_ids[i] for i in mb]), winp)
-        loss = sft_mod._compute_weighted_ce_loss(lg, wtgt, [w_map[i] for i in mb])
-        assert torch.isfinite(loss)
-        loss.backward()
 
 
 def test_plan_windowed_matches_expected_keys() -> None:

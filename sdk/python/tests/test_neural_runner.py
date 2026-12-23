@@ -32,7 +32,7 @@ def _write_fake_head(path: Path, meta: dict[str, str]) -> str:
     return hashlib.sha256(blob).hexdigest()
 
 
-def test_vocab_v4_v5_sizes_and_trainer_parity() -> None:
+def test_vocab_v4_v5_sizes_and_decoder_parity() -> None:
     assert len(TYPED_VOCAB_NAMES_V4) == 160
     assert len(TYPED_VOCAB_NAMES_V5) == 172
     assert vocab_for_version("v4") == TYPED_VOCAB_NAMES_V4
@@ -51,11 +51,11 @@ def test_vocab_v4_v5_sizes_and_trainer_parity() -> None:
         "i64_lit_2",
         "i64_lit_3",
     )
-    trainer_src = (
-        Path(__file__).resolve().parents[3] / "mlx" / "train_v40_sft_cloud.py"
-    ).read_text(encoding="utf-8")
+    decoder_src = (Path(__file__).resolve().parents[3] / "mlx" / "torch_inference.py").read_text(
+        encoding="utf-8"
+    )
     for tok in (TYPED_VOCAB_NAMES_V4[0], TYPED_VOCAB_NAMES_V4[159]):
-        assert f'"{tok}"' in trainer_src
+        assert f'"{tok}"' in decoder_src
 
 
 def test_resolve_pinned_head_verifies_and_rejects_tampered_sha256() -> None:

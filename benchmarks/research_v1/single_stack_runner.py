@@ -132,7 +132,7 @@ def _run_single_stack(
             f"Missing required interface_extractor_ckpt asset: {interface_extractor_ckpt}"
         )
 
-    from train_native_wasm_head_7b import (
+    from native_head_mlx import (
         _decode_native_wasm_masked,
         _load_native_head_checkpoint,
     )

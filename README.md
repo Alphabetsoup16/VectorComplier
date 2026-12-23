@@ -60,7 +60,7 @@ The [Execution Model pilot](benchmarks/research_v1/single_stack_runner.py) adds 
 
 The same approach is being tested on bit operations, loops and arrays. The hard part is choosing a rule that still works when the inputs change.
 
-[Architecture](docs/ARCHITECTURE.md) · [Model components](docs/EXECUTABLE_HEAD_SPEC.md) · [Training and search](docs/MLX_AND_LATENT_SEARCH.md) · [Checkpoints](https://huggingface.co/swolf616/vectorcompiler)
+[Architecture](docs/ARCHITECTURE.md) · [Model components](docs/EXECUTABLE_HEAD_SPEC.md) · [Inference and evaluation](docs/MLX_AND_LATENT_SEARCH.md) · [Checkpoints](https://huggingface.co/swolf616/vectorcompiler)
 
 ## What the tests show
 
@@ -87,7 +87,7 @@ A program that always returns `50` gets the ticket order right once. Change the 
 
 ![Of 1,000 tasks, 483 passed all available checks, 100 matched the first answer but failed on new inputs, and 417 missed the first answer.](docs/assets/unseen-tasks.svg)
 
-**583 programs matched the first answer.** Of those, **483** also passed every available hidden check. The [evaluator](mlx/train_v40_rloo_cloud.py) recorded **zero WebAssembly traps** on the 1,000 initial runs. Using the same 50%-depth recipe, [Qwen3-4B](benchmarks/results/flagship_qwen3_4b_v43_depth18_ir160_rloo_results.json) matched **550** (**477** strict, **`200/225`** on ExecutableBench-296) and [Qwen3-8B](benchmarks/results/flagship_qwen3_8b_v40_depth18_ir160_rloo_results.json) matched **546** (**457** strict), each with zero traps. A program can run successfully and still give the wrong answer.
+**583 programs matched the first answer.** Of those, **483** also passed every available hidden check. The [evaluation record](benchmarks/results/flagship_qwen3_14b_v40_depth20_ir160_rloo_results.json) reports **zero WebAssembly traps** on the 1,000 initial runs. Using the same 50%-depth recipe, [Qwen3-4B](benchmarks/results/flagship_qwen3_4b_v43_depth18_ir160_rloo_results.json) matched **550** (**477** strict, **`200/225`** on ExecutableBench-296) and [Qwen3-8B](benchmarks/results/flagship_qwen3_8b_v40_depth18_ir160_rloo_results.json) matched **546** (**457** strict), each with zero traps. A program can run successfully and still give the wrong answer.
 
 ### How well did it work on Apple Silicon?
 

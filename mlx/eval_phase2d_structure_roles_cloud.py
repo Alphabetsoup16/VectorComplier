@@ -461,7 +461,7 @@ def _decode_forced_prefix_and_complete(
 
         def _step_token(tok_id: int) -> Any:
             nonlocal kvs, offset
-            from train_v40_sft_cloud import _repeat_kv, _rotate_half
+            from torch_inference import _repeat_kv, _rotate_half
 
             step_x = (
                 head.wasm_emb(torch.tensor([[tok_id]], device=head.device)) * head.emb_scale
@@ -674,7 +674,7 @@ def _run_self_test() -> None:
 
 def _run_gpu_eval(args: argparse.Namespace) -> dict[str, Any]:
     import torch
-    import train_v40_sft_cloud as sft_mod
+    import torch_inference as sft_mod
     from huggingface_hub import HfApi, hf_hub_download
     from transformers import AutoModelForCausalLM, AutoTokenizer
 

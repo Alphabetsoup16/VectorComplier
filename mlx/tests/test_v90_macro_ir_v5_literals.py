@@ -80,11 +80,11 @@ def test_extract_prompt_literals_skips_quoted_char_literals() -> None:
     assert extract_prompt_literals("-46 at start; don't break 42.") == ([-46, 42], [])
 
 
-def test_train_v40_fallback_regex_matches_quoted_char_fix() -> None:
+def test_torch_decoder_fallback_regex_matches_quoted_char_fix() -> None:
     import ast
     import re
 
-    src = (REPO_ROOT / "mlx" / "train_v40_sft_cloud.py").read_text(encoding="utf-8")
+    src = (REPO_ROOT / "mlx" / "torch_inference.py").read_text(encoding="utf-8")
     tree = ast.parse(src)
     pattern: str | None = None
     for node in tree.body:
@@ -100,7 +100,7 @@ def test_train_v40_fallback_regex_matches_quoted_char_fix() -> None:
         ):
             pattern = node.value.args[0].value
             break
-    assert pattern is not None, "_V5_LIT_RE pattern not found in train_v40_sft_cloud.py"
+    assert pattern is not None, "_V5_LIT_RE pattern not found in torch_inference.py"
     rx = re.compile(pattern, re.IGNORECASE)
     for text, expected_tokens in [
         ("Count ASCII decimal digits ('0'..'9', 48..57) in byte slice (ptr, len).", ["48", "57"]),

@@ -236,7 +236,7 @@ def _sample_k_candidates_gpu(
     def _rollout(
         forced_prefix: list[str], alt_id: int | None, temp: float, record_forks: bool
     ) -> dict[str, Any] | None:
-        from train_v40_sft_cloud import _repeat_kv, _rotate_half
+        from torch_inference import _repeat_kv, _rotate_half
 
         kvs = list(init_kvs)
         offset = t_tot
@@ -519,7 +519,7 @@ def evaluate_p1a_task_arms(
 
 def _run_gpu_eval(args: argparse.Namespace) -> dict[str, Any]:
     import torch
-    import train_v40_sft_cloud as sft_mod
+    import torch_inference as sft_mod
     from huggingface_hub import HfApi, hf_hub_download
     from transformers import AutoModelForCausalLM, AutoTokenizer
 

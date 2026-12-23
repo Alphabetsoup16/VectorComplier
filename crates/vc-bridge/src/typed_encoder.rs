@@ -83,7 +83,7 @@ impl TypedIoCase {
     }
 }
 
-/// Canonical signature bucket aligned 1:1 with `CAT_TO_SIG` in `mlx/train_typed_v2.py`.
+/// Canonical signature bucket aligned 1:1 with `CAT_TO_SIG` in `mlx/typed_inference.py`.
 pub fn typed_sig_id(sig: &FuncSig, has_memory: bool, has_loop: bool) -> usize {
     if has_memory {
         3
@@ -144,7 +144,7 @@ fn encode_scalar_slot(v: TypedScalar) -> [f32; 8] {
     }
 }
 
-/// Featurize up to `MAX_TYPED_PAIRS` typed I/O cases matching `mlx/train_typed_v2.py` bit-for-bit.
+/// Featurize up to `MAX_TYPED_PAIRS` typed I/O cases matching `mlx/typed_inference.py` bit-for-bit.
 pub fn encode_typed_pairs(
     sig: &FuncSig,
     cases: &[TypedIoCase],
