@@ -1095,7 +1095,7 @@ def compute_gate_1a_summary(family_results: list[dict[str, Any]]) -> dict[str, A
 def _run_gpu_crossed_helper(args: argparse.Namespace) -> dict[str, Any]:
     import torch
     import torch_inference as sft_mod
-    from huggingface_hub import HfApi, hf_hub_download
+    from huggingface_hub import hf_hub_download
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
     sft_mod._configure_ir_vocab(args.ir_vocab_version)
@@ -1346,20 +1346,12 @@ def _run_gpu_crossed_helper(args: argparse.Namespace) -> dict[str, Any]:
             "gate_1a_summary": gate_1a_summary,
             "wall_seconds": round(time.perf_counter() - t0, 2),
         }
-        out_path = Path("/tmp") / Path(args.hf_results_path).name
+        out_path = Path("/tmp/p1_crossed_helper_4b_v92_results.json")
         out_path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-        token_u = os.environ.get("HF_TOKEN")
-        if token_u and args.hf_results_repo and args.hf_results_path:
-            HfApi(token=token_u).upload_file(
-                path_or_fileobj=str(out_path),
-                path_in_repo=args.hf_results_path,
-                repo_id=args.hf_results_repo,
-                repo_type="dataset",
-                commit_message="feat(issue-23): P1A crossed-helper isolation frozen 4B results",
-            )
-            print(
-                f"  [results-upload] -> {args.hf_results_repo}/{args.hf_results_path}", flush=True
-            )
+        if args.upload_results:
+            from report_upload import upload_report
+
+            upload_report(out_path, args.hf_results_repo, args.hf_results_path)
         return result
     finally:
         tracer_mc.close()
@@ -1401,7 +1393,7 @@ def _run_self_test(binary: Path | None = None) -> None:
 def _run_gpu_pilot(args: argparse.Namespace) -> dict[str, Any]:
     import torch
     import torch_inference as sft_mod
-    from huggingface_hub import HfApi, hf_hub_download
+    from huggingface_hub import hf_hub_download
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
     sft_mod._configure_ir_vocab(args.ir_vocab_version)
@@ -1851,20 +1843,12 @@ def _run_gpu_pilot(args: argparse.Namespace) -> dict[str, Any]:
             },
             "wall_seconds": round(time.perf_counter() - t0, 2),
         }
-        out_path = Path("/tmp") / Path(args.hf_results_path).name
+        out_path = Path("/tmp/p1_frozen_4b_v92_capped_pilot_results.json")
         out_path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-        token_u = os.environ.get("HF_TOKEN")
-        if token_u and args.hf_results_repo and args.hf_results_path:
-            HfApi(token=token_u).upload_file(
-                path_or_fileobj=str(out_path),
-                path_in_repo=args.hf_results_path,
-                repo_id=args.hf_results_repo,
-                repo_type="dataset",
-                commit_message="feat(issue-23): capped frozen 4B v9.2 trace-repair + P1.1 pilot results",
-            )
-            print(
-                f"  [results-upload] -> {args.hf_results_repo}/{args.hf_results_path}", flush=True
-            )
+        if args.upload_results:
+            from report_upload import upload_report
+
+            upload_report(out_path, args.hf_results_repo, args.hf_results_path)
         return result
     finally:
         tracer_mc.close()
@@ -1881,24 +1865,33 @@ def main() -> int:
     parser.add_argument("--backbone", default="Qwen/Qwen3-4B")
     parser.add_argument("--layer-split", type=int, default=18)
     parser.add_argument("--ir-vocab-version", choices=["v4", "v5"], default="v5")
-    parser.add_argument("--hf-model-repo", default="swolf616/vectorcompiler-v13")
+    parser.add_argument("--hf-model-repo", default="")
     parser.add_argument("--hf-model-revision", default="")
     parser.add_argument("--hf-ckpt-path", default="qwen3_4b_v92_v5_sft.safetensors")
     parser.add_argument("--expected-head-sha256", default="")
-    parser.add_argument("--hf-results-repo", default="swolf616/vectorcompiler-data-v13")
-    parser.add_argument(
-        "--hf-results-path", default="research_v1/p1_frozen_4b_v92_capped_pilot_results.json"
-    )
+    parser.add_argument("--hf-results-repo", default="")
+    parser.add_argument("--hf-results-path", default="")
     parser.add_argument("--data-dir", type=Path, default=Path("/vcdata"))
     parser.add_argument("--native-bin-subdir", default="bin_v90")
     parser.add_argument("--disable-native-accel", action="store_true")
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--self-test-first", action="store_true")
+    parser.add_argument(
+        "--upload-results",
+        action="store_true",
+        help="Send the saved report to an explicitly named private repository",
+    )
     args = parser.parse_args()
+    if args.upload_results and not (args.hf_results_repo and args.hf_results_path):
+        parser.error("--upload-results requires --hf-results-repo and --hf-results-path")
+    if not args.upload_results and (args.hf_results_repo or args.hf_results_path):
+        print("Remote options ignored without --upload-results. Saving locally only.")
+    if not args.self_test and not args.hf_model_repo and args.mode != "crossed_helper":
+        parser.error("Supply --hf-model-repo for the selected checkpoint")
 
     bin_path = _prepare_optional_manifold_bin(args.data_dir, args.native_bin_subdir)
     if args.mode == "crossed_helper":
-        if args.hf_model_repo == "swolf616/vectorcompiler-v13":
+        if not args.hf_model_repo:
             args.hf_model_repo = DEFAULT_CROSSED_MODEL_REPO
         if not args.hf_model_revision:
             args.hf_model_revision = DEFAULT_CROSSED_MODEL_REVISION
@@ -1906,8 +1899,6 @@ def main() -> int:
             args.hf_ckpt_path = DEFAULT_CROSSED_CKPT_PATH
         if not args.expected_head_sha256:
             args.expected_head_sha256 = DEFAULT_CROSSED_HEAD_SHA256
-        if args.hf_results_path == "research_v1/p1_frozen_4b_v92_capped_pilot_results.json":
-            args.hf_results_path = "research_v1/p1_crossed_helper_4b_v92_results.json"
         if args.self_test:
             _run_crossed_self_test(binary=bin_path)
             return 0

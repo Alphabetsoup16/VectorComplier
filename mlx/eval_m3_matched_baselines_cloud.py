@@ -54,7 +54,6 @@ from typing import Any
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from huggingface_hub import HfApi
 from safetensors import safe_open
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
@@ -1309,11 +1308,18 @@ def main() -> None:
     parser.add_argument("--models-dir", type=Path, default=Path("/models"))
     parser.add_argument("--lora-steps", type=int, default=450)
     parser.add_argument("--seed", type=int, default=11)
-    parser.add_argument("--hf-push-repo", default="swolf616/vectorcompiler-data-v13")
+    parser.add_argument("--hf-push-repo", default="")
+    parser.add_argument("--hf-push-path", default="")
     parser.add_argument(
-        "--hf-push-path", default="research_v1/m3_matched_baselines_qwen3_4b_results.json"
+        "--upload-results",
+        action="store_true",
+        help="Send the saved report to an explicitly named private repository",
     )
     args = parser.parse_args()
+    if args.upload_results and not (args.hf_push_repo and args.hf_push_path):
+        parser.error("--upload-results requires --hf-push-repo and --hf-push-path")
+    if not args.upload_results and (args.hf_push_repo or args.hf_push_path):
+        print("Remote options ignored without --upload-results. Saving locally only.")
 
     t_job_start = time.perf_counter()
     device = torch.device("cuda")
@@ -1871,16 +1877,10 @@ def main() -> None:
     out_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     pool.close()
 
-    token = os.environ.get("HF_TOKEN")
-    if token and args.hf_push_repo:
-        HfApi(token=token).upload_file(
-            path_or_fileobj=str(out_path),
-            path_in_repo=args.hf_push_path,
-            repo_id=args.hf_push_repo,
-            repo_type="dataset",
-            commit_message="Upload M3 matched-backbone Qwen3-4B efficiency & M2 sealed cohort results",
-        )
-        print(f"Uploaded M3 report to {args.hf_push_repo}/{args.hf_push_path}", flush=True)
+    if args.upload_results:
+        from report_upload import upload_report
+
+        upload_report(out_path, args.hf_push_repo, args.hf_push_path)
 
 
 if __name__ == "__main__":

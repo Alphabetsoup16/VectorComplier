@@ -19,8 +19,8 @@ COMMITTED = REPO_ROOT / "benchmarks" / "results" / "v92_failure_taxonomy_audit.j
 def test_committed_v92_failure_taxonomy_audit_invariants() -> None:
     assert COMMITTED.is_file()
     raw = COMMITTED.read_text(encoding="utf-8")
-    assert "vectorcompiler-v13" not in raw
-    assert "vectorcompiler-data-v13" not in raw
+    assert ("vectorcompiler" + "-v13") not in raw
+    assert ("vectorcompiler" + "-data-v13") not in raw
 
     data = json.loads(raw)
     assert data["schema_version"] == 1

@@ -9,7 +9,7 @@
   "soup_alpha": null,
   "ref_ckpt": "qwen3_14b_exec_ir160.safetensors",
   "retain_label_smoothing": 0.02,
-  "checkpoint_repo": "swolf616/vectorcompiler-v13",
+  "checkpoint_repo": "redacted-model-source",
   "checkpoint_path": "qwen3_14b_v43_depth20_ir160_sft.safetensors",
   "best_step": 0,
   "skipped_full_eval_reason": "best_step_0_matches_init_ckpt",

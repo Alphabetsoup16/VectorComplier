@@ -39,6 +39,7 @@ MODEL_ALIASES: dict[str, dict[str, Any]] = {
     "manifold-exec-4b": {
         "backbone": "Qwen/Qwen3-4B",
         "hf_repo": "swolf616/vectorcompiler",
+        "hf_revision": "5fa194049a3c78a79e68fc32777d0117a6ac230a",
         "head_file": "qwen3_4b_exec_ir160.safetensors",
         "head_sha256": "c18d1b88022e8031f8592c7de8f73f415cc7ac399ed61331f1707f9e688ed61e",
         "gate_file": "qwen3_4b_h18_single_pass_gate.safetensors",
@@ -52,7 +53,9 @@ MODEL_ALIASES: dict[str, dict[str, Any]] = {
     "manifold-exec-8b": {
         "backbone": "NousResearch/Meta-Llama-3.1-8B-Instruct",
         "hf_repo": "swolf616/vectorcompiler",
+        "hf_revision": "5fa194049a3c78a79e68fc32777d0117a6ac230a",
         "head_file": "llama31_8b_v19_sft.safetensors",
+        "head_sha256": "e38bea88e03c0c2fd41bcaf8b82dd26b97f8df443f46681a387fd23d7bf40ae1",
         "layer_split": 24,
         "n_layers": 32,
         "d_model": 4096,
@@ -61,6 +64,7 @@ MODEL_ALIASES: dict[str, dict[str, Any]] = {
     "manifold-exec-qwen3-8b": {
         "backbone": "Qwen/Qwen3-8B",
         "hf_repo": "swolf616/vectorcompiler",
+        "hf_revision": "5fa194049a3c78a79e68fc32777d0117a6ac230a",
         "head_file": "qwen3_8b_exec_ir160.safetensors",
         "head_sha256": "98205f5a79308c1f797713d672f3fbf95041513a8801a7512ddf2a00c353bbbd",
         "layer_split": 18,
@@ -72,6 +76,7 @@ MODEL_ALIASES: dict[str, dict[str, Any]] = {
     "manifold-exec-14b": {
         "backbone": "Qwen/Qwen3-14B",
         "hf_repo": "swolf616/vectorcompiler",
+        "hf_revision": "5fa194049a3c78a79e68fc32777d0117a6ac230a",
         "head_file": "qwen3_14b_exec_ir160.safetensors",
         "head_sha256": "225f9943915cd1a4acc20a7f13f8b877eb75edda7b18e702d8ccf1e3f964358f",
         "gate_file": "qwen3_14b_h20_single_pass_gate.safetensors",
@@ -123,7 +128,9 @@ MODEL_ALIASES: dict[str, dict[str, Any]] = {
     "manifold-exec-gemma4-12b": {
         "backbone": "google/gemma-4-12B-it",
         "hf_repo": "swolf616/vectorcompiler",
+        "hf_revision": "5fa194049a3c78a79e68fc32777d0117a6ac230a",
         "head_file": "gemma4_12b_exec_sft.safetensors",
+        "head_sha256": "ab86901020095a750831512768c46c20d580c81987b964a661ed349d8676965c",
         "layer_split": 40,
         "n_layers": 48,
         "d_model": 3840,

@@ -89,7 +89,7 @@ def _parse_specs(raw_specs: list[str]) -> list[dict[str, Any]]:
 def _run_gpu(args: argparse.Namespace) -> dict[str, Any]:
     import torch
     import torch_inference as sft_mod
-    from huggingface_hub import HfApi, hf_hub_download
+    from huggingface_hub import hf_hub_download
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
     sft_mod._configure_ir_vocab("v5")
@@ -265,20 +265,12 @@ def _run_gpu(args: argparse.Namespace) -> dict[str, Any]:
             "models": models_out,
             "wall_seconds": round(time.perf_counter() - t0, 2),
         }
-        out_path = Path("/tmp") / Path(args.hf_results_path).name
+        out_path = Path("/tmp/confirmation_v2_frozen_results.json")
         out_path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-        token_u = os.environ.get("HF_TOKEN")
-        if token_u and args.hf_results_repo and args.hf_results_path:
-            HfApi(token=token_u).upload_file(
-                path_or_fileobj=str(out_path),
-                path_in_repo=args.hf_results_path,
-                repo_id=args.hf_results_repo,
-                repo_type="dataset",
-                commit_message=f"results({suite.get('suite', 'confirmation_v2')}): one-shot frozen checkpoint evaluation",
-            )
-            print(
-                f"  [results-upload] -> {args.hf_results_repo}/{args.hf_results_path}", flush=True
-            )
+        if args.upload_results:
+            from report_upload import upload_report
+
+            upload_report(out_path, args.hf_results_repo, args.hf_results_path)
         return result
     finally:
         pool.close()
@@ -289,16 +281,23 @@ def main() -> int:
     parser.add_argument("--suite", type=Path, default=SUITE_PATH)
     parser.add_argument("--manifest", type=Path, default=MANIFEST_PATH)
     parser.add_argument("--model", action="append", default=[])
-    parser.add_argument("--hf-results-repo", default="swolf616/vectorcompiler-data-v13")
-    parser.add_argument(
-        "--hf-results-path", default="research_v1/confirmation_v2_frozen_results.json"
-    )
+    parser.add_argument("--hf-results-repo", default="")
+    parser.add_argument("--hf-results-path", default="")
     parser.add_argument("--data-dir", type=Path, default=Path("/vcdata"))
     parser.add_argument("--native-bin-subdir", default="bin_v90")
     parser.add_argument("--disable-native-accel", action="store_true")
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--self-test-first", action="store_true")
+    parser.add_argument(
+        "--upload-results",
+        action="store_true",
+        help="Send the saved report to an explicitly named private repository",
+    )
     args = parser.parse_args()
+    if args.upload_results and not (args.hf_results_repo and args.hf_results_path):
+        parser.error("--upload-results requires --hf-results-repo and --hf-results-path")
+    if not args.upload_results and (args.hf_results_repo or args.hf_results_path):
+        print("Remote options ignored without --upload-results. Saving locally only.")
 
     if args.self_test:
         _run_self_test(args.suite, args.manifest)

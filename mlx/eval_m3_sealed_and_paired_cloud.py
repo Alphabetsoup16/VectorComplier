@@ -47,7 +47,6 @@ from typing import Any
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from huggingface_hub import HfApi
 from safetensors import safe_open
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
@@ -1363,22 +1362,10 @@ def _run_schema_tool_caller(
     return True, (ans.strip() == expected_answer.strip()), len(new_toks)
 
 
-def _upload_report(report: dict[str, Any], repo: str, path_in_repo: str) -> None:
+def _save_report(report: dict[str, Any]) -> Path:
     out_path = Path("/tmp/m3_sealed_and_paired_results.json")
     out_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    token = os.environ.get("HF_TOKEN")
-    if token and repo:
-        try:
-            HfApi(token=token).upload_file(
-                path_or_fileobj=str(out_path),
-                path_in_repo=path_in_repo,
-                repo_id=repo,
-                repo_type="dataset",
-                commit_message="Update M3 paired-CI, left-padded concurrency & M2 sealed cohort results",
-            )
-            print(f"[hf-upload] {repo}/{path_in_repo}", flush=True)
-        except Exception as exc:
-            print(f"[hf-upload-warn] {exc}", flush=True)
+    return out_path
 
 
 def main() -> None:
@@ -1388,11 +1375,18 @@ def main() -> None:
     parser.add_argument("--models-dir", type=Path, default=Path("/vcmodels"))
     parser.add_argument("--lora-steps", type=int, default=450)
     parser.add_argument("--seed", type=int, default=11)
-    parser.add_argument("--hf-push-repo", default="swolf616/vectorcompiler-data-v13")
+    parser.add_argument("--hf-push-repo", default="")
+    parser.add_argument("--hf-push-path", default="")
     parser.add_argument(
-        "--hf-push-path", default="research_v1/m3_sealed_and_paired_qwen3_4b_results.json"
+        "--upload-results",
+        action="store_true",
+        help="Send the saved report to an explicitly named private repository",
     )
     args = parser.parse_args()
+    if args.upload_results and not (args.hf_push_repo and args.hf_push_path):
+        parser.error("--upload-results requires --hf-push-repo and --hf-push-path")
+    if not args.upload_results and (args.hf_push_repo or args.hf_push_path):
+        print("Remote options ignored without --upload-results. Saving locally only.")
 
     t_job0 = time.perf_counter()
     device = torch.device("cuda")
@@ -1738,7 +1732,7 @@ def main() -> None:
         "sealed_cohorts_m2_prompt_only": {},
         "wall_seconds": round(time.perf_counter() - t_job0, 2),
     }
-    _upload_report(report, args.hf_push_repo, args.hf_push_path)
+    _save_report(report)
 
     # Stage 2: Leak-free prompt_only M2 Sealed Cohorts 1 & 2 (ZERO peeking at hidden_cases or loop_depth!)
     for cid in (1, 2):
@@ -1951,9 +1945,13 @@ def main() -> None:
             flush=True,
         )
         report["wall_seconds"] = round(time.perf_counter() - t_job0, 2)
-        _upload_report(report, args.hf_push_repo, args.hf_push_path)
+        out_path = _save_report(report)
 
     pool.close()
+    if args.upload_results:
+        from report_upload import upload_report
+
+        upload_report(out_path, args.hf_push_repo, args.hf_push_path)
     print(f"Completed P3 M3 sealed+paired run in {report['wall_seconds']}s", flush=True)
 
 

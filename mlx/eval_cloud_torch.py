@@ -759,22 +759,6 @@ def _load_pretrained_compat(model_cls: Any, model_name: str, *, dtype: Any, devi
     return model
 
 
-def _maybe_upload_hf(local_path: Path, repo_id: str | None, repo_path: str | None) -> None:
-    if not repo_id or not repo_path or not local_path.is_file():
-        return
-    token = os.environ.get("HF_TOKEN") or None
-    from huggingface_hub import HfApi
-
-    api = HfApi(token=token)
-    api.upload_file(
-        path_or_fileobj=str(local_path),
-        path_in_repo=repo_path,
-        repo_id=repo_id,
-        repo_type="model",
-    )
-    print(f"  [hf-upload] {local_path.name} -> {repo_id}/{repo_path}", flush=True)
-
-
 def _run_self_test(manifold_bin: Path) -> None:
     import torch
     import torch.nn.functional as F
@@ -962,7 +946,16 @@ def main() -> None:
     parser.add_argument("--hf-push-repo", type=str, default=None)
     parser.add_argument("--hf-push-path", type=str, default=None)
     parser.add_argument("--self-test", action="store_true")
+    parser.add_argument(
+        "--upload-results",
+        action="store_true",
+        help="Send the saved report to an explicitly named private repository",
+    )
     args = parser.parse_args()
+    if args.upload_results and not (args.hf_push_repo and args.hf_push_path):
+        parser.error("--upload-results requires --hf-push-repo and --hf-push-path")
+    if not args.upload_results and (args.hf_push_repo or args.hf_push_path):
+        print("Remote options ignored without --upload-results. Saving locally only.")
 
     if args.self_test:
         _run_self_test(args.manifold_bin)
@@ -1619,7 +1612,10 @@ def main() -> None:
         f"({payload['total_seconds']:.1f}s)",
         flush=True,
     )
-    _maybe_upload_hf(args.out, args.hf_push_repo, args.hf_push_path)
+    if args.upload_results:
+        from report_upload import upload_report
+
+        upload_report(args.out, args.hf_push_repo, args.hf_push_path, repo_type="model")
 
 
 if __name__ == "__main__":
