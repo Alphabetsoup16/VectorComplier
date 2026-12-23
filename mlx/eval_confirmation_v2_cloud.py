@@ -125,29 +125,41 @@ def _run_gpu(args: argparse.Namespace) -> dict[str, Any]:
             for p in model.parameters():
                 p.requires_grad_(False)
 
-            hs_by_split: dict[int, list[Any]] = {}
+            hs_by_key: dict[tuple[int, int], list[Any]] = {}
+            from safetensors import safe_open
+
             for sp in group:
                 ls = int(sp["layer_split"])
-                if ls not in hs_by_split:
-                    hs_by_split[ls] = sft_mod._cache_hidden_states(
-                        model, tokenizer, fmt_prompts, ls, device
-                    )
-                head = sft_mod._DepthAwareNativeHead(
-                    model,
-                    layer_split=ls,
-                    rank=32,
-                    alpha=64.0,
-                    num_think=8,
-                    use_ckpt=False,
-                    device=device,
-                    act_dtype=torch.bfloat16,
-                )
                 ckpt_path = Path(
                     hf_hub_download(
                         repo_id=sp["repo"],
                         filename=sp["ckpt"],
                         token=os.environ.get("HF_TOKEN"),
                     )
+                )
+                with safe_open(str(ckpt_path), framework="pt", device="cpu") as fh:
+                    meta = dict(fh.metadata() or {})
+                ckpt_num_think = int(meta.get("num_think_tokens", 8))
+                ckpt_max_prompt_len = int(meta.get("max_prompt_len", 160))
+                h_key = (ls, ckpt_max_prompt_len)
+                if h_key not in hs_by_key:
+                    hs_by_key[h_key] = sft_mod._cache_hidden_states(
+                        model,
+                        tokenizer,
+                        fmt_prompts,
+                        ls,
+                        device,
+                        max_prompt_len=ckpt_max_prompt_len,
+                    )
+                head = sft_mod._DepthAwareNativeHead(
+                    model,
+                    layer_split=ls,
+                    rank=32,
+                    alpha=64.0,
+                    num_think=ckpt_num_think,
+                    use_ckpt=False,
+                    device=device,
+                    act_dtype=torch.bfloat16,
                 )
                 head.load_mlx_compatible_safetensors(ckpt_path)
                 head.eval()
@@ -178,7 +190,7 @@ def _run_gpu(args: argparse.Namespace) -> dict[str, Any]:
 
                     _sample_k_candidates_gpu(
                         head,
-                        hs_by_split[ls][idx].unsqueeze(0),
+                        hs_by_key[h_key][idx].unsqueeze(0),
                         sft_mod._row_sig_id(task),
                         task,
                         pool,
@@ -220,6 +232,8 @@ def _run_gpu(args: argparse.Namespace) -> dict[str, Any]:
                 models_out[sp["label"]] = {
                     "backbone": backbone,
                     "layer_split": ls,
+                    "num_think_tokens": ckpt_num_think,
+                    "max_prompt_len": ckpt_max_prompt_len,
                     "checkpoint_path": sp["ckpt"],
                     "greedy_public_solved": sum(greedy_pub.values()),
                     "greedy_hidden_solved": sum(greedy_hid.values()),

@@ -1395,9 +1395,13 @@ class _DepthAwareNativeHead(nn.Module):
         save_file(tensors, str(path), metadata=meta)
 
     def load_mlx_compatible_safetensors(
-        self, path: Path, *, allow_vocab_expand: bool = False
+        self,
+        path: Path,
+        *,
+        allow_vocab_expand: bool = False,
+        allow_think_expand: bool = False,
     ) -> None:
-        """Load weights saved by `save_mlx_compatible_safetensors` (exact or v4->v5 expand)."""
+        """Load weights saved by `save_mlx_compatible_safetensors` (exact or v4->v5 / think expand)."""
         from safetensors import safe_open
 
         with safe_open(str(path), framework="pt", device="cpu") as fh:
@@ -1445,7 +1449,23 @@ class _DepthAwareNativeHead(nn.Module):
                 self.sig_emb.weight.copy_(fh.get_tensor("sig_emb.weight").to(self.device))
                 self.emb_scale.copy_(fh.get_tensor("emb_scale").reshape(1).to(self.device))
                 if self.think_emb is not None and "think_emb.weight" in fh.keys():  # noqa: SIM118
-                    self.think_emb.copy_(fh.get_tensor("think_emb.weight").to(self.device))
+                    src_think_t = fh.get_tensor("think_emb.weight").to(self.device)
+                    if src_think_t.shape[0] == self.think_emb.shape[0]:
+                        self.think_emb.copy_(src_think_t)
+                    elif allow_think_expand and src_think_t.shape[0] < self.think_emb.shape[0]:
+                        src_nt = int(src_think_t.shape[0])
+                        self.think_emb[:src_nt].copy_(src_think_t)
+                        nn.init.normal_(self.think_emb[src_nt:], std=0.02)
+                        print(
+                            f"Expanded think tokens {src_nt} -> {self.think_emb.shape[0]} "
+                            f"(copied [:{src_nt}], initialized [{src_nt}:])",
+                            flush=True,
+                        )
+                    else:
+                        raise ValueError(
+                            f"Init ckpt think_emb={src_think_t.shape[0]} != {self.think_emb.shape[0]} "
+                            "(pass --allow-think-expand to expand think tokens)"
+                        )
                 for li in range(self.layer_split, self.n_layers):
                     for proj in ALL_TARGETS:
                         section = "mlp" if proj in MLP_PROJS else "self_attn"
@@ -1973,7 +1993,9 @@ def _cache_hidden_states(
     *,
     bsz: int = 32,
     dtype: torch.dtype = torch.bfloat16,
+    max_prompt_len: int | None = None,
 ) -> list[torch.Tensor]:
+    eff_max_len = int(max_prompt_len if max_prompt_len is not None else MAX_PROMPT_LEN)
     inner = model.model
     pad_id = (
         tokenizer.pad_token_id if tokenizer.pad_token_id is not None else tokenizer.eos_token_id
@@ -1982,7 +2004,7 @@ def _cache_hidden_states(
     store_dt = torch.float16 if device.type == "cuda" else torch.float32
     for i in range(0, len(prompts), bsz):
         chunk = prompts[i : i + bsz]
-        enc_ids = [tokenizer.encode(p, add_special_tokens=False)[:MAX_PROMPT_LEN] for p in chunk]
+        enc_ids = [tokenizer.encode(p, add_special_tokens=False)[:eff_max_len] for p in chunk]
         max_l = max(len(x) for x in enc_ids)
         inp = torch.tensor([x + [pad_id] * (max_l - len(x)) for x in enc_ids], device=device)
         x = inner.embed_tokens(inp)
@@ -2654,10 +2676,15 @@ def main() -> None:
     parser.add_argument("--ir-vocab-version", choices=["v4", "v5"], default="v4")
     parser.add_argument("--native-bin-subdir", default="bin")
     parser.add_argument("--allow-vocab-expand", action="store_true")
+    parser.add_argument("--num-think", type=int, default=8)
+    parser.add_argument("--max-prompt-len", type=int, default=160)
+    parser.add_argument("--allow-think-expand", action="store_true")
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--self-test-first", action="store_true")
     args = parser.parse_args()
 
+    global MAX_PROMPT_LEN
+    MAX_PROMPT_LEN = int(args.max_prompt_len)
     _configure_ir_vocab(args.ir_vocab_version)
 
     if args.self_test:
@@ -2777,7 +2804,7 @@ def main() -> None:
         layer_split=args.layer_split,
         rank=32,
         alpha=64.0,
-        num_think=8,
+        num_think=int(args.num_think),
         use_ckpt=args.use_ckpt,
         device=device,
         act_dtype=torch.bfloat16,
@@ -2791,7 +2818,9 @@ def main() -> None:
             )
         )
         head.load_mlx_compatible_safetensors(
-            init_path, allow_vocab_expand=bool(args.allow_vocab_expand)
+            init_path,
+            allow_vocab_expand=bool(args.allow_vocab_expand),
+            allow_think_expand=bool(args.allow_think_expand),
         )
         print(
             f"Warm-started from {args.init_repo or args.hf_model_repo}/{args.init_ckpt}", flush=True
