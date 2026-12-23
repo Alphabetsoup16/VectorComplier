@@ -30,4 +30,4 @@ Instead of unconstrained code generation, Manifold forces every continuous laten
 
 ## Public Release Roadmap (See [`docs/ROADMAP.md`](ROADMAP.md#upcoming-public-release-milestones))
 
-Core research, formal verification, cross-backbone transfer, and full-vocabulary interleaved readout are complete. Upcoming public release milestones cover the PyPI package and one-command loader, public Hugging Face model ladder, reproducible benchmark dataset, interactive live demo Space, and technical paper.
+See the [published results and limitations](ROADMAP.md#what-works-today) and the [changelog](../CHANGELOG.md) for shipped releases. Longer programs and unfamiliar tasks remain open challenges.

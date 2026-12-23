@@ -1,6 +1,6 @@
 {
   "protocol_version": "research_v1",
-  "issue_ref": "https://github.com/Alphabetsoup16/VectorComplier/issues/9",
+  "issue_ref": "https://github.com/Alphabetsoup16/VectorComplier/blob/main/docs/ROADMAP.md#evaluation-history",
   "baseline_commit": "029dd0a04ae78e43232206aa373a2ffae48b2d64",
   "tracks": {
     "prompt_only": {

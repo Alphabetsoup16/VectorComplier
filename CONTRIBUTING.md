@@ -8,7 +8,7 @@ Thanks for your interest in VectorCompiler.
 
 ```bash
 bash scripts/bootstrap-dev.sh    # optional: verify rustup channel
-make preflight-lite              # fmt, clippy, tests, smokes (~few minutes)
+bash scripts/preflight-lite.sh              # fmt, clippy, tests, smokes (~few minutes)
 ```
 
 If `cargo test` reports an MSRV mismatch, check `rustup show` for a **directory override** older than `rust-toolchain.toml` and run `rustup override unset`, or use `source scripts/vectorc-prefix.sh` before `cargo run`.
@@ -34,9 +34,11 @@ Full preflight also needs `cargo-audit`, `cargo-deny`, and `pip install check-js
 - Update docs and JSON schemas when you change contracts (`z`, Program IR, manifests).
 - Add or extend tests for behavior you change.
 
-## Training / ML work
+## Benchmark reports and examples
 
-Decoder training lives in a **separate Python repository** (see [docs/TRAINING_ON_MAC.md](docs/TRAINING_ON_MAC.md)). This repo accepts **exported ONNX** and oracle/eval tooling—not PyTorch dependencies in the Rust workspace.
+Start with the [public roadmap](docs/ROADMAP.md). A useful report includes the revision, model, hardware, command, expected output and actual result. Use small synthetic examples. For benchmark claims, link the result file and include the task count, candidate budget and scoring method.
+
+Issues and pull requests are public. Omit credentials, personal data, raw logs, unpublished weights and evaluation answers. Follow the [security policy](.github/SECURITY.md) for vulnerabilities.
 
 Install `vectorc` for external repos:
 
