@@ -2,6 +2,11 @@ name: Feature request
 description: Propose a new Executable Head target, backbone family, or verification feature.
 labels: ["enhancement"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        This report is public. Use synthetic examples and omit credentials, personal data, raw logs and evaluation answers.
+        For vulnerabilities, follow the [security policy](https://github.com/Alphabetsoup16/VectorComplier/blob/main/.github/SECURITY.md).
   - type: textarea
     id: problem
     attributes:

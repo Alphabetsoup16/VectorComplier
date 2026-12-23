@@ -1,6 +1,6 @@
 # Research Evaluation Protocol (`research_v1`)
 
-This protocol freezes the measurement boundary, isolation guarantees, verdict semantics, and statistical reporting standards for [Issue #9](https://github.com/Alphabetsoup16/VectorComplier/issues/9) (`M0–M5`).
+This protocol freezes the measurement boundary, isolation guarantees, verdict semantics, and statistical reporting standards for the [independent evaluation milestones](ROADMAP.md#evaluation-history) (`M0–M5`).
 
 **Research Question:** *Can a frozen language model with a typed execution head answer unfamiliar computational requests more efficiently at comparable accuracy than strong text and tool baselines, without access to the answer or hidden tests?*
 

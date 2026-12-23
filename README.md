@@ -102,7 +102,7 @@ In a [separate Apple Silicon pilot](benchmarks/results/m1_pilot_120_qwen3_14b_d2
 | **`RealWorldBench_v1`** (`40` production-domain tasks, [`examples/real_world_workflows.py`](examples/real_world_workflows.py)) | Promoted `14B`: **`8/40`** (`20.0%`, `40/40` valid) · Calibrated `14B`: **`8` correct** (`+2` `z_obs` rescues), `29` abstained (**`72.73%` cond. acc.**) · Promoted `4B`: **`7/40`** MLX 4-bit (**`9/40`** bf16) | [`real_world_bench_v1_results.json`](benchmarks/results/real_world_bench_v1_results.json) |
 | **Macro-IR v5 (`172`-tok) public models** (`swolf616/vectorcompiler`) | `14B v9.4` (`126.04 MiB`, promoted): **`204/296`** (`68.92%`), `val_1206` **`1,091/1,206`**, **`RW_v2` `15/40` (`37.5%`)** · `4B v9.2` (`64.78 MiB`): **`208/296`**, `val_1206` **`1,121/1,206`**, `RW_v2` `8/40` (`AlgoBench` `94→107/160` `bo8`, `p=0.000244`; 2-seed `4B v9.4` replicated `10/40` `RW_v2`, `s101` **`212/296`**) | [`v94_14b`](benchmarks/results/v94_14b_v5_sft_results.json) · [`v92_4b`](benchmarks/results/v92_4b_v5_sft_results.json) · [`v94_4b_s101`](benchmarks/results/v94_4b_v5_sft_s101_results.json) · [`conf2`](benchmarks/results/confirmation_v2_frozen_results.json) |
 | **P1b 20-project reuse over time** (`240` live Wasmtime calls) | `incremental_edits` avoided **`460` (`54.8%`)** node syntheses (`24` vs `84` evictions) · bounded `helper_reuse` **`590` (`70.2%`)** · **`0` wrong reuse** | [`p1b_reuse_over_time_benchmark.json`](benchmarks/results/p1b_reuse_over_time_benchmark.json) |
-| **Issue #23 capped pilot & `confirmation_v2` baseline** | Dev12 live-trace pilot: **`12/12` fidelity**, `4/12` ranking changed, `0/12` solved, `0/2` P1.1 (`0` wrong accepts) · One-shot `confirmation_v2` (`12` unfamiliar tasks, `0/0` overlap): `0–2/12` (`4B s101` `1G/2bo8`, `14B v9.4` `0G/0bo8`, `0` wrong accepts) | [`p1_pilot`](benchmarks/results/p1_frozen_4b_v92_capped_pilot_results.json) · [`p2_gate`](benchmarks/results/p2_decision_gate_report.json) |
+| **[Execution trace pilot](docs/ROADMAP.md#what-works-today) & `confirmation_v2` baseline** | Dev12 live-trace pilot: **`12/12` fidelity**, `4/12` ranking changed, `0/12` solved, `0/2` P1.1 (`0` wrong accepts) · One-shot `confirmation_v2` (`12` unfamiliar tasks, `0/0` overlap): `0–2/12` (`4B s101` `1G/2bo8`, `14B v9.4` `0G/0bo8`, `0` wrong accepts) | [`p1_pilot`](benchmarks/results/p1_frozen_4b_v92_capped_pilot_results.json) · [`p2_gate`](benchmarks/results/p2_decision_gate_report.json) |
 
 **What does verification guarantee?** Validation checks the program’s structure. Tests check specific inputs. Z3 can prove a stated property, such as equivalence to a reference function. Choosing the right reference for a request remains a separate problem. [Verification assumptions](docs/THREAT_MODEL.md) · [Sandbox and security](docs/SECURITY.md)
 
@@ -110,11 +110,11 @@ In a [separate Apple Silicon pilot](benchmarks/results/m1_pilot_120_qwen3_14b_d2
 
 ## What comes next
 
-Longer programs are the next challenge. On [ExecutableBench-296](benchmarks/results/flagship_qwen3_14b_v40_depth20_ir160_rloo_results.json), Qwen3-14B solved **196 of 296** tasks in one try. Checking up to eight candidates against the tests raised that to **218**. Both approaches solved just **1 of 23** greedy (**2 of 23** with search) whose reference programs exceeded 48 internal tokens, while Qwen3-8B reached **4 of 23** with search.
+Longer programs are the next challenge. On [ExecutableBench-296](benchmarks/results/flagship_qwen3_14b_v40_depth20_ir160_rloo_results.json), Qwen3-14B solved **196 of 296** tasks in one try. Checking up to eight candidates against the tests raised that to **218**. On the 23 tasks whose reference programs exceeded 48 internal tokens, Qwen3-14B solved **1 of 23** in one try and **2 of 23** with search. Qwen3-8B solved **4 of 23** with search.
 
 ![Research goals include answering without fallback, handling unseen inputs, measuring speed at equal accuracy and isolating which components help as models grow.](docs/assets/research-questions.svg)
 
-Follow the [research roadmap](https://github.com/Alphabetsoup16/VectorComplier/issues/9) for the proposed experiments and criteria for success.
+See the [public roadmap](docs/ROADMAP.md) for results on unfamiliar tasks, limitations and ways to help.
 
 ## Build on VectorCompiler
 
