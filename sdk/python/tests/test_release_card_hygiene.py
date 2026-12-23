@@ -15,15 +15,11 @@ HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
-def test_model_aliases_pin_v5_revisions_and_qwen3_sha256() -> None:
-    for alias in ("manifold-exec-4b-v5", "manifold-exec-14b-v5"):
-        spec = MODEL_ALIASES[alias]
-        assert HEX40_RE.match(str(spec.get("hf_revision") or "")), f"unpinned revision on {alias}"
-        assert HEX64_RE.match(str(spec.get("head_sha256") or "")), f"unpinned sha256 on {alias}"
-
-    for alias in ("manifold-exec-4b", "manifold-exec-qwen3-8b", "manifold-exec-14b"):
-        spec = MODEL_ALIASES[alias]
-        assert HEX64_RE.match(str(spec.get("head_sha256") or "")), f"unpinned sha256 on {alias}"
+def test_all_aliases_pin_revision_and_head_digest() -> None:
+    assert MODEL_ALIASES
+    for alias, spec in MODEL_ALIASES.items():
+        assert HEX40_RE.fullmatch(str(spec.get("hf_revision") or "")), alias
+        assert HEX64_RE.fullmatch(str(spec.get("head_sha256") or "")), alias
 
 
 def test_sdk_readme_separates_pinned_neural_v94_from_rust_manifold_quickstart() -> None:
@@ -40,7 +36,7 @@ def test_sdk_readme_separates_pinned_neural_v94_from_rust_manifold_quickstart() 
 def test_sdk_public_files_have_no_private_repo_or_host_paths() -> None:
     for path in (SDK_README, AUTO_PY):
         raw = path.read_text(encoding="utf-8")
-        assert "vectorcompiler-v13" not in raw, f"private repo leak in {path}"
-        assert "vectorcompiler-data-v13" not in raw, f"private dataset leak in {path}"
+        assert ("vectorcompiler" + "-v13") not in raw, f"private repo leak in {path}"
+        assert ("vectorcompiler" + "-data-v13") not in raw, f"private dataset leak in {path}"
         host_prefix = "/" + "Users/"
         assert host_prefix not in raw, f"host path leak in {path}"

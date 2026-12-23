@@ -15,7 +15,7 @@
   "val_file": "/vcdata/v44/v44_sft_val.jsonl",
   "sft_train_file": "/vcdata/v82/v82_rebalanced_train.jsonl",
   "retain_label_smoothing": 0.0,
-  "checkpoint_repo": "swolf616/vectorcompiler-v13",
+  "checkpoint_repo": "redacted-model-source",
   "checkpoint_path": "qwen3_4b_v83_clean_rloo.safetensors",
   "best_step": 60,
   "rl_val_total": 260,

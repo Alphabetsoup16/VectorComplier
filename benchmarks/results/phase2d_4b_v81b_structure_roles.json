@@ -3,7 +3,7 @@
   "diagnostic": "phase2d_structure_roles",
   "backbone": "Qwen/Qwen3-4B",
   "layer_split": 18,
-  "checkpoint_repo": "swolf616/vectorcompiler-v13",
+  "checkpoint_repo": "redacted-model-source",
   "checkpoint_path": "qwen3_4b_v81_exp_b_repaired.safetensors",
   "ir_vocab_version": "v4",
   "vocab_size": 160,

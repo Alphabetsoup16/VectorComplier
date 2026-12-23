@@ -30,7 +30,7 @@
   "train_seconds": 1502.87,
   "eval_seconds": 1726.22,
   "wall_seconds": 3401.48,
-  "checkpoint_repo": "swolf616/vectorcompiler-v13",
+  "checkpoint_repo": "redacted-model-source",
   "checkpoint_path": "qwen3_14b_v39_depth20_ir160_sft.safetensors",
   "v38_val_greedy": {
     "total": 371,

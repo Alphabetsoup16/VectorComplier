@@ -35,3 +35,13 @@ Start with the [SDK guide](../sdk/python/README.md) for model selection and the 
 Record the revision, model, hardware and number of candidates. Report first-try accuracy separately from search. Include compilation failures, traps and incorrect answers. For timing comparisons, use the same measurement boundary and account for failed attempts.
 
 See the [evaluation protocol](RESEARCH_PROTOCOL.md), [published results](../benchmarks/results) and [roadmap](ROADMAP.md) for the scope and limitations of the existing evidence. The public checkout supports inference and benchmark evaluation. Recreating the released weights from scratch is outside its scope.
+
+## Saving evaluation reports
+
+Cloud evaluators save reports locally by default. The checkpoint source is a read setting. Supply `--hf-model-repo` for experiments that need a specific checkpoint. Some historical checkpoints are unavailable from the public model collection.
+
+To send a report to an existing private repository, include `mlx/report_upload.py` beside the evaluator and supply `--upload-results` with both destination arguments. The confirmation, frozen pilot, trace repair and structure evaluators use `--hf-results-repo` and `--hf-results-path`. The M3 evaluators and `eval_cloud_torch.py` use `--hf-push-repo` and `--hf-push-path`. The latter targets a model repository. The others target datasets.
+
+The uploader checks the repository ID and visibility before writing. Missing authorization, offline mode or an unverifiable destination prevents upload. Earlier commands that supplied a destination alone now save locally. The paired evaluator saves intermediate results locally and uploads only the final report.
+
+Historical reports use `redacted-model-source` where a checkpoint's storage location was removed. This placeholder cannot be used to download weights.

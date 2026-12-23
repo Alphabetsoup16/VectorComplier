@@ -49,3 +49,9 @@ cargo install --path crates/vc-cli --locked
 ## License
 
 By contributing, you agree that your contributions are licensed under the [Apache License, Version 2.0](LICENSE).
+
+## Release checks
+
+Run `python -m pytest sdk/python/tests/test_privacy_hygiene.py sdk/python/tests/test_report_upload.py sdk/python/tests/test_release_card_hygiene.py` before submitting changes to evaluators or checkpoint metadata. Keep the SDK and MLX source directories on the Python path when running the suite.
+
+The release workflows check that a version tag points to a commit in the history of main. The Python package version must match the tag without its leading `v`. A manual build on a branch cannot publish a package. Keep Actions pinned to reviewed commit hashes and update the version comments when upgrading.

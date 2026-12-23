@@ -5,7 +5,7 @@
   "layer_split": 18,
   "vocab_size": 160,
   "init_ckpt": "qwen3_4b_v40_depth18_ir160_sft.safetensors",
-  "checkpoint_repo": "swolf616/vectorcompiler-v13",
+  "checkpoint_repo": "redacted-model-source",
   "checkpoint_path": "qwen3_4b_v40_depth18_ir160_rloo.safetensors",
   "best_step": 60,
   "rl_val_total": 260,

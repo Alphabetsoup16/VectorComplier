@@ -41,7 +41,7 @@
   "ckpt_upload_seconds": 2.91,
   "eval_seconds": 110.59,
   "wall_seconds": 908.4,
-  "checkpoint_repo": "swolf616/vectorcompiler-v13",
+  "checkpoint_repo": "redacted-model-source",
   "checkpoint_path": "qwen3_4b_v90_v5_pilot_sft.safetensors",
   "v38_val_greedy": {
     "skipped": false,
