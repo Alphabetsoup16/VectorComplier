@@ -257,7 +257,7 @@ def _run_gpu(args: argparse.Namespace) -> dict[str, Any]:
 
         result = {
             "protocol_version": "research_v1",
-            "evaluation": "confirmation_v2_frozen_one_shot",
+            "evaluation": f"{suite.get('suite', 'confirmation_v2')}_frozen_one_shot",
             "manifest_sha256": suite["manifest_sha256"],
             "total_tasks": len(tasks),
             "ir_vocab_version": sft_mod.ACTIVE_IR_VOCAB_VERSION,
@@ -274,7 +274,7 @@ def _run_gpu(args: argparse.Namespace) -> dict[str, Any]:
                 path_in_repo=args.hf_results_path,
                 repo_id=args.hf_results_repo,
                 repo_type="dataset",
-                commit_message="results(confirmation_v2): one-shot frozen checkpoint evaluation",
+                commit_message=f"results({suite.get('suite', 'confirmation_v2')}): one-shot frozen checkpoint evaluation",
             )
             print(
                 f"  [results-upload] -> {args.hf_results_repo}/{args.hf_results_path}", flush=True
