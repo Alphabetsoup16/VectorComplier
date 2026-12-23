@@ -839,38 +839,234 @@ def _extract_json_obj(text: str) -> dict[str, Any] | None:
     return None
 
 
-def _run_generate(args: argparse.Namespace) -> None:
-    import torch
-    from huggingface_hub import HfApi
-    from transformers import AutoModelForCausalLM, AutoTokenizer
+_TAG_RE_CACHE: dict[str, re.Pattern[str]] = {}
 
-    t0 = time.perf_counter()
-    rng = random.Random(args.seed)
+
+def _extract_tag(text: str, tag: str) -> str | None:
+    pat = _TAG_RE_CACHE.get(tag)
+    if pat is None:
+        pat = re.compile(rf"<{tag}>\s*(.*?)\s*</{tag}>", re.DOTALL | re.IGNORECASE)
+        _TAG_RE_CACHE[tag] = pat
+    m = pat.search(text)
+    if not m:
+        return None
+    val = m.group(1).strip()
+    if val.startswith("```"):
+        lines = val.splitlines()
+        if lines and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        val = "\n".join(lines).strip()
+    return val
+
+
+def _extract_tagged_spec(text: str) -> dict[str, Any] | None:
+    cleaned = _THINK_RE.sub("", text).strip()
+    prompt = _extract_tag(cleaned, "PROMPT")
+    paraphrase = _extract_tag(cleaned, "PARAPHRASE") or ""
+    rust_fn = _extract_tag(cleaned, "RUST")
+    helper_raw = _extract_tag(cleaned, "HELPER")
+    if not prompt or not rust_fn:
+        return None
+    if not _FN_SOLVE_RE.search(rust_fn):
+        return None
+    helper_fn: str | None = None
+    if helper_raw and helper_raw.lower() not in ("none", "null", "n/a", ""):
+        if _FN_HELPER_RE.search(helper_raw):
+            helper_fn = helper_raw
+        else:
+            return None
+    has_mem = (
+        ("*const" in rust_fn)
+        or ("*mut" in rust_fn)
+        or bool(helper_fn and ("*const" in helper_fn or "*mut" in helper_fn))
+    )
+    sig_m = re.search(r"fn\s+solve\s*\(([^)]*)\)", rust_fn)
+    if not sig_m:
+        return None
+    params_raw = [p.strip() for p in sig_m.group(1).split(",") if p.strip()]
+    if not (1 <= len(params_raw) <= 4):
+        return None
+    return {
+        "prompt": prompt,
+        "paraphrase": paraphrase,
+        "param_types": ["i32"] * len(params_raw),
+        "result_type": "i32",
+        "has_memory": has_mem,
+        "rust_fn": rust_fn,
+        "helper_rust_fn": helper_fn,
+    }
+
+
+_TAG_SYSTEM_PROMPT = """\
+You are a Rust-to-WebAssembly benchmark author.
+Emit ONLY these tagged blocks (NO markdown fences, NO extra text, NO JSON):
+<PROMPT>concise spec with exact arg names, rounding, empty->0, and every non-trivial constant written as a number</PROMPT>
+<PARAPHRASE>distinct rephrasing preserving exact semantics and EVERY numeric constant from PROMPT</PARAPHRASE>
+<HELPER>NONE or fn helper0(...) -> i32 { ... }</HELPER>
+<RUST>pub extern "C" fn solve(...) -> i32 { ... }</RUST>
+
+Strict rules:
+- Pure `#![no_std]` Rust: NO std, NO imports, NO heap, NO recursion, NO panics, NO unwrap, NO slices (`&[i32]`).
+- For arrays/slices use raw pointers (`ptr: *const i32, len: i32` or `ptr: *const u8, len: i32` or `*mut`) with `unsafe { *ptr.add(i as usize) }`.
+- Total params <= 4, total local vars <= 4, function body <= 28 lines (must fit <= 128 Wasm IR tokens).
+- Use `.wrapping_add`, `.wrapping_sub`, `.wrapping_mul`; return `0` when `len <= 0` or divisor `== 0`.
+- Return type MUST be `i32`. Non-builtin constants (outside -1,0,1,2,3,4,8,10,16,32,100,255) MUST appear verbatim as numbers in BOTH PROMPT and PARAPHRASE.
+- For `helper_composition` ONLY: emit `fn helper0(...) -> i32 { ... }` inside `<HELPER>`, call `helper0(...)` inside `solve`, and add a short number-free `Helper ...` role sentence in both PROMPT and PARAPHRASE. Otherwise emit `<HELPER>NONE</HELPER>`.
+"""
+
+_TAG_FEWSHOT = """\
+Example A:
+<PROMPT>Given signed i32 amount and flags, compute amount * 175 / 10000 truncated toward zero (0 if amount <= 0), double if bit 2 of flags is set, and cap at 450.</PROMPT>
+<PARAPHRASE>For i32 (amount, flags), return 0 if amount <= 0; otherwise take amount * 175 / 10000, double when (flags & 4) != 0, and clamp to at most 450.</PARAPHRASE>
+<HELPER>NONE</HELPER>
+<RUST>pub extern "C" fn solve(amount: i32, flags: i32) -> i32 { if amount <= 0 { return 0; } let mut fee = amount.wrapping_mul(175) / 10000; if (flags & 4) != 0 { fee = fee.wrapping_mul(2); } if fee > 450 { 450 } else { fee } }</RUST>
+
+Example B (helper_composition):
+<PROMPT>Read-only i32 slice (ptr, len) with helper0(ptr,len)->i32: call helper0 and count elements strictly greater than its value (0 if empty). Helper returns mean truncated toward zero.</PROMPT>
+<PARAPHRASE>Given i32 slice (ptr, len) and helper0(ptr,len)->i32, count items above helper0(ptr, len), returning 0 when empty. Helper returns integer average rounded toward zero.</PARAPHRASE>
+<HELPER>fn helper0(ptr: *const i32, len: i32) -> i32 { if len <= 0 { return 0; } let mut i = 0; let mut s = 0i32; while i < len { s = s.wrapping_add(unsafe { *ptr.add(i as usize) }); i = i.wrapping_add(1); } s / len }</HELPER>
+<RUST>pub extern "C" fn solve(ptr: *const i32, len: i32) -> i32 { if len <= 0 { return 0; } let thr = helper0(ptr, len); let mut i = 0; let mut cnt = 0; while i < len { let v = unsafe { *ptr.add(i as usize) }; if v > thr { cnt = cnt.wrapping_add(1); } i = i.wrapping_add(1); } cnt }</RUST>
+"""
+
+
+def _build_gen_prompts(num_prompts: int, seed: int) -> list[dict[str, Any]]:
+    rng = random.Random(seed)
     weighted_domains: list[tuple[str, tuple[str, ...]]] = []
     for name, weight, ideas in DOMAINS:
         for _ in range(weight):
             weighted_domains.append((name, ideas))
-
     prompts_meta: list[dict[str, Any]] = []
-    for i in range(args.num_prompts):
+    for i in range(num_prompts):
         dname, ideas = rng.choice(weighted_domains)
         idea = rng.choice(ideas)
         c_hint = rng.choice(
             [
-                "use 2 distinct non-builtin constants (e.g., primes or bps values between 11 and 997)",
+                "use 2 distinct non-builtin constants (primes or bps values between 11 and 997)",
                 "use realistic domain constants (avoid only 0/1/2/10/100)",
                 "include explicit empty/zero/boundary handling",
             ]
+        )
+        helper_note = (
+            "IMPORTANT: This task MUST define `fn helper0(...) -> i32` in `<HELPER>` and call `helper0(...)` from `solve`."
+            if dname == "helper_composition"
+            else "IMPORTANT: Emit `<HELPER>NONE</HELPER>`."
         )
         user_msg = (
             f"Domain: {dname}\n"
             f"Task pattern: {idea}\n"
             f"Extra constraint: {c_hint}.\n"
-            f"Make this task #{i + 1} genuinely distinct in logic and wording.\n\n"
-            f"{_FEWSHOT_EXAMPLES}"
+            f"{helper_note}\n"
+            f"Make task #{i + 1} genuinely distinct in logic and wording.\n\n"
+            f"{_TAG_FEWSHOT}"
         )
         prompts_meta.append({"id": f"v10_{i:05d}", "family": dname, "user": user_msg})
+    return prompts_meta
 
+
+def _run_generate_vllm(args: argparse.Namespace) -> None:
+    from huggingface_hub import HfApi
+    from transformers import AutoTokenizer
+    from vllm import LLM, SamplingParams
+
+    t0 = time.perf_counter()
+    prompts_meta = _build_gen_prompts(args.num_prompts, args.seed)
+    print(
+        f"[vllm] Loading {args.model_id} for {len(prompts_meta)} prompts x {args.num_samples} samples...",
+        flush=True,
+    )
+    tok = AutoTokenizer.from_pretrained(args.model_id)
+    llm = LLM(
+        model=args.model_id,
+        dtype="bfloat16",
+        max_model_len=2048,
+        gpu_memory_utilization=0.90,
+        trust_remote_code=False,
+    )
+    sampling = SamplingParams(
+        n=args.num_samples,
+        temperature=args.temperature,
+        top_p=args.top_p,
+        max_tokens=args.max_new_tokens,
+    )
+
+    args.out_jsonl.parent.mkdir(parents=True, exist_ok=True)
+    seen: set[str] = set()
+    total_parsed = 0
+    total_outputs = 0
+    printed_sample = False
+
+    def _push() -> None:
+        token = os.environ.get("HF_TOKEN")
+        if token and args.hf_push_repo and args.hf_push_path and args.out_jsonl.is_file():
+            HfApi(token=token).upload_file(
+                path_or_fileobj=str(args.out_jsonl),
+                path_in_repo=args.hf_push_path,
+                repo_id=args.hf_push_repo,
+                repo_type="dataset",
+                commit_message=f"chore(v10): raw vLLM distilled specs ({total_parsed} parsed)",
+            )
+            print(f"  [push] -> {args.hf_push_repo}/{args.hf_push_path}", flush=True)
+
+    chunk_sz = max(64, int(args.push_every))
+    with args.out_jsonl.open("w", encoding="utf-8") as fh:
+        for s in range(0, len(prompts_meta), chunk_sz):
+            chunk = prompts_meta[s : s + chunk_sz]
+            rendered = [
+                tok.apply_chat_template(
+                    [
+                        {"role": "system", "content": _TAG_SYSTEM_PROMPT},
+                        {"role": "user", "content": it["user"]},
+                    ],
+                    tokenize=False,
+                    add_generation_prompt=True,
+                )
+                for it in chunk
+            ]
+            outputs = llm.generate(rendered, sampling)
+            for it, req_out in zip(chunk, outputs, strict=True):
+                for ri, comp in enumerate(req_out.outputs):
+                    total_outputs += 1
+                    txt = comp.text
+                    if not printed_sample:
+                        print(f"  [sample-raw] {txt[:500]!r}", flush=True)
+                        printed_sample = True
+                    parsed = _extract_tagged_spec(txt)
+                    if parsed is None:
+                        continue
+                    if it["family"] == "helper_composition" and not parsed["helper_rust_fn"]:
+                        continue
+                    pl = _norm(str(parsed["prompt"]))
+                    if not pl or pl in seen:
+                        continue
+                    seen.add(pl)
+                    rec = {"id": f"{it['id']}_s{ri}", "family": it["family"], **parsed}
+                    fh.write(json.dumps(rec, separators=(",", ":")) + "\n")
+                    total_parsed += 1
+            fh.flush()
+            done = s + len(chunk)
+            el = time.perf_counter() - t0
+            rate = 100.0 * total_parsed / max(1, total_outputs)
+            print(
+                f"  [vllm-gen] {done:04d}/{len(prompts_meta)} parsed={total_parsed}/{total_outputs} "
+                f"({rate:.1f}% unique, {el:.1f}s)",
+                flush=True,
+            )
+            _push()
+    print(f"Done vLLM generate: {total_parsed} unique specs in {time.perf_counter() - t0:.1f}s")
+
+
+def _run_generate(args: argparse.Namespace) -> None:
+    if args.gen_backend == "vllm":
+        _run_generate_vllm(args)
+        return
+    import torch
+    from huggingface_hub import HfApi
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+
+    t0 = time.perf_counter()
+    prompts_meta = _build_gen_prompts(args.num_prompts, args.seed)
     print(
         f"Loading {args.model_id} for {len(prompts_meta)} prompts x {args.num_samples} samples...",
         flush=True,
@@ -888,6 +1084,7 @@ def _run_generate(args: argparse.Namespace) -> None:
     seen: set[str] = set()
     total_parsed = 0
     done_since_push = 0
+    printed_sample = False
 
     def _push() -> None:
         token = os.environ.get("HF_TOKEN")
@@ -897,7 +1094,7 @@ def _run_generate(args: argparse.Namespace) -> None:
                 path_in_repo=args.hf_push_path,
                 repo_id=args.hf_push_repo,
                 repo_type="dataset",
-                commit_message=f"chore(v10): raw 30B distilled specs ({total_parsed} parsed)",
+                commit_message=f"chore(v10): raw distilled specs ({total_parsed} parsed)",
             )
             print(f"  [push] -> {args.hf_push_repo}/{args.hf_push_path}", flush=True)
 
@@ -907,7 +1104,7 @@ def _run_generate(args: argparse.Namespace) -> None:
             texts = [
                 tok.apply_chat_template(
                     [
-                        {"role": "system", "content": _SYSTEM_PROMPT},
+                        {"role": "system", "content": _TAG_SYSTEM_PROMPT},
                         {"role": "user", "content": it["user"]},
                     ],
                     tokenize=False,
@@ -934,7 +1131,10 @@ def _run_generate(args: argparse.Namespace) -> None:
                     txt = tok.decode(
                         out[bi * args.num_samples + ri, p_len:], skip_special_tokens=True
                     )
-                    parsed = _extract_json_obj(txt)
+                    if not printed_sample:
+                        print(f"  [sample-raw] {txt[:500]!r}", flush=True)
+                        printed_sample = True
+                    parsed = _extract_tagged_spec(txt)
                     if parsed is None:
                         continue
                     pl = _norm(str(parsed["prompt"]))
@@ -1108,6 +1308,14 @@ def _run_self_test() -> None:
             f"  [self-test] {sp['id']}: {len(rows)} rows, tok_len={len(rows[0]['tok_names'])}, lits={rows[0]['i32_lits']}"
         )
     assert 137 not in BUILTIN_I32_CONSTS
+    sample_tagged = (
+        "<PROMPT>Given i32 x, return x * 13 + 7.</PROMPT>\n"
+        "<PARAPHRASE>For i32 x compute 13*x+7.</PARAPHRASE>\n"
+        "<HELPER>NONE</HELPER>\n"
+        '<RUST>pub extern "C" fn solve(x: i32) -> i32 { x.wrapping_mul(13).wrapping_add(7) }</RUST>'
+    )
+    pt = _extract_tagged_spec(sample_tagged)
+    assert pt is not None and pt["helper_rust_fn"] is None and pt["param_types"] == ["i32"]
     print(f"distill_v10_diverse_cloud self-test PASSED ({total} verified Macro-IR v5 rows).")
 
 
@@ -1116,6 +1324,7 @@ def main() -> int:
     parser.add_argument(
         "--phase", choices=["generate", "compile-lift-verify"], default="compile-lift-verify"
     )
+    parser.add_argument("--gen-backend", choices=["vllm", "transformers"], default="vllm")
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--model-id", default="Qwen/Qwen3-Coder-30B-A3B-Instruct")
     parser.add_argument("--num-prompts", type=int, default=1200)
