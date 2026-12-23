@@ -121,7 +121,7 @@ print(info.head_type, info.layer_split, info.num_params)
 - **PyPI:** https://pypi.org/project/vectorcompiler/
 - **Hugging Face Checkpoints:** https://huggingface.co/swolf616/vectorcompiler
 - **ExecutableBench-296 Dataset:** https://huggingface.co/datasets/swolf616/executable-bench-296
-- **Live Interactive Demo Space:** https://huggingface.co/spaces/swolf616/vectorcompiler-demo
+- [Prepared execution examples](https://huggingface.co/spaces/swolf616/vectorcompiler-demo) · Download Wasm and replay locally. No live inference.
 - **Executable Head Spec:** https://github.com/Alphabetsoup16/VectorComplier/blob/main/docs/EXECUTABLE_HEAD_SPEC.md
 - **Benchmark Card:** https://github.com/Alphabetsoup16/VectorComplier/blob/main/docs/BENCHMARK_CARD_V30.md
 - **License:** Apache-2.0
