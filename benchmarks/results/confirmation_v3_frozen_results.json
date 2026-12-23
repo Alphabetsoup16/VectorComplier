@@ -1,0 +1,267 @@
+{
+  "protocol_version": "research_v1",
+  "evaluation": "confirmation_v3_frozen_one_shot",
+  "manifest_sha256": "c7b8caded772436b319c803a07e6216f07000f168fcb150bc3f44d84c33bc2ef",
+  "total_tasks": 12,
+  "ir_vocab_version": "v5",
+  "vocab_size": 172,
+  "models": {
+    "4b_v94_s101": {
+      "backbone": "Qwen/Qwen3-4B",
+      "layer_split": 18,
+      "num_think_tokens": 8,
+      "max_prompt_len": 160,
+      "checkpoint_path": "qwen3_4b_v94_v5_sft_s101.safetensors",
+      "greedy_public_solved": 0,
+      "greedy_hidden_solved": 0,
+      "greedy_wrong_accepts": 0,
+      "bo8_public_solved": 0,
+      "bo8_hidden_solved": 0,
+      "bo8_wrong_accepts": 0,
+      "total": 12,
+      "by_group": {
+        "conf3_bitflag_state_policy": {
+          "total": 3,
+          "greedy_hid": 0,
+          "bo8_hid": 0
+        },
+        "conf3_filtered_scale_etl": {
+          "total": 3,
+          "greedy_hid": 0,
+          "bo8_hid": 0
+        },
+        "conf3_helper_and_pair_scan": {
+          "total": 3,
+          "greedy_hid": 0,
+          "bo8_hid": 0
+        },
+        "conf3_two_pass_slice_norm": {
+          "total": 3,
+          "greedy_hid": 0,
+          "bo8_hid": 0
+        }
+      },
+      "greedy_outcomes": {
+        "conf3_above_minmax_mid_i32": 0,
+        "conf3_backoff_bounded_mask_i32": 0,
+        "conf3_even_weighted_cap_sum_i32": 0,
+        "conf3_excess_capped_sum_i32": 0,
+        "conf3_local_valley_count_i32": 0,
+        "conf3_longest_nondec_run_i32": 0,
+        "conf3_perm_budget_gate_i32": 0,
+        "conf3_range_divisible_count_i32": 0,
+        "conf3_sla_penalty_bands_i32": 0,
+        "conf3_strictly_interior_minmax_i32": 0,
+        "conf3_sum_above_min_i32": 0,
+        "conf3_two_sum_pair_count_i32": 0
+      },
+      "bo8_outcomes": {
+        "conf3_above_minmax_mid_i32": 0,
+        "conf3_backoff_bounded_mask_i32": 0,
+        "conf3_even_weighted_cap_sum_i32": 0,
+        "conf3_excess_capped_sum_i32": 0,
+        "conf3_local_valley_count_i32": 0,
+        "conf3_longest_nondec_run_i32": 0,
+        "conf3_perm_budget_gate_i32": 0,
+        "conf3_range_divisible_count_i32": 0,
+        "conf3_sla_penalty_bands_i32": 0,
+        "conf3_strictly_interior_minmax_i32": 0,
+        "conf3_sum_above_min_i32": 0,
+        "conf3_two_sum_pair_count_i32": 0
+      }
+    },
+    "4b_v10": {
+      "backbone": "Qwen/Qwen3-4B",
+      "layer_split": 18,
+      "num_think_tokens": 16,
+      "max_prompt_len": 256,
+      "checkpoint_path": "qwen3_4b_v10_v5_sft.safetensors",
+      "greedy_public_solved": 0,
+      "greedy_hidden_solved": 0,
+      "greedy_wrong_accepts": 0,
+      "bo8_public_solved": 0,
+      "bo8_hidden_solved": 0,
+      "bo8_wrong_accepts": 0,
+      "total": 12,
+      "by_group": {
+        "conf3_bitflag_state_policy": {
+          "total": 3,
+          "greedy_hid": 0,
+          "bo8_hid": 0
+        },
+        "conf3_filtered_scale_etl": {
+          "total": 3,
+          "greedy_hid": 0,
+          "bo8_hid": 0
+        },
+        "conf3_helper_and_pair_scan": {
+          "total": 3,
+          "greedy_hid": 0,
+          "bo8_hid": 0
+        },
+        "conf3_two_pass_slice_norm": {
+          "total": 3,
+          "greedy_hid": 0,
+          "bo8_hid": 0
+        }
+      },
+      "greedy_outcomes": {
+        "conf3_above_minmax_mid_i32": 0,
+        "conf3_backoff_bounded_mask_i32": 0,
+        "conf3_even_weighted_cap_sum_i32": 0,
+        "conf3_excess_capped_sum_i32": 0,
+        "conf3_local_valley_count_i32": 0,
+        "conf3_longest_nondec_run_i32": 0,
+        "conf3_perm_budget_gate_i32": 0,
+        "conf3_range_divisible_count_i32": 0,
+        "conf3_sla_penalty_bands_i32": 0,
+        "conf3_strictly_interior_minmax_i32": 0,
+        "conf3_sum_above_min_i32": 0,
+        "conf3_two_sum_pair_count_i32": 0
+      },
+      "bo8_outcomes": {
+        "conf3_above_minmax_mid_i32": 0,
+        "conf3_backoff_bounded_mask_i32": 0,
+        "conf3_even_weighted_cap_sum_i32": 0,
+        "conf3_excess_capped_sum_i32": 0,
+        "conf3_local_valley_count_i32": 0,
+        "conf3_longest_nondec_run_i32": 0,
+        "conf3_perm_budget_gate_i32": 0,
+        "conf3_range_divisible_count_i32": 0,
+        "conf3_sla_penalty_bands_i32": 0,
+        "conf3_strictly_interior_minmax_i32": 0,
+        "conf3_sum_above_min_i32": 0,
+        "conf3_two_sum_pair_count_i32": 0
+      }
+    },
+    "14b_v94": {
+      "backbone": "Qwen/Qwen3-14B",
+      "layer_split": 20,
+      "num_think_tokens": 8,
+      "max_prompt_len": 160,
+      "checkpoint_path": "qwen3_14b_v94_v5_sft.safetensors",
+      "greedy_public_solved": 0,
+      "greedy_hidden_solved": 0,
+      "greedy_wrong_accepts": 0,
+      "bo8_public_solved": 0,
+      "bo8_hidden_solved": 0,
+      "bo8_wrong_accepts": 0,
+      "total": 12,
+      "by_group": {
+        "conf3_bitflag_state_policy": {
+          "total": 3,
+          "greedy_hid": 0,
+          "bo8_hid": 0
+        },
+        "conf3_filtered_scale_etl": {
+          "total": 3,
+          "greedy_hid": 0,
+          "bo8_hid": 0
+        },
+        "conf3_helper_and_pair_scan": {
+          "total": 3,
+          "greedy_hid": 0,
+          "bo8_hid": 0
+        },
+        "conf3_two_pass_slice_norm": {
+          "total": 3,
+          "greedy_hid": 0,
+          "bo8_hid": 0
+        }
+      },
+      "greedy_outcomes": {
+        "conf3_above_minmax_mid_i32": 0,
+        "conf3_backoff_bounded_mask_i32": 0,
+        "conf3_even_weighted_cap_sum_i32": 0,
+        "conf3_excess_capped_sum_i32": 0,
+        "conf3_local_valley_count_i32": 0,
+        "conf3_longest_nondec_run_i32": 0,
+        "conf3_perm_budget_gate_i32": 0,
+        "conf3_range_divisible_count_i32": 0,
+        "conf3_sla_penalty_bands_i32": 0,
+        "conf3_strictly_interior_minmax_i32": 0,
+        "conf3_sum_above_min_i32": 0,
+        "conf3_two_sum_pair_count_i32": 0
+      },
+      "bo8_outcomes": {
+        "conf3_above_minmax_mid_i32": 0,
+        "conf3_backoff_bounded_mask_i32": 0,
+        "conf3_even_weighted_cap_sum_i32": 0,
+        "conf3_excess_capped_sum_i32": 0,
+        "conf3_local_valley_count_i32": 0,
+        "conf3_longest_nondec_run_i32": 0,
+        "conf3_perm_budget_gate_i32": 0,
+        "conf3_range_divisible_count_i32": 0,
+        "conf3_sla_penalty_bands_i32": 0,
+        "conf3_strictly_interior_minmax_i32": 0,
+        "conf3_sum_above_min_i32": 0,
+        "conf3_two_sum_pair_count_i32": 0
+      }
+    },
+    "14b_v10": {
+      "backbone": "Qwen/Qwen3-14B",
+      "layer_split": 20,
+      "num_think_tokens": 16,
+      "max_prompt_len": 256,
+      "checkpoint_path": "qwen3_14b_v10_v5_sft.safetensors",
+      "greedy_public_solved": 1,
+      "greedy_hidden_solved": 1,
+      "greedy_wrong_accepts": 0,
+      "bo8_public_solved": 1,
+      "bo8_hidden_solved": 2,
+      "bo8_wrong_accepts": 0,
+      "total": 12,
+      "by_group": {
+        "conf3_bitflag_state_policy": {
+          "total": 3,
+          "greedy_hid": 0,
+          "bo8_hid": 0
+        },
+        "conf3_filtered_scale_etl": {
+          "total": 3,
+          "greedy_hid": 0,
+          "bo8_hid": 0
+        },
+        "conf3_helper_and_pair_scan": {
+          "total": 3,
+          "greedy_hid": 1,
+          "bo8_hid": 2
+        },
+        "conf3_two_pass_slice_norm": {
+          "total": 3,
+          "greedy_hid": 0,
+          "bo8_hid": 0
+        }
+      },
+      "greedy_outcomes": {
+        "conf3_above_minmax_mid_i32": 0,
+        "conf3_backoff_bounded_mask_i32": 0,
+        "conf3_even_weighted_cap_sum_i32": 0,
+        "conf3_excess_capped_sum_i32": 0,
+        "conf3_local_valley_count_i32": 0,
+        "conf3_longest_nondec_run_i32": 0,
+        "conf3_perm_budget_gate_i32": 0,
+        "conf3_range_divisible_count_i32": 0,
+        "conf3_sla_penalty_bands_i32": 0,
+        "conf3_strictly_interior_minmax_i32": 0,
+        "conf3_sum_above_min_i32": 0,
+        "conf3_two_sum_pair_count_i32": 1
+      },
+      "bo8_outcomes": {
+        "conf3_above_minmax_mid_i32": 0,
+        "conf3_backoff_bounded_mask_i32": 0,
+        "conf3_even_weighted_cap_sum_i32": 0,
+        "conf3_excess_capped_sum_i32": 0,
+        "conf3_local_valley_count_i32": 1,
+        "conf3_longest_nondec_run_i32": 0,
+        "conf3_perm_budget_gate_i32": 0,
+        "conf3_range_divisible_count_i32": 0,
+        "conf3_sla_penalty_bands_i32": 0,
+        "conf3_strictly_interior_minmax_i32": 0,
+        "conf3_sum_above_min_i32": 0,
+        "conf3_two_sum_pair_count_i32": 1
+      }
+    }
+  },
+  "wall_seconds": 776.65
+}
