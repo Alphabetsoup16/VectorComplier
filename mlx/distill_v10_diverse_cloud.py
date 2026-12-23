@@ -46,24 +46,25 @@ for _p in (ROOT / "sdk" / "python", ROOT / "mlx"):
     if _p.is_dir() and str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from distill_rust_wasm_corpus import (  # noqa: E402
-    _collect_used_locals,
-    _emit_i32_const,
-    _remap_locals_in_body,
-    _rewrite_llvm_while_pattern,
-)
-from macro_ir_codec import compress_to_macro_tokens  # noqa: E402
-from vectorcompiler import canonical_sig_id  # noqa: E402
-from vectorcompiler.client import ManifoldClient  # noqa: E402
-from vectorcompiler.helper_library import inspect_helper_execution  # noqa: E402
-from vectorcompiler.mask import MaskOracle  # noqa: E402
-from vectorcompiler.neural import TYPED_VOCAB_NAMES_V5  # noqa: E402
 from vectorcompiler.prompt_conditioning import (  # noqa: E402
     BUILTIN_I32_CONSTS,
     extract_prompt_literals,
 )
 
-V5_NAME_TO_ID: dict[str, int] = {n: i for i, n in enumerate(TYPED_VOCAB_NAMES_V5)}
+# `distill_rust_wasm_corpus` (transitively `mlx`) and `macro_ir_codec` are imported
+# lazily inside CPU-only lifting helpers so `--phase generate` runs cleanly on CUDA.
+_TYPED_VOCAB_V5_CACHE: dict[str, int] | None = None
+
+
+def _v5_name_to_id() -> dict[str, int]:
+    global _TYPED_VOCAB_V5_CACHE
+    if _TYPED_VOCAB_V5_CACHE is None:
+        from vectorcompiler.neural import TYPED_VOCAB_NAMES_V5
+
+        _TYPED_VOCAB_V5_CACHE = {n: i for i, n in enumerate(TYPED_VOCAB_NAMES_V5)}
+    return _TYPED_VOCAB_V5_CACHE
+
+
 MAX_SEQ_LEN = 128
 MAX_PROMPT_TOKENS = 256
 GUARD_PREFIX_HEX = "cafebabe00000000"
@@ -215,6 +216,8 @@ def _ngrams(text: str, n: int = 5) -> set[tuple[str, ...]]:
 
 def _emit_i32_v5(val: int, out: list[str], i32_lits: list[int]) -> bool:
     """Emit a `172`-vocab token sequence for signed i32 `val` using builtins or `i32_lit_k`."""
+    from distill_rust_wasm_corpus import _emit_i32_const
+
     w = _i32(val)
     if _emit_i32_const(w, out):
         return True
@@ -233,6 +236,7 @@ def _ir_body_to_v5_tokens(
     i64_lits: list[int],
 ) -> bool:
     """Recursively convert Program IR v2 body into Macro-IR v5 token names (with literal slots)."""
+    v5_map = _v5_name_to_id()
     for ins in instrs:
         op = str(ins.get("op"))
         if op in ("local_get", "local_set"):
@@ -240,7 +244,7 @@ def _ir_body_to_v5_tokens(
         elif op == "local_tee":
             idx = int(ins["index"])
             s_name, g_name = f"local_set_{idx}", f"local_get_{idx}"
-            if s_name not in V5_NAME_TO_ID or g_name not in V5_NAME_TO_ID:
+            if s_name not in v5_map or g_name not in v5_map:
                 return False
             out.extend([s_name, g_name])
             continue
@@ -297,7 +301,7 @@ def _ir_body_to_v5_tokens(
         elif op == "block":
             res = ins.get("result") or "void"
             opener = f"block_{res}"
-            if opener not in V5_NAME_TO_ID:
+            if opener not in v5_map:
                 return False
             out.append(opener)
             if not _ir_body_to_v5_tokens(list(ins.get("body") or []), out, i32_lits, i64_lits):
@@ -316,7 +320,7 @@ def _ir_body_to_v5_tokens(
         elif op == "if_else":
             res = ins.get("result") or "void"
             opener = f"if_{res}"
-            if opener not in V5_NAME_TO_ID:
+            if opener not in v5_map:
                 return False
             out.append(opener)
             if not _ir_body_to_v5_tokens(list(ins.get("then_body") or []), out, i32_lits, i64_lits):
@@ -330,7 +334,7 @@ def _ir_body_to_v5_tokens(
             continue
         else:
             name = op
-        if name not in V5_NAME_TO_ID:
+        if name not in v5_map:
             return False
         out.append(name)
     return True
@@ -341,6 +345,14 @@ def _canonicalize_v5_module(
     i32_lits: list[int],
     i64_lits: list[int],
 ) -> tuple[list[str], list[str], int | None] | None:
+    from distill_rust_wasm_corpus import (
+        _collect_used_locals,
+        _remap_locals_in_body,
+        _rewrite_llvm_while_pattern,
+    )
+    from macro_ir_codec import compress_to_macro_tokens
+
+    v5_map = _v5_name_to_id()
     func = mod["func"]
     sig = func["sig"]
     params = list(sig.get("params") or [])
@@ -383,7 +395,7 @@ def _canonicalize_v5_module(
                 toks = folded
         except Exception:
             pass
-        if all(t in V5_NAME_TO_ID for t in toks) and 2 <= len(toks) <= MAX_SEQ_LEN:
+        if all(t in v5_map for t in toks) and 2 <= len(toks) <= MAX_SEQ_LEN:
             return toks, compact_locals, mem_pages
     return None
 
@@ -441,7 +453,7 @@ def _build_probe_cases(
 
 
 def _oracle_decode_v5(
-    oracle: MaskOracle,
+    oracle: Any,
     toks: list[str],
     *,
     param_types: list[str],
@@ -516,6 +528,12 @@ def _extract_helper0_decl(helper_fn: str) -> str | None:
 
 def _compile_and_lift_one(spec: dict[str, Any]) -> list[dict[str, Any]]:
     """Compile one `#![no_std]` Rust spec -> `.wasm` -> Macro-IR v5 -> dual Wasmtime verification."""
+    from vectorcompiler import canonical_sig_id
+    from vectorcompiler.client import ManifoldClient
+    from vectorcompiler.helper_library import inspect_helper_execution
+    from vectorcompiler.mask import MaskOracle
+
+    v5_map = _v5_name_to_id()
     rust_fn = str(spec.get("rust_fn") or "").strip()
     helper_fn = spec.get("helper_rust_fn")
     prompt = str(spec.get("prompt") or "").strip()
@@ -759,7 +777,7 @@ def _compile_and_lift_one(spec: dict[str, Any]) -> list[dict[str, Any]]:
                 ):
                     return []
 
-            ids = [V5_NAME_TO_ID[t] for t in toks]
+            ids = [v5_map[t] for t in toks]
             sig_id = canonical_sig_id(
                 ptypes,
                 rtype,
