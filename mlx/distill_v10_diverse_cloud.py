@@ -26,6 +26,8 @@ from __future__ import annotations
 
 import argparse
 import copy
+import datetime
+import hashlib
 import json
 import os
 import random
@@ -36,7 +38,7 @@ import sys
 import tempfile
 import time
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -69,6 +71,44 @@ MAX_SEQ_LEN = 128
 MAX_PROMPT_TOKENS = 256
 GUARD_PREFIX_HEX = "cafebabe00000000"
 GUARD_SUFFIX_HEX = "deadbeef"
+
+REQUIRED_EXCLUSION_SUITES: tuple[tuple[str, str], ...] = (
+    ("AlgoBench_v1", "benchmarks/algo_bench_v1/suite.json"),
+    ("RealWorldBench_v1", "benchmarks/real_world_bench_v1/suite.json"),
+    ("RealWorldBench_v2", "benchmarks/real_world_bench_v2/suite.json"),
+    ("confirmation_v2", "benchmarks/research_v1/confirmation_v2_suite.json"),
+    ("confirmation_v3", "benchmarks/research_v1/confirmation_v3_suite.json"),
+)
+
+_CONSTRAINT_HINTS: tuple[str, ...] = (
+    "use 2 distinct non-builtin constants (primes or bps values between 11 and 997)",
+    "use realistic domain constants (avoid only 0/1/2/10/100)",
+    "include explicit empty/zero/boundary handling",
+)
+
+VERIFICATION_TIER_TRANSLATION = "translation_verified"
+VERIFICATION_TIER_INDEPENDENT = "independent_semantic_verified"
+
+_FUNNEL_KEYS: tuple[str, ...] = (
+    "raw_specs",
+    "parseable",
+    "compiled_wasm",
+    "lifted_ir",
+    "oracle_valid",
+    "wasm_equiv_passed",
+    "helper_exec_verified",
+    "independent_semantic_verified",
+    "independent_semantic_failed",
+    "overlap_rejected",
+    "token_len_rejected",
+    "exact_duplicates",
+    "paraphrases_admitted",
+    "admitted_total",
+    "admitted_translation_verified",
+    "admitted_independent_semantic_verified",
+)
+
+_HEX64_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 
 _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
 _FN_SOLVE_RE = re.compile(
@@ -201,6 +241,81 @@ Example B (helper_composition):
 def _i32(v: int) -> int:
     u = int(v) & 0xFFFFFFFF
     return u - 0x100000000 if u >= 0x80000000 else u
+
+
+def _trunc_div_i32(a: int, b: int) -> int:
+    """Signed 32-bit integer division truncated toward zero (matches Rust/Wasm i32.div_s)."""
+    a32, b32 = _i32(a), _i32(b)
+    if b32 == 0:
+        return 0
+    q = abs(a32) // abs(b32)
+    return _i32(-q if (a32 < 0) ^ (b32 < 0) else q)
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.parent / f"{path.name}.tmp"
+    with tmp.open("w", encoding="utf-8") as fh:
+        fh.write(text)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)
+
+
+def _atomic_write_json(path: Path, obj: Any) -> None:
+    _atomic_write_text(path, json.dumps(obj, indent=2, sort_keys=True) + "\n")
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        while True:
+            chunk = fh.read(65536)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _sha256_json(obj: Any) -> str:
+    payload = json.dumps(obj, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _git_sha() -> str:
+    try:
+        proc = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            return proc.stdout.strip()
+    except Exception:
+        pass
+    return "unavailable"
+
+
+def compute_cost_per_1k(invoiced_usd: float | None, admitted_count: int) -> dict[str, Any]:
+    """Compute invoiced cost per 1,000 admitted examples; fail closed on zero output."""
+    if admitted_count <= 0:
+        raise ValueError("Cannot compute cost per 1,000 examples with 0 admitted examples")
+    if invoiced_usd is None:
+        return {
+            "status": "unavailable",
+            "invoiced_usd": None,
+            "admitted_count": int(admitted_count),
+            "cost_per_1k_usd": None,
+        }
+    return {
+        "status": "ok",
+        "invoiced_usd": float(invoiced_usd),
+        "admitted_count": int(admitted_count),
+        "cost_per_1k_usd": float(invoiced_usd) * 1000.0 / float(admitted_count),
+    }
 
 
 def _norm(text: str) -> str:
@@ -441,13 +556,13 @@ def _build_probe_cases(
             cases.append({"args": [ptr, len(s), *extra], "memory_hex": mh})
         return cases
     pools = (
-        [0, 1, 5, 12, 25, 100],
-        [-4, 0, 3, 7, 15, 42],
-        [1, 2, 4, 8, 17, 250],
+        [0, 1, 5, 12, 25, 100, 10000],
+        [-4, 0, 3, 7, 15, 42, 50000],
+        [1, 2, 4, 8, 17, 250, 100000],
     )
     out: list[dict[str, Any]] = []
-    for ci in range(6):
-        args = [pools[(ci + pi) % len(pools)][(ci * 2 + pi) % 6] for pi in range(len(param_types))]
+    for ci in range(7):
+        args = [pools[(ci + pi) % len(pools)][(ci * 2 + pi) % 7] for pi in range(len(param_types))]
         out.append({"args": args})
     return out
 
@@ -526,12 +641,363 @@ def _extract_helper0_decl(helper_fn: str) -> str | None:
     return m.group(0) + ";"
 
 
-def _compile_and_lift_one(spec: dict[str, Any]) -> list[dict[str, Any]]:
-    """Compile one `#![no_std]` Rust spec -> `.wasm` -> Macro-IR v5 -> dual Wasmtime verification."""
+def _match_independent_semantic_oracle(
+    spec: dict[str, Any],
+    *,
+    prompt: str,
+    ptypes: Sequence[str],
+    allow_mem: bool,
+    has_helper: bool,
+    is_mut: bool,
+    uses_u8: bool,
+) -> tuple[str, list[dict[str, Any]]] | None:
+    """Return `(oracle_name, expected_cases)` derived purely from prompt/contract, never `rust_fn`.
+
+    Each case has `{"args": [...], "expect": int, "memory_hex": str | None, "expect_memory_hex": str | None}`.
+    Returns `None` when no independent semantic oracle applies (so the row stays `translation_verified`).
+    """
+    if has_helper:
+        return None
+
+    contract = spec.get("semantic_contract")
+    if isinstance(contract, dict):
+        kind = str(contract.get("kind") or "")
+        if kind == "scalar_affine_poly" and not allow_mem:
+            op = str(contract.get("op") or "")
+            if op == "xy_plus_c" and len(ptypes) == 2:
+                c = int(contract["c"])
+                pts = [(0, 0), (1, 1), (-1, 5), (-7, -3), (100, -12), (32767, 2), (50000, 50000)]
+                return (
+                    "scalar_affine_poly_i32",
+                    [
+                        {
+                            "args": [x, y],
+                            "expect": _i32(_i32(x * y) + c),
+                            "memory_hex": None,
+                            "expect_memory_hex": None,
+                        }
+                        for x, y in pts
+                    ],
+                )
+            if op == "ax_plus_b" and len(ptypes) == 1:
+                a = int(contract["a"])
+                b = int(contract["b"])
+                pts1 = [0, 1, -1, 7, -19, 1000, 100_000_000]
+                return (
+                    "scalar_affine_poly_i32",
+                    [
+                        {
+                            "args": [x],
+                            "expect": _i32(_i32(a * x) + b),
+                            "memory_hex": None,
+                            "expect_memory_hex": None,
+                        }
+                        for x in pts1
+                    ],
+                )
+        if kind == "bps_clamped_fee" and not allow_mem and len(ptypes) in (1, 2):
+            bps = int(contract["bps"])
+            denom = int(contract.get("denom", 10000))
+            double_mask = (
+                int(contract["double_mask"]) if contract.get("double_mask") is not None else None
+            )
+            cap_val = int(contract["cap"]) if contract.get("cap") is not None else None
+            floor_val = int(contract["floor"]) if contract.get("floor") is not None else None
+            return (
+                "scalar_bps_clamped_fee_i32",
+                _build_bps_fee_oracle_cases(
+                    num_params=len(ptypes),
+                    bps=bps,
+                    denom=denom,
+                    double_mask=double_mask,
+                    cap_val=cap_val,
+                    floor_val=floor_val,
+                ),
+            )
+        if (
+            kind == "slice_threshold_agg"
+            and allow_mem
+            and not is_mut
+            and not uses_u8
+            and len(ptypes) == 2
+        ):
+            op = str(contract["op"])
+            cmp_op = str(contract["cmp"])
+            thr = int(contract["threshold"])
+            if op in ("sum", "count") and cmp_op in (">", ">=", "<", "<=", "=="):
+                return (
+                    "slice_threshold_agg_i32",
+                    _build_slice_threshold_oracle_cases(op=op, cmp_op=cmp_op, threshold=thr),
+                )
+
+    pl = prompt.lower()
+
+    # Pattern 1: pure scalar affine/polynomial (`x * y +/- c` or `a * x +/- b`)
+    _complex_scalar_guard = (
+        "clamp",
+        "cap",
+        "if ",
+        "when ",
+        "bit ",
+        "flag",
+        "/",
+        "%",
+        "shift",
+        "xor",
+        "^",
+        "&",
+        "|",
+        "max",
+        "min",
+        "loop",
+        "abs",
+        "bps",
+    )
+    if not allow_mem and not any(tok in pl for tok in _complex_scalar_guard):
+        if len(ptypes) == 2:
+            m_xy = re.search(r"\b([a-z])\s*\*\s*([a-z])\s*([+-])\s*(\d+)\b", pl)
+            if m_xy and m_xy.group(1) != m_xy.group(2):
+                sign = 1 if m_xy.group(3) == "+" else -1
+                c = sign * int(m_xy.group(4))
+                pts = [(0, 0), (1, 1), (-1, 5), (-7, -3), (100, -12), (32767, 2), (50000, 50000)]
+                return (
+                    "scalar_affine_poly_i32",
+                    [
+                        {
+                            "args": [x, y],
+                            "expect": _i32(_i32(x * y) + c),
+                            "memory_hex": None,
+                            "expect_memory_hex": None,
+                        }
+                        for x, y in pts
+                    ],
+                )
+        elif len(ptypes) == 1:
+            m_ax = re.search(r"\b(?:(\d+)\s*\*\s*x|x\s*\*\s*(\d+))\s*([+-])\s*(\d+)\b", pl)
+            if m_ax:
+                a = int(m_ax.group(1) or m_ax.group(2))
+                sign = 1 if m_ax.group(3) == "+" else -1
+                b = sign * int(m_ax.group(4))
+                pts1 = [0, 1, -1, 7, -19, 1000, 100_000_000]
+                return (
+                    "scalar_affine_poly_i32",
+                    [
+                        {
+                            "args": [x],
+                            "expect": _i32(_i32(a * x) + b),
+                            "memory_hex": None,
+                            "expect_memory_hex": None,
+                        }
+                        for x in pts1
+                    ],
+                )
+
+    # Pattern 2: scalar basis-point clamped fee rule (`amount * bps / 10000`, optional flag double, cap)
+    if not allow_mem and len(ptypes) == 2 and ("amount <= 0" in pl):
+        bps_m = re.search(r"(\d+)\s*bps\s*fee", pl) or re.search(
+            r"amount\s*\*\s*(\d+)\s*/\s*10000", pl
+        )
+        cap_m = re.search(r"(?:cap(?:ped)?\s+at|at\s+most)\s+(\d+)", pl)
+        if bps_m and cap_m:
+            bps = int(bps_m.group(1))
+            cap_val = int(cap_m.group(1))
+            prompt_double_mask: int | None = None
+            m_bit = re.search(r"double[^.,;]*bit\s+(\d+)\s+of\s+flags", pl)
+            m_mask = re.search(r"double[^.,;]*\(\s*flags\s*&\s*(\d+)\s*\)\s*!=\s*0", pl)
+            if m_bit:
+                prompt_double_mask = 1 << int(m_bit.group(1))
+            elif m_mask:
+                prompt_double_mask = int(m_mask.group(1))
+            if prompt_double_mask is not None:
+                return (
+                    "scalar_bps_clamped_fee_i32",
+                    _build_bps_fee_oracle_cases(
+                        num_params=2,
+                        bps=bps,
+                        denom=10000,
+                        double_mask=prompt_double_mask,
+                        cap_val=cap_val,
+                        floor_val=None,
+                    ),
+                )
+
+    # Pattern 3: read-only i32 slice threshold sum/count (`0 if empty`)
+    _complex_slice_guard = (
+        "two-pass",
+        "pass 2",
+        "helper",
+        "mean",
+        "average",
+        "median",
+        "xor",
+        "clamp",
+        "scale",
+        "weight",
+        "strided",
+        "every 2nd",
+        "every 3rd",
+        "in-place",
+        "modify",
+        "normalize",
+        "nested",
+        "window",
+        "adjacent",
+        "run",
+        "streak",
+    )
+    if (
+        allow_mem
+        and not is_mut
+        and not uses_u8
+        and len(ptypes) == 2
+        and "i32 slice" in pl
+        and "empty" in pl
+        and not any(tok in pl for tok in _complex_slice_guard)
+    ):
+        m_sl = re.search(
+            r"\b(sum|count)\b[^.,;]*?\b(?:elements|values|items)\b\s*"
+            r"(strictly greater than|greater than or equal to|strictly less than|less than or equal to|>=|<=|>|<|==)\s*"
+            r"(-?\d+)",
+            pl,
+        )
+        if m_sl:
+            op_map = {
+                "strictly greater than": ">",
+                "greater than or equal to": ">=",
+                "strictly less than": "<",
+                "less than or equal to": "<=",
+                ">": ">",
+                ">=": ">=",
+                "<": "<",
+                "<=": "<=",
+                "==": "==",
+            }
+            return (
+                "slice_threshold_agg_i32",
+                _build_slice_threshold_oracle_cases(
+                    op=m_sl.group(1),
+                    cmp_op=op_map[m_sl.group(2)],
+                    threshold=int(m_sl.group(3)),
+                ),
+            )
+
+    return None
+
+
+def _build_bps_fee_oracle_cases(
+    *,
+    num_params: int,
+    bps: int,
+    denom: int,
+    double_mask: int | None,
+    cap_val: int | None,
+    floor_val: int | None,
+) -> list[dict[str, Any]]:
+    mask = double_mask if double_mask is not None else 0
+    raw_inputs: list[tuple[int, int]] = [
+        (-500, 0),
+        (0, 0),
+        (0, mask),
+        (1, 0),
+        (100, 0),
+        (10000, 0),
+        (10000, mask),
+        (500000, 0),
+        (500000, mask),
+    ]
+    cases: list[dict[str, Any]] = []
+    for amount, flags in raw_inputs:
+        if amount <= 0:
+            exp = 0
+        else:
+            fee = _trunc_div_i32(_i32(amount * bps), denom)
+            if double_mask is not None and (flags & double_mask) != 0:
+                fee = _i32(fee * 2)
+            if floor_val is not None and fee < floor_val:
+                fee = floor_val
+            if cap_val is not None and fee > cap_val:
+                fee = cap_val
+            exp = _i32(fee)
+        args = [amount] if num_params == 1 else [amount, flags]
+        cases.append({"args": args, "expect": exp, "memory_hex": None, "expect_memory_hex": None})
+    return cases
+
+
+def _build_slice_threshold_oracle_cases(
+    *,
+    op: str,
+    cmp_op: str,
+    threshold: int,
+) -> list[dict[str, Any]]:
+    cmp_fns: dict[str, Callable[[int, int], bool]] = {
+        ">": lambda v, t: v > t,
+        ">=": lambda v, t: v >= t,
+        "<": lambda v, t: v < t,
+        "<=": lambda v, t: v <= t,
+        "==": lambda v, t: v == t,
+    }
+    pred = cmp_fns[cmp_op]
+    test_slices: list[tuple[list[int], int | None]] = [
+        ([], 0),
+        ([], -1),
+        ([threshold], 1),
+        ([threshold - 1, threshold, threshold + 1], 3),
+        ([-100, threshold, threshold + 5, 1000], 4),
+        ([threshold + 1, threshold + 1, threshold + 1], 3),
+    ]
+    cases: list[dict[str, Any]] = []
+    for vals, explicit_len in test_slices:
+        ptr, mh = _pack_guarded_i32(vals)
+        length = len(vals) if explicit_len is None else explicit_len
+        if length <= 0:
+            exp = 0
+        else:
+            acc = 0
+            for v in vals[:length]:
+                if pred(_i32(v), _i32(threshold)):
+                    acc = _i32(acc + (1 if op == "count" else _i32(v)))
+            exp = acc
+        cases.append(
+            {
+                "args": [ptr, length],
+                "expect": exp,
+                "memory_hex": mh,
+                "expect_memory_hex": mh.lower(),
+            }
+        )
+    return cases
+
+
+def _compile_and_lift_one_detailed(spec: dict[str, Any]) -> dict[str, Any]:
+    """Compile one `#![no_std]` Rust spec -> `.wasm` -> Macro-IR v5 -> explicit staged verification."""
     from vectorcompiler import canonical_sig_id
     from vectorcompiler.client import ManifoldClient
     from vectorcompiler.helper_library import inspect_helper_execution
     from vectorcompiler.mask import MaskOracle
+
+    fam = str(spec.get("family") or "v10_diverse")
+    spec_id = str(spec.get("id") or spec.get("prompt_id") or "")
+    stages: dict[str, bool] = {
+        "parseable": False,
+        "compiled_wasm": False,
+        "lifted_ir": False,
+        "oracle_valid": False,
+        "wasm_equiv_passed": False,
+        "helper_exec_verified": False,
+        "independent_semantic_verified": False,
+        "independent_semantic_failed": False,
+    }
+
+    def _reject(stage: str, *, semantic_oracle_name: str | None = None) -> dict[str, Any]:
+        return {
+            "id": spec_id,
+            "family": fam,
+            "stages": stages,
+            "reject_stage": stage,
+            "verification_tier": None,
+            "semantic_oracle": semantic_oracle_name,
+            "rows": [],
+        }
 
     v5_map = _v5_name_to_id()
     rust_fn = str(spec.get("rust_fn") or "").strip()
@@ -539,15 +1005,21 @@ def _compile_and_lift_one(spec: dict[str, Any]) -> list[dict[str, Any]]:
     prompt = str(spec.get("prompt") or "").strip()
     paraphrase = str(spec.get("paraphrase") or "").strip()
     if not rust_fn or not prompt or not _FN_SOLVE_RE.search(rust_fn):
-        return []
+        return _reject("parseable")
     if helper_fn:
         helper_fn = str(helper_fn).strip()
         if not _FN_HELPER_RE.search(helper_fn) or "helper0(" not in rust_fn:
-            return []
+            return _reject("parseable")
     if "std::" in rust_fn or (helper_fn and "std::" in helper_fn):
-        return []
+        return _reject("parseable")
     if "println" in rust_fn or "panic!" in rust_fn:
-        return []
+        return _reject("parseable")
+    h_decl: str | None = None
+    if helper_fn:
+        h_decl = _extract_helper0_decl(helper_fn)
+        if not h_decl:
+            return _reject("parseable")
+    stages["parseable"] = True
 
     header = (
         "#![no_std]\n"
@@ -594,14 +1066,10 @@ def _compile_and_lift_one(spec: dict[str, Any]) -> list[dict[str, Any]]:
         wasm_p = td / "cand.wasm"
         rs_p = td / "cand.rs"
         if helper_fn:
-            h_decl = _extract_helper0_decl(helper_fn)
-            if not h_decl:
-                return []
-            # Combined oracle binary (real helper0 linked with solve).
+            assert h_decl is not None
             rs_p.write_text(f"{header}\n{helper_fn}\n\n{solve_export}\n", encoding="utf-8")
             if not _rustc(rs_p, wasm_p):
-                return []
-            # Separate helper0 & extern-solve binaries to prevent LLVM inlining during lift.
+                return _reject("compiled_wasm")
             h_rs, h_wasm = td / "h.rs", td / "h.wasm"
             h_pub = re.sub(
                 r"^(?:#\[[^\]]+\]\s*)*fn\s+helper0",
@@ -610,29 +1078,26 @@ def _compile_and_lift_one(spec: dict[str, Any]) -> list[dict[str, Any]]:
             )
             h_rs.write_text(f"{header}\n{h_pub}\n", encoding="utf-8")
             s_rs, s_wasm = td / "s.rs", td / "s.wasm"
-            s_call = re.sub(r"\bhelper0\s*\(", "unsafe { helper0(", rust_fn)
-            # Safer: wrap the entire solve body in an unsafe block via extern decl.
-            _ = s_call
             s_body_src = f'{header}\nextern "C" {{ {h_decl} }}\n{solve_export}\n'
             s_rs.write_text(s_body_src, encoding="utf-8")
             if not _rustc(h_rs, h_wasm):
-                return []
+                return _reject("compiled_wasm")
             if not _rustc(s_rs, s_wasm, allow_undefined=True):
-                # Fallback wrapping solve body call sites if caller lacked `unsafe`.
                 m_sig = _FN_SOLVE_RE.search(solve_export)
                 if not m_sig:
-                    return []
+                    return _reject("compiled_wasm")
                 wrap_src = (
                     f'{header}\nextern "C" {{ {h_decl} }}\n'
                     f"{solve_export[: m_sig.end()]} unsafe {{ {solve_export[m_sig.end() : -1]} }} }}\n"
                 )
                 s_rs.write_text(wrap_src, encoding="utf-8")
                 if not _rustc(s_rs, s_wasm, allow_undefined=True):
-                    return []
+                    return _reject("compiled_wasm")
         else:
             rs_p.write_text(f"{header}\n{solve_export}\n", encoding="utf-8")
             if not _rustc(rs_p, wasm_p):
-                return []
+                return _reject("compiled_wasm")
+        stages["compiled_wasm"] = True
 
         with ManifoldClient() as mc, MaskOracle(mode="typed_wasm") as oracle:
             try:
@@ -651,7 +1116,7 @@ def _compile_and_lift_one(spec: dict[str, Any]) -> list[dict[str, Any]]:
                     lifted = s_sup["module"]
                     imps = list(lifted.get("imports") or [])
                     if len(imps) != 1 or imps[0].get("name") != "helper0":
-                        return []
+                        return _reject("lifted_ir")
                     _rewrite_import0_to_local0(list(lifted["func"]["body"]))
                     lifted["imports"] = []
                     lifted["helpers"] = [h_mod["func"]]
@@ -659,19 +1124,20 @@ def _compile_and_lift_one(spec: dict[str, Any]) -> list[dict[str, Any]]:
                     sup = mc.superopt(wasm_path=str(wasm_p), export="solve", prove=False)
                     lifted = sup["module"]
             except Exception:
-                return []
+                return _reject("lifted_ir")
             if not isinstance(lifted, dict) or lifted.get("imports"):
-                return []
+                return _reject("lifted_ir")
             helpers = list(lifted.get("helpers") or [])
             if bool(helper_fn) != bool(helpers):
-                return []
+                return _reject("lifted_ir")
             if len(helpers) > 1:
-                return []
+                return _reject("lifted_ir")
             if has_mem and lifted.get("memory_pages") is None:
                 lifted["memory_pages"] = 1
             canon = _canonicalize_v5_module(lifted, i32_lits, i64_lits)
             if canon is None:
-                return []
+                return _reject("lifted_ir")
+            stages["lifted_ir"] = True
             toks, locs, mem_pages = canon
             sig = lifted["func"]["sig"]
             ptypes = [str(x) for x in sig["params"]]
@@ -691,7 +1157,8 @@ def _compile_and_lift_one(spec: dict[str, Any]) -> list[dict[str, Any]]:
                 i64_lits=i64_lits,
             )
             if ir_mod is None:
-                return []
+                return _reject("oracle_valid")
+            stages["oracle_valid"] = True
 
             seed_val = hash(str(spec.get("id") or prompt)) & 0xFFFFFFFF
             probes = _build_probe_cases(
@@ -700,6 +1167,7 @@ def _compile_and_lift_one(spec: dict[str, Any]) -> list[dict[str, Any]]:
             verified_cases: list[dict[str, Any]] = []
             distinct_outs: set[int] = set()
             is_mut = "*mut" in rust_fn
+            uses_u8 = "*const u8" in rust_fn or "*mut u8" in rust_fn
             for pcase in probes:
                 try:
                     r_raw = mc.run(
@@ -722,22 +1190,23 @@ def _compile_and_lift_one(spec: dict[str, Any]) -> list[dict[str, Any]]:
                         fuel=100_000,
                     )
                 except Exception:
-                    return []
+                    return _reject("wasm_equiv_passed")
                 if not r_raw.get("ok") or r_raw.get("trapped"):
-                    return []
+                    return _reject("wasm_equiv_passed")
                 if not r_ir.get("ok") or r_ir.get("trapped"):
-                    return []
+                    return _reject("wasm_equiv_passed")
                 raw_v = r_raw.get("result_i32")
                 ir_v = r_ir.get("result_i32")
                 if raw_v is None or raw_v != ir_v:
-                    return []
+                    return _reject("wasm_equiv_passed")
                 if pcase.get("memory_hex"):
                     m_raw = str(r_raw.get("memory_out_hex") or "").lower()
                     m_ir = str(r_ir.get("memory_out_hex") or "").lower()
-                    if m_raw and m_ir and m_raw != m_ir:
-                        return []
-                    if not is_mut and m_ir and m_ir != str(pcase["memory_hex"]).lower():
-                        return []
+                    # Require observable memory results on both sides when memory is present.
+                    if not m_raw or not m_ir or m_raw != m_ir:
+                        return _reject("wasm_equiv_passed")
+                    if not is_mut and m_ir != str(pcase["memory_hex"]).lower():
+                        return _reject("wasm_equiv_passed")
                 distinct_outs.add(int(ir_v))
                 vc: dict[str, Any] = {
                     "args": [{"type": "i32", "value": _i32(a)} for a in pcase["args"]],
@@ -747,7 +1216,8 @@ def _compile_and_lift_one(spec: dict[str, Any]) -> list[dict[str, Any]]:
                     vc["memory_hex"] = pcase["memory_hex"]
                 verified_cases.append(vc)
             if len(distinct_outs) < 2:
-                return []
+                return _reject("wasm_equiv_passed")
+            stages["wasm_equiv_passed"] = True
 
             if helper_fn and helpers:
                 plain_cases = [
@@ -775,7 +1245,63 @@ def _compile_and_lift_one(spec: dict[str, Any]) -> list[dict[str, Any]]:
                     )
                     or exec_info.get("output_sensitivity") != "output_sensitive"
                 ):
-                    return []
+                    return _reject("helper_exec_verified")
+                stages["helper_exec_verified"] = True
+
+            # Independent semantic verification (derived strictly from prompt/contract, never rust_fn).
+            verification_tier = VERIFICATION_TIER_TRANSLATION
+            semantic_oracle_name: str | None = None
+            oracle_match = _match_independent_semantic_oracle(
+                spec,
+                prompt=prompt,
+                ptypes=ptypes,
+                allow_mem=allow_mem,
+                has_helper=bool(helper_fn and helpers),
+                is_mut=is_mut,
+                uses_u8=uses_u8,
+            )
+            if oracle_match is not None:
+                semantic_oracle_name, semantic_cases = oracle_match
+                for scase in semantic_cases:
+                    try:
+                        r_sem = mc.run(
+                            ir=ir_mod,
+                            args=[int(a) for a in scase["args"]],
+                            memory_hex=scase.get("memory_hex"),
+                            read_memory_len=(len(scase["memory_hex"]) // 2)
+                            if scase.get("memory_hex")
+                            else None,
+                            fuel=100_000,
+                        )
+                    except Exception:
+                        stages["independent_semantic_failed"] = True
+                        return _reject(
+                            "independent_semantic_failed",
+                            semantic_oracle_name=semantic_oracle_name,
+                        )
+                    if not r_sem.get("ok") or r_sem.get("trapped"):
+                        stages["independent_semantic_failed"] = True
+                        return _reject(
+                            "independent_semantic_failed",
+                            semantic_oracle_name=semantic_oracle_name,
+                        )
+                    got_v = r_sem.get("result_i32")
+                    if got_v is None or _i32(got_v) != _i32(scase["expect"]):
+                        stages["independent_semantic_failed"] = True
+                        return _reject(
+                            "independent_semantic_failed",
+                            semantic_oracle_name=semantic_oracle_name,
+                        )
+                    if scase.get("expect_memory_hex"):
+                        m_sem = str(r_sem.get("memory_out_hex") or "").lower()
+                        if not m_sem or m_sem != str(scase["expect_memory_hex"]).lower():
+                            stages["independent_semantic_failed"] = True
+                            return _reject(
+                                "independent_semantic_failed",
+                                semantic_oracle_name=semantic_oracle_name,
+                            )
+                stages["independent_semantic_verified"] = True
+                verification_tier = VERIFICATION_TIER_INDEPENDENT
 
             ids = [v5_map[t] for t in toks]
             sig_id = canonical_sig_id(
@@ -784,7 +1310,6 @@ def _compile_and_lift_one(spec: dict[str, Any]) -> list[dict[str, Any]]:
                 locs=locs,
                 has_memory=allow_mem,
             )
-            fam = str(spec.get("family") or "v10_diverse")
             base_row: dict[str, Any] = {
                 "family": fam,
                 "source": f"v10_30b_{fam}",
@@ -803,6 +1328,9 @@ def _compile_and_lift_one(spec: dict[str, Any]) -> list[dict[str, Any]]:
                 "tok_names": toks,
                 "ids": ids,
                 "cases": verified_cases,
+                "verification_tier": verification_tier,
+                "semantic_oracle": semantic_oracle_name,
+                "is_paraphrase": False,
             }
             out_rows = [base_row]
             if paraphrase and _norm(paraphrase) != _norm(prompt):
@@ -811,8 +1339,22 @@ def _compile_and_lift_one(spec: dict[str, Any]) -> list[dict[str, Any]]:
                     para_row = copy.deepcopy(base_row)
                     para_row["prompt"] = paraphrase
                     para_row["source"] = f"v10_30b_{fam}_para"
+                    para_row["is_paraphrase"] = True
                     out_rows.append(para_row)
-            return out_rows
+            return {
+                "id": spec_id,
+                "family": fam,
+                "stages": stages,
+                "reject_stage": None,
+                "verification_tier": verification_tier,
+                "semantic_oracle": semantic_oracle_name,
+                "rows": out_rows,
+            }
+
+
+def _compile_and_lift_one(spec: dict[str, Any]) -> list[dict[str, Any]]:
+    """Compile one `#![no_std]` Rust spec -> `.wasm` -> Macro-IR v5 -> dual Wasmtime verification."""
+    return list(_compile_and_lift_one_detailed(spec)["rows"])
 
 
 def _extract_json_obj(text: str) -> dict[str, Any] | None:
@@ -931,7 +1473,94 @@ Example B (helper_composition):
 """
 
 
-def _build_gen_prompts(num_prompts: int, seed: int) -> list[dict[str, Any]]:
+def _format_task_text(dname: str, idea: str, c_hint: str, task_number: int) -> str:
+    helper_note = (
+        "IMPORTANT: This task MUST define `fn helper0(...) -> i32` in `<HELPER>` and call `helper0(...)` from `solve`."
+        if dname == "helper_composition"
+        else "IMPORTANT: Emit `<HELPER>NONE</HELPER>`."
+    )
+    return (
+        f"Domain: {dname}\n"
+        f"Task pattern: {idea}\n"
+        f"Extra constraint: {c_hint}.\n"
+        f"{helper_note}\n"
+        f"Make task #{task_number} genuinely distinct in logic and wording."
+    )
+
+
+def _strip_embedded_fewshot(text: str) -> str:
+    needle = f"\n\n{_TAG_FEWSHOT}"
+    if text.endswith(needle):
+        return text[: -len(needle)]
+    if text.endswith(_TAG_FEWSHOT):
+        return text[: -len(_TAG_FEWSHOT)].rstrip()
+    return text
+
+
+def _build_chat_messages(
+    item: dict[str, Any], *, prefix_order: str = "system_fewshot"
+) -> list[dict[str, str]]:
+    """Build `[system, user]` chat messages for `system_fewshot` (APC-friendly) or `user_fewshot`."""
+    if prefix_order not in ("system_fewshot", "user_fewshot"):
+        raise ValueError(f"Unsupported prefix_order: {prefix_order!r}")
+    raw_task = item.get("task_text")
+    task_text = (
+        str(raw_task)
+        if raw_task is not None
+        else _strip_embedded_fewshot(str(item.get("user") or ""))
+    )
+    if prefix_order == "system_fewshot":
+        system_content = f"{_TAG_SYSTEM_PROMPT.rstrip()}\n\n{_TAG_FEWSHOT}"
+        user_content = task_text
+    else:
+        system_content = _TAG_SYSTEM_PROMPT
+        user_content = f"{task_text}\n\n{_TAG_FEWSHOT}"
+    return [
+        {"role": "system", "content": system_content},
+        {"role": "user", "content": user_content},
+    ]
+
+
+def _render_messages_plain(messages: Sequence[dict[str, str]]) -> str:
+    return "".join(f"<|{m['role']}|>\n{m['content']}\n" for m in messages)
+
+
+def _shared_prefix_len_chars(texts: Sequence[str]) -> int:
+    if not texts:
+        return 0
+    if len(texts) == 1:
+        return len(texts[0])
+    min_len = min(len(t) for t in texts)
+    first = texts[0]
+    for i in range(min_len):
+        ch = first[i]
+        if any(t[i] != ch for t in texts[1:]):
+            return i
+    return min_len
+
+
+def _shared_prefix_len_tokens(token_seqs: Sequence[Sequence[int]]) -> int:
+    if not token_seqs:
+        return 0
+    if len(token_seqs) == 1:
+        return len(token_seqs[0])
+    min_len = min(len(s) for s in token_seqs)
+    first = token_seqs[0]
+    for i in range(min_len):
+        tok_id = first[i]
+        if any(seq[i] != tok_id for seq in token_seqs[1:]):
+            return i
+    return min_len
+
+
+def _build_gen_prompts(
+    num_prompts: int,
+    seed: int,
+    *,
+    prefix_order: str = "system_fewshot",
+) -> list[dict[str, Any]]:
+    if prefix_order not in ("system_fewshot", "user_fewshot"):
+        raise ValueError(f"Unsupported prefix_order: {prefix_order!r}")
     rng = random.Random(seed)
     weighted_domains: list[tuple[str, tuple[str, ...]]] = []
     for name, weight, ideas in DOMAINS:
@@ -941,65 +1570,547 @@ def _build_gen_prompts(num_prompts: int, seed: int) -> list[dict[str, Any]]:
     for i in range(num_prompts):
         dname, ideas = rng.choice(weighted_domains)
         idea = rng.choice(ideas)
-        c_hint = rng.choice(
-            [
-                "use 2 distinct non-builtin constants (primes or bps values between 11 and 997)",
-                "use realistic domain constants (avoid only 0/1/2/10/100)",
-                "include explicit empty/zero/boundary handling",
-            ]
-        )
-        helper_note = (
-            "IMPORTANT: This task MUST define `fn helper0(...) -> i32` in `<HELPER>` and call `helper0(...)` from `solve`."
-            if dname == "helper_composition"
-            else "IMPORTANT: Emit `<HELPER>NONE</HELPER>`."
-        )
+        c_hint = rng.choice(_CONSTRAINT_HINTS)
+        task_text = _format_task_text(dname, idea, c_hint, i + 1)
         user_msg = (
-            f"Domain: {dname}\n"
-            f"Task pattern: {idea}\n"
-            f"Extra constraint: {c_hint}.\n"
-            f"{helper_note}\n"
-            f"Make task #{i + 1} genuinely distinct in logic and wording.\n\n"
-            f"{_TAG_FEWSHOT}"
+            task_text if prefix_order == "system_fewshot" else f"{task_text}\n\n{_TAG_FEWSHOT}"
         )
-        prompts_meta.append({"id": f"v10_{i:05d}", "family": dname, "user": user_msg})
+        pid = f"v10_{i:05d}"
+        prompts_meta.append(
+            {
+                "id": pid,
+                "prompt_id": pid,
+                "family": dname,
+                "idea": idea,
+                "constraint_hint": c_hint,
+                "task_text": task_text,
+                "user": user_msg,
+            }
+        )
     return prompts_meta
 
 
-def _run_generate_vllm(args: argparse.Namespace) -> None:
+def build_paired_manifest(
+    seed: int = 1001,
+    *,
+    prompts_per_domain: int = 8,
+    num_samples: int = 2,
+) -> dict[str, Any]:
+    """Build deterministic development paired manifest (default: 8 prompts x 8 domains x 2 samples = 128)."""
+    if prompts_per_domain <= 0 or num_samples <= 0:
+        raise ValueError("prompts_per_domain and num_samples must be positive")
+    rng = random.Random(seed)
+    prompts: list[dict[str, Any]] = []
+    global_idx = 0
+    for domain_idx, (dname, _weight, ideas) in enumerate(DOMAINS):
+        idea_order = list(ideas)
+        rng.shuffle(idea_order)
+        for local_idx in range(prompts_per_domain):
+            idea = idea_order[local_idx % len(idea_order)]
+            c_hint = _CONSTRAINT_HINTS[
+                (domain_idx * prompts_per_domain + local_idx) % len(_CONSTRAINT_HINTS)
+            ]
+            prompt_id = f"pair_s{seed}_{domain_idx:02d}_{dname}_{local_idx:02d}"
+            task_text = _format_task_text(dname, idea, c_hint, global_idx + 1)
+            prompts.append(
+                {
+                    "id": prompt_id,
+                    "prompt_id": prompt_id,
+                    "family": dname,
+                    "domain_index": domain_idx,
+                    "local_index": local_idx,
+                    "prompt_index": global_idx,
+                    "idea": idea,
+                    "constraint_hint": c_hint,
+                    "task_text": task_text,
+                    "num_samples": int(num_samples),
+                    "sample_seed": int(seed) * 10_000 + global_idx,
+                }
+            )
+            global_idx += 1
+    manifest_sha256 = _sha256_json(prompts)
+    return {
+        "schema_version": "v10_paired_manifest_v1",
+        "seed": int(seed),
+        "num_domains": len(DOMAINS),
+        "prompts_per_domain": int(prompts_per_domain),
+        "num_samples": int(num_samples),
+        "total_prompts": len(prompts),
+        "total_completions": len(prompts) * int(num_samples),
+        "manifest_sha256": manifest_sha256,
+        "prompts": prompts,
+    }
+
+
+def save_paired_manifest(path: Path, manifest: dict[str, Any]) -> Path:
+    _atomic_write_json(path, manifest)
+    return path
+
+
+def load_paired_manifest(path: Path) -> dict[str, Any]:
+    if not path.is_file():
+        raise FileNotFoundError(f"Paired manifest not found: {path}")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if (
+        not isinstance(data, dict)
+        or not isinstance(data.get("prompts"), list)
+        or not data["prompts"]
+    ):
+        raise ValueError(f"Invalid paired manifest format: {path}")
+    prompts = data["prompts"]
+    expected_sha = data.get("manifest_sha256")
+    if expected_sha is not None:
+        actual_sha = _sha256_json(prompts)
+        if str(expected_sha) != actual_sha:
+            raise ValueError(
+                f"Paired manifest SHA-256 mismatch for {path}: expected {expected_sha}, got {actual_sha}"
+            )
+    seen_ids: set[str] = set()
+    for item in prompts:
+        if not isinstance(item, dict):
+            raise ValueError("Paired manifest prompt entry must be a dict")
+        pid = str(item.get("prompt_id") or item.get("id") or "")
+        if not pid:
+            raise ValueError("Paired manifest prompt entry missing prompt_id")
+        if pid in seen_ids:
+            raise ValueError(f"Duplicate prompt_id in paired manifest: {pid}")
+        seen_ids.add(pid)
+        item.setdefault("prompt_id", pid)
+        item.setdefault("id", pid)
+        if not item.get("family") or not (item.get("task_text") or item.get("user")):
+            raise ValueError(f"Paired manifest entry {pid} missing family or task_text")
+    return data
+
+
+def _compute_generation_config_hash(
+    *,
+    model_id: str,
+    gen_backend: str,
+    prefix_order: str,
+    quantization: str,
+    dtype: str,
+    kv_cache_dtype: str,
+    enable_prefix_caching: bool,
+    num_samples: int,
+    temperature: float,
+    top_p: float,
+    max_new_tokens: int,
+    seed: int,
+    vllm_chunk_size: int,
+    prompt_ids: Sequence[str],
+) -> str:
+    return _sha256_json(
+        {
+            "model_id": model_id,
+            "gen_backend": gen_backend,
+            "prefix_order": prefix_order,
+            "quantization": quantization,
+            "dtype": dtype,
+            "kv_cache_dtype": kv_cache_dtype,
+            "enable_prefix_caching": bool(enable_prefix_caching),
+            "num_samples": int(num_samples),
+            "temperature": float(temperature),
+            "top_p": float(top_p),
+            "max_new_tokens": int(max_new_tokens),
+            "seed": int(seed),
+            "vllm_chunk_size": int(vllm_chunk_size),
+            "prompt_ids_sha256": _sha256_json(list(prompt_ids)),
+        }
+    )
+
+
+_SHARD_NAME_RE = re.compile(r"^shard_(\d{4})\.jsonl$")
+
+
+class ShardStore:
+    """Immutable completed shards + atomic `progress.json` commit protocol for resumable generation."""
+
+    def __init__(self, shard_dir: Path, config_hash: str, *, resume: bool = False) -> None:
+        self.shard_dir = Path(shard_dir)
+        self.progress_path = self.shard_dir / "progress.json"
+        self.config_hash = str(config_hash)
+        self.completed_prompt_ids: list[str] = []
+        self.completed_prompt_id_set: set[str] = set()
+        self.shard_files: list[str] = []
+        self.total_parsed: int = 0
+        self.total_outputs: int = 0
+        self.seen_normalized_prompts: set[str] = set()
+        self.resumed: bool = False
+
+        self.shard_dir.mkdir(parents=True, exist_ok=True)
+        if self.progress_path.is_file():
+            if not resume:
+                raise FileExistsError(
+                    f"Shard progress already exists at {self.progress_path}; "
+                    "pass --resume or choose a fresh --shard-dir."
+                )
+            raw = json.loads(self.progress_path.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict):
+                raise ValueError(f"Corrupt progress.json at {self.progress_path}")
+            found_hash = str(raw.get("config_hash") or "")
+            if found_hash != self.config_hash:
+                raise ValueError(
+                    f"Resume config_hash mismatch in {self.progress_path}: "
+                    f"expected {self.config_hash}, found {found_hash}"
+                )
+            shard_files = [str(x) for x in (raw.get("shard_files") or [])]
+            completed_ids = [str(x) for x in (raw.get("completed_prompt_ids") or [])]
+            if len(completed_ids) != len(set(completed_ids)):
+                raise ValueError("Corrupt progress.json: duplicate completed_prompt_ids")
+            seen_record_ids: set[str] = set()
+            for sf in shard_files:
+                sp = self.shard_dir / sf
+                if not sp.is_file():
+                    raise FileNotFoundError(
+                        f"Committed shard listed in progress.json missing: {sp}"
+                    )
+                for line in sp.read_text(encoding="utf-8").splitlines():
+                    if not line.strip():
+                        continue
+                    rec = json.loads(line)
+                    rid = str(rec.get("id") or "")
+                    if rid:
+                        if rid in seen_record_ids:
+                            raise ValueError(f"Duplicate record id {rid!r} across committed shards")
+                        seen_record_ids.add(rid)
+                    pl = _norm(str(rec.get("prompt") or ""))
+                    if pl:
+                        self.seen_normalized_prompts.add(pl)
+            self.shard_files = shard_files
+            self.completed_prompt_ids = completed_ids
+            self.completed_prompt_id_set = set(completed_ids)
+            self.total_parsed = int(raw.get("total_parsed", 0))
+            self.total_outputs = int(raw.get("total_outputs", 0))
+            self.resumed = True
+
+    def _next_shard_name(self) -> str:
+        max_idx = -1
+        for sf in self.shard_files:
+            m = _SHARD_NAME_RE.match(sf)
+            if m:
+                max_idx = max(max_idx, int(m.group(1)))
+        for p in self.shard_dir.iterdir():
+            if not p.is_file():
+                continue
+            m = _SHARD_NAME_RE.match(p.name)
+            if m:
+                max_idx = max(max_idx, int(m.group(1)))
+        return f"shard_{max_idx + 1:04d}.jsonl"
+
+    def commit_chunk(
+        self,
+        chunk_prompt_ids: Sequence[str],
+        records: Sequence[dict[str, Any]],
+        *,
+        chunk_outputs: int,
+    ) -> Path:
+        for pid in chunk_prompt_ids:
+            if pid in self.completed_prompt_id_set:
+                raise ValueError(f"Duplicate prompt_id commit attempted: {pid}")
+        shard_name = self._next_shard_name()
+        shard_path = self.shard_dir / shard_name
+        lines = "".join(json.dumps(r, separators=(",", ":")) + "\n" for r in records)
+        _atomic_write_text(shard_path, lines)
+
+        self.shard_files.append(shard_name)
+        for pid in chunk_prompt_ids:
+            self.completed_prompt_ids.append(pid)
+            self.completed_prompt_id_set.add(pid)
+        self.total_parsed += len(records)
+        self.total_outputs += int(chunk_outputs)
+        for rec in records:
+            pl = _norm(str(rec.get("prompt") or ""))
+            if pl:
+                self.seen_normalized_prompts.add(pl)
+
+        _atomic_write_json(
+            self.progress_path,
+            {
+                "schema_version": "v10_shard_progress_v1",
+                "config_hash": self.config_hash,
+                "completed_prompt_ids": self.completed_prompt_ids,
+                "shard_files": self.shard_files,
+                "total_parsed": self.total_parsed,
+                "total_outputs": self.total_outputs,
+            },
+        )
+        return shard_path
+
+    def assemble_output(self, out_jsonl: Path) -> int:
+        out_lines: list[str] = []
+        seen_ids: set[str] = set()
+        seen_prompt_sample: set[tuple[str, str]] = set()
+        for sf in self.shard_files:
+            sp = self.shard_dir / sf
+            if not sp.is_file():
+                raise FileNotFoundError(f"Committed shard missing during assembly: {sp}")
+            for line in sp.read_text(encoding="utf-8").splitlines():
+                if not line.strip():
+                    continue
+                rec = json.loads(line)
+                rid = str(rec.get("id") or "")
+                pid = str(rec.get("prompt_id") or "")
+                if rid:
+                    if rid in seen_ids:
+                        raise ValueError(f"Duplicate record id during shard assembly: {rid}")
+                    seen_ids.add(rid)
+                if pid and rid:
+                    key = (pid, rid)
+                    if key in seen_prompt_sample:
+                        raise ValueError(f"Duplicate (prompt_id, id) during assembly: {key}")
+                    seen_prompt_sample.add(key)
+                out_lines.append(json.dumps(rec, separators=(",", ":")) + "\n")
+        _atomic_write_text(out_jsonl, "".join(out_lines))
+        return len(out_lines)
+
+
+def gen_manifest_path(out_jsonl: Path) -> Path:
+    return Path(f"{out_jsonl}.gen_manifest.json")
+
+
+def _inspect_hf_quantization_config(model_id: str) -> dict[str, Any] | None:
+    try:
+        from transformers import AutoConfig
+
+        cfg = AutoConfig.from_pretrained(model_id, trust_remote_code=False)
+        qcfg = getattr(cfg, "quantization_config", None)
+        if qcfg is None and hasattr(cfg, "to_dict"):
+            qcfg = cfg.to_dict().get("quantization_config")
+        if isinstance(qcfg, dict):
+            return qcfg
+    except Exception:
+        pass
+    return None
+
+
+def _build_vllm_llm_kwargs(
+    args: argparse.Namespace,
+    *,
+    hf_quant_config: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    quant = str(getattr(args, "quantization", "auto"))
+    if quant not in ("auto", "fp8", "none"):
+        raise ValueError(f"Unsupported --quantization: {quant!r}")
+    if quant == "none" and hf_quant_config:
+        raise ValueError(
+            f"--quantization none requested, but checkpoint {args.model_id} defines "
+            f"quantization_config={hf_quant_config!r}"
+        )
+    kwargs: dict[str, Any] = {
+        "model": args.model_id,
+        "dtype": str(getattr(args, "dtype", "bfloat16")),
+        "max_model_len": 2048,
+        "gpu_memory_utilization": 0.90,
+        "trust_remote_code": False,
+        "enable_prefix_caching": bool(getattr(args, "enable_prefix_caching", True)),
+    }
+    kv_dtype = str(getattr(args, "kv_cache_dtype", "auto"))
+    if kv_dtype != "auto":
+        kwargs["kv_cache_dtype"] = kv_dtype
+    if quant == "fp8":
+        kwargs["quantization"] = "fp8"
+    return kwargs
+
+
+def _collect_runtime_env_info(
+    *,
+    llm: Any = None,
+    gen_backend: str,
+    args: argparse.Namespace,
+    hf_quant_config: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    vllm_ver: str | None = None
+    torch_ver: str | None = None
+    gpu_info: dict[str, Any] = {"available": False, "name": None, "vram_gb": None, "count": 0}
+    try:
+        import vllm
+
+        vllm_ver = str(getattr(vllm, "__version__", "unknown"))
+    except Exception:
+        pass
+    try:
+        import torch
+
+        torch_ver = str(getattr(torch, "__version__", "unknown"))
+        if torch.cuda.is_available():
+            props = torch.cuda.get_device_properties(0)
+            gpu_info = {
+                "available": True,
+                "name": str(torch.cuda.get_device_name(0)),
+                "vram_gb": round(float(props.total_memory) / float(1024**3), 2),
+                "count": int(torch.cuda.device_count()),
+                "cuda_version": str(getattr(torch.version, "cuda", None)),
+            }
+    except Exception:
+        pass
+
+    resolved_dtype = str(getattr(args, "dtype", "bfloat16"))
+    resolved_kv_dtype = str(getattr(args, "kv_cache_dtype", "auto"))
+    resolved_apc = bool(getattr(args, "enable_prefix_caching", True))
+    resolved_quant: str | None = None
+    if isinstance(hf_quant_config, dict) and hf_quant_config.get("quant_method"):
+        resolved_quant = str(hf_quant_config["quant_method"])
+    elif getattr(args, "quantization", "auto") == "fp8":
+        resolved_quant = "fp8"
+    elif getattr(args, "quantization", "auto") == "none":
+        resolved_quant = "none"
+
+    if llm is not None:
+        eng = getattr(llm, "llm_engine", None)
+        mc = getattr(eng, "model_config", None) if eng is not None else None
+        cc = getattr(eng, "cache_config", None) if eng is not None else None
+        if mc is not None:
+            if getattr(mc, "dtype", None) is not None:
+                resolved_dtype = str(mc.dtype)
+            if getattr(mc, "quantization", None) is not None:
+                resolved_quant = str(mc.quantization)
+        if cc is not None:
+            if getattr(cc, "cache_dtype", None) is not None:
+                resolved_kv_dtype = str(cc.cache_dtype)
+            if getattr(cc, "enable_prefix_caching", None) is not None:
+                resolved_apc = bool(cc.enable_prefix_caching)
+
+    return {
+        "gen_backend": gen_backend,
+        "vllm_version": vllm_ver,
+        "torch_version": torch_ver,
+        "gpu": gpu_info,
+        "dtype": resolved_dtype,
+        "kv_cache_dtype": resolved_kv_dtype,
+        "enable_prefix_caching": resolved_apc,
+        "requested_quantization": str(getattr(args, "quantization", "auto")),
+        "resolved_quantization": resolved_quant or "none",
+        "quantization_config": hf_quant_config,
+    }
+
+
+def _resolve_generation_prompts(
+    args: argparse.Namespace,
+) -> tuple[list[dict[str, Any]], int, dict[str, Any] | None]:
+    if args.paired_manifest_in is not None and args.paired_manifest_out is not None:
+        raise ValueError("Pass at most one of --paired-manifest-in or --paired-manifest-out")
+    if args.paired_manifest_in is not None:
+        manifest = load_paired_manifest(args.paired_manifest_in)
+        return (
+            list(manifest["prompts"]),
+            int(manifest.get("num_samples", args.num_samples)),
+            manifest,
+        )
+    if args.paired_manifest_out is not None:
+        manifest = build_paired_manifest(
+            seed=args.seed,
+            prompts_per_domain=8,
+            num_samples=args.num_samples,
+        )
+        save_paired_manifest(args.paired_manifest_out, manifest)
+        return list(manifest["prompts"]), int(manifest["num_samples"]), manifest
+    prompts = _build_gen_prompts(args.num_prompts, args.seed, prefix_order=args.prefix_order)
+    return prompts, int(args.num_samples), None
+
+
+def _run_generate_vllm(args: argparse.Namespace) -> dict[str, Any]:
     from huggingface_hub import HfApi
     from transformers import AutoTokenizer
     from vllm import LLM, SamplingParams
 
     t0 = time.perf_counter()
-    prompts_meta = _build_gen_prompts(args.num_prompts, args.seed)
+    if args.resume and args.shard_dir is None:
+        raise ValueError("--resume requires --shard-dir")
+    prompts_meta, eff_num_samples, paired_manifest = _resolve_generation_prompts(args)
+    prompt_ids = [str(it.get("prompt_id") or it["id"]) for it in prompts_meta]
+    chunk_sz = max(1, int(args.vllm_chunk_size))
+    push_every = max(0, int(args.push_every))
+
+    config_hash = _compute_generation_config_hash(
+        model_id=args.model_id,
+        gen_backend="vllm",
+        prefix_order=args.prefix_order,
+        quantization=args.quantization,
+        dtype=args.dtype,
+        kv_cache_dtype=args.kv_cache_dtype,
+        enable_prefix_caching=bool(args.enable_prefix_caching),
+        num_samples=eff_num_samples,
+        temperature=args.temperature,
+        top_p=args.top_p,
+        max_new_tokens=args.max_new_tokens,
+        seed=args.seed,
+        vllm_chunk_size=chunk_sz,
+        prompt_ids=prompt_ids,
+    )
+
+    shard_store: ShardStore | None = None
+    if args.shard_dir is not None:
+        shard_store = ShardStore(args.shard_dir, config_hash, resume=bool(args.resume))
+
+    pending_prompts = (
+        [
+            it
+            for it in prompts_meta
+            if str(it.get("prompt_id") or it["id"]) not in shard_store.completed_prompt_id_set
+        ]
+        if shard_store is not None
+        else list(prompts_meta)
+    )
+    skipped_resume = len(prompts_meta) - len(pending_prompts)
+
     print(
-        f"[vllm] Loading {args.model_id} for {len(prompts_meta)} prompts x {args.num_samples} samples...",
+        f"[vllm] Loading {args.model_id} (prefix_order={args.prefix_order}, "
+        f"quantization={args.quantization}, chunk_size={chunk_sz}, push_every={push_every}) "
+        f"for {len(pending_prompts)}/{len(prompts_meta)} prompts x {eff_num_samples} samples...",
         flush=True,
     )
+    hf_quant_config = _inspect_hf_quantization_config(args.model_id)
+    llm_kwargs = _build_vllm_llm_kwargs(args, hf_quant_config=hf_quant_config)
+
+    load_t0 = time.perf_counter()
     tok = AutoTokenizer.from_pretrained(args.model_id)
-    llm = LLM(
-        model=args.model_id,
-        dtype="bfloat16",
-        max_model_len=2048,
-        gpu_memory_utilization=0.90,
-        trust_remote_code=False,
-    )
+    llm = LLM(**llm_kwargs)
+    model_load_s = time.perf_counter() - load_t0
+
     sampling = SamplingParams(
-        n=args.num_samples,
+        n=eff_num_samples,
         temperature=args.temperature,
         top_p=args.top_p,
         max_tokens=args.max_new_tokens,
+        seed=args.seed,
     )
 
+    # Measure shared prefix on rendered chat prompts for telemetry.
+    sample_for_prefix = prompts_meta[: min(16, len(prompts_meta))]
+    rendered_sample = [
+        tok.apply_chat_template(
+            _build_chat_messages(it, prefix_order=args.prefix_order),
+            tokenize=False,
+            add_generation_prompt=True,
+        )
+        for it in sample_for_prefix
+    ]
+    shared_prefix_chars = _shared_prefix_len_chars(rendered_sample)
+    shared_prefix_tokens: int | None = None
+    if rendered_sample:
+        try:
+            tok_seqs = [tok.encode(r, add_special_tokens=False) for r in rendered_sample]
+            shared_prefix_tokens = _shared_prefix_len_tokens(tok_seqs)
+        except Exception:
+            shared_prefix_tokens = None
+
     args.out_jsonl.parent.mkdir(parents=True, exist_ok=True)
-    seen: set[str] = set()
-    total_parsed = 0
-    total_outputs = 0
+    seen: set[str] = set(shard_store.seen_normalized_prompts) if shard_store is not None else set()
+    total_parsed = shard_store.total_parsed if shard_store is not None else 0
+    total_outputs = shard_store.total_outputs if shard_store is not None else 0
+    all_records_unsharded: list[dict[str, Any]] = []
     printed_sample = False
+    generation_s = 0.0
+    upload_s = 0.0
+    prompts_since_push = 0
 
     def _push() -> None:
+        nonlocal upload_s
+        if args.no_remote_upload:
+            return
         token = os.environ.get("HF_TOKEN")
         if token and args.hf_push_repo and args.hf_push_path and args.out_jsonl.is_file():
+            ut0 = time.perf_counter()
             HfApi(token=token).upload_file(
                 path_or_fileobj=str(args.out_jsonl),
                 path_in_repo=args.hf_push_path,
@@ -1007,70 +2118,192 @@ def _run_generate_vllm(args: argparse.Namespace) -> None:
                 repo_type="dataset",
                 commit_message=f"chore(v10): raw vLLM distilled specs ({total_parsed} parsed)",
             )
+            upload_s += time.perf_counter() - ut0
             print(f"  [push] -> {args.hf_push_repo}/{args.hf_push_path}", flush=True)
 
-    chunk_sz = max(64, int(args.push_every))
-    with args.out_jsonl.open("w", encoding="utf-8") as fh:
-        for s in range(0, len(prompts_meta), chunk_sz):
-            chunk = prompts_meta[s : s + chunk_sz]
-            rendered = [
-                tok.apply_chat_template(
-                    [
-                        {"role": "system", "content": _TAG_SYSTEM_PROMPT},
-                        {"role": "user", "content": it["user"]},
-                    ],
-                    tokenize=False,
-                    add_generation_prompt=True,
-                )
-                for it in chunk
-            ]
-            outputs = llm.generate(rendered, sampling)
-            for it, req_out in zip(chunk, outputs, strict=True):
-                for ri, comp in enumerate(req_out.outputs):
-                    total_outputs += 1
-                    txt = comp.text
-                    if not printed_sample:
-                        print(f"  [sample-raw] {txt[:500]!r}", flush=True)
-                        printed_sample = True
-                    parsed = _extract_tagged_spec(txt)
-                    if parsed is None:
-                        continue
-                    if it["family"] == "helper_composition" and not parsed["helper_rust_fn"]:
-                        continue
-                    pl = _norm(str(parsed["prompt"]))
-                    if not pl or pl in seen:
-                        continue
-                    seen.add(pl)
-                    rec = {"id": f"{it['id']}_s{ri}", "family": it["family"], **parsed}
-                    fh.write(json.dumps(rec, separators=(",", ":")) + "\n")
-                    total_parsed += 1
-            fh.flush()
-            done = s + len(chunk)
-            el = time.perf_counter() - t0
-            rate = 100.0 * total_parsed / max(1, total_outputs)
-            print(
-                f"  [vllm-gen] {done:04d}/{len(prompts_meta)} parsed={total_parsed}/{total_outputs} "
-                f"({rate:.1f}% unique, {el:.1f}s)",
-                flush=True,
+    for s in range(0, len(pending_prompts), chunk_sz):
+        chunk = pending_prompts[s : s + chunk_sz]
+        rendered = [
+            tok.apply_chat_template(
+                _build_chat_messages(it, prefix_order=args.prefix_order),
+                tokenize=False,
+                add_generation_prompt=True,
             )
+            for it in chunk
+        ]
+        gt0 = time.perf_counter()
+        outputs = llm.generate(rendered, sampling)
+        generation_s += time.perf_counter() - gt0
+
+        chunk_records: list[dict[str, Any]] = []
+        chunk_outputs = 0
+        chunk_prompt_ids: list[str] = []
+        for it, req_out in zip(chunk, outputs, strict=True):
+            pid = str(it.get("prompt_id") or it["id"])
+            chunk_prompt_ids.append(pid)
+            for ri, comp in enumerate(req_out.outputs):
+                chunk_outputs += 1
+                total_outputs += 1
+                txt = comp.text
+                if not printed_sample:
+                    print(f"  [sample-raw] {txt[:500]!r}", flush=True)
+                    printed_sample = True
+                parsed = _extract_tagged_spec(txt)
+                if parsed is None:
+                    continue
+                if it["family"] == "helper_composition" and not parsed["helper_rust_fn"]:
+                    continue
+                pl = _norm(str(parsed["prompt"]))
+                if not pl or pl in seen:
+                    continue
+                seen.add(pl)
+                rec = {
+                    "id": f"{pid}_s{ri}",
+                    "prompt_id": pid,
+                    "sample_index": ri,
+                    "family": it["family"],
+                    **parsed,
+                }
+                chunk_records.append(rec)
+                total_parsed += 1
+
+        if shard_store is not None:
+            shard_store.commit_chunk(chunk_prompt_ids, chunk_records, chunk_outputs=chunk_outputs)
+        else:
+            all_records_unsharded.extend(chunk_records)
+            _atomic_write_text(
+                args.out_jsonl,
+                "".join(json.dumps(r, separators=(",", ":")) + "\n" for r in all_records_unsharded),
+            )
+
+        done = skipped_resume + s + len(chunk)
+        prompts_since_push += len(chunk)
+        el = time.perf_counter() - t0
+        rate = 100.0 * total_parsed / max(1, total_outputs)
+        print(
+            f"  [vllm-gen] {done:04d}/{len(prompts_meta)} parsed={total_parsed}/{total_outputs} "
+            f"({rate:.1f}% unique, gen={generation_s:.1f}s, total={el:.1f}s)",
+            flush=True,
+        )
+        if not args.no_remote_upload and push_every > 0 and prompts_since_push >= push_every:
+            if shard_store is not None:
+                shard_store.assemble_output(args.out_jsonl)
             _push()
-    print(f"Done vLLM generate: {total_parsed} unique specs in {time.perf_counter() - t0:.1f}s")
+            prompts_since_push = 0
+
+    if shard_store is not None:
+        shard_store.assemble_output(args.out_jsonl)
+    elif not args.out_jsonl.is_file():
+        _atomic_write_text(
+            args.out_jsonl,
+            "".join(json.dumps(r, separators=(",", ":")) + "\n" for r in all_records_unsharded),
+        )
+    if not args.no_remote_upload and prompts_since_push > 0:
+        _push()
+
+    env_info = _collect_runtime_env_info(
+        llm=llm,
+        gen_backend="vllm",
+        args=args,
+        hf_quant_config=hf_quant_config,
+    )
+    total_s = time.perf_counter() - t0
+    manifest_obj: dict[str, Any] = {
+        "schema_version": "v10_gen_manifest_v1",
+        "timestamp_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "git_sha": _git_sha(),
+        "model_id": args.model_id,
+        "prefix_order": args.prefix_order,
+        "seed": int(args.seed),
+        "num_prompts": len(prompts_meta),
+        "num_samples": eff_num_samples,
+        "temperature": float(args.temperature),
+        "top_p": float(args.top_p),
+        "max_new_tokens": int(args.max_new_tokens),
+        "vllm_chunk_size": chunk_sz,
+        "push_every": push_every,
+        "no_remote_upload": bool(args.no_remote_upload),
+        "paired_manifest_in": str(args.paired_manifest_in) if args.paired_manifest_in else None,
+        "paired_manifest_out": str(args.paired_manifest_out) if args.paired_manifest_out else None,
+        "paired_manifest_sha256": (
+            paired_manifest.get("manifest_sha256") if paired_manifest else None
+        ),
+        "shard_dir": str(args.shard_dir) if args.shard_dir else None,
+        "resumed": bool(shard_store.resumed) if shard_store is not None else False,
+        "config_hash": config_hash,
+        "shared_prefix_chars": shared_prefix_chars,
+        "shared_prefix_tokens": shared_prefix_tokens,
+        "timing": {
+            "model_load_s": round(model_load_s, 3),
+            "generation_s": round(generation_s, 3),
+            "upload_s": round(upload_s, 3),
+            "total_s": round(total_s, 3),
+        },
+        "counts": {
+            "prompts_total": len(prompts_meta),
+            "prompts_executed": len(pending_prompts),
+            "prompts_skipped_resume": skipped_resume,
+            "total_outputs": total_outputs,
+            "total_parsed": total_parsed,
+        },
+        **env_info,
+    }
+    _atomic_write_json(gen_manifest_path(args.out_jsonl), manifest_obj)
+    print(f"Done vLLM generate: {total_parsed} unique specs in {total_s:.1f}s")
+    return manifest_obj
 
 
-def _run_generate(args: argparse.Namespace) -> None:
+def _run_generate(args: argparse.Namespace) -> dict[str, Any]:
     if args.gen_backend == "vllm":
-        _run_generate_vllm(args)
-        return
+        return _run_generate_vllm(args)
     import torch
     from huggingface_hub import HfApi
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
     t0 = time.perf_counter()
-    prompts_meta = _build_gen_prompts(args.num_prompts, args.seed)
+    if args.resume and args.shard_dir is None:
+        raise ValueError("--resume requires --shard-dir")
+    prompts_meta, eff_num_samples, paired_manifest = _resolve_generation_prompts(args)
+    prompt_ids = [str(it.get("prompt_id") or it["id"]) for it in prompts_meta]
+    config_hash = _compute_generation_config_hash(
+        model_id=args.model_id,
+        gen_backend="transformers",
+        prefix_order=args.prefix_order,
+        quantization=args.quantization,
+        dtype=args.dtype,
+        kv_cache_dtype=args.kv_cache_dtype,
+        enable_prefix_caching=False,
+        num_samples=eff_num_samples,
+        temperature=args.temperature,
+        top_p=args.top_p,
+        max_new_tokens=args.max_new_tokens,
+        seed=args.seed,
+        vllm_chunk_size=args.batch_size,
+        prompt_ids=prompt_ids,
+    )
+    shard_store = (
+        ShardStore(args.shard_dir, config_hash, resume=bool(args.resume))
+        if args.shard_dir is not None
+        else None
+    )
+    pending_prompts = (
+        [
+            it
+            for it in prompts_meta
+            if str(it.get("prompt_id") or it["id"]) not in shard_store.completed_prompt_id_set
+        ]
+        if shard_store is not None
+        else list(prompts_meta)
+    )
+    skipped_resume = len(prompts_meta) - len(pending_prompts)
+
     print(
-        f"Loading {args.model_id} for {len(prompts_meta)} prompts x {args.num_samples} samples...",
+        f"Loading {args.model_id} for {len(pending_prompts)}/{len(prompts_meta)} prompts "
+        f"x {eff_num_samples} samples...",
         flush=True,
     )
+    hf_quant_config = _inspect_hf_quantization_config(args.model_id)
+    load_t0 = time.perf_counter()
     tok = AutoTokenizer.from_pretrained(args.model_id)
     if tok.pad_token_id is None:
         tok.pad_token_id = tok.eos_token_id
@@ -1079,16 +2312,25 @@ def _run_generate(args: argparse.Namespace) -> None:
         args.model_id, dtype=torch.bfloat16, device_map="auto"
     )
     model.eval()
+    model_load_s = time.perf_counter() - load_t0
 
     args.out_jsonl.parent.mkdir(parents=True, exist_ok=True)
-    seen: set[str] = set()
-    total_parsed = 0
+    seen: set[str] = set(shard_store.seen_normalized_prompts) if shard_store is not None else set()
+    total_parsed = shard_store.total_parsed if shard_store is not None else 0
+    total_outputs = shard_store.total_outputs if shard_store is not None else 0
+    all_records_unsharded: list[dict[str, Any]] = []
     done_since_push = 0
     printed_sample = False
+    generation_s = 0.0
+    upload_s = 0.0
 
     def _push() -> None:
+        nonlocal upload_s
+        if args.no_remote_upload:
+            return
         token = os.environ.get("HF_TOKEN")
         if token and args.hf_push_repo and args.hf_push_path and args.out_jsonl.is_file():
+            ut0 = time.perf_counter()
             HfApi(token=token).upload_file(
                 path_or_fileobj=str(args.out_jsonl),
                 path_in_repo=args.hf_push_path,
@@ -1096,91 +2338,208 @@ def _run_generate(args: argparse.Namespace) -> None:
                 repo_type="dataset",
                 commit_message=f"chore(v10): raw distilled specs ({total_parsed} parsed)",
             )
+            upload_s += time.perf_counter() - ut0
             print(f"  [push] -> {args.hf_push_repo}/{args.hf_push_path}", flush=True)
 
-    with args.out_jsonl.open("w", encoding="utf-8") as fh:
-        for s in range(0, len(prompts_meta), args.batch_size):
-            batch = prompts_meta[s : s + args.batch_size]
-            texts = [
-                tok.apply_chat_template(
-                    [
-                        {"role": "system", "content": _TAG_SYSTEM_PROMPT},
-                        {"role": "user", "content": it["user"]},
-                    ],
-                    tokenize=False,
-                    add_generation_prompt=True,
-                )
-                for it in batch
-            ]
-            enc = tok(
-                texts, return_tensors="pt", padding=True, truncation=True, max_length=1024
-            ).to(model.device)
-            p_len = int(enc["input_ids"].shape[1])
-            with torch.no_grad():
-                out = model.generate(
-                    **enc,
-                    max_new_tokens=args.max_new_tokens,
-                    do_sample=True,
-                    temperature=args.temperature,
-                    top_p=args.top_p,
-                    num_return_sequences=args.num_samples,
-                    pad_token_id=tok.pad_token_id,
-                )
-            for bi, it in enumerate(batch):
-                for ri in range(args.num_samples):
-                    txt = tok.decode(
-                        out[bi * args.num_samples + ri, p_len:], skip_special_tokens=True
-                    )
-                    if not printed_sample:
-                        print(f"  [sample-raw] {txt[:500]!r}", flush=True)
-                        printed_sample = True
-                    parsed = _extract_tagged_spec(txt)
-                    if parsed is None:
-                        continue
-                    pl = _norm(str(parsed["prompt"]))
-                    if not pl or pl in seen:
-                        continue
-                    seen.add(pl)
-                    rec = {"id": f"{it['id']}_s{ri}", "family": it["family"], **parsed}
-                    fh.write(json.dumps(rec, separators=(",", ":")) + "\n")
-                    total_parsed += 1
-            fh.flush()
-            done = s + len(batch)
-            done_since_push += len(batch)
-            el = time.perf_counter() - t0
-            eta = (el / done) * (len(prompts_meta) - done)
-            print(
-                f"  [gen] {done:04d}/{len(prompts_meta)} parsed={total_parsed} "
-                f"({el:.1f}s, eta={eta:.0f}s)",
-                flush=True,
+    for s in range(0, len(pending_prompts), args.batch_size):
+        batch = pending_prompts[s : s + args.batch_size]
+        texts = [
+            tok.apply_chat_template(
+                _build_chat_messages(it, prefix_order=args.prefix_order),
+                tokenize=False,
+                add_generation_prompt=True,
             )
-            if done_since_push >= args.push_every:
-                _push()
-                done_since_push = 0
-    _push()
-    print(f"Done generate: {total_parsed} unique specs in {time.perf_counter() - t0:.1f}s")
+            for it in batch
+        ]
+        enc = tok(texts, return_tensors="pt", padding=True, truncation=True, max_length=1536).to(
+            model.device
+        )
+        p_len = int(enc["input_ids"].shape[1])
+        gt0 = time.perf_counter()
+        with torch.no_grad():
+            out = model.generate(
+                **enc,
+                max_new_tokens=args.max_new_tokens,
+                do_sample=True,
+                temperature=args.temperature,
+                top_p=args.top_p,
+                num_return_sequences=eff_num_samples,
+                pad_token_id=tok.pad_token_id,
+            )
+        generation_s += time.perf_counter() - gt0
+
+        chunk_records: list[dict[str, Any]] = []
+        chunk_outputs = 0
+        chunk_prompt_ids: list[str] = []
+        for bi, it in enumerate(batch):
+            pid = str(it.get("prompt_id") or it["id"])
+            chunk_prompt_ids.append(pid)
+            for ri in range(eff_num_samples):
+                chunk_outputs += 1
+                total_outputs += 1
+                txt = tok.decode(out[bi * eff_num_samples + ri, p_len:], skip_special_tokens=True)
+                if not printed_sample:
+                    print(f"  [sample-raw] {txt[:500]!r}", flush=True)
+                    printed_sample = True
+                parsed = _extract_tagged_spec(txt)
+                if parsed is None:
+                    continue
+                pl = _norm(str(parsed["prompt"]))
+                if not pl or pl in seen:
+                    continue
+                seen.add(pl)
+                rec = {
+                    "id": f"{pid}_s{ri}",
+                    "prompt_id": pid,
+                    "sample_index": ri,
+                    "family": it["family"],
+                    **parsed,
+                }
+                chunk_records.append(rec)
+                total_parsed += 1
+        if shard_store is not None:
+            shard_store.commit_chunk(chunk_prompt_ids, chunk_records, chunk_outputs=chunk_outputs)
+        else:
+            all_records_unsharded.extend(chunk_records)
+            _atomic_write_text(
+                args.out_jsonl,
+                "".join(json.dumps(r, separators=(",", ":")) + "\n" for r in all_records_unsharded),
+            )
+        done = skipped_resume + s + len(batch)
+        done_since_push += len(batch)
+        el = time.perf_counter() - t0
+        eta = (el / max(1, done)) * (len(prompts_meta) - done)
+        print(
+            f"  [gen] {done:04d}/{len(prompts_meta)} parsed={total_parsed} ({el:.1f}s, eta={eta:.0f}s)",
+            flush=True,
+        )
+        if not args.no_remote_upload and args.push_every > 0 and done_since_push >= args.push_every:
+            if shard_store is not None:
+                shard_store.assemble_output(args.out_jsonl)
+            _push()
+            done_since_push = 0
+
+    if shard_store is not None:
+        shard_store.assemble_output(args.out_jsonl)
+    elif not args.out_jsonl.is_file():
+        _atomic_write_text(
+            args.out_jsonl,
+            "".join(json.dumps(r, separators=(",", ":")) + "\n" for r in all_records_unsharded),
+        )
+    if not args.no_remote_upload and done_since_push > 0:
+        _push()
+
+    env_info = _collect_runtime_env_info(
+        llm=None,
+        gen_backend="transformers",
+        args=args,
+        hf_quant_config=hf_quant_config,
+    )
+    total_s = time.perf_counter() - t0
+    manifest_obj: dict[str, Any] = {
+        "schema_version": "v10_gen_manifest_v1",
+        "timestamp_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "git_sha": _git_sha(),
+        "model_id": args.model_id,
+        "prefix_order": args.prefix_order,
+        "seed": int(args.seed),
+        "num_prompts": len(prompts_meta),
+        "num_samples": eff_num_samples,
+        "temperature": float(args.temperature),
+        "top_p": float(args.top_p),
+        "max_new_tokens": int(args.max_new_tokens),
+        "vllm_chunk_size": int(args.batch_size),
+        "push_every": int(args.push_every),
+        "no_remote_upload": bool(args.no_remote_upload),
+        "paired_manifest_in": str(args.paired_manifest_in) if args.paired_manifest_in else None,
+        "paired_manifest_out": str(args.paired_manifest_out) if args.paired_manifest_out else None,
+        "paired_manifest_sha256": (
+            paired_manifest.get("manifest_sha256") if paired_manifest else None
+        ),
+        "shard_dir": str(args.shard_dir) if args.shard_dir else None,
+        "resumed": bool(shard_store.resumed) if shard_store is not None else False,
+        "config_hash": config_hash,
+        "timing": {
+            "model_load_s": round(model_load_s, 3),
+            "generation_s": round(generation_s, 3),
+            "upload_s": round(upload_s, 3),
+            "total_s": round(total_s, 3),
+        },
+        "counts": {
+            "prompts_total": len(prompts_meta),
+            "prompts_executed": len(pending_prompts),
+            "prompts_skipped_resume": skipped_resume,
+            "total_outputs": total_outputs,
+            "total_parsed": total_parsed,
+        },
+        **env_info,
+    }
+    _atomic_write_json(gen_manifest_path(args.out_jsonl), manifest_obj)
+    print(f"Done generate: {total_parsed} unique specs in {total_s:.1f}s")
+    return manifest_obj
 
 
-def _load_forbidden(extra_val_jsonl: Path | None) -> tuple[set[str], set[tuple[str, ...]]]:
+def _load_forbidden_with_manifest(
+    extra_val_jsonl: Path | None,
+    *,
+    strict: bool = False,
+    repo_root: Path | None = None,
+    required_suites: Sequence[tuple[str, str]] = REQUIRED_EXCLUSION_SUITES,
+) -> tuple[set[str], set[tuple[str, ...]], dict[str, Any]]:
+    base_root = repo_root if repo_root is not None else ROOT
     prompts: set[str] = set()
     ngrams: set[tuple[str, ...]] = set()
-    for rel in (
-        "benchmarks/algo_bench_v1/suite.json",
-        "benchmarks/real_world_bench_v1/suite.json",
-        "benchmarks/real_world_bench_v2/suite.json",
-        "benchmarks/research_v1/confirmation_v2_suite.json",
-        "benchmarks/research_v1/confirmation_v3_suite.json",
-    ):
-        p = ROOT / rel
-        if not p.exists():
+    suites_manifest: list[dict[str, Any]] = []
+
+    for suite_name, rel in required_suites:
+        p = base_root / rel
+        if not p.is_file():
+            if strict:
+                raise FileNotFoundError(f"Missing required exclusion benchmark {suite_name}: {p}")
+            suites_manifest.append(
+                {
+                    "name": suite_name,
+                    "rel_path": rel,
+                    "present": False,
+                    "sha256": None,
+                    "task_count": 0,
+                }
+            )
             continue
         d = json.loads(p.read_text(encoding="utf-8"))
-        for t in d.get("tasks", []):
+        tasks = d.get("tasks", [])
+        if strict and not isinstance(tasks, list):
+            raise ValueError(f"Invalid exclusion benchmark format in {suite_name}: {p}")
+        count = 0
+        for t in tasks:
             pr = _norm(str(t.get("prompt", "")))
             if pr:
                 prompts.add(pr)
                 ngrams |= _ngrams(pr)
-    if extra_val_jsonl is not None and extra_val_jsonl.exists():
+                count += 1
+        suites_manifest.append(
+            {
+                "name": suite_name,
+                "rel_path": rel,
+                "present": True,
+                "sha256": _sha256_file(p),
+                "task_count": count,
+            }
+        )
+
+    val_manifest: dict[str, Any] = {
+        "path": str(extra_val_jsonl) if extra_val_jsonl is not None else None,
+        "present": False,
+        "sha256": None,
+        "row_count": 0,
+    }
+    if extra_val_jsonl is None:
+        if strict:
+            raise ValueError("--strict-exclusions requires --val-jsonl")
+    else:
+        if not extra_val_jsonl.is_file():
+            raise FileNotFoundError(f"Validation exclusion file not found: {extra_val_jsonl}")
+        val_rows = 0
         with extra_val_jsonl.open("r", encoding="utf-8") as fh:
             for line in fh:
                 if not line.strip():
@@ -1190,11 +2549,108 @@ def _load_forbidden(extra_val_jsonl: Path | None) -> tuple[set[str], set[tuple[s
                 if pr:
                     prompts.add(pr)
                     ngrams |= _ngrams(pr)
+                    val_rows += 1
+        val_manifest = {
+            "path": str(extra_val_jsonl),
+            "present": True,
+            "sha256": _sha256_file(extra_val_jsonl),
+            "row_count": val_rows,
+        }
+
+    manifest = {
+        "strict": bool(strict),
+        "suites": suites_manifest,
+        "val_jsonl": val_manifest,
+        "total_forbidden_prompts": len(prompts),
+        "total_forbidden_5grams": len(ngrams),
+    }
+    return prompts, ngrams, manifest
+
+
+def _load_forbidden(extra_val_jsonl: Path | None) -> tuple[set[str], set[tuple[str, ...]]]:
+    prompts, ngrams, _ = _load_forbidden_with_manifest(extra_val_jsonl, strict=False)
     return prompts, ngrams
 
 
-def _run_compile_lift_verify(args: argparse.Namespace) -> None:
+def _load_pinned_tokenizer(
+    tokenizer_json: Path | None,
+    expected_sha256: str | None,
+    *,
+    strict: bool = False,
+) -> tuple[Any, dict[str, Any]]:
+    tok_path = tokenizer_json
+    if tok_path is None:
+        if strict:
+            raise ValueError("--strict-exclusions requires --tokenizer-json")
+        if expected_sha256 is not None:
+            raise ValueError("--expected-tokenizer-sha256 requires --tokenizer-json")
+        cand = Path("/tmp/vc-cache/qwen3-14b-4bit/tokenizer.json")
+        if cand.is_file():
+            tok_path = cand
+        else:
+            return None, {
+                "path": None,
+                "present": False,
+                "sha256": None,
+                "expected_sha256": None,
+                "verified": False,
+            }
+
+    if not tok_path.is_file():
+        raise FileNotFoundError(f"Tokenizer JSON not found: {tok_path}")
+
+    actual_sha = _sha256_file(tok_path)
+    if strict and not expected_sha256:
+        raise ValueError("--strict-exclusions requires --expected-tokenizer-sha256")
+    verified = False
+    if expected_sha256 is not None:
+        exp_norm = str(expected_sha256).strip().lower()
+        if not _HEX64_RE.match(exp_norm):
+            raise ValueError(
+                f"Invalid --expected-tokenizer-sha256 (must be 64 hex chars): {expected_sha256!r}"
+            )
+        if actual_sha.lower() != exp_norm:
+            raise ValueError(
+                f"Tokenizer SHA-256 mismatch for {tok_path}: expected {exp_norm}, got {actual_sha}"
+            )
+        verified = True
+
+    from vectorcompiler.mlx_runtime import load_qwen_bpe_tokenizer
+
+    qtok = load_qwen_bpe_tokenizer(tok_path)
+    return qtok, {
+        "path": str(tok_path),
+        "present": True,
+        "sha256": actual_sha,
+        "expected_sha256": expected_sha256.strip().lower() if expected_sha256 else None,
+        "verified": verified,
+    }
+
+
+def _empty_funnel_bucket() -> dict[str, int]:
+    return {k: 0 for k in _FUNNEL_KEYS}
+
+
+def _run_compile_lift_verify(
+    args: argparse.Namespace,
+    *,
+    repo_root: Path | None = None,
+) -> dict[str, Any]:
+    from vectorcompiler.prompt_conditioning import format_row_prompt
+
     t0 = time.perf_counter()
+    strict = bool(getattr(args, "strict_exclusions", False))
+    forb_prompts, forb_5grams, exclusion_manifest = _load_forbidden_with_manifest(
+        args.val_jsonl,
+        strict=strict,
+        repo_root=repo_root,
+    )
+    qtok, tokenizer_manifest = _load_pinned_tokenizer(
+        getattr(args, "tokenizer_json", None),
+        getattr(args, "expected_tokenizer_sha256", None),
+        strict=strict,
+    )
+
     raw_specs = [
         json.loads(line)
         for line in args.in_jsonl.read_text(encoding="utf-8").splitlines()
@@ -1202,54 +2658,112 @@ def _run_compile_lift_verify(args: argparse.Namespace) -> None:
     ]
     if args.limit > 0:
         raw_specs = raw_specs[: args.limit]
-    forb_prompts, forb_5grams = _load_forbidden(args.val_jsonl)
 
-    qtok = None
-    tok_cand = Path("/tmp/vc-cache/qwen3-14b-4bit/tokenizer.json")
-    if tok_cand.is_file():
-        from vectorcompiler.mlx_runtime import load_qwen_bpe_tokenizer
-        from vectorcompiler.prompt_conditioning import format_row_prompt
+    totals = _empty_funnel_bucket()
+    by_family_funnel: dict[str, dict[str, int]] = {}
 
-        qtok = load_qwen_bpe_tokenizer(tok_cand)
+    def _fam_bucket(fam: str) -> dict[str, int]:
+        if fam not in by_family_funnel:
+            by_family_funnel[fam] = _empty_funnel_bucket()
+        return by_family_funnel[fam]
+
+    def _inc(fam: str, key: str, delta: int = 1) -> None:
+        totals[key] += delta
+        _fam_bucket(fam)[key] += delta
 
     accepted: list[dict[str, Any]] = []
     seen_prompts: set[str] = set()
-    by_family = Counter()
-    skipped_leak = 0
-    skipped_tok = 0
-    lifted_specs = 0
+    by_family_admitted: Counter[str] = Counter()
 
-    with ProcessPoolExecutor(max_workers=args.workers) as pool:
-        for rows in pool.map(_compile_and_lift_one, raw_specs, chunksize=8):
-            if not rows:
+    if args.workers <= 1:
+        detailed_iter = map(_compile_and_lift_one_detailed, raw_specs)
+        detailed_results = list(detailed_iter)
+    else:
+        with ProcessPoolExecutor(max_workers=args.workers) as pool:
+            detailed_results = list(
+                pool.map(_compile_and_lift_one_detailed, raw_specs, chunksize=8)
+            )
+
+    for res in detailed_results:
+        fam = str(res.get("family") or "v10_diverse")
+        _inc(fam, "raw_specs")
+        st = res.get("stages") or {}
+        for k in (
+            "parseable",
+            "compiled_wasm",
+            "lifted_ir",
+            "oracle_valid",
+            "wasm_equiv_passed",
+            "helper_exec_verified",
+            "independent_semantic_verified",
+            "independent_semantic_failed",
+        ):
+            if st.get(k):
+                _inc(fam, k)
+
+        for r in res.get("rows") or []:
+            np = _norm(r["prompt"])
+            if np in forb_prompts or (_ngrams(np) & forb_5grams):
+                _inc(fam, "overlap_rejected")
                 continue
-            lifted_specs += 1
-            for r in rows:
-                np = _norm(r["prompt"])
-                if np in seen_prompts or np in forb_prompts or (_ngrams(np) & forb_5grams):
-                    skipped_leak += 1
-                    continue
-                if (
-                    qtok is not None
-                    and len(qtok.encode(format_row_prompt(r, "sig_header_v2"))) > MAX_PROMPT_TOKENS
-                ):
-                    skipped_tok += 1
-                    continue
-                seen_prompts.add(np)
-                accepted.append(r)
-                by_family[r["family"]] += 1
+            if np in seen_prompts:
+                _inc(fam, "exact_duplicates")
+                continue
+            if (
+                qtok is not None
+                and len(qtok.encode(format_row_prompt(r, "sig_header_v2"))) > MAX_PROMPT_TOKENS
+            ):
+                _inc(fam, "token_len_rejected")
+                continue
+            seen_prompts.add(np)
+            accepted.append(r)
+            by_family_admitted[fam] += 1
+            _inc(fam, "admitted_total")
+            if r.get("is_paraphrase") or str(r.get("source") or "").endswith("_para"):
+                _inc(fam, "paraphrases_admitted")
+            tier = str(r.get("verification_tier") or VERIFICATION_TIER_TRANSLATION)
+            if tier == VERIFICATION_TIER_INDEPENDENT:
+                _inc(fam, "admitted_independent_semantic_verified")
+            else:
+                _inc(fam, "admitted_translation_verified")
 
-    args.out_jsonl.parent.mkdir(parents=True, exist_ok=True)
-    with args.out_jsonl.open("w", encoding="utf-8") as fh:
-        for r in accepted:
-            fh.write(json.dumps(r, separators=(",", ":")) + "\n")
-    dt = time.perf_counter() - t0
-    yield_pct = 100.0 * lifted_specs / max(1, len(raw_specs))
-    print(
-        f"compile-lift-verify DONE: {len(raw_specs)} raw specs -> {lifted_specs} lifted ({yield_pct:.1f}%) "
-        f"-> {len(accepted)} rows (skipped_leak={skipped_leak}, skipped_tok={skipped_tok}, {dt:.1f}s)"
+    _atomic_write_text(
+        args.out_jsonl,
+        "".join(json.dumps(r, separators=(",", ":")) + "\n" for r in accepted),
     )
-    print(f"by_family={dict(sorted(by_family.items()))}")
+    dt = time.perf_counter() - t0
+    report: dict[str, Any] = {
+        "schema_version": "v10_verify_funnel_v1",
+        "timestamp_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "git_sha": _git_sha(),
+        "status": "ok" if totals["admitted_total"] > 0 else "failed_zero_admitted",
+        "wall_time_s": round(dt, 3),
+        "strict_exclusions": strict,
+        "exclusion_manifest": exclusion_manifest,
+        "tokenizer_manifest": tokenizer_manifest,
+        "totals": totals,
+        "by_family": dict(sorted(by_family_funnel.items())),
+    }
+    report_path = getattr(args, "report_json", None)
+    if report_path is not None:
+        _atomic_write_json(report_path, report)
+
+    yield_pct = 100.0 * totals["wasm_equiv_passed"] / max(1, totals["raw_specs"])
+    print(
+        f"compile-lift-verify DONE: {totals['raw_specs']} raw specs -> "
+        f"{totals['wasm_equiv_passed']} translation_verified ({yield_pct:.1f}%), "
+        f"{totals['independent_semantic_verified']} independent_semantic_verified -> "
+        f"{totals['admitted_total']} admitted "
+        f"(overlap={totals['overlap_rejected']}, dup={totals['exact_duplicates']}, "
+        f"tok_len={totals['token_len_rejected']}, {dt:.1f}s)"
+    )
+    print(f"by_family={dict(sorted(by_family_admitted.items()))}")
+
+    if totals["admitted_total"] == 0 and not bool(getattr(args, "allow_zero_admitted", False)):
+        raise RuntimeError(
+            "compile-lift-verify admitted 0 examples (zero-admitted fail-closed gate triggered)"
+        )
+    return report
 
 
 def _run_self_test() -> None:
@@ -1301,11 +2815,13 @@ def _run_self_test() -> None:
     ]
     total = 0
     for sp in specs:
-        rows = _compile_and_lift_one(sp)
-        assert rows, f"Self-test failed on {sp['id']}"
+        detail = _compile_and_lift_one_detailed(sp)
+        rows = detail["rows"]
+        assert rows, f"Self-test failed on {sp['id']} (reject_stage={detail['reject_stage']})"
         total += len(rows)
         print(
-            f"  [self-test] {sp['id']}: {len(rows)} rows, tok_len={len(rows[0]['tok_names'])}, lits={rows[0]['i32_lits']}"
+            f"  [self-test] {sp['id']}: {len(rows)} rows, tok_len={len(rows[0]['tok_names'])}, "
+            f"lits={rows[0]['i32_lits']}, tier={rows[0]['verification_tier']}"
         )
     assert 137 not in BUILTIN_I32_CONSTS
     sample_tagged = (
@@ -1319,33 +2835,82 @@ def _run_self_test() -> None:
     print(f"distill_v10_diverse_cloud self-test PASSED ({total} verified Macro-IR v5 rows).")
 
 
-def main() -> int:
+def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--phase", choices=["generate", "compile-lift-verify"], default="compile-lift-verify"
+        "--phase",
+        choices=["generate", "compile-lift-verify", "paired-manifest"],
+        default="compile-lift-verify",
     )
     parser.add_argument("--gen-backend", choices=["vllm", "transformers"], default="vllm")
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--model-id", default="Qwen/Qwen3-Coder-30B-A3B-Instruct")
+    parser.add_argument(
+        "--prefix-order",
+        choices=["system_fewshot", "user_fewshot"],
+        default="system_fewshot",
+    )
+    parser.add_argument(
+        "--quantization",
+        choices=["auto", "fp8", "none"],
+        default="auto",
+    )
+    parser.add_argument("--dtype", default="bfloat16")
+    parser.add_argument("--kv-cache-dtype", default="auto")
+    parser.add_argument(
+        "--enable-prefix-caching",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+    )
     parser.add_argument("--num-prompts", type=int, default=1200)
     parser.add_argument("--num-samples", type=int, default=2)
     parser.add_argument("--batch-size", type=int, default=16)
+    parser.add_argument("--vllm-chunk-size", type=int, default=200)
     parser.add_argument("--max-new-tokens", type=int, default=450)
     parser.add_argument("--temperature", type=float, default=0.85)
     parser.add_argument("--top-p", type=float, default=0.92)
-    parser.add_argument("--push-every", type=int, default=128)
+    parser.add_argument("--push-every", type=int, default=200)
+    parser.add_argument("--no-remote-upload", action="store_true")
+    parser.add_argument("--shard-dir", type=Path, default=None)
+    parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--paired-manifest-out", type=Path, default=None)
+    parser.add_argument("--paired-manifest-in", type=Path, default=None)
     parser.add_argument("--seed", type=int, default=1001)
     parser.add_argument("--hf-push-repo", default="swolf616/vectorcompiler-data-v13")
     parser.add_argument("--hf-push-path", default="v10/raw_30b_specs.jsonl")
     parser.add_argument("--in-jsonl", type=Path, default=Path("/tmp/vc-v10-raw-30b.jsonl"))
     parser.add_argument("--out-jsonl", type=Path, default=Path("/tmp/vc-v10-pillar-b.jsonl"))
     parser.add_argument("--val-jsonl", type=Path, default=None)
+    parser.add_argument("--strict-exclusions", action="store_true")
+    parser.add_argument("--tokenizer-json", type=Path, default=None)
+    parser.add_argument("--expected-tokenizer-sha256", default=None)
+    parser.add_argument("--report-json", type=Path, default=None)
+    parser.add_argument("--allow-zero-admitted", action="store_true")
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--limit", type=int, default=0)
-    args = parser.parse_args()
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = build_arg_parser()
+    args = parser.parse_args(argv)
 
     if args.self_test:
         _run_self_test()
+        return 0
+    if args.phase == "paired-manifest":
+        if args.paired_manifest_out is None:
+            raise ValueError("--phase paired-manifest requires --paired-manifest-out")
+        manifest = build_paired_manifest(
+            seed=args.seed,
+            prompts_per_domain=8,
+            num_samples=args.num_samples,
+        )
+        save_paired_manifest(args.paired_manifest_out, manifest)
+        print(
+            f"Saved paired manifest ({manifest['total_prompts']} prompts x {manifest['num_samples']} samples "
+            f"= {manifest['total_completions']} completions) -> {args.paired_manifest_out}"
+        )
         return 0
     if args.phase == "generate":
         _run_generate(args)
