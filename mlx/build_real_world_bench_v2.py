@@ -32,7 +32,7 @@ for _p in (ROOT / "mlx", ROOT / "sdk" / "python"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from train_typed_v2 import TYPED_NAME_TO_ID  # noqa: E402
+from typed_inference import TYPED_NAME_TO_ID  # noqa: E402
 from vectorcompiler import ManifoldClient  # noqa: E402
 
 

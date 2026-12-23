@@ -30,7 +30,7 @@ pub const TYPED_VOCAB_SIZE_V7: usize = 127;
 pub const TYPED_VOCAB_SIZE_V8: usize = 160;
 pub const TYPED_VOCAB_SIZE: usize = 172;
 
-/// Canonical fixed typed-Wasm vocabulary aligned 1:1 with `mlx/train_typed_v2.py`.
+/// Canonical fixed typed-Wasm vocabulary aligned 1:1 with `mlx/typed_inference.py`.
 pub const TYPED_VOCAB_NAMES: [&str; TYPED_VOCAB_SIZE] = [
     "<pad>",
     "<bos>",

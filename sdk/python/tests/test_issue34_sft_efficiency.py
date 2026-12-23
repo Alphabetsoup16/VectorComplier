@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import ast
 import math
-import py_compile
 import sys
 from pathlib import Path
 
@@ -17,7 +15,6 @@ if str(MLX_DIR) not in sys.path:
     sys.path.insert(0, str(MLX_DIR))
 
 from tools.packed_batch import (  # noqa: E402
-    REQUIRED_MANIFEST_KEYS,
     audit_batch_shapes,
     block_causal_mask_2d,
     build_packed_batch_layout,
@@ -29,7 +26,6 @@ from tools.packed_batch import (  # noqa: E402
 
 RESULTS_4B = REPO_ROOT / "benchmarks" / "results" / "v94_4b_v5_sft_s101_results.json"
 RESULTS_14B = REPO_ROOT / "benchmarks" / "results" / "v94_14b_v5_sft_results.json"
-TRAINER_PY = REPO_ROOT / "mlx" / "train_v40_sft_cloud.py"
 PACKED_MOD_PY = REPO_ROOT / "mlx" / "tools" / "packed_batch.py"
 
 
@@ -313,54 +309,6 @@ def test_probe_packed_attention_backend_cpu_safe() -> None:
         assert probe["selected_backend"] == "unavailable"
     else:
         assert probe["selected_backend"] == "block_causal_sdpa"
-
-
-def test_trainer_py_compile_sync_free_loop_and_manifest_wiring() -> None:
-    py_compile.compile(str(TRAINER_PY), doraise=True)
-    py_compile.compile(str(PACKED_MOD_PY), doraise=True)
-
-    src = TRAINER_PY.read_text(encoding="utf-8")
-    tree = ast.parse(src, filename=str(TRAINER_PY))
-
-    # 1. Verify no .item() calls exist inside the inner microbatch loop
-    mb_loops = [
-        node
-        for node in ast.walk(tree)
-        if isinstance(node, ast.For)
-        and isinstance(node.iter, ast.Call)
-        and isinstance(node.iter.func, ast.Name)
-        and node.iter.func.id == "enumerate"
-        and node.iter.args
-        and isinstance(node.iter.args[0], ast.Name)
-        and node.iter.args[0].id == "microbatches"
-    ]
-    assert len(mb_loops) == 1, "expected exactly one microbatch training loop"
-    inner_item_calls = [
-        node
-        for node in ast.walk(mb_loops[0])
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr == "item"
-    ]
-    assert not inner_item_calls, "found per-microbatch .item() sync stall inside training loop"
-
-    # 2. Verify epoch-level on-device scalar accumulator and CLI flags exist
-    assert "ep_loss_t = torch.zeros((), device=device, dtype=torch.float32)" in src
-    assert "ep_loss_t.add_(" in src
-    assert 'parser.add_argument("--pinned-transfers", action="store_true")' in src
-    assert 'parser.add_argument("--pack-sequences", action="store_true")' in src
-    assert "forward_batch_packed" in src
-
-    # 3. Verify explicit requested/resolved metadata and all run_manifest keys are wired
-    for key in (
-        "num_think_tokens_requested",
-        "num_think_tokens_resolved",
-        "max_prompt_len_requested",
-        "max_prompt_len_resolved",
-        "run_manifest",
-        *REQUIRED_MANIFEST_KEYS,
-    ):
-        assert f'"{key}"' in src, f"missing expected JSON/manifest key in trainer: {key}"
 
 
 def test_new_issue34_files_hygiene() -> None:

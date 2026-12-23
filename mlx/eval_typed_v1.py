@@ -23,7 +23,7 @@ if str(ROOT / "sdk" / "python") not in sys.path:
 if str(ROOT / "mlx") not in sys.path:
     sys.path.insert(0, str(ROOT / "mlx"))
 
-from train_typed_v2 import (  # noqa: E402
+from typed_inference import (  # noqa: E402
     CAT_TO_SIG,
     MAX_TYPED_PREFIX_PARTS,
     MAX_TYPED_SEQ_LEN,

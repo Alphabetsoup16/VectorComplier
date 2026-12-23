@@ -22,8 +22,12 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT / "mlx") not in sys.path:
     sys.path.insert(0, str(ROOT / "mlx"))
 
-from distill_rust_wasm_corpus import _typed_sig_id  # noqa: E402
-from train_direct_v3_and_in_llm_feedback import build_v6_direct_dataset  # noqa: E402
+from benchmark_oracle import _typed_sig_id  # noqa: E402
+from benchmark_prompts import (  # noqa: E402
+    _comp_bench_prompts,
+    _slice_bench_prompts,
+    build_order_sensitivity_suite,
+)
 
 
 def normalize_eval_task(task: dict[str, Any], *, kind: str) -> dict[str, Any]:
@@ -65,8 +69,8 @@ def normalize_eval_task(task: dict[str, Any], *, kind: str) -> dict[str, Any]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Export 296-task 6-suite eval bundle JSON")
-    parser.add_argument("--corpus-dir", type=Path, default=Path("/tmp/vc-cache/typed_corpus_v5"))
-    parser.add_argument("--binary", type=Path, default=ROOT / "target" / "release" / "manifold")
+    parser.add_argument("--corpus-dir", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--binary", type=Path, help=argparse.SUPPRESS)
     parser.add_argument(
         "--external-suite",
         type=Path,
@@ -79,14 +83,24 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    ds = build_v6_direct_dataset(args.binary, args.corpus_dir)
-    plb_suite = ds["plb_suite"]
-    order_tasks = list(ds["order_tasks"])
-    slice_tasks = list(ds["slice_suite"]["tasks"])
-    for t, (_, p) in zip(slice_tasks, ds["slice_pairs"], strict=False):
+    plb_suite = json.loads(
+        (ROOT / "benchmarks" / "prompt_latent_bench_v1" / "suite.json").read_text(encoding="utf-8")
+    )
+    order_tasks = build_order_sensitivity_suite()
+    slice_suite = json.loads(
+        (ROOT / "benchmarks" / "slice_bench_v1" / "suite.json").read_text(encoding="utf-8")
+    )
+    comp_suite = json.loads(
+        (ROOT / "benchmarks" / "compositional_bench_v1" / "suite.json").read_text(encoding="utf-8")
+    )
+
+    slice_pairs = _slice_bench_prompts(slice_suite)
+    comp_pairs = _comp_bench_prompts(comp_suite)
+    slice_tasks = list(slice_suite["tasks"])
+    for t, (_, p) in zip(slice_tasks, slice_pairs, strict=False):
         t.setdefault("prompt", p)
-    comp_tasks = list(ds["comp_suite"]["tasks"])
-    for t, (_, p) in zip(comp_tasks, ds["comp_pairs"], strict=False):
+    comp_tasks = list(comp_suite["tasks"])
+    for t, (_, p) in zip(comp_tasks, comp_pairs, strict=False):
         t.setdefault("prompt", p)
     algo_suite = json.loads(
         (ROOT / "benchmarks" / "algo_bench_v1" / "suite.json").read_text(encoding="utf-8")

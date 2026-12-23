@@ -1,4 +1,4 @@
-"""Unit tests for v8.2 DAG, CompositionalBench, and SFT trainer metadata fixes."""
+"""Unit tests for v8.2 DAG and CompositionalBench fixes."""
 
 from __future__ import annotations
 
@@ -101,19 +101,3 @@ def test_describe_compositional_task_uses_call_local_indices() -> None:
     assert "helper 0 (via call_local_0)" in p2
     assert "helper 1 (via call_local_1)" in p2
     assert s2 is not None and len(s2) == 3
-
-
-def test_sft_and_dag_eval_cli_and_metadata_fields() -> None:
-    sft_src = (WORKTREE / "mlx" / "train_v40_sft_cloud.py").read_text(encoding="utf-8")
-    assert '"train_file": (str(train_path) if args.epochs > 0 else None)' in sft_src
-    assert '"val_file": str(val_path)' in sft_src
-    assert '"eval_batch_size": int(args.eval_batch_size)' in sft_src
-    assert '"length_bucket_window": int(args.length_bucket_window)' in sft_src
-
-    dag_src = (WORKTREE / "mlx" / "train_and_eval_dag_outliner_v41.py").read_text(encoding="utf-8")
-    assert '"--comp-prompt-mode"' in dag_src
-    assert '"--allow-planner-unit-cases"' in dag_src
-    assert '"--max-stage-beam"' in dag_src
-    assert '":".join(r_parts[:2])[:64]' in dag_src
-    assert '"compositional_bench_v1_pbe": res_comp_pbe' in dag_src
-    assert '"compositional_bench_v1_nl": res_comp_nl' in dag_src

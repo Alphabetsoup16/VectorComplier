@@ -158,7 +158,7 @@ class ResearchM0IsolationTest(unittest.TestCase):
             "json_even",
         )
 
-    def test_all_mlx_typed_vocab_tables_match_rust_canonical_120(self) -> None:
+    def test_all_mlx_typed_vocab_tables_match_rust_canonical_172(self) -> None:
         import ast
         import re
 
@@ -175,7 +175,7 @@ class ResearchM0IsolationTest(unittest.TestCase):
             [f"i32_lit_{i}" for i in range(8)] + [f"i64_lit_{i}" for i in range(4)],
         )
 
-        checked = 0
+        checked: set[str] = set()
         for py_path in sorted((ROOT / "mlx").glob("*.py")):
             tree = ast.parse(py_path.read_text(encoding="utf-8"))
             for node in ast.walk(tree):
@@ -195,5 +195,12 @@ class ResearchM0IsolationTest(unittest.TestCase):
                         rust_172[: len(vals)],
                         f"TYPED_VOCAB_NAMES mismatch vs Rust canonical 172 in {py_path.name}",
                     )
-                    checked += 1
-        self.assertGreaterEqual(checked, 6)
+                    checked.add(py_path.name)
+        required = {
+            "typed_inference.py",
+            "torch_inference.py",
+            "eval_cloud_torch.py",
+            "eval_m3_matched_baselines_cloud.py",
+            "eval_m3_sealed_and_paired_cloud.py",
+        }
+        self.assertFalse(required - checked, f"Missing vocabulary tables: {required - checked}")

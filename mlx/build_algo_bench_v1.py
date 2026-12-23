@@ -35,9 +35,9 @@ if str(ROOT / "mlx") not in sys.path:
 if str(ROOT / "sdk" / "python") not in sys.path:
     sys.path.insert(0, str(ROOT / "sdk" / "python"))
 
+from benchmark_prompts import build_order_sensitivity_suite  # noqa: E402
 from eval_typed_v1 import _scalar_matches, canonical_behavior_digest  # noqa: E402
-from train_contextual_adapter import build_order_sensitivity_suite  # noqa: E402
-from train_typed_v2 import TYPED_NAME_TO_ID  # noqa: E402
+from typed_inference import TYPED_NAME_TO_ID  # noqa: E402
 from vc_mlx import write_clean_json  # noqa: E402
 from vectorcompiler import ManifoldClient, MaskOracle  # noqa: E402
 

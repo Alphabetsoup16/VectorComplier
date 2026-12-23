@@ -30,13 +30,13 @@ if str(ROOT / "mlx") not in sys.path:
 if str(ROOT / "sdk" / "python") not in sys.path:
     sys.path.insert(0, str(ROOT / "sdk" / "python"))
 
-from distill_rust_wasm_corpus import (  # noqa: E402
+from benchmark_oracle import (  # noqa: E402
     _format_mask_helpers,
     _format_mask_imports,
     _load_all_eval_exclusions,
     _typed_sig_id,
 )
-from train_typed_v2 import _canonical_behavior_digest  # noqa: E402
+from typed_inference import _canonical_behavior_digest  # noqa: E402
 from vectorcompiler import ManifoldClient, MaskOracle  # noqa: E402
 
 OUT_PATH = ROOT / "benchmarks" / "external_transfer_v1" / "suite.json"

@@ -35,7 +35,7 @@ MAX_NEURAL_SEQ_LEN = 128
 _WASM_MAGIC_V1 = b"\x00asm\x01\x00\x00\x00"
 _MLP_PROJS = frozenset(("gate_proj", "up_proj", "down_proj"))
 
-# Exact bit-for-bit match to `mlx/train_v40_sft_cloud.py` (IDs 0..159).
+# Exact bit-for-bit match to `mlx/torch_inference.py` (IDs 0..159).
 TYPED_VOCAB_NAMES_V4: tuple[str, ...] = (
     "<pad>",
     "<bos>",
@@ -715,7 +715,7 @@ class TorchNativeWasmBackend:
         mlx_dir = Path(__file__).resolve().parents[3] / "mlx"
         if mlx_dir.is_dir() and str(mlx_dir) not in sys.path:
             sys.path.insert(0, str(mlx_dir))
-        import train_v40_sft_cloud as sft_mod  # type: ignore[import-not-found]
+        import torch_inference as sft_mod  # type: ignore[import-not-found, import-untyped]
 
         ir_ver = str(self.meta.get("ir_vocab_version", "v5"))
         sft_mod._configure_ir_vocab(ir_ver)

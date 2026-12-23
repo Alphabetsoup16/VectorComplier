@@ -277,11 +277,11 @@ def test_eval_p1a_frozen_sample_k_accepts_numpy_logits(monkeypatch: pytest.Monke
     fake_torch = types.SimpleNamespace(no_grad=contextlib.nullcontext)
     fake_sft = types.SimpleNamespace(_repeat_kv=lambda x, _n: x, _rotate_half=lambda x: x)
     monkeypatch.setitem(sys.modules, "torch", fake_torch)
-    monkeypatch.setitem(sys.modules, "train_v40_sft_cloud", fake_sft)
+    monkeypatch.setitem(sys.modules, "torch_inference", fake_sft)
 
     class _FakeHead:
         def _prefill_kv(self, _h_prompt: object, _sig_id: int) -> tuple[list[object], object, int]:
-            # Exact numpy ndarray return type matching train_v40_sft_cloud._prefill_kv
+            # Exact numpy ndarray return type matching torch_inference._prefill_kv
             return [], np.array([0.1, 2.0, -0.5], dtype=np.float32), 4
 
     class _FakePool:

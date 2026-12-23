@@ -36,7 +36,7 @@ for _p in (ROOT, ROOT / "sdk" / "python", ROOT / "mlx"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from train_native_wasm_head_7b import (  # noqa: E402
+from native_head_mlx import (  # noqa: E402
     MAX_SEQ_LEN,
     TYPED_BOS_ID,
     TYPED_VOCAB_NAMES,
