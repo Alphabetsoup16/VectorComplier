@@ -52,12 +52,26 @@ pub(crate) fn op_verify(args: &serde_json::Map<String, Value>) -> Result<OpOutco
                         "Ensure `.vcreceipt.json`, optional `.wasm`, and matching HMAC key or Ed25519 `public_key` match cleanly.",
                     )
                 })?;
+        // Older receipts stored sampled agreement under the formal flag. Validate
+        // their original bytes above, but do not elevate that legacy evidence.
+        let formal = rec.formal_equivalent.filter(|_| {
+            rec.solver.as_deref().is_some_and(|s| {
+                matches!(
+                    s,
+                    "z3" | "bitwuzla"
+                        | "z3+reflexive-ast"
+                        | "z3 (fp-div congruence)"
+                        | "z3 (QF_UFBV abstract)"
+                        | "bitwuzla (QF_UFBV abstract)"
+                )
+            })
+        });
         let summary = format!(
             "VERIFIED receipt={} scheme={} wasm={} equiv={:?}",
             rec_path,
             scheme,
             &rec.wasm_sha256[..12.min(rec.wasm_sha256.len())],
-            rec.formal_equivalent
+            formal
         );
         return Ok(OpOutcome {
             summary,
@@ -66,7 +80,7 @@ pub(crate) fn op_verify(args: &serde_json::Map<String, Value>) -> Result<OpOutco
                 "mode": "receipt",
                 "signature_scheme": scheme,
                 "equivalent": Value::Null,
-                "proven_formal": rec.formal_equivalent,
+                "proven_formal": formal,
                 "solver": rec.solver,
                 "counterexample": Value::Null,
                 "cases_checked": Value::Null,
@@ -75,7 +89,7 @@ pub(crate) fn op_verify(args: &serde_json::Map<String, Value>) -> Result<OpOutco
                 "schema_version": rec.schema_version,
                 "wasm_sha256": rec.wasm_sha256,
                 "ir_sha256": rec.ir_sha256,
-                "formal_equivalent": rec.formal_equivalent,
+                "formal_equivalent": formal,
                 "hmac_sha256": rec.hmac_sha256,
             }),
         });
@@ -142,7 +156,13 @@ pub(crate) fn op_verify(args: &serde_json::Map<String, Value>) -> Result<OpOutco
         )
     })?;
 
-    let summary = if report.equivalent {
+    let summary = if report.equivalent && !report.proven_formal {
+        format!(
+            "SAMPLED AGREEMENT (solver={}, cases={})",
+            report.solver,
+            report.cases_checked.unwrap_or(0)
+        )
+    } else if report.equivalent {
         format!(
             "EQUIVALENT (solver={}, formal={})",
             report.solver, report.proven_formal
@@ -169,7 +189,7 @@ pub(crate) fn op_verify(args: &serde_json::Map<String, Value>) -> Result<OpOutco
             &wasm,
             &cand_mod,
             Some(&spec_mod),
-            Some(report.equivalent),
+            report.formal_equivalence(),
             Some(&report.solver),
             passed,
             total,
@@ -193,7 +213,7 @@ pub(crate) fn op_verify(args: &serde_json::Map<String, Value>) -> Result<OpOutco
         "schema_version": Value::Null,
         "wasm_sha256": Value::Null,
         "ir_sha256": Value::Null,
-        "formal_equivalent": report.equivalent,
+        "formal_equivalent": report.formal_equivalence(),
         "hmac_sha256": Value::Null,
     });
     Ok(OpOutcome {

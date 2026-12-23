@@ -1271,6 +1271,7 @@ impl ManifoldEngine {
         let solver = parse_solver(args.get("solver").and_then(Value::as_str))?;
         let mut formal_equivalent = None;
         let mut proven_formal = None;
+        let mut actual_solver = None;
         if want_prove {
             let host_cb = |m: &str, n: &str, cargs: &[i32]| {
                 let Some(ref r) = reg_opt else {
@@ -1299,7 +1300,8 @@ impl ManifoldEngine {
                     "Check rewrite soundness.",
                 ));
             }
-            formal_equivalent = Some(eq.equivalent);
+            formal_equivalent = eq.formal_equivalence();
+            actual_solver = Some(eq.solver);
             proven_formal = Some(eq.proven_formal);
         }
 
@@ -1320,7 +1322,7 @@ impl ManifoldEngine {
             &rep.module,
             Some(&patched_mod),
             formal_equivalent,
-            args.get("solver").and_then(Value::as_str),
+            actual_solver.as_deref(),
             usize::from(opt_fuel_used.is_some()),
             usize::from(opt_fuel_used.is_some()),
             fuel,
@@ -1384,6 +1386,7 @@ impl ManifoldEngine {
                 "orig_fuel_used": orig_fuel_used,
                 "opt_fuel_used": opt_fuel_used,
                 "formal_equivalent": formal_equivalent,
+                "solver": actual_solver,
                 "proven_formal": proven_formal,
                 "changed": rep.changed,
                 "patch_applied": patch_applied,

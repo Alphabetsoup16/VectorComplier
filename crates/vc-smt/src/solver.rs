@@ -54,6 +54,20 @@ pub struct EquivReport {
     pub cases_checked: Option<usize>,
 }
 
+impl EquivReport {
+    /// A sampled match leaves equivalence unknown. A concrete mismatch refutes it.
+    #[must_use]
+    pub fn formal_equivalence(&self) -> Option<bool> {
+        if !self.equivalent {
+            Some(false)
+        } else if self.proven_formal && self.cases_checked.is_none() && self.solver != "fuzz" {
+            Some(true)
+        } else {
+            None
+        }
+    }
+}
+
 /// Check semantic equivalence between `spec` and `cand`.
 ///
 /// When `backend` is `Auto` and a formal solver (`z3` or `bitwuzla`) returns `unsat`,
@@ -256,8 +270,21 @@ fn run_external_solver(
                     cases_checked: None,
                 });
             }
-            let spec_output = spec_ir.eval_with_host(&cx_args, host)?;
-            let candidate_output = cand_ir.eval_with_host(&cx_args, host)?;
+            let outputs = (
+                spec_ir.eval_with_host(&cx_args, host),
+                cand_ir.eval_with_host(&cx_args, host),
+            );
+            // A trapping side has no i32 output. Never invent a scalar witness for CEGIS.
+            if !has_imports && outputs.0.is_err() != outputs.1.is_err() {
+                return Ok(EquivReport {
+                    equivalent: false,
+                    proven_formal: true,
+                    solver: bin.to_string(),
+                    counterexample: None,
+                    cases_checked: None,
+                });
+            }
+            let (spec_output, candidate_output) = (outputs.0?, outputs.1?);
             if !has_imports {
                 ensure!(
                     spec_output != candidate_output,
@@ -473,7 +500,7 @@ fn check_fuzz(
             }
             return Ok(EquivReport {
                 equivalent: true,
-                proven_formal: true,
+                proven_formal: false,
                 solver: "fuzz".to_string(),
                 counterexample: None,
                 cases_checked: Some(1),

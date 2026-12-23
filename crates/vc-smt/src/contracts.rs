@@ -242,7 +242,12 @@ pub fn contract_query_smtlib(module: &Module, contract: &SafetyContractSpec) -> 
         SafetyContractSpec::FunctionalEquivalence { .. } => unreachable!(),
     };
 
-    let _ = writeln!(smt, "(assert {violation})");
+    // A total scalar contract must hold without trapping for every input.
+    let _ = writeln!(
+        smt,
+        "(assert (or (distinct {} #b000) {violation}))",
+        lowered.trap
+    );
     smt.push_str("(check-sat)\n");
     if !params.is_empty() {
         let params_call = (0..params.len())

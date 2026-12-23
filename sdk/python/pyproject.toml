@@ -47,6 +47,7 @@ Issues = "https://github.com/Alphabetsoup16/VectorComplier/issues"
 Changelog = "https://github.com/Alphabetsoup16/VectorComplier/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
+torch = ["torch>=2.2", "transformers>=4.51", "safetensors>=0.4", "numpy>=1.24"]
 numpy = ["numpy>=1.24"]
 mlx = ["mlx>=0.18", "numpy>=1.24"]
 

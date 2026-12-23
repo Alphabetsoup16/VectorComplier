@@ -44,6 +44,8 @@ class _FakeServerRuntime:
             "cases_passed": n_cases if n_cases else None,
             "cases_total": n_cases if n_cases else None,
             "formal_equivalent": True,
+            "solver": "z3",
+            "parameterized_contract": True,
             "decompile": "fn f(a: i32) -> i32 { a }" if kwargs.get("decompile") else None,
             "telemetry": {
                 "llm_ms": 14.5,

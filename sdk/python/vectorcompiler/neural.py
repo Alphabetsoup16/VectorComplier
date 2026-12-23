@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ._contracts import typed_values, z3_proven
 from .client import ManifoldClient, ManifoldError
 from .interface_extractor import canonical_sig_id, infer_interface_from_prompt
 from .mask import MaskOracle
@@ -705,20 +706,11 @@ class TorchNativeWasmBackend:
         if self._head is not None:
             return
         torch = self._torch
-        import sys
+        from transformers import AutoModelForCausalLM, AutoTokenizer  # type: ignore[import-not-found]
 
-        from transformers import (  # type: ignore[import-not-found]
-            AutoModelForCausalLM,
-            AutoTokenizer,
-        )
-
-        mlx_dir = Path(__file__).resolve().parents[3] / "mlx"
-        if mlx_dir.is_dir() and str(mlx_dir) not in sys.path:
-            sys.path.insert(0, str(mlx_dir))
-        import torch_inference as sft_mod  # type: ignore[import-not-found, import-untyped]
+        from ._torch_head import _DepthAwareNativeHead
 
         ir_ver = str(self.meta.get("ir_vocab_version", "v5"))
-        sft_mod._configure_ir_vocab(ir_ver)
         self._device = torch.device(
             "cuda"
             if torch.cuda.is_available()
@@ -731,18 +723,18 @@ class TorchNativeWasmBackend:
         self._model.eval()
         for p in self._model.parameters():
             p.requires_grad_(False)
-        self._head = sft_mod._DepthAwareNativeHead(
+        head = _DepthAwareNativeHead(
             self._model,
             layer_split=int(self.meta["layer_split"]),
             rank=int(self.meta["lora_rank"]),
             alpha=float(self.meta["lora_alpha"]),
             num_think=int(self.meta.get("num_think_tokens", 0)),
-            use_ckpt=False,
+            ir_vocab_version=ir_ver,
             device=self._device,
             act_dtype=torch.bfloat16,
         )
-        self._head.load_mlx_compatible_safetensors(self.artifact.head_path)
-        self._head.eval()
+        head.load_mlx_compatible_safetensors(self.artifact.head_path)
+        self._head = head.eval()
 
     def decode_greedy(
         self,
@@ -778,16 +770,17 @@ class TorchNativeWasmBackend:
             h = self._model.model.embed_tokens(enc["input_ids"])
             pos = torch.arange(h.shape[1], device=self._device).unsqueeze(0)
             pos_emb = self._model.model.rotary_emb(h, pos)
+            mask = torch.full(
+                (h.size(1), h.size(1)), torch.finfo(h.dtype).min, dtype=h.dtype, device=h.device
+            ).triu(1)[None, None]
             for layer in self._model.model.layers[:ls]:
-                h = layer(h, position_embeddings=pos_emb)[0]
-            h_f = h.to(torch.bfloat16)
+                hidden = layer(h, position_embeddings=pos_emb, attention_mask=mask)
+                h = hidden[0] if isinstance(hidden, tuple) else hidden
 
-            tok_ids: list[int] = [TYPED_BOS_ID]
-            tok_names: list[str] = []
-            for _ in range(max_seq_len):
-                valid_ids, _ = _query_mask_valid_ids(
+            def query(names: list[str]) -> tuple[list[int], dict[str, Any] | None]:
+                return _query_mask_valid_ids(
                     oracle,
-                    tok_names,
+                    names,
                     param_types=param_types,
                     result_type=result_type,
                     locals_=locals_,
@@ -800,33 +793,11 @@ class TorchNativeWasmBackend:
                     name_to_id=name_to_id,
                     max_seq_len=max_seq_len,
                 )
-                if not valid_ids:
-                    break
-                w_inp = torch.tensor([tok_ids], dtype=torch.long, device=self._device)
-                s_id = torch.tensor([sig_id], dtype=torch.long, device=self._device)
-                logits = self._head(h_f, s_id, w_inp)[0, -1].float().cpu().tolist()
-                nxt = _masked_argmax(logits, valid_ids)
-                tok_ids.append(nxt)
-                tname = vocab_names[nxt]
-                tok_names.append(tname)
-                if tname == "return":
-                    break
-        _, mod = _query_mask_valid_ids(
-            oracle,
-            tok_names,
-            param_types=param_types,
-            result_type=result_type,
-            locals_=locals_,
-            has_memory=has_memory,
-            memory_pages=memory_pages,
-            helpers=helpers,
-            imports=imports,
-            i32_lits=i32_lits,
-            i64_lits=i64_lits,
-            name_to_id=name_to_id,
-            max_seq_len=max_seq_len,
-        )
-        return tok_names, mod
+
+            names, module = self._head._decode_from_kv(
+                *self._head._prefill_kv(h, sig_id), query, max_seq_len
+            )
+            return names, module
 
     def close(self) -> None:
         self._head = None
@@ -876,7 +847,8 @@ def run_neural_inference(
     mc: ManifoldClient,
     oracle: MaskOracle,
     vectorc_bin: Path,
-    args: Sequence[int] | None = None,
+    args: Sequence[int | float] | None = None,
+    memory_hex: str | None = None,
     param_types: Sequence[str] | None = None,
     result_type: str | None = None,
     locals_: Sequence[str] | None = None,
@@ -902,6 +874,10 @@ def run_neural_inference(
     eff_rtype = str(result_type) if result_type is not None else str(inferred.result_type)
     eff_locals = list(locals_) if locals_ is not None else list(inferred.locs)
     eff_mem = bool(has_memory) if has_memory is not None else bool(inferred.has_memory)
+    if memory_pages is not None:
+        if has_memory is False or memory_pages < 1:
+            raise ValueError("memory_pages requires enabled memory and positive page count")
+        eff_mem = True
     eff_pages = memory_pages if memory_pages is not None else (1 if eff_mem else None)
 
     ir_ver = str(artifact.metadata.get("ir_vocab_version", "v5"))
@@ -949,13 +925,13 @@ def run_neural_inference(
     if verify:
         if reference_ir is not None:
             proof = mc.verify(dict(reference_ir), module_ir, solver="z3")
-            contract_proven = bool(proof.get("equivalent"))
+            contract_proven = z3_proven(proof)
             stated_property = "independent_equivalence"
             domain = f"QF_BV:{eff_rtype}"
             solver_outcome = (
                 "proven"
                 if contract_proven
-                else ("refuted" if proof.get("counterexample") else "unknown")
+                else ("refuted" if proof.get("equivalent") is False else "unknown")
             )
         elif safety_contract is not None:
             cert = mc.certify_contracts(module_ir, [dict(safety_contract)])
@@ -998,14 +974,12 @@ def run_neural_inference(
     answer: int | float | str | None = None
     if args is not None:
         sig_params = list(((module_ir.get("func") or {}).get("sig") or {}).get("params") or [])
-        typed_args = [
-            {
-                "type": sig_params[i] if i < len(sig_params) else "i32",
-                "value": int(v),
-            }
-            for i, v in enumerate(args)
-        ]
-        run_res = mc.run(ir=module_ir, typed_args=typed_args, fuel=100_000)
+        run_res = mc.run(
+            ir=module_ir,
+            typed_args=typed_values(sig_params, args),
+            fuel=100_000,
+            memory_hex=memory_hex,
+        )
         answer = (run_res.get("result_scalar") or {}).get("value")
 
     srv = mc.server_info.get("serverInfo")

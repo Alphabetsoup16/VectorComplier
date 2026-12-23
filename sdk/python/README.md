@@ -125,3 +125,22 @@ print(info.head_type, info.layer_split, info.num_params)
 - **Executable Head Spec:** https://github.com/Alphabetsoup16/VectorComplier/blob/main/docs/EXECUTABLE_HEAD_SPEC.md
 - **Benchmark Card:** https://github.com/Alphabetsoup16/VectorComplier/blob/main/docs/BENCHMARK_CARD_V30.md
 - **License:** Apache-2.0
+
+### Execution and proof boundaries
+
+For local Torch inference, install `vectorcompiler[torch]` and supply compatible Qwen3 and head weights. The SDK includes the decoder. Neural calls accept explicit `param_types`, `result_type`, `locals_`, `helpers`, `imports`, `memory_pages` and execution `memory_hex`. Omit the result type to allow inference. Use the synthesis backend for `io`, `effort` and `budget_ms`. Neural decoding rejects these options.
+
+For an existing scalar output, run several independent inputs with one compilation per batch. The client must run locally and have access to the temporary Wasm file.
+
+```python
+from vectorcompiler.client import ManifoldClient
+
+# out is an ExecutableOutput for a two-argument function.
+with ManifoldClient() as client:
+    rows = out.run_batch([[2, 3], [5, 7]], client=client)
+    print([row["result_scalar"]["value"] for row in rows])
+```
+
+A sampled match leaves `formal_equivalent` unset or null. A counterexample makes it false. Check the solver and the independent reference or contract before relying on a positive proof. A self-check alone only checks the candidate against itself.
+
+The calibrated engine gives explicit arguments precedence over prompt literals on every path. By default, cache reuse requires the same prompt and bound inputs. For a verified function that covers every input of its signature, a trusted caller can supply the same versioned `contract_id` on requests and `proven_contract_id` on the candidate. These identifiers are caller attestations. Never derive them from passing examples or model output. Change them when dependencies or assumptions change.

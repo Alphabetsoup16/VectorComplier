@@ -10,6 +10,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
+from ._contracts import z3_proven
+
 if TYPE_CHECKING:
     from .latent_gate import SinglePassLatentGate
 
@@ -192,7 +194,9 @@ def build_verdict_assumptions(
     formal_eq = res.get("formal_equivalent")
     solved_cases = res.get("solved_cases")
 
-    if formal_eq is True:
+    if not ok or formal_eq is False or res.get("equivalent") is False:
+        tier = "failed"
+    elif z3_proven(res):
         tier = "formally_proven_z3"
     elif has_cases and solved_cases:
         tier = "verified_cases_bounded"
@@ -218,7 +222,7 @@ def build_verdict_assumptions(
     return {
         "tier": tier,
         "structural_valid_wasm": bool(ok and res.get("wasm_bytes")),
-        "z3_formal_equivalent": formal_eq,
+        "z3_formal_equivalent": formal_eq if formal_eq is not True or z3_proven(res) else None,
         "cases_passed": cases_passed,
         "cases_total": cases_total,
         "solved_cases": solved_cases,

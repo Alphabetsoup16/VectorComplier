@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ._contracts import typed_values, z3_proven
 from .client import ManifoldClient, ManifoldError
 
 WASM_MAGIC_V1 = b"\x00asm\x01\x00\x00\x00"
@@ -240,6 +241,24 @@ class ExecutableOutput:
     model_id: str = "manifold-exec-4b"
     verdict: VerificationVerdict | None = None
     provenance: RuntimeProvenance | None = None
+
+    def run_batch(
+        self, rows: Sequence[Sequence[int | float]], *, client: ManifoldClient, fuel: int = 100_000
+    ) -> list[dict[str, Any]]:
+        """Execute the exact saved Wasm in one request. Each row gets fresh instance state."""
+        if not rows:
+            return []
+        if hashlib.sha256(self.wasm_bytes).hexdigest() != self.sha256:
+            raise ValueError("Wasm digest mismatch")
+        params = self.ir["func"]["sig"]["params"]
+        cases = [{"typed_args": typed_values(params, row)} for row in rows]
+        with tempfile.TemporaryDirectory() as td:
+            path = self.save_wasm(Path(td) / "batch.wasm")
+            report = client.run(wasm_path=str(path), cases=cases, fuel=fuel)
+        results = report.get("batch_results")
+        if not isinstance(results, list) or len(results) != len(rows):
+            raise RuntimeError("Incomplete batch results")
+        return results
 
     def save_wasm(self, path: str | Path) -> Path:
         """Write standalone WebAssembly v1 bytes to `path` after verifying the magic header."""
@@ -473,15 +492,21 @@ class AutoExecutableModel:
         prompt: str = "",
         *,
         io: str | None = None,
-        args: Sequence[int] | None = None,
+        args: Sequence[int | float] | None = None,
         ir: Mapping[str, Any] | None = None,
         reference_ir: Mapping[str, Any] | None = None,
         safety_contract: Mapping[str, Any] | None = None,
         param_types: Sequence[str] | None = None,
-        result_type: str = "i32",
+        result_type: str | None = None,
+        locals_: Sequence[str] | None = None,
+        helpers: list[dict[str, Any]] | None = None,
+        imports: list[dict[str, Any]] | None = None,
+        has_memory: bool | None = None,
+        memory_pages: int | None = None,
+        memory_hex: str | None = None,
         verify: bool = True,
-        effort: str = "balanced",
-        budget_ms: int = 8000,
+        effort: str | None = None,
+        budget_ms: int | None = None,
     ) -> ExecutableOutput:
         """Compile verified WebAssembly (`0` code tokens), optionally verify, and execute.
 
@@ -493,9 +518,19 @@ class AutoExecutableModel:
           `contract_proven`.
         """
         t0 = time.perf_counter()
+        neural = ir is None and self._neural_backend is not None and self._head_artifact is not None
+        if neural and any(v is not None for v in (io, effort, budget_ms)):
+            raise ValueError("io, effort and budget_ms require the synthesis backend")
+        if not neural and any(
+            v is not None for v in (locals_, helpers, imports, has_memory, memory_pages)
+        ):
+            raise ValueError("Neural interface options require a neural backend")
+        if memory_hex is not None and args is None:
+            raise ValueError("memory_hex requires execution args")
+        if reference_ir is not None and safety_contract is not None:
+            raise ValueError("Supply one verification target per run")
         mc = self._get_client()
-
-        if ir is None and self._neural_backend is not None and self._head_artifact is not None:
+        if neural:
             from .mask import MaskOracle
             from .neural import run_neural_inference
 
@@ -517,6 +552,12 @@ class AutoExecutableModel:
                 args=args,
                 param_types=param_types,
                 result_type=result_type,
+                locals_=locals_,
+                helpers=helpers,
+                imports=imports,
+                has_memory=has_memory,
+                memory_pages=memory_pages,
+                memory_hex=memory_hex,
                 reference_ir=reference_ir,
                 safety_contract=safety_contract,
                 verify=verify,
@@ -542,12 +583,12 @@ class AutoExecutableModel:
             mode = "compiled_ir"
         else:
             synth_kwargs: dict[str, Any] = {
-                "effort": effort,
-                "budget_ms": budget_ms,
+                "effort": effort if effort is not None else "balanced",
+                "budget_ms": budget_ms if budget_ms is not None else 8000,
             }
             if param_types is not None:
                 synth_kwargs["param_types"] = list(param_types)
-                synth_kwargs["result_type"] = result_type
+                synth_kwargs["result_type"] = result_type or "i32"
             spec_str = io if io is not None else prompt
             if not spec_str.strip():
                 raise ValueError("Provide either `ir`, `io`, or a non-empty `prompt`.")
@@ -564,6 +605,10 @@ class AutoExecutableModel:
             if io is not None:
                 test_agreement = bool(res.get("ok"))
 
+        result_type = (
+            ((module_ir.get("func") or {}).get("sig") or {}).get("results")
+            or [result_type or "i32"]
+        )[0]
         wasm_bytes = self._compile_ir_to_wasm(module_ir)
         structural_valid = wasm_bytes.startswith(WASM_MAGIC_V1)
         sha256 = hashlib.sha256(wasm_bytes).hexdigest()
@@ -577,13 +622,13 @@ class AutoExecutableModel:
         if verify:
             if reference_ir is not None:
                 proof = mc.verify(dict(reference_ir), module_ir, solver="z3")
-                contract_proven = bool(proof.get("equivalent"))
+                contract_proven = z3_proven(proof)
                 stated_property = "independent_equivalence"
                 domain = f"QF_BV:{result_type}"
                 solver_outcome = (
                     "proven"
                     if contract_proven
-                    else ("refuted" if proof.get("counterexample") else "unknown")
+                    else ("refuted" if proof.get("equivalent") is False else "unknown")
                 )
             elif safety_contract is not None:
                 cert = mc.certify_contracts(module_ir, [dict(safety_contract)])
@@ -624,14 +669,12 @@ class AutoExecutableModel:
         answer: int | float | str | None = None
         if args is not None:
             sig_params = list(((module_ir.get("func") or {}).get("sig") or {}).get("params") or [])
-            typed_args = [
-                {
-                    "type": sig_params[i] if i < len(sig_params) else "i32",
-                    "value": int(v),
-                }
-                for i, v in enumerate(args)
-            ]
-            run_res = mc.run(ir=module_ir, typed_args=typed_args, fuel=100_000)
+            run_res = mc.run(
+                ir=module_ir,
+                typed_args=typed_values(sig_params, args),
+                fuel=100_000,
+                memory_hex=memory_hex,
+            )
             scalar = run_res.get("result_scalar") or {}
             answer = scalar.get("value")
 

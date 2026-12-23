@@ -102,7 +102,11 @@ class CalibratedEngineTest(unittest.TestCase):
             nonlocal decode_calls
             decode_calls += 1
             return CandidateArtifact(
-                ir_module=_ADD_IR, features=hi_feat, decode_ms=12.0, public_tests_passed=True
+                ir_module=_ADD_IR,
+                features=hi_feat,
+                decode_ms=12.0,
+                public_tests_passed=True,
+                proven_contract_id="add-v1",
             )
 
         def _exec_sum(_ir: Any, args: Any) -> ExecOutcome:
@@ -113,6 +117,7 @@ class CalibratedEngineTest(unittest.TestCase):
             "Compute sum for a=10, b=20",
             param_types=["i32", "i32"],
             args=[10, 20],
+            contract_id="add-v1",
             decode_fn=_decode_ok,
             exec_fn=_exec_sum,
         )
@@ -125,6 +130,7 @@ class CalibratedEngineTest(unittest.TestCase):
             "Compute sum for a=100, b=23",
             param_types=["i32", "i32"],
             args=[100, 23],
+            contract_id="add-v1",
             decode_fn=_decode_ok,
             exec_fn=_exec_sum,
         )
@@ -505,3 +511,35 @@ class CalibratedEngineTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_bounded_cache_binds_exact_call():
+    engine = CalibratedExecutionEngine(
+        ratchet_cache=WasmRatchetCache(require_verified=True),
+        conformal_guard=CalibratedEngineTest()._make_guard(),
+    )
+    feat = ConformalFeatures(
+        gate_prob=0.99,
+        gate_margin=0.95,
+        first_token_margin=4.5,
+        mean_token_margin=4.0,
+        interface_confidence=0.99,
+    )
+
+    def invoke(args):
+        return engine.run(
+            "Compute sum for a=10, b=20",
+            param_types=["i32", "i32"],
+            args=args,
+            decode_fn=lambda: CandidateArtifact(
+                ir_module=_ADD_IR, features=feat, decode_ms=1.0, public_tests_passed=True
+            ),
+            exec_fn=lambda ir, values: ExecOutcome(ok=True, value=sum(values)),
+        )
+
+    assert invoke(None).value == 30
+    assert invoke(None).cache_hit
+    changed = invoke([5, 6])
+    assert changed.value == 11 and not changed.cache_hit
+    warm = invoke([5, 6])
+    assert warm.cache_hit and warm.value == 11
