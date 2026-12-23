@@ -243,18 +243,37 @@ class ExecutableOutput:
     provenance: RuntimeProvenance | None = None
 
     def run_batch(
-        self, rows: Sequence[Sequence[int | float]], *, client: ManifoldClient, fuel: int = 100_000
+        self,
+        rows: Sequence[Sequence[int | float]],
+        *,
+        client: ManifoldClient,
+        fuel: int = 100_000,
+        memory_hex: str | None = None,
     ) -> list[dict[str, Any]]:
-        """Execute the exact saved Wasm in one request. Each row gets fresh instance state."""
+        """Run the saved Wasm with a fresh instance and the same initial memory per row.
+
+        Supply memory_hex explicitly to seed each row. A prior call's memory
+        is never retained. An execution trap aborts the batch.
+        """
         if not rows:
             return []
         if hashlib.sha256(self.wasm_bytes).hexdigest() != self.sha256:
             raise ValueError("Wasm digest mismatch")
         params = self.ir["func"]["sig"]["params"]
         cases = [{"typed_args": typed_values(params, row)} for row in rows]
+        # Raw Wasm has no parsed IR for Manifold to infer memory policy from.
+        # An explicit empty image enables declared memory without initializing bytes.
+        if memory_hex is None and self.ir.get("memory_pages") is not None:
+            memory_hex = ""
         with tempfile.TemporaryDirectory() as td:
             path = self.save_wasm(Path(td) / "batch.wasm")
-            report = client.run(wasm_path=str(path), cases=cases, fuel=fuel)
+            report = client.run(
+                wasm_path=str(path),
+                cases=cases,
+                fuel=fuel,
+                export=self.ir.get("export_name") or "run",
+                memory_hex=memory_hex,
+            )
         results = report.get("batch_results")
         if not isinstance(results, list) or len(results) != len(rows):
             raise RuntimeError("Incomplete batch results")
@@ -672,6 +691,7 @@ class AutoExecutableModel:
         if args is not None:
             sig_params = list(((module_ir.get("func") or {}).get("sig") or {}).get("params") or [])
             run_res = mc.run(
+                export=module_ir.get("export_name") or "run",
                 ir=module_ir,
                 typed_args=typed_values(sig_params, args),
                 fuel=100_000,

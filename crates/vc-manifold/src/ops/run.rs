@@ -27,6 +27,42 @@ use super::common::{
 };
 use super::{OpError, OpOutcome};
 
+// Receipt integrity, equivalence and the method used to decide it are distinct.
+// A counterexample suffices to refute equivalence. A sampled pass proves nothing.
+fn receipt_evidence(
+    method: Option<&str>,
+    outcome: Option<bool>,
+    imports: bool,
+) -> (Option<bool>, Option<bool>) {
+    match (method, outcome) {
+        (Some("fuzz"), result) => (result.filter(|ok| !ok), Some(false)),
+        // Before explicit host replay labels an abstract mismatch could
+        // survive even when the linked implementation returned equal values.
+        (Some("z3" | "bitwuzla"), Some(false)) if imports => (None, None),
+        (
+            Some(
+                "z3"
+                | "bitwuzla"
+                | "z3+reflexive-ast"
+                | "z3 (fp-div congruence)"
+                | "bitwuzla (fp-div congruence)",
+            ),
+            Some(value),
+        ) => (Some(value), Some(true)),
+        (
+            Some(
+                "z3 (QF_UFBV abstract)"
+                | "bitwuzla (QF_UFBV abstract)"
+                | "concrete refutation"
+                | "z3 (host replay)"
+                | "bitwuzla (host replay)",
+            ),
+            Some(false),
+        ) => (Some(false), Some(true)),
+        _ => (None, None),
+    }
+}
+
 pub(crate) fn op_verify(args: &serde_json::Map<String, Value>) -> Result<OpOutcome, OpError> {
     if args.contains_key("cert_path") || args.contains_key("cert_bundle") {
         return op_verify_certificate(args);
@@ -54,18 +90,12 @@ pub(crate) fn op_verify(args: &serde_json::Map<String, Value>) -> Result<OpOutco
                 })?;
         // Older receipts stored sampled agreement under the formal flag. Validate
         // their original bytes above, but do not elevate that legacy evidence.
-        let formal = rec.formal_equivalent.filter(|_| {
-            rec.solver.as_deref().is_some_and(|s| {
-                matches!(
-                    s,
-                    "z3" | "bitwuzla"
-                        | "z3+reflexive-ast"
-                        | "z3 (fp-div congruence)"
-                        | "z3 (QF_UFBV abstract)"
-                        | "bitwuzla (QF_UFBV abstract)"
-                )
-            })
-        });
+        let method = match rec.solver.as_deref() {
+            Some("z3 (concrete refutation)") => Some("concrete refutation"),
+            other => other,
+        };
+        let (formal, decided) =
+            receipt_evidence(method, rec.formal_equivalent, rec.wasm_policy.allow_imports);
         let summary = format!(
             "VERIFIED receipt={} scheme={} wasm={} equiv={:?}",
             rec_path,
@@ -80,8 +110,8 @@ pub(crate) fn op_verify(args: &serde_json::Map<String, Value>) -> Result<OpOutco
                 "mode": "receipt",
                 "signature_scheme": scheme,
                 "equivalent": Value::Null,
-                "proven_formal": formal,
-                "solver": rec.solver,
+                "proven_formal": decided,
+                "solver": method,
                 "counterexample": Value::Null,
                 "cases_checked": Value::Null,
                 "smt2": Value::Null,
@@ -941,7 +971,6 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
         None
     };
 
-    let export = args.get("export").and_then(Value::as_str).unwrap_or("run");
     let fuel = args
         .get("fuel")
         .and_then(Value::as_u64)
@@ -1077,6 +1106,15 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
         }
     };
 
+    let export = args
+        .get("export")
+        .and_then(Value::as_str)
+        .or_else(|| {
+            parsed_module
+                .as_ref()
+                .map(|module| module.export_name.as_str())
+        })
+        .unwrap_or("run");
     let allow_memory = init_mem.is_some()
         || parsed_module
             .as_ref()
@@ -1320,4 +1358,37 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
             "cases_total": Value::Null,
         }),
     })
+}
+
+#[cfg(test)]
+mod receipt_tests {
+    use super::receipt_evidence;
+
+    #[test]
+    fn legacy_receipts_are_conservative() {
+        assert_eq!(
+            receipt_evidence(Some("fuzz"), Some(true), false),
+            (None, Some(false))
+        );
+        assert_eq!(
+            receipt_evidence(Some("fuzz"), Some(false), false),
+            (Some(false), Some(false))
+        );
+        for method in [
+            Some("auto"),
+            None,
+            Some("unknown"),
+            Some("concrete refutation"),
+        ] {
+            assert_eq!(receipt_evidence(method, Some(true), false), (None, None));
+        }
+        assert_eq!(
+            receipt_evidence(Some("z3"), Some(false), true),
+            (None, None)
+        );
+        assert_eq!(
+            receipt_evidence(Some("bitwuzla"), Some(false), false),
+            (Some(false), Some(true))
+        );
+    }
 }

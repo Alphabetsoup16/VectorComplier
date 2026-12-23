@@ -90,6 +90,7 @@ pub fn check_equivalence_with_host(
     backend: SolverBackend,
     host: Option<HostEvalFn<'_>>,
 ) -> Result<EquivReport> {
+    let has_imports = !spec.imports.is_empty() || !cand.imports.is_empty();
     let pure_i32 = spec.func.sig.params.iter().all(|t| *t == ValType::I32)
         && cand.func.sig.params.iter().all(|t| *t == ValType::I32)
         && spec.func.sig.results == [ValType::I32]
@@ -125,7 +126,13 @@ pub fn check_equivalence_with_host(
         let mut last_err = anyhow::anyhow!("no formal SMT solver available for non-i32 check");
         for (bin, args) in bins {
             match run_bv_smt_only(bin, args, &smt) {
-                Ok(rep) => return Ok(rep),
+                Ok(mut rep) => {
+                    // Typed imports are symbolic here. No host replay is available.
+                    if has_imports && !rep.equivalent {
+                        rep.solver = format!("{bin} (QF_UFBV abstract)");
+                    }
+                    return Ok(rep);
+                }
                 Err(e) => last_err = e,
             }
         }
@@ -165,7 +172,6 @@ pub fn check_equivalence_with_host(
         spec_ir.num_params(),
         cand_ir.num_params()
     );
-    let has_imports = !spec.imports.is_empty() || !cand.imports.is_empty();
 
     match backend {
         SolverBackend::Fuzz => check_fuzz(&spec_ir, &cand_ir, host),
@@ -262,11 +268,8 @@ fn run_external_solver(
                     equivalent: false,
                     proven_formal: true,
                     solver: format!("{bin} (QF_UFBV abstract)"),
-                    counterexample: Some(Counterexample {
-                        args: cx_args,
-                        spec_output: 0,
-                        candidate_output: 0,
-                    }),
+                    // An abstract host interpretation supplies no concrete scalar outputs.
+                    counterexample: None,
                     cases_checked: None,
                 });
             }
@@ -285,34 +288,30 @@ fn run_external_solver(
                 });
             }
             let (spec_output, candidate_output) = (outputs.0?, outputs.1?);
-            if !has_imports {
-                ensure!(
-                    spec_output != candidate_output,
-                    "{bin} reported sat with args {cx_args:?}, but interpreter gave matching output {spec_output}"
-                );
-            }
-            let cx = if spec_output == candidate_output {
+            // UF models may choose an interpretation that the linked host does
+            // not implement. Matching replay values cannot guide a repair.
+            ensure!(
+                spec_output != candidate_output,
+                "inconclusive: {bin} reported sat with args {cx_args:?}, but concrete replay gave matching output {spec_output}"
+            );
+            let cx = shrink_counterexample(
+                spec_ir,
+                cand_ir,
                 Counterexample {
                     args: cx_args,
                     spec_output,
                     candidate_output,
-                }
-            } else {
-                shrink_counterexample(
-                    spec_ir,
-                    cand_ir,
-                    Counterexample {
-                        args: cx_args,
-                        spec_output,
-                        candidate_output,
-                    },
-                    host,
-                )
-            };
+                },
+                host,
+            );
             Ok(EquivReport {
                 equivalent: false,
-                proven_formal: !has_imports || spec_output != candidate_output,
-                solver: bin.to_string(),
+                proven_formal: true,
+                solver: if has_imports {
+                    format!("{bin} (host replay)")
+                } else {
+                    bin.to_string()
+                },
                 counterexample: Some(cx),
                 cases_checked: None,
             })
@@ -795,7 +794,7 @@ fn check_concrete_typed_mismatch(spec: &Module, cand: &Module) -> Option<EquivRe
     Some(EquivReport {
         equivalent: false,
         proven_formal: true,
-        solver: "z3 (concrete refutation)".to_string(),
+        solver: "concrete refutation".to_string(),
         counterexample: cx,
         cases_checked: None,
     })
