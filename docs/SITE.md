@@ -1,0 +1,31 @@
+# Maintaining the public demo
+
+The README gives the short explanation. [GitHub Pages](https://alphabetsoup16.github.io/VectorComplier/) lets visitors change inputs, inspect a program and download it. Both should make sense to someone who has never written code.
+
+## Before publishing
+
+- Start with a concrete example. Use one idea per sentence. Explain an unfamiliar term the first time it appears.
+- Say **zero source-code tokens**. The model still processes a prompt and selects instructions. Never imply free computation, universal correctness or arbitrary program generation.
+- Label **prepared examples**, **recorded inference** and **live inference** separately. The browser runs prepared Wasm. The comparison exercise uses two JavaScript rules and searches a small set of inputs. Neither calls a model.
+- Separate structural validity, passing tests and a proof of a stated property. Give the model, suite, denominator, timing boundary and public source for each benchmark. Keep private results, prompts, paths and checkpoints out.
+- Keep existing anchors, including the example keys, stable. Use the same headline, mark and color roles across the site, README and previews. Blue is an input or action, mint is a result, violet is an intermediate step. Always include text.
+
+## Update once, check both surfaces
+
+| Change | Where to edit |
+| --- | --- |
+| Example or benchmark chart | [programs.js](programs.js) holds module bytes, disassembly, labels, limits, presets and chart rows. Add independent cases to [the checks](../scripts/check_site.mjs) and a link to [the README](../README.md). |
+| Layout or interactions | [index.html](index.html), [site.css](site.css), [demo.js](demo.js). Keep the site static, keyboard accessible and usable without third-party requests. Respect reduced motion. |
+| Published measurements | Check the linked JSON, timer and cohort. Update the chart rows, caption, README, figure and checks together. Preserve prior benchmark files. |
+| Branding | Edit the SVG sources in [assets](assets/). Export logo.png at 128 × 128 and social-preview.png at 1280 × 640. Check the Open Graph URL, dimensions, alt text and cache version. GitHub's repository social image is a separate upload in repository settings. |
+
+Use self-contained, reviewed Wasm with no imports. The ticket, fee and access files came from the [original demo](../spaces/demo/app.py). The other three are teaching examples. Disassemble the actual download with wasm-tools print and store that text alongside its lowercase hexadecimal bytes. Document argument units, memory layout and result. Bound every input and loop. Check extremes for integer overflow and invalid input. Diagrams explain the rule and do not claim to trace internal model activity.
+
+Run from the repository root with Node 20+ and Python 3.
+
+```sh
+node scripts/check_site.mjs
+python3 -m http.server 8000 --bind 127.0.0.1 --directory docs
+```
+
+Open [the local page](http://127.0.0.1:8000/). Check phone and desktop widths, both themes, keyboard controls, example links, invalid inputs, presets, downloads, the counterexample and both chart modes. Run downloaded files against independent expected answers. Check the published page again after deployment.

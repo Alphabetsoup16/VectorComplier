@@ -1,0 +1,74 @@
+// Offline. Run from the checkout with Node 20 or newer.
+import assert from "node:assert/strict";
+import { readFileSync, statSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { execFileSync } from "node:child_process";
+import site from "../docs/programs.js";
+
+const { demos, programs, results } = site;
+const root = new URL("../", import.meta.url);
+const read = path => readFileSync(new URL(path, root), "utf8");
+const page = read("docs/index.html");
+const readme = read("README.md");
+const js = read("docs/demo.js");
+execFileSync(process.execPath, ["--check", fileURLToPath(new URL("docs/demo.js",root))]);
+const ids = [...page.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]);
+assert.equal(ids.length, new Set(ids).size, "duplicate IDs");
+for (const [,id] of js.matchAll(/\$\("([^"]+)"\)/g)) assert(ids.includes(id), id);
+for (const [,path] of readme.matchAll(/\]\((?!https?:|#)([^)#]+)(?:#[^)]+)?\)/g)) statSync(new URL(path,root));
+for (const [,path] of page.matchAll(/(?:src|href)="(?!https?:|#|\.\/)([^"]+)"/g)) readFileSync(new URL("docs/"+path,root));
+JSON.parse(page.match(/application\/ld\+json">([^<]+)/)[1]);
+const hero = page.match(/<h1>(.*?)<\/h1>/)[1].replace(/<[^>]*>/g,"");
+for (const name of ["execution-models","social-preview"]) assert(read("docs/assets/"+name+".svg").includes(hero));
+const preview = readFileSync(new URL("docs/assets/social-preview.png",root));
+assert.deepEqual([preview.readUInt32BE(16),preview.readUInt32BE(20)],[1280,640]);
+for (const copy of [readme,page]) {
+  assert(/prepared (WebAssembly )?examples/i.test(copy));
+  assert(/zero source-code tokens/i.test(copy));
+  assert(!/zero (output )?tokens/i.test(copy));
+}
+
+const cases = {
+  tickets:[50,74,[[0,1,3],3],[[10000,10000,10000],100010000]],
+  fee:[875,1000,[[1,0.35,10],0],[[20000,10,10000],200000]],
+  flags:[6,4,[[1,1,0],0]],
+  search:[5,3,[[""],0],[["Aáa"],1]],
+  sum:[98,30,[["0"],0],[["9999, 1"],10000]],
+  combine:[1800,-1800,[[0,1,120],-120]]
+};
+assert.deepEqual(Object.keys(demos),Object.keys(programs));
+assert.deepEqual(Object.keys(demos),Object.keys(cases));
+for (const [key,d] of Object.entries(demos)) {
+  assert(readme.includes("VectorComplier/#"+key),key);
+  const {hex,wat} = programs[key];
+  assert(/^([a-f0-9]{2})+$/.test(hex));
+  const mod = new WebAssembly.Module(Buffer.from(hex,"hex"));
+  assert.deepEqual(WebAssembly.Module.imports(mod),[]);
+  const { run,memory } = new WebAssembly.Instance(mod).exports;
+  assert(wat.includes('(export "run"'));
+  const [first,second,...extra] = cases[key];
+  for (const [fields,expected] of [[d.fields.map(f=>f[1]),first],[d.preset[1],second],...extra]) {
+    const args = d.args ? d.args(fields,memory) : fields;
+    assert.equal(run(...args),expected,key);
+    assert(d.steps(fields,args).length>=2);
+  }
+  if (key==="sum") for (const bad of ["","1,","-1","1,2,3,4,5,6,7,8"]) assert.equal(d.args([bad],memory),null);
+}
+const source = "benchmarks/results/m3_sealed_and_paired_qwen3_4b_results.json";
+const run = JSON.parse(read(source));
+assert.equal(run.backbone,"Qwen/Qwen3-4B");
+const figure = read("docs/assets/decoder-comparison.svg");
+for (const [,arm,n,ms] of results) {
+  const r = run.executable_bench_136_paired_1shot_greedy[arm];
+  assert.deepEqual([r.total,r.solved,Math.round(r.p50_ms)],[136,n,ms],arm);
+  assert(figure.includes(">"+n+"</text>"));
+  assert(figure.includes(r.p50_ms.toLocaleString("en-US",{maximumFractionDigits:2,minimumFractionDigits:2})+" ms"));
+}
+const head = run.executable_bench_136_paired_1shot_greedy.native_wasm_head_rloo;
+for (const copy of [page,readme]) {
+  assert(copy.includes(source));
+  assert(copy.includes("On "+head.total+" small tasks"));
+  assert(copy.includes(head.valid+" programs that passed structural checks"));
+  assert(copy.includes(head.solved+" passed every supplied test"));
+}
+console.log("Public examples, links, metadata and paired benchmark checked.");

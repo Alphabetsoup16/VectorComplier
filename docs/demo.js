@@ -1,132 +1,154 @@
-// Prepared modules from spaces/demo/app.py. No weights, runtime downloads or remote calls.
-const demos = {
-  tickets: {
-    name: "mul-add",
-    hex: "0061736d0100000001080160037f7f7f017f030201000707010372756e00000a0d010b00200020016c20026a0f0b",
-    question: "What does the whole order cost?",
-    fields: [["Tickets", 8, 10000], ["Price ($)", 6, 10000], ["Flat fee ($)", 2, 10000]],
-    hint: "The booking fee applies once to the entire order.",
-    preset: ["Try 12 tickets", [12, 6, 2]],
-    display: (n, [a, b, c]) => ["$" + n.toLocaleString("en-US"), a + " × $" + b + " + $" + c],
-    units: "All prices are in whole dollars."
-  },
-  fee: {
-    name: "capped-fee",
-    hex: "0061736d0100000001080160037f7f7f017f030201000707010372756e00000a1d011b01017f200020016c4190ce006d21032003200220032002481b0f0b",
-    question: "When does a fee hit its cap?",
-    fields: [["Amount ($)", 2500, 20000], ["Rate (bps)", 35, 1000], ["Cap ($)", 10, 10000]],
-    hint: "35 basis points means 0.35%. The program drops fractions of a cent before applying the cap.",
-    preset: ["Try $5,000", [5000, 35, 10]],
-    args: ([a, b, c]) => [100 * a, b, 100 * c],
-    display: (n, [a, b, c]) => ["$" + (n / 100).toFixed(2), (b / 100).toFixed(2) + "% of $" + a + " · $" + c + " limit"],
-    units: "Wasmtime takes the amount in cents, the rate in basis points and the cap in cents. It returns cents."
-  },
-  flags: {
-    name: "changed-flags",
-    hex: "0061736d0100000001070160027f7f017f030201000707010372756e00000a0a01080020002001730f0b",
-    question: "Which permissions changed?",
-    fields: [["Read", 1], ["Write", 0], ["Share", 1]],
-    hint: "Start with Read and Write enabled. Toggle the new permissions to compare them with that starting set.",
-    preset: ["Change only Share", [1, 1, 1]],
-    args: ([a, b, c]) => [3, a + 2 * b + 4 * c],
-    display: (n, inputs, args) => {
-      const names = ["Read", "Write", "Share"].filter((_, i) => n & (1 << i));
-      return [names.join(", ") || "No changes", args.map(binary).join(" XOR ") + " = " + binary(n)];
-    },
-    units: "Read, Write and Share use bits 1, 2 and 4. XOR returns a mask of changed bits in decimal. It does not decide whether to grant access."
-  }
-};
-
-const binary = n => n.toString(2).padStart(3, "0");
-const byId = id => document.getElementById(id);
-const buttons = [...document.querySelectorAll("[data-key]")];
-const modules = new Map();
-let current;
-
-function show(key) {
-  if (!Object.hasOwn(demos, key)) key = "tickets";
-  if (key === current) return;
-  const demo = demos[key];
-  if (!modules.has(key)) {
-    const bytes = Uint8Array.from(demo.hex.match(/../g), pair => parseInt(pair, 16));
+"use strict";
+const $ = id => document.getElementById(id);
+const cache = new Map();
+function load(key) {
+  if (!cache.has(key)) {
+    const bytes = Uint8Array.from(programs[key].hex.match(/../g), x => parseInt(x,16));
     const instance = new WebAssembly.Instance(new WebAssembly.Module(bytes));
-    const url = URL.createObjectURL(new Blob([bytes], {type: "application/wasm"}));
-    modules.set(key, {run: instance.exports.run, size: bytes.length, url, runs: 0});
+    const url = URL.createObjectURL(new Blob([bytes], {type:"application/wasm"}));
+    cache.set(key, {...instance.exports, url, size:bytes.length});
   }
-  const program = modules.get(key);
-  const flags = key === "flags";
-  const filename = demo.name + ".wasm";
-  current = key;
-  for (const button of buttons) button.setAttribute("aria-pressed", button.dataset.key === key);
-  byId("question").textContent = demo.question;
-  byId("hint").textContent = demo.hint;
-  byId("filename").textContent = filename;
-  byId("size").textContent = program.size + " bytes";
-  byId("download").href = program.url;
-  byId("download").download = filename;
-  byId("units").textContent = demo.units;
-  byId("answer").classList.toggle("flags", flags);
-  byId("fields").replaceChildren();
-  const inputs = demo.fields.map(([name, initial, max]) => {
-    const label = document.createElement("label");
-    const input = document.createElement("input");
-    if (flags) {
-      input.type = "checkbox";
-      input.checked = Boolean(initial);
-    } else {
-      Object.assign(input, {type: "number", min: 0, max, step: 1, required: true, value: initial});
-    }
+  return cache.get(key);
+}
+
+function draw(steps) {
+  const flow = $("flow");
+  flow.replaceChildren();
+  steps.forEach((step, i) => {
+    const node = document.createElement("span");
+    node.textContent = step;
+    node.style.animationDelay = i*90+"ms";
+    flow.append(node);
+  });
+}
+
+let active;
+function show(key) {
+  const d = demos[key], file = d.file+".wasm", mod = load(key);
+  active = key;
+  for (const button of $("tabs").children) button.setAttribute("aria-pressed", button.dataset.key === key);
+  $("question").textContent = d.title;
+  $("unit").textContent = d.unit;
+  $("hint").textContent = d.hint;
+  $("units").textContent = d.units;
+  $("wat").textContent = programs[key].wat;
+  $("hex").textContent = programs[key].hex.match(/../g).join(" ");
+  Object.assign($("download"), {href:mod.url, download:file, textContent:"↓ "+file});
+  $("size").textContent = mod.size+" bytes";
+  $("share").href = "#"+key;
+  $("fields").replaceChildren();
+  const inputs = d.fields.map(([name, initial, max, step=1]) => {
+    const label = document.createElement("label"), input = document.createElement("input");
+    if (key === "flags") Object.assign(input, {type:"checkbox", checked:Boolean(initial)});
+    else if (max === undefined) Object.assign(input, {type:"text", maxLength:64, value:initial});
+    else Object.assign(input, {type:"number", min:0, max, step, required:true, value:initial});
     label.append(name, input);
-    byId("fields").append(label);
+    $("fields").append(label);
     input.oninput = update;
     return input;
   });
-
   function update() {
-    const invalid = inputs.findIndex(input => !input.validity.valid);
-    const values = inputs.map(input => flags ? Number(input.checked) : input.valueAsNumber);
-    const reset = values.every((v, i) => v === demo.preset[1][i]);
-    byId("preset").textContent = reset ? "Reset example" : demo.preset[0];
-    byId("preset").onclick = () => {
-      inputs.forEach((input, i) => {
-        const value = reset ? demo.fields[i][1] : demo.preset[1][i];
-        if (flags) input.checked = Boolean(value);
-        else input.value = value;
+    const values = inputs.map(x => x.type==="checkbox" ? +x.checked : x.type==="text" ? x.value : x.valueAsNumber);
+    const reset = values.every((v,i) => v===d.preset[1][i]);
+    $("preset").textContent = reset ? "Reset example" : d.preset[0];
+    $("preset").onclick = () => {
+      inputs.forEach((x,i) => {
+        const v = reset ? d.fields[i][1] : d.preset[1][i];
+        if (x.type==="checkbox") x.checked = Boolean(v);
+        else x.value = v;
       });
       update();
     };
-    if (invalid >= 0) {
-      byId("answer").textContent = "—";
-      byId("equation").textContent = "Enter a whole number from 0 to " + inputs[invalid].max + " for " + demo.fields[invalid][0] + ".";
-      byId("command").textContent = "Check the inputs above.";
+    const bad = inputs.find(x => !x.validity.valid);
+    const args = bad ? null : d.args ? d.args(values, mod.memory) : values;
+    $("command").hidden = !!mod.memory || !args;
+    if (!args) {
+      draw([]);
+      $("answer").textContent = "—";
+      $("hint").textContent = bad ? "Enter 0 to "+bad.max+" in steps of "+bad.step+" for "+bad.parentNode.textContent+"." : d.hint;
       return;
     }
-    const args = demo.args ? demo.args(values) : values;
-    const [result, explanation] = demo.display(program.run(...args), values, args);
-    byId("answer").textContent = result;
-    byId("equation").textContent = explanation;
-    byId("command").textContent = "wasmtime --invoke run " + filename + " " + args.join(" ");
-    byId("runs").textContent = "Runs · " + ++program.runs;
+    const result = mod.run(...args);
+    draw(d.steps(values,args));
+    $("answer").textContent = d.format ? d.format(result) : result;
+    $("hint").textContent = d.hint;
+    $("command").textContent = "wasmtime --invoke run "+file+" "+args.join(" ")+"\n# "+result;
   }
   update();
 }
-
-try {
-  show(location.hash.slice(1));
-  byId("lab").hidden = false;
-  const openExample = () => {
-    const key = location.hash.slice(1);
-    if (Object.hasOwn(demos, key)) {
-      show(key);
-      byId("demo").scrollIntoView();
-    }
-  };
-  for (const button of buttons) button.onclick = () => {
-    show(button.dataset.key);
-    history.replaceState(null, "", "#" + button.dataset.key);
-  };
-  window.addEventListener("hashchange", openExample);
-  openExample();
-} catch {
-  byId("error").textContent = "This browser could not start WebAssembly. Use the local compiler instructions below.";
+function route() {
+  const key = location.hash.slice(1);
+  if (Object.hasOwn(demos,key)) {
+    if (active!==key) show(key);
+    $("demo").scrollIntoView({block:"nearest"});
+  } else if (!active) show("tickets");
 }
+function start() {
+  try {
+    route();
+    $("lab").hidden = false;
+    if (Object.hasOwn(demos,location.hash.slice(1))) route();
+  } catch {
+    $("lab").hidden = true;
+    $("error").textContent = "WebAssembly couldn’t start. Try the local instructions below.";
+  }
+}
+for (const [key,d] of Object.entries(demos)) {
+  const b = document.createElement("button");
+  b.dataset.key = key;
+  b.textContent = d.tab;
+  b.onclick = () => {location.hash = key;};
+  $("tabs").append(b);
+}
+addEventListener("hashchange",start);
+start();
+
+// Deliberately small exhaustive search over whole-dollar pairs.
+const a = (x,y) => x-y, b = (x,y) => y-x;
+function compare() {
+  const x = $("sales").valueAsNumber, y = $("cost").valueAsNumber;
+  const valid = $("sales").validity.valid && $("cost").validity.valid;
+  $("correct").textContent = valid ? dollars(a(x,y)) : "—";
+  $("wrong").textContent = valid ? dollars(b(x,y)) : "—";
+  $("verdict").textContent = !valid ? "Enter whole dollars from 0 to 10,000." :
+    a(x,y)===b(x,y) ? "They agree on this input." : "B gets the sign wrong. A subtracts expenses from revenue.";
+  $("witness").textContent = valid && x!==y ? "Reset example" : "Find a counterexample";
+}
+$("sales").oninput = $("cost").oninput = compare;
+$("witness").disabled = false;
+$("witness").onclick = () => {
+  let pair = [50,50];
+  if ($("witness").textContent !== "Reset example") {
+    const cases = [50,100,150].flatMap(x => [50,100,150].map(y => [x,y]));
+    pair = cases.find(([x,y]) => a(x,y)!==b(x,y));
+  }
+  [$("sales").value,$("cost").value] = pair;
+  compare();
+};
+compare();
+
+function chart(time) {
+  $("accuracy").setAttribute("aria-pressed", !time);
+  $("time").setAttribute("aria-pressed", time);
+  $("chart").replaceChildren();
+  for (const [name,,solved,ms] of results) {
+    const label = document.createElement("div"), bar = document.createElement("div");
+    label.className = "line";
+    label.textContent = name;
+    const value = document.createElement("strong");
+    value.textContent = time ? ms+" ms" : solved+" / 136";
+    label.append(value);
+    bar.className = "bar";
+    bar.style.width = (time ? ms/Math.max(...results.map(row=>row[3])) : solved/136)*100+"%";
+    $("chart").append(label,bar);
+  }
+  $("caption").textContent = time ? "Median per task, rounded to milliseconds. Lower is better. Excludes warmup and chat." :
+    "First attempt on ExecutableBench-136. Higher is better.";
+}
+$("accuracy").onclick = () => chart(false);
+$("time").onclick = () => chart(true);
+chart(false);
+$("theme").onclick = () => {
+  const root = document.documentElement;
+  root.dataset.theme = getComputedStyle(root).colorScheme==="dark" ? "light" : "dark";
+};

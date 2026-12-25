@@ -1,37 +1,42 @@
 # VectorCompiler · Execution Models for WebAssembly
 
-[![VectorCompiler. Runnable WebAssembly with zero source-code tokens. Try the interactive demo.](docs/assets/execution-models.svg)](https://alphabetsoup16.github.io/VectorComplier/)
+[![VectorCompiler. AI that builds programs without writing source code.](docs/assets/execution-models.svg)](https://alphabetsoup16.github.io/VectorComplier/)
 
-**A language model can give you a program you can keep.** VectorCompiler turns the model’s internal decisions into a small WebAssembly (Wasm) file. Change the inputs and run that file again, even on a machine without the model.
+VectorCompiler turns a language model’s decisions into a small program. Keep the file and run it again without the model.
 
-**[Try it in your browser →](https://alphabetsoup16.github.io/VectorComplier/#demo)** · [Build locally](#try-the-compiler) · [Benchmarks](#what-the-tests-show) · [Python SDK](sdk/python/README.md) · [Models](https://huggingface.co/swolf616/vectorcompiler)
+**[Try the playground →](https://alphabetsoup16.github.io/VectorComplier/#demo)** · [Run locally](#try-the-compiler) · [Results](#what-the-tests-show) · [Python SDK](sdk/python/README.md) · [Models](https://huggingface.co/swolf616/vectorcompiler)
 
 ## One program, two orders
 
-You sell eight tickets at $6 each and add a $2 booking fee. The answer is **$50**. Tomorrow someone buys twelve tickets. Do you need to ask the model again?
+Eight tickets at $6 each, plus a $2 booking fee, cost $50. What if you buy twelve?
 
-[![One 46-byte Wasm file computes 8 × 6 + 2 = 50 and 12 × 6 + 2 = 74. Run it in the browser.](docs/assets/reuse.svg)](https://alphabetsoup16.github.io/VectorComplier/#tickets)
+[![The same 46-byte Wasm file calculates $50 for eight tickets and $74 for twelve.](docs/assets/reuse.svg)](https://alphabetsoup16.github.io/VectorComplier/#tickets)
 
-The reusable part is the rule, **quantity × price + fee**. The [interactive demo](https://alphabetsoup16.github.io/VectorComplier/#tickets) runs a prepared program on your device. Change the numbers, download the file and run it offline. No model weights or API key required.
+[Change the order](https://alphabetsoup16.github.io/VectorComplier/#tickets), inspect the instructions or download the file. The playground runs **prepared WebAssembly examples** in your browser. No AI runs there.
 
-| Try a different rule | What to change | What to watch |
-| --- | --- | --- |
-| [Cap a transaction fee](https://alphabetsoup16.github.io/VectorComplier/#fee) | Double the amount from $2,500 to $5,000 | At 0.35%, the fee goes from $8.75 to the $10 cap. |
-| [Compare settings](https://alphabetsoup16.github.io/VectorComplier/#flags) | Change one permission switch | The program identifies exactly which bits changed using XOR. |
+| Try it | What to look for |
+| --- | --- |
+| [Cap a fee](https://alphabetsoup16.github.io/VectorComplier/#fee) | Double the amount and watch the fee stop at $10. |
+| [Compare permissions](https://alphabetsoup16.github.io/VectorComplier/#flags) | See exactly which settings changed. |
+| [Search text](https://alphabetsoup16.github.io/VectorComplier/#search) | Count the letter “a” in your own text. |
+| [Add a list](https://alphabetsoup16.github.io/VectorComplier/#sum) | Change the daily sales and see the new total. |
+| [Combine functions](https://alphabetsoup16.github.io/VectorComplier/#combine) | Subtract costs, then multiply by the number of months. |
 
 ## From a request to an answer
 
-We call this an **Execution Model**. A trained component reads a frozen language model’s internal state and chooses [typed instructions](docs/PROGRAM_IR.md) directly. The Rust compiler builds a Wasm module, and [Wasmtime](https://wasmtime.dev/) runs it with a work limit.
+Most coding assistants write source code in small pieces called tokens. An **execution model** chooses operations directly.
 
-For example, the [pilot](benchmarks/research_v1/pilot_120/prompts.jsonl#L7) asks `Compute i32 317 * 241 + 19.` The useful program takes three integers, multiplies the first two and adds the third. The ticket example illustrates that same operation. Understanding arbitrary business requests is still a research problem.
+1. A language model reads a request like [“Compute i32 317 * 241 + 19.”](benchmarks/research_v1/pilot_120/prompts.jsonl#L7)
+2. A trained component reads the model’s internal state and selects [instructions](docs/PROGRAM_IR.md) such as multiply and add.
+3. The Rust compiler builds a WebAssembly (Wasm) file. [Wasmtime](https://wasmtime.dev/) runs it with a work limit.
 
-**What does zero mean?** The model emits **zero source-code tokens** to build the program. Reading the prompt, selecting instructions and running the program still cost compute. A written reply still uses text tokens.
+**Zero source-code tokens** means the model skips writing source text. Processing the request, choosing instructions and running the program still take work.
 
 [Architecture](docs/ARCHITECTURE.md) · [Model components](docs/EXECUTABLE_HEAD_SPEC.md) · [Inference](docs/MLX_AND_LATENT_SEARCH.md) · [Local model setup](docs/LOCAL_LLM_RUNTIME.md)
 
 ## Try the compiler
 
-With Git, Rust via rustup, Python 3.10+, Z3 and the Wasmtime CLI installed, run the following commands. On macOS, `brew install z3 wasmtime` supplies the last two.
+Install Git, Rust via rustup, Python 3.10+, Z3 and the Wasmtime CLI.
 
 ```sh
 git clone https://github.com/Alphabetsoup16/VectorComplier.git
@@ -55,45 +60,19 @@ MANIFOLD_BIN="$PWD/target/release/manifold" python3 examples/real_world_workflow
 
 ## What the tests show
 
-### How fast can the model build and test a program?
+On 136 small tasks, the Qwen3-4B execution model produced 136 programs that passed structural checks. **83 passed every supplied test.** [Try finding a wrong answer yourself.](https://alphabetsoup16.github.io/VectorComplier/#verify)
 
-On **136 tasks** with known input and output types, the Qwen3-4B Execution Model solved **83** on its first attempt. Generating and testing constrained Wasm text took **13.68× as long** at the median. Plain Python was a stronger accuracy baseline at **72** solved.
+[![Tasks solved and median time to generate and test a program. Execution model 83 in 79 ms, Python 72 in 699 ms, constrained Wasm text 34 in 1079 ms.](docs/assets/decoder-comparison.svg)](https://alphabetsoup16.github.io/VectorComplier/#results)
 
-![Qwen3-4B on 136 tasks. Execution Model, constrained Wasm text and Python solved 83, 34 and 72. Median generation and test times were 79, 1079 and 699 milliseconds.](docs/assets/decoder-comparison.svg)
+Each method got one attempt and knew the input and output types. The [paired evaluation](benchmarks/results/m3_sealed_and_paired_qwen3_4b_results.json) measured six methods on one GPU. The chart shows three. [Timing](mlx/eval_m3_sealed_and_paired_cloud.py#L1518-L1599) excludes warmup and chat. The execution model averaged 18.37 internal instruction tokens.
 
-All 136 Execution Model programs passed structural validation. Only 83 passed every supplied test. **A program can run and still be wrong.**
+Results depend on the task. Python with supplied arguments did better on a separate 60-task test. On a [12-task pilot](docs/ROADMAP.md#generalization), even trying eight candidates solved only two tasks with the 14B model.
 
-<details>
-<summary>Measurement details and limitations</summary>
-
-The [paired evaluation](benchmarks/results/m3_sealed_and_paired_qwen3_4b_results.json) compares six methods on one GPU. The figure shows three. The [timer](mlx/eval_m3_sealed_and_paired_cloud.py#L1518-L1599) covers generation and test execution after five warmups. It excludes conversation. The ratio of medians uses the average of the two middle values, while the chart displays the lower middle time. The 95% interval for the ratio was 10.17–20.20×. The Execution Model averaged 18.37 internal instruction tokens.
-
-This comparison does not establish a clear accuracy advantage over Python. In two separate 60-task evaluations, Python supplied with arguments and a tool caller given a schema both did better. The [earlier 1.5B study](benchmarks/results/controlled_text_baselines_v7_results.json) also favored constrained text.
-
-</details>
-
-### Does the program work on new inputs?
-
-A program that always returns 50 passes the first ticket example. The next order exposes the mistake. In a [separate 1,000-task Qwen3-14B evaluation](benchmarks/results/flagship_qwen3_14b_v40_depth20_ir160_rloo_results.json), 583 programs got the first answer right. Only 483 passed every available check.
-
-The **v10** results show how performance changes with the task. Each cell counts programs that passed in one attempt.
-
-| Model | ExecutableBench-296 | RealWorldBench v2 |
-| --- | ---: | ---: |
-| [Qwen3-4B](benchmarks/results/v10_4b_v5_sft_results.json) | 208 / 296 | 13 / 40 |
-| [Qwen3-14B](benchmarks/results/v10_14b_v5_sft_results.json) | 202 / 296 | 14 / 40 |
-
-Tests cover specific inputs. A proof checks a stated property. Neither establishes that the specification captured the user’s intent. [Verification assumptions](docs/THREAT_MODEL.md) · [Security](docs/SECURITY.md) · [Evaluation protocol](docs/RESEARCH_PROTOCOL.md)
-
-### How well did it work on Apple Silicon?
-
-In a [separate Qwen3-14B pilot](benchmarks/results/m1_pilot_120_qwen3_14b_d20_ir160_results.json), 96 of 100 compute requests returned the right answer and 94 passed the stricter checks. Median compute request time was 457 ms. All 20 ordinary chat prompts skipped execution.
-
-[All benchmark records](benchmarks/results) · [Dataset](https://huggingface.co/datasets/swolf616/executable-bench-296) · [Prepared examples on Hugging Face](https://huggingface.co/spaces/swolf616/vectorcompiler-demo)
+[All results](benchmarks/results) · [Evaluation protocol](docs/RESEARCH_PROTOCOL.md) · [Verification limits](docs/THREAT_MODEL.md) · [Dataset](https://huggingface.co/datasets/swolf616/executable-bench-296)
 
 ## What comes next
 
-The hardest cases involve longer programs and unfamiliar tasks. On a [12-task pilot](docs/ROADMAP.md#generalization), even trying eight candidates solved only two tasks with the 14B model. See the [roadmap](docs/ROADMAP.md) for ways to test the limits.
+Today’s models handle small calculations and some loops. Longer programs and unfamiliar tasks remain open [research questions](docs/ROADMAP.md).
 
 ## Build on VectorCompiler
 
