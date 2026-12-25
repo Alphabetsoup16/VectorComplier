@@ -1,8 +1,14 @@
 name: CI
+# Record the exact synthetic merge SHA for conservative post-merge reuse.
+run-name: >-
+  ${{ github.event_name == 'pull_request' && format('PR #{0} · {1}', github.event.number, github.sha) || format('CI · {0} · {1}', github.event_name, github.ref_name) }}
 
 on:
   push:
     branches: [main]
+    tags: ['v*']
+  schedule:
+    - cron: '17 5 * * 1'
   pull_request:
   workflow_dispatch:
 
@@ -10,11 +16,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   rust-and-sdk:
+    needs: lint-and-schema
+    if: needs.lint-and-schema.outputs.scope == 'full' || needs.lint-and-schema.outputs.scope == 'python'
     name: Rust & Python SDK (ubuntu-latest)
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -43,18 +51,22 @@ jobs:
           pip install pytest hypothesis numpy
 
       - name: cargo fmt
+        if: needs.lint-and-schema.outputs.scope == 'full'
         run: cargo fmt --all --check
 
       - name: cargo clippy
+        if: needs.lint-and-schema.outputs.scope == 'full'
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: cargo test
+        if: needs.lint-and-schema.outputs.scope == 'full'
         run: cargo test --workspace --locked
 
       - name: Build vectorc & manifold once for smoke/SDK/demo
         run: cargo build --locked --bin vectorc --bin manifold
 
       - name: vectorc benchmark manifests, check, eval & manifold smoke
+        if: needs.lint-and-schema.outputs.scope == 'full'
         run: |
           shopt -s nullglob
           VECTORC="./target/debug/vectorc"
@@ -89,38 +101,65 @@ jobs:
     name: Python Lint & JSON Schema
     runs-on: ubuntu-latest
 
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      scope: ${{ steps.plan.outputs.scope }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
 
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
 
-      - name: Check public demo and README against published results
-        run: node scripts/check_site.mjs
+      - name: Select checks
+        id: plan
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
+        run: python3 scripts/ci_scope.py
+
+      - name: Check public demo
+        run: ./scripts/dev.py check --site
+
+      - name: Check routing and repository privacy
+        run: |
+          pip install pytest
+          pytest -q scripts/test_ci_scope.py sdk/python/tests/test_privacy_hygiene.py
 
       - name: Install lint & schema tooling
+        if: steps.plan.outputs.scope != 'site'
         run: pip install ruff mypy numpy check-jsonschema
 
       - name: Zero-dependency SDK import smoke check
+        if: steps.plan.outputs.scope != 'site'
         run: |
           python3 -m venv /tmp/vc-zero-dep-venv
           PYTHONPATH="${PWD}/sdk/python" /tmp/vc-zero-dep-venv/bin/python -c "import vectorcompiler; print(vectorcompiler.__version__)"
           rm -rf /tmp/vc-zero-dep-venv
 
       - name: Ruff lint, format, & mypy checks
+        if: steps.plan.outputs.scope != 'site'
         run: |
-          ruff check sdk/python mlx
-          ruff format --check sdk/python mlx
+          ruff check sdk/python mlx scripts/ci_scope.py scripts/test_ci_scope.py scripts/dev.py
+          ruff format --check sdk/python mlx scripts/ci_scope.py scripts/test_ci_scope.py scripts/dev.py
           mypy sdk/python/vectorcompiler
 
       - name: Validate schemas & dataset manifests
+        if: steps.plan.outputs.scope != 'site'
         run: |
           bash scripts/validate-schemas.sh
           bash scripts/verify-dataset-manifest.sh benchmarks benchmarks/datasets/fixture_slice_v0/manifest.json
           bash scripts/verify-dataset-manifest.sh benchmarks/datasets/training_slice_v0 benchmarks/datasets/training_slice_v0/manifest.json
 
   security:
+    needs: lint-and-schema
+    if: needs.lint-and-schema.outputs.scope != 'site'
     name: Security (cargo-audit & cargo-deny)
     runs-on: ubuntu-latest
 
@@ -143,6 +182,8 @@ jobs:
           cargo deny check licenses bans
 
   fuzz-build:
+    needs: lint-and-schema
+    if: needs.lint-and-schema.outputs.scope == 'full' || needs.lint-and-schema.outputs.scope == 'fuzz'
     name: cargo fuzz build (all 5 targets)
     runs-on: ubuntu-latest
 
@@ -155,8 +196,11 @@ jobs:
           toolchain: nightly
           components: rust-src
 
-      - name: Cache cargo home
+      - name: Cache the standalone fuzz workspace
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: fuzz
+          key: fuzz-nightly
 
       - name: Install prebuilt cargo-fuzz
         uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2
@@ -167,12 +211,7 @@ jobs:
         working-directory: fuzz
         env:
           RUSTUP_TOOLCHAIN: nightly
-        run: |
-          cargo fuzz build --target x86_64-unknown-linux-gnu vc_ir_parse_validate
-          cargo fuzz build --target x86_64-unknown-linux-gnu wasm_lift_verify
-          cargo fuzz build --target x86_64-unknown-linux-gnu safetensors_parse
-          cargo fuzz build --target x86_64-unknown-linux-gnu manifold_mcp_rpc
-          cargo fuzz build --target x86_64-unknown-linux-gnu wasm_third_decoder_roundtrip
+        run: cargo fuzz build --target x86_64-unknown-linux-gnu
 
   rust-macos:
     if: github.event_name == 'workflow_dispatch'

@@ -18,7 +18,9 @@
 
 ```bash
 # Single zero-dependency Python task runner (replaces Make)
-./scripts/dev.py check            # full local checks, leaves installed binaries alone
+./scripts/dev.py check --site     # public demo (Python + Node 20+)
+./scripts/dev.py check --changed  # compare with origin/main, including uncommitted files
+./scripts/dev.py check --full     # default local suite, leaves installed binaries alone
 cargo build --locked --release --target-dir target --bin manifold --bin vectorc
 ./scripts/dev.py smoke            # quick trap and memory tests with the pair above, pytest and Z3
 ./scripts/dev.py bump 3.0.0       # atomically bump version across Cargo/SDK/installer/docs + Cargo.lock
@@ -49,11 +51,33 @@ installs the release pair into `~/.local/bin`.
 
 ---
 
-## CI Jobs ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml))
+## Choosing checks
 
-| Job | Checks |
-|---|---|
-| `rust-and-sdk` (`ubuntu-latest`) + manual `rust-macos` | `cargo fmt`, `cargo clippy -D warnings`, `cargo test --workspace --locked`, single release build (`manifold`, `vectorc`), `benchmarks/manifests/*.json`, VectorBench v0 + v1 `eval`, `training_slice_v0`, `golden`/`safetensors` parity, `pytest`, `demo.sh` |
-| `lint-and-schema` | `ruff format --check`, `ruff check`, `mypy sdk/python/vectorcompiler`, `scripts/validate-schemas.sh`, dataset manifest checksums |
-| `security` | `cargo audit` + `cargo deny check licenses bans` |
-| `fuzz-build` | `cargo fuzz build vc_ir_parse_validate` on nightly |
+The [workflow](../.github/workflows/ci.yml) keeps four required job names. The lint job
+always runs routing tests, public site checks and the repository privacy tests. It
+selects work from the [same path rules](../scripts/ci_scope.py) as the local runner.
+
+| Changes in a PR | Additional Linux checks |
+| --- | --- |
+| Public docs, Pages or listed root Markdown only | None |
+| Python files under sdk/python or mlx | Lint, schemas, security, build both CLI binaries, SDK tests and demo |
+| Fuzz target sources only | Lint, schemas, security and compile every fuzz target |
+| Rust, dependencies, workflows, mixed Python and fuzz, other or ambiguous changes | All of the above plus Rust formatting, Clippy, workspace tests and CLI smoke tests |
+
+Docs may accompany a focused change. Renames check both paths. A missing diff runs
+the full suite. Keep the workflow trigger unfiltered so each required check reports.
+The fuzz cache tracks the separate fuzz workspace. Building the targets checks that
+they compile. It does not run a fuzz campaign.
+
+On main, reuse expensive PR checks only when the latest successful CI run identifies the
+same merged PR, head, base and Git tree. The PR run title records GitHub’s test
+merge SHA. Missing evidence or API errors keep the normal checks for those paths.
+Security still runs on code changes. Weekly Monday runs, v* tags and manual runs
+select all Linux checks. Manual runs also test macOS. Tag CI runs alongside the
+existing release workflows and does not gate publication.
+
+For local checks, fetch origin/main first. The changed and full modes use the existing
+developer tools, including pytest. The site mode needs no Python packages. The local
+full suite builds release binaries and runs the isolation and host-path checks.
+CI owns the separate security and nightly fuzz jobs. A local fuzz-only change needs
+nightly and cargo-fuzz. Use full mode if local history is stale.
