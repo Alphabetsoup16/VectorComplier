@@ -18,7 +18,7 @@
 
 ```bash
 # Single zero-dependency Python task runner (replaces Make)
-./scripts/dev.py check --site     # routing tests and public demo (Python + Node 20+)
+./scripts/dev.py check --site     # public demo (Python + Node 20+)
 ./scripts/dev.py check --changed  # compare with origin/main, including uncommitted files
 ./scripts/dev.py check --full     # default local suite, leaves installed binaries alone
 cargo build --locked --release --target-dir target --bin manifold --bin vectorc
@@ -69,7 +69,7 @@ the full suite. Keep the workflow trigger unfiltered so each required check repo
 The fuzz cache tracks the separate fuzz workspace. Building the targets checks that
 they compile. It does not run a fuzz campaign.
 
-On main, reuse expensive PR checks only when a successful CI run identifies the
+On main, reuse expensive PR checks only when the latest successful CI run identifies the
 same merged PR, head, base and Git tree. The PR run title records GitHub’s test
 merge SHA. Missing evidence or API errors keep the normal checks for those paths.
 Security still runs on code changes. Weekly Monday runs, v* tags and manual runs

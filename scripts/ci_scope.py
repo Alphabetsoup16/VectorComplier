@@ -36,19 +36,17 @@ def classify(paths: list[str]) -> str:
 
 
 def changed(base: str | None = None) -> str:
-    try:
-        if base is None:
+    # Local comparisons include staged, unstaged and new untracked files.
+    diff = ["diff", "--no-renames", "--name-only", "-z"]
+    if base is None:
+        try:
             base = git("merge-base", "origin/main", "HEAD").strip()
-            extra = git("ls-files", "-z", "--others", "--exclude-standard")
-            end = []  # Include staged and unstaged changes.
-        else:
-            if not re.fullmatch("[0-9a-f]{40}", base) or git("rev-parse", "HEAD^1").strip() != base:
-                return "full"
-            extra, end = "", ["HEAD"]
-        files = git("diff", "--no-renames", "--name-only", "-z", base, *end, "--")
-        return classify((files + extra).rstrip("\0").split("\0"))
-    except subprocess.CalledProcessError:
-        return "full"
+            files = git(*diff, base, "--") + git("ls-files", "-z", "--others", "--exclude-standard")
+        except subprocess.CalledProcessError:
+            return "full"
+    else:
+        files = git(*diff, base, "HEAD", "--")
+    return classify(files.rstrip("\0").split("\0"))
 
 
 def api(path: str):
@@ -57,50 +55,39 @@ def api(path: str):
 
 
 def verified_merge(base: str) -> bool:
-    """Only reuse successful CI on the same PR merge tree AND the same base."""
+    """Reuse only the latest successful PR test of this exact merge."""
     try:
-        if git("rev-parse", "HEAD^1").strip() != base:
+        sha, tree = git("rev-parse", "HEAD", "HEAD^{tree}").split()
+        (pr,) = api(f"commits/{sha}/pulls")  # Missing or ambiguous association falls back.
+        if not pr["merged_at"] or pr["merge_commit_sha"] != sha or pr["base"]["ref"] != "main":
             return False
-        sha = git("rev-parse", "HEAD").strip()
-        tree = git("rev-parse", "HEAD^{tree}").strip()
-        pulls = api(f"commits/{sha}/pulls")
-        matches = [
-            p
-            for p in pulls
-            if p["merged_at"] and p["merge_commit_sha"] == sha and p["base"]["ref"] == "main"
-        ]
-        if len(matches) != 1:
-            return False
-        pr = matches[0]
         head = pr["head"]["sha"]
-        runs = api(
-            f"actions/workflows/ci.yml/runs?event=pull_request&status=success&head_sha={head}"
-        )
-        for run in runs["workflow_runs"][:3]:
-            # github.sha in a pull_request workflow identifies the tested merge,
-            # whereas the Actions API's head_sha identifies the contributor's tip.
-            match = re.fullmatch(rf"PR #{pr['number']} · ([0-9a-f]{{40}})", run["display_title"])
-            if not match or run["conclusion"] != "success" or run["head_sha"] != head:
-                continue
-            commit = api("git/commits/" + match[1])
-            parents = [p["sha"] for p in commit["parents"]]
-            if parents == [base, head] and commit["tree"]["sha"] == tree:
-                print(f"Reusing tested tree {tree} from {run['html_url']}")
-                return True
+        query = f"event=pull_request&status=success&head_sha={head}&per_page=1"
+        (run,) = api(f"actions/workflows/ci.yml/runs?{query}")["workflow_runs"]
+        # The API returns the contributor's head. The run title records the synthetic merge.
+        match = re.fullmatch(rf"PR #{pr['number']} · ([0-9a-f]{{40}})", run["display_title"])
+        if not match or run["conclusion"] != "success" or run["head_sha"] != head:
+            return False
+        commit = api("git/commits/" + match[1])
+        parents = [p["sha"] for p in commit["parents"]]
+        return parents == [base, head] and commit["tree"]["sha"] == tree
     except (OSError, subprocess.SubprocessError, KeyError, ValueError, TypeError):
-        print("Could not verify PR evidence. Keeping all applicable checks.")
-    return False
+        return False
 
 
 def plan(event: str, ref: str, base: str) -> str:
-    if event == "pull_request":
-        return changed(base)
-    if event == "push" and ref == "refs/heads/main" and re.fullmatch("[0-9a-f]{40}", base):
+    main = event == "push" and ref == "refs/heads/main"
+    if not main and event != "pull_request":
+        return "full"
+    try:
+        if not base or git("rev-parse", "HEAD^1").strip() != base:
+            return "full"
         scope = changed(base)
-        if scope != "site" and verified_merge(base):
+        if main and scope != "site" and verified_merge(base):
             return "verified"
         return scope
-    return "full"
+    except subprocess.CalledProcessError:
+        return "full"
 
 
 if __name__ == "__main__":

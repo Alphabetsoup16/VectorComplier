@@ -124,13 +124,13 @@ jobs:
           GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
         run: python3 scripts/ci_scope.py
 
-      - name: Check public demo and routing
+      - name: Check public demo
         run: ./scripts/dev.py check --site
 
-      - name: Keep public privacy checks on every route
+      - name: Check routing and repository privacy
         run: |
           pip install pytest
-          pytest -q sdk/python/tests/test_privacy_hygiene.py
+          pytest -q scripts/test_ci_scope.py sdk/python/tests/test_privacy_hygiene.py
 
       - name: Install lint & schema tooling
         if: steps.plan.outputs.scope != 'site'
