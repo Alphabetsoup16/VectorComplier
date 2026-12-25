@@ -1,125 +1,104 @@
-![VectorCompiler — Execution Models. Runnable WebAssembly. Zero source-code tokens.](docs/assets/execution-models.svg)
+# VectorCompiler · Execution Models for WebAssembly
 
-# Execution Models generate programs with zero source-code tokens
+[![VectorCompiler. Runnable WebAssembly with zero source-code tokens. Try the interactive demo.](docs/assets/execution-models.svg)](https://alphabetsoup16.github.io/VectorComplier/)
 
-**VectorCompiler** lets a language model produce a runnable [WebAssembly](https://webassembly.org/) program without writing out the code in its text response. We call this kind of system an **Execution Model**.
+**A language model can give you a program you can keep.** VectorCompiler turns the model’s internal decisions into a small WebAssembly (Wasm) file. Change the inputs and run that file again, even on a machine without the model.
 
-How? A trained decoder reads the model’s internal state and picks instructions like multiply and add. The compiler turns those choices into a program you can save, test and run again **without calling the model**.
+**[Try it in your browser →](https://alphabetsoup16.github.io/VectorComplier/#demo)** · [Build locally](#try-the-compiler) · [Benchmarks](#what-the-tests-show) · [Python SDK](sdk/python/README.md) · [Models](https://huggingface.co/swolf616/vectorcompiler)
 
-On [136 programming tasks](#what-the-tests-show), the Execution Model produced **136 valid programs** and solved **83** on the first try. The same base model trained to write WebAssembly instructions as text solved **34**. The text method took **13.68× as long** to generate and test a program at the median.
+## One program, two orders
 
-**What does zero mean?** The Execution Model emitted **0 text tokens** to write each program. It still selected instructions internally, averaging 18.37 internal tokens per program. A written reply still uses text tokens.
+You sell eight tickets at $6 each and add a $2 booking fee. The answer is **$50**. Tomorrow someone buys twelve tickets. Do you need to ask the model again?
 
-**Research preview** · [Rust compiler](crates/vc-lower-wasm) · [Python SDK](sdk/python/README.md) · [Apache 2.0](LICENSE)
+[![One 46-byte Wasm file computes 8 × 6 + 2 = 50 and 12 × 6 + 2 = 74. Run it in the browser.](docs/assets/reuse.svg)](https://alphabetsoup16.github.io/VectorComplier/#tickets)
 
-| I want to… | Start here |
-| --- | --- |
-| See an example without installing anything | [Explore prepared examples](https://huggingface.co/spaces/swolf616/vectorcompiler-demo) |
-| Run a program on my machine | [Try the local demo](#try-the-compiler) |
-| See how an Execution Model works | [Follow a request](#from-a-request-to-an-answer) |
-| Check the evidence | [Read the results](#what-the-tests-show) · [Evaluation protocol](docs/RESEARCH_PROTOCOL.md) |
-| Connect an app or coding agent | [Python](sdk/python/README.md) · [Command line and MCP](docs/MANIFOLD_MCP.md) · [Local serving](docs/LOCAL_LLM_RUNTIME.md) |
+The reusable part is the rule, **quantity × price + fee**. The [interactive demo](https://alphabetsoup16.github.io/VectorComplier/#tickets) runs a prepared program on your device. Change the numbers, download the file and run it offline. No model weights or API key required.
+
+| Try a different rule | What to change | What to watch |
+| --- | --- | --- |
+| [Cap a transaction fee](https://alphabetsoup16.github.io/VectorComplier/#fee) | Double the amount from $2,500 to $5,000 | At 0.35%, the fee goes from $8.75 to the $10 cap. |
+| [Compare settings](https://alphabetsoup16.github.io/VectorComplier/#flags) | Change one permission switch | The program identifies exactly which bits changed using XOR. |
+
+## From a request to an answer
+
+We call this an **Execution Model**. A trained component reads a frozen language model’s internal state and chooses [typed instructions](docs/PROGRAM_IR.md) directly. The Rust compiler builds a Wasm module, and [Wasmtime](https://wasmtime.dev/) runs it with a work limit.
+
+For example, the [pilot](benchmarks/research_v1/pilot_120/prompts.jsonl#L7) asks `Compute i32 317 * 241 + 19.` The useful program takes three integers, multiplies the first two and adds the third. The ticket example illustrates that same operation. Understanding arbitrary business requests is still a research problem.
+
+**What does zero mean?** The model emits **zero source-code tokens** to build the program. Reading the prompt, selecting instructions and running the program still cost compute. A written reply still uses text tokens.
+
+[Architecture](docs/ARCHITECTURE.md) · [Model components](docs/EXECUTABLE_HEAD_SPEC.md) · [Inference](docs/MLX_AND_LATENT_SEARCH.md) · [Local model setup](docs/LOCAL_LLM_RUNTIME.md)
 
 ## Try the compiler
 
-Eight tickets at six dollars each plus a two-dollar fee cost **$50**. The useful part is the rule you can keep for tomorrow’s orders, `quantity × price + fee`.
-
-Our local compiler demo produced a **46-byte program** for that rule. Start with the inputs from a [research prompt](benchmarks/research_v1/pilot_120/prompts.jsonl#L7), then run the ticket order on the same file.
-
-![The same mul-add.wasm file computes 317 × 241 + 19 = 76416 and 8 × 6 + 2 = 50.](docs/assets/execution-trace.svg)
-
-You'll need Git, Rust via rustup ([pinned toolchain](rust-toolchain.toml)), Python 3.10+, Z3 and the Wasmtime CLI. On macOS with Homebrew, `brew install z3 wasmtime` supplies the last two. This **compiler demo** uses examples instead of model weights. The [model experiment](#from-a-request-to-an-answer) starts from a prompt.
+With Git, Rust via rustup, Python 3.10+, Z3 and the Wasmtime CLI installed, run the following commands. On macOS, `brew install z3 wasmtime` supplies the last two.
 
 ```sh
 git clone https://github.com/Alphabetsoup16/VectorComplier.git
 cd VectorComplier
 cargo build --release --locked --bin manifold --bin vectorc
 python3 scripts/demo_wasmtime.py --fast --out mul-add.wasm
-```
 
-Look for `0 code tokens emitted` and the output `76416`. Now run the ticket order and two [pilot test cases](benchmarks/research_v1/pilot_120/targets.jsonl#L7) with the same file.
-
-```sh
 wasmtime --invoke run mul-add.wasm 8 6 2
 # 50
-wasmtime --invoke run mul-add.wasm 7 6 5
-# 47
-wasmtime --invoke run mul-add.wasm -4 9 11
-# -25
+wasmtime --invoke run mul-add.wasm 12 6 2
+# 74
 ```
 
-**Check the mode in the Z3 line.** The [demo script](scripts/demo_wasmtime.py) tries to infer the program from five input/output examples. `mode=synthesized` means it found a candidate. If synthesis fails, `mode=ref_ir` means it used the built-in reference. In both cases Z3 checks equivalence to that reference under 32-bit integer arithmetic.
+The [fast demo](scripts/demo_wasmtime.py) uses five examples instead of model inference. Look for `equivalent=True` and check the mode. `synthesized` means the compiler found a candidate. `ref_ir` means it used the built-in reference. Z3 checks equivalence to that reference under 32-bit integer arithmetic.
 
-## From a request to an answer
+For a loop over text, fee calculations and cached permission checks, run [the SDK examples](examples/real_world_workflows.py) from the same directory.
 
-The [Execution Model pilot](benchmarks/research_v1/single_stack_runner.py) adds trained components to Qwen3 while keeping its original weights fixed. Its prompts are deliberately precise. One asks `Compute i32 317 * 241 + 19.` Here `i32` means a 32-bit integer. The ticket order is an illustration of that arithmetic.
-
-1. **Decide whether to calculate.** A routing model looks at the language model’s internal state. Ordinary conversation can skip execution.
-2. **Build a program.** The system infers the inputs and their types. A decoder selects [typed instructions](docs/PROGRAM_IR.md) one at a time. For example, it can only add integers when two compatible values are available.
-3. **Run and report.** Wasmtime runs the program with a work limit. An adapter passes the formatted result back to the model so it can finish the answer.
-
-The same approach is being tested on bit operations, loops and arrays. The hard part is choosing a rule that still works when the inputs change.
-
-[Architecture](docs/ARCHITECTURE.md) · [Model components](docs/EXECUTABLE_HEAD_SPEC.md) · [Inference and evaluation](docs/MLX_AND_LATENT_SEARCH.md) · [Checkpoints](https://huggingface.co/swolf616/vectorcompiler)
+```sh
+MANIFOLD_BIN="$PWD/target/release/manifold" python3 examples/real_world_workflows.py
+```
 
 ## What the tests show
 
 ### How fast can the model build and test a program?
 
-We gave each method the same 136 tasks, including the input and output types, and one attempt per task. All three used Qwen3-4B on the same GPU. **Valid** means the program passed a structural check. **Solved** means it also passed every supplied test.
+On **136 tasks** with known input and output types, the Qwen3-4B Execution Model solved **83** on its first attempt. Generating and testing constrained Wasm text took **13.68× as long** at the median. Plain Python was a stronger accuracy baseline at **72** solved.
 
-![Execution Model, constrained Wasm text and base Python averaged 0, 91.3 and 27.99 text tokens. Their median times were 79.13, 1,079.25 and 698.79 ms. They produced 136, 98 and 134 valid programs and solved 83, 34 and 72 tasks respectively.](docs/assets/decoder-comparison.svg)
+![Qwen3-4B on 136 tasks. Execution Model, constrained Wasm text and Python solved 83, 34 and 72. Median generation and test times were 79, 1079 and 699 milliseconds.](docs/assets/decoder-comparison.svg)
 
-The Execution Model took **79 ms** at the median. The text model, which followed rules for writing valid instructions, took **1.08 seconds**. Asking the original model to write Python gave a stronger comparison. It solved **72 tasks**, close enough that this test cannot establish a clear accuracy advantage over Python.
+All 136 Execution Model programs passed structural validation. Only 83 passed every supplied test. **A program can run and still be wrong.**
 
 <details>
-<summary>How we measured speed and accuracy</summary>
+<summary>Measurement details and limitations</summary>
 
-The [paired evaluation](benchmarks/results/m3_sealed_and_paired_qwen3_4b_results.json) covers six methods. The chart shows three. The [timer](mlx/eval_m3_sealed_and_paired_cloud.py#L1518-L1599) includes generation and test execution after five warmups. It excludes a conversational reply. The ratio of medians for grammar-constrained Wasm text versus the native RLOO head was **13.68×** (95% confidence interval **10.17–20.20×**). The chart uses the lower of the two middle times for p50. The ratio uses their average, so dividing the displayed times gives a slightly different result.
+The [paired evaluation](benchmarks/results/m3_sealed_and_paired_qwen3_4b_results.json) compares six methods on one GPU. The figure shows three. The [timer](mlx/eval_m3_sealed_and_paired_cloud.py#L1518-L1599) covers generation and test execution after five warmups. It excludes conversation. The ratio of medians uses the average of the two middle values, while the chart displays the lower middle time. The 95% interval for the ratio was 10.17–20.20×. The Execution Model averaged 18.37 internal instruction tokens.
 
-On a separate 60-task subset in each of two evaluations, Python given concrete arguments and a tool caller given a schema both outscored the 4B Execution Model. The [earlier 1.5B study](benchmarks/results/controlled_text_baselines_v7_results.json) also favored constrained text across four suites, 76/96 versus 59/96.
+This comparison does not establish a clear accuracy advantage over Python. In two separate 60-task evaluations, Python supplied with arguments and a tool caller given a schema both did better. The [earlier 1.5B study](benchmarks/results/controlled_text_baselines_v7_results.json) also favored constrained text.
 
 </details>
 
 ### Does the program work on new inputs?
 
-A program that always returns `50` gets the ticket order right once. Change the number of tickets and it fails. To catch that mistake, we tested a larger model, **Qwen3-14B**, on [two groups of 500 unseen tasks](benchmarks/results/flagship_qwen3_14b_v40_depth20_ir160_rloo_results.json). We scored the program’s output directly.
+A program that always returns 50 passes the first ticket example. The next order exposes the mistake. In a [separate 1,000-task Qwen3-14B evaluation](benchmarks/results/flagship_qwen3_14b_v40_depth20_ir160_rloo_results.json), 583 programs got the first answer right. Only 483 passed every available check.
 
-![Of 1,000 tasks, 483 passed all available checks, 100 matched the first answer but failed on new inputs, and 417 missed the first answer.](docs/assets/unseen-tasks.svg)
+The **v10** results show how performance changes with the task. Each cell counts programs that passed in one attempt.
 
-**583 programs matched the first answer.** Of those, **483** also passed every available hidden check. The [evaluation record](benchmarks/results/flagship_qwen3_14b_v40_depth20_ir160_rloo_results.json) reports **zero WebAssembly traps** on the 1,000 initial runs. Using the same 50%-depth recipe, [Qwen3-4B](benchmarks/results/flagship_qwen3_4b_v43_depth18_ir160_rloo_results.json) matched **550** (**477** strict, **`200/225`** on ExecutableBench-296) and [Qwen3-8B](benchmarks/results/flagship_qwen3_8b_v40_depth18_ir160_rloo_results.json) matched **546** (**457** strict), each with zero traps. A program can run successfully and still give the wrong answer.
+| Model | ExecutableBench-296 | RealWorldBench v2 |
+| --- | ---: | ---: |
+| [Qwen3-4B](benchmarks/results/v10_4b_v5_sft_results.json) | 208 / 296 | 13 / 40 |
+| [Qwen3-14B](benchmarks/results/v10_14b_v5_sft_results.json) | 202 / 296 | 14 / 40 |
+
+Tests cover specific inputs. A proof checks a stated property. Neither establishes that the specification captured the user’s intent. [Verification assumptions](docs/THREAT_MODEL.md) · [Security](docs/SECURITY.md) · [Evaluation protocol](docs/RESEARCH_PROTOCOL.md)
 
 ### How well did it work on Apple Silicon?
 
-In a [separate Apple Silicon pilot](benchmarks/results/m1_pilot_120_qwen3_14b_d20_ir160_results.json), the 4-bit Qwen3-14B single-pass stack answered **96 of 100** compute requests correctly. **94** passed the [stricter checks](benchmarks/research_v1/scorer_worker.py), including live execution without fallback and zero traps. Median compute request time was **457 ms** (**238 ms** with direct output serialization, identical accuracy). All 20 ordinary conversation prompts skipped execution with `0.0` logit difference.
+In a [separate Qwen3-14B pilot](benchmarks/results/m1_pilot_120_qwen3_14b_d20_ir160_results.json), 96 of 100 compute requests returned the right answer and 94 passed the stricter checks. Median compute request time was 457 ms. All 20 ordinary chat prompts skipped execution.
 
-| Acceleration / Runtime Layer | Verified Measurement | Source |
-| --- | --- | --- |
-| **DFlash 4-layer parallel block drafter** (`B=8`, `10.9M` params) | **`40/40` exact parity** · `80.57 ms` vs `184.18 ms` greedy (**`2.286×`**) & `110.90 ms` AR spec (`1.661×`), `1.98` mean rounds | [`dflash_h20_ir160_results.json`](benchmarks/results/dflash_h20_ir160_results.json) |
-| **In-process PyO3 bridge (`vc-py`)** | `mask_step` **`42.55×`** (`0.0022 ms`) · `compile_wasm` **`928.37×`** (`0.0038 ms`) · Wasm exec `2.54–2.89×` | [`vc_py_native_accel_results.json`](benchmarks/results/vc_py_native_accel_results.json) |
-| **Parameterized `WasmRatchetCache`** | **`40/40` warm hits** · `0` neural decodes · `100%` Wasmtime re-exec · **`0.358 ms` p50** (`0.537 ms` p95) | [`wave5_phase3_runtime_mlx_results.json`](benchmarks/results/wave5_phase3_runtime_mlx_results.json) |
-| **Calibrated 4-tier engine** (`pilot_120`, leak-free observable margins) | `86` correct / `5` wrong / `9` abstained (**`94.51%` cond. acc.**) · **`11` live `z_obs` rescues** · `20/20` warm cache hits | [`calibrated_closed_loop_v41_results.json`](benchmarks/results/calibrated_closed_loop_v41_results.json) |
-| **`RealWorldBench_v1`** (`40` production-domain tasks, [`examples/real_world_workflows.py`](examples/real_world_workflows.py)) | Promoted `14B`: **`8/40`** (`20.0%`, `40/40` valid) · Calibrated `14B`: **`8` correct** (`+2` `z_obs` rescues), `29` abstained (**`72.73%` cond. acc.**) · Promoted `4B`: **`7/40`** MLX 4-bit (**`9/40`** bf16) | [`real_world_bench_v1_results.json`](benchmarks/results/real_world_bench_v1_results.json) |
-| **Macro-IR v5 (`172`-tok) public models** (`swolf616/vectorcompiler`) | `14B v9.4` (`126.04 MiB`, promoted): **`204/296`** (`68.92%`), `val_1206` **`1,091/1,206`**, **`RW_v2` `15/40` (`37.5%`)** · `4B v9.2` (`64.78 MiB`): **`208/296`**, `val_1206` **`1,121/1,206`**, `RW_v2` `8/40` (`AlgoBench` `94→107/160` `bo8`, `p=0.000244`; 2-seed `4B v9.4` replicated `10/40` `RW_v2`, `s101` **`212/296`**) | [`v94_14b`](benchmarks/results/v94_14b_v5_sft_results.json) · [`v92_4b`](benchmarks/results/v92_4b_v5_sft_results.json) · [`v94_4b_s101`](benchmarks/results/v94_4b_v5_sft_s101_results.json) · [`conf2`](benchmarks/results/confirmation_v2_frozen_results.json) |
-| **P1b 20-project reuse over time** (`240` live Wasmtime calls) | `incremental_edits` avoided **`460` (`54.8%`)** node syntheses (`24` vs `84` evictions) · bounded `helper_reuse` **`590` (`70.2%`)** · **`0` wrong reuse** | [`p1b_reuse_over_time_benchmark.json`](benchmarks/results/p1b_reuse_over_time_benchmark.json) |
-| **[Execution trace pilot](docs/ROADMAP.md#what-works-today) & `confirmation_v2` baseline** | Dev12 live-trace pilot: **`12/12` fidelity**, `4/12` ranking changed, `0/12` solved, `0/2` P1.1 (`0` wrong accepts) · One-shot `confirmation_v2` (`12` unfamiliar tasks, `0/0` overlap): `0–2/12` (`4B s101` `1G/2bo8`, `14B v9.4` `0G/0bo8`, `0` wrong accepts) | [`p1_pilot`](benchmarks/results/p1_frozen_4b_v92_capped_pilot_results.json) · [`p2_gate`](benchmarks/results/p2_decision_gate_report.json) |
-
-**What does verification guarantee?** Validation checks the program’s structure. Tests check specific inputs. Z3 can prove a stated property, such as equivalence to a reference function. Choosing the right reference for a request remains a separate problem. [Verification assumptions](docs/THREAT_MODEL.md) · [Sandbox and security](docs/SECURITY.md)
-
-[Benchmark records](benchmarks/results) · [ExecutableBench-296](https://huggingface.co/datasets/swolf616/executable-bench-296)
+[All benchmark records](benchmarks/results) · [Dataset](https://huggingface.co/datasets/swolf616/executable-bench-296) · [Prepared examples on Hugging Face](https://huggingface.co/spaces/swolf616/vectorcompiler-demo)
 
 ## What comes next
 
-Longer programs are the next challenge. On [ExecutableBench-296](benchmarks/results/flagship_qwen3_14b_v40_depth20_ir160_rloo_results.json), Qwen3-14B solved **196 of 296** tasks in one try. Checking up to eight candidates against the tests raised that to **218**. On the 23 tasks whose reference programs exceeded 48 internal tokens, Qwen3-14B solved **1 of 23** in one try and **2 of 23** with search. Qwen3-8B solved **4 of 23** with search.
-
-![Research goals include answering without fallback, handling unseen inputs, measuring speed at equal accuracy and isolating which components help as models grow.](docs/assets/research-questions.svg)
-
-See the [public roadmap](docs/ROADMAP.md) for results on unfamiliar tasks, limitations and ways to help.
+The hardest cases involve longer programs and unfamiliar tasks. On a [12-task pilot](docs/ROADMAP.md#generalization), even trying eight candidates solved only two tasks with the 14B model. See the [roadmap](docs/ROADMAP.md) for ways to test the limits.
 
 ## Build on VectorCompiler
 
-The [Python package](https://pypi.org/project/vectorcompiler/) connects to the separate `manifold` executable. For local model experiments, follow the [runtime guide](docs/LOCAL_LLM_RUNTIME.md) for weights and hardware requirements.
+- **Developers** can connect the [Python SDK](sdk/python/README.md) or use the [CLI and MCP server](docs/MANIFOLD_MCP.md).
+- **Contributors** can start with the [development guide](docs/DEVELOPMENT.md) and [contribution guidelines](CONTRIBUTING.md).
+- **Researchers** can browse the [references](docs/REFERENCES.md), [changelog](CHANGELOG.md) and [citation](CITATION.cff).
 
-See the [development guide](docs/DEVELOPMENT.md) for setup and checks, [contributing guide](CONTRIBUTING.md) for pull requests and [roadmap](docs/ROADMAP.md) for open work.
-
-[Research references](docs/REFERENCES.md) · [Changelog](CHANGELOG.md) · [Cite this repository](CITATION.cff) · [Code of conduct](CODE_OF_CONDUCT.md) · [Notices](NOTICE)
+[Apache 2.0](LICENSE) · [Code of conduct](CODE_OF_CONDUCT.md) · [Notices](NOTICE)

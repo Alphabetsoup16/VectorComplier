@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VectorCompiler | Execution Models for WebAssembly</title>
+<meta name="description" content="See how an AI model can build reusable WebAssembly programs with zero source-code tokens. Run three live examples in your browser and explore the benchmarks.">
+<link rel="canonical" href="https://alphabetsoup16.github.io/VectorComplier/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="VectorCompiler">
+<meta property="og:url" content="https://alphabetsoup16.github.io/VectorComplier/">
+<meta property="og:title" content="VectorCompiler · Execution Models for WebAssembly">
+<meta property="og:description" content="A model can build a program you can keep. Run the same Wasm file on new inputs without calling the model again.">
+<meta property="og:image" content="https://alphabetsoup16.github.io/VectorComplier/assets/social-preview.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="VectorCompiler. Runnable WebAssembly. Zero source-code tokens.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#090f20">
+<link rel="icon" href="assets/logo.svg">
+<link rel="stylesheet" href="site.css">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"SoftwareSourceCode","name":"VectorCompiler","url":"https://alphabetsoup16.github.io/VectorComplier/","codeRepository":"https://github.com/Alphabetsoup16/VectorComplier","programmingLanguage":["Rust","Python"],"license":"https://www.apache.org/licenses/LICENSE-2.0","description":"Open-source research on compiling language model activations into reusable WebAssembly programs."}
+</script>
+<script src="demo.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#demo">Skip to demo</a>
+<header><nav aria-label="Main">
+<a class="brand" href="./"><img src="assets/logo.svg" alt="" width="36" height="36">VectorCompiler</a>
+<a href="#demo">Demo</a><a href="#how">How it works</a><a href="#results">Results</a>
+<a class="repo" href="https://github.com/Alphabetsoup16/VectorComplier">GitHub ↗</a>
+</nav></header>
+<main>
+<section class="hero" aria-labelledby="headline">
+<div class="art" aria-hidden="true"></div>
+<div class="intro">
+<p class="label">Execution models &nbsp; / &nbsp; Research preview</p>
+<h1 id="headline">Ask once.<br><em>Keep the program.</em></h1>
+<p>VectorCompiler lets a language model build a WebAssembly program with <strong>zero source-code tokens</strong>. Run it again on new inputs without calling the model.</p>
+<div class="links"><a class="button" href="#demo">Try it live ↓</a><a href="#how">How it works →</a></div>
+</div>
+</section>
+<section id="demo" aria-labelledby="demo-title">
+<div class="heading"><h2 id="demo-title">Same file. New inputs.</h2><p class="label"><span class="dot"></span> In your browser</p></div>
+<p>Pick a prepared program. Change a value to run the actual Wasm file locally. This demo skips model inference.</p>
+<noscript><p>Enable JavaScript for the live examples or <a href="https://github.com/Alphabetsoup16/VectorComplier#try-the-compiler">run them locally with Wasmtime</a>.</p></noscript>
+<div id="lab" hidden>
+<div class="picker" role="group" aria-label="Example">
+<button data-key="tickets">Ticket total</button><button data-key="fee">Capped fee</button><button data-key="flags">Permission changes</button>
+</div>
+<div class="workbench">
+<div class="inputs">
+<h3 id="question"></h3>
+<div id="fields"></div>
+<p id="hint"></p>
+<button class="secondary" id="preset"></button>
+</div>
+<div class="output">
+<div class="file"><span id="filename"></span><span id="size"></span></div>
+<output aria-live="polite" aria-atomic="true" id="answer"></output>
+<div id="equation"></div>
+<div class="actions"><a id="download">Download .wasm ↓</a><span id="runs"></span></div>
+</div>
+</div>
+<details><summary>Run this file outside your browser</summary>
+<p>Download the file above. In its folder, run this command with <a href="https://wasmtime.dev/">Wasmtime</a>. The arguments update as you edit.</p>
+<pre><code id="command"></code></pre>
+<p id="units"></p>
+</details>
+</div>
+<p id="error" role="alert"></p>
+</section>
+<section id="how">
+<p class="label">How it works</p>
+<h2>Where does the code go?</h2>
+<p>In a typical coding chat, the model spells out code as text. An Execution Model can choose the instructions directly. Here’s what happens with a request like <code>317 × 241 + 19</code>.</p>
+<ol>
+<li><h3>Read the request</h3><p>A trained component reads the language model’s internal state. It identifies a calculation with three integer inputs.</p></li>
+<li><h3>Build the rule</h3><p>A decoder selects operations like multiply and add. The Rust compiler turns those choices into a reusable WebAssembly file.</p></li>
+<li><h3>Run it anywhere Wasm runs</h3><p>The result is 76,416. Keep the rule and change the inputs. The ticket example uses the same arithmetic.</p></li>
+</ol>
+<p class="note">Zero refers to text tokens used to write source code. Processing the prompt, selecting instructions, running the program and writing a reply still take compute.</p>
+<a href="https://github.com/Alphabetsoup16/VectorComplier/blob/main/docs/ARCHITECTURE.md">Explore the architecture →</a>
+</section>
+<section id="results">
+<p class="label">Benchmark · Qwen3-4B</p>
+<h2>How often does it work?</h2>
+<p>On the same 136 tasks, with one attempt and known input and output types, the Execution Model solved 83. Here’s how it compared with two ways to generate code as text.</p>
+<table>
+<caption>Generation and test time on one NVIDIA RTX PRO 6000 Blackwell Server Edition GPU</caption>
+<thead><tr><th>Method</th><th>Tasks solved</th><th>Median time</th></tr></thead>
+<tbody>
+<tr><th>Execution Model</th><td>83 / 136</td><td>79 ms</td></tr>
+<tr><th>Python text</th><td>72 / 136</td><td>699 ms</td></tr>
+<tr><th>Constrained Wasm text</th><td>34 / 136</td><td>1,079 ms</td></tr>
+</tbody></table>
+<p>These timings exclude a written reply. They measure building and testing programs, separate from rerunning a downloaded file.</p>
+<p><strong>What still breaks?</strong> A valid program can implement the wrong rule. In a separate v10 evaluation, Qwen3-4B solved 208 of 296 ExecutableBench tasks but just 13 of 40 RealWorldBench v2 tasks.</p>
+<div class="links"><a href="https://github.com/Alphabetsoup16/VectorComplier#what-the-tests-show">Check the evidence ↗</a><a href="https://github.com/Alphabetsoup16/VectorComplier/blob/main/docs/ROADMAP.md">Research roadmap ↗</a></div>
+</section>
+<section id="start">
+<h2>Try the compiler locally.</h2>
+<p>Build the 46-byte ticket program from examples. Use Z3 to check it against a reference, then run it with Wasmtime. No model download needed.</p>
+<div class="links"><a class="button" href="https://github.com/Alphabetsoup16/VectorComplier#try-the-compiler">Get started →</a><a href="https://github.com/Alphabetsoup16/VectorComplier/blob/main/sdk/python/README.md">Python SDK ↗</a></div>
+</section>
+</main>
+<footer><span>VectorCompiler · Apache 2.0</span><a href="https://github.com/Alphabetsoup16/VectorComplier">Source</a><a href="https://huggingface.co/swolf616/vectorcompiler">Models</a><a href="https://github.com/Alphabetsoup16/VectorComplier/blob/main/CONTRIBUTING.md">Contribute</a></footer>
+</body></html>
