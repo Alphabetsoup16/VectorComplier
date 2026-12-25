@@ -4,6 +4,7 @@ Describe what changed and why.
 
 ## Verification
 
+- [ ] Checked the [repository map](https://github.com/Alphabetsoup16/VectorComplier/blob/main/AGENTS.md) and reviewed any changes to what ships.
 - [ ] List the checks you ran, their results and any skips.
 - [ ] New benchmark numbers come directly from checked-in result JSONs (zero estimates)
 - [ ] Public docs (`README.md`, `docs/ROADMAP.md`, `CHANGELOG.md`) updated if user-facing behavior changed

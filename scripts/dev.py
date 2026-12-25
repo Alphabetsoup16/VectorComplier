@@ -1,11 +1,7 @@
 #!/usr/bin/env python3
 """Zero-dependency developer task runner replacing Make for VectorCompiler.
 
-Subcommands:
-  ./scripts/dev.py check [--debug-tests] [--no-sync-bin]  Run all 11 CI & hygiene gates
-  ./scripts/dev.py bump X.Y.Z                            Bump version across all 6 files + Cargo.lock
-  ./scripts/dev.py sync-bin                              Build release binaries & sync ~/.local/bin
-  ./scripts/dev.py clean [--all]                         Purge build/temp caches (and mlx/data with --all)
+See --help for commands. Only sync-bin installs binaries.
 """
 
 from __future__ import annotations
@@ -57,8 +53,25 @@ def _fmt_bytes(n: int) -> str:
     return f"{n} B"
 
 
+def _build() -> None:
+    _run(
+        [
+            "cargo",
+            "build",
+            "--target-dir",
+            str(ROOT / "target"),
+            "--release",
+            "--locked",
+            "--bin",
+            "manifold",
+            "--bin",
+            "vectorc",
+        ]
+    )
+
+
 def cmd_sync_bin(_args: argparse.Namespace) -> None:
-    _run(["cargo", "build", "--release", "--locked", "--bin", "manifold", "--bin", "vectorc"])
+    _build()
     dest = Path.home() / ".local" / "bin"
     dest.mkdir(parents=True, exist_ok=True)
     for name in ("manifold", "vectorc"):
@@ -126,25 +139,22 @@ def cmd_clean(args: argparse.Namespace) -> None:
         ROOT / "sdk" / "python" / ".pytest_cache",
         ROOT / ".pytest_cache",
     ]
-    for tmp_item in Path("/tmp").glob("vc-*"):
-        if not args.all and tmp_item.name == "vc-cache":
-            continue
-        targets.append(tmp_item)
-    if args.all:
-        targets.append(ROOT / "mlx" / "data")
+    if args.cargo_only:
+        targets = [ROOT / "target"]
 
     freed = 0
     for t in targets:
-        if not t.exists():
+        if not t.is_dir() or t.resolve() != t:
             continue
         sz = _dir_bytes(t)
-        if t.is_dir() and not t.is_symlink():
-            shutil.rmtree(t, ignore_errors=True)
-        else:
-            t.unlink(missing_ok=True)
+        if args.dry_run:
+            print(f"  would remove {t} ({_fmt_bytes(sz)})")
+            continue
+        shutil.rmtree(t)
         freed += sz
         print(f"  removed {t} ({_fmt_bytes(sz)})")
-    print(f"Cleaned local caches: freed {_fmt_bytes(freed)}")
+    if not args.dry_run:
+        print(f"Cleaned local caches: freed {_fmt_bytes(freed)}")
 
 
 def cmd_fetch_models(args: argparse.Namespace) -> None:
@@ -193,9 +203,40 @@ def cmd_fetch_models(args: argparse.Namespace) -> None:
     print(f"Model fetch complete (downloaded={fetched}, cache={cache_dir}).")
 
 
+def _runtime_env() -> dict[str, str]:
+    release = ROOT / "target" / "release"
+    return {
+        "MANIFOLD_BIN": str(release / "manifold"),
+        "PATH": os.pathsep.join(
+            [str(release), str(ROOT / "mlx/.venv/bin"), os.environ.get("PATH", "")]
+        ),
+        "PYTHONPATH": os.pathsep.join([str(ROOT / "sdk/python"), str(ROOT)]),
+    }
+
+
+def cmd_smoke(_args: argparse.Namespace) -> None:
+    env = _runtime_env()
+    for name in ("manifold", "vectorc"):
+        _run([str(ROOT / "target/release" / name), "--version"])
+    if not shutil.which("z3", path=env["PATH"]):
+        raise SystemExit("Install Z3 before running smoke tests")
+    _run(
+        [
+            "python3",
+            "-m",
+            "pytest",
+            "-q",
+            "sdk/python/tests/test_execution_contracts.py",
+            "-k",
+            "traps_are_observable or untaken_branch_and_memory_bounds",
+        ],
+        env=env,
+    )
+
+
 def cmd_check(args: argparse.Namespace) -> None:
     venv_bin = ROOT / "mlx" / ".venv" / "bin"
-    path_env = {"PATH": f"{venv_bin}:{os.environ.get('PATH', '')}"}
+    path_env = _runtime_env()
     t_total = time.perf_counter()
 
     def _stage(label: str, fn: object) -> None:
@@ -219,15 +260,7 @@ def cmd_check(args: argparse.Namespace) -> None:
             "3. cargo test (--release)",
             lambda: _run(["cargo", "test", "--release", "--workspace", "--locked"]),
         )
-    if not args.no_sync_bin:
-        _stage("4. build release + sync ~/.local/bin", lambda: cmd_sync_bin(args))
-    else:
-        _stage(
-            "4. build release binaries",
-            lambda: _run(
-                ["cargo", "build", "--release", "--locked", "--bin", "manifold", "--bin", "vectorc"]
-            ),
-        )
+    _stage("4. build release binaries", _build)
     _stage(
         "5. validate JSON schemas",
         lambda: _run(["bash", "scripts/validate-schemas.sh"], env=path_env),
@@ -270,15 +303,15 @@ def cmd_check(args: argparse.Namespace) -> None:
         "9. pytest sdk/python/tests",
         lambda: _run(
             [str(venv_bin / "pytest"), "sdk/python/tests", "-q"],
-            env={"MANIFOLD_BIN": str(ROOT / "target" / "release" / "manifold")},
+            env=path_env,
         ),
     )
-    _stage("10. scripts/demo.sh", lambda: _run(["bash", "scripts/demo.sh"]))
+    _stage("10. scripts/demo.sh", lambda: _run(["bash", "scripts/demo.sh"], env=path_env))
     _stage(
         "11. research_v1 M0 isolation smoke",
         lambda: _run(
             ["python3", "benchmarks/research_v1/smoke_isolation.py"],
-            env={"MANIFOLD_BIN": str(ROOT / "target" / "release" / "manifold")},
+            env=path_env,
         ),
     )
 
@@ -318,9 +351,12 @@ def main() -> None:
     p_check.add_argument(
         "--debug-tests", action="store_true", help="Run cargo test in debug profile"
     )
-    p_check.add_argument("--no-sync-bin", action="store_true", help="Skip copying to ~/.local/bin")
+    p_check.add_argument("--no-sync-bin", action="store_true", help=argparse.SUPPRESS)
     p_check.set_defaults(func=cmd_check)
 
+    sub.add_parser("smoke", help="Test local release binaries with Z3 and pytest").set_defaults(
+        func=cmd_smoke
+    )
     p_bump = sub.add_parser("bump", help="Bump semver across workspace, SDK, installer, and docs")
     p_bump.add_argument("version", help="New semver (e.g. 2.5.0)")
     p_bump.set_defaults(func=cmd_bump)
@@ -328,9 +364,15 @@ def main() -> None:
     p_sync = sub.add_parser("sync-bin", help="Build release binaries and copy to ~/.local/bin")
     p_sync.set_defaults(func=cmd_sync_bin)
 
-    p_clean = sub.add_parser("clean", help="Clean target/debug, pycache, and /tmp/vc-*")
+    p_clean = sub.add_parser("clean", help="Clean checkout debug and Python caches")
+    p_clean.add_argument("--dry-run", action="store_true", help="Preview cleanup")
     p_clean.add_argument(
-        "--all", action="store_true", help="Also delete mlx/data and /tmp/vc-cache"
+        "--all", action="store_true", help="Compatibility alias for default cleanup"
+    )
+    p_clean.add_argument(
+        "--cargo-only",
+        action="store_true",
+        help="Remove only this checkout's entire target directory",
     )
     p_clean.set_defaults(func=cmd_clean)
 

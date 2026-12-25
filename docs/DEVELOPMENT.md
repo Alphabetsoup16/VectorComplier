@@ -18,10 +18,12 @@
 
 ```bash
 # Single zero-dependency Python task runner (replaces Make)
-./scripts/dev.py check            # fmt, clippy, release tests, sync ~/.local/bin, schemas, ruff, mypy, pytest, demo, leak scan
+./scripts/dev.py check            # full local checks, leaves installed binaries alone
+cargo build --locked --release --target-dir target --bin manifold --bin vectorc
+./scripts/dev.py smoke            # quick trap and memory tests with the pair above, pytest and Z3
 ./scripts/dev.py bump 3.0.0       # atomically bump version across Cargo/SDK/installer/docs + Cargo.lock
 ./scripts/dev.py sync-bin         # build release `manifold` + `vectorc` and install to ~/.local/bin
-./scripts/dev.py clean            # purge target/debug, pycache, and /tmp/vc-* (--all also wipes mlx/data)
+./scripts/dev.py clean --dry-run  # omit --dry-run to remove local debug and Python caches
 
 # Fast PR gate / full preflight / 30-second end-to-end interactive demo
 bash scripts/preflight-lite.sh
@@ -38,7 +40,12 @@ bash scripts/sync-packaging.sh v6.7.0
 
 ## Disk Hygiene
 
-Wasmtime + Cranelift debug artifacts typically use ~0.5–1.5 GiB in `target/`. Use [`scripts/target-size.sh`](../scripts/target-size.sh) and [`scripts/clean.sh`](../scripts/clean.sh) (or set `CARGO_TARGET_DIR` to an external cache path).
+Inspect disk usage with [target-size.sh](../scripts/target-size.sh). Run
+`bash scripts/clean.sh --dry-run` to preview removal of the entire local
+`target/`, including release binaries. Both cleanup commands preserve shared
+targets, symlinked directories, temporary files outside the checkout and model data.
+The legacy `clean --all` flag now does the same as `clean`. Only `sync-bin`
+installs the release pair into `~/.local/bin`.
 
 ---
 

@@ -56,5 +56,6 @@ vectorcompiler = "vectorcompiler.cli:main"
 vectorcompiler-server = "vectorcompiler.server:main"
 vectorcompiler-launch = "vectorcompiler.launch:main"
 
-[tool.setuptools.packages.find]
-include = ["vectorcompiler*"]
+[tool.setuptools]
+packages = ["vectorcompiler"]
+include-package-data = false

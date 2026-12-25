@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for your interest in VectorCompiler.
+Use the [repository map](AGENTS.md) to locate the implementation and its tests.
 
 ## Contributor tiers
 
