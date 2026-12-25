@@ -18,9 +18,13 @@ Use synthetic fixtures. Keep credentials, local paths, raw runs, weights and hel
 answers out of changes. Distinguish sampled checks from proofs. Give the exact suite,
 mode and denominator for performance claims.
 
-Run focused tests first. For runtime changes build both release binaries and run
+Start with `./scripts/dev.py check --changed` against a fresh origin/main. Use
+`--full` if unsure. Keep [CI routing](scripts/ci_scope.py) conservative and cover
+new shortcuts in [routing tests](scripts/test_ci_scope.py).
+
+For runtime changes build both release binaries and run
 `./scripts/dev.py smoke`. Record checks and skips in the PR. Preview cleanup with
 `./scripts/dev.py clean --dry-run` and leave shared caches and active jobs alone.
 
 For README, Pages, demo or preview changes, follow [the public site guide](docs/SITE.md)
-and run `node scripts/check_site.mjs`. Keep prepared examples distinct from model results.
+and run `./scripts/dev.py check --site`. Keep prepared examples distinct from model results.

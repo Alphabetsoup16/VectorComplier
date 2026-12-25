@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -246,20 +247,50 @@ def cmd_check(args: argparse.Namespace) -> None:
             fn()
         print(f"    OK ({time.perf_counter() - t0:.2f}s)")
 
-    _stage("1. cargo fmt --check", lambda: _run(["cargo", "fmt", "--all", "--", "--check"]))
-    _stage(
-        "2. cargo clippy (-D warnings)",
-        lambda: _run(
-            ["cargo", "clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"]
-        ),
-    )
-    if args.debug_tests:
-        _stage("3. cargo test (debug)", lambda: _run(["cargo", "test", "--workspace", "--locked"]))
-    else:
+    scope = "site" if args.site else "full"
+    if args.changed:
+        from ci_scope import changed
+
+        scope = changed()
+    print(f"Local check scope: {scope}", flush=True)
+    _run([sys.executable, "scripts/test_ci_scope.py"])
+    _run(["node", "scripts/check_site.mjs"])
+    if scope in {"site", "fuzz"}:
+        if args.changed:
+            _run(
+                ["python3", "-m", "pytest", "-q", "sdk/python/tests/test_privacy_hygiene.py"],
+                env=path_env,
+            )
+        if scope == "fuzz":
+            _run(["cargo", "+nightly", "fuzz", "build"])
+        return
+
+    if scope == "full":
+        _stage("1. cargo fmt --check", lambda: _run(["cargo", "fmt", "--all", "--", "--check"]))
         _stage(
-            "3. cargo test (--release)",
-            lambda: _run(["cargo", "test", "--release", "--workspace", "--locked"]),
+            "2. cargo clippy (-D warnings)",
+            lambda: _run(
+                [
+                    "cargo",
+                    "clippy",
+                    "--workspace",
+                    "--all-targets",
+                    "--locked",
+                    "--",
+                    "-D",
+                    "warnings",
+                ]
+            ),
         )
+        if args.debug_tests:
+            _stage(
+                "3. cargo test (debug)", lambda: _run(["cargo", "test", "--workspace", "--locked"])
+            )
+        else:
+            _stage(
+                "3. cargo test (--release)",
+                lambda: _run(["cargo", "test", "--release", "--workspace", "--locked"]),
+            )
     _stage("4. build release binaries", _build)
     _stage(
         "5. validate JSON schemas",
@@ -348,6 +379,10 @@ def main() -> None:
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_check = sub.add_parser("check", help="Run all Rust, schema, Python, demo, and leak gates")
+    selection = p_check.add_mutually_exclusive_group()
+    selection.add_argument("--changed", action="store_true", help="Check changes since origin/main")
+    selection.add_argument("--site", action="store_true", help="Check routing and public examples")
+    selection.add_argument("--full", action="store_true", help="All local checks (default)")
     p_check.add_argument(
         "--debug-tests", action="store_true", help="Run cargo test in debug profile"
     )

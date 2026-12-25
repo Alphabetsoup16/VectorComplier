@@ -57,4 +57,4 @@ See [`THREAT_MODEL.md`](THREAT_MODEL.md) for the full trusted computing base (TC
 
 ## Supply-Chain Checks
 
-CI enforces both `cargo audit` (RustSec advisories) and `cargo deny check licenses bans` (license allowlist + duplicate crate bans in [`deny.toml`](../deny.toml)), plus `cargo fuzz build vc_ir_parse_validate` in [`fuzz/`](../fuzz/).
+For code changes and weekly runs, CI checks both `cargo audit` (RustSec advisories) and `cargo deny check licenses bans` (license allowlist + duplicate crate bans in [`deny.toml`](../deny.toml)). Full and fuzz-target runs compile all targets with `cargo fuzz build` in [`fuzz/`](../fuzz/).
