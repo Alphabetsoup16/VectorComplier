@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 254" width="1100" height="254" role="img" aria-labelledby="title desc">
+<title id="title">One file, two orders</title>
+<desc id="desc">The same 46-byte program computes the ticket price twice. Eight tickets cost 50 dollars and twelve cost 74 dollars.</desc>
+<defs>
+ <linearGradient id="surface" x2=".95" y2=".35"><stop stop-color="#101936"/><stop offset="1" stop-color="#0b1527"/></linearGradient>
+ <linearGradient id="flow"><stop stop-color="#9d93ff"/><stop offset=".48" stop-color="#77b4ff"/><stop offset="1" stop-color="#71f4d1"/></linearGradient>
+ <pattern id="dots" width="17" height="17" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" fill="#6178a6" opacity=".22"/></pattern>
+ <g id="ticket"><rect x="0" y="0" width="36" height="22" rx="4" fill="currentColor" fill-opacity=".14" stroke="currentColor" stroke-width="1.6"/><path d="M25 2v18" stroke="currentColor" stroke-dasharray="3 2"/><path d="M6 11l5 4 7-8" fill="none" stroke="currentColor" stroke-width="2"/></g>
+</defs>
+<rect width="1100" height="254" rx="20" fill="url(#surface)"/>
+<rect width="1100" height="254" rx="20" fill="url(#dots)"/>
+<path d="M302 79h67c57 0 39 48 94 48h173c55 0 37-48 94-48h72M302 176h67c57 0 39-49 94-49h173c55 0 37 49 94 49h72" stroke="url(#flow)" stroke-width="3" fill="none"/>
+<path d="M790 72l12 7-12 7m0 83 12 7-12 7" fill="none" stroke="#71f4d1" stroke-width="3"/>
+<g font-family="Helvetica Neue,Arial,sans-serif" font-weight="bold">
+ <g font-size="17" letter-spacing="2" fill="#bccbe6"><text x="42" y="38">ORDER</text><text x="834" y="38">TOTAL</text></g>
+ <use href="#ticket" x="42" y="68" color="#b3a7ff"/><use href="#ticket" x="42" y="165" color="#87baff"/>
+ <g font-size="32" fill="#f6f8ff"><text x="98" y="90">8 tickets</text><text x="98" y="187">12 tickets</text></g>
+ <rect x="414" y="42" width="284" height="170" rx="18" stroke="url(#flow)" stroke-width="2" fill="#102340"/>
+ <g text-anchor="middle"><text x="556" y="84" fill="#83ebde" font-size="17" letter-spacing="2">SAME FILE</text>
+ <text x="556" y="133" fill="white" font-size="32" font-family="monospace">mul-add.wasm</text>
+ <text x="556" y="177" fill="#c3d5ee" font-weight="normal" font-size="23">46 bytes</text></g>
+ <g font-size="48" fill="#79f3d4"><text x="830" y="95">$50</text><text x="830" y="192">$74</text></g>
+ <g font-size="19" font-weight="normal" fill="#c3d5ee"><text x="942" y="85">8 × 6 + 2</text><text x="942" y="182">12 × 6 + 2</text></g>
+</g></svg>
