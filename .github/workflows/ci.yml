@@ -96,6 +96,9 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Check public demo and README against published results
+        run: node scripts/check_site.mjs
+
       - name: Install lint & schema tooling
         run: pip install ruff mypy numpy check-jsonschema
 

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" role="img" aria-labelledby="title desc">
 <title id="title">VectorCompiler</title>
-<desc id="desc">Runnable WebAssembly. Zero source-code tokens. Flowing lines pass through three layers and emerge as discrete instructions.</desc>
+<desc id="desc">AI that builds programs without writing source code. Flowing lines pass through three layers and emerge as discrete instructions.</desc>
 <defs>
   <linearGradient id="night" x2="1" y2=".35"><stop stop-color="#080f20"/><stop offset="1" stop-color="#122340"/></linearGradient>
   <radialGradient id="light"><stop stop-color="#367abf" stop-opacity=".64"/><stop offset="1" stop-color="#213577" stop-opacity="0"/></radialGradient>
@@ -190,8 +190,8 @@
 </g>
 <text x="83" y="157" font-family="Helvetica Neue,Arial,sans-serif" font-size="21" font-weight="bold" letter-spacing="4" fill="#7ff9dd" text-anchor="start">EXECUTION MODELS</text>
 <text x="77" y="287" font-family="Helvetica Neue,Arial,sans-serif" font-size="90" font-weight="bold" letter-spacing="-3" fill="#f3f7ff" text-anchor="start">VectorCompiler</text>
-<text x="82" y="378" font-family="Helvetica Neue,Arial,sans-serif" font-size="46" font-weight="normal" letter-spacing="-1" fill="#f3f7ff" text-anchor="start">Runnable WebAssembly.</text>
-<text x="82" y="435" font-family="Helvetica Neue,Arial,sans-serif" font-size="46" font-weight="normal" letter-spacing="-1" fill="#f3f7ff" text-anchor="start">Zero source-code tokens.</text>
+<text x="82" y="378" font-family="Helvetica Neue,Arial,sans-serif" font-size="43" font-weight="normal" letter-spacing="-1" fill="#f3f7ff" text-anchor="start">AI that builds programs</text>
+<text x="82" y="435" font-family="Helvetica Neue,Arial,sans-serif" font-size="43" font-weight="normal" letter-spacing="-1" fill="#74f5db" text-anchor="start">without writing source code.</text>
 <text x="84" y="530" font-family="Helvetica Neue,Arial,sans-serif" font-size="22" font-weight="normal" letter-spacing="0" fill="#afc1de" text-anchor="start">github.com/Alphabetsoup16/VectorComplier</text>
 
 </svg>
