@@ -11,12 +11,13 @@
 <meta property="og:url" content="https://alphabetsoup16.github.io/VectorComplier/">
 <meta property="og:title" content="VectorCompiler · Execution Models for WebAssembly">
 <meta property="og:description" content="A model can build a program you can keep. Run the same Wasm file on new inputs without calling the model again.">
-<meta property="og:image" content="https://alphabetsoup16.github.io/VectorComplier/assets/social-preview.png?v=2">
+<meta property="og:image" content="https://alphabetsoup16.github.io/VectorComplier/assets/social-preview.png?v=3">
+<meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="640">
 <meta property="og:image:alt" content="VectorCompiler. AI that builds programs without writing source code.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="theme-color" content="#090f20">
+<meta name="theme-color" content="#F8F6F0">
 <link rel="icon" href="assets/logo.svg">
 <link rel="stylesheet" href="site.css">
 <script type="application/ld+json">
@@ -30,31 +31,46 @@
 <header><nav aria-label="Main">
 <a class="brand" href="./"><img src="assets/logo.svg" alt="" width="38" height="38">VectorCompiler</a>
 <a href="#how">How it works</a><a href="#verify">Verification</a><a href="#results">Results</a>
-<button id="theme" aria-label="Switch color theme" title="Switch color theme">◐</button>
+<button id="theme" aria-label="Dark mode" aria-pressed="false" title="Switch color theme"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path fill="currentColor" d="M12 3v18a9 9 0 0 0 0-18"/></svg></button>
 <a class="git" href="https://github.com/Alphabetsoup16/VectorComplier">GitHub ↗</a>
 </nav></header>
 <main>
 <section class="hero">
 <div class="intro">
-<p class="label"><i></i> Execution models</p>
-<h1>AI that builds programs <em>without writing source code.</em></h1>
-<p>VectorCompiler turns a language model’s decisions into a small program. Keep the file and run it again without the model.</p>
+<p class="label">Execution models</p>
+<h1>AI that builds <span>programs without</span> <em>writing source code.</em></h1>
+<p>A language model chooses the steps. VectorCompiler turns them into a small program you can download and run again without the model.</p>
 <div class="actions"><a class="primary" href="#demo">Try the demo ↓</a><a href="#how">How it works →</a></div>
 </div>
 <div id="demo" role="region" aria-label="WebAssembly playground" class="panel" tabindex="-1">
-<div class="top"><strong>Playground</strong><span class="label"><i></i> Local WebAssembly</span></div>
-<p class="small">Prepared examples. Your browser runs the file. No AI runs here.</p>
+<div class="top"><strong>Playground</strong><span>Runs in your browser</span></div>
+<p class="small">Six prepared examples. No AI runs here.</p>
 <noscript>Enable JavaScript to try the examples.</noscript>
 <p id="error" role="alert"></p>
 <div id="lab" hidden>
 <div id="tabs" class="tabs" role="group" aria-label="Choose an example"></div>
-<h2 id="question"></h2>
+<div class="task"><h2 id="question"></h2><button id="preset"></button></div>
 <div id="fields"></div>
+<div class="receipt">
+<svg class="print" aria-hidden="true" viewBox="0 0 240 128" preserveAspectRatio="xMaxYMid slice">
+<defs>
+<pattern id="hatch" width="4" height="4" patternUnits="userSpaceOnUse"><path d="M0 1H4" stroke="var(--sun)" stroke-width="2.7"/></pattern>
+<path id="ridge" d="M-10 111C42 107 69 50 116 72S189 86 252 21"/>
+<path id="tide" d="M-10 78C48 119 105 94 145 70S196 56 250 99"/>
+<g id="ridges"><use href="#ridge"/><use href="#ridge" y="4"/><use href="#ridge" y="8"/><use href="#ridge" y="12"/></g>
+<g id="tides"><use href="#tide"/><use href="#tide" y="4"/><use href="#tide" y="8"/><use href="#tide" y="12"/></g>
+</defs>
+<circle cx="153" cy="40" r="24" fill="url(#hatch)"/>
+<g fill="none" stroke="currentColor" stroke-width="1.1">
+<use href="#ridges"/><use href="#ridges" y="16"/><use href="#ridges" y="32"/><use href="#ridges" y="48"/><use href="#ridges" y="64"/><use href="#ridges" y="80"/>
+<use href="#tides"/><use href="#tides" y="16"/><use href="#tides" y="32"/><use href="#tides" y="48"/><use href="#tides" y="64"/>
+</g></svg>
+<div class="result"><div><span id="unit"></span>
+<output aria-live="polite" aria-labelledby="unit" id="answer"></output></div></div>
 <div class="flow" id="flow" aria-label="Calculation steps" role="group"></div>
-<div class="result"><div><span class="label" id="unit"></span>
-<output aria-live="polite" id="answer"></output></div><button id="preset"></button></div>
-<p id="hint" class="small"></p>
-<div class="file"><a id="download"></a><span id="size"></span><a id="share">Link to example ↗</a></div>
+</div>
+<p id="hint" class="small" aria-live="polite"></p>
+<div class="file"><a id="download"></a><span id="size"></span><a id="share">Link to example</a></div>
 <details><summary>Inspect the file</summary>
 <p id="units"></p><pre id="command"></pre>
 <h3>WebAssembly instructions</h3><pre id="wat"></pre>
@@ -66,11 +82,11 @@
 <section id="how">
 <p class="label">01 / The idea</p>
 <h2>What’s an execution model?</h2>
-<p class="lead">Most coding assistants write source code in small pieces called tokens. An execution model chooses operations directly.</p>
+<p class="lead">Most coding assistants write source code in small pieces called tokens. An execution model can choose operations directly. Here’s how it could build the ticket calculator.</p>
 <div class="steps">
 <article><div class="stage"><svg viewBox="0 0 200 68" aria-hidden="true">
 <path d="M38 7H162Q174 7 174 19V39Q174 51 162 51H71L51 62V51H38Q26 51 26 39V19Q26 7 38 7Z"/>
-<text x="100" y="35">8 × 6 + 2</text></svg></div><h3>Read the request</h3><p>A language model reads a request like “multiply 8 by 6 and add 2.”</p></article>
+<text x="100" y="35">8 × 6 + 2</text></svg></div><h3>Read the request</h3><p>A language model reads a request like “Multiply the ticket count by the price, then add one booking fee.”</p></article>
 <article><div class="stage"><svg viewBox="0 0 200 68" aria-hidden="true">
 <path d="M0 15H37Q48 15 48 25T60 35H140M0 55H37Q48 55 48 45T60 35M105 8H120Q130 8 130 21T142 35H200"/>
 <circle cx="77" cy="35" r="16"/><circle cx="158" cy="35" r="16"/>
@@ -85,8 +101,8 @@
 <section id="verify" class="split">
 <div><p class="label">02 / Verification</p>
 <h2>Can a working program be wrong?</h2>
-<p>Both programs should subtract expenses from revenue. They agree when the numbers match. Try to find an input that exposes the mistake.</p>
-<p class="small">One difference can disprove a rule. Passing a few tests can’t prove it always works.</p></div>
+<p>Profit is revenue minus expenses. Reverse the order and the answer still looks right when both amounts are equal. Change one amount to see the difference.</p>
+<p class="small">This exercise compares two JavaScript rules. One counterexample can disprove a rule. Passing a few tests can’t prove it always works.</p></div>
 <div class="panel">
 <div class="pair"><label>Revenue ($)<input type="number" id="sales" value="50" min="0" max="10000" required></label>
 <label>Expenses ($)<input type="number" id="cost" value="50" min="0" max="10000" required></label></div>
@@ -96,17 +112,19 @@
 <button class="primary" id="witness" disabled>Find a counterexample</button>
 </div>
 </section>
-<section id="results">
+<section id="results" class="split">
+<div>
 <p class="label">03 / Published results</p>
 <h2>How often did it work?</h2>
 <p class="lead">On 136 small tasks, the Qwen3-4B execution model produced 136 programs that passed structural checks. <strong>83 passed every supplied test.</strong></p>
+<p>Each method had one attempt and knew the input and output types. The chart shows three of six methods tested on the same GPU. Python did better on a separate set of tasks.</p>
+<a href="https://github.com/Alphabetsoup16/VectorComplier/blob/main/benchmarks/results/m3_sealed_and_paired_qwen3_4b_results.json">View the measurements ↗</a>
+</div>
 <div class="panel">
 <div class="tabs" role="group" aria-label="Chart metric"><button id="accuracy" aria-pressed="true">Tasks solved</button><button id="time" aria-pressed="false">Time to build and test</button></div>
 <div id="chart" aria-live="polite"></div><noscript>The execution model solved 83 tasks, Python solved 72 and constrained Wasm text solved 34.</noscript>
 <p class="small" id="caption"></p>
 </div>
-<p>Each method had one attempt and knew the input and output types. The chart shows three of six methods on one GPU. Other tests favored Python. Results depend on the task.</p>
-<a href="https://github.com/Alphabetsoup16/VectorComplier/blob/main/benchmarks/results/m3_sealed_and_paired_qwen3_4b_results.json">View the measurements ↗</a>
 </section>
 <section id="start">
 <p class="label">04 / Open source</p>

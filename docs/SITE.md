@@ -2,6 +2,8 @@
 
 The README gives the short explanation. [GitHub Pages](https://alphabetsoup16.github.io/VectorComplier/) lets visitors change inputs, inspect a program and download it. Both should make sense to someone who has never written code.
 
+Use [DESIGN.md](DESIGN.md) for the visual language, interaction patterns and voice.
+
 ## Before publishing
 
 - Start with a concrete example. Use one idea per sentence. Explain an unfamiliar term the first time it appears.

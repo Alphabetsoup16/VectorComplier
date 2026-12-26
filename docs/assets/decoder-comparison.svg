@@ -1,56 +1,29 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="448" viewBox="0 0 1200 448" role="img" aria-labelledby="title desc">
-<title id="title">Three methods on 136 programming tasks</title>
-<desc id="desc">The Execution Model produced 136 valid programs and solved 83 tasks. Constrained Wasm text solved 34 and base Python solved 72.</desc>
-<defs>
-<linearGradient id="bg" x2="1" y2=".55"><stop stop-color="#080f20"/><stop offset="1" stop-color="#132848"/></linearGradient>
-<linearGradient id="line"><stop stop-color="#74f5db"/><stop offset=".5" stop-color="#83bdff"/><stop offset="1" stop-color="#b5a6ff"/></linearGradient>
-</defs>
-<rect width="1200" height="448" rx="24" fill="url(#bg)"/>
-<text x="40" y="55" font-family="Helvetica Neue,Arial,sans-serif" font-size="22" font-weight="bold" letter-spacing="2" fill="#74f5db" text-anchor="start">ONE ATTEMPT   /   136 TASKS</text>
-<text x="1156" y="55" font-family="Helvetica Neue,Arial,sans-serif" font-size="23" font-weight="normal" letter-spacing="0" fill="#c1d1ea" text-anchor="end">Qwen3-4B  ·  RTX PRO 6000</text>
-<text x="397" y="116" font-family="Helvetica Neue,Arial,sans-serif" font-size="24" font-weight="bold" letter-spacing="0" fill="#c1d1ea" text-anchor="middle">Avg. text tokens</text>
-<text x="619" y="116" font-family="Helvetica Neue,Arial,sans-serif" font-size="24" font-weight="bold" letter-spacing="0" fill="#c1d1ea" text-anchor="middle">Time (p50)</text>
-<text x="841" y="116" font-family="Helvetica Neue,Arial,sans-serif" font-size="24" font-weight="bold" letter-spacing="0" fill="#c1d1ea" text-anchor="middle">Valid</text>
-<text x="1063" y="116" font-family="Helvetica Neue,Arial,sans-serif" font-size="24" font-weight="bold" letter-spacing="0" fill="#c1d1ea" text-anchor="middle">Solved</text>
-<text x="40" y="182" font-family="Helvetica Neue,Arial,sans-serif" font-size="27" font-weight="bold" letter-spacing="0" fill="#74f5db" text-anchor="start">Execution Model</text>
-<text x="397" y="182" font-family="Helvetica Neue,Arial,sans-serif" font-size="31" font-weight="bold" letter-spacing="0" fill="#f5f8ff" text-anchor="middle">0</text>
-<rect x="309" y="196" width="176.00" height="9" rx="4" fill="#2b4161"/>
-<rect x="309" y="196" width="0.00" height="9" rx="4" fill="#74f5db"/>
-<text x="619" y="182" font-family="Helvetica Neue,Arial,sans-serif" font-size="31" font-weight="bold" letter-spacing="0" fill="#f5f8ff" text-anchor="middle">79.13 ms</text>
-<rect x="531" y="196" width="176.00" height="9" rx="4" fill="#2b4161"/>
-<rect x="531" y="196" width="12.66" height="9" rx="4" fill="#74f5db"/>
-<text x="841" y="182" font-family="Helvetica Neue,Arial,sans-serif" font-size="31" font-weight="bold" letter-spacing="0" fill="#f5f8ff" text-anchor="middle">136</text>
-<rect x="753" y="196" width="176.00" height="9" rx="4" fill="#2b4161"/>
-<rect x="753" y="196" width="176.00" height="9" rx="4" fill="#74f5db"/>
-<text x="1063" y="182" font-family="Helvetica Neue,Arial,sans-serif" font-size="31" font-weight="bold" letter-spacing="0" fill="#f5f8ff" text-anchor="middle">83</text>
-<rect x="975" y="196" width="176.00" height="9" rx="4" fill="#2b4161"/>
-<rect x="975" y="196" width="107.41" height="9" rx="4" fill="#74f5db"/>
-<text x="40" y="279" font-family="Helvetica Neue,Arial,sans-serif" font-size="27" font-weight="bold" letter-spacing="0" fill="#b5a6ff" text-anchor="start">Wasm text</text>
-<text x="397" y="279" font-family="Helvetica Neue,Arial,sans-serif" font-size="31" font-weight="bold" letter-spacing="0" fill="#f5f8ff" text-anchor="middle">91.3</text>
-<rect x="309" y="293" width="176.00" height="9" rx="4" fill="#2b4161"/>
-<rect x="309" y="293" width="160.69" height="9" rx="4" fill="#b5a6ff"/>
-<text x="619" y="279" font-family="Helvetica Neue,Arial,sans-serif" font-size="31" font-weight="bold" letter-spacing="0" fill="#f5f8ff" text-anchor="middle">1,079.25 ms</text>
-<rect x="531" y="293" width="176.00" height="9" rx="4" fill="#2b4161"/>
-<rect x="531" y="293" width="172.68" height="9" rx="4" fill="#b5a6ff"/>
-<text x="841" y="279" font-family="Helvetica Neue,Arial,sans-serif" font-size="31" font-weight="bold" letter-spacing="0" fill="#f5f8ff" text-anchor="middle">98</text>
-<rect x="753" y="293" width="176.00" height="9" rx="4" fill="#2b4161"/>
-<rect x="753" y="293" width="126.82" height="9" rx="4" fill="#b5a6ff"/>
-<text x="1063" y="279" font-family="Helvetica Neue,Arial,sans-serif" font-size="31" font-weight="bold" letter-spacing="0" fill="#f5f8ff" text-anchor="middle">34</text>
-<rect x="975" y="293" width="176.00" height="9" rx="4" fill="#2b4161"/>
-<rect x="975" y="293" width="44.00" height="9" rx="4" fill="#b5a6ff"/>
-<text x="40" y="376" font-family="Helvetica Neue,Arial,sans-serif" font-size="27" font-weight="bold" letter-spacing="0" fill="#83bdff" text-anchor="start">Base Python</text>
-<text x="397" y="376" font-family="Helvetica Neue,Arial,sans-serif" font-size="31" font-weight="bold" letter-spacing="0" fill="#f5f8ff" text-anchor="middle">27.99</text>
-<rect x="309" y="390" width="176.00" height="9" rx="4" fill="#2b4161"/>
-<rect x="309" y="390" width="49.26" height="9" rx="4" fill="#83bdff"/>
-<text x="619" y="376" font-family="Helvetica Neue,Arial,sans-serif" font-size="31" font-weight="bold" letter-spacing="0" fill="#f5f8ff" text-anchor="middle">698.79 ms</text>
-<rect x="531" y="390" width="176.00" height="9" rx="4" fill="#2b4161"/>
-<rect x="531" y="390" width="111.81" height="9" rx="4" fill="#83bdff"/>
-<text x="841" y="376" font-family="Helvetica Neue,Arial,sans-serif" font-size="31" font-weight="bold" letter-spacing="0" fill="#f5f8ff" text-anchor="middle">134</text>
-<rect x="753" y="390" width="176.00" height="9" rx="4" fill="#2b4161"/>
-<rect x="753" y="390" width="173.41" height="9" rx="4" fill="#83bdff"/>
-<text x="1063" y="376" font-family="Helvetica Neue,Arial,sans-serif" font-size="31" font-weight="bold" letter-spacing="0" fill="#f5f8ff" text-anchor="middle">72</text>
-<rect x="975" y="390" width="176.00" height="9" rx="4" fill="#2b4161"/>
-<rect x="975" y="390" width="93.18" height="9" rx="4" fill="#83bdff"/>
-<text x="40" y="428" font-family="Helvetica Neue,Arial,sans-serif" font-size="23" font-weight="normal" letter-spacing="0" fill="#c1d1ea" text-anchor="start">Time includes generation and testing. A solution must pass every test for that task.</text>
-
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 474" width="1200" height="474" role="img" aria-labelledby="title desc" font-family="system-ui,sans-serif">
+<title id="title">Three methods on 136 tasks</title>
+<desc id="desc">The execution model solved 83 tasks, Python solved 72 and constrained Wasm text solved 34.</desc>
+<rect width="1200" height="474" fill="#F8F6F0"/>
+<text x="48" y="62" font-size="38" font-weight="650" fill="#202522" letter-spacing="-.033em">ExecutableBench-136</text>
+<text x="1152" y="61" font-size="26" font-weight="500" fill="#575F59" text-anchor="end">Qwen3-4B  ·  One attempt</text>
+<text x="48" y="128" font-size="25" font-weight="600" fill="#575F59">Method</text>
+<text x="467" y="128" font-size="25" font-weight="600" fill="#575F59">Tasks solved</text>
+<text x="1152" y="128" font-size="25" font-weight="600" fill="#575F59" text-anchor="end">Median time</text>
+<path d="M48 150H1152" stroke="#DCDDD5"/>
+<text x="48" y="199" font-size="29" font-weight="600" fill="#202522">Execution model</text>
+<rect x="467" y="180" width="292" height="14" rx="4" fill="#DCDDD5"/>
+<rect x="467" y="180" width="178.21" height="14" rx="4" fill="#11684F"/>
+<text x="843" y="199" font-size="30" font-weight="600" fill="#11684F" font-family="ui-monospace,monospace" text-anchor="end">83</text>
+<text x="1152" y="199" font-size="28" font-weight="500" fill="#202522" font-family="ui-monospace,monospace" text-anchor="end">79.13 ms</text>
+<path d="M48 231H1152" stroke="#DCDDD5"/>
+<text x="48" y="280" font-size="29" font-weight="600" fill="#202522">Python</text>
+<rect x="467" y="261" width="292" height="14" rx="4" fill="#DCDDD5"/>
+<rect x="467" y="261" width="154.59" height="14" rx="4" fill="#71529E"/>
+<text x="843" y="280" font-size="30" font-weight="600" fill="#71529E" font-family="ui-monospace,monospace" text-anchor="end">72</text>
+<text x="1152" y="280" font-size="28" font-weight="500" fill="#202522" font-family="ui-monospace,monospace" text-anchor="end">698.79 ms</text>
+<path d="M48 312H1152" stroke="#DCDDD5"/>
+<text x="48" y="361" font-size="29" font-weight="600" fill="#202522">Constrained Wasm text</text>
+<rect x="467" y="342" width="292" height="14" rx="4" fill="#DCDDD5"/>
+<rect x="467" y="342" width="73.00" height="14" rx="4" fill="#175AA3"/>
+<text x="843" y="361" font-size="30" font-weight="600" fill="#175AA3" font-family="ui-monospace,monospace" text-anchor="end">34</text>
+<text x="1152" y="361" font-size="28" font-weight="500" fill="#202522" font-family="ui-monospace,monospace" text-anchor="end">1,079.25 ms</text>
+<text x="48" y="433" font-size="24" font-weight="400" fill="#575F59">Time includes program generation and testing. Lower is faster.</text>
 </svg>

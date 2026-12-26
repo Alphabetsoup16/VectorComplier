@@ -2,17 +2,17 @@
 
 [![VectorCompiler. AI that builds programs without writing source code.](docs/assets/execution-models.svg)](https://alphabetsoup16.github.io/VectorComplier/)
 
-VectorCompiler turns a language model’s decisions into a small program. Keep the file and run it again without the model.
+A language model chooses the steps. VectorCompiler turns them into a small program you can download and run again without the model.
 
 **[Try the playground →](https://alphabetsoup16.github.io/VectorComplier/#demo)** · [Run locally](#try-the-compiler) · [Results](#what-the-tests-show) · [Python SDK](sdk/python/README.md) · [Models](https://huggingface.co/swolf616/vectorcompiler)
 
 ## One program, two orders
 
-Eight tickets at $6 each, plus a $2 booking fee, cost $50. What if you buy twelve?
+Eight tickets at $6 each, plus a single $2 booking fee, cost **$50**. Change the count to twelve and the same 46-byte program returns **$74**.
 
 [![The same 46-byte Wasm file calculates $50 for eight tickets and $74 for twelve.](docs/assets/reuse.svg)](https://alphabetsoup16.github.io/VectorComplier/#tickets)
 
-[Change the order](https://alphabetsoup16.github.io/VectorComplier/#tickets), inspect the instructions or download the file. The playground runs **prepared WebAssembly examples** in your browser. No AI runs there.
+[Change the order](https://alphabetsoup16.github.io/VectorComplier/#tickets), inspect the instructions or download the file. Your browser runs **prepared WebAssembly examples**. No AI runs in the playground.
 
 | Try it | What to look for |
 | --- | --- |
@@ -28,7 +28,7 @@ Most coding assistants write source code in small pieces called tokens. An **exe
 
 1. A language model reads a request like [“Compute i32 317 * 241 + 19.”](benchmarks/research_v1/pilot_120/prompts.jsonl#L7)
 2. A trained component reads the model’s internal state and selects [instructions](docs/PROGRAM_IR.md) such as multiply and add.
-3. The Rust compiler builds a WebAssembly (Wasm) file. [Wasmtime](https://wasmtime.dev/) runs it with a work limit.
+3. VectorCompiler’s Rust code builds a WebAssembly (Wasm) file. [Wasmtime](https://wasmtime.dev/) runs it with a work limit.
 
 **Zero source-code tokens** means the model skips writing source text. Processing the request, choosing instructions and running the program still take work.
 
@@ -77,7 +77,7 @@ Today’s models handle small calculations and some loops. Longer programs and u
 ## Build on VectorCompiler
 
 - **Developers** can connect the [Python SDK](sdk/python/README.md) or use the [CLI and MCP server](docs/MANIFOLD_MCP.md).
-- **Contributors** can start with the [development guide](docs/DEVELOPMENT.md) and [contribution guidelines](CONTRIBUTING.md).
+- **Contributors** can start with the [development guide](docs/DEVELOPMENT.md), [contribution guidelines](CONTRIBUTING.md) and [design guide](docs/DESIGN.md).
 - **Researchers** can browse the [references](docs/REFERENCES.md), [changelog](CHANGELOG.md) and [citation](CITATION.cff).
 
 [Apache 2.0](LICENSE) · [Code of conduct](CODE_OF_CONDUCT.md) · [Notices](NOTICE)
