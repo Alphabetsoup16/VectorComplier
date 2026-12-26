@@ -14,10 +14,9 @@ function load(key) {
 function draw(steps) {
   const flow = $("flow");
   flow.replaceChildren();
-  steps.forEach((step, i) => {
+  steps.forEach(step => {
     const node = document.createElement("span");
     node.textContent = step;
-    node.style.animationDelay = i*90+"ms";
     flow.append(node);
   });
 }
@@ -26,6 +25,7 @@ let active;
 function show(key) {
   const d = demos[key], file = d.file+".wasm", mod = load(key);
   active = key;
+  $("lab").dataset.example = key;
   for (const button of $("tabs").children) button.setAttribute("aria-pressed", button.dataset.key === key);
   $("question").textContent = d.title;
   $("unit").textContent = d.unit;
@@ -60,18 +60,27 @@ function show(key) {
       update();
     };
     const bad = inputs.find(x => !x.validity.valid);
+    for (const field of inputs) {
+      field.removeAttribute("aria-invalid");
+      field.removeAttribute("aria-describedby");
+    }
     const args = bad ? null : d.args ? d.args(values, mod.memory) : values;
     $("command").hidden = !!mod.memory || !args;
     if (!args) {
       draw([]);
       $("answer").textContent = "—";
-      $("hint").textContent = bad ? "Enter 0 to "+bad.max+" in steps of "+bad.step+" for "+bad.parentNode.textContent+"." : d.hint;
+      const field = bad || inputs[0];
+      field.setAttribute("aria-invalid", "true");
+      field.setAttribute("aria-describedby", "hint");
+      $("hint").textContent = bad ? bad.parentNode.textContent+" must be between 0 and "+bad.max+
+        (bad.step==="1" ? " in whole numbers." : " in steps of "+bad.step+".") : d.hint;
       return;
     }
     const result = mod.run(...args);
+    $("answer").classList.toggle("long-total",key==="tickets" && result>=100000);
     draw(d.steps(values,args));
     $("answer").textContent = d.format ? d.format(result) : result;
-    $("hint").textContent = d.hint;
+    $("hint").textContent = reset && d.presetHint ? d.presetHint : d.hint;
     $("command").textContent = "wasmtime --invoke run "+file+" "+args.join(" ")+"\n# "+result;
   }
   update();
@@ -100,6 +109,9 @@ for (const [key,d] of Object.entries(demos)) {
   b.onclick = () => {location.hash = key;};
   $("tabs").append(b);
 }
+document.querySelector('.intro .primary').addEventListener('click', () => {
+  requestAnimationFrame(() => $("fields").querySelector("input")?.focus());
+});
 addEventListener("hashchange",start);
 start();
 
@@ -151,4 +163,5 @@ chart(false);
 $("theme").onclick = () => {
   const root = document.documentElement;
   root.dataset.theme = getComputedStyle(root).colorScheme==="dark" ? "light" : "dark";
+  $("theme").setAttribute("aria-pressed",root.dataset.theme==="dark");
 };

@@ -26,5 +26,5 @@ For runtime changes build both release binaries and run
 `./scripts/dev.py smoke`. Record checks and skips in the PR. Preview cleanup with
 `./scripts/dev.py clean --dry-run` and leave shared caches and active jobs alone.
 
-For README, Pages, demo or preview changes, follow [the public site guide](docs/SITE.md)
+For README, Pages, demo or preview changes, follow [DESIGN.md](docs/DESIGN.md) and [the public site guide](docs/SITE.md)
 and run `./scripts/dev.py check --site`. Keep prepared examples distinct from model results.

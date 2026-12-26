@@ -33,6 +33,7 @@ const demos = {
     fields: [["Tickets", 8, 10000], ["Price ($)", 6, 10000], ["Flat fee ($)", 2, 10000]],
     preset: ["Try 12 tickets", [12, 6, 2]],
     hint: "The booking fee applies once to the whole order.",
+    presetHint: "Same file. Four more tickets add $24 to the original $50 total.",
     units: "Run the downloaded file with Wasmtime. Prices are whole dollars.",
     steps: ([a,b,c]) => [a+" × "+dollars(b), dollars(a*b)+" + "+dollars(c)],
     format: dollars
