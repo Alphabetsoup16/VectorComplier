@@ -161,7 +161,7 @@ Install matching `manifold` and `vectorc` binaries in the same directory. In a P
 `python -m pip install './sdk/python[mlx]'` instead of the PyPI command below.
 
 ```sh
-python -m pip install 'vectorcompiler[mlx]==6.11.0'
+python -m pip install 'vectorcompiler[mlx]==6.12.0'
 export MANIFOLD_PYTHON="$(python -c 'import sys; print(sys.executable)')"
 manifold models pull exec-4b
 manifold execute 'Return x + y.' --input '[20,22]' \
@@ -196,7 +196,7 @@ Use `instruction_count` to inspect the size of the returned function body.
 ### Connect an agent
 
 Start `manifold mcp --exec-4b`. The CLI and MCP first use `MANIFOLD_PYTHON`, then
-`~/.local/share/vectorcompiler/sdk/6.11.0/bin/python` if installed, then `python3` on PATH.
+`~/.local/share/vectorcompiler/sdk/6.12.0/bin/python` if installed, then `python3` on PATH.
 Use the versioned virtual environment for agents that start outside your shell.
 Inspect `manifold tools --exec-4b --json` for the schema. Call `manifold_execute` with
 `prompt`, `input` and optional `cases` as JSON values. The default MCP catalog still has

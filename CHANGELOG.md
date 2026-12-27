@@ -4,6 +4,12 @@ All notable changes to VectorCompiler (`manifold` + `vectorc` + `vectorcompiler`
 
 ## [Unreleased]
 
+## [6.12.0] - 2026-12-27
+
+- Pipe JSON into `manifold solve 'x*y-z' --input -` or use a formula such as `popcount(x ^ y)`. Postfix programs still work. Arithmetic uses wrapping signed 32-bit integers.
+- Use `manifold mcp --compact --attached` to let the host supply a fresh table with each solve call. Missing data and conflicting inline inputs fail.
+- The Python SDK adds `AttachedRows` and an optional reasoning effort hint. It defaults to high. Hosts must opt in to lower effort for simple arithmetic.
+
 ## [6.11.0] - 2026-12-27
 
 - Added `manifold solve` for signed integer expressions and batches, plus `bits` for literal postfix calculations. Both use Wasmtime without a model.
