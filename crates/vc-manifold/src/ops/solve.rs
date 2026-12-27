@@ -1,16 +1,17 @@
 //! Deterministic requests share the bits compiler and the batch Wasmtime runner.
+mod formula;
 use super::{bits, run, OpError, OpOutcome};
 use crate::schema::ToolDef;
 use serde_json::{json, Value};
 
-pub(crate) const HELP: &str = "Use signed i32 operands x y z w in input order. Send a postfix program like 'x y xor popcnt', a simple expression like 'x + y', or 'count the differing bits between x and y'. For a batch, send rows of equal width. Use spaces between tokens. See manifold bits --help for operators.";
+pub(crate) const HELP: &str = "Use signed i32 operands x y z w in input order. Send a postfix program like 'x y xor popcnt', a formula like '(x+y)*z' or 'popcount(x ^ y)', or 'count the differing bits between x and y'. For a batch, send rows of equal width. Use spaces between tokens. See manifold bits --help for operators.";
 
 pub(crate) fn tool() -> ToolDef {
     let row = json!({"type":"array","maxItems":4,"items":{"type":"integer","minimum":i32::MIN,"maximum":i32::MAX}});
     ToolDef {
         name:"manifold_solve",cli_subcommand:"solve",title:"Solve an integer expression or batch",
         description:concat!("Run one or more deterministic calculations in Wasmtime. Use input [x,y] or rows. ",
-        "Write decimal literals and x y z w in postfix with and or xor not shl shr popcnt add sub mul. ",
+        "Use x y z w in order. Formulas: + - * & | ^ ~ << >> popcount(x), or postfix. ",
         "Example: x y xor popcnt counts changed bits. Signed i32, wrapping, logical shr, shifts modulo 32."),
         input_schema:json!({"type":"object","additionalProperties":false,"required":["prompt"],"properties":{
             "prompt":{"type":"string","minLength":1,"maxLength":512},
@@ -34,24 +35,12 @@ fn normalize(prompt: &str) -> String {
         ["count", "the", "differing", "bits", "between", "x", "and", "y"]
         | ["hamming", "distance", "between", "x", "and", "y"] => "x y xor popcnt".into(),
         ["popcount(x)"] | ["count", "set", "bits", "in", "x"] => "x popcnt".into(),
-        [a, op, b]
-            if matches!(
-                *op,
-                "+" | "-" | "*" | "^" | "&" | "|" | "xor" | "and" | "or"
-            ) && (b.parse::<i32>().is_ok() || matches!(*b, "x" | "y" | "z" | "w")) =>
+        [a, op @ ("xor" | "and" | "or"), b]
+            if b.parse::<i32>().is_ok() || matches!(*b, "x" | "y" | "z" | "w") =>
         {
-            let code = match *op {
-                "+" => "add",
-                "-" => "sub",
-                "*" => "mul",
-                "^" => "xor",
-                "&" => "and",
-                "|" => "or",
-                other => other,
-            };
-            format!("{a} {b} {code}")
+            format!("{a} {b} {op}")
         }
-        _ => words.join(" "),
+        _ => formula::parse(&lower).unwrap_or_else(|| words.join(" ")),
     }
 }
 

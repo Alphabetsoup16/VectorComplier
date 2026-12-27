@@ -2473,3 +2473,84 @@ fn agent_profile_solves_batches_and_reports_errors() -> anyhow::Result<()> {
     assert!(child.wait()?.success());
     Ok(())
 }
+
+#[test]
+fn attached_solve_is_request_scoped() -> anyhow::Result<()> {
+    let mut child = Command::new(manifold_bin())
+        .args(["mcp", "--compact", "--attached"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let tools = send_rpc(
+        &mut stdin,
+        &mut stdout,
+        json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
+    );
+    let props = &tools["result"]["tools"][0]["inputSchema"]["properties"];
+    assert!(props.get("prompt").is_some() && props.get("input").is_none());
+    let mut call = |args: Value, rows: Option<Value>| {
+        let mut params = json!({"name":"manifold_solve","arguments":args});
+        if let Some(table) = rows {
+            params["_meta"] = json!({"vectorcompiler/input":table});
+        }
+        send_rpc(
+            &mut stdin,
+            &mut stdout,
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":params}),
+        )
+    };
+    let args = json!({"prompt":"(x-y)*z"});
+    let valid = call(args.clone(), Some(json!([[7, 3, 2], [4, 8, 3]])));
+    assert_eq!(
+        valid["result"]["structuredContent"]["result"],
+        json!([8, -12])
+    );
+    assert_eq!(call(json!({"prompt":"1"}), None)["error"]["code"], -32602);
+    for bad in [
+        json!([]),
+        json!([1]),
+        json!([[]]),
+        json!([[1, 2, 3], [4]]),
+        json!([[1, 2, true]]),
+        json!([[1, 2, 2_147_483_648_i64]]),
+        json!(vec![vec![1, 2, 3]; 65]),
+    ] {
+        let result = call(args.clone(), Some(bad));
+        assert!(result.get("error").is_some() || result["result"]["isError"] == true);
+    }
+    let conflict = call(json!({"prompt":"x","input":[3]}), Some(json!([[1]])));
+    assert_eq!(conflict["result"]["isError"], true);
+    let next = call(json!({"prompt":"popcount(~x & y)"}), Some(json!([[1, 7]])));
+    assert_eq!(next["result"]["structuredContent"]["result"], json!([2]));
+    drop(stdin);
+    assert!(child.wait()?.success());
+    Ok(())
+}
+
+#[test]
+fn solve_from_pipe() -> anyhow::Result<()> {
+    for (input, ok) in [
+        ("[[2,3,4],[1,1,0]]".to_owned(), true),
+        ("[]".to_owned() + " ".repeat(16383).as_str(), false),
+        ("[[1]] trailing".to_owned(), false),
+    ] {
+        let mut child = Command::new(manifold_bin())
+            .args(["solve", "x+y*z", "--input", "-", "--json"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        child.stdin.take().unwrap().write_all(input.as_bytes())?;
+        let out = child.wait_with_output()?;
+        assert_eq!(out.status.success(), ok);
+        if ok {
+            assert_eq!(
+                serde_json::from_slice::<Value>(&out.stdout)?["result"],
+                json!([14, 1])
+            );
+        }
+    }
+    Ok(())
+}

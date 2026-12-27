@@ -423,3 +423,33 @@ def test_binary_override_precedence(monkeypatch, tmp_path):
     monkeypatch.setenv("VECTORC_BIN", str(override))
     assert _find_local_binary("vectorc", explicit) == explicit
     assert _find_local_binary("vectorc") == override
+
+
+def test_attached_rows():
+    from vectorcompiler.client import AttachedRows
+
+    values = [[123, 456], [777, 888]]
+    rows = AttachedRows(values)
+    values[0][0] = 0
+    assert rows.metadata()["vectorcompiler/input"][0][0] == 123
+    assert "123" not in rows.context and "x, y" in rows.context
+    assert rows.effort() == rows.effort(simple_arithmetic=True, retry=True) == "high"
+    assert rows.effort(simple_arithmetic=True) == "low"
+    assert AttachedRows([[1, 2, 3, 4]]).effort(simple_arithmetic=True) == "high"
+    for bad in ([], [[]], [[True]], [[1.5]], [[2**31]], [[1], [2, 3]], [[1]] * 65):
+        with pytest.raises(ValueError):
+            AttachedRows(bad)
+
+
+def test_attachment_transport():
+    from vectorcompiler.client import AttachedRows, ManifoldClient, ManifoldError
+
+    binary = os.environ.get("MANIFOLD_BIN")
+    if not binary:
+        pytest.skip("Set MANIFOLD_BIN to the build under test")
+    with ManifoldClient(binary, attached=True) as client:
+        args = {"prompt": "(x+y)*z"}
+        result = client.call_tool("manifold_solve", args, attachment=AttachedRows([[1, 2, 3]]))
+        assert result["result"] == [9]
+        with pytest.raises(ManifoldError):
+            client.call_tool("manifold_solve", args)

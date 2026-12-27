@@ -13,11 +13,12 @@ import tarfile
 import tempfile
 import urllib.request
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
 DEFAULT_RELEASE_BASE_URL = "https://github.com/Alphabetsoup16/VectorComplier/releases"
-SDK_VERSION = "6.11.0"
+SDK_VERSION = "6.12.0"
 
 
 class ManifoldError(RuntimeError):
@@ -274,6 +275,36 @@ def encode_slice_memory(
     return mem_hex, typed_args
 
 
+@dataclass(frozen=True, repr=False)
+class AttachedRows:
+    """Immutable request data. Give the model only the context, never the transport metadata."""
+
+    rows: tuple[tuple[int, ...], ...]
+
+    def __init__(self, rows: Sequence[Sequence[int]]) -> None:
+        if not 1 <= len(rows) <= 64 or not 1 <= len(rows[0]) <= 4:
+            raise ValueError("Expected 1–64 rows with 1–4 columns")
+        if any(
+            len(row) != len(rows[0])
+            or any(type(x) is not int or not -(2**31) <= x < 2**31 for x in row)
+            for row in rows
+        ):
+            raise ValueError("Expected equal-width signed i32 rows")
+        object.__setattr__(self, "rows", tuple(tuple(row) for row in rows))
+
+    @property
+    def context(self) -> str:
+        columns = ", ".join("xyzw"[: len(self.rows[0])])
+        return f"[{len(self.rows)} rows loaded in manifold_solve. Columns {columns} left to right.]"
+
+    def effort(self, *, simple_arithmetic: bool = False, retry: bool = False) -> str:
+        """Host hint for explicitly simple tasks. Preserve high effort on retries."""
+        return "low" if simple_arithmetic and len(self.rows[0]) <= 3 and not retry else "high"
+
+    def metadata(self) -> dict[str, tuple[tuple[int, ...], ...]]:
+        return {"vectorcompiler/input": self.rows}
+
+
 class ManifoldClient:
     """Line-buffered persistent MCP stdio JSON-RPC 2.0 client over `manifold mcp`."""
 
@@ -289,6 +320,7 @@ class ManifoldClient:
         typed_encoder: str | Path | None = None,
         nl_bridge: str | Path | None = None,
         cwd: str | Path | None = None,
+        attached: bool = False,
     ) -> None:
         cmd = [*find_manifold_binary(binary)]
         if weights is not None:
@@ -296,6 +328,8 @@ class ManifoldClient:
         if encoder is not None:
             cmd.extend(["--encoder", str(encoder)])
         cmd.append("mcp")
+        if attached:
+            cmd.extend(["--compact", "--attached"])
 
         env = {**os.environ, "RUST_LOG": os.environ.get("RUST_LOG", "warn")}
         if typed_weights is not None:
@@ -400,8 +434,17 @@ class ManifoldClient:
         """Fetch the authoritative Program IR v2 JSON Schema from MCP resources."""
         return cast(dict[str, Any], json.loads(self.read_resource("manifold://ir/schema")))
 
-    def call_tool(self, name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
-        res = self._rpc("tools/call", {"name": name, "arguments": arguments or {}})
+    def call_tool(
+        self,
+        name: str,
+        arguments: dict[str, Any] | None = None,
+        *,
+        attachment: AttachedRows | None = None,
+    ) -> dict[str, Any]:
+        params: dict[str, Any] = {"name": name, "arguments": arguments or {}}
+        if attachment is not None:
+            params["_meta"] = attachment.metadata()
+        res = self._rpc("tools/call", params)
         if res.get("isError"):
             msg = res.get("content", [{}])[0].get("text", "tool failed")
             raise ManifoldError(msg)
