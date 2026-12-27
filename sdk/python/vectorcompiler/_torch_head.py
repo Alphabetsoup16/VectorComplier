@@ -124,13 +124,13 @@ class _DepthAwareNativeHead(nn.Module):
                         seq = self.loras[f"l{li}_{proj}"]
                         ka = f"layers.{li}.{section}.{proj}.lora_a"
                         kb = f"layers.{li}.{section}.{proj}.lora_b"
-                        copy(seq[0].weight, ka)
-                        copy(seq[1].weight, kb)
+                        copy(seq.get_parameter("0.weight"), ka)
+                        copy(seq.get_parameter("1.weight"), kb)
 
     def _proj(self, x: torch.Tensor, li: int, proj: str, base_mod: nn.Module) -> torch.Tensor:
-        out = base_mod(x)
+        out: torch.Tensor = base_mod(x)
         lora = self.loras[f"l{li}_{proj}"]
-        delta = lora(x.float()) * self.scale
+        delta: torch.Tensor = lora(x.float()) * self.scale
         return out + delta.to(out.dtype)
 
     @torch.no_grad()

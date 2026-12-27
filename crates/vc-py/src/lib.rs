@@ -372,7 +372,8 @@ fn parse_scalar_arg(val: &Value) -> Result<WasmScalar, String> {
                 "i32" => inner
                     .as_i64()
                     .ok_or_else(|| "i32 arg value must be integer".to_string())
-                    .map(|n| WasmScalar::I32(n as i32)),
+                    .and_then(|n| i32::try_from(n).map_err(|_| "i32 arg out of range".to_string()))
+                    .map(WasmScalar::I32),
                 "i64" => inner
                     .as_i64()
                     .ok_or_else(|| "i64 arg value must be integer".to_string())
@@ -389,11 +390,8 @@ fn parse_scalar_arg(val: &Value) -> Result<WasmScalar, String> {
             };
         }
     }
-    if let Some(n) = val.as_i64() {
-        return Ok(WasmScalar::I32(n as i32));
-    }
-    if let Some(u) = val.as_u64() {
-        return Ok(WasmScalar::I32(u as i32));
+    if let Some(n) = val.as_i64().and_then(|v| i32::try_from(v).ok()) {
+        return Ok(WasmScalar::I32(n));
     }
     Err(format!("unsupported arg value: {val}"))
 }
@@ -483,7 +481,11 @@ fn eval_single_cases_request(req: &Value) -> Value {
             });
         }
     };
-    if validate_module(&module).is_err() {
+    let export = obj.get("export").map_or(module.export_name.as_str(), |v| {
+        v.as_str().unwrap_or_default()
+    });
+    // A lookup failure is not a Wasm trap.
+    if export != module.export_name || validate_module(&module).is_err() {
         return json!({
             "all_passed": false,
             "pass_rate": 0.0,
@@ -534,10 +536,6 @@ fn eval_single_cases_request(req: &Value) -> Value {
                 Some(5_000)
             }
         });
-    let export = obj
-        .get("export")
-        .and_then(Value::as_str)
-        .unwrap_or("run");
     let limits = Limits { fuel, max_wall_ms };
 
     let reg_opt: Option<&HostRegistry> = if has_imports {

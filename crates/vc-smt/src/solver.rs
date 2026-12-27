@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use vc_ir::{Module, ValType};
 
 use crate::eval::{eval_concrete_module, CompiledI32Ir, ConcreteVal, HostEvalFn};
-use crate::smtlib::{equivalence_query_smtlib, equivalence_query_smtlib_with_options};
+use crate::smtlib::query_with_logic;
 
 /// Backend strategy for [`check_equivalence`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,6 +90,36 @@ pub fn check_equivalence_with_host(
     backend: SolverBackend,
     host: Option<HostEvalFn<'_>>,
 ) -> Result<EquivReport> {
+    check_equivalence_with_logic(spec, cand, backend, host).map(|(report, _)| report)
+}
+
+/// Return the actual solver logic without lowering the modules twice.
+pub fn check_equivalence_with_logic(
+    spec: &Module,
+    cand: &Module,
+    backend: SolverBackend,
+    host: Option<HostEvalFn<'_>>,
+) -> Result<(EquivReport, Option<&'static str>)> {
+    let mut logic = None;
+    let report = check_inner(spec, cand, backend, host, &mut logic)?;
+    if matches!(report.solver.as_str(), "fuzz" | "z3+reflexive-ast") {
+        logic = None;
+    }
+    Ok((report, logic))
+}
+
+fn check_inner(
+    spec: &Module,
+    cand: &Module,
+    backend: SolverBackend,
+    host: Option<HostEvalFn<'_>>,
+    logic: &mut Option<&'static str>,
+) -> Result<EquivReport> {
+    let mut query = |fp| {
+        let (smt, name) = query_with_logic(spec, cand, fp)?;
+        *logic = Some(name);
+        Ok::<_, anyhow::Error>(smt)
+    };
     let has_imports = !spec.imports.is_empty() || !cand.imports.is_empty();
     let pure_i32 = spec.func.sig.params.iter().all(|t| *t == ValType::I32)
         && cand.func.sig.params.iter().all(|t| *t == ValType::I32)
@@ -113,7 +143,7 @@ pub fn check_equivalence_with_host(
         if let Some(rep) = check_concrete_typed_mismatch(spec, cand) {
             return Ok(rep);
         }
-        let smt = equivalence_query_smtlib(spec, cand)?;
+        let smt = query(false)?;
         let bins: &[(&str, &[&str])] = match backend {
             SolverBackend::Z3 => &[("z3", &z3_args)],
             SolverBackend::Bitwuzla => &[("bitwuzla", &["--produce-models", "--smt2"])],
@@ -137,7 +167,7 @@ pub fn check_equivalence_with_host(
             }
         }
         // Sound congruence fallback for expensive IEEE-754 `fp.div` equivalence proofs.
-        if let Ok(congruent_smt) = equivalence_query_smtlib_with_options(spec, cand, true) {
+        if let Ok(congruent_smt) = query(true) {
             if congruent_smt.contains("__wasm_f32_div") || congruent_smt.contains("__wasm_f64_div")
             {
                 for (bin, args) in bins {
@@ -176,7 +206,7 @@ pub fn check_equivalence_with_host(
     match backend {
         SolverBackend::Fuzz => check_fuzz(&spec_ir, &cand_ir, host),
         SolverBackend::Z3 => {
-            let smt = equivalence_query_smtlib(spec, cand)?;
+            let smt = query(false)?;
             match run_external_solver("z3", &z3_args, &smt, &spec_ir, &cand_ir, host, has_imports) {
                 Ok(rep) => Ok(rep),
                 Err(_) if spec == cand => Ok(EquivReport {
@@ -190,7 +220,7 @@ pub fn check_equivalence_with_host(
             }
         }
         SolverBackend::Bitwuzla => {
-            let smt = equivalence_query_smtlib(spec, cand)?;
+            let smt = query(false)?;
             run_external_solver(
                 "bitwuzla",
                 &["--produce-models", "--smt2"],
@@ -202,7 +232,7 @@ pub fn check_equivalence_with_host(
             )
         }
         SolverBackend::Auto => {
-            if let Ok(smt) = equivalence_query_smtlib(spec, cand) {
+            if let Ok(smt) = query(false) {
                 for (bin, args) in [
                     ("z3", &z3_args[..]),
                     ("bitwuzla", &["--produce-models", "--smt2"][..]),
@@ -278,7 +308,16 @@ fn run_external_solver(
                 cand_ir.eval_with_host(&cx_args, host),
             );
             // A trapping side has no i32 output. Never invent a scalar witness for CEGIS.
-            if !has_imports && outputs.0.is_err() != outputs.1.is_err() {
+            let trap = |result: &Result<i32>| {
+                result
+                    .as_ref()
+                    .err()
+                    .and_then(|err| err.downcast_ref::<crate::eval::ArithmeticTrap>())
+                    .copied()
+            };
+            let distinct_traps =
+                matches!((trap(&outputs.0), trap(&outputs.1)), (Some(a), Some(b)) if a != b);
+            if !has_imports && (outputs.0.is_err() != outputs.1.is_err() || distinct_traps) {
                 return Ok(EquivReport {
                     equivalent: false,
                     proven_formal: true,

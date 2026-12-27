@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ._contracts import safety_outcome, typed_values, z3_proven
+from ._contracts import evidence_domain, safety_outcome, typed_values, z3_proven
 from .client import ManifoldClient, ManifoldError
 from .interface_extractor import canonical_sig_id, infer_interface_from_prompt
 from .mask import MaskOracle
@@ -357,7 +357,6 @@ def _query_mask_valid_ids(
     name_to_id: Mapping[str, int],
     max_seq_len: int,
 ) -> tuple[list[int], dict[str, Any] | None]:
-    assert oracle._proc.stdin is not None and oracle._proc.stdout is not None
     req: dict[str, Any] = {
         "mode": "typed_wasm",
         "param_types": param_types,
@@ -378,14 +377,7 @@ def _query_mask_valid_ids(
         req["i32_lits"] = [int(v) for v in i32_lits[:8]]
     if i64_lits:
         req["i64_lits"] = [int(v) for v in i64_lits[:4]]
-    oracle._proc.stdin.write(json.dumps(req, separators=(",", ":")) + "\n")
-    oracle._proc.stdin.flush()
-    line = oracle._proc.stdout.readline()
-    if not line:
-        raise ManifoldError("manifold mask-server closed unexpectedly during neural decode.")
-    resp = json.loads(line)
-    if not resp.get("ok"):
-        return [], None
+    resp = oracle._request(req)
     res = resp.get("result") or resp
     names = res.get("valid_token_names") or []
     ids = [name_to_id[n] for n in names if n in name_to_id]
@@ -927,7 +919,7 @@ def run_neural_inference(
             proof = mc.verify(dict(reference_ir), module_ir, solver="z3")
             contract_proven = z3_proven(proof)
             stated_property = "independent_equivalence"
-            domain = f"QF_BV:{eff_rtype}"
+            domain = evidence_domain(proof, eff_rtype)
             solver_outcome = (
                 "proven"
                 if contract_proven
@@ -939,7 +931,7 @@ def run_neural_inference(
             )
             kind = str(safety_contract.get("kind") or "custom")
             stated_property = f"safety_contract:{kind}"
-            domain = f"QF_BV:{eff_rtype}"
+            domain = evidence_domain(cert, eff_rtype)
             solver_outcome = safety_outcome(cert, kind)
             contract_proven = solver_outcome == "proven"
         else:

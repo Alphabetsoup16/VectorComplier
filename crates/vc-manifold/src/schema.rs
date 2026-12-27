@@ -412,7 +412,8 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                 "required": ["ok", "mode"],
                 "properties": {
                     "ok": { "type": "boolean" },
-                    "mode": { "type": "string", "enum": ["equivalence", "smt2", "receipt", "certificate", "verify_certificate"] },
+                    "logic": { "type": ["string", "null"] },
+                    "mode": { "type": "string", "enum": ["equivalence", "smt2", "receipt", "certificate", "verify_certificate", "contract_check"] },
                     "signature_scheme": { "type": ["string", "null"] },
                     "equivalent": { "type": ["boolean", "null"] },
                     "proven_formal": { "type": ["boolean", "null"] },
@@ -742,6 +743,7 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     },
                     "num_params": { "type": "integer", "minimum": 0, "maximum": 4, "default": 2 },
                     "num_locals": { "type": "integer", "minimum": 0, "maximum": 4, "default": 0 },
+                    "locals": { "type": "array", "maxItems": 4, "items": { "type": "string", "enum": ["i32", "i64", "f32"] } },
                     "param_types": {
                         "type": "array",
                         "items": { "type": "string", "enum": ["i32", "i64", "f32"] },

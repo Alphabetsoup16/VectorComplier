@@ -165,7 +165,7 @@ class AccelBackend:
         mask_kwargs: dict[str, Any] = {
             "mode": "typed_wasm",
             "num_params": len(p_types),
-            "num_locals": len(loc_list) if loc_list is not None else 0,
+            "locals": loc_list or [],
             "param_types": p_types,
             "result_type": str(result_type),
             "prefix_tokens": t_ids,
@@ -215,11 +215,13 @@ class AccelBackend:
         wasm_bytes: bytes | None = None,
         ir_module: Mapping[str, Any] | None = None,
         args: Sequence[int] = (),
-        export: str = "run",
+        export: str | None = None,
         fuel: int = 50_000,
         max_wall_ms: int | None = 5_000,
     ) -> dict[str, Any]:
         """Execute Wasm module (or IR module) with deterministic fuel/wall limits."""
+        if export is None:
+            export = str(ir_module.get("export_name", "run")) if ir_module is not None else "run"
         arg_list = [int(a) for a in args]
         if self._native is not None:
             raw_wasm = wasm_bytes
@@ -247,6 +249,7 @@ class AccelBackend:
             raw = client.run(
                 args=arg_list,
                 ir=dict(ir_module),
+                export=export,
                 fuel=int(fuel),
             )
         else:
@@ -257,6 +260,7 @@ class AccelBackend:
                 raw = client.run(
                     args=arg_list,
                     wasm_path=str(wasm_path),
+                    export=export,
                     fuel=int(fuel),
                 )
         out = dict(raw) if isinstance(raw, Mapping) else {"ok": True, "result": raw}
@@ -287,17 +291,20 @@ class AccelBackend:
 
         results: list[dict[str, Any]] = []
         for req in req_list:
-            tok_ids = req.get("token_ids") or []
-            res = self.mask_step(
-                req.get("param_types") or ["i32", "i32"],
-                str(req.get("result_type", "i32")),
-                tok_ids,
-                locals=req.get("locals"),
-                memory_pages=req.get("memory_pages"),
-                max_tokens=int(req.get("max_body_tokens") or req.get("max_tokens") or 48),
-                max_control_depth=int(req.get("max_control_depth", 6)),
-                allow_arena=bool(req.get("allow_arena", False)),
-            )
+            # Use the full typed mask protocol, including named prefixes and helpers.
+            req["mode"] = "typed_wasm"
+            tokens = req.pop("token_ids", [])
+            req["prefix_tokens"] = [] if "prefix_names" in req else tokens
+            req.setdefault("max_body_tokens", req.pop("max_tokens", 48))
+            req.setdefault("max_control_depth", 6)
+            req.setdefault("decode", False)
+            try:
+                res = dict(self._get_client().mask(**req))
+                res["valid_mask"] = res["mask"]
+                res["is_finished"] = res["finished"]
+            except ManifoldError as exc:
+                res = {"ok": False, "error": str(exc)}
+            res["backend"] = "manifold_subprocess"
             results.append(res)
         return results
 
@@ -326,7 +333,9 @@ class AccelBackend:
             ir_mod = req.get("ir")
             cases = list(req.get("cases") or [])
             total = len(cases)
-            if not isinstance(ir_mod, Mapping) or total == 0:
+            declared = ir_mod.get("export_name", "run") if isinstance(ir_mod, Mapping) else None
+            export = req.get("export", declared)
+            if not isinstance(ir_mod, Mapping) or total == 0 or export != declared:
                 results.append(
                     {
                         "all_passed": False,
@@ -345,13 +354,12 @@ class AccelBackend:
             for case in cases:
                 raw_args = case.get("args") or []
                 typed_args = [
-                    a
-                    if isinstance(a, Mapping) and "type" in a
-                    else {"type": "i32", "value": int(a)}
+                    a if isinstance(a, Mapping) and "type" in a else {"type": "i32", "value": a}
                     for a in raw_args
                 ]
                 run_kwargs: dict[str, Any] = {
                     "ir": dict(ir_mod),
+                    "export": export,
                     "typed_args": typed_args,
                     "fuel": fuel,
                     "link_builtin": has_imp,
@@ -390,11 +398,11 @@ class AccelBackend:
                         ty, wv = want.get("type"), want.get("value")
                         if got.get("type") == ty and wv is not None:
                             if ty in ("i32", "i64"):
-                                scalar_ok = int(gv) == int(wv)
-                            else:
+                                scalar_ok = type(wv) is int and gv == wv
+                            elif type(wv) in (int, float):
                                 fv = float(gv)
                                 scalar_ok = fv == fv and abs(fv - float(wv)) <= 1e-4
-                    elif gv == want:
+                    elif type(want) in (int, float) and gv == want:
                         scalar_ok = True
                 if exp_mem is not None:
                     if scalar_ok and bool(run_out.get("matched_expect", False)):

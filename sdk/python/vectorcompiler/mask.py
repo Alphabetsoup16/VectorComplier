@@ -85,7 +85,6 @@ class MaskOracle:
 
     def query(self, prefix_tokens: list[int], *, decode: bool = True) -> dict[str, Any]:
         """Return valid next-token boolean mask and decoded module (once finished)."""
-        assert self._proc.stdin is not None and self._proc.stdout is not None
         req: dict[str, Any] = {
             "mode": self.mode,
             "num_params": self.num_params,
@@ -106,6 +105,10 @@ class MaskOracle:
             req["i32_lits"] = self.i32_lits
         if self.i64_lits:
             req["i64_lits"] = self.i64_lits
+        return self._request(req)
+
+    def _request(self, req: dict[str, Any]) -> dict[str, Any]:
+        assert self._proc.stdin is not None and self._proc.stdout is not None
         self._proc.stdin.write(json.dumps(req, separators=(",", ":")) + "\n")
         self._proc.stdin.flush()
         line = self._proc.stdout.readline()

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -31,7 +32,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ._contracts import safety_outcome, typed_values, z3_proven
+from ._contracts import evidence_domain, safety_outcome, typed_values, z3_proven
 from .client import ManifoldClient, ManifoldError
 
 WASM_MAGIC_V1 = b"\x00asm\x01\x00\x00\x00"
@@ -142,6 +143,8 @@ MODEL_ALIASES: dict[str, dict[str, Any]] = {
 
 
 def _find_local_binary(name: str, explicit: str | Path | None = None) -> Path | None:
+    if explicit is None:
+        explicit = os.environ.get(f"{name.upper()}_BIN") or None
     if explicit is not None:
         p = Path(explicit)
         if p.is_file():
@@ -643,7 +646,7 @@ class AutoExecutableModel:
                 proof = mc.verify(dict(reference_ir), module_ir, solver="z3")
                 contract_proven = z3_proven(proof)
                 stated_property = "independent_equivalence"
-                domain = f"QF_BV:{result_type}"
+                domain = evidence_domain(proof, result_type)
                 solver_outcome = (
                     "proven"
                     if contract_proven
@@ -655,7 +658,7 @@ class AutoExecutableModel:
                 )
                 kind = str(safety_contract.get("kind") or "custom")
                 stated_property = f"safety_contract:{kind}"
-                domain = f"QF_BV:{result_type}"
+                domain = evidence_domain(cert, result_type)
                 solver_outcome = safety_outcome(cert, kind)
                 contract_proven = solver_outcome == "proven"
             else:
