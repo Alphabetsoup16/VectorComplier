@@ -4,6 +4,8 @@
 
 The core `vectorcompiler` package has **zero mandatory runtime dependencies** and connects cleanly to the `manifold` Rust MCP server, binary tensor channel (`manifold latent-server`), and constrained logit-masking oracle.
 
+[Run the optional local 4B execution model from the CLI, MCP or SDK](../../docs/MANIFOLD_MCP.md#optional-local-execution-model-6100)
+
 ## Install
 
 ```bash

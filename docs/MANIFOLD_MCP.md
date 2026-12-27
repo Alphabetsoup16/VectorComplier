@@ -13,6 +13,75 @@ flowchart TB
 
 ---
 
+## Optional local execution model (6.10.0)
+
+On Apple silicon, `exec-4b` uses Qwen3-4B in MLX 4-bit with a v5 execution head.
+It predicts a small Wasm function from a description and runs it locally. It can be wrong
+even when the program compiles. Give the operands names and supply independent examples.
+Use `run` for existing code or `synth` to build from examples.
+
+Install matching `manifold` and `vectorc` binaries in the same directory. In a Python
+3.13 virtual environment, install the matching SDK. For a source checkout, use
+`python -m pip install './sdk/python[mlx]'` instead of the PyPI command below.
+
+```sh
+python -m pip install 'vectorcompiler[mlx]==6.10.0'
+export MANIFOLD_PYTHON="$(python -c 'import sys; print(sys.executable)')"
+manifold models pull exec-4b
+manifold execute 'Return x + y.' --input '[20,22]' \
+  --cases '[{"args":[2,3],"expect_i32":5},{"args":[-5,4],"expect_i32":-1}]' --json
+```
+
+The expected result is 42. Input supplies one to four signed 32-bit arguments.
+The output is a single i32. Arrays, helper calls and memory are outside this CLI interface.
+Cases are optional. Up to 32 are checked after prediction. A mismatch or trap rejects
+the result. Even passing cases leave `verified` false. Inspect the returned IR, reuse it
+with `manifold run` or compare against a trusted reference with `manifold verify`.
+Zero code tokens describes prediction by the execution head. Agent tool calls still use tokens.
+
+### Connect an agent
+
+Start `manifold mcp --exec-4b`. The CLI and MCP first use `MANIFOLD_PYTHON`, then
+`~/.local/share/vectorcompiler/sdk/6.10.0/bin/python` if installed, then `python3` on PATH.
+Use the versioned virtual environment for agents that start outside your shell.
+Inspect `manifold tools --exec-4b --json` for the schema. Call `manifold_execute` with
+`prompt`, `input` and optional `cases` as JSON values. The default MCP catalog still has
+seven tools. MCP has no installation or deletion tools.
+
+### Manage local weights
+
+The first pull downloads about 2.35 GB to `~/.cache/vectorcompiler/models/exec-4b`.
+The SDK can reuse these files with `AutoExecutableModel.from_pretrained("exec-4b", backend="mlx")`.
+CLI and MCP share one local worker per user, serialize requests and unload after five idle minutes.
+The first request checks file hashes and loads the model. Inference works offline.
+
+| Command | Effect |
+| --- | --- |
+| `manifold models list` or `status` | Show local pins and worker state |
+| `manifold models check` | Read the public update manifest without installing |
+| `manifold models update` | Switch to a promoted compatible head if available |
+| `manifold models pull exec-4b` | Restore or repair the SDK-pinned version |
+| `manifold models unload` | Release memory and retain files |
+| `manifold models remove exec-4b` | Remove the managed pack including previous heads |
+| `manifold models pull core` | Install the small decoder and encoder for example-based synthesis outside a checkout |
+
+### Promote a new head
+
+Benchmark the candidate before promotion. Upload `qwen3_4b_exec_v5_ir172.safetensors`
+to `swolf616/vectorcompiler`. Record the full Hub commit containing the weights and the
+file's SHA-256. In a second commit publish `exec-4b-v1.json` at the root of the same
+repository on `main`. Use exactly these two keys, replacing the example values together.
+
+```json
+{"revision":"aadbdf10579a312a60a1bcbc8b201fce824a6ad4","sha256":"717f19a4c391b23b2ca15672ba163385a579d36babd4a544b2d007ba55e898d7"}
+```
+
+The client trusts the repository owner to select the revision. Hashes check file integrity.
+The client checks head metadata before replacing the active pin. Old heads remain on disk
+until removal. A missing manifest means no update. New backbones or incompatible IR
+versions require a new SDK release. Restart independent SDK sessions to pick up changes.
+
+
 ## Quick Setup for MCP Clients
 
 First, build the release binary (`5` compact local checkpoints `typed_decoder_v2`, `typed_decoder_v3`, `typed_spec_encoder_v1`, `nl_latent_bridge_v1`, `intact_jump_v1` + `root_lts_rerooter_v1.json` live in `models/`; release-hosted `direct_latent_decoder_v1`, `direct_feedback_proj_v1`, `direct_in_llm_feedback_proj_v1`, & `qwen25_15b_feedback_lora_v1` live in `~/.cache/vectorcompiler/models/` via `./scripts/dev.py fetch-models` or `MANIFOLD_AUTO_DOWNLOAD=1`, or via `MANIFOLD_*` env vars / `adapter_weights`):
@@ -44,7 +113,7 @@ claude mcp add manifold -- /path/to/VectorComplier/target/release/manifold mcp
 
 ## Exposed MCP Surface & CLI Parity
 
-Every MCP tool maps 1:1 to a `manifold <subcommand>` across **7 consolidated tools** and enforces strict JSON Schemas (`additionalProperties: false`), MCP `annotations`, `outputSchema` + `structuredContent`, concise text summaries, and actionable `isError: true` recovery hints.
+Each of the **seven default tools** maps to a `manifold <subcommand>` and enforces strict JSON Schemas (`additionalProperties: false`), MCP `annotations`, `outputSchema` + `structuredContent`, concise text summaries, and actionable `isError: true` recovery hints.
 
 | MCP Tool | CLI Subcommand | What It Does | Annotations |
 |---|---|---|---|

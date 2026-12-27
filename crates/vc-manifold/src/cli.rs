@@ -12,8 +12,9 @@ use clap::{Parser, Subcommand, ValueEnum};
 use serde_json::{json, Map, Value};
 
 use crate::latent_server::run_latent_server_stdio;
-use crate::mcp::run_mcp_stdio;
+use crate::models::{self, ModelAction};
 use crate::ops::{run_mask_server_stdio, ManifoldConfig, ManifoldEngine};
+#[cfg(test)]
 use crate::schema::tool_catalog;
 
 #[derive(Parser)]
@@ -497,9 +498,45 @@ pub enum ManifoldCommand {
     /// Run the persistent binary tensor server (`latent_bin_v1`) over stdio (`stdin` -> `stdout`).
     LatentServer,
     /// Run the Model Context Protocol (MCP) stdio JSON-RPC 2.0 server (`stdin` -> `stdout`).
-    Mcp,
+    Mcp {
+        /// Expose `manifold_execute` for installed exec-4b. Never downloads weights.
+        #[arg(long)]
+        exec_4b: bool,
+    },
     /// Print the synchronized CLI/MCP tool catalog and JSON schemas.
-    Tools,
+    Tools {
+        /// Include the optional neural execution tool.
+        #[arg(long)]
+        exec_4b: bool,
+    },
+    /// Manage optional local weights. Use models --help for setup and updates.
+    #[command(
+        after_help = "On Apple silicon, install vectorcompiler[mlx] matching manifold --version in a virtual environment.
+Set MANIFOLD_PYTHON to its absolute Python path for CLI and MCP.
+First run: manifold models pull exec-4b (~2.35 GB). Use check before update.
+For example-based synth outside the repo, use manifold models pull core."
+    )]
+    Models {
+        #[command(subcommand)]
+        action: ModelAction,
+    },
+    /// Predict and run an unverified i32 function with the installed exec-4b model.
+    #[command(
+        after_help = r#"Example: manifold execute "Return x + y." --input '[20,22]' --cases '[{"args":[2,3],"expect_i32":5}]' --json
+Name operands explicitly. Input lists scalar arguments. Array memory is unsupported.
+Supply independent cases to reject wrong predictions. Passing examples is not a proof.
+Requires models pull exec-4b. Offline, no symbolic fallback."#
+    )]
+    Execute {
+        /// Describe a short scalar function.
+        prompt: String,
+        /// JSON list of 1 to 4 signed 32-bit integer arguments.
+        #[arg(long)]
+        input: String,
+        /// Up to 32 test cases evaluated after prediction. Any mismatch rejects the answer.
+        #[arg(long, default_value = "[]")]
+        cases: String,
+    },
     /// Launch an external AI coding agent wired to a local `VectorCompiler` HTTP server (CLI-only).
     Launch {
         /// Agent CLI preset (`claude`, `codex`, `hermes`, `aider`, `openai`).
@@ -758,7 +795,12 @@ pub fn run_cli_with(cli: ManifoldCli) -> Result<()> {
     };
 
     match cli.command {
-        ManifoldCommand::Mcp => return run_mcp_stdio(cfg),
+        ManifoldCommand::Mcp { exec_4b } => return crate::mcp::serve(cfg, exec_4b),
+        ManifoldCommand::Models { action } => {
+            let result = models::call(action.name(), &json!({}))?;
+            println!("{}", serde_json::to_string_pretty(&result)?);
+            return Ok(());
+        }
         ManifoldCommand::MaskServer => return run_mask_server_stdio(),
         ManifoldCommand::LatentServer => return run_latent_server_stdio(cfg),
         ManifoldCommand::Launch {
@@ -791,8 +833,8 @@ pub fn run_cli_with(cli: ManifoldCli) -> Result<()> {
                 cli.json,
             );
         }
-        ManifoldCommand::Tools => {
-            let catalog = tool_catalog();
+        ManifoldCommand::Tools { exec_4b } => {
+            let catalog = models::catalog(exec_4b);
             if cli.json {
                 println!("{}", serde_json::to_string_pretty(&catalog)?);
             } else {
@@ -1393,10 +1435,19 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             m.insert("decode".into(), Value::Bool(decode));
             ("manifold_mask", Value::Object(m))
         }
-        ManifoldCommand::MaskServer
+        ManifoldCommand::Execute {
+            prompt,
+            input,
+            cases,
+        } => (
+            "manifold_execute",
+            json!({"prompt":prompt,"input":serde_json::from_str::<Value>(&input)?,"cases":serde_json::from_str::<Value>(&cases)?}),
+        ),
+        ManifoldCommand::Models { .. }
+        | ManifoldCommand::MaskServer
         | ManifoldCommand::LatentServer
-        | ManifoldCommand::Mcp
-        | ManifoldCommand::Tools
+        | ManifoldCommand::Mcp { .. }
+        | ManifoldCommand::Tools { .. }
         | ManifoldCommand::Launch { .. } => {
             unreachable!()
         }

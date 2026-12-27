@@ -5,9 +5,9 @@ use std::io::{self, BufRead, BufWriter, Write};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::models;
 use crate::ops::{ManifoldConfig, ManifoldEngine, OpError};
 use crate::resources::{get_prompt, list_prompts, list_resources, read_resource};
-use crate::schema::tool_catalog;
 
 pub const SUPPORTED_PROTOCOLS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
@@ -34,12 +34,14 @@ struct JsonRpcReq {
 
 pub struct McpServer {
     engine: ManifoldEngine,
+    exec_4b: bool,
 }
 
 impl McpServer {
     pub fn new(cfg: ManifoldConfig) -> Self {
         Self {
             engine: ManifoldEngine::new(cfg),
+            exec_4b: false,
         }
     }
 
@@ -113,7 +115,7 @@ impl McpServer {
             }
             "ping" => jsonrpc_ok(id, &json!({})),
             "tools/list" => {
-                let tools: Vec<Value> = tool_catalog()
+                let tools: Vec<Value> = models::catalog(self.exec_4b)
                     .into_iter()
                     .map(|t| {
                         json!({
@@ -172,7 +174,7 @@ impl McpServer {
         let Some(tool_name) = pobj.get("name").and_then(Value::as_str) else {
             return jsonrpc_err(id, -32602, "tools/call requires params.name");
         };
-        let catalog = tool_catalog();
+        let catalog = models::catalog(self.exec_4b);
         let Some(def) = catalog.iter().find(|t| t.name == tool_name) else {
             return jsonrpc_err(
                 id,
@@ -274,7 +276,12 @@ fn jsonrpc_err(id: &Value, code: i64, message: impl Into<String>) -> Value {
 
 /// Run the line-delimited JSON-RPC 2.0 MCP server on `stdin`/`stdout` until EOF.
 pub fn run_mcp_stdio(cfg: ManifoldConfig) -> anyhow::Result<()> {
-    let server = McpServer::new(cfg);
+    serve(cfg, false)
+}
+
+pub(crate) fn serve(cfg: ManifoldConfig, exec_4b: bool) -> anyhow::Result<()> {
+    let mut server = McpServer::new(cfg);
+    server.exec_4b = exec_4b;
     let stdin = io::stdin();
     let stdout = io::stdout();
     let mut out = BufWriter::new(stdout.lock());
