@@ -4,7 +4,7 @@
 class Manifold < Formula
   desc "Latent-first Wasm neural compiler, egg e-graph optimizer, and Z3 MCP/CLI"
   homepage "https://github.com/Alphabetsoup16/VectorComplier"
-  version "6.10.0"
+  version "6.11.0"
   license any_of: ["MIT", "Apache-2.0"]
 
   depends_on "z3" => :recommended
@@ -12,14 +12,14 @@ class Manifold < Formula
   on_macos do
     on_arm do
       url "https://github.com/Alphabetsoup16/VectorComplier/releases/download/v#{version}/manifold-v#{version}-aarch64-apple-darwin.tar.gz"
-      sha256 "9c24c471cdc9f2f47556304f8658ebbea0d10dfe123811b29bd8339835fb4365"
+      sha256 "0feeb97ae41292aec2ae489bb9b562249c4c5860dfb7477b54dc3cba445f2bcd"
     end
   end
 
   on_linux do
     on_intel do
       url "https://github.com/Alphabetsoup16/VectorComplier/releases/download/v#{version}/manifold-v#{version}-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "d8531fea543fdc50a23ec4abad51a241dad8906c19c95acacb19601ac68ebe1f"
+      sha256 "f8953343cdf157bd519f4336557804b990dabd92aad82384836c827793892cf5"
     end
   end
 
@@ -30,6 +30,8 @@ class Manifold < Formula
 
   test do
     tools = shell_output("#{bin}/manifold tools --json")
+    assert_equal "5", shell_output("#{bin}/manifold solve 'x y xor popcnt' --input '[215,107]'").strip
+    assert_match "manifold_solve", shell_output("#{bin}/manifold tools --compact --brief")
     assert_match "manifold_synth", tools
     assert_match "manifold_superopt", tools
   end
