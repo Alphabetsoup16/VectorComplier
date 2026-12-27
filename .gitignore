@@ -7,6 +7,9 @@ __pycache__/
 *.pyc
 .pytest_cache/
 .mypy_cache/
+/sdk/python/build/
+/sdk/python/*.egg-info/
+/sdk/python/vectorcompiler/_vc_py*.so
 
 # Local dev hygiene (clean.sh logs); never commit.
 .local/
