@@ -560,17 +560,25 @@ def _verify_task_wasmtime(
     module: dict[str, Any],
 ) -> bool:
     cases = list(task.get("hidden_cases") or [])
+    if not cases:
+        return False
     for case in cases:
         args = case["args"]
         expect = case["expect"]
         expect_val = expect[0] if isinstance(expect, list) else expect
+        memory = case.get("expect_memory_hex")
+        # RealWorldBench v2 encodes a zero-byte read with an empty prefix.
+        if memory == "" and case.get("read_memory_len") == 0:
+            memory = None
         res = client.run(
             args=args,
             ir=module,
             memory_hex=case.get("memory_hex"),
-            expect_memory_hex=case.get("expect_memory_hex"),
+            expect_memory_hex=memory,
             read_memory_len=case.get("read_memory_len"),
         )
+        if memory is not None and res.get("matched_expect") is not True:
+            return False
         got = res.get("result_i32")
         if got is None:
             scalar = res.get("result_scalar")
