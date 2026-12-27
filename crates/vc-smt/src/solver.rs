@@ -5,10 +5,12 @@ use std::process::{Command, Stdio};
 
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
-use vc_ir::{Module, ValType};
+use vc_ir::{validate_module, Func, Instr, Module, ValType};
 
 use crate::eval::{eval_concrete_module, CompiledI32Ir, ConcreteVal, HostEvalFn};
 use crate::smtlib::query_with_logic;
+
+const REFLEXIVE_AST: &str = "reflexive-ast";
 
 /// Backend strategy for [`check_equivalence`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,9 +102,19 @@ pub fn check_equivalence_with_logic(
     backend: SolverBackend,
     host: Option<HostEvalFn<'_>>,
 ) -> Result<(EquivReport, Option<&'static str>)> {
+    check_equivalence_with_typed_solver(spec, cand, backend, host, run_bv_smt_only)
+}
+
+fn check_equivalence_with_typed_solver(
+    spec: &Module,
+    cand: &Module,
+    backend: SolverBackend,
+    host: Option<HostEvalFn<'_>>,
+    solve_typed: fn(&str, &[&str], &str) -> Result<EquivReport>,
+) -> Result<(EquivReport, Option<&'static str>)> {
     let mut logic = None;
-    let report = check_inner(spec, cand, backend, host, &mut logic)?;
-    if matches!(report.solver.as_str(), "fuzz" | "z3+reflexive-ast") {
+    let report = check_inner(spec, cand, backend, host, &mut logic, solve_typed)?;
+    if matches!(report.solver.as_str(), "fuzz" | REFLEXIVE_AST) {
         logic = None;
     }
     Ok((report, logic))
@@ -114,6 +126,7 @@ fn check_inner(
     backend: SolverBackend,
     host: Option<HostEvalFn<'_>>,
     logic: &mut Option<&'static str>,
+    solve_typed: fn(&str, &[&str], &str) -> Result<EquivReport>,
 ) -> Result<EquivReport> {
     let mut query = |fp| {
         let (smt, name) = query_with_logic(spec, cand, fp)?;
@@ -140,6 +153,8 @@ fn check_inner(
     let z3_args: [&str; 2] = ["-in", z3_timeout];
 
     let Some((spec_ir, cand_ir)) = compiled_pair else {
+        validate_module(spec)?;
+        validate_module(cand)?;
         if let Some(rep) = check_concrete_typed_mismatch(spec, cand) {
             return Ok(rep);
         }
@@ -155,7 +170,7 @@ fn check_inner(
         };
         let mut last_err = anyhow::anyhow!("no formal SMT solver available for non-i32 check");
         for (bin, args) in bins {
-            match run_bv_smt_only(bin, args, &smt) {
+            match solve_typed(bin, args, &smt) {
                 Ok(mut rep) => {
                     // Typed imports are symbolic here. No host replay is available.
                     if has_imports && !rep.equivalent {
@@ -171,7 +186,7 @@ fn check_inner(
             if congruent_smt.contains("__wasm_f32_div") || congruent_smt.contains("__wasm_f64_div")
             {
                 for (bin, args) in bins {
-                    if let Ok(rep) = run_bv_smt_only(bin, args, &congruent_smt) {
+                    if let Ok(rep) = solve_typed(bin, args, &congruent_smt) {
                         if rep.equivalent {
                             return Ok(EquivReport {
                                 equivalent: true,
@@ -185,14 +200,8 @@ fn check_inner(
                 }
             }
         }
-        if spec == cand {
-            return Ok(EquivReport {
-                equivalent: true,
-                proven_formal: true,
-                solver: "z3+reflexive-ast".to_string(),
-                counterexample: None,
-                cases_checked: None,
-            });
+        if let Some(report) = reflexive_ast_report(spec, cand) {
+            return Ok(report);
         }
         return Err(last_err);
     };
@@ -209,14 +218,7 @@ fn check_inner(
             let smt = query(false)?;
             match run_external_solver("z3", &z3_args, &smt, &spec_ir, &cand_ir, host, has_imports) {
                 Ok(rep) => Ok(rep),
-                Err(_) if spec == cand => Ok(EquivReport {
-                    equivalent: true,
-                    proven_formal: true,
-                    solver: "z3+reflexive-ast".to_string(),
-                    counterexample: None,
-                    cases_checked: None,
-                }),
-                Err(e) => Err(e),
+                Err(e) => reflexive_ast_report(spec, cand).ok_or(e),
             }
         }
         SolverBackend::Bitwuzla => {
@@ -243,19 +245,83 @@ fn check_inner(
                         return Ok(rep);
                     }
                 }
-                if spec == cand {
-                    return Ok(EquivReport {
-                        equivalent: true,
-                        proven_formal: true,
-                        solver: "z3+reflexive-ast".to_string(),
-                        counterexample: None,
-                        cases_checked: None,
-                    });
+                if let Some(report) = reflexive_ast_report(spec, cand) {
+                    return Ok(report);
                 }
             }
             check_fuzz(&spec_ir, &cand_ir, host)
         }
     }
+}
+
+fn reflexive_ast_report(spec: &Module, cand: &Module) -> Option<EquivReport> {
+    fn same_body(left: &[Instr], right: &[Instr]) -> bool {
+        left.len() == right.len()
+            && left.iter().zip(right).all(|(a, b)| match (a, b) {
+                (Instr::F32Const { value: a }, Instr::F32Const { value: b }) => {
+                    a.to_bits() == b.to_bits()
+                }
+                (Instr::F64Const { value: a }, Instr::F64Const { value: b }) => {
+                    a.to_bits() == b.to_bits()
+                }
+                (
+                    Instr::Block {
+                        result: a,
+                        body: ab,
+                    },
+                    Instr::Block {
+                        result: b,
+                        body: bb,
+                    },
+                )
+                | (
+                    Instr::Loop {
+                        result: a,
+                        body: ab,
+                    },
+                    Instr::Loop {
+                        result: b,
+                        body: bb,
+                    },
+                ) => a == b && same_body(ab, bb),
+                (
+                    Instr::IfElse {
+                        result: a,
+                        then_body: at,
+                        else_body: ae,
+                    },
+                    Instr::IfElse {
+                        result: b,
+                        then_body: bt,
+                        else_body: be,
+                    },
+                ) => a == b && same_body(at, bt) && same_body(ae, be),
+                _ => a == b,
+            })
+    }
+
+    fn same_func(a: &Func, b: &Func) -> bool {
+        a.sig == b.sig && a.locals == b.locals && same_body(&a.body, &b.body)
+    }
+
+    (spec.program_ir_version == cand.program_ir_version
+        && spec.export_name == cand.export_name
+        && spec.imports == cand.imports
+        && spec.memory_pages == cand.memory_pages
+        && same_func(&spec.func, &cand.func)
+        && spec.helpers.len() == cand.helpers.len()
+        && spec
+            .helpers
+            .iter()
+            .zip(&cand.helpers)
+            .all(|(a, b)| same_func(a, b)))
+    .then(|| EquivReport {
+        equivalent: true,
+        proven_formal: true,
+        solver: REFLEXIVE_AST.to_string(),
+        counterexample: None,
+        cases_checked: None,
+    })
 }
 
 fn run_external_solver(
@@ -793,8 +859,6 @@ pub fn find_typed_counterexample(
 fn check_concrete_typed_mismatch(spec: &Module, cand: &Module) -> Option<EquivReport> {
     if !spec.imports.is_empty()
         || !cand.imports.is_empty()
-        || !spec.helpers.is_empty()
-        || !cand.helpers.is_empty()
         || spec.func.sig != cand.func.sig
         || spec.func.sig.results.len() != 1
     {
@@ -939,4 +1003,144 @@ pub fn shrink_counterexample(
         }
     }
     best
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vc_ir::{FuncSig, PROGRAM_IR_VERSION};
+
+    fn fp_witness(body: Vec<Instr>, result: ValType, nested_helpers: bool) -> Module {
+        let mut func = Func {
+            sig: FuncSig {
+                params: vec![],
+                results: vec![result],
+            },
+            locals: vec![],
+            body,
+        };
+        let mut helpers = Vec::new();
+        if nested_helpers {
+            // Put the constants inside structured control in the leaf helper.
+            let last = func.body.pop();
+            assert_eq!(last, Some(Instr::Return));
+            func.body = vec![
+                Instr::Block {
+                    result: Some(result),
+                    body: func.body,
+                },
+                Instr::Return,
+            ];
+            helpers.push(func.clone());
+            func.body = vec![Instr::CallLocal { index: 0 }, Instr::Return];
+            helpers.push(func.clone());
+            func.body[0] = Instr::CallLocal { index: 1 };
+        }
+        Module {
+            program_ir_version: PROGRAM_IR_VERSION,
+            export_name: "run".into(),
+            imports: vec![],
+            memory_pages: None,
+            helpers,
+            func,
+        }
+    }
+
+    #[test]
+    fn float_bit_observations_with_and_without_solver() {
+        fn unavailable(_: &str, _: &[&str], _: &str) -> Result<EquivReport> {
+            bail!("solver unavailable for this test")
+        }
+
+        for nested in [false, true] {
+            for (result, a, b) in [
+                // Observe the NaN payload as an integer after a round trip.
+                (
+                    ValType::I32,
+                    vec![
+                        Instr::I32Const { value: 0x7fc0_0001 },
+                        Instr::F32ReinterpretI32,
+                        Instr::I32ReinterpretF32,
+                    ],
+                    vec![
+                        Instr::I32Const { value: 0x7fc0_0002 },
+                        Instr::F32ReinterpretI32,
+                        Instr::I32ReinterpretF32,
+                    ],
+                ),
+                // An f32 result carries its original bits across the ABI as well.
+                (
+                    ValType::F32,
+                    vec![
+                        Instr::I32Const { value: 0x7fc0_0001 },
+                        Instr::F32ReinterpretI32,
+                    ],
+                    vec![
+                        Instr::I32Const { value: 0x7fc0_0002 },
+                        Instr::F32ReinterpretI32,
+                    ],
+                ),
+                (
+                    ValType::I32,
+                    vec![Instr::F32Const { value: 0.0 }, Instr::I32ReinterpretF32],
+                    vec![Instr::F32Const { value: -0.0 }, Instr::I32ReinterpretF32],
+                ),
+                (
+                    ValType::F64,
+                    vec![Instr::F64Const { value: 0.0 }],
+                    vec![Instr::F64Const { value: -0.0 }],
+                ),
+                (
+                    ValType::F32,
+                    vec![Instr::F32Const {
+                        value: f32::from_bits(0x7fc0_0001),
+                    }],
+                    vec![Instr::F32Const {
+                        value: f32::from_bits(0x7fc0_0002),
+                    }],
+                ),
+            ] {
+                let a = fp_witness([a, vec![Instr::Return]].concat(), result, nested);
+                let b = fp_witness([b, vec![Instr::Return]].concat(), result, nested);
+                let (query, _) = query_with_logic(&a, &b, false).unwrap();
+                // Exercise SMT directly so the concrete precheck cannot mask a lowering bug.
+                let neq = run_bv_smt_only("z3", &["-in", "-T:3"], &query).unwrap();
+                assert_eq!(neq.formal_equivalence(), Some(false));
+                let (equal, logic) =
+                    check_equivalence_with_logic(&a, &a, SolverBackend::Z3, None).unwrap();
+                assert_eq!(equal.formal_equivalence(), Some(true));
+                assert_eq!(equal.solver, "z3");
+                assert!(logic.is_some());
+
+                let no_solver = |x, y| {
+                    check_equivalence_with_typed_solver(x, y, SolverBackend::Z3, None, unavailable)
+                };
+                let (equal, logic) = no_solver(&a, &a).unwrap();
+                assert_eq!(equal.formal_equivalence(), Some(true));
+                assert_eq!(equal.solver, REFLEXIVE_AST);
+                assert_eq!(logic, None);
+                assert!(reflexive_ast_report(&a, &b).is_none());
+                if let Ok((neq, _)) = no_solver(&a, &b) {
+                    assert_eq!(neq.formal_equivalence(), Some(false));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn unsupported_arithmetic_nan_bit_observation_has_no_smt_query() {
+        let module = fp_witness(
+            vec![
+                Instr::F32Const { value: 0.0 },
+                Instr::F32Const { value: 0.0 },
+                Instr::F32Div,
+                Instr::I32ReinterpretF32,
+                Instr::Return,
+            ],
+            ValType::I32,
+            true,
+        );
+        assert!(query_with_logic(&module, &module, false).is_err());
+        assert!(query_with_logic(&module, &module, true).is_err());
+    }
 }

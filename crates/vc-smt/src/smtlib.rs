@@ -63,6 +63,7 @@ struct SmtCtx {
     next_id: usize,
     mem: String,
     uses_fp: bool,
+    exact_fp: bool,
     uses_mem: bool,
     abstract_fp_div: bool,
     uses_uf_f32_div: bool,
@@ -80,6 +81,7 @@ impl Default for SmtCtx {
             next_id: 0,
             mem: "mem0".to_string(),
             uses_fp: false,
+            exact_fp: false,
             uses_mem: false,
             abstract_fp_div: false,
             uses_uf_f32_div: false,
@@ -157,22 +159,76 @@ fn fp64_lit(v: f64) -> String {
     format!("((_ to_fp 11 53) #x{:016x})", v.to_bits())
 }
 
-pub(crate) fn smt_sort(ty: ValType) -> &'static str {
-    match ty {
-        ValType::I32 => "(_ BitVec 32)",
-        ValType::I64 => "(_ BitVec 64)",
-        ValType::F32 => "Float32",
-        ValType::F64 => "Float64",
+pub(crate) fn smt_sort(ty: ValType, exact_fp: bool) -> &'static str {
+    match (ty, exact_fp) {
+        (ValType::I32, _) | (ValType::F32, true) => "(_ BitVec 32)",
+        (ValType::I64, _) | (ValType::F64, true) => "(_ BitVec 64)",
+        (ValType::F32, false) => "Float32",
+        (ValType::F64, false) => "Float64",
     }
 }
 
-fn smt_zero(ty: ValType) -> &'static str {
-    match ty {
-        ValType::I32 => "#x00000000",
-        ValType::I64 => "#x0000000000000000",
-        ValType::F32 => "((_ to_fp 8 24) #x00000000)",
-        ValType::F64 => "((_ to_fp 11 53) #x0000000000000000)",
+fn smt_zero(ty: ValType, exact_fp: bool) -> &'static str {
+    match (ty, exact_fp) {
+        (ValType::I32, _) | (ValType::F32, true) => "#x00000000",
+        (ValType::I64, _) | (ValType::F64, true) => "#x0000000000000000",
+        (ValType::F32, false) => "((_ to_fp 8 24) #x00000000)",
+        (ValType::F64, false) => "((_ to_fp 11 53) #x0000000000000000)",
     }
+}
+
+fn fp_from_bits(term: &str, wide: bool) -> String {
+    let format = if wide { "11 53" } else { "8 24" };
+    format!("((_ to_fp {format}) {term})")
+}
+
+fn any_instr(body: &[Instr], test: fn(&Instr) -> bool) -> bool {
+    body.iter().any(|instr| {
+        test(instr)
+            || match instr {
+                Instr::Block { body, .. } | Instr::Loop { body, .. } => any_instr(body, test),
+                Instr::IfElse {
+                    then_body,
+                    else_body,
+                    ..
+                } => any_instr(then_body, test) || any_instr(else_body, test),
+                _ => false,
+            }
+    })
+}
+
+fn may_produce_arithmetic_nan(instr: &Instr) -> bool {
+    matches!(
+        instr,
+        Instr::F32Add
+            | Instr::F32Sub
+            | Instr::F32Mul
+            | Instr::F32Div
+            | Instr::F32Sqrt
+            | Instr::F64Add
+            | Instr::F64Sub
+            | Instr::F64Mul
+            | Instr::F64Div
+    )
+}
+
+// SMT's floating-point sort collapses NaN signs and payloads. Keep raw bits
+// where they can be observed explicitly, or when all float operations can be
+// modeled exactly. Arithmetic NaN encodings are unspecified in Wasm.
+pub(crate) fn use_exact_fp(modules: &[&Module]) -> bool {
+    let funcs = || {
+        modules
+            .iter()
+            .flat_map(|m| std::iter::once(&m.func).chain(&m.helpers))
+    };
+    funcs().any(|f| {
+        any_instr(&f.body, |instr| match instr {
+            Instr::I32ReinterpretF32 | Instr::F32ReinterpretI32 => true,
+            Instr::F32Const { value } => value.is_nan(),
+            Instr::F64Const { value } => value.is_nan(),
+            _ => false,
+        })
+    }) || !funcs().any(|f| any_instr(&f.body, may_produce_arithmetic_nan))
 }
 
 pub(crate) fn is_fp_type(ty: ValType) -> bool {
@@ -440,19 +496,19 @@ fn finalize_frame_paths(
             if let Some(v) = p.val {
                 out_stack.push(v);
             } else {
-                if is_fp_type(vt) {
+                if !ctx.exact_fp && is_fp_type(vt) {
                     ctx.uses_fp = true;
                 }
-                out_stack.push(smt_zero(vt).to_string());
+                out_stack.push(smt_zero(vt, ctx.exact_fp).to_string());
             }
         }
         (p.reach, p.locals, p.mem)
     } else {
         if let Some(vt) = result_ty {
-            if is_fp_type(vt) {
+            if !ctx.exact_fp && is_fp_type(vt) {
                 ctx.uses_fp = true;
             }
-            out_stack.push(smt_zero(vt).to_string());
+            out_stack.push(smt_zero(vt, ctx.exact_fp).to_string());
         }
         (Reach::Unreachable, pre_locals, pre_mem)
     }
@@ -863,6 +919,10 @@ fn lower_instr_step(
     ctx: &mut SmtCtx,
     prev_i32_const: &mut Option<i32>,
 ) -> Result<()> {
+    ensure!(
+        !ctx.exact_fp || !may_produce_arithmetic_nan(instr),
+        "SMT does not model arithmetic NaN payloads in bit-exact floating-point queries"
+    );
     match instr {
         Instr::I32DivS
         | Instr::I32DivU
@@ -902,12 +962,20 @@ fn lower_instr_step(
             stack.push(bv64_hex(*value));
         }
         Instr::F32Const { value } => {
-            ctx.uses_fp = true;
-            stack.push(fp32_lit(*value));
+            stack.push(if ctx.exact_fp {
+                bv32_hex(value.to_bits() as i32)
+            } else {
+                ctx.uses_fp = true;
+                fp32_lit(*value)
+            });
         }
         Instr::F64Const { value } => {
-            ctx.uses_fp = true;
-            stack.push(fp64_lit(*value));
+            stack.push(if ctx.exact_fp {
+                bv64_hex(value.to_bits() as i64)
+            } else {
+                ctx.uses_fp = true;
+                fp64_lit(*value)
+            });
         }
         Instr::LocalGet { index } => {
             let idx = *index as usize;
@@ -1119,21 +1187,26 @@ fn lower_instr_step(
                 emit_bin(stack, ctx, |a, b| format!("(fp.div RNE {a} {b})"))?;
             }
         }
-        Instr::F32Neg | Instr::F64Neg => {
-            ctx.uses_fp = true;
+        Instr::F32Neg | Instr::F64Neg | Instr::F32Abs | Instr::F64Abs => {
             let a = stack
                 .pop()
-                .ok_or_else(|| anyhow!("stack underflow at float neg"))?;
-            let res = ctx.fresh(format!("(fp.neg {a})"));
-            stack.push(res);
-        }
-        Instr::F32Abs | Instr::F64Abs => {
-            ctx.uses_fp = true;
-            let a = stack
-                .pop()
-                .ok_or_else(|| anyhow!("stack underflow at float abs"))?;
-            let res = ctx.fresh(format!("(fp.abs {a})"));
-            stack.push(res);
+                .ok_or_else(|| anyhow!("stack underflow at float sign operation"))?;
+            let abs = matches!(instr, Instr::F32Abs | Instr::F64Abs);
+            let wide = matches!(instr, Instr::F64Abs | Instr::F64Neg);
+            let expr = if ctx.exact_fp {
+                let (op, mask) = match (abs, wide) {
+                    (true, false) => ("bvand", "#x7fffffff"),
+                    (true, true) => ("bvand", "#x7fffffffffffffff"),
+                    (false, false) => ("bvxor", "#x80000000"),
+                    (false, true) => ("bvxor", "#x8000000000000000"),
+                };
+                format!("({op} {a} {mask})")
+            } else {
+                ctx.uses_fp = true;
+                let op = if abs { "fp.abs" } else { "fp.neg" };
+                format!("({op} {a})")
+            };
+            stack.push(ctx.fresh(expr));
         }
         Instr::F32Sqrt => {
             ctx.uses_fp = true;
@@ -1144,57 +1217,56 @@ fn lower_instr_step(
             stack.push(res);
         }
         Instr::F32Copysign => {
-            ctx.uses_fp = true;
+            let exact = ctx.exact_fp;
+            ctx.uses_fp |= !exact;
             emit_bin(stack, ctx, |a, b| {
-                format!(
-                        "((_ to_fp 8 24) (bvor (bvand (fp.to_ieee_bv {a}) #x7fffffff) (bvand (fp.to_ieee_bv {b}) #x80000000)))"
+                let (a, b) = if exact {
+                    (a.to_string(), b.to_string())
+                } else {
+                    (
+                        format!("(fp.to_ieee_bv {a})"),
+                        format!("(fp.to_ieee_bv {b})"),
                     )
+                };
+                let bits = format!("(bvor (bvand {a} #x7fffffff) (bvand {b} #x80000000))");
+                if exact {
+                    bits
+                } else {
+                    fp_from_bits(&bits, false)
+                }
             })?;
         }
-        Instr::F32Eq => {
+        Instr::I32ReinterpretF32 | Instr::F32ReinterpretI32 => {
+            ensure!(
+                ctx.exact_fp,
+                "SMT reinterpretation requires bit-exact floating-point terms"
+            );
+            // The same bitvector represents both types, including every NaN payload.
+        }
+        Instr::F32Eq
+        | Instr::F32Gt
+        | Instr::F64Gt
+        | Instr::F32Lt
+        | Instr::F64Lt
+        | Instr::F32Le
+        | Instr::F32Ge => {
             ctx.uses_fp = true;
+            let exact = ctx.exact_fp;
+            let wide = matches!(instr, Instr::F64Gt | Instr::F64Lt);
+            let op = match instr {
+                Instr::F32Eq => "fp.eq",
+                Instr::F32Gt | Instr::F64Gt => "fp.gt",
+                Instr::F32Lt | Instr::F64Lt => "fp.lt",
+                Instr::F32Le => "fp.leq",
+                _ => "fp.geq",
+            };
             emit_bin(stack, ctx, |a, b| {
-                format!("(ite (fp.eq {a} {b}) #x00000001 #x00000000)")
-            })?;
-        }
-        Instr::I32ReinterpretF32 => {
-            ctx.uses_fp = true;
-            let a = stack
-                .pop()
-                .ok_or_else(|| anyhow!("stack underflow at i32_reinterpret_f32"))?;
-            let res = ctx.fresh(format!("(fp.to_ieee_bv {a})"));
-            stack.push(res);
-        }
-        Instr::F32ReinterpretI32 => {
-            ctx.uses_fp = true;
-            let a = stack
-                .pop()
-                .ok_or_else(|| anyhow!("stack underflow at f32_reinterpret_i32"))?;
-            let res = ctx.fresh(format!("((_ to_fp 8 24) {a})"));
-            stack.push(res);
-        }
-        Instr::F32Gt | Instr::F64Gt => {
-            ctx.uses_fp = true;
-            emit_bin(stack, ctx, |a, b| {
-                format!("(ite (fp.gt {a} {b}) #x00000001 #x00000000)")
-            })?;
-        }
-        Instr::F32Lt | Instr::F64Lt => {
-            ctx.uses_fp = true;
-            emit_bin(stack, ctx, |a, b| {
-                format!("(ite (fp.lt {a} {b}) #x00000001 #x00000000)")
-            })?;
-        }
-        Instr::F32Le => {
-            ctx.uses_fp = true;
-            emit_bin(stack, ctx, |a, b| {
-                format!("(ite (fp.leq {a} {b}) #x00000001 #x00000000)")
-            })?;
-        }
-        Instr::F32Ge => {
-            ctx.uses_fp = true;
-            emit_bin(stack, ctx, |a, b| {
-                format!("(ite (fp.geq {a} {b}) #x00000001 #x00000000)")
+                let (a, b) = if exact {
+                    (fp_from_bits(a, wide), fp_from_bits(b, wide))
+                } else {
+                    (a.to_string(), b.to_string())
+                };
+                format!("(ite ({op} {a} {b}) #x00000001 #x00000000)")
             })?;
         }
         Instr::F32ConvertI32S => {
@@ -1202,14 +1274,24 @@ fn lower_instr_step(
             let a = stack
                 .pop()
                 .ok_or_else(|| anyhow!("stack underflow at f32_convert_i32_s"))?;
-            let res = ctx.fresh(format!("((_ to_fp 8 24) RNE {a})"));
-            stack.push(res);
+            let fp = format!("((_ to_fp 8 24) RNE {a})");
+            let expr = if ctx.exact_fp {
+                format!("(fp.to_ieee_bv {fp})")
+            } else {
+                fp
+            };
+            stack.push(ctx.fresh(expr));
         }
         Instr::I32TruncF32S => {
             ctx.uses_fp = true;
             let a = stack
                 .pop()
                 .ok_or_else(|| anyhow!("stack underflow at i32_trunc_f32_s"))?;
+            let a = if ctx.exact_fp {
+                fp_from_bits(&a, false)
+            } else {
+                a
+            };
             ctx.record_trap(
                 &format!(
                     "(not (and (fp.geq {a} {}) (fp.lt {a} {})))",
@@ -1268,26 +1350,34 @@ fn lower_instr_step(
         }
         Instr::F32Load { offset } => {
             ctx.uses_mem = true;
-            ctx.uses_fp = true;
+            ctx.uses_fp |= !ctx.exact_fp;
             let addr = stack
                 .pop()
                 .ok_or_else(|| anyhow!("stack underflow at f32_load"))?;
             ctx.check_access(&addr, *offset, 4);
             let ea = mem_addr(&addr, *offset);
             let bv = emit_le32_load(ctx, &ea);
-            let res = ctx.fresh(format!("((_ to_fp 8 24) {bv})"));
+            let res = if ctx.exact_fp {
+                bv
+            } else {
+                ctx.fresh(fp_from_bits(&bv, false))
+            };
             stack.push(res);
         }
         Instr::F32Store { offset } => {
             ctx.uses_mem = true;
-            ctx.uses_fp = true;
+            ctx.uses_fp |= !ctx.exact_fp;
             let val = stack
                 .pop()
                 .ok_or_else(|| anyhow!("stack underflow at f32_store val"))?;
             let addr = stack
                 .pop()
                 .ok_or_else(|| anyhow!("stack underflow at f32_store addr"))?;
-            let bv = ctx.fresh(format!("(fp.to_ieee_bv {val})"));
+            let bv = if ctx.exact_fp {
+                val
+            } else {
+                ctx.fresh(format!("(fp.to_ieee_bv {val})"))
+            };
             ctx.check_access(&addr, *offset, 4);
             let ea = mem_addr(&addr, *offset);
             emit_le32_store(ctx, &ea, &bv);
@@ -1316,26 +1406,34 @@ fn lower_instr_step(
         }
         Instr::F64Load { offset } => {
             ctx.uses_mem = true;
-            ctx.uses_fp = true;
+            ctx.uses_fp |= !ctx.exact_fp;
             let addr = stack
                 .pop()
                 .ok_or_else(|| anyhow!("stack underflow at f64_load"))?;
             ctx.check_access(&addr, *offset, 8);
             let ea = mem_addr(&addr, *offset);
             let bv = emit_le64_load(ctx, &ea);
-            let res = ctx.fresh(format!("((_ to_fp 11 53) {bv})"));
+            let res = if ctx.exact_fp {
+                bv
+            } else {
+                ctx.fresh(fp_from_bits(&bv, true))
+            };
             stack.push(res);
         }
         Instr::F64Store { offset } => {
             ctx.uses_mem = true;
-            ctx.uses_fp = true;
+            ctx.uses_fp |= !ctx.exact_fp;
             let val = stack
                 .pop()
                 .ok_or_else(|| anyhow!("stack underflow at f64_store val"))?;
             let addr = stack
                 .pop()
                 .ok_or_else(|| anyhow!("stack underflow at f64_store addr"))?;
-            let bv = ctx.fresh(format!("(fp.to_ieee_bv {val})"));
+            let bv = if ctx.exact_fp {
+                val
+            } else {
+                ctx.fresh(format!("(fp.to_ieee_bv {val})"))
+            };
             ctx.check_access(&addr, *offset, 8);
             let ea = mem_addr(&addr, *offset);
             emit_le64_store(ctx, &ea, &bv);
@@ -1532,13 +1630,13 @@ fn lower_instr_step(
             h_locals.extend(h_args);
             let mut h_const_locals = BTreeMap::new();
             for (li, &lt) in h.locals.iter().enumerate() {
-                if is_fp_type(lt) {
+                if !ctx.exact_fp && is_fp_type(lt) {
                     ctx.uses_fp = true;
                 }
                 if lt == ValType::I32 {
                     h_const_locals.insert((np + li) as u32, 0);
                 }
-                h_locals.push(smt_zero(lt).to_string());
+                h_locals.push(smt_zero(lt, ctx.exact_fp).to_string());
             }
             let mut h_stack = Vec::new();
             let sub_env = SmtEnv {
@@ -1600,6 +1698,7 @@ pub(crate) fn module_to_smt_terms_with_ufs(
     module: &Module,
     uf_names: &BTreeMap<(String, String), String>,
     abstract_fp_div: bool,
+    exact_fp: bool,
 ) -> Result<LoweredSmt> {
     validate_module(module)?;
     ensure!(
@@ -1611,26 +1710,27 @@ pub(crate) fn module_to_smt_terms_with_ufs(
     let mut locals: Vec<String> = (0..n_params).map(|i| format!("p{i}")).collect();
     let mut ctx = SmtCtx {
         abstract_fp_div,
+        exact_fp,
         memory_bytes: u64::from(module.memory_pages.unwrap_or(0)) * 65536,
         ..SmtCtx::default()
     };
     for &p in &module.func.sig.params {
-        if is_fp_type(p) {
+        if !exact_fp && is_fp_type(p) {
             ctx.uses_fp = true;
         }
     }
-    if is_fp_type(module.func.sig.results[0]) {
+    if !exact_fp && is_fp_type(module.func.sig.results[0]) {
         ctx.uses_fp = true;
     }
     let mut const_locals = BTreeMap::new();
     for (li, &lt) in module.func.locals.iter().enumerate() {
-        if is_fp_type(lt) {
+        if !ctx.exact_fp && is_fp_type(lt) {
             ctx.uses_fp = true;
         }
         if lt == ValType::I32 {
             const_locals.insert((n_params + li) as u32, 0);
         }
-        locals.push(smt_zero(lt).to_string());
+        locals.push(smt_zero(lt, ctx.exact_fp).to_string());
     }
 
     let mut stack = Vec::new();
@@ -1676,7 +1776,7 @@ pub fn module_to_bv32_term(module: &Module) -> Result<String> {
             .entry((imp.module.clone(), imp.name.clone()))
             .or_insert_with(|| uf_symbol_name(imp));
     }
-    Ok(module_to_smt_terms_with_ufs(module, &uf_names, false)?.ret_term)
+    Ok(module_to_smt_terms_with_ufs(module, &uf_names, false, use_exact_fp(&[module]))?.ret_term)
 }
 
 /// Build an SMT-LIB2 (`QF_BV`, `QF_UFBV`, `QF_ABV`, `QF_FPBV`, or `ALL`) equivalence query.
@@ -1709,6 +1809,8 @@ pub(crate) fn query_with_logic(
         );
     }
 
+    let exact_fp = use_exact_fp(&[spec, cand]);
+
     // Collect deduplicated imports across both modules and verify signature agreement.
     let mut uf_decls: BTreeMap<(String, String), (String, Vec<ValType>, ValType)> = BTreeMap::new();
     let mut uf_names: BTreeMap<(String, String), String> = BTreeMap::new();
@@ -1717,7 +1819,7 @@ pub(crate) fn query_with_logic(
 
     for imp in spec.imports.iter().chain(cand.imports.iter()) {
         for &p in &imp.sig.params {
-            if is_fp_type(p) {
+            if !exact_fp && is_fp_type(p) {
                 import_uses_fp = true;
             }
         }
@@ -1726,7 +1828,7 @@ pub(crate) fn query_with_logic(
             "SMT import must return 1 scalar"
         );
         let ret_ty = imp.sig.results[0];
-        if is_fp_type(ret_ty) {
+        if !exact_fp && is_fp_type(ret_ty) {
             import_uses_fp = true;
         }
         let key = (imp.module.clone(), imp.name.clone());
@@ -1752,9 +1854,9 @@ pub(crate) fn query_with_logic(
 
     let n_params = spec.func.sig.params.len();
     let ret_ty = spec.func.sig.results[0];
-    let ret_sort = smt_sort(ret_ty);
-    let spec_smt = module_to_smt_terms_with_ufs(spec, &uf_names, abstract_fp_div)?;
-    let cand_smt = module_to_smt_terms_with_ufs(cand, &uf_names, abstract_fp_div)?;
+    let ret_sort = smt_sort(ret_ty, exact_fp);
+    let spec_smt = module_to_smt_terms_with_ufs(spec, &uf_names, abstract_fp_div, exact_fp)?;
+    let cand_smt = module_to_smt_terms_with_ufs(cand, &uf_names, abstract_fp_div, exact_fp)?;
     let uses_fp = import_uses_fp || spec_smt.uses_fp || cand_smt.uses_fp;
     let uses_mem = spec_smt.uses_mem || cand_smt.uses_mem;
     let uses_uf_div = spec_smt.uses_uf_f32_div
@@ -1776,10 +1878,10 @@ pub(crate) fn query_with_logic(
     for (sym, params, imp_ret) in uf_decls.values() {
         let arg_sorts = params
             .iter()
-            .map(|t| smt_sort(*t))
+            .map(|t| smt_sort(*t, exact_fp))
             .collect::<Vec<_>>()
             .join(" ");
-        let rs = smt_sort(*imp_ret);
+        let rs = smt_sort(*imp_ret, exact_fp);
         let _ = writeln!(smt, "(declare-fun {sym} ({arg_sorts}) {rs})");
     }
     if spec_smt.uses_uf_f32_div || cand_smt.uses_uf_f32_div {
@@ -1792,7 +1894,7 @@ pub(crate) fn query_with_logic(
         smt.push_str("(declare-const mem0 (Array (_ BitVec 32) (_ BitVec 8)))\n");
     }
     for (i, &pt) in spec.func.sig.params.iter().enumerate() {
-        let ps = smt_sort(pt);
+        let ps = smt_sort(pt, exact_fp);
         let _ = writeln!(smt, "(declare-const p{i} {ps})");
     }
 
@@ -1810,7 +1912,7 @@ pub(crate) fn query_with_logic(
         );
     }
     let eq_ret = |a: &str, b: &str| {
-        let equal = if is_fp_type(ret_ty) {
+        let equal = if !exact_fp && is_fp_type(ret_ty) {
             format!("(or (and (fp.isNaN {a}) (fp.isNaN {b})) (= {a} {b}))")
         } else {
             format!("(= {a} {b})")
@@ -1888,7 +1990,7 @@ pub(crate) fn query_with_logic(
             .params
             .iter()
             .enumerate()
-            .map(|(i, t)| format!("(p{i} {})", smt_sort(*t)))
+            .map(|(i, t)| format!("(p{i} {})", smt_sort(*t, exact_fp)))
             .collect::<Vec<_>>()
             .join(" ");
         let params_call: String = (0..n_params)
