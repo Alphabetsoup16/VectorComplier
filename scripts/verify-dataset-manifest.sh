@@ -18,46 +18,27 @@ fi
 DATASET_ROOT="$(cd "$1" && pwd)"
 MANIFEST="$(python3 -c "import os,sys; print(os.path.realpath(sys.argv[1]))" "$2")"
 
-if ! command -v shasum >/dev/null 2>&1 && ! command -v sha256sum >/dev/null 2>&1; then
-  echo "need shasum or sha256sum" >&2
-  exit 1
-fi
+python3 - "$DATASET_ROOT" "$MANIFEST" <<'PY'
+import hashlib
+import json
+from pathlib import Path
+import sys
 
-sum_file() {
-  local f=$1
-  if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "$f" | awk '{print $1}'
-  else
-    shasum -a 256 "$f" | awk '{print $1}'
-  fi
-}
-
-echo "==> verify dataset manifest"
-echo "    root: $DATASET_ROOT"
-echo "    manifest: $MANIFEST"
-
-while IFS=$'\t' read -r rel expect; do
-  [[ -z "$rel" ]] && continue
-  path="$DATASET_ROOT/$rel"
-  if [[ ! -f "$path" ]]; then
-    echo "MISSING: $rel" >&2
-    exit 1
-  fi
-  actual="$(sum_file "$path")"
-  if [[ "$actual" != "$expect" ]]; then
-    echo "MISMATCH: $rel" >&2
-    echo "  expected: $expect" >&2
-    echo "  actual:   $actual" >&2
-    exit 1
-  fi
-  echo "    OK $rel"
-done < <(python3 <<PY
-import json, sys
-with open("$MANIFEST") as f:
-    m = json.load(f)
-for a in m.get("artifacts", []):
-    print(a["relative_path"] + "\t" + a["sha256"])
+root = Path(sys.argv[1])
+artifacts = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))["artifacts"]
+if not isinstance(artifacts, list) or not artifacts:
+    sys.exit("Expected a non-empty artifacts list")
+for item in artifacts:
+    rel = item["relative_path"]
+    path = (root / rel).resolve()
+    if Path(rel).is_absolute() or not path.is_relative_to(root) or not path.is_file():
+        sys.exit(f"Invalid artifact: {rel}")
+    digest = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            digest.update(chunk)
+    if digest.hexdigest() != item["sha256"]:
+        sys.exit(f"MISMATCH: {rel}")
+    print(f"    OK {rel}")
+print("Dataset manifest checksum verification OK.")
 PY
-)
-
-echo "Dataset manifest checksum verification OK."

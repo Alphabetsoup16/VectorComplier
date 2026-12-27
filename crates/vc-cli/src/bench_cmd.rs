@@ -155,6 +155,14 @@ fn load_vectorbench_suite(path: &Path) -> Result<VectorbenchSuite> {
         suite.schema_version
     );
     anyhow::ensure!(!suite.tasks.is_empty(), "suite has no tasks");
+    let mut ids = std::collections::HashSet::new();
+    for task in &suite.tasks {
+        anyhow::ensure!(
+            ids.insert(&task.task_id),
+            "duplicate task_id: {}",
+            task.task_id
+        );
+    }
     Ok(suite)
 }
 

@@ -143,11 +143,17 @@ fn module_bench_v1_all_12_tasks_pass_and_write_results() {
         "total_seconds": (t0.elapsed().as_secs_f64() * 1000.0).round() / 1000.0,
         "results": results,
     });
-    let out_path = root.join("benchmarks/results/module_bench_v1_results.json");
     let rendered = format!("{}\n", serde_json::to_string_pretty(&out_json).unwrap());
     assert!(
         !rendered.contains(concat!("/", "Users", "/"))
             && !rendered.contains(concat!("/", "home", "/"))
     );
-    fs::write(&out_path, rendered).expect("write module_bench_v1_results.json");
+    if let Some(dir) = std::env::var_os("VC_BENCH_REPORT_DIR") {
+        fs::create_dir_all(&dir).expect("create results dir");
+        fs::write(
+            std::path::PathBuf::from(dir).join("module_bench_v1_results.json"),
+            rendered,
+        )
+        .expect("write benchmark report");
+    }
 }
