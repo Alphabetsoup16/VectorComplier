@@ -123,16 +123,51 @@ def _default_verify_public_cases(
 
     def _run_with(mc: ManifoldClient) -> bool:
         result_types = ir_mod.get("func", {}).get("sig", {}).get("results", ["i32"])
+        common: dict[str, Any] = {
+            "export": str(ir_mod.get("export_name") or "run"),
+            "ir": ir_mod,
+            "fuel": fuel,
+            "link_builtin": link_builtin,
+        }
+        # One compiled module per bounded batch. The runtime still isolates each row.
+        if (
+            len(public_cases) > 1
+            and result_types == ["i32"]
+            and not ir_mod.get("memory_pages")
+            and not ir_mod.get("imports")
+            and all(
+                case.keys() == {"args", "expect"}
+                and type(case["expect"]) is int
+                and isinstance(case["args"], (list, tuple))
+                and all(type(arg) is int for arg in case["args"])
+                for case in public_cases
+            )
+        ):
+            for start in range(0, len(public_cases), 64):
+                chunk = public_cases[start : start + 64]
+                batch = [{"args": c["args"], "expect_i32": c["expect"]} for c in chunk]
+                response = mc.run(cases=batch, **common)
+                rows = response.get("batch_results")
+                if (
+                    response.get("ok") is not True
+                    or not isinstance(rows, list)
+                    or len(rows) != len(chunk)
+                    or any(
+                        row.get("index") != i
+                        or row.get("ok") is not True
+                        or row.get("matched_expect") is not True
+                        or not _scalar_matches(chunk[i]["expect"], row)
+                        for i, row in enumerate(rows)
+                    )
+                ):
+                    return False
+            return True
+
         for case in public_cases:
             args = case.get("args")
             if not isinstance(args, Sequence) or isinstance(args, (str, bytes, bytearray)):
                 return False
-            kwargs: dict[str, Any] = {
-                "export": str(ir_mod.get("export_name") or "run"),
-                "ir": ir_mod,
-                "fuel": fuel,
-                "link_builtin": link_builtin,
-            }
+            kwargs = common.copy()
             if args and isinstance(args[0], Mapping):
                 if not all(isinstance(arg, Mapping) for arg in args):
                     return False
@@ -171,8 +206,16 @@ def _default_verify_public_cases(
                 return False
             if has_scalar and not _scalar_matches(case["expect"], res):
                 return False
-            if has_memory and res.get("matched_expect") is not True:
-                return False
+            if has_memory:
+                # An older runtime may combine a scalar check and memory check.
+                # Preserve independent readback evidence as well as the runtime verdict.
+                readback = res.get("memory_out_hex")
+                if (
+                    res.get("matched_expect") is not True
+                    or not isinstance(readback, str)
+                    or not bytes.fromhex(readback).startswith(prefix)
+                ):
+                    return False
         return True
 
     if client is not None:
@@ -209,14 +252,14 @@ def run_public_verified_cascade(
     t_all0 = time.perf_counter()
     cases_snapshot = deepcopy([dict(case) for case in public_cases])
 
-    def _verify(out: Any) -> VerifiedCascadeArtifact:
+    def _verify(out: Any) -> VerifiedCascadeArtifact | None:
         if not cases_snapshot:
             raise ValueError("no public cases to verify")
         ir = _extract_ir(out)
         if ir is None or "program_ir_version" not in ir or "func" not in ir:
             raise ValueError("candidate does not contain Program IR")
         ir_json = _snapshot({key: ir[key] for key in _IR_FIELDS if key in ir})
-        cases = deepcopy(cases_snapshot)
+        cases = deepcopy(cases_snapshot) if verify_cases_fn is not None else cases_snapshot
         artifact = VerifiedCascadeArtifact(
             _ir_json=ir_json,
             verifier="custom" if verify_cases_fn is not None else "manifold_run",
@@ -239,9 +282,7 @@ def run_public_verified_cascade(
             checked_ir = _extract_ir(candidate)
             if passed and (_snapshot(checked_ir) != ir_json or _snapshot(cases) != cases_json):
                 raise ValueError("custom verifier changed the artifact or public cases")
-        if not passed:
-            raise ValueError("public cases failed")
-        return artifact
+        return artifact if passed else None
 
     def _attempt(
         runner: Callable[[Any], Any],

@@ -167,7 +167,7 @@ def test_cascade_isolates_nested_evidence_and_attributes_both_failures() -> None
     assert res.verified_artifact is None
     assert res.fast_output is fast
     assert res.fallback_output is None
-    assert res.fast_error == "verifier: ValueError: public cases failed"
+    assert res.fast_error is None  # A mismatch is distinct from a verifier error.
     assert res.fallback_error == "runner: RuntimeError: fallback failure"
 
 
@@ -299,3 +299,87 @@ def test_stage_conditioned_wrapping_and_precondition() -> None:
 
     fcap = _filter_cap_sum_family()
     assert fcap.get("cap_equivalence_precondition") == "cap >= 0"
+
+
+def test_cascade_batch_preserves_all_assertions_and_bounds_requests() -> None:
+    from vectorcompiler import ManifoldClient
+
+    ir = _const_ir(7)
+    cases = [{"args": [i], "expect": 7} for i in range(65)]
+    with ManifoldClient() as client:
+
+        def check(rows):
+            return run_public_verified_cascade(
+                None,
+                fast_runner=lambda _: ir,
+                fallback_runner=lambda _: None,
+                public_cases=rows,
+                client=client,
+            ).fast_public_passed
+
+        assert check(cases)
+        for idx in (0, 63, 64):
+            bad = cases.copy()
+            bad[idx] = {"args": [idx], "expect": 9}
+            assert not check(bad)
+        trap = _const_ir(7)
+        trap["func"]["body"] = [
+            {"op": "i32_const", "value": 7},
+            {"op": "local_get", "index": 0},
+            {"op": "i32_div_s"},
+            {"op": "return"},
+        ]
+        result = run_public_verified_cascade(
+            None,
+            fast_runner=lambda _: trap,
+            fallback_runner=lambda _: ir,
+            public_cases=[{"args": [1], "expect": 7}, {"args": [0], "expect": 7}],
+            client=client,
+        )
+        assert result.selected_tier == "fallback"
+
+
+@pytest.mark.parametrize("reorder", [False, True])
+def test_cascade_batch_rejects_incomplete_or_reordered_evidence(reorder) -> None:
+    class Recorder:
+        def __init__(self):
+            self.lengths = []
+
+        def run(self, *, cases, **kwargs):
+            self.lengths.append(len(cases))
+            rows = [
+                dict(index=i, ok=True, matched_expect=True, result_i32=7) for i in range(len(cases))
+            ]
+            if reorder:
+                rows.reverse()
+            return dict(ok=True, batch_results=rows if len(cases) == 64 else [])
+
+    mc = Recorder()
+    result = run_public_verified_cascade(
+        None,
+        fast_runner=lambda _: _const_ir(7),
+        fallback_runner=lambda _: None,
+        public_cases=[{"args": [i], "expect": 7} for i in range(65)],
+        client=mc,
+    )
+    assert mc.lengths == ([64] if reorder else [64, 1])
+    assert result.selected_output is None
+
+
+def test_cascade_batch_matches_serial_runtime_across_chunk_boundary() -> None:
+    from vectorcompiler import ManifoldClient
+
+    with ManifoldClient() as client:
+
+        def accepts(cases):
+            return run_public_verified_cascade(
+                None,
+                fast_runner=lambda _: {"ir": _const_ir(7)},
+                fallback_runner=lambda _: None,
+                public_cases=cases,
+                client=client,
+            ).fast_public_passed
+
+        for mismatch in (None, 0, 64):
+            cases = [{"args": [i], "expect": 7 + (i == mismatch)} for i in range(65)]
+            assert accepts(cases) == all(accepts([case]) for case in cases) == (mismatch is None)
