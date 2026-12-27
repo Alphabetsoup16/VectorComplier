@@ -409,7 +409,8 @@ fn rewrite_local_gets(instrs: &[Instr], remap: &HashMap<u32, u32>) -> Vec<Instr>
         .collect()
 }
 
-fn parse_io_str(raw: &str) -> Result<Vec<(Vec<i32>, i32)>> {
+/// Parse signed i32 examples for synthesis, planning and DAG composition.
+pub fn parse_io_str(raw: &str) -> Result<Vec<(Vec<i32>, i32)>> {
     let mut out = Vec::new();
     for part in raw.split(';').map(str::trim).filter(|s| !s.is_empty()) {
         let (lhs, rhs) = part
@@ -419,7 +420,7 @@ fn parse_io_str(raw: &str) -> Result<Vec<(Vec<i32>, i32)>> {
             .trim()
             .parse::<i32>()
             .with_context(|| format!("invalid i32 expect `{rhs}`"))?;
-        let args = if lhs.trim().is_empty() {
+        let args = if matches!(lhs.trim(), "" | "()") {
             Vec::new()
         } else {
             lhs.split(',')
@@ -439,6 +440,14 @@ fn parse_io_str(raw: &str) -> Result<Vec<(Vec<i32>, i32)>> {
         "inconsistent arity across `io` cases"
     );
     Ok(out)
+}
+
+#[test]
+fn inline_example_grammar() {
+    assert_eq!(parse_io_str("->42; ()->42").unwrap(), vec![(vec![], 42); 2]);
+    assert!(parse_io_str("0->1;()->1").is_err());
+    assert!(parse_io_str("2147483648->0").is_err());
+    assert!(parse_io_str("0->-2147483649").is_err());
 }
 
 fn resolve_i32_cases(f: &PlannedFunc) -> Result<Vec<(Vec<i32>, i32)>> {
