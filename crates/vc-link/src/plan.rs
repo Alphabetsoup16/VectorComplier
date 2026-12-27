@@ -861,12 +861,7 @@ fn try_z3_check(
     }
     if let Some(spec_ir) = ref_ir {
         match check_equivalence(spec_ir, cand, solver) {
-            Ok(eq) => (Some(eq.proven_formal), Some(eq.solver)),
-            Err(_) => (None, None),
-        }
-    } else if cand.memory_pages.is_none() && cand.helpers.is_empty() {
-        match check_equivalence(cand, cand, solver) {
-            Ok(eq) => (Some(eq.proven_formal), Some(eq.solver)),
+            Ok(eq) => (eq.formal_equivalence(), Some(eq.solver)),
             Err(_) => (None, None),
         }
     } else {
@@ -1049,9 +1044,6 @@ fn build_single_function(
                     chosen_mod = Some(canon);
                     break;
                 }
-                let (zp, sv) = try_z3_check(&canon, None, solver);
-                zp_out = zp;
-                sv_out = sv;
                 chosen_mod = Some(canon);
                 break;
             }
@@ -1091,9 +1083,6 @@ fn build_single_function(
                     chosen_mod = Some(canon);
                     break;
                 }
-                let (zp, sv) = try_z3_check(&canon, None, solver);
-                zp_out = zp;
-                sv_out = sv;
                 chosen_mod = Some(canon);
                 break;
             }
@@ -1125,6 +1114,11 @@ fn build_single_function(
         solver_used = sv;
     }
 
+    ensure!(
+        z3_proven != Some(false),
+        "function `{}` disagrees with ref_ir",
+        pf.name
+    );
     let instrs = instr_tree_node_count(&func.body);
     let report = FunctionPlanReport {
         name: pf.name.clone(),

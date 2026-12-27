@@ -118,6 +118,16 @@ retain their text and expose the same diagnostic fields under
 `result._meta["vectorcompiler/error"]` with `isError: true`. JSON-RPC protocol
 errors keep their standard envelope.
 
+A completed `run` batch retains every row even on an expectation mismatch.
+Check the aggregate `ok` and each row’s `matched_expect` even when the CLI exits
+successfully or MCP returns a normal tool response. A null match means execution
+only. Use a signed i32 `expect` at the top level or `expect_i32` on a batch row.
+Malformed assertions fail the request.
+
+For composition, `all_stages_z3_proven` requires a reference for every stage.
+Stage comparisons and end-to-end examples do not establish a formal proof for
+the assembled program.
+
 ## One call for bit operations
 
 Use `manifold bits` when you know the operations. The agent can compose them in one
