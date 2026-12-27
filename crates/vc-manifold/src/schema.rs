@@ -491,7 +491,7 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "ir_tokens": { "type": "string", "description": "Compact token shorthand Program IR (e.g. \"arg0 arg1 add ret\")." },
                     "num_params": { "type": "integer", "minimum": 0, "maximum": 4, "description": "Optional i32 parameter count when using `ir_tokens` (inferred if omitted)." },
                     "wasm_path": { "type": "string", "description": "Path to compiled `.wasm` file." },
-                    "export": { "type": "string", "default": "run" },
+                    "export": { "type": "string", "description": "Override the declared IR export. Raw Wasm defaults to run." },
                     "args": { "type": "array", "items": { "type": "integer" }, "description": "i32 arguments matching function arity (supply `args` or `typed_args`)." },
                     "typed_args": {
                         "type": "array",

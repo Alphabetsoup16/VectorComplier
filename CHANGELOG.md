@@ -4,6 +4,11 @@ All notable changes to VectorCompiler (`manifold` + `vectorc` + `vectorcompiler`
 
 ## [Unreleased]
 
+- Fixed false passes from duplicate suite IDs, incompatible batch expectations and invalid dataset manifests. Rerun affected evaluations before comparing scores.
+- Aligned native and subprocess export selection, typed masks and integer checks. The CLI and MCP now use the declared IR export unless overridden. Raw Wasm still defaults to `run`.
+- Added `manifold verify --proof-only` for contract checks without certificate issuance. Corrected the MCP response schema, solver evidence and handling of distinct arithmetic traps.
+- The optional Torch backend now requires Transformers 4.57.3 or newer. Workspace tests no longer overwrite published benchmark reports.
+
 ## [6.8.0] - 2026-12-22
 
 ### Added & Fixed

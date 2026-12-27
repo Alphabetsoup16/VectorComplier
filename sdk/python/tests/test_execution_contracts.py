@@ -3,6 +3,7 @@
 import json
 import os
 import shutil
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -343,6 +344,43 @@ def test_contract_check_schema_and_concrete_refutation(model):
     report["contracts"][0].update(proven=True, solver="concrete refutation")
     report["all_contracts_proven"] = True
     assert safety_outcome(report, contract["kind"]) == "unknown"
+
+
+def test_cli_matches_mcp(model, tmp_path):
+    binary = os.environ.get("MANIFOLD_BIN") or shutil.which("manifold")
+    client = model._get_client()
+    ir = dict(module(x), export_name="identity")
+    path = tmp_path / "identity.vcir"
+    path.write_text(json.dumps(ir))
+    run = [binary, "--json", "run", "--ir", str(path), "--args", "7"]
+    result = json.loads(subprocess.check_output(run))
+    assert result["result_i32"] == client.run(ir=ir, args=[7])["result_i32"] == 7
+    assert subprocess.run([*run, "--export", "missing"], capture_output=True).returncode != 0
+
+    contracts = [{"kind": "non_negative"}]
+    verify = [
+        binary,
+        "--json",
+        "verify",
+        "--ir",
+        str(path),
+        "--contracts-json",
+        json.dumps(contracts),
+        "--proof-only",
+        "--solver",
+        "z3",
+    ]
+    for n in (0, -1):
+        candidate = module(k(n))
+        path.write_text(json.dumps(candidate))
+        cli = json.loads(subprocess.check_output(verify))
+        mcp = client.certify_contracts(candidate, contracts, proof_only=True, solver="z3")
+        assert cli["mode"] == mcp["mode"] == "contract_check"
+        assert cli["all_contracts_proven"] == mcp["all_contracts_proven"] == (n >= 0)
+        assert cli["cert_bundle"] is mcp["cert_bundle"] is None
+    cert = tmp_path / "unexpected.json"
+    assert subprocess.run([*verify, "--cert-out", str(cert)], capture_output=True).returncode != 0
+    assert not cert.exists()
 
 
 def test_contract_schema(model):

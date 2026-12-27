@@ -268,6 +268,11 @@ pub enum ManifoldCommand {
         ir_path: Option<PathBuf>,
         #[arg(long = "contracts-json")]
         contracts_json: Option<String>,
+        /// Check contracts without issuing or signing a certificate.
+        #[arg(long, requires = "contracts_json", conflicts_with_all = [
+            "cert_out", "cert_path", "signing_key", "signing_key_file", "receipt_path", "receipt_out"
+        ])]
+        proof_only: bool,
         #[arg(long = "cert-out")]
         cert_out: Option<PathBuf>,
         #[arg(long = "cert")]
@@ -309,8 +314,9 @@ pub enum ManifoldCommand {
         ir_tokens: Option<String>,
         #[arg(long = "num-params")]
         num_params: Option<usize>,
-        #[arg(short = 'e', long, default_value = "run")]
-        export: String,
+        /// Override the IR export. Raw Wasm defaults to "run".
+        #[arg(short = 'e', long)]
+        export: Option<String>,
         #[arg(short = 'a', long, value_delimiter = ',', allow_hyphen_values = true)]
         args: Vec<i32>,
         #[arg(short = 'f', long, default_value_t = 50_000)]
@@ -959,6 +965,7 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             public_key,
             ir_path,
             contracts_json,
+            proof_only,
             cert_out,
             cert_path,
             component_path,
@@ -984,6 +991,9 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             } else if contracts_json.is_some() || cert_out.is_some() {
                 if let Some(ip) = ir_path {
                     m.insert("ir_path".into(), Value::String(path_str(&ip)));
+                }
+                if proof_only {
+                    m.insert("proof_only".into(), Value::Bool(true));
                 }
                 if let Some(raw_c) = contracts_json {
                     let parsed: Value = serde_json::from_str(&raw_c)
@@ -1089,7 +1099,9 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             if let Some(np) = num_params {
                 m.insert("num_params".into(), json!(np));
             }
-            m.insert("export".into(), Value::String(export));
+            if let Some(export) = export {
+                m.insert("export".into(), Value::String(export));
+            }
             if let Some(raw_cases) = cases_json {
                 let parsed: Value = serde_json::from_str(&raw_cases)
                     .map_err(|e| anyhow::anyhow!("invalid `--cases-json`: {e}"))?;
