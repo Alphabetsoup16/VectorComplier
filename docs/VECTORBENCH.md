@@ -133,9 +133,4 @@ cargo run --locked -p vc-cli --quiet -- eval \
   -i benchmarks/programs/max_i32.vcir \
   --suite benchmarks/vectorbench_v1/suite.json \
   --task max_i32 --json
-
-# Run decode-z -> compile -> run scoreboard with trained Safetensors weights
-DECODER=safetensors WEIGHTS=models/decoder_v1.safetensors \
-  Z_JSON=benchmarks/fixtures/z_add.json PARAMS=2 \
-  bash scripts/eval-decode-scoreboard.sh benchmarks/manifests/add.json
 ```

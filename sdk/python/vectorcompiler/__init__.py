@@ -2,386 +2,391 @@
 
 from __future__ import annotations
 
-from .adaptive_spec import AdaptiveDraftController, MacroPrefixMotifTable
-from .auto import (
-    MODEL_ALIASES,
-    AutoExecutableModel,
-    ExecutableOutput,
-    RuntimeProvenance,
-    VerificationVerdict,
-)
-from .block_drafter import (
-    BlockDraftConfig,
-    BlockSpeculativeResult,
-    BlockVerifyStep,
-    autoregressive_masked_greedy_decode,
-    block_speculative_decode,
-    masked_greedy_argmax,
-    verify_block_greedy,
-)
-from .calibrated_engine import (
-    CalibratedExecutionEngine,
-    CalibratedPolicyConfig,
-    CalibratedRunResult,
-    CandidateArtifact,
-    EvidenceRecord,
-    ExecOutcome,
-)
-from .cascade import CascadeResult, run_public_verified_cascade
-from .client import (
-    ManifoldClient,
-    ManifoldError,
-    encode_slice_memory,
-    ensure_manifold_binary,
-    ensure_model_asset,
-    find_manifold_binary,
-)
-from .composition_diag import (
-    build_private_capture_inventory,
-    run_loop_structure_cpu_diagnostic,
-    run_p03_composition_diagnostic,
-    run_substitution_matrix_cpu,
-    validate_composition_edge,
-)
-from .conformal_guard import (
-    ConformalCalibrationSample,
-    ConformalDecision,
-    ConformalFeatures,
-    SplitConformalGuard,
-    clopper_pearson_upper_bound,
-    compute_finite_sample_quantile,
-)
-from .dag_outliner import (
-    DAG_OUTLINER_ARCH,
-    DAG_TOPOLOGIES,
-    CompositionalDagExecutor,
-    CompositionalExecResult,
-    DagOutlinePrediction,
-    LearnedWavefrontOutliner,
-    StageSpec,
-    build_dag_outline_prompt,
-    default_stage_specs_for_topology,
-    parse_stage_specs_json,
-)
-from .decomposer import (
-    CAND_FEATURE_DIM,
-    TRAP_KINDS,
-    ZOBS_FEATURE_DIM,
-    AutonomousPlanResult,
-    AutonomousWavefrontPlanner,
-    ExecutionFeedbackSpec,
-    LatentRepairHead,
-    MacroMotif,
-    WavefrontDecomposer,
-    apply_macro_motifs,
-    encode_execution_feedback,
-    encode_repair_candidate_features,
-    expand_macro_motifs,
-    mine_macro_motifs,
-)
-from .engine_tap import (
-    EngineTapConfig,
-    MlxPrefillTap,
-    PyTorchLayerTapHook,
-    SglangHiddenStateTap,
-    TapCapture,
-    VllmHiddenStateTap,
-    sglang_model_runner_snippet,
-    vllm_worker_patch_snippet,
-)
-from .executable_head import (
-    CheckpointHeaderInfo,
-    ExecutableHeadBundle,
-    ExecutableHeadSpec,
-    attach_executable_head,
-    inspect_checkpoint_header,
-)
-from .gpu import run_metal_shader_mlx
-from .interface_extractor import (
-    INTERFACE_EXTRACTOR_ARCH,
-    InferredInterface,
-    NeuralInterfaceExtractor,
-    NeuralInterfacePrediction,
-    canonical_sig_id,
-    infer_interface_from_prompt,
-    interface_from_public_cases,
-)
-from .latent import LatentSession, encode_f16_b64
-from .latent_gate import (
-    RESULT_SYMBOLS,
-    AlignedResultProjector,
-    BackboneVocabResultProjector,
-    CandidateRerankerHead,
-    ExecutionResultSpec,
-    GateVerdict,
-    InterleavedLatentExecutor,
-    InterleavedRunResult,
-    RerankResult,
-    ResultResidualProjector,
-    SinglePassLatentGate,
-    encode_execution_result,
-    encode_result_symbol_ids,
-)
-from .launch import AGENT_PRESETS, AgentPreset, build_agent_launch_env
-from .mask import MaskOracle, apply_mask_to_logits
-from .mlx_runtime import (
-    CompiledStepBudgetCache,
-    LocalLatentRuntime,
-    LowerKvPrefixCache,
-    MlxQwenResidualBackend,
-    ResidualExtractor,
-    configure_mlx_metal_env,
-    load_native_wasm_head_metadata,
-    load_safetensors_selective,
-)
-from .motif_codec import CODEC_SCHEMA_VERSION, CodecMotif, StitchMotifCodec
-from .native_accel import AccelBackend, has_native_accel, has_native_batch_accel
-from .neural import PinnedHeadArtifact, resolve_pinned_head
-from .p2_decision_gate import (
-    build_frozen_group_splits,
-    build_reserved_confirmation_manifest,
-    compute_training_gate,
-    evaluate_p2_decision_gate,
-    evaluate_paired_arm_gate,
-)
-from .planner import (
-    HierarchicalLatentPlanner,
-    ModuleOutline,
-    PlannedFuncSpec,
-    compute_wavefront_levels,
-)
-from .prompt_conditioning import (
-    PROMPT_CONDITIONING_NONE,
-    PROMPT_CONDITIONING_SIG_HEADER_V1,
-    format_row_prompt,
-    format_sig_header_v1,
-)
-from .ratchet_cache import (
-    CanonicalPrompt,
-    RatchetEntry,
-    RatchetLookup,
-    RatchetSignature,
-    RatchetStats,
-    WasmRatchetCache,
-    canonicalize_prompt,
-    compute_ir_sha256,
-    compute_wasm_sha256,
-)
-from .reinforce_k import (
-    AsyncReplayBuffer,
-    RolloutGroup,
-    RolloutTrajectory,
-    compute_rloo_advantages,
-    compute_tis_importance_weights,
-)
-from .reuse_benchmark import run_real_cost_economics_benchmark, run_reuse_over_time_benchmark
-from .router import (
-    RouteDecision,
-    UpstreamForwarder,
-    build_verdict_assumptions,
-    classify_request,
-)
-from .server import create_latent_http_server, detect_model_profile, resolve_server_assets
-from .stage_conditioned import (
-    FROZEN_PILOT_CAP,
-    StageConditioningPacket,
-    build_neutral_length_matched_packet,
-    run_p11_vertical_slice_controls,
-)
-from .ternary import (
-    TERNARY_GATE_ARCH,
-    TernarySinglePassGate,
-    pack_ternary_2bit,
-    quantize_absmean_ternary,
-    unpack_ternary_2bit,
-)
-from .trace_repair import (
-    CaseWitnessRecord,
-    DivergenceRecord,
-    aggregate_case_outcomes,
-    classify_trap_category,
-    compare_structural_vs_local_vs_resampling,
-    generate_general_local_edits,
-    localize_general_divergence,
-    normalize_i32_public_case,
-    run_general_trace_repair,
-)
-
-__all__ = [
-    "AGENT_PRESETS",
-    "CAND_FEATURE_DIM",
-    "CODEC_SCHEMA_VERSION",
-    "DAG_OUTLINER_ARCH",
-    "DAG_TOPOLOGIES",
-    "FROZEN_PILOT_CAP",
-    "INTERFACE_EXTRACTOR_ARCH",
-    "MODEL_ALIASES",
-    "PROMPT_CONDITIONING_NONE",
-    "PROMPT_CONDITIONING_SIG_HEADER_V1",
-    "RESULT_SYMBOLS",
-    "TERNARY_GATE_ARCH",
-    "TRAP_KINDS",
-    "ZOBS_FEATURE_DIM",
-    "AccelBackend",
-    "AdaptiveDraftController",
-    "AgentPreset",
-    "AlignedResultProjector",
-    "AsyncReplayBuffer",
-    "AutoExecutableModel",
-    "AutonomousPlanResult",
-    "AutonomousWavefrontPlanner",
-    "BackboneVocabResultProjector",
-    "BlockDraftConfig",
-    "BlockSpeculativeResult",
-    "BlockVerifyStep",
-    "CalibratedExecutionEngine",
-    "CalibratedPolicyConfig",
-    "CalibratedRunResult",
-    "CandidateArtifact",
-    "CandidateRerankerHead",
-    "CanonicalPrompt",
-    "CascadeResult",
-    "CaseWitnessRecord",
-    "CheckpointHeaderInfo",
-    "CodecMotif",
-    "CompiledStepBudgetCache",
-    "CompositionalDagExecutor",
-    "CompositionalExecResult",
-    "ConformalCalibrationSample",
-    "ConformalDecision",
-    "ConformalFeatures",
-    "DagOutlinePrediction",
-    "DivergenceRecord",
-    "EngineTapConfig",
-    "EvidenceRecord",
-    "ExecOutcome",
-    "ExecutableHeadBundle",
-    "ExecutableHeadSpec",
-    "ExecutableOutput",
-    "ExecutionFeedbackSpec",
-    "ExecutionResultSpec",
-    "GateVerdict",
-    "HierarchicalLatentPlanner",
-    "InferredInterface",
-    "InterleavedLatentExecutor",
-    "InterleavedRunResult",
-    "LatentRepairHead",
-    "LatentSession",
-    "LearnedWavefrontOutliner",
-    "LocalLatentRuntime",
-    "LowerKvPrefixCache",
-    "MacroMotif",
-    "MacroPrefixMotifTable",
-    "ManifoldClient",
-    "ManifoldError",
-    "MaskOracle",
-    "MlxPrefillTap",
-    "MlxQwenResidualBackend",
-    "ModuleOutline",
-    "NeuralInterfaceExtractor",
-    "NeuralInterfacePrediction",
-    "PinnedHeadArtifact",
-    "PlannedFuncSpec",
-    "PyTorchLayerTapHook",
-    "RatchetEntry",
-    "RatchetLookup",
-    "RatchetSignature",
-    "RatchetStats",
-    "RerankResult",
-    "ResidualExtractor",
-    "ResultResidualProjector",
-    "RolloutGroup",
-    "RolloutTrajectory",
-    "RouteDecision",
-    "RuntimeProvenance",
-    "SglangHiddenStateTap",
-    "SinglePassLatentGate",
-    "SplitConformalGuard",
-    "StageConditioningPacket",
-    "StageSpec",
-    "StitchMotifCodec",
-    "TapCapture",
-    "TernarySinglePassGate",
-    "UpstreamForwarder",
-    "VerificationVerdict",
-    "VllmHiddenStateTap",
-    "WasmRatchetCache",
-    "WavefrontDecomposer",
-    "aggregate_case_outcomes",
-    "apply_macro_motifs",
-    "apply_mask_to_logits",
-    "attach_executable_head",
-    "autoregressive_masked_greedy_decode",
-    "block_speculative_decode",
-    "build_agent_launch_env",
-    "build_dag_outline_prompt",
-    "build_frozen_group_splits",
-    "build_neutral_length_matched_packet",
-    "build_private_capture_inventory",
-    "build_reserved_confirmation_manifest",
-    "build_verdict_assumptions",
-    "canonical_sig_id",
-    "canonicalize_prompt",
-    "classify_request",
-    "classify_trap_category",
-    "clopper_pearson_upper_bound",
-    "compare_structural_vs_local_vs_resampling",
-    "compute_finite_sample_quantile",
-    "compute_ir_sha256",
-    "compute_rloo_advantages",
-    "compute_tis_importance_weights",
-    "compute_training_gate",
-    "compute_wasm_sha256",
-    "compute_wavefront_levels",
-    "configure_mlx_metal_env",
-    "create_latent_http_server",
-    "default_stage_specs_for_topology",
-    "detect_model_profile",
-    "encode_execution_feedback",
-    "encode_execution_result",
-    "encode_f16_b64",
-    "encode_repair_candidate_features",
-    "encode_result_symbol_ids",
-    "encode_slice_memory",
-    "ensure_manifold_binary",
-    "ensure_model_asset",
-    "evaluate_p2_decision_gate",
-    "evaluate_paired_arm_gate",
-    "expand_macro_motifs",
-    "find_manifold_binary",
-    "format_row_prompt",
-    "format_sig_header_v1",
-    "generate_general_local_edits",
-    "has_native_accel",
-    "has_native_batch_accel",
-    "infer_interface_from_prompt",
-    "inspect_checkpoint_header",
-    "interface_from_public_cases",
-    "load_native_wasm_head_metadata",
-    "load_safetensors_selective",
-    "localize_general_divergence",
-    "masked_greedy_argmax",
-    "mine_macro_motifs",
-    "normalize_i32_public_case",
-    "pack_ternary_2bit",
-    "parse_stage_specs_json",
-    "quantize_absmean_ternary",
-    "resolve_pinned_head",
-    "resolve_server_assets",
-    "run_general_trace_repair",
-    "run_loop_structure_cpu_diagnostic",
-    "run_metal_shader_mlx",
-    "run_p03_composition_diagnostic",
-    "run_p11_vertical_slice_controls",
-    "run_public_verified_cascade",
-    "run_real_cost_economics_benchmark",
-    "run_reuse_over_time_benchmark",
-    "run_substitution_matrix_cpu",
-    "sglang_model_runner_snippet",
-    "unpack_ternary_2bit",
-    "validate_composition_edge",
-    "verify_block_greedy",
-    "vllm_worker_patch_snippet",
-]
+from importlib import import_module
+from typing import TYPE_CHECKING, Any
 
 __version__ = "6.12.0"
+
+if TYPE_CHECKING:
+    from .adaptive_spec import AdaptiveDraftController as AdaptiveDraftController
+    from .adaptive_spec import MacroPrefixMotifTable as MacroPrefixMotifTable
+    from .auto import MODEL_ALIASES as MODEL_ALIASES
+    from .auto import AutoExecutableModel as AutoExecutableModel
+    from .auto import ExecutableOutput as ExecutableOutput
+    from .auto import RuntimeProvenance as RuntimeProvenance
+    from .auto import VerificationVerdict as VerificationVerdict
+    from .block_drafter import BlockDraftConfig as BlockDraftConfig
+    from .block_drafter import BlockSpeculativeResult as BlockSpeculativeResult
+    from .block_drafter import BlockVerifyStep as BlockVerifyStep
+    from .block_drafter import (
+        autoregressive_masked_greedy_decode as autoregressive_masked_greedy_decode,
+    )
+    from .block_drafter import block_speculative_decode as block_speculative_decode
+    from .block_drafter import masked_greedy_argmax as masked_greedy_argmax
+    from .block_drafter import verify_block_greedy as verify_block_greedy
+    from .calibrated_engine import CalibratedExecutionEngine as CalibratedExecutionEngine
+    from .calibrated_engine import CalibratedPolicyConfig as CalibratedPolicyConfig
+    from .calibrated_engine import CalibratedRunResult as CalibratedRunResult
+    from .calibrated_engine import CandidateArtifact as CandidateArtifact
+    from .calibrated_engine import EvidenceRecord as EvidenceRecord
+    from .calibrated_engine import ExecOutcome as ExecOutcome
+    from .cascade import CascadeResult as CascadeResult
+    from .cascade import run_public_verified_cascade as run_public_verified_cascade
+    from .client import ManifoldClient as ManifoldClient
+    from .client import ManifoldError as ManifoldError
+    from .client import encode_slice_memory as encode_slice_memory
+    from .client import ensure_manifold_binary as ensure_manifold_binary
+    from .client import ensure_model_asset as ensure_model_asset
+    from .client import find_manifold_binary as find_manifold_binary
+    from .composition_diag import build_private_capture_inventory as build_private_capture_inventory
+    from .composition_diag import (
+        run_loop_structure_cpu_diagnostic as run_loop_structure_cpu_diagnostic,
+    )
+    from .composition_diag import run_p03_composition_diagnostic as run_p03_composition_diagnostic
+    from .composition_diag import run_substitution_matrix_cpu as run_substitution_matrix_cpu
+    from .composition_diag import validate_composition_edge as validate_composition_edge
+    from .conformal_guard import ConformalCalibrationSample as ConformalCalibrationSample
+    from .conformal_guard import ConformalDecision as ConformalDecision
+    from .conformal_guard import ConformalFeatures as ConformalFeatures
+    from .conformal_guard import SplitConformalGuard as SplitConformalGuard
+    from .conformal_guard import clopper_pearson_upper_bound as clopper_pearson_upper_bound
+    from .conformal_guard import compute_finite_sample_quantile as compute_finite_sample_quantile
+    from .dag_outliner import DAG_OUTLINER_ARCH as DAG_OUTLINER_ARCH
+    from .dag_outliner import DAG_TOPOLOGIES as DAG_TOPOLOGIES
+    from .dag_outliner import CompositionalDagExecutor as CompositionalDagExecutor
+    from .dag_outliner import CompositionalExecResult as CompositionalExecResult
+    from .dag_outliner import DagOutlinePrediction as DagOutlinePrediction
+    from .dag_outliner import LearnedWavefrontOutliner as LearnedWavefrontOutliner
+    from .dag_outliner import StageSpec as StageSpec
+    from .dag_outliner import build_dag_outline_prompt as build_dag_outline_prompt
+    from .dag_outliner import default_stage_specs_for_topology as default_stage_specs_for_topology
+    from .dag_outliner import parse_stage_specs_json as parse_stage_specs_json
+    from .decomposer import CAND_FEATURE_DIM as CAND_FEATURE_DIM
+    from .decomposer import TRAP_KINDS as TRAP_KINDS
+    from .decomposer import ZOBS_FEATURE_DIM as ZOBS_FEATURE_DIM
+    from .decomposer import AutonomousPlanResult as AutonomousPlanResult
+    from .decomposer import AutonomousWavefrontPlanner as AutonomousWavefrontPlanner
+    from .decomposer import ExecutionFeedbackSpec as ExecutionFeedbackSpec
+    from .decomposer import LatentRepairHead as LatentRepairHead
+    from .decomposer import MacroMotif as MacroMotif
+    from .decomposer import WavefrontDecomposer as WavefrontDecomposer
+    from .decomposer import apply_macro_motifs as apply_macro_motifs
+    from .decomposer import encode_execution_feedback as encode_execution_feedback
+    from .decomposer import encode_repair_candidate_features as encode_repair_candidate_features
+    from .decomposer import expand_macro_motifs as expand_macro_motifs
+    from .decomposer import mine_macro_motifs as mine_macro_motifs
+    from .engine_tap import EngineTapConfig as EngineTapConfig
+    from .engine_tap import MlxPrefillTap as MlxPrefillTap
+    from .engine_tap import PyTorchLayerTapHook as PyTorchLayerTapHook
+    from .engine_tap import SglangHiddenStateTap as SglangHiddenStateTap
+    from .engine_tap import TapCapture as TapCapture
+    from .engine_tap import VllmHiddenStateTap as VllmHiddenStateTap
+    from .engine_tap import sglang_model_runner_snippet as sglang_model_runner_snippet
+    from .engine_tap import vllm_worker_patch_snippet as vllm_worker_patch_snippet
+    from .executable_head import CheckpointHeaderInfo as CheckpointHeaderInfo
+    from .executable_head import ExecutableHeadBundle as ExecutableHeadBundle
+    from .executable_head import ExecutableHeadSpec as ExecutableHeadSpec
+    from .executable_head import attach_executable_head as attach_executable_head
+    from .executable_head import inspect_checkpoint_header as inspect_checkpoint_header
+    from .gpu import run_metal_shader_mlx as run_metal_shader_mlx
+    from .interface_extractor import INTERFACE_EXTRACTOR_ARCH as INTERFACE_EXTRACTOR_ARCH
+    from .interface_extractor import InferredInterface as InferredInterface
+    from .interface_extractor import NeuralInterfaceExtractor as NeuralInterfaceExtractor
+    from .interface_extractor import NeuralInterfacePrediction as NeuralInterfacePrediction
+    from .interface_extractor import canonical_sig_id as canonical_sig_id
+    from .interface_extractor import infer_interface_from_prompt as infer_interface_from_prompt
+    from .interface_extractor import interface_from_public_cases as interface_from_public_cases
+    from .latent import LatentSession as LatentSession
+    from .latent import encode_f16_b64 as encode_f16_b64
+    from .latent_gate import RESULT_SYMBOLS as RESULT_SYMBOLS
+    from .latent_gate import AlignedResultProjector as AlignedResultProjector
+    from .latent_gate import BackboneVocabResultProjector as BackboneVocabResultProjector
+    from .latent_gate import CandidateRerankerHead as CandidateRerankerHead
+    from .latent_gate import ExecutionResultSpec as ExecutionResultSpec
+    from .latent_gate import GateVerdict as GateVerdict
+    from .latent_gate import InterleavedLatentExecutor as InterleavedLatentExecutor
+    from .latent_gate import InterleavedRunResult as InterleavedRunResult
+    from .latent_gate import RerankResult as RerankResult
+    from .latent_gate import ResultResidualProjector as ResultResidualProjector
+    from .latent_gate import SinglePassLatentGate as SinglePassLatentGate
+    from .latent_gate import encode_execution_result as encode_execution_result
+    from .latent_gate import encode_result_symbol_ids as encode_result_symbol_ids
+    from .launch import AGENT_PRESETS as AGENT_PRESETS
+    from .launch import AgentPreset as AgentPreset
+    from .launch import build_agent_launch_env as build_agent_launch_env
+    from .mask import MaskOracle as MaskOracle
+    from .mask import apply_mask_to_logits as apply_mask_to_logits
+    from .mlx_runtime import CompiledStepBudgetCache as CompiledStepBudgetCache
+    from .mlx_runtime import LocalLatentRuntime as LocalLatentRuntime
+    from .mlx_runtime import LowerKvPrefixCache as LowerKvPrefixCache
+    from .mlx_runtime import MlxQwenResidualBackend as MlxQwenResidualBackend
+    from .mlx_runtime import ResidualExtractor as ResidualExtractor
+    from .mlx_runtime import configure_mlx_metal_env as configure_mlx_metal_env
+    from .mlx_runtime import load_native_wasm_head_metadata as load_native_wasm_head_metadata
+    from .mlx_runtime import load_safetensors_selective as load_safetensors_selective
+    from .motif_codec import CODEC_SCHEMA_VERSION as CODEC_SCHEMA_VERSION
+    from .motif_codec import CodecMotif as CodecMotif
+    from .motif_codec import StitchMotifCodec as StitchMotifCodec
+    from .native_accel import AccelBackend as AccelBackend
+    from .native_accel import has_native_accel as has_native_accel
+    from .native_accel import has_native_batch_accel as has_native_batch_accel
+    from .neural import PinnedHeadArtifact as PinnedHeadArtifact
+    from .neural import resolve_pinned_head as resolve_pinned_head
+    from .p2_decision_gate import build_frozen_group_splits as build_frozen_group_splits
+    from .p2_decision_gate import (
+        build_reserved_confirmation_manifest as build_reserved_confirmation_manifest,
+    )
+    from .p2_decision_gate import compute_training_gate as compute_training_gate
+    from .p2_decision_gate import evaluate_p2_decision_gate as evaluate_p2_decision_gate
+    from .p2_decision_gate import evaluate_paired_arm_gate as evaluate_paired_arm_gate
+    from .planner import HierarchicalLatentPlanner as HierarchicalLatentPlanner
+    from .planner import ModuleOutline as ModuleOutline
+    from .planner import PlannedFuncSpec as PlannedFuncSpec
+    from .planner import compute_wavefront_levels as compute_wavefront_levels
+    from .prompt_conditioning import PROMPT_CONDITIONING_NONE as PROMPT_CONDITIONING_NONE
+    from .prompt_conditioning import (
+        PROMPT_CONDITIONING_SIG_HEADER_V1 as PROMPT_CONDITIONING_SIG_HEADER_V1,
+    )
+    from .prompt_conditioning import format_row_prompt as format_row_prompt
+    from .prompt_conditioning import format_sig_header_v1 as format_sig_header_v1
+    from .ratchet_cache import CanonicalPrompt as CanonicalPrompt
+    from .ratchet_cache import RatchetEntry as RatchetEntry
+    from .ratchet_cache import RatchetLookup as RatchetLookup
+    from .ratchet_cache import RatchetSignature as RatchetSignature
+    from .ratchet_cache import RatchetStats as RatchetStats
+    from .ratchet_cache import WasmRatchetCache as WasmRatchetCache
+    from .ratchet_cache import canonicalize_prompt as canonicalize_prompt
+    from .ratchet_cache import compute_ir_sha256 as compute_ir_sha256
+    from .ratchet_cache import compute_wasm_sha256 as compute_wasm_sha256
+    from .reinforce_k import AsyncReplayBuffer as AsyncReplayBuffer
+    from .reinforce_k import RolloutGroup as RolloutGroup
+    from .reinforce_k import RolloutTrajectory as RolloutTrajectory
+    from .reinforce_k import compute_rloo_advantages as compute_rloo_advantages
+    from .reinforce_k import compute_tis_importance_weights as compute_tis_importance_weights
+    from .reuse_benchmark import (
+        run_real_cost_economics_benchmark as run_real_cost_economics_benchmark,
+    )
+    from .reuse_benchmark import run_reuse_over_time_benchmark as run_reuse_over_time_benchmark
+    from .router import RouteDecision as RouteDecision
+    from .router import UpstreamForwarder as UpstreamForwarder
+    from .router import build_verdict_assumptions as build_verdict_assumptions
+    from .router import classify_request as classify_request
+    from .server import create_latent_http_server as create_latent_http_server
+    from .server import detect_model_profile as detect_model_profile
+    from .server import resolve_server_assets as resolve_server_assets
+    from .stage_conditioned import FROZEN_PILOT_CAP as FROZEN_PILOT_CAP
+    from .stage_conditioned import StageConditioningPacket as StageConditioningPacket
+    from .stage_conditioned import (
+        build_neutral_length_matched_packet as build_neutral_length_matched_packet,
+    )
+    from .stage_conditioned import (
+        run_p11_vertical_slice_controls as run_p11_vertical_slice_controls,
+    )
+    from .ternary import TERNARY_GATE_ARCH as TERNARY_GATE_ARCH
+    from .ternary import TernarySinglePassGate as TernarySinglePassGate
+    from .ternary import pack_ternary_2bit as pack_ternary_2bit
+    from .ternary import quantize_absmean_ternary as quantize_absmean_ternary
+    from .ternary import unpack_ternary_2bit as unpack_ternary_2bit
+    from .trace_repair import CaseWitnessRecord as CaseWitnessRecord
+    from .trace_repair import DivergenceRecord as DivergenceRecord
+    from .trace_repair import aggregate_case_outcomes as aggregate_case_outcomes
+    from .trace_repair import classify_trap_category as classify_trap_category
+    from .trace_repair import (
+        compare_structural_vs_local_vs_resampling as compare_structural_vs_local_vs_resampling,
+    )
+    from .trace_repair import generate_general_local_edits as generate_general_local_edits
+    from .trace_repair import localize_general_divergence as localize_general_divergence
+    from .trace_repair import normalize_i32_public_case as normalize_i32_public_case
+    from .trace_repair import run_general_trace_repair as run_general_trace_repair
+
+# Keep the public API discoverable without importing model runtimes or evaluation tools.
+_EXPORTS = {
+    "AGENT_PRESETS": "launch",
+    "CAND_FEATURE_DIM": "decomposer",
+    "CODEC_SCHEMA_VERSION": "motif_codec",
+    "DAG_OUTLINER_ARCH": "dag_outliner",
+    "DAG_TOPOLOGIES": "dag_outliner",
+    "FROZEN_PILOT_CAP": "stage_conditioned",
+    "INTERFACE_EXTRACTOR_ARCH": "interface_extractor",
+    "MODEL_ALIASES": "auto",
+    "PROMPT_CONDITIONING_NONE": "prompt_conditioning",
+    "PROMPT_CONDITIONING_SIG_HEADER_V1": "prompt_conditioning",
+    "RESULT_SYMBOLS": "latent_gate",
+    "TERNARY_GATE_ARCH": "ternary",
+    "TRAP_KINDS": "decomposer",
+    "ZOBS_FEATURE_DIM": "decomposer",
+    "AccelBackend": "native_accel",
+    "AdaptiveDraftController": "adaptive_spec",
+    "AgentPreset": "launch",
+    "AlignedResultProjector": "latent_gate",
+    "AsyncReplayBuffer": "reinforce_k",
+    "AutoExecutableModel": "auto",
+    "AutonomousPlanResult": "decomposer",
+    "AutonomousWavefrontPlanner": "decomposer",
+    "BackboneVocabResultProjector": "latent_gate",
+    "BlockDraftConfig": "block_drafter",
+    "BlockSpeculativeResult": "block_drafter",
+    "BlockVerifyStep": "block_drafter",
+    "CalibratedExecutionEngine": "calibrated_engine",
+    "CalibratedPolicyConfig": "calibrated_engine",
+    "CalibratedRunResult": "calibrated_engine",
+    "CandidateArtifact": "calibrated_engine",
+    "CandidateRerankerHead": "latent_gate",
+    "CanonicalPrompt": "ratchet_cache",
+    "CascadeResult": "cascade",
+    "CaseWitnessRecord": "trace_repair",
+    "CheckpointHeaderInfo": "executable_head",
+    "CodecMotif": "motif_codec",
+    "CompiledStepBudgetCache": "mlx_runtime",
+    "CompositionalDagExecutor": "dag_outliner",
+    "CompositionalExecResult": "dag_outliner",
+    "ConformalCalibrationSample": "conformal_guard",
+    "ConformalDecision": "conformal_guard",
+    "ConformalFeatures": "conformal_guard",
+    "DagOutlinePrediction": "dag_outliner",
+    "DivergenceRecord": "trace_repair",
+    "EngineTapConfig": "engine_tap",
+    "EvidenceRecord": "calibrated_engine",
+    "ExecOutcome": "calibrated_engine",
+    "ExecutableHeadBundle": "executable_head",
+    "ExecutableHeadSpec": "executable_head",
+    "ExecutableOutput": "auto",
+    "ExecutionFeedbackSpec": "decomposer",
+    "ExecutionResultSpec": "latent_gate",
+    "GateVerdict": "latent_gate",
+    "HierarchicalLatentPlanner": "planner",
+    "InferredInterface": "interface_extractor",
+    "InterleavedLatentExecutor": "latent_gate",
+    "InterleavedRunResult": "latent_gate",
+    "LatentRepairHead": "decomposer",
+    "LatentSession": "latent",
+    "LearnedWavefrontOutliner": "dag_outliner",
+    "LocalLatentRuntime": "mlx_runtime",
+    "LowerKvPrefixCache": "mlx_runtime",
+    "MacroMotif": "decomposer",
+    "MacroPrefixMotifTable": "adaptive_spec",
+    "ManifoldClient": "client",
+    "ManifoldError": "client",
+    "MaskOracle": "mask",
+    "MlxPrefillTap": "engine_tap",
+    "MlxQwenResidualBackend": "mlx_runtime",
+    "ModuleOutline": "planner",
+    "NeuralInterfaceExtractor": "interface_extractor",
+    "NeuralInterfacePrediction": "interface_extractor",
+    "PinnedHeadArtifact": "neural",
+    "PlannedFuncSpec": "planner",
+    "PyTorchLayerTapHook": "engine_tap",
+    "RatchetEntry": "ratchet_cache",
+    "RatchetLookup": "ratchet_cache",
+    "RatchetSignature": "ratchet_cache",
+    "RatchetStats": "ratchet_cache",
+    "RerankResult": "latent_gate",
+    "ResidualExtractor": "mlx_runtime",
+    "ResultResidualProjector": "latent_gate",
+    "RolloutGroup": "reinforce_k",
+    "RolloutTrajectory": "reinforce_k",
+    "RouteDecision": "router",
+    "RuntimeProvenance": "auto",
+    "SglangHiddenStateTap": "engine_tap",
+    "SinglePassLatentGate": "latent_gate",
+    "SplitConformalGuard": "conformal_guard",
+    "StageConditioningPacket": "stage_conditioned",
+    "StageSpec": "dag_outliner",
+    "StitchMotifCodec": "motif_codec",
+    "TapCapture": "engine_tap",
+    "TernarySinglePassGate": "ternary",
+    "UpstreamForwarder": "router",
+    "VerificationVerdict": "auto",
+    "VllmHiddenStateTap": "engine_tap",
+    "WasmRatchetCache": "ratchet_cache",
+    "WavefrontDecomposer": "decomposer",
+    "aggregate_case_outcomes": "trace_repair",
+    "apply_macro_motifs": "decomposer",
+    "apply_mask_to_logits": "mask",
+    "attach_executable_head": "executable_head",
+    "autoregressive_masked_greedy_decode": "block_drafter",
+    "block_speculative_decode": "block_drafter",
+    "build_agent_launch_env": "launch",
+    "build_dag_outline_prompt": "dag_outliner",
+    "build_frozen_group_splits": "p2_decision_gate",
+    "build_neutral_length_matched_packet": "stage_conditioned",
+    "build_private_capture_inventory": "composition_diag",
+    "build_reserved_confirmation_manifest": "p2_decision_gate",
+    "build_verdict_assumptions": "router",
+    "canonical_sig_id": "interface_extractor",
+    "canonicalize_prompt": "ratchet_cache",
+    "classify_request": "router",
+    "classify_trap_category": "trace_repair",
+    "clopper_pearson_upper_bound": "conformal_guard",
+    "compare_structural_vs_local_vs_resampling": "trace_repair",
+    "compute_finite_sample_quantile": "conformal_guard",
+    "compute_ir_sha256": "ratchet_cache",
+    "compute_rloo_advantages": "reinforce_k",
+    "compute_tis_importance_weights": "reinforce_k",
+    "compute_training_gate": "p2_decision_gate",
+    "compute_wasm_sha256": "ratchet_cache",
+    "compute_wavefront_levels": "planner",
+    "configure_mlx_metal_env": "mlx_runtime",
+    "create_latent_http_server": "server",
+    "default_stage_specs_for_topology": "dag_outliner",
+    "detect_model_profile": "server",
+    "encode_execution_feedback": "decomposer",
+    "encode_execution_result": "latent_gate",
+    "encode_f16_b64": "latent",
+    "encode_repair_candidate_features": "decomposer",
+    "encode_result_symbol_ids": "latent_gate",
+    "encode_slice_memory": "client",
+    "ensure_manifold_binary": "client",
+    "ensure_model_asset": "client",
+    "evaluate_p2_decision_gate": "p2_decision_gate",
+    "evaluate_paired_arm_gate": "p2_decision_gate",
+    "expand_macro_motifs": "decomposer",
+    "find_manifold_binary": "client",
+    "format_row_prompt": "prompt_conditioning",
+    "format_sig_header_v1": "prompt_conditioning",
+    "generate_general_local_edits": "trace_repair",
+    "has_native_accel": "native_accel",
+    "has_native_batch_accel": "native_accel",
+    "infer_interface_from_prompt": "interface_extractor",
+    "inspect_checkpoint_header": "executable_head",
+    "interface_from_public_cases": "interface_extractor",
+    "load_native_wasm_head_metadata": "mlx_runtime",
+    "load_safetensors_selective": "mlx_runtime",
+    "localize_general_divergence": "trace_repair",
+    "masked_greedy_argmax": "block_drafter",
+    "mine_macro_motifs": "decomposer",
+    "normalize_i32_public_case": "trace_repair",
+    "pack_ternary_2bit": "ternary",
+    "parse_stage_specs_json": "dag_outliner",
+    "quantize_absmean_ternary": "ternary",
+    "resolve_pinned_head": "neural",
+    "resolve_server_assets": "server",
+    "run_general_trace_repair": "trace_repair",
+    "run_loop_structure_cpu_diagnostic": "composition_diag",
+    "run_metal_shader_mlx": "gpu",
+    "run_p03_composition_diagnostic": "composition_diag",
+    "run_p11_vertical_slice_controls": "stage_conditioned",
+    "run_public_verified_cascade": "cascade",
+    "run_real_cost_economics_benchmark": "reuse_benchmark",
+    "run_reuse_over_time_benchmark": "reuse_benchmark",
+    "run_substitution_matrix_cpu": "composition_diag",
+    "sglang_model_runner_snippet": "engine_tap",
+    "unpack_ternary_2bit": "ternary",
+    "validate_composition_edge": "composition_diag",
+    "verify_block_greedy": "block_drafter",
+    "vllm_worker_patch_snippet": "engine_tap",
+}
+__all__ = list(_EXPORTS)
+
+
+def __getattr__(name: str) -> Any:
+    module = _EXPORTS.get(name)
+    if module is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    value = getattr(import_module(f".{module}", __name__), name)
+    globals()[name] = value
+    return value
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(__all__))

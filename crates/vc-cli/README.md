@@ -1,26 +1,21 @@
 # vc-cli (`vectorc`)
 
-Operator binary for the full **latent → IR → Wasm → verify** pipeline. Logs route to **stderr** (`RUST_LOG`); stdout carries machine-readable `--json` outputs and NDJSON `serve-oracle` responses.
+Owns the low-level command line for compiling `.vcir`, running Wasm and measuring behavior against test manifests. Synthesis, linking and agent-facing commands are documented with [manifold](../vc-manifold/README.md).
 
-## Commands
+| Command | Inputs and behavior |
+| --- | --- |
+| `compile` | Program IR JSON to `.wasm`, with optional `--print-digest` |
+| `run` | A Wasm export with `i32` arguments, a fuel limit and optional `--expect`, wall time or subprocess isolation |
+| `validate`, `inspect`, `digest` | IR diagnostics, an IR summary or a file digest |
+| `check`, `eval`, `bench` | I/O cases against one program, a task from a VectorBench suite or a benchmark manifest |
+| `serve-oracle`, `gen-corpus` | Persistent JSON Lines evaluation and offline training corpus generation |
 
-| Command | Purpose |
-|---|---|
-| `decode-z` | `z` → `.vcir` (+ optional `.wasm`); `--decoder stub\|golden\|safetensors` |
-| `compile` | `.vcir` → `.wasm`; `--print-digest` |
-| `digest` | SHA-256 hex of any bounded file |
-| `inspect` | Human summary or `--json` AST metrics |
-| `validate` / `parse` | Static IR validation (`VCIR_*` codes) or syntax summary |
-| `explain` / `fix --plan` / `skills` | Diagnostic reference, repair plans, bundled agent guides |
-| `check` / `eval` / `bench` | Behavioral Wasmtime execution against manifests or VectorBench suites |
-| `agent-repair` | Bounded check → fix-plan → optional `vc-refine` synthesis loop |
-| `run` | Execute `.wasm` under fuel + optional `--wall-ms` / `--isolate` |
-| `synthesize` | Random IR mutation baseline (`vc-refine`) |
-| `serve-oracle` | Persistent NDJSON stdin/stdout oracle for MLX & search loops |
+[`main.rs`](src/main.rs) defines the CLI. [`oracle.rs`](src/oracle.rs) handles stdin/stdout requests, [`bench_cmd.rs`](src/bench_cmd.rs) owns suite scoring, and [`gen_corpus.rs`](src/gen_corpus.rs) owns corpus generation. Diagnostic logs go to stderr. Use `--json` on commands that advertise machine-readable output.
 
-## Docs
+```bash
+cargo run --locked -p vc-cli -- compile -i benchmarks/programs/add.vcir -o /tmp/vc-add.wasm
+cargo run --locked -p vc-cli -- run -i /tmp/vc-add.wasm -a 40,2 --expect 42
+cargo test --locked -p vc-cli
+```
 
-- [ARCHITECTURE.md](../../docs/ARCHITECTURE.md)
-- [VECTORBENCH.md](../../docs/VECTORBENCH.md)
-- [MANIFOLD_MCP.md](../../docs/MANIFOLD_MCP.md)
-- [DEVELOPMENT.md](../../docs/DEVELOPMENT.md)
+Start with [CLI smoke tests](tests/cli_smoke.rs) or the [benchmark map](../../benchmarks/README.md).

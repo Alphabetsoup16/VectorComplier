@@ -5,11 +5,13 @@ Find an existing implementation and its closest test before adding a new entry p
 
 | Change | Where it belongs |
 | --- | --- |
-| Compiler, verification, runtime or command behavior | Owning crate in `crates/` and its tests |
-| Python API and interoperability | `sdk/python/vectorcompiler/` with regressions in `sdk/python/tests/` |
-| Model tooling | `mlx/` with optional dependencies kept out of the base SDK |
-| Reproducible evaluation | `benchmarks/` for public suites and evidence, `schemas/` for formats |
-| User walkthroughs and maintenance | `examples/` and `docs/` for users, `scripts/` for reusable commands |
+| Compiler, verification, runtime or command behavior | [Crate ownership and tests](crates/README.md) |
+| Python API and interoperability | [Python SDK source and tests](sdk/python/README.md#source-and-tests) |
+| Model tooling | [MLX and evaluation tooling](mlx/README.md) |
+| Reproducible evaluation | [Benchmark suites and evidence](benchmarks/README.md), [versioned schemas](schemas/README.md) |
+| User walkthroughs and maintenance | [Examples](examples/README.md), [guides](docs/), [maintenance scripts](scripts/README.md) |
+
+For adjacent tooling see [models](models/README.md), [fuzz targets](fuzz/README.md), [release packaging](packaging/README.md) and [agent guides](skills/README.md).
 
 Keep the SDK importable without optional dependencies. Every top-level Python module in
 the package ships. Review wheel contents when changing the package layout.

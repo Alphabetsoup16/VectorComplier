@@ -1,0 +1,14 @@
+# vc-py
+
+Builds the optional `vectorcompiler._vc_py` PyO3 extension for Python 3.10 and later. It accepts SDK token-mask requests, Program IR JSON and Wasm bytes. The core Python SDK can use its subprocess backend without the extension.
+
+[The extension](src/lib.rs) exposes `mask_step`, `mask_step_batch`, `compile_wasm`, `execute_wasm` and `eval_cases_batch`. [The SDK adapter](../../sdk/python/vectorcompiler/native_accel.py) selects the backend and adapts the Python request and response shapes. Keep corresponding subprocess behavior in sync when changing the public contract.
+
+This crate uses a [standalone Cargo workspace](Cargo.toml) and [Maturin packaging](pyproject.toml). Follow the [development guide](../../docs/DEVELOPMENT.md) for platform-specific build steps and the [CI workflow](../../.github/workflows/ci.yml) for Linux native parity. With the extension available in the test environment and matching `manifold` and `vectorc` binaries, run the parity checks from the repository root.
+
+```bash
+python -c 'from vectorcompiler.native_accel import has_native_batch_accel; assert has_native_batch_accel()'
+python -m pytest -q sdk/python/tests/test_native_accel.py
+```
+
+The [parity tests](../../sdk/python/tests/test_native_accel.py) cover native execution and SDK fallback.

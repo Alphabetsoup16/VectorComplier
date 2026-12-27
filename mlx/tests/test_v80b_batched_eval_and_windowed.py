@@ -83,6 +83,7 @@ def test_decode_greedy_batch_exact_parity_and_compaction() -> None:
     np = pytest.importorskip("numpy")
     transformers = pytest.importorskip("transformers")
     import torch_inference as sft_mod
+    from vectorcompiler._torch_head import _DepthAwareNativeHead
 
     torch.manual_seed(13)
     cfg = transformers.Qwen2Config(
@@ -141,10 +142,26 @@ def test_decode_greedy_batch_exact_parity_and_compaction() -> None:
     tasks = [{"idx": i} for i in range(len(p_lens))]
     pool = _FakePool(max_lens)
 
+    # The standalone evaluator also runs without the SDK. Pin prefill parity here.
+    sdk = _DepthAwareNativeHead(
+        base,
+        layer_split=2,
+        rank=4,
+        alpha=8.0,
+        num_think=2,
+        device=torch.device("cpu"),
+        act_dtype=torch.float32,
+        ir_vocab_version=head.ir_vocab_version,
+    ).eval()
+    sdk.load_state_dict(head.state_dict())
     single_res = []
     single_l0 = []
     for hi, si, tk in zip(h_prompts, sig_ids, tasks, strict=True):
         ikv, l0, t_tot = head._prefill_kv(hi.unsqueeze(0), si)
+        sdk_kv, sdk_logits, sdk_len = sdk._prefill_kv(hi.unsqueeze(0), si)
+        assert sdk_len == t_tot
+        torch.testing.assert_close(sdk_kv, ikv, rtol=0, atol=0)
+        np.testing.assert_array_equal(sdk_logits, l0)
         ids_s, mod_s = head._decode_from_kv(ikv, l0, t_tot, tk, pool)
         single_res.append((ids_s, mod_s))
         single_l0.append(l0)

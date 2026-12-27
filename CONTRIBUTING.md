@@ -1,6 +1,6 @@
 # Contributing
 
-Use the [repository map](AGENTS.md) to locate the implementation and its tests.
+Start with the [repository map](AGENTS.md) and [crate ownership guide](crates/README.md) to find the implementation and its tests. The [development scripts](scripts/README.md), [Python SDK](sdk/python/README.md#source-and-tests), [MLX tooling](mlx/README.md), [benchmarks](benchmarks/README.md) and [schemas](schemas/README.md) have focused commands.
 
 ## Contributor tiers
 
@@ -13,30 +13,27 @@ bash scripts/preflight-lite.sh              # fmt, clippy, tests, smokes (~few m
 
 If `cargo test` reports an MSRV mismatch, check `rustup show` for a **directory override** older than `rust-toolchain.toml` and run `rustup override unset`, or use `source scripts/vectorc-prefix.sh` before `cargo run`.
 
-### Tier B — Training / release / ONNX
+### Tier B — Extended checks for training, evaluation and releases
 
 ```bash
 bash scripts/preflight.sh
-# Skip ONNX locally:
-RUN_ONNX=0 bash scripts/preflight.sh
 ```
 
 Full preflight also needs `cargo-audit`, `cargo-deny`, and `pip install check-jsonschema` + `jq` for schemas.
 
 ## Before you open a PR
 
-1. Run **Tier A** at minimum.
-2. For ONNX-related changes, run **Tier B** with `RUN_ONNX=1` (default in `preflight.sh`).
+Run the checks for your change in the [development guide](docs/DEVELOPMENT.md#choosing-checks). Use Tier A for Rust changes and Tier B when preparing a release or a larger training or evaluation run.
 
 ## Pull requests
 
-- Keep changes focused; match existing crate boundaries ([docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)).
+- Keep changes within the owning layer. See the [architecture guide](docs/ARCHITECTURE.md).
 - Update docs and JSON schemas when you change contracts (`z`, Program IR, manifests).
 - Add or extend tests for behavior you change.
 
 ## Benchmark reports and examples
 
-Start with the [public roadmap](docs/ROADMAP.md). A useful report includes the revision, model, hardware, command, expected output and actual result. Use small synthetic examples. For benchmark claims, link the result file and include the task count, candidate budget and scoring method.
+Use the [benchmark map](benchmarks/README.md) to find the suite and the [public roadmap](docs/ROADMAP.md) for project context. A useful report includes the revision, model, hardware, command, expected output and actual result. Use small synthetic examples. For benchmark claims, link the result file and include the task count, candidate budget and scoring method.
 
 Issues and pull requests are public. Omit credentials, personal data, raw logs, unpublished weights and evaluation answers. Follow the [security policy](.github/SECURITY.md) for vulnerabilities.
 

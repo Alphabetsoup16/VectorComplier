@@ -32,7 +32,7 @@ Most coding assistants write source code in small pieces called tokens. An **exe
 
 **Zero source-code tokens** means the model skips writing source text. Processing the request, choosing instructions and running the program still take work.
 
-[Architecture](docs/ARCHITECTURE.md) · [Model components](docs/EXECUTABLE_HEAD_SPEC.md) · [Inference](docs/MLX_AND_LATENT_SEARCH.md) · [Local model setup](docs/LOCAL_LLM_RUNTIME.md)
+[Architecture](docs/ARCHITECTURE.md) · [Rust crate map](crates/README.md) · [Model components](docs/EXECUTABLE_HEAD_SPEC.md) · [Inference](docs/MLX_AND_LATENT_SEARCH.md) · [Local model setup](docs/LOCAL_LLM_RUNTIME.md)
 
 ## Try the compiler
 

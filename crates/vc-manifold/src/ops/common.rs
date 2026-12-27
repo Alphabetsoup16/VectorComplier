@@ -361,6 +361,18 @@ pub fn parse_synth_cases(args: &serde_json::Map<String, Value>) -> Result<Vec<Ca
     ))
 }
 
+/// Execution only needs host bindings. Avoid computing search embeddings for builtins.
+pub fn execution_registry(
+    table_path: Option<&Path>,
+    include_builtin: bool,
+    fuel: u64,
+) -> anyhow::Result<HostRegistry> {
+    if include_builtin && table_path.is_none() {
+        return Ok(HostRegistry::builtin_std());
+    }
+    load_link_context(table_path, include_builtin, None, fuel).map(|(_, registry)| registry)
+}
+
 pub fn load_link_context(
     table_path: Option<&Path>,
     include_builtin: bool,

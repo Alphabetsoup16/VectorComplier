@@ -4,7 +4,7 @@
 
 The core `vectorcompiler` package has **zero mandatory runtime dependencies** and connects cleanly to the `manifold` Rust MCP server, binary tensor channel (`manifold latent-server`), and constrained logit-masking oracle.
 
-[Run the optional local 4B execution model from the CLI, MCP or SDK](../../docs/MANIFOLD_MCP.md#optional-local-execution-model-6100)
+[Run the optional local 4B execution model from the CLI, MCP or SDK](../../docs/MANIFOLD_MCP.md#optional-local-execution-model)
 
 ## Install
 
@@ -58,7 +58,7 @@ with AutoExecutableModel.from_pretrained("manifold-exec-14b-v5") as model:
     print(out.wasmtime_command(317, 241, 19))
 ```
 
-### 2. Synthesize, superoptimize, and Z3-verify via `manifold`
+### 3. Synthesize, superoptimize, and Z3-verify via `manifold`
 
 ```python
 from vectorcompiler import ManifoldClient
@@ -75,7 +75,7 @@ with ManifoldClient() as mc:
     assert hyb["ok"]
 ```
 
-### 2. Zero-JSON binary tensor channel (`LatentSession`)
+### 4. Zero-JSON binary tensor channel (`LatentSession`)
 
 ```python
 from vectorcompiler import LatentSession
@@ -87,7 +87,7 @@ with LatentSession() as ls:
     assert out["ok"] and len(out["z_prior"]) == 256
 ```
 
-### 3. Type-safe constrained logit masking (`MaskOracle`)
+### 5. Type-safe constrained logit masking (`MaskOracle`)
 
 ```python
 from vectorcompiler import MaskOracle
@@ -97,7 +97,7 @@ with MaskOracle(mode="typed_wasm", num_params=2, allow_memory=True) as oracle:
     assert res["mask"][3]  # local_get_0 allowed
 ```
 
-### 4. Inspect & execute standalone `.wasm` with stock `wasmtime`
+### 6. Inspect & execute standalone `.wasm` with stock `wasmtime`
 
 Every compiled kernel is standard WebAssembly that runs anywhere — including stock `wasmtime`:
 
@@ -106,7 +106,7 @@ wasmtime --invoke run kernel.wasm 317 241 19
 # 76416
 ```
 
-### 5. Drop-in Universal Executable Head (`0.30%–0.55%` of backbone params)
+### 7. Drop-in Universal Executable Head (`0.30%–0.55%` of backbone params)
 
 Inspect any `executable_head_spec_v1` manifest or `.safetensors` head checkpoint without loading gigabytes of weights:
 
@@ -116,6 +116,23 @@ from vectorcompiler import ExecutableHeadSpec, inspect_checkpoint_header
 info = inspect_checkpoint_header("qwen3_14b_exec_ir160.safetensors")
 print(info.head_type, info.layer_split, info.num_params)
 ```
+
+## Source and tests
+
+| Surface | Entry point |
+| --- | --- |
+| Manifold MCP requests and local subprocess selection | [`client.py`](vectorcompiler/client.py) |
+| Token masking and binary tensor transport | [`mask.py`](vectorcompiler/mask.py) and [`latent.py`](vectorcompiler/latent.py) |
+| Model execution and verification results | [`auto.py`](vectorcompiler/auto.py), [`neural.py`](vectorcompiler/neural.py) and [`exec4b.py`](vectorcompiler/exec4b.py) |
+| Optional in-process acceleration | [`native_accel.py`](vectorcompiler/native_accel.py) and [the PyO3 extension](../../crates/vc-py/README.md) |
+
+Build matching `manifold` and `vectorc` binaries for tests that exercise the Rust subprocesses. Run the [SDK tests](tests/) from the repository root.
+
+```bash
+PYTHONPATH="$PWD/sdk/python" python -m pytest -q sdk/python/tests
+```
+
+See the [development guide](../../docs/DEVELOPMENT.md) for binary overrides and the [MLX tooling guide](../../mlx/README.md) for research-side evaluators.
 
 ## Links
 

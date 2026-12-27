@@ -2065,6 +2065,20 @@ fn manifold_synth_hidden_states_feedback_and_typed_link_builtin() {
         )
         .expect("run closed-loop feedback module");
     assert_eq!(fb_run.structured["result_scalar"]["value"], 103);
+    // A changed explicit checkpoint must not reuse the previous decoder.
+    std::fs::write(&dec_path, b"invalid checkpoint").unwrap();
+    assert!(eng
+        .execute(
+            "manifold_synth",
+            json!({
+                "hidden_states": hs0,
+                "adapter_weights": dec_str,
+                "param_types": ["i32"],
+                "result_type": "i32",
+                "effort": "fast"
+            })
+        )
+        .is_err());
     let _ = std::fs::remove_file(&dec_path);
 
     // 3. Typed `link_builtin: true` (`std.math::gcd`)

@@ -21,7 +21,7 @@ use vc_verify::{
 };
 
 use super::common::{
-    decode_hex_bytes, encode_hex_bytes, load_link_context, load_single_module, parse_lang,
+    decode_hex_bytes, encode_hex_bytes, execution_registry, load_single_module, parse_lang,
     parse_module_path, parse_module_value, parse_solver, read_bounded_bytes,
     write_verification_receipt,
 };
@@ -167,7 +167,7 @@ pub(crate) fn op_verify(args: &serde_json::Map<String, Value>) -> Result<OpOutco
     }
 
     let (report, logic) = if link_builtin || link_table.is_some() {
-        let (_tbl, reg) = load_link_context(link_table.map(Path::new), link_builtin, None, 50_000)
+        let reg = execution_registry(link_table.map(Path::new), link_builtin, 50_000)
             .map_err(|e| {
                 OpError::new(
                     format!("link context failed: {e:#}"),
@@ -1149,8 +1149,8 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
     };
 
     let reg_opt = if allow_imports {
-        let (_tbl, reg) = load_link_context(link_table.map(Path::new), link_builtin, None, fuel)
-            .map_err(|e| {
+        let reg =
+            execution_registry(link_table.map(Path::new), link_builtin, fuel).map_err(|e| {
                 OpError::new(
                     format!("host link failed: {e:#}"),
                     "Verify `link_table` or `link_builtin`.",
