@@ -192,13 +192,12 @@ class NativeAccelTest(unittest.TestCase):
         self.assertEqual(mask_kwargs["prefix_tokens"], [3])
         self.assertEqual(mask_kwargs["max_body_tokens"], 48)
         self.assertEqual(mask_kwargs["num_params"], 1)
-        self.assertEqual(mask_kwargs["num_locals"], 1)
+        self.assertEqual(mask_kwargs["locals"], ["i32"])
         self.assertEqual(mask_kwargs["memory_pages"], 2)
         self.assertTrue(mask_kwargs["allow_memory"])
         self.assertFalse(mask_kwargs["decode"])
         self.assertNotIn("token_ids", mask_kwargs)
         self.assertNotIn("max_tokens", mask_kwargs)
-        self.assertNotIn("locals", mask_kwargs)
 
         with (
             mock.patch("vectorcompiler.native_accel.subprocess.run") as run_mock,
@@ -270,6 +269,51 @@ class NativeAccelTest(unittest.TestCase):
             self.assertTrue(res.get("ok"))
             self.assertEqual(res.get("result"), 42)
             self.assertEqual(res.get("backend"), "manifold_subprocess")
+
+    @unittest.skipUnless(has_native_batch_accel(), "requires vc-py")
+    def test_export_and_case_parity(self) -> None:
+        identity = dict(
+            _ADD_IR,
+            export_name="identity",
+            func={
+                "sig": {"params": ["i32"], "results": ["i32"]},
+                "locals": [],
+                "body": [{"op": "local_get", "index": 0}, {"op": "return"}],
+            },
+        )
+
+        def request(arg, expect, **kwargs):
+            return dict(ir=identity, cases=[dict(args=[arg], expect=expect)], **kwargs)
+
+        rows = [
+            request(2**31 - 1, 2**31 - 1),
+            request(2**31, -(2**31)),
+            request(dict(type="i32", value=2**31), -(2**31)),
+            request(7, 9),
+            request(7, dict(type="i32", value=7.5)),
+            request(7, 7),
+            request(7, 7, export="identity"),
+            request(7, 7, export="other"),
+        ]
+        rows.append(dict(ir=identity, cases=[r["cases"][0] for r in rows[:6]]))
+        for native in (True, False):
+            with AccelBackend(prefer_native=native) as backend:
+                self.assertEqual(backend.is_native, native)
+                add = dict(_ADD_IR, export_name="sum")
+                self.assertEqual(backend.execute_wasm(ir_module=add, args=[2, 3])["result"], 5)
+                for source in (dict(ir_module=add), dict(wasm_bytes=backend.compile_wasm(add))):
+                    self.assertEqual(
+                        backend.execute_wasm(**source, args=[2, 3], export="sum")["result"], 5
+                    )
+                results = backend.eval_cases_batch(rows)
+                for result, passed, row in zip(
+                    results, [1, 0, 0, 0, 0, 1, 1, 0, 2], rows, strict=True
+                ):
+                    total = len(row["cases"])
+                    self.assertEqual((result["passed"], result["total"]), (passed, total))
+                    self.assertEqual(result["all_passed"], passed == total)
+                    self.assertAlmostEqual(result["pass_rate"], passed / total)
+                    self.assertFalse(result["trapped"])
 
     def test_batch_mock_dispatch_and_live_pyo3_parity(self) -> None:
         native = _MockNativeModule()
@@ -438,7 +482,12 @@ class NativeAccelTest(unittest.TestCase):
             AccelBackend(prefer_native=False) as sub,
         ):
             self.assertTrue(nat.is_native)
+            mask_reqs.append({"param_types": [], "locals": []})
             nat_m = nat.mask_step_batch(mask_reqs)
+            for native, fallback in zip(nat_m, sub.mask_step_batch(mask_reqs), strict=True):
+                for key in ("valid_mask", "is_finished", "module"):
+                    self.assertEqual(native[key], fallback[key], key)
+            self.assertNotIn("local_get_0", nat_m[-1]["valid_token_names"])
             self.assertTrue(nat_m[0]["ok"] and nat_m[0]["is_finished"])
             self.assertIsNotNone(nat_m[0]["module"])
             self.assertTrue(nat_m[1]["ok"] and not nat_m[1]["is_finished"])

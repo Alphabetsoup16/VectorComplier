@@ -74,6 +74,24 @@ pub struct CompiledI32Ir<'a> {
     total_locals: usize,
 }
 
+/// Arithmetic traps, distinct from evaluator or host errors during replay.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ArithmeticTrap {
+    DivisionByZero,
+    SignedOverflow,
+}
+
+impl std::fmt::Display for ArithmeticTrap {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::DivisionByZero => "division by zero",
+            Self::SignedOverflow => "signed overflow",
+        })
+    }
+}
+
+impl std::error::Error for ArithmeticTrap {}
+
 impl<'a> CompiledI32Ir<'a> {
     /// Validate `module` and verify it lies in the supported `i32` scalar subset.
     pub fn new(module: &'a Module) -> Result<Self> {
@@ -327,8 +345,8 @@ fn eval_instrs(
                 let a = stack
                     .pop()
                     .ok_or_else(|| anyhow!("stack underflow at i32_div_s lhs"))?;
-                anyhow::ensure!(b != 0, "division by zero in i32_div_s");
-                anyhow::ensure!(!(a == i32::MIN && b == -1), "signed overflow in i32_div_s");
+                anyhow::ensure!(b != 0, ArithmeticTrap::DivisionByZero);
+                anyhow::ensure!(!(a == i32::MIN && b == -1), ArithmeticTrap::SignedOverflow);
                 stack.push(a.wrapping_div(b));
             }
             Instr::I32DivU => {
@@ -338,7 +356,7 @@ fn eval_instrs(
                 let a = stack
                     .pop()
                     .ok_or_else(|| anyhow!("stack underflow at i32_div_u lhs"))?;
-                anyhow::ensure!(b != 0, "division by zero in i32_div_u");
+                anyhow::ensure!(b != 0, ArithmeticTrap::DivisionByZero);
                 stack.push(((a as u32) / (b as u32)) as i32);
             }
             Instr::I32RemS => {
@@ -348,7 +366,7 @@ fn eval_instrs(
                 let a = stack
                     .pop()
                     .ok_or_else(|| anyhow!("stack underflow at i32_rem_s lhs"))?;
-                anyhow::ensure!(b != 0, "division by zero in i32_rem_s");
+                anyhow::ensure!(b != 0, ArithmeticTrap::DivisionByZero);
                 stack.push(a.wrapping_rem(b));
             }
             Instr::I32RemU => {
@@ -358,7 +376,7 @@ fn eval_instrs(
                 let a = stack
                     .pop()
                     .ok_or_else(|| anyhow!("stack underflow at i32_rem_u lhs"))?;
-                anyhow::ensure!(b != 0, "division by zero in i32_rem_u");
+                anyhow::ensure!(b != 0, ArithmeticTrap::DivisionByZero);
                 stack.push(((a as u32) % (b as u32)) as i32);
             }
             Instr::I32Eq => bin(stack, |a, b| i32::from(a == b))?,

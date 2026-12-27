@@ -412,7 +412,8 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                 "required": ["ok", "mode"],
                 "properties": {
                     "ok": { "type": "boolean" },
-                    "mode": { "type": "string", "enum": ["equivalence", "smt2", "receipt", "certificate", "verify_certificate"] },
+                    "logic": { "type": ["string", "null"] },
+                    "mode": { "type": "string", "enum": ["equivalence", "smt2", "receipt", "certificate", "verify_certificate", "contract_check"] },
                     "signature_scheme": { "type": ["string", "null"] },
                     "equivalent": { "type": ["boolean", "null"] },
                     "proven_formal": { "type": ["boolean", "null"] },
@@ -490,7 +491,7 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "ir_tokens": { "type": "string", "description": "Compact token shorthand Program IR (e.g. \"arg0 arg1 add ret\")." },
                     "num_params": { "type": "integer", "minimum": 0, "maximum": 4, "description": "Optional i32 parameter count when using `ir_tokens` (inferred if omitted)." },
                     "wasm_path": { "type": "string", "description": "Path to compiled `.wasm` file." },
-                    "export": { "type": "string", "default": "run" },
+                    "export": { "type": "string", "description": "Override the declared IR export. Raw Wasm defaults to run." },
                     "args": { "type": "array", "items": { "type": "integer" }, "description": "i32 arguments matching function arity (supply `args` or `typed_args`)." },
                     "typed_args": {
                         "type": "array",
@@ -742,6 +743,7 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     },
                     "num_params": { "type": "integer", "minimum": 0, "maximum": 4, "default": 2 },
                     "num_locals": { "type": "integer", "minimum": 0, "maximum": 4, "default": 0 },
+                    "locals": { "type": "array", "maxItems": 4, "items": { "type": "string", "enum": ["i32", "i64", "f32"] } },
                     "param_types": {
                         "type": "array",
                         "items": { "type": "string", "enum": ["i32", "i64", "f32"] },

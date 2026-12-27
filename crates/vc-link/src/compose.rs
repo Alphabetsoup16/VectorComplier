@@ -324,45 +324,13 @@ pub struct ComposeOutcome {
     pub all_stages_z3_proven: bool,
 }
 
-fn parse_stage_io_str(raw: &str) -> Result<Vec<(Vec<i32>, i32)>> {
-    let mut out = Vec::new();
-    for part in raw.split(';').map(str::trim).filter(|s| !s.is_empty()) {
-        let (lhs, rhs) = part.split_once("->").with_context(|| {
-            format!("invalid stage I/O entry `{part}` (expected `args->expect`)")
-        })?;
-        let expect_i32 = rhs
-            .trim()
-            .parse::<i32>()
-            .with_context(|| format!("invalid i32 expect `{rhs}`"))?;
-        let args = if lhs.trim().is_empty() {
-            Vec::new()
-        } else {
-            lhs.split(',')
-                .map(|t| {
-                    t.trim()
-                        .parse::<i32>()
-                        .with_context(|| format!("invalid i32 arg `{t}`"))
-                })
-                .collect::<Result<Vec<i32>>>()?
-        };
-        out.push((args, expect_i32));
-    }
-    ensure!(!out.is_empty(), "stage `io` specification is empty");
-    let arity = out[0].0.len();
-    ensure!(
-        out.iter().all(|(a, _)| a.len() == arity),
-        "inconsistent arity across stage `io` cases"
-    );
-    Ok(out)
-}
-
 fn resolve_stage_cases(stage: &DagStageSpec) -> Result<Vec<(Vec<i32>, i32)>> {
     if let Some(ref c) = stage.cases {
         ensure!(!c.is_empty(), "stage `{}` has empty `cases`", stage.name);
         return Ok(c.clone());
     }
     if let Some(ref io) = stage.io {
-        return parse_stage_io_str(io);
+        return crate::plan::parse_io_str(io);
     }
     Ok(Vec::new())
 }

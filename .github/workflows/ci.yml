@@ -48,7 +48,7 @@ jobs:
       - name: Install Z3 & Python test tooling
         run: |
           sudo apt-get update && sudo apt-get install -y z3
-          pip install pytest hypothesis numpy
+          pip install pytest hypothesis numpy jsonschema
 
       - name: cargo fmt
         if: needs.lint-and-schema.outputs.scope == 'full'
@@ -96,6 +96,18 @@ jobs:
         run: |
           pytest sdk/python/tests
           bash scripts/demo.sh
+
+      - name: Verify native and subprocess parity
+        if: needs.lint-and-schema.outputs.scope == 'full'
+        env:
+          MANIFOLD_BIN: ${{ github.workspace }}/target/debug/manifold
+          VECTORC_BIN: ${{ github.workspace }}/target/debug/vectorc
+          PYTHONPATH: ${{ github.workspace }}/sdk/python
+        run: |
+          cargo build --manifest-path crates/vc-py/Cargo.toml --target-dir target
+          cp target/debug/lib_vc_py.so sdk/python/vectorcompiler/_vc_py.so
+          python -c 'from vectorcompiler.native_accel import has_native_batch_accel; assert has_native_batch_accel()'
+          pytest -q sdk/python/tests/test_native_accel.py
 
   lint-and-schema:
     name: Python Lint & JSON Schema

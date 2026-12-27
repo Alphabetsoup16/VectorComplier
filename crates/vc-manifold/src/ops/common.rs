@@ -295,57 +295,18 @@ pub fn parse_solver(raw: Option<&str>) -> Result<SolverBackend, OpError> {
 
 /// Parse inline `--io "1,2->3; 40,2->42; -1,1->0"` or zero-arg `"->42"`.
 pub fn parse_inline_io(raw: &str) -> Result<Vec<CasePair>, OpError> {
-    let mut cases = Vec::new();
-    for entry in raw.split(';').map(str::trim).filter(|s| !s.is_empty()) {
-        let (lhs, rhs) = entry.split_once("->").ok_or_else(|| {
+    vc_link::plan::parse_io_str(raw)
+        .map(|rows| {
+            rows.into_iter()
+                .map(|(args, expect_i32)| CasePair { args, expect_i32 })
+                .collect()
+        })
+        .map_err(|e| {
             OpError::new(
-                format!("malformed `--io` entry `{entry}`"),
-                "Format entries as `a,b->out; ...` (or `->42` for 0-arg constants).",
+                e.to_string(),
+                "Use signed i32 examples with consistent arity, e.g. 1,2->3; 40,2->42 or ()->42.",
             )
-        })?;
-        let expect_i32 = rhs.trim().parse::<i32>().map_err(|_| {
-            OpError::new(
-                format!("invalid i32 expectation `{}` in `{entry}`", rhs.trim()),
-                "Output expectations must fit in signed 32-bit integers.",
-            )
-        })?;
-        let lhs_trim = lhs.trim();
-        let args = if lhs_trim.is_empty() || lhs_trim == "()" {
-            Vec::new()
-        } else {
-            lhs_trim
-                .split(',')
-                .map(|tok| {
-                    tok.trim().parse::<i32>().map_err(|_| {
-                        OpError::new(
-                            format!("invalid i32 argument `{tok}` in `{entry}`"),
-                            "Comma-separated input args must fit in i32.",
-                        )
-                    })
-                })
-                .collect::<Result<Vec<i32>, OpError>>()?
-        };
-        cases.push(CasePair { args, expect_i32 });
-    }
-    if cases.is_empty() {
-        return Err(OpError::new(
-            "`io` specification is empty",
-            "Provide at least one `args->expect_i32` example, e.g. \"1,2->3; 40,2->42\".",
-        ));
-    }
-    let arity = cases[0].args.len();
-    for (i, c) in cases.iter().enumerate() {
-        if c.args.len() != arity {
-            return Err(OpError::new(
-                format!(
-                    "inconsistent input arity at case {i}: got {}, expected {arity}",
-                    c.args.len()
-                ),
-                "Every I/O example must have the same number of input arguments.",
-            ));
-        }
-    }
-    Ok(cases)
+        })
 }
 
 pub fn parse_synth_cases(args: &serde_json::Map<String, Value>) -> Result<Vec<CasePair>, OpError> {

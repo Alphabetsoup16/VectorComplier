@@ -3,6 +3,7 @@
 import json
 import os
 import shutil
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -128,10 +129,10 @@ def test_torch_checkpoint_decode(tmp_path, monkeypatch):
     artifact = SimpleNamespace(
         metadata=dict(layer_split=1, lora_rank=2, lora_alpha=4, num_think_tokens=1), head_path=path
     )
-    backend = neural.TorchNativeWasmBackend(artifact, backbone_path=".")
+    model.save_pretrained(tmp_path)
+    backend = neural.TorchNativeWasmBackend(artifact, backbone_path=str(tmp_path))
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
     monkeypatch.setattr(torch.backends.mps, "is_available", lambda: False)
-    monkeypatch.setattr(tr.AutoModelForCausalLM, "from_pretrained", lambda *a, **kw: model)
     monkeypatch.setattr(
         tr.AutoTokenizer,
         "from_pretrained",
@@ -310,3 +311,115 @@ def test_typed_abstract_receipt_keeps_scope(model, tmp_path):
     assert res["solver"] == replay["solver"] == "z3 (QF_UFBV abstract)"
     assert res["formal_equivalent"] is replay["formal_equivalent"] is False
     assert res["counterexample"] is None
+
+
+def test_incompatible_batch_expectation(model):
+    client = model._get_client()
+    args = [dict(type="i64", value=2)]
+    result = client.run(
+        ir=module(x, typ="i64"),
+        cases=[
+            dict(typed_args=args),
+            dict(typed_args=args, expect_i32=2),
+        ],
+    )
+    assert not result["ok"] and result["matched_expect"] is False
+    assert (result["cases_passed"], result["cases_total"]) == (1, 2)
+    assert [(r["ok"], r["matched_expect"]) for r in result["batch_results"]] == [
+        (True, None),
+        (False, False),
+    ]
+
+
+def test_contract_check_schema_and_concrete_refutation(model):
+    from vectorcompiler._contracts import safety_outcome
+
+    client = model._get_client()
+    identity = module(x, typ="i64")
+    zero = module(dict(op="i64_const", value=0), typ="i64")
+    contract = dict(kind="functional_equivalence", spec_ir=zero)
+    out = model.run(ir=identity, safety_contract=contract)
+    assert not out.z3_verified and out.verdict.solver_outcome == "refuted"
+    report = client.certify_contracts(identity, [contract], proof_only=True)
+    report["contracts"][0].update(proven=True, solver="concrete refutation")
+    report["all_contracts_proven"] = True
+    assert safety_outcome(report, contract["kind"]) == "unknown"
+
+
+def test_cli_matches_mcp(model, tmp_path):
+    binary = os.environ.get("MANIFOLD_BIN") or shutil.which("manifold")
+    client = model._get_client()
+    ir = dict(module(x), export_name="identity")
+    path = tmp_path / "identity.vcir"
+    path.write_text(json.dumps(ir))
+    run = [binary, "--json", "run", "--ir", str(path), "--args", "7"]
+    result = json.loads(subprocess.check_output(run))
+    assert result["result_i32"] == client.run(ir=ir, args=[7])["result_i32"] == 7
+    assert subprocess.run([*run, "--export", "missing"], capture_output=True).returncode != 0
+
+    contracts = [{"kind": "non_negative"}]
+    verify = [
+        binary,
+        "--json",
+        "verify",
+        "--ir",
+        str(path),
+        "--contracts-json",
+        json.dumps(contracts),
+        "--proof-only",
+        "--solver",
+        "z3",
+    ]
+    for n in (0, -1):
+        candidate = module(k(n))
+        path.write_text(json.dumps(candidate))
+        cli = json.loads(subprocess.check_output(verify))
+        mcp = client.certify_contracts(candidate, contracts, proof_only=True, solver="z3")
+        assert cli["mode"] == mcp["mode"] == "contract_check"
+        assert cli["all_contracts_proven"] == mcp["all_contracts_proven"] == (n >= 0)
+        assert cli["cert_bundle"] is mcp["cert_bundle"] is None
+    cert = tmp_path / "unexpected.json"
+    assert subprocess.run([*verify, "--cert-out", str(cert)], capture_output=True).returncode != 0
+    assert not cert.exists()
+
+
+def test_contract_schema(model):
+    jsonschema = pytest.importorskip("jsonschema")
+    client = model._get_client()
+    schema = next(t["outputSchema"] for t in client.list_tools() if t["name"] == "manifold_verify")
+    for value in (0, -1):
+        report = client.certify_contracts(
+            module(k(value)), [{"kind": "non_negative"}], proof_only=True
+        )
+        assert report["mode"] == "contract_check"
+        jsonschema.validate(report, schema)
+        assert report["all_contracts_proven"] is (value >= 0)
+
+
+def test_distinguish_trap_kinds(model):
+    client = model._get_client()
+    div = dict(op="i32_div_s")
+    zero = module(x, k(0), div)
+    overflow = module(k(-(2**31)), k(-1), div)
+    for other, same in [(module(k(1), k(0), div), True), (overflow, False)]:
+        report = client.verify(zero, other, solver="z3")
+        assert report["formal_equivalent"] is same
+        assert report["counterexample"] is None
+
+
+def test_floating_evidence_reports_query_logic(model):
+    identity = module(x, typ="f32")
+    product = module(x, dict(op="f32_const", value=1.0), dict(op="f32_mul"), typ="f32")
+    out = model.run(ir=product, reference_ir=identity)
+    assert out.verdict.domain == "QF_FPBV:f32"
+
+
+def test_binary_override_precedence(monkeypatch, tmp_path):
+    from vectorcompiler.auto import _find_local_binary
+
+    explicit, override = tmp_path / "explicit", tmp_path / "override"
+    explicit.touch()
+    override.touch()
+    monkeypatch.setenv("VECTORC_BIN", str(override))
+    assert _find_local_binary("vectorc", explicit) == explicit
+    assert _find_local_binary("vectorc") == override

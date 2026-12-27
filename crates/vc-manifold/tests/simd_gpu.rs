@@ -416,16 +416,16 @@ fn simd_gpu_bench_v1_all_8_kernels_parity_aliasing_and_shaders() {
         "hf_spend_usd": 0.0,
         "kernels": results,
     });
-    let res_path = root.join("benchmarks/results/simd_gpu_bench_v1_results.json");
-    if let Some(parent) = res_path.parent() {
-        fs::create_dir_all(parent).expect("create results dir");
+    let rendered = format!(
+        "{}\n",
+        serde_json::to_string_pretty(&summary).expect("json")
+    );
+    if let Some(dir) = std::env::var_os("VC_BENCH_REPORT_DIR") {
+        fs::create_dir_all(&dir).expect("create results dir");
+        fs::write(
+            std::path::PathBuf::from(dir).join("simd_gpu_bench_v1_results.json"),
+            rendered,
+        )
+        .expect("write benchmark report");
     }
-    fs::write(
-        &res_path,
-        format!(
-            "{}\n",
-            serde_json::to_string_pretty(&summary).expect("json")
-        ),
-    )
-    .expect("write simd_gpu_bench_v1_results.json");
 }

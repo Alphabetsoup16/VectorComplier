@@ -9,8 +9,8 @@ use vc_ir::decompile::decompile_module;
 use vc_lower_wasm::{lift_wasm_function, lower_module};
 use vc_refine::{canonicalize_module, EGraphConfig};
 use vc_smt::{
-    check_equivalence_with_host, check_safety_contract, diff_trace_against_predicted,
-    equivalence_query_smtlib, CompiledI32Ir, SafetyContractSpec,
+    check_safety_contract, diff_trace_against_predicted, equivalence_query_smtlib,
+    solver::check_equivalence_with_logic, CompiledI32Ir, SafetyContractSpec,
 };
 use vc_verify::{
     load_certificate_envelope, parse_ed25519_signing_key, parse_ed25519_verifying_key,
@@ -166,7 +166,7 @@ pub(crate) fn op_verify(args: &serde_json::Map<String, Value>) -> Result<OpOutco
         });
     }
 
-    let report = if link_builtin || link_table.is_some() {
+    let (report, logic) = if link_builtin || link_table.is_some() {
         let (_tbl, reg) = load_link_context(link_table.map(Path::new), link_builtin, None, 50_000)
             .map_err(|e| {
                 OpError::new(
@@ -175,9 +175,9 @@ pub(crate) fn op_verify(args: &serde_json::Map<String, Value>) -> Result<OpOutco
                 )
             })?;
         let host_eval = |m: &str, n: &str, a: &[i32]| reg.invoke_i32(m, n, a);
-        check_equivalence_with_host(&spec_mod, &cand_mod, solver, Some(&host_eval))
+        check_equivalence_with_logic(&spec_mod, &cand_mod, solver, Some(&host_eval))
     } else {
-        check_equivalence_with_host(&spec_mod, &cand_mod, solver, None)
+        check_equivalence_with_logic(&spec_mod, &cand_mod, solver, None)
     }
     .map_err(|e| {
         OpError::new(
@@ -233,6 +233,7 @@ pub(crate) fn op_verify(args: &serde_json::Map<String, Value>) -> Result<OpOutco
     let structured = json!({
         "ok": true,
         "mode": "equivalence",
+        "logic": logic,
         "equivalent": report.equivalent,
         "proven_formal": report.proven_formal,
         "solver": report.solver,
@@ -1230,7 +1231,7 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
             let scalar_json = scalar_to_json(&got_scalar);
             let matched = spec
                 .expect
-                .and_then(|e| got_i32.map(|g| g == e && mem_ok))
+                .map(|e| got_i32 == Some(e) && mem_ok)
                 .or_else(|| expect_mem.as_ref().map(|_| mem_ok));
             if spec.expect.is_some() || expect_mem.is_some() {
                 any_expect = true;
@@ -1323,7 +1324,7 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
     }
 
     let matched_expect = match (spec.expect, expect_mem.as_ref()) {
-        (Some(e), _) => got_i32.map(|g| g == e && mem_ok),
+        (Some(e), _) => Some(got_i32 == Some(e) && mem_ok),
         (None, Some(_)) => Some(mem_ok),
         (None, None) => None,
     };

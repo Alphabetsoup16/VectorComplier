@@ -1691,6 +1691,14 @@ pub fn equivalence_query_smtlib_with_options(
     cand: &Module,
     abstract_fp_div: bool,
 ) -> Result<String> {
+    query_with_logic(spec, cand, abstract_fp_div).map(|(smt, _)| smt)
+}
+
+pub(crate) fn query_with_logic(
+    spec: &Module,
+    cand: &Module,
+    abstract_fp_div: bool,
+) -> Result<(String, &'static str)> {
     validate_module(spec)?;
     validate_module(cand)?;
     if spec.func.sig != cand.func.sig {
@@ -1905,7 +1913,7 @@ pub fn equivalence_query_smtlib_with_options(
         smt.push_str("(check-sat)\n");
         let _ = writeln!(smt, "(get-value ({params_call}))");
     }
-    Ok(smt)
+    Ok((smt, logic))
 }
 
 #[cfg(test)]

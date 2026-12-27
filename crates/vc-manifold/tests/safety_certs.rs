@@ -217,16 +217,16 @@ fn cert_bench_v1_all_10_scenarios_pass_with_z3_and_dsse_ed25519() {
         "hf_spend_usd": 0.0,
         "scenarios": results,
     });
-    let res_path = root.join("benchmarks/results/cert_bench_v1_results.json");
-    if let Some(parent) = res_path.parent() {
-        fs::create_dir_all(parent).expect("create results dir");
+    let rendered = format!(
+        "{}\n",
+        serde_json::to_string_pretty(&summary).expect("json")
+    );
+    if let Some(dir) = std::env::var_os("VC_BENCH_REPORT_DIR") {
+        fs::create_dir_all(&dir).expect("create results dir");
+        fs::write(
+            std::path::PathBuf::from(dir).join("cert_bench_v1_results.json"),
+            rendered,
+        )
+        .expect("write benchmark report");
     }
-    fs::write(
-        &res_path,
-        format!(
-            "{}\n",
-            serde_json::to_string_pretty(&summary).expect("json")
-        ),
-    )
-    .expect("write cert_bench_v1_results.json");
 }

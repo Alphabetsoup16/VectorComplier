@@ -268,7 +268,48 @@ fn eval_add_vcir_against_vectorbench_v0() {
     assert_eq!(summary["suite_id"], "vectorbench_v0");
     assert_eq!(summary["ok"], true);
     assert_eq!(summary["metrics"]["tasks_passed"], 1);
-    assert_eq!(summary["metrics"]["execute_rate"], 1.0);
+    for key in ["execute_rate", "validate_rate", "compile_rate"] {
+        assert_eq!(summary["metrics"][key], 1.0);
+    }
+    assert!(summary["tasks"]
+        .as_object()
+        .unwrap()
+        .values()
+        .all(|task| task["ok"] == true));
+}
+
+#[test]
+fn duplicate_suite_ids_fail_before_filtering() {
+    let path = std::env::temp_dir().join(format!("vc-suite-{}.json", std::process::id()));
+    for manifests in [["add", "mul"], ["mul", "add"]] {
+        let tasks = manifests
+            .map(|name| serde_json::json!({"task_id":"same","manifest":format!("{name}.json")}));
+        std::fs::write(
+            &path,
+            serde_json::json!({"schema_version":1,"suite_id":"duplicate","tasks":tasks})
+                .to_string(),
+        )
+        .unwrap();
+        for filter in [None, Some("same"), Some("missing")] {
+            let mut cmd = Command::new(vectorc());
+            cmd.current_dir(repo_root())
+                .args([
+                    "eval",
+                    "-i",
+                    "benchmarks/programs/add.vcir",
+                    "--json",
+                    "--suite",
+                ])
+                .arg(&path);
+            if let Some(id) = filter {
+                cmd.args(["--task", id]);
+            }
+            let out = cmd.output().unwrap();
+            assert!(!out.status.success());
+            assert!(String::from_utf8_lossy(&out.stderr).contains("duplicate task_id"));
+        }
+    }
+    std::fs::remove_file(path).unwrap();
 }
 
 #[test]
