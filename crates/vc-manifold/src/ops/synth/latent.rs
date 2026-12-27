@@ -8,8 +8,8 @@ use std::time::Instant;
 use base64::{engine::general_purpose::STANDARD as BASE64_STD, Engine as _};
 use serde_json::{json, Value};
 use vc_bridge::{
-    f16_to_f32, typed_sig_id, DirectLatentWasmDecoder, LatentProjector, LatentResampler,
-    ProjectedLatent, PromptLatentBridge, TypedIoCase, TypedSpecEncoder,
+    f16_to_f32, typed_sig_id, DirectLatentWasmDecoder, LatentProjector, ProjectedLatent,
+    PromptLatentBridge, TypedIoCase, TypedSpecEncoder,
 };
 use vc_ir::decompile::decompile_module;
 use vc_ir::{
@@ -24,7 +24,7 @@ use vc_verify::{sha256_hex, CompileLimits, CompiledModule, WasmPolicy};
 use super::super::common::{
     ir_err, load_link_context_cached, parse_opt_lang, write_verification_receipt,
 };
-use super::super::{ManifoldEngine, OpError, OpOutcome};
+use super::super::{ManifoldEngine, OpError, OpOutcome, SequenceAdapter};
 use super::{
     budget_exhausted_now, build_meter_json, concrete_to_typed_scalar, parse_budget_ms,
     parse_val_type_str, parse_val_types_opt, resolve_effort_params, typed_to_concrete,
@@ -226,12 +226,9 @@ impl ManifoldEngine {
     ) -> Result<ProjectedLatent, OpError> {
         let refs: Vec<&[f32]> = seq_vecs.iter().map(Vec::as_slice).collect();
         if let Some(p) = adapter_path {
-            let resampler = LatentResampler::from_file(Path::new(p)).map_err(|e| {
-                OpError::new(
-                    format!("load resampler `adapter_weights` `{p}` failed: {e:#}"),
-                    "Provide a valid `latent_resampler_v1` Safetensors checkpoint.",
-                )
-            })?;
+            let SequenceAdapter::Resampler(resampler) = self.sequence_adapter(Path::new(p))? else {
+                return Err(OpError::new("expected a sequence resampler", "Use a latent_resampler_v1 checkpoint."));
+            };
             resampler.project_sequence(&refs)
         } else {
             let resampler = self.load_resampler().ok_or_else(|| {
@@ -423,9 +420,10 @@ impl ManifoldEngine {
                     return Ok(Some(DirectDecoderHandle::Borrowed(dec)));
                 }
             }
-            return Ok(self
-                .load_direct_decoder_cached(path)?
-                .map(DirectDecoderHandle::Shared));
+            return Ok(match self.sequence_adapter(path)? {
+                SequenceAdapter::Direct(decoder) => Some(DirectDecoderHandle::Shared(decoder)),
+                SequenceAdapter::Resampler(_) => None,
+            });
         }
         if let Some(dec) = self.load_direct_decoder() {
             if seq_vecs

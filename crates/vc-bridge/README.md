@@ -1,36 +1,12 @@
 # vc-bridge
 
-**Latent → Program IR:** maps continuous latent vectors `z` (`f32[256]`) into validated `vc_ir::Module`s in `#![forbid(unsafe_code)]` Rust.
+Owns checkpoint parsing and model inference in Rust. Encoders map behavioral examples or model hidden states into latent representations. Decoders turn the supported model inputs into constrained token sequences and Program IR. The token grammar lives in [vc-ir](../vc-ir/README.md).
 
-```mermaid
-flowchart LR
-  Z["z [256]"] --> DEC["SafetensorsLatentDecoder"]
-  MASK["StackMaskState"] --> DEC
-  DEC --> TOK["31-token IR sequence"]
-  TOK --> VAL["decode_tokens + validate_module"]
-```
+| Input or task | Entry point |
+| --- | --- |
+| Classic 256-element latent vector | [`LatentDecoder`](src/decoder.rs) with the deterministic golden fixture, stub, or [`SafetensorsLatentDecoder`](src/transformer.rs) for the learned model |
+| Typed behavioral examples | [`TypedSpecEncoder`](src/typed_encoder.rs) and [`TypedLatentDecoder`](src/typed_decoder.rs) |
+| Hidden-state tensor or latent adapter | [`DirectLatentWasmDecoder`](src/direct_decoder.rs) and [latent adapters](src/latent_adapter.rs) |
+| Checkpoint parsing and architecture metadata | [`SafeTensors`](src/safetensors.rs) and the [model manifest](../../models/manifest.json) |
 
-## Decoders
-
-| Implementation | Behavior |
-|---|---|
-| `StubLatentDecoder` | Validates `z.len() == 256` then errors until a learned decoder is selected |
-| `GoldenLatentDecoder` | Deterministic `add` IR for pipeline smoke tests |
-| `SafetensorsLatentDecoder` | Zero-dependency `.safetensors` parser + KV-cached causal Transformer masked by `StackMaskState` |
-
-## CLI usage
-
-```bash
-cargo run --locked -p vc-cli -- decode-z \
-  -z benchmarks/fixtures/z_add.json \
-  -o /tmp/out.vcir \
-  --decoder safetensors \
-  --weights models/typed_decoder_v2.safetensors \
-  --params 2
-```
-
-## Docs
-
-- [ARCHITECTURE.md](../../docs/ARCHITECTURE.md)
-- [MLX_AND_LATENT_SEARCH.md](../../docs/MLX_AND_LATENT_SEARCH.md)
-- [PROGRAM_IR.md](../../docs/PROGRAM_IR.md)
+Run `cargo test --locked -p vc-bridge`. Use the [typed decoder parity tests](tests/typed_wasm_v2.rs), [direct decoder fixtures](tests/direct_latent_decoder.rs) or [parser properties](tests/safetensors_proptest.rs) for focused changes. See the [MLX tooling guide](../../mlx/README.md) for evaluator and model-side code.

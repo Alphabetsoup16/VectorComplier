@@ -353,9 +353,6 @@ impl LatentSymbolTable {
                 .filter(|k| uniq.insert(k.clone()))
                 .collect();
             let allowed = builtins.allow_only(&filtered)?;
-            for (raw_meta, key) in allowed.list_meta().into_iter().zip(filtered.iter()) {
-                let _ = (raw_meta, key);
-            }
             // Merge into reg via builtin invocation delegation.
             for meta in allowed.list_meta() {
                 let builtins_ref = builtins.clone();

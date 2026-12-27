@@ -1,6 +1,6 @@
 # Program IR v2 (agent language guide)
 
-VectorCompiler’s executable waist is **Program IR v2** (`.vcir` JSON). Authority: `validate_module` in `vc-ir` + `schemas/program_ir_v2.schema.json`.
+Program IR v2 is stored as `.vcir` JSON. See the [IR guide](../docs/PROGRAM_IR.md), [validator](../crates/vc-ir/src/validate.rs) and [schema](../schemas/program_ir_v2.schema.json).
 
 ## Module shape
 
@@ -44,6 +44,6 @@ VectorCompiler’s executable waist is **Program IR v2** (`.vcir` JSON). Authori
 
 1. Emit or edit `.vcir` JSON.
 2. `vectorc validate -i prog.vcir --json` — structured diagnostics (`VCIR_*` codes).
-3. `vectorc explain VCIR_STK001 --json` / `vectorc fix --plan -i prog.vcir --json`.
+3. Read the [diagnostic code and repair fields](diagnostics.md) and correct the IR.
 4. `vectorc compile` → Wasm; `vectorc check` / `vectorc eval` for behavioral oracle.
-5. Latent path: `z` (`f32[256]`) → `vectorc decode-z --decoder safetensors --weights models/decoder_v1.safetensors` → 100%-valid Program IR via `StackMaskState`.
+5. Use `manifold verify --spec-ir reference.vcir --cand-ir prog.vcir --solver z3` for equivalence to an independent reference.

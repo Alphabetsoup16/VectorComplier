@@ -1,31 +1,20 @@
 # Scripts
 
-Operator, verification, and release helpers for VectorCompiler.
-
-## Quick Commands
+Run these checkout helpers from the repository root. The [development guide](../docs/DEVELOPMENT.md) covers setup and which checks CI runs.
 
 ```bash
-./scripts/dev.py check            # full local checks, leaves installed binaries alone
+./scripts/dev.py check --changed
+./scripts/dev.py check --site
 cargo build --locked --release --target-dir target --bin manifold --bin vectorc
-./scripts/dev.py smoke            # quick trap and memory tests with the pair above, pytest and Z3
-./scripts/dev.py bump 2.5.0      # Atomic semver bump across Rust, Python SDK, installer, docs
-./scripts/dev.py clean --dry-run  # omit --dry-run to remove local debug and Python caches
-bash scripts/demo.sh             # 30-second synth -> Z3 -> superopt + firewall -> DSSE -> Wasmtime demo
+./scripts/dev.py smoke
+./scripts/dev.py clean --dry-run
 ```
 
-## Script Index
-
-| Script | Purpose | Deps |
-|---|---|---|
-| [`dev.py`](dev.py) | Unified zero-dependency dev runner (`check`, `smoke`, `bump`, `sync-bin`, `clean`) | Python 3 stdlib |
-| [`demo.sh`](demo.sh) | Interactive 5-stage end-to-end verification demo | bash + `manifold` |
-| [`demo_wasmtime.py`](demo_wasmtime.py) | End-to-end verification demo: compile `.wasm` (`0` code tokens) → Z3 proof → stock `wasmtime --invoke run` | Python + `manifold` + `vectorc` + `wasmtime` |
-| [`install.sh`](install.sh) | SHA-256-verified GitHub Release binary installer (`manifold` + `vectorc`) | POSIX sh + curl + tar |
-| [`sync-packaging.sh`](sync-packaging.sh) | Sync Homebrew formula & installer SHA-256 digests from release assets | bash + python3 |
-| [`bootstrap-dev.sh`](bootstrap-dev.sh) | Check pinned Rust toolchain and optional local dev tools | bash |
-| [`preflight-lite.sh`](preflight-lite.sh) | Fast local PR gate (`fmt`, `clippy`, core tests) | Rust |
-| [`preflight.sh`](preflight.sh) | Extended local gate (`vectorc bench`, audit, deny) | Rust + optional audit/deny |
-| [`validate-schemas.sh`](validate-schemas.sh) | Validate `.vcir` fixtures, bench manifests, datasets, and receipts against `schemas/` | jq + `check-jsonschema` |
-| [`verify-dataset-manifest.sh`](verify-dataset-manifest.sh) | Verify SHA-256 checksums of dataset manifest artifacts | bash |
-| [`target-size.sh`](target-size.sh) / [`clean.sh`](clean.sh) | Cargo target size inspection & checkout-only target cleanup | bash, Python 3 |
-| [`vectorc-prefix.sh`](vectorc-prefix.sh) | Helper exporting `VECTORC` using the pinned toolchain | bash |
+| Area | Entry points |
+| --- | --- |
+| Local checks and toolchain setup | [`dev.py`](dev.py), [`bootstrap-dev.sh`](bootstrap-dev.sh), [`preflight-lite.sh`](preflight-lite.sh) and [`preflight.sh`](preflight.sh) |
+| CI path routing and site checks | [`ci_scope.py`](ci_scope.py), [routing tests](test_ci_scope.py) and [`check_site.mjs`](check_site.mjs) |
+| Schema and dataset checks | [`validate-schemas.sh`](validate-schemas.sh) and [`verify-dataset-manifest.sh`](verify-dataset-manifest.sh) |
+| End-to-end demos | [`demo.sh`](demo.sh) and [`demo_wasmtime.py`](demo_wasmtime.py) |
+| Release installation and digest updates | [`install.sh`](install.sh), [`sync-packaging.sh`](sync-packaging.sh) and the [packaging guide](../packaging/README.md) |
+| Local binary selection and disk use | [`vectorc-prefix.sh`](vectorc-prefix.sh), [`target-size.sh`](target-size.sh) and [`clean.sh`](clean.sh) |

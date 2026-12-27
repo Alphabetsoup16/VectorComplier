@@ -1,6 +1,6 @@
 # Validation diagnostic codes (`VCIR_*`)
 
-Stable codes from `vc_ir::ValidationError::code()`. Use `vectorc explain <CODE> --json` for full entries.
+Run `vectorc validate -i prog.vcir --json` for structured diagnostics. See the [code catalog](../crates/vc-ir/src/diagnostics.rs) for definitions.
 
 | Code | Meaning |
 |------|---------|
@@ -21,4 +21,4 @@ Stable codes from `vc_ir::ValidationError::code()`. Use `vectorc explain <CODE> 
 | `VCIR_CTL004` | `block` stack delta wrong |
 | `VCIR_CTL005` | Missing trailing `return` |
 
-Each diagnostic includes `repair.id` for `vectorc fix --plan`.
+Validation diagnostics include a `repair` object with an ID and safety category.

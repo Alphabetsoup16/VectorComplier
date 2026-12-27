@@ -21,8 +21,6 @@ flowchart BT
   VER[vc-verify / HostRegistry]
 
   CLI --> LNK
-  CLI --> MCP
-  CLI --> BR
   CLI --> IR
   CLI --> LOW
   CLI --> REF
@@ -39,36 +37,28 @@ flowchart BT
   LNK --> IR
   LNK --> LOW
   LNK --> REF
+  LNK --> SMT
   LNK --> VER
   BR --> IR
   LOW --> IR
   REF --> IR
   REF --> LOW
+  REF --> SMT
   REF --> VER
   SMT --> IR
 ```
 
-| Crate | Responsibility | Key Types / Entrypoints |
-|---|---|---|
-| **`vc-ir`** | Semantic contract: Program IR v2 AST (`helpers` multi-function DAGs & `call_local`, `imports`, `loop`/`br`/`br_if`, `i64`/`f32`, `i32_load`/`i32_store`), validator, lazy decompiler (`expr`/`rust`/`python`/`c`), `StackMaskState`, `DynamicStackMaskState` & `TypedStackMaskState` | `Module`, `ImportDecl`, `Instr::CallLocal`, `validate_module`, `decompile_module`, `DynamicStackMaskState`, `TypedStackMaskState` |
-| **`vc-lower-wasm`** | Deterministic compiler, Component Model builder (`lower_component` + `cabi_realloc`), & `.wasm` binary lifter (`wasm-encoder` + `wasmparser`) supporting multi-function call DAGs, imports, loops, `i64`/`f32`, & linear memory | `lower_module`, `lower_component`, `lift_wasm_function` |
-| **`vc-verify`** | Sandboxed Wasmtime runtime: `WasmPolicy` allowlists, memory readback, **`CompiledComponent` live Component Model ABI**, `HostRegistry`, fuel & watchdog | `CompiledModule`, `CompiledComponent`, `ComponentArg`, `invoke_scalar_with_memory_readback` |
-| **`vc-bridge`** | Latent trait, `.safetensors` parser, `DirectLatentWasmDecoder`, `TypedSpecEncoder`, `TypedLatentDecoder`, `LatentFeedbackProjector` | `DirectLatentWasmDecoder`, `TypedSpecEncoder`, `TypedLatentDecoder`, `LatentFeedbackProjector` |
-| **`vc-refine`** | `egg` equality saturation (`egraph`, Hacker's Delight identities, `i64` & `f32` rules, `CallLocal` inlining, opaque `call_import` nodes) + `superopt_25` & `.wasm` corpus superopt | `canonicalize_module`, `ProgramRefiner`, `RandomIrRefiner`, `Spec` |
-| **`vc-smt`** | Zero-FFI `QF_BV` (32/64-bit) & `QF_UFBV` SMT-LIB2 lowering, Z3/Bitwuzla drivers, exact `eval_trace` interpreter (`TraceStep`, helper inlining), & host-confirmed fuzzer | `check_equivalence_with_host`, `CompiledI32Ir::eval_trace`, `TraceStep` |
-| **`vc-link`** | Latent Dynamic Linking: `.wasm`/Component Model `.wit` (`record`/`list`/`string`) indexing, `emit_wit_for_module`, subroutine mining, & verified DAGs | `LatentSymbolTable`, `emit_wit_for_module`, `parse_wit_str`, `synthesize_linked` |
-| **`vc-manifold`** | Single-source-of-truth **`manifold` CLI, MCP stdio server, `mask-server`, & binary `latent-server` (`latent_bin_v1`)** backed by unified typed [`ops/synth/`](../crates/vc-manifold/src/ops/synth/mod.rs) (`mod`, `latent`, `typed`) across 7 strict synced tools | `ManifoldEngine`, `tool_catalog`, `McpServer`, `run_mask_server_stdio`, `run_latent_server_stdio` |
-| **`vc-cli`** | Unified `vectorc` binary: `synth`, `link`, `decompile`, `serve-mcp`, `decode-z`, `compile`, `optimize`, `equiv`, `eval`, `check`, `run`, `serve-oracle` | `synth::run_synth`, `link::run_link`, `oracle::run_serve_oracle` |
+See the [crate map](../crates/README.md) for ownership, entry points and tests. The [optional PyO3 extension](../crates/vc-py/README.md) builds in its own workspace for the Python SDK.
 
 ---
 
 ## Architectural Invariants
 
-1. **Validated IR before Wasm** — `lower_module` invokes `validate_module` on every path; invalid IR fails closed before any Wasm bytes are emitted.
-2. **All 9 workspace crates `#![forbid(unsafe_code)]`** — zero `unsafe` blocks anywhere in IR, lowering, Wasmtime sandboxing, `.safetensors` inference, e-graphs, or MCP dispatch.
-3. **Valid by construction in neural decoding** — `SafetensorsLatentDecoder` enforces `vc_ir::tokens::StackMaskState` at every token step, guaranteeing `validate_module` passes for any finite latent vector $z \in \mathbb{R}^{256}$.
-4. **Execution ignorance & pooled runtime** — `vc-verify` shares a process-wide `wasmtime::Engine` (`OnceLock`) with a 0%-idle singleton epoch ticker thread (`Condvar`), enforcing `WasmPolicy` and `Limits` (fuel + optional `max_wall_ms`).
-5. **Exact MLX ↔ Rust parity** — Both [`mlx/model.py`](../mlx/model.py) and [`crates/vc-bridge/src/transformer.rs`](../crates/vc-bridge/src/transformer.rs) implement identical LayerNorm ($\epsilon = 10^{-5}$), tanh-approximation GELU, positional indexing, and `StackMaskState` rules.
+1. **Validated IR before Wasm** — `lower_module` calls `validate_module` before emitting bytes.
+2. **Unsafe Rust at the process boundary** — the IR, lowering and verification libraries forbid unsafe Rust. `vectorc` uses platform calls for Unix subprocess isolation. See [the isolation implementation](../crates/vc-cli/src/isolate.rs).
+3. **Grammar-constrained decoding** — `SafetensorsLatentDecoder` uses `StackMaskState` at each token step and validates the decoded IR.
+4. **Pooled execution** — `vc-verify` shares a process-wide Wasmtime engine and uses an epoch ticker for optional wall-time limits. The runtime applies `WasmPolicy` and fuel limits.
+5. **Shared MLX and Rust decoder conventions** — Both [`mlx/model.py`](../mlx/model.py) and [`crates/vc-bridge/src/transformer.rs`](../crates/vc-bridge/src/transformer.rs) implement identical LayerNorm ($\epsilon = 10^{-5}$), tanh-approximation GELU, positional indexing, and `StackMaskState` rules.
 6. **Single cached engine (`manifold`)** — `ManifoldEngine` caches loaded `.safetensors` models, built-in `LatentSymbolTable` packs, and `egg` rewrite rules in `OnceLock` (`0.24 ms` median MCP `run`, `20.91 ms` cached `synth`, `38,977.5` `mask-server` queries/sec).
 
 ---

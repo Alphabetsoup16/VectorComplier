@@ -935,10 +935,7 @@ impl ManifoldEngine {
         }
     }
 
-    pub(crate) fn op_superopt(
-        &self,
-        args: &serde_json::Map<String, Value>,
-    ) -> Result<OpOutcome, OpError> {
+    pub(crate) fn op_superopt(args: &serde_json::Map<String, Value>) -> Result<OpOutcome, OpError> {
         let all_exports = args
             .get("all_exports")
             .and_then(Value::as_bool)
@@ -1180,16 +1177,11 @@ impl ManifoldEngine {
             .max(1);
 
         let reg_opt = if !orig_mod.imports.is_empty() || link_builtin || link_table.is_some() {
-            let (_tbl, reg) = load_link_context_cached(
-                link_table.map(Path::new),
-                link_builtin,
-                self.load_typed_encoder(),
-                self.cached_builtin_table(),
-                fuel,
-            )
-            .map_err(|e| {
-                OpError::new(format!("host link failed: {e:#}"), "Verify `link_table`.")
-            })?;
+            let reg =
+                super::common::execution_registry(link_table.map(Path::new), link_builtin, fuel)
+                    .map_err(|e| {
+                        OpError::new(format!("host link failed: {e:#}"), "Verify `link_table`.")
+                    })?;
             Some(reg)
         } else {
             None
