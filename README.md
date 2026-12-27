@@ -50,6 +50,15 @@ wasmtime --invoke run mul-add.wasm 12 6 2
 # 74
 ```
 
+**How many switches changed?** Compare two readings, keep the lowest four bits and count the changes in one call.
+
+```sh
+./target/release/manifold bits '57 22 xor 15 and popcnt'
+# 4
+```
+
+This runs an explicit expression in Wasmtime without model weights. For a small agent tool menu, see [single-tool MCP setup](docs/MANIFOLD_MCP.md#one-call-for-bit-operations).
+
 The [fast demo](scripts/demo_wasmtime.py) uses five examples instead of model inference. Look for `equivalent=True` and check the mode. `synthesized` means the compiler found a candidate. `ref_ir` means it used the built-in reference. Z3 checks equivalence to that reference under 32-bit integer arithmetic.
 
 For a loop over text, fee calculations and cached permission checks, run [the SDK examples](examples/real_world_workflows.py) from the same directory.

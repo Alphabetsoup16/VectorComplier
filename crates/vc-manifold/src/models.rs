@@ -54,7 +54,10 @@ impl ModelAction {
     }
 }
 
-pub fn catalog(enabled: bool) -> Vec<ToolDef> {
+pub fn catalog(enabled: bool, bits_only: bool) -> Vec<ToolDef> {
+    if bits_only {
+        return vec![crate::ops::bits::tool()];
+    }
     let mut tools = tool_catalog();
     if enabled {
         tools.push(ToolDef {

@@ -13,6 +13,37 @@ flowchart TB
 
 ---
 
+## One call for bit operations
+
+Use `manifold bits` when you know the operations. The agent can compose them in one
+request, without sending intermediate answers back through the model. For example,
+57 XOR 22 gives 47. Keeping the low four bits leaves 15, which has four set bits.
+
+```sh
+manifold bits '57 22 xor 15 and popcnt' --json
+# {"backend":"wasmtime","program":"57 22 xor 15 and popcnt","result":4}
+manifold tools --bits-only --json
+manifold mcp --bits-only
+```
+
+To expose only this tool, configure an MCP client with the following server.
+
+```json
+{"mcpServers":{"bits":{"command":"manifold","args":["mcp","--bits-only"]}}}
+```
+
+Call `manifold_bits` with `{"program":"57 22 xor 15 and popcnt"}`.
+Write each operator after its operands. Use decimal signed i32 literals and
+`and or xor not shl shr popcnt add sub mul`. Arithmetic wraps at 32 bits.
+`shr` fills with zeros. Shifts use the low five bits of the count. The result
+is signed. Use `--` before a program starting with a negative literal.
+Programs are limited to 512 bytes and 64 tokens and must leave one result.
+
+The CLI and MCP compile this expression to the existing IR and run it in Wasmtime.
+The agent chooses the expression. A valid expression can still misinterpret the task.
+This mode uses no neural inference and is separate from `--exec-4b`. The default
+catalog is unchanged.
+
 ## Optional local execution model (6.10.0)
 
 On Apple silicon, `exec-4b` uses Qwen3-4B in MLX 4-bit with a v5 execution head.

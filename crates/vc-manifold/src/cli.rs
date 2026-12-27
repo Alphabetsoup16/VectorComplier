@@ -502,12 +502,25 @@ pub enum ManifoldCommand {
         /// Expose `manifold_execute` for installed exec-4b. Never downloads weights.
         #[arg(long)]
         exec_4b: bool,
+        /// Expose only `manifold_bits` for fast local bit calculations without a model.
+        #[arg(long, conflicts_with = "exec_4b")]
+        bits_only: bool,
     },
     /// Print the synchronized CLI/MCP tool catalog and JSON schemas.
     Tools {
         /// Include the optional neural execution tool.
         #[arg(long)]
         exec_4b: bool,
+        /// Expose only `manifold_bits` for fast local bit calculations without a model.
+        #[arg(long, conflicts_with = "exec_4b")]
+        bits_only: bool,
+    },
+    /// Run one postfix calculation in Wasmtime. No weights required.
+    #[command(after_help = crate::ops::bits::GUIDE)]
+    Bits {
+        /// Space-separated postfix program, up to 64 tokens and 512 bytes.
+        #[arg(allow_hyphen_values = true)]
+        program: String,
     },
     /// Manage optional local weights. Use models --help for setup and updates.
     #[command(
@@ -797,7 +810,9 @@ pub fn run_cli_with(cli: ManifoldCli) -> Result<()> {
     };
 
     match cli.command {
-        ManifoldCommand::Mcp { exec_4b } => return crate::mcp::serve(cfg, exec_4b),
+        ManifoldCommand::Mcp { exec_4b, bits_only } => {
+            return crate::mcp::serve(cfg, exec_4b, bits_only)
+        }
         ManifoldCommand::Models { action } => {
             let result = models::call(action.name(), &json!({}))?;
             println!("{}", serde_json::to_string_pretty(&result)?);
@@ -835,8 +850,8 @@ pub fn run_cli_with(cli: ManifoldCli) -> Result<()> {
                 cli.json,
             );
         }
-        ManifoldCommand::Tools { exec_4b } => {
-            let catalog = models::catalog(exec_4b);
+        ManifoldCommand::Tools { exec_4b, bits_only } => {
+            let catalog = models::catalog(exec_4b, bits_only);
             if cli.json {
                 println!("{}", serde_json::to_string_pretty(&catalog)?);
             } else {
@@ -1437,6 +1452,7 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             m.insert("decode".into(), Value::Bool(decode));
             ("manifold_mask", Value::Object(m))
         }
+        ManifoldCommand::Bits { program } => ("manifold_bits", json!({"program":program})),
         ManifoldCommand::Execute {
             prompt,
             input,

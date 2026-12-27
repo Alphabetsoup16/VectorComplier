@@ -4,6 +4,7 @@
 //! with typed `serde_json::Value` payloads (`structuredContent` / `--json`), plus
 //! actionable error hints so coding agents can self-correct on first retry.
 
+pub(crate) mod bits;
 pub mod common;
 mod link;
 pub mod mask;
@@ -214,6 +215,7 @@ impl ManifoldEngine {
             "manifold_superopt" => self.op_superopt(obj),
             "manifold_verify" => run::op_verify(obj),
             "manifold_decompile" => run::op_decompile(obj),
+            "manifold_bits" => bits::execute(&args),
             "manifold_run" => run::op_run(obj),
             "manifold_link" => self.op_link(obj),
             "manifold_execute" => crate::models::execute(&args),
