@@ -799,10 +799,25 @@ struct RunCaseSpec {
     expect: Option<i32>,
 }
 
+fn expected_i32(value: Option<&Value>) -> Result<Option<i32>, OpError> {
+    value
+        .map(|v| {
+            v.as_i64()
+                .and_then(|n| i32::try_from(n).ok())
+                .ok_or_else(|| {
+                    OpError::new(
+                        "invalid execution expectation",
+                        "Use a signed i32 integer for expect or expect_i32, or omit it.",
+                    )
+                })
+        })
+        .transpose()
+}
+
 fn parse_run_case(
     typed_val: Option<&Value>,
     args_val: Option<&Value>,
-    expect_val: Option<&Value>,
+    expect: Option<i32>,
 ) -> Result<RunCaseSpec, OpError> {
     let typed_args = match typed_val {
         Some(v) => Some(parse_typed_args_value(v)?),
@@ -819,9 +834,7 @@ fn parse_run_case(
         })?;
         parse_i32_args_value(v)?
     };
-    let expect = expect_val
-        .and_then(Value::as_i64)
-        .and_then(|n| i32::try_from(n).ok());
+
     Ok(RunCaseSpec {
         typed_args,
         arg_vals,
@@ -926,10 +939,7 @@ fn execute_case(
 }
 
 pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome, OpError> {
-    let default_expect = args
-        .get("expect")
-        .and_then(Value::as_i64)
-        .and_then(|n| i32::try_from(n).ok());
+    let default_expect = expected_i32(args.get("expect"))?;
 
     let batch_cases: Option<Vec<RunCaseSpec>> = match args.get("cases") {
         Some(v) => {
@@ -947,14 +957,20 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
             }
             let mut specs = Vec::with_capacity(arr.len());
             for item in arr {
-                let mut spec = parse_run_case(
+                if item.as_object().is_none_or(|row| {
+                    row.keys()
+                        .any(|k| !matches!(k.as_str(), "args" | "typed_args" | "expect_i32"))
+                }) {
+                    return Err(OpError::new(
+                        "invalid batch case",
+                        "Each case takes args or typed_args and optional expect_i32.",
+                    ));
+                }
+                let spec = parse_run_case(
                     item.get("typed_args"),
                     item.get("args"),
-                    item.get("expect_i32"),
+                    expected_i32(item.get("expect_i32"))?.or(default_expect),
                 )?;
-                if spec.expect.is_none() {
-                    spec.expect = default_expect;
-                }
                 specs.push(spec);
             }
             Some(specs)
@@ -966,7 +982,7 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
         Some(parse_run_case(
             args.get("typed_args"),
             args.get("args"),
-            args.get("expect"),
+            default_expect,
         )?)
     } else {
         None
@@ -1018,8 +1034,14 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
         Some(h) => Some(decode_hex_bytes(h)?),
         None => None,
     };
-    let expect_mem = match args.get("expect_memory_hex").and_then(Value::as_str) {
-        Some(h) => Some(decode_hex_bytes(h)?),
+    let expect_mem = match args.get("expect_memory_hex") {
+        Some(Value::String(h)) if !h.is_empty() => Some(decode_hex_bytes(h)?),
+        Some(_) => {
+            return Err(OpError::new(
+                "invalid memory expectation",
+                "Provide a nonempty hex prefix or omit expect_memory_hex.",
+            ))
+        }
         None => None,
     };
     let read_offset = match args.get("read_memory_offset") {
@@ -1373,6 +1395,40 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
 #[cfg(test)]
 mod receipt_tests {
     use super::receipt_evidence;
+
+    #[test]
+    fn supplied_assertions_cannot_be_silently_dropped() {
+        use serde_json::json;
+        for bad in [
+            json!(null),
+            json!("8"),
+            json!(true),
+            json!(2_147_483_648_i64),
+            json!(1.5),
+        ] {
+            for args in [
+                json!({"ir_tokens":"arg0 ret","args":[7],"expect":bad}),
+                json!({"ir_tokens":"arg0 ret","cases":[{"args":[7],"expect_i32":bad}],"expect":7}),
+            ] {
+                assert!(super::op_run(args.as_object().expect("request")).is_err());
+            }
+        }
+        for args in [
+            json!({"ir_tokens":"arg0 ret","cases":[{"args":[7],"expect":8}]}),
+            json!({"ir_tokens":"arg0 ret","args":[7],"expect_memory_hex":42}),
+        ] {
+            assert!(super::op_run(args.as_object().expect("request")).is_err());
+        }
+        let args = json!({"ir_tokens":"arg0 ret","cases":[{"args":[7]},{"args":[7],"expect_i32":7},{"args":[7],"expect_i32":8}]});
+        let out = super::op_run(args.as_object().expect("request"))
+            .expect("batch")
+            .structured;
+        assert_eq!(out["ok"], false);
+        let rows = &out["batch_results"];
+        assert!(rows[0]["matched_expect"].is_null());
+        assert_eq!(rows[1]["matched_expect"], true);
+        assert_eq!(rows[2]["matched_expect"], false);
+    }
 
     #[test]
     fn legacy_receipts_are_conservative() {

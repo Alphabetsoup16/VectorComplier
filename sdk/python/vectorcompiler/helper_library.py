@@ -1,7 +1,7 @@
 """Stable helper identity, off-by-default verified helper library, and replay verification.
 
 Pure-stdlib module implementing Issue #22 P0/P1 core:
-- Content-addressed helper identities (`hlp_<16-hex>`)
+- Content-addressed helper identities (`hlp_v2_<16-hex>` for default local IR keys)
 - Typed contracts & strict evidence tiers (`observed_probes` is never promotable)
 - `BUILTIN_STD_MANIFEST` covering all 28 Rust scalar registrations in `crates/vc-verify/src/host.rs`
 - Off-by-default `VerifiedHelperLibrary` (`mode="disabled" | "shadow" | "enabled"`) with
@@ -37,7 +37,7 @@ EvidenceStatus = Literal[
     "failed",
 ]
 
-HELPER_LIBRARY_SCHEMA_VERSION = 1
+HELPER_LIBRARY_SCHEMA_VERSION = 2
 
 _PROMOTABLE_STATUSES = frozenset({"contract_tested", "differential_verified", "formal_proved"})
 _VALID_MODES = frozenset({"disabled", "shadow", "enabled"})
@@ -60,6 +60,10 @@ def compute_ir_sha256(ir_module: dict[str, Any]) -> str:
     """Compute canonical JSON SHA-256 hex digest for a Program IR v2 module dict."""
     canonical = json.dumps(ir_module, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(canonical).hexdigest()
+
+
+def _normalized_preconditions(conditions: tuple[str, ...]) -> frozenset[str]:
+    return frozenset(condition.strip() for condition in conditions)
 
 
 @dataclass(frozen=True)
@@ -101,7 +105,7 @@ class HelperContract:
 
 @dataclass(frozen=True)
 class HelperEvidence:
-    """Verification evidence tier attached to a helper entry."""
+    """Trusted registration metadata describing the checks performed by its provider."""
 
     status: EvidenceStatus = "untested"
     tests_total: int = 0
@@ -200,6 +204,11 @@ class HelperMatchResult:
     generation_id: int
     mode: HelperMode
     shadow_only: bool
+
+    @property
+    def evidence_source(self) -> Literal["registration"] | None:
+        """Lookup checks registration evidence for eligibility and verifies the IR digest."""
+        return "registration" if self.entry is not None else None
 
 
 def compute_helper_semantic_id(
@@ -378,8 +387,8 @@ class VerifiedHelperLibrary:
         ns = self.namespace if namespace is None else str(namespace)
         return [e for (e_ns, _), e in self._entries.items() if e_ns == ns]
 
-    def register(self, entry: HelperEntry) -> None:
-        """Validate and register a helper entry under its namespace and `semantic_id`."""
+    def register(self, entry: HelperEntry, *, replace: bool = False) -> None:
+        """Register an entry and its trusted evidence; require opt-in to replace content."""
         key = (entry.namespace, entry.semantic_id)
         if key not in self._entries and len(self._entries) >= self.max_entries:
             raise ValueError(
@@ -400,6 +409,20 @@ class VerifiedHelperLibrary:
         if existing is not None and existing.contract != entry.contract:
             raise ValueError(
                 f"conflicting contract for existing semantic_id {entry.semantic_id} "
+                f"in namespace {entry.namespace!r}"
+            )
+        if (
+            existing is not None
+            and not replace
+            and (
+                existing.provider_kind != entry.provider_kind
+                or existing.ir_sha256 != entry.ir_sha256
+                or existing.module != entry.module
+                or existing.builtin_export != entry.builtin_export
+            )
+        ):
+            raise ValueError(
+                f"conflicting content for existing semantic_id {entry.semantic_id} "
                 f"in namespace {entry.namespace!r}"
             )
         for (_, _sid), other in self._entries.items():
@@ -425,22 +448,21 @@ class VerifiedHelperLibrary:
         canonical_key: str | None = None,
         namespace: str | None = None,
         module: str = "local.helper",
+        replace: bool = False,
     ) -> HelperEntry:
         """Create and register a local IR helper with computed `semantic_id` and `ir_sha256`."""
         ns = self.namespace if namespace is None else str(namespace)
         if ir_module.get("imports"):
             raise ValueError(f"local_ir helper {name!r} must not declare imports")
-        key_str = (
-            canonical_key
-            if canonical_key is not None
-            else json.dumps(ir_module.get("func", {}), sort_keys=True, separators=(",", ":"))
-        )
-        sid = compute_helper_semantic_id(
-            key_str,
-            contract,
-            ir_version=int(ir_module.get("program_ir_version", 2)),
-        )
         ir_copy = copy.deepcopy(ir_module)
+        ir_sha256 = compute_ir_sha256(ir_copy)
+        sid = compute_helper_semantic_id(
+            canonical_key if canonical_key is not None else ir_sha256,
+            contract,
+            ir_version=int(ir_copy.get("program_ir_version", 2)),
+        )
+        if canonical_key is None:
+            sid = "hlp_v2_" + sid.removeprefix("hlp_")
         entry = HelperEntry(
             semantic_id=sid,
             namespace=ns,
@@ -449,10 +471,10 @@ class VerifiedHelperLibrary:
             contract=contract,
             evidence=evidence,
             ir_module=ir_copy,
-            ir_sha256=compute_ir_sha256(ir_copy),
+            ir_sha256=ir_sha256,
             module=module,
         )
-        self.register(entry)
+        self.register(entry, replace=replace)
         return entry
 
     def register_builtin_manifest(self, *, namespace: str = "builtin") -> int:
@@ -530,10 +552,10 @@ class VerifiedHelperLibrary:
         data = json.loads(raw.decode("utf-8"))
         if not isinstance(data, dict):
             raise ValueError("snapshot root must be a JSON object")
-        if data.get("schema_version") != HELPER_LIBRARY_SCHEMA_VERSION:
+        if data.get("schema_version") not in (1, HELPER_LIBRARY_SCHEMA_VERSION):
             raise ValueError(
                 f"unsupported schema_version: {data.get('schema_version')!r} "
-                f"(expected {HELPER_LIBRARY_SCHEMA_VERSION})"
+                f"(expected 1 or {HELPER_LIBRARY_SCHEMA_VERSION})"
             )
         raw_entries = data.get("entries")
         if not isinstance(raw_entries, list):
@@ -558,7 +580,12 @@ class VerifiedHelperLibrary:
                         f"ir_sha256 mismatch for {entry.semantic_id}: "
                         f"expected {entry.ir_sha256!r}, got {actual_sha!r}"
                     )
-            parsed[(entry.namespace, entry.semantic_id)] = entry
+            key = (entry.namespace, entry.semantic_id)
+            if key in parsed:
+                raise ValueError(
+                    f"duplicate semantic_id {entry.semantic_id} in {entry.namespace!r}"
+                )
+            parsed[key] = entry
         gen_id = int(data.get("generation_id", 0))
         return gen_id, parsed
 
@@ -600,6 +627,10 @@ class VerifiedHelperLibrary:
             return False, "numeric_semantics_mismatch"
         if candidate.effect_class != expected.effect_class:
             return False, "effect_class_mismatch"
+        if _normalized_preconditions(candidate.preconditions) != _normalized_preconditions(
+            expected.preconditions
+        ):
+            return False, "preconditions_mismatch"
         if candidate.contract_version != expected.contract_version:
             return False, "contract_version_mismatch"
         if require_portable and not candidate.portable:

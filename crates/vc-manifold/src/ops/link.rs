@@ -408,8 +408,8 @@ impl ManifoldEngine {
                     &outcome.wasm,
                     &outcome.module,
                     None,
-                    Some(outcome.all_stages_z3_proven),
-                    Some("z3"),
+                    None, // Per-stage evidence cannot certify the assembled program.
+                    None,
                     outcome.e2e_passed,
                     outcome.e2e_total,
                     fuel,
@@ -543,8 +543,8 @@ impl ManifoldEngine {
                     &outcome.wasm,
                     &outcome.module,
                     None,
-                    Some(outcome.all_z3_proven),
-                    Some("z3"),
+                    None, // Per-stage evidence cannot certify the assembled program.
+                    None,
                     outcome.e2e_passed,
                     outcome.e2e_total,
                     fuel,
@@ -990,9 +990,18 @@ impl ManifoldEngine {
                 .get("signing_key_file")
                 .and_then(Value::as_str)
                 .map(std::path::PathBuf::from);
+            let exports = if exports_list.is_empty() && !all_exports {
+                args.get("export")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .into_iter()
+                    .collect()
+            } else {
+                exports_list
+            };
             let cfg = crate::certify::CertifyWasmConfig {
                 input: std::path::PathBuf::from(wp),
-                exports: exports_list,
+                exports,
                 all_exports,
                 out_dir,
                 solver,
@@ -1009,12 +1018,23 @@ impl ManifoldEngine {
                 )
             })?;
             if summary.failed > 0 || (!all_exports && summary.certified == 0) {
+                let reasons = summary
+                    .exports
+                    .iter()
+                    .filter_map(|report| {
+                        report
+                            .reason
+                            .as_ref()
+                            .map(|reason| format!("{}: {reason}", report.export))
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
                 return Err(OpError::new(
                     format!(
-                        "certify-wasm failed: {}/{} certified, {} failed",
+                        "certify-wasm failed: {}/{} certified, {} failed. {reasons}",
                         summary.certified, summary.total_targets, summary.failed
                     ),
-                    "Inspect `certify-wasm` report exports for verification mismatches.",
+                    "Inspect the export status and verification details.",
                 ));
             }
             let orig_instrs: usize = summary.exports.iter().filter_map(|e| e.orig_instrs).sum();
@@ -1052,6 +1072,7 @@ impl ManifoldEngine {
                     "opt_fuel_used": Value::Null,
                     "formal_equivalent": formal_equiv,
                     "proven_formal": formal_proven,
+                    "proof_scope": formal_proven.then_some("lifted_ir"),
                     "changed": changed,
                     "patch_applied": false,
                     "receipt_digest": Value::Null,
@@ -1065,7 +1086,7 @@ impl ManifoldEngine {
         }
 
         let export_opt = args.get("export").and_then(Value::as_str);
-        let (lifted_from_wasm, orig_mod) = if let Some(wp) =
+        let (source_wasm, orig_mod) = if let Some(wp) =
             args.get("wasm_path").and_then(Value::as_str)
         {
             let bytes = read_bounded_bytes(Path::new(wp))?;
@@ -1075,7 +1096,7 @@ impl ManifoldEngine {
                     "Ensure the core Wasm export uses supported instructions (i32/i64/f32/f64/blocks/loops/memory).",
                 )
             })?;
-            (true, m)
+            (Some(bytes), m)
         } else if let Some(toks) = args.get("ir_tokens").and_then(Value::as_str) {
             let np = args
                 .get("num_params")
@@ -1089,10 +1110,10 @@ impl ManifoldEngine {
                     "Use space/comma-separated VOCAB_NAMES or aliases like `arg0 arg1 add ret`.",
                 )
             })?;
-            (false, m)
+            (None, m)
         } else {
             let m = load_single_module(args, "ir", "ir_path")?;
-            (false, m)
+            (None, m)
         };
 
         let (patched_mod, patch_applied) = if let Some(patch_v) = args.get("patch") {
@@ -1133,8 +1154,16 @@ impl ManifoldEngine {
             )
         })?;
 
-        let orig_wasm = lower_module(&patched_mod)
-            .map_err(|e| OpError::new(format!("lower orig failed: {e:#}"), "Check orig IR."))?;
+        let orig_wasm = match (&source_wasm, patch_applied) {
+            (Some(source), false) => std::borrow::Cow::Borrowed(source.as_slice()),
+            _ => std::borrow::Cow::Owned(lower_module(&patched_mod).map_err(|e| {
+                OpError::new(
+                    format!("lower comparison baseline failed: {e:#}"),
+                    "Check orig IR.",
+                )
+            })?),
+        };
+        let original_wasm_len = source_wasm.as_ref().map_or(orig_wasm.len(), Vec::len);
         let opt_wasm = lower_module(&rep.module)
             .map_err(|e| OpError::new(format!("lower opt failed: {e:#}"), "Check opt IR."))?;
 
@@ -1190,11 +1219,15 @@ impl ManifoldEngine {
                     fuel,
                     max_wall_ms: None,
                 };
-                let c_orig = if let Some(ref reg) = reg_opt {
-                    CompiledModule::new_with_host(&orig_wasm, policy, CompileLimits::default(), reg)
-                } else {
-                    CompiledModule::new_with_policy(&orig_wasm, policy, CompileLimits::default())
-                };
+                let c_orig = CompiledModule::new_for_source_probe(
+                    &orig_wasm,
+                    WasmPolicy {
+                        allow_memory: source_wasm.is_some() && !patch_applied,
+                        ..policy
+                    },
+                    CompileLimits::default(),
+                    reg_opt.as_ref(),
+                );
                 let c_opt = if let Some(ref reg) = reg_opt {
                     CompiledModule::new_with_host(&opt_wasm, policy, CompileLimits::default(), reg)
                 } else {
@@ -1228,11 +1261,46 @@ impl ManifoldEngine {
             }
         }
 
+        let mut source_firewall = None;
         let firewall_report =
             if verify_probes
                 && patched_mod.func.sig.results.len() == 1
                 && (patched_mod.imports.is_empty() || reg_opt.is_some())
             {
+                if let Some(source) = source_wasm.as_ref().filter(|_| patch_applied) {
+                    let unpatched = lower_module(&orig_mod).map_err(|e| {
+                        OpError::new(
+                            format!("lower unpatched input failed: {e:#}"),
+                            "Check source export.",
+                        )
+                    })?;
+                    let fw = crate::certify::run_probe_firewall(
+                        &orig_mod,
+                        source,
+                        &unpatched,
+                        &orig_mod.export_name,
+                        fuel,
+                        reg_opt.as_ref(),
+                    )
+                    .map_err(|e| {
+                        OpError::new(
+                            format!("source probe execution failed: {e:#}"),
+                            "Verify the original Wasm export.",
+                        )
+                    })?;
+                    if !fw.passed {
+                        return Err(OpError::new(
+                            format!(
+                                "lifted export disagreed with source Wasm: {}",
+                                fw.first_mismatch
+                                    .as_deref()
+                                    .unwrap_or("source probe mismatch")
+                            ),
+                            "Report the Wasm lifting mismatch.",
+                        ));
+                    }
+                    source_firewall = Some(serde_json::to_value(&fw).map_err(ir_err)?);
+                }
                 let fw = crate::certify::run_probe_firewall(
                     &patched_mod,
                     &orig_wasm,
@@ -1348,14 +1416,14 @@ impl ManifoldEngine {
         };
         let mut summary = format!(
             "Superopt{} instrs {} -> {}, wasm {}B -> {}{} | equiv={}",
-            if lifted_from_wasm {
+            if source_wasm.is_some() {
                 " (lifted .wasm)"
             } else {
                 ""
             },
             rep.orig_instrs,
             rep.opt_instrs,
-            orig_wasm.len(),
+            original_wasm_len,
             opt_wasm.len(),
             match (orig_fuel_used, opt_fuel_used) {
                 (Some(a), Some(b)) => format!(", fuel {a} -> {b}"),
@@ -1378,22 +1446,25 @@ impl ManifoldEngine {
             summary,
             structured: json!({
                 "ok": true,
-                "lifted_from_wasm": lifted_from_wasm,
+                "lifted_from_wasm": source_wasm.is_some(),
                 "orig_instrs": rep.orig_instrs,
                 "opt_instrs": rep.opt_instrs,
-                "orig_wasm_bytes": orig_wasm.len(),
+                "orig_wasm_bytes": original_wasm_len,
+                "baseline_wasm_bytes": orig_wasm.len(),
                 "opt_wasm_bytes": opt_wasm.len(),
                 "orig_fuel_used": orig_fuel_used,
                 "opt_fuel_used": opt_fuel_used,
                 "formal_equivalent": formal_equivalent,
                 "solver": actual_solver,
                 "proven_formal": proven_formal,
+                "proof_scope": actual_solver.as_ref().map(|_| if patch_applied { "patched_ir" } else if source_wasm.is_some() { "lifted_ir" } else { "input_ir" }),
                 "changed": rep.changed,
                 "patch_applied": patch_applied,
                 "receipt_digest": receipt_digest,
                 "ir_sha256": ir_sha256,
                 "certify_summary": Value::Null,
                 "firewall": firewall_val,
+                "source_firewall": source_firewall,
                 "decompiled": decompiled,
                 "module": mod_val,
             }),

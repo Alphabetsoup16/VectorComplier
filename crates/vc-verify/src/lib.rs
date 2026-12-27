@@ -33,6 +33,7 @@ pub use receipt::{
     ParsedReceipt, ReceiptPolicy, VerificationReceipt, DSSE_PAYLOAD_TYPE, RECEIPT_SCHEMA_VERSION,
 };
 use wasmparser::{Encoding, Import, Imports, Parser, Payload, TypeRef};
+pub use wasmtime::Trap as WasmTrap;
 use wasmtime::{Config, Engine, Instance, Module, Store, Trap, Val};
 
 /// Hard limit on Wasm module bytes accepted for compilation (`DoS` mitigation for `run`/`bench`).
@@ -98,6 +99,15 @@ pub fn check_wasm_policy_with_allowlist(
     wasm: &[u8],
     policy: WasmPolicy,
     allowlist: Option<&HashSet<(String, String)>>,
+) -> Result<()> {
+    check_wasm_policy_inner(wasm, policy, allowlist, false)
+}
+
+fn check_wasm_policy_inner(
+    wasm: &[u8],
+    policy: WasmPolicy,
+    allowlist: Option<&HashSet<(String, String)>>,
+    allow_global_declarations: bool,
 ) -> Result<()> {
     for payload in Parser::new(0).parse_all(wasm) {
         match payload? {
@@ -174,7 +184,7 @@ pub fn check_wasm_policy_with_allowlist(
                     anyhow::bail!("wasm tags not allowed");
                 }
             }
-            Payload::GlobalSection(globals) => {
+            Payload::GlobalSection(globals) if !allow_global_declarations => {
                 if let Some(global) = globals.into_iter().next() {
                     let _ = global?;
                     anyhow::bail!("wasm globals not allowed");
@@ -302,6 +312,15 @@ impl Default for Limits {
 pub struct CompiledModule {
     engine: Engine,
     module: Module,
+    source_memory_export: Option<String>,
+}
+
+struct MemoryInvocation {
+    value: Result<WasmScalar>,
+    fuel_used: u64,
+    memory: wasmtime::Memory,
+    initial_size: usize,
+    store: Store<()>,
 }
 
 impl CompiledModule {
@@ -333,7 +352,11 @@ impl CompiledModule {
         check_wasm_policy(wasm, policy)?;
 
         let (engine, module) = compile_engine_module(wasm, compile)?;
-        Ok(Self { engine, module })
+        Ok(Self {
+            engine,
+            module,
+            source_memory_export: None,
+        })
     }
 
     /// Parse and compile Wasm after [`check_wasm_policy_with_allowlist`] against `registry`.
@@ -352,7 +375,43 @@ impl CompiledModule {
         let allowlist = registry.allowed_keys();
         check_wasm_policy_with_allowlist(wasm, policy, Some(&allowlist))?;
         let (engine, module) = compile_engine_module(wasm, compile)?;
-        Ok(Self { engine, module })
+        Ok(Self {
+            engine,
+            module,
+            source_memory_export: None,
+        })
+    }
+
+    /// Compile original bytes for comparison after a successful Program IR lift.
+    ///
+    /// The caller must first reject semantics the lift cannot represent. The source
+    /// projection can contain inert globals and a single linear memory with an
+    /// arbitrary export name. Other restrictions, import allowlists and compile
+    /// limits are identical to the regular execution policy.
+    pub fn new_for_source_probe(
+        wasm: &[u8],
+        policy: WasmPolicy,
+        compile: CompileLimits,
+        registry: Option<&HostRegistry>,
+    ) -> Result<Self> {
+        ensure!(
+            wasm.len() <= MAX_WASM_BYTES,
+            "wasm module too large ({} bytes, max {})",
+            wasm.len(),
+            MAX_WASM_BYTES
+        );
+        let allowlist = registry.map(HostRegistry::allowed_keys);
+        check_wasm_policy_inner(wasm, policy, allowlist.as_ref(), true)?;
+        let (engine, module) = compile_engine_module(wasm, compile)?;
+        let source_memory_export = module
+            .exports()
+            .find(|export| matches!(export.ty(), wasmtime::ExternType::Memory(_)))
+            .map(|export| export.name().to_owned());
+        Ok(Self {
+            engine,
+            module,
+            source_memory_export,
+        })
     }
 
     /// Reuse one store + instance across many cases (resets fuel each call).
@@ -524,25 +583,11 @@ impl CompiledModule {
         limits: Limits,
         registry: Option<&HostRegistry>,
     ) -> Result<(WasmScalar, u64, Vec<u8>)> {
-        let (mut store, instance) = instantiate_store(&self.engine, &self.module, registry)?;
-        let mem = instance
-            .get_memory(&mut store, "memory")
-            .context("module does not export linear memory `memory`")?;
-        let total_mem = mem.data_size(&store);
-        ensure!(
-            initial_mem.len() <= total_mem,
-            "initial memory ({} bytes) exceeds allocated linear memory ({total_mem} bytes)",
-            initial_mem.len()
-        );
-        mem.data_mut(&mut store)[..initial_mem.len()].copy_from_slice(initial_mem);
-        let func = instance
-            .get_func(&mut store, export)
-            .with_context(|| format!("missing export `{export}`"))?;
-        let val = with_wall_watchdog(&self.engine, limits.max_wall_ms, || {
-            invoke_scalar_on_func(&mut store, &func, args, limits.fuel, limits.max_wall_ms)
-        })?;
-        let rem = store.get_fuel().unwrap_or(0);
-        let used = limits.fuel.saturating_sub(rem);
+        let invocation = self.invoke_in_memory(export, args, initial_mem, limits, registry)?;
+        let val = invocation.value?;
+        let mem = invocation.memory;
+        let store = invocation.store;
+        let total_mem = invocation.initial_size;
         let out_slice = match read_offset {
             MemoryReadOffset::Fixed(0) => {
                 let capture_len = read_len.max(initial_mem.len()).min(total_mem);
@@ -569,7 +614,64 @@ impl CompiledModule {
                 }
             }
         };
-        Ok((val, used, out_slice))
+        Ok((val, invocation.fuel_used, out_slice))
+    }
+
+    /// Read observable memory after a source probe, including when the guest traps.
+    pub fn invoke_scalar_with_memory_probe(
+        &self,
+        export: &str,
+        args: &[WasmScalar],
+        initial_mem: &[u8],
+        read_len: usize,
+        limits: Limits,
+        registry: Option<&HostRegistry>,
+    ) -> Result<(Result<WasmScalar>, u64, Vec<u8>)> {
+        let invocation = self.invoke_in_memory(export, args, initial_mem, limits, registry)?;
+        let bytes = invocation.memory.data(&invocation.store);
+        let capture_len = read_len.max(initial_mem.len()).min(bytes.len());
+        Ok((
+            invocation.value,
+            invocation.fuel_used,
+            bytes[..capture_len].to_vec(),
+        ))
+    }
+
+    fn invoke_in_memory(
+        &self,
+        export: &str,
+        args: &[WasmScalar],
+        initial_mem: &[u8],
+        limits: Limits,
+        registry: Option<&HostRegistry>,
+    ) -> Result<MemoryInvocation> {
+        let (mut store, instance) = instantiate_store(&self.engine, &self.module, registry)?;
+        let memory_export = self.source_memory_export.as_deref().unwrap_or("memory");
+        let mem = instance
+            .get_memory(&mut store, memory_export)
+            .with_context(|| format!("module does not export linear memory `{memory_export}`"))?;
+        let total_mem = mem.data_size(&store);
+        ensure!(
+            initial_mem.len() <= total_mem,
+            "initial memory ({} bytes) exceeds allocated linear memory ({total_mem} bytes)",
+            initial_mem.len()
+        );
+        mem.data_mut(&mut store)[..initial_mem.len()].copy_from_slice(initial_mem);
+        let func = instance
+            .get_func(&mut store, export)
+            .with_context(|| format!("missing export `{export}`"))?;
+        let val = with_wall_watchdog(&self.engine, limits.max_wall_ms, || {
+            invoke_scalar_on_func(&mut store, &func, args, limits.fuel, limits.max_wall_ms)
+        });
+        let rem = store.get_fuel().unwrap_or(0);
+        let used = limits.fuel.saturating_sub(rem);
+        Ok(MemoryInvocation {
+            value: val,
+            fuel_used: used,
+            memory: mem,
+            initial_size: total_mem,
+            store,
+        })
     }
 
     /// Instantiate a module with `allow_memory`, copy `initial_mem` into offset 0, invoke `export`

@@ -8,8 +8,8 @@ use vc_ir::{
     validate_module, Func, FuncSig, ImportDecl, Instr, Module, ValType, PROGRAM_IR_VERSION,
 };
 use wasmparser::{
-    BlockType, CompositeInnerType, ExternalKind, Imports, Operator, Parser, Payload, RecGroup,
-    TypeRef, ValType as WValType,
+    BlockType, CompositeInnerType, DataKind, Encoding, ExternalKind, Imports, MemArg, Operator,
+    Parser, Payload, RecGroup, TypeRef, ValType as WValType, Validator,
 };
 
 fn instrs_use_memory(instrs: &[Instr]) -> bool {
@@ -32,6 +32,38 @@ fn instrs_use_memory(instrs: &[Instr]) -> bool {
         } => instrs_use_memory(then_body) || instrs_use_memory(else_body),
         _ => false,
     })
+}
+
+fn memory_offset(memarg: MemArg) -> Result<u32> {
+    ensure!(
+        memarg.memory == 0,
+        "Wasm memory index {} is unsupported in Program IR v2",
+        memarg.memory
+    );
+    u32::try_from(memarg.offset).context("Wasm memory offset exceeds u32::MAX")
+}
+
+// Check the complete unsigned range before an instruction is decomposed into byte writes.
+// Even zero-length operations trap if their start is past the memory's end.
+fn memory_range_check(memory_pages: Option<u32>, range_end: Vec<Instr>) -> Result<Vec<Instr>> {
+    let pages = memory_pages.context("Wasm memory instruction requires declared memory")?;
+    let mut check = range_end;
+    check.extend([
+        Instr::I64Const {
+            value: i64::from(pages) * 65_536,
+        },
+        Instr::I64GtU,
+        Instr::IfElse {
+            result: None,
+            then_body: vec![
+                Instr::I32Const { value: -1 },
+                Instr::I32Load8U { offset: 0 },
+                Instr::Drop,
+            ],
+            else_body: vec![],
+        },
+    ]);
+    Ok(check)
 }
 
 fn map_val(t: WValType) -> Result<ValType> {
@@ -131,18 +163,27 @@ pub fn list_wasm_exports(wasm: &[u8]) -> Result<Vec<String>> {
     Ok(exports)
 }
 
-/// Lift an exported function from core WebAssembly bytes into a validated [`Module`].
+/// Lift one exported function and its reachable helpers from validated core Wasm.
+///
+/// The lifted kernel models fresh instances and memory at its declared initial size.
+/// Program IR has no shared mutable global state, start function, or data initialization.
 pub fn lift_wasm_function(wasm: &[u8], export: Option<&str>) -> Result<Module> {
+    Validator::new()
+        .validate_all(wasm)
+        .context("invalid core Wasm")?;
     let mut types: Vec<Option<FuncSig>> = Vec::new();
     let mut imports: Vec<ImportDecl> = Vec::new();
     let mut func_type_indices: Vec<u32> = Vec::new();
     let mut memory_pages: Option<u32> = None;
-    let mut global_0_stack_init: Option<i32> = None;
+    let mut mutable_globals = Vec::new();
     let mut exports: Vec<(String, u32)> = Vec::new();
     let mut code_bodies: Vec<wasmparser::FunctionBody<'_>> = Vec::new();
 
     for payload in Parser::new(0).parse_all(wasm) {
         match payload? {
+            Payload::Version { encoding, .. } => {
+                ensure!(encoding == Encoding::Module, "expected core Wasm module");
+            }
             Payload::TypeSection(reader) => {
                 for rg in reader {
                     types.extend(map_func_sig(rg?));
@@ -182,31 +223,66 @@ pub fn lift_wasm_function(wasm: &[u8], export: Option<&str>) -> Result<Module> {
                 }
             }
             Payload::MemorySection(reader) => {
-                if let Some(m) = reader.into_iter().next() {
-                    let mem = m?;
-                    memory_pages = Some((mem.initial as u32).max(1));
+                ensure!(
+                    reader.count() <= 1,
+                    "multiple Wasm memories are unsupported in Program IR v2"
+                );
+                for memory in reader {
+                    let mem = memory?;
+                    ensure!(
+                        !mem.memory64 && !mem.shared && mem.page_size_log2.is_none(),
+                        "memory64, shared memory and custom Wasm page sizes are unsupported in Program IR v2"
+                    );
+                    ensure!(
+                        mem.initial != 0,
+                        "zero-page Wasm memory is unsupported in Program IR v2"
+                    );
+                    memory_pages = Some(
+                        u32::try_from(mem.initial)
+                            .context("Wasm memory minimum exceeds u32::MAX")?,
+                    );
                 }
             }
             Payload::GlobalSection(reader) => {
-                if let Some(g_res) = reader.into_iter().next() {
-                    let g = g_res?;
-                    if g.ty.content_type == WValType::I32 && g.ty.mutable {
-                        let mut init_ops = g.init_expr.get_operators_reader();
-                        if let (Ok(Operator::I32Const { value }), Ok(Operator::End)) =
-                            (init_ops.read(), init_ops.read())
-                        {
-                            global_0_stack_init = Some(value);
-                        }
-                    }
+                for global in reader {
+                    mutable_globals.push(global?.ty.mutable);
                 }
             }
             Payload::ExportSection(reader) => {
                 for exp in reader {
                     let exp = exp?;
-                    if exp.kind == ExternalKind::Func {
-                        exports.push((exp.name.to_string(), exp.index));
+                    match exp.kind {
+                        ExternalKind::Func => exports.push((exp.name.to_string(), exp.index)),
+                        ExternalKind::Global if mutable_globals[exp.index as usize] => {
+                            bail!(
+                                "exported mutable Wasm global `{}` is unsupported in Program IR v2",
+                                exp.name
+                            )
+                        }
+                        _ => {}
                     }
                 }
+            }
+            Payload::StartSection { .. } => {
+                bail!("Wasm start functions are unsupported in Program IR v2")
+            }
+            Payload::DataCountSection { .. } => {
+                bail!("Wasm data count sections are unsupported in Program IR v2")
+            }
+            Payload::DataSection(reader) => {
+                if let Some(data) = reader.into_iter().next() {
+                    let kind = match data?.kind {
+                        DataKind::Active { .. } => "active",
+                        DataKind::Passive => "passive",
+                    };
+                    bail!("{kind} Wasm data segments are unsupported in Program IR v2");
+                }
+            }
+            Payload::TableSection(reader) if reader.count() != 0 => {
+                bail!("Wasm tables are unsupported in Program IR v2")
+            }
+            Payload::TagSection(reader) if reader.count() != 0 => {
+                bail!("Wasm tags are unsupported in Program IR v2")
             }
             Payload::CodeSectionEntry(body) => {
                 code_bodies.push(body);
@@ -232,13 +308,11 @@ pub fn lift_wasm_function(wasm: &[u8], export: Option<&str>) -> Result<Module> {
         global_fn_idx >= num_imports,
         "export `{export_name}` refers directly to imported function index {global_fn_idx}"
     );
-    let local_fn_idx = (global_fn_idx - num_imports) as usize;
     let mut helpers: Vec<Func> = Vec::new();
     let mut fn_to_helper: std::collections::HashMap<u32, u32> = std::collections::HashMap::new();
-    let mut fn_uses_stack: std::collections::HashMap<u32, bool> = std::collections::HashMap::new();
     let mut visiting: Vec<u32> = Vec::new();
 
-    let (main_func, _) = lift_single_func(
+    let main_func = lift_single_func(
         global_fn_idx,
         num_imports,
         &types,
@@ -246,25 +320,20 @@ pub fn lift_wasm_function(wasm: &[u8], export: Option<&str>) -> Result<Module> {
         &code_bodies,
         &mut helpers,
         &mut fn_to_helper,
-        &mut fn_uses_stack,
-        global_0_stack_init,
+        memory_pages,
         &mut visiting,
     )?;
 
     let uses_mem =
         instrs_use_memory(&main_func.body) || helpers.iter().any(|h| instrs_use_memory(&h.body));
-    let needed_pages = global_0_stack_init
-        .filter(|&v| v > 0)
-        .map_or(1, |v| ((v as u32).saturating_add(65_535) / 65_536).max(1));
     let module = Module {
         program_ir_version: PROGRAM_IR_VERSION,
         export_name,
         imports,
-        memory_pages: uses_mem.then(|| memory_pages.unwrap_or(1).max(needed_pages)),
+        memory_pages: memory_pages.filter(|_| uses_mem),
         helpers,
         func: main_func,
     };
-    let _ = local_fn_idx;
     validate_module(&module)?;
     Ok(module)
 }
@@ -278,10 +347,9 @@ fn lift_single_func(
     code_bodies: &[wasmparser::FunctionBody<'_>],
     helpers: &mut Vec<Func>,
     fn_to_helper: &mut std::collections::HashMap<u32, u32>,
-    fn_uses_stack: &mut std::collections::HashMap<u32, bool>,
-    global_0_stack_init: Option<i32>,
+    memory_pages: Option<u32>,
     visiting: &mut Vec<u32>,
-) -> Result<(Func, bool)> {
+) -> Result<Func> {
     ensure!(
         !visiting.contains(&global_fn_idx),
         "recursive call cycle at Wasm function {global_fn_idx} is unsupported in Program IR v2"
@@ -312,11 +380,9 @@ fn lift_single_func(
 
     let mut frames: Vec<LiftFrame> = Vec::new();
     let mut root: Vec<Instr> = Vec::new();
-    let mut sp_local: Option<u32> = None;
     let mut early_ret_local: Option<u32> = None;
     let mut dead_depth: Option<usize> = None;
     let mut fallthrough_already_returned = false;
-    let mut calls_stack_or_import = false;
     let mut ops_reader = body.get_operators_reader()?;
     while !ops_reader.eof() {
         let op = ops_reader.read()?;
@@ -547,8 +613,7 @@ fn lift_single_func(
                 push_instr(&mut frames, &mut root, Instr::I64Or);
             }
             Operator::I32Load8S { memarg } => {
-                let offset = u32::try_from(memarg.offset)
-                    .context("i32.load8_s memory offset exceeds u32::MAX")?;
+                let offset = memory_offset(memarg)?;
                 push_instr(&mut frames, &mut root, Instr::I32Load8U { offset });
                 push_instr(&mut frames, &mut root, Instr::I32Const { value: 24 });
                 push_instr(&mut frames, &mut root, Instr::I32Shl);
@@ -556,8 +621,7 @@ fn lift_single_func(
                 push_instr(&mut frames, &mut root, Instr::I32ShrS);
             }
             Operator::I32Load16U { memarg } => {
-                let offset = u32::try_from(memarg.offset)
-                    .context("i32.load16_u memory offset exceeds u32::MAX")?;
+                let offset = memory_offset(memarg)?;
                 let offset1 = offset
                     .checked_add(1)
                     .context("i32.load16_u offset + 1 overflows u32::MAX")?;
@@ -573,8 +637,7 @@ fn lift_single_func(
                 push_instr(&mut frames, &mut root, Instr::I32Or);
             }
             Operator::I32Load16S { memarg } => {
-                let offset = u32::try_from(memarg.offset)
-                    .context("i32.load16_s memory offset exceeds u32::MAX")?;
+                let offset = memory_offset(memarg)?;
                 let offset1 = offset
                     .checked_add(1)
                     .context("i32.load16_s offset + 1 overflows u32::MAX")?;
@@ -594,8 +657,7 @@ fn lift_single_func(
                 push_instr(&mut frames, &mut root, Instr::I32ShrS);
             }
             Operator::I32Store16 { memarg } => {
-                let offset = u32::try_from(memarg.offset)
-                    .context("i32.store16 memory offset exceeds u32::MAX")?;
+                let offset = memory_offset(memarg)?;
                 let offset1 = offset
                     .checked_add(1)
                     .context("i32.store16 offset + 1 overflows u32::MAX")?;
@@ -605,6 +667,19 @@ fn lift_single_func(
                 declared_locals.push(ValType::I32);
                 push_instr(&mut frames, &mut root, Instr::LocalSet { index: sv });
                 push_instr(&mut frames, &mut root, Instr::LocalSet { index: sa });
+                for instr in memory_range_check(
+                    memory_pages,
+                    vec![
+                        Instr::LocalGet { index: sa },
+                        Instr::I64ExtendI32U,
+                        Instr::I64Const {
+                            value: i64::from(offset) + 2,
+                        },
+                        Instr::I64Add,
+                    ],
+                )? {
+                    push_instr(&mut frames, &mut root, instr);
+                }
                 push_instr(&mut frames, &mut root, Instr::LocalGet { index: sa });
                 push_instr(&mut frames, &mut root, Instr::LocalGet { index: sv });
                 push_instr(&mut frames, &mut root, Instr::I32Store8 { offset });
@@ -615,53 +690,43 @@ fn lift_single_func(
                 push_instr(&mut frames, &mut root, Instr::I32Store8 { offset: offset1 });
             }
             Operator::I32Load { memarg } => {
-                let offset = u32::try_from(memarg.offset)
-                    .context("i32.load memory offset exceeds u32::MAX")?;
+                let offset = memory_offset(memarg)?;
                 push_instr(&mut frames, &mut root, Instr::I32Load { offset });
             }
             Operator::I32Store { memarg } => {
-                let offset = u32::try_from(memarg.offset)
-                    .context("i32.store memory offset exceeds u32::MAX")?;
+                let offset = memory_offset(memarg)?;
                 push_instr(&mut frames, &mut root, Instr::I32Store { offset });
             }
             Operator::I32Load8U { memarg } => {
-                let offset = u32::try_from(memarg.offset)
-                    .context("i32.load8_u memory offset exceeds u32::MAX")?;
+                let offset = memory_offset(memarg)?;
                 push_instr(&mut frames, &mut root, Instr::I32Load8U { offset });
             }
             Operator::I32Store8 { memarg } => {
-                let offset = u32::try_from(memarg.offset)
-                    .context("i32.store8 memory offset exceeds u32::MAX")?;
+                let offset = memory_offset(memarg)?;
                 push_instr(&mut frames, &mut root, Instr::I32Store8 { offset });
             }
             Operator::F32Load { memarg } => {
-                let offset = u32::try_from(memarg.offset)
-                    .context("f32.load memory offset exceeds u32::MAX")?;
+                let offset = memory_offset(memarg)?;
                 push_instr(&mut frames, &mut root, Instr::F32Load { offset });
             }
             Operator::F32Store { memarg } => {
-                let offset = u32::try_from(memarg.offset)
-                    .context("f32.store memory offset exceeds u32::MAX")?;
+                let offset = memory_offset(memarg)?;
                 push_instr(&mut frames, &mut root, Instr::F32Store { offset });
             }
             Operator::I64Load { memarg } => {
-                let offset = u32::try_from(memarg.offset)
-                    .context("i64.load memory offset exceeds u32::MAX")?;
+                let offset = memory_offset(memarg)?;
                 push_instr(&mut frames, &mut root, Instr::I64Load { offset });
             }
             Operator::I64Store { memarg } => {
-                let offset = u32::try_from(memarg.offset)
-                    .context("i64.store memory offset exceeds u32::MAX")?;
+                let offset = memory_offset(memarg)?;
                 push_instr(&mut frames, &mut root, Instr::I64Store { offset });
             }
             Operator::F64Load { memarg } => {
-                let offset = u32::try_from(memarg.offset)
-                    .context("f64.load memory offset exceeds u32::MAX")?;
+                let offset = memory_offset(memarg)?;
                 push_instr(&mut frames, &mut root, Instr::F64Load { offset });
             }
             Operator::F64Store { memarg } => {
-                let offset = u32::try_from(memarg.offset)
-                    .context("f64.store memory offset exceeds u32::MAX")?;
+                let offset = memory_offset(memarg)?;
                 push_instr(&mut frames, &mut root, Instr::F64Store { offset });
             }
             Operator::MemoryFill { mem } => {
@@ -676,6 +741,19 @@ fn lift_single_func(
                 push_instr(&mut frames, &mut root, Instr::LocalSet { index: s_len });
                 push_instr(&mut frames, &mut root, Instr::LocalSet { index: s_val });
                 push_instr(&mut frames, &mut root, Instr::LocalSet { index: s_dst });
+                let addr = s_dst;
+                for instr in memory_range_check(
+                    memory_pages,
+                    vec![
+                        Instr::LocalGet { index: addr },
+                        Instr::I64ExtendI32U,
+                        Instr::LocalGet { index: s_len },
+                        Instr::I64ExtendI32U,
+                        Instr::I64Add,
+                    ],
+                )? {
+                    push_instr(&mut frames, &mut root, instr);
+                }
                 let fill_block = Instr::Block {
                     result: None,
                     body: vec![Instr::Loop {
@@ -713,6 +791,20 @@ fn lift_single_func(
                 push_instr(&mut frames, &mut root, Instr::LocalSet { index: s_len });
                 push_instr(&mut frames, &mut root, Instr::LocalSet { index: s_src });
                 push_instr(&mut frames, &mut root, Instr::LocalSet { index: s_dst });
+                for addr in [s_dst, s_src] {
+                    for instr in memory_range_check(
+                        memory_pages,
+                        vec![
+                            Instr::LocalGet { index: addr },
+                            Instr::I64ExtendI32U,
+                            Instr::LocalGet { index: s_len },
+                            Instr::I64ExtendI32U,
+                            Instr::I64Add,
+                        ],
+                    )? {
+                        push_instr(&mut frames, &mut root, instr);
+                    }
+                }
                 let backward_block = Instr::Block {
                     result: None,
                     body: vec![Instr::Loop {
@@ -842,7 +934,6 @@ fn lift_single_func(
             }
             Operator::Call { function_index } => {
                 if function_index < num_imports {
-                    calls_stack_or_import = true;
                     push_instr(
                         &mut frames,
                         &mut root,
@@ -851,31 +942,25 @@ fn lift_single_func(
                         },
                     );
                 } else {
-                    let (helper_idx, callee_uses_stack) =
-                        if let Some(&idx) = fn_to_helper.get(&function_index) {
-                            let used = fn_uses_stack.get(&function_index).copied().unwrap_or(false);
-                            (idx, used)
-                        } else {
-                            let (lifted_callee, callee_used) = lift_single_func(
-                                function_index,
-                                num_imports,
-                                types,
-                                func_type_indices,
-                                code_bodies,
-                                helpers,
-                                fn_to_helper,
-                                fn_uses_stack,
-                                global_0_stack_init,
-                                visiting,
-                            )?;
-                            let idx = helpers.len() as u32;
-                            helpers.push(lifted_callee);
-                            fn_to_helper.insert(function_index, idx);
-                            (idx, callee_used)
-                        };
-                    if callee_uses_stack {
-                        calls_stack_or_import = true;
-                    }
+                    let helper_idx = if let Some(&idx) = fn_to_helper.get(&function_index) {
+                        idx
+                    } else {
+                        let lifted_callee = lift_single_func(
+                            function_index,
+                            num_imports,
+                            types,
+                            func_type_indices,
+                            code_bodies,
+                            helpers,
+                            fn_to_helper,
+                            memory_pages,
+                            visiting,
+                        )?;
+                        let idx = helpers.len() as u32;
+                        helpers.push(lifted_callee);
+                        fn_to_helper.insert(function_index, idx);
+                        idx
+                    };
                     push_instr(
                         &mut frames,
                         &mut root,
@@ -883,35 +968,8 @@ fn lift_single_func(
                     );
                 }
             }
-            Operator::GlobalGet { global_index } => {
-                ensure!(
-                    global_index == 0,
-                    "unsupported Wasm global index {global_index} in Program IR v2 lifter"
-                );
-                let _ = global_0_stack_init.context(
-                    "GlobalGet(0) requires mutable i32 global 0 with i32.const initializer",
-                )?;
-                let idx = *sp_local.get_or_insert_with(|| {
-                    let i = (sig.params.len() + declared_locals.len()) as u32;
-                    declared_locals.push(ValType::I32);
-                    i
-                });
-                push_instr(&mut frames, &mut root, Instr::LocalGet { index: idx });
-            }
-            Operator::GlobalSet { global_index } => {
-                ensure!(
-                    global_index == 0,
-                    "unsupported Wasm global index {global_index} in Program IR v2 lifter"
-                );
-                let _ = global_0_stack_init.context(
-                    "GlobalSet(0) requires mutable i32 global 0 with i32.const initializer",
-                )?;
-                let idx = *sp_local.get_or_insert_with(|| {
-                    let i = (sig.params.len() + declared_locals.len()) as u32;
-                    declared_locals.push(ValType::I32);
-                    i
-                });
-                push_instr(&mut frames, &mut root, Instr::LocalSet { index: idx });
+            Operator::GlobalGet { global_index } | Operator::GlobalSet { global_index } => {
+                bail!("access to Wasm global {global_index} is unsupported in Program IR v2")
             }
             Operator::Block { blockty } => {
                 frames.push(LiftFrame::Block {
@@ -1121,30 +1179,12 @@ fn lift_single_func(
     } else if !matches!(root.last(), Some(Instr::Return)) {
         root.push(Instr::Return);
     }
-    let used_stack_ptr = sp_local.is_some();
-    if let Some(sp_idx) = sp_local {
-        ensure!(
-            !calls_stack_or_import,
-            "GlobalGet/Set(0) shadow-stack lifting is unsupported across calls to imports or stack-using helpers"
-        );
-        let sp_init = global_0_stack_init.context("missing global 0 initializer")?;
-        let mut prefixed = Vec::with_capacity(root.len() + 2);
-        prefixed.push(Instr::I32Const { value: sp_init });
-        prefixed.push(Instr::LocalSet { index: sp_idx });
-        prefixed.extend(root);
-        root = prefixed;
-    }
-    let any_stack_usage = used_stack_ptr || calls_stack_or_import;
-    fn_uses_stack.insert(global_fn_idx, any_stack_usage);
     visiting.pop();
-    Ok((
-        Func {
-            sig,
-            locals: declared_locals,
-            body: root,
-        },
-        any_stack_usage,
-    ))
+    Ok(Func {
+        sig,
+        locals: declared_locals,
+        body: root,
+    })
 }
 
 #[cfg(test)]
@@ -1155,6 +1195,42 @@ mod tests {
         CodeSection, ExportKind, ExportSection, Function, FunctionSection, Module as WasmModule,
         TypeSection, ValType as WasmVal,
     };
+
+    #[test]
+    fn rejects_wasm_state_the_kernel_cannot_represent() {
+        let cases = [
+            (
+                r#"(module (memory 1) (data (i32.const 0) "A")
+                    (func (export "run") (result i32) (i32.load8_u (i32.const 0))))"#,
+                "active Wasm data segments",
+            ),
+            (
+                r#"(module (memory 1) (func $start (i32.store8 (i32.const 0) (i32.const 65)))
+                    (start $start) (func (export "run") (result i32) (i32.load8_u (i32.const 0))))"#,
+                "Wasm start functions",
+            ),
+            (
+                r#"(module (memory 0)
+                    (func (export "run") (result i32) (i32.load8_u (i32.const 0))))"#,
+                "zero-page Wasm memory",
+            ),
+            (
+                r#"(module (memory 1) (memory $second 1)
+                    (func (export "run") (result i32) (i32.load8_u $second (i32.const 0))))"#,
+                "multiple Wasm memories",
+            ),
+            (
+                r#"(module (global (export "state") (mut i32) (i32.const 7))
+                    (func (export "run") (result i32) (i32.const 0)))"#,
+                "exported mutable Wasm global",
+            ),
+        ];
+        for (source, message) in cases {
+            let wasm = wat::parse_str(source).expect("synthetic Wasm fixture");
+            let error = lift_wasm_function(&wasm, Some("run")).expect_err(message);
+            assert!(error.to_string().contains(message), "{error:#}");
+        }
+    }
 
     #[test]
     fn lifts_i64_extend_i32_u_preserving_unsigned_semantics() {
@@ -1274,7 +1350,7 @@ mod tests {
     }
 
     #[test]
-    fn lifts_oss_scalar_ops_and_leaf_shadow_stack_cleanly() {
+    fn lifts_scalar_ops_but_rejects_stateful_shadow_stack() {
         use wasm_encoder::{ConstExpr, GlobalSection, GlobalType, MemorySection, MemoryType};
 
         let mut types = TypeSection::new();
@@ -1402,17 +1478,13 @@ mod tests {
         wm.section(&code);
         let wasm_bytes = wm.finish();
 
-        for name in ["remu", "cs", "f32_cmp", "reinterpret_rt", "shadow_stack"] {
+        for name in ["remu", "cs", "f32_cmp", "reinterpret_rt"] {
             let lifted = lift_wasm_function(&wasm_bytes, Some(name)).expect(name);
             let lowered = lower_module(&lifted).expect("re-lower lifted");
             assert_ne!(lowered.len(), 0);
         }
-        let ss = lift_wasm_function(&wasm_bytes, Some("shadow_stack")).expect("shadow_stack");
-        assert!(ss.memory_pages.unwrap_or(0) >= 1);
-        assert!(matches!(
-            ss.func.body.first(),
-            Some(Instr::I32Const { value: 65536 })
-        ));
+        let error = lift_wasm_function(&wasm_bytes, Some("shadow_stack")).unwrap_err();
+        assert!(error.to_string().contains("access to Wasm global 0"));
     }
 
     #[test]
