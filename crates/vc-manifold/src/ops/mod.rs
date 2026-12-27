@@ -216,6 +216,7 @@ impl ManifoldEngine {
             "manifold_decompile" => run::op_decompile(obj),
             "manifold_run" => run::op_run(obj),
             "manifold_link" => self.op_link(obj),
+            "manifold_execute" => crate::models::execute(&args),
             "manifold_mask" => mask::op_mask(obj),
             other => Err(OpError::new(
                 format!("unknown manifold tool `{other}`"),
@@ -230,7 +231,7 @@ impl ManifoldEngine {
                 let p = self.typed_weights_path.as_ref().ok_or_else(|| {
                     OpError::new(
                         "typed decoder checkpoint (`models/typed_decoder_v2.safetensors`) not found",
-                        "Set `MANIFOLD_TYPED_WEIGHTS=/path/to/typed_decoder_v2.safetensors`.",
+                        "Run `manifold models pull core` or set `MANIFOLD_TYPED_WEIGHTS=/path/to/typed_decoder_v2.safetensors`.",
                     )
                 })?;
                 TypedLatentDecoder::from_file(p).map_err(|e| {

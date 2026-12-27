@@ -4,6 +4,12 @@ All notable changes to VectorCompiler (`manifold` + `vectorc` + `vectorcompiler`
 
 ## [Unreleased]
 
+### 6.10.0
+
+- Added opt-in Apple silicon execution with `manifold execute` and `manifold mcp --exec-4b`. Independent example checks can reject incorrect predictions.
+- Added shared model storage, explicit Hugging Face updates, idle unloading and `manifold models pull core` for synthesis outside a checkout.
+- Corrected helper and import signature handling in neural decoding. MLX also accepts dense lower-layer projection weights.
+
 ## [6.9.0] - 2026-12-27
 
 Upgrade the Python SDK, `manifold` and `vectorc` together. Restart long-running MCP clients after replacing the binaries.

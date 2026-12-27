@@ -341,6 +341,17 @@ def _format_neural_prompt(
     return formatted, list(i32_lits), list(i64_lits)
 
 
+def _mask_import(imp: dict[str, Any]) -> dict[str, Any]:
+    if "sig" not in imp:
+        return imp
+    sig = imp["sig"]
+    if any(t != "i32" for t in sig["params"]) or sig["results"] not in (["i32"], ["i64"]):
+        raise ValueError("Mask imports require i32 parameters and a single i32 or i64 result")
+    return dict(
+        module=imp["module"], name=imp["name"], params=len(sig["params"]), result=sig["results"][0]
+    )
+
+
 def _query_mask_valid_ids(
     oracle: MaskOracle,
     prefix_names: list[str],
@@ -366,8 +377,8 @@ def _query_mask_valid_ids(
         "allow_memory": has_memory,
         "max_body_tokens": max_seq_len,
         "max_control_depth": 6,
-        "imports": list(imports or []),
-        "helpers": list(helpers or []),
+        "imports": [_mask_import(i) for i in imports or []],
+        "helpers": [h.get("sig", h) for h in helpers or []],
         "prefix_names": prefix_names,
         "decode": bool(prefix_names and prefix_names[-1] == "return"),
     }

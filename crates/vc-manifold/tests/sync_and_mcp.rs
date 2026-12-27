@@ -2283,3 +2283,51 @@ fn f16_b64_and_binary_latent_server_match_json_and_return_feedback_tensors() {
     assert_eq!(off, resp_stream.len());
     let _ = std::fs::remove_file(&dec_path);
 }
+
+#[test]
+fn exec4b_catalog_is_opt_in_and_never_exposes_model_management() -> anyhow::Result<()> {
+    let cli = Command::new(manifold_bin())
+        .args(["tools", "--exec-4b", "--json"])
+        .output()?;
+    let catalog: Vec<Value> = serde_json::from_slice(&cli.stdout)?;
+    assert_eq!(catalog.len(), 8);
+    assert_eq!(catalog[7]["name"], "manifold_execute");
+    let mut child = Command::new(manifold_bin())
+        .args(["mcp", "--exec-4b"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| anyhow::anyhow!("no stdin"))?;
+    let mut stdout = BufReader::new(
+        child
+            .stdout
+            .take()
+            .ok_or_else(|| anyhow::anyhow!("no stdout"))?,
+    );
+    let list = send_rpc(
+        &mut stdin,
+        &mut stdout,
+        json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
+    );
+    let tools = &list["result"]["tools"];
+    assert_eq!(tools.as_array().map(Vec::len), Some(8));
+    assert_eq!(tools[7]["inputSchema"], catalog[7]["input_schema"]);
+    assert_eq!(tools[7]["outputSchema"], catalog[7]["output_schema"]);
+    for args in [
+        json!({"prompt":"x","input":[true]}),
+        json!({"prompt":"x","input":[1],"action":"remove"}),
+    ] {
+        let result = send_rpc(
+            &mut stdin,
+            &mut stdout,
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"manifold_execute","arguments":args}}),
+        );
+        assert_eq!(result["result"]["isError"], true);
+    }
+    drop(stdin);
+    assert!(child.wait()?.success());
+    Ok(())
+}

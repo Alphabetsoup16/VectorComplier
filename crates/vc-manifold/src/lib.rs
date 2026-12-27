@@ -6,6 +6,7 @@ pub mod certify;
 pub mod cli;
 pub mod latent_server;
 pub mod mcp;
+mod models;
 pub mod ops;
 pub mod resources;
 pub mod schema;

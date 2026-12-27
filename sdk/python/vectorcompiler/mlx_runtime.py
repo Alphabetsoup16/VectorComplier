@@ -1091,15 +1091,18 @@ class MlxQwenResidualBackend:
         t2_lora_map, t2_lora_scale = self._turn2_lora
 
         def _qlinear_fn(x: Any, prefix: str, *, with_bias: bool = False) -> Any:
-            y = mx.quantized_matmul(
-                x,
-                w_map[f"{prefix}.weight"],
-                w_map[f"{prefix}.scales"],
-                w_map[f"{prefix}.biases"],
-                transpose=True,
-                group_size=group_size,
-                bits=bits,
-            )
+            if f"{prefix}.scales" not in w_map:
+                y = x @ w_map[f"{prefix}.weight"].T
+            else:
+                y = mx.quantized_matmul(
+                    x,
+                    w_map[f"{prefix}.weight"],
+                    w_map[f"{prefix}.scales"],
+                    w_map[f"{prefix}.biases"],
+                    transpose=True,
+                    group_size=group_size,
+                    bits=bits,
+                )
             if with_bias and f"{prefix}.bias" in w_map:
                 y = y + w_map[f"{prefix}.bias"]
             return y
@@ -1323,15 +1326,18 @@ class MlxQwenResidualBackend:
         return self._weights["model.embed_tokens.weight"][tok_ids].astype(self._act_dtype)
 
     def _qlinear(self, x: Any, prefix: str, *, with_bias: bool = False) -> Any:
-        y = self._mx.quantized_matmul(
-            x,
-            self._weights[f"{prefix}.weight"],
-            self._weights[f"{prefix}.scales"],
-            self._weights[f"{prefix}.biases"],
-            transpose=True,
-            group_size=self._group_size,
-            bits=self._bits,
-        )
+        if f"{prefix}.scales" not in self._weights:
+            y = x @ self._weights[f"{prefix}.weight"].T
+        else:
+            y = self._mx.quantized_matmul(
+                x,
+                self._weights[f"{prefix}.weight"],
+                self._weights[f"{prefix}.scales"],
+                self._weights[f"{prefix}.biases"],
+                transpose=True,
+                group_size=self._group_size,
+                bits=self._bits,
+            )
         if with_bias and f"{prefix}.bias" in self._weights:
             y = y + self._weights[f"{prefix}.bias"]
         return y

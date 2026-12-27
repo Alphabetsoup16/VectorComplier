@@ -361,8 +361,21 @@ class AutoExecutableModel:
         """
         raw = str(model_id_or_path).strip()
         key = raw.lower()
-        if key in MODEL_ALIASES:
-            spec: dict[str, Any] = dict(MODEL_ALIASES[key])
+        if key == "exec-4b":
+            from .model_store import installed
+
+            if (
+                backend != "mlx"
+                or not verify_sha256
+                or any(v is not None for v in (head_path, backbone_path, revision))
+            ):
+                raise ValueError(
+                    "exec-4b requires backend='mlx' with its managed, verified weights"
+                )
+            spec, backbone_path, head_path = installed()
+            resolved_id = key
+        elif key in MODEL_ALIASES:
+            spec = dict(MODEL_ALIASES[key])
             resolved_id = key
         elif Path(raw).exists():
             p = Path(raw)
