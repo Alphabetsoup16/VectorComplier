@@ -5,6 +5,8 @@
 //! - `mask_step_batch`: GIL-released parallel batch masking & optional IR decoding
 //! - `compile_wasm`: IR JSON validation + Wasm lowering (`vc-ir`, `vc-lower-wasm`)
 //! - `execute_wasm`: sandboxed Wasmtime execution with fuel & wall-clock limits (`vc-verify`)
+//! - `CompiledI32`: reuse compiled code across batches with isolated invocations
+//! - `CompiledWindow`: reusable isolated Wasmtime worker pool with input-immutability check
 //! - `eval_cases_batch`: GIL-released parallel compile-once multi-case verification
 //! - `supported_protocols`: MCP protocol versions exported by `vc-manifold`
 
@@ -819,6 +821,164 @@ fn execute_wasm(
     .map_err(|err| PyRuntimeError::new_err(format!("Wasmtime execution failed: {err}")))
 }
 
+type ChunkJob = (
+    Vec<u8>,
+    i32,
+    i32,
+    std::sync::mpsc::Sender<Result<i32, String>>,
+);
+
+/// Each worker shares only compiled code. A fresh limited store owns each chunk.
+#[pyclass(frozen, module = "vectorcompiler._vc_py")]
+struct CompiledWindow {
+    module: std::sync::Arc<CompiledModule>,
+    workers: Vec<std::sync::mpsc::SyncSender<ChunkJob>>,
+}
+
+fn run_chunk(module: &CompiledModule, data: &[u8], count: i32, offset: i32) -> Result<i32, String> {
+    let limits = Limits {
+        fuel: 20_000_000,
+        max_wall_ms: Some(5000),
+    };
+    let (out, memory) = module
+        .invoke_i32_with_memory("run", &[0, count, offset], data, limits, None)
+        .map_err(|e| e.to_string())?;
+    if memory != data {
+        return Err("window modified input".into());
+    }
+    Ok(out)
+}
+
+#[pymethods]
+impl CompiledWindow {
+    #[new]
+    fn new(py: Python<'_>, wasm: &[u8], workers: usize) -> PyResult<Self> {
+        if !(1..=8).contains(&workers) {
+            return Err(PyValueError::new_err("expected 1..8 workers"));
+        }
+        let policy = WasmPolicy {
+            allow_imports: false,
+            allow_memory: true,
+            allow_tables: false,
+        };
+        let module = std::sync::Arc::new(
+            py.allow_threads(|| {
+                CompiledModule::new_with_policy(wasm, policy, CompileLimits::default())
+            })
+            .map_err(|err| PyValueError::new_err(format!("window compilation failed: {err}")))?,
+        );
+        let mut pool = Vec::new();
+        for _ in 1..workers {
+            let compiled = module.clone();
+            let (tx, rx) = std::sync::mpsc::sync_channel::<ChunkJob>(1);
+            // Dropping the executor closes the bounded queues and exits the workers.
+            std::thread::Builder::new()
+                .name("vc-window".into())
+                .spawn(move || {
+                    for (data, count, offset, reply) in rx {
+                        let _ = reply.send(run_chunk(&compiled, &data, count, offset));
+                    }
+                })?;
+            pool.push(tx);
+        }
+        Ok(Self {
+            module,
+            workers: pool,
+        })
+    }
+
+    #[pyo3(signature = (data, stride, ranges, context=None))]
+    fn run(
+        &self,
+        py: Python<'_>,
+        data: &[u8],
+        stride: usize,
+        ranges: Vec<(usize, usize)>,
+        context: Option<i32>,
+    ) -> PyResult<Vec<i32>> {
+        if !matches!(stride, 1 | 4)
+            || data.len() > 8 * 65536 + stride
+            || !data.len().is_multiple_of(stride)
+            || ranges.is_empty()
+            || ranges.len() > self.workers.len() + 1
+            || ranges
+                .iter()
+                .any(|&(lo, hi)| lo > hi || hi > data.len() / stride || (hi - lo) * stride > 65536)
+        {
+            return Err(PyValueError::new_err("invalid window ranges"));
+        }
+        py.allow_threads(|| {
+            let stopped = || PyRuntimeError::new_err("window worker stopped");
+            let mut replies = Vec::new();
+            for (&(lo, hi), worker) in ranges[1..].iter().zip(&self.workers) {
+                let (tx, rx) = std::sync::mpsc::channel();
+                worker
+                    .send((
+                        data[lo * stride..hi * stride].to_vec(),
+                        (hi - lo) as i32,
+                        context.unwrap_or(lo as i32),
+                        tx,
+                    ))
+                    .map_err(|_| stopped())?;
+                replies.push(rx);
+            }
+            let (lo, hi) = ranges[0];
+            let mut results = vec![run_chunk(
+                &self.module,
+                &data[lo * stride..hi * stride],
+                (hi - lo) as i32,
+                context.unwrap_or(lo as i32),
+            )];
+            for rx in replies {
+                results.push(rx.recv().map_err(|_| stopped())?);
+            }
+            results
+                .into_iter()
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(PyRuntimeError::new_err)
+        })
+    }
+}
+
+/// Reuse Wasmtime compilation while keeping each call's store and fuel independent.
+#[pyclass(frozen, module = "vectorcompiler._vc_py")]
+struct CompiledI32 {
+    module: CompiledModule,
+}
+
+#[pymethods]
+impl CompiledI32 {
+    #[new]
+    fn new(py: Python<'_>, wasm_bytes: &[u8]) -> PyResult<Self> {
+        py.allow_threads(|| CompiledModule::new(wasm_bytes))
+            .map(|module| Self { module })
+            .map_err(|err| PyValueError::new_err(format!("Wasmtime compilation failed: {err}")))
+    }
+
+    /// Return results in order. Limits apply per row. A trap aborts the entire batch.
+    #[pyo3(signature = (rows, export = "run", fuel = 50_000, max_wall_ms = Some(5_000)))]
+    fn run_batch(
+        &self,
+        py: Python<'_>,
+        rows: Vec<Vec<i32>>,
+        export: &str,
+        fuel: u64,
+        max_wall_ms: Option<u64>,
+    ) -> PyResult<Vec<i32>> {
+        let limits = Limits { fuel, max_wall_ms };
+        py.allow_threads(|| {
+            rows.iter()
+                .enumerate()
+                .map(|(i, args)| {
+                    self.module
+                        .invoke_i32_return(export, args, limits)
+                        .map_err(|err| PyRuntimeError::new_err(format!("row {i}: {err}")))
+                })
+                .collect()
+        })
+    }
+}
+
 /// Compile once and verify a JSON batch of candidate IR modules across all cases with GIL released.
 #[pyfunction]
 fn eval_cases_batch(py: Python<'_>, requests_json: &str) -> PyResult<String> {
@@ -847,6 +1007,8 @@ fn _vc_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(mask_step_batch, m)?)?;
     m.add_function(wrap_pyfunction!(compile_wasm, m)?)?;
     m.add_function(wrap_pyfunction!(execute_wasm, m)?)?;
+    m.add_class::<CompiledI32>()?;
+    m.add_class::<CompiledWindow>()?;
     m.add_function(wrap_pyfunction!(eval_cases_batch, m)?)?;
     m.add_function(wrap_pyfunction!(supported_protocols, m)?)?;
     m.add_function(wrap_pyfunction!(abi_version, m)?)?;
