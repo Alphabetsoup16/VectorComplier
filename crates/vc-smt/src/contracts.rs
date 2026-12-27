@@ -20,6 +20,7 @@ use vc_ir::{validate_module, Module, ValType};
 use crate::eval::CompiledI32Ir;
 use crate::smtlib::{
     equivalence_query_smtlib, is_fp_type, module_to_smt_terms_with_ufs, smt_sort, uf_symbol_name,
+    use_exact_fp,
 };
 use crate::solver::{check_equivalence, parse_get_value_args, SolverBackend};
 
@@ -137,6 +138,7 @@ pub fn contract_query_smtlib(module: &Module, contract: &SafetyContractSpec) -> 
         SafetyContractSpec::FunctionalEquivalence { .. } => unreachable!(),
     }
 
+    let exact_fp = use_exact_fp(&[module]);
     let mut uf_decls: BTreeMap<(String, String), (String, Vec<ValType>, ValType)> = BTreeMap::new();
     let mut uf_names: BTreeMap<(String, String), String> = BTreeMap::new();
     let mut import_uses_fp = false;
@@ -145,8 +147,8 @@ pub fn contract_query_smtlib(module: &Module, contract: &SafetyContractSpec) -> 
             imp.sig.results.len() == 1,
             "SMT import must return 1 scalar"
         );
-        import_uses_fp |=
-            imp.sig.params.iter().any(|p| is_fp_type(*p)) || is_fp_type(imp.sig.results[0]);
+        import_uses_fp |= !exact_fp
+            && (imp.sig.params.iter().any(|p| is_fp_type(*p)) || is_fp_type(imp.sig.results[0]));
         let key = (imp.module.clone(), imp.name.clone());
         let sym = uf_symbol_name(imp);
         uf_decls.insert(
@@ -156,7 +158,7 @@ pub fn contract_query_smtlib(module: &Module, contract: &SafetyContractSpec) -> 
         uf_names.insert(key, sym);
     }
 
-    let lowered = module_to_smt_terms_with_ufs(module, &uf_names, false)?;
+    let lowered = module_to_smt_terms_with_ufs(module, &uf_names, false, exact_fp, false)?;
     ensure!(
         !lowered.uses_mem,
         "scalar safety contract `{}` does not support modules reading/writing linear memory",
@@ -171,23 +173,23 @@ pub fn contract_query_smtlib(module: &Module, contract: &SafetyContractSpec) -> 
         (true, false) => "ALL",
     };
 
-    let ret_sort = smt_sort(ret_ty);
+    let ret_sort = smt_sort(ret_ty, exact_fp);
     let mut smt = String::new();
     let _ = writeln!(smt, "(set-logic {logic})");
     for (sym, imp_params, imp_ret) in uf_decls.values() {
         let arg_sorts = imp_params
             .iter()
-            .map(|t| smt_sort(*t))
+            .map(|t| smt_sort(*t, exact_fp))
             .collect::<Vec<_>>()
             .join(" ");
         let _ = writeln!(
             smt,
             "(declare-fun {sym} ({arg_sorts}) {})",
-            smt_sort(*imp_ret)
+            smt_sort(*imp_ret, exact_fp)
         );
     }
     for (i, &pt) in params.iter().enumerate() {
-        let _ = writeln!(smt, "(declare-const p{i} {})", smt_sort(pt));
+        let _ = writeln!(smt, "(declare-const p{i} {})", smt_sort(pt, exact_fp));
     }
     for pred in &lowered.import_assertions {
         let _ = writeln!(smt, "(assert {pred})");
@@ -200,7 +202,7 @@ pub fn contract_query_smtlib(module: &Module, contract: &SafetyContractSpec) -> 
         let params_sig = params
             .iter()
             .enumerate()
-            .map(|(i, t)| format!("(p{i} {})", smt_sort(*t)))
+            .map(|(i, t)| format!("(p{i} {})", smt_sort(*t, exact_fp)))
             .collect::<Vec<_>>()
             .join(" ");
         let params_call = (0..params.len())

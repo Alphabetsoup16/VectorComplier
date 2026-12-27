@@ -43,7 +43,7 @@ fn receipt_evidence(
             Some(
                 "z3"
                 | "bitwuzla"
-                | "z3+reflexive-ast"
+                | "reflexive-ast"
                 | "z3 (fp-div congruence)"
                 | "bitwuzla (fp-div congruence)",
             ),
