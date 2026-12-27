@@ -226,7 +226,7 @@ class VectorCompilerSdkTest(unittest.TestCase):
             )
             self.assertTrue(comp["ok"])
             self.assertEqual(comp["e2e_passed"], comp["e2e_total"])
-            self.assertTrue(comp["all_stages_z3_proven"])
+            self.assertFalse(comp["all_stages_z3_proven"])
             self.assertEqual(len(comp["module"]["helpers"]), 2)
 
             compact_synth = mc.synth("1,2->3; 40,2->42", compact=True, decompile="rust")

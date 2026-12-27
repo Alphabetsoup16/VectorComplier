@@ -742,7 +742,7 @@ fn cli_and_mcp_link_compose_builds_verified_multi_function_wasm_and_receipt() {
     );
     assert_eq!(cli_json["e2e_passed"], 4);
     assert_eq!(cli_json["e2e_total"], 4);
-    assert_eq!(cli_json["all_stages_z3_proven"], true);
+    assert_eq!(cli_json["all_stages_z3_proven"], false);
     assert_eq!(
         cli_json["module"]["helpers"]
             .as_array()

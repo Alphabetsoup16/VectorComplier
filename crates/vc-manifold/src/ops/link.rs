@@ -408,8 +408,8 @@ impl ManifoldEngine {
                     &outcome.wasm,
                     &outcome.module,
                     None,
-                    Some(outcome.all_stages_z3_proven),
-                    Some("z3"),
+                    None, // Per-stage evidence cannot certify the assembled program.
+                    None,
                     outcome.e2e_passed,
                     outcome.e2e_total,
                     fuel,
@@ -543,8 +543,8 @@ impl ManifoldEngine {
                     &outcome.wasm,
                     &outcome.module,
                     None,
-                    Some(outcome.all_z3_proven),
-                    Some("z3"),
+                    None, // Per-stage evidence cannot certify the assembled program.
+                    None,
                     outcome.e2e_passed,
                     outcome.e2e_total,
                     fuel,
