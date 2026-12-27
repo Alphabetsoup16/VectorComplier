@@ -65,7 +65,7 @@ pub fn doctor() -> Value {
     let z3 = std::env::var_os("PATH")
         .is_some_and(|paths| std::env::split_paths(&paths).any(|p| p.join("z3").is_file()));
     json!({"version":env!("CARGO_PKG_VERSION"),"solve":true,"exec_4b":neural,"z3_on_path":z3,
-        "profiles":["--compact","--compact --exec-4b","--bits-only"]})
+        "profiles":["--compact","--compact --attached","--compact --exec-4b","--bits-only"]})
 }
 
 pub fn catalog(profile: crate::cli::Profile) -> Vec<ToolDef> {
@@ -73,7 +73,14 @@ pub fn catalog(profile: crate::cli::Profile) -> Vec<ToolDef> {
         return vec![crate::ops::bits::tool()];
     }
     let mut tools = if profile.compact {
-        vec![crate::ops::solve::tool()]
+        let mut solve = crate::ops::solve::tool();
+        if profile.attached {
+            solve.description="Use manifold_solve for the attached rows. Send only prompt. Signed i32 wrapping, logical >>, shifts modulo 32. Write a formula like (x+y)*z. Operators + - * & | ^ ~ << >> popcount(x).";
+            if let Some(props) = solve.input_schema["properties"].as_object_mut() {
+                props.remove("input");
+            }
+        }
+        vec![solve]
     } else {
         tool_catalog()
     };

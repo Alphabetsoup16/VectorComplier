@@ -22,6 +22,9 @@ pub struct Profile {
     /// Offer solve alone, or solve and execute with --exec-4b.
     #[arg(long, conflicts_with = "bits_only")]
     pub compact: bool,
+    /// Host attaches rows on every solve call via the vectorcompiler/input key in params._meta.
+    #[arg(long, requires = "compact")]
+    pub attached: bool,
     /// Include local neural prediction. Never downloads weights.
     #[arg(long, conflicts_with = "bits_only")]
     pub exec_4b: bool,
@@ -530,7 +533,7 @@ pub enum ManifoldCommand {
         /// Exact expression, supported phrase or postfix program.
         #[arg(allow_hyphen_values = true)]
         prompt: String,
-        /// JSON array of 0–4 operands or 1–64 equal-width rows.
+        /// JSON operands or up to 64 equal-width rows of 1–4 integers. Use - to read JSON from stdin (16 KiB max).
         #[arg(long, default_value = "[]")]
         input: String,
     },
@@ -1493,10 +1496,18 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             m.insert("decode".into(), Value::Bool(decode));
             ("manifold_mask", Value::Object(m))
         }
-        ManifoldCommand::Solve { prompt, input } => (
-            "manifold_solve",
-            json!({"prompt":prompt,"input":serde_json::from_str::<Value>(&input)?}),
-        ),
+        ManifoldCommand::Solve { prompt, mut input } => {
+            if input == "-" {
+                use std::io::Read;
+                input.clear();
+                std::io::stdin().take(16385).read_to_string(&mut input)?;
+                anyhow::ensure!(input.len() <= 16384, "Input exceeds 16 KiB");
+            }
+            (
+                "manifold_solve",
+                json!({"prompt":prompt,"input":serde_json::from_str::<Value>(&input)?}),
+            )
+        }
         ManifoldCommand::Bits { program } => ("manifold_bits", json!({"program":program})),
         ManifoldCommand::Execute {
             prompt,

@@ -36,6 +36,7 @@ struct JsonRpcReq {
 pub struct McpServer {
     engine: ManifoldEngine,
     catalog: Vec<crate::schema::ToolDef>,
+    attached: bool,
     instructions: &'static str,
 }
 
@@ -48,6 +49,7 @@ impl McpServer {
         Self {
             engine: ManifoldEngine::new(cfg),
             catalog: models::catalog(profile),
+            attached: profile.attached,
             instructions: if profile.compact {
                 "Use manifold_solve first for known integer operations. Only use manifold_execute if offered and prediction is needed."
             } else if profile.bits_only {
@@ -203,8 +205,7 @@ impl McpServer {
                 ),
             );
         };
-        let raw_args = pobj.get("arguments").cloned().unwrap_or_else(|| json!({}));
-
+        let mut raw_args = pobj.get("arguments").cloned().unwrap_or_else(|| json!({}));
         if let Err(err) = validate_strict_keys(&raw_args, &def.input_schema) {
             return jsonrpc_ok(
                 id,
@@ -213,6 +214,38 @@ impl McpServer {
                     "_meta":{"vectorcompiler/error":err.diagnostic()},
                     "isError": true
                 }),
+            );
+        }
+
+        // The host supplies data on this call only. Never retain it in server state.
+        if let Some(input) = pobj
+            .get("_meta")
+            .and_then(|m| m.get("vectorcompiler/input"))
+        {
+            if tool_name != "manifold_solve"
+                || !raw_args.is_object()
+                || raw_args.get("input").is_some()
+            {
+                return jsonrpc_err(
+                    id,
+                    -32602,
+                    "Attach input only to manifold_solve without inline input",
+                );
+            }
+            if !input.as_array().is_some_and(|rows| {
+                (1..=64).contains(&rows.len())
+                    && rows
+                        .iter()
+                        .all(|r| r.as_array().is_some_and(|a| (1..=4).contains(&a.len())))
+            }) {
+                return jsonrpc_err(id, -32602, "Attach 1–64 rows of 1–4 integers each");
+            }
+            raw_args["input"] = input.clone();
+        } else if self.attached && tool_name == "manifold_solve" {
+            return jsonrpc_err(
+                id,
+                -32602,
+                "Host must supply params._meta[vectorcompiler/input] for this call",
             );
         }
 

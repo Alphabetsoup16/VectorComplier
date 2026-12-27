@@ -40,11 +40,57 @@ executes each row in order. Supply up to 64 rows of the same width. Bind up to
 four signed i32 operands as `x y z w` and use every supplied operand. A flat input
 returns one integer. Nested inputs return an array even for a single row.
 
-`solve` accepts the postfix operations below, a space-separated binary expression
-such as `x + y` (operators `+ - * ^ & | xor and or`), and a small set of whole phrases.
-These include the example above, `hamming distance between x and y`, `popcount(x)`
-and `count set bits in x`. Inspect the returned `program`. Unknown wording fails
-without calling a model. Successful execution leaves `verified` false.
+Write a formula such as `(x+y)*z` or `popcount(x ^ y)`. From highest to lowest
+precedence the operators are `~`, `*`, `+ -`, `<< >>`, `&`, `^`, `|`. Binary
+operators associate left. Use signed decimal i32 constants. Arithmetic wraps,
+right shifts are logical and shift counts use the low five bits. Division and
+floating point are unsupported. Formulas compile to the same bounded postfix
+programs as before. Postfix, simple word operators such as `x xor y` and
+whole phrases such as `hamming distance between x and y` still work.
+Inspect the returned `program`. Successful execution leaves `verified` false.
+
+### Send a table separately
+
+For a row-by-row calculation, let the host supply the data and ask the model
+only for the formula. Keep the column meanings in the request. Use the regular
+interface when the model needs to inspect individual values, filter or aggregate.
+Check that intermediate results fit i32 unless wrapping is intended.
+
+```sh
+echo '[[4,300,50],[2,125,10]]' | manifold solve 'x*y-z' --input - --json
+manifold tools --compact --attached --json
+```
+
+The pipe accepts one JSON value up to 16 KiB. The example returns
+`[1150,240]` for quantity times price minus discount.
+
+Run `manifold mcp --compact --attached` for a prompt-only solver. On every
+`tools/call`, the host supplies a nonempty matrix in request metadata.
+The model supplies only `arguments`. A missing attachment or an inline
+override fails. No data carries over between calls.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"manifold_solve","arguments":{"prompt":"x*y-z"},"_meta":{"vectorcompiler/input":[[4,300,50],[2,125,10]]}}}
+```
+
+```python
+from vectorcompiler.client import AttachedRows, ManifoldClient
+
+batch = AttachedRows([[4, 300, 50], [2, 125, 10]])
+question = "Columns are quantity, unit price and discount. Find net totals. " + batch.context
+effort = batch.effort(simple_arithmetic=True)
+with ManifoldClient(attached=True) as client:
+    # The host sends question, client.list_tools() and effort to its model.
+    arguments = {"prompt": "x*y-z"}  # Example model response
+    result = client.call_tool("manifold_solve", arguments, attachment=batch)
+    assert result["result"] == [1150, 240]
+```
+
+Effort is an optional host hint. It defaults to high. Opt in to low effort for
+known simple arithmetic on up to three columns. Use high for bit operations,
+ambiguous requests and retries (`retry=True`). The server never changes model
+settings. Keep metadata out of the model prompt and protect transport logs.
+The solver returns computed values to the model.
 
 ### Compact MCP setup
 
