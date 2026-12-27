@@ -152,3 +152,16 @@ A sampled match leaves `formal_equivalent` unset or null. A counterexample makes
 The calibrated engine gives explicit arguments precedence over prompt literals on every path. By default, cache reuse requires the same prompt and bound inputs. For a verified function that covers every input of its signature, a trusted caller can supply the same versioned `contract_id` on requests and `proven_contract_id` on the candidate. These identifiers are caller attestations. Never derive them from passing examples or model output. Change them when dependencies or assumptions change.
 
 Passing `safety_contract` to `model.run` checks the property without issuing a certificate. For the lower-level API use `client.certify_contracts(ir, [contract], proof_only=True)` and inspect `all_contracts_proven`. Signed issuance remains the default for `certify_contracts` and requires a signing key. Use matching SDK and Manifold builds.
+
+### Check a fast candidate before trying a fallback
+
+`run_public_verified_cascade` checks Program IR against the examples you supply.
+Use `result.selected_output` for the checked IR. It returns a fresh copy or
+`None` when both attempts fail. Read `result.selected_tier` for the winner and
+`result.verified_artifact` for the verifier and case count. Raw runner outputs
+are diagnostic only. Example checks do not prove equivalence or validate
+separately supplied Wasm bytes.
+
+Register reusable helpers with their exact input conditions. Local helper IDs
+include nested code. Old snapshots remain readable. Replacing a custom ID with
+different code requires an explicit replacement and updated evidence.

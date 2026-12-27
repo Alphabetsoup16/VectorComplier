@@ -553,12 +553,6 @@ fn verify_and_canonicalize_typed_stage(
             stage.name
         );
     }
-    if z3_proven.is_none() && stage.ref_ir.is_none() && final_mod.imports.is_empty() {
-        if let Ok(eq) = check_equivalence(&final_mod, &final_mod, solver) {
-            z3_proven = Some(eq.proven_formal);
-            solver_used = Some(eq.solver);
-        }
-    }
 
     let instrs = vc_ir::instr_tree_node_count(&final_mod.func.body);
     Ok((
@@ -701,15 +695,6 @@ fn verify_and_canonicalize_stage(
             "stage `{}` failed formal equivalence against `ref_ir`",
             stage.name
         );
-    }
-
-    // If no external ref_ir was provided and stage is valid pure IR, optionally self-prove via Z3
-    // to confirm solver acceptance cleanly.
-    if z3_proven.is_none() && stage.ref_ir.is_none() && final_mod.imports.is_empty() {
-        if let Ok(eq) = check_equivalence(&final_mod, &final_mod, solver) {
-            z3_proven = Some(eq.proven_formal);
-            solver_used = Some(eq.solver);
-        }
     }
 
     let instrs = vc_ir::instr_tree_node_count(&final_mod.func.body);
@@ -1084,7 +1069,9 @@ mod tests {
         .expect("compose 6-stage chain");
         assert_eq!(out.module.helpers.len(), 6);
         assert_eq!(out.e2e_passed, 3);
-        assert!(out.all_stages_z3_proven);
+        assert!(!out.all_stages_z3_proven);
+        assert_eq!(out.stage_reports[0].z3_proven, Some(true));
+        assert!(out.stage_reports[1..].iter().all(|r| r.z3_proven.is_none()));
     }
 
     #[test]

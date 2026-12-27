@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import tempfile
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -582,3 +583,97 @@ def test_tenant_isolation_corruption_rollback_and_limits() -> None:
     sid1 = compute_helper_semantic_id("k", contract, ir_version=2)
     sid2 = compute_helper_semantic_id("k", contract, ir_version=2)
     assert sid1 == sid2 and sid1.startswith("hlp_") and len(sid1) == 20
+
+
+def test_helper_preconditions_are_required_before_synthesis_is_skipped() -> None:
+    unrestricted = _has_all_contract()
+    restricted = replace(unrestricted, preconditions=("x >= 0", "y >= 0"))
+    ir = _has_all_ir()
+    lib = VerifiedHelperLibrary(mode="enabled")
+    lib.register_local_ir(
+        name="helper",
+        contract=restricted,
+        evidence=HelperEvidence(status="formal_proved"),
+        ir_module=ir,
+    )
+    synthesized = []
+
+    def synth():
+        synthesized.append(True)
+        return ir
+
+    spec, result = lib.build_stage_with_helper(
+        stage_name="run",
+        prompt="has all bits",
+        expected_contract=unrestricted,
+        synth_callback=synth,
+    )
+    assert spec is not None
+    assert result.reason == "preconditions_mismatch"
+    assert synthesized == [True]
+    reordered = replace(restricted, preconditions=("  y >= 0 ", "x >= 0"))
+    matched = lib.lookup_explicit(restricted.role, expected_contract=reordered)
+    assert matched.matched
+    assert matched.evidence_source == "registration"
+
+
+def test_default_helper_identity_includes_dependencies_and_memory() -> None:
+    root = _has_all_ir()
+    root["func"]["body"] = [{"op": "call_local", "index": 0}, {"op": "return"}]
+    dep = {"sig": {"params": [], "results": ["i32"]}, "locals": []}
+
+    def module(value: int, pages: int):
+        return dict(
+            root,
+            memory_pages=pages,
+            helpers=[
+                dict(
+                    dep,
+                    body=[
+                        {"op": "i32_const", "value": value},
+                        {"op": "return"},
+                    ],
+                )
+            ],
+        )
+
+    lib = VerifiedHelperLibrary(mode="enabled")
+    params = dict(contract=_has_all_contract(), evidence=HelperEvidence(status="formal_proved"))
+    first = lib.register_local_ir(name="one", ir_module=module(7, 1), **params)
+    second = lib.register_local_ir(name="two", ir_module=module(9, 1), **params)
+    third = lib.register_local_ir(name="three", ir_module=module(7, 2), **params)
+    assert len({first.semantic_id, second.semantic_id, third.semantic_id}) == 3
+    assert first.semantic_id.startswith("hlp_v2_")
+    assert lib.entry_count == 3
+
+
+def test_conflicting_helper_id_requires_explicit_replacement_and_legacy_ids_load(tmp_path) -> None:
+    lib = VerifiedHelperLibrary(mode="enabled")
+    params = dict(
+        name="has_all",
+        contract=_has_all_contract(),
+        evidence=HelperEvidence(status="formal_proved"),
+        canonical_key="legacy",
+    )
+    first = lib.register_local_ir(ir_module=_has_all_ir(), **params)
+    changed = dict(_has_all_ir(), memory_pages=1)
+    with pytest.raises(ValueError, match="conflicting content"):
+        lib.register_local_ir(ir_module=changed, **params)
+    assert lib.list_entries() == [first]
+    replacement = lib.register_local_ir(ir_module=changed, replace=True, **params)
+    assert replacement.semantic_id == first.semantic_id
+    assert replacement.ir_sha256 != first.ir_sha256
+
+    path = lib.save_snapshot(tmp_path / "library.json")
+    original = json.loads(path.read_text())
+    original["schema_version"] = 1
+    path.write_text(json.dumps(original))
+    loaded = VerifiedHelperLibrary(mode="enabled")
+    assert loaded.load_snapshot(path)
+    assert loaded.list_entries() == [replacement]
+
+    original["entries"].append(original["entries"][0])
+    path.write_text(json.dumps(original))
+    with pytest.raises(ValueError, match="duplicate semantic_id"):
+        loaded.load_snapshot(path, fallback_to_prev=False)
+    assert loaded.list_entries() == [replacement]
