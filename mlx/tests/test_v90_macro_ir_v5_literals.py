@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -204,8 +205,10 @@ def test_rewriter_i64_folding() -> None:
 
 def test_audit_suite_all_40_real_world_bench_v2_verified_when_binary_available() -> None:
     suite_path = REPO_ROOT / "benchmarks" / "real_world_bench_v2" / "suite.json"
-    candidate_bin = REPO_ROOT / "target" / "release" / "manifold"
-    if not candidate_bin.is_file():
+    candidate_bin = Path(
+        os.environ.get("MANIFOLD_BIN") or REPO_ROOT / "target" / "release" / "manifold"
+    )
+    if not candidate_bin.is_file() and not os.environ.get("MANIFOLD_BIN"):
         report = audit_suite(suite_path, verify_wasmtime=False)
         assert report["total_tasks"] == 40
         assert report["total_after"] < report["total_before"]
@@ -215,3 +218,19 @@ def test_audit_suite_all_40_real_world_bench_v2_verified_when_binary_available()
     assert report["total_tasks"] == 40
     assert report["verified_tasks"] == 40
     assert report["total_after"] < report["total_before"]
+
+
+def test_memory_check_requires_evidence() -> None:
+    from unittest.mock import Mock
+
+    from rewrite_v90_macro_ir_v5 import _verify_task_wasmtime
+
+    client = Mock()
+    client.run.return_value = {"result_i32": 0}
+    assert not _verify_task_wasmtime(client, {"hidden_cases": []}, {})
+    case = {"args": [], "expect": 0, "expect_memory_hex": "00", "read_memory_len": 1}
+    assert not _verify_task_wasmtime(client, {"hidden_cases": [case]}, {})
+    assert client.run.call_args.kwargs["expect_memory_hex"] == "00"
+    case.update(expect_memory_hex="", read_memory_len=0)
+    assert _verify_task_wasmtime(client, {"hidden_cases": [case]}, {})
+    assert client.run.call_args.kwargs["expect_memory_hex"] is None
