@@ -445,6 +445,11 @@ class ManifoldClient:
         if attachment is not None:
             params["_meta"] = attachment.metadata()
         res = self._rpc("tools/call", params)
+        meta = res.get("_meta")
+        if isinstance(meta, dict) and isinstance(meta.get("vectorcompiler/provenance"), dict):
+            server = self._server_info.get("serverInfo")
+            if isinstance(server, dict):
+                server["provenance"] = meta["vectorcompiler/provenance"]
         if res.get("isError"):
             msg = res.get("content", [{}])[0].get("text", "tool failed")
             raise ManifoldError(msg)

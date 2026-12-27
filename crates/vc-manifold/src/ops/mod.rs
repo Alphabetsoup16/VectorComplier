@@ -71,6 +71,21 @@ impl std::fmt::Display for OpError {
 
 impl std::error::Error for OpError {}
 
+struct LoadedTypedDecoder {
+    decoder: TypedLatentDecoder,
+    sha256: String,
+}
+
+impl LoadedTypedDecoder {
+    fn from_file(path: &Path) -> anyhow::Result<Self> {
+        let bytes = vc_bridge::SafeTensors::read_bounded(path)?;
+        Ok(Self {
+            decoder: TypedLatentDecoder::from_bytes(&bytes)?,
+            sha256: vc_verify::sha256_hex(&bytes),
+        })
+    }
+}
+
 pub struct ManifoldEngine {
     typed_weights_path: Option<PathBuf>,
     typed_comp_weights_path: Option<PathBuf>,
@@ -81,8 +96,8 @@ pub struct ManifoldEngine {
     direct_feedback_path: Option<PathBuf>,
     rerooter_path: Option<PathBuf>,
     intact_path: Option<PathBuf>,
-    typed_decoder_cache: OnceLock<std::result::Result<TypedLatentDecoder, OpError>>,
-    typed_comp_decoder_cache: OnceLock<Option<TypedLatentDecoder>>,
+    typed_decoder_cache: OnceLock<Result<LoadedTypedDecoder, OpError>>,
+    typed_comp_decoder_cache: OnceLock<Option<LoadedTypedDecoder>>,
     typed_encoder_cache: OnceLock<Option<TypedSpecEncoder>>,
     nl_bridge_cache: OnceLock<Option<PromptLatentBridge>>,
     resampler_cache: OnceLock<Option<LatentResampler>>,
@@ -179,20 +194,28 @@ impl ManifoldEngine {
 
     /// Return truthful runtime provenance for the active `manifold` process.
     ///
-    /// Reports only assets actually configured/readable by this Rust process — never
-    /// echoes a caller-requested LLM executable head alias. Uses basename-only filenames
-    /// to avoid leaking host filesystem paths.
+    /// Configured filenames use basenames. Digests identify only checkpoints loaded by this process.
     pub fn runtime_provenance(&self) -> Value {
-        let (typed_loaded, typed_file, typed_sha256) = match self.typed_weights_path.as_deref() {
-            Some(p) => {
-                let fname = p.file_name().and_then(|s| s.to_str()).map(str::to_owned);
-                match std::fs::read(p) {
-                    Ok(bytes) => (true, fname, Some(vc_verify::sha256_hex(&bytes))),
-                    Err(_) => (false, fname, None),
-                }
-            }
-            None => (false, None, None),
-        };
+        let typed_file = self
+            .typed_weights_path
+            .as_deref()
+            .and_then(Path::file_name)
+            .and_then(|s| s.to_str());
+        let typed_sha256 = self
+            .typed_decoder_cache
+            .get()
+            .and_then(|r| r.as_ref().ok())
+            .map(|loaded| &loaded.sha256);
+        let typed_comp_file = self
+            .typed_comp_weights_path
+            .as_deref()
+            .and_then(Path::file_name)
+            .and_then(|s| s.to_str());
+        let typed_comp_sha256 = self
+            .typed_comp_decoder_cache
+            .get()
+            .and_then(Option::as_ref)
+            .map(|loaded| &loaded.sha256);
         serde_json::json!({
             "backend": "rust_manifold_mcp",
             "binary_version": env!("CARGO_PKG_VERSION"),
@@ -200,9 +223,12 @@ impl ManifoldEngine {
             "llm_exec_head_file": Value::Null,
             "llm_exec_head_revision": Value::Null,
             "llm_exec_head_sha256": Value::Null,
-            "typed_weights_loaded": typed_loaded,
+            "typed_weights_loaded": typed_sha256.is_some(),
             "typed_weights_file": typed_file,
             "typed_weights_sha256": typed_sha256,
+            "typed_comp_weights_loaded": typed_comp_sha256.is_some(),
+            "typed_comp_weights_file": typed_comp_file,
+            "typed_comp_weights_sha256": typed_comp_sha256,
         })
     }
 
@@ -242,7 +268,7 @@ impl ManifoldEngine {
                         "Run `manifold models pull core` or set `MANIFOLD_TYPED_WEIGHTS=/path/to/typed_decoder_v2.safetensors`.",
                     )
                 })?;
-                TypedLatentDecoder::from_file(p).map_err(|e| {
+                LoadedTypedDecoder::from_file(p).map_err(|e| {
                     OpError::new(
                         format!("failed to load typed decoder weights `{}`: {e:#}", p.display()),
                         "Verify `MANIFOLD_TYPED_WEIGHTS` points to a valid Safetensors typed decoder.",
@@ -250,6 +276,7 @@ impl ManifoldEngine {
                 })
             })
             .as_ref()
+            .map(|loaded| &loaded.decoder)
             .map_err(Clone::clone)
     }
 
@@ -262,12 +289,12 @@ impl ManifoldEngine {
                 .typed_comp_decoder_cache
                 .get_or_init(|| {
                     self.typed_comp_weights_path
-                        .as_ref()
-                        .and_then(|p| TypedLatentDecoder::from_file(p).ok())
+                        .as_deref()
+                        .and_then(|p| LoadedTypedDecoder::from_file(p).ok())
                 })
                 .as_ref();
-            if let Some(d) = comp {
-                return Ok(d);
+            if let Some(loaded) = comp {
+                return Ok(&loaded.decoder);
             }
         }
         self.load_typed_decoder()
@@ -400,5 +427,38 @@ impl ManifoldEngine {
             let _ = self.builtin_table_cache.set(table);
         }
         self.builtin_table_cache.get()
+    }
+}
+
+#[cfg(test)]
+mod provenance_tests {
+    use super::*;
+
+    #[test]
+    fn initialization_is_lazy_and_reports_only_loaded_bytes() {
+        let source =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../models/typed_decoder_v2.safetensors");
+
+        let make = |path: &Path| {
+            ManifoldEngine::new(ManifoldConfig {
+                weights_path: Some(path.to_owned()),
+                ..Default::default()
+            })
+        };
+        let bad = make(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("Cargo.toml")
+                .as_path(),
+        );
+        assert!(bad.load_typed_decoder().is_err());
+        assert_eq!(bad.runtime_provenance()["typed_weights_loaded"], false);
+        let bytes = std::fs::read(&source).expect("weights");
+        let mut live = make(&source);
+        assert_eq!(live.runtime_provenance()["typed_weights_loaded"], false);
+        live.load_typed_decoder().expect("load");
+        live.typed_weights_path = None; // Loaded identity survives losing the path.
+        let info = live.runtime_provenance();
+        assert_eq!(info["typed_weights_loaded"], true);
+        assert_eq!(info["typed_weights_sha256"], vc_verify::sha256_hex(&bytes));
     }
 }

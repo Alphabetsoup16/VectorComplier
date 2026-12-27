@@ -10,7 +10,7 @@ pub const MAX_CLI_FILE_BYTES: usize = 16 * 1024 * 1024;
 
 use serde::{Deserialize, Serialize};
 use vc_ir::tokens::{decode_tokens, VOCAB_NAMES, VOCAB_SIZE};
-use vc_ir::{validate_module, Module, ValidationError};
+use vc_ir::{Module, ValidationError};
 use vc_lower_wasm::lower_module;
 use vc_refine::canonicalize_tokens;
 use vc_smt::{check_equivalence, SolverBackend};
@@ -92,25 +92,28 @@ pub fn evaluate_module(
     max_wall_ms: Option<u64>,
     cases: &[BenchCase],
 ) -> CheckSummary {
-    evaluate_module_with_outputs(module, export, fuel, max_wall_ms, cases).0
+    evaluate_module_with_outputs(
+        module,
+        export,
+        fuel,
+        max_wall_ms,
+        cases
+            .iter()
+            .map(|c| (c.args.as_slice(), Some(c.expect_i32))),
+    )
+    .0
 }
 
 /// Evaluate a parsed [`Module`] and return `(CheckSummary, Vec<Option<i32>>)`.
-pub fn evaluate_module_with_outputs(
+fn evaluate_module_with_outputs<'a>(
     module: &Module,
     export: &str,
     fuel: u64,
     max_wall_ms: Option<u64>,
-    cases: &[BenchCase],
+    cases: impl ExactSizeIterator<Item = (&'a [i32], Option<i32>)>,
 ) -> (CheckSummary, Vec<Option<i32>>) {
     let mut summary = new_empty_summary(cases.len(), true);
     let mut outputs = vec![None; cases.len()];
-
-    if let Err(e) = validate_module(module) {
-        record_validation_failure(&mut summary, &e);
-        return (summary, outputs);
-    }
-    summary.validate_ok = true;
 
     let wasm = match lower_module(module) {
         Ok(w) => w,
@@ -118,12 +121,14 @@ pub fn evaluate_module_with_outputs(
             if let vc_lower_wasm::LowerError::Validation(ve) = &e {
                 record_validation_failure(&mut summary, ve);
             } else {
+                summary.validate_ok = true;
                 summary.errors.push(format!("lower: {e:#}"));
             }
             return (summary, outputs);
         }
     };
 
+    summary.validate_ok = true;
     if wasm.len() > MAX_WASM_BYTES {
         summary.errors.push(format!(
             "wasm size {} exceeds max {}",
@@ -151,39 +156,30 @@ pub fn evaluate_module_with_outputs(
         }
     };
 
-    for (i, case) in cases.iter().enumerate() {
-        match session.invoke_i32_return(&case.args, limits) {
+    for (i, (args, expected)) in cases.enumerate() {
+        let outcome = session.invoke_i32_return(args, limits);
+        let error = match outcome {
             Ok(got) => {
                 outputs[i] = Some(got);
-                if got == case.expect_i32 {
-                    summary.cases_passed += 1;
+                if let Some(want) = expected.filter(|want| *want != got) {
+                    format!("expected {want}, got {got}")
                 } else {
-                    summary.failed_case_index = Some(i);
-                    summary.failed_case = Some(FailedCaseDetail {
-                        args: case.args.clone(),
-                        expect_i32: case.expect_i32,
-                        got_i32: Some(got),
-                        invoke_error: None,
-                    });
-                    summary
-                        .errors
-                        .push(format!("case {i}: expected {}, got {got}", case.expect_i32));
+                    summary.cases_passed += 1;
+                    continue;
                 }
             }
-            Err(e) => {
-                summary.failed_case_index = Some(i);
-                summary.failed_case = Some(FailedCaseDetail {
-                    args: case.args.clone(),
-                    expect_i32: case.expect_i32,
-                    got_i32: None,
-                    invoke_error: Some(format!("{e:#}")),
-                });
-                summary.errors.push(format!("case {i}: {e:#}"));
-            }
-        }
+            Err(e) => format!("{e:#}"),
+        };
+        summary.failed_case_index = Some(i);
+        summary.failed_case = expected.map(|expect_i32| FailedCaseDetail {
+            args: args.to_vec(),
+            expect_i32,
+            got_i32: outputs[i],
+            invoke_error: outputs[i].is_none().then(|| error.clone()),
+        });
+        summary.errors.push(format!("case {i}: {error}"));
     }
-
-    summary.run_ok = summary.cases_passed == summary.cases_total && !cases.is_empty();
+    summary.run_ok = summary.cases_passed == summary.cases_total && summary.cases_total > 0;
     summary.ok = summary.validate_ok && summary.compile_ok && summary.run_ok;
     (summary, outputs)
 }
@@ -330,20 +326,23 @@ fn eval_module_item(
     cases: Option<&[BenchCase]>,
     inputs: Option<&[Vec<i32>]>,
 ) -> BatchItemResult {
-    let probe_cases: Vec<BenchCase>;
-    let (active_cases, has_expects) = match (cases, inputs) {
-        (Some(c), _) => (c, true),
-        (None, Some(ins)) => {
-            probe_cases = ins
-                .iter()
-                .map(|args| BenchCase {
-                    args: args.clone(),
-                    expect_i32: 0,
-                })
-                .collect();
-            (probe_cases.as_slice(), false)
-        }
-        (None, None) => {
+    let (summary, outputs) = match (cases, inputs) {
+        (Some(c), _) if !c.is_empty() => evaluate_module_with_outputs(
+            module,
+            export,
+            fuel,
+            max_wall_ms,
+            c.iter()
+                .map(|row| (row.args.as_slice(), Some(row.expect_i32))),
+        ),
+        (None, Some(rows)) if !rows.is_empty() => evaluate_module_with_outputs(
+            module,
+            export,
+            fuel,
+            max_wall_ms,
+            rows.iter().map(|args| (args.as_slice(), None)),
+        ),
+        _ => {
             return BatchItemResult {
                 ok: false,
                 validate_ok: false,
@@ -352,66 +351,37 @@ fn eval_module_item(
                 cases_total: 0,
                 execute_rate: 0.0,
                 outputs: Vec::new(),
-                error: Some("item must provide `cases` or `inputs`".into()),
-            };
+                error: Some("item must contain at least one case or input".into()),
+            }
         }
     };
-
-    if active_cases.is_empty() {
-        return BatchItemResult {
-            ok: false,
-            validate_ok: false,
-            compile_ok: false,
-            cases_passed: 0,
-            cases_total: 0,
-            execute_rate: 0.0,
-            outputs: Vec::new(),
-            error: Some("item must contain at least one case or input".into()),
-        };
+    BatchItemResult {
+        ok: summary.ok,
+        validate_ok: summary.validate_ok,
+        compile_ok: summary.compile_ok,
+        cases_passed: summary.cases_passed,
+        cases_total: summary.cases_total,
+        execute_rate: summary.cases_passed as f64 / summary.cases_total as f64,
+        outputs,
+        error: summary.errors.into_iter().next(),
     }
+}
 
-    let (summary, outputs) =
-        evaluate_module_with_outputs(module, export, fuel, max_wall_ms, active_cases);
-
-    if has_expects {
-        let rate = if summary.cases_total == 0 {
-            0.0
-        } else {
-            summary.cases_passed as f64 / summary.cases_total as f64
-        };
-        BatchItemResult {
-            ok: summary.ok,
-            validate_ok: summary.validate_ok,
-            compile_ok: summary.compile_ok,
-            cases_passed: summary.cases_passed,
-            cases_total: summary.cases_total,
-            execute_rate: rate,
-            outputs,
-            error: summary.errors.first().cloned(),
-        }
-    } else {
-        let all_ran = summary.compile_ok && outputs.iter().all(Option::is_some);
-        let ran_count = outputs.iter().filter(|o| o.is_some()).count();
-        let rate = if active_cases.is_empty() {
-            0.0
-        } else {
-            ran_count as f64 / active_cases.len() as f64
-        };
-        BatchItemResult {
-            ok: all_ran,
-            validate_ok: summary.validate_ok,
-            compile_ok: summary.compile_ok,
-            cases_passed: ran_count,
-            cases_total: active_cases.len(),
-            execute_rate: rate,
-            outputs,
-            error: if all_ran {
-                None
-            } else {
-                summary.errors.first().cloned()
-            },
-        }
-    }
+#[test]
+fn input_only_reports_the_real_failure() {
+    let module = Module::parse_json_slice(include_bytes!("../../../benchmarks/programs/add.vcir"))
+        .expect("add");
+    let item = eval_module_item(
+        &module,
+        "run",
+        50_000,
+        None,
+        None,
+        Some(&[vec![1, 2], vec![1]]),
+    );
+    assert_eq!(item.outputs, [Some(3), None]);
+    assert_eq!(item.cases_passed, 1);
+    assert!(item.error.expect("arity error").starts_with("case 1:"));
 }
 
 fn handle_oracle_line(line: &str, max_wall_ms: Option<u64>) -> serde_json::Value {

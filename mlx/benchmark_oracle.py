@@ -35,33 +35,17 @@ def _typed_sig_id(
 
 
 def _format_mask_helpers(helpers: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
-    out: list[dict[str, Any]] = []
-    for h in helpers or []:
-        if "sig" in h and isinstance(h["sig"], dict):
-            out.append(h["sig"])
-        else:
-            out.append(h)
-    return out
+    from vectorcompiler.mask import _project_dependencies
+
+    request: dict[str, Any] = {"mode": "typed_wasm", "helpers": helpers or []}
+    _project_dependencies(request)
+    return list(request["helpers"])
 
 
 def _format_mask_imports(imports: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
-    out: list[dict[str, Any]] = []
-    for imp in imports or []:
-        if "params" in imp and isinstance(imp["params"], int):
-            out.append(imp)
-        else:
-            sig = imp.get("sig") or {}
-            params_list = sig.get("params") or []
-            res_list = sig.get("results") or ["i32"]
-            out.append(
-                {
-                    "module": imp["module"],
-                    "name": imp["name"],
-                    "params": len(params_list),
-                    "result": str(res_list[0]) if res_list else "i32",
-                }
-            )
-    return out
+    from vectorcompiler.mask import _mask_import
+
+    return [_mask_import(imp) for imp in imports or []]
 
 
 def _verify_tokens_with_oracle(
@@ -75,25 +59,26 @@ def _verify_tokens_with_oracle(
     helpers: list[dict[str, Any]] | None = None,
     imports: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
-    assert oracle._proc.stdin is not None and oracle._proc.stdout is not None
-    req = {
-        "mode": "typed_wasm",
-        "param_types": param_types,
-        "result_type": result_type,
-        "num_locals": len(locs),
-        "locals": locs,
-        "allow_memory": allow_memory,
-        "max_body_tokens": MAX_SEQ_LEN,
-        "max_control_depth": MAX_CONTROL_DEPTH,
-        "imports": _format_mask_imports(imports),
-        "helpers": _format_mask_helpers(helpers),
-        "prefix_names": toks,
-        "decode": True,
-    }
-    oracle._proc.stdin.write(json.dumps(req, separators=(",", ":")) + "\n")
-    oracle._proc.stdin.flush()
-    resp = json.loads(oracle._proc.stdout.readline())
-    if not (resp.get("ok") and resp.get("finished")):
+    from vectorcompiler import ManifoldError
+
+    try:
+        resp = oracle.query(
+            prefix_names=toks,
+            mode="typed_wasm",
+            param_types=param_types,
+            result_type=result_type,
+            num_locals=len(locs),
+            locals=locs,
+            allow_memory=allow_memory,
+            max_body_tokens=MAX_SEQ_LEN,
+            max_control_depth=MAX_CONTROL_DEPTH,
+            imports=imports or [],
+            helpers=helpers or [],
+            require_helper_bodies=True,
+        )
+    except ManifoldError:
+        return None
+    if not resp.get("finished"):
         return None
     mod = resp.get("module")
     return mod if isinstance(mod, dict) else None

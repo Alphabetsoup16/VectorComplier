@@ -72,6 +72,11 @@ pub fn bf16_to_f32(bits: u16) -> f32 {
 impl SafeTensors {
     /// Load and validate a `.safetensors` file with bounded read.
     pub fn from_file(path: &Path) -> Result<Self> {
+        Self::from_bytes(&Self::read_bounded(path)?)
+    }
+
+    /// Read once when callers also need the exact artifact bytes for provenance.
+    pub fn read_bounded(path: &Path) -> Result<Vec<u8>> {
         let f = File::open(path)
             .with_context(|| format!("open safetensors file {}", path.display()))?;
         let mut bytes = Vec::new();
@@ -85,7 +90,7 @@ impl SafeTensors {
             bytes.len(),
             MAX_SAFETENSORS_FILE_BYTES
         );
-        Self::from_bytes(&bytes)
+        Ok(bytes)
     }
 
     /// Parse and validate `.safetensors` bytes in memory.

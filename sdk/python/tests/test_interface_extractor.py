@@ -106,6 +106,57 @@ class InterfaceExtractorTest(unittest.TestCase):
         self.assertEqual(isqrt_if.result_type, "i32")
         self.assertEqual(isqrt_if.sig_id, 4)
 
+    def test_declared_inputs_and_result_are_independent(self) -> None:
+        for names, arity in [("a, b", 2), ("a, b, c", 3), ("a, b, c, and d", 4)]:
+            with self.subTest(names=names):
+                iface = infer_interface_from_prompt(f"Given i32 {names}, return a+b.")
+                self.assertEqual(iface.param_types, ["i32"] * arity)
+                self.assertEqual([arg["value"] for arg in iface.typed_args], [None] * arity)
+
+        for result in ("i32", "i64"):
+            with self.subTest(result=result):
+                iface = infer_interface_from_prompt(f"Convert 32-bit integer x to {result}.")
+                self.assertEqual(iface.param_types, ["i32"])
+                self.assertEqual(iface.result_type, result)
+
+        iface = infer_interface_from_prompt("Given i32 a = 3 and f32 b = 2.5, return i64.")
+        self.assertEqual(iface.param_types, ["i32", "f32"])
+        self.assertEqual(iface.result_type, "i64")
+        self.assertEqual([arg["value"] for arg in iface.typed_args], [3, 2.5])
+
+    def test_symbolic_float_bindings_distinguish_missing_and_zero_values(self) -> None:
+        for clause, expected in [("", [None, None]), (", where b = 0.0 and a = 1.5", [1.5, 0.0])]:
+            with self.subTest(clause=clause):
+                iface = infer_interface_from_prompt(
+                    f"Find the larger of two f32 values a and b{clause}."
+                )
+                self.assertEqual(iface.param_types, ["f32", "f32"])
+                self.assertEqual([arg["value"] for arg in iface.typed_args], expected)
+
+    def test_result_descriptions_cannot_extend_input_declarations(self) -> None:
+        for clause, result in [
+            ("return 32-bit integer result", "i32"),
+            ("return an i64 result", "i64"),
+            ("convert to a 64-bit integer result", "i64"),
+        ]:
+            with self.subTest(clause=clause):
+                iface = infer_interface_from_prompt(f"Given i32 x, {clause}.")
+                self.assertEqual(iface.param_types, ["i32"])
+                self.assertEqual(iface.result_type, result)
+                self.assertEqual(iface.typed_args, [{"type": "i32", "value": None}])
+
+    def test_return_expressions_do_not_supply_input_values(self) -> None:
+        for prompt, expected in [
+            ("Given i32 x=1, return 1 if x=2 else 0.", 1),
+            ("Given i32 x=0, return 1 if x = 2 else 0.", 0),
+            ("Given i32 x, return 1 if x=2 else 0.", None),
+            ("Given i32 x, compute 1 if x=2 else 0.", None),
+            ("Given i32 x, return 1 if x=2 else 0, where x=3.", 3),
+        ]:
+            with self.subTest(prompt=prompt):
+                iface = infer_interface_from_prompt(prompt)
+                self.assertEqual(iface.typed_args, [{"type": "i32", "value": expected}])
+
     def test_neural_extractor_round_trip_and_hook(self) -> None:
         ext = NeuralInterfaceExtractor.random_init(d_model=32, hidden_dim=16, layer_split=20)
         # Force high confidence for 4 locals on head
