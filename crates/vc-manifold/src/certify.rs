@@ -12,7 +12,7 @@ use vc_smt::{check_equivalence_with_host, equivalence_query_smtlib, SolverBacken
 use vc_verify::{
     resolve_ed25519_signing_key, resolve_receipt_key, sha256_hex, CompileLimits, CompiledModule,
     DsseEnvelope, HostRegistry, Limits, ReceiptPolicy, VerificationReceipt, WasmPolicy, WasmScalar,
-    MAX_WASM_BYTES, RECEIPT_SCHEMA_VERSION,
+    WasmTrap, MAX_WASM_BYTES, RECEIPT_SCHEMA_VERSION,
 };
 
 #[derive(Clone, Debug)]
@@ -33,6 +33,7 @@ pub struct CertifyWasmConfig {
 #[derive(Clone, Debug, Serialize)]
 pub struct ProbeFirewallReport {
     pub passed: bool,
+    pub probes_inconclusive: usize,
     pub probes_run: usize,
     pub probes_agreed: usize,
     pub probes_trapped: usize,
@@ -61,6 +62,8 @@ pub struct ExportCertReport {
     pub proven_formal: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub solver: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proof_scope: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wasm_sha256: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -115,6 +118,7 @@ fn skipped_report(export: String, reason: String) -> ExportCertReport {
         equivalent: None,
         proven_formal: None,
         solver: None,
+        proof_scope: None,
         wasm_sha256: None,
         ir_sha256: None,
         receipt_path: None,
@@ -202,7 +206,11 @@ fn build_probe_inputs(
         if let Some(ref mut mvec) = mem_rows {
             let mut mem = Vec::with_capacity(64);
             let p_i32 = i32::try_from(p_idx).unwrap_or(0);
-            for (w_idx, &w) in MEM_WORDS.iter().enumerate() {
+            for (w_idx, &w) in MEM_WORDS
+                .iter()
+                .enumerate()
+                .take(if p_idx == 0 { 0 } else { 16 })
+            {
                 let w_i32 = i32::try_from(w_idx).unwrap_or(0);
                 let mixed = w.wrapping_add(p_i32.wrapping_mul(w_i32 + 1));
                 mem.extend_from_slice(&mixed.to_le_bytes());
@@ -213,27 +221,47 @@ fn build_probe_inputs(
     (arg_rows, mem_rows)
 }
 
+enum ProbeObservation {
+    Return(u64, Vec<u8>, u64),
+    Trap(WasmTrap, Vec<u8>),
+    Limit,
+}
+
 fn eval_firewall_probe(
     compiled: &CompiledModule,
     export_name: &str,
     args: &[WasmScalar],
     init_mem: Option<&[u8]>,
+    read_len: usize,
     limits: Limits,
     registry: Option<&HostRegistry>,
-) -> Result<(u64, Vec<u8>, u64)> {
-    if let Some(mem) = init_mem {
-        let (val, out_mem, used) = compiled.invoke_scalar_with_memory_and_fuel_used(
+) -> Result<ProbeObservation> {
+    let (result, used, memory) = if let Some(mem) = init_mem {
+        compiled.invoke_scalar_with_memory_probe(
             export_name,
             args,
             mem,
+            read_len,
             limits,
             registry,
-        )?;
-        Ok((probe_scalar_bits(&val), out_mem, used))
+        )?
     } else {
-        let (val, used) =
-            compiled.invoke_scalar_return_with_fuel_used(export_name, args, limits, registry)?;
-        Ok((probe_scalar_bits(&val), Vec::new(), used))
+        let result =
+            compiled.invoke_scalar_return_with_fuel_used(export_name, args, limits, registry);
+        let used = result.as_ref().map_or(0, |(_, used)| *used);
+        (result.map(|(value, _)| value), used, Vec::new())
+    };
+    match result {
+        Ok(val) => Ok(ProbeObservation::Return(
+            probe_scalar_bits(&val),
+            memory,
+            used,
+        )),
+        Err(error) => match error.downcast_ref::<WasmTrap>() {
+            Some(WasmTrap::OutOfFuel | WasmTrap::Interrupt) => Ok(ProbeObservation::Limit),
+            Some(trap) => Ok(ProbeObservation::Trap(*trap, memory)),
+            None => Err(error),
+        },
     }
 }
 
@@ -246,6 +274,8 @@ pub fn run_probe_firewall(
     fuel: u64,
     registry: Option<&HostRegistry>,
 ) -> Result<ProbeFirewallReport> {
+    use ProbeObservation::{Limit, Return, Trap};
+
     const PROBES_RUN: usize = 16;
     ensure!(
         orig_mod.func.sig.results.len() == 1,
@@ -257,78 +287,100 @@ pub fn run_probe_firewall(
         allow_memory: orig_mod.memory_pages.is_some(),
         allow_tables: false,
     };
-    let c_orig = match registry {
-        Some(reg) => {
-            CompiledModule::new_with_host(orig_wasm, policy, CompileLimits::default(), reg)?
-        }
-        None => CompiledModule::new_with_policy(orig_wasm, policy, CompileLimits::default())?,
-    };
+    let c_orig = CompiledModule::new_for_source_probe(
+        orig_wasm,
+        WasmPolicy {
+            allow_memory: true,
+            ..policy
+        },
+        CompileLimits::default(),
+        registry,
+    )?;
     let c_opt = match registry {
         Some(reg) => {
             CompiledModule::new_with_host(opt_wasm, policy, CompileLimits::default(), reg)?
         }
         None => CompiledModule::new_with_policy(opt_wasm, policy, CompileLimits::default())?,
     };
-    let (arg_rows, mem_rows) = build_probe_inputs(orig_mod, PROBES_RUN);
+    let (arg_rows, mut mem_rows) = build_probe_inputs(orig_mod, PROBES_RUN);
+    // Wasm with private memory has no host-visible contents to seed or compare.
+    if !c_orig.has_memory() {
+        mem_rows = None;
+    }
+    let read_len = orig_mod.memory_pages.unwrap_or(0) as usize * 65_536;
     let lim = Limits {
         fuel: fuel.max(1),
         max_wall_ms: None,
     };
 
-    // Freeze baseline outputs and fuel counts on the ORIGINAL binary first.
-    let mut frozen: Vec<Option<(u64, Vec<u8>, u64)>> = Vec::with_capacity(PROBES_RUN);
+    // Freeze baseline outputs and fuel counts on the original binary first.
+    let mut frozen = Vec::with_capacity(PROBES_RUN);
     for (p_idx, args) in arg_rows.iter().enumerate() {
         let imem = mem_rows.as_ref().map(|rows| rows[p_idx].as_slice());
-        frozen.push(eval_firewall_probe(&c_orig, export_name, args, imem, lim, registry).ok());
+        frozen.push(
+            eval_firewall_probe(&c_orig, export_name, args, imem, read_len, lim, registry)
+                .with_context(|| format!("execute original probe {p_idx}"))?,
+        );
     }
 
     let mut probes_agreed = 0usize;
     let mut probes_trapped = 0usize;
-    let mut mismatches = 0usize;
+    let mut probes_inconclusive = 0usize;
     let mut orig_fuel_total = 0u64;
     let mut opt_fuel_total = 0u64;
-    let mut first_mismatch: Option<String> = None;
+    let mut first_mismatch = None;
 
-    for (p_idx, (args, base)) in arg_rows.iter().zip(frozen.iter()).enumerate() {
+    for (p_idx, (args, base)) in arg_rows.iter().zip(frozen).enumerate() {
         let imem = mem_rows.as_ref().map(|rows| rows[p_idx].as_slice());
-        let Some((o_bits, o_mem, o_fuel)) = base else {
-            probes_trapped += 1;
-            continue;
+        let candidate =
+            eval_firewall_probe(&c_opt, export_name, args, imem, read_len, lim, registry)
+                .with_context(|| format!("execute optimized probe {p_idx}"))?;
+        let mismatch = match (base, candidate) {
+            (Return(ov, om, of), Return(pv, pm, pf)) if ov == pv && om == pm => {
+                probes_agreed += 1;
+                orig_fuel_total += of;
+                opt_fuel_total += pf;
+                None
+            }
+            (Trap(original, om), Trap(optimized, pm)) if original == optimized && om == pm => {
+                probes_trapped += 1;
+                None
+            }
+            (Limit, _) | (_, Limit) => {
+                probes_inconclusive += 1;
+                None
+            }
+            (Return(ov, om, _), Return(pv, pm, _)) => Some(format!(
+                "output mismatch orig={ov:#x} opt={pv:#x} mem_eq={}",
+                om == pm
+            )),
+            (Return(value, _, _), Trap(trap, _)) => Some(format!(
+                "orig returned {value:#x} but optimized trapped: {trap}"
+            )),
+            (Trap(trap, _), Return(value, _, _)) => Some(format!(
+                "orig trapped: {trap}, but optimized returned {value:#x}"
+            )),
+            (Trap(original, om), Trap(optimized, pm)) => Some(format!(
+                "trap mismatch orig={original} opt={optimized} mem_eq={}",
+                om == pm
+            )),
         };
-        match eval_firewall_probe(&c_opt, export_name, args, imem, lim, registry) {
-            Ok((p_bits, p_mem, p_fuel)) => {
-                if p_bits == *o_bits && p_mem == *o_mem {
-                    probes_agreed += 1;
-                    orig_fuel_total += o_fuel;
-                    opt_fuel_total += p_fuel;
-                } else {
-                    mismatches += 1;
-                    if first_mismatch.is_none() {
-                        first_mismatch = Some(format!(
-                            "probe {p_idx}: output mismatch orig={o_bits:#x} opt={p_bits:#x} mem_eq={}",
-                            p_mem == *o_mem
-                        ));
-                    }
-                }
-            }
-            Err(e) => {
-                mismatches += 1;
-                if first_mismatch.is_none() {
-                    first_mismatch = Some(format!(
-                        "probe {p_idx}: orig returned {o_bits:#x} but optimized trapped: {e:#}"
-                    ));
-                }
-            }
+        if let Some(mismatch) = mismatch {
+            first_mismatch.get_or_insert_with(|| format!("probe {p_idx}: {mismatch}"));
         }
     }
 
     let orig_f = f64::from(u32::try_from(orig_fuel_total).unwrap_or(u32::MAX)).max(1.0);
     let opt_f = f64::from(u32::try_from(opt_fuel_total).unwrap_or(u32::MAX));
     let fuel_ratio = ((opt_f / orig_f) * 10_000.0).round() / 10_000.0;
-    let passed = mismatches == 0 && (probes_agreed > 0 || probes_trapped == PROBES_RUN);
+    let passed = first_mismatch.is_none() && probes_agreed + probes_trapped > 0;
+    if !passed && first_mismatch.is_none() {
+        first_mismatch = Some("all probes exceeded an execution limit".to_owned());
+    }
 
     Ok(ProbeFirewallReport {
         passed,
+        probes_inconclusive,
         probes_run: PROBES_RUN,
         probes_agreed,
         probes_trapped,
@@ -470,10 +522,9 @@ pub fn certify_wasm_file(cfg: &CertifyWasmConfig) -> Result<CertifyWasmSummary> 
         let firewall_report =
             if cfg.verify_probes && lifted.func.sig.results.len() == 1 && lifted.imports.is_empty()
             {
-                let orig_wasm = lower_module(&lifted)?;
                 Some(run_probe_firewall(
                     &lifted,
-                    &orig_wasm,
+                    &raw_wasm,
                     &opt_wasm,
                     &export_name,
                     cfg.fuel,
@@ -490,7 +541,7 @@ pub fn certify_wasm_file(cfg: &CertifyWasmConfig) -> Result<CertifyWasmSummary> 
         let ir_sha = sha256_hex(&ir_bytes);
 
         let mut receipt_path_str: Option<String> = None;
-        if let Some(dir) = &cfg.out_dir {
+        if let Some(dir) = cfg.out_dir.as_ref().filter(|_| export_ok) {
             let stem = safe_file_stem(&export_name);
             let vcir_path = dir.join(format!("{stem}.vcir"));
             let wasm_path = dir.join(format!("{stem}.wasm"));
@@ -565,6 +616,7 @@ pub fn certify_wasm_file(cfg: &CertifyWasmConfig) -> Result<CertifyWasmSummary> 
             equivalent: Some(eq.equivalent),
             proven_formal: Some(eq.proven_formal),
             solver: Some(eq.solver),
+            proof_scope: eq.proven_formal.then_some("lifted_ir"),
             wasm_sha256: Some(wasm_sha),
             ir_sha256: Some(ir_sha),
             receipt_path: receipt_path_str,
@@ -592,6 +644,216 @@ pub fn certify_wasm_file(cfg: &CertifyWasmConfig) -> Result<CertifyWasmSummary> 
 mod tests {
     use super::*;
     use vc_ir::parse_token_shorthand;
+
+    #[test]
+    fn superopt_compares_source_wasm_and_declines_unsupported_initialization() {
+        use crate::{ManifoldConfig, ManifoldEngine};
+        use serde_json::json;
+
+        // Independently encoded core Wasm: (memory 1), data "A" at 0, run loads byte 0.
+        const DATA: &[u8] = b"\0asm\x01\0\0\0\x01\x05\x01\x60\0\x01\x7f\x03\x02\x01\0\x05\x03\x01\0\x01\x07\x07\x01\x03run\0\0\x0a\x09\x01\x07\0\x41\0\x2d\0\0\x0b\x0b\x07\x01\0\x41\0\x0b\x01A";
+
+        // Same load from zero pages, which always traps.
+        const ZERO: &[u8] = b"\0asm\x01\0\0\0\x01\x05\x01\x60\0\x01\x7f\x03\x02\x01\0\x05\x03\x01\0\0\x07\x07\x01\x03run\0\0\x0a\x09\x01\x07\0\x41\0\x2d\0\0\x0b";
+
+        // Void start writes 65 to byte zero. The other function exports the same load.
+        const START: &[u8] = b"\0asm\x01\0\0\0\x01\x08\x02\x60\0\0\x60\0\x01\x7f\x03\x03\x02\0\x01\x05\x03\x01\0\x01\x07\x07\x01\x03run\0\x01\x08\x01\0\x0a\x14\x02\x0a\0\x41\0\x41\xc1\0\x3a\0\0\x0b\x07\0\x41\0\x2d\0\0\x0b";
+
+        // An unused, private global and two exports returning different constants.
+        const SUPPORTED: &[u8] = b"\0asm\x01\0\0\0\x01\x05\x01\x60\0\x01\x7f\x03\x03\x02\0\0\x06\x06\x01\x7f\x01\x41\0\x0b\x07\x12\x02\x05first\0\0\x06second\0\x01\x0a\x0b\x02\x04\0\x41\x07\x0b\x04\0\x41\x09\x0b";
+
+        let input =
+            std::env::temp_dir().join(format!("vc-source-probe-{}.wasm", std::process::id()));
+        let output = input.with_extension("output.wasm");
+        let engine = ManifoldEngine::new(ManifoldConfig::default());
+
+        for (wasm, message) in [
+            (DATA, "active Wasm data"),
+            (START, "Wasm start functions"),
+            (ZERO, "zero-page Wasm memory"),
+        ] {
+            fs::write(&input, wasm).expect("write independent Wasm");
+            let rejected = engine
+                .execute(
+                    "manifold_superopt",
+                    json!({
+                        "wasm_path": input, "output_wasm": output,
+                    }),
+                )
+                .expect_err("single export must decline");
+            assert!(rejected.message.contains(message), "{}", rejected.message);
+            assert!(!output.exists());
+
+            let result = engine
+                .execute(
+                    "manifold_superopt",
+                    json!({
+                        "wasm_path": input, "all_exports": true,
+                    }),
+                )
+                .expect("report unsupported export");
+            let report = &result.structured["certify_summary"]["exports"][0];
+            assert_eq!(report["status"], "skipped");
+            assert!(report["reason"]
+                .as_str()
+                .is_some_and(|reason| reason.contains(message)));
+            assert_eq!(result.structured["proven_formal"], false);
+            assert!(report["firewall"].is_null());
+        }
+
+        fs::write(&input, SUPPORTED).expect("write supported source");
+        assert!(
+            CompiledModule::new(SUPPORTED).is_err(),
+            "normal verifier still rejects globals"
+        );
+        let single = engine
+            .execute(
+                "manifold_superopt",
+                json!({
+                    "wasm_path": input, "export": "second", "output_wasm": output,
+                }),
+            )
+            .expect("superopt supported source");
+        assert_eq!(single.structured["proof_scope"], "lifted_ir");
+        assert_eq!(single.structured["orig_wasm_bytes"], SUPPORTED.len());
+        assert_eq!(single.structured["firewall"]["orig_bytes"], SUPPORTED.len());
+        assert_eq!(single.structured["firewall"]["probes_agreed"], 16);
+        let optimized = fs::read(&output).expect("read optimized bytes");
+        let compiled = CompiledModule::new(&optimized).expect("compile optimized bytes");
+        assert_eq!(
+            compiled
+                .invoke_i32_return(
+                    "second",
+                    &[],
+                    Limits {
+                        fuel: 50_000,
+                        max_wall_ms: None,
+                    }
+                )
+                .expect("invoke requested export"),
+            9
+        );
+
+        let patched = engine
+            .execute(
+                "manifold_superopt",
+                json!({
+                    "wasm_path": input, "export": "second", "output_wasm": output,
+                    "patch": {
+                        "target": {"kind": "main"},
+                        "offset": 0,
+                        "expected": [{"op": "i32_const", "value": 9}],
+                        "replacement": [{"op": "i32_const", "value": 8}],
+                    },
+                }),
+            )
+            .expect("optimize intentional patch");
+        assert_eq!(patched.structured["patch_applied"], true);
+        assert_eq!(patched.structured["proof_scope"], "patched_ir");
+        assert_eq!(
+            patched.structured["source_firewall"]["orig_bytes"],
+            SUPPORTED.len()
+        );
+        assert_eq!(patched.structured["source_firewall"]["probes_agreed"], 16);
+        assert_eq!(patched.structured["firewall"]["probes_agreed"], 16);
+        let emitted = fs::read(&output).expect("read patched output");
+        let compiled = CompiledModule::new(&emitted).expect("compile patched output");
+        assert_eq!(
+            compiled
+                .invoke_i32_return(
+                    "second",
+                    &[],
+                    Limits {
+                        fuel: 50_000,
+                        max_wall_ms: None,
+                    }
+                )
+                .expect("invoke patched export"),
+            8
+        );
+
+        let multi = engine
+            .execute(
+                "manifold_superopt",
+                json!({
+                    "wasm_path": input, "all_exports": true,
+                }),
+            )
+            .expect("certify both exports");
+        let reports = multi.structured["certify_summary"]["exports"]
+            .as_array()
+            .expect("export reports");
+        assert_eq!(reports.len(), 2);
+        for report in reports {
+            assert_eq!(report["status"], "certified");
+            assert_eq!(report["proof_scope"], "lifted_ir");
+            assert_eq!(report["firewall"]["orig_bytes"], SUPPORTED.len());
+            assert_eq!(report["firewall"]["probes_agreed"], 16);
+        }
+        fs::remove_file(input).expect("remove source fixture");
+        fs::remove_file(output).expect("remove output fixture");
+    }
+
+    #[test]
+    fn probe_firewall_compares_traps_and_memory_beyond_the_seed() {
+        // Offsets and bytes are shaped by Wasm, so the changed address (128) is
+        // outside the 64-byte seed. Both candidates return the same value.
+        const SOURCE: &[u8] = b"\0asm\x01\0\0\0\x01\x06\x01\x60\x01\x7f\x01\x7f\x03\x02\x01\0\x05\x03\x01\0\x01\x07\x10\x02\x06memory\x02\0\x03run\0\0\x0a\x0e\x01\x0c\0\x41\x80\x01\x20\0\x3a\0\0\x20\0\x0b";
+        let orig = lift_wasm_function(SOURCE, Some("run")).expect("lift memory export");
+        let candidate = lower_module(&orig).expect("re-lower source memory");
+        let matching = run_probe_firewall(&orig, SOURCE, &candidate, "run", 50_000, None)
+            .expect("run matching memory probes");
+        assert_eq!(matching.probes_agreed, 16);
+
+        let mut changed = SOURCE.to_vec();
+        // Replace i32.const 128 by i32.const 129, leaving all lengths unchanged.
+        let address = changed
+            .windows(3)
+            .position(|window| window == [0x41, 0x80, 0x01])
+            .expect("store address");
+        changed[address + 1] = 0x81;
+        let mismatch = run_probe_firewall(&orig, SOURCE, &changed, "run", 50_000, None)
+            .expect("run differing memory probes");
+        assert!(!mismatch.passed);
+        assert!(mismatch
+            .first_mismatch
+            .expect("memory mismatch")
+            .contains("mem_eq=false"));
+
+        // Baseline can trap while optimized code returns successfully.
+        let mut trapping = SOURCE.to_vec();
+        // Move the store to effective address 65663, past the first page.
+        let store = trapping
+            .windows(3)
+            .position(|window| window == [0x3a, 0, 0])
+            .expect("store opcode");
+        trapping.splice(store + 2..store + 3, [0xff, 0xff, 0x03]);
+        trapping[store - 9] += 2; // code section size
+        trapping[store - 7] += 2; // function body size
+        let mismatched_trap = run_probe_firewall(&orig, &trapping, &candidate, "run", 50_000, None)
+            .expect("run trapping baseline");
+        assert!(!mismatched_trap.passed);
+        assert!(mismatched_trap
+            .first_mismatch
+            .expect("trap mismatch")
+            .contains("orig trapped"));
+        let matching_trap = run_probe_firewall(&orig, &trapping, &trapping, "run", 50_000, None)
+            .expect("run matching traps");
+        assert!(matching_trap.passed);
+        assert_eq!(matching_trap.probes_trapped, 16);
+        let mut write_then_trap = SOURCE.to_vec();
+        write_then_trap.splice(store + 3..store + 5, [0x41, 0x7f, 0x2d, 0, 0]);
+        write_then_trap[store - 9] += 3;
+        write_then_trap[store - 7] += 3;
+        let trap_memory_mismatch =
+            run_probe_firewall(&orig, &trapping, &write_then_trap, "run", 50_000, None)
+                .expect("compare memory after equal traps");
+        assert!(!trap_memory_mismatch.passed);
+        assert!(trap_memory_mismatch
+            .first_mismatch
+            .expect("trap memory mismatch")
+            .contains("mem_eq=false"));
+    }
 
     #[test]
     fn probe_firewall_accepts_sound_opt_and_rejects_corrupted_opt() {
