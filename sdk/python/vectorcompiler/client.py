@@ -130,12 +130,9 @@ def ensure_model_asset(
     base_url: str | None = None,
 ) -> Path:
     """Resolve and SHA-256-verify a model checkpoint locally or from GitHub Release assets."""
-    repo_root = Path(__file__).resolve().parents[3]
-    mpath = (
-        Path(manifest_path)
-        if manifest_path is not None
-        else (repo_root / "models" / "manifest.json")
-    )
+    # The source link points to the repository manifest. Wheels contain its bytes.
+    bundled = Path(__file__).with_name("model_manifest.json")
+    mpath = Path(manifest_path) if manifest_path is not None else bundled
     manifest = json.loads(mpath.read_text(encoding="utf-8"))
 
     entry: dict[str, Any] | None = None
@@ -164,9 +161,10 @@ def ensure_model_asset(
             )
         return p
 
-    local_repo_file = repo_root / str(entry["path"])
-    if local_repo_file.is_file():
-        return _verify_file(local_repo_file)
+    if bundled.is_symlink():
+        local_repo_file = bundled.resolve().parents[1] / str(entry["path"])
+        if local_repo_file.is_file():
+            return _verify_file(local_repo_file)
 
     cdir = (
         Path(cache_dir)

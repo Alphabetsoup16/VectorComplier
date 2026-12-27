@@ -46,7 +46,7 @@ jobs:
           twine check dist/*
           python -m venv "${RUNNER_TEMP}/wheel-venv"
           "${RUNNER_TEMP}/wheel-venv/bin/pip" install --no-deps dist/*.whl
-          "${RUNNER_TEMP}/wheel-venv/bin/python" - <<'PY'
+          "${RUNNER_TEMP}/wheel-venv/bin/python" -I - <<'PY'
           import vectorcompiler as vc
           from vectorcompiler import AutoExecutableModel, MODEL_ALIASES, RuntimeProvenance
           spec = MODEL_ALIASES["manifold-exec-14b-v5"]

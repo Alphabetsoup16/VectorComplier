@@ -94,11 +94,11 @@ jobs:
           MANIFOLD_BIN: ${{ github.workspace }}/target/debug/manifold
           PYTHONPATH: ${{ github.workspace }}/sdk/python
         run: |
-          pytest sdk/python/tests
+          pytest sdk/python/tests mlx/tests
           bash scripts/demo.sh
 
       - name: Verify native and subprocess parity
-        if: needs.lint-and-schema.outputs.scope == 'full'
+        if: needs.lint-and-schema.outputs.scope == 'full' || needs.lint-and-schema.outputs.native == 'true'
         env:
           MANIFOLD_BIN: ${{ github.workspace }}/target/debug/manifold
           VECTORC_BIN: ${{ github.workspace }}/target/debug/vectorc
@@ -119,6 +119,7 @@ jobs:
       pull-requests: read
     outputs:
       scope: ${{ steps.plan.outputs.scope }}
+      native: ${{ steps.plan.outputs.native }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -134,7 +135,11 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
-        run: python3 scripts/ci_scope.py
+        run: |
+          python3 scripts/ci_scope.py
+          if [[ -n "$BASE" ]] && ! git diff --quiet "$BASE" HEAD -- sdk/python/vectorcompiler/client.py sdk/python/vectorcompiler/native_accel.py sdk/python/tests/test_native_accel.py; then
+            echo "native=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Check public demo
         run: ./scripts/dev.py check --site
@@ -148,11 +153,32 @@ jobs:
         if: steps.plan.outputs.scope != 'site'
         run: pip install ruff mypy numpy check-jsonschema
 
-      - name: Zero-dependency SDK import smoke check
+      - name: Check installed SDK and packaged manifest without runtime dependencies
         if: steps.plan.outputs.scope != 'site'
         run: |
           python3 -m venv /tmp/vc-zero-dep-venv
-          PYTHONPATH="${PWD}/sdk/python" /tmp/vc-zero-dep-venv/bin/python -c "import vectorcompiler; print(vectorcompiler.__version__)"
+          /tmp/vc-zero-dep-venv/bin/pip install --no-deps ./sdk/python
+          /tmp/vc-zero-dep-venv/bin/python -I - <<'PY'
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+          import vectorcompiler as vc
+          data = Path(vc.__file__).with_name("model_manifest.json")
+          assert data.read_bytes() == Path("models/manifest.json").read_bytes()
+          assert not list(data.parent.glob("*.safetensors"))
+          source = Path("models/intact_jump_v1.safetensors")
+          with TemporaryDirectory() as cache:
+              target = Path(cache) / source.name
+              for error in ("not cached", "SHA-256 mismatch"):
+                  try:
+                      vc.ensure_model_asset(source.name, cache_dir=cache)
+                  except vc.ManifoldError as exc:
+                      assert error in str(exc), exc
+                  else:
+                      raise AssertionError(error)
+                  target.write_bytes(bytes(source.stat().st_size))
+              target.write_bytes(source.read_bytes())
+              assert vc.ensure_model_asset(source.name, cache_dir=cache) == target
+          PY
           rm -rf /tmp/vc-zero-dep-venv
 
       - name: Ruff lint, format, & mypy checks

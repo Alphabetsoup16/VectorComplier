@@ -118,13 +118,22 @@ def cmd_bump(args: argparse.Namespace) -> None:
             f"bash scripts/sync-packaging.sh v{ver}",
         ),
     ]
+    pending: dict[Path, str] = {}
     for path, pattern, repl in edits:
-        text = path.read_text(encoding="utf-8")
+        text = pending.get(path) or path.read_text(encoding="utf-8")
         new_text, count = re.subn(pattern, repl, text, count=1)
         if count != 1:
             raise SystemExit(f"error: failed to update version in {path.relative_to(ROOT)}")
-        path.write_text(new_text, encoding="utf-8")
-    _run(["cargo", "update", "-w"])
+        pending[path] = new_text
+    originals = {p: p.read_bytes() for p in [*pending, ROOT / "Cargo.lock"]}
+    try:
+        for path, new_text in pending.items():
+            path.write_text(new_text, encoding="utf-8")
+        _run(["cargo", "update", "-w"])
+    except (OSError, SystemExit, KeyboardInterrupt):
+        for path, data in originals.items():
+            path.write_bytes(data)
+        raise
     print(f"Bumped workspace, Python SDK, installer, docs, and Cargo.lock -> {ver}")
 
 
@@ -329,9 +338,15 @@ def cmd_check(args: argparse.Namespace) -> None:
         lambda: _run([str(venv_bin / "mypy"), "sdk/python/vectorcompiler"]),
     )
     _stage(
-        "9. pytest sdk/python/tests",
+        "9. SDK, evaluator and routing tests",
         lambda: _run(
-            [str(venv_bin / "pytest"), "sdk/python/tests", "scripts/test_ci_scope.py", "-q"],
+            [
+                str(venv_bin / "pytest"),
+                "sdk/python/tests",
+                "mlx/tests",
+                "scripts/test_ci_scope.py",
+                "-q",
+            ],
             env=path_env,
         ),
     )

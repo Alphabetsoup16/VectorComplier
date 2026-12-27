@@ -46,6 +46,21 @@ bash scripts/sync-packaging.sh v6.7.0
 
 ---
 
+### Optional Python acceleration on macOS
+
+From the repo root, use dynamic lookup only for the Python extension.
+This lets Python provide its symbols when importing the library.
+
+```bash
+cargo rustc --manifest-path crates/vc-py/Cargo.toml --target-dir target -- -C link-arg=-undefined -C link-arg=dynamic_lookup
+cp target/debug/lib_vc_py.dylib sdk/python/vectorcompiler/_vc_py.so
+PYTHONPATH=sdk/python python3 -m pytest sdk/python/tests/test_native_accel.py
+```
+
+The extension is optional. Remove your local copy after testing to exercise
+the subprocess fallback. The basic wheel contains the model manifest and
+no model weights. Build from a checkout that preserves symbolic links.
+
 ## Disk Hygiene
 
 Inspect disk usage with [target-size.sh](../scripts/target-size.sh). Run
