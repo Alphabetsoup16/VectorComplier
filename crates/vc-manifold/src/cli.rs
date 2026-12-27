@@ -17,10 +17,24 @@ use crate::ops::{run_mask_server_stdio, ManifoldConfig, ManifoldEngine};
 #[cfg(test)]
 use crate::schema::tool_catalog;
 
+#[derive(clap::Args, Clone, Copy, Default)]
+pub struct Profile {
+    /// Offer solve alone, or solve and execute with --exec-4b.
+    #[arg(long, conflicts_with = "bits_only")]
+    pub compact: bool,
+    /// Include local neural prediction. Never downloads weights.
+    #[arg(long, conflicts_with = "bits_only")]
+    pub exec_4b: bool,
+    /// Offer only the literal postfix calculator.
+    #[arg(long)]
+    pub bits_only: bool,
+}
+
 #[derive(Parser)]
 #[command(
     name = "manifold",
     about = "Manifold — VectorCompiler latent synthesis, e-graph optimizer, SMT prover, and Wasmtime MCP/CLI",
+    after_help = "Agents: start with manifold doctor --json. Use solve for known integer operations, execute for model prediction, synth for examples, run for existing Wasm, verify for comparison. Use mcp --compact for a small tool menu.",
     version
 )]
 pub struct ManifoldCli {
@@ -498,22 +512,27 @@ pub enum ManifoldCommand {
     /// Run the persistent binary tensor server (`latent_bin_v1`) over stdio (`stdin` -> `stdout`).
     LatentServer,
     /// Run the Model Context Protocol (MCP) stdio JSON-RPC 2.0 server (`stdin` -> `stdout`).
-    Mcp {
-        /// Expose `manifold_execute` for installed exec-4b. Never downloads weights.
-        #[arg(long)]
-        exec_4b: bool,
-        /// Expose only `manifold_bits` for fast local bit calculations without a model.
-        #[arg(long, conflicts_with = "exec_4b")]
-        bits_only: bool,
-    },
-    /// Print the synchronized CLI/MCP tool catalog and JSON schemas.
+    Mcp(Profile),
+    /// Discover tools. Use --brief to list names or --name for one schema.
     Tools {
-        /// Include the optional neural execution tool.
+        #[command(flatten)]
+        profile: Profile,
+        #[arg(long, conflicts_with = "name")]
+        brief: bool,
         #[arg(long)]
-        exec_4b: bool,
-        /// Expose only `manifold_bits` for fast local bit calculations without a model.
-        #[arg(long, conflicts_with = "exec_4b")]
-        bits_only: bool,
+        name: Option<String>,
+    },
+    /// Inspect local dependencies and model status without downloading weights.
+    Doctor,
+    /// Run a signed integer calculation or batch without a model.
+    #[command(after_help = crate::ops::solve::HELP)]
+    Solve {
+        /// Exact expression, supported phrase or postfix program.
+        #[arg(allow_hyphen_values = true)]
+        prompt: String,
+        /// JSON array of 0–4 operands or 1–64 equal-width rows.
+        #[arg(long, default_value = "[]")]
+        input: String,
     },
     /// Run one postfix calculation in Wasmtime. No weights required.
     #[command(after_help = crate::ops::bits::GUIDE)]
@@ -810,8 +829,10 @@ pub fn run_cli_with(cli: ManifoldCli) -> Result<()> {
     };
 
     match cli.command {
-        ManifoldCommand::Mcp { exec_4b, bits_only } => {
-            return crate::mcp::serve(cfg, exec_4b, bits_only)
+        ManifoldCommand::Mcp(profile) => return crate::mcp::serve(cfg, profile),
+        ManifoldCommand::Doctor => {
+            println!("{}", serde_json::to_string_pretty(&models::doctor())?);
+            return Ok(());
         }
         ManifoldCommand::Models { action } => {
             let result = models::call(action.name(), &json!({}))?;
@@ -850,8 +871,28 @@ pub fn run_cli_with(cli: ManifoldCli) -> Result<()> {
                 cli.json,
             );
         }
-        ManifoldCommand::Tools { exec_4b, bits_only } => {
-            let catalog = models::catalog(exec_4b, bits_only);
+        ManifoldCommand::Tools {
+            profile,
+            brief,
+            name,
+        } => {
+            let mut catalog = models::catalog(profile);
+            if let Some(key) = name {
+                catalog.retain(|t| t.name == key || t.cli_subcommand == key);
+                anyhow::ensure!(!catalog.is_empty(),"Unknown tool in this profile. Try tools --compact --exec-4b or tools --bits-only.");
+            }
+            if brief {
+                let names: Vec<_> = catalog.iter().map(|t| t.name).collect();
+                println!(
+                    "{}",
+                    if cli.json {
+                        serde_json::to_string(&names)?
+                    } else {
+                        names.join("\n")
+                    }
+                );
+                return Ok(());
+            }
             if cli.json {
                 println!("{}", serde_json::to_string_pretty(&catalog)?);
             } else {
@@ -1452,6 +1493,10 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
             m.insert("decode".into(), Value::Bool(decode));
             ("manifold_mask", Value::Object(m))
         }
+        ManifoldCommand::Solve { prompt, input } => (
+            "manifold_solve",
+            json!({"prompt":prompt,"input":serde_json::from_str::<Value>(&input)?}),
+        ),
         ManifoldCommand::Bits { program } => ("manifold_bits", json!({"program":program})),
         ManifoldCommand::Execute {
             prompt,
@@ -1464,7 +1509,8 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
         ManifoldCommand::Models { .. }
         | ManifoldCommand::MaskServer
         | ManifoldCommand::LatentServer
-        | ManifoldCommand::Mcp { .. }
+        | ManifoldCommand::Mcp(_)
+        | ManifoldCommand::Doctor
         | ManifoldCommand::Tools { .. }
         | ManifoldCommand::Launch { .. } => {
             unreachable!()

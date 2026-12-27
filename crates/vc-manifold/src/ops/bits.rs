@@ -29,11 +29,39 @@ pub(super) fn execute(args: &Value) -> Result<OpOutcome, OpError> {
         .as_str()
         .filter(|s| s.len() <= 512)
         .ok_or_else(|| OpError::new("Expected up to 512 bytes of postfix", GUIDE))?;
+    let ir = compile(program, 0)?;
+    let request = json!({"args":[],"ir":ir});
+    let out = run::op_run(
+        request
+            .as_object()
+            .ok_or_else(|| OpError::new("Invalid run request", GUIDE))?,
+    )?;
+    let result = out.structured["result_i32"]
+        .as_i64()
+        .ok_or_else(|| OpError::new("Missing i32 result", GUIDE))?;
+    Ok(OpOutcome {
+        summary: result.to_string(),
+        structured: json!({"result":result,"program":program,"backend":"wasmtime"}),
+    })
+}
+
+pub(super) fn compile(program: &str, arity: usize) -> Result<Value, OpError> {
+    let mut used = 0usize;
     let mut body = Vec::new();
     let mut depth = 0usize;
     for (i, word) in program.split_whitespace().enumerate() {
         if i >= 64 {
             return Err(OpError::new("Maximum 64 tokens", GUIDE));
+        }
+        if let Some(index) = ["x", "y", "z", "w"]
+            .iter()
+            .take(arity)
+            .position(|&var| var == word)
+        {
+            used |= 1 << index;
+            body.push(json!({"op":"local_get","index":index}));
+            depth += 1;
+            continue;
         }
         if let Ok(n) = word.parse::<i32>() {
             body.push(json!({"op":"i32_const","value":n}));
@@ -65,20 +93,14 @@ pub(super) fn execute(args: &Value) -> Result<OpOutcome, OpError> {
         return Err(OpError::new("Expected one final stack value", GUIDE));
     }
     body.push(json!({"op":"return"}));
-    let request = json!({"args":[],"ir":{"program_ir_version":2,"export_name":"run","func":{
-        "sig":{"params":[],"results":["i32"]},"locals":[],"body":body}}});
-    let out = run::op_run(
-        request
-            .as_object()
-            .ok_or_else(|| OpError::new("Invalid run request", GUIDE))?,
-    )?;
-    let result = out.structured["result_i32"]
-        .as_i64()
-        .ok_or_else(|| OpError::new("Missing i32 result", GUIDE))?;
-    Ok(OpOutcome {
-        summary: result.to_string(),
-        structured: json!({"result":result,"program":program,"backend":"wasmtime"}),
-    })
+    if used != (1usize << arity) - 1 {
+        return Err(OpError::new(
+            "Unused input",
+            "Reference every supplied operand in order x, y, z, w.",
+        ));
+    }
+    Ok(json!({"program_ir_version":2,"export_name":"run","func":{
+        "sig":{"params":vec!["i32";arity],"results":["i32"]},"locals":[],"body":body}}))
 }
 
 #[cfg(test)]

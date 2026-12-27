@@ -5,6 +5,7 @@ use std::io::{self, BufRead, BufWriter, Write};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::cli::Profile;
 use crate::models;
 use crate::ops::{ManifoldConfig, ManifoldEngine, OpError};
 use crate::resources::{get_prompt, list_prompts, list_resources, read_resource};
@@ -40,14 +41,16 @@ pub struct McpServer {
 
 impl McpServer {
     pub fn new(cfg: ManifoldConfig) -> Self {
-        Self::with_tools(cfg, false, false)
+        Self::with_tools(cfg, Profile::default())
     }
 
-    fn with_tools(cfg: ManifoldConfig, exec_4b: bool, bits_only: bool) -> Self {
+    fn with_tools(cfg: ManifoldConfig, profile: Profile) -> Self {
         Self {
             engine: ManifoldEngine::new(cfg),
-            catalog: models::catalog(exec_4b, bits_only),
-            instructions: if bits_only {
+            catalog: models::catalog(profile),
+            instructions: if profile.compact {
+                "Use manifold_solve first for known integer operations. Only use manifold_execute if offered and prediction is needed."
+            } else if profile.bits_only {
                 "Use manifold_bits for a single bounded postfix program."
             } else {
                 SERVER_INSTRUCTIONS
@@ -207,6 +210,7 @@ impl McpServer {
                 id,
                 &json!({
                     "content": [{ "type": "text", "text": err.format_agent() }],
+                    "_meta":{"vectorcompiler/error":err.diagnostic()},
                     "isError": true
                 }),
             );
@@ -225,6 +229,7 @@ impl McpServer {
                 id,
                 &json!({
                     "content": [{ "type": "text", "text": err.format_agent() }],
+                    "_meta":{"vectorcompiler/error":err.diagnostic()},
                     "isError": true
                 }),
             ),
@@ -287,11 +292,11 @@ fn jsonrpc_err(id: &Value, code: i64, message: impl Into<String>) -> Value {
 
 /// Run the line-delimited JSON-RPC 2.0 MCP server on `stdin`/`stdout` until EOF.
 pub fn run_mcp_stdio(cfg: ManifoldConfig) -> anyhow::Result<()> {
-    serve(cfg, false, false)
+    serve(cfg, Profile::default())
 }
 
-pub(crate) fn serve(cfg: ManifoldConfig, exec_4b: bool, bits_only: bool) -> anyhow::Result<()> {
-    let server = McpServer::with_tools(cfg, exec_4b, bits_only);
+pub(crate) fn serve(cfg: ManifoldConfig, profile: Profile) -> anyhow::Result<()> {
+    let server = McpServer::with_tools(cfg, profile);
     let stdin = io::stdin();
     let stdout = io::stdout();
     let mut out = BufWriter::new(stdout.lock());

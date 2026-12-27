@@ -54,17 +54,35 @@ impl ModelAction {
     }
 }
 
-pub fn catalog(enabled: bool, bits_only: bool) -> Vec<ToolDef> {
-    if bits_only {
+pub fn doctor() -> Value {
+    let neural = match call("status", &json!({})) {
+        Ok(status) => json!({"sdk":status["sdk_version"],"mlx_available":status["mlx_available"],
+            "installed":!status["installed"].is_null(),"loaded":status["loaded"]}),
+        Err(e) => {
+            json!({"sdk":null,"error":e.to_string(),"hint":"Install the matching vectorcompiler[mlx] SDK on Apple silicon or use solve."})
+        }
+    };
+    let z3 = std::env::var_os("PATH")
+        .is_some_and(|paths| std::env::split_paths(&paths).any(|p| p.join("z3").is_file()));
+    json!({"version":env!("CARGO_PKG_VERSION"),"solve":true,"exec_4b":neural,"z3_on_path":z3,
+        "profiles":["--compact","--compact --exec-4b","--bits-only"]})
+}
+
+pub fn catalog(profile: crate::cli::Profile) -> Vec<ToolDef> {
+    if profile.bits_only {
         return vec![crate::ops::bits::tool()];
     }
-    let mut tools = tool_catalog();
-    if enabled {
+    let mut tools = if profile.compact {
+        vec![crate::ops::solve::tool()]
+    } else {
+        tool_catalog()
+    };
+    if profile.exec_4b {
         tools.push(ToolDef {
             name: "manifold_execute",
             cli_subcommand: "execute",
             title: "Predict and run a scalar Wasm function",
-            description: "For bitwise XOR or counting set bits, call first with prompt 'x XOR y' or 'popcount(x)' and signed i32 input [x,y] or [x]. Omit cases for these exact prompts. Independent checks run automatically. Use a calculator for ordinary arithmetic. Other short exec-4b functions need independent cases for confidence. Never test your guessed answer. No arrays or downloads. On rejection switch methods. Examples are not proof.",
+            description: "Use exec-4b for model prediction. Prefer manifold_solve for known operations if offered. For checked predictions use prompt 'x XOR y' or 'popcount(x)' and signed i32 input [x,y] or [x]. Omit cases for these exact prompts. Independent checks run automatically. Use a calculator for ordinary arithmetic. Other short exec-4b functions need independent cases for confidence. Never test your guessed answer. No arrays or downloads. On rejection switch methods. Examples are not proof.",
             input_schema: json!({
                 "type":"object","additionalProperties":false,"required":["prompt","input"],
                 "properties":{

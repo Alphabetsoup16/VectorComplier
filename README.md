@@ -50,16 +50,22 @@ wasmtime --invoke run mul-add.wasm 12 6 2
 # 74
 ```
 
-**How many switches changed?** Compare two readings, keep the lowest four bits and count the changes in one call.
+The [fast demo](scripts/demo_wasmtime.py) uses five examples instead of model inference. Look for `equivalent=True` and check the mode. `synthesized` means the compiler found a candidate. `ref_ir` means it used the built-in reference. Z3 checks equivalence to that reference under 32-bit integer arithmetic.
+
+### Give an agent one calculation
+
+How many switches changed between two readings? Each bit represents one switch.
+Compare two pairs of readings in a single call.
 
 ```sh
-./target/release/manifold bits '57 22 xor 15 and popcnt'
-# 4
+./target/release/manifold solve 'Count the differing bits between x and y' \
+  --input '[[215,107],[7,7]]' --json
+# result: [5, 0]
 ```
 
-This runs an explicit expression in Wasmtime without model weights. For a small agent tool menu, see [single-tool MCP setup](docs/MANIFOLD_MCP.md#one-call-for-bit-operations).
-
-The [fast demo](scripts/demo_wasmtime.py) uses five examples instead of model inference. Look for `equivalent=True` and check the mode. `synthesized` means the compiler found a candidate. `ref_ir` means it used the built-in reference. Z3 checks equivalence to that reference under 32-bit integer arithmetic.
+This example runs a known operation in Wasmtime. It needs no weights. Start with
+`manifold doctor --json` to inspect your installation or
+[connect an agent with a compact tool menu](docs/MANIFOLD_MCP.md#start-here-for-agents).
 
 For a loop over text, fee calculations and cached permission checks, run [the SDK examples](examples/real_world_workflows.py) from the same directory.
 

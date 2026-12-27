@@ -2383,3 +2383,93 @@ fn compact_bits_catalog_and_execution() -> anyhow::Result<()> {
     assert!(child.wait()?.success());
     Ok(())
 }
+
+#[test]
+fn agent_profile_solves_batches_and_reports_errors() -> anyhow::Result<()> {
+    let cli = |args: &[&str]| {
+        Command::new(manifold_bin())
+            .arg("--json")
+            .args(args)
+            .output()
+    };
+    let out = cli(&[
+        "solve",
+        "Count the differing bits between x and y",
+        "--input",
+        "[215,107]",
+    ])?;
+    let answer: Value = serde_json::from_slice(&out.stdout)?;
+    assert_eq!(answer["result"], 5);
+    assert_eq!(answer["model_used"], false);
+    let batch = cli(&[
+        "solve",
+        "x - y",
+        "--input",
+        "[[7,9],[2,-8],[-2147483648,1]]",
+    ])?;
+    let expected: Value = serde_json::from_slice(&batch.stdout)?;
+    assert_eq!(expected["result"], json!([-2, 10, i32::MAX]));
+    let tools = cli(&["tools", "--compact", "--exec-4b", "--brief"])?;
+    assert_eq!(
+        serde_json::from_slice::<Value>(&tools.stdout)?,
+        json!(["manifold_solve", "manifold_execute"])
+    );
+    for (args, code) in [
+        (vec!["solve"], "invalid_arguments"),
+        (vec!["solve", "x", "--input", "["], "invalid_json"),
+        (
+            vec!["solve", "x", "--input", "[[1],[2,3]]"],
+            "operation_failed",
+        ),
+        (vec!["solve", "x", "--input", "[1,2]"], "operation_failed"),
+        (vec!["solve", "x", "--input", "[true]"], "operation_failed"),
+        (
+            vec!["solve", "x", "--input", "[2147483648]"],
+            "operation_failed",
+        ),
+        (
+            vec!["solve", "popcount(x) plus one", "--input", "[1]"],
+            "operation_failed",
+        ),
+    ] {
+        let output = cli(&args)?;
+        assert!(!output.status.success());
+        assert_eq!(output.stdout, [] as [u8; 0]);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.stderr)?["error"]["code"],
+            code
+        );
+    }
+    let mut child = Command::new(manifold_bin())
+        .args(["mcp", "--compact"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| anyhow::anyhow!("missing stdin"))?;
+    let mut stdout = BufReader::new(
+        child
+            .stdout
+            .take()
+            .ok_or_else(|| anyhow::anyhow!("missing stdout"))?,
+    );
+    let mut call = |args: Value| {
+        send_rpc(
+            &mut stdin,
+            &mut stdout,
+            json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"manifold_solve","arguments":args}}),
+        )
+    };
+    let result = call(json!({"prompt":"x - y","input":[[7,9],[2,-8],[i32::MIN,1]]}));
+    assert_eq!(result["result"]["structuredContent"], expected);
+    let bad = call(json!({"prompt":"x","input":[1],"surprise":true}));
+    assert_eq!(
+        bad["result"]["_meta"]["vectorcompiler/error"]["retryable"],
+        false
+    );
+    drop(stdin);
+    assert!(child.wait()?.success());
+    Ok(())
+}
