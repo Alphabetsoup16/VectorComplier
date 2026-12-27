@@ -11,6 +11,46 @@ from typing import Any, cast
 from .client import ManifoldError, find_manifold_binary
 
 
+def _mask_import(imp: dict[str, Any]) -> dict[str, Any]:
+    """MaskImportInput represents only i32 parameters and one integer result."""
+    if "sig" in imp:
+        sig = imp["sig"]
+        if not isinstance(sig, dict) or not isinstance(sig.get("params"), list):
+            raise ValueError("mask import requires a parameter list")
+        if any(t != "i32" for t in sig["params"]) or sig.get("results") not in (["i32"], ["i64"]):
+            raise ValueError("mask import requires i32 parameters and one i32 or i64 result")
+        return {
+            "module": imp["module"],
+            "name": imp["name"],
+            "params": len(sig["params"]),
+            "result": sig["results"][0],
+        }
+    count = imp.get("params")
+    if type(count) is not int or count < 0 or imp.get("result", "i32") not in ("i32", "i64"):
+        raise ValueError("invalid compact mask import")
+    return imp
+
+
+def _project_dependencies(request: dict[str, Any]) -> None:
+    """Project declarations in a fresh wire request without changing caller data."""
+    if request.get("imports"):
+        request["imports"] = [_mask_import(i) for i in request["imports"]]
+    if request.get("helpers"):
+        request["helpers"] = [h.get("sig", h) for h in request["helpers"]]
+
+
+def _restore_helpers(module: Any, helpers: list[dict[str, Any]] | None) -> None:
+    # The server emits placeholder bodies for signatures. Use the real bodies
+    # where supplied, preserving indices in mixed compact/full declarations.
+    if not isinstance(module, dict) or not helpers:
+        return
+    for index, helper in enumerate(helpers):
+        if "sig" in helper:
+            if "body" not in helper:
+                raise ValueError("full helper declaration requires a body")
+            module["helpers"][index] = helper
+
+
 class MaskOracle:
     """Persistent NDJSON client over `manifold mask-server` for constrained decoding."""
 
@@ -97,6 +137,7 @@ class MaskOracle:
             "prefix_tokens": [int(t) for t in prefix_tokens],
             "decode": decode,
         }
+        _project_dependencies(req)
         if self.allow_arena:
             req["allow_arena"] = True
         if self.memory_pages is not None:
@@ -118,6 +159,7 @@ class MaskOracle:
         resp = json.loads(line)
         if not resp.get("ok", False):
             raise ManifoldError(resp.get("error", "mask-server request failed"))
+        _restore_helpers(resp.get("module"), self.helpers)
         return cast(dict[str, Any], resp)
 
     def step_logits(

@@ -661,6 +661,19 @@ class VerifiedHelperLibrary:
                     saw_contract_reject = True
                     last_reason = c_reason
                 continue
+            # Frozen entry metadata does not make the nested IR immutable.
+            if entry.provider_kind == "local_ir":
+                try:
+                    intact = (
+                        entry.ir_module is not None
+                        and compute_ir_sha256(entry.ir_module) == entry.ir_sha256
+                    )
+                except (ValueError, TypeError, RecursionError):
+                    intact = False
+                if not intact:
+                    saw_evidence_reject = True
+                    last_reason = "helper_integrity_failed"
+                    continue
             if not entry.evidence.is_promotable():
                 saw_evidence_reject = True
                 last_reason = f"evidence_not_promotable:{entry.evidence.status}"

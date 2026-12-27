@@ -17,6 +17,7 @@ from __future__ import annotations
 import math
 import re
 import struct
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -485,6 +486,165 @@ def _detect_output_format(low: str) -> str:
     return "int"
 
 
+_RANGE_BEFORE_BRACKET_RE = re.compile(
+    r"\b(?:range|interval|bounds?|between|closed|open|clamped\s+to|into)\s+$", re.I
+)
+_SYMBOLIC_SLICE_RE = re.compile(
+    r"\(\s*ptr(?:_[a-z0-9]+)?\s*(?:,\s*([a-z_][a-z0-9_]*)\s*)?(?:,\s*([a-z_][a-z0-9_]*)\s*)?(?:,\s*([a-z_][a-z0-9_]*)\s*)?\)",
+    re.I,
+)
+_SYMBOLIC_MEM_WORD_RE = re.compile(r"\b(?:slice|array|buffer|linear[- ]memory|in[- ]place)\b", re.I)
+_SYMBOLIC_PAIR_VARS_RE = re.compile(
+    r"\b(?:two|pair\s+of)\s+(?:signed\s+|unsigned\s+)?(?:64-bit\s+|32-bit\s+|IEEE\s+)?(?:f32|i64|i32|float|integers?|numbers?)\s+([a-z_][a-z0-9_]*)\s+and\s+([a-z_][a-z0-9_]*)\b",
+    re.I,
+)
+_SYMBOLIC_TWO_VARS_RE = re.compile(
+    r"\b(?:signed\s+|unsigned\s+)?(?:64-bit\s+|32-bit\s+|IEEE\s+)?(?:f32|i64|i32|integer|int|float)\s+([a-z])\s+(?:and|with)\s+([a-z])\b",
+    re.I,
+)
+_SYMBOLIC_TUPLE_RE = re.compile(
+    r"\bgiven\s*\(\s*([a-z_][a-z0-9_]*(?:\s*,\s*[a-z_][a-z0-9_]*){0,3})\s*\)", re.I
+)
+_SYMBOLIC_SINGLE_VAR_RE = re.compile(
+    r"\b(?:signed\s+|unsigned\s+)?(?:32-bit\s+|64-bit\s+|IEEE\s+)?(?:f32|i64|i32|integer|int|float)\s+(?:value\s+)?([a-z])\b",
+    re.I,
+)
+_EXPLICIT_F32_TYPE_RE = re.compile(r"\b(?:f32|ieee\s+f32|floating\s+point|float)\b", re.I)
+_EXPLICIT_I64_RETURN_RE = re.compile(r"\b(?:in\s+i64|return(?:s|ing)?\s+(?:an?\s+)?i64)\b", re.I)
+_EXPLICIT_I32_TO_I64_RE = re.compile(r"\b(?:sign|zero)-extend\s+(?:32-bit\s+integer|i32)\b", re.I)
+
+
+def _infer_symbolic_spec_interface(
+    prompt: str,
+    *,
+    iter_locals: int,
+    out_fmt: str,
+    neural_extractor: NeuralInterfaceExtractor | None = None,
+    hidden_states: Any | None = None,
+) -> InferredInterface | None:
+    """Conservatively infer interface for explicit symbolic API specs (`(ptr, len)`, `f32 a and b`, etc.).
+
+    Returns None for concrete-value prompts (e.g. `Compute 7 * 8`, `[1, 2, 3]`) so existing
+    concrete-operand behavior is unchanged.
+    """
+    low = prompt.lower()
+    min_mem_locs = max(3, int(iter_locals))
+
+    # A. Explicit linear-memory `(ptr, ...)` symbolic slice specification
+    sm = _SYMBOLIC_SLICE_RE.search(prompt)
+    if sm and _SYMBOLIC_MEM_WORD_RE.search(prompt):
+        extra_names = [g for g in sm.groups() if g]
+        n_params = min(4, 1 + len(extra_names))
+        param_types = ["i32"] * n_params
+        rtype = "i64" if _EXPLICIT_I64_RETURN_RE.search(low) else "i32"
+        locs = ["i32"] * min_mem_locs
+        typed_args = [{"type": "i32", "value": 0} for _ in range(n_params)]
+        return InferredInterface(
+            spec_prompt=prompt.strip(),
+            param_types=param_types,
+            result_type=rtype,
+            locs=locs,
+            has_memory=True,
+            sig_id=canonical_sig_id(param_types, rtype, locs, True),
+            typed_args=typed_args,
+            memory_hex=None,
+            output_format=out_fmt,
+        )
+
+    # B. Explicit symbolic `f32` / `i64` / `i32` scalar API specs with named vars (no concrete floats)
+    if _ARRAY_LITERAL_RE.search(prompt):
+        # Skip only if it is a genuine array literal rather than a numeric range [lo, hi].
+        has_real_array = any(
+            not _RANGE_BEFORE_BRACKET_RE.search(prompt[max(0, m.start() - 24) : m.start()])
+            for m in _ARRAY_LITERAL_RE.finditer(prompt)
+        )
+        if has_real_array:
+            return None
+
+    # Special case: explicit `sign-extend 32-bit integer x to i64`
+    if _EXPLICIT_I32_TO_I64_RE.search(prompt) and _EXPLICIT_I64_RETURN_RE.search(low):
+        param_types = ["i32"]
+        rtype = "i64"
+        typed_args = [{"type": "i32", "value": 0}]
+        locs = ["i32"] * max(0, int(iter_locals)) if _ITERATIVE_HINT_RE.search(prompt) else []
+        return InferredInterface(
+            spec_prompt=prompt.strip(),
+            param_types=param_types,
+            result_type=rtype,
+            locs=locs,
+            has_memory=False,
+            sig_id=canonical_sig_id(param_types, rtype, locs, False),
+            typed_args=typed_args,
+            memory_hex=None,
+            output_format=out_fmt,
+        )
+
+    # Only enter scalar symbolic path when prompt uses symbolic type/signature wording
+    is_f32_sym = bool(_EXPLICIT_F32_TYPE_RE.search(prompt)) and not _INT_SQRT_RE.search(prompt)
+    is_i64_sym = bool(_SCALAR_I64_RE.search(prompt))
+    has_tuple = _SYMBOLIC_TUPLE_RE.search(prompt)
+    has_pair = _SYMBOLIC_PAIR_VARS_RE.search(prompt) or _SYMBOLIC_TWO_VARS_RE.search(prompt)
+    has_single = _SYMBOLIC_SINGLE_VAR_RE.search(prompt)
+    has_ab_expr = bool(re.search(r"\b[ab]\b", prompt)) and bool(
+        re.search(r"\ba\b", prompt) and re.search(r"\bb\b", prompt)
+    )
+    has_sym_i32_expr = bool(
+        re.search(r"\|\s*[abx]\s*[-+^]\s*[abx]?\s*\||\b[abx]\s*[\^&|*/+-]\s*[abx]\b", prompt)
+        or has_tuple
+        or re.search(
+            r"\b(?:given|for)\s+(?:signed\s+|unsigned\s+)?(?:32-bit\s+|64-bit\s+)?(?:integer|int|i32|i64|f32)\s+[a-z]\b",
+            low,
+        )
+        or (re.search(r"\b(?:integer|int|i32|i64|f32)\s+x\b", low))
+    )
+
+    if not (is_f32_sym or is_i64_sym or has_tuple or has_sym_i32_expr):
+        return None
+    # Guard against concrete arithmetic prompts like "Compute 7 * 8" or "Add 12 and 30".
+    if not (has_tuple or has_pair or has_single or has_ab_expr) and not (is_f32_sym or is_i64_sym):
+        return None
+
+    # Determine variable count conservatively
+    if has_tuple:
+        n_vars = len([v.strip() for v in has_tuple.group(1).split(",") if v.strip()])
+    elif has_pair or (has_ab_expr and not re.search(r"\bx\b", low)):
+        n_vars = 2
+    elif has_ab_expr and re.search(r"\b(?:a\s*,\s*b\s*,\s*c|a\b.*\bb\b.*\bc\b)", low):
+        n_vars = 3
+    elif re.search(
+        r"\b(?:x\s+and\s+k|x\b.*\bby\s+k\b|\(\s*1\s*<<\s*k\s*\)|left\s+by\s+k\b|right\s+by\s+k\b)",
+        low,
+    ) or re.search(r"\b(?:unsigned\s+a\).*\(unsigned\s+b\)|signed\s+a\b.*\bsigned\s+b\b)", low):
+        n_vars = 2
+    elif has_single or re.search(r"\b(?:integer|int|i32|i64|f32)\s+(?:value\s+)?x\b", low):
+        n_vars = 1
+    else:
+        return None
+
+    n_vars = max(1, min(4, n_vars))
+    if is_f32_sym:
+        ptype = "f32"
+    elif is_i64_sym:
+        ptype = "i64"
+    else:
+        ptype = "i32"
+    rtype = ptype
+    param_types = [ptype] * n_vars
+    locs = ["i32"] * max(0, int(iter_locals)) if _ITERATIVE_HINT_RE.search(prompt) else []
+    typed_args = [{"type": ptype, "value": 0.0 if ptype == "f32" else 0} for _ in range(n_vars)]
+    return InferredInterface(
+        spec_prompt=prompt.strip(),
+        param_types=param_types,
+        result_type=rtype,
+        locs=locs,
+        has_memory=False,
+        sig_id=canonical_sig_id(param_types, rtype, locs, False),
+        typed_args=typed_args,
+        memory_hex=None,
+        output_format=out_fmt,
+    )
+
+
 def infer_interface_from_prompt(
     prompt: str,
     *,
@@ -507,8 +667,12 @@ def infer_interface_from_prompt(
         if out_fmt == "int" and npred.output_format_prob >= 0.85 and _FORMAT_CUE_RE.search(prompt):
             out_fmt = npred.output_format
 
-    # 1. Check inline arrays `[x1, x2, ...]` (1 or 2 arrays; i32 / u8 / i64)
-    arr_matches = list(_ARRAY_LITERAL_RE.finditer(prompt))
+    # 1. Check inline arrays `[x1, x2, ...]` (1 or 2 arrays; i32 / u8 / i64), ignoring numeric ranges like `range [0, 10]`.
+    arr_matches = [
+        m
+        for m in _ARRAY_LITERAL_RE.finditer(prompt)
+        if not _RANGE_BEFORE_BRACKET_RE.search(prompt[max(0, m.start() - 24) : m.start()])
+    ]
     if arr_matches:
         elem_kind = (
             "u8"
@@ -622,6 +786,17 @@ def infer_interface_from_prompt(
             output_format=out_fmt,
         )
 
+    # 1b. Symbolic API specs (`slice (ptr, len)`, `two f32 numbers a and b`, `range [0, 10]`, etc.)
+    sym_iface = _infer_symbolic_spec_interface(
+        prompt,
+        iter_locals=iter_locals,
+        out_fmt=out_fmt,
+        neural_extractor=neural_extractor,
+        hidden_states=hidden_states,
+    )
+    if sym_iface is not None:
+        return sym_iface
+
     # 2. Scalar f32 detection (explicit decimals or `f32`/`float`, excluding integer `isqrt`)
     float_matches = list(_FLOAT_TOKEN_RE.finditer(prompt))
     if not _INT_SQRT_RE.search(prompt) and float_matches:
@@ -698,3 +873,48 @@ def infer_interface_from_prompt(
         memory_hex=None,
         output_format=out_fmt,
     )
+
+
+def interface_from_public_cases(
+    cases: Sequence[Mapping[str, Any]],
+    *,
+    param_types: Sequence[str] | None = None,
+    result_type: str | None = None,
+    has_memory: bool | None = None,
+) -> dict[str, Any]:
+    """Build SDK keyword arguments from consistent typed caller examples.
+
+    Checks explicit fields against every example. Only type tags and memory
+    presence are used. Omitted memory fields leave prompt inference available.
+    No argument values, expected results, permissions or scratch slots are copied.
+    """
+    if not cases:
+        raise ValueError("at least one typed public case is required")
+
+    def scalar_type(field: Any) -> str:
+        tag = field.get("type") if isinstance(field, Mapping) else None
+        if tag not in ("i32", "i64", "f32", "f64"):
+            raise ValueError("expected a typed scalar in public case")
+        return str(tag)
+
+    contract: dict[str, Any] = {}
+    if param_types is not None:
+        contract["param_types"] = list(param_types)
+    if result_type is not None:
+        contract["result_type"] = result_type
+    if has_memory is not None:
+        contract["has_memory"] = has_memory
+    for index, case in enumerate(cases):
+        args = case.get("args")
+        if not isinstance(args, (list, tuple)):
+            raise ValueError(f"missing typed arguments in public case {index}")
+        observed: dict[str, Any] = {
+            "param_types": [scalar_type(arg) for arg in args],
+            "result_type": scalar_type(case.get("expect")),
+        }
+        if case.get("memory_hex") is not None or case.get("expect_memory_hex") is not None:
+            observed["has_memory"] = True
+        for key, value in observed.items():
+            if contract.setdefault(key, value) != value:
+                raise ValueError(f"conflicting {key} in public case {index}")
+    return contract

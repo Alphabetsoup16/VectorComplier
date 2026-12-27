@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from typing import Any
 
 PROMPT_CONDITIONING_NONE = "none"
@@ -49,18 +50,8 @@ def _wrap_i64(val: int) -> int:
     return u - 0x10000000000000000 if u >= 0x8000000000000000 else u
 
 
-def extract_prompt_literals(prompt: str) -> tuple[list[int], list[int]]:
-    """Deterministically extract up to 8 i32 and 4 i64 non-builtin numeric literals from `prompt`.
-
-    Skips 1-token Macro-IR v4 built-in constants and type/bit-width identifiers (`i32`, `i64`,
-    `f32`, `u8`, `32-bit`, `64-bit`, `16-bit`, `8-bit`, `rgb565`, etc.). Unsigned 32-bit values
-    in `[0x80000000, 0xFFFFFFFF]` wrap to signed `i32`.
-    """
-    i32_lits: list[int] = []
-    i64_lits: list[int] = []
-    seen_i32: set[int] = set()
-    seen_i64: set[int] = set()
-
+def _prompt_integers(prompt: str) -> Iterator[int]:
+    """Include builtins for coverage while leaving model literal slots unchanged."""
     text = str(prompt)
     for m in _LITERAL_TOKEN_RE.finditer(text):
         neg_raw = m.group("neg")
@@ -77,6 +68,22 @@ def extract_prompt_literals(prompt: str) -> tuple[list[int], list[int]]:
                 # Binary minus attached to an identifier/number: keep positive magnitude.
                 pass
 
+        yield val
+
+
+def extract_prompt_literals(prompt: str) -> tuple[list[int], list[int]]:
+    """Deterministically extract up to 8 i32 and 4 i64 non-builtin numeric literals from `prompt`.
+
+    Skips 1-token Macro-IR v4 built-in constants and type/bit-width identifiers (`i32`, `i64`,
+    `f32`, `u8`, `32-bit`, `64-bit`, `16-bit`, `8-bit`, `rgb565`, etc.). Unsigned 32-bit values
+    in `[0x80000000, 0xFFFFFFFF]` wrap to signed `i32`.
+    """
+    i32_lits: list[int] = []
+    i64_lits: list[int] = []
+    seen_i32: set[int] = set()
+    seen_i64: set[int] = set()
+
+    for val in _prompt_integers(prompt):
         if val in BUILTIN_I32_CONSTS:
             continue
 

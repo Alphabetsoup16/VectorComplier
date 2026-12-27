@@ -23,7 +23,7 @@ from typing import Any
 from ._contracts import evidence_domain, safety_outcome, typed_values, z3_proven
 from .client import ManifoldClient, ManifoldError
 from .interface_extractor import canonical_sig_id, infer_interface_from_prompt
-from .mask import MaskOracle
+from .mask import MaskOracle, _project_dependencies, _restore_helpers
 from .mlx_runtime import load_native_wasm_head_metadata
 from .prompt_conditioning import (
     extract_prompt_literals,
@@ -341,17 +341,6 @@ def _format_neural_prompt(
     return formatted, list(i32_lits), list(i64_lits)
 
 
-def _mask_import(imp: dict[str, Any]) -> dict[str, Any]:
-    if "sig" not in imp:
-        return imp
-    sig = imp["sig"]
-    if any(t != "i32" for t in sig["params"]) or sig["results"] not in (["i32"], ["i64"]):
-        raise ValueError("Mask imports require i32 parameters and a single i32 or i64 result")
-    return dict(
-        module=imp["module"], name=imp["name"], params=len(sig["params"]), result=sig["results"][0]
-    )
-
-
 def _query_mask_valid_ids(
     oracle: MaskOracle,
     prefix_names: list[str],
@@ -377,8 +366,8 @@ def _query_mask_valid_ids(
         "allow_memory": has_memory,
         "max_body_tokens": max_seq_len,
         "max_control_depth": 6,
-        "imports": [_mask_import(i) for i in imports or []],
-        "helpers": [h.get("sig", h) for h in helpers or []],
+        "imports": list(imports or []),
+        "helpers": list(helpers or []),
         "prefix_names": prefix_names,
         "decode": bool(prefix_names and prefix_names[-1] == "return"),
     }
@@ -388,16 +377,17 @@ def _query_mask_valid_ids(
         req["i32_lits"] = [int(v) for v in i32_lits[:8]]
     if i64_lits:
         req["i64_lits"] = [int(v) for v in i64_lits[:4]]
+    _project_dependencies(req)
     resp = oracle._request(req)
     res = resp.get("result") or resp
     names = res.get("valid_token_names") or []
     ids = [name_to_id[n] for n in names if n in name_to_id]
     mod = res.get("module") if isinstance(res.get("module"), dict) else None
-    if mod is not None:
-        if helpers:
-            mod["helpers"] = list(helpers)
-        if imports:
-            mod["imports"] = list(imports)
+    if mod is not None and helpers and any("body" not in h for h in helpers):
+        raise ValueError("neural execution requires helper bodies, not mask placeholders")
+    _restore_helpers(mod, helpers)
+    if mod is not None and imports:
+        mod["imports"] = list(imports)
     return ids, mod
 
 

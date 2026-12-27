@@ -27,6 +27,7 @@ from .calibrated_engine import (
     EvidenceRecord,
     ExecOutcome,
 )
+from .cascade import CascadeResult, run_public_verified_cascade
 from .client import (
     ManifoldClient,
     ManifoldError,
@@ -103,6 +104,7 @@ from .interface_extractor import (
     NeuralInterfacePrediction,
     canonical_sig_id,
     infer_interface_from_prompt,
+    interface_from_public_cases,
 )
 from .latent import LatentSession, encode_f16_b64
 from .latent_gate import (
@@ -238,6 +240,7 @@ __all__ = [
     "CandidateArtifact",
     "CandidateRerankerHead",
     "CanonicalPrompt",
+    "CascadeResult",
     "CaseWitnessRecord",
     "CheckpointHeaderInfo",
     "CodecMotif",
@@ -353,6 +356,7 @@ __all__ = [
     "has_native_batch_accel",
     "infer_interface_from_prompt",
     "inspect_checkpoint_header",
+    "interface_from_public_cases",
     "load_native_wasm_head_metadata",
     "load_safetensors_selective",
     "localize_general_divergence",
@@ -369,6 +373,7 @@ __all__ = [
     "run_metal_shader_mlx",
     "run_p03_composition_diagnostic",
     "run_p11_vertical_slice_controls",
+    "run_public_verified_cascade",
     "run_real_cost_economics_benchmark",
     "run_reuse_over_time_benchmark",
     "run_substitution_matrix_cpu",
