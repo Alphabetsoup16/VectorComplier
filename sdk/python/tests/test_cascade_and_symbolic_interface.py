@@ -108,6 +108,120 @@ def test_symbolic_interface_and_public_cases() -> None:
     assert iface_cases["result_type"] == "i32"
 
 
+@pytest.mark.parametrize("wrapped", [True, False])
+def test_cascade_selects_only_checked_ir(wrapped: bool) -> None:
+    ir = _const_ir(7)
+    output = {"ir": ir} if wrapped else dict(ir)
+    output["wasm_bytes"] = b"unrelated Wasm"
+    res = run_public_verified_cascade(
+        None,
+        fast_runner=lambda _: output,
+        fallback_runner=lambda _: None,
+        public_cases=[{"args": [3], "expect": 7}],
+    )
+    assert res.selected_tier == "fast"
+    assert res.selected_output == ir
+    assert res.fast_output is output
+    assert res.verified_artifact is not None
+    assert res.verified_artifact.verifier == "manifold_run"
+    res.verified_artifact.ir["func"]["body"][0]["value"] = 9
+    ir["func"]["body"][0]["value"] = 10
+    assert res.selected_output == _const_ir(7)
+
+
+def test_cascade_isolates_nested_evidence_and_attributes_both_failures() -> None:
+    cases = [{"args": [{"type": "i32", "value": 3}], "expect": 7}]
+    fast = {"ir": _const_ir(99), "wasm_bytes": b"unrelated Wasm"}
+
+    def verify(out, public_cases):
+        assert set(out) == {"ir"}
+        assert public_cases[0]["args"][0]["value"] == 3
+        if out["ir"]["func"]["body"][0]["value"] == 99:
+            public_cases[0]["args"][0]["value"] = 0
+            out["ir"]["func"]["body"][0]["value"] = 7
+        return True
+
+    res = run_public_verified_cascade(
+        None,
+        fast_runner=lambda _: fast,
+        fallback_runner=lambda _: {"ir": _const_ir(7)},
+        public_cases=cases,
+        verify_cases_fn=verify,
+    )
+    assert res.selected_tier == "fallback"
+    assert "custom verifier changed" in res.fast_error
+    assert fast["ir"] == _const_ir(99)
+    assert cases[0]["args"][0]["value"] == 3
+
+    def fail(_):
+        raise RuntimeError("fallback failure")
+
+    res = run_public_verified_cascade(
+        None,
+        fast_runner=lambda _: fast,
+        fallback_runner=fail,
+        public_cases=cases,
+    )
+    assert res.selected_tier is None
+    assert res.selected_output is None
+    assert res.verified_artifact is None
+    assert res.fast_output is fast
+    assert res.fallback_output is None
+    assert res.fast_error == "verifier: ValueError: public cases failed"
+    assert res.fallback_error == "runner: RuntimeError: fallback failure"
+
+
+def test_cascade_compares_f32_at_wasm_width_and_distinguishes_signed_zero() -> None:
+    ir = _const_ir(0)
+    ir["func"]["sig"] = {"params": ["f32"], "results": ["f32"]}
+    ir["func"]["body"] = [{"op": "local_get", "index": 0}, {"op": "return"}]
+    res = run_public_verified_cascade(
+        None,
+        fast_runner=lambda _: ir,
+        fallback_runner=lambda _: None,
+        public_cases=[
+            {"args": [{"type": "f32", "value": arg}], "expect": {"type": "f32", "value": exp}}
+            for arg, exp in [(0.1, 0.1), (-0.0, -0.0)]
+        ],
+    )
+    assert res.fast_public_passed, res.fast_error
+    res = run_public_verified_cascade(
+        None,
+        fast_runner=lambda _: ir,
+        fallback_runner=lambda _: b"unsupported Wasm",
+        public_cases=[{"args": [{"type": "f32", "value": -0.0}], "expect": 0.0}],
+    )
+    assert res.selected_output is None
+    assert not res.fast_public_passed
+    assert "candidate does not contain Program IR" in res.fallback_error
+
+
+def test_cascade_uses_runtime_memory_prefix_assertion() -> None:
+    ir = dict(_const_ir(7), memory_pages=1)
+    case = {
+        "args": [3],
+        "expect": 7,
+        "memory_hex": "aabbccdd",
+        "read_memory_len": 4,
+        "expect_memory_hex": "AABB",
+    }
+    res = run_public_verified_cascade(
+        None,
+        fast_runner=lambda _: ir,
+        fallback_runner=lambda _: None,
+        public_cases=[case],
+    )
+    assert res.fast_public_passed, res.fast_error
+    res = run_public_verified_cascade(
+        None,
+        fast_runner=lambda _: ir,
+        fallback_runner=lambda _: None,
+        public_cases=[dict(case, expect_memory_hex="AABB00")],
+    )
+    assert res.selected_output is None
+    assert "linear memory prefix mismatch" in res.fast_error
+
+
 def test_mask_import_projection_and_helper_restoration() -> None:
     compact = _mask_import(
         {

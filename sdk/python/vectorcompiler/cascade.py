@@ -1,31 +1,43 @@
-"""Opt-in public-verified cascade execution (fast model -> fallback model).
-
-Enforces the strict public-only routing invariant:
-  1. Run `fast_runner` first.
-  2. Verify the returned WebAssembly/Program IR ONLY against caller-supplied `public_cases`.
-  3. Accept immediately when every public case passes.
-  4. Invoke `fallback_runner` ONLY when the fast candidate errors or fails a public case.
-
-Never inspects hidden cases, never mutates caller inputs, and has zero mandatory
-third-party dependencies.
-"""
+"""Opt-in cascade that selects Program IR using caller-supplied public cases."""
 
 from __future__ import annotations
 
+import json
+import math
+import struct
 import time
 from collections.abc import Callable, Mapping, Sequence
+from copy import deepcopy
 from dataclasses import dataclass
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, Literal, cast
 
 from .client import ManifoldClient
+
+_IR_FIELDS = ("program_ir_version", "export_name", "imports", "memory_pages", "helpers", "func")
+
+
+@dataclass(frozen=True, slots=True)
+class VerifiedCascadeArtifact:
+    """Program IR checked on public examples using the recorded verifier."""
+
+    _ir_json: str
+    verifier: Literal["manifold_run", "custom"]
+    public_cases_total: int
+    link_builtin: bool | None
+
+    @property
+    def ir(self) -> dict[str, Any]:
+        """Return a copy of the exact Program IR supplied for verification."""
+        return cast(dict[str, Any], json.loads(self._ir_json))
 
 
 @dataclass(frozen=True, slots=True)
 class CascadeResult:
     """Outcome and routing provenance for a single public-verified cascade call."""
 
-    selected_tier: str  # "fast" | "fallback"
-    selected_output: Any
+    selected_tier: Literal["fast", "fallback"] | None
+    verified_artifact: VerifiedCascadeArtifact | None
     fallback_triggered: bool
     fast_public_passed: bool
     fallback_public_passed: bool | None
@@ -35,6 +47,13 @@ class CascadeResult:
     fast_latency_ms: float
     fallback_latency_ms: float
     total_latency_ms: float
+    fast_output: Any
+    fallback_output: Any
+
+    @property
+    def selected_output(self) -> dict[str, Any] | None:
+        """Return the verified Program IR, if either attempt passed."""
+        return self.verified_artifact.ir if self.verified_artifact is not None else None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -51,18 +70,43 @@ class CascadeResult:
         }
 
 
-def _extract_ir(output: Any) -> dict[str, Any] | None:
+def _extract_ir(output: Any) -> Mapping[str, Any] | None:
     if isinstance(output, Mapping):
         ir = output.get("ir")
         if isinstance(ir, Mapping):
-            return dict(ir)
+            return ir
         if "func" in output and "program_ir_version" in output:
-            return dict(output)
+            return output
         return None
-    ir_attr = getattr(output, "ir", None)
-    if isinstance(ir_attr, Mapping):
-        return dict(ir_attr)
-    return None
+    ir = getattr(output, "ir", None)
+    return ir if isinstance(ir, Mapping) else None
+
+
+def _scalar_matches(expect: Any, result: Mapping[str, Any]) -> bool:
+    got = result.get("result_scalar")
+    if isinstance(got, Mapping):
+        got_type, got_value = got.get("type"), got.get("value")
+    else:
+        got_type, got_value = "i32", result.get("result_i32")
+    if isinstance(expect, Mapping):
+        if expect.get("type", got_type) != got_type:
+            return False
+        expect = expect.get("value")
+    if got_type in ("i32", "i64"):
+        return type(expect) is int and type(got_value) is int and expect == got_value
+    if got_type not in ("f32", "f64") or type(expect) not in (int, float):
+        return False
+    if got_value is None or type(got_value) not in (int, float):
+        return False
+    fmt = ">f" if got_type == "f32" else ">d"
+    try:
+        return (
+            math.isfinite(expect)
+            and math.isfinite(got_value)
+            and struct.pack(fmt, expect) == struct.pack(fmt, got_value)
+        )
+    except (OverflowError, struct.error):
+        return False
 
 
 def _default_verify_public_cases(
@@ -73,69 +117,72 @@ def _default_verify_public_cases(
     fuel: int = 300_000,
     link_builtin: bool = False,
 ) -> bool:
-    """Verify `ir_mod` on ALL `public_cases` using live Wasmtime (isolated calls)."""
+    """Check each public case in an isolated Wasmtime execution."""
     if not public_cases:
         return False
 
     def _run_with(mc: ManifoldClient) -> bool:
+        result_types = ir_mod.get("func", {}).get("sig", {}).get("results", ["i32"])
         for case in public_cases:
-            typed_args = case.get("args")
-            expect = case.get("expect")
-            if not isinstance(typed_args, Sequence) or isinstance(typed_args, (str, bytes)):
+            args = case.get("args")
+            if not isinstance(args, Sequence) or isinstance(args, (str, bytes, bytearray)):
                 return False
             kwargs: dict[str, Any] = {
                 "export": str(ir_mod.get("export_name") or "run"),
                 "ir": ir_mod,
-                "fuel": int(fuel),
+                "fuel": fuel,
                 "link_builtin": link_builtin,
             }
-            if typed_args and isinstance(typed_args[0], Mapping):
-                kwargs["typed_args"] = [dict(a) for a in typed_args]
+            if args and isinstance(args[0], Mapping):
+                if not all(isinstance(arg, Mapping) for arg in args):
+                    return False
+                kwargs["typed_args"] = [dict(arg) for arg in args]
+            elif result_types == ["i32"]:
+                kwargs["args"] = list(args)
             else:
-                kwargs["args"] = list(typed_args)
-            if case.get("memory_hex") is not None:
-                kwargs["memory_hex"] = case["memory_hex"]
-            if case.get("read_memory_offset") is not None:
-                kwargs["read_memory_offset"] = case["read_memory_offset"]
-            exp_mem = case.get("expect_memory_hex")
-            length = case.get("read_memory_len")
-            if exp_mem is not None:
-                if not isinstance(exp_mem, str) or not exp_mem or len(exp_mem) % 2:
+                kwargs["typed_args"] = [{"type": "i32", "value": arg} for arg in args]
+
+            has_scalar = "expect" in case
+            has_memory = "expect_memory_hex" in case
+            if not (has_scalar or has_memory):
+                return False
+            for key in ("memory_hex", "read_memory_offset", "read_memory_len"):
+                if key in case:
+                    kwargs[key] = case[key]
+            memory = kwargs.get("memory_hex")
+            length = kwargs.get("read_memory_len")
+            if memory is not None and not isinstance(memory, str):
+                return False
+            if length is not None and (type(length) is not int or length < 0):
+                return False
+            if has_memory:
+                exp_mem = case["expect_memory_hex"]
+                if not isinstance(exp_mem, str):
                     return False
+                prefix = bytes.fromhex(exp_mem.strip().removeprefix("0x"))
+                if not prefix:
+                    return False
+                kwargs["expect_memory_hex"] = exp_mem
                 if length is None:
-                    length = len(exp_mem) // 2
-                if length != len(exp_mem) // 2:
-                    return False
-            if length is not None:
-                kwargs["read_memory_len"] = int(length)
+                    kwargs["read_memory_len"] = len(prefix)
+
             res = mc.run(**kwargs)
-            if not res.get("ok") or res.get("trapped"):
+            if res.get("ok") is not True or res.get("trapped"):
                 return False
-            exp_val = expect.get("value") if isinstance(expect, Mapping) else expect
-            got_scalar = res.get("result_scalar")
-            if (
-                isinstance(expect, Mapping)
-                and "type" in expect
-                and (
-                    not isinstance(got_scalar, Mapping) or got_scalar.get("type") != expect["type"]
-                )
-            ):
+            if has_scalar and not _scalar_matches(case["expect"], res):
                 return False
-            got_val = got_scalar.get("value") if isinstance(got_scalar, Mapping) else None
-            if got_val is None:
-                got_val = res.get("result_i32")
-            if exp_val is None or got_val != exp_val:
+            if has_memory and res.get("matched_expect") is not True:
                 return False
-            if exp_mem is not None:
-                got_mem = res.get("memory_out_hex")
-                if not got_mem or str(got_mem).lower() != str(exp_mem).lower():
-                    return False
         return True
 
     if client is not None:
         return _run_with(client)
     with ManifoldClient() as mc:
         return _run_with(mc)
+
+
+def _snapshot(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"))
 
 
 def run_public_verified_cascade(
@@ -148,79 +195,92 @@ def run_public_verified_cascade(
     client: ManifoldClient | None = None,
     link_builtin: bool = False,
 ) -> CascadeResult:
-    """Try the fallback only after public verification fails.
+    """Select the first IR candidate that passes the supplied public cases.
 
-    Builtin imports require caller opt-in for the default verifier. Custom
-    verifiers own their linking policy. Check the selected tier's pass flag
-    before using its output, since both attempts can fail.
+    Runners may return Program IR directly or expose it through an `ir` key or
+    attribute. Custom verifiers receive the IR in the same shape and their own
+    copy of the public cases. Raw runner outputs are available for diagnostics.
+
+    The default verifier uses the runtime's memory prefix assertion and compares
+    finite floats at their Wasm width, distinguishing signed zeros. The runtime
+    JSON response lacks nonfinite float values, so they cannot pass a case.
+    Builtin imports require opt-in when using the default verifier.
     """
     t_all0 = time.perf_counter()
-    cases_snapshot = [dict(c) for c in public_cases]
-    n_cases = len(cases_snapshot)
+    cases_snapshot = deepcopy([dict(case) for case in public_cases])
 
-    def _verify(out: Any) -> bool:
+    def _verify(out: Any) -> VerifiedCascadeArtifact:
         if not cases_snapshot:
-            return False
-        if verify_cases_fn is not None:
-            return bool(verify_cases_fn(out, cases_snapshot))
-        ir_mod = _extract_ir(out)
-        if ir_mod is None:
-            return False
-        return _default_verify_public_cases(
-            ir_mod, cases_snapshot, client=client, link_builtin=link_builtin
+            raise ValueError("no public cases to verify")
+        ir = _extract_ir(out)
+        if ir is None or "program_ir_version" not in ir or "func" not in ir:
+            raise ValueError("candidate does not contain Program IR")
+        ir_json = _snapshot({key: ir[key] for key in _IR_FIELDS if key in ir})
+        cases = deepcopy(cases_snapshot)
+        artifact = VerifiedCascadeArtifact(
+            _ir_json=ir_json,
+            verifier="custom" if verify_cases_fn is not None else "manifold_run",
+            public_cases_total=len(cases),
+            link_builtin=link_builtin if verify_cases_fn is None else None,
         )
+        verify_ir = artifact.ir
+        if verify_cases_fn is None:
+            passed = _default_verify_public_cases(
+                verify_ir, cases, client=client, link_builtin=link_builtin
+            )
+        else:
+            candidate: Any = verify_ir
+            if not isinstance(out, Mapping):
+                candidate = SimpleNamespace(ir=verify_ir)
+            elif isinstance(out.get("ir"), Mapping):
+                candidate = {"ir": verify_ir}
+            cases_json = _snapshot(cases)
+            passed = bool(verify_cases_fn(candidate, cases))
+            checked_ir = _extract_ir(candidate)
+            if passed and (_snapshot(checked_ir) != ir_json or _snapshot(cases) != cases_json):
+                raise ValueError("custom verifier changed the artifact or public cases")
+        if not passed:
+            raise ValueError("public cases failed")
+        return artifact
 
-    fast_out: Any = None
-    fast_err: str | None = None
-    fast_ok = False
-    t_f0 = time.perf_counter()
-    try:
-        fast_out = fast_runner(request)
-        fast_ok = _verify(fast_out)
-    except Exception as exc:
-        fast_err = f"{type(exc).__name__}: {exc}"
-        fast_ok = False
-    fast_ms = (time.perf_counter() - t_f0) * 1000.0
+    def _attempt(
+        runner: Callable[[Any], Any],
+    ) -> tuple[Any, VerifiedCascadeArtifact | None, str | None, float]:
+        started = time.perf_counter()
+        output = None
+        artifact = None
+        error = None
+        phase = "runner"
+        try:
+            output = runner(request)
+            phase = "verifier"
+            artifact = _verify(output)
+        except Exception as exc:
+            error = f"{phase}: {type(exc).__name__}: {exc}"
+        return output, artifact, error, (time.perf_counter() - started) * 1000.0
 
-    if fast_ok:
-        total_ms = (time.perf_counter() - t_all0) * 1000.0
-        return CascadeResult(
-            selected_tier="fast",
-            selected_output=fast_out,
-            fallback_triggered=False,
-            fast_public_passed=True,
-            fallback_public_passed=None,
-            public_cases_total=n_cases,
-            fast_error=None,
-            fallback_error=None,
-            fast_latency_ms=fast_ms,
-            fallback_latency_ms=0.0,
-            total_latency_ms=total_ms,
-        )
+    fast_out, fast_artifact, fast_err, fast_ms = _attempt(fast_runner)
+    fb_out, fb_artifact, fb_err, fb_ms = None, None, None, 0.0
+    if fast_artifact is None:
+        fb_out, fb_artifact, fb_err, fb_ms = _attempt(fallback_runner)
 
-    fb_out: Any = None
-    fb_err: str | None = None
-    fb_ok = False
-    t_b0 = time.perf_counter()
-    try:
-        fb_out = fallback_runner(request)
-        fb_ok = _verify(fb_out)
-    except Exception as exc:
-        fb_err = f"{type(exc).__name__}: {exc}"
-        fb_ok = False
-    fb_ms = (time.perf_counter() - t_b0) * 1000.0
-    total_ms = (time.perf_counter() - t_all0) * 1000.0
-
+    selected_tier: Literal["fast", "fallback"] | None = None
+    if fast_artifact is not None:
+        selected_tier = "fast"
+    elif fb_artifact is not None:
+        selected_tier = "fallback"
     return CascadeResult(
-        selected_tier="fallback",
-        selected_output=fb_out if fb_out is not None else fast_out,
-        fallback_triggered=True,
-        fast_public_passed=False,
-        fallback_public_passed=fb_ok,
-        public_cases_total=n_cases,
+        selected_tier=selected_tier,
+        verified_artifact=fast_artifact or fb_artifact,
+        fallback_triggered=fast_artifact is None,
+        fast_public_passed=fast_artifact is not None,
+        fallback_public_passed=(fb_artifact is not None) if fast_artifact is None else None,
+        public_cases_total=len(cases_snapshot),
         fast_error=fast_err,
         fallback_error=fb_err,
         fast_latency_ms=fast_ms,
         fallback_latency_ms=fb_ms,
-        total_latency_ms=total_ms,
+        total_latency_ms=(time.perf_counter() - t_all0) * 1000.0,
+        fast_output=fast_out,
+        fallback_output=fb_out,
     )
