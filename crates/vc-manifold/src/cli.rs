@@ -524,7 +524,9 @@ For example-based synth outside the repo, use manifold models pull core."
     #[command(
         after_help = r#"Example: manifold execute "Return x + y." --input '[20,22]' --cases '[{"args":[2,3],"expect_i32":5}]' --json
 Name operands explicitly. Input lists scalar arguments. Array memory is unsupported.
-Supply independent cases to reject wrong predictions. Passing examples is not a proof.
+For XOR or set-bit counts, use "x XOR y" --input '[5,3]' or "popcount(x)" --input '[-1]'.
+These exact prompts check results and add examples if omitted. Otherwise supply distinct
+examples excluding the requested input. Switch methods on rejection. Passing examples is not a proof.
 Requires models pull exec-4b. Offline, no symbolic fallback."#
     )]
     Execute {

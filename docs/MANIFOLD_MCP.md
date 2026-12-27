@@ -34,10 +34,28 @@ manifold execute 'Return x + y.' --input '[20,22]' \
 
 The expected result is 42. Input supplies one to four signed 32-bit arguments.
 The output is a single i32. Arrays, helper calls and memory are outside this CLI interface.
-Cases are optional. Up to 32 are checked after prediction. A mismatch or trap rejects
+Use up to 32 distinct examples with inputs different from the requested input.
+The worker checks them after prediction. A mismatch or trap rejects
 the result. Even passing cases leave `verified` false. Inspect the returned IR, reuse it
 with `manifold run` or compare against a trusted reference with `manifold verify`.
 Zero code tokens describes prediction by the execution head. Agent tool calls still use tokens.
+
+### Short bit operations
+
+For signed i32 inputs, send one of these exact expressions directly to the CLI or
+`manifold_execute`. Use a calculator for ordinary arithmetic.
+
+```sh
+manifold execute 'x XOR y' --input '[12,10]' --json
+manifold execute 'popcount(x)' --input '[-1]' --json
+```
+
+These return 6 and 32 respectively when accepted. The model still predicts Wasm.
+The CLI and MCP compare the requested result with Rust's bit operations and supply
+three or four independent examples when cases are omitted or empty. Explicit cases
+replace the generated examples. Other prompts have no automatic reference check.
+On rejection, switch methods. Avoid repeating the same prediction or weakening tests.
+Use `instruction_count` to inspect the size of the returned function body.
 
 ### Connect an agent
 

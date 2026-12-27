@@ -61,7 +61,7 @@ pub fn catalog(enabled: bool) -> Vec<ToolDef> {
             name: "manifold_execute",
             cli_subcommand: "execute",
             title: "Predict and run a scalar Wasm function",
-            description: "Use local exec-4b for a short integer function. input holds positional i32 arguments, not array data. No download or fallback. Name operands explicitly. Supply independent cases to reject bad candidates. Passing cases is not a proof. Test the returned IR with manifold_run or prove against a reference with manifold_verify.",
+            description: "For bitwise XOR or counting set bits, call first with prompt 'x XOR y' or 'popcount(x)' and signed i32 input [x,y] or [x]. Omit cases for these exact prompts. Independent checks run automatically. Use a calculator for ordinary arithmetic. Other short exec-4b functions need independent cases for confidence. Never test your guessed answer. No arrays or downloads. On rejection switch methods. Examples are not proof.",
             input_schema: json!({
                 "type":"object","additionalProperties":false,"required":["prompt","input"],
                 "properties":{
@@ -79,7 +79,7 @@ pub fn catalog(enabled: bool) -> Vec<ToolDef> {
             output_schema: json!({
                 "type":"object","required":["result","ir","verified","head","model","backend"],
                 "properties":{"result":{"type":"integer"},"ir":{"type":"object"},
-                    "cases_passed":{"type":"integer"},"verified":{"const":false},"head":{"type":"object"},
+                    "instruction_count":{"type":"integer"},"cases_passed":{"type":"integer"},"verified":{"const":false},"head":{"type":"object"},
                     "model":{"const":"exec-4b"},"backend":{"const":"mlx"}}
             }),
             annotations: ToolAnnotations {read_only_hint:true, destructive_hint:false, idempotent_hint:true, open_world_hint:false},
@@ -129,6 +129,53 @@ pub fn call(action: &str, args: &Value) -> Result<Value> {
     Ok(serde_json::from_slice(&output.stdout)?)
 }
 
+// Only explicit expressions have a trusted reference. Never infer one from prose.
+fn reference(prompt: &str, input: &[Value]) -> Option<i32> {
+    let int = |v: &Value| i32::try_from(v.as_i64()?).ok();
+    match (prompt, input) {
+        ("x XOR y", [x, y]) => Some(int(x)? ^ int(y)?),
+        ("popcount(x)", [x]) => i32::try_from(int(x)?.count_ones()).ok(),
+        _ => None,
+    }
+}
+
+fn prepare(args: &mut Value) -> Result<Option<i32>, OpError> {
+    let hint = "Use distinct examples with inputs different from the requested input.";
+    let input = &args["input"];
+    let Some(values) = input.as_array() else {
+        return Err(OpError::new("Expected positional inputs", hint));
+    };
+    let prompt = args["prompt"].as_str().unwrap_or_default().trim();
+    let expected = reference(prompt, values);
+    if matches!(prompt, "x XOR y" | "popcount(x)") && expected.is_none() {
+        return Err(OpError::new(
+            "Wrong operand count",
+            "Use [x,y] for XOR or [x] for popcount.",
+        ));
+    }
+    let cases = args["cases"].as_array().map_or(&[][..], Vec::as_slice);
+    for (i, case) in cases.iter().enumerate() {
+        if &case["args"] == input || cases[..i].iter().any(|prev| prev["args"] == case["args"]) {
+            return Err(OpError::new("Repeated test input", hint));
+        }
+    }
+    if cases.is_empty() && expected.is_some() {
+        let probes = if values.len() == 1 {
+            vec![vec![0], vec![7], vec![-1], vec![i32::MIN]]
+        } else {
+            vec![vec![5, 3], vec![0, -1], vec![7, 7], vec![i32::MIN, 1]]
+        };
+        let checks: Vec<_> = probes
+            .into_iter()
+            .map(|v| json!(v))
+            .filter(|v| v != input)
+            .filter_map(|v| Some(json!({"args":v,"expect_i32":reference(prompt,v.as_array()?)?})))
+            .collect();
+        args["cases"] = json!(checks);
+    }
+    Ok(expected)
+}
+
 pub fn execute(args: &Value) -> Result<OpOutcome, OpError> {
     let hint = "Use manifold models --help for setup. Pass a prompt and 1–4 signed i32 arguments.";
     if !args["prompt"]
@@ -148,7 +195,27 @@ pub fn execute(args: &Value) -> Result<OpOutcome, OpError> {
     {
         return Err(OpError::new("Expected up to 32 small test cases", hint));
     }
-    let structured = call("execute", args).map_err(|e| OpError::new(e.to_string(), hint))?;
+    let mut request = args.clone();
+    let expected = prepare(&mut request)?;
+    let rejected = "Switch methods. Do not retry the same prediction or weaken checks.";
+    let mut structured = call("execute", &request).map_err(|e| {
+        let message = e.to_string();
+        let advice = if message.contains("Rejected neural candidate") {
+            rejected
+        } else {
+            hint
+        };
+        OpError::new(message, advice)
+    })?;
+    if expected.is_some_and(|v| structured["result"].as_i64() != Some(i64::from(v))) {
+        return Err(OpError::new(
+            "Rejected neural candidate. Result disagrees with operation",
+            rejected,
+        ));
+    }
+    if let Some(body) = structured["ir"]["func"]["body"].as_array() {
+        structured["instruction_count"] = json!(body.len());
+    }
     Ok(OpOutcome {
         summary: format!(
             "{} (exec-4b, MLX, {} examples passed, unverified)",
@@ -156,4 +223,29 @@ pub fn execute(args: &Value) -> Result<OpOutcome, OpError> {
         ),
         structured,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checked_expressions_skip_target_and_preserve_custom_examples() -> Result<(), OpError> {
+        let mut xor = json!({"prompt":"x XOR y","input":[5,3]});
+        assert_eq!(prepare(&mut xor)?, Some(6));
+        assert_eq!(xor["cases"].as_array().map(Vec::len), Some(3));
+        assert_eq!(xor["cases"][0], json!({"args":[0,-1],"expect_i32":-1}));
+        let mut count = json!({"prompt":"popcount(x)","input":[-1],"cases":[]});
+        assert_eq!(prepare(&mut count)?, Some(32));
+        assert_eq!(count["cases"].as_array().map(Vec::len), Some(3));
+        let mut custom =
+            json!({"prompt":"popcount(x)","input":[-1],"cases":[{"args":[7],"expect_i32":2}]});
+        let saved = custom.clone();
+        assert_eq!(prepare(&mut custom)?, Some(32));
+        assert_eq!(custom, saved);
+        let mut prose = json!({"prompt":"popcount(x) plus one","input":[1]});
+        assert_eq!(prepare(&mut prose)?, None);
+        assert!(prose.get("cases").is_none());
+        Ok(())
+    }
 }

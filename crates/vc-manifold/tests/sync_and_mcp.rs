@@ -2317,6 +2317,10 @@ fn exec4b_catalog_is_opt_in_and_never_exposes_model_management() -> anyhow::Resu
     assert_eq!(tools[7]["inputSchema"], catalog[7]["input_schema"]);
     assert_eq!(tools[7]["outputSchema"], catalog[7]["output_schema"]);
     for args in [
+        json!({"prompt":"popcount(x)","input":[1,2]}),
+        json!({"prompt":"x XOR y","input":[1]}),
+        json!({"prompt":"x","input":[1],"cases":[{"args":[1],"expect_i32":1}]}),
+        json!({"prompt":"x","input":[1],"cases":[{"args":[2],"expect_i32":2},{"args":[2],"expect_i32":2}]}),
         json!({"prompt":"x","input":[true]}),
         json!({"prompt":"x","input":[1],"action":"remove"}),
     ] {
