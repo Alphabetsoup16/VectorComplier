@@ -169,9 +169,17 @@ fn check_inner(
             SolverBackend::Fuzz => bail!("fuzz backend only supports pure i32 instructions"),
         };
         let mut last_err = anyhow::anyhow!("no formal SMT solver available for non-i32 check");
+        let abstract_nan_choices = smt.contains("(declare-fun __wasm_nan_");
         for (bin, args) in bins {
             match solve_typed(bin, args, &smt) {
+                Ok(rep) if abstract_nan_choices && !rep.equivalent => {
+                    last_err =
+                        anyhow::anyhow!("inconclusive: abstract arithmetic NaN choices may differ");
+                }
                 Ok(mut rep) => {
+                    if abstract_nan_choices {
+                        rep.solver = format!("{bin} (arithmetic NaN abstraction)");
+                    }
                     // Typed imports are symbolic here. No host replay is available.
                     if has_imports && !rep.equivalent {
                         rep.solver = format!("{bin} (QF_UFBV abstract)");
@@ -1125,6 +1133,112 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn copysign_with_arithmetic_cannot_prove_away_a_negative_nan() {
+        let input = Instr::LocalGet { index: 0 };
+        let finish = [
+            Instr::F32Copysign,
+            Instr::F32Const { value: 0.0 },
+            Instr::F32Add,
+            Instr::I32TruncF32S,
+            Instr::Return,
+        ];
+        let mut spec = fp_witness(
+            [
+                vec![Instr::F32Const { value: 1.0 }, input.clone()],
+                finish.to_vec(),
+            ]
+            .concat(),
+            ValType::I32,
+            false,
+        );
+        spec.func.sig.params.push(ValType::F32);
+        let mut cand = spec.clone();
+        cand.func.body = [
+            vec![
+                Instr::F32Const { value: 1.0 },
+                input.clone(),
+                input.clone(),
+                Instr::F32Eq,
+                Instr::IfElse {
+                    result: Some(ValType::F32),
+                    then_body: vec![input.clone()],
+                    else_body: vec![input, Instr::F32Abs],
+                },
+            ],
+            finish.to_vec(),
+        ]
+        .concat();
+
+        let args = [ConcreteVal::F32(f32::from_bits(0xffc0_0000))];
+        assert_eq!(
+            eval_concrete_module(&spec, &args, &[]).map(|(value, _)| value),
+            Some(ConcreteVal::I32(-1))
+        );
+        assert_eq!(
+            eval_concrete_module(&cand, &args, &[]).map(|(value, _)| value),
+            Some(ConcreteVal::I32(1))
+        );
+        assert!(query_with_logic(&spec, &cand, false).is_err());
+        assert!(query_with_logic(&spec, &cand, true).is_err());
+        assert!(check_equivalence(&spec, &cand, SolverBackend::Z3).is_err());
+    }
+
+    #[test]
+    fn float_store_observes_raw_nan_bits_after_unrelated_arithmetic() {
+        let arg = Instr::LocalGet { index: 0 };
+        let prefix = vec![
+            Instr::F32Const { value: 1.0 },
+            Instr::F32Const { value: 2.0 },
+            Instr::F32Add,
+            Instr::Drop,
+            Instr::I32Const { value: 0 },
+        ];
+        let suffix = vec![
+            Instr::F32Store { offset: 0 },
+            Instr::I32Const { value: 0 },
+            Instr::Return,
+        ];
+        let mut spec = fp_witness(
+            [prefix.clone(), vec![arg.clone()], suffix.clone()].concat(),
+            ValType::I32,
+            false,
+        );
+        spec.func.sig.params.push(ValType::F32);
+        spec.memory_pages = Some(1);
+        let mut cand = spec.clone();
+        cand.func.body = [
+            prefix,
+            vec![
+                arg.clone(),
+                arg.clone(),
+                Instr::F32Eq,
+                Instr::IfElse {
+                    result: Some(ValType::F32),
+                    then_body: vec![arg.clone()],
+                    else_body: vec![arg, Instr::F32Abs],
+                },
+            ],
+            suffix,
+        ]
+        .concat();
+
+        let bits = [0xffc0_0000_u32, 0x7fc0_0000_u32];
+        let args = [ConcreteVal::F32(f32::from_bits(bits[0]))];
+        for (module, expected) in [&spec, &cand].into_iter().zip(bits) {
+            let (result, memory) = eval_concrete_module(module, &args, &[0; 4]).unwrap();
+            assert_eq!(result, ConcreteVal::I32(0));
+            assert_eq!(&memory[..4], &expected.to_le_bytes());
+        }
+        let (query, _) = query_with_logic(&spec, &cand, false).unwrap();
+        let report = run_bv_smt_only("z3", &["-in", "-T:3"], &query).unwrap();
+        assert!(!report.equivalent);
+        assert!(check_equivalence(&spec, &cand, SolverBackend::Z3).is_err());
+        let equal = check_equivalence(&spec, &spec, SolverBackend::Z3).unwrap();
+        assert_eq!(equal.formal_equivalence(), Some(true));
+        assert!(equal.solver.contains("arithmetic NaN abstraction"));
     }
 
     #[test]

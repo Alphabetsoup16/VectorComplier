@@ -158,7 +158,7 @@ pub fn contract_query_smtlib(module: &Module, contract: &SafetyContractSpec) -> 
         uf_names.insert(key, sym);
     }
 
-    let lowered = module_to_smt_terms_with_ufs(module, &uf_names, false, exact_fp)?;
+    let lowered = module_to_smt_terms_with_ufs(module, &uf_names, false, exact_fp, false)?;
     ensure!(
         !lowered.uses_mem,
         "scalar safety contract `{}` does not support modules reading/writing linear memory",

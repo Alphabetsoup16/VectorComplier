@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
-use anyhow::{anyhow, bail, ensure, Result};
+use anyhow::{anyhow, bail, ensure, Context, Result};
 use vc_ir::{
     analyze_bounded_block_loop, analyze_bounded_loop, validate_module, Func, ImportDecl, Instr,
     Module, ValType,
@@ -64,6 +64,8 @@ struct SmtCtx {
     mem: String,
     uses_fp: bool,
     exact_fp: bool,
+    allow_nan_choices: bool,
+    nan_choice_count: u32,
     uses_mem: bool,
     abstract_fp_div: bool,
     uses_uf_f32_div: bool,
@@ -82,6 +84,8 @@ impl Default for SmtCtx {
             mem: "mem0".to_string(),
             uses_fp: false,
             exact_fp: false,
+            allow_nan_choices: false,
+            nan_choice_count: 0,
             uses_mem: false,
             abstract_fp_div: false,
             uses_uf_f32_div: false,
@@ -182,7 +186,7 @@ fn fp_from_bits(term: &str, wide: bool) -> String {
     format!("((_ to_fp {format}) {term})")
 }
 
-fn any_instr(body: &[Instr], test: fn(&Instr) -> bool) -> bool {
+fn any_instr(body: &[Instr], test: &impl Fn(&Instr) -> bool) -> bool {
     body.iter().any(|instr| {
         test(instr)
             || match instr {
@@ -212,23 +216,49 @@ fn may_produce_arithmetic_nan(instr: &Instr) -> bool {
     )
 }
 
-// SMT's floating-point sort collapses NaN signs and payloads. Keep raw bits
-// where they can be observed explicitly, or when all float operations can be
-// modeled exactly. Arithmetic NaN encodings are unspecified in Wasm.
-pub(crate) fn use_exact_fp(modules: &[&Module]) -> bool {
-    let funcs = || {
-        modules
-            .iter()
-            .flat_map(|m| std::iter::once(&m.func).chain(&m.helpers))
-    };
-    funcs().any(|f| {
-        any_instr(&f.body, |instr| match instr {
-            Instr::I32ReinterpretF32 | Instr::F32ReinterpretI32 => true,
+fn any_function(modules: &[&Module], test: &impl Fn(&Instr) -> bool) -> bool {
+    modules.iter().any(|module| {
+        std::iter::once(&module.func)
+            .chain(&module.helpers)
+            .any(|f| any_instr(&f.body, test))
+    })
+}
+
+fn has_float_store(modules: &[&Module]) -> bool {
+    any_function(modules, &|instr| {
+        matches!(instr, Instr::F32Store { .. } | Instr::F64Store { .. })
+    })
+}
+
+fn has_explicit_bit_observer(modules: &[&Module]) -> bool {
+    modules.iter().any(|module| {
+        let bit_observer = |instr: &Instr| match instr {
+            Instr::F32Copysign | Instr::I32ReinterpretF32 | Instr::F32ReinterpretI32 => true,
             Instr::F32Const { value } => value.is_nan(),
             Instr::F64Const { value } => value.is_nan(),
+            // Unlike float comparisons, an opaque host can distinguish NaN signs and payloads.
+            Instr::CallImport { index } => module.imports.get(*index as usize).is_some_and(|imp| {
+                imp.sig
+                    .params
+                    .iter()
+                    .chain(&imp.sig.results)
+                    .copied()
+                    .any(is_fp_type)
+            }),
             _ => false,
-        })
-    }) || !funcs().any(|f| any_instr(&f.body, may_produce_arithmetic_nan))
+        };
+        std::iter::once(&module.func)
+            .chain(&module.helpers)
+            .any(|f| any_instr(&f.body, &bit_observer))
+    })
+}
+
+// SMT's floating-point sort collapses NaN signs and payloads. Keep raw bits
+// wherever they can be observed, including stores, and for non-arithmetic code.
+pub(crate) fn use_exact_fp(modules: &[&Module]) -> bool {
+    has_explicit_bit_observer(modules)
+        || has_float_store(modules)
+        || !any_function(modules, &may_produce_arithmetic_nan)
 }
 
 pub(crate) fn is_fp_type(ty: ValType) -> bool {
@@ -910,6 +940,59 @@ fn lower_instr_list(
     Ok(())
 }
 
+fn emit_float_arithmetic_bits(
+    instr: &Instr,
+    stack: &mut Vec<String>,
+    ctx: &mut SmtCtx,
+) -> Result<()> {
+    let (op, opcode, wide) = match instr {
+        Instr::F32Add => ("fp.add", 0, false),
+        Instr::F64Add => ("fp.add", 0, true),
+        Instr::F32Sub => ("fp.sub", 1, false),
+        Instr::F64Sub => ("fp.sub", 1, true),
+        Instr::F32Mul => ("fp.mul", 2, false),
+        Instr::F64Mul => ("fp.mul", 2, true),
+        Instr::F32Div => ("fp.div", 3, false),
+        Instr::F64Div => ("fp.div", 3, true),
+        Instr::F32Sqrt => ("fp.sqrt", 4, false),
+        _ => bail!("unsupported float arithmetic instruction: {instr:?}"),
+    };
+    let operand = stack.pop().context("missing float arithmetic operand")?;
+    let (lhs, rhs) = if opcode == 4 {
+        (operand, "#x00000000".to_string())
+    } else {
+        (
+            stack.pop().context("missing float arithmetic lhs")?,
+            operand,
+        )
+    };
+    let a = fp_from_bits(&lhs, wide);
+    let fp = if opcode == 4 {
+        ctx.fresh(format!("({op} RNE {a})"))
+    } else {
+        let b = fp_from_bits(&rhs, wide);
+        ctx.fresh(format!("({op} RNE {a} {b})"))
+    };
+    let (width, nan, mask) = if wide {
+        (64, "#x7ff8000000000000", "#x8007ffffffffffff")
+    } else {
+        (32, "#x7fc00000", "#x803fffff")
+    };
+
+    // Each lowered occurrence may make a separate legal NaN choice. Couple
+    // corresponding operations only when their opcode and raw operands agree.
+    // The abstract query may prove equivalence, but a SAT model can be spurious.
+    let occurrence = ctx.nan_choice_count;
+    ctx.nan_choice_count += 1;
+    ctx.uses_fp = true;
+    let selector =
+        format!("(__wasm_nan_{width} (_ bv{opcode} 32) (_ bv{occurrence} 32) {lhs} {rhs})");
+    stack.push(ctx.fresh(format!(
+        "(ite (fp.isNaN {fp}) (bvor {nan} (bvand {mask} {selector})) (fp.to_ieee_bv {fp}))"
+    )));
+    Ok(())
+}
+
 fn lower_instr_step(
     instr: &Instr,
     env: &SmtEnv<'_>,
@@ -919,10 +1002,13 @@ fn lower_instr_step(
     ctx: &mut SmtCtx,
     prev_i32_const: &mut Option<i32>,
 ) -> Result<()> {
-    ensure!(
-        !ctx.exact_fp || !may_produce_arithmetic_nan(instr),
-        "SMT does not model arithmetic NaN payloads in bit-exact floating-point queries"
-    );
+    if ctx.exact_fp && may_produce_arithmetic_nan(instr) {
+        ensure!(
+            ctx.allow_nan_choices,
+            "SMT does not model arithmetic NaN payloads in bit-exact floating-point queries"
+        );
+        return emit_float_arithmetic_bits(instr, stack, ctx);
+    }
     match instr {
         Instr::I32DivS
         | Instr::I32DivU
@@ -1217,23 +1303,12 @@ fn lower_instr_step(
             stack.push(res);
         }
         Instr::F32Copysign => {
-            let exact = ctx.exact_fp;
-            ctx.uses_fp |= !exact;
+            ensure!(
+                ctx.exact_fp,
+                "SMT copysign requires bit-exact floating-point terms"
+            );
             emit_bin(stack, ctx, |a, b| {
-                let (a, b) = if exact {
-                    (a.to_string(), b.to_string())
-                } else {
-                    (
-                        format!("(fp.to_ieee_bv {a})"),
-                        format!("(fp.to_ieee_bv {b})"),
-                    )
-                };
-                let bits = format!("(bvor (bvand {a} #x7fffffff) (bvand {b} #x80000000))");
-                if exact {
-                    bits
-                } else {
-                    fp_from_bits(&bits, false)
-                }
+                format!("(bvor (bvand {a} #x7fffffff) (bvand {b} #x80000000))")
             })?;
         }
         Instr::I32ReinterpretF32 | Instr::F32ReinterpretI32 => {
@@ -1692,6 +1767,7 @@ pub(crate) struct LoweredSmt {
     pub(crate) uses_mem: bool,
     pub(crate) uses_uf_f32_div: bool,
     pub(crate) uses_uf_f64_div: bool,
+    uses_nan_choices: bool,
 }
 
 pub(crate) fn module_to_smt_terms_with_ufs(
@@ -1699,6 +1775,7 @@ pub(crate) fn module_to_smt_terms_with_ufs(
     uf_names: &BTreeMap<(String, String), String>,
     abstract_fp_div: bool,
     exact_fp: bool,
+    allow_nan_choices: bool,
 ) -> Result<LoweredSmt> {
     validate_module(module)?;
     ensure!(
@@ -1711,6 +1788,7 @@ pub(crate) fn module_to_smt_terms_with_ufs(
     let mut ctx = SmtCtx {
         abstract_fp_div,
         exact_fp,
+        allow_nan_choices,
         memory_bytes: u64::from(module.memory_pages.unwrap_or(0)) * 65536,
         ..SmtCtx::default()
     };
@@ -1765,6 +1843,7 @@ pub(crate) fn module_to_smt_terms_with_ufs(
         uses_mem: ctx.uses_mem,
         uses_uf_f32_div: ctx.uses_uf_f32_div,
         uses_uf_f64_div: ctx.uses_uf_f64_div,
+        uses_nan_choices: ctx.nan_choice_count != 0,
     })
 }
 
@@ -1776,7 +1855,10 @@ pub fn module_to_bv32_term(module: &Module) -> Result<String> {
             .entry((imp.module.clone(), imp.name.clone()))
             .or_insert_with(|| uf_symbol_name(imp));
     }
-    Ok(module_to_smt_terms_with_ufs(module, &uf_names, false, use_exact_fp(&[module]))?.ret_term)
+    Ok(
+        module_to_smt_terms_with_ufs(module, &uf_names, false, use_exact_fp(&[module]), false)?
+            .ret_term,
+    )
 }
 
 /// Build an SMT-LIB2 (`QF_BV`, `QF_UFBV`, `QF_ABV`, `QF_FPBV`, or `ALL`) equivalence query.
@@ -1809,7 +1891,9 @@ pub(crate) fn query_with_logic(
         );
     }
 
-    let exact_fp = use_exact_fp(&[spec, cand]);
+    let modules = [spec, cand];
+    let exact_fp = use_exact_fp(&modules);
+    let allow_nan_choices = has_float_store(&modules) && !has_explicit_bit_observer(&modules);
 
     // Collect deduplicated imports across both modules and verify signature agreement.
     let mut uf_decls: BTreeMap<(String, String), (String, Vec<ValType>, ValType)> = BTreeMap::new();
@@ -1855,8 +1939,20 @@ pub(crate) fn query_with_logic(
     let n_params = spec.func.sig.params.len();
     let ret_ty = spec.func.sig.results[0];
     let ret_sort = smt_sort(ret_ty, exact_fp);
-    let spec_smt = module_to_smt_terms_with_ufs(spec, &uf_names, abstract_fp_div, exact_fp)?;
-    let cand_smt = module_to_smt_terms_with_ufs(cand, &uf_names, abstract_fp_div, exact_fp)?;
+    let spec_smt = module_to_smt_terms_with_ufs(
+        spec,
+        &uf_names,
+        abstract_fp_div,
+        exact_fp,
+        allow_nan_choices,
+    )?;
+    let cand_smt = module_to_smt_terms_with_ufs(
+        cand,
+        &uf_names,
+        abstract_fp_div,
+        exact_fp,
+        allow_nan_choices,
+    )?;
     let uses_fp = import_uses_fp || spec_smt.uses_fp || cand_smt.uses_fp;
     let uses_mem = spec_smt.uses_mem || cand_smt.uses_mem;
     let uses_uf_div = spec_smt.uses_uf_f32_div
@@ -1864,7 +1960,12 @@ pub(crate) fn query_with_logic(
         || spec_smt.uses_uf_f64_div
         || cand_smt.uses_uf_f64_div;
 
-    let logic = match (uses_fp, uses_mem, uf_decls.is_empty() && !uses_uf_div) {
+    let uses_nan_choices = spec_smt.uses_nan_choices || cand_smt.uses_nan_choices;
+    let logic = match (
+        uses_fp,
+        uses_mem,
+        uf_decls.is_empty() && !uses_uf_div && !uses_nan_choices,
+    ) {
         (false, false, true) => "QF_BV",
         (false, false, false) => "QF_UFBV",
         (false, true, true) => "QF_ABV",
@@ -1889,6 +1990,12 @@ pub(crate) fn query_with_logic(
     }
     if spec_smt.uses_uf_f64_div || cand_smt.uses_uf_f64_div {
         smt.push_str("(declare-fun __wasm_f64_div (Float64 Float64) Float64)\n");
+    }
+    if uses_nan_choices {
+        smt.push_str("; Arithmetic NaN encodings are abstract. SAT alone is inconclusive.\n");
+        for width in [32, 64] {
+            let _ = writeln!(smt, "(declare-fun __wasm_nan_{width} ((_ BitVec 32) (_ BitVec 32) (_ BitVec {width}) (_ BitVec {width})) (_ BitVec {width}))");
+        }
     }
     if uses_mem {
         smt.push_str("(declare-const mem0 (Array (_ BitVec 32) (_ BitVec 8)))\n");
