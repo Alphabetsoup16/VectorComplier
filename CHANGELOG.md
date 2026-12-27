@@ -4,6 +4,13 @@ All notable changes to VectorCompiler (`manifold` + `vectorc` + `vectorcompiler`
 
 ## [Unreleased]
 
+## [6.11.0] - 2026-12-27
+
+- Added `manifold solve` for signed integer expressions and batches, plus `bits` for literal postfix calculations. Both use Wasmtime without a model.
+- Added `doctor`, compact MCP profiles, single-tool discovery and structured errors. Use `manifold mcp --compact --exec-4b` for the solver and optional neural execution together.
+- Exact XOR and population-count predictions now include reference checks. The execution interface rejects duplicate examples and tests using the requested input. Update callers that previously supplied these cases.
+- Upgrade both binaries and the Python SDK together. Existing model files are reusable. Restart persistent clients to refresh their tool lists.
+
 ## [6.10.0] - 2026-12-27
 
 - Added opt-in Apple silicon execution with `manifold execute` and `manifold mcp --exec-4b`. Independent example checks can reject incorrect predictions.

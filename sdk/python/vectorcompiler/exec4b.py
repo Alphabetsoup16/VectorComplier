@@ -206,7 +206,16 @@ def dispatch(action: str, args: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("Unknown model command")
     state = _request("status", {})
     state.update(
-        model="exec-4b", installed=store.active(), backbone=store.BACKBONE, idle_seconds=IDLE
+        model="exec-4b",
+        installed=store.active(),
+        backbone=store.BACKBONE,
+        idle_seconds=IDLE,
+        sdk_version=__version__,
+        mlx_available=bool(
+            sys.platform == "darwin"
+            and os.uname().machine == "arm64"
+            and importlib.util.find_spec("mlx")
+        ),
     )
     if action == "check":
         state["available"] = store.latest()

@@ -379,4 +379,4 @@ __all__ = [
     "vllm_worker_patch_snippet",
 ]
 
-__version__ = "6.10.0"
+__version__ = "6.11.0"

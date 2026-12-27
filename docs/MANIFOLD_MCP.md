@@ -13,7 +13,97 @@ flowchart TB
 
 ---
 
-## Optional local execution model (6.10.0)
+## Start here for agents
+
+Run `manifold doctor --json` to inspect the local version, Z3 path detection,
+matching Python SDK, MLX availability, model installation and worker state. This
+does not install weights, start inference or test model accuracy. The optional
+SDK can be absent while deterministic calculations still work.
+
+| If you have | Use |
+| --- | --- |
+| A known signed integer expression or batch | `solve` |
+| A short scalar task that needs a model prediction | `execute` with independent examples |
+| Examples and no program | `synth` |
+| Existing Wasm or Program IR | `run` |
+| Two programs to compare | `verify` |
+
+```sh
+manifold solve 'Count the differing bits between x and y' --input '[215,107]' --json
+manifold solve 'x y xor popcnt' --input '[[215,107],[7,7]]' --json
+manifold tools --compact --exec-4b --brief --json
+manifold tools --compact --name solve --json
+```
+
+The first result is 5. The second is `[5,0]`. A batch compiles one function and
+executes each row in order. Supply up to 64 rows of the same width. Bind up to
+four signed i32 operands as `x y z w` and use every supplied operand. A flat input
+returns one integer. Nested inputs return an array even for a single row.
+
+`solve` accepts the postfix operations below, a space-separated binary expression
+such as `x + y` (operators `+ - * ^ & | xor and or`), and a small set of whole phrases.
+These include the example above, `hamming distance between x and y`, `popcount(x)`
+and `count set bits in x`. Inspect the returned `program`. Unknown wording fails
+without calling a model. Successful execution leaves `verified` false.
+
+### Compact MCP setup
+
+```json
+{"mcpServers":{"manifold":{"command":"manifold","args":["mcp","--compact","--exec-4b"]}}}
+```
+
+This exposes `manifold_solve` and `manifold_execute` on one persistent connection.
+Omit `--exec-4b` for just the solver. The default seven-tool catalog is unchanged.
+Use `tools` with the same flags as `mcp` to inspect that profile. The CLI accepts
+`--brief` for names and `--name` for a single schema. Restart the client after
+upgrading. The MCP configuration does not enable downloads.
+
+Call `manifold_solve` with `{"prompt":"x y xor popcnt","input":[215,107]}`.
+Choose `manifold_execute` explicitly for a neural prediction. Do not retry a
+rejected prediction with weaker checks.
+
+### Handling failures
+
+In CLI JSON mode, check the exit status. Handled failures write an `error` object
+to stderr with `code`, `message`, `hint` and `retryable`. Codes include
+`invalid_arguments`, `invalid_json`, `operation_failed` and `command_failed`.
+Read the hint and change the request before trying again. MCP tool failures
+retain their text and expose the same diagnostic fields under
+`result._meta["vectorcompiler/error"]` with `isError: true`. JSON-RPC protocol
+errors keep their standard envelope.
+
+## One call for bit operations
+
+Use `manifold bits` when you know the operations. The agent can compose them in one
+request, without sending intermediate answers back through the model. For example,
+57 XOR 22 gives 47. Keeping the low four bits leaves 15, which has four set bits.
+
+```sh
+manifold bits '57 22 xor 15 and popcnt' --json
+# {"backend":"wasmtime","program":"57 22 xor 15 and popcnt","result":4}
+manifold tools --bits-only --json
+manifold mcp --bits-only
+```
+
+To expose only this tool, configure an MCP client with the following server.
+
+```json
+{"mcpServers":{"bits":{"command":"manifold","args":["mcp","--bits-only"]}}}
+```
+
+Call `manifold_bits` with `{"program":"57 22 xor 15 and popcnt"}`.
+Write each operator after its operands. Use decimal signed i32 literals and
+`and or xor not shl shr popcnt add sub mul`. Arithmetic wraps at 32 bits.
+`shr` fills with zeros. Shifts use the low five bits of the count. The result
+is signed. Use `--` before a program starting with a negative literal.
+Programs are limited to 512 bytes and 64 tokens and must leave one result.
+
+The CLI and MCP compile this expression to the existing IR and run it in Wasmtime.
+The agent chooses the expression. A valid expression can still misinterpret the task.
+This mode uses no neural inference and is separate from `--exec-4b`. The default
+catalog is unchanged.
+
+## Optional local execution model
 
 On Apple silicon, `exec-4b` uses Qwen3-4B in MLX 4-bit with a v5 execution head.
 It predicts a small Wasm function from a description and runs it locally. It can be wrong
@@ -25,7 +115,7 @@ Install matching `manifold` and `vectorc` binaries in the same directory. In a P
 `python -m pip install './sdk/python[mlx]'` instead of the PyPI command below.
 
 ```sh
-python -m pip install 'vectorcompiler[mlx]==6.10.0'
+python -m pip install 'vectorcompiler[mlx]==6.11.0'
 export MANIFOLD_PYTHON="$(python -c 'import sys; print(sys.executable)')"
 manifold models pull exec-4b
 manifold execute 'Return x + y.' --input '[20,22]' \
@@ -34,15 +124,33 @@ manifold execute 'Return x + y.' --input '[20,22]' \
 
 The expected result is 42. Input supplies one to four signed 32-bit arguments.
 The output is a single i32. Arrays, helper calls and memory are outside this CLI interface.
-Cases are optional. Up to 32 are checked after prediction. A mismatch or trap rejects
+Use up to 32 distinct examples with inputs different from the requested input.
+The worker checks them after prediction. A mismatch or trap rejects
 the result. Even passing cases leave `verified` false. Inspect the returned IR, reuse it
 with `manifold run` or compare against a trusted reference with `manifold verify`.
 Zero code tokens describes prediction by the execution head. Agent tool calls still use tokens.
 
+### Short bit operations
+
+For signed i32 inputs, send one of these exact expressions directly to the CLI or
+`manifold_execute`. Use a calculator for ordinary arithmetic.
+
+```sh
+manifold execute 'x XOR y' --input '[12,10]' --json
+manifold execute 'popcount(x)' --input '[-1]' --json
+```
+
+These return 6 and 32 respectively when accepted. The model still predicts Wasm.
+The CLI and MCP compare the requested result with Rust's bit operations and supply
+three or four independent examples when cases are omitted or empty. Explicit cases
+replace the generated examples. Other prompts have no automatic reference check.
+On rejection, switch methods. Avoid repeating the same prediction or weakening tests.
+Use `instruction_count` to inspect the size of the returned function body.
+
 ### Connect an agent
 
 Start `manifold mcp --exec-4b`. The CLI and MCP first use `MANIFOLD_PYTHON`, then
-`~/.local/share/vectorcompiler/sdk/6.10.0/bin/python` if installed, then `python3` on PATH.
+`~/.local/share/vectorcompiler/sdk/6.11.0/bin/python` if installed, then `python3` on PATH.
 Use the versioned virtual environment for agents that start outside your shell.
 Inspect `manifold tools --exec-4b --json` for the schema. Call `manifold_execute` with
 `prompt`, `input` and optional `cases` as JSON values. The default MCP catalog still has

@@ -5,6 +5,7 @@ use std::io::{self, BufRead, BufWriter, Write};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::cli::Profile;
 use crate::models;
 use crate::ops::{ManifoldConfig, ManifoldEngine, OpError};
 use crate::resources::{get_prompt, list_prompts, list_resources, read_resource};
@@ -34,14 +35,26 @@ struct JsonRpcReq {
 
 pub struct McpServer {
     engine: ManifoldEngine,
-    exec_4b: bool,
+    catalog: Vec<crate::schema::ToolDef>,
+    instructions: &'static str,
 }
 
 impl McpServer {
     pub fn new(cfg: ManifoldConfig) -> Self {
+        Self::with_tools(cfg, Profile::default())
+    }
+
+    fn with_tools(cfg: ManifoldConfig, profile: Profile) -> Self {
         Self {
             engine: ManifoldEngine::new(cfg),
-            exec_4b: false,
+            catalog: models::catalog(profile),
+            instructions: if profile.compact {
+                "Use manifold_solve first for known integer operations. Only use manifold_execute if offered and prediction is needed."
+            } else if profile.bits_only {
+                "Use manifold_bits for a single bounded postfix program."
+            } else {
+                SERVER_INSTRUCTIONS
+            },
         }
     }
 
@@ -109,14 +122,15 @@ impl McpServer {
                             "version": env!("CARGO_PKG_VERSION"),
                             "provenance": self.engine.runtime_provenance()
                         },
-                        "instructions": SERVER_INSTRUCTIONS
+                        "instructions": self.instructions
                     }),
                 )
             }
             "ping" => jsonrpc_ok(id, &json!({})),
             "tools/list" => {
-                let tools: Vec<Value> = models::catalog(self.exec_4b)
-                    .into_iter()
+                let tools: Vec<Value> = self
+                    .catalog
+                    .iter()
                     .map(|t| {
                         json!({
                             "name": t.name,
@@ -174,7 +188,7 @@ impl McpServer {
         let Some(tool_name) = pobj.get("name").and_then(Value::as_str) else {
             return jsonrpc_err(id, -32602, "tools/call requires params.name");
         };
-        let catalog = models::catalog(self.exec_4b);
+        let catalog = &self.catalog;
         let Some(def) = catalog.iter().find(|t| t.name == tool_name) else {
             return jsonrpc_err(
                 id,
@@ -196,6 +210,7 @@ impl McpServer {
                 id,
                 &json!({
                     "content": [{ "type": "text", "text": err.format_agent() }],
+                    "_meta":{"vectorcompiler/error":err.diagnostic()},
                     "isError": true
                 }),
             );
@@ -214,6 +229,7 @@ impl McpServer {
                 id,
                 &json!({
                     "content": [{ "type": "text", "text": err.format_agent() }],
+                    "_meta":{"vectorcompiler/error":err.diagnostic()},
                     "isError": true
                 }),
             ),
@@ -276,12 +292,11 @@ fn jsonrpc_err(id: &Value, code: i64, message: impl Into<String>) -> Value {
 
 /// Run the line-delimited JSON-RPC 2.0 MCP server on `stdin`/`stdout` until EOF.
 pub fn run_mcp_stdio(cfg: ManifoldConfig) -> anyhow::Result<()> {
-    serve(cfg, false)
+    serve(cfg, Profile::default())
 }
 
-pub(crate) fn serve(cfg: ManifoldConfig, exec_4b: bool) -> anyhow::Result<()> {
-    let mut server = McpServer::new(cfg);
-    server.exec_4b = exec_4b;
+pub(crate) fn serve(cfg: ManifoldConfig, profile: Profile) -> anyhow::Result<()> {
+    let server = McpServer::with_tools(cfg, profile);
     let stdin = io::stdin();
     let stdout = io::stdout();
     let mut out = BufWriter::new(stdout.lock());
