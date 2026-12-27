@@ -1204,6 +1204,7 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
     };
 
     if let Some(specs) = batch_cases {
+        let compact = args.get("compact_memory").and_then(Value::as_bool) == Some(true);
         let total = specs.len();
         let mut passed = 0usize;
         let mut any_expect = false;
@@ -1248,15 +1249,23 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
                 first_fuel = fuel_used;
                 first_mem_hex.clone_from(&memory_out_hex);
             }
-            batch_results.push(json!({
+            // Keep the top-level readback and any changed bytes intact.
+            // Only elide exact matches, including the full readback length.
+            let unchanged =
+                compact && memory_hex.is_some() && memory_out_hex.as_deref() == memory_hex;
+            let mut row = json!({
                 "index": index,
                 "ok": case_ok,
                 "result_i32": got_i32,
                 "result_scalar": scalar_json,
                 "matched_expect": matched,
                 "fuel_used": fuel_used,
-                "memory_out_hex": memory_out_hex,
-            }));
+                "memory_out_hex": if unchanged { None } else { memory_out_hex },
+            });
+            if unchanged {
+                row["memory_unchanged"] = Value::Bool(true);
+            }
+            batch_results.push(row);
         }
 
         let all_ok = passed == total;
@@ -1391,5 +1400,48 @@ mod receipt_tests {
             receipt_evidence(Some("bitwuzla"), Some(false), false),
             (Some(false), Some(true))
         );
+    }
+
+    #[test]
+    fn compact_memory_elides_only_unchanged_batches() {
+        let ir = serde_json::json!({
+            "program_ir_version": 2,
+            "export_name": "run",
+            "memory_pages": 1,
+            "func": {
+                "sig": { "params": ["i32", "i32"], "results": ["i32"] },
+                "locals": [],
+                "body": [
+                    { "op": "local_get", "index": 0 },
+                    { "op": "local_get", "index": 1 },
+                    { "op": "i32_store", "offset": 0 },
+                    { "op": "local_get", "index": 0 },
+                    { "op": "i32_load", "offset": 0 },
+                    { "op": "return" }
+                ]
+            }
+        });
+        let args = serde_json::json!({
+            "ir": ir,
+            "memory_hex": "05000000",
+            "read_memory_offset": 0,
+            "read_memory_len": 4,
+            "compact_memory": true,
+            "cases": [
+                { "args": [0, 5], "expect_i32": 5 },
+                { "args": [0, 9], "expect_i32": 9 }
+            ]
+        });
+        let res =
+            super::op_run(args.as_object().expect("args object")).expect("op_run batch succeeds");
+        let rows = res.structured["batch_results"]
+            .as_array()
+            .expect("batch_results array");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["memory_unchanged"], serde_json::Value::Bool(true));
+        assert!(rows[0]["memory_out_hex"].is_null());
+        assert_eq!(res.structured["memory_out_hex"], "05000000");
+        assert!(rows[1].get("memory_unchanged").is_none());
+        assert_eq!(rows[1]["memory_out_hex"], "09000000");
     }
 }
