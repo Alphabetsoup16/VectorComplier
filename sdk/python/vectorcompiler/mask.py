@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+from copy import deepcopy
 from pathlib import Path
 from typing import Any, cast
 
@@ -36,6 +37,8 @@ def _project_dependencies(request: dict[str, Any]) -> None:
     if request.get("imports"):
         request["imports"] = [_mask_import(i) for i in request["imports"]]
     if request.get("helpers"):
+        if request.get("mode", "i32_core") != "typed_wasm":
+            raise ValueError("mask helpers require typed_wasm mode")
         request["helpers"] = [h.get("sig", h) for h in request["helpers"]]
 
 
@@ -44,11 +47,16 @@ def _restore_helpers(module: Any, helpers: list[dict[str, Any]] | None) -> None:
     # where supplied, preserving indices in mixed compact/full declarations.
     if not isinstance(module, dict) or not helpers:
         return
+    slots = module.get("helpers")
+    if not isinstance(slots, list) or len(slots) != len(helpers):
+        raise ValueError("decoded module did not preserve declared helper slots")
     for index, helper in enumerate(helpers):
         if "sig" in helper:
             if "body" not in helper:
                 raise ValueError("full helper declaration requires a body")
-            module["helpers"][index] = helper
+            if slots[index].get("sig") != helper["sig"]:
+                raise ValueError(f"decoded helper signature mismatch at slot {index}")
+            slots[index] = deepcopy(helper)
 
 
 class MaskOracle:
@@ -123,8 +131,18 @@ class MaskOracle:
                 except OSError:
                     pass
 
-    def query(self, prefix_tokens: list[int], *, decode: bool = True) -> dict[str, Any]:
-        """Return valid next-token boolean mask and decoded module (once finished)."""
+    def query(
+        self,
+        prefix_tokens: list[int] | None = None,
+        *,
+        prefix_names: list[str] | None = None,
+        decode: bool = True,
+        require_helper_bodies: bool = False,
+        **config: Any,
+    ) -> dict[str, Any]:
+        """Query the mask with prefix IDs or names and optional per-query configuration."""
+        if prefix_tokens is not None and prefix_names is not None:
+            raise ValueError("provide prefix_tokens or prefix_names")
         req: dict[str, Any] = {
             "mode": self.mode,
             "num_params": self.num_params,
@@ -134,10 +152,11 @@ class MaskOracle:
             "max_control_depth": self.max_control_depth,
             "imports": self.imports,
             "helpers": self.helpers,
-            "prefix_tokens": [int(t) for t in prefix_tokens],
+            "prefix_tokens": [int(t) for t in (prefix_tokens or [])],
             "decode": decode,
         }
-        _project_dependencies(req)
+        if prefix_names is not None:
+            req["prefix_names"] = list(prefix_names)
         if self.allow_arena:
             req["allow_arena"] = True
         if self.memory_pages is not None:
@@ -146,7 +165,14 @@ class MaskOracle:
             req["i32_lits"] = self.i32_lits
         if self.i64_lits:
             req["i64_lits"] = self.i64_lits
-        return self._request(req)
+        req.update(config)
+        helpers = req.get("helpers")
+        if require_helper_bodies and helpers and any("body" not in h for h in helpers):
+            raise ValueError("executable mask output requires helper bodies")
+        _project_dependencies(req)
+        resp = self._request(req)
+        _restore_helpers((resp.get("result") or resp).get("module"), helpers)
+        return resp
 
     def _request(self, req: dict[str, Any]) -> dict[str, Any]:
         assert self._proc.stdin is not None and self._proc.stdout is not None
@@ -159,7 +185,6 @@ class MaskOracle:
         resp = json.loads(line)
         if not resp.get("ok", False):
             raise ManifoldError(resp.get("error", "mask-server request failed"))
-        _restore_helpers(resp.get("module"), self.helpers)
         return cast(dict[str, Any], resp)
 
     def step_logits(

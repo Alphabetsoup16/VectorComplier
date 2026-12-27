@@ -249,24 +249,23 @@ impl McpServer {
             );
         }
 
-        match self.engine.execute(tool_name, raw_args) {
-            Ok(outcome) => jsonrpc_ok(
-                id,
-                &json!({
-                    "content": [{ "type": "text", "text": outcome.summary }],
-                    "structuredContent": outcome.structured,
-                    "isError": false
-                }),
-            ),
-            Err(err) => jsonrpc_ok(
-                id,
-                &json!({
-                    "content": [{ "type": "text", "text": err.format_agent() }],
-                    "_meta":{"vectorcompiler/error":err.diagnostic()},
-                    "isError": true
-                }),
-            ),
+        let mut result = match self.engine.execute(tool_name, raw_args) {
+            Ok(outcome) => json!({
+                "content": [{ "type": "text", "text": outcome.summary }],
+                "structuredContent": outcome.structured,
+                "isError": false
+            }),
+            Err(err) => json!({
+                "content": [{ "type": "text", "text": err.format_agent() }],
+                "_meta":{"vectorcompiler/error":err.diagnostic()},
+                "isError": true
+            }),
+        };
+        if tool_name == "manifold_synth" {
+            // The decoder may have loaded after the initialization handshake.
+            result["_meta"]["vectorcompiler/provenance"] = self.engine.runtime_provenance();
         }
+        jsonrpc_ok(id, &result)
     }
 }
 

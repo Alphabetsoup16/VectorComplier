@@ -481,7 +481,7 @@ def _verify_module_tokens(
     helpers: list[dict[str, Any]] | None,
     imports: list[dict[str, Any]] | None,
 ) -> dict[str, Any] | None:
-    mod = _verify_tokens_with_oracle(
+    return _verify_tokens_with_oracle(
         oracle,
         toks,
         param_types=param_types,
@@ -491,13 +491,6 @@ def _verify_module_tokens(
         helpers=helpers or None,
         imports=imports or None,
     )
-    if mod is None:
-        return None
-    if helpers:
-        mod["helpers"] = helpers
-    if imports:
-        mod["imports"] = imports
-    return mod
 
 
 def _check_cases(mc: ManifoldClient, mod: dict[str, Any], cases: list[dict[str, Any]]) -> bool:

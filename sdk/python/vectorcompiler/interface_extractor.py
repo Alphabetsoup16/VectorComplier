@@ -67,7 +67,7 @@ def canonical_sig_id(
 
 @dataclass(frozen=True)
 class InferredInterface:
-    """Prompt-inferred WebAssembly signature, arguments, memory, and output formatting."""
+    """Prompt-inferred Wasm interface. An unresolved argument has a None value."""
 
     spec_prompt: str
     param_types: list[str]
@@ -350,7 +350,6 @@ _TWO_ARRAY_ELEMENTWISE_RE = re.compile(
     re.I,
 )
 _SCALAR_I64_RE = re.compile(r"\b(?:i64|int64|64-bit)\b", re.I)
-_SCALAR_F32_RE = re.compile(r"\b(?:f32|float|floating(?:-point)?)\b", re.I)
 _INT_SQRT_RE = re.compile(r"\b(?:isqrt|integer square root|floor\s*\(\s*sqrt)\b", re.I)
 _INT_TOKEN_RE = re.compile(
     r"(?<![A-Za-z0-9_])(-?(?:0x[0-9a-fA-F]+|0b[01]+|\d+))(?:(?=(?:st|nd|rd|th)\b)|(?![A-Za-z0-9_]))",
@@ -361,7 +360,6 @@ _ARRAY_LITERAL_RE = re.compile(
     re.IGNORECASE,
 )
 _FLOAT_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9_])(-?\d+\.\d+)(?![A-Za-z0-9_])")
-_EXPLICIT_VAR_DEF_RE = re.compile(r"\b([a-z])\s*=\s*-?(?:0x[0-9a-fA-F]+|0b[01]+|\d+)\b", re.I)
 _RECURRENCE_CUE_RE = re.compile(r"\b(?:f|fib|a|t|p)\(\s*\d+\s*\)\s*=", re.I)
 _EQ_CMP_RE = re.compile(r"(?:==|!=|\bequal to\b)", re.I)
 _FORMAT_CUE_RE = re.compile(r"\b(?:hex|hexadecimal|bool|boolean|true|false|json|even|flag)\b", re.I)
@@ -510,8 +508,86 @@ _SYMBOLIC_SINGLE_VAR_RE = re.compile(
     re.I,
 )
 _EXPLICIT_F32_TYPE_RE = re.compile(r"\b(?:f32|ieee\s+f32|floating\s+point|float)\b", re.I)
-_EXPLICIT_I64_RETURN_RE = re.compile(r"\b(?:in\s+i64|return(?:s|ing)?\s+(?:an?\s+)?i64)\b", re.I)
-_EXPLICIT_I32_TO_I64_RE = re.compile(r"\b(?:sign|zero)-extend\s+(?:32-bit\s+integer|i32)\b", re.I)
+_SCALAR_TYPE = r"(?:f32|float|i32|int32|i64|int64|(?:32|64)-bit\s+(?:(?:un)?signed\s+)?integers?|integers?|int)"
+_RESULT_DECL_RE = re.compile(
+    rf"\b(?:return(?:s|ing)?|(?:result|output)\s+(?:is|as)|to|in|as)\s+(?:an?\s+)?({_SCALAR_TYPE})\b",
+    re.I,
+)
+_EXPRESSION_CLAUSE_RE = re.compile(
+    r"\b(?:return(?:s|ing)?|if|when)\b|(?<=,)\s*(?:compute|convert)\b", re.I
+)
+_SCALAR_LITERAL = r"[+-]?(?:0x[0-9a-f]+|0b[01]+|(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)"
+_BINDING_RE = re.compile(rf"\b([a-z_]\w*)\s*=\s*({_SCALAR_LITERAL})(?!\w|\.\d)", re.I)
+_BINDING_CLAUSE_RE = re.compile(
+    rf"\b(?:where|with)\s+({_BINDING_RE.pattern}"
+    rf"(?:\s*(?:,\s*(?:and\s+)?|\band\s+){_BINDING_RE.pattern})*)",
+    re.I,
+)
+_NAME = rf"\b(?!(?:{_SCALAR_TYPE}|return(?:s|ing)?|where|with|and)\b)[a-z_]\w*"
+_DECLARED_NAME = rf"{_NAME}(?:\s*=\s*{_SCALAR_LITERAL}(?!\w|\.\d))?"
+_DECLARED_LIST = (
+    rf"{_DECLARED_NAME}(?:\s*,\s*{_DECLARED_NAME})*(?:\s*,?\s*\band\s+{_DECLARED_NAME})?"
+)
+_DECLARED_EXPRESSION = rf"(?:\s*(?:==|!=|<=|>=|[-+*/%^&|<>])\s*{_DECLARED_NAME})*"
+_INPUT_DECL_RE = re.compile(
+    rf"\b({_SCALAR_TYPE})\s+(?:(?:arguments?|inputs?|values?|numbers?|operands?)\s+)?"
+    rf"(?:\(\s*)?({_DECLARED_LIST}{_DECLARED_EXPRESSION})",
+    re.I,
+)
+_DECLARED_NAME_RE = re.compile(_DECLARED_NAME, re.I)
+
+
+def _scalar_type(text: str) -> str:
+    if text.lower() in ("f32", "float"):
+        return "f32"
+    return "i64" if "64" in text else "i32"
+
+
+def _declared_inputs(prompt: str) -> list[dict[str, Any]]:
+    expression = _EXPRESSION_CLAUSE_RE.search(prompt)
+    binding_text = prompt
+    if expression is not None:
+        binding_text = ";".join(
+            [
+                prompt[: expression.start()],
+                *(clause[1] for clause in _BINDING_CLAUSE_RE.finditer(prompt, expression.end())),
+            ]
+        )
+    bindings: dict[str, str] = {}
+    for match in _BINDING_RE.finditer(binding_text):
+        bindings.setdefault(match[1].lower(), match[2])
+
+    # Preserve clause boundaries so a result label cannot join an input list.
+    input_text = _EXPRESSION_CLAUSE_RE.sub(";", _RESULT_DECL_RE.sub(";", prompt))
+    inputs: dict[str, dict[str, Any]] = {}
+    for declaration in _INPUT_DECL_RE.finditer(input_text):
+        scalar_type = _scalar_type(declaration[1])
+        names = [
+            name[0].partition("=")[0].strip().lower()
+            for name in _DECLARED_NAME_RE.finditer(declaration[2])
+        ]
+        if len(names) == 1 and len(names[0]) != 1 and names[0] not in bindings:
+            continue
+        for name in names:
+            value: int | float | None = None
+            literal = bindings.get(name)
+            if literal is not None:
+                try:
+                    if scalar_type == "f32":
+                        if literal.lower().lstrip("-+").startswith(("0x", "0b")):
+                            value = _parse_int_literal(literal.lstrip("+"))
+                        else:
+                            value = float(literal)
+                        value = struct.unpack("<f", struct.pack("<f", value))[0]
+                        if not math.isfinite(value):
+                            value = None
+                    else:
+                        integer = _parse_int_literal(literal.lstrip("+"))
+                        value = _i32(integer) if scalar_type == "i32" else _i64(integer)
+                except (ValueError, OverflowError):
+                    value = None
+            inputs.setdefault(name, {"type": scalar_type, "value": value})
+    return list(inputs.values())
 
 
 def _infer_symbolic_spec_interface(
@@ -519,8 +595,7 @@ def _infer_symbolic_spec_interface(
     *,
     iter_locals: int,
     out_fmt: str,
-    neural_extractor: NeuralInterfaceExtractor | None = None,
-    hidden_states: Any | None = None,
+    explicit_result: str | None,
 ) -> InferredInterface | None:
     """Conservatively infer interface for explicit symbolic API specs (`(ptr, len)`, `f32 a and b`, etc.).
 
@@ -536,9 +611,9 @@ def _infer_symbolic_spec_interface(
         extra_names = [g for g in sm.groups() if g]
         n_params = min(4, 1 + len(extra_names))
         param_types = ["i32"] * n_params
-        rtype = "i64" if _EXPLICIT_I64_RETURN_RE.search(low) else "i32"
+        rtype = explicit_result or "i32"
         locs = ["i32"] * min_mem_locs
-        typed_args = [{"type": "i32", "value": 0} for _ in range(n_params)]
+        typed_args: list[dict[str, Any]] = [{"type": "i32", "value": None} for _ in range(n_params)]
         return InferredInterface(
             spec_prompt=prompt.strip(),
             param_types=param_types,
@@ -551,21 +626,10 @@ def _infer_symbolic_spec_interface(
             output_format=out_fmt,
         )
 
-    # B. Explicit symbolic `f32` / `i64` / `i32` scalar API specs with named vars (no concrete floats)
-    if _ARRAY_LITERAL_RE.search(prompt):
-        # Skip only if it is a genuine array literal rather than a numeric range [lo, hi].
-        has_real_array = any(
-            not _RANGE_BEFORE_BRACKET_RE.search(prompt[max(0, m.start() - 24) : m.start()])
-            for m in _ARRAY_LITERAL_RE.finditer(prompt)
-        )
-        if has_real_array:
-            return None
-
-    # Special case: explicit `sign-extend 32-bit integer x to i64`
-    if _EXPLICIT_I32_TO_I64_RE.search(prompt) and _EXPLICIT_I64_RETURN_RE.search(low):
-        param_types = ["i32"]
-        rtype = "i64"
-        typed_args = [{"type": "i32", "value": 0}]
+    typed_args = _declared_inputs(prompt)
+    if typed_args:
+        param_types = [arg["type"] for arg in typed_args]
+        rtype = explicit_result or param_types[0]
         locs = ["i32"] * max(0, int(iter_locals)) if _ITERATIVE_HINT_RE.search(prompt) else []
         return InferredInterface(
             spec_prompt=prompt.strip(),
@@ -578,16 +642,21 @@ def _infer_symbolic_spec_interface(
             memory_hex=None,
             output_format=out_fmt,
         )
-
     # Only enter scalar symbolic path when prompt uses symbolic type/signature wording
-    is_f32_sym = bool(_EXPLICIT_F32_TYPE_RE.search(prompt)) and not _INT_SQRT_RE.search(prompt)
-    is_i64_sym = bool(_SCALAR_I64_RE.search(prompt))
+    # An arithmetic type specified with "in" also applies to implicit operands.
+    input_text = _RESULT_DECL_RE.sub(
+        lambda match: match[0] if match[0].lower().startswith("in ") else "", prompt
+    )
+    is_f32_sym = bool(_EXPLICIT_F32_TYPE_RE.search(input_text)) and not _INT_SQRT_RE.search(prompt)
+    is_i64_sym = bool(_SCALAR_I64_RE.search(input_text))
     has_tuple = _SYMBOLIC_TUPLE_RE.search(prompt)
     has_pair = _SYMBOLIC_PAIR_VARS_RE.search(prompt) or _SYMBOLIC_TWO_VARS_RE.search(prompt)
     has_single = _SYMBOLIC_SINGLE_VAR_RE.search(prompt)
     has_ab_expr = bool(re.search(r"\b[ab]\b", prompt)) and bool(
         re.search(r"\ba\b", prompt) and re.search(r"\bb\b", prompt)
     )
+    if _FLOAT_TOKEN_RE.search(prompt) and not (has_tuple or has_pair or has_single or has_ab_expr):
+        return None
     has_sym_i32_expr = bool(
         re.search(r"\|\s*[abx]\s*[-+^]\s*[abx]?\s*\||\b[abx]\s*[\^&|*/+-]\s*[abx]\b", prompt)
         or has_tuple
@@ -622,16 +691,11 @@ def _infer_symbolic_spec_interface(
         return None
 
     n_vars = max(1, min(4, n_vars))
-    if is_f32_sym:
-        ptype = "f32"
-    elif is_i64_sym:
-        ptype = "i64"
-    else:
-        ptype = "i32"
-    rtype = ptype
+    ptype = "f32" if is_f32_sym else "i64" if is_i64_sym else "i32"
+    rtype = explicit_result or ptype
     param_types = [ptype] * n_vars
     locs = ["i32"] * max(0, int(iter_locals)) if _ITERATIVE_HINT_RE.search(prompt) else []
-    typed_args = [{"type": ptype, "value": 0.0 if ptype == "f32" else 0} for _ in range(n_vars)]
+    typed_args = [{"type": ptype, "value": None} for _ in range(n_vars)]
     return InferredInterface(
         spec_prompt=prompt.strip(),
         param_types=param_types,
@@ -659,6 +723,8 @@ def infer_interface_from_prompt(
     low = prompt.lower()
     out_fmt = _detect_output_format(low)
     min_mem_locs = max(3, int(iter_locals))
+    result_decl = _RESULT_DECL_RE.search(prompt)
+    explicit_result = _scalar_type(result_decl[1]) if result_decl else None
 
     # Optional neural H_split prediction (used ONLY as a conservative refinement)
     npred: NeuralInterfacePrediction | None = None
@@ -708,7 +774,9 @@ def infer_interface_from_prompt(
                     {"type": "i32", "value": offset_b},
                     {"type": "i32", "value": len(arr_elems[1])},
                 ]
-            rtype = "i64" if elem_kind == "i64" and "count" not in low else "i32"
+            rtype = explicit_result or (
+                "i64" if elem_kind == "i64" and "count" not in low else "i32"
+            )
             return InferredInterface(
                 spec_prompt=f"Return {rtype} result for: {cleaned}",
                 param_types=param_types,
@@ -773,7 +841,7 @@ def infer_interface_from_prompt(
             typed_args = [{"type": "i32", "value": 0}, {"type": "i32", "value": len(elems0)}]
 
         cleaned = _strip_format_clauses(cleaned)
-        rtype = "i64" if elem_kind == "i64" and "count" not in low else "i32"
+        rtype = explicit_result or ("i64" if elem_kind == "i64" and "count" not in low else "i32")
         return InferredInterface(
             spec_prompt=f"Return {rtype} result for: {cleaned}",
             param_types=param_types,
@@ -791,8 +859,7 @@ def infer_interface_from_prompt(
         prompt,
         iter_locals=iter_locals,
         out_fmt=out_fmt,
-        neural_extractor=neural_extractor,
-        hidden_states=hidden_states,
+        explicit_result=explicit_result,
     )
     if sym_iface is not None:
         return sym_iface
@@ -812,6 +879,7 @@ def infer_interface_from_prompt(
         parts.append(prompt[cur:])
         symbolic = _strip_format_clauses("".join(parts))
         param_types = ["f32"] * len(fvals)
+        rtype = explicit_result or "f32"
         typed_args = [
             {"type": "f32", "value": float(struct.unpack("<f", struct.pack("<f", v))[0])}
             for v in fvals
@@ -822,10 +890,10 @@ def infer_interface_from_prompt(
         return InferredInterface(
             spec_prompt=symbolic,
             param_types=param_types,
-            result_type="f32",
+            result_type=rtype,
             locs=locs_f,
             has_memory=False,
-            sig_id=canonical_sig_id(param_types, "f32", locs_f, False),
+            sig_id=canonical_sig_id(param_types, rtype, locs_f, False),
             typed_args=typed_args,
             memory_hex=None,
             output_format=out_fmt,
@@ -842,15 +910,13 @@ def infer_interface_from_prompt(
             prompt, token_matches, skip_literals=False, reuse_identical=reuse_same
         )
     symbolic = _strip_format_clauses(symbolic)
-    if not arg_vals:
-        arg_vals = [0, 0]
-
     is_i64 = bool(
-        _SCALAR_I64_RE.search(prompt) or any(v > 0xFFFFFFFF or v < -0x80000000 for v in arg_vals)
+        _SCALAR_I64_RE.search(_RESULT_DECL_RE.sub("", prompt))
+        or any(v > 0xFFFFFFFF or v < -0x80000000 for v in arg_vals)
     )
     ptype = "i64" if is_i64 else "i32"
-    rtype = ptype
-    param_types = [ptype] * len(arg_vals)
+    rtype = explicit_result or ptype
+    param_types = [ptype] * (len(arg_vals) or 2)
     locs = ["i32"] * max(0, int(iter_locals)) if _ITERATIVE_HINT_RE.search(prompt) else []
 
     # Conservative neural H_split local-allocation upgrade (never shrinks syntactic locals)
@@ -862,6 +928,8 @@ def infer_interface_from_prompt(
         if is_i64
         else [{"type": "i32", "value": _i32(v)} for v in arg_vals]
     )
+    if not typed_args:
+        typed_args = [{"type": ptype, "value": None} for ptype in param_types]
     return InferredInterface(
         spec_prompt=symbolic,
         param_types=param_types,

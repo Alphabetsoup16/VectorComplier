@@ -100,6 +100,61 @@ def _write_synthetic_direct_decoder(path: Path, d_in: int = 64) -> None:
 
 
 class VectorCompilerSdkTest(unittest.TestCase):
+    def test_mcp_synthesis_refreshes_typed_decoder_provenance(self) -> None:
+        models = Path(__file__).resolve().parents[3] / "models"
+        default = models / "typed_decoder_v2.safetensors"
+        compositional = models / "typed_decoder_v3.safetensors"
+        func = {
+            "sig": {"params": ["i64"], "results": ["i64"]},
+            "locals": [],
+            "body": [{"op": "local_get", "index": 0}, {"op": "return"}],
+        }
+        identity = {"program_ir_version": 2, "export_name": "run", "func": func}
+        cases = [
+            {"args": [{"type": "i64", "value": n}], "expect": {"type": "i64", "value": n}}
+            for n in (2**40, -7)
+        ]
+        with (
+            mock.patch.dict(os.environ, {"MANIFOLD_TYPED_COMP_WEIGHTS": str(compositional)}),
+            ManifoldClient(typed_weights=default) as mc,
+        ):
+            server = mc.server_info["serverInfo"]
+            self.assertFalse(server["provenance"]["typed_weights_loaded"])
+            self.assertFalse(server["provenance"]["typed_comp_weights_loaded"])
+
+            module = {
+                **identity,
+                "func": {
+                    **func,
+                    "body": [func["body"][0], {"op": "call_local", "index": 0}, func["body"][1]],
+                },
+                "helpers": [func],
+            }
+            result = mc.synth(typed_cases=cases, candidate_ir=module, helpers=[func], effort="fast")
+            self.assertTrue(result["ok"])
+            comp_prov = server["provenance"]
+            self.assertTrue(comp_prov["typed_comp_weights_loaded"])
+            self.assertEqual(comp_prov["typed_comp_weights_file"], compositional.name)
+            self.assertEqual(
+                comp_prov["typed_comp_weights_sha256"],
+                hashlib.sha256(compositional.read_bytes()).hexdigest(),
+            )
+            self.assertFalse(comp_prov["typed_weights_loaded"])
+            self.assertIsNone(comp_prov["typed_weights_sha256"])
+
+            result = mc.synth(typed_cases=cases, candidate_ir=identity, effort="fast")
+            self.assertTrue(result["ok"])
+            default_prov = server["provenance"]
+            self.assertTrue(default_prov["typed_weights_loaded"])
+            self.assertEqual(default_prov["typed_weights_file"], default.name)
+            self.assertEqual(
+                default_prov["typed_weights_sha256"],
+                hashlib.sha256(default.read_bytes()).hexdigest(),
+            )
+            self.assertEqual(
+                default_prov["typed_comp_weights_sha256"], comp_prov["typed_comp_weights_sha256"]
+            )
+
     def test_mcp_synth_optimize_prove_decompile_and_schema(self) -> None:
         with ManifoldClient() as mc:
             tools = {t["name"] for t in mc.list_tools()}

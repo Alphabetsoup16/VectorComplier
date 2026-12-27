@@ -23,7 +23,7 @@ from typing import Any
 from ._contracts import evidence_domain, safety_outcome, typed_values, z3_proven
 from .client import ManifoldClient, ManifoldError
 from .interface_extractor import canonical_sig_id, infer_interface_from_prompt
-from .mask import MaskOracle, _project_dependencies, _restore_helpers
+from .mask import MaskOracle
 from .mlx_runtime import load_native_wasm_head_metadata
 from .prompt_conditioning import (
     extract_prompt_literals,
@@ -377,17 +377,11 @@ def _query_mask_valid_ids(
         req["i32_lits"] = [int(v) for v in i32_lits[:8]]
     if i64_lits:
         req["i64_lits"] = [int(v) for v in i64_lits[:4]]
-    _project_dependencies(req)
-    resp = oracle._request(req)
+    resp = oracle.query(**req, require_helper_bodies=True)
     res = resp.get("result") or resp
     names = res.get("valid_token_names") or []
     ids = [name_to_id[n] for n in names if n in name_to_id]
     mod = res.get("module") if isinstance(res.get("module"), dict) else None
-    if mod is not None and helpers and any("body" not in h for h in helpers):
-        raise ValueError("neural execution requires helper bodies, not mask placeholders")
-    _restore_helpers(mod, helpers)
-    if mod is not None and imports:
-        mod["imports"] = list(imports)
     return ids, mod
 
 
@@ -1006,6 +1000,16 @@ def run_neural_inference(
         child_typed_weights_sha256=(
             str(srv_prov["typed_weights_sha256"])
             if srv_prov.get("typed_weights_sha256") is not None
+            else None
+        ),
+        child_typed_comp_weights_file=(
+            str(srv_prov["typed_comp_weights_file"])
+            if srv_prov.get("typed_comp_weights_file") is not None
+            else None
+        ),
+        child_typed_comp_weights_sha256=(
+            str(srv_prov["typed_comp_weights_sha256"])
+            if srv_prov.get("typed_comp_weights_sha256") is not None
             else None
         ),
         requested_head_matches_child=matches,

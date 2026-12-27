@@ -210,6 +210,8 @@ class RuntimeProvenance:
     child_typed_weights_file: str | None
     child_typed_weights_sha256: str | None
     requested_head_matches_child: bool
+    child_typed_comp_weights_file: str | None = None
+    child_typed_comp_weights_sha256: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -225,6 +227,8 @@ class RuntimeProvenance:
             "child_loaded_head_sha256": self.child_loaded_head_sha256,
             "child_typed_weights_file": self.child_typed_weights_file,
             "child_typed_weights_sha256": self.child_typed_weights_sha256,
+            "child_typed_comp_weights_file": self.child_typed_comp_weights_file,
+            "child_typed_comp_weights_sha256": self.child_typed_comp_weights_sha256,
             "requested_head_matches_child": self.requested_head_matches_child,
         }
 
@@ -461,6 +465,8 @@ class AutoExecutableModel:
         child_head_sha = prov.get("llm_exec_head_sha256")
         child_tw_file = prov.get("typed_weights_file")
         child_tw_sha = prov.get("typed_weights_sha256")
+        child_comp_file = prov.get("typed_comp_weights_file")
+        child_comp_sha = prov.get("typed_comp_weights_sha256")
 
         matches = bool(
             child_llm_loaded
@@ -481,6 +487,12 @@ class AutoExecutableModel:
             child_loaded_head_sha256=str(child_head_sha) if child_head_sha is not None else None,
             child_typed_weights_file=str(child_tw_file) if child_tw_file is not None else None,
             child_typed_weights_sha256=str(child_tw_sha) if child_tw_sha is not None else None,
+            child_typed_comp_weights_file=str(child_comp_file)
+            if child_comp_file is not None
+            else None,
+            child_typed_comp_weights_sha256=str(child_comp_sha)
+            if child_comp_sha is not None
+            else None,
             requested_head_matches_child=matches,
         )
 

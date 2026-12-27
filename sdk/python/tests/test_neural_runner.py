@@ -10,7 +10,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from vectorcompiler import MODEL_ALIASES, PinnedHeadArtifact, resolve_pinned_head
+from vectorcompiler import (
+    MODEL_ALIASES,
+    ManifoldClient,
+    MaskOracle,
+    PinnedHeadArtifact,
+    resolve_pinned_head,
+)
 from vectorcompiler.auto import (
     AutoExecutableModel,
     ExecutableOutput,
@@ -20,6 +26,7 @@ from vectorcompiler.auto import (
 from vectorcompiler.neural import (
     TYPED_VOCAB_NAMES_V4,
     TYPED_VOCAB_NAMES_V5,
+    _query_mask_valid_ids,
     run_neural_inference,
     vocab_for_version,
 )
@@ -56,6 +63,70 @@ def test_vocab_v4_v5_sizes_and_decoder_parity() -> None:
     )
     for tok in (TYPED_VOCAB_NAMES_V4[0], TYPED_VOCAB_NAMES_V4[159]):
         assert f'"{tok}"' in decoder_src
+
+
+def test_neural_mask_preserves_canonical_imports_through_execution() -> None:
+    sig = {"params": ["i32"], "results": ["i32"]}
+    imports = [
+        {"module": "std.bits", "name": "popcnt", "params": 1},
+        {"module": "std.bits", "name": "clz", "sig": sig},
+    ]
+    helper = {
+        "sig": sig,
+        "locals": [],
+        "body": [
+            {"op": "local_get", "index": 0},
+            {"op": "i32_const", "value": 1},
+            {"op": "i32_add"},
+            {"op": "return"},
+        ],
+    }
+    prefix = ["local_get_0", "call_import_0", "call_import_1", "call_local_0", "return"]
+    with MaskOracle() as oracle, ManifoldClient() as client:
+        _, module = _query_mask_valid_ids(
+            oracle,
+            prefix,
+            param_types=["i32"],
+            result_type="i32",
+            locals_=[],
+            has_memory=False,
+            memory_pages=None,
+            imports=imports,
+            helpers=[helper],
+            i32_lits=[],
+            i64_lits=[],
+            name_to_id={},
+            max_seq_len=16,
+        )
+        assert module is not None
+        assert module["imports"] == [
+            {"module": "std.bits", "name": "popcnt", "sig": sig},
+            imports[1],
+        ]
+        assert module["helpers"] == [helper]
+        assert client.run(args=[11], ir=module, link_builtin=True)["result_i32"] == 31
+    assert "sig" not in imports[0]
+
+
+def test_mask_requires_supported_helper_mode_and_restores_mixed_slots() -> None:
+    sig = {"params": ["i32"], "results": ["i32"]}
+    full = {"sig": sig, "locals": [], "body": [{"op": "i32_const", "value": 7}, {"op": "return"}]}
+    helpers = [sig, full]
+    prefix = ["local_get_0", "call_local_1", "return"]
+    with MaskOracle() as oracle:
+        with pytest.raises(ValueError, match="require typed_wasm mode"):
+            oracle.query(prefix_names=prefix, helpers=helpers)
+        with pytest.raises(ValueError, match="requires helper bodies"):
+            oracle.query(
+                prefix_names=prefix,
+                mode="typed_wasm",
+                helpers=helpers,
+                require_helper_bodies=True,
+            )
+        out = oracle.query(prefix_names=prefix, mode="typed_wasm", num_params=1, helpers=helpers)
+    assert out["finished"]
+    assert out["module"]["helpers"][0]["sig"] == sig
+    assert out["module"]["helpers"][1] == full
 
 
 def test_resolve_pinned_head_verifies_and_rejects_tampered_sha256() -> None:

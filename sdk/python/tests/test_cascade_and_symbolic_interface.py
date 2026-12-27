@@ -247,6 +247,7 @@ def test_mask_import_projection_and_helper_restoration() -> None:
         "body": [{"op": "local_get", "index": 0}, {"op": "return"}],
     }
     req: dict[str, object] = {
+        "mode": "typed_wasm",
         "imports": [
             {
                 "module": "env",

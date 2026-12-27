@@ -88,7 +88,9 @@ def test_only_score_after_decode():
         exec4b._execute(Fake(), dict(prompt="x", input=[42], cases=[dict(args=[1], expect_i32=0)]))
 
 
-def test_mask_receives_only_signatures():
+def test_mask_receives_only_signatures(monkeypatch):
+    from vectorcompiler.mask import MaskOracle
+
     sig = dict(params=["i32"], results=["i32"])
     imp = dict(module="std.bits", name="popcnt", sig=sig)
     helper = dict(sig=sig, body=[])
@@ -98,8 +100,12 @@ def test_mask_receives_only_signatures():
         assert req["imports"] == [dict(module="std.bits", name="popcnt", params=1, result="i32")]
         return {"module_ir": {"func": {}}}
 
+    monkeypatch.setattr("vectorcompiler.mask.find_manifold_binary", lambda _: ["manifold"])
+    monkeypatch.setattr("vectorcompiler.mask.subprocess.Popen", lambda *args, **kw: None)
+    oracle = MaskOracle()
+    oracle._request = check
     neural._query_mask_valid_ids(
-        SimpleNamespace(_request=check),
+        oracle,
         prefix_names=[],
         param_types=["i32"],
         result_type="i32",

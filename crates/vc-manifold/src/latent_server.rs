@@ -26,13 +26,14 @@ const MAX_HIDDEN_DIM: usize = 8192;
 
 #[derive(Debug, Deserialize)]
 struct LatentFrameReq {
-    op: String,
+    #[serde(default)]
+    op: Value,
     #[serde(default)]
     shape: Option<[usize; 2]>,
     #[serde(default)]
     dtype: Option<String>,
     #[serde(default)]
-    args: Option<Map<String, Value>>,
+    args: Option<Value>,
 }
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -247,7 +248,7 @@ pub fn serve_latent_stream<R: Read, W: Write>(
                     "hint": "Send JSON matching `{op, shape?, dtype?, args?}`.",
                 });
                 write_response_frame(&mut wtr, &err, &[])?;
-                continue;
+                anyhow::bail!("unknown latent-server frame boundary");
             }
         };
 
@@ -300,7 +301,20 @@ pub fn serve_latent_stream<R: Read, W: Write>(
         }
 
         let t0 = Instant::now();
-        match req.op.as_str() {
+        // Only validate the operation after consuming its complete tensor.
+        let args = match req.args {
+            Some(Value::Object(args)) => args,
+            None => Map::new(),
+            Some(_) => {
+                write_response_frame(
+                    &mut wtr,
+                    &json!({"ok": false, "error": "args must be an object"}),
+                    &[],
+                )?;
+                continue;
+            }
+        };
+        match req.op.as_str().unwrap_or_default() {
             "ping" => {
                 let resp = json!({
                     "ok": true,
@@ -312,32 +326,28 @@ pub fn serve_latent_stream<R: Read, W: Write>(
                 });
                 write_response_frame(&mut wtr, &resp, &[])?;
             }
-            "synth" => {
-                let args = req.args.unwrap_or_default();
-                match engine.op_synth_with_raw_hidden_states(&args, raw_seq.as_deref()) {
-                    Ok((outcome, fb)) => {
-                        let (fb_layout, tensor_bytes) = pack_feedback_tensors(&fb);
-                        let resp = json!({
-                            "ok": true,
-                            "result": outcome.structured,
-                            "feedback_layout": fb_layout,
-                            "server_ms": (t0.elapsed().as_secs_f64() * 1000.0 * 1000.0).round() / 1000.0,
-                        });
-                        write_response_frame(&mut wtr, &resp, &tensor_bytes)?;
-                    }
-                    Err(e) => {
-                        let resp = json!({
-                            "ok": false,
-                            "error": e.message,
-                            "hint": e.hint,
-                            "server_ms": (t0.elapsed().as_secs_f64() * 1000.0 * 1000.0).round() / 1000.0,
-                        });
-                        write_response_frame(&mut wtr, &resp, &[])?;
-                    }
+            "synth" => match engine.op_synth_with_raw_hidden_states(&args, raw_seq.as_deref()) {
+                Ok((outcome, fb)) => {
+                    let (fb_layout, tensor_bytes) = pack_feedback_tensors(&fb);
+                    let resp = json!({
+                        "ok": true,
+                        "result": outcome.structured,
+                        "feedback_layout": fb_layout,
+                        "server_ms": (t0.elapsed().as_secs_f64() * 1000.0 * 1000.0).round() / 1000.0,
+                    });
+                    write_response_frame(&mut wtr, &resp, &tensor_bytes)?;
                 }
-            }
+                Err(e) => {
+                    let resp = json!({
+                        "ok": false,
+                        "error": e.message,
+                        "hint": e.hint,
+                        "server_ms": (t0.elapsed().as_secs_f64() * 1000.0 * 1000.0).round() / 1000.0,
+                    });
+                    write_response_frame(&mut wtr, &resp, &[])?;
+                }
+            },
             "rollout" => {
-                let args = req.args.unwrap_or_default();
                 match engine.op_rollout_with_raw_hidden_states(&args, raw_seq.as_deref()) {
                     Ok(res) => {
                         let resp = json!({

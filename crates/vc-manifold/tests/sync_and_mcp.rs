@@ -2210,6 +2210,11 @@ fn f16_b64_and_binary_latent_server_match_json_and_return_feedback_tensors() {
         buf.extend_from_slice(&mb);
         buf.extend_from_slice(payload);
     };
+    push_frame(
+        &mut req_stream,
+        &json!({"op": "ping", "args": [], "shape":[1,1], "dtype":"f32"}),
+        &[0; 4],
+    );
     push_frame(&mut req_stream, &json!({"op": "ping"}), &[]);
     push_frame(
         &mut req_stream,
@@ -2261,6 +2266,7 @@ fn f16_b64_and_binary_latent_server_match_json_and_return_feedback_tensors() {
         (meta, tensors)
     };
 
+    assert_eq!(read_resp().0["ok"], false);
     let (ping_meta, ping_tensors) = read_resp();
     assert_eq!(ping_meta["ok"], true);
     assert_eq!(ping_meta["protocol"], LATENT_BIN_PROTOCOL);
