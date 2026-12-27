@@ -1075,7 +1075,12 @@ class ManifoldClient:
         }
         if prefix_names is not None:
             payload["prefix_names"] = list(prefix_names)
-        return self.call_tool("manifold_mask", payload)
+        from .mask import _project_dependencies, _restore_helpers
+
+        _project_dependencies(payload)
+        response = self.call_tool("manifold_mask", payload)
+        _restore_helpers(response.get("module"), extra.get("helpers"))
+        return response
 
     def compact_token_schema(self, **mask_cfg: Any) -> dict[str, Any]:
         """Return an OpenAI/Splash strict JSON Schema restricting `tokens` to `manifold_mask` vocabulary."""

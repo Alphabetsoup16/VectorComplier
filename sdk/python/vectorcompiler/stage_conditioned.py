@@ -166,7 +166,7 @@ def _above_mean_family() -> dict[str, Any]:
     def _oracle(vals: Sequence[int]) -> int:
         if not vals:
             return 0
-        m = _trunc_div(sum(_i32(v) for v in vals), len(vals))
+        m = _trunc_div(_i32(sum(_i32(v) for v in vals)), len(vals))
         return sum(1 for v in vals if _i32(v) > m)
 
     def _mk_case(vals: Sequence[int]) -> dict[str, Any]:
@@ -521,6 +521,7 @@ def _filter_cap_sum_family() -> dict[str, Any]:
         "overflow_policy": "i32_wrapping",
         "rounding_policy": "none",
         "effect_class": "pure",
+        "cap_equivalence_precondition": "cap >= 0",
         "upstream_role": "filter_cap_row",
         "upstream_ok": h_ok,
         "upstream_alt_sum": h_uncapped,
