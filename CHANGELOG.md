@@ -4,6 +4,10 @@ All notable changes to VectorCompiler (`manifold` + `vectorc` + `vectorcompiler`
 
 ## [Unreleased]
 
+## [6.9.0] - 2026-12-27
+
+Upgrade the Python SDK, `manifold` and `vectorc` together. Restart long-running MCP clients after replacing the binaries.
+
 - Fixed false passes from duplicate suite IDs, incompatible batch expectations and invalid dataset manifests. Rerun affected evaluations before comparing scores.
 - Aligned native and subprocess export selection, typed masks and integer checks. The CLI and MCP now use the declared IR export unless overridden. Raw Wasm still defaults to `run`.
 - Added `manifold verify --proof-only` for contract checks without certificate issuance. Corrected the MCP response schema, solver evidence and handling of distinct arithmetic traps.
