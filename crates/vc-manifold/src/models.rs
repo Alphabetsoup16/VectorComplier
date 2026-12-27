@@ -90,7 +90,16 @@ pub fn catalog(enabled: bool) -> Vec<ToolDef> {
 
 pub fn call(action: &str, args: &Value) -> Result<Value> {
     let exe = std::env::current_exe()?;
-    let python = std::env::var_os("MANIFOLD_PYTHON").unwrap_or_else(|| "python3".into());
+    let python = std::env::var_os("MANIFOLD_PYTHON")
+        .or_else(|| {
+            let path = std::path::PathBuf::from(std::env::var_os("HOME")?).join(concat!(
+                ".local/share/vectorcompiler/sdk/",
+                env!("CARGO_PKG_VERSION"),
+                "/bin/python"
+            ));
+            path.is_file().then(|| path.into_os_string())
+        })
+        .unwrap_or_else(|| "python3".into());
     let mut child = Command::new(python)
         .args([
             "-I",

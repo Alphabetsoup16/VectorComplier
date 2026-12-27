@@ -41,7 +41,9 @@ Zero code tokens describes prediction by the execution head. Agent tool calls st
 
 ### Connect an agent
 
-Start `manifold mcp --exec-4b` with the same `MANIFOLD_PYTHON` in the client's environment.
+Start `manifold mcp --exec-4b`. The CLI and MCP first use `MANIFOLD_PYTHON`, then
+`~/.local/share/vectorcompiler/sdk/6.10.0/bin/python` if installed, then `python3` on PATH.
+Use the versioned virtual environment for agents that start outside your shell.
 Inspect `manifold tools --exec-4b --json` for the schema. Call `manifold_execute` with
 `prompt`, `input` and optional `cases` as JSON values. The default MCP catalog still has
 seven tools. MCP has no installation or deletion tools.

@@ -4,7 +4,7 @@ All notable changes to VectorCompiler (`manifold` + `vectorc` + `vectorcompiler`
 
 ## [Unreleased]
 
-### 6.10.0
+## [6.10.0] - 2026-12-27
 
 - Added opt-in Apple silicon execution with `manifold execute` and `manifold mcp --exec-4b`. Independent example checks can reject incorrect predictions.
 - Added shared model storage, explicit Hugging Face updates, idle unloading and `manifold models pull core` for synthesis outside a checkout.
