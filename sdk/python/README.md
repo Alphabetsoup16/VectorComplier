@@ -117,6 +117,28 @@ info = inspect_checkpoint_header("qwen3_14b_exec_ir160.safetensors")
 print(info.head_type, info.layer_split, info.num_params)
 ```
 
+### 8. Direct Arena v2 — Fast 3-Head Consensus (`Qwen3-14B`, `0` Source Tokens)
+
+Load the pinned `Qwen/Qwen3-14B` Direct Arena v2 consensus ensemble (`swolf616/vectorcompiler`, revision `95c01e041d5eed433749309f2f6d3aaf835fa86a`) with SHA-256 verification and lower directly to in-memory `ArenaMicroIRSpec` → fuel-bounded WebAssembly:
+
+```python
+from vectorcompiler import (
+    ARENA_DIRECT_V2_PUBLIC_RELEASE,
+    direct_v2_to_arena_micro_ir,
+    extract_direct_v2_literals,
+    load_arena_direct_v2_consensus,
+    lower_arena_micro_ir_module,
+)
+
+runner, manifest = load_arena_direct_v2_consensus(
+    "/path/to/qwen3_14b_arena_direct_v2_consensus.json", device="cuda"
+)
+op = manifest["pinned_operating_point"]  # tau_prob=0.97, dtype="float32", early_exit=True
+# Verified at 0 wrong-emits, 100% safety abstention, 36-42 ms total cold latency on L40S.
+```
+
+> **Scope note:** At `tau_prob=0.970`, recall on unseen contract phrasings with compositional constructs is conservative (`7/128`, vs `51/128` ungated; `20/60` on the disjoint 60-task suite; `126/156` on held-out Arena v2). See `ARENA_DIRECT_V2_PUBLIC_RELEASE` for pinned SHA-256 digests.
+
 ## Source and tests
 
 | Surface | Entry point |

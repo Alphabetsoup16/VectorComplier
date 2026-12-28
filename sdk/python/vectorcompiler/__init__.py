@@ -10,6 +10,30 @@ __version__ = "6.13.0"
 if TYPE_CHECKING:
     from .adaptive_spec import AdaptiveDraftController as AdaptiveDraftController
     from .adaptive_spec import MacroPrefixMotifTable as MacroPrefixMotifTable
+    from .arena_consensus import ARENA_DIRECT_V2_PUBLIC_RELEASE as ARENA_DIRECT_V2_PUBLIC_RELEASE
+    from .arena_consensus import FastConsensusArenaV2Runner as FastConsensusArenaV2Runner
+    from .arena_consensus import build_arena_direct_v2_head as build_arena_direct_v2_head
+    from .arena_consensus import load_arena_direct_v2_checkpoint as load_arena_direct_v2_checkpoint
+    from .arena_consensus import load_arena_direct_v2_consensus as load_arena_direct_v2_consensus
+    from .arena_direct_v2 import DIRECT_MAX_SEQ_LEN as DIRECT_MAX_SEQ_LEN
+    from .arena_direct_v2 import DIRECT_VOCAB as DIRECT_VOCAB
+    from .arena_direct_v2 import DIRECT_VOCAB_SIZE as DIRECT_VOCAB_SIZE
+    from .arena_direct_v2 import ArenaDirectV2Program as ArenaDirectV2Program
+    from .arena_direct_v2 import canonical_direct_v2_key as canonical_direct_v2_key
+    from .arena_direct_v2 import decode_tokens_to_direct_v2 as decode_tokens_to_direct_v2
+    from .arena_direct_v2 import direct_v2_output_mode as direct_v2_output_mode
+    from .arena_direct_v2 import direct_v2_to_arena_micro_ir as direct_v2_to_arena_micro_ir
+    from .arena_direct_v2 import encode_direct_v2_to_tokens as encode_direct_v2_to_tokens
+    from .arena_direct_v2 import extract_direct_v2_literals as extract_direct_v2_literals
+    from .arena_direct_v2 import legal_next_direct_v2_tokens as legal_next_direct_v2_tokens
+    from .arena_direct_v2 import validate_direct_v2 as validate_direct_v2
+    from .arena_micro_ir import ArenaGuard as ArenaGuard
+    from .arena_micro_ir import ArenaMicroIRSpec as ArenaMicroIRSpec
+    from .arena_micro_ir import ArenaPass as ArenaPass
+    from .arena_micro_ir import eval_arena_micro_ir_exact as eval_arena_micro_ir_exact
+    from .arena_micro_ir import lower_arena_micro_ir_module as lower_arena_micro_ir_module
+    from .arena_micro_ir import run_arena_micro_ir_wasm as run_arena_micro_ir_wasm
+    from .arena_micro_ir import validate_arena_micro_ir as validate_arena_micro_ir
     from .auto import MODEL_ALIASES as MODEL_ALIASES
     from .auto import AutoExecutableModel as AutoExecutableModel
     from .auto import ExecutableOutput as ExecutableOutput
@@ -202,10 +226,14 @@ if TYPE_CHECKING:
 # Keep the public API discoverable without importing model runtimes or evaluation tools.
 _EXPORTS = {
     "AGENT_PRESETS": "launch",
+    "ARENA_DIRECT_V2_PUBLIC_RELEASE": "arena_consensus",
     "CAND_FEATURE_DIM": "decomposer",
     "CODEC_SCHEMA_VERSION": "motif_codec",
     "DAG_OUTLINER_ARCH": "dag_outliner",
     "DAG_TOPOLOGIES": "dag_outliner",
+    "DIRECT_MAX_SEQ_LEN": "arena_direct_v2",
+    "DIRECT_VOCAB": "arena_direct_v2",
+    "DIRECT_VOCAB_SIZE": "arena_direct_v2",
     "FROZEN_PILOT_CAP": "stage_conditioned",
     "INTERFACE_EXTRACTOR_ARCH": "interface_extractor",
     "MODEL_ALIASES": "auto",
@@ -219,6 +247,10 @@ _EXPORTS = {
     "AdaptiveDraftController": "adaptive_spec",
     "AgentPreset": "launch",
     "AlignedResultProjector": "latent_gate",
+    "ArenaDirectV2Program": "arena_direct_v2",
+    "ArenaGuard": "arena_micro_ir",
+    "ArenaMicroIRSpec": "arena_micro_ir",
+    "ArenaPass": "arena_micro_ir",
     "AsyncReplayBuffer": "reinforce_k",
     "AutoExecutableModel": "auto",
     "AutonomousPlanResult": "decomposer",
@@ -253,6 +285,7 @@ _EXPORTS = {
     "ExecutableOutput": "auto",
     "ExecutionFeedbackSpec": "decomposer",
     "ExecutionResultSpec": "latent_gate",
+    "FastConsensusArenaV2Runner": "arena_consensus",
     "GateVerdict": "latent_gate",
     "HierarchicalLatentPlanner": "planner",
     "InferredInterface": "interface_extractor",
@@ -307,12 +340,14 @@ _EXPORTS = {
     "autoregressive_masked_greedy_decode": "block_drafter",
     "block_speculative_decode": "block_drafter",
     "build_agent_launch_env": "launch",
+    "build_arena_direct_v2_head": "arena_consensus",
     "build_dag_outline_prompt": "dag_outliner",
     "build_frozen_group_splits": "p2_decision_gate",
     "build_neutral_length_matched_packet": "stage_conditioned",
     "build_private_capture_inventory": "composition_diag",
     "build_reserved_confirmation_manifest": "p2_decision_gate",
     "build_verdict_assumptions": "router",
+    "canonical_direct_v2_key": "arena_direct_v2",
     "canonical_sig_id": "interface_extractor",
     "canonicalize_prompt": "ratchet_cache",
     "classify_request": "router",
@@ -329,7 +364,11 @@ _EXPORTS = {
     "configure_mlx_metal_env": "mlx_runtime",
     "create_latent_http_server": "server",
     "default_stage_specs_for_topology": "dag_outliner",
+    "decode_tokens_to_direct_v2": "arena_direct_v2",
     "detect_model_profile": "server",
+    "direct_v2_output_mode": "arena_direct_v2",
+    "direct_v2_to_arena_micro_ir": "arena_direct_v2",
+    "encode_direct_v2_to_tokens": "arena_direct_v2",
     "encode_execution_feedback": "decomposer",
     "encode_execution_result": "latent_gate",
     "encode_f16_b64": "latent",
@@ -338,9 +377,11 @@ _EXPORTS = {
     "encode_slice_memory": "client",
     "ensure_manifold_binary": "client",
     "ensure_model_asset": "client",
+    "eval_arena_micro_ir_exact": "arena_micro_ir",
     "evaluate_p2_decision_gate": "p2_decision_gate",
     "evaluate_paired_arm_gate": "p2_decision_gate",
     "expand_macro_motifs": "decomposer",
+    "extract_direct_v2_literals": "arena_direct_v2",
     "find_manifold_binary": "client",
     "format_row_prompt": "prompt_conditioning",
     "format_sig_header_v1": "prompt_conditioning",
@@ -350,9 +391,13 @@ _EXPORTS = {
     "infer_interface_from_prompt": "interface_extractor",
     "inspect_checkpoint_header": "executable_head",
     "interface_from_public_cases": "interface_extractor",
+    "legal_next_direct_v2_tokens": "arena_direct_v2",
+    "load_arena_direct_v2_checkpoint": "arena_consensus",
+    "load_arena_direct_v2_consensus": "arena_consensus",
     "load_native_wasm_head_metadata": "mlx_runtime",
     "load_safetensors_selective": "mlx_runtime",
     "localize_general_divergence": "trace_repair",
+    "lower_arena_micro_ir_module": "arena_micro_ir",
     "masked_greedy_argmax": "block_drafter",
     "mine_macro_motifs": "decomposer",
     "normalize_i32_public_case": "trace_repair",
@@ -361,6 +406,7 @@ _EXPORTS = {
     "quantize_absmean_ternary": "ternary",
     "resolve_pinned_head": "neural",
     "resolve_server_assets": "server",
+    "run_arena_micro_ir_wasm": "arena_micro_ir",
     "run_general_trace_repair": "trace_repair",
     "run_loop_structure_cpu_diagnostic": "composition_diag",
     "run_metal_shader_mlx": "gpu",
@@ -372,7 +418,9 @@ _EXPORTS = {
     "run_substitution_matrix_cpu": "composition_diag",
     "sglang_model_runner_snippet": "engine_tap",
     "unpack_ternary_2bit": "ternary",
+    "validate_arena_micro_ir": "arena_micro_ir",
     "validate_composition_edge": "composition_diag",
+    "validate_direct_v2": "arena_direct_v2",
     "verify_block_greedy": "block_drafter",
     "vllm_worker_patch_snippet": "engine_tap",
 }
