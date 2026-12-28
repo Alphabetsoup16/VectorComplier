@@ -9,6 +9,7 @@ dependencies. Optionally wraps native pooled bindings
 from __future__ import annotations
 
 import hashlib
+import importlib
 import json
 import re
 import sqlite3
@@ -417,9 +418,7 @@ class PooledArtifactRunner:
         self.policy = policy or CapabilityPolicy()
         self._native: Any | None = None
         try:
-            import vectorcompiler._vc_py as vcpy
-
-            self._native = vcpy
+            self._native = importlib.import_module("vectorcompiler._vc_py")
         except ImportError:
             self._native = None
         self._windows: dict[str, Any] = {}
@@ -437,7 +436,7 @@ class PooledArtifactRunner:
         fw = check_capability_policy(wasm_bytes, self.policy)
         if not fw["allowed"]:
             raise PermissionError(f"capability_firewall_rejected:{fw['violations']}")
-        if not self.has_pool:
+        if not self.has_pool or self._native is None:
             raise RuntimeError("vectorcompiler._vc_py_unavailable")
         self._windows[key] = self._native.CompiledWindow(bytes(wasm_bytes), int(workers))
         return fw
@@ -457,7 +456,7 @@ class PooledArtifactRunner:
         fw = check_capability_policy(wasm_bytes, self.policy)
         if not fw["allowed"]:
             raise PermissionError(f"capability_firewall_rejected:{fw['violations']}")
-        if not self.has_pool:
+        if not self.has_pool or self._native is None:
             raise RuntimeError("vectorcompiler._vc_py_unavailable")
         self._scalars[key] = self._native.CompiledI32(bytes(wasm_bytes))
         return fw
