@@ -386,6 +386,18 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     },
                     "component_b64": { "type": "string", "description": "Optional base64 WebAssembly Component Model binary to bind into or verify against a safety certificate." },
                     "component_path": { "type": "string", "description": "Optional path to a `.component.wasm` binary to bind into or verify against a safety certificate." },
+                    "slice_params": {
+                        "type": "array",
+                        "description": "Use the same Canonical ABI slice annotations as emit_component to reproduce the component bytes during safety certificate issuance or verification.",
+                        "items": {
+                            "type": "object",
+                            "required": ["index", "wit_type"],
+                            "properties": {
+                                "index": { "type": "integer", "minimum": 0 },
+                                "wit_type": { "type": "string" }
+                            }
+                        }
+                    },
                     "cases": {
                         "type": "array",
                         "description": "Optional concrete `{args: [i32], expect: i32}` Wasmtime execution checks recorded inside `SafetyCertificate.execution`.",
@@ -429,6 +441,9 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "formal_equivalent": { "type": ["boolean", "null"] },
                     "hmac_sha256": { "type": ["string", "null"] },
                     "all_contracts_proven": { "type": ["boolean", "null"] },
+                    "proof_scope": { "type": "string", "enum": ["input_ir"] },
+                    "artifact_matches_lowering": { "type": ["boolean", "null"] },
+                    "component_verified": { "type": "boolean" },
                     "contracts": { "type": ["array", "null"] },
                     "certificate": { "type": ["object", "null"] },
                     "cert_bundle": { "type": ["object", "null"] }

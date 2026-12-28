@@ -81,7 +81,9 @@ pub fn lower_component(
         .collect();
     let params = &module.func.sig.params;
     for &idx in slice_map.keys() {
-        if idx + 1 >= params.len() || params[idx] != ValType::I32 || params[idx + 1] != ValType::I32
+        if !params
+            .get(idx..)
+            .is_some_and(|tail| tail.starts_with(&[ValType::I32, ValType::I32]))
         {
             return Err(LowerError::Component(format!(
                 "slice_params index {idx} must point to a `(i32, i32)` ptr/len parameter pair"

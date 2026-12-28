@@ -239,6 +239,34 @@ pub fn parse_module_path(raw: &str) -> Result<Module, OpError> {
     Ok(module)
 }
 
+pub fn parse_slice_params(raw: Option<&Value>) -> Result<Vec<(usize, &str)>, OpError> {
+    let Some(raw) = raw else {
+        return Ok(Vec::new());
+    };
+    let invalid = |field| {
+        OpError::new(
+            format!("invalid `slice_params` {field}"),
+            "Pass an array such as [{\"index\": 0, \"wit_type\": \"list<u8>\"}].",
+        )
+    };
+    raw.as_array()
+        .ok_or_else(|| invalid("array"))?
+        .iter()
+        .map(|item| {
+            let index = item
+                .get("index")
+                .and_then(Value::as_u64)
+                .and_then(|n| usize::try_from(n).ok())
+                .ok_or_else(|| invalid("index"))?;
+            let wit_type = item
+                .get("wit_type")
+                .and_then(Value::as_str)
+                .ok_or_else(|| invalid("wit_type"))?;
+            Ok((index, wit_type))
+        })
+        .collect()
+}
+
 pub fn load_single_module(
     args: &serde_json::Map<String, Value>,
     inline_key: &str,

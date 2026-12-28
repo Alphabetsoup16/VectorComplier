@@ -71,14 +71,26 @@ pub enum ValidationError {
     MissingReturn,
 }
 
+fn stack_pop_any(
+    stack: &mut Vec<ValType>,
+    base_len: usize,
+    instr: &Instr,
+) -> Result<ValType, ValidationError> {
+    (stack.len() > base_len)
+        .then(|| stack.pop())
+        .flatten()
+        .ok_or_else(|| ValidationError::StackUnderflow {
+            instr: instr.clone(),
+        })
+}
+
 fn stack_pop(
     stack: &mut Vec<ValType>,
+    base_len: usize,
     want: ValType,
     instr: &Instr,
 ) -> Result<(), ValidationError> {
-    let got = stack.pop().ok_or_else(|| ValidationError::StackUnderflow {
-        instr: instr.clone(),
-    })?;
+    let got = stack_pop_any(stack, base_len, instr)?;
     if got != want {
         return Err(ValidationError::StackTypeMismatch {
             expected: want,
@@ -300,7 +312,7 @@ fn validate_func_with_ctx(
             expected: 1,
         });
     }
-    stack_pop(&mut stack, ret_ty, last_instr)?;
+    stack_pop(&mut stack, 0, ret_ty, last_instr)?;
     if !stack.is_empty() {
         return Err(ValidationError::BadReturnStack {
             depth: stack.len(),
@@ -329,6 +341,9 @@ fn validate_instr_list(
         });
     }
 
+    // Control instructions in this IR have no inputs besides an if condition.
+    // The enclosing stack prefix is unavailable inside the current frame.
+    let base_len = frames.last().map_or(0, |frame| frame.base_len);
     let mut reachable = true;
     for instr in instrs {
         match instr {
@@ -452,63 +467,26 @@ fn validate_instr_list(
                     }
                 }
             }
-            Instr::Br { depth: br_depth } => {
-                let Some(idx) = frames.len().checked_sub(1 + (*br_depth as usize)) else {
-                    return Err(ValidationError::BranchDepthOob {
-                        depth: *br_depth,
-                        max: frames.len(),
-                    });
-                };
-                let target = frames[idx];
-                if let Some(t) = target.label_ty {
-                    match stack.last() {
-                        Some(top) if *top == t => {}
-                        Some(actual) => {
-                            return Err(ValidationError::StackTypeMismatch {
-                                expected: t,
-                                actual: *actual,
-                                instr: instr.clone(),
-                            });
-                        }
-                        None => {
-                            return Err(ValidationError::StackUnderflow {
-                                instr: instr.clone(),
-                            });
-                        }
-                    }
-                } else if stack.len() < target.base_len {
-                    return Err(ValidationError::StackUnderflow {
-                        instr: instr.clone(),
-                    });
+            Instr::Br { depth: br_depth } | Instr::BrIf { depth: br_depth } => {
+                let conditional = matches!(instr, Instr::BrIf { .. });
+                if conditional {
+                    stack_pop(stack, base_len, ValType::I32, instr)?;
                 }
-                reachable = false;
-                break;
-            }
-            Instr::BrIf { depth: br_depth } => {
-                stack_pop(stack, ValType::I32, instr)?;
                 let Some(idx) = frames.len().checked_sub(1 + (*br_depth as usize)) else {
                     return Err(ValidationError::BranchDepthOob {
                         depth: *br_depth,
                         max: frames.len(),
                     });
                 };
-                let target = frames[idx];
-                if let Some(t) = target.label_ty {
-                    match stack.last() {
-                        Some(top) if *top == t => {}
-                        Some(actual) => {
-                            return Err(ValidationError::StackTypeMismatch {
-                                expected: t,
-                                actual: *actual,
-                                instr: instr.clone(),
-                            });
-                        }
-                        None => {
-                            return Err(ValidationError::StackUnderflow {
-                                instr: instr.clone(),
-                            });
-                        }
+                if let Some(ty) = frames[idx].label_ty {
+                    stack_pop(stack, base_len, ty, instr)?;
+                    if conditional {
+                        stack.push(ty);
                     }
+                }
+                if !conditional {
+                    reachable = false;
+                    break;
                 }
             }
             Instr::IfElse {
@@ -521,7 +499,7 @@ fn validate_instr_list(
                         max: MAX_CONTROL_DEPTH,
                     });
                 }
-                stack_pop(stack, ValType::I32, instr)?;
+                stack_pop(stack, base_len, ValType::I32, instr)?;
                 let base_len = stack.len();
                 frames.push(ControlFrame {
                     base_len,
@@ -635,18 +613,14 @@ fn validate_instr_list(
             | Instr::I32LeU
             | Instr::I32GeS
             | Instr::I32GeU => {
-                stack_pop(stack, ValType::I32, instr)?;
-                stack_pop(stack, ValType::I32, instr)?;
+                stack_pop(stack, base_len, ValType::I32, instr)?;
+                stack_pop(stack, base_len, ValType::I32, instr)?;
                 stack.push(ValType::I32);
             }
             Instr::Select => {
-                stack_pop(stack, ValType::I32, instr)?;
-                let val2 = stack.pop().ok_or_else(|| ValidationError::StackUnderflow {
-                    instr: instr.clone(),
-                })?;
-                let val1 = stack.pop().ok_or_else(|| ValidationError::StackUnderflow {
-                    instr: instr.clone(),
-                })?;
+                stack_pop(stack, base_len, ValType::I32, instr)?;
+                let val2 = stack_pop_any(stack, base_len, instr)?;
+                let val1 = stack_pop_any(stack, base_len, instr)?;
                 if val1 != val2 {
                     return Err(ValidationError::StackTypeMismatch {
                         expected: val2,
@@ -657,23 +631,23 @@ fn validate_instr_list(
                 stack.push(val1);
             }
             Instr::I32Eqz | Instr::I32Clz | Instr::I32Ctz | Instr::I32Popcnt => {
-                stack_pop(stack, ValType::I32, instr)?;
+                stack_pop(stack, base_len, ValType::I32, instr)?;
                 stack.push(ValType::I32);
             }
             Instr::I32TruncF32S | Instr::I32ReinterpretF32 => {
-                stack_pop(stack, ValType::F32, instr)?;
+                stack_pop(stack, base_len, ValType::F32, instr)?;
                 stack.push(ValType::I32);
             }
             Instr::F32ConvertI32S | Instr::F32ReinterpretI32 => {
-                stack_pop(stack, ValType::I32, instr)?;
+                stack_pop(stack, base_len, ValType::I32, instr)?;
                 stack.push(ValType::F32);
             }
             Instr::I64ExtendI32S | Instr::I64ExtendI32U => {
-                stack_pop(stack, ValType::I32, instr)?;
+                stack_pop(stack, base_len, ValType::I32, instr)?;
                 stack.push(ValType::I64);
             }
             Instr::I32WrapI64 => {
-                stack_pop(stack, ValType::I64, instr)?;
+                stack_pop(stack, base_len, ValType::I64, instr)?;
                 stack.push(ValType::I32);
             }
             Instr::I64Add
@@ -689,8 +663,8 @@ fn validate_instr_list(
             | Instr::I64Shl
             | Instr::I64ShrS
             | Instr::I64ShrU => {
-                stack_pop(stack, ValType::I64, instr)?;
-                stack_pop(stack, ValType::I64, instr)?;
+                stack_pop(stack, base_len, ValType::I64, instr)?;
+                stack_pop(stack, base_len, ValType::I64, instr)?;
                 stack.push(ValType::I64);
             }
             Instr::I64Eq
@@ -699,98 +673,96 @@ fn validate_instr_list(
             | Instr::I64LtU
             | Instr::I64GtS
             | Instr::I64GtU => {
-                stack_pop(stack, ValType::I64, instr)?;
-                stack_pop(stack, ValType::I64, instr)?;
+                stack_pop(stack, base_len, ValType::I64, instr)?;
+                stack_pop(stack, base_len, ValType::I64, instr)?;
                 stack.push(ValType::I32);
             }
             Instr::I32Load { .. } | Instr::I32Load8U { .. } => {
                 if !has_memory {
                     return Err(ValidationError::MemoryRequired);
                 }
-                stack_pop(stack, ValType::I32, instr)?;
+                stack_pop(stack, base_len, ValType::I32, instr)?;
                 stack.push(ValType::I32);
             }
             Instr::I32Store { .. } | Instr::I32Store8 { .. } => {
                 if !has_memory {
                     return Err(ValidationError::MemoryRequired);
                 }
-                stack_pop(stack, ValType::I32, instr)?;
-                stack_pop(stack, ValType::I32, instr)?;
+                stack_pop(stack, base_len, ValType::I32, instr)?;
+                stack_pop(stack, base_len, ValType::I32, instr)?;
             }
             Instr::I64Load { .. } => {
                 if !has_memory {
                     return Err(ValidationError::MemoryRequired);
                 }
-                stack_pop(stack, ValType::I32, instr)?;
+                stack_pop(stack, base_len, ValType::I32, instr)?;
                 stack.push(ValType::I64);
             }
             Instr::I64Store { .. } => {
                 if !has_memory {
                     return Err(ValidationError::MemoryRequired);
                 }
-                stack_pop(stack, ValType::I64, instr)?;
-                stack_pop(stack, ValType::I32, instr)?;
+                stack_pop(stack, base_len, ValType::I64, instr)?;
+                stack_pop(stack, base_len, ValType::I32, instr)?;
             }
             Instr::F32Load { .. } => {
                 if !has_memory {
                     return Err(ValidationError::MemoryRequired);
                 }
-                stack_pop(stack, ValType::I32, instr)?;
+                stack_pop(stack, base_len, ValType::I32, instr)?;
                 stack.push(ValType::F32);
             }
             Instr::F32Store { .. } => {
                 if !has_memory {
                     return Err(ValidationError::MemoryRequired);
                 }
-                stack_pop(stack, ValType::F32, instr)?;
-                stack_pop(stack, ValType::I32, instr)?;
+                stack_pop(stack, base_len, ValType::F32, instr)?;
+                stack_pop(stack, base_len, ValType::I32, instr)?;
             }
             Instr::F64Load { .. } => {
                 if !has_memory {
                     return Err(ValidationError::MemoryRequired);
                 }
-                stack_pop(stack, ValType::I32, instr)?;
+                stack_pop(stack, base_len, ValType::I32, instr)?;
                 stack.push(ValType::F64);
             }
             Instr::F64Store { .. } => {
                 if !has_memory {
                     return Err(ValidationError::MemoryRequired);
                 }
-                stack_pop(stack, ValType::F64, instr)?;
-                stack_pop(stack, ValType::I32, instr)?;
+                stack_pop(stack, base_len, ValType::F64, instr)?;
+                stack_pop(stack, base_len, ValType::I32, instr)?;
             }
             Instr::F32Add | Instr::F32Sub | Instr::F32Mul | Instr::F32Div | Instr::F32Copysign => {
-                stack_pop(stack, ValType::F32, instr)?;
-                stack_pop(stack, ValType::F32, instr)?;
+                stack_pop(stack, base_len, ValType::F32, instr)?;
+                stack_pop(stack, base_len, ValType::F32, instr)?;
                 stack.push(ValType::F32);
             }
             Instr::F32Neg | Instr::F32Abs | Instr::F32Sqrt => {
-                stack_pop(stack, ValType::F32, instr)?;
+                stack_pop(stack, base_len, ValType::F32, instr)?;
                 stack.push(ValType::F32);
             }
             Instr::F32Eq | Instr::F32Gt | Instr::F32Lt | Instr::F32Le | Instr::F32Ge => {
-                stack_pop(stack, ValType::F32, instr)?;
-                stack_pop(stack, ValType::F32, instr)?;
+                stack_pop(stack, base_len, ValType::F32, instr)?;
+                stack_pop(stack, base_len, ValType::F32, instr)?;
                 stack.push(ValType::I32);
             }
             Instr::F64Add | Instr::F64Sub | Instr::F64Mul | Instr::F64Div => {
-                stack_pop(stack, ValType::F64, instr)?;
-                stack_pop(stack, ValType::F64, instr)?;
+                stack_pop(stack, base_len, ValType::F64, instr)?;
+                stack_pop(stack, base_len, ValType::F64, instr)?;
                 stack.push(ValType::F64);
             }
             Instr::F64Neg | Instr::F64Abs => {
-                stack_pop(stack, ValType::F64, instr)?;
+                stack_pop(stack, base_len, ValType::F64, instr)?;
                 stack.push(ValType::F64);
             }
             Instr::F64Gt | Instr::F64Lt => {
-                stack_pop(stack, ValType::F64, instr)?;
-                stack_pop(stack, ValType::F64, instr)?;
+                stack_pop(stack, base_len, ValType::F64, instr)?;
+                stack_pop(stack, base_len, ValType::F64, instr)?;
                 stack.push(ValType::I32);
             }
             Instr::Drop => {
-                stack.pop().ok_or_else(|| ValidationError::StackUnderflow {
-                    instr: instr.clone(),
-                })?;
+                stack_pop_any(stack, base_len, instr)?;
             }
             Instr::LocalGet { index } => {
                 if *index >= total_locals {
@@ -810,7 +782,7 @@ fn validate_instr_list(
                     });
                 }
                 let ty = local_type(sig, locals_decl, *index)?;
-                stack_pop(stack, ty, instr)?;
+                stack_pop(stack, base_len, ty, instr)?;
             }
             Instr::CallImport { index } => {
                 let imp = imports
@@ -820,7 +792,7 @@ fn validate_instr_list(
                         total: imports.len() as u32,
                     })?;
                 for &param_ty in imp.sig.params.iter().rev() {
-                    stack_pop(stack, param_ty, instr)?;
+                    stack_pop(stack, base_len, param_ty, instr)?;
                 }
                 stack.push(imp.sig.results[0]);
             }
@@ -832,7 +804,7 @@ fn validate_instr_list(
                         total: helpers.len() as u32,
                     })?;
                 for &param_ty in h.sig.params.iter().rev() {
-                    stack_pop(stack, param_ty, instr)?;
+                    stack_pop(stack, base_len, param_ty, instr)?;
                 }
                 stack.push(h.sig.results[0]);
             }

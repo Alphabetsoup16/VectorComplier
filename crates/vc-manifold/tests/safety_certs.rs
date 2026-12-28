@@ -73,6 +73,7 @@ fn cert_bench_v1_all_10_scenarios_pass_with_z3_and_dsse_ed25519() {
         });
         if let Some(ref b64) = comp_b64 {
             req["component_b64"] = json!(b64);
+            req["slice_params"] = sc["slice_params"].clone();
         }
         if let Some(cases) = sc.get("cases") {
             req["cases"] = cases.clone();
@@ -82,6 +83,8 @@ fn cert_bench_v1_all_10_scenarios_pass_with_z3_and_dsse_ed25519() {
             .execute("manifold_verify", req)
             .unwrap_or_else(|e| panic!("manifold_verify `{id}` failed: {e:?}"));
         assert_eq!(issued.structured["mode"], json!("certificate"));
+        assert_eq!(issued.structured["proof_scope"], "input_ir");
+        assert_eq!(issued.structured["artifact_matches_lowering"], true);
 
         if expect_proven {
             assert_eq!(
@@ -104,12 +107,21 @@ fn cert_bench_v1_all_10_scenarios_pass_with_z3_and_dsse_ed25519() {
             });
             if let Some(ref b64) = comp_b64 {
                 verify_req["component_b64"] = json!(b64);
+                verify_req["slice_params"] = sc["slice_params"].clone();
             }
             let verified = engine
                 .execute("manifold_verify", verify_req)
                 .unwrap_or_else(|e| panic!("verify_certificate `{id}` failed: {e:?}"));
             assert_eq!(verified.structured["mode"], json!("verify_certificate"));
             assert_eq!(verified.structured["all_contracts_proven"], json!(true));
+            assert_eq!(verified.structured["proof_scope"], "input_ir");
+            assert_eq!(
+                verified.structured["artifact_matches_lowering"],
+                comp_b64
+                    .as_ref()
+                    .map(|_| true)
+                    .map_or(Value::Null, Value::Bool)
+            );
             if is_component {
                 assert_eq!(
                     verified.structured["certificate"]["artifact_kind"],
@@ -229,4 +241,42 @@ fn cert_bench_v1_all_10_scenarios_pass_with_z3_and_dsse_ed25519() {
         )
         .expect("write benchmark report");
     }
+}
+
+#[test]
+fn structurally_valid_unrelated_component_can_only_be_checked_independently() {
+    let ir = |value| {
+        json!({
+            "program_ir_version": 2,
+            "export_name": "run",
+            "func": {
+                "sig": {"params": [], "results": ["i32"]},
+                "locals": [],
+                "body": [{"op": "i32_const", "value": value}, {"op": "return"}]
+            }
+        })
+    };
+    let unrelated: Module = serde_json::from_value(ir(8)).expect("parse component fixture");
+    let artifact = vc_lower_wasm::lower_component(&unrelated, None).expect("lower component");
+    let mut request = json!({
+        "ir": ir(7),
+        "contracts": [],
+        "component_b64": BASE64_STD.encode(artifact)
+    });
+    let engine = ManifoldEngine::new(ManifoldConfig::default());
+    let error = engine
+        .execute("manifold_verify", request.clone())
+        .expect_err("unrelated component");
+    assert!(error.message.contains("does not match the compiler output"));
+
+    request["proof_only"] = json!(true);
+    let result = engine
+        .execute("manifold_verify", request)
+        .expect("independent checks")
+        .structured;
+    assert_eq!(result["mode"], "contract_check");
+    assert_eq!(result["proof_scope"], "input_ir");
+    assert_eq!(result["component_verified"], true);
+    assert!(result["artifact_matches_lowering"].is_null());
+    assert!(result["cert_bundle"].is_null());
 }

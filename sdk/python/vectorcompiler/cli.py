@@ -96,6 +96,131 @@ def render_mcp_config(client: str, binary_path: str | None = None) -> str:
     return json.dumps(payload, indent=2)
 
 
+def _eval_summary(data: Any, filename: str) -> dict[str, Any]:
+    """Summarize the flagship v1 and M3 paired result formats."""
+    if not isinstance(data, dict):
+        raise ValueError("expected a benchmark result object")
+
+    def object_field(parent: dict[str, Any], key: str) -> dict[str, Any]:
+        value = parent.get(key)
+        if value is None:
+            return {}
+        if not isinstance(value, dict):
+            raise ValueError(f"expected an object for {key}")
+        return value
+
+    paired_suite = "executable_bench_136_paired_1shot_greedy"
+    if data.get("protocol_version") == "research_v1" and paired_suite in data:
+        arms = object_field(data, paired_suite)
+        if not arms:
+            raise ValueError(f"missing arm metrics for {paired_suite}")
+        metrics = (
+            "solved",
+            "valid",
+            "total",
+            "p50_ms",
+            "p95_ms",
+            "mean_text_tokens",
+            "mean_ir_tokens",
+        )
+        for name, arm in arms.items():
+            if not isinstance(arm, dict) or any(
+                type(arm.get(key)) not in (int, float) or not 0 <= arm[key] < float("inf")
+                for key in metrics
+            ):
+                raise ValueError(f"invalid paired metrics for {name}")
+            solved, valid, total = (arm[key] for key in ("solved", "valid", "total"))
+            if (
+                any(type(n) is not int for n in (solved, valid, total))
+                or not 0 <= solved <= valid <= total
+                or total == 0
+            ):
+                raise ValueError(f"invalid paired task counts for {name}")
+        summary = {
+            "file": filename,
+            "source_model": data.get("backbone"),
+            "suite": paired_suite,
+            "milestone": data.get("milestone"),
+            "arms": {name: {key: arm[key] for key in metrics} for name, arm in arms.items()},
+        }
+        for key in ("wall_seconds", "job_status"):
+            if key in data:
+                summary[key] = data[key]
+        return summary
+
+    totals = data.get("totals_256")
+    head = data.get("native_wasm_head")
+    if (
+        data.get("schema_version") != 1
+        or not isinstance(totals, dict)
+        or not isinstance(head, dict)
+    ):
+        raise ValueError("unsupported benchmark result format (expected flagship v1 or M3 paired)")
+    for mode in ("greedy", "flex_bo8", "turn2_flex"):
+        count = totals.get(mode)
+        if type(count) is not int or not 0 <= count <= 256:
+            raise ValueError(f"invalid flagship totals_256.{mode}")
+
+    greedy = object_field(head, "external_transfer_40")
+    flex = object_field(head, "external_transfer_40_flex") or object_field(
+        object_field(head, "flex_best_of_k"), "external_transfer_40"
+    )
+    turn2 = object_field(head, "external_transfer_40_turn2") or object_field(
+        object_field(head, "turn2_flex_repair"), "external_transfer_40"
+    )
+    greedy_suites = (
+        "plb_40",
+        "order_20",
+        "slice_16",
+        "comp_20",
+        "algo_160",
+        "external_transfer_40",
+    )
+    tokens = [object_field(head, suite).get("code_tokens_emitted") for suite in greedy_suites]
+    return {
+        "file": filename,
+        "source_model": data.get("source_model") or data.get("backbone"),
+        "greedy_256": totals["greedy"],
+        "flex_bo8_256": totals["flex_bo8"],
+        "turn2_flex_256": totals["turn2_flex"],
+        "ext_40": {
+            "greedy": greedy.get("solved"),
+            "flex": flex.get("solved"),
+            "turn2": turn2.get("solved"),
+        },
+        "code_tokens_emitted": sum(tokens)
+        if all(type(n) is int and n >= 0 for n in tokens)
+        else None,
+        "total_seconds": data.get("total_seconds"),
+    }
+
+
+def _print_eval_summary(summary: dict[str, Any]) -> None:
+    print(f"ExecutableBench Summary ({summary['file']})")
+    print(f"  model: {summary['source_model'] or 'unreported'}")
+    if "arms" in summary:
+        for name, arm in summary["arms"].items():
+            print(
+                f"  {name}: solved {arm['solved']}/{arm['total']}, "
+                f"valid {arm['valid']}/{arm['total']}, "
+                f"p50/p95 {arm['p50_ms']}/{arm['p95_ms']} ms, "
+                f"mean text/IR tokens {arm['mean_text_tokens']}/{arm['mean_ir_tokens']}"
+            )
+        if "job_status" in summary:
+            print(f"  job status: {summary['job_status']}")
+        return
+
+    for mode in ("greedy_256", "flex_bo8_256", "turn2_flex_256"):
+        print(f"  {mode}: {summary[mode]}/256")
+    ext = summary["ext_40"]
+    transfer = ", ".join(f"{mode}={n}/40" for mode, n in ext.items() if n is not None)
+    if transfer:
+        print(f"  ext_40: {transfer}")
+    tokens = summary["code_tokens_emitted"]
+    if tokens is not None:
+        print(f"  code_tokens (greedy): {tokens}")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="vectorcompiler",
@@ -141,7 +266,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p_eval = sub.add_parser(
         "eval-suite",
-        help="Inspect and print exactness, validity, and latency for a benchmark result JSON",
+        help="Summarize a flagship v1 or M3 paired benchmark result JSON",
     )
     p_eval.add_argument(
         "result_path",
@@ -233,32 +358,15 @@ def main(argv: list[str] | None = None) -> int:
         if not res_path.is_file():
             print(f"error: result JSON not found: {res_path}", file=sys.stderr)
             return 1
-        data = json.loads(res_path.read_text(encoding="utf-8"))
-        totals = data.get("totals_256") or {}
-        nw = data.get("native_wasm_head") or {}
-        ext_g = (nw.get("external_transfer_40") or {}).get("solved")
-        ext_f = (nw.get("external_transfer_40_flex") or {}).get("solved")
-        ext_t2 = (nw.get("external_transfer_40_turn2") or {}).get("solved")
-        summary = {
-            "source_model": data.get("source_model") or data.get("backbone"),
-            "file": res_path.name,
-            "greedy_256": totals.get("greedy"),
-            "flex_bo8_256": totals.get("flex_bo8"),
-            "turn2_flex_256": totals.get("turn2_flex"),
-            "ext_40": {"greedy": ext_g, "flex": ext_f, "turn2": ext_t2},
-            "code_tokens_emitted": 0,
-            "total_seconds": data.get("total_seconds"),
-        }
+        try:
+            summary = _eval_summary(json.loads(res_path.read_text(encoding="utf-8")), res_path.name)
+        except (OSError, ValueError) as exc:
+            print(f"error: cannot summarize {res_path.name}: {exc}", file=sys.stderr)
+            return 1
         if args.json:
             print(json.dumps(summary, indent=2))
         else:
-            print(f"ExecutableBench Summary ({summary['file']})")
-            print(f"  model      : {summary['source_model']}")
-            print(f"  greedy_256 : {summary['greedy_256']}/256")
-            print(f"  flex_bo8   : {summary['flex_bo8_256']}/256")
-            print(f"  turn2_flex : {summary['turn2_flex_256']}/256")
-            print(f"  ext_40     : G={ext_g} F={ext_f} T2={ext_t2}")
-            print("  code_tokens: 0")
+            _print_eval_summary(summary)
         return 0
 
     return 2

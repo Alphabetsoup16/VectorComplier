@@ -18,6 +18,7 @@
 
 - For SDK runs, explicit binary paths take priority over `MANIFOLD_BIN` and `VECTORC_BIN`. Set both variables to test a particular build.
 - In accelerator batches the IR export is the default. An explicit missing export fails the request without counting as a Wasm trap. Integer arguments must fit the signed type. Bare integer arguments are i32.
+- `manifold run` returns finite floating-point values as JSON numbers and preserves signed zero. NaN and infinities return an execution error with the result's IEEE-754 bits. In a batch with `continue_on_error`, the affected row reports the error and the other rows still run.
 - Workspace tests keep benchmark summaries in memory. To regenerate the four integration reports, set `VC_BENCH_REPORT_DIR` to an absolute output directory when running `cargo test --locked -p vc-manifold --test module_plan --test safety_certs --test simd_gpu --test wasi_apps`. Review them before replacing published results, especially hardware-specific measurements.
 
 ## Standard Verification Commands

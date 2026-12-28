@@ -364,14 +364,15 @@ def create_latent_http_server(
 
         def _send_sse_events(
             self,
-            events: list[tuple[str, dict[str, Any]]],
+            events: list[tuple[str | None, dict[str, Any] | str]],
             *,
             extra_headers: dict[str, str] | None = None,
         ) -> None:
-            chunks = [
-                f"event: {event_name}\ndata: {json.dumps(payload)}\n\n".encode()
-                for event_name, payload in events
-            ]
+            chunks = []
+            for event_name, payload in events:
+                event = f"event: {event_name}\n" if event_name else ""
+                data = payload if isinstance(payload, str) else json.dumps(payload)
+                chunks.append(f"{event}data: {data}\n\n".encode())
             body = b"".join(chunks)
             self.send_response(int(HTTPStatus.OK))
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
@@ -589,13 +590,51 @@ def create_latent_http_server(
                 _bump_route("latent")
                 assumptions = res["verdict_assumptions"]
                 if not is_anthropic:
+                    now = time.time()
+                    common = {
+                        "id": f"chatcmpl-vc-{int(now * 1000)}",
+                        "created": int(now),
+                        "model": str(req.get("model") or MODEL_ID),
+                    }
+                    usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+                    metadata = {"vectorcompiler": res, "verdict_assumptions": assumptions}
+                    route_header = {"X-VectorCompiler-Route": "latent"}
+                    if req.get("stream") is True:
+                        options = req.get("stream_options")
+                        include_usage = (
+                            isinstance(options, dict) and options.get("include_usage") is True
+                        )
+                        chunk = {**common, "object": "chat.completion.chunk"}
+                        if include_usage:
+                            chunk["usage"] = None
+                        events: list[tuple[str | None, dict[str, Any] | str]] = [
+                            (
+                                None,
+                                {
+                                    **chunk,
+                                    "choices": [
+                                        {"index": 0, "delta": delta, "finish_reason": finish}
+                                    ],
+                                    **(metadata if finish else {}),
+                                },
+                            )
+                            for delta, finish in (
+                                ({"role": "assistant"}, None),
+                                ({"content": rendered}, None),
+                                ({}, "stop"),
+                            )
+                        ]
+                        if include_usage:
+                            events.append((None, {**chunk, "choices": [], "usage": usage}))
+                        events.append((None, "[DONE]"))
+                        self._send_sse_events(events, extra_headers=route_header)
+                        return
+
                     self._send_json(
                         HTTPStatus.OK,
                         {
-                            "id": f"chatcmpl-vc-{int(time.time() * 1000)}",
+                            **common,
                             "object": "chat.completion",
-                            "created": int(time.time()),
-                            "model": str(req.get("model") or MODEL_ID),
                             "choices": [
                                 {
                                     "index": 0,
@@ -603,15 +642,10 @@ def create_latent_http_server(
                                     "finish_reason": "stop",
                                 }
                             ],
-                            "usage": {
-                                "prompt_tokens": 0,
-                                "completion_tokens": 0,
-                                "total_tokens": 0,
-                            },
-                            "vectorcompiler": res,
-                            "verdict_assumptions": assumptions,
+                            "usage": usage,
+                            **metadata,
                         },
-                        extra_headers={"X-VectorCompiler-Route": "latent"},
+                        extra_headers=route_header,
                     )
                     return
 

@@ -35,6 +35,22 @@ To trust a certified artifact (with `DSSEv1` receipt and `tier == "formally_prov
 
 ---
 
+### Safety certificate scope
+
+The safety-contract solver proves properties of Program IR v2 and reports
+`proof_scope: input_ir`. Certificate issuance requires byte-for-byte agreement
+with deterministic lowering of that IR. For a component, pass the same
+`slice_params` used by `emit_component`. Applying the IR contract to the
+artifact relies on the trusted compiler and, for components, its Canonical ABI
+adapter. Component validation checks the binary structure separately.
+
+When verifying a bundle, pass both the IR and artifact to check their signed
+digests and reproduce the lowering. `artifact_matches_lowering` is true when
+the bytes match the current compiler, false when reproduction fails, and null
+when either input is absent. A valid signature on a legacy bundle alone
+establishes the signer's attestation. With `proof_only`, supplied artifacts
+are checked independently and the result has no signed bundle.
+
 ## 3. Foreign / Host Import Axioms
 
 When a synthesized or composed module imports host functions (`module.imports` / `call_import_*`), those host functions are outside Wasm self-contained semantics:

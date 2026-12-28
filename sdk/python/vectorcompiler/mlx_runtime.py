@@ -2229,7 +2229,11 @@ class LocalLatentRuntime:
         interface: str = "exports",
         slice_params: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
-        """Compile natural-language prompt directly from local LLM hidden states to verified Wasm."""
+        """Compile local LLM hidden states to Wasm and return available verification evidence.
+
+        The bundled latent server raises ManifoldError for typed misses. A second
+        pass requires a compatible server to return a successful unsolved result.
+        """
         if not prompt.strip():
             raise ManifoldError("`prompt` must be a non-empty string")
 
@@ -2269,8 +2273,9 @@ class LocalLatentRuntime:
         res = synth_resp.get("result") or {}
         turn2_used = False
 
-        # Optional in-LLM Turn-2 feedback loop when Turn-1 misses public `typed_cases`.
-        if eff_cases and not res.get("solved_cases"):
+        # Compatibility path for successful unsolved replies. The bundled server
+        # reports typed misses as error frames without feedback and raises above.
+        if eff_cases and res.get("ok") is True and res.get("solved_cases") is False:
             h_turn2: Any | None = None
             if self._turn2_fn is not None:
                 h_turn2 = self._turn2_fn(prompt, hidden, res, eff_cases)
@@ -2334,6 +2339,9 @@ class LocalLatentRuntime:
                 "code_tokens_emitted": 0,
             },
         }
+        for key in ("solver", "proven_formal", "equivalent", "receipt_digest"):
+            if key in res:
+                out[key] = res[key]
         if comp_info is not None:
             out["component"] = comp_info
         return out

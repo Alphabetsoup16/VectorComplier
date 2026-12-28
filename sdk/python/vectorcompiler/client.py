@@ -609,6 +609,7 @@ class ManifoldClient:
         ir_path: str | Path | None = None,
         component_b64: str | None = None,
         component_path: str | Path | None = None,
+        slice_params: list[dict[str, Any]] | None = None,
         cases: list[dict[str, Any]] | None = None,
         fuel: int = 50_000,
         solver: str = "auto",
@@ -635,6 +636,8 @@ class ManifoldClient:
             payload["component_b64"] = component_b64
         if component_path is not None:
             payload["component_path"] = str(component_path)
+        if slice_params is not None:
+            payload["slice_params"] = slice_params
         if cases is not None:
             payload["cases"] = cases
         if cert_out is not None:
@@ -655,6 +658,7 @@ class ManifoldClient:
         wasm_path: str | Path | None = None,
         component_b64: str | None = None,
         component_path: str | Path | None = None,
+        slice_params: list[dict[str, Any]] | None = None,
         ir: dict[str, Any] | None = None,
         ir_path: str | Path | None = None,
         require_all_proven: bool = True,
@@ -675,6 +679,8 @@ class ManifoldClient:
             payload["component_b64"] = component_b64
         if component_path is not None:
             payload["component_path"] = str(component_path)
+        if slice_params is not None:
+            payload["slice_params"] = slice_params
         if ir is not None:
             payload["ir"] = ir
         if ir_path is not None:

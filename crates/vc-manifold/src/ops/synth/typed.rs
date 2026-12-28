@@ -2124,7 +2124,11 @@ fn concrete_match_error(got: ConcreteVal, want: ConcreteVal) -> Option<(bool, f6
                 Some((false, 50.0))
             } else {
                 let diff = f64::from((a - b).abs());
-                let eq = a.to_bits() == b.to_bits() || diff <= 1e-5;
+                let eq = if a == 0.0 && b == 0.0 {
+                    a.to_bits() == b.to_bits()
+                } else {
+                    diff <= 1e-5
+                };
                 Some((eq, (1.0 + diff).ln()))
             }
         }
@@ -2473,7 +2477,8 @@ fn verify_typed_wasm_cases(
                     (WasmScalar::I32(a), TypedScalar::I32(b)) => a == b,
                     (WasmScalar::I64(a), TypedScalar::I64(b)) => a == b,
                     (WasmScalar::F32(a), TypedScalar::F32(b)) => {
-                        (a.is_nan() && b.is_nan()) || (a - b).abs() <= 1e-5
+                        concrete_match_error(ConcreteVal::F32(a), ConcreteVal::F32(b))
+                            .is_some_and(|(matched, _)| matched)
                     }
                     _ => false,
                 };
@@ -2517,7 +2522,8 @@ fn verify_typed_wasm_cases(
                 (WasmScalar::I32(a), TypedScalar::I32(b)) => a == b,
                 (WasmScalar::I64(a), TypedScalar::I64(b)) => a == b,
                 (WasmScalar::F32(a), TypedScalar::F32(b)) => {
-                    (a.is_nan() && b.is_nan()) || (a - b).abs() <= 1e-5
+                    concrete_match_error(ConcreteVal::F32(a), ConcreteVal::F32(b))
+                        .is_some_and(|(matched, _)| matched)
                 }
                 _ => false,
             };

@@ -487,3 +487,104 @@ fn lifts_and_preserves_bulk_memory_fill_and_copy_in_wasmtime() {
         );
     }
 }
+
+#[test]
+fn control_frame_operands_agree_with_wasm_validation() {
+    use vc_ir::{Instr, ValType, ValidationError};
+
+    for (kind, invalid, valid) in [
+        (
+            "block",
+            "i32.const 7 block drop i32.const 8 end",
+            "i32.const 7 block i32.const 8 drop end",
+        ),
+        (
+            "loop",
+            "i32.const 7 loop drop i32.const 8 end",
+            "i32.const 7 loop i32.const 8 drop end",
+        ),
+        (
+            "br_if",
+            "block (result i32) i32.const 7 block i32.const 1 br_if 1 end end",
+            "block (result i32) i32.const 7 block i32.const 7 i32.const 1 br_if 1 drop end end",
+        ),
+    ] {
+        let ir = |valid: bool| {
+            let mut local = vec![Instr::I32Const { value: 8 }, Instr::Drop];
+            if !valid {
+                local.reverse();
+            }
+            let mut body = vec![Instr::I32Const { value: 7 }];
+            match kind {
+                "block" => body.push(Instr::Block {
+                    result: None,
+                    body: local,
+                }),
+                "loop" => body.push(Instr::Loop {
+                    result: None,
+                    body: local,
+                }),
+                _ => {
+                    let mut inner = Vec::new();
+                    if valid {
+                        inner.push(Instr::I32Const { value: 7 });
+                    }
+                    inner.extend([Instr::I32Const { value: 1 }, Instr::BrIf { depth: 1 }]);
+                    if valid {
+                        inner.push(Instr::Drop);
+                    }
+                    body.push(Instr::Block {
+                        result: None,
+                        body: inner,
+                    });
+                    body = vec![Instr::Block {
+                        result: Some(ValType::I32),
+                        body,
+                    }];
+                }
+            }
+            body.push(Instr::Return);
+            vc_ir::Module {
+                program_ir_version: vc_ir::PROGRAM_IR_VERSION,
+                export_name: "run".into(),
+                imports: vec![],
+                memory_pages: None,
+                helpers: vec![],
+                func: vc_ir::Func {
+                    sig: vc_ir::FuncSig {
+                        params: vec![],
+                        results: vec![ValType::I32],
+                    },
+                    locals: vec![],
+                    body,
+                },
+            }
+        };
+        let wat_module = |body| {
+            wat::parse_str(format!(
+                r#"(module (func (export "run") (result i32) {body} return))"#
+            ))
+            .expect("parse Wasm fixture")
+        };
+        assert!(
+            wasmparser::Validator::new()
+                .validate_all(&wat_module(invalid))
+                .is_err(),
+            "{kind}"
+        );
+        assert!(
+            matches!(
+                vc_ir::validate_module(&ir(false)),
+                Err(ValidationError::StackUnderflow { .. })
+            ),
+            "{kind}"
+        );
+        wasmparser::Validator::new()
+            .validate_all(&wat_module(valid))
+            .expect("validate reference Wasm");
+        let binary = vc_lower_wasm::lower_module(&ir(true)).expect("lower valid IR");
+        wasmparser::Validator::new()
+            .validate_all(&binary)
+            .expect("validate compiler output");
+    }
+}

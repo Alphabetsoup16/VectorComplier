@@ -15,11 +15,13 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 from test_sdk import _write_synthetic_direct_decoder  # type: ignore[import-not-found]
 from vectorcompiler import (
     AGENT_PRESETS,
     LocalLatentRuntime,
+    ManifoldError,
     MlxQwenResidualBackend,
     build_agent_launch_env,
     build_verdict_assumptions,
@@ -99,7 +101,7 @@ class RuntimeAndServerTest(unittest.TestCase):
                 self.assertFalse(solved["telemetry"]["turn2_used"])
                 self.assertEqual(seen_turn2, [])
 
-                # Deterministic Turn-2 trigger test when Turn-1 reports unsolved public cases
+                # Exercise compatibility with servers that return successful unsolved results.
                 orig_synth = rt._latent.synth
                 call_idx = {"n": 0}
 
@@ -129,6 +131,92 @@ class RuntimeAndServerTest(unittest.TestCase):
                     self.assertEqual(seen_turn2, ["Identity function"])
                 finally:
                     rt._latent.synth = orig_synth  # type: ignore[method-assign]
+
+    def test_typed_miss_and_hard_error_are_terminal(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpd:
+            dec_path = Path(tmpd) / "synth_direct.safetensors"
+            _write_synthetic_direct_decoder(dec_path, d_in=64)
+            backend = _FakeBackend([[0.5] * 64])
+            callback = mock.Mock()
+            cases = [
+                {
+                    "args": [{"type": "i32", "value": arg}],
+                    "expect": {"type": "i32", "value": expected},
+                }
+                for arg, expected in enumerate((2137, -4403, 9139, 21757, 43177, 77951))
+            ]
+            with LocalLatentRuntime(backend, decoder_weights=dec_path, turn2_fn=callback) as rt:
+                frames: list[tuple[dict[str, Any], bytes, float]] = []
+                roundtrip = rt._latent._roundtrip
+
+                def record_response(*args: Any) -> tuple[dict[str, Any], bytes, float]:
+                    frame = roundtrip(*args)
+                    frames.append(frame)
+                    return frame
+
+                # The synthetic mapping exceeds the fast search and reaches the
+                # typed verification failure. Exercise the actual binary frame.
+                with (
+                    mock.patch.object(rt._latent, "_roundtrip", side_effect=record_response),
+                    self.assertRaisesRegex(
+                        ManifoldError, r"typed synthesis failed to satisfy all constraints.*\nHint:"
+                    ),
+                ):
+                    rt.compile_from_prompt(
+                        "Return the argument",
+                        param_types=["i32"],
+                        result_type="i32",
+                        typed_cases=cases,
+                        budget_ms=25,
+                    )
+                self.assertEqual(len(frames), 1)
+                metadata, feedback, _ = frames[0]
+                self.assertIs(metadata["ok"], False)
+                self.assertIn("hint", metadata)
+                self.assertNotIn("result", metadata)
+                self.assertNotIn("feedback_layout", metadata)
+                self.assertEqual(feedback, b"")
+                with self.assertRaisesRegex(ManifoldError, "missing `expect`"):
+                    rt.compile_from_prompt(
+                        "Return the argument",
+                        param_types=["i32"],
+                        result_type="i32",
+                        typed_cases=[{"args": [{"type": "i32", "value": 4}]}],
+                    )
+                callback.assert_not_called()
+                self.assertTrue(rt.warmup()["ok"])
+
+    def test_compile_preserves_proof_evidence(self) -> None:
+        cases = [{"args": [], "expect": {"type": "i32", "value": 42}}]
+        sample_results = (
+            ({"formal_equivalent": True, "solver": "z3"}, "formally_proven_z3", True),
+            ({"formal_equivalent": True, "solver": "fuzz"}, "verified_cases_bounded", None),
+            ({"formal_equivalent": True}, "verified_cases_bounded", None),
+            (
+                {"formal_equivalent": True, "solver": "z3", "proven_formal": False},
+                "verified_cases_bounded",
+                None,
+            ),
+        )
+        with LocalLatentRuntime(_FakeBackend([[0.5]])) as rt:
+            for proof, tier, formal in sample_results:
+                with self.subTest(proof=proof), mock.patch.object(rt._latent, "synth") as synth:
+                    synth.return_value = {
+                        "ok": True,
+                        "result": {
+                            "ok": True,
+                            "solved_cases": True,
+                            "cases_passed": 1,
+                            "cases_total": 1,
+                            **proof,
+                        },
+                    }
+                    result = rt.compile_from_prompt("Return 42", typed_cases=cases)
+                    for key, value in proof.items():
+                        self.assertEqual(result[key], value)
+                    verdict = build_verdict_assumptions(result, typed_cases=cases)
+                    self.assertEqual(verdict["tier"], tier)
+                    self.assertIs(verdict["z3_formal_equivalent"], formal)
 
     def test_openai_compatible_http_server_endpoints(self) -> None:
         with tempfile.TemporaryDirectory() as tmpd:
@@ -191,6 +279,49 @@ class RuntimeAndServerTest(unittest.TestCase):
                     self.assertEqual(chat["usage"]["completion_tokens"], 0)
                     self.assertTrue(chat["vectorcompiler"]["ok"])
                     self.assertIn("code_tokens=0", chat["choices"][0]["message"]["content"])
+
+                    stream_body = json.loads(chat_req.data)
+                    stream_body["stream"] = True
+                    for include_usage in (False, True):
+                        with self.subTest(include_usage=include_usage):
+                            stream_body["stream_options"] = {"include_usage": include_usage}
+                            stream_req = urllib.request.Request(
+                                chat_req.full_url,
+                                data=json.dumps(stream_body).encode("utf-8"),
+                                headers={"Content-Type": "application/json"},
+                            )
+                            with urllib.request.urlopen(stream_req, timeout=10) as resp:
+                                self.assertIn("text/event-stream", resp.headers["Content-Type"])
+                                self.assertEqual(resp.headers["X-VectorCompiler-Route"], "latent")
+                                events = resp.read().decode("utf-8").strip().split("\n\n")
+                            self.assertEqual(events[-1], "data: [DONE]")
+                            self.assertTrue(all(event.startswith("data: ") for event in events))
+                            chunks = [
+                                json.loads(event.removeprefix("data: ")) for event in events[:-1]
+                            ]
+                            self.assertEqual(len(chunks), 4 if include_usage else 3)
+                            self.assertEqual(len({chunk["id"] for chunk in chunks}), 1)
+                            self.assertTrue(
+                                all(chunk["object"] == "chat.completion.chunk" for chunk in chunks)
+                            )
+                            self.assertEqual(
+                                chunks[0]["choices"][0]["delta"], {"role": "assistant"}
+                            )
+                            self.assertEqual(
+                                chunks[1]["choices"][0]["delta"]["content"],
+                                chat["choices"][0]["message"]["content"],
+                            )
+                            self.assertEqual(chunks[2]["choices"][0]["finish_reason"], "stop")
+                            self.assertTrue(chunks[2]["vectorcompiler"]["ok"])
+                            self.assertEqual(
+                                chunks[2]["verdict_assumptions"], chat["verdict_assumptions"]
+                            )
+                            if include_usage:
+                                self.assertTrue(all(chunk["usage"] is None for chunk in chunks[:3]))
+                                self.assertEqual(chunks[3]["choices"], [])
+                                self.assertEqual(chunks[3]["usage"], chat["usage"])
+                            else:
+                                self.assertTrue(all("usage" not in chunk for chunk in chunks))
 
                     # Anthropic /v1/messages JSON response
                     anth_req = urllib.request.Request(

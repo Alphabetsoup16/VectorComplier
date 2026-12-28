@@ -6,7 +6,7 @@ use std::path::Path;
 use base64::{engine::general_purpose::STANDARD as BASE64_STD, Engine as _};
 use serde_json::{json, Value};
 use vc_ir::decompile::decompile_module;
-use vc_lower_wasm::{lift_wasm_function, lower_module};
+use vc_lower_wasm::{lift_wasm_function, lower_component, lower_module};
 use vc_refine::{canonicalize_module, EGraphConfig};
 use vc_smt::{
     check_safety_contract, diff_trace_against_predicted, equivalence_query_smtlib,
@@ -22,7 +22,7 @@ use vc_verify::{
 
 use super::common::{
     decode_hex_bytes, encode_hex_bytes, execution_registry, load_single_module, parse_lang,
-    parse_module_path, parse_module_value, parse_solver, read_bounded_bytes,
+    parse_module_path, parse_module_value, parse_slice_params, parse_solver, read_bounded_bytes,
     write_verification_receipt,
 };
 use super::{OpError, OpOutcome};
@@ -274,6 +274,25 @@ fn load_optional_artifact_bytes(
     Ok(None)
 }
 
+fn lower_certificate_artifact(
+    module: &vc_ir::Module,
+    kind: &str,
+    args: &serde_json::Map<String, Value>,
+) -> Result<Vec<u8>, OpError> {
+    let lowered = if kind == "component_wasm" {
+        let slices = parse_slice_params(args.get("slice_params"))?;
+        lower_component(module, Some(&slices))
+    } else {
+        lower_module(module)
+    };
+    lowered.map_err(|e| {
+        OpError::new(
+            format!("lower IR for safety certificate failed: {e:#}"),
+            "Ensure the IR and any component slice_params can be lowered.",
+        )
+    })
+}
+
 fn op_verify_certificate(args: &serde_json::Map<String, Value>) -> Result<OpOutcome, OpError> {
     let envelope: DsseEnvelope = if let Some(v) = args.get("cert_bundle") {
         serde_json::from_value(v.clone()).map_err(|e| {
@@ -321,15 +340,16 @@ fn op_verify_certificate(args: &serde_json::Map<String, Value>) -> Result<OpOutc
     })?;
 
     let artifact = load_optional_artifact_bytes(args)?;
-    let ir_bytes =
-        if args.contains_key("ir") || args.contains_key("ir_path") {
-            let m = load_single_module(args, "ir", "ir_path")?;
-            Some(serde_json::to_vec(&m).map_err(|e| {
-                OpError::new(format!("serialize IR failed: {e}"), "Check IR payload.")
-            })?)
-        } else {
-            None
-        };
+    let module = if args.contains_key("ir") || args.contains_key("ir_path") {
+        Some(load_single_module(args, "ir", "ir_path")?)
+    } else {
+        None
+    };
+    let ir_bytes = module
+        .as_ref()
+        .map(serde_json::to_vec)
+        .transpose()
+        .map_err(|e| OpError::new(format!("serialize IR failed: {e}"), "Check IR payload."))?;
     let require_all_proven = args
         .get("require_all_proven")
         .and_then(Value::as_bool)
@@ -349,6 +369,15 @@ fn op_verify_certificate(args: &serde_json::Map<String, Value>) -> Result<OpOutc
         )
     })?;
 
+    let artifact_matches_lowering =
+        module
+            .as_ref()
+            .zip(artifact.as_ref())
+            .map(|(module, (bytes, kind))| {
+                *kind == cert.artifact_kind
+                    && lower_certificate_artifact(module, kind, args)
+                        .is_ok_and(|lowered| lowered == *bytes)
+            });
     let summary = format!(
         "VERIFIED cert export={} kind={} artifact={} contracts={}/{}",
         cert.export_name,
@@ -362,6 +391,8 @@ fn op_verify_certificate(args: &serde_json::Map<String, Value>) -> Result<OpOutc
         structured: json!({
             "ok": true,
             "mode": "verify_certificate",
+            "proof_scope": "input_ir",
+            "artifact_matches_lowering": artifact_matches_lowering,
             "signature_scheme": "dsse-ed25519",
             "artifact_sha256": cert.artifact_sha256,
             "ir_sha256": cert.ir_sha256,
@@ -394,108 +425,111 @@ fn op_issue_certificate(args: &serde_json::Map<String, Value>) -> Result<OpOutco
         .and_then(Value::as_bool)
         .unwrap_or(true);
 
-    let (artifact_bytes, artifact_kind, component_verified) = if let Some((bytes, kind)) =
-        load_optional_artifact_bytes(args)?
+    let proof_only = args
+        .get("proof_only")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if proof_only
+        && ["cert_out", "signing_key", "signing_key_file"]
+            .iter()
+            .any(|key| args.get(*key).is_some())
     {
-        if kind == "component_wasm" {
-            CompiledComponent::new(&bytes).map_err(|e| {
-                OpError::new(
-                    format!("component verification failed during certification: {e:#}"),
-                    "Provide a valid Component Model binary (`0x0d` header).",
-                )
-            })?;
-            (bytes, kind, true)
-        } else {
-            let policy = WasmPolicy {
-                allow_imports: !module.imports.is_empty(),
-                allow_memory: module.memory_pages.is_some(),
-                allow_tables: false,
-            };
-            CompiledModule::new_with_policy(&bytes, policy, CompileLimits::default()).map_err(
-                |e| {
+        return Err(OpError::new(
+            "proof_only cannot issue a certificate",
+            "Omit signing options or disable proof_only.",
+        ));
+    }
+
+    let (artifact_bytes, artifact_kind, artifact_matches_lowering) =
+        match load_optional_artifact_bytes(args)? {
+            Some((bytes, kind)) if proof_only => (bytes, kind, None),
+            Some((bytes, kind)) => {
+                if bytes != lower_certificate_artifact(&module, kind, args)? {
+                    return Err(OpError::new(
+                        "certificate artifact does not match the compiler output for the supplied IR",
+                        "Pass the exact compiler output and matching component slice_params, or use proof_only for IR contracts.",
+                    ));
+                }
+                (bytes, kind, Some(true))
+            }
+            None => (
+                lower_certificate_artifact(&module, "core_wasm", args)?,
+                "core_wasm",
+                Some(true),
+            ),
+        };
+    let policy = WasmPolicy {
+        allow_imports: !module.imports.is_empty(),
+        allow_memory: module.memory_pages.is_some(),
+        allow_tables: false,
+    };
+    let compiled_core = if artifact_kind == "component_wasm" {
+        CompiledComponent::new(&artifact_bytes).map_err(|e| {
+            OpError::new(
+                format!("component verification failed during certification: {e:#}"),
+                "Provide a valid Component Model binary.",
+            )
+        })?;
+        None
+    } else {
+        Some(
+            CompiledModule::new_with_policy(&artifact_bytes, policy, CompileLimits::default())
+                .map_err(|e| {
                     OpError::new(
                         format!("core Wasm policy compile failed during certification: {e:#}"),
-                        "Check policy/artifact.",
+                        "Ensure IR and Wasm satisfy sandbox policy.",
                     )
-                },
-            )?;
-            (bytes, kind, false)
-        }
-    } else {
-        let bytes = lower_module(&module).map_err(|e| {
-            OpError::new(
-                format!("lower IR to Wasm for certificate failed: {e:#}"),
-                "Ensure IR lowers to valid core Wasm.",
-            )
-        })?;
-        let policy = WasmPolicy {
-            allow_imports: !module.imports.is_empty(),
-            allow_memory: module.memory_pages.is_some(),
-            allow_tables: false,
-        };
-        CompiledModule::new_with_policy(&bytes, policy, CompileLimits::default()).map_err(|e| {
-            OpError::new(
-                format!("core Wasm compile failed during certification: {e:#}"),
-                "Ensure IR satisfies sandbox policy.",
-            )
-        })?;
-        (bytes, "core_wasm", false)
+                })?,
+        )
     };
+    let component_verified = compiled_core.is_none();
     let artifact_sha256 = sha256_hex(&artifact_bytes);
 
     let mut cases_passed = 0usize;
     let mut cases_total = 0usize;
     let mut max_fuel_used = 0u64;
-    if let Some(cases_arr) = args.get("cases").and_then(Value::as_array) {
-        if !component_verified && !cases_arr.is_empty() {
-            let policy = WasmPolicy {
-                allow_imports: !module.imports.is_empty(),
-                allow_memory: module.memory_pages.is_some(),
-                allow_tables: false,
-            };
-            let compiled =
-                CompiledModule::new_with_policy(&artifact_bytes, policy, CompileLimits::default())
-                    .map_err(|e| OpError::new(e.to_string(), "Wasmtime compile failed."))?;
-            for (ci, case) in cases_arr.iter().enumerate() {
-                let c_args = parse_i32_args_value(case.get("args").unwrap_or(&Value::Null))?;
-                let expect = case
-                    .get("expect")
-                    .and_then(Value::as_i64)
-                    .and_then(|n| i32::try_from(n).ok())
-                    .ok_or_else(|| {
-                        OpError::new(
-                            format!("`cases[{ci}].expect` must be an i32 integer"),
-                            "Provide `{\"args\": [...], \"expect\": 0}`.",
-                        )
-                    })?;
-                cases_total += 1;
-                let (got, used) = compiled
-                    .invoke_i32_return_with_fuel_used(
-                        &module.export_name,
-                        &c_args,
-                        Limits {
-                            fuel,
-                            max_wall_ms: Some(5_000),
-                        },
-                        None,
+    if let (Some(compiled), Some(cases_arr)) =
+        (compiled_core, args.get("cases").and_then(Value::as_array))
+    {
+        for (ci, case) in cases_arr.iter().enumerate() {
+            let c_args = parse_i32_args_value(case.get("args").unwrap_or(&Value::Null))?;
+            let expect = case
+                .get("expect")
+                .and_then(Value::as_i64)
+                .and_then(|n| i32::try_from(n).ok())
+                .ok_or_else(|| {
+                    OpError::new(
+                        format!("`cases[{ci}].expect` must be an i32 integer"),
+                        "Provide `{\"args\": [...], \"expect\": 0}`.",
                     )
-                    .map_err(|e| {
-                        OpError::new(
-                            format!("certificate case {ci} trapped: {e:#}"),
-                            "Check module behavior and fuel limit.",
-                        )
-                    })?;
-                if got != expect {
-                    return Err(OpError::new(
+                })?;
+            cases_total += 1;
+            let (got, used) = compiled
+                .invoke_i32_return_with_fuel_used(
+                    &module.export_name,
+                    &c_args,
+                    Limits {
+                        fuel,
+                        max_wall_ms: Some(5_000),
+                    },
+                    None,
+                )
+                .map_err(|e| {
+                    OpError::new(
+                        format!("certificate case {ci} trapped: {e:#}"),
+                        "Check module behavior and fuel limit.",
+                    )
+                })?;
+            if got != expect {
+                return Err(OpError::new(
                         format!(
                             "certificate execution check {ci} failed: args={c_args:?} expected={expect} got={got}"
                         ),
                         "Fix implementation or test expectation before certifying.",
                     ));
-                }
-                cases_passed += 1;
-                max_fuel_used = max_fuel_used.max(used);
             }
+            cases_passed += 1;
+            max_fuel_used = max_fuel_used.max(used);
         }
     }
 
@@ -531,20 +565,6 @@ fn op_issue_certificate(args: &serde_json::Map<String, Value>) -> Result<OpOutco
     }
 
     let all_contracts_proven = verdicts.iter().all(|v| v.proven && v.proven_formal);
-    let proof_only = args
-        .get("proof_only")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    if proof_only
-        && ["cert_out", "signing_key", "signing_key_file"]
-            .iter()
-            .any(|key| args.get(*key).is_some())
-    {
-        return Err(OpError::new(
-            "proof_only cannot issue a certificate",
-            "Omit signing options or disable proof_only.",
-        ));
-    }
     if proof_only || !all_contracts_proven {
         if args.get("cert_out").is_some() && require_all_proven {
             return Err(OpError::new(
@@ -579,6 +599,9 @@ fn op_issue_certificate(args: &serde_json::Map<String, Value>) -> Result<OpOutco
             structured: json!({
                 "ok": true,
                 "mode": if proof_only { "contract_check" } else { "certificate" },
+                "proof_scope": "input_ir",
+                "artifact_matches_lowering": artifact_matches_lowering,
+                "component_verified": component_verified,
                 "all_contracts_proven": all_contracts_proven,
                 "artifact_sha256": artifact_sha256,
                 "ir_sha256": ir_sha256,
@@ -674,6 +697,8 @@ fn op_issue_certificate(args: &serde_json::Map<String, Value>) -> Result<OpOutco
         structured: json!({
             "ok": true,
             "mode": "certificate",
+            "proof_scope": "input_ir",
+            "artifact_matches_lowering": artifact_matches_lowering,
             "signature_scheme": "dsse-ed25519",
             "schema_version": cert.schema_version,
             "all_contracts_proven": true,
@@ -866,13 +891,21 @@ fn scalar_i32_value(scalar: &WasmScalar) -> Option<i32> {
     }
 }
 
-fn scalar_to_json(scalar: &WasmScalar) -> Value {
-    match scalar {
+fn scalar_to_json(scalar: &WasmScalar) -> Result<Value, OpError> {
+    let nonfinite = |ty, bits: String| {
+        OpError::new(
+            format!("nonfinite {ty} execution result (bits {bits})"),
+            "Inspect the Wasm arithmetic or reinterpret the result as integer bits.",
+        )
+    };
+    Ok(match scalar {
         WasmScalar::I32(v) => json!({"type": "i32", "value": v}),
         WasmScalar::I64(v) => json!({"type": "i64", "value": v}),
-        WasmScalar::F32(v) => json!({"type": "f32", "value": v}),
-        WasmScalar::F64(v) => json!({"type": "f64", "value": v}),
-    }
+        WasmScalar::F32(v) if v.is_finite() => json!({"type": "f32", "value": v}),
+        WasmScalar::F64(v) if v.is_finite() => json!({"type": "f64", "value": v}),
+        WasmScalar::F32(v) => return Err(nonfinite("f32", format!("0x{:08x}", v.to_bits()))),
+        WasmScalar::F64(v) => return Err(nonfinite("f64", format!("0x{:016x}", v.to_bits()))),
+    })
 }
 
 fn scalar_to_display(scalar: &WasmScalar) -> String {
@@ -1232,6 +1265,7 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
         let mut all_matched = true;
         let mut batch_results = Vec::with_capacity(total);
         let mut first_scalar = None;
+        let mut first_scalar_json = None;
         let mut first_fuel = None;
         let mut first_mem_hex = None;
 
@@ -1247,28 +1281,29 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
                     limits,
                     reg_opt.as_ref(),
                 )?;
-                Ok((spec, output))
+                let scalar_json = scalar_to_json(&output.0)?;
+                Ok((spec, output, scalar_json))
             });
-            let (spec, (got_scalar, fuel_used, memory_out_hex, raw_mem_out)) = match execution {
-                Ok(result) => result,
-                Err(err) if continue_on_error => {
-                    all_matched = false;
-                    batch_results.push(json!({
-                        "index": index,
-                        "ok": false,
-                        "trapped": err.message.contains("wasm invoke trapped")
-                            || err.message.contains("wall-clock timeout exceeded"),
-                        "error": err.message,
-                    }));
-                    continue;
-                }
-                Err(err) => return Err(err),
-            };
+            let (spec, (got_scalar, fuel_used, memory_out_hex, raw_mem_out), scalar_json) =
+                match execution {
+                    Ok(result) => result,
+                    Err(err) if continue_on_error => {
+                        all_matched = false;
+                        batch_results.push(json!({
+                            "index": index,
+                            "ok": false,
+                            "trapped": err.message.contains("wasm invoke trapped")
+                                || err.message.contains("wall-clock timeout exceeded"),
+                            "error": err.message,
+                        }));
+                        continue;
+                    }
+                    Err(err) => return Err(err),
+                };
             let mem_ok = expect_mem.as_ref().is_none_or(|exp| {
                 raw_mem_out.len() >= exp.len() && &raw_mem_out[..exp.len()] == exp.as_slice()
             });
             let got_i32 = scalar_i32_value(&got_scalar);
-            let scalar_json = scalar_to_json(&got_scalar);
             let matched = spec
                 .expect
                 .map(|e| got_i32 == Some(e) && mem_ok)
@@ -1285,6 +1320,7 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
             }
             if index == 0 {
                 first_scalar = Some(got_scalar);
+                first_scalar_json = Some(scalar_json.clone());
                 first_fuel = fuel_used;
                 first_mem_hex.clone_from(&memory_out_hex);
             }
@@ -1322,7 +1358,7 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
             structured: json!({
                 "ok": all_ok,
                 "result_i32": first_scalar.as_ref().and_then(scalar_i32_value),
-                "result_scalar": first_scalar.as_ref().map(scalar_to_json),
+                "result_scalar": first_scalar_json,
                 "matched_expect": if any_expect { Some(all_matched) } else { None },
                 "wasm_bytes": wasm_bytes.len(),
                 "fuel_used": first_fuel,
@@ -1354,7 +1390,7 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
     )?;
 
     let got_i32 = scalar_i32_value(&got_scalar);
-    let scalar_json = scalar_to_json(&got_scalar);
+    let scalar_json = scalar_to_json(&got_scalar)?;
     let scalar_display = scalar_to_display(&got_scalar);
     let mem_ok = expect_mem.as_ref().is_none_or(|exp| {
         raw_mem_out.len() >= exp.len() && &raw_mem_out[..exp.len()] == exp.as_slice()
@@ -1414,6 +1450,63 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
 #[cfg(test)]
 mod receipt_tests {
     use super::receipt_evidence;
+
+    #[test]
+    fn float_results_preserve_signed_zero_and_report_nonfinite_bits() {
+        use serde_json::json;
+        for (ty, positive_inf, negative_inf) in [
+            ("f32", "0x7f800000", "0xff800000"),
+            ("f64", "0x7ff0000000000000", "0xfff0000000000000"),
+        ] {
+            let mut request = json!({
+                "ir": {
+                    "program_ir_version": 2,
+                    "export_name": "run",
+                    "func": {
+                        "sig": {"params": [ty, ty], "results": [ty]},
+                        "locals": [],
+                        "body": [
+                            {"op": "local_get", "index": 0},
+                            {"op": "local_get", "index": 1},
+                            {"op": format!("{ty}_div")},
+                            {"op": "return"}
+                        ]
+                    }
+                }
+            });
+            let args = |a, b| json!([{"type": ty, "value": a}, {"type": ty, "value": b}]);
+            request["typed_args"] = args(-0.0, 1.0);
+            let finite =
+                super::op_run(request.as_object().expect("request")).expect("finite result");
+            assert!(finite.structured["result_scalar"]["value"]
+                .as_f64()
+                .expect("finite float")
+                .is_sign_negative());
+            for (a, bits) in [(1.0, positive_inf), (-1.0, negative_inf)] {
+                request["typed_args"] = args(a, 0.0);
+                let error = super::op_run(request.as_object().expect("request"))
+                    .expect_err("nonfinite result");
+                assert!(error.message.contains(bits), "{}", error.message);
+            }
+            request
+                .as_object_mut()
+                .expect("request")
+                .remove("typed_args");
+            request["cases"] =
+                json!([{"typed_args": args(0.0, 0.0)}, {"typed_args": args(4.0, 2.0)}]);
+            request["continue_on_error"] = json!(true);
+            let batch = super::op_run(request.as_object().expect("request"))
+                .expect("batch result")
+                .structured;
+            assert_eq!(batch["cases_passed"], 1);
+            assert_eq!(batch["batch_results"][0]["trapped"], false);
+            assert!(batch["batch_results"][0]["error"]
+                .as_str()
+                .expect("row error")
+                .contains("nonfinite"));
+            assert_eq!(batch["batch_results"][1]["result_scalar"]["value"], 2.0);
+        }
+    }
 
     #[test]
     fn supplied_assertions_cannot_be_silently_dropped() {
