@@ -119,9 +119,9 @@ print(info.head_type, info.layer_split, info.num_params)
 
 ### 8. Direct Arena v2 — Fast 3-Head Consensus (`Qwen3-14B`, `0` Source Tokens)
 
-> **Source-only (PyPI note):** `vectorcompiler.arena_consensus` (`load_arena_direct_v2_consensus`, `FastConsensusArenaV2Runner`) is currently **source-only on `main`** (PR #80) and is **not** included in PyPI `vectorcompiler==6.13.0`. Install from source until the next wheel ships:
+> **Install:** `vectorcompiler.arena_consensus` (`load_arena_direct_v2_consensus`, `FastConsensusArenaV2Runner`) ships in `vectorcompiler>=6.14.0`:
 > ```bash
-> pip install "git+https://github.com/Alphabetsoup16/VectorComplier.git#subdirectory=sdk/python"
+> pip install "vectorcompiler>=6.14.0"
 > ```
 
 Load the pinned `Qwen/Qwen3-14B` Direct Arena v2 consensus ensemble (`swolf616/vectorcompiler`, revision `95c01e041d5eed433749309f2f6d3aaf835fa86a`) with SHA-256 verification and pass the manifest's `pinned_operating_point` explicitly (`decode_consensus_fast` defaults to `tau_prob=0.0`, ungated, when omitted):

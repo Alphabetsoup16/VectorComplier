@@ -4,6 +4,14 @@ All notable changes to VectorCompiler (`manifold` + `vectorc` + `vectorcompiler`
 
 ## [Unreleased]
 
+## [6.14.0] - 2026-12-28
+
+- Added Direct Arena v2 IR, codec, and fast 3-head consensus runner (`vectorcompiler.arena_consensus`: `load_arena_direct_v2_consensus`, `FastConsensusArenaV2Runner`, pinned `ARENA_DIRECT_V2_PUBLIC_RELEASE`). Pass the manifest's `pinned_operating_point` explicitly (`tau_prob=0.970`, `tau_margin=0.0`, `early_exit=True`).
+- Made compiled module reuse the default and separated learned decisions from compiler work (#81).
+- Kept Wasm execution deadlines, grown linear-memory readbacks, and isolated instance cleanup consistent (#83).
+- Added source privacy and release archive content verification before publishing (#84, #85).
+- Batched compatible SDK fallback cases with per-case outcomes, non-finite isolation, bounded memory readbacks, and preserved guest limits (#85).
+
 ## [6.13.0] - 2026-12-27
 
 - Reuse compiled Wasmtime components and process repeated inputs through native batch calls. The optional native extension must be rebuilt for the new entry points.
