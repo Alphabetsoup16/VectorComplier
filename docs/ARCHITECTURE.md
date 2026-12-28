@@ -1,6 +1,21 @@
 # Architecture
 
-VectorCompiler splits **learning/search** from **verification/execution** around a single typed narrow waist (**Program IR v2**) and three zero-FFI interchange contracts: `.safetensors` weights, the NDJSON `serve-oracle` protocol, and the length-prefixed binary `latent-server` (`latent_bin_v1`) tensor channel.
+One model reads a request. Its execution head chooses typed instructions. The compiler validates the program and lowers it to reusable WebAssembly. The direct path generates no source code. Search, assisted generation and offline teachers are separate experiments.
+
+## Reuse first
+
+Start with the [crate map](../crates/README.md) and a failing example. Extend an existing implementation when it fits. Otherwise evaluate a maintained library against that example before writing a replacement. Keep adapters small and preserve the existing interface.
+
+| Decision | Owner |
+| --- | --- |
+| Which operation, operands, order or control flow does the request imply? | The execution head learns these choices. |
+| Is the program representable, well typed and valid? | The codec and compiler enforce the grammar, types and lowering rules. |
+| Which implementation may run, with what permissions and limits? | The linker resolves approved dependencies. The application and runtime enforce access, resource limits and side effects. |
+| Did the program work? | Independent checks measure behavior. Keep test cases, proof assumptions and reference answers separate from model input. |
+
+First replay a known correct program through the codec, compiler and runtime. Fix failures there in code. If the replay succeeds but the head chooses incorrectly, isolate the decision on fresh development examples before changing training. A correct prediction rejected by a confidence gate calls for a separate calibration check.
+
+For a substantial addition, compare correctness, safety, license, maintenance and measured build or runtime cost. Keep custom code when an upstream option misses a documented requirement. When replacing a path, test both on the same fixtures, retain regression cases and remove the superseded implementation after parity. Revisit duplicate paths during periodic PR reviews.
 
 ![Dual-Loop Architecture](assets/architecture-pipeline.svg)
 

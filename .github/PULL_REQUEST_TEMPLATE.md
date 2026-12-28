@@ -2,6 +2,8 @@
 
 Describe what changed and why.
 
+For a new mechanism or dependency, name the existing owner, the upstream option considered, the deciding test and what this replaces.
+
 ## Verification
 
 - [ ] Checked the [repository map](https://github.com/Alphabetsoup16/VectorComplier/blob/main/AGENTS.md) and reviewed any changes to what ships.
