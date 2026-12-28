@@ -4,6 +4,14 @@ All notable changes to VectorCompiler (`manifold` + `vectorc` + `vectorcompiler`
 
 ## [Unreleased]
 
+## [6.13.0] - 2026-12-27
+
+- Reuse compiled Wasmtime components and process repeated inputs through native batch calls. The optional native extension must be rebuilt for the new entry points.
+- Compose modules with up to 64 helpers. Check capability policies and replay recorded evidence with explicit proof scope.
+- Tighten input bounds, stage assertions, helper identity checks and verification reporting. Some invalid requests that previously passed or wrapped now fail.
+- Check managed model assets and include the model manifest in the installed SDK. Existing model weights are unchanged.
+- Compare Python and Wasm invoice downloads on the interactive site. The recorded runtime measurements exclude model inference and compilation.
+
 ## [6.12.0] - 2026-12-27
 
 - Pipe JSON into `manifold solve 'x*y-z' --input -` or use a formula such as `popcount(x ^ y)`. Postfix programs still work. Arithmetic uses wrapping signed 32-bit integers.
