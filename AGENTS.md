@@ -3,7 +3,7 @@
 Keep the [project goal](docs/ROADMAP.md) clear in the README and Pages. When describing a result, say what the execution head chose, what the compiler supplied and what the tests checked. Label prepared demos, generated source and assisted runs separately from direct model results.
 
 Start with [CONTRIBUTING.md](CONTRIBUTING.md) and [the development guide](docs/DEVELOPMENT.md).
-Find an existing implementation and its closest test before adding a new entry point.
+**[Reuse first](docs/ARCHITECTURE.md#reuse-first).** Find the existing owner and closest test. For a new mechanism, check maintained upstream options first. Prefer extending one path or using a thin adapter. In the PR, name the gap, the alternative considered and the check that justifies the choice. Include what can be retired. Train only for demonstrated errors in learned decisions. Every fourth PR, review the combined changes for duplicate paths, regressions and dependencies that can be removed.
 
 | Change | Where it belongs |
 | --- | --- |
