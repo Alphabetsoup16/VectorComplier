@@ -26,7 +26,7 @@ use vc_verify::{
 
 use super::common::{
     ir_err, load_link_context_cached, load_single_module, parse_inline_io, parse_module_path,
-    parse_module_value, parse_opt_lang, parse_solver, read_bounded_bytes,
+    parse_module_value, parse_opt_lang, parse_slice_params, parse_solver, read_bounded_bytes,
     write_verification_receipt,
 };
 use super::{ManifoldEngine, OpError, OpOutcome};
@@ -624,34 +624,8 @@ impl ManifoldEngine {
                     .get("interface")
                     .and_then(Value::as_str)
                     .unwrap_or("exports");
-                let mut owned_slices: Vec<(usize, String)> = Vec::new();
-                if let Some(arr) = args.get("slice_params").and_then(Value::as_array) {
-                    for item in arr {
-                        let idx = item
-                            .get("index")
-                            .and_then(Value::as_u64)
-                            .and_then(|n| usize::try_from(n).ok())
-                            .ok_or_else(|| {
-                                OpError::new(
-                                    "`slice_params[].index` must be a non-negative integer",
-                                    "Pass `[{\"index\": 0, \"wit_type\": \"list<u8>\"}]`.",
-                                )
-                            })?;
-                        let wit_ty = item
-                            .get("wit_type")
-                            .and_then(Value::as_str)
-                            .ok_or_else(|| {
-                                OpError::new(
-                                    "`slice_params[].wit_type` must be a string",
-                                    "Use `list<u8>`, `list<s32>`, `list<s64>`, `list<f32>`, or `string`.",
-                                )
-                            })?;
-                        owned_slices.push((idx, wit_ty.to_string()));
-                    }
-                }
-                let slice_refs: Vec<(usize, &str)> =
-                    owned_slices.iter().map(|(i, s)| (*i, s.as_str())).collect();
-                let slice_opt = (!slice_refs.is_empty()).then_some(slice_refs.as_slice());
+                let slices = parse_slice_params(args.get("slice_params"))?;
+                let slice_opt = (!slices.is_empty()).then_some(slices.as_slice());
                 let wit = emit_wit_for_module(&module, package, interface, slice_opt);
                 let host_binding: Option<String> = match args
                     .get("host_lang")

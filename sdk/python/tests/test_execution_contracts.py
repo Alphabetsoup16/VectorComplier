@@ -453,3 +453,16 @@ def test_attachment_transport():
         assert result["result"] == [9]
         with pytest.raises(ManifoldError):
             client.call_tool("manifold_solve", args)
+
+
+def test_certificate_component_slice_mapping():
+    from vectorcompiler.client import ManifoldClient
+
+    client = SimpleNamespace(call_tool=lambda name, payload: payload)
+    slices = [{"index": 0, "wit_type": "list<u8>"}]
+    for method in (ManifoldClient.certify_contracts, ManifoldClient.verify_certificate):
+        assert (
+            method(client, component_path="demo.wasm", slice_params=slices)["slice_params"]
+            == slices
+        )
+        assert "slice_params" not in method(client)

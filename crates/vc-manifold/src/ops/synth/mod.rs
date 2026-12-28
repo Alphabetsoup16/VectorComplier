@@ -96,16 +96,7 @@ fn typed_scalar_key(s: TypedScalar) -> (u8, u64) {
     match s {
         TypedScalar::I32(v) => (0, u64::from(v as u32)),
         TypedScalar::I64(v) => (1, v as u64),
-        TypedScalar::F32(v) => (
-            2,
-            u64::from(if v == 0.0 {
-                0.0f32.to_bits()
-            } else if v.is_nan() {
-                0x7fc0_0000
-            } else {
-                v.to_bits()
-            }),
-        ),
+        TypedScalar::F32(v) => (2, u64::from(v.to_bits())),
     }
 }
 
@@ -388,6 +379,22 @@ mod tests {
                 body,
             },
         }
+    }
+
+    #[test]
+    fn typed_case_keys_distinguish_signed_zero() {
+        let case = |arg, expect| TypedSynthCase {
+            args: vec![TypedScalar::F32(arg)],
+            expect: TypedScalar::I32(expect),
+            init_mem: Vec::new(),
+            expect_mem: None,
+        };
+        assert!(
+            validate_no_contradictory_typed_cases(&[case(0.0, 0), case(-0.0, i32::MIN),]).is_ok()
+        );
+        assert!(
+            validate_no_contradictory_typed_cases(&[case(-0.0, 0), case(-0.0, i32::MIN),]).is_err()
+        );
     }
 
     #[test]

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import tempfile
 import unittest
@@ -187,12 +189,59 @@ class AutoAndPlannerTest(unittest.TestCase):
             self.assertIn("fn run", rust_src)
 
     def test_eval_suite_cli(self) -> None:
-        repo_root = Path(__file__).resolve().parents[3]
-        res_file = repo_root / "benchmarks" / "results" / "flagship_qwen3_4b_exec_bf16_results.json"
-        if not res_file.is_file():
-            self.skipTest("qwen3_4b result JSON not present")
-        rc = cli_main(["eval-suite", str(res_file), "--json"])
-        self.assertEqual(rc, 0)
+        results = Path(__file__).resolve().parents[3] / "benchmarks" / "results"
+        flagship = results / "flagship_qwen3_4b_exec_bf16_results.json"
+        if not flagship.is_file():
+            self.skipTest("bundled benchmark results not present")
+        with contextlib.redirect_stdout(io.StringIO()) as stdout:
+            self.assertEqual(cli_main(["eval-suite", str(flagship), "--json"]), 0)
+        summary = json.loads(stdout.getvalue())
+        source = json.loads(flagship.read_text(encoding="utf-8"))
+        self.assertEqual(summary["greedy_256"], source["totals_256"]["greedy"])
+        head = source["native_wasm_head"]
+        self.assertEqual(
+            summary["ext_40"],
+            {
+                "greedy": head["external_transfer_40"]["solved"],
+                "flex": head["flex_best_of_k"]["external_transfer_40"]["solved"],
+                "turn2": head["turn2_flex_repair"]["external_transfer_40"]["solved"],
+            },
+        )
+        self.assertEqual(summary["code_tokens_emitted"], 0)
+
+        for filename in (
+            "m3_sealed_and_paired_qwen3_4b_results.json",
+            "m3_matched_baselines_qwen3_4b_results.json",
+        ):
+            with self.subTest(file=filename), contextlib.redirect_stdout(io.StringIO()) as stdout:
+                self.assertEqual(cli_main(["eval-suite", str(results / filename), "--json"]), 0)
+                summary = json.loads(stdout.getvalue())
+                source = json.loads((results / filename).read_text(encoding="utf-8"))
+                arms = source["executable_bench_136_paired_1shot_greedy"]
+                self.assertEqual(summary["arms"].keys(), arms.keys())
+                for name, row in summary["arms"].items():
+                    self.assertEqual(row, {key: arms[name][key] for key in row})
+                self.assertGreater(summary["arms"]["raw_python"]["mean_text_tokens"], 0)
+                self.assertNotIn("code_tokens_emitted", summary)
+
+    def test_eval_suite_rejects_unknown_or_invalid_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpd:
+            result = Path(tmpd) / "unknown.json"
+            for content in (
+                "{}",
+                "[]",
+                "{",
+                '{"schema_version":1,"totals_256":{},"native_wasm_head":{}}',
+            ):
+                with (
+                    self.subTest(content=content),
+                    contextlib.redirect_stdout(io.StringIO()) as stdout,
+                    contextlib.redirect_stderr(io.StringIO()) as stderr,
+                ):
+                    result.write_text(content, encoding="utf-8")
+                    self.assertEqual(cli_main(["eval-suite", str(result), "--json"]), 1)
+                    self.assertEqual(stdout.getvalue(), "")
+                    self.assertIn("cannot summarize unknown.json", stderr.getvalue())
 
     def test_autonomous_wavefront_planner(self) -> None:
         with ManifoldClient() as mc:
