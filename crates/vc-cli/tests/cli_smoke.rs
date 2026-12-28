@@ -1,5 +1,6 @@
 //! Smoke tests for the 10 focused `vectorc` commands (compile / digest / inspect / validate / run / bench / check / eval / serve-oracle / gen-corpus).
 
+use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -395,46 +396,63 @@ fn run_compiled_add_with_wall_ms() {
 }
 
 #[test]
-fn run_compiled_add_isolated() {
+fn isolated_run_cleans_up_temp_wasm_on_success_and_failure() {
+    struct TestDir(PathBuf);
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
     let root = repo_root();
     let input = root.join("benchmarks/programs/add.vcir");
-    let out = std::env::temp_dir().join(format!("vectorc-isolate-{}.wasm", std::process::id()));
+    let temp_path =
+        std::env::temp_dir().join(format!("vectorc-isolation-test-{}", std::process::id()));
+    fs::create_dir(&temp_path).expect("create test directory");
+    let temp = TestDir(temp_path);
+    let out = temp.0.join("add.wasm");
 
     let compile = Command::new(vectorc())
-        .args([
-            "compile",
-            "-i",
-            input.to_str().expect("utf-8 path"),
-            "-o",
-            out.to_str().expect("utf-8 path"),
-        ])
+        .arg("compile")
+        .arg("-i")
+        .arg(input)
+        .arg("-o")
+        .arg(&out)
         .current_dir(&root)
         .status()
         .expect("spawn compile");
     assert!(compile.success());
 
-    let run = Command::new(vectorc())
-        .args([
-            "run",
-            "--isolate",
-            "--isolate-timeout-ms",
-            "60000",
-            "-i",
-            out.to_str().expect("utf-8 path"),
-            "-e",
-            "run",
-            "-f",
-            "100000",
-            "-a",
-            "40,2",
-            "--expect",
-            "42",
-        ])
-        .current_dir(&root)
-        .status()
-        .expect("spawn run --isolate");
-    assert!(run.success(), "isolated run failed");
-    let _ = std::fs::remove_file(&out);
+    for (expect, fuel, exit_code, error) in [
+        ("42", "100000", 0, ""),
+        ("41", "100000", 1, "expected 41, got 42"),
+        ("42", "0", 1, "all fuel consumed by WebAssembly"),
+    ] {
+        let run = Command::new(vectorc())
+            .args(["run", "--isolate", "--isolate-timeout-ms", "60000", "-i"])
+            .arg(&out)
+            .args(["-e", "run", "-f", fuel, "-a", "40,2", "--expect", expect])
+            .env("TMPDIR", &temp.0)
+            .env("TMP", &temp.0)
+            .env("TEMP", &temp.0)
+            .env_remove("VECTORC_RUN_ARGS_JSON")
+            .current_dir(&root)
+            .output()
+            .expect("spawn isolated run");
+        let stderr = String::from_utf8_lossy(&run.stderr);
+        assert_eq!(run.status.code(), Some(exit_code), "{stderr}");
+        if exit_code == 0 {
+            assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "42");
+        } else {
+            assert!(stderr.contains(error), "{stderr}");
+        }
+
+        let files = fs::read_dir(&temp.0)
+            .expect("list isolated working directory")
+            .map(|entry| entry.expect("read test directory entry").path())
+            .collect::<Vec<_>>();
+        assert_eq!(files.as_slice(), std::slice::from_ref(&out), "{stderr}");
+    }
 }
 
 #[test]
