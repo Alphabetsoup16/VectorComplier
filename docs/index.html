@@ -41,12 +41,52 @@
 <p class="label">Execution models</p>
 <h1>AI that builds <span>programs without</span> <em>writing source code.</em></h1>
 <p>The model chooses operations. VectorCompiler turns them directly into runnable WebAssembly with <strong>zero source-code tokens</strong>.</p>
-<div class="actions"><a class="primary" href="#demo">Build an invoice ↓</a><a href="#scale">Run a million →</a></div>
-<div class="small"><a href="#results">Qwen3-4B · 136 tasks</a> · Median time to generate and test<br><strong>79 ms</strong> with VectorCompiler · <strong>699 ms</strong> with Python generation</div>
+<div class="actions"><a class="primary" href="#demo">Try it ↓</a><a href="#results">See results →</a></div>
+</div>
+<div id="compare" class="panel" role="region" aria-label="Python and VectorCompiler comparison">
+<h2>Two paths to a program</h2>
+<p class="small"><a href="#tickets">Ticket example</a> · Quantity × price + fee</p>
+<div class="paths">
+<div>
+<h3>Python</h3>
+<div class="sketch"><code>total = n <b>*</b> p<br>total <b>+=</b> fee</code></div>
+Write source code
+</div>
+<div>
+<h3>VectorCompiler</h3>
+<div class="sketch">
+<svg viewBox="0 0 208 80" role="img" aria-label="Multiply quantity by price, add the fee, emit Wasm">
+<g fill="none" stroke="currentColor" stroke-width="1.5">
+<path d="M18 16H25Q30 16 34 20L43 23M18 45H25Q30 45 34 40L43 37M71 30H104M79 59H93Q100 59 105 51L112 43M134 30H154l-5-4m5 4-5 4"/>
+<circle cx="56" cy="30" r="15"/><circle cx="119" cy="30" r="15"/>
+<path d="M51 25l10 10m0-10L51 35M112 30h14m-7-7v14"/>
+</g>
+<g fill="currentColor"><text x="4" y="20">n</text><text x="4" y="49">p</text><text x="48" y="63">fee</text><text x="159" y="35">.wasm</text></g>
+</svg>
+</div>
+Select operations
+</div>
+</div>
+<div id="paired" hidden>
+<div class="benchmark"><strong>Qwen3-4B · 136 tasks</strong><button id="play" type="button" aria-describedby="slow">▶ Play timing</button></div>
+<div id="measures" aria-label="Median build and test time, average generated text tokens and solved tasks" role="group"></div>
+<div class="benchmark"><strong id="ratio"></strong></div>
+<p class="small"><a href="#results">ExecutableBench-136</a> · Median times on the same GPU. One attempt with known input and output types. <span id="slow">Playback runs at ¼ speed.</span></p>
+</div>
+<noscript>See the published results below for measured times and task scores.</noscript>
+</div>
+</section>
+<section id="how" class="split">
+<div>
+<p class="label">01 / How it works</p>
+<h2>From a request to a file.</h2>
+<p>A trained part of the model reads its internal state and picks instructions like multiply and add. VectorCompiler builds a WebAssembly file you can run in a browser or on a server.</p>
+<p>Try changing the discount to build a new program. Change a price to run the same program again.</p>
+<a href="https://github.com/Alphabetsoup16/VectorComplier/blob/main/docs/ARCHITECTURE.md">Explore the architecture →</a>
 </div>
 <div id="demo" role="region" aria-label="WebAssembly playground" class="panel" tabindex="-1">
 <div class="top"><strong>Invoice builder</strong><span>Runs without AI</span></div>
-<p class="small">Edit this sentence to build a real Wasm file. This demo uses a fixed English pattern and runs entirely in your browser.</p>
+<p class="small">This browser demo uses a fixed English pattern. No model runs here.</p>
 <div id="builder" hidden>
 <label>Change the rule
 <textarea id="rule" rows="2" maxlength="140" spellcheck="false" aria-describedby="syntax ruleError">Take 20% off items over $100, then add 10% tax.</textarea></label>
@@ -109,31 +149,12 @@
 </details>
 </div>
 </section>
-<section id="how">
-<p class="label">01 / The idea</p>
-<h2>What’s an execution model?</h2>
-<p class="lead">Most coding assistants write source code one token at a time. Here’s how an execution model could build the <a href="#tickets">ticket calculator</a> directly.</p>
-<div class="steps">
-<article><div class="stage"><svg viewBox="0 0 200 68" aria-hidden="true">
-<path d="M38 7H162Q174 7 174 19V39Q174 51 162 51H71L51 62V51H38Q26 51 26 39V19Q26 7 38 7Z"/>
-<text x="100" y="35">8 × 6 + 2</text></svg></div><h3>Read the request</h3><p>A language model reads a request like “Multiply the ticket count by the price, then add one booking fee.”</p></article>
-<article><div class="stage"><svg viewBox="0 0 200 68" aria-hidden="true">
-<path d="M0 15H37Q48 15 48 25T60 35H140M0 55H37Q48 55 48 45T60 35M105 8H120Q130 8 130 21T142 35H200"/>
-<circle cx="77" cy="35" r="16"/><circle cx="158" cy="35" r="16"/>
-<text x="77" y="41">×</text><text x="158" y="41">+</text></svg></div><h3>Choose the steps</h3><p>A trained component reads the model’s internal state and picks operations like multiply and add.</p></article>
-<article><div class="stage"><svg viewBox="0 0 200 68" aria-hidden="true">
-<path d="M41 7H141L159 25V60H41Z M141 7V25H159"/>
-<text x="100" y="42">.wasm</text></svg></div><h3>Build the file</h3><p>The compiler turns those steps into WebAssembly (Wasm), a program you can run in a browser or on a server.</p></article>
-</div>
-<p>VectorCompiler can optimize supported programs and prove the optimized version behaves like the original. Tests check the output against your examples.</p>
-<a href="https://github.com/Alphabetsoup16/VectorComplier/blob/main/docs/ARCHITECTURE.md">Explore the architecture →</a>
-</section>
 <section id="verify" class="split">
 <div><p class="label">02 / Verification</p>
 <h2>Can a working program be wrong?</h2>
 <p>Does a $100 item qualify for a discount on items <em>over</em> $100? One word changes the answer.</p>
 <p>Compare your <a href="#demo">invoice rule</a> with a copy that gets the boundary wrong. Both are real Wasm files. This demonstration deliberately introduces the mistake.</p>
-<p class="small">One counterexample can disprove a rule. Passing a few tests can’t prove it always works.</p></div>
+<p class="small">VectorCompiler can prove that an optimization preserves behavior for supported programs. A counterexample can still expose a mistake in the original rule.</p></div>
 <div class="panel">
 <h3>Where do they disagree?</h3>
 <p class="small" id="boundary"></p>
@@ -158,7 +179,7 @@
 <p class="label">04 / Published results</p>
 <h2>How often did it work?</h2>
 <p class="lead">On 136 small tasks, the Qwen3-4B execution model produced 136 programs that passed structural checks. <strong>83 passed every supplied test.</strong></p>
-<p>The model averaged 18.37 internal instruction tokens per task. All methods ran on the same GPU with one attempt and known input and output types. Python did better on a separate test.</p>
+<p>The model averaged 18.37 internal instruction tokens per task. Each method got one attempt with known input and output types on the same RTX PRO 6000. Python did better on a separate test.</p>
 <a href="https://github.com/Alphabetsoup16/VectorComplier/blob/main/benchmarks/results/m3_sealed_and_paired_qwen3_4b_results.json">View the measurements ↗</a>
 </div>
 <div class="panel">
