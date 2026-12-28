@@ -313,6 +313,7 @@ pub struct CompiledModule {
     engine: Engine,
     module: Module,
     source_memory_export: Option<String>,
+    stateless: bool,
 }
 
 struct MemoryInvocation {
@@ -355,6 +356,9 @@ impl CompiledModule {
             engine,
             module,
             source_memory_export: None,
+            // The default policy rejects imports, memory, tables, globals,
+            // starts, tags and data/element state. The engine has no Wasm GC.
+            stateless: policy == WasmPolicy::default(),
         })
     }
 
@@ -378,6 +382,7 @@ impl CompiledModule {
             engine,
             module,
             source_memory_export: None,
+            stateless: false,
         })
     }
 
@@ -410,7 +415,19 @@ impl CompiledModule {
             engine,
             module,
             source_memory_export,
+            stateless: false,
         })
+    }
+
+    /// Prepare a session for isolated calls to a module compiled under the default Wasm
+    /// policy. Fall back to a fresh invocation when the module or export is ineligible,
+    /// or when construction fails, to preserve the normal invocation error.
+    pub fn prepare_stateless_invoke(&self, export: &str) -> Option<InvokeSession> {
+        if self.stateless {
+            self.prepare_invoke(export).ok()
+        } else {
+            None
+        }
     }
 
     /// Reuse one store + instance across many cases (resets fuel each call).
@@ -724,7 +741,8 @@ impl CompiledModule {
 
     /// Invoke `export(...) -> i32` over a batch of rows in parallel using scoped worker threads.
     ///
-    /// Keeps each invocation's `Store`, fuel budget, and epoch watchdog strictly isolated.
+    /// Each row receives its own fuel budget and epoch deadline. Workers can reuse a
+    /// stateless instance across rows.
     pub fn invoke_i32_batch_parallel(
         &self,
         export: &str,
@@ -739,14 +757,7 @@ impl CompiledModule {
             max_workers.clamp(1, avail.min(16))
         };
         if rows.len() < 16 || workers <= 1 {
-            return rows
-                .iter()
-                .enumerate()
-                .map(|(i, args)| {
-                    self.invoke_i32_return(export, args, limits)
-                        .with_context(|| format!("row {i}"))
-                })
-                .collect();
+            return self.invoke_i32_batch_chunk(export, rows, limits, 0);
         }
         let chunk_sz = rows.len().div_ceil(workers);
         let chunk_results: Vec<Result<Vec<i32>>> = thread::scope(|s| {
@@ -755,16 +766,7 @@ impl CompiledModule {
                 .enumerate()
                 .map(|(ci, chunk)| {
                     let base = ci * chunk_sz;
-                    s.spawn(move || {
-                        chunk
-                            .iter()
-                            .enumerate()
-                            .map(|(j, args)| {
-                                self.invoke_i32_return(export, args, limits)
-                                    .with_context(|| format!("row {}", base + j))
-                            })
-                            .collect::<Result<Vec<i32>>>()
-                    })
+                    s.spawn(move || self.invoke_i32_batch_chunk(export, chunk, limits, base))
                 })
                 .collect();
             handles
@@ -780,6 +782,36 @@ impl CompiledModule {
             out.extend(res?);
         }
         Ok(out)
+    }
+
+    fn invoke_i32_batch_chunk(
+        &self,
+        export: &str,
+        rows: &[Vec<i32>],
+        limits: Limits,
+        base: usize,
+    ) -> Result<Vec<i32>> {
+        let mut session = None;
+        if rows.len() > 1
+            && self.stateless
+            && matches!(
+                self.module.get_export(export),
+                Some(wasmtime::ExternType::Func(ty))
+                    if matches!(ty.results().next(), Some(wasmtime::ValType::I32))
+            )
+        {
+            session = self.prepare_stateless_invoke(export);
+        }
+        rows.iter()
+            .enumerate()
+            .map(|(i, args)| {
+                match session.as_mut() {
+                    Some(session) => session.invoke_i32_return(args, limits),
+                    None => self.invoke_i32_return(export, args, limits),
+                }
+                .with_context(|| format!("row {}", base + i))
+            })
+            .collect()
     }
 }
 
@@ -807,6 +839,17 @@ impl InvokeSession {
             WasmScalar::I32(v) => Ok(v),
             other => anyhow::bail!("expected i32 return, got {other:?}"),
         }
+    }
+
+    /// Invoke `export(...) -> i32` and return `(result, fuel_consumed)`.
+    pub fn invoke_i32_return_with_fuel_used(
+        &mut self,
+        args: &[i32],
+        limits: Limits,
+    ) -> Result<(i32, u64)> {
+        let result = self.invoke_i32_return(args, limits)?;
+        let rem = self.store.get_fuel().unwrap_or(0);
+        Ok((result, limits.fuel.saturating_sub(rem)))
     }
 
     /// Invoke a single-result export with [`WasmScalar`] arguments under [`Limits`].

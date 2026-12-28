@@ -40,6 +40,72 @@ fn invoke_session_matches_one_shot() {
 }
 
 #[test]
+fn stateless_session_recovers_after_invalid_calls_and_traps() {
+    let wasm = wat::parse_str(
+        "(module (func (export \"run\") (param i32) (result i32)
+          i32.const 42 local.get 0 i32.div_s))",
+    )
+    .expect("wat");
+    let compiled = CompiledModule::new(&wasm).expect("compile");
+    let budget = limits(100);
+    let fresh = compiled
+        .invoke_i32_return_with_fuel_used("run", &[2], budget, None)
+        .expect("fresh call");
+    let mut session = compiled.prepare_stateless_invoke("run").expect("session");
+    for (args, row_budget, expected_error) in [
+        (&[0][..], budget, "wasm invoke trapped"),
+        (&[][..], budget, "arity mismatch"),
+        (&[2][..], limits(0), "wasm invoke trapped"),
+    ] {
+        let err = session
+            .invoke_i32_return_with_fuel_used(args, row_budget)
+            .unwrap_err();
+        assert!(err.to_string().contains(expected_error), "{err}");
+        assert_eq!(
+            session
+                .invoke_i32_return_with_fuel_used(&[2], budget)
+                .expect("next row"),
+            fresh
+        );
+    }
+}
+
+#[test]
+fn stateless_session_rejects_state_and_capability_policies() {
+    for (declaration, policy) in [
+        (
+            "(memory 1)",
+            WasmPolicy {
+                allow_memory: true,
+                ..WasmPolicy::default()
+            },
+        ),
+        (
+            "(table 1 funcref)",
+            WasmPolicy {
+                allow_tables: true,
+                ..WasmPolicy::default()
+            },
+        ),
+        (
+            "(import \"host\" \"call\" (func))",
+            WasmPolicy {
+                allow_imports: true,
+                ..WasmPolicy::default()
+            },
+        ),
+    ] {
+        let wasm = wat::parse_str(format!(
+            "(module {declaration} (func (export \"run\") (result i32) i32.const 1))"
+        ))
+        .expect("wat");
+        let compiled = CompiledModule::new_with_policy(&wasm, policy, CompileLimits::UNBOUNDED)
+            .expect("compile");
+        assert!(compiled.prepare_stateless_invoke("run").is_none());
+    }
+}
+
+#[test]
 fn compile_wall_clock_zero_ms_rejects() {
     let wasm = wasm_run_returns_i32();
     let err = CompiledModule::new_with_policy(
