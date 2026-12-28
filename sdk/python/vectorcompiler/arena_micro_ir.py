@@ -1,0 +1,2345 @@
+"""Phase 5A: Arena-backed mutable slice, typed record/struct, and `Result<i32, i32>` Micro-IR.
+
+Lowers directly to native `vc_ir` v2 using disjoint linear memory guarded by `0xA5` canaries
+aligned to `ARENA_BASE_ADDR = 4096` (`crates/vc-ir/src/limits.rs`, zero Rust/SDK edits):
+  - `[0..64)`: `0xA5` guard band
+  - `[64..4032)`: strictly read-only input slice (`IN_BASE = 64`)
+  - `[4032..4096)`: `0xA5` guard band
+  - `[4096..8192)`: output arena (`ARENA_BASE_ADDR = 4096`: dynamic slice, struct record, or `Result`)
+  - `[8192..8256)`: `0xA5` guard band
+
+Supported `output_mode` values:
+  - `"scalar"`: read-only scalar return (`i32` or `f32`)
+  - `"slice"`: `out.append(expr)` writes up to `MAX_OUT_ELEMS = 256` elements; returns `out_len` (`i32`)
+  - `"record"`: `return (f0, f1, ...)` writes `2..6` typed 32-bit fields; returns field count `k` (`i32`)
+  - `"result_i32"`: `return ok(val)` / `return err(code)` writes `[tag, payload]`; returns `tag` (`0=Ok, 1=Err`)
+"""
+
+from __future__ import annotations
+
+import ast
+import hashlib
+import json
+import math
+import re
+import struct
+from dataclasses import dataclass
+from typing import Any
+
+
+def _f32_round(x: float) -> float:
+    """Round a Python float to IEEE-754 binary32 precision matching Wasmtime f32 stages."""
+    fx = float(x)
+    if math.isnan(fx):
+        return math.nan
+    if math.isinf(fx):
+        return fx
+    try:
+        return float(struct.unpack("<f", struct.pack("<f", fx))[0])
+    except OverflowError:
+        return math.copysign(math.inf, fx)
+
+
+def _i32(x: int) -> int:
+    v = int(x) & 0xFFFFFFFF
+    return v - 0x100000000 if v & 0x80000000 else v
+
+
+def _wrap_elem(x: int | float, et: str) -> int | float:
+    if et == "f32":
+        return _f32_round(float(x))
+    return _i32(int(x))
+
+
+def _lg(idx: int) -> dict[str, Any]:
+    return {"op": "local_get", "index": idx}
+
+
+def _ls(idx: int) -> dict[str, Any]:
+    return {"op": "local_set", "index": idx}
+
+
+def _load_instr(et: str) -> dict[str, Any]:
+    return {
+        "op": "f32_load" if et == "f32" else ("i32_load8_u" if et == "u8" else "i32_load"),
+        "offset": 0,
+    }
+
+
+def _store_instr(et: str) -> dict[str, Any]:
+    return {
+        "op": "f32_store" if et == "f32" else ("i32_store8" if et == "u8" else "i32_store"),
+        "offset": 0,
+    }
+
+
+def elem_stride(elem_type: str) -> int:
+    return 1 if elem_type == "u8" else 4
+
+
+def encode_slice_bytes(vals: list[int | float], elem_type: str) -> bytes:
+    if elem_type == "u8":
+        return bytes(int(v) & 0xFF for v in vals)
+    if elem_type == "f32":
+        return b"".join(struct.pack("<f", _f32_round(float(v))) for v in vals)
+    return b"".join(struct.pack("<i", _i32(int(v))) for v in vals)
+
+
+IN_BASE = 64
+ARENA_BASE_ADDR = 4096
+TOTAL_ARENA_MEM_BYTES = 8256
+CANARY_BYTE = 0xA5
+MAX_OUT_ELEMS = 256
+MAX_RECORD_FIELDS = 6
+MAX_VARS = 8
+MAX_PASSES = 2
+MAX_IF_DEPTH = 3
+MAX_AST_NODES = 96
+
+_INT32_MIN = -2147483648
+_INT32_MAX = 2147483647
+_OUTPUT_MODES = frozenset({"scalar", "slice", "record", "result_i32"})
+
+Expr = int | float | str | list[Any]
+Stmt = dict[str, Any]
+
+
+@dataclass(frozen=True)
+class ArenaGuard:
+    cond: Expr
+    ret_expr: (
+        Expr  # scalar expr, or ["ok", v]/["err", c] for result_i32, or ["tuple", ...] for record
+    )
+
+
+@dataclass(frozen=True)
+class ArenaPass:
+    start: int
+    end_offset: int
+    body: tuple[Stmt, ...]
+    post: tuple[Stmt, ...] = ()
+    kind: str = "for"  # "for" | "while"
+    while_cond: Expr | None = None
+    max_steps: int = 1024
+
+
+@dataclass(frozen=True)
+class ArenaMicroIRSpec:
+    elem_type: str  # "i32" | "u8" | "f32"
+    output_mode: str  # "scalar" | "slice" | "record" | "result_i32"
+    ret_type: str  # "i32" | "f32" (always "i32" for slice/record/result_i32)
+    n_scalars: int  # 0 or 1
+    out_elem_type: str  # "i32" | "u8" | "f32" (used when output_mode == "slice")
+    record_types: tuple[str, ...]  # tuple of "i32"|"f32" (used when output_mode == "record")
+    early_returns: tuple[ArenaGuard, ...]
+    vars: tuple[tuple[str, str, Expr], ...]
+    passes: tuple[ArenaPass, ...]
+    return_expr: Expr
+    post_returns: tuple[ArenaGuard, ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "elem_type": self.elem_type,
+            "output_mode": self.output_mode,
+            "ret_type": self.ret_type,
+            "n_scalars": self.n_scalars,
+            "out_elem_type": self.out_elem_type,
+            "record_types": list(self.record_types),
+            "guards": [[g.cond, g.ret_expr] for g in self.early_returns],
+            "vars": [[n, t, e] for n, t, e in self.vars],
+            "passes": [
+                {
+                    "start": p.start,
+                    "end": p.end_offset,
+                    "kind": p.kind,
+                    "while_cond": p.while_cond,
+                    "max_steps": p.max_steps,
+                    "body": list(p.body),
+                    "post": list(p.post),
+                }
+                for p in self.passes
+            ],
+            "post_guards": [[g.cond, g.ret_expr] for g in self.post_returns],
+            "return": self.return_expr,
+        }
+
+
+_PY_UNSAFE = (
+    ast.Import,
+    ast.ImportFrom,
+    ast.ClassDef,
+    ast.Try,
+    ast.With,
+    ast.AsyncWith,
+    ast.AsyncFunctionDef,
+    ast.AsyncFor,
+    ast.Global,
+    ast.Nonlocal,
+    ast.Delete,
+    ast.Lambda,
+    ast.ListComp,
+    ast.DictComp,
+    ast.SetComp,
+    ast.GeneratorExp,
+)
+_BIN_MAP: dict[type[ast.operator], str] = {
+    ast.Add: "add",
+    ast.Sub: "sub",
+    ast.Mult: "mul",
+    ast.Div: "div",
+    ast.FloorDiv: "div",
+    ast.Mod: "rem",
+    ast.BitAnd: "and",
+    ast.BitOr: "or",
+    ast.BitXor: "xor",
+    ast.LShift: "shl",
+    ast.RShift: "shr_s",
+}
+_CMP_MAP: dict[type[ast.cmpop], str] = {
+    ast.Eq: "eq",
+    ast.NotEq: "ne",
+    ast.Lt: "lt",
+    ast.LtE: "le",
+    ast.Gt: "gt",
+    ast.GtE: "ge",
+}
+_UNARY_OPS = frozenset({"neg", "abs", "lnot", "to_f32", "to_i32", "sqrt"})
+_ARITH_BIN = frozenset({"add", "sub", "mul", "div", "rem", "min", "max"})
+_BIT_BIN = frozenset({"and", "or", "xor", "shl", "shr_s", "shr_u", "rotl", "rotr"})
+_CMP_BIN = frozenset({"eq", "ne", "lt", "le", "gt", "ge"})
+_LOGIC_BIN = frozenset({"land", "lor"})
+
+
+def _is_int(v: Any) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def _count_nodes_e(e: Any) -> int:
+    if isinstance(e, list):
+        return 1 + sum(_count_nodes_e(x) for x in e[1:])
+    return 1
+
+
+def _count_nodes_s(stmts: tuple[Stmt, ...] | list[Stmt]) -> int:
+    tot = 0
+    for s in stmts:
+        tot += 1
+        op = s.get("op")
+        if op in ("set", "emit"):
+            tot += _count_nodes_e(s.get("expr"))
+        elif op == "if":
+            tot += _count_nodes_e(s.get("cond"))
+            tot += _count_nodes_s(s.get("then", []))
+            tot += _count_nodes_s(s.get("else", []))
+        elif op == "ret":
+            rv = s.get("expr")
+            if isinstance(rv, list) and rv and rv[0] in ("ok", "err") and len(rv) == 2:
+                tot += 1 + _count_nodes_e(rv[1])
+            elif isinstance(rv, list) and rv and rv[0] == "tuple":
+                tot += 1 + sum(_count_nodes_e(x) for x in rv[1:])
+            else:
+                tot += _count_nodes_e(rv)
+        elif op in ("break", "continue"):
+            pass
+    return tot
+
+
+def _guard_nonempty(g: ArenaGuard) -> bool:
+    c = g.cond
+    if not isinstance(c, list) or len(c) != 3:
+        return False
+    op, a, b = c[0], c[1], c[2]
+    if a == "n" and _is_int(b):
+        return bool((op == "eq" and b == 0) or (op == "le" and b >= 0) or (op == "lt" and b >= 1))
+    return False
+
+
+def validate_arena_micro_ir(spec: ArenaMicroIRSpec) -> tuple[bool, str]:
+    if spec.elem_type not in ("i32", "u8", "f32"):
+        return False, f"bad_elem_type:{spec.elem_type}"
+    if spec.output_mode not in _OUTPUT_MODES:
+        return False, f"bad_output_mode:{spec.output_mode}"
+    if spec.out_elem_type not in ("i32", "u8", "f32"):
+        return False, f"bad_out_elem_type:{spec.out_elem_type}"
+    if spec.output_mode != "scalar" and spec.ret_type != "i32":
+        return False, "arena_mode_requires_i32_ret"
+    if spec.output_mode == "record" and not (2 <= len(spec.record_types) <= MAX_RECORD_FIELDS):
+        return False, f"bad_record_field_count:{len(spec.record_types)}"
+    if spec.n_scalars not in (0, 1):
+        return False, "bad_n_scalars"
+    if not (1 <= len(spec.passes) <= MAX_PASSES):
+        return False, f"bad_pass_count:{len(spec.passes)}"
+    if len(spec.vars) > MAX_VARS:
+        return False, f"too_many_vars:{len(spec.vars)}"
+
+    sc_t = "f32" if spec.elem_type == "f32" else "i32"
+    nonempty = any(_guard_nonempty(g) for g in spec.early_returns)
+    tot = sum(_count_nodes_e(g.cond) + _count_nodes_e(g.ret_expr) for g in spec.early_returns)
+    tot += sum(1 + _count_nodes_e(e) for _, _, e in spec.vars)
+    tot += sum(
+        1
+        + (0 if p.while_cond is None else _count_nodes_e(p.while_cond))
+        + _count_nodes_s(p.body)
+        + _count_nodes_s(p.post)
+        for p in spec.passes
+    )
+    tot += sum(_count_nodes_e(g.cond) + _count_nodes_e(g.ret_expr) for g in spec.post_returns)
+    tot += _count_nodes_e(spec.return_expr)
+    if tot > MAX_AST_NODES:
+        return False, f"ast_too_large:{tot}>{MAX_AST_NODES}"
+
+    def _chk_e(
+        e: Any, env: dict[str, str], *, in_loop: bool, start: int, end_off: int, allow_a0: bool
+    ) -> tuple[str | None, str]:
+        if isinstance(e, bool):
+            return None, "bool_disallowed"
+        if isinstance(e, int):
+            return ("i32", "ok") if _INT32_MIN <= e <= _INT32_MAX else (None, "int_overflow")
+        if isinstance(e, float):
+            return ("f32", "ok") if math.isfinite(e) else (None, "nonfinite_float")
+        if isinstance(e, str):
+            if e == "n":
+                return "i32", "ok"
+            if e == "i":
+                return ("i32", "ok") if in_loop else (None, "i_outside_loop")
+            if e == "s0":
+                return (sc_t, "ok") if spec.n_scalars == 1 else (None, "s0_without_scalar")
+            if e == "a[0]":
+                return (sc_t, "ok") if allow_a0 else (None, "a0_requires_nonempty_guard")
+            if e == "a[i]":
+                return (sc_t, "ok") if in_loop else (None, "ai_outside_loop")
+            if e == "a[i-1]":
+                return (sc_t, "ok") if (in_loop and start >= 1) else (None, "a_i_minus_1_oob")
+            if e == "a[i+1]":
+                return (sc_t, "ok") if (in_loop and end_off <= -1) else (None, "a_i_plus_1_oob")
+            if e in env:
+                return env[e], "ok"
+            return None, f"undef_var:{e}"
+        if not isinstance(e, list) or not e or not isinstance(e[0], str):
+            return None, "bad_expr"
+        op = e[0]
+        if op == "at" and len(e) == 2 and isinstance(e[1], str):
+            ti, er = _chk_e(
+                e[1], env, in_loop=in_loop, start=start, end_off=end_off, allow_a0=allow_a0
+            )
+            return (sc_t, "ok") if ti == "i32" else (None, er if ti is None else "at_idx_not_i32")
+        if op in _UNARY_OPS and len(e) == 2:
+            t1, er = _chk_e(
+                e[1], env, in_loop=in_loop, start=start, end_off=end_off, allow_a0=allow_a0
+            )
+            if t1 is None:
+                return None, er
+            if op == "lnot":
+                return ("i32", "ok") if t1 == "i32" else (None, "lnot_requires_i32")
+            if op == "to_f32":
+                return ("f32", "ok") if t1 == "i32" else (None, "to_f32_requires_i32")
+            if op == "to_i32":
+                return ("i32", "ok") if t1 == "f32" else (None, "to_i32_requires_f32")
+            if op == "sqrt":
+                return ("f32", "ok") if t1 == "f32" else (None, "sqrt_requires_f32")
+            return t1, "ok"
+        if op in (_ARITH_BIN | _BIT_BIN | _CMP_BIN | _LOGIC_BIN) and len(e) == 3:
+            t1, er1 = _chk_e(
+                e[1], env, in_loop=in_loop, start=start, end_off=end_off, allow_a0=allow_a0
+            )
+            t2, er2 = _chk_e(
+                e[2], env, in_loop=in_loop, start=start, end_off=end_off, allow_a0=allow_a0
+            )
+            if t1 is None:
+                return None, er1
+            if t2 is None:
+                return None, er2
+            if t1 != t2:
+                return None, f"type_mismatch:{op}:{t1}!={t2}"
+            if op in (_BIT_BIN | _LOGIC_BIN) and t1 != "i32":
+                return None, f"i32_only:{op}"
+            if op == "rem" and t1 == "f32":
+                return None, "rem_on_f32"
+            return ("i32", "ok") if op in _CMP_BIN else (t1, "ok")
+        if op == "select" and len(e) == 4:
+            tc, erc = _chk_e(
+                e[1], env, in_loop=in_loop, start=start, end_off=end_off, allow_a0=allow_a0
+            )
+            tt, ert = _chk_e(
+                e[2], env, in_loop=in_loop, start=start, end_off=end_off, allow_a0=allow_a0
+            )
+            tf, erf = _chk_e(
+                e[3], env, in_loop=in_loop, start=start, end_off=end_off, allow_a0=allow_a0
+            )
+            if tc != "i32":
+                return None, erc if tc is None else "select_cond_not_i32"
+            if tt is None or tf is None:
+                return None, ert if tt is None else erf
+            return (tt, "ok") if tt == tf else (None, "select_mismatch")
+        return None, f"unknown_op:{op}"
+
+    def _chk_ret_val(
+        rv: Any, env: dict[str, str], *, in_loop: bool = False, start: int = 0, end_off: int = 0
+    ) -> tuple[bool, str]:
+        if spec.output_mode == "result_i32":
+            if not isinstance(rv, list) or len(rv) != 2 or rv[0] not in ("ok", "err"):
+                return False, "result_requires_ok_or_err"
+            tv, er = _chk_e(
+                rv[1], env, in_loop=in_loop, start=start, end_off=end_off, allow_a0=nonempty
+            )
+            return (tv == "i32"), (er if tv is None else "result_payload_must_be_i32")
+        if spec.output_mode == "record":
+            if (
+                not isinstance(rv, list)
+                or len(rv) != 1 + len(spec.record_types)
+                or rv[0] != "tuple"
+            ):
+                return False, "record_requires_tuple_match"
+            for idx, want_t in enumerate(spec.record_types):
+                tv, er = _chk_e(
+                    rv[1 + idx],
+                    env,
+                    in_loop=in_loop,
+                    start=start,
+                    end_off=end_off,
+                    allow_a0=nonempty,
+                )
+                if tv != want_t:
+                    return False, f"record_field_{idx}:{er if tv is None else f'{tv}!={want_t}'}"
+            return True, "ok"
+        if spec.output_mode == "slice":
+            tv, er = _chk_e(
+                rv, env, in_loop=in_loop, start=start, end_off=end_off, allow_a0=nonempty
+            )
+            return (tv == "i32"), (er if tv is None else "slice_ret_must_be_i32")
+        tv, er = _chk_e(rv, env, in_loop=in_loop, start=start, end_off=end_off, allow_a0=nonempty)
+        return (tv == spec.ret_type), (er if tv is None else f"ret_mismatch:{tv}!={spec.ret_type}")
+
+    for g in spec.early_returns:
+        tc, erc = _chk_e(g.cond, {}, in_loop=False, start=0, end_off=0, allow_a0=False)
+        if tc != "i32":
+            return False, f"guard_cond:{erc}"
+        ok_r, err_r = _chk_ret_val(g.ret_expr, {})
+        if not ok_r:
+            return False, f"guard_ret:{err_r}"
+
+    env: dict[str, str] = {}
+    for nm, vt, init_e in spec.vars:
+        if vt not in ("i32", "f32") or nm in env or nm in ("i", "n", "s0", "out"):
+            return False, f"bad_var:{nm}"
+        ti, eri = _chk_e(init_e, env, in_loop=False, start=0, end_off=0, allow_a0=nonempty)
+        if ti != vt:
+            return False, f"var_init:{nm}:{eri if ti is None else f'{ti}!={vt}'}"
+        env[nm] = vt
+
+    want_out_t = "f32" if spec.out_elem_type == "f32" else "i32"
+
+    def _chk_stmts(
+        stmts: tuple[Stmt, ...] | list[Stmt], *, depth: int, in_loop: bool, start: int, end_off: int
+    ) -> tuple[bool, str]:
+        for s in stmts:
+            op = s.get("op")
+            if op == "set":
+                vn = s.get("var")
+                if not isinstance(vn, str) or vn not in env:
+                    return False, f"set_undef:{vn}"
+                te, er = _chk_e(
+                    s.get("expr"),
+                    env,
+                    in_loop=in_loop,
+                    start=start,
+                    end_off=end_off,
+                    allow_a0=nonempty,
+                )
+                if te != env[vn]:
+                    return False, f"set_type:{vn}:{er if te is None else f'{te}!={env[vn]}'}"
+            elif op == "emit":
+                if spec.output_mode != "slice":
+                    return False, "emit_requires_slice_mode"
+                te, er = _chk_e(
+                    s.get("expr"),
+                    env,
+                    in_loop=in_loop,
+                    start=start,
+                    end_off=end_off,
+                    allow_a0=nonempty,
+                )
+                if te != want_out_t:
+                    return False, f"emit_type:{er if te is None else f'{te}!={want_out_t}'}"
+            elif op == "if":
+                if depth >= MAX_IF_DEPTH:
+                    return False, f"if_depth:{depth + 1}"
+                tc, erc = _chk_e(
+                    s.get("cond"),
+                    env,
+                    in_loop=in_loop,
+                    start=start,
+                    end_off=end_off,
+                    allow_a0=nonempty,
+                )
+                if tc != "i32":
+                    return False, f"if_cond:{erc}"
+                ok_t, er_t = _chk_stmts(
+                    s.get("then", []),
+                    depth=depth + 1,
+                    in_loop=in_loop,
+                    start=start,
+                    end_off=end_off,
+                )
+                if not ok_t:
+                    return False, er_t
+                ok_e, er_e = _chk_stmts(
+                    s.get("else", []),
+                    depth=depth + 1,
+                    in_loop=in_loop,
+                    start=start,
+                    end_off=end_off,
+                )
+                if not ok_e:
+                    return False, er_e
+            elif op == "ret":
+                if not in_loop:
+                    return False, "ret_outside_loop"
+                ok_rv, er_rv = _chk_ret_val(
+                    s.get("expr"), env, in_loop=True, start=start, end_off=end_off
+                )
+                if not ok_rv:
+                    return False, f"inloop_ret:{er_rv}"
+            elif op in ("break", "continue"):
+                if not in_loop:
+                    return False, f"{op}_outside_loop"
+            else:
+                return False, f"bad_stmt:{op}"
+        return True, "ok"
+
+    for p in spec.passes:
+        if p.kind == "while":
+            if p.while_cond is None or not (1 <= p.max_steps <= 4096):
+                return False, "bad_while_pass"
+            twc, erwc = _chk_e(
+                p.while_cond, env, in_loop=False, start=0, end_off=0, allow_a0=nonempty
+            )
+            if twc != "i32":
+                return False, f"while_cond:{erwc if twc is None else 'not_i32'}"
+            ok_b, er_b = _chk_stmts(p.body, depth=0, in_loop=True, start=0, end_off=0)
+            if not ok_b:
+                return False, er_b
+        elif p.kind == "for":
+            if p.start not in (0, 1) or p.end_offset not in (0, -1):
+                return False, "bad_pass_bounds"
+            ok_b, er_b = _chk_stmts(
+                p.body, depth=0, in_loop=True, start=p.start, end_off=p.end_offset
+            )
+            if not ok_b:
+                return False, er_b
+        else:
+            return False, f"bad_pass_kind:{p.kind}"
+        ok_p, er_p = _chk_stmts(p.post, depth=0, in_loop=False, start=0, end_off=0)
+        if not ok_p:
+            return False, er_p
+
+    for g in spec.post_returns:
+        tc, erc = _chk_e(g.cond, env, in_loop=False, start=0, end_off=0, allow_a0=nonempty)
+        if tc != "i32":
+            return False, f"post_guard_cond:{erc}"
+        ok_r, err_r = _chk_ret_val(g.ret_expr, env)
+        if not ok_r:
+            return False, f"post_guard_ret:{err_r}"
+
+    return _chk_ret_val(spec.return_expr, env)
+
+
+def _infer_t(e: Expr, vtypes: dict[str, str], sc_t: str) -> str:
+    if isinstance(e, float):
+        return "f32"
+    if isinstance(e, int):
+        return "i32"
+    if isinstance(e, str):
+        if e in ("i", "n"):
+            return "i32"
+        if e in ("s0", "a[i]", "a[i-1]", "a[i+1]", "a[0]"):
+            return sc_t
+        return vtypes[e]
+    op = e[0]
+    if op == "at":
+        return sc_t
+    if op in (_CMP_BIN | _LOGIC_BIN | _BIT_BIN) or op in ("lnot", "to_i32"):
+        return "i32"
+    if op in ("to_f32", "sqrt"):
+        return "f32"
+    if op == "select":
+        return _infer_t(e[2], vtypes, sc_t)
+    return _infer_t(e[1], vtypes, sc_t)
+
+
+def eval_arena_micro_ir_exact(
+    spec: ArenaMicroIRSpec,
+    arr: list[int | float],
+    s0: int | float = 0,
+) -> tuple[int | float, bytes, Any]:
+    """Exact Python reference returning `(ret_val, arena_out_bytes, decoded_value)`."""
+    et = spec.elem_type
+    sc_t = "f32" if et == "f32" else "i32"
+    vals: list[int | float] = [
+        _f32_round(float(v))
+        if et == "f32"
+        else (int(_wrap_elem(int(v), et)) & 0xFF if et == "u8" else _i32(int(v)))
+        for v in arr
+    ]
+    n = len(vals)
+    s0_v: int | float = _f32_round(float(s0)) if et == "f32" else _i32(int(s0))
+    vtypes = {nm: vt for nm, vt, _ in spec.vars}
+    env: dict[str, int | float] = {}
+    out_slice: list[int | float] = []
+
+    def _ev(e: Expr, idx: int) -> int | float:
+        if isinstance(e, int):
+            return _i32(e)
+        if isinstance(e, float):
+            return _f32_round(e)
+        if isinstance(e, str):
+            if e == "n":
+                return _i32(n)
+            if e == "i":
+                return _i32(idx)
+            if e == "s0":
+                return s0_v
+            if e == "a[0]":
+                return vals[0]
+            if e == "a[i]":
+                return vals[idx]
+            if e == "a[i-1]":
+                return vals[idx - 1]
+            if e == "a[i+1]":
+                return vals[idx + 1]
+            return env[e]
+        op = e[0]
+        if op == "at":
+            ki = _i32(int(_ev(e[1], idx)))
+            return vals[ki] if 0 <= ki < n else (0.0 if et == "f32" else 0)
+        if op == "neg":
+            x = _ev(e[1], idx)
+            return _f32_round(-float(x)) if _infer_t(e[1], vtypes, sc_t) == "f32" else _i32(-int(x))
+        if op == "abs":
+            x = _ev(e[1], idx)
+            if _infer_t(e[1], vtypes, sc_t) == "f32":
+                return _f32_round(abs(float(x)))
+            ix = _i32(int(x))
+            return _i32(-ix) if ix < 0 else ix
+        if op == "lnot":
+            return 1 if _i32(int(_ev(e[1], idx))) == 0 else 0
+        if op == "to_f32":
+            return _f32_round(float(_i32(int(_ev(e[1], idx)))))
+        if op == "to_i32":
+            fx = _f32_round(float(_ev(e[1], idx)))
+            return (
+                0 if (math.isnan(fx) or fx >= 2147483648.0 or fx < -2147483648.0) else _i32(int(fx))
+            )
+        if op == "sqrt":
+            fx = _f32_round(float(_ev(e[1], idx)))
+            return _f32_round(math.sqrt(fx)) if fx >= 0.0 else 0.0
+        if op == "select":
+            return _ev(e[2], idx) if _i32(int(_ev(e[1], idx))) != 0 else _ev(e[3], idx)
+        a, b = _ev(e[1], idx), _ev(e[2], idx)
+        if _infer_t(e[1], vtypes, sc_t) == "f32":
+            fa, fb = _f32_round(float(a)), _f32_round(float(b))
+            fops = {
+                "add": lambda x, y: _f32_round(x + y),
+                "sub": lambda x, y: _f32_round(x - y),
+                "mul": lambda x, y: _f32_round(x * y),
+                "div": lambda x, y: 0.0 if y == 0.0 else _f32_round(x / y),
+                "min": lambda x, y: x if x < y else y,
+                "max": lambda x, y: x if x > y else y,
+                "eq": lambda x, y: 1 if x == y else 0,
+                "ne": lambda x, y: 1 if x != y else 0,
+                "lt": lambda x, y: 1 if x < y else 0,
+                "le": lambda x, y: 1 if x <= y else 0,
+                "gt": lambda x, y: 1 if x > y else 0,
+                "ge": lambda x, y: 1 if x >= y else 0,
+            }
+            if op in fops:
+                return float(fops[op](fa, fb))
+        ia, ib = _i32(int(a)), _i32(int(b))
+        iops = {
+            "add": lambda x, y: _i32(x + y),
+            "sub": lambda x, y: _i32(x - y),
+            "mul": lambda x, y: _i32(x * y),
+            "div": lambda x, y: (
+                0 if (y == 0 or (x == _INT32_MIN and y == -1)) else _i32(int(x / y))
+            ),
+            "rem": lambda x, y: (
+                0 if (y == 0 or (x == _INT32_MIN and y == -1)) else _i32(x - int(x / y) * y)
+            ),
+            "and": lambda x, y: _i32(x & y),
+            "or": lambda x, y: _i32(x | y),
+            "xor": lambda x, y: _i32(x ^ y),
+            "shl": lambda x, y: _i32(x << (y & 31)),
+            "shr_s": lambda x, y: _i32(x >> (y & 31)),
+            "shr_u": lambda x, y: _i32((x & 0xFFFFFFFF) >> (y & 31)),
+            "min": lambda x, y: x if x < y else y,
+            "max": lambda x, y: x if x > y else y,
+            "eq": lambda x, y: 1 if x == y else 0,
+            "ne": lambda x, y: 1 if x != y else 0,
+            "lt": lambda x, y: 1 if x < y else 0,
+            "le": lambda x, y: 1 if x <= y else 0,
+            "gt": lambda x, y: 1 if x > y else 0,
+            "ge": lambda x, y: 1 if x >= y else 0,
+            "land": lambda x, y: 1 if (x != 0 and y != 0) else 0,
+            "lor": lambda x, y: 1 if (x != 0 or y != 0) else 0,
+        }
+        if op in iops:
+            return int(iops[op](ia, ib))
+        raise ValueError(f"bad_op:{op}")
+
+    def _pack_ret(rv: Expr, idx: int = 0) -> tuple[int | float, bytes, Any]:
+        if spec.output_mode == "result_i32":
+            assert isinstance(rv, list)
+            tag = 0 if rv[0] == "ok" else 1
+            pay = _i32(int(_ev(rv[1], idx)))
+            return tag, struct.pack("<ii", tag, pay), (rv[0], pay)
+        if spec.output_mode == "record":
+            assert isinstance(rv, list)
+            raw_b = bytearray()
+            vals_out: list[int | float] = []
+            for ridx, ft in enumerate(spec.record_types):
+                fv = _ev(rv[1 + ridx], idx)
+                if ft == "f32":
+                    ff = _f32_round(float(fv))
+                    raw_b.extend(struct.pack("<f", ff))
+                    vals_out.append(ff)
+                else:
+                    fi = _i32(int(fv))
+                    raw_b.extend(struct.pack("<i", fi))
+                    vals_out.append(fi)
+            return len(spec.record_types), bytes(raw_b), tuple(vals_out)
+        if spec.output_mode == "slice":
+            ob = encode_slice_bytes(out_slice, spec.out_elem_type)
+            return len(out_slice), ob, list(out_slice)
+        out_v = _ev(rv, idx)
+        res_v = _f32_round(float(out_v)) if spec.ret_type == "f32" else _i32(int(out_v))
+        return res_v, b"", res_v
+
+    def _exec(stmts: tuple[Stmt, ...] | list[Stmt], idx: int) -> Any:
+        for s in stmts:
+            op = s["op"]
+            if op == "set":
+                env[s["var"]] = _ev(s["expr"], idx)
+            elif op == "emit":
+                if len(out_slice) < MAX_OUT_ELEMS:
+                    ev = _ev(s["expr"], idx)
+                    if spec.out_elem_type == "f32":
+                        out_slice.append(_f32_round(float(ev)))
+                    elif spec.out_elem_type == "u8":
+                        out_slice.append(_i32(int(ev)) & 0xFF)
+                    else:
+                        out_slice.append(_i32(int(ev)))
+            elif op == "if":
+                branch = s["then"] if _i32(int(_ev(s["cond"], idx))) != 0 else s["else"]
+                sig = _exec(branch, idx)
+                if sig is not None:
+                    return sig
+            elif op == "ret":
+                return ("ret", _pack_ret(s["expr"], idx))
+            elif op in ("break", "continue"):
+                return op
+        return None
+
+    for g in spec.early_returns:
+        if _i32(int(_ev(g.cond, 0))) != 0:
+            return _pack_ret(g.ret_expr)
+
+    for nm, vt, init_e in spec.vars:
+        rv = _ev(init_e, 0)
+        env[nm] = _f32_round(float(rv)) if vt == "f32" else _i32(int(rv))
+
+    for p in spec.passes:
+        if p.kind == "while":
+            assert p.while_cond is not None
+            steps = 0
+            while steps < p.max_steps and _i32(int(_ev(p.while_cond, 0))) != 0:
+                steps += 1
+                sig = _exec(p.body, 0)
+                if isinstance(sig, tuple) and sig[0] == "ret":
+                    r_val: tuple[int | float, bytes, Any] = sig[1]
+                    return r_val
+                if sig == "break":
+                    break
+        else:
+            for idx in range(p.start, max(p.start, n + p.end_offset)):
+                sig = _exec(p.body, idx)
+                if isinstance(sig, tuple) and sig[0] == "ret":
+                    r_val_f: tuple[int | float, bytes, Any] = sig[1]
+                    return r_val_f
+                if sig == "break":
+                    break
+        _exec(p.post, 0)
+
+    for g in spec.post_returns:
+        if _i32(int(_ev(g.cond, 0))) != 0:
+            return _pack_ret(g.ret_expr)
+
+    return _pack_ret(spec.return_expr)
+
+
+def lower_arena_micro_ir_module(spec: ArenaMicroIRSpec) -> dict[str, Any]:
+    """Lower validated `ArenaMicroIRSpec` to `vc_ir` v2 `(in_ptr, in_len, out_ptr[, s0]) -> ret`."""
+    ok, err = validate_arena_micro_ir(spec)
+    if not ok:
+        raise ValueError(f"invalid_arena_micro_ir:{err}")
+    et = spec.elem_type
+    sc_t = "f32" if et == "f32" else "i32"
+    params = ["i32", "i32", "i32", *([sc_t] if spec.n_scalars == 1 else [])]
+    n_p = len(params)
+    locals_t: list[str] = ["i32", "i32", spec.ret_type]  # idx, out_len, ret_l
+    idx_l, olen_l, ret_l = n_p, n_p + 1, n_p + 2
+    vtypes: dict[str, str] = {}
+    vloc: dict[str, int] = {}
+    for nm, vt, _ in spec.vars:
+        vloc[nm] = n_p + len(locals_t)
+        vtypes[nm] = vt
+        locals_t.append(vt)
+
+    def _tmp(ty: str) -> int:
+        ti = n_p + len(locals_t)
+        locals_t.append(ty)
+        return ti
+
+    def _elem_addr(ptr_i: int, idx_i: int, elem_t: str, delta: int = 0) -> list[dict[str, Any]]:
+        st = elem_stride(elem_t)
+        ix: list[dict[str, Any]] = [_lg(idx_i)]
+        if delta != 0:
+            ix.extend([{"op": "i32_const", "value": delta}, {"op": "i32_add"}])
+        if st == 1:
+            return [_lg(ptr_i), *ix, {"op": "i32_add"}]
+        return [
+            _lg(ptr_i),
+            *ix,
+            {"op": "i32_const", "value": st},
+            {"op": "i32_mul"},
+            {"op": "i32_add"},
+        ]
+
+    def _emit(e: Expr) -> tuple[list[dict[str, Any]], str]:
+        if isinstance(e, int):
+            return [{"op": "i32_const", "value": _i32(e)}], "i32"
+        if isinstance(e, float):
+            return [{"op": "f32_const", "value": _f32_round(e)}], "f32"
+        if isinstance(e, str):
+            if e == "n":
+                return [_lg(1)], "i32"
+            if e == "i":
+                return [_lg(idx_l)], "i32"
+            if e == "s0":
+                return [_lg(3)], sc_t
+            if e == "a[0]":
+                return [_lg(0), _load_instr(et)], sc_t
+            if e == "a[i]":
+                return [*_elem_addr(0, idx_l, et, 0), _load_instr(et)], sc_t
+            if e == "a[i-1]":
+                return [*_elem_addr(0, idx_l, et, -1), _load_instr(et)], sc_t
+            if e == "a[i+1]":
+                return [*_elem_addr(0, idx_l, et, 1), _load_instr(et)], sc_t
+            return [_lg(vloc[e])], vtypes[e]
+        op = e[0]
+        if op == "at":
+            ck, _ = _emit(e[1])
+            tk = _tmp("i32")
+            to = _tmp(sc_t)
+            z_op = (
+                {"op": "f32_const", "value": 0.0}
+                if sc_t == "f32"
+                else {"op": "i32_const", "value": 0}
+            )
+            return [
+                *ck,
+                _ls(tk),
+                _lg(tk),
+                {"op": "i32_const", "value": 0},
+                {"op": "i32_ge_s"},
+                _lg(tk),
+                _lg(1),
+                {"op": "i32_lt_s"},
+                {"op": "i32_and"},
+                {
+                    "op": "if_else",
+                    "then_body": [*_elem_addr(0, tk, et, 0), _load_instr(et), _ls(to)],
+                    "else_body": [z_op, _ls(to)],
+                },
+                _lg(to),
+            ], sc_t
+        if op == "neg":
+            c1, t1 = _emit(e[1])
+            return (
+                ([*c1, {"op": "f32_neg"}], "f32")
+                if t1 == "f32"
+                else ([{"op": "i32_const", "value": 0}, *c1, {"op": "i32_sub"}], "i32")
+            )
+        if op == "abs":
+            c1, t1 = _emit(e[1])
+            if t1 == "f32":
+                return [*c1, {"op": "f32_abs"}], "f32"
+            ti = _tmp("i32")
+            return [
+                *c1,
+                _ls(ti),
+                {"op": "i32_const", "value": 0},
+                _lg(ti),
+                {"op": "i32_sub"},
+                _lg(ti),
+                _lg(ti),
+                {"op": "i32_const", "value": 0},
+                {"op": "i32_lt_s"},
+                {"op": "select"},
+            ], "i32"
+        if op == "lnot":
+            c1, _ = _emit(e[1])
+            return [*c1, {"op": "i32_eqz"}], "i32"
+        if op == "to_f32":
+            c1, _ = _emit(e[1])
+            return [*c1, {"op": "f32_convert_i32_s"}], "f32"
+        if op == "to_i32":
+            c1, _ = _emit(e[1])
+            tf, to = _tmp("f32"), _tmp("i32")
+            return [
+                *c1,
+                _ls(tf),
+                _lg(tf),
+                _lg(tf),
+                {"op": "f32_eq"},
+                {"op": "i32_eqz"},
+                _lg(tf),
+                {"op": "f32_const", "value": 2147483648.0},
+                {"op": "f32_ge"},
+                {"op": "i32_or"},
+                _lg(tf),
+                {"op": "f32_const", "value": -2147483648.0},
+                {"op": "f32_lt"},
+                {"op": "i32_or"},
+                {
+                    "op": "if_else",
+                    "then_body": [{"op": "i32_const", "value": 0}, _ls(to)],
+                    "else_body": [_lg(tf), {"op": "i32_trunc_f32_s"}, _ls(to)],
+                },
+                _lg(to),
+            ], "i32"
+        if op == "sqrt":
+            c1, _ = _emit(e[1])
+            tf, to = _tmp("f32"), _tmp("f32")
+            return [
+                *c1,
+                _ls(tf),
+                _lg(tf),
+                {"op": "f32_const", "value": 0.0},
+                {"op": "f32_ge"},
+                {
+                    "op": "if_else",
+                    "then_body": [_lg(tf), {"op": "f32_sqrt"}, _ls(to)],
+                    "else_body": [{"op": "f32_const", "value": 0.0}, _ls(to)],
+                },
+                _lg(to),
+            ], "f32"
+        if op == "select":
+            cc, _ = _emit(e[1])
+            ct, tt = _emit(e[2])
+            cf, _ = _emit(e[3])
+            return [*ct, *cf, *cc, {"op": "select"}], tt
+        c1, t1 = _emit(e[1])
+        c2, _ = _emit(e[2])
+        if t1 == "f32":
+            if op in ("add", "sub", "mul"):
+                return [*c1, *c2, {"op": f"f32_{op}"}], "f32"
+            if op == "div":
+                t_a, t_b, t_o = _tmp("f32"), _tmp("f32"), _tmp("f32")
+                return [
+                    *c1,
+                    _ls(t_a),
+                    *c2,
+                    _ls(t_b),
+                    _lg(t_b),
+                    {"op": "f32_const", "value": 0.0},
+                    {"op": "f32_eq"},
+                    {
+                        "op": "if_else",
+                        "then_body": [{"op": "f32_const", "value": 0.0}, _ls(t_o)],
+                        "else_body": [_lg(t_a), _lg(t_b), {"op": "f32_div"}, _ls(t_o)],
+                    },
+                    _lg(t_o),
+                ], "f32"
+            if op in ("min", "max"):
+                t_a, t_b = _tmp("f32"), _tmp("f32")
+                return [
+                    *c1,
+                    _ls(t_a),
+                    *c2,
+                    _ls(t_b),
+                    _lg(t_a),
+                    _lg(t_b),
+                    _lg(t_a),
+                    _lg(t_b),
+                    {"op": "f32_lt" if op == "min" else "f32_gt"},
+                    {"op": "select"},
+                ], "f32"
+            if op == "ne":
+                return [*c1, *c2, {"op": "f32_eq"}, {"op": "i32_eqz"}], "i32"
+            return [*c1, *c2, {"op": f"f32_{op}"}], "i32"
+        if op in ("add", "sub", "mul", "and", "or", "xor", "shl", "shr_s", "shr_u"):
+            return [*c1, *c2, {"op": f"i32_{op}"}], "i32"
+        if op in ("div", "rem"):
+            t_a, t_b, t_o = _tmp("i32"), _tmp("i32"), _tmp("i32")
+            wop = "i32_div_s" if op == "div" else "i32_rem_s"
+            return [
+                *c1,
+                _ls(t_a),
+                *c2,
+                _ls(t_b),
+                _lg(t_b),
+                {"op": "i32_eqz"},
+                _lg(t_a),
+                {"op": "i32_const", "value": _INT32_MIN},
+                {"op": "i32_eq"},
+                _lg(t_b),
+                {"op": "i32_const", "value": -1},
+                {"op": "i32_eq"},
+                {"op": "i32_and"},
+                {"op": "i32_or"},
+                {
+                    "op": "if_else",
+                    "then_body": [{"op": "i32_const", "value": 0}, _ls(t_o)],
+                    "else_body": [_lg(t_a), _lg(t_b), {"op": wop}, _ls(t_o)],
+                },
+                _lg(t_o),
+            ], "i32"
+        if op in ("min", "max"):
+            t_a, t_b = _tmp("i32"), _tmp("i32")
+            return [
+                *c1,
+                _ls(t_a),
+                *c2,
+                _ls(t_b),
+                _lg(t_a),
+                _lg(t_b),
+                _lg(t_a),
+                _lg(t_b),
+                {"op": "i32_lt_s" if op == "min" else "i32_gt_s"},
+                {"op": "select"},
+            ], "i32"
+        if op in ("eq", "ne"):
+            return [*c1, *c2, {"op": f"i32_{op}"}], "i32"
+        if op in ("lt", "le", "gt", "ge"):
+            return [*c1, *c2, {"op": f"i32_{op}_s"}], "i32"
+        if op == "land":
+            return [
+                *c1,
+                {"op": "i32_const", "value": 0},
+                {"op": "i32_ne"},
+                *c2,
+                {"op": "i32_const", "value": 0},
+                {"op": "i32_ne"},
+                {"op": "i32_and"},
+            ], "i32"
+        if op == "lor":
+            return [
+                *c1,
+                {"op": "i32_const", "value": 0},
+                {"op": "i32_ne"},
+                *c2,
+                {"op": "i32_const", "value": 0},
+                {"op": "i32_ne"},
+                {"op": "i32_or"},
+            ], "i32"
+        raise ValueError(f"lower_bad_op:{op}")
+
+    def _emit_ret_store(rv: Expr) -> list[dict[str, Any]]:
+        if spec.output_mode == "result_i32":
+            assert isinstance(rv, list)
+            tag = 0 if rv[0] == "ok" else 1
+            cp, _ = _emit(rv[1])
+            return [
+                _lg(2),
+                {"op": "i32_const", "value": tag},
+                {"op": "i32_store", "offset": 0},
+                _lg(2),
+                *cp,
+                {"op": "i32_store", "offset": 4},
+                {"op": "i32_const", "value": tag},
+                _ls(ret_l),
+            ]
+        if spec.output_mode == "record":
+            assert isinstance(rv, list)
+            ins: list[dict[str, Any]] = []
+            for idx, ft in enumerate(spec.record_types):
+                cf, _ = _emit(rv[1 + idx])
+                ins.extend(
+                    [
+                        _lg(2),
+                        {"op": "i32_const", "value": 4 * idx},
+                        {"op": "i32_add"},
+                        *cf,
+                        {"op": "f32_store" if ft == "f32" else "i32_store", "offset": 0},
+                    ]
+                )
+            ins.extend([{"op": "i32_const", "value": len(spec.record_types)}, _ls(ret_l)])
+            return ins
+        if spec.output_mode == "slice":
+            return [_lg(olen_l), _ls(ret_l)]
+        cv, _ = _emit(rv)
+        return [*cv, _ls(ret_l)]
+
+    early_flag_l = _tmp("i32")
+
+    def _emit_stmts(
+        stmts: tuple[Stmt, ...] | list[Stmt], *, loop_depth: int = 0
+    ) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for s in stmts:
+            op = s["op"]
+            if op == "set":
+                ce, _ = _emit(s["expr"])
+                out.extend([*ce, _ls(vloc[s["var"]])])
+            elif op == "emit":
+                ce, _ = _emit(s["expr"])
+                out.extend(
+                    [
+                        _lg(olen_l),
+                        {"op": "i32_const", "value": MAX_OUT_ELEMS},
+                        {"op": "i32_lt_s"},
+                        {
+                            "op": "if_else",
+                            "then_body": [
+                                *_elem_addr(2, olen_l, spec.out_elem_type, 0),
+                                *ce,
+                                _store_instr(spec.out_elem_type),
+                                _lg(olen_l),
+                                {"op": "i32_const", "value": 1},
+                                {"op": "i32_add"},
+                                _ls(olen_l),
+                            ],
+                            "else_body": [],
+                        },
+                    ]
+                )
+            elif op == "if":
+                cc, _ = _emit(s["cond"])
+                out.extend(
+                    [
+                        *cc,
+                        {
+                            "op": "if_else",
+                            "then_body": _emit_stmts(s["then"], loop_depth=loop_depth + 1),
+                            "else_body": _emit_stmts(s["else"], loop_depth=loop_depth + 1),
+                        },
+                    ]
+                )
+            elif op == "ret":
+                out.extend(
+                    [
+                        *_emit_ret_store(s["expr"]),
+                        {"op": "i32_const", "value": 1},
+                        _ls(early_flag_l),
+                        {"op": "br", "depth": loop_depth + 2},
+                    ]
+                )
+            elif op == "continue":
+                out.append({"op": "br", "depth": loop_depth})
+            elif op == "break":
+                out.append({"op": "br", "depth": loop_depth + 2})
+        return out
+
+    main_body: list[dict[str, Any]] = [
+        {"op": "i32_const", "value": 0},
+        _ls(olen_l),
+        {"op": "i32_const", "value": 0},
+        _ls(early_flag_l),
+    ]
+    for nm, _vt, init_e in spec.vars:
+        ci, _ = _emit(init_e)
+        main_body.extend([*ci, _ls(vloc[nm])])
+
+    def _pass_instrs(p: ArenaPass) -> list[dict[str, Any]]:
+        if p.kind == "while":
+            assert p.while_cond is not None
+            step_l = _tmp("i32")
+            cwc, _ = _emit(p.while_cond)
+            return [
+                {"op": "i32_const", "value": 0},
+                _ls(step_l),
+                {
+                    "op": "block",
+                    "body": [
+                        {
+                            "op": "loop",
+                            "body": [
+                                _lg(step_l),
+                                {"op": "i32_const", "value": int(p.max_steps)},
+                                {"op": "i32_ge_s"},
+                                {"op": "br_if", "depth": 1},
+                                *cwc,
+                                {"op": "i32_eqz"},
+                                {"op": "br_if", "depth": 1},
+                                _lg(step_l),
+                                {"op": "i32_const", "value": 1},
+                                {"op": "i32_add"},
+                                _ls(step_l),
+                                {"op": "block", "body": _emit_stmts(p.body, loop_depth=0)},
+                                {"op": "br", "depth": 0},
+                            ],
+                        }
+                    ],
+                },
+            ]
+        lim: list[dict[str, Any]] = [_lg(1)]
+        if p.end_offset != 0:
+            lim.extend([{"op": "i32_const", "value": -p.end_offset}, {"op": "i32_sub"}])
+        return [
+            {"op": "i32_const", "value": p.start},
+            _ls(idx_l),
+            {
+                "op": "block",
+                "body": [
+                    {
+                        "op": "loop",
+                        "body": [
+                            _lg(idx_l),
+                            *lim,
+                            {"op": "i32_ge_s"},
+                            {"op": "br_if", "depth": 1},
+                            {"op": "block", "body": _emit_stmts(p.body, loop_depth=0)},
+                            _lg(idx_l),
+                            {"op": "i32_const", "value": 1},
+                            {"op": "i32_add"},
+                            _ls(idx_l),
+                            {"op": "br", "depth": 0},
+                        ],
+                    }
+                ],
+            },
+        ]
+
+    # Guard each pass's post & subsequent passes on `early_flag_l == 0` so in-loop `return` exits immediately!
+    tail_body = _emit_ret_store(spec.return_expr)
+    for g in reversed(spec.post_returns):
+        cc, _ = _emit(g.cond)
+        tail_body = [
+            *cc,
+            {"op": "if_else", "then_body": _emit_ret_store(g.ret_expr), "else_body": tail_body},
+        ]
+    for p in reversed(spec.passes):
+        post_and_tail = [*_emit_stmts(p.post, loop_depth=0), *tail_body]
+        tail_body = [
+            *_pass_instrs(p),
+            _lg(early_flag_l),
+            {"op": "i32_eqz"},
+            {"op": "if_else", "then_body": post_and_tail, "else_body": []},
+        ]
+    main_body.extend(tail_body)
+
+    body = main_body
+    for g in reversed(spec.early_returns):
+        cc, _ = _emit(g.cond)
+        body = [*cc, {"op": "if_else", "then_body": _emit_ret_store(g.ret_expr), "else_body": body}]
+    body.extend([_lg(ret_l), {"op": "return"}])
+    return {
+        "program_ir_version": 2,
+        "export_name": "run",
+        "memory_pages": 1,
+        "helpers": [],
+        "func": {
+            "sig": {"params": params, "results": [spec.ret_type]},
+            "locals": locals_t,
+            "body": body,
+        },
+    }
+
+
+_COMPILED_ARENA_CACHE: dict[str, Any] = {}
+
+
+def _try_get_compiled_arena(mod: dict[str, Any]) -> Any | None:
+    try:
+        import vectorcompiler._vc_py as vcpy  # type: ignore[import-not-found]
+    except Exception:
+        return None
+    if not hasattr(vcpy, "CompiledArena") or not hasattr(vcpy, "compile_wasm"):
+        return None
+    ir_json = json.dumps(mod, sort_keys=True, separators=(",", ":"))
+    ck = hashlib.sha256(ir_json.encode("utf-8")).hexdigest()
+    cached = _COMPILED_ARENA_CACHE.get(ck)
+    if cached is not None:
+        return cached
+    try:
+        wb = vcpy.compile_wasm(ir_json)
+        arena = vcpy.CompiledArena(wb)
+    except Exception:
+        return None
+    if len(_COMPILED_ARENA_CACHE) >= 256:
+        _COMPILED_ARENA_CACHE.clear()
+    _COMPILED_ARENA_CACHE[ck] = arena
+    return arena
+
+
+def run_arena_micro_ir_wasm(
+    mc: Any,
+    mod: dict[str, Any],
+    spec: ArenaMicroIRSpec,
+    arr: list[int | float],
+    s0: int | float = 0,
+    *,
+    fuel: int = 2_000_000,
+    prefer_native: bool = True,
+) -> dict[str, Any]:
+    """Execute lowered `ArenaMicroIRSpec` in Wasmtime with full `0xA5` guard-band isolation.
+
+    Uses in-process `CompiledArena` (zero JSON-RPC subprocess IPC) when `bin_v93+` is loaded.
+    """
+    et = spec.elem_type
+    sc_t = "f32" if et == "f32" else "i32"
+    buf = bytearray([CANARY_BYTE]) * TOTAL_ARENA_MEM_BYTES
+    raw = encode_slice_bytes(arr, et)
+    if len(raw) > (ARENA_BASE_ADDR - 128):
+        raise ValueError("arena_input_exceeds_region")
+    buf[IN_BASE : IN_BASE + len(raw)] = raw
+    mem_bytes = bytes(buf)
+
+    if prefer_native:
+        arena = _try_get_compiled_arena(mod)
+        if arena is not None:
+            nargs: list[Any] = [IN_BASE, len(arr), ARENA_BASE_ADDR]
+            if spec.n_scalars == 1:
+                nargs.append(float(_f32_round(float(s0))) if sc_t == "f32" else _i32(int(s0)))
+            try:
+                ret_v, after = arena.run(nargs, mem_bytes, TOTAL_ARENA_MEM_BYTES, "run", fuel, None)
+            except Exception as exc:
+                return {
+                    "ok": False,
+                    "error": str(exc),
+                    "ret": None,
+                    "out_bytes": b"",
+                    "isolation_ok": False,
+                }
+            if len(after) != TOTAL_ARENA_MEM_BYTES:
+                return {
+                    "ok": True,
+                    "ret": ret_v,
+                    "out_bytes": b"",
+                    "isolation_ok": False,
+                    "error": "mem_len_mismatch",
+                }
+            if spec.output_mode == "slice":
+                out_len = int(ret_v) * elem_stride(spec.out_elem_type)
+            elif spec.output_mode == "record":
+                out_len = 4 * len(spec.record_types)
+            elif spec.output_mode == "result_i32":
+                out_len = 8
+            else:
+                out_len = 0
+            out_bytes = after[ARENA_BASE_ADDR : ARENA_BASE_ADDR + out_len]
+            iso_ok = (after[:ARENA_BASE_ADDR] == mem_bytes[:ARENA_BASE_ADDR]) and (
+                after[ARENA_BASE_ADDR + out_len :] == mem_bytes[ARENA_BASE_ADDR + out_len :]
+            )
+            return {"ok": True, "ret": ret_v, "out_bytes": out_bytes, "isolation_ok": iso_ok}
+
+    targs: list[dict[str, Any]] = [
+        {"type": "i32", "value": IN_BASE},
+        {"type": "i32", "value": len(arr)},
+        {"type": "i32", "value": ARENA_BASE_ADDR},
+    ]
+    if spec.n_scalars == 1:
+        targs.append(
+            {
+                "type": sc_t,
+                "value": float(_f32_round(float(s0))) if sc_t == "f32" else _i32(int(s0)),
+            }
+        )
+    res = mc.run(
+        ir=mod,
+        typed_args=targs,
+        export="run",
+        fuel=fuel,
+        memory_hex=mem_bytes.hex(),
+        read_memory_offset=0,
+        read_memory_len=TOTAL_ARENA_MEM_BYTES,
+    )
+    if not res.get("ok"):
+        return {
+            "ok": False,
+            "error": res.get("error", "wasm_error"),
+            "ret": None,
+            "out_bytes": b"",
+            "isolation_ok": False,
+        }
+    ret_v = res.get("result_i32")
+    if ret_v is None and isinstance(res.get("result_scalar"), dict):
+        ret_v = res["result_scalar"].get("value")
+    after = bytes.fromhex(res.get("memory_out_hex") or "")
+    if len(after) != TOTAL_ARENA_MEM_BYTES:
+        return {
+            "ok": True,
+            "ret": ret_v,
+            "out_bytes": b"",
+            "isolation_ok": False,
+            "error": "mem_len_mismatch",
+        }
+
+    if spec.output_mode == "slice":
+        out_len = int(ret_v) * elem_stride(spec.out_elem_type)
+    elif spec.output_mode == "record":
+        out_len = 4 * len(spec.record_types)
+    elif spec.output_mode == "result_i32":
+        out_len = 8
+    else:
+        out_len = 0
+
+    out_bytes = after[ARENA_BASE_ADDR : ARENA_BASE_ADDR + out_len]
+    # Strict guard-band isolation: everything outside [ARENA_BASE_ADDR, ARENA_BASE_ADDR + out_len) MUST be untouched!
+    iso_ok = (after[:ARENA_BASE_ADDR] == mem_bytes[:ARENA_BASE_ADDR]) and (
+        after[ARENA_BASE_ADDR + out_len :] == mem_bytes[ARENA_BASE_ADDR + out_len :]
+    )
+    return {"ok": True, "ret": ret_v, "out_bytes": out_bytes, "isolation_ok": iso_ok}
+
+
+def parse_python_arena_ir(
+    raw_text: str,
+    elem_type: str,
+    output_mode: str,
+    *,
+    out_elem_type: str | None = None,
+) -> tuple[ArenaMicroIRSpec | None, str]:
+    """Compile compact Python-subset `def kernel(a, n[, s0]):` into `ArenaMicroIRSpec`."""
+    txt = str(raw_text or "").strip()
+    if not txt:
+        return None, "empty_output"
+    if output_mode not in _OUTPUT_MODES:
+        return None, f"bad_output_mode:{output_mode}"
+    m_fence = re.search(r"```(?:python|py)?\s*\n(.*?)```", txt, flags=re.I | re.S)
+    if m_fence:
+        txt = m_fence.group(1).strip()
+    if txt.upper().startswith("ABSTAIN") or txt.upper().startswith("AMBIGUOUS:"):
+        return None, "abstain"
+    if re.search(r"^\s*(?:import|from)\s+[A-Za-z_]", txt, flags=re.M):
+        return None, "py_disallowed:Import"
+    try:
+        tree = ast.parse(txt, mode="exec")
+    except SyntaxError as exc:
+        return None, f"py_syntax_error:{exc.msg}"
+    if len(tree.body) != 1 or not isinstance(tree.body[0], ast.FunctionDef):
+        return None, "expected_single_def"
+    fn = tree.body[0]
+    for nd in ast.walk(tree):
+        if isinstance(nd, _PY_UNSAFE):
+            return None, f"py_disallowed:{nd.__class__.__name__}"
+        if isinstance(nd, ast.Assign) and any(isinstance(t, ast.Subscript) for t in nd.targets):
+            return None, "py_memory_write_disallowed"
+    args = [a.arg for a in fn.args.args]
+    arr_nm = args[0] if len(args) >= 1 else "a"
+    n_nm = args[1] if len(args) >= 2 else "n"
+    s0_nm = args[2] if len(args) >= 3 else "s0"
+    sc_t = "f32" if elem_type == "f32" else "i32"
+    uses_s0 = any(
+        isinstance(nd, ast.Name) and nd.id == s0_nm and isinstance(nd.ctx, ast.Load)
+        for nd in ast.walk(fn)
+    )
+    n_sc = 1 if uses_s0 else 0
+    oet = out_elem_type or elem_type
+    has_while = any(isinstance(nd, ast.While) for nd in ast.walk(fn))
+    rename_map: dict[str, str] = (
+        {"i": "_wi"}
+        if (has_while and not any(isinstance(nd, ast.For) for nd in ast.walk(fn)))
+        else {}
+    )
+
+    var_order: list[str] = []
+    var_types: dict[str, str] = {}
+    var_inits: dict[str, Expr] = {}
+    guards: list[ArenaGuard] = []
+    passes: list[ArenaPass] = []
+    uses_len_out = output_mode == "slice" and any(
+        isinstance(nd, ast.Call)
+        and isinstance(nd.func, ast.Name)
+        and nd.func.id == "len"
+        and len(nd.args) == 1
+        and isinstance(nd.args[0], ast.Name)
+        and nd.args[0].id == "out"
+        for nd in ast.walk(fn)
+    )
+    if uses_len_out:
+        var_order.append("_olen")
+        var_types["_olen"] = "i32"
+        var_inits["_olen"] = 0
+
+    class _Err(Exception):
+        pass
+
+    # Pre-scan f32 variable promotions
+    promoted_f32: set[str] = set()
+
+    def _may_f(nd: ast.AST) -> bool:
+        if isinstance(nd, ast.Constant) and isinstance(nd.value, float):
+            return True
+        if isinstance(nd, ast.Name):
+            return (nd.id == s0_nm and sc_t == "f32") or (nd.id in promoted_f32)
+        if (
+            isinstance(nd, ast.Subscript)
+            and isinstance(nd.value, ast.Name)
+            and nd.value.id == arr_nm
+        ):
+            return sc_t == "f32"
+        if isinstance(nd, ast.BinOp):
+            return _may_f(nd.left) or _may_f(nd.right)
+        if isinstance(nd, ast.Call) and isinstance(nd.func, ast.Name):
+            if nd.func.id in ("float", "sqrt"):
+                return True
+            if nd.func.id in ("min", "max", "abs"):
+                return any(_may_f(x) for x in nd.args)
+        if isinstance(nd, ast.IfExp):
+            return _may_f(nd.body) or _may_f(nd.orelse)
+        return False
+
+    for _ in range(6):
+        ch = False
+        for nd in ast.walk(fn):
+            if (
+                isinstance(nd, ast.Assign)
+                and len(nd.targets) == 1
+                and isinstance(nd.targets[0], ast.Name)
+            ):
+                vn = nd.targets[0].id
+                if (
+                    vn not in (arr_nm, n_nm, s0_nm, "out")
+                    and vn not in promoted_f32
+                    and _may_f(nd.value)
+                ):
+                    promoted_f32.add(vn)
+                    ch = True
+            elif isinstance(nd, ast.AugAssign) and isinstance(nd.target, ast.Name):
+                vn = nd.target.id
+                if (
+                    vn not in (arr_nm, n_nm, s0_nm, "out")
+                    and vn not in promoted_f32
+                    and _may_f(nd.value)
+                ):
+                    promoted_f32.add(vn)
+                    ch = True
+        if not ch:
+            break
+
+    def _pair(e1: Expr, t1: str, e2: Expr, t2: str) -> tuple[Expr, Expr, str]:
+        if t1 == t2:
+            return e1, e2, t1
+        if t1 == "f32" and isinstance(e2, int):
+            return e1, float(e2), "f32"
+        if t2 == "f32" and isinstance(e1, int):
+            return float(e1), e2, "f32"
+        if t1 == "f32":
+            return e1, ["to_f32", e2], "f32"
+        return ["to_f32", e1], e2, "f32"
+
+    def _ce(nd: ast.expr, iv: str | None) -> tuple[Expr, str]:
+        if isinstance(nd, ast.Constant):
+            if isinstance(nd.value, bool):
+                return (1 if nd.value else 0), "i32"
+            if isinstance(nd.value, int):
+                return int(nd.value), "i32"
+            if isinstance(nd.value, float):
+                return float(nd.value), "f32"
+            raise _Err(f"bad_const:{type(nd.value).__name__}")
+        if isinstance(nd, ast.Name):
+            if nd.id == n_nm:
+                return "n", "i32"
+            if iv is not None and nd.id == iv:
+                return "i", "i32"
+            if nd.id == s0_nm:
+                return "s0", sc_t
+            rid = rename_map.get(nd.id, nd.id)
+            if rid in var_types:
+                return rid, var_types[rid]
+            raise _Err(f"undef:{nd.id}")
+        if (
+            isinstance(nd, ast.Subscript)
+            and isinstance(nd.value, ast.Name)
+            and nd.value.id == arr_nm
+        ):
+            sl = nd.slice
+            if isinstance(sl, ast.Constant) and sl.value == 0:
+                return "a[0]", sc_t
+            if iv is not None and isinstance(sl, ast.Name) and sl.id == iv:
+                return "a[i]", sc_t
+            if (
+                iv is not None
+                and isinstance(sl, ast.BinOp)
+                and isinstance(sl.left, ast.Name)
+                and sl.left.id == iv
+                and isinstance(sl.right, ast.Constant)
+                and sl.right.value == 1
+            ):
+                if isinstance(sl.op, ast.Sub):
+                    return "a[i-1]", sc_t
+                if isinstance(sl.op, ast.Add):
+                    return "a[i+1]", sc_t
+            if isinstance(sl, ast.Name):
+                rid = rename_map.get(sl.id, sl.id)
+                if rid in var_types and var_types[rid] == "i32":
+                    return ["at", rid], sc_t
+            raise _Err("bad_subscript")
+        if isinstance(nd, ast.UnaryOp):
+            if isinstance(nd.op, ast.USub):
+                if isinstance(nd.operand, ast.Constant) and not isinstance(nd.operand.value, bool):
+                    if isinstance(nd.operand.value, int):
+                        return -int(nd.operand.value), "i32"
+                    if isinstance(nd.operand.value, float):
+                        return -float(nd.operand.value), "f32"
+                e1, t1 = _ce(nd.operand, iv)
+                return ["neg", e1], t1
+            if isinstance(nd.op, ast.Not):
+                e1, _ = _ce(nd.operand, iv)
+                return ["lnot", e1], "i32"
+        if isinstance(nd, ast.BinOp):
+            op_n = _BIN_MAP.get(type(nd.op))
+            if op_n is None:
+                raise _Err("bad_binop")
+            e1, t1 = _ce(nd.left, iv)
+            e2, t2 = _ce(nd.right, iv)
+            e1, e2, rt = _pair(e1, t1, e2, t2)
+            return [op_n, e1, e2], rt
+        if isinstance(nd, ast.BoolOp):
+            lop = "land" if isinstance(nd.op, ast.And) else "lor"
+            ae, _ = _ce(nd.values[0], iv)
+            for v in nd.values[1:]:
+                ve, _ = _ce(v, iv)
+                ae = [lop, ae, ve]
+            return ae, "i32"
+        if isinstance(nd, ast.Compare):
+            prev = nd.left
+            parts: list[Expr] = []
+            for cop, comp in zip(nd.ops, nd.comparators, strict=True):
+                cn = _CMP_MAP.get(type(cop))
+                if cn is None:
+                    raise _Err("bad_cmp")
+                e1, t1 = _ce(prev, iv)
+                e2, t2 = _ce(comp, iv)
+                e1, e2, _ = _pair(e1, t1, e2, t2)
+                parts.append([cn, e1, e2])
+                prev = comp
+            out_c = parts[0]
+            for pt in parts[1:]:
+                out_c = ["land", out_c, pt]
+            return out_c, "i32"
+        if isinstance(nd, ast.IfExp):
+            ce, _ = _ce(nd.test, iv)
+            te, tt = _ce(nd.body, iv)
+            fe, ft = _ce(nd.orelse, iv)
+            te, fe, rt = _pair(te, tt, fe, ft)
+            return ["select", ce, te, fe], rt
+        if isinstance(nd, ast.Call) and isinstance(nd.func, ast.Name):
+            fid = nd.func.id
+            if fid == "len" and len(nd.args) == 1 and isinstance(nd.args[0], ast.Name):
+                if nd.args[0].id == arr_nm:
+                    return "n", "i32"
+                if nd.args[0].id == "out" and uses_len_out:
+                    return "_olen", "i32"
+            if fid == "abs" and len(nd.args) == 1:
+                e1, t1 = _ce(nd.args[0], iv)
+                return ["abs", e1], t1
+            if fid in ("min", "max") and len(nd.args) == 2:
+                e1, t1 = _ce(nd.args[0], iv)
+                e2, t2 = _ce(nd.args[1], iv)
+                e1, e2, rt = _pair(e1, t1, e2, t2)
+                return [fid, e1, e2], rt
+            if fid == "float" and len(nd.args) == 1:
+                arg0 = nd.args[0]
+                if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str):
+                    sval = arg0.value.strip().lower()
+                    if sval in ("inf", "+inf", "infinity", "+infinity"):
+                        return 3.4028234e38, "f32"
+                    if sval in ("-inf", "-infinity"):
+                        return -3.4028234e38, "f32"
+                e1, t1 = _ce(arg0, iv)
+                return (e1, "f32") if t1 == "f32" else (["to_f32", e1], "f32")
+            if fid == "int" and len(nd.args) == 1:
+                e1, t1 = _ce(nd.args[0], iv)
+                return (e1, "i32") if t1 == "i32" else (["to_i32", e1], "i32")
+        raise _Err(f"bad_expr:{nd.__class__.__name__}")
+
+    def _ce_ret(nd: ast.expr) -> tuple[Expr, str, tuple[str, ...]]:
+        if output_mode == "result_i32":
+            if (
+                isinstance(nd, ast.Call)
+                and isinstance(nd.func, ast.Name)
+                and nd.func.id in ("ok", "err")
+                and len(nd.args) == 1
+            ):
+                ve, _ = _ce(nd.args[0], None)
+                return [nd.func.id, ve], "i32", ()
+            raise _Err("expected_ok_or_err_return")
+        if output_mode == "record":
+            if isinstance(nd, ast.Tuple) and 2 <= len(nd.elts) <= MAX_RECORD_FIELDS:
+                elts: list[Expr] = []
+                rts: list[str] = []
+                for el in nd.elts:
+                    ve, vt = _ce(el, None)
+                    elts.append(ve)
+                    rts.append(vt)
+                return ["tuple", *elts], "i32", tuple(rts)
+            raise _Err("expected_tuple_return")
+        ve, vt = _ce(nd, None)
+        return ve, vt, ()
+
+    def _decl(nm: str, vt: str, init_e: Expr) -> None:
+        if nm not in var_types:
+            var_order.append(nm)
+            var_types[nm] = vt
+            var_inits[nm] = init_e
+
+    def _cs(stmts: list[ast.stmt], iv: str | None, top_init: bool = False) -> list[Stmt]:
+        out: list[Stmt] = []
+        for st in stmts:
+            if isinstance(st, ast.Pass):
+                continue
+            if (
+                isinstance(st, ast.Assign)
+                and len(st.targets) == 1
+                and isinstance(st.targets[0], (ast.Tuple, ast.List))
+                and isinstance(st.value, (ast.Tuple, ast.List))
+                and len(st.targets[0].elts) == len(st.value.elts)
+                and len(st.targets[0].elts) >= 2
+                and all(isinstance(t, ast.Name) for t in st.targets[0].elts)
+            ):
+                tgts = [t.id for t in st.targets[0].elts if isinstance(t, ast.Name)]
+                rhs_vals = [_ce(v, iv) for v in st.value.elts]
+                tmp_names: list[str] = []
+                # Snapshot RHS into fresh temps if any target name is read on another RHS (safe swap)
+                rhs_names = {
+                    nd.id for v in st.value.elts for nd in ast.walk(v) if isinstance(nd, ast.Name)
+                }
+                need_snap = any(t in rhs_names for t in tgts)
+                if need_snap:
+                    for idx_t, (ve, vt) in enumerate(rhs_vals):
+                        tn = f"_tu_{len(var_order)}_{idx_t}"
+                        _decl(tn, vt, 0.0 if vt == "f32" else 0)
+                        out.append({"op": "set", "var": tn, "expr": ve})
+                        tmp_names.append(tn)
+                for idx_t, (tn_raw, (ve, vt)) in enumerate(zip(tgts, rhs_vals, strict=True)):
+                    vn = rename_map.get(tn_raw, tn_raw)
+                    ev_e = tmp_names[idx_t] if need_snap else ve
+                    if tn_raw in promoted_f32 and vt == "i32":
+                        ev_e, vt = (
+                            (float(ev_e), "f32")
+                            if isinstance(ev_e, int)
+                            else (["to_f32", ev_e], "f32")
+                        )
+                    if vn not in var_types:
+                        if top_init and not need_snap:
+                            _decl(vn, vt, ev_e)
+                            continue
+                        _decl(vn, vt, 0.0 if vt == "f32" else 0)
+                    elif var_types[vn] == "f32" and vt == "i32":
+                        ev_e = float(ev_e) if isinstance(ev_e, int) else ["to_f32", ev_e]
+                    out.append({"op": "set", "var": vn, "expr": ev_e})
+                continue
+            if (
+                isinstance(st, ast.Assign)
+                and len(st.targets) == 1
+                and isinstance(st.targets[0], ast.Name)
+            ):
+                if (
+                    output_mode == "slice"
+                    and st.targets[0].id == "out"
+                    and isinstance(st.value, ast.List)
+                    and not st.value.elts
+                ):
+                    continue
+                vn = rename_map.get(st.targets[0].id, st.targets[0].id)
+                ve, vt = _ce(st.value, iv)
+                if st.targets[0].id in promoted_f32 and vt == "i32":
+                    ve, vt = (float(ve), "f32") if isinstance(ve, int) else (["to_f32", ve], "f32")
+                if vn not in var_types:
+                    if top_init:
+                        _decl(vn, vt, ve)
+                        continue
+                    _decl(vn, vt, 0.0 if vt == "f32" else 0)
+                elif var_types[vn] == "f32" and vt == "i32":
+                    ve = float(ve) if isinstance(ve, int) else ["to_f32", ve]
+                out.append({"op": "set", "var": vn, "expr": ve})
+            elif isinstance(st, ast.AugAssign) and isinstance(st.target, ast.Name):
+                vn = rename_map.get(st.target.id, st.target.id)
+                if vn not in var_types:
+                    raise _Err(f"undef:{st.target.id}")
+                op_n = _BIN_MAP.get(type(st.op))
+                if op_n is None:
+                    raise _Err("bad_augop")
+                ve, vt = _ce(st.value, iv)
+                if var_types[vn] == "f32" and vt == "i32":
+                    ve = float(ve) if isinstance(ve, int) else ["to_f32", ve]
+                out.append({"op": "set", "var": vn, "expr": [op_n, vn, ve]})
+            elif isinstance(st, ast.Continue):
+                out.append({"op": "continue"})
+            elif isinstance(st, ast.Break):
+                out.append({"op": "break"})
+            elif (
+                isinstance(st, ast.Return)
+                and st.value is not None
+                and (iv is not None or not top_init)
+            ):
+                re_e, _, _ = _ce_ret(st.value)
+                out.append({"op": "ret", "expr": re_e})
+            elif (
+                isinstance(st, ast.Expr)
+                and isinstance(st.value, ast.Call)
+                and isinstance(st.value.func, ast.Attribute)
+                and isinstance(st.value.func.value, ast.Name)
+                and st.value.func.value.id == "out"
+                and st.value.func.attr == "append"
+                and len(st.value.args) == 1
+            ):
+                ve, vt = _ce(st.value.args[0], iv)
+                want_ot = "f32" if oet == "f32" else "i32"
+                if vt != want_ot:
+                    ve = (
+                        float(ve)
+                        if (want_ot == "f32" and isinstance(ve, int))
+                        else (["to_f32", ve] if want_ot == "f32" else ["to_i32", ve])
+                    )
+                out.append({"op": "emit", "expr": ve})
+                if uses_len_out:
+                    out.append({"op": "set", "var": "_olen", "expr": ["add", "_olen", 1]})
+            elif isinstance(st, ast.If):
+                ce, _ = _ce(st.test, iv)
+                out.append(
+                    {"op": "if", "cond": ce, "then": _cs(st.body, iv), "else": _cs(st.orelse, iv)}
+                )
+            else:
+                raise _Err(f"bad_stmt:{st.__class__.__name__}")
+        return out
+
+    try:
+        seen_loop = False
+        pending: list[ast.stmt] = []
+        post_guards: list[ArenaGuard] = []
+        ret_node: ast.expr | None = None
+        for idx_st, st in enumerate(fn.body):
+            if isinstance(st, ast.While):
+                if st.orelse:
+                    raise _Err("while_else_unsupported")
+                if pending and passes:
+                    ps = _cs(pending, None)
+                    lp = passes[-1]
+                    passes[-1] = ArenaPass(
+                        lp.start,
+                        lp.end_offset,
+                        lp.body,
+                        lp.post + tuple(ps),
+                        lp.kind,
+                        lp.while_cond,
+                        lp.max_steps,
+                    )
+                    pending = []
+                seen_loop = True
+                wc_e, _ = _ce(st.test, None)
+                wb = _cs(st.body, None)
+                passes.append(
+                    ArenaPass(0, 0, tuple(wb), (), kind="while", while_cond=wc_e, max_steps=1024)
+                )
+            elif isinstance(st, ast.For):
+                if pending and passes:
+                    ps = _cs(pending, None)
+                    lp = passes[-1]
+                    passes[-1] = ArenaPass(
+                        lp.start,
+                        lp.end_offset,
+                        lp.body,
+                        lp.post + tuple(ps),
+                        lp.kind,
+                        lp.while_cond,
+                        lp.max_steps,
+                    )
+                    pending = []
+                seen_loop = True
+                it = st.iter
+                if not (
+                    isinstance(it, ast.Call)
+                    and isinstance(it.func, ast.Name)
+                    and it.func.id == "range"
+                    and isinstance(st.target, ast.Name)
+                ):
+                    raise _Err("bad_for")
+                s_i, e_i = 0, 0
+                if len(it.args) == 2 and isinstance(it.args[0], ast.Constant):
+                    s_i = int(str(it.args[0].value))
+                hi_n = it.args[-1]
+                if (
+                    isinstance(hi_n, ast.BinOp)
+                    and isinstance(hi_n.op, ast.Sub)
+                    and isinstance(hi_n.right, ast.Constant)
+                ):
+                    e_i = -int(str(hi_n.right.value))
+                loop_iv = st.target.id
+                loop_body = _cs(st.body, loop_iv)
+                # Hoist loop index into a safe `i32` local only if referenced after this `for` loop.
+                used_after = any(
+                    isinstance(nd, ast.Name) and nd.id == loop_iv and isinstance(nd.ctx, ast.Load)
+                    for later in fn.body[idx_st + 1 :]
+                    for nd in ast.walk(later)
+                )
+                if used_after and loop_iv not in (arr_nm, n_nm, s0_nm, "out"):
+                    iv_rn = (
+                        f"_lv_{loop_iv}"
+                        if loop_iv in ("i", "n", "s0", "out")
+                        else rename_map.get(loop_iv, loop_iv)
+                    )
+                    _decl(iv_rn, "i32", 0)
+                    loop_body = [{"op": "set", "var": iv_rn, "expr": "i"}, *loop_body]
+                    rename_map[loop_iv] = iv_rn
+                passes.append(ArenaPass(s_i, e_i, tuple(loop_body), ()))
+            elif isinstance(st, ast.Return) and st.value is not None:
+                ret_node = st.value
+                break
+            elif (
+                not seen_loop
+                and isinstance(st, ast.If)
+                and not st.orelse
+                and len(st.body) == 1
+                and isinstance(st.body[0], ast.Return)
+                and st.body[0].value is not None
+            ):
+                ce, _ = _ce(st.test, None)
+                re_e, _, _ = _ce_ret(st.body[0].value)
+                guards.append(ArenaGuard(ce, re_e))
+            elif not seen_loop:
+                _cs([st], None, top_init=True)
+            elif (
+                isinstance(st, ast.If)
+                and not st.orelse
+                and len(st.body) == 1
+                and isinstance(st.body[0], ast.Return)
+                and st.body[0].value is not None
+            ):
+                if pending and passes:
+                    ps = _cs(pending, None)
+                    lp = passes[-1]
+                    passes[-1] = ArenaPass(
+                        lp.start,
+                        lp.end_offset,
+                        lp.body,
+                        lp.post + tuple(ps),
+                        lp.kind,
+                        lp.while_cond,
+                        lp.max_steps,
+                    )
+                    pending = []
+                ce, _ = _ce(st.test, None)
+                re_e, _, _ = _ce_ret(st.body[0].value)
+                post_guards.append(ArenaGuard(ce, re_e))
+            else:
+                pending.append(st)
+        if pending and passes:
+            ps = _cs(pending, None)
+            lp = passes[-1]
+            passes[-1] = ArenaPass(
+                lp.start,
+                lp.end_offset,
+                lp.body,
+                lp.post + tuple(ps),
+                lp.kind,
+                lp.while_cond,
+                lp.max_steps,
+            )
+        if ret_node is None:
+            raise _Err("missing_return")
+        ret_e, ret_t, rec_ts = _ce_ret(ret_node)
+        spec = ArenaMicroIRSpec(
+            elem_type=elem_type,
+            output_mode=output_mode,
+            ret_type="i32" if output_mode != "scalar" else ret_t,
+            n_scalars=n_sc,
+            out_elem_type=oet,
+            record_types=rec_ts,
+            early_returns=tuple(guards),
+            vars=tuple((nm, var_types[nm], var_inits[nm]) for nm in var_order),
+            passes=tuple(passes),
+            return_expr=ret_e,
+            post_returns=tuple(post_guards),
+        )
+    except _Err as exc:
+        return None, str(exc)
+
+    ok, err = validate_arena_micro_ir(spec)
+    return (spec, "ok") if ok else (None, err)
+
+
+def find_arena_smt_witness(
+    spec_a: ArenaMicroIRSpec,
+    spec_b: ArenaMicroIRSpec,
+    *,
+    max_len: int = 4,
+    timeout_ms: int = 2000,
+) -> dict[str, Any]:
+    """Bounded Z3 `BitVec(32)` differential witness finder for integer `ArenaMicroIRSpec` pairs.
+
+    Returns `{status: 'sat'|'unsat_bounded'|'fallback', witness_arr, witness_s0, length, method}`.
+    Falls back cleanly to deterministic differential probing for `f32`/`slice` specs or complex loops.
+    """
+    if spec_a.elem_type != spec_b.elem_type or spec_a.output_mode != spec_b.output_mode:
+        return {
+            "status": "sat",
+            "witness_arr": [],
+            "witness_s0": 0,
+            "length": 0,
+            "method": "signature_mismatch",
+        }
+
+    def _diff_fallback() -> dict[str, Any]:
+        et = spec_a.elem_type
+        s0_vals: list[int | float] = [0.0, 2.0, 5.0] if et == "f32" else [0, 3, 50]
+        arrs: list[list[int | float]] = [[]]
+        if et == "f32":
+            arrs.extend([[0.0], [3.5], [-2.0, 4.0, 1.5], [10.0, -5.0, 2.0, 8.0]])
+        elif et == "u8":
+            arrs.extend([[44], [61], [65, 44, 66], [65, 61, 66, 44]])
+        else:
+            arrs.extend([[0], [-1], [128, 3, 7], [60, 70, 80, 10]])
+        for a in arrs:
+            for sv in s0_vals:
+                ra, ba, _ = eval_arena_micro_ir_exact(spec_a, a, sv)
+                rb, bb, _ = eval_arena_micro_ir_exact(spec_b, a, sv)
+                if ra != rb or ba != bb:
+                    return {
+                        "status": "sat",
+                        "witness_arr": a,
+                        "witness_s0": sv,
+                        "length": len(a),
+                        "method": "differential_fallback",
+                    }
+        return {
+            "status": "unsat_bounded",
+            "witness_arr": None,
+            "witness_s0": None,
+            "length": max_len,
+            "method": "differential_fallback",
+        }
+
+    if spec_a.elem_type == "f32" or spec_a.output_mode == "slice":
+        return _diff_fallback()
+    try:
+        import z3  # type: ignore[import-not-found]
+    except ImportError:
+        return _diff_fallback()
+
+    def _sym_eval(
+        spec: ArenaMicroIRSpec, elems: list[Any], s0_sym: Any, n_len: int
+    ) -> tuple[Any, list[Any]] | None:
+        bw = 32
+        z_i = z3.BitVecVal(0, bw)
+
+        def _ev(e: Expr, env: dict[str, Any], idx: int) -> Any | None:
+            if isinstance(e, bool):
+                return z3.BitVecVal(1 if e else 0, bw)
+            if isinstance(e, int):
+                return z3.BitVecVal(e & 0xFFFFFFFF, bw)
+            if isinstance(e, float):
+                return None
+            if isinstance(e, str):
+                if e == "n":
+                    return z3.BitVecVal(n_len, bw)
+                if e == "i":
+                    return z3.BitVecVal(idx, bw)
+                if e == "s0":
+                    return s0_sym
+                if e == "a[0]":
+                    return elems[0] if n_len > 0 else z_i
+                if e == "a[i]":
+                    return elems[idx]
+                if e == "a[i-1]":
+                    return elems[idx - 1]
+                if e == "a[i+1]":
+                    return elems[idx + 1]
+                return env[e]
+            op = e[0]
+            if op == "at":
+                k_sym = _ev(e[1], env, idx)
+                if k_sym is None:
+                    return None
+                acc = z_i
+                for pos in range(n_len):
+                    acc = z3.If(k_sym == z3.BitVecVal(pos, bw), elems[pos], acc)
+                return acc
+            if op == "neg":
+                a = _ev(e[1], env, idx)
+                return None if a is None else (-a)
+            if op == "abs":
+                a = _ev(e[1], env, idx)
+                return None if a is None else z3.If(a < 0, -a, a)
+            if op == "lnot":
+                a = _ev(e[1], env, idx)
+                return None if a is None else z3.If(a == 0, z3.BitVecVal(1, bw), z_i)
+            if op == "select":
+                c, t, f = _ev(e[1], env, idx), _ev(e[2], env, idx), _ev(e[3], env, idx)
+                return None if (c is None or t is None or f is None) else z3.If(c != 0, t, f)
+            a, b = _ev(e[1], env, idx), _ev(e[2], env, idx)
+            if a is None or b is None:
+                return None
+            if op == "add":
+                return a + b
+            if op == "sub":
+                return a - b
+            if op == "mul":
+                return a * b
+            if op == "div":
+                ovf = z3.And(a == z3.BitVecVal(-2147483648, bw), b == z3.BitVecVal(-1, bw))
+                return z3.If(z3.Or(b == 0, ovf), z_i, a / b)
+            if op == "rem":
+                ovf = z3.And(a == z3.BitVecVal(-2147483648, bw), b == z3.BitVecVal(-1, bw))
+                return z3.If(z3.Or(b == 0, ovf), z_i, z3.SRem(a, b))
+            if op == "and":
+                return a & b
+            if op == "or":
+                return a | b
+            if op == "xor":
+                return a ^ b
+            if op == "shl":
+                return a << (b & 31)
+            if op == "shr_s":
+                return a >> (b & 31)
+            if op == "shr_u":
+                return z3.LShR(a, b & 31)
+            if op == "min":
+                return z3.If(a < b, a, b)
+            if op == "max":
+                return z3.If(a > b, a, b)
+            if op == "eq":
+                return z3.If(a == b, z3.BitVecVal(1, bw), z_i)
+            if op == "ne":
+                return z3.If(a != b, z3.BitVecVal(1, bw), z_i)
+            if op == "lt":
+                return z3.If(a < b, z3.BitVecVal(1, bw), z_i)
+            if op == "le":
+                return z3.If(a <= b, z3.BitVecVal(1, bw), z_i)
+            if op == "gt":
+                return z3.If(a > b, z3.BitVecVal(1, bw), z_i)
+            if op == "ge":
+                return z3.If(a >= b, z3.BitVecVal(1, bw), z_i)
+            if op == "land":
+                return z3.If(z3.And(a != 0, b != 0), z3.BitVecVal(1, bw), z_i)
+            if op == "lor":
+                return z3.If(z3.Or(a != 0, b != 0), z3.BitVecVal(1, bw), z_i)
+            return None
+
+        def _enc_ret(rv: Expr, env: dict[str, Any], idx: int) -> tuple[Any, list[Any]] | None:
+            if spec.output_mode == "result_i32":
+                assert isinstance(rv, list)
+                tag = z3.BitVecVal(0 if rv[0] == "ok" else 1, bw)
+                pay = _ev(rv[1], env, idx)
+                return None if pay is None else (tag, [tag, pay])
+            if spec.output_mode == "record":
+                assert isinstance(rv, list)
+                fs: list[Any] = []
+                for x in rv[1:]:
+                    fx = _ev(x, env, idx)
+                    if fx is None:
+                        return None
+                    fs.append(fx)
+                return (z3.BitVecVal(len(fs), bw), fs)
+            v = _ev(rv, env, idx)
+            return None if v is None else (v, [])
+
+        def _sym_merge(cond: Any, st_t: dict[str, Any], st_f: dict[str, Any]) -> dict[str, Any]:
+            return {k: z3.If(cond, st_t[k], st_f[k]) for k in st_t}
+
+        def _sym_stmts(
+            stmts: tuple[Stmt, ...] | list[Stmt],
+            env: dict[str, Any],
+            idx: int,
+            ctrl: dict[str, Any],
+        ) -> tuple[dict[str, Any], dict[str, Any]] | None:
+            cur_env = dict(env)
+            cur_ctrl = dict(ctrl)
+            for s in stmts:
+                active = z3.And(
+                    z3.Not(cur_ctrl["brk"]), z3.Not(cur_ctrl["cont"]), z3.Not(cur_ctrl["ret_f"])
+                )
+                op = s["op"]
+                if op == "set":
+                    ve = _ev(s["expr"], cur_env, idx)
+                    if ve is None:
+                        return None
+                    cur_env[s["var"]] = z3.If(active, ve, cur_env[s["var"]])
+                elif op == "continue":
+                    cur_ctrl["cont"] = z3.Or(cur_ctrl["cont"], active)
+                elif op == "break":
+                    cur_ctrl["brk"] = z3.Or(cur_ctrl["brk"], active)
+                elif op == "ret":
+                    pk = _enc_ret(s["expr"], cur_env, idx)
+                    if pk is None:
+                        return None
+                    cur_ctrl["ret_t"] = z3.If(active, pk[0], cur_ctrl["ret_t"])
+                    cur_ctrl["ret_fs"] = [
+                        z3.If(active, pk[1][k], cur_ctrl["ret_fs"][k])
+                        for k in range(len(cur_ctrl["ret_fs"]))
+                    ]
+                    cur_ctrl["ret_f"] = z3.Or(cur_ctrl["ret_f"], active)
+                elif op == "if":
+                    cv = _ev(s["cond"], cur_env, idx)
+                    if cv is None:
+                        return None
+                    c_bool = z3.And(active, cv != 0)
+                    e_bool = z3.And(active, cv == 0)
+                    t_res = _sym_stmts(
+                        s["then"],
+                        cur_env,
+                        idx,
+                        {
+                            **cur_ctrl,
+                            "brk": z3.BoolVal(False),
+                            "cont": z3.BoolVal(False),
+                            "ret_f": z3.BoolVal(False),
+                        },
+                    )
+                    e_res = _sym_stmts(
+                        s["else"],
+                        cur_env,
+                        idx,
+                        {
+                            **cur_ctrl,
+                            "brk": z3.BoolVal(False),
+                            "cont": z3.BoolVal(False),
+                            "ret_f": z3.BoolVal(False),
+                        },
+                    )
+                    if t_res is None or e_res is None:
+                        return None
+                    t_env, t_c = t_res
+                    e_env, e_c = e_res
+                    cur_env = {
+                        k: z3.If(c_bool, t_env[k], z3.If(e_bool, e_env[k], cur_env[k]))
+                        for k in cur_env
+                    }
+                    cur_ctrl["brk"] = z3.Or(
+                        cur_ctrl["brk"], z3.And(c_bool, t_c["brk"]), z3.And(e_bool, e_c["brk"])
+                    )
+                    cur_ctrl["cont"] = z3.Or(
+                        cur_ctrl["cont"], z3.And(c_bool, t_c["cont"]), z3.And(e_bool, e_c["cont"])
+                    )
+                    take_tr = z3.And(c_bool, t_c["ret_f"])
+                    take_er = z3.And(e_bool, e_c["ret_f"])
+                    cur_ctrl["ret_t"] = z3.If(
+                        take_tr, t_c["ret_t"], z3.If(take_er, e_c["ret_t"], cur_ctrl["ret_t"])
+                    )
+                    cur_ctrl["ret_fs"] = [
+                        z3.If(
+                            take_tr,
+                            t_c["ret_fs"][k],
+                            z3.If(take_er, e_c["ret_fs"][k], cur_ctrl["ret_fs"][k]),
+                        )
+                        for k in range(len(cur_ctrl["ret_fs"]))
+                    ]
+                    cur_ctrl["ret_f"] = z3.Or(cur_ctrl["ret_f"], take_tr, take_er)
+                else:
+                    return None
+            return cur_env, cur_ctrl
+
+        # Handle early_returns via symbolic guard chain
+        n_fs = (
+            2
+            if spec.output_mode == "result_i32"
+            else (len(spec.record_types) if spec.output_mode == "record" else 0)
+        )
+        init_ctrl: dict[str, Any] = {
+            "brk": z3.BoolVal(False),
+            "cont": z3.BoolVal(False),
+            "ret_f": z3.BoolVal(False),
+            "ret_t": z_i,
+            "ret_fs": [z_i] * n_fs,
+        }
+        env0: dict[str, Any] = {}
+        for g in spec.early_returns:
+            gc = _ev(g.cond, env0, 0)
+            gr = _enc_ret(g.ret_expr, env0, 0)
+            if gc is None or gr is None:
+                return None
+            fire = z3.And(z3.Not(init_ctrl["ret_f"]), gc != 0)
+            init_ctrl["ret_t"] = z3.If(fire, gr[0], init_ctrl["ret_t"])
+            init_ctrl["ret_fs"] = [
+                z3.If(fire, gr[1][k], init_ctrl["ret_fs"][k]) for k in range(n_fs)
+            ]
+            init_ctrl["ret_f"] = z3.Or(init_ctrl["ret_f"], fire)
+
+        for nm, _vt, ie in spec.vars:
+            iv = _ev(ie, env0, 0)
+            if iv is None:
+                return None
+            env0[nm] = iv
+
+        ctrl = dict(init_ctrl)
+        env = dict(env0)
+        for p in spec.passes:
+            if p.kind == "while":
+                return None
+            p_ctrl = {**ctrl, "brk": z3.BoolVal(False), "cont": z3.BoolVal(False)}
+            for idx in range(p.start, max(p.start, n_len + p.end_offset)):
+                p_ctrl["cont"] = z3.BoolVal(False)
+                step_r = _sym_stmts(p.body, env, idx, p_ctrl)
+                if step_r is None:
+                    return None
+                env, p_ctrl = step_r
+            ctrl = {**p_ctrl, "brk": z3.BoolVal(False), "cont": z3.BoolVal(False)}
+            post_r = _sym_stmts(p.post, env, 0, ctrl)
+            if post_r is None:
+                return None
+            env, ctrl = post_r
+
+        for g in spec.post_returns:
+            gc = _ev(g.cond, env, 0)
+            gr = _enc_ret(g.ret_expr, env, 0)
+            if gc is None or gr is None:
+                return None
+            fire = z3.And(z3.Not(ctrl["ret_f"]), gc != 0)
+            ctrl["ret_t"] = z3.If(fire, gr[0], ctrl["ret_t"])
+            ctrl["ret_fs"] = [z3.If(fire, gr[1][k], ctrl["ret_fs"][k]) for k in range(n_fs)]
+            ctrl["ret_f"] = z3.Or(ctrl["ret_f"], fire)
+
+        fin = _enc_ret(spec.return_expr, env, 0)
+        if fin is None:
+            return None
+        active = z3.Not(ctrl["ret_f"])
+        out_t = z3.If(active, fin[0], ctrl["ret_t"])
+        out_fs = [z3.If(active, fin[1][k], ctrl["ret_fs"][k]) for k in range(n_fs)]
+        return out_t, out_fs
+
+    for n_len in range(0, max_len + 1):
+        slv = z3.Solver()
+        slv.set("timeout", int(timeout_ms))
+        elems = [z3.BitVec(f"a_{k}", 32) for k in range(n_len)]
+        if spec_a.elem_type == "u8":
+            for el in elems:
+                slv.add(z3.ULE(el, z3.BitVecVal(255, 32)))
+        s0_sym = z3.BitVec("s0", 32)
+        ra = _sym_eval(spec_a, elems, s0_sym, n_len)
+        rb = _sym_eval(spec_b, elems, s0_sym, n_len)
+        if ra is None or rb is None:
+            return _diff_fallback()
+        diffs = [ra[0] != rb[0], *(ra[1][k] != rb[1][k] for k in range(len(ra[1])))]
+        slv.add(z3.Or(*diffs))
+        chk = slv.check()
+        if chk == z3.sat:
+            mdl = slv.model()
+
+            def _to_i(v: Any, _mdl: Any = mdl) -> int:
+                iv = _mdl.eval(v, model_completion=True).as_long()
+                return int(
+                    iv
+                    if spec_a.elem_type == "u8"
+                    else (iv - 0x100000000 if iv >= 0x80000000 else iv)
+                )
+
+            w_arr = [_to_i(el) for el in elems]
+            sv_raw = mdl.eval(s0_sym, model_completion=True).as_long()
+            w_s0 = sv_raw - 0x100000000 if sv_raw >= 0x80000000 else sv_raw
+            return {
+                "status": "sat",
+                "witness_arr": w_arr,
+                "witness_s0": w_s0,
+                "length": n_len,
+                "method": "z3_bv32",
+            }
+        if chk != z3.unsat:
+            return _diff_fallback()
+    return {
+        "status": "unsat_bounded",
+        "witness_arr": None,
+        "witness_s0": None,
+        "length": max_len,
+        "method": "z3_bv32",
+    }
