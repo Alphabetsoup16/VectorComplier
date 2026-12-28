@@ -94,8 +94,9 @@ On main, reuse expensive PR checks only when the latest successful CI run identi
 same merged PR, head, base and Git tree. The PR run title records GitHub’s test
 merge SHA. Missing evidence or API errors keep the normal checks for those paths.
 Security still runs on code changes. Weekly Monday runs, v* tags and manual runs
-select all Linux checks. Manual runs also test macOS. Tag CI runs alongside the
-existing release workflows and does not gate publication.
+select all Linux checks. Manual runs also test macOS. The release workflows
+independently require the repository privacy tests for the release commit and
+validate each [release archive](../packaging/README.md) before upload.
 
 For local checks, fetch origin/main first. The changed and full modes use the existing
 developer tools, including pytest. The site mode needs no Python packages. The local

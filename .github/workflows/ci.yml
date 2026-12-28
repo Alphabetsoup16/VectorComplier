@@ -147,7 +147,7 @@ jobs:
       - name: Check routing and repository privacy
         run: |
           pip install pytest
-          pytest -q scripts/test_ci_scope.py sdk/python/tests/test_privacy_hygiene.py
+          pytest -q scripts/test_ci_scope.py scripts/test_release_artifacts.py sdk/python/tests/test_privacy_hygiene.py
 
       - name: Install lint & schema tooling
         if: steps.plan.outputs.scope != 'site'
@@ -184,8 +184,8 @@ jobs:
       - name: Ruff lint, format, & mypy checks
         if: steps.plan.outputs.scope != 'site'
         run: |
-          ruff check sdk/python mlx scripts/ci_scope.py scripts/test_ci_scope.py scripts/dev.py
-          ruff format --check sdk/python mlx scripts/ci_scope.py scripts/test_ci_scope.py scripts/dev.py
+          ruff check sdk/python mlx scripts/ci_scope.py scripts/test_ci_scope.py scripts/dev.py scripts/*release_artifacts.py
+          ruff format --check sdk/python mlx scripts/ci_scope.py scripts/test_ci_scope.py scripts/dev.py scripts/*release_artifacts.py
           mypy sdk/python/vectorcompiler
 
       - name: Validate schemas & dataset manifests
