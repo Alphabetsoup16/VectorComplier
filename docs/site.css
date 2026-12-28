@@ -43,7 +43,6 @@ p {max-width:64ch;margin:16px 0;color:var(--muted)}
 strong {color:var(--text)}
 .lead,.intro>p:not(.label) {font-size:clamp(18px,1.5vw,20px);line-height:1.5;margin:24px 0}
 .intro>p {max-width:42ch}
-.intro .small {margin-top:20px}
 .intro strong {white-space:nowrap}
 .label,pre,.flow,.file span,.line strong {font:500 14px/1.5 var(--mono)}
 .label {display:flex;align-items:center;gap:12px;margin:0 0 22px}
@@ -97,14 +96,6 @@ output {display:block;font-weight:650;font-size:clamp(32px,3.1vw,44px);letter-sp
 summary {padding:10px 0 0;cursor:pointer}
 pre {white-space:pre-wrap;overflow-wrap:anywhere;padding:16px;border-radius:8px;background:var(--bg)}
 details h3 {font-size:17px}
-.steps {display:grid;grid-template-columns:repeat(3,1fr);gap:32px;margin:36px 0}
-article {color:var(--blue)}
-article:nth-child(2) {color:var(--purple)}
-article:last-child {color:var(--green)}
-article p {margin-bottom:0}
-.stage {display:grid;place-items:center;border-radius:14px;border:1px solid var(--line);background:var(--panel);padding:24px 0;margin-bottom:20px}
-.stage svg {width:200px;max-width:90%;fill:var(--panel);stroke:currentColor;stroke-width:1.6;stroke-linejoin:round}
-.stage text {font:600 18px var(--mono);text-anchor:middle;fill:currentColor;stroke:none}
 .line {margin-top:20px;gap:8px}
 .line strong {font-size:16px}
 .bar {height:10px;border-radius:3px;background:var(--purple);margin-top:8px}
@@ -136,7 +127,6 @@ footer {padding:32px 0}
   #tabs {display:grid;grid-template-columns:repeat(3,1fr);gap:0}
   #fields {gap:8px}
   input {padding:8px}
-  .steps {grid-template-columns:1fr;gap:24px}
   #share {margin:0}
   .receipt {padding:14px}
   .result {gap:8px}
@@ -148,7 +138,10 @@ footer {padding:32px 0}
   .tabs {gap:6px}
 }
 @media(max-width:370px) {
-  h1 span,h1 em {display:inline}
+  h1 {font-size:10.3vw}
+  .brand {font-size:15px;gap:4px}
+  .brand img {width:24px;height:24px}
+  .git {padding:6px;font-size:13px}
   #fields {flex-wrap:wrap}
   #fields label {min-width:100px}
   .actions {gap:12px}
@@ -180,4 +173,37 @@ footer {padding:32px 0}
 #scale .receipt {margin-bottom:0}
 @media(max-width:640px) {
   #rule {font-size:17px;min-height:100px}
+}
+
+/* Paired benchmark. Each time bar uses the same zero-based scale. */
+#compare {font-size:14px;color:var(--muted);container-type:inline-size}
+#compare h2 {font-size:clamp(23px,2vw,29px);color:var(--text)}
+#compare h3 {font-size:clamp(15px,4cqw,19px);color:var(--ink)}
+.paths,.measure {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:4%}
+.paths>div,.measure>div {--ink:var(--purple)}
+.paths>div+div,.measure>div+div {--ink:var(--green)}
+.sketch {display:grid;place-items:center;aspect-ratio:2.35;background:var(--bg);border-radius:12px;margin:10px 0 6px;color:var(--ink)}
+.paths>div+div .sketch {background:var(--paper)}
+.sketch code {font:500 min(4.7cqw,18px)/1.8 var(--mono);color:var(--text)}
+.sketch b {color:var(--ink)}
+.sketch svg {width:94%;font:600 15px var(--mono)}
+.benchmark {display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:10px;margin:16px 0 6px}
+.measure {margin:10px 0}
+.measure strong {font:600 15px var(--mono);color:var(--ink)}
+.duration strong {font:650 clamp(24px,7cqw,36px)/1.2 var(--sans);letter-spacing:-.04em}
+.track {background:var(--line);border-radius:4px;margin:6px 0 12px}
+.track i {display:block;height:9px;background:var(--ink);border-radius:inherit;transform-origin:left}
+#play {font-size:14px;padding:6px 10px}
+#ratio {color:var(--green);font-size:17px}
+#compare .small:last-child {margin:0}
+@container (max-width:375px) {
+  .sketch {aspect-ratio:1.8}
+  .measure strong {display:block}
+  .paths>div {font-size:13px}
+  #play {font-size:13px;padding:5px 7px}
+  .benchmark {font-size:13px}
+  .sketch svg {width:100%}
+}
+@media(prefers-reduced-motion:reduce) {
+  #play,#slow {display:none}
 }

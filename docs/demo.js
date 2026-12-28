@@ -212,6 +212,47 @@ try {
   $("error").textContent = "The invoice compiler needs a browser with multi-value WebAssembly.";
 }
 
+// The detailed chart and the comparison share the same benchmark rows.
+function compareMethods() {
+  const [python,execution] = ["raw_python","native_wasm_head_rloo"].map(arm => {
+    const [name,,solved,ms,tokens] = results.find(row=>row[1]===arm);
+    return {name,solved,ms,tokens};
+  });
+  const longest = Math.max(python.ms,execution.ms);
+  const bars = [];
+  for (const [key,label] of [["ms"," ms"],["tokens"," avg. text tokens"],["solved"," tasks solved"]]) {
+    const row = document.createElement("div");
+    row.className = key==="ms" ? "measure duration" : "measure";
+    for (const method of [python,execution]) {
+      const cell = document.createElement("div"), value = document.createElement("strong");
+      cell.setAttribute("role","group");
+      cell.setAttribute("aria-label",method.name);
+      value.textContent = method[key];
+      cell.append(value);
+      if (key==="ms") {
+        value.append(label);
+        const track = document.createElement("div"), bar = document.createElement("i");
+        track.className = "track";
+        bar.style.width = method.ms/longest*100+"%";
+        track.append(bar);
+        cell.append(track);
+        bars.push([bar,method.ms]);
+      } else cell.append(label);
+      row.append(cell);
+    }
+    $("measures").append(row);
+  }
+  $("ratio").textContent = (python.ms/execution.ms).toFixed(1)+"× faster to build and test";
+  $("play").onclick = () => {
+    for (const [bar,ms] of bars) {
+      bar.getAnimations().forEach(a=>a.cancel());
+      bar.animate([{transform:"scaleX(0)"},{transform:"scaleX(1)"}],ms*4);
+    }
+  };
+  $("paired").hidden = false;
+}
+compareMethods();
+
 const metrics = [
   ["accuracy", " / 136", "First attempt on ExecutableBench-136. Higher is better."],
   ["time", " ms", "Median per task, rounded to milliseconds. Lower is better. Excludes warmup and chat."],
