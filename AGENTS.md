@@ -1,5 +1,7 @@
 # Working on VectorCompiler
 
+Keep the [project goal](docs/ROADMAP.md) clear in the README and Pages. When describing a result, say what the execution head chose, what the compiler supplied and what the tests checked. Label prepared demos, generated source and assisted runs separately from direct model results.
+
 Start with [CONTRIBUTING.md](CONTRIBUTING.md) and [the development guide](docs/DEVELOPMENT.md).
 Find an existing implementation and its closest test before adding a new entry point.
 
