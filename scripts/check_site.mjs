@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
-import {parseRule, compileInvoice} from "../docs/invoice.js";
+import {parseRule, compileInvoice, invoicePython} from "../docs/invoice.js";
 import site from "../docs/programs.js";
 
 const { demos, programs, results } = site;
@@ -81,6 +81,27 @@ for (const inclusive of [true,false]) {
     }
   }
 }
+// Check the displayed Python on both sides of the inclusive boundary.
+for (const inclusive of [true,false]) {
+  const policy = {...rule,inclusive};
+  const inputs = [rule.threshold-1,rule.threshold,rule.threshold+1];
+  const program = invoicePython(policy)+`print(*run(${inputs.join(",")}))`;
+  const actual = execFileSync("python3",["-I","-c",program],{encoding:"utf8"});
+  assert.deepEqual(actual.trim().split(" ").map(Number),compileInvoice(policy).run(...inputs));
+}
+
+const runtime = JSON.parse(read("benchmarks/results/invoice_runtime.json"));
+assert.deepEqual(runtime.rule,rule);
+assert.equal(runtime.count,1_000_000);
+for (const row of [runtime.cpython,runtime.wasm]) {
+  assert.equal(row.timings.length,9);
+  assert.equal([...row.timings].sort((a,b)=>a-b)[4],row.median);
+  assert(page.includes(row.median+" ms"));
+}
+assert(page.includes((runtime.cpython.median/runtime.wasm.median).toFixed(1)+"×"));
+assert(read("docs/site.css").includes("100% * "+runtime.wasm.median+" / "+runtime.cpython.median));
+for (const label of [runtime.cpu,runtime.python,runtime.node.slice(1)]) assert(page.includes(label));
+
 const source = "benchmarks/results/m3_sealed_and_paired_qwen3_4b_results.json";
 const run = JSON.parse(read(source));
 assert.equal(run.backbone,"Qwen/Qwen3-4B");
