@@ -10,7 +10,7 @@
 <meta property="og:site_name" content="VectorCompiler">
 <meta property="og:url" content="https://alphabetsoup16.github.io/VectorComplier/">
 <meta property="og:title" content="VectorCompiler · Execution Models for WebAssembly">
-<meta property="og:description" content="A model can build a program you can keep. Run the same Wasm file on new inputs without calling the model again.">
+<meta property="og:description" content="The model chooses operations. VectorCompiler turns them directly into runnable WebAssembly with zero source-code tokens.">
 <meta property="og:image" content="https://alphabetsoup16.github.io/VectorComplier/assets/social-preview.png?v=3">
 <meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1280">
@@ -40,8 +40,9 @@
 <div class="intro">
 <p class="label">Execution models</p>
 <h1>AI that builds <span>programs without</span> <em>writing source code.</em></h1>
-<p>Most coding models write source code. An execution model can choose operations directly. VectorCompiler turns those choices into a program you can keep.</p>
+<p>The model chooses operations. VectorCompiler turns them directly into runnable WebAssembly with <strong>zero source-code tokens</strong>.</p>
 <div class="actions"><a class="primary" href="#demo">Build an invoice ↓</a><a href="#scale">Run a million →</a></div>
+<div class="small"><a href="#results">Qwen3-4B · 136 tasks</a> · Median time to generate and test<br><strong>79 ms</strong> with VectorCompiler · <strong>699 ms</strong> with Python generation</div>
 </div>
 <div id="demo" role="region" aria-label="WebAssembly playground" class="panel" tabindex="-1">
 <div class="top"><strong>Invoice builder</strong><span>Runs without AI</span></div>
@@ -111,7 +112,7 @@
 <section id="how">
 <p class="label">01 / The idea</p>
 <h2>What’s an execution model?</h2>
-<p class="lead">Most coding assistants write source code in small pieces called tokens. An execution model can choose operations directly. Here’s how it could build the <a href="#tickets">ticket calculator</a>.</p>
+<p class="lead">Most coding assistants write source code one token at a time. Here’s how an execution model could build the <a href="#tickets">ticket calculator</a> directly.</p>
 <div class="steps">
 <article><div class="stage"><svg viewBox="0 0 200 68" aria-hidden="true">
 <path d="M38 7H162Q174 7 174 19V39Q174 51 162 51H71L51 62V51H38Q26 51 26 39V19Q26 7 38 7Z"/>
@@ -124,7 +125,7 @@
 <path d="M41 7H141L159 25V60H41Z M141 7V25H159"/>
 <text x="100" y="42">.wasm</text></svg></div><h3>Build the file</h3><p>The compiler turns those steps into WebAssembly (Wasm), a program you can run in a browser or on a server.</p></article>
 </div>
-<p><strong>Zero source-code tokens</strong> means the model skips writing source text. Reading the request, choosing instructions and running them still take work.</p>
+<p>VectorCompiler can optimize supported programs and prove the optimized version behaves like the original. Tests check the output against your examples.</p>
 <a href="https://github.com/Alphabetsoup16/VectorComplier/blob/main/docs/ARCHITECTURE.md">Explore the architecture →</a>
 </section>
 <section id="verify" class="split">
@@ -145,7 +146,7 @@
 <section id="scale" class="split">
 <div><p class="label">03 / Reuse</p><h2>One file. A million invoices.</h2>
 <p>Change the data and the program stays the same. Run your file on a million sample orders right here, even after you disconnect.</p>
-<p class="small">Ordinary compiled code works offline too. The difference comes earlier. <a href="#results">See how much text the model generated.</a></p></div>
+<p class="small"><a href="#results">Compare build and test times.</a></p></div>
 <div class="panel"><h3>Try it on this device</h3>
 <p class="small">One local run, including the JavaScript loop, sample prices and Wasm calls. Excludes compilation. No model calls.</p>
 <button id="million" class="primary" disabled>Run 1,000,000 invoices</button>
@@ -157,7 +158,7 @@
 <p class="label">04 / Published results</p>
 <h2>How often did it work?</h2>
 <p class="lead">On 136 small tasks, the Qwen3-4B execution model produced 136 programs that passed structural checks. <strong>83 passed every supplied test.</strong></p>
-<p>Each method had one attempt and knew the input and output types. The execution model generated no source text and averaged 18.37 internal instruction tokens per task. The chart shows three of six methods tested on the same GPU. Python did better on a separate set of tasks.</p>
+<p>The model averaged 18.37 internal instruction tokens per task. All methods ran on the same GPU with one attempt and known input and output types. Python did better on a separate test.</p>
 <a href="https://github.com/Alphabetsoup16/VectorComplier/blob/main/benchmarks/results/m3_sealed_and_paired_qwen3_4b_results.json">View the measurements ↗</a>
 </div>
 <div class="panel">

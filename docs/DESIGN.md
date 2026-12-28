@@ -83,7 +83,7 @@ Write like the person who built it, sitting beside someone trying it for the fir
 | Moment | Copy |
 | --- | --- |
 | Shared headline | AI that builds programs without writing source code. |
-| Supporting line | A model chooses the steps. VectorCompiler turns them into a small program you can download and run again without the model. |
+| Supporting line | The model chooses operations. VectorCompiler turns them directly into runnable WebAssembly with zero source-code tokens. |
 | Invitation | Try 12 tickets |
 | Explanation | The booking fee applies once to the whole order. |
 | Recovery | Enter a whole number from 0 to 10,000. |
