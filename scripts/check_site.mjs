@@ -23,7 +23,10 @@ const hero = page.match(/<h1>(.*?)<\/h1>/)[1].replace(/<[^>]*>/g,"");
 for (const name of ["execution-models","social-preview"]) assert(read("docs/assets/"+name+".svg").includes(hero));
 const preview = readFileSync(new URL("docs/assets/social-preview.png",root));
 assert.deepEqual([preview.readUInt32BE(16),preview.readUInt32BE(20)],[1280,640]);
+const goal = read("docs/ROADMAP.md").split(/\r?\n/).find(line => line.startsWith("Our goal "));
+assert(goal?.includes("one model") && goal.includes("zero source-code tokens"));
 for (const copy of [readme,page]) {
+  assert(copy.includes(goal), "Keep the project goal in sync with the roadmap");
   assert(/prepared (WebAssembly )?examples/i.test(copy));
   assert(/zero source-code tokens/i.test(copy));
   assert(!/zero (output )?tokens/i.test(copy));

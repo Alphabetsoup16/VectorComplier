@@ -40,7 +40,7 @@
 <div class="intro">
 <p class="label">Execution models</p>
 <h1>AI that builds <span>programs without</span> <em>writing source code.</em></h1>
-<p>The model chooses operations. VectorCompiler turns them directly into runnable WebAssembly with <strong>zero source-code tokens</strong>.</p>
+<p>Our goal is for one model to turn an unfamiliar request into a reusable WebAssembly program with zero source-code tokens.</p>
 <div class="actions"><a class="primary" href="#demo">Try it ↓</a><a href="#results">See results →</a></div>
 </div>
 <div id="compare" class="panel" role="region" aria-label="Python and VectorCompiler comparison">
@@ -80,7 +80,7 @@ Select operations
 <div>
 <p class="label">01 / How it works</p>
 <h2>From a request to a file.</h2>
-<p>A trained part of the model reads its internal state and picks instructions like multiply and add. VectorCompiler builds a WebAssembly file you can run in a browser or on a server.</p>
+<p>The model reads your request. Its execution head picks instructions like multiply and add. The compiler builds a WebAssembly file you can run again without the model.</p>
 <p>Try changing the discount to build a new program. Change a price to run the same program again.</p>
 <a href="https://github.com/Alphabetsoup16/VectorComplier/blob/main/docs/ARCHITECTURE.md">Explore the architecture →</a>
 </div>

@@ -1,6 +1,10 @@
 # VectorCompiler roadmap
 
-Can a language model solve an unfamiliar programming task without writing source code one token at a time? VectorCompiler turns model activations into executable instructions. **Zero code tokens** describes how the program is produced. The model still does work, and a program that runs can still give the wrong answer.
+Our goal is for one model to turn an unfamiliar request into a reusable WebAssembly program with zero source-code tokens.
+
+The model reads the request. Its execution head selects instructions from the model’s internal state. The compiler checks those instructions and builds the file. The test is whether that file works on new inputs without another model or access to the answers.
+
+Today this works on a limited set of tasks. We report how often programs pass the tests as well as how quickly they run.
 
 ## What works today
 

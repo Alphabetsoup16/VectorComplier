@@ -2,7 +2,7 @@
 
 [![VectorCompiler. AI that builds programs without writing source code.](docs/assets/execution-models.svg)](https://alphabetsoup16.github.io/VectorComplier/)
 
-The model chooses operations. VectorCompiler turns them directly into runnable WebAssembly with **zero source-code tokens**.
+Our goal is for one model to turn an unfamiliar request into a reusable WebAssembly program with zero source-code tokens.
 
 On [136 tasks with Qwen3-4B](#what-the-tests-show), median time to generate and test a program was **79 ms** with VectorCompiler and **699 ms** with Python generation.
 
@@ -31,7 +31,7 @@ Eight tickets at $6 each, plus a single $2 booking fee, cost **$50**. Change the
 ## From a request to an answer
 
 1. A language model reads a request like [“Compute i32 317 * 241 + 19.”](benchmarks/research_v1/pilot_120/prompts.jsonl#L7)
-2. A trained component reads the model’s internal state and selects [instructions](docs/PROGRAM_IR.md) such as multiply and add.
+2. The **execution head**, a trained part of the model, reads the model’s internal state and selects [instructions](docs/PROGRAM_IR.md) such as multiply and add.
 3. VectorCompiler’s Rust code builds a WebAssembly (Wasm) file. [Wasmtime](https://wasmtime.dev/) runs it with a work limit.
 
 VectorCompiler can [optimize supported programs](docs/MANIFOLD_MCP.md) and prove the optimized version behaves like the original. Tests check the output against your examples.
