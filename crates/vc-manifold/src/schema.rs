@@ -528,6 +528,7 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                     "read_memory_len": { "type": "integer", "minimum": 1, "maximum": 65536, "description": "Optional byte count to capture in `memory_out_hex` when executing memory-enabled modules." },
                     "compact_memory": { "type": "boolean", "description": "When true in batch mode, omit per-case `memory_out_hex` when it matches `memory_hex` verbatim and set `memory_unchanged: true`." },
                     "expect_memory_hex": { "type": "string", "description": "Optional expected prefix of linear memory after execution (fails closed on mismatch)." },
+                    "continue_on_error": { "type": "boolean", "description": "Keep batch results for every row on input or execution errors. Failed rows include error and trapped." },
                     "cases": {
                         "type": "array",
                         "minItems": 1,
@@ -561,7 +562,7 @@ pub fn tool_catalog() -> Vec<ToolDef> {
                 "properties": {
                     "ok": { "type": "boolean" },
                     "result_i32": { "type": ["integer", "null"] },
-                    "result_scalar": { "type": "object" },
+                    "result_scalar": { "type": ["object", "null"] },
                     "matched_expect": { "type": ["boolean", "null"] },
                     "wasm_bytes": { "type": "integer" },
                     "fuel_used": { "type": ["integer", "null"] },

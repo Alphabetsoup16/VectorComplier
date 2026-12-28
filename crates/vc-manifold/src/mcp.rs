@@ -116,7 +116,8 @@ impl McpServer {
                         "capabilities": {
                             "tools": { "listChanged": false },
                             "resources": { "subscribe": false, "listChanged": false },
-                            "prompts": { "listChanged": false }
+                            "prompts": { "listChanged": false },
+                            "experimental": { "vectorcompiler/run_case_errors": {} }
                         },
                         "serverInfo": {
                             "name": "manifold",

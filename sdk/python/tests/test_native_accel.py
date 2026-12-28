@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+from vectorcompiler.client import ManifoldClient
 from vectorcompiler.native_accel import (
     AccelBackend,
     _find_vectorc_binary,
@@ -215,10 +216,11 @@ class NativeAccelTest(unittest.TestCase):
             wasm = backend.compile_wasm(_ADD_IR)
         self.assertEqual(wasm, b"\x00asm\x01\x00\x00\x00subproc")
 
-        res = backend.execute_wasm(ir_module=_ADD_IR, args=[5, 6], fuel=20_000)
+        res = backend.execute_wasm(ir_module=_ADD_IR, args=[5, 6], fuel=20_000, max_wall_ms=17)
         self.assertEqual(res["result"], 11)
         self.assertEqual(res["backend"], "manifold_subprocess")
         self.assertIn("ir", client.calls[1][1])
+        self.assertEqual(client.calls[1][1]["wall_ms"], 17)
 
         # execute_wasm with raw wasm_bytes passes wasm_path instead of dropping bytes
         seen_wasm_exists: list[bool] = []
@@ -233,6 +235,7 @@ class NativeAccelTest(unittest.TestCase):
         res_bytes = backend.execute_wasm(wasm_bytes=wasm, args=[10, 32], fuel=20_000)
         self.assertEqual(res_bytes["result"], 42)
         self.assertEqual(seen_wasm_exists, [True])
+        self.assertEqual(client.calls[2][1]["wall_ms"], 5_000)
 
         self.assertEqual([c[0] for c in client.calls], ["mask", "run", "run"])
 
@@ -269,6 +272,162 @@ class NativeAccelTest(unittest.TestCase):
             self.assertTrue(res.get("ok"))
             self.assertEqual(res.get("result"), 42)
             self.assertEqual(res.get("backend"), "manifold_subprocess")
+
+    def test_legacy_batch_client_gets_single_cases_with_guest_deadlines(self) -> None:
+        client = _MockManifoldClient()
+        with (
+            mock.patch.object(
+                client,
+                "run",
+                return_value={"ok": True, "result_scalar": {"type": "i32", "value": 7}},
+            ) as run,
+            AccelBackend(client=client, prefer_native=False) as backend,
+        ):
+            cases = [{"args": [2, 5], "expect": 7}, {"args": [3, 4], "expect": 7}]
+            out = backend.eval_cases_batch(
+                [
+                    {"ir": _ADD_IR, "cases": cases, "max_wall_ms": 17},
+                    {"ir": _ADD_IR, "cases": cases, "max_wall_ms": None},
+                ]
+            )
+        self.assertTrue(all(row["all_passed"] for row in out))
+        self.assertEqual(
+            [call.kwargs.get("wall_ms") for call in run.call_args_list], [17, 17, None, None]
+        )
+        self.assertFalse(any("cases" in call.kwargs for call in run.call_args_list))
+
+    def test_live_fallback_batch_reuses_run_for_each_compatible_group(self) -> None:
+        try:
+            vectorc_bin = _find_vectorc_binary()
+        except FileNotFoundError:
+            self.skipTest("vectorc binary not built locally")
+        manifold_bin = os.environ.get("MANIFOLD_BIN") or str(
+            Path(vectorc_bin).with_name("manifold")
+        )
+        if not Path(manifold_bin).is_file():
+            self.skipTest("manifold binary not built locally")
+
+        div = dict(
+            _ADD_IR,
+            func=dict(
+                _ADD_IR["func"],
+                body=[
+                    *_ADD_IR["func"]["body"][:2],
+                    {"op": "i32_div_s"},
+                    {"op": "return"},
+                ],
+            ),
+        )
+        loop = dict(
+            _ADD_IR,
+            func=dict(
+                _ADD_IR["func"],
+                sig={"params": ["i32"], "results": ["i32"]},
+                body=[
+                    {
+                        "op": "loop",
+                        "body": [{"op": "local_get", "index": 0}, {"op": "br_if", "depth": 0}],
+                    },
+                    {"op": "i32_const", "value": 7},
+                    {"op": "return"},
+                ],
+            ),
+        )
+        mem = dict(
+            _ADD_IR,
+            memory_pages=1,
+            func=dict(
+                _ADD_IR["func"],
+                body=[
+                    {"op": "local_get", "index": 0},
+                    {"op": "i32_load8_u", "offset": 0},
+                    {"op": "local_get", "index": 0},
+                    {"op": "local_get", "index": 1},
+                    {"op": "i32_store8", "offset": 0},
+                    {"op": "return"},
+                ],
+            ),
+        )
+        imported = {
+            "program_ir_version": 2,
+            "export_name": "popcnt",
+            "imports": [
+                {
+                    "module": "std.bits",
+                    "name": "popcnt",
+                    "sig": {"params": ["i32"], "results": ["i32"]},
+                }
+            ],
+            "func": {
+                "sig": {"params": ["i32"], "results": ["i32"]},
+                "locals": [],
+                "body": [
+                    {"op": "local_get", "index": 0},
+                    {"op": "call_import", "index": 0},
+                    {"op": "return"},
+                ],
+            },
+        }
+        mem_case = {"args": [0, 74], "expect": 0, "expect_memory_hex": "4a", "read_memory_len": 1}
+        requests = [
+            {
+                "ir": div,
+                "cases": [
+                    {"args": [8, 0], "expect": 0},
+                    {"args": [2**31, 1], "expect": -(2**31)},
+                    {"args": [12, 3], "expect": {"type": "i32", "value": 4}},
+                    {"args": [9, 3], "expect": 4},
+                    {"args": [10, 2], "expect": 5},
+                ],
+            },
+            {"ir": mem, "cases": [mem_case, mem_case, dict(mem_case, memory_hex="05", expect=5)]},
+            {"ir": imported, "cases": [{"args": [0], "expect": 0}, {"args": [7], "expect": 3}]},
+            {
+                "ir": loop,
+                "cases": [{"args": [1], "expect": 7}, {"args": [0], "expect": 7}],
+                "max_wall_ms": 50,
+                "fuel": 1_000_000_000,
+            },
+            {
+                "ir": loop,
+                "cases": [{"args": [1], "expect": 7}, {"args": [0], "expect": 7}],
+                "max_wall_ms": None,
+                "fuel": 100,
+            },
+        ]
+        with ManifoldClient(binary=manifold_bin) as client:
+            experimental = client.server_info["capabilities"].get("experimental", {})
+            if "vectorcompiler/run_case_errors" not in experimental:
+                self.skipTest("manifold binary predates per-case error support")
+
+            backend = AccelBackend(client=client, prefer_native=False)
+            with mock.patch.object(client, "run", wraps=client.run) as run:
+                out = backend.eval_cases_batch(requests)
+            self.assertEqual(run.call_count, 6)
+            self.assertEqual(
+                [c.kwargs.get("wall_ms") for c in run.call_args_list], [5_000] * 4 + [50, None]
+            )
+            self.assertEqual(
+                sum(len(c.kwargs.get("cases", [None])) for c in run.call_args_list), 14
+            )
+            self.assertEqual(
+                [(r["passed"], r["total"], r["trapped"]) for r in out],
+                [
+                    (2, 5, True),
+                    (3, 3, False),
+                    (2, 2, False),
+                    (1, 2, True),
+                    (1, 2, True),
+                ],
+            )
+
+            # Compare real single calls on the same binary without the capability.
+            with (
+                mock.patch.dict(experimental, clear=True),
+                mock.patch.object(client, "run", wraps=client.run) as run,
+            ):
+                self.assertEqual(backend.eval_cases_batch(requests), out)
+            self.assertEqual(run.call_count, 14)
 
     @unittest.skipUnless(has_native_batch_accel(), "requires vc-py")
     def test_export_and_case_parity(self) -> None:

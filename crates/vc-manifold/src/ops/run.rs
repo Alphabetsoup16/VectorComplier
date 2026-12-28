@@ -842,6 +842,23 @@ fn parse_run_case(
     })
 }
 
+fn parse_batch_case(item: &Value, default_expect: Option<i32>) -> Result<RunCaseSpec, OpError> {
+    if item.as_object().is_none_or(|row| {
+        row.keys()
+            .any(|k| !matches!(k.as_str(), "args" | "typed_args" | "expect_i32"))
+    }) {
+        return Err(OpError::new(
+            "invalid batch case",
+            "Each case takes args or typed_args and optional expect_i32.",
+        ));
+    }
+    parse_run_case(
+        item.get("typed_args"),
+        item.get("args"),
+        expected_i32(item.get("expect_i32"))?.or(default_expect),
+    )
+}
+
 fn scalar_i32_value(scalar: &WasmScalar) -> Option<i32> {
     match scalar {
         WasmScalar::I32(v) => Some(*v),
@@ -940,8 +957,9 @@ fn execute_case(
 
 pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome, OpError> {
     let default_expect = expected_i32(args.get("expect"))?;
+    let continue_on_error = args.get("continue_on_error").and_then(Value::as_bool) == Some(true);
 
-    let batch_cases: Option<Vec<RunCaseSpec>> = match args.get("cases") {
+    let batch_cases = match args.get("cases") {
         Some(v) => {
             let arr = v.as_array().ok_or_else(|| {
                 OpError::new(
@@ -957,27 +975,18 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
             }
             let mut specs = Vec::with_capacity(arr.len());
             for item in arr {
-                if item.as_object().is_none_or(|row| {
-                    row.keys()
-                        .any(|k| !matches!(k.as_str(), "args" | "typed_args" | "expect_i32"))
-                }) {
-                    return Err(OpError::new(
-                        "invalid batch case",
-                        "Each case takes args or typed_args and optional expect_i32.",
-                    ));
-                }
-                let spec = parse_run_case(
-                    item.get("typed_args"),
-                    item.get("args"),
-                    expected_i32(item.get("expect_i32"))?.or(default_expect),
-                )?;
-                specs.push(spec);
+                let spec = parse_batch_case(item, default_expect);
+                specs.push(if continue_on_error { spec } else { Ok(spec?) });
             }
             Some(specs)
         }
         None => None,
     };
 
+    let first_batch_case = batch_cases
+        .as_ref()
+        .and_then(|cases| cases.first())
+        .and_then(|spec| spec.as_ref().ok());
     let single_case = if batch_cases.is_none() {
         Some(parse_run_case(
             args.get("typed_args"),
@@ -1102,9 +1111,7 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
                         .map(|c| c.arg_vals.len())
                 })
                 .or_else(|| {
-                    batch_cases
-                        .as_ref()
-                        .and_then(|v| v.first())
+                    first_batch_case
                         .filter(|c| c.typed_args.is_none())
                         .map(|c| c.arg_vals.len())
                 })
@@ -1178,18 +1185,10 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
         )
     })?;
 
-    let trace_args = match (&single_case, &batch_cases) {
-        (Some(sc), _) => &sc.arg_vals,
-        (None, Some(bc)) => &bc[0].arg_vals,
-        (None, None) => {
-            return Err(OpError::new(
-                "missing execution inputs",
-                "Supply `args`, `typed_args`, or `cases`.",
-            ));
-        }
-    };
-
-    let (trace_val, first_divergence) = if want_trace || predict_trace.is_some() {
+    let trace_case = single_case.as_ref().or(first_batch_case);
+    let (trace_val, first_divergence) = if let Some(spec) =
+        trace_case.filter(|_| want_trace || predict_trace.is_some())
+    {
         let mod_ref = parsed_module.as_ref().ok_or_else(|| {
             OpError::new(
                 "`trace` / `predict_trace` requires `ir` or `ir_path`",
@@ -1209,7 +1208,7 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
             r.invoke_i32(m, n, cargs)
         };
         let (_, steps) = ir
-            .eval_trace(trace_args, reg_opt.as_ref().map(|_| &host_cb as _))
+            .eval_trace(&spec.arg_vals, reg_opt.as_ref().map(|_| &host_cb as _))
             .map_err(|e| OpError::new(format!("eval_trace failed: {e:#}"), "Check inputs."))?;
         let div = predict_trace
             .as_deref()
@@ -1232,21 +1231,39 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
         let mut any_expect = false;
         let mut all_matched = true;
         let mut batch_results = Vec::with_capacity(total);
-        let mut first_scalar = WasmScalar::I32(0);
+        let mut first_scalar = None;
         let mut first_fuel = None;
         let mut first_mem_hex = None;
 
-        for (index, spec) in specs.iter().enumerate() {
-            let (got_scalar, fuel_used, memory_out_hex, raw_mem_out) = execute_case(
-                &compiled,
-                export,
-                spec,
-                init_mem.as_deref(),
-                read_offset,
-                read_mem_len,
-                limits,
-                reg_opt.as_ref(),
-            )?;
+        for (index, spec) in specs.into_iter().enumerate() {
+            let execution = spec.and_then(|spec| {
+                let output = execute_case(
+                    &compiled,
+                    export,
+                    &spec,
+                    init_mem.as_deref(),
+                    read_offset,
+                    read_mem_len,
+                    limits,
+                    reg_opt.as_ref(),
+                )?;
+                Ok((spec, output))
+            });
+            let (spec, (got_scalar, fuel_used, memory_out_hex, raw_mem_out)) = match execution {
+                Ok(result) => result,
+                Err(err) if continue_on_error => {
+                    all_matched = false;
+                    batch_results.push(json!({
+                        "index": index,
+                        "ok": false,
+                        "trapped": err.message.contains("wasm invoke trapped")
+                            || err.message.contains("wall-clock timeout exceeded"),
+                        "error": err.message,
+                    }));
+                    continue;
+                }
+                Err(err) => return Err(err),
+            };
             let mem_ok = expect_mem.as_ref().is_none_or(|exp| {
                 raw_mem_out.len() >= exp.len() && &raw_mem_out[..exp.len()] == exp.as_slice()
             });
@@ -1267,7 +1284,7 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
                 passed += 1;
             }
             if index == 0 {
-                first_scalar = got_scalar.clone();
+                first_scalar = Some(got_scalar);
                 first_fuel = fuel_used;
                 first_mem_hex.clone_from(&memory_out_hex);
             }
@@ -1293,7 +1310,9 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
         let all_ok = passed == total;
         let summary = format!(
             "batch {passed}/{total} cases ok; first={}{}",
-            scalar_to_display(&first_scalar),
+            first_scalar
+                .as_ref()
+                .map_or_else(|| "<failed>".into(), scalar_to_display),
             first_fuel
                 .map(|u| format!(" (fuel={u})"))
                 .unwrap_or_default()
@@ -1302,8 +1321,8 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
             summary,
             structured: json!({
                 "ok": all_ok,
-                "result_i32": scalar_i32_value(&first_scalar),
-                "result_scalar": scalar_to_json(&first_scalar),
+                "result_i32": first_scalar.as_ref().and_then(scalar_i32_value),
+                "result_scalar": first_scalar.as_ref().map(scalar_to_json),
                 "matched_expect": if any_expect { Some(all_matched) } else { None },
                 "wasm_bytes": wasm_bytes.len(),
                 "fuel_used": first_fuel,
@@ -1428,6 +1447,50 @@ mod receipt_tests {
         assert!(rows[0]["matched_expect"].is_null());
         assert_eq!(rows[1]["matched_expect"], true);
         assert_eq!(rows[2]["matched_expect"], false);
+    }
+
+    #[test]
+    fn continue_on_error_keeps_indexed_results_after_input_errors_and_timeouts() {
+        let mut args = serde_json::json!({
+            "ir": {
+                "program_ir_version": 2,
+                "export_name": "run",
+                "func": {
+                    "sig": { "params": ["i32"], "results": ["i32"] },
+                    "locals": [],
+                    "body": [
+                        { "op": "loop", "body": [
+                            { "op": "local_get", "index": 0 },
+                            { "op": "br_if", "depth": 0 }
+                        ] },
+                        { "op": "i32_const", "value": 7 },
+                        { "op": "return" }
+                    ]
+                }
+            },
+            "cases": [{ "args": [1] }, { "args": [2_147_483_648_i64] }, { "args": [0], "expect_i32": 7 }],
+            "fuel": 1_000_000_000,
+            "wall_ms": 50
+        });
+        assert!(super::op_run(args.as_object().expect("request")).is_err());
+
+        args["continue_on_error"] = serde_json::Value::Bool(true);
+        let out = super::op_run(args.as_object().expect("request"))
+            .expect("batch outcomes")
+            .structured;
+        let rows = &out["batch_results"];
+        assert_eq!(out["cases_passed"], 1);
+        assert!(out["result_scalar"].is_null());
+        assert_eq!(rows[0]["index"], 0);
+        assert_eq!(rows[0]["trapped"], true);
+        assert!(rows[0]["error"]
+            .as_str()
+            .expect("error")
+            .contains("wall-clock timeout"));
+        assert_eq!(rows[1]["index"], 1);
+        assert_eq!(rows[1]["trapped"], false);
+        assert_eq!(rows[2]["index"], 2);
+        assert_eq!(rows[2]["result_i32"], 7);
     }
 
     #[test]
