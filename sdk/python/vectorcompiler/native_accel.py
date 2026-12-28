@@ -118,7 +118,7 @@ def _case_matches(output: Mapping[str, Any], case: Mapping[str, Any]) -> bool:
     if not isinstance(want, Mapping):
         return type(want) in (int, float) and value == want
     ty, expected = want.get("type"), want.get("value")
-    if got.get("type") != ty:
+    if got.get("type") != ty or expected is None:
         return False
     if ty in ("i32", "i64"):
         return type(expected) is int and value == expected
