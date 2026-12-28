@@ -119,7 +119,12 @@ print(info.head_type, info.layer_split, info.num_params)
 
 ### 8. Direct Arena v2 — Fast 3-Head Consensus (`Qwen3-14B`, `0` Source Tokens)
 
-Load the pinned `Qwen/Qwen3-14B` Direct Arena v2 consensus ensemble (`swolf616/vectorcompiler`, revision `95c01e041d5eed433749309f2f6d3aaf835fa86a`) with SHA-256 verification and lower directly to in-memory `ArenaMicroIRSpec` → fuel-bounded WebAssembly:
+> **Source-only (PyPI note):** `vectorcompiler.arena_consensus` (`load_arena_direct_v2_consensus`, `FastConsensusArenaV2Runner`) is currently **source-only on `main`** (PR #80) and is **not** included in PyPI `vectorcompiler==6.13.0`. Install from source until the next wheel ships:
+> ```bash
+> pip install "git+https://github.com/Alphabetsoup16/VectorComplier.git#subdirectory=sdk/python"
+> ```
+
+Load the pinned `Qwen/Qwen3-14B` Direct Arena v2 consensus ensemble (`swolf616/vectorcompiler`, revision `95c01e041d5eed433749309f2f6d3aaf835fa86a`) with SHA-256 verification and pass the manifest's `pinned_operating_point` explicitly (`decode_consensus_fast` defaults to `tau_prob=0.0`, ungated, when omitted):
 
 ```python
 from vectorcompiler import (
@@ -133,7 +138,15 @@ from vectorcompiler import (
 runner, manifest = load_arena_direct_v2_consensus(
     "/path/to/qwen3_14b_arena_direct_v2_consensus.json", device="cuda"
 )
-op = manifest["pinned_operating_point"]  # tau_prob=0.97, dtype="float32", early_exit=True
+op = manifest["pinned_operating_point"]  # tau_prob=0.97, tau_margin=0.0, dtype="float32", early_exit=True
+pred = runner.decode_consensus_fast(
+    enc_stack,
+    enc_pad_mask,
+    prompt=prompt,
+    tau_prob=float(op["tau_prob"]),       # 0.970 (defaults to 0.0 if omitted)
+    tau_margin=float(op["tau_margin"]),   # 0.0
+    early_exit=bool(op["early_exit"]),    # True
+)
 # Verified at 0 wrong-emits, 100% safety abstention, 36-42 ms total cold latency on L40S.
 ```
 
