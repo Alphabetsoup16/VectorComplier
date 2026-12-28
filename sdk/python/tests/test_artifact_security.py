@@ -114,8 +114,9 @@ def test_cache_rejects_unknown_proof_scope(tmp_path: Path) -> None:
             proof_scope="guesswork",
             component_b64="",
         )
-    with DiskArtifactCache(tmp_path / "bad.sqlite") as cache, pytest.raises(
-        ValueError, match="unknown_proof_scope"
+    with (
+        DiskArtifactCache(tmp_path / "bad.sqlite") as cache,
+        pytest.raises(ValueError, match="unknown_proof_scope"),
     ):
         cache.get(
             spec_sha="s",
