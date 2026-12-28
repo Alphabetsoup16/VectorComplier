@@ -182,3 +182,7 @@ separately supplied Wasm bytes.
 Register reusable helpers with their exact input conditions. Local helper IDs
 include nested code. Old snapshots remain readable. Replacing a custom ID with
 different code requires an explicit replacement and updated evidence.
+
+### Capability firewall and disk cache (`vectorcompiler.artifact_security`)
+
+`vectorcompiler.artifact_security` provides zero-dependency runtime security primitives for Wasm artifacts: `CapabilityPolicy`, `inspect_core_wasm_imports`, `inspect_wit_imports`, and `check_capability_policy` reject unauthorized imports before instantiation; `ContentAddressedArtifactCache` and SQLite-backed `DiskArtifactCache` enforce monotonic `proof_scope` ordering (`unverified < sampled_pass < cegar_blackbox < formal_proven`); and `PooledArtifactRunner` gates optional `vectorcompiler._vc_py.{CompiledWindow, CompiledI32}` pools behind the firewall policy.
