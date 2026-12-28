@@ -736,6 +736,68 @@ impl CompiledModule {
         let mut sess = self.prepare_invoke_with_host(export, registry)?;
         sess.invoke_scalar_return(args, limits)
     }
+
+    /// Invoke `export(...) -> i32` over a batch of rows in parallel using scoped worker threads.
+    ///
+    /// Keeps each invocation's `Store`, fuel budget, and epoch watchdog strictly isolated.
+    pub fn invoke_i32_batch_parallel(
+        &self,
+        export: &str,
+        rows: &[Vec<i32>],
+        limits: Limits,
+        max_workers: usize,
+    ) -> Result<Vec<i32>> {
+        let avail = thread::available_parallelism()
+            .map(std::num::NonZeroUsize::get)
+            .unwrap_or(1);
+        let workers = if max_workers == 0 {
+            avail.min(8)
+        } else {
+            max_workers.clamp(1, avail.min(16))
+        };
+        if rows.len() < 16 || workers <= 1 {
+            return rows
+                .iter()
+                .enumerate()
+                .map(|(i, args)| {
+                    self.invoke_i32_return(export, args, limits)
+                        .with_context(|| format!("row {i}"))
+                })
+                .collect();
+        }
+        let chunk_sz = rows.len().div_ceil(workers);
+        let chunk_results: Vec<Result<Vec<i32>>> = thread::scope(|s| {
+            let handles: Vec<_> = rows
+                .chunks(chunk_sz)
+                .enumerate()
+                .map(|(ci, chunk)| {
+                    let base = ci * chunk_sz;
+                    s.spawn(move || {
+                        chunk
+                            .iter()
+                            .enumerate()
+                            .map(|(j, args)| {
+                                self.invoke_i32_return(export, args, limits)
+                                    .with_context(|| format!("row {}", base + j))
+                            })
+                            .collect::<Result<Vec<i32>>>()
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| {
+                    h.join()
+                        .unwrap_or_else(|_| Err(anyhow::anyhow!("batch worker thread panicked")))
+                })
+                .collect()
+        });
+        let mut out = Vec::with_capacity(rows.len());
+        for res in chunk_results {
+            out.extend(res?);
+        }
+        Ok(out)
+    }
 }
 
 /// Reused store + export func for benchmark / refine loops (one instantiation per module).
@@ -826,10 +888,26 @@ fn instantiate_store(
 fn shared_engine() -> Result<&'static Engine> {
     static ENGINE: OnceLock<std::result::Result<Engine, String>> = OnceLock::new();
     let res = ENGINE.get_or_init(|| {
-        let mut config = Config::new();
-        config.consume_fuel(true);
-        config.epoch_interruption(true);
-        Engine::new(&config).map_err(|e| format!("{e:#}"))
+        let mut pooling = wasmtime::PoolingAllocationConfig::default();
+        pooling.total_core_instances(64);
+        pooling.total_memories(64);
+        pooling.max_memory_size(16 * 65_536);
+        pooling.total_tables(64);
+        let mut pooled_cfg = Config::new();
+        pooled_cfg.consume_fuel(true);
+        pooled_cfg.epoch_interruption(true);
+        pooled_cfg.cranelift_opt_level(wasmtime::OptLevel::Speed);
+        pooled_cfg.wasm_simd(true);
+        pooled_cfg.allocation_strategy(wasmtime::InstanceAllocationStrategy::Pooling(pooling));
+        if let Ok(eng) = Engine::new(&pooled_cfg) {
+            return Ok(eng);
+        }
+        let mut fallback = Config::new();
+        fallback.consume_fuel(true);
+        fallback.epoch_interruption(true);
+        fallback.cranelift_opt_level(wasmtime::OptLevel::Speed);
+        fallback.wasm_simd(true);
+        Engine::new(&fallback).map_err(|e| format!("{e:#}"))
     });
     res.as_ref().map_err(|msg| anyhow::anyhow!("{msg}"))
 }

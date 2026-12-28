@@ -38,6 +38,7 @@ wasmtime = { version = "51.0.1", default-features = false, features = [
     "std",
     "anyhow",
     "component-model",
+    "pooling-allocator",
 ] }
 sha2 = "0.10"
 hex = "0.4"

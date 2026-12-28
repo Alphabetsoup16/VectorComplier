@@ -1112,4 +1112,48 @@ mod tests {
             Err(ValidationError::ImportOob { index: 1, total: 1 })
         ));
     }
+
+    #[test]
+    fn max_helpers_64_accepted_and_65_rejected() {
+        let mk_helper = || Func {
+            sig: FuncSig {
+                params: vec![ValType::I32],
+                results: vec![ValType::I32],
+            },
+            locals: vec![],
+            body: vec![
+                Instr::LocalGet { index: 0 },
+                Instr::I32Const { value: 1 },
+                Instr::I32Add,
+                Instr::Return,
+            ],
+        };
+        let ok_mod = Module {
+            program_ir_version: 2,
+            export_name: "h64".into(),
+            memory_pages: None,
+            imports: vec![],
+            helpers: (0..MAX_HELPERS).map(|_| mk_helper()).collect(),
+            func: Func {
+                sig: FuncSig {
+                    params: vec![ValType::I32],
+                    results: vec![ValType::I32],
+                },
+                locals: vec![],
+                body: vec![
+                    Instr::LocalGet { index: 0 },
+                    Instr::CallLocal { index: 0 },
+                    Instr::Return,
+                ],
+            },
+        };
+        validate_module(&ok_mod).unwrap();
+
+        let mut too_many = ok_mod;
+        too_many.helpers.push(mk_helper());
+        assert!(matches!(
+            validate_module(&too_many),
+            Err(ValidationError::TooManyHelpers { count: 65, max: 64 })
+        ));
+    }
 }

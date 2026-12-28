@@ -18,7 +18,7 @@ pub const MAX_IMPORT_NAME_LEN: usize = 128;
 /// Maximum bounded Wasm linear memory pages (16 × 64 KiB = 1 MiB, matching rustc wasm32 stack).
 pub const MAX_MEMORY_PAGES: u32 = 16;
 /// Maximum internal DAG helper functions per module.
-pub const MAX_HELPERS: usize = 16;
+pub const MAX_HELPERS: usize = 64;
 /// Shared linear-memory bump cursor address for `cabi_realloc` and Macro-IR v3 arena ops.
 pub const ARENA_CURSOR_ADDR: u32 = 4092;
 /// First linear-memory byte available to bump allocations (bytes `0..4092` are user scratch).

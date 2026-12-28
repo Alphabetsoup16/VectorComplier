@@ -13,9 +13,12 @@ import importlib
 import json
 import re
 import sqlite3
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+GENESIS_HASH = "0" * 64
 
 _WASM_MAGIC = b"\x00asm\x01\x00\x00\x00"
 
@@ -470,3 +473,180 @@ class PooledArtifactRunner:
         fuel: int = 500_000,
     ) -> list[int]:
         return list(self._scalars[key].run_batch(rows, export=export, fuel=fuel))
+
+
+def _compute_entry_hash(prev_hash: str, payload: dict[str, Any]) -> str:
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(f"{prev_hash}:{canonical}".encode()).hexdigest()
+
+
+@dataclass(frozen=True)
+class AuditEntry:
+    """Single immutable record in an :class:`AuditReplayLog` hash chain."""
+
+    seq: int
+    timestamp_ms: int
+    event_kind: str
+    spec_sha256: str
+    wasm_sha256: str
+    proof_scope: str
+    policy_sha256: str
+    inputs_sha256: str
+    outputs_sha256: str
+    prev_hash: str
+    entry_hash: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "seq": self.seq,
+            "timestamp_ms": self.timestamp_ms,
+            "event_kind": self.event_kind,
+            "spec_sha256": self.spec_sha256,
+            "wasm_sha256": self.wasm_sha256,
+            "proof_scope": self.proof_scope,
+            "policy_sha256": self.policy_sha256,
+            "inputs_sha256": self.inputs_sha256,
+            "outputs_sha256": self.outputs_sha256,
+            "prev_hash": self.prev_hash,
+            "entry_hash": self.entry_hash,
+        }
+
+
+class AuditReplayLog:
+    """SQLite-backed hash-chained immutable audit ledger with optional JSONL export."""
+
+    def __init__(self, db_path: str | Path, jsonl_path: str | Path | None = None) -> None:
+        self.db_path = Path(db_path)
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self.jsonl_path = Path(jsonl_path) if jsonl_path is not None else None
+        if self.jsonl_path is not None:
+            self.jsonl_path.parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(str(self.db_path))
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS audit_log (
+                seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                timestamp_ms INTEGER NOT NULL,
+                event_kind TEXT NOT NULL,
+                spec_sha256 TEXT NOT NULL,
+                wasm_sha256 TEXT NOT NULL,
+                proof_scope TEXT NOT NULL,
+                policy_sha256 TEXT NOT NULL,
+                inputs_sha256 TEXT NOT NULL,
+                outputs_sha256 TEXT NOT NULL,
+                prev_hash TEXT NOT NULL,
+                entry_hash TEXT NOT NULL
+            )
+            """
+        )
+        self._conn.commit()
+
+    def close(self) -> None:
+        self._conn.close()
+
+    def __enter__(self) -> AuditReplayLog:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
+
+    def count(self) -> int:
+        row = self._conn.execute("SELECT COUNT(*) FROM audit_log").fetchone()
+        return int(row[0]) if row else 0
+
+    def append(
+        self,
+        *,
+        event_kind: str,
+        spec_sha256: str,
+        wasm_sha256: str,
+        proof_scope: str,
+        policy_sha256: str,
+        inputs_sha256: str,
+        outputs_sha256: str,
+        timestamp_ms: int | None = None,
+    ) -> AuditEntry:
+        last = self._conn.execute(
+            "SELECT entry_hash FROM audit_log ORDER BY seq DESC LIMIT 1"
+        ).fetchone()
+        prev_hash = str(last[0]) if last else GENESIS_HASH
+        ts = int(time.time() * 1000) if timestamp_ms is None else int(timestamp_ms)
+        payload = {
+            "timestamp_ms": ts,
+            "event_kind": event_kind,
+            "spec_sha256": spec_sha256,
+            "wasm_sha256": wasm_sha256,
+            "proof_scope": proof_scope,
+            "policy_sha256": policy_sha256,
+            "inputs_sha256": inputs_sha256,
+            "outputs_sha256": outputs_sha256,
+        }
+        entry_hash = _compute_entry_hash(prev_hash, payload)
+        cur = self._conn.execute(
+            """
+            INSERT INTO audit_log
+            (timestamp_ms, event_kind, spec_sha256, wasm_sha256, proof_scope,
+             policy_sha256, inputs_sha256, outputs_sha256, prev_hash, entry_hash)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                ts,
+                event_kind,
+                spec_sha256,
+                wasm_sha256,
+                proof_scope,
+                policy_sha256,
+                inputs_sha256,
+                outputs_sha256,
+                prev_hash,
+                entry_hash,
+            ),
+        )
+        self._conn.commit()
+        entry = AuditEntry(
+            seq=int(cur.lastrowid or 0),
+            timestamp_ms=ts,
+            event_kind=event_kind,
+            spec_sha256=spec_sha256,
+            wasm_sha256=wasm_sha256,
+            proof_scope=proof_scope,
+            policy_sha256=policy_sha256,
+            inputs_sha256=inputs_sha256,
+            outputs_sha256=outputs_sha256,
+            prev_hash=prev_hash,
+            entry_hash=entry_hash,
+        )
+        if self.jsonl_path is not None:
+            with self.jsonl_path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(entry.to_dict(), sort_keys=True) + "\n")
+        return entry
+
+    def verify_chain(self) -> tuple[bool, int | None]:
+        """Verify every SHA-256 link in SQLite order; return ``(ok, bad_seq)``."""
+        expected_prev = GENESIS_HASH
+        rows = self._conn.execute(
+            """
+            SELECT seq, timestamp_ms, event_kind, spec_sha256, wasm_sha256, proof_scope,
+                   policy_sha256, inputs_sha256, outputs_sha256, prev_hash, entry_hash
+            FROM audit_log ORDER BY seq ASC
+            """
+        ).fetchall()
+        for row in rows:
+            seq = int(row[0])
+            payload = {
+                "timestamp_ms": int(row[1]),
+                "event_kind": str(row[2]),
+                "spec_sha256": str(row[3]),
+                "wasm_sha256": str(row[4]),
+                "proof_scope": str(row[5]),
+                "policy_sha256": str(row[6]),
+                "inputs_sha256": str(row[7]),
+                "outputs_sha256": str(row[8]),
+            }
+            if str(row[9]) != expected_prev:
+                return False, seq
+            recomputed = _compute_entry_hash(expected_prev, payload)
+            if str(row[10]) != recomputed:
+                return False, seq
+            expected_prev = recomputed
+        return True, None

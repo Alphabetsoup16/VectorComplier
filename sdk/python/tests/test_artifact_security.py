@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from vectorcompiler.artifact_security import (
+    AuditReplayLog,
     CapabilityPolicy,
     ContentAddressedArtifactCache,
     DiskArtifactCache,
@@ -134,3 +135,36 @@ def test_pooled_runner_enforces_firewall_before_native_load() -> None:
         runner.load_window("bad_win", bad_bin)
     with pytest.raises(PermissionError, match="capability_firewall_rejected"):
         runner.load_scalar("bad_sca", bad_bin)
+
+
+def test_audit_replay_log_hash_chain_and_tamper(tmp_path: Path) -> None:
+    db = tmp_path / "audit.sqlite"
+    jl = tmp_path / "audit.jsonl"
+    with AuditReplayLog(db, jl) as log:
+        e1 = log.append(
+            event_kind="k1",
+            spec_sha256="s1",
+            wasm_sha256="w1",
+            proof_scope="formal_proven",
+            policy_sha256="p1",
+            inputs_sha256="i1",
+            outputs_sha256="o1",
+            timestamp_ms=100,
+        )
+        e2 = log.append(
+            event_kind="k2",
+            spec_sha256="s2",
+            wasm_sha256="w2",
+            proof_scope="formal_proven",
+            policy_sha256="p2",
+            inputs_sha256="i2",
+            outputs_sha256="o2",
+            timestamp_ms=200,
+        )
+        assert e2.prev_hash == e1.entry_hash
+        assert log.verify_chain() == (True, None)
+        assert log.count() == 2
+        assert jl.is_file()
+        log._conn.execute("UPDATE audit_log SET spec_sha256='bad' WHERE seq=1")
+        log._conn.commit()
+        assert log.verify_chain() == (False, 1)
