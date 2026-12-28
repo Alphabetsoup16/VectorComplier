@@ -747,9 +747,7 @@ impl CompiledModule {
         limits: Limits,
         max_workers: usize,
     ) -> Result<Vec<i32>> {
-        let avail = thread::available_parallelism()
-            .map(std::num::NonZeroUsize::get)
-            .unwrap_or(1);
+        let avail = thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
         let workers = if max_workers == 0 {
             avail.min(8)
         } else {

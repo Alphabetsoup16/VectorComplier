@@ -189,9 +189,7 @@ impl CompiledComponent {
         limits: Limits,
         max_workers: usize,
     ) -> Result<Vec<(WasmScalar, u64)>> {
-        let avail = thread::available_parallelism()
-            .map(std::num::NonZeroUsize::get)
-            .unwrap_or(1);
+        let avail = thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
         let workers = if max_workers == 0 {
             avail.min(8)
         } else {
