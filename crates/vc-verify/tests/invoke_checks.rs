@@ -463,5 +463,5 @@ fn memory_readback_observes_growth_and_keeps_length_bounds() {
     assert_eq!(prefix[PAGE], 42);
     assert_eq!(read(MemoryReadOffset::Fixed(0), 0), [7]);
     assert_eq!(read(MemoryReadOffset::Fixed(2 * PAGE - 1), usize::MAX), [0]);
-    assert!(read(MemoryReadOffset::Fixed(2 * PAGE), 1).is_empty());
+    assert_eq!(read(MemoryReadOffset::Fixed(2 * PAGE), 1), Vec::<u8>::new());
 }

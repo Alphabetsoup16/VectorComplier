@@ -451,7 +451,7 @@ fn isolated_run_cleans_up_temp_wasm_on_success_and_failure() {
             .expect("list isolated working directory")
             .map(|entry| entry.expect("read test directory entry").path())
             .collect::<Vec<_>>();
-        assert_eq!(files, [out.clone()], "{stderr}");
+        assert_eq!(files.as_slice(), std::slice::from_ref(&out), "{stderr}");
     }
 }
 
