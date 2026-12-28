@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
+import {parseRule, compileInvoice} from "../docs/invoice.js";
 import site from "../docs/programs.js";
 
 const { demos, programs, results } = site;
@@ -54,17 +55,41 @@ for (const [key,d] of Object.entries(demos)) {
   }
   if (key==="sum") for (const bad of ["","1,","-1","1,2,3,4,5,6,7,8"]) assert.equal(d.args([bad],memory),null);
 }
+const sentence = page.match(/<textarea id="rule"[^>]*>([^<]+)</)[1];
+const rule = parseRule(sentence);
+const invoice = compileInvoice(rule);
+assert.deepEqual(WebAssembly.Module.imports(invoice.module),[]);
+assert.deepEqual(invoice.run(15000,5000,30000),[50000,9000,4100,45100]);
+for (const bad of ["", sentence+" plus shipping", sentence.replace("20%","101%"),
+  sentence.replace("$100","$0"), sentence.replace("10%","-1%")]) assert.equal(parseRule(bad),null);
+for (const inclusive of [true,false]) {
+  for (const percent of [1,20,63,64,100]) {
+    for (const threshold of [1,100,9999]) {
+      const policy = parseRule(`Take ${percent}% off items ${inclusive?"at least":"over"} $${threshold}, then add ${100-percent}% tax.`);
+      const {run} = compileInvoice(policy);
+      const t = threshold*100;
+      for (const items of [[0,0,0],[t-1,t,t+1],[150,250,350],[1000000,1000000,1000000]]) {
+        const sum = items.reduce((a,b)=>a+b);
+        const discount = items.filter(x=>inclusive ? x>=t : x>t)
+          .reduce((a,x)=>a+Math.round(x*percent/100),0);
+        const tax = Math.round((sum-discount)*(100-percent)/100);
+        assert.deepEqual(run(...items),[sum,discount,tax,sum-discount+tax]);
+      }
+    }
+  }
+}
 const source = "benchmarks/results/m3_sealed_and_paired_qwen3_4b_results.json";
 const run = JSON.parse(read(source));
 assert.equal(run.backbone,"Qwen/Qwen3-4B");
 const figure = read("docs/assets/decoder-comparison.svg");
-for (const [,arm,n,ms] of results) {
+for (const [,arm,n,ms,tokens] of results) {
   const r = run.executable_bench_136_paired_1shot_greedy[arm];
-  assert.deepEqual([r.total,r.solved,Math.round(r.p50_ms)],[136,n,ms],arm);
+  assert.deepEqual([r.total,r.solved,Math.round(r.p50_ms),r.mean_text_tokens],[136,n,ms,tokens],arm);
   assert(figure.includes(">"+n+"</text>"));
   assert(figure.includes(r.p50_ms.toLocaleString("en-US",{maximumFractionDigits:2,minimumFractionDigits:2})+" ms"));
 }
 const head = run.executable_bench_136_paired_1shot_greedy.native_wasm_head_rloo;
+assert(page.includes(head.mean_ir_tokens+" internal instruction tokens"));
 for (const copy of [page,readme]) {
   assert(copy.includes(source));
   assert(copy.includes("On "+head.total+" small tasks"));

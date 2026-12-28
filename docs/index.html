@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>VectorCompiler | Execution Models for WebAssembly</title>
-<meta name="description" content="See how an AI model can build reusable WebAssembly programs with zero source-code tokens. Run six prepared examples in your browser and explore the benchmarks.">
+<meta name="description" content="See how an AI model can build reusable WebAssembly programs with zero source-code tokens. Build a downloadable invoice calculator and run prepared examples in your browser.">
 <link rel="canonical" href="https://alphabetsoup16.github.io/VectorComplier/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="VectorCompiler">
@@ -24,6 +24,7 @@
 {"@context":"https://schema.org","@type":"SoftwareSourceCode","name":"VectorCompiler","url":"https://alphabetsoup16.github.io/VectorComplier/","codeRepository":"https://github.com/Alphabetsoup16/VectorComplier","programmingLanguage":["Rust","Python"],"license":"https://www.apache.org/licenses/LICENSE-2.0","description":"Open-source research on compiling language model activations into reusable WebAssembly programs."}
 </script>
 <script src="programs.js" defer></script>
+<script src="invoice.js" defer></script>
 <script src="demo.js" defer></script>
 </head>
 <body>
@@ -39,18 +40,22 @@
 <div class="intro">
 <p class="label">Execution models</p>
 <h1>AI that builds <span>programs without</span> <em>writing source code.</em></h1>
-<p>A language model chooses the steps. VectorCompiler turns them into a small program you can download and run again without the model.</p>
-<div class="actions"><a class="primary" href="#demo">Try the demo ↓</a><a href="#how">How it works →</a></div>
+<p>Most coding models write source code. An execution model can choose operations directly. VectorCompiler turns those choices into a program you can keep.</p>
+<div class="actions"><a class="primary" href="#demo">Build an invoice ↓</a><a href="#scale">Run a million →</a></div>
 </div>
 <div id="demo" role="region" aria-label="WebAssembly playground" class="panel" tabindex="-1">
-<div class="top"><strong>Playground</strong><span>Runs in your browser</span></div>
-<p class="small">Six prepared examples. No AI runs here.</p>
-<noscript>Enable JavaScript to try the examples.</noscript>
-<p id="error" role="alert"></p>
-<div id="lab" hidden>
-<div id="tabs" class="tabs" role="group" aria-label="Choose an example"></div>
-<div class="task"><h2 id="question"></h2><button id="preset"></button></div>
-<div id="fields"></div>
+<div class="top"><strong>Invoice builder</strong><span>Runs without AI</span></div>
+<p class="small">Edit this sentence to build a real Wasm file. This demo uses a fixed English pattern and runs entirely in your browser.</p>
+<div id="builder" hidden>
+<label>Change the rule
+<textarea id="rule" rows="2" maxlength="140" spellcheck="false" aria-describedby="syntax ruleError">Take 20% off items over $100, then add 10% tax.</textarea></label>
+<div class="line"><span id="syntax" class="small">Try 30% off, or change a price.</span><button id="reset">Reset</button></div>
+<p id="ruleError" role="alert" hidden></p>
+<div class="pair" id="prices">
+<label>Keyboard ($)<input type="number" value="150" required></label>
+<label>Mouse ($)<input type="number" value="50" required></label>
+<label>Monitor ($)<input type="number" value="300" required></label>
+</div>
 <div class="receipt">
 <svg class="print" aria-hidden="true" viewBox="0 0 240 128" preserveAspectRatio="xMaxYMid slice">
 <defs>
@@ -60,11 +65,34 @@
 <g id="ridges"><use href="#ridge"/><use href="#ridge" y="4"/><use href="#ridge" y="8"/><use href="#ridge" y="12"/></g>
 <g id="tides"><use href="#tide"/><use href="#tide" y="4"/><use href="#tide" y="8"/><use href="#tide" y="12"/></g>
 </defs>
-<circle cx="153" cy="40" r="24" fill="url(#hatch)"/>
+<g id="landscape"><circle cx="153" cy="40" r="24" fill="url(#hatch)"/>
 <g fill="none" stroke="currentColor" stroke-width="1.1">
 <use href="#ridges"/><use href="#ridges" y="16"/><use href="#ridges" y="32"/><use href="#ridges" y="48"/><use href="#ridges" y="64"/><use href="#ridges" y="80"/>
 <use href="#tides"/><use href="#tides" y="16"/><use href="#tides" y="32"/><use href="#tides" y="48"/><use href="#tides" y="64"/>
-</g></svg>
+</g></g></svg>
+<div class="small">Invoice total</div>
+<output id="total" aria-label="Invoice total" aria-live="polite"></output>
+<div class="flow" id="breakdown"></div>
+</div>
+<p id="priceError" role="alert" hidden>Use $0 to $10,000 per item, with up to two decimal places.</p>
+<div id="artifact" hidden>
+<div class="file"><a id="invoice"></a><span id="weight"></span><a href="#verify">Check the rule ↓</a></div>
+<details><summary>Inspect and run offline</summary>
+<p class="small" id="imports"></p>
+<p class="small">Run the download with Wasmtime. Enter three prices in cents (0–1,000,000 each). Read subtotal, discount, tax and total in cents. Each discount and the final tax round half up.</p>
+<pre id="invoke"></pre><p class="small">File fingerprint (SHA-256)</p><pre id="digest"></pre>
+</details>
+</div>
+</div>
+<noscript>Enable JavaScript to try the examples.</noscript>
+<p id="error" role="alert"></p>
+<details id="examples"><summary>Explore six prepared examples</summary>
+<div id="lab" hidden>
+<div id="tabs" class="tabs" role="group" aria-label="Choose an example"></div>
+<div class="task"><h2 id="question"></h2><button id="preset"></button></div>
+<div id="fields"></div>
+<div class="receipt">
+<svg class="print" aria-hidden="true" viewBox="0 0 240 128" preserveAspectRatio="xMaxYMid slice"><use href="#landscape"/></svg>
 <div class="result"><div><span id="unit"></span>
 <output aria-live="polite" aria-labelledby="unit" id="answer"></output></div></div>
 <div class="flow" id="flow" aria-label="Calculation steps" role="group"></div>
@@ -77,12 +105,13 @@
 <h3>File bytes in hexadecimal</h3><pre id="hex"></pre>
 </details>
 </div>
+</details>
 </div>
 </section>
 <section id="how">
 <p class="label">01 / The idea</p>
 <h2>What’s an execution model?</h2>
-<p class="lead">Most coding assistants write source code in small pieces called tokens. An execution model can choose operations directly. Here’s how it could build the ticket calculator.</p>
+<p class="lead">Most coding assistants write source code in small pieces called tokens. An execution model can choose operations directly. Here’s how it could build the <a href="#tickets">ticket calculator</a>.</p>
 <div class="steps">
 <article><div class="stage"><svg viewBox="0 0 200 68" aria-hidden="true">
 <path d="M38 7H162Q174 7 174 19V39Q174 51 162 51H71L51 62V51H38Q26 51 26 39V19Q26 7 38 7Z"/>
@@ -101,33 +130,44 @@
 <section id="verify" class="split">
 <div><p class="label">02 / Verification</p>
 <h2>Can a working program be wrong?</h2>
-<p>Profit is revenue minus expenses. Reverse the order and the answer still looks right when both amounts are equal. Change one amount to see the difference.</p>
-<p class="small">This exercise compares two JavaScript rules. One counterexample can disprove a rule. Passing a few tests can’t prove it always works.</p></div>
+<p>Does a $100 item qualify for a discount on items <em>over</em> $100? One word changes the answer.</p>
+<p>Compare your <a href="#demo">invoice rule</a> with a copy that gets the boundary wrong. Both are real Wasm files. This demonstration deliberately introduces the mistake.</p>
+<p class="small">One counterexample can disprove a rule. Passing a few tests can’t prove it always works.</p></div>
 <div class="panel">
-<div class="pair"><label>Revenue ($)<input type="number" id="sales" value="50" min="0" max="10000" required></label>
-<label>Expenses ($)<input type="number" id="cost" value="50" min="0" max="10000" required></label></div>
-<div class="line">A · Revenue − expenses <strong id="correct"></strong></div>
-<div class="line">B · Expenses − revenue <strong id="wrong"></strong></div>
-<p id="verdict" aria-live="polite">Enable JavaScript to compare these rules.</p>
+<h3>Where do they disagree?</h3>
+<p class="small" id="boundary"></p>
+<div class="line">Your discount <strong id="correct">—</strong></div>
+<div class="line">Copy’s discount <strong id="wrong">—</strong></div>
+<p id="verdict" aria-live="polite"></p>
 <button class="primary" id="witness" disabled>Find a counterexample</button>
+</div>
+</section>
+<section id="scale" class="split">
+<div><p class="label">03 / Reuse</p><h2>One file. A million invoices.</h2>
+<p>Change the data and the program stays the same. Run your file on a million sample orders right here, even after you disconnect.</p>
+<p class="small">Ordinary compiled code works offline too. The difference comes earlier. <a href="#results">See how much text the model generated.</a></p></div>
+<div class="panel"><h3>Try it on this device</h3>
+<p class="small">One local run, including the JavaScript loop, sample prices and Wasm calls. Excludes compilation. No model calls.</p>
+<button id="million" class="primary" disabled>Run 1,000,000 invoices</button>
+<div class="receipt" aria-live="polite"><output id="elapsed">Ready</output><div id="batch" class="small"></div></div>
 </div>
 </section>
 <section id="results" class="split">
 <div>
-<p class="label">03 / Published results</p>
+<p class="label">04 / Published results</p>
 <h2>How often did it work?</h2>
 <p class="lead">On 136 small tasks, the Qwen3-4B execution model produced 136 programs that passed structural checks. <strong>83 passed every supplied test.</strong></p>
-<p>Each method had one attempt and knew the input and output types. The chart shows three of six methods tested on the same GPU. Python did better on a separate set of tasks.</p>
+<p>Each method had one attempt and knew the input and output types. The execution model generated no source text and averaged 18.37 internal instruction tokens per task. The chart shows three of six methods tested on the same GPU. Python did better on a separate set of tasks.</p>
 <a href="https://github.com/Alphabetsoup16/VectorComplier/blob/main/benchmarks/results/m3_sealed_and_paired_qwen3_4b_results.json">View the measurements ↗</a>
 </div>
 <div class="panel">
-<div class="tabs" role="group" aria-label="Chart metric"><button id="accuracy" aria-pressed="true">Tasks solved</button><button id="time" aria-pressed="false">Time to build and test</button></div>
+<div class="tabs" role="group" aria-label="Chart metric"><button id="accuracy" aria-pressed="true">Tasks solved</button><button id="time" aria-pressed="false">Build + test time</button><button id="tokens" aria-pressed="false">Text tokens</button></div>
 <div id="chart" aria-live="polite"></div><noscript>The execution model solved 83 tasks, Python solved 72 and constrained Wasm text solved 34.</noscript>
 <p class="small" id="caption"></p>
 </div>
 </section>
 <section id="start">
-<p class="label">04 / Open source</p>
+<p class="label">05 / Open source</p>
 <h2>Try it on your machine.</h2>
 <p class="lead">Today’s models handle small calculations and some loops. Longer programs and unfamiliar tasks remain open research questions.</p>
 <div class="actions"><a class="primary" href="https://github.com/Alphabetsoup16/VectorComplier#try-the-compiler">Run locally ↗</a>
