@@ -296,6 +296,30 @@ class NativeAccelTest(unittest.TestCase):
         )
         self.assertFalse(any("cases" in call.kwargs for call in run.call_args_list))
 
+    def test_fallback_limits_large_readbacks_per_batch(self) -> None:
+        client = _MockManifoldClient()
+        server_info = {"capabilities": {"experimental": {"vectorcompiler/run_case_errors": {}}}}
+
+        def run_batch(**kwargs: Any) -> dict[str, Any]:
+            return {
+                "batch_results": [
+                    {"index": i, "ok": True, "result_scalar": {"type": "i32", "value": 7}}
+                    for i in range(len(kwargs["cases"]))
+                ]
+            }
+
+        with (
+            mock.patch.object(client, "server_info", server_info, create=True),
+            mock.patch.object(client, "run", side_effect=run_batch) as run,
+            AccelBackend(client=client, prefer_native=False) as backend,
+        ):
+            case = {"args": [2, 5], "expect": 7, "read_memory_len": 65_536}
+            request = {"ir": dict(_ADD_IR, memory_pages=1), "cases": [case] * 16}
+            out = backend.eval_cases_batch([request])
+
+        self.assertEqual(out[0]["passed"], 16)
+        self.assertEqual([len(call.kwargs["cases"]) for call in run.call_args_list], [7, 7, 2])
+
     def test_live_fallback_batch_reuses_run_for_each_compatible_group(self) -> None:
         try:
             vectorc_bin = _find_vectorc_binary()
@@ -316,6 +340,14 @@ class NativeAccelTest(unittest.TestCase):
                     {"op": "i32_div_s"},
                     {"op": "return"},
                 ],
+            ),
+        )
+        float_identity = dict(
+            _ADD_IR,
+            func=dict(
+                _ADD_IR["func"],
+                sig={"params": ["f64"], "results": ["f64"]},
+                body=[{"op": "local_get", "index": 0}, {"op": "return"}],
             ),
         )
         loop = dict(
@@ -394,6 +426,13 @@ class NativeAccelTest(unittest.TestCase):
                 "max_wall_ms": None,
                 "fuel": 100,
             },
+            {
+                "ir": float_identity,
+                "cases": [
+                    {"args": [{"type": "f64", "value": value}], "expect": 2.0}
+                    for value in [float("nan"), 2.0, float("inf"), float("-inf")]
+                ],
+            },
         ]
         with ManifoldClient(binary=manifold_bin) as client:
             experimental = client.server_info["capabilities"].get("experimental", {})
@@ -403,12 +442,13 @@ class NativeAccelTest(unittest.TestCase):
             backend = AccelBackend(client=client, prefer_native=False)
             with mock.patch.object(client, "run", wraps=client.run) as run:
                 out = backend.eval_cases_batch(requests)
-            self.assertEqual(run.call_count, 6)
+            self.assertEqual(run.call_count, 7)
             self.assertEqual(
-                [c.kwargs.get("wall_ms") for c in run.call_args_list], [5_000] * 4 + [50, None]
+                [c.kwargs.get("wall_ms") for c in run.call_args_list],
+                [5_000] * 4 + [50, None, 5_000],
             )
             self.assertEqual(
-                sum(len(c.kwargs.get("cases", [None])) for c in run.call_args_list), 14
+                sum(len(c.kwargs.get("cases", [None])) for c in run.call_args_list), 18
             )
             self.assertEqual(
                 [(r["passed"], r["total"], r["trapped"]) for r in out],
@@ -418,6 +458,7 @@ class NativeAccelTest(unittest.TestCase):
                     (2, 2, False),
                     (1, 2, True),
                     (1, 2, True),
+                    (1, 4, False),
                 ],
             )
 
@@ -427,7 +468,7 @@ class NativeAccelTest(unittest.TestCase):
                 mock.patch.object(client, "run", wraps=client.run) as run,
             ):
                 self.assertEqual(backend.eval_cases_batch(requests), out)
-            self.assertEqual(run.call_count, 14)
+            self.assertEqual(run.call_count, 18)
 
     @unittest.skipUnless(has_native_batch_accel(), "requires vc-py")
     def test_export_and_case_parity(self) -> None:

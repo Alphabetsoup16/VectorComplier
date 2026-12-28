@@ -16,7 +16,8 @@ import shutil
 import subprocess
 import tempfile
 from collections.abc import Iterator, Mapping, Sequence
-from itertools import groupby
+from itertools import groupby, islice
+from math import isfinite
 from pathlib import Path
 from typing import Any, Literal
 
@@ -98,10 +99,30 @@ def _case_memory_options(case: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _case_typed_args(case: Mapping[str, Any]) -> list[dict[str, Any]]:
-    return [
-        dict(arg) if isinstance(arg, Mapping) and "type" in arg else {"type": "i32", "value": arg}
-        for arg in (case.get("args") or [])
-    ]
+    args = []
+    for arg in case.get("args") or []:
+        if isinstance(arg, Mapping) and "type" in arg:
+            kind, value = arg["type"], arg.get("value")
+        else:
+            kind, value = "i32", arg
+        if isinstance(value, float) and not isfinite(value):
+            # JSON has no non-finite numbers. Null lets Manifold reject this row.
+            value = None
+        args.append({"type": kind, "value": value})
+    return args
+
+
+def _batch_size_for_memory(options: Mapping[str, Any], total: int) -> int:
+    if not options:
+        return total
+    read_len = options.get("read_memory_len")
+    if read_len is None or read_len < 0:
+        read_len = max(64, len(options.get("expect_memory_hex", "")) // 2)
+    else:
+        read_len = min(65_536, max(1, read_len))
+    row_hex_len = max(2 * read_len, len(options.get("memory_hex", "")))
+    # Budget for the response's per-row readbacks and the extra copy of row zero.
+    return max(1, (1024 * 1024) // row_hex_len - 1)
 
 
 def _case_matches(output: Mapping[str, Any], case: Mapping[str, Any]) -> bool:
@@ -448,11 +469,13 @@ class AccelBackend:
             # Memory settings apply to the entire Rust batch. Group consecutive
             # rows with identical settings to keep their execution order.
             for memory, group in groupby(cases, key=_case_memory_options):
-                rows = list(group)
-                outputs = _run_case_group(client, {**options, **memory}, rows, can_batch=can_batch)
-                for output, case in zip(outputs, rows, strict=False):
-                    trapped |= bool(output.get("trapped"))
-                    passed += _case_matches(output, case)
+                run_options = {**options, **memory}
+                batch_size = _batch_size_for_memory(memory, total) if can_batch else 1
+                while rows := list(islice(group, batch_size)):
+                    outputs = _run_case_group(client, run_options, rows, can_batch=can_batch)
+                    for output, case in zip(outputs, rows, strict=False):
+                        trapped |= bool(output.get("trapped"))
+                        passed += _case_matches(output, case)
             results.append(
                 {
                     "all_passed": passed == total,
