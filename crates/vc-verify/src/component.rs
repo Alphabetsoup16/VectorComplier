@@ -7,7 +7,9 @@ use std::thread;
 use anyhow::{ensure, Context, Result};
 use wasmparser::{Parser, Payload, Validator, WasmFeatures};
 use wasmtime::component::{Component, InstancePre, Linker, Val};
-use wasmtime::{Config, Engine, InstanceAllocationStrategy, OptLevel, PoolingAllocationConfig, Store};
+use wasmtime::{
+    Config, Engine, InstanceAllocationStrategy, OptLevel, PoolingAllocationConfig, Store,
+};
 
 use crate::{configure_store_for_invoke, with_wall_watchdog, Limits, WasmScalar, MAX_WASM_BYTES};
 
