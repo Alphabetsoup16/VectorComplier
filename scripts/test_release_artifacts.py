@@ -53,10 +53,14 @@ def sdk_archives(tmp_path: Path) -> SdkArchives:
     return tmp_path / "dist", wheel, sdist
 
 
-def _add_file(tar: tarfile.TarFile, name: str, body: bytes) -> None:
+def _add_file(
+    tar: tarfile.TarFile, name: str, body: bytes, *, pax_headers: dict[str, str] | None = None
+) -> None:
     entry = tarfile.TarInfo(name)
     entry.size = len(body)
     entry.mode = 0o755
+    if pax_headers is not None:
+        entry.pax_headers = pax_headers
     tar.addfile(entry, io.BytesIO(body))
 
 
@@ -104,6 +108,17 @@ def test_sdk_rejects_credentials_in_generated_metadata(sdk_archives: SdkArchives
         check_sdk(dist, VERSION, root=dist.parent)
 
 
+def test_sdk_rejects_credentials_in_approved_source(sdk_archives: SdkArchives) -> None:
+    dist, wheel, sdist = sdk_archives
+    member = "tests/test_public.py"
+    source = dist.parent / "sdk/python" / member
+    sdist[member] = b"# " + b"AK" + b"IA" + b"A" * 16
+    source.write_bytes(sdist[member])
+    _write_sdk(dist, wheel, sdist)
+    with pytest.raises(ValueError, match="potential credentials in packaged source"):
+        check_sdk(dist, VERSION, root=dist.parent)
+
+
 @pytest.mark.parametrize("archive", ["wheel", "sdist"])
 def test_sdk_rejects_extra_paths_in_generated_inventory(
     sdk_archives: SdkArchives, archive: str
@@ -145,4 +160,18 @@ def test_native_requires_only_the_two_release_binaries(tmp_path: Path, extra: st
         check_native(package, stage)
     else:
         with pytest.raises(ValueError, match=r"(?:duplicate|unexpected) archive member"):
+            check_native(package, stage)
+
+
+@pytest.mark.parametrize("header", ["mtime", "comment", "SCHILY.xattr.user.note"])
+def test_native_tar_metadata_allows_timestamps(tmp_path: Path, header: str) -> None:
+    stage = "manifold-v1.2.3-test-target"
+    package = tmp_path / f"{stage}.tar.gz"
+    with tarfile.open(package, "w:gz", format=tarfile.PAX_FORMAT) as archive:
+        for name in ("manifold", "vectorc"):
+            _add_file(archive, f"{stage}/{name}", b"binary", pax_headers={header: "123.45"})
+    if header == "mtime":
+        check_native(package, stage)
+    else:
+        with pytest.raises(ValueError, match="unexpected tar archive metadata"):
             check_native(package, stage)

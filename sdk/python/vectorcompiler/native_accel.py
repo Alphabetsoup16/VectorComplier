@@ -15,7 +15,9 @@ import os
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from itertools import groupby, islice
+from math import isfinite
 from pathlib import Path
 from typing import Any, Literal
 
@@ -81,6 +83,106 @@ def has_native_batch_accel(*, native_module: Any | None = None) -> bool:
     return all(
         callable(getattr(mod, name, None)) for name in ("mask_step_batch", "eval_cases_batch")
     )
+
+
+def _case_memory_options(case: Mapping[str, Any]) -> dict[str, Any]:
+    options: dict[str, Any] = {}
+    if case.get("memory_hex") is not None:
+        options["memory_hex"] = str(case["memory_hex"])
+    if case.get("expect_memory_hex") is not None:
+        expected = str(case["expect_memory_hex"])
+        options["expect_memory_hex"] = expected
+        options["read_memory_len"] = int(case.get("read_memory_len") or max(8, len(expected) // 2))
+    elif case.get("read_memory_len") is not None:
+        options["read_memory_len"] = int(case["read_memory_len"])
+    return options
+
+
+def _case_typed_args(case: Mapping[str, Any]) -> list[dict[str, Any]]:
+    args = []
+    for arg in case.get("args") or []:
+        if isinstance(arg, Mapping) and "type" in arg:
+            kind, value = arg["type"], arg.get("value")
+        else:
+            kind, value = "i32", arg
+        if isinstance(value, float) and not isfinite(value):
+            # JSON has no non-finite numbers. Null lets Manifold reject this row.
+            value = None
+        args.append({"type": kind, "value": value})
+    return args
+
+
+def _batch_size_for_memory(options: Mapping[str, Any], total: int) -> int:
+    if not options:
+        return total
+    read_len = options.get("read_memory_len")
+    if read_len is None or read_len < 0:
+        read_len = max(64, len(options.get("expect_memory_hex", "")) // 2)
+    else:
+        read_len = min(65_536, max(1, read_len))
+    row_hex_len = max(2 * read_len, len(options.get("memory_hex", "")))
+    # Budget for the response's per-row readbacks and the extra copy of row zero.
+    return max(1, (1024 * 1024) // row_hex_len - 1)
+
+
+def _case_matches(output: Mapping[str, Any], case: Mapping[str, Any]) -> bool:
+    if not output.get("ok") or output.get("trapped"):
+        return False
+    if case.get("expect_memory_hex") is not None and not output.get("matched_expect"):
+        return False
+
+    got = output.get("result_scalar") or {}
+    value = got.get("value")
+    want = case.get("expect")
+    if value is None:
+        return False
+    if not isinstance(want, Mapping):
+        return type(want) in (int, float) and value == want
+    ty, expected = want.get("type"), want.get("value")
+    if got.get("type") != ty or expected is None:
+        return False
+    if ty in ("i32", "i64"):
+        return type(expected) is int and value == expected
+    return type(expected) in (int, float) and abs(float(value) - float(expected)) <= 1e-4
+
+
+def _run_case_group(
+    client: Any,
+    options: dict[str, Any],
+    cases: list[Mapping[str, Any]],
+    *,
+    can_batch: bool,
+) -> Iterator[Mapping[str, Any]]:
+    if can_batch and len(cases) > 1:
+        try:
+            response = client.run(
+                **options,
+                cases=[{"typed_args": _case_typed_args(case)} for case in cases],
+                continue_on_error=True,
+            )
+        except ManifoldError:
+            # The server reports row errors in the response. A request error
+            # cannot establish any passing row.
+            return
+        rows = response.get("batch_results") if isinstance(response, Mapping) else None
+        if (
+            isinstance(rows, list)
+            and len(rows) == len(cases)
+            and all(
+                isinstance(row, Mapping) and row.get("index") == i for i, row in enumerate(rows)
+            )
+        ):
+            yield from rows
+        return
+
+    for case in cases:
+        try:
+            output = client.run(**options, typed_args=_case_typed_args(case))
+        except ManifoldError as exc:
+            detail = str(exc).lower()
+            yield {"trapped": "trap" in detail or "wall-clock timeout exceeded" in detail}
+        else:
+            yield output if isinstance(output, Mapping) else {}
 
 
 class AccelBackend:
@@ -245,12 +347,14 @@ class AccelBackend:
         client = self._get_client()
         if ir_module is None and wasm_bytes is None:
             raise ValueError("execute_wasm requires either `wasm_bytes` or `ir_module`")
+        options: dict[str, Any] = {"export": export, "fuel": int(fuel)}
+        if max_wall_ms is not None:
+            options["wall_ms"] = max_wall_ms
         if ir_module is not None:
             raw = client.run(
                 args=arg_list,
                 ir=dict(ir_module),
-                export=export,
-                fuel=int(fuel),
+                **options,
             )
         else:
             assert wasm_bytes is not None
@@ -260,8 +364,7 @@ class AccelBackend:
                 raw = client.run(
                     args=arg_list,
                     wasm_path=str(wasm_path),
-                    export=export,
-                    fuel=int(fuel),
+                    **options,
                 )
         out = dict(raw) if isinstance(raw, Mapping) else {"ok": True, "result": raw}
         if "result" not in out:
@@ -328,6 +431,9 @@ class AccelBackend:
             return out
 
         client = self._get_client()
+        can_batch = "vectorcompiler/run_case_errors" in (
+            getattr(client, "server_info", {}).get("capabilities", {}).get("experimental", {})
+        )
         results = []
         for req in req_list:
             ir_mod = req.get("ir")
@@ -347,68 +453,29 @@ class AccelBackend:
                     }
                 )
                 continue
-            has_imp = bool(ir_mod.get("imports"))
-            fuel = int(req.get("fuel", 300_000))
+            options: dict[str, Any] = {
+                "ir": dict(ir_mod),
+                "export": export,
+                "fuel": int(req.get("fuel", 300_000)),
+                "link_builtin": bool(ir_mod.get("imports")),
+                "trace": False,
+            }
+            wall_ms = req.get("max_wall_ms", 5_000)
+            if wall_ms is not None:
+                options["wall_ms"] = wall_ms
+
             passed = 0
             trapped = False
-            for case in cases:
-                raw_args = case.get("args") or []
-                typed_args = [
-                    a if isinstance(a, Mapping) and "type" in a else {"type": "i32", "value": a}
-                    for a in raw_args
-                ]
-                run_kwargs: dict[str, Any] = {
-                    "ir": dict(ir_mod),
-                    "export": export,
-                    "typed_args": typed_args,
-                    "fuel": fuel,
-                    "link_builtin": has_imp,
-                    "trace": False,
-                }
-                if case.get("memory_hex") is not None:
-                    run_kwargs["memory_hex"] = str(case["memory_hex"])
-                exp_mem = case.get("expect_memory_hex")
-                if exp_mem is not None:
-                    run_kwargs["expect_memory_hex"] = str(exp_mem)
-                    run_kwargs["read_memory_len"] = int(
-                        case.get("read_memory_len") or max(8, len(str(exp_mem)) // 2)
-                    )
-                elif case.get("read_memory_len") is not None:
-                    run_kwargs["read_memory_len"] = int(case["read_memory_len"])
-                try:
-                    run_out = client.run(**run_kwargs)
-                except ManifoldError as exc:
-                    if "trap" in str(exc).lower():
-                        trapped = True
-                    continue
-                if (
-                    not isinstance(run_out, Mapping)
-                    or not run_out.get("ok")
-                    or run_out.get("trapped")
-                ):
-                    if isinstance(run_out, Mapping) and run_out.get("trapped"):
-                        trapped = True
-                    continue
-                got = run_out.get("result_scalar") or {}
-                gv = got.get("value")
-                want = case.get("expect")
-                scalar_ok = False
-                if gv is not None:
-                    if isinstance(want, Mapping):
-                        ty, wv = want.get("type"), want.get("value")
-                        if got.get("type") == ty and wv is not None:
-                            if ty in ("i32", "i64"):
-                                scalar_ok = type(wv) is int and gv == wv
-                            elif type(wv) in (int, float):
-                                fv = float(gv)
-                                scalar_ok = fv == fv and abs(fv - float(wv)) <= 1e-4
-                    elif type(want) in (int, float) and gv == want:
-                        scalar_ok = True
-                if exp_mem is not None:
-                    if scalar_ok and bool(run_out.get("matched_expect", False)):
-                        passed += 1
-                elif scalar_ok:
-                    passed += 1
+            # Memory settings apply to the entire Rust batch. Group consecutive
+            # rows with identical settings to keep their execution order.
+            for memory, group in groupby(cases, key=_case_memory_options):
+                run_options = {**options, **memory}
+                batch_size = _batch_size_for_memory(memory, total) if can_batch else 1
+                while rows := list(islice(group, batch_size)):
+                    outputs = _run_case_group(client, run_options, rows, can_batch=can_batch)
+                    for output, case in zip(outputs, rows, strict=False):
+                        trapped |= bool(output.get("trapped"))
+                        passed += _case_matches(output, case)
             results.append(
                 {
                     "all_passed": passed == total,

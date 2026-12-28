@@ -199,6 +199,10 @@ with ManifoldClient() as client:
 
 The SDK uses the module's declared export name for single and batch calls. For memory-backed modules, pass `memory_hex` to `run_batch` to seed each row with the same bytes. By default each row starts with the module's initial memory. A trap aborts the batch. Subsequent calls can reuse the client.
 
+For candidate verification, `AccelBackend.eval_cases_batch` keeps a result for each request even when a case fails. Compatible Manifold servers compile once per consecutive group with the same memory settings. Older servers run one case at a time. The SDK detects support automatically and forwards the guest deadline on both paths.
+
+Direct callers of `ManifoldClient.run(cases=...)` can set `continue_on_error=True` on servers advertising `vectorcompiler/run_case_errors` to inspect failed rows by index. Check each row's `ok` before reading its result. A module or request error still fails the whole call.
+
 A concrete input that disproves equivalence is reported as `concrete refutation` when found before SMT solving. An abstract host mismatch has no concrete output values. When explicit SMT verification with a linked host produces matching replay outputs, the check raises an inconclusive error. No mismatch receipt is issued for that check.
 
 A sampled match leaves `formal_equivalent` unset or null. A counterexample makes it false. Check the solver and the independent reference or contract before relying on a positive proof. A self-check alone only checks the candidate against itself.

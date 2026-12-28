@@ -25,10 +25,11 @@ SDIST_METADATA = (
     "top_level.txt",
 )
 CREDENTIAL = re.compile(
-    r"hf_[A-Za-z0-9]{20,}|(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}"
-    r"|(?:AKIA|ASIA)[A-Z0-9]{16}|-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----"
+    rb"hf_[A-Za-z0-9]{20,}|(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}"
+    rb"|(?:AKIA|ASIA)[A-Z0-9]{16}|-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----"
 )
 MAX_GENERATED_BYTES = 1024 * 1024
+TAR_TIMESTAMP = re.compile(r"-?[0-9]+(?:\.[0-9]+)?")
 
 
 def _check_members(entries: Iterable[tuple[str, str]], expected: set[str]) -> None:
@@ -48,6 +49,12 @@ def _check_members(entries: Iterable[tuple[str, str]], expected: set[str]) -> No
 
 def _tar_entries(archive: tarfile.TarFile) -> Iterable[tuple[str, str]]:
     for entry in archive.getmembers():
+        for key, value in entry.pax_headers.items():
+            if key in {"atime", "ctime", "mtime"} and TAR_TIMESTAMP.fullmatch(value):
+                continue
+            if key == "path" and value.rstrip("/") == entry.name:
+                continue
+            raise ValueError("unexpected tar archive metadata")
         if entry.type in (tarfile.REGTYPE, tarfile.AREGTYPE):
             yield entry.name, "file"
         elif entry.isdir() and entry.size == 0:
@@ -77,6 +84,8 @@ def _check_file(stream: BinaryIO, source: Path | None) -> str:
         expected = source.read_bytes()
         if stream.read(len(expected) + 1) != expected:
             raise ValueError("packaged source differs from the checkout")
+        if CREDENTIAL.search(expected):
+            raise ValueError("potential credentials in packaged source")
         return ""
     content = stream.read(MAX_GENERATED_BYTES + 1)
     if len(content) > MAX_GENERATED_BYTES:
@@ -85,7 +94,7 @@ def _check_file(stream: BinaryIO, source: Path | None) -> str:
         decoded = content.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise ValueError("generated archive member is not UTF-8") from exc
-    if "\0" in decoded or CREDENTIAL.search(decoded):
+    if "\0" in decoded or CREDENTIAL.search(content):
         raise ValueError("unexpected content in generated archive member")
     return decoded
 

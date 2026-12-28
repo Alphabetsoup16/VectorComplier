@@ -75,8 +75,9 @@ installs the release pair into `~/.local/bin`.
 ## Choosing checks
 
 The [workflow](../.github/workflows/ci.yml) keeps four required job names. The lint job
-always runs routing tests, public site checks and the repository privacy tests. It
-selects work from the [same path rules](../scripts/ci_scope.py) as the local runner.
+always runs routing tests, public site checks, release archive tests and repository
+privacy tests. It selects work from the [same path rules](../scripts/ci_scope.py) as
+the local runner.
 
 | Changes in a PR | Additional Linux checks |
 | --- | --- |

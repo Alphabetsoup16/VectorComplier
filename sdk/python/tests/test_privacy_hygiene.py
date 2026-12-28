@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 from pathlib import Path
+
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 _PRIVATE_REPO_NAMES = (
@@ -12,17 +15,20 @@ _PRIVATE_REPO_NAMES = (
     "vectorcompiler" + "-data-v13",
     "vectorcompiler" + "-internal",
 )
-_HF_TOKEN_PATTERN = re.compile("hf" + "_" + r"[A-Za-z0-9]{20,}")
 _MAX_TRACKED_SAFETENSORS_BYTES = 5 * 1024 * 1024
 
 
-def _git_tracked_files() -> list[str]:
-    out = subprocess.check_output(
-        ["git", "ls-files"],
-        cwd=REPO_ROOT,
-        text=True,
-    )
-    return [line for line in out.splitlines() if line]
+def _git_tracked_files(root: Path = REPO_ROOT) -> list[str]:
+    out = subprocess.check_output(["git", "ls-files", "-z"], cwd=root)
+    return [os.fsdecode(path) for path in out.split(b"\0") if path]
+
+
+@pytest.fixture
+def credential_pattern(monkeypatch: pytest.MonkeyPatch) -> re.Pattern[bytes]:
+    monkeypatch.syspath_prepend(str(REPO_ROOT))
+    from scripts.check_release_artifacts import CREDENTIAL
+
+    return CREDENTIAL
 
 
 def test_public_tree_contains_no_research_identifiers_or_training_entrypoints() -> None:
@@ -32,7 +38,7 @@ def test_public_tree_contains_no_research_identifiers_or_training_entrypoints() 
         path = REPO_ROOT / rel
         if rel.startswith("mlx/") and path.name.startswith(("train_", "distill_", "harvest_")):
             hits.append(rel)
-        if any(name in rel.lower().encode() for name in forbidden):
+        if any(name in rel.lower() for name in _PRIVATE_REPO_NAMES):
             hits.append(rel)
         if path.is_symlink() or not path.is_file():
             continue
@@ -67,19 +73,34 @@ def test_no_sealed_600_data_or_large_safetensors_tracked() -> None:
     assert not bad_weights, f"Tracked .safetensors files > 5 MB found: {bad_weights}"
 
 
-def test_no_hardcoded_hf_tokens_in_tracked_text_files() -> None:
-    self_rel = Path(__file__).resolve().relative_to(REPO_ROOT).as_posix()
+def _credential_hits(root: Path, pattern: re.Pattern[bytes]) -> list[str]:
     hits: list[str] = []
-    for rel in _git_tracked_files():
-        if rel == self_rel:
-            continue
-        path = REPO_ROOT / rel
-        if not path.is_file() or path.stat().st_size > 10 * 1024 * 1024:
+    for rel in _git_tracked_files(root):
+        path = root / rel
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > 10 * 1024 * 1024:
             continue
         try:
-            text = path.read_text(encoding="utf-8")
-        except (UnicodeDecodeError, OSError):
+            contents = path.read_bytes()
+        except OSError:
             continue
-        if _HF_TOKEN_PATTERN.search(text):
+        if pattern.search(contents):
             hits.append(rel)
-    assert not hits, f"Potential hardcoded HF token(s) found in: {hits}"
+    return hits
+
+
+def test_no_hardcoded_credentials_in_tracked_text_files(
+    credential_pattern: re.Pattern[bytes],
+) -> None:
+    hits = _credential_hits(REPO_ROOT, credential_pattern)
+    assert not hits, f"Potential hardcoded credentials found in: {hits}"
+
+
+def test_credential_check_reads_quoted_git_paths(
+    tmp_path: Path, credential_pattern: re.Pattern[bytes]
+) -> None:
+    name = "café\nnotes.txt"
+    (tmp_path / name).write_text("ghp" + "_" + "a" * 24, encoding="utf-8")
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", "--", name], cwd=tmp_path, check=True)
+
+    assert _credential_hits(tmp_path, credential_pattern) == [name]
