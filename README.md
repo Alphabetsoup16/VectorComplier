@@ -2,15 +2,15 @@
 
 [![VectorCompiler. AI that builds programs without writing source code.](docs/assets/execution-models.svg)](https://alphabetsoup16.github.io/VectorComplier/)
 
-A language model chooses the steps. VectorCompiler turns them into a small program you can download and run again without the model.
+The model chooses operations. VectorCompiler turns them directly into runnable WebAssembly with **zero source-code tokens**.
 
-**[Try the playground →](https://alphabetsoup16.github.io/VectorComplier/#demo)** · [Run locally](#try-the-compiler) · [Results](#what-the-tests-show) · [Python SDK](sdk/python/README.md) · [Models](https://huggingface.co/swolf616/vectorcompiler)
+On [136 tasks with Qwen3-4B](#what-the-tests-show), median time to generate and test a program was **79 ms** with VectorCompiler and **699 ms** with Python generation.
 
-## Build once. Run offline.
+**[Try the playground →](https://alphabetsoup16.github.io/VectorComplier/#demo)** · [Run locally](#try-the-compiler) · [Python SDK](sdk/python/README.md) · [Models](https://huggingface.co/swolf616/vectorcompiler)
 
-[Build an invoice calculator](https://alphabetsoup16.github.io/VectorComplier/#demo) by editing one English sentence. Change the discount to build a new file. Change a price to reuse the same file. [Catch a boundary mistake](https://alphabetsoup16.github.io/VectorComplier/#verify) or [run a million invoices](https://alphabetsoup16.github.io/VectorComplier/#scale) on your device.
+## Try it in your browser
 
-This browser demo uses a fixed sentence pattern. No AI runs here. Ordinary compiled code also runs offline. Our research asks whether a model can skip writing source code in the first place.
+[Build an invoice calculator](https://alphabetsoup16.github.io/VectorComplier/#demo), [catch a boundary mistake](https://alphabetsoup16.github.io/VectorComplier/#verify) or [run a million invoices](https://alphabetsoup16.github.io/VectorComplier/#scale). The demo uses a fixed English pattern. No AI runs in your browser.
 
 ## One program, two orders
 
@@ -18,7 +18,7 @@ Eight tickets at $6 each, plus a single $2 booking fee, cost **$50**. Change the
 
 [![The same 46-byte Wasm file calculates $50 for eight tickets and $74 for twelve.](docs/assets/reuse.svg)](https://alphabetsoup16.github.io/VectorComplier/#tickets)
 
-[Change the order](https://alphabetsoup16.github.io/VectorComplier/#tickets), inspect the instructions or download the file. Your browser runs **prepared WebAssembly examples**. No AI runs in the playground.
+[Change the order](https://alphabetsoup16.github.io/VectorComplier/#tickets), inspect the instructions or download the file. These are **prepared WebAssembly examples**.
 
 | Try it | What to look for |
 | --- | --- |
@@ -30,13 +30,11 @@ Eight tickets at $6 each, plus a single $2 booking fee, cost **$50**. Change the
 
 ## From a request to an answer
 
-Most coding assistants write source code in small pieces called tokens. An **execution model** chooses operations directly.
-
 1. A language model reads a request like [“Compute i32 317 * 241 + 19.”](benchmarks/research_v1/pilot_120/prompts.jsonl#L7)
 2. A trained component reads the model’s internal state and selects [instructions](docs/PROGRAM_IR.md) such as multiply and add.
 3. VectorCompiler’s Rust code builds a WebAssembly (Wasm) file. [Wasmtime](https://wasmtime.dev/) runs it with a work limit.
 
-**Zero source-code tokens** means the model skips writing source text. Processing the request, choosing instructions and running the program still take work.
+VectorCompiler can [optimize supported programs](docs/MANIFOLD_MCP.md) and prove the optimized version behaves like the original. Tests check the output against your examples.
 
 [Architecture](docs/ARCHITECTURE.md) · [Rust crate map](crates/README.md) · [Model components](docs/EXECUTABLE_HEAD_SPEC.md) · [Inference](docs/MLX_AND_LATENT_SEARCH.md) · [Local model setup](docs/LOCAL_LLM_RUNTIME.md)
 

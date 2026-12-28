@@ -43,6 +43,8 @@ p {max-width:64ch;margin:16px 0;color:var(--muted)}
 strong {color:var(--text)}
 .lead,.intro>p:not(.label) {font-size:clamp(18px,1.5vw,20px);line-height:1.5;margin:24px 0}
 .intro>p {max-width:42ch}
+.intro .small {margin-top:20px}
+.intro strong {white-space:nowrap}
 .label,pre,.flow,.file span,.line strong {font:500 14px/1.5 var(--mono)}
 .label {display:flex;align-items:center;gap:12px;margin:0 0 22px}
 .label:before {content:"";width:32px;height:1px;background:var(--control)}
