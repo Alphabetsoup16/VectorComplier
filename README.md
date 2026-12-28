@@ -10,7 +10,7 @@ On [136 tasks with Qwen3-4B](#what-the-tests-show), median time to generate and 
 
 ## Try it in your browser
 
-[Build an invoice calculator](https://alphabetsoup16.github.io/VectorComplier/#demo), [catch a boundary mistake](https://alphabetsoup16.github.io/VectorComplier/#verify) or [run a million invoices](https://alphabetsoup16.github.io/VectorComplier/#scale). The demo uses a fixed English pattern. No AI runs in your browser.
+[Build an invoice calculator](https://alphabetsoup16.github.io/VectorComplier/#demo), [catch a boundary mistake](https://alphabetsoup16.github.io/VectorComplier/#verify) or [compare Python and Wasm on a million invoices](https://alphabetsoup16.github.io/VectorComplier/#scale). The demo uses a fixed English pattern. No AI runs in your browser.
 
 ## One program, two orders
 

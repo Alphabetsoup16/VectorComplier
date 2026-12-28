@@ -31,7 +31,7 @@
 <a class="skip" href="#demo">Skip to demo</a>
 <header><nav aria-label="Main">
 <a class="brand" href="./"><img src="assets/logo.svg" alt="" width="38" height="38">VectorCompiler</a>
-<a href="#how">How it works</a><a href="#verify">Verification</a><a href="#results">Results</a>
+<a href="#how">How it works</a><a href="#verify">Verification</a><a href="#scale">Runtime</a><a href="#results">Results</a>
 <button id="theme" aria-label="Dark mode" aria-pressed="false" title="Switch color theme"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path fill="currentColor" d="M12 3v18a9 9 0 0 0 0-18"/></svg></button>
 <a class="git" href="https://github.com/Alphabetsoup16/VectorComplier">GitHub ↗</a>
 </nav></header>
@@ -44,45 +44,39 @@
 <div class="actions"><a class="primary" href="#demo">Try it ↓</a><a href="#results">See results →</a></div>
 </div>
 <div id="compare" class="panel" role="region" aria-label="Python and VectorCompiler comparison">
-<h2>Two paths to a program</h2>
-<p class="small"><a href="#tickets">Ticket example</a> · Quantity × price + fee</p>
-<div class="paths">
-<div>
-<h3>Python</h3>
-<div class="sketch"><code>total = n <b>*</b> p<br>total <b>+=</b> fee</code></div>
-Write source code
+<div class="run-head"><h2>One request, two runs</h2><button id="play" class="primary" hidden>▶ Play runs</button></div>
+<p class="prompt">“Add a $2 fee to 8 tickets at $6 each.”</p>
+<div class="paths" id="paths">
+<div><h3>Typical LLM</h3>
+<ol>
+<li>Write Python code<code><span>def cost(n,p,f):</span><span>  return n*p+f</span></code></li>
+<li>Load in Python<code>cost(8, 6, 2)</code></li>
+<li>Run and check<strong>$50</strong></li>
+</ol></div>
+<div><h3>Execution model</h3>
+<ol>
+<li>Pick instructions<code><span>multiply  8 × 6</span><span>add       48 + 2</span></code></li>
+<li>Compile to Wasm<code>mul-add.wasm</code></li>
+<li>Run and check<strong id="ticketResult">$50</strong></li>
+</ol></div>
 </div>
-<div>
-<h3>VectorCompiler</h3>
-<div class="sketch">
-<svg viewBox="0 0 208 80" role="img" aria-label="Multiply quantity by price, add the fee, emit Wasm">
-<g fill="none" stroke="currentColor" stroke-width="1.5">
-<path d="M18 16H25Q30 16 34 20L43 23M18 45H25Q30 45 34 40L43 37M71 30H104M79 59H93Q100 59 105 51L112 43M134 30H154l-5-4m5 4-5 4"/>
-<circle cx="56" cy="30" r="15"/><circle cx="119" cy="30" r="15"/>
-<path d="M51 25l10 10m0-10L51 35M112 30h14m-7-7v14"/>
-</g>
-<g fill="currentColor"><text x="4" y="20">n</text><text x="4" y="49">p</text><text x="48" y="63">fee</text><text x="159" y="35">.wasm</text></g>
-</svg>
-</div>
-Select operations
-</div>
-</div>
-<div id="paired" hidden>
-<div class="benchmark"><strong>Qwen3-4B · 136 tasks</strong><button id="play" type="button" aria-describedby="slow">▶ Play timing</button></div>
-<div id="measures" aria-label="Median build and test time, average generated text tokens and solved tasks" role="group"></div>
-<div class="benchmark"><strong id="ratio"></strong></div>
-<p class="small"><a href="#results">ExecutableBench-136</a> · Median times on the same GPU. One attempt with known input and output types. <span id="slow">Playback runs at ¼ speed.</span></p>
-</div>
-<noscript>See the published results below for measured times and task scores.</noscript>
+<div class="run-head"><span id="progress" role="status">Illustration · No live model</span><a href="#tickets">Try the file →</a></div>
+<p class="small" id="evidence"><a href="#results">Qwen3-4B · 136 tasks</a> · Measured separately</p>
 </div>
 </section>
 <section id="how" class="split">
 <div>
 <p class="label">01 / How it works</p>
-<h2>From a request to a file.</h2>
-<p>The model reads your request. Its execution head picks instructions like multiply and add. The compiler builds a WebAssembly file you can run again without the model.</p>
-<p>Try changing the discount to build a new program. Change a price to run the same program again.</p>
-<a href="https://github.com/Alphabetsoup16/VectorComplier/blob/main/docs/ARCHITECTURE.md">Explore the architecture →</a>
+<h2>One rule. Two files.</h2>
+<p>A typical language model writes source code. An execution head reads the model’s internal state and chooses instructions. The compiler turns them into a runnable WebAssembly file.</p>
+<p>Edit the rule to rebuild both files. Change a price to run the same Wasm again.</p>
+</div>
+<div id="files" hidden>
+<div class="output"><div class="file"><strong>Python source</strong><a id="pythonFile" download="invoice.py">↓ invoice.py</a></div>
+<pre id="sourcePreview"></pre></div>
+<div class="output"><div class="file"><strong>Wasm binary</strong><a id="wasmFile" download="invoice.wasm">↓ invoice.wasm</a></div>
+<pre id="binaryPreview"></pre></div>
+<p class="small">Both downloads take three prices in cents. The browser runs the Wasm file. The Python example needs a Python interpreter.</p>
 </div>
 <div id="demo" role="region" aria-label="WebAssembly playground" class="panel" tabindex="-1">
 <div class="top"><strong>Invoice builder</strong><span>Runs without AI</span></div>
@@ -165,13 +159,16 @@ Select operations
 </div>
 </section>
 <section id="scale" class="split">
-<div><p class="label">03 / Reuse</p><h2>One file. A million invoices.</h2>
-<p>Change the data and the program stays the same. Run your file on a million sample orders right here, even after you disconnect.</p>
-<p class="small"><a href="#results">Compare build and test times.</a></p></div>
-<div class="panel"><h3>Try it on this device</h3>
-<p class="small">One local run, including the JavaScript loop, sample prices and Wasm calls. Excludes compilation. No model calls.</p>
-<button id="million" class="primary" disabled>Run 1,000,000 invoices</button>
-<div class="receipt" aria-live="polite"><output id="elapsed">Ready</output><div id="batch" class="small"></div></div>
+<div><p class="label">03 / Runtime</p><h2>A million invoices,<br>after the build.</h2>
+<p>Both files can run again without AI. How long does each take to process the same million orders?</p>
+<p>In this test, Wasm in Node.js processed <strong>14.3× as many invoices per second</strong> as CPython. The subtotal, discount, tax and total matched on every order.</p>
+<p class="small">One workload on an Apple M5 Pro. Results depend on the runtime, hardware and code.</p></div>
+<div class="panel" id="runtime"><h3>Time for 1,000,000 invoices</h3>
+<p class="small">Default rule · Recorded medians · Lower is better</p>
+<div class="line">CPython 3.15.3 <strong>150.62 ms</strong></div><div class="runtime-bar"></div>
+<div class="line">Wasm · Node.js 26.15.1 <strong>10.54 ms</strong></div><div class="runtime-bar"></div>
+<p class="small">Nine runs per file after warmup. Includes each host loop, calls and summation. Excludes setup, input preparation and compilation.</p>
+<a href="https://github.com/Alphabetsoup16/VectorComplier/blob/main/scripts/bench_invoice.mjs">Reproduce the test ↗</a> · <a href="https://github.com/Alphabetsoup16/VectorComplier/blob/main/benchmarks/results/invoice_runtime.json">Raw times ↗</a>
 </div>
 </section>
 <section id="results" class="split">

@@ -44,4 +44,18 @@ function compileInvoice({percent, inclusive, threshold, tax}) {
   return {bytes, module, run:new WebAssembly.Instance(module).exports.run};
 }
 
-if (typeof module !== "undefined") module.exports = {parseRule,compileInvoice};
+// Equivalent source for the example. Inputs and outputs are integer cents.
+function invoicePython({percent,inclusive,threshold,tax}) {
+  const terms = ["a","b","c"].map(x =>
+    `        ((${x} * ${percent} + 50) // 100 if ${x} ${inclusive ? ">=" : ">"} ${threshold} else 0)`);
+  return `def run(a, b, c):
+    subtotal = a + b + c
+    discount = (
+${terms.join(" +\n")}
+    )
+    net = subtotal - discount
+    tax = (net * ${tax} + 50) // 100
+    return subtotal, discount, tax, net + tax
+`;
+}
+if (typeof module !== "undefined") module.exports = {parseRule,compileInvoice,invoicePython};

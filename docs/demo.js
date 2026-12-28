@@ -159,16 +159,19 @@ $("witness").onclick = () => {
 };
 
 function build() {
-  if (invoice) URL.revokeObjectURL($("invoice").href);
+  if (invoice) {
+    URL.revokeObjectURL($("invoice").href);
+    URL.revokeObjectURL($("pythonFile").href);
+  }
+  $("pythonFile").removeAttribute("href");
+  $("wasmFile").removeAttribute("href");
   $("invoice").removeAttribute("href");
   invoice = copy = null;
   policy = parseRule(rule.value);
   rule.setAttribute("aria-invalid",!policy);
   $("witness").textContent = "Find a counterexample";
   $("ruleError").hidden = !!policy;
-  $("artifact").hidden = $("witness").disabled = $("million").disabled = !policy;
-  $("elapsed").textContent = policy ? "Ready" : "Check your rule";
-  $("batch").textContent = "";
+  $("files").hidden = $("artifact").hidden = $("witness").disabled = !policy;
   if (!policy) {
     $("correct").textContent = $("wrong").textContent = "—";
     $("boundary").textContent = "Fix the invoice rule above to compare programs.";
@@ -179,6 +182,12 @@ function build() {
     const {bytes,module} = invoice;
     const href = URL.createObjectURL(new Blob([bytes], {type:"application/wasm"}));
     Object.assign($("invoice"), {href,download:"invoice.wasm",textContent:"↓ Download invoice.wasm"});
+    const source = invoicePython(policy);
+    $("pythonFile").href = URL.createObjectURL(new Blob([source], {type:"text/plain"}));
+    $("sourcePreview").textContent = source.trim();
+    $("wasmFile").href = href;
+    const test = policy.inclusive ? "≥" : ">";
+    $("binaryPreview").textContent = `price ${test} ${money(policy.threshold)} → ${policy.percent}% off → ${policy.tax}% tax\n${bytes.length} bytes · Valid module · Exports run`;
     $("weight").textContent = bytes.length+" bytes";
     $("imports").textContent = "Valid WebAssembly · "+WebAssembly.Module.imports(module).length+" imports · No external functions required.";
     $("digest").textContent = "Unavailable";
@@ -190,15 +199,6 @@ function build() {
   }
   calculate();
 }
-$("million").onclick = () => {
-  const {run} = invoice;
-  let sum = 0;
-  const start = performance.now();
-  for (let i=0;i<1000000;i++) sum += run(i,(i*17)%1000000,(i*37)%1000000)[3];
-  const ms = performance.now()-start;
-  $("elapsed").textContent = ms.toFixed(1)+" ms";
-  $("batch").textContent = "1,000,000 invoices · "+(sum/100).toLocaleString("en-US",{style:"currency",currency:"USD"})+" combined";
-};
 for (const price of prices) Object.assign(price,{min:0,max:10000,step:0.01,oninput:calculate});
 rule.oninput = build;
 $("reset").onclick = () => {
@@ -212,46 +212,64 @@ try {
   $("error").textContent = "The invoice compiler needs a browser with multi-value WebAssembly.";
 }
 
-// The detailed chart and the comparison share the same benchmark rows.
-function compareMethods() {
-  const [python,execution] = ["raw_python","native_wasm_head_rloo"].map(arm => {
-    const [name,,solved,ms,tokens] = results.find(row=>row[1]===arm);
-    return {name,solved,ms,tokens};
-  });
-  const longest = Math.max(python.ms,execution.ms);
-  const bars = [];
-  for (const [key,label] of [["ms"," ms"],["tokens"," avg. text tokens"],["solved"," tasks solved"]]) {
-    const row = document.createElement("div");
-    row.className = key==="ms" ? "measure duration" : "measure";
-    for (const method of [python,execution]) {
-      const cell = document.createElement("div"), value = document.createElement("strong");
-      cell.setAttribute("role","group");
-      cell.setAttribute("aria-label",method.name);
-      value.textContent = method[key];
-      cell.append(value);
-      if (key==="ms") {
-        value.append(label);
-        const track = document.createElement("div"), bar = document.createElement("i");
-        track.className = "track";
-        bar.style.width = method.ms/longest*100+"%";
-        track.append(bar);
-        cell.append(track);
-        bars.push([bar,method.ms]);
-      } else cell.append(label);
-      row.append(cell);
+// Replay an illustration, never invent model traces or per-stage timings.
+function walkthrough() {
+  const play = $("play"), progress = $("progress");
+  const lanes = $("paths").querySelectorAll("ol");
+  const captions = ["1 / 3 · Source or instructions", "2 / 3 · Prepare the program", "3 / 3 · Check against $50"];
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  let step = -1, timer;
+  function advance() {
+    step = (step+1)%captions.length;
+    for (const lane of lanes) [...lane.children].forEach((item,index) => {
+      item.classList.toggle("current",index===step);
+      item.classList.toggle("pending",index>step);
+    });
+    progress.textContent = "Illustration · "+captions[step];
+    if (step===2) {
+      try {
+        const answer = load("tickets").run(8,6,2);
+        $("ticketResult").textContent = "$"+answer+(answer===50 ? " ✓" : " ✕");
+      } catch {
+        $("ticketResult").textContent = "Unavailable";
+      }
+      play.textContent = "↻ Replay";
+    } else if (reduced.matches) {
+      play.textContent = "Next step →";
+    } else {
+      play.textContent = "Ⅱ Pause";
+      schedule(2200);
     }
-    $("measures").append(row);
   }
-  $("ratio").textContent = (python.ms/execution.ms).toFixed(1)+"× faster to build and test";
-  $("play").onclick = () => {
-    for (const [bar,ms] of bars) {
-      bar.getAnimations().forEach(a=>a.cancel());
-      bar.animate([{transform:"scaleX(0)"},{transform:"scaleX(1)"}],ms*4);
-    }
+  let deadline, remaining;
+  function schedule(ms) {
+    deadline = performance.now()+ms;
+    timer = setTimeout(() => {timer = undefined; advance();}, ms);
+  }
+  play.onclick = () => {
+    if (timer) {
+      remaining = deadline-performance.now();
+      $("paths").classList.add("paused");
+      clearTimeout(timer);
+      timer = undefined;
+      play.textContent = "Continue →";
+    } else if ($("paths").classList.contains("paused")) {
+      $("paths").classList.remove("paused");
+      play.textContent = "Ⅱ Pause";
+      schedule(remaining);
+    } else advance();
   };
-  $("paired").hidden = false;
+  if (typeof WebAssembly !== "undefined") play.hidden = false;
+  const metric = arm=>results.find(row=>row[1]===arm);
+  const py=metric("raw_python"), wasm=metric("native_wasm_head_rloo");
+  for (const [label,row] of [["Python",py],["Execution head",wasm]]) {
+    const line = document.createElement("span");
+    line.textContent = label+" · "+row[3]+" ms · "+row[4]+" text tokens";
+    $("evidence").append(line);
+  }
+  $("evidence").append("Median build + test time and average text tokens.");
 }
-compareMethods();
+walkthrough();
 
 const metrics = [
   ["accuracy", " / 136", "First attempt on ExecutableBench-136. Higher is better."],
