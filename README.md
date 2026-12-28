@@ -6,6 +6,12 @@ A language model chooses the steps. VectorCompiler turns them into a small progr
 
 **[Try the playground →](https://alphabetsoup16.github.io/VectorComplier/#demo)** · [Run locally](#try-the-compiler) · [Results](#what-the-tests-show) · [Python SDK](sdk/python/README.md) · [Models](https://huggingface.co/swolf616/vectorcompiler)
 
+## Build once. Run offline.
+
+[Build an invoice calculator](https://alphabetsoup16.github.io/VectorComplier/#demo) by editing one English sentence. Change the discount to build a new file. Change a price to reuse the same file. [Catch a boundary mistake](https://alphabetsoup16.github.io/VectorComplier/#verify) or [run a million invoices](https://alphabetsoup16.github.io/VectorComplier/#scale) on your device.
+
+This browser demo uses a fixed sentence pattern. No AI runs here. Ordinary compiled code also runs offline. Our research asks whether a model can skip writing source code in the first place.
+
 ## One program, two orders
 
 Eight tickets at $6 each, plus a single $2 booking fee, cost **$50**. Change the count to twelve and the same 46-byte program returns **$74**.

@@ -100,9 +100,9 @@ const bits = n => n.toString(2).padStart(3,"0");
 
 // Checked against the public paired run by scripts/check_site.mjs.
 const results = [
-  ["Execution model","native_wasm_head_rloo",83,79],
-  ["Python","raw_python",72,699],
-  ["Constrained Wasm text","lora_wasm_text_constrained",34,1079]
+  ["Execution model","native_wasm_head_rloo",83,79,0],
+  ["Python","raw_python",72,699,27.99],
+  ["Constrained Wasm text","lora_wasm_text_constrained",34,1079,91.3]
 ];
 
 if (typeof module !== "undefined") module.exports = { programs, demos, results };

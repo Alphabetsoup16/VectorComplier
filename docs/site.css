@@ -153,3 +153,29 @@ footer {padding:32px 0}
   .primary {padding:12px}
   .print {width:32%}
 }
+
+#rule {width:100%;resize:vertical;font:500 19px/1.45 var(--serif);color:var(--blue);background:var(--panel);padding:10px 12px;border:1px solid var(--control);border-radius:8px}
+#rule:focus-visible {outline:3px solid var(--blue);outline-offset:3px}
+#builder {margin-top:16px}
+#builder .line {margin:0 0 8px}
+#syntax,#builder .receipt .small,#batch {margin:0}
+#reset {border:none;padding:0;color:var(--blue)}
+#ruleError,#priceError {color:var(--error);font-size:14px}
+#prices {flex-wrap:wrap}
+#prices label {min-width:78px}
+#builder .print {display:block;height:75%;width:38%;mask-image:linear-gradient(90deg,transparent,currentColor 48%),linear-gradient(0deg,transparent,currentColor 22%);mask-composite:intersect}
+#total {width:fit-content;background:var(--paper);padding-right:6px}
+#breakdown {font-size:13px}
+@media(max-width:480px) {
+  #prices {gap:8px}
+  #prices label {font-size:13px}
+  #prices input {padding:6px}
+  #builder .print {height:60%}
+}
+#builder .receipt .small {color:var(--green);font-weight:600}
+#builder .file {border:0;padding:6px 0}
+#examples[open] summary {margin-bottom:12px}
+#scale .receipt {margin-bottom:0}
+@media(max-width:640px) {
+  #rule {font-size:17px;min-height:100px}
+}
