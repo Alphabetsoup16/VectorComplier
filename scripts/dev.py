@@ -265,8 +265,9 @@ def cmd_check(args: argparse.Namespace) -> None:
 
         scope = changed()
     print(f"Local check scope: {scope}", flush=True)
+    script_tests = ["scripts/test_ci_scope.py", "scripts/test_release_artifacts.py"]
     if scope in {"site", "fuzz"}:
-        tests = ["scripts/test_ci_scope.py", "sdk/python/tests/test_privacy_hygiene.py"]
+        tests = [*script_tests, "sdk/python/tests/test_privacy_hygiene.py"]
         _run(["python3", "-m", "pytest", "-q", *tests], env=path_env)
         if scope == "fuzz":
             _run(["cargo", "+nightly", "fuzz", "build"])
@@ -324,13 +325,18 @@ def cmd_check(args: argparse.Namespace) -> None:
             ),
         ),
     )
+    lint_paths = [
+        "mlx",
+        "sdk/python",
+        "scripts/dev.py",
+        "scripts/check_release_artifacts.py",
+        "scripts/test_release_artifacts.py",
+    ]
     _stage(
         "7. ruff format + ruff check",
         lambda: (
-            _run(
-                [str(venv_bin / "ruff"), "format", "--check", "mlx", "sdk/python", "scripts/dev.py"]
-            ),
-            _run([str(venv_bin / "ruff"), "check", "mlx", "sdk/python", "scripts/dev.py"]),
+            _run([str(venv_bin / "ruff"), "format", "--check", *lint_paths]),
+            _run([str(venv_bin / "ruff"), "check", *lint_paths]),
         ),
     )
     _stage(
@@ -344,7 +350,7 @@ def cmd_check(args: argparse.Namespace) -> None:
                 str(venv_bin / "pytest"),
                 "sdk/python/tests",
                 "mlx/tests",
-                "scripts/test_ci_scope.py",
+                *script_tests,
                 "-q",
             ],
             env=path_env,
