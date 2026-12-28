@@ -14,16 +14,19 @@ use std::sync::OnceLock;
 
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyDict};
+use pyo3::types::{PyBytes, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple};
 use serde_json::{json, Map, Value};
 use vc_ir::{
     validate_module, FuncSig, ImportDecl, Module, TypedStackMaskState, TypedValConfig, ValType,
     MAX_MEMORY_PAGES,
 };
 use vc_link::{index_builtin_packs, LatentSymbolTable};
-use vc_lower_wasm::lower_module;
+use vc_lower_wasm::{lower_component, lower_module};
 use vc_manifold::SUPPORTED_PROTOCOLS;
-use vc_verify::{CompileLimits, CompiledModule, HostRegistry, Limits, WasmPolicy, WasmScalar};
+use vc_verify::{
+    CompileLimits, CompiledComponent as NativeCompiledComponent, CompiledModule, ComponentArg,
+    HostRegistry, Limits, WasmPolicy, WasmScalar,
+};
 
 static BUILTIN_HOST_REG: OnceLock<Result<HostRegistry, String>> = OnceLock::new();
 
@@ -977,6 +980,434 @@ impl CompiledI32 {
                 .collect()
         })
     }
+
+    /// Execute rows across isolated scoped worker threads with GIL released.
+    #[pyo3(signature = (rows, export = "run", fuel = 50_000, max_wall_ms = None, workers = 0))]
+    fn run_batch_parallel(
+        &self,
+        py: Python<'_>,
+        rows: Vec<Vec<i32>>,
+        export: &str,
+        fuel: u64,
+        max_wall_ms: Option<u64>,
+        workers: usize,
+    ) -> PyResult<Vec<i32>> {
+        let limits = Limits { fuel, max_wall_ms };
+        py.allow_threads(|| {
+            self.module
+                .invoke_i32_batch_parallel(export, &rows, limits, workers)
+        })
+        .map_err(|err| PyRuntimeError::new_err(format!("parallel batch failed: {err}")))
+    }
+}
+
+/// Zero-JSON converter from Python values into typed `ComponentArg`.
+fn py_to_component_arg(obj: &Bound<'_, PyAny>) -> PyResult<ComponentArg> {
+    if obj.is_instance_of::<PyInt>() {
+        return Ok(ComponentArg::S32(obj.extract::<i32>()?));
+    }
+    if obj.is_instance_of::<PyFloat>() {
+        return Ok(ComponentArg::F32(obj.extract::<f32>()?));
+    }
+    if obj.is_instance_of::<PyString>() {
+        return Ok(ComponentArg::String(obj.extract::<String>()?));
+    }
+    if obj.is_instance_of::<PyBytes>() {
+        return Ok(ComponentArg::ListU8(obj.downcast::<PyBytes>()?.as_bytes().to_vec()));
+    }
+    if let Ok(lst) = obj.downcast::<PyList>() {
+        if let Some(first) = lst.iter().next() {
+            if first.is_instance_of::<PyFloat>() {
+                return Ok(ComponentArg::ListF32(lst.extract::<Vec<f32>>()?));
+            }
+        }
+        return Ok(ComponentArg::ListS32(lst.extract::<Vec<i32>>()?));
+    }
+    if let Ok(tup) = obj.downcast::<PyTuple>() {
+        if tup.len() == 2 {
+            let ty: String = tup.get_item(0)?.extract()?;
+            let val = tup.get_item(1)?;
+            return match ty.as_str() {
+                "s32" => Ok(ComponentArg::S32(val.extract::<i32>()?)),
+                "s64" => Ok(ComponentArg::S64(val.extract::<i64>()?)),
+                "f32" => Ok(ComponentArg::F32(val.extract::<f32>()?)),
+                "f64" => Ok(ComponentArg::F64(val.extract::<f64>()?)),
+                "string" => Ok(ComponentArg::String(val.extract::<String>()?)),
+                "list<u8>" => {
+                    if let Ok(b) = val.downcast::<PyBytes>() {
+                        Ok(ComponentArg::ListU8(b.as_bytes().to_vec()))
+                    } else {
+                        Ok(ComponentArg::ListU8(val.extract::<Vec<u8>>()?))
+                    }
+                }
+                "list<s32>" => Ok(ComponentArg::ListS32(val.extract::<Vec<i32>>()?)),
+                "list<s64>" => Ok(ComponentArg::ListS64(val.extract::<Vec<i64>>()?)),
+                "list<f32>" => Ok(ComponentArg::ListF32(val.extract::<Vec<f32>>()?)),
+                other => Err(PyValueError::new_err(format!("unsupported component arg type: {other}"))),
+            };
+        }
+    }
+    Err(PyValueError::new_err("component arg must be int, float, str, bytes, list, or (type, value)"))
+}
+
+fn scalar_to_py(py: Python<'_>, scalar: WasmScalar) -> PyObject {
+    match scalar {
+        WasmScalar::I32(v) => v.into_pyobject(py).unwrap().into_any().unbind(),
+        WasmScalar::I64(v) => v.into_pyobject(py).unwrap().into_any().unbind(),
+        WasmScalar::F32(v) => v.into_pyobject(py).unwrap().into_any().unbind(),
+        WasmScalar::F64(v) => v.into_pyobject(py).unwrap().into_any().unbind(),
+    }
+}
+
+fn py_to_wasm_scalar(obj: &Bound<'_, PyAny>) -> PyResult<WasmScalar> {
+    if obj.is_instance_of::<PyInt>() {
+        return Ok(WasmScalar::I32(obj.extract::<i32>()?));
+    }
+    if obj.is_instance_of::<PyFloat>() {
+        return Ok(WasmScalar::F32(obj.extract::<f32>()?));
+    }
+    if let Ok(tup) = obj.downcast::<PyTuple>() {
+        if tup.len() == 2 {
+            let ty: String = tup.get_item(0)?.extract()?;
+            let val = tup.get_item(1)?;
+            return match ty.as_str() {
+                "i32" | "s32" => Ok(WasmScalar::I32(val.extract::<i32>()?)),
+                "i64" | "s64" => Ok(WasmScalar::I64(val.extract::<i64>()?)),
+                "f32" => Ok(WasmScalar::F32(val.extract::<f32>()?)),
+                "f64" => Ok(WasmScalar::F64(val.extract::<f64>()?)),
+                other => Err(PyValueError::new_err(format!("unsupported scalar arg type: {other}"))),
+            };
+        }
+    }
+    Err(PyValueError::new_err("scalar arg must be int, float, or (type, value)"))
+}
+
+/// Reusable linear-memory arena module for zero-IPC in-process execution.
+#[pyclass(frozen, module = "vectorcompiler._vc_py")]
+struct CompiledArena {
+    module: CompiledModule,
+}
+
+#[pymethods]
+impl CompiledArena {
+    #[new]
+    fn new(py: Python<'_>, wasm_bytes: &[u8]) -> PyResult<Self> {
+        let policy = WasmPolicy {
+            allow_imports: false,
+            allow_memory: true,
+            allow_tables: false,
+        };
+        py.allow_threads(|| {
+            CompiledModule::new_with_policy(wasm_bytes, policy, CompileLimits::default())
+        })
+        .map(|module| Self { module })
+        .map_err(|err| PyValueError::new_err(format!("arena compilation failed: {err}")))
+    }
+
+    #[pyo3(signature = (args, memory, read_len, export = "run", fuel = 200_000, max_wall_ms = None))]
+    fn run(
+        &self,
+        py: Python<'_>,
+        args: Vec<PyObject>,
+        memory: &[u8],
+        read_len: usize,
+        export: &str,
+        fuel: u64,
+        max_wall_ms: Option<u64>,
+    ) -> PyResult<(PyObject, Py<PyBytes>)> {
+        let parsed: Vec<WasmScalar> = args
+            .iter()
+            .map(|o| py_to_wasm_scalar(o.bind(py)))
+            .collect::<PyResult<Vec<_>>>()?;
+        let limits = Limits { fuel, max_wall_ms };
+        let (scalar, _used, mem_out) = py
+            .allow_threads(|| {
+                self.module.invoke_scalar_with_memory_readback(
+                    export,
+                    &parsed,
+                    memory,
+                    read_len,
+                    limits,
+                    None,
+                )
+            })
+            .map_err(|err| PyRuntimeError::new_err(format!("arena invoke failed: {err}")))?;
+        let slice_end = read_len.min(mem_out.len());
+        Ok((scalar_to_py(py, scalar), PyBytes::new(py, &mem_out[..slice_end]).unbind()))
+    }
+}
+
+/// Validate a Program IR v2 JSON string and lower it into a WebAssembly Component Model binary.
+///
+/// `slice_params_json` is an optional JSON array of `[param_idx, wit_type]` pairs
+/// (e.g. `[[0, "list<s32>"], [2, "string"]]`).
+#[pyfunction]
+#[pyo3(signature = (ir_json, slice_params_json = None))]
+fn compile_component<'py>(
+    py: Python<'py>,
+    ir_json: &str,
+    slice_params_json: Option<&str>,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let module: Module = serde_json::from_str(ir_json)
+        .map_err(|err| PyValueError::new_err(format!("invalid Program IR JSON: {err}")))?;
+    validate_module(&module)
+        .map_err(|err| PyValueError::new_err(format!("IR validation failed: {err}")))?;
+    let owned_slices: Vec<(usize, String)> = match slice_params_json {
+        None | Some("") => Vec::new(),
+        Some(raw) => serde_json::from_str(raw)
+            .map_err(|err| PyValueError::new_err(format!("invalid slice_params_json: {err}")))?,
+    };
+    let slice_refs: Vec<(usize, &str)> = owned_slices
+        .iter()
+        .map(|(i, t)| (*i, t.as_str()))
+        .collect();
+    let opt_slices = if slice_refs.is_empty() {
+        None
+    } else {
+        Some(slice_refs.as_slice())
+    };
+    let comp_bytes = lower_component(&module, opt_slices)
+        .map_err(|err| PyRuntimeError::new_err(format!("Component lowering failed: {err}")))?;
+    Ok(PyBytes::new(py, &comp_bytes))
+}
+
+fn parse_component_arg(v: &Value) -> Result<ComponentArg, String> {
+    if let Some(i) = v.as_i64() {
+        return Ok(ComponentArg::S32(i as i32));
+    }
+    if let Some(s) = v.as_str() {
+        return Ok(ComponentArg::String(s.to_string()));
+    }
+    if let Some(arr) = v.as_array() {
+        let vals: Result<Vec<i32>, String> = arr
+            .iter()
+            .map(|x| {
+                x.as_i64()
+                    .map(|n| n as i32)
+                    .ok_or_else(|| "array element must be integer".to_string())
+            })
+            .collect();
+        return Ok(ComponentArg::ListS32(vals?));
+    }
+    let Some(obj) = v.as_object() else {
+        return Err("component arg must be int, string, list, or typed object".to_string());
+    };
+    let ty = obj
+        .get("type")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "typed component arg missing `type`".to_string())?;
+    let val = obj
+        .get("value")
+        .ok_or_else(|| "typed component arg missing `value`".to_string())?;
+    match ty {
+        "s32" => val
+            .as_i64()
+            .map(|n| ComponentArg::S32(n as i32))
+            .ok_or_else(|| "s32 arg must be integer".to_string()),
+        "s64" => val
+            .as_i64()
+            .map(ComponentArg::S64)
+            .ok_or_else(|| "s64 arg must be integer".to_string()),
+        "f32" => val
+            .as_f64()
+            .map(|f| ComponentArg::F32(f as f32))
+            .ok_or_else(|| "f32 arg must be number".to_string()),
+        "f64" => val
+            .as_f64()
+            .map(ComponentArg::F64)
+            .ok_or_else(|| "f64 arg must be number".to_string()),
+        "string" => val
+            .as_str()
+            .map(|s| ComponentArg::String(s.to_string()))
+            .ok_or_else(|| "string arg must be string".to_string()),
+        "list<u8>" => {
+            let items = val
+                .as_array()
+                .ok_or_else(|| "list<u8> must be array".to_string())?
+                .iter()
+                .map(|x| {
+                    x.as_u64()
+                        .map(|n| (n & 0xFF) as u8)
+                        .ok_or_else(|| "list<u8> element must be uint".to_string())
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(ComponentArg::ListU8(items))
+        }
+        "list<s32>" => {
+            let items = val
+                .as_array()
+                .ok_or_else(|| "list<s32> must be array".to_string())?
+                .iter()
+                .map(|x| {
+                    x.as_i64()
+                        .map(|n| n as i32)
+                        .ok_or_else(|| "list<s32> element must be int".to_string())
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(ComponentArg::ListS32(items))
+        }
+        "list<s64>" => {
+            let items = val
+                .as_array()
+                .ok_or_else(|| "list<s64> must be array".to_string())?
+                .iter()
+                .map(|x| {
+                    x.as_i64()
+                        .ok_or_else(|| "list<s64> element must be int".to_string())
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(ComponentArg::ListS64(items))
+        }
+        "list<f32>" => {
+            let items = val
+                .as_array()
+                .ok_or_else(|| "list<f32> must be array".to_string())?
+                .iter()
+                .map(|x| {
+                    x.as_f64()
+                        .map(|f| f as f32)
+                        .ok_or_else(|| "list<f32> element must be number".to_string())
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(ComponentArg::ListF32(items))
+        }
+        other => Err(format!("unsupported component arg type `{other}`")),
+    }
+}
+
+fn scalar_to_json(s: WasmScalar) -> Value {
+    match s {
+        WasmScalar::I32(v) => json!({"type": "i32", "value": v}),
+        WasmScalar::I64(v) => json!({"type": "i64", "value": v}),
+        WasmScalar::F32(v) => json!({"type": "f32", "value": v}),
+        WasmScalar::F64(v) => json!({"type": "f64", "value": v}),
+    }
+}
+
+/// Pre-compiled WebAssembly Component Model binary reused across isolated invocations.
+#[pyclass(frozen, module = "vectorcompiler._vc_py")]
+struct CompiledComponent {
+    component: NativeCompiledComponent,
+}
+
+#[pymethods]
+impl CompiledComponent {
+    #[new]
+    fn new(py: Python<'_>, component_bytes: &[u8]) -> PyResult<Self> {
+        py.allow_threads(|| NativeCompiledComponent::new(component_bytes))
+            .map(|component| Self { component })
+            .map_err(|err| PyValueError::new_err(format!("Component compilation failed: {err}")))
+    }
+
+    /// Instantiate with zero host imports and invoke `export` with typed JSON args.
+    #[pyo3(signature = (export, args_json, fuel = 50_000, max_wall_ms = Some(5_000)))]
+    fn invoke(
+        &self,
+        py: Python<'_>,
+        export: &str,
+        args_json: &str,
+        fuel: u64,
+        max_wall_ms: Option<u64>,
+    ) -> PyResult<String> {
+        let raw_args: Vec<Value> = serde_json::from_str(args_json)
+            .map_err(|err| PyValueError::new_err(format!("invalid args_json: {err}")))?;
+        let parsed: Vec<ComponentArg> = raw_args
+            .iter()
+            .map(parse_component_arg)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(PyValueError::new_err)?;
+        let limits = Limits { fuel, max_wall_ms };
+        let (scalar, fuel_used) = py
+            .allow_threads(|| self.component.invoke(export, &parsed, limits))
+            .map_err(|err| PyRuntimeError::new_err(format!("component invoke failed: {err}")))?;
+        let out = json!({"ok": true, "result": scalar_to_json(scalar), "fuel_used": fuel_used});
+        serde_json::to_string(&out)
+            .map_err(|err| PyRuntimeError::new_err(format!("failed to serialize result: {err}")))
+    }
+
+    /// Invoke `export` over a JSON array of argument arrays with GIL released.
+    #[pyo3(signature = (export, rows_json, fuel = 50_000, max_wall_ms = Some(5_000)))]
+    fn invoke_batch(
+        &self,
+        py: Python<'_>,
+        export: &str,
+        rows_json: &str,
+        fuel: u64,
+        max_wall_ms: Option<u64>,
+    ) -> PyResult<String> {
+        let raw_rows: Vec<Vec<Value>> = serde_json::from_str(rows_json)
+            .map_err(|err| PyValueError::new_err(format!("invalid rows_json: {err}")))?;
+        let parsed_rows: Vec<Vec<ComponentArg>> = raw_rows
+            .iter()
+            .map(|row| row.iter().map(parse_component_arg).collect::<Result<Vec<_>, _>>())
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(PyValueError::new_err)?;
+        let limits = Limits { fuel, max_wall_ms };
+        let results: Vec<Value> = py
+            .allow_threads(|| {
+                parsed_rows
+                    .iter()
+                    .enumerate()
+                    .map(|(i, args)| {
+                        self.component
+                            .invoke(export, args, limits)
+                            .map(|(s, f)| json!({"ok": true, "result": scalar_to_json(s), "fuel_used": f}))
+                            .map_err(|err| PyRuntimeError::new_err(format!("row {i}: {err}")))
+                    })
+                    .collect::<PyResult<Vec<_>>>()
+            })?;
+        serde_json::to_string(&results)
+            .map_err(|err| PyRuntimeError::new_err(format!("failed to serialize batch: {err}")))
+    }
+
+    /// Zero-JSON fast invoke returning `(scalar_value, fuel_used)` directly.
+    #[pyo3(signature = (export, args, fuel = 50_000, max_wall_ms = None))]
+    fn invoke_fast(
+        &self,
+        py: Python<'_>,
+        export: &str,
+        args: Vec<PyObject>,
+        fuel: u64,
+        max_wall_ms: Option<u64>,
+    ) -> PyResult<(PyObject, u64)> {
+        let parsed: Vec<ComponentArg> = args
+            .iter()
+            .map(|o| py_to_component_arg(o.bind(py)))
+            .collect::<PyResult<Vec<_>>>()?;
+        let limits = Limits { fuel, max_wall_ms };
+        let (scalar, used) = py
+            .allow_threads(|| self.component.invoke(export, &parsed, limits))
+            .map_err(|err| PyRuntimeError::new_err(format!("component invoke_fast failed: {err}")))?;
+        Ok((scalar_to_py(py, scalar), used))
+    }
+
+    /// Zero-JSON parallel batch invoke returning `[(scalar_value, fuel_used), ...]`.
+    #[pyo3(signature = (export, rows, fuel = 50_000, max_wall_ms = None, workers = 0))]
+    fn invoke_batch_fast(
+        &self,
+        py: Python<'_>,
+        export: &str,
+        rows: Vec<Vec<PyObject>>,
+        fuel: u64,
+        max_wall_ms: Option<u64>,
+        workers: usize,
+    ) -> PyResult<Vec<(PyObject, u64)>> {
+        let parsed_rows: Vec<Vec<ComponentArg>> = rows
+            .iter()
+            .map(|row| row.iter().map(|o| py_to_component_arg(o.bind(py))).collect::<PyResult<Vec<_>>>())
+            .collect::<PyResult<Vec<_>>>()?;
+        let limits = Limits { fuel, max_wall_ms };
+        let raw = py
+            .allow_threads(|| {
+                self.component
+                    .invoke_batch_parallel(export, &parsed_rows, limits, workers)
+            })
+            .map_err(|err| PyRuntimeError::new_err(format!("component invoke_batch_fast failed: {err}")))?;
+        Ok(raw
+            .into_iter()
+            .map(|(s, used)| (scalar_to_py(py, s), used))
+            .collect())
+    }
 }
 
 /// Compile once and verify a JSON batch of candidate IR modules across all cases with GIL released.
@@ -1006,9 +1437,12 @@ fn _vc_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(mask_step, m)?)?;
     m.add_function(wrap_pyfunction!(mask_step_batch, m)?)?;
     m.add_function(wrap_pyfunction!(compile_wasm, m)?)?;
+    m.add_function(wrap_pyfunction!(compile_component, m)?)?;
     m.add_function(wrap_pyfunction!(execute_wasm, m)?)?;
     m.add_class::<CompiledI32>()?;
     m.add_class::<CompiledWindow>()?;
+    m.add_class::<CompiledComponent>()?;
+    m.add_class::<CompiledArena>()?;
     m.add_function(wrap_pyfunction!(eval_cases_batch, m)?)?;
     m.add_function(wrap_pyfunction!(supported_protocols, m)?)?;
     m.add_function(wrap_pyfunction!(abi_version, m)?)?;

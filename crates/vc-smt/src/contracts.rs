@@ -159,23 +159,28 @@ pub fn contract_query_smtlib(module: &Module, contract: &SafetyContractSpec) -> 
     }
 
     let lowered = module_to_smt_terms_with_ufs(module, &uf_names, false, exact_fp, false)?;
-    ensure!(
-        !lowered.uses_mem,
-        "scalar safety contract `{}` does not support modules reading/writing linear memory",
-        contract.kind_name()
-    );
+    if lowered.uses_mem {
+        ensure!(
+            !matches!(contract, SafetyContractSpec::Idempotent),
+            "safety contract `idempotent` does not support modules reading/writing linear memory"
+        );
+    }
 
     let uses_fp = import_uses_fp || lowered.uses_fp;
-    let logic = match (uses_fp, uf_decls.is_empty()) {
-        (false, true) => "QF_BV",
-        (false, false) => "QF_UFBV",
-        (true, true) => "QF_FPBV",
-        (true, false) => "ALL",
+    let logic = match (uses_fp, lowered.uses_mem, uf_decls.is_empty()) {
+        (true, _, _) => "ALL",
+        (false, true, true) => "QF_ABV",
+        (false, true, false) => "QF_AUFBV",
+        (false, false, true) => "QF_BV",
+        (false, false, false) => "QF_UFBV",
     };
 
     let ret_sort = smt_sort(ret_ty, exact_fp);
     let mut smt = String::new();
     let _ = writeln!(smt, "(set-logic {logic})");
+    if lowered.uses_mem {
+        smt.push_str("(declare-const mem0 (Array (_ BitVec 32) (_ BitVec 8)))\n");
+    }
     for (sym, imp_params, imp_ret) in uf_decls.values() {
         let arg_sorts = imp_params
             .iter()
@@ -484,5 +489,116 @@ mod tests {
             SolverBackend::Fuzz
         )
         .is_err());
+    }
+
+    #[test]
+    fn proves_bounded_loop_nonneg_qf_bv() {
+        // Bounded 4-iteration loop accumulating (x & 7) -> always >= 0, no traps.
+        let m = Module {
+            program_ir_version: PROGRAM_IR_VERSION,
+            export_name: "loop_nn".into(),
+            imports: vec![],
+            memory_pages: None,
+            helpers: vec![],
+            func: Func {
+                sig: FuncSig {
+                    params: vec![ValType::I32],
+                    results: vec![ValType::I32],
+                },
+                locals: vec![ValType::I32, ValType::I32],
+                body: vec![
+                    Instr::Loop {
+                        result: None,
+                        body: vec![
+                            Instr::LocalGet { index: 2 },
+                            Instr::LocalGet { index: 0 },
+                            Instr::I32Const { value: 7 },
+                            Instr::I32And,
+                            Instr::I32Add,
+                            Instr::LocalSet { index: 2 },
+                            Instr::LocalGet { index: 1 },
+                            Instr::I32Const { value: 1 },
+                            Instr::I32Add,
+                            Instr::LocalSet { index: 1 },
+                            Instr::LocalGet { index: 1 },
+                            Instr::I32Const { value: 4 },
+                            Instr::I32LtS,
+                            Instr::BrIf { depth: 0 },
+                        ],
+                    },
+                    Instr::LocalGet { index: 2 },
+                    Instr::Return,
+                ],
+            },
+        };
+        let nn = check_safety_contract(&m, &SafetyContractSpec::NonNegative, SolverBackend::Z3)
+            .expect("z3 bounded loop non_negative");
+        assert!(nn.proven && nn.proven_formal);
+    }
+
+    #[test]
+    fn proves_bounded_loop_linear_memory_qf_abv() {
+        // 1-page memory bounded 4-byte sum at masked offset (p0 & 255): always in [0, 1020].
+        let m = Module {
+            program_ir_version: PROGRAM_IR_VERSION,
+            export_name: "mem_sum4".into(),
+            imports: vec![],
+            memory_pages: Some(1),
+            helpers: vec![],
+            func: Func {
+                sig: FuncSig {
+                    params: vec![ValType::I32],
+                    results: vec![ValType::I32],
+                },
+                locals: vec![ValType::I32, ValType::I32],
+                body: vec![
+                    Instr::Loop {
+                        result: None,
+                        body: vec![
+                            Instr::LocalGet { index: 2 },
+                            Instr::LocalGet { index: 0 },
+                            Instr::I32Const { value: 255 },
+                            Instr::I32And,
+                            Instr::LocalGet { index: 1 },
+                            Instr::I32Add,
+                            Instr::I32Load8U { offset: 0 },
+                            Instr::I32Add,
+                            Instr::LocalSet { index: 2 },
+                            Instr::LocalGet { index: 1 },
+                            Instr::I32Const { value: 1 },
+                            Instr::I32Add,
+                            Instr::LocalSet { index: 1 },
+                            Instr::LocalGet { index: 1 },
+                            Instr::I32Const { value: 4 },
+                            Instr::I32LtS,
+                            Instr::BrIf { depth: 0 },
+                        ],
+                    },
+                    Instr::LocalGet { index: 2 },
+                    Instr::Return,
+                ],
+            },
+        };
+        let ok = check_safety_contract(
+            &m,
+            &SafetyContractSpec::OutputRange {
+                min_i32: 0,
+                max_i32: 1020,
+            },
+            SolverBackend::Z3,
+        )
+        .expect("z3 qf_abv prove");
+        assert!(ok.proven && ok.proven_formal);
+
+        let bad = check_safety_contract(
+            &m,
+            &SafetyContractSpec::OutputRange {
+                min_i32: 0,
+                max_i32: 100,
+            },
+            SolverBackend::Z3,
+        )
+        .expect("z3 qf_abv refute");
+        assert!(!bad.proven && bad.proven_formal);
     }
 }

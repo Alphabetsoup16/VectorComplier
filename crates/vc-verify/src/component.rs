@@ -2,11 +2,14 @@
 //! inside a fuel-metered, epoch-interrupted Wasmtime component sandbox.
 
 use std::sync::OnceLock;
+use std::thread;
 
 use anyhow::{ensure, Context, Result};
 use wasmparser::{Parser, Payload, Validator, WasmFeatures};
-use wasmtime::component::{Component, Linker, Val};
-use wasmtime::{Config, Engine, Store};
+use wasmtime::component::{Component, InstancePre, Linker, Val};
+use wasmtime::{
+    Config, Engine, InstanceAllocationStrategy, OptLevel, PoolingAllocationConfig, Store,
+};
 
 use crate::{configure_store_for_invoke, with_wall_watchdog, Limits, WasmScalar, MAX_WASM_BYTES};
 
@@ -59,24 +62,43 @@ fn scalar_from_component_val(val: &Val) -> Result<WasmScalar> {
 fn shared_component_engine() -> &'static Engine {
     static ENG: OnceLock<Engine> = OnceLock::new();
     ENG.get_or_init(|| {
-        let mut cfg = Config::new();
-        cfg.wasm_component_model(true);
-        cfg.consume_fuel(true);
-        cfg.epoch_interruption(true);
-        Engine::new(&cfg).unwrap_or_else(|e| {
+        let mut pooling = PoolingAllocationConfig::default();
+        pooling.total_component_instances(64);
+        pooling.total_core_instances(64);
+        pooling.total_memories(64);
+        pooling.max_memory_size(16 * 65_536);
+        pooling.total_tables(64);
+        let mut pooled_cfg = Config::new();
+        pooled_cfg.wasm_component_model(true);
+        pooled_cfg.consume_fuel(true);
+        pooled_cfg.epoch_interruption(true);
+        pooled_cfg.cranelift_opt_level(OptLevel::Speed);
+        pooled_cfg.wasm_simd(true);
+        pooled_cfg.allocation_strategy(InstanceAllocationStrategy::Pooling(pooling));
+        if let Ok(eng) = Engine::new(&pooled_cfg) {
+            return eng;
+        }
+        let mut fallback = Config::new();
+        fallback.wasm_component_model(true);
+        fallback.consume_fuel(true);
+        fallback.epoch_interruption(true);
+        fallback.cranelift_opt_level(OptLevel::Speed);
+        fallback.wasm_simd(true);
+        Engine::new(&fallback).unwrap_or_else(|e| {
             panic!("vc-verify failed to construct shared Wasmtime component Engine: {e:#}")
         })
     })
 }
 
-/// Validated, pre-compiled WebAssembly Component Model binary ready for sandboxed invocation.
+/// Validated, pre-compiled, pre-linked WebAssembly Component Model binary ready for fast invocation.
 pub struct CompiledComponent {
     engine: Engine,
-    component: Component,
+    instance_pre: InstancePre<()>,
 }
 
 impl CompiledComponent {
-    /// Validate a Component Model binary (rejecting core modules) and compile via Cranelift.
+    /// Validate a Component Model binary (rejecting core modules), compile via Cranelift,
+    /// and pre-link once with zero host imports via `Linker::instantiate_pre`.
     pub fn new(bytes: &[u8]) -> Result<Self> {
         ensure!(
             bytes.len() <= MAX_WASM_BYTES,
@@ -105,10 +127,17 @@ impl CompiledComponent {
         let engine = shared_component_engine().clone();
         let component = Component::from_binary(&engine, bytes)
             .map_err(|e| anyhow::anyhow!("wasmtime Component::from_binary: {e:#}"))?;
-        Ok(Self { engine, component })
+        let linker: Linker<()> = Linker::new(&engine);
+        let instance_pre = linker
+            .instantiate_pre(&component)
+            .map_err(|e| anyhow::anyhow!("wasmtime Linker::instantiate_pre: {e:#}"))?;
+        Ok(Self {
+            engine,
+            instance_pre,
+        })
     }
 
-    /// Instantiate this component with zero host imports and invoke exported `export` under `limits`.
+    /// Instantiate this pre-linked component with zero host imports and invoke `export` under `limits`.
     pub fn invoke(
         &self,
         export: &str,
@@ -119,9 +148,9 @@ impl CompiledComponent {
             let mut store = Store::new(&self.engine, ());
             configure_store_for_invoke(&mut store, limits.fuel, limits.max_wall_ms)?;
 
-            let linker: Linker<()> = Linker::new(&self.engine);
-            let instance = linker
-                .instantiate(&mut store, &self.component)
+            let instance = self
+                .instance_pre
+                .instantiate(&mut store)
                 .map_err(|e| anyhow::anyhow!("instantiate component: {e:#}"))?;
             let func = instance
                 .get_func(&mut store, export)
@@ -150,5 +179,135 @@ impl CompiledComponent {
             let scalar = scalar_from_component_val(&results[0])?;
             Ok((scalar, used))
         })
+    }
+
+    /// Invoke `export` over a batch of typed argument rows in parallel with isolated stores.
+    pub fn invoke_batch_parallel(
+        &self,
+        export: &str,
+        rows: &[Vec<ComponentArg>],
+        limits: Limits,
+        max_workers: usize,
+    ) -> Result<Vec<(WasmScalar, u64)>> {
+        let avail = thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+        let workers = if max_workers == 0 {
+            avail.min(8)
+        } else {
+            max_workers.clamp(1, avail.min(16))
+        };
+        if rows.len() < 16 || workers <= 1 {
+            return rows
+                .iter()
+                .enumerate()
+                .map(|(i, args)| {
+                    self.invoke(export, args, limits)
+                        .with_context(|| format!("row {i}"))
+                })
+                .collect();
+        }
+        let chunk_sz = rows.len().div_ceil(workers);
+        let chunk_results: Vec<Result<Vec<(WasmScalar, u64)>>> = thread::scope(|s| {
+            let handles: Vec<_> = rows
+                .chunks(chunk_sz)
+                .enumerate()
+                .map(|(ci, chunk)| {
+                    let base = ci * chunk_sz;
+                    s.spawn(move || {
+                        chunk
+                            .iter()
+                            .enumerate()
+                            .map(|(j, args)| {
+                                self.invoke(export, args, limits)
+                                    .with_context(|| format!("row {}", base + j))
+                            })
+                            .collect::<Result<Vec<(WasmScalar, u64)>>>()
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| {
+                    h.join()
+                        .unwrap_or_else(|_| Err(anyhow::anyhow!("component batch worker panicked")))
+                })
+                .collect()
+        });
+        let mut out = Vec::with_capacity(rows.len());
+        for res in chunk_results {
+            out.extend(res?);
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vc_ir::{Func, FuncSig, Instr, Module, ValType, PROGRAM_IR_VERSION};
+    use vc_lower_wasm::lower_component;
+
+    #[test]
+    fn invokes_prelinked_component_batch_parallel_parity() {
+        let ir = Module {
+            program_ir_version: PROGRAM_IR_VERSION,
+            export_name: "sum-s32".into(),
+            imports: vec![],
+            memory_pages: Some(1),
+            helpers: vec![],
+            func: Func {
+                sig: FuncSig {
+                    params: vec![ValType::I32, ValType::I32],
+                    results: vec![ValType::I32],
+                },
+                locals: vec![ValType::I32, ValType::I32],
+                body: vec![
+                    Instr::I32Const { value: 0 },
+                    Instr::LocalSet { index: 2 },
+                    Instr::I32Const { value: 0 },
+                    Instr::LocalSet { index: 3 },
+                    Instr::Block {
+                        result: None,
+                        body: vec![Instr::Loop {
+                            result: None,
+                            body: vec![
+                                Instr::LocalGet { index: 2 },
+                                Instr::LocalGet { index: 1 },
+                                Instr::I32GeS,
+                                Instr::BrIf { depth: 1 },
+                                Instr::LocalGet { index: 3 },
+                                Instr::LocalGet { index: 0 },
+                                Instr::LocalGet { index: 2 },
+                                Instr::I32Const { value: 4 },
+                                Instr::I32Mul,
+                                Instr::I32Add,
+                                Instr::I32Load { offset: 0 },
+                                Instr::I32Add,
+                                Instr::LocalSet { index: 3 },
+                                Instr::LocalGet { index: 2 },
+                                Instr::I32Const { value: 1 },
+                                Instr::I32Add,
+                                Instr::LocalSet { index: 2 },
+                                Instr::Br { depth: 0 },
+                            ],
+                        }],
+                    },
+                    Instr::LocalGet { index: 3 },
+                    Instr::Return,
+                ],
+            },
+        };
+        let bytes = lower_component(&ir, Some(&[(0, "list<s32>")])).expect("lower component");
+        let comp = CompiledComponent::new(&bytes).expect("compile component");
+        let rows: Vec<Vec<ComponentArg>> = (0..64)
+            .map(|i| vec![ComponentArg::ListS32(vec![i, i + 1, 10])])
+            .collect();
+        let res = comp
+            .invoke_batch_parallel("sum-s32", &rows, Limits::default(), 4)
+            .expect("parallel batch");
+        assert_eq!(res.len(), 64);
+        for (i, (val, used)) in res.into_iter().enumerate() {
+            assert_eq!(val, WasmScalar::I32(2 * i as i32 + 11));
+            assert!(used > 0);
+        }
     }
 }
