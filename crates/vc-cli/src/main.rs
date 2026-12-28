@@ -246,7 +246,7 @@ fn main() -> Result<()> {
                     "--isolate cannot currently be combined with --link-builtin / --link"
                 );
                 let bytes = read_bounded(&wasm)?;
-                isolate::run_isolated_subprocess(
+                let status = isolate::run_isolated_subprocess(
                     &bytes,
                     &export,
                     fuel,
@@ -255,6 +255,9 @@ fn main() -> Result<()> {
                     isolate_timeout_ms,
                     max_wall_ms,
                 )?;
+                if !status.success() {
+                    std::process::exit(status.code().unwrap_or(1));
+                }
                 tracing::info!(export, fuel, isolate_timeout_ms, "isolated wasm finished");
             } else {
                 let bytes = read_bounded(&wasm)?;

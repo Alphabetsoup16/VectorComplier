@@ -5,8 +5,9 @@
 
 use anyhow::{Context, Result};
 use std::fs;
+use std::io::Write;
 use std::path::PathBuf;
-use std::process::{Command as ProcessCommand, Stdio};
+use std::process::{Command as ProcessCommand, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -20,7 +21,7 @@ pub fn run_isolated_subprocess(
     expect: Option<i32>,
     isolate_timeout_ms: u64,
     max_wall_ms: Option<u64>,
-) -> Result<()> {
+) -> Result<ExitStatus> {
     struct TmpFile(PathBuf);
     impl Drop for TmpFile {
         fn drop(&mut self) {
@@ -35,14 +36,20 @@ pub fn run_isolated_subprocess(
             .unwrap_or_default()
             .as_nanos()
     ));
-    fs::write(&tmp_path, wasm_bytes)
-        .with_context(|| format!("write isolated wasm {}", tmp_path.display()))?;
-    let _tmp = TmpFile(tmp_path.clone());
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp_path)
+        .with_context(|| format!("create isolated wasm {}", tmp_path.display()))?;
+    let tmp = TmpFile(tmp_path);
+    let written = file.write_all(wasm_bytes);
+    drop(file);
+    written.with_context(|| format!("write isolated wasm {}", tmp.0.display()))?;
 
     let exe = std::env::current_exe().context("resolve current executable for isolate")?;
     let mut cmd = ProcessCommand::new(&exe);
     cmd.arg("run");
-    cmd.arg("-i").arg(&tmp_path);
+    cmd.arg("-i").arg(&tmp.0);
     cmd.arg("-e").arg(export);
     cmd.arg("-f").arg(fuel.to_string());
     if !args.is_empty() {
@@ -88,14 +95,11 @@ pub fn run_isolated_subprocess(
     wait_child_wall_clock(&mut child, Duration::from_millis(isolate_timeout_ms))
 }
 
-fn wait_child_wall_clock(child: &mut std::process::Child, timeout: Duration) -> Result<()> {
+fn wait_child_wall_clock(child: &mut std::process::Child, timeout: Duration) -> Result<ExitStatus> {
     let start = Instant::now();
     loop {
         if let Some(status) = child.try_wait().context("poll isolated subprocess")? {
-            if status.success() {
-                return Ok(());
-            }
-            std::process::exit(status.code().unwrap_or(1));
+            return Ok(status);
         }
         if start.elapsed() >= timeout {
             terminate_isolated_child(child)?;

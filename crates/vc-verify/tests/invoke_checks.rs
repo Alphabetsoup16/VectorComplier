@@ -1,7 +1,8 @@
 //! Integration checks for Wasm loading, arity/export, fuel traps, policy, and wall-clock limits.
 
 use vc_verify::{
-    invoke_i32_return, CompileLimits, CompiledModule, Limits, WasmPolicy, MAX_WASM_BYTES,
+    invoke_i32_return, CompileLimits, CompiledComponent, CompiledModule, Limits, MemoryReadOffset,
+    WasmPolicy, WasmScalar, MAX_WASM_BYTES,
 };
 
 fn limits(fuel: u64) -> Limits {
@@ -333,4 +334,134 @@ fn wall_clock_timeout_on_infinite_loop() {
         format!("{err}").contains("wall-clock timeout"),
         "unexpected error: {err}"
     );
+}
+
+#[test]
+fn wall_clock_interrupts_core_and_component_both_orders_and_concurrently() {
+    // Each order must run in a fresh process so only its first invocation initializes the ticker.
+    const FIRST_ENGINE: &str = "VC_TEST_FIRST_WATCHDOG_ENGINE";
+    let Ok(first) = std::env::var(FIRST_ENGINE) else {
+        for first in ["core", "component"] {
+            let run = std::process::Command::new(std::env::current_exe().expect("test executable"))
+                .args([
+                    "--exact",
+                    "wall_clock_interrupts_core_and_component_both_orders_and_concurrently",
+                    "--nocapture",
+                ])
+                .env(FIRST_ENGINE, first)
+                .output()
+                .expect("run mixed-engine test in fresh process");
+            assert!(
+                run.status.success(),
+                "{first} first: {}{}",
+                String::from_utf8_lossy(&run.stdout),
+                String::from_utf8_lossy(&run.stderr)
+            );
+        }
+        return;
+    };
+
+    let body = r#"(func (export "run") (result i32) (loop (br 0)) unreachable)"#;
+    let core = format!("(module {body})");
+    let component = format!(
+        r#"(component
+             (core module $guest {body})
+             (core instance $instance (instantiate $guest))
+             (func (export "run") (result s32) (canon lift (core func $instance "run"))))"#,
+    );
+    let core = CompiledModule::new(&wat::parse_str(core).expect("core WAT")).expect("compile core");
+    let component = CompiledComponent::new(&wat::parse_str(component).expect("component WAT"))
+        .expect("compile component");
+    let wall_limits = Limits {
+        fuel: 1_000_000_000,
+        max_wall_ms: Some(20),
+    };
+    let assert_core = || {
+        let err = core.invoke_i32_return("run", &[], wall_limits).unwrap_err();
+        assert!(format!("{err:#}").contains("wall-clock timeout"), "{err:#}");
+    };
+    let assert_component = || {
+        let err = component.invoke("run", &[], wall_limits).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("wasm trap: interrupt"),
+            "{err:#}"
+        );
+    };
+    if first == "core" {
+        assert_core();
+        assert_component();
+    } else {
+        assert_component();
+        assert_core();
+    }
+
+    let start = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        let worker = scope.spawn(|| {
+            start.wait();
+            assert_core();
+        });
+        start.wait();
+        assert_component();
+        worker.join().expect("core watchdog");
+    });
+
+    let fuel_limits = Limits {
+        fuel: 100,
+        max_wall_ms: Some(60_000),
+    };
+    for err in [
+        core.invoke_i32_return("run", &[], fuel_limits).unwrap_err(),
+        component.invoke("run", &[], fuel_limits).unwrap_err(),
+    ] {
+        assert!(format!("{err:#}").contains("all fuel consumed"), "{err:#}");
+    }
+}
+
+#[test]
+fn memory_readback_observes_growth_and_keeps_length_bounds() {
+    const PAGE: usize = 65_536;
+    let wasm = wat::parse_str(
+        r#"(module
+            (memory (export "memory") 1 2)
+            (func (export "run") (result i32) (local $ptr i32)
+                (local.set $ptr (i32.shl (memory.grow (i32.const 1)) (i32.const 16)))
+                (i32.store8 (local.get $ptr) (i32.const 42))
+                (local.get $ptr)))"#,
+    )
+    .expect("WAT with memory growth");
+    let module = CompiledModule::new_with_policy(
+        &wasm,
+        WasmPolicy {
+            allow_memory: true,
+            ..WasmPolicy::default()
+        },
+        CompileLimits::default(),
+    )
+    .expect("compile memory module");
+    let read = |offset, len| {
+        let (value, _, bytes) = module
+            .invoke_scalar_with_memory_readback_at(
+                "run",
+                &[],
+                &[7],
+                offset,
+                len,
+                Limits::default(),
+                None,
+            )
+            .expect("invoke with memory readback");
+        assert_eq!(value, WasmScalar::I32(65_536));
+        bytes
+    };
+
+    assert_eq!(read(MemoryReadOffset::Fixed(PAGE), 1), [42]);
+    assert_eq!(read(MemoryReadOffset::FromResultI32, 2), [42, 0]);
+    let prefix = read(MemoryReadOffset::Fixed(0), PAGE + 1);
+    assert_eq!(prefix.len(), PAGE + 1);
+    assert_eq!(prefix[0], 7);
+    assert_eq!(prefix[PAGE], 42);
+    assert_eq!(read(MemoryReadOffset::Fixed(0), 0), [7]);
+    assert_eq!(read(MemoryReadOffset::Fixed(2 * PAGE - 1), usize::MAX), [0]);
+    assert_eq!(read(MemoryReadOffset::Fixed(2 * PAGE), 1), Vec::<u8>::new());
 }

@@ -14,7 +14,7 @@ pub mod receipt;
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc, Condvar, Mutex, OnceLock};
+use std::sync::{mpsc, Condvar, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 
@@ -294,8 +294,8 @@ pub struct Limits {
     /// Wall-clock cap for guest invocation ([`CompiledModule::invoke_i32_return`],
     /// [`InvokeSession::invoke_i32_return`]).
     ///
-    /// Implemented with Wasmtime **epoch interruption**: a watchdog thread calls
-    /// [`Engine::increment_epoch`] after the deadline unless the invocation has finished.
+    /// Implemented with Wasmtime **epoch interruption**: the watchdog calls
+    /// [`Engine::increment_epoch`] on the engine while timed invocations are active.
     pub max_wall_ms: Option<u64>,
 }
 
@@ -319,7 +319,6 @@ struct MemoryInvocation {
     value: Result<WasmScalar>,
     fuel_used: u64,
     memory: wasmtime::Memory,
-    initial_size: usize,
     store: Store<()>,
 }
 
@@ -549,7 +548,7 @@ impl CompiledModule {
 
     /// Instantiate a module with `allow_memory`, copy `initial_mem` into offset 0, invoke `export`
     /// with typed [`WasmScalar`] arguments, and return `(result_scalar, fuel_used, memory_prefix)`
-    /// covering `max(read_len, initial_mem.len())` bytes bounded by allocated linear memory.
+    /// covering `max(read_len, initial_mem.len())` bytes bounded by post-call linear memory.
     pub fn invoke_scalar_with_memory_readback(
         &self,
         export: &str,
@@ -571,7 +570,8 @@ impl CompiledModule {
     }
 
     /// Instantiate a module with `allow_memory`, copy `initial_mem` into offset 0, invoke `export`
-    /// with typed [`WasmScalar`] arguments, and read back up to `read_len` bytes starting at `read_offset`.
+    /// with typed [`WasmScalar`] arguments, and read back up to `read_len` bytes of post-call memory
+    /// starting at `read_offset`. Offset zero preserves at least the initialized prefix.
     #[allow(clippy::too_many_arguments)]
     pub fn invoke_scalar_with_memory_readback_at(
         &self,
@@ -585,33 +585,19 @@ impl CompiledModule {
     ) -> Result<(WasmScalar, u64, Vec<u8>)> {
         let invocation = self.invoke_in_memory(export, args, initial_mem, limits, registry)?;
         let val = invocation.value?;
-        let mem = invocation.memory;
-        let store = invocation.store;
-        let total_mem = invocation.initial_size;
+        let bytes = invocation.memory.data(&invocation.store);
         let out_slice = match read_offset {
             MemoryReadOffset::Fixed(0) => {
-                let capture_len = read_len.max(initial_mem.len()).min(total_mem);
-                mem.data(&store)[..capture_len].to_vec()
+                bytes[..read_len.max(initial_mem.len()).min(bytes.len())].to_vec()
             }
-            MemoryReadOffset::Fixed(off) => {
-                if off >= total_mem {
-                    Vec::new()
-                } else {
-                    let end = off.saturating_add(read_len).min(total_mem);
-                    mem.data(&store)[off..end].to_vec()
-                }
-            }
+            MemoryReadOffset::Fixed(off) => memory_slice_at(bytes, off, read_len),
             MemoryReadOffset::FromResultI32 => {
                 let WasmScalar::I32(ptr) = val else {
                     anyhow::bail!("read_memory_offset=\"result\" requires an i32 return value");
                 };
-                if ptr < 0 || (ptr as usize) >= total_mem {
-                    Vec::new()
-                } else {
-                    let off = ptr as usize;
-                    let end = off.saturating_add(read_len).min(total_mem);
-                    mem.data(&store)[off..end].to_vec()
-                }
+                usize::try_from(ptr)
+                    .map(|off| memory_slice_at(bytes, off, read_len))
+                    .unwrap_or_default()
             }
         };
         Ok((val, invocation.fuel_used, out_slice))
@@ -669,7 +655,6 @@ impl CompiledModule {
             value: val,
             fuel_used: used,
             memory: mem,
-            initial_size: total_mem,
             store,
         })
     }
@@ -863,6 +848,11 @@ fn release_compile_worker_slot() {
     ACTIVE_COMPILE_THREADS.fetch_sub(1, Ordering::AcqRel);
 }
 
+fn memory_slice_at(bytes: &[u8], offset: usize, len: usize) -> Vec<u8> {
+    let end = offset.saturating_add(len).min(bytes.len());
+    bytes.get(offset..end).unwrap_or_default().to_vec()
+}
+
 const EPOCH_TICK_MS: u64 = 5;
 
 fn instantiate_store(
@@ -952,56 +942,72 @@ fn compile_engine_module(wasm: &[u8], compile: CompileLimits) -> Result<(Engine,
 const EPOCH_DEADLINE_FAR_TICKS: u64 = u64::MAX >> 2;
 
 struct EpochTickerState {
-    active: Mutex<usize>,
+    // Engine clones share an epoch counter. Track one entry per active engine.
+    active: Mutex<Vec<(Engine, usize)>>,
     cvar: Condvar,
 }
 
-fn epoch_ticker(engine: &Engine) -> &'static EpochTickerState {
-    static STATE: OnceLock<Arc<EpochTickerState>> = OnceLock::new();
-    let st = STATE.get_or_init(|| {
-        let state = Arc::new(EpochTickerState {
-            active: Mutex::new(0),
-            cvar: Condvar::new(),
-        });
-        let bg = Arc::clone(&state);
-        let eng = engine.clone();
-        if let Err(err) = thread::Builder::new()
-            .name("vc-verify-epoch-ticker".into())
-            .spawn(move || loop {
-                let mut active = bg
-                    .active
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                while *active == 0 {
-                    active = bg
-                        .cvar
-                        .wait(active)
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                }
-                let (_guard, _) = bg
-                    .cvar
-                    .wait_timeout(active, Duration::from_millis(EPOCH_TICK_MS))
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                eng.increment_epoch();
-            })
-        {
-            tracing::error!(?err, "failed to spawn vc-verify epoch ticker thread");
-        }
-        state
-    });
-    st
-}
+static EPOCH_TICKER: EpochTickerState = EpochTickerState {
+    active: Mutex::new(Vec::new()),
+    cvar: Condvar::new(),
+};
 
-struct WatchdogGuard(&'static EpochTickerState);
-
-impl Drop for WatchdogGuard {
-    fn drop(&mut self) {
+impl EpochTickerState {
+    fn tick(&self) {
         let mut active = self
-            .0
             .active
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        *active = active.saturating_sub(1);
+        loop {
+            active = self
+                .cvar
+                .wait_while(active, |active| active.is_empty())
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let (guard, timeout) = self
+                .cvar
+                .wait_timeout(active, Duration::from_millis(EPOCH_TICK_MS))
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            active = guard;
+            if timeout.timed_out() {
+                for (engine, _) in active.iter() {
+                    engine.increment_epoch();
+                }
+            }
+        }
+    }
+
+    fn watch(&self, engine: &Engine) {
+        let mut active = self
+            .active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let was_idle = active.is_empty();
+        if let Some((_, count)) = active.iter_mut().find(|(eng, _)| Engine::same(eng, engine)) {
+            *count += 1;
+        } else {
+            active.push((engine.clone(), 1));
+        }
+        if was_idle {
+            self.cvar.notify_one();
+        }
+    }
+}
+
+struct WatchdogGuard<'a>(&'a Engine);
+
+impl Drop for WatchdogGuard<'_> {
+    fn drop(&mut self) {
+        let mut active = EPOCH_TICKER
+            .active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(index) = active.iter().position(|(eng, _)| Engine::same(eng, self.0)) {
+            let (_, count) = &mut active[index];
+            *count -= 1;
+            if *count == 0 {
+                active.swap_remove(index);
+            }
+        }
     }
 }
 
@@ -1010,16 +1016,23 @@ fn with_wall_watchdog<T>(
     wall_ms: Option<u64>,
     f: impl FnOnce() -> Result<T>,
 ) -> Result<T> {
-    let _guard = wall_ms.map(|_| {
-        let st = epoch_ticker(engine);
-        let mut active = st
-            .active
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        *active += 1;
-        st.cvar.notify_one();
-        WatchdogGuard(st)
-    });
+    static STARTED: OnceLock<std::io::Result<()>> = OnceLock::new();
+
+    if wall_ms.is_none() {
+        return f();
+    }
+
+    STARTED
+        .get_or_init(|| {
+            thread::Builder::new()
+                .name("vc-verify-epoch-ticker".into())
+                .spawn(|| EPOCH_TICKER.tick())
+                .map(|_| ())
+        })
+        .as_ref()
+        .map_err(|err| anyhow::anyhow!("failed to spawn vc-verify epoch ticker thread: {err}"))?;
+    EPOCH_TICKER.watch(engine);
+    let _guard = WatchdogGuard(engine);
     f()
 }
 
