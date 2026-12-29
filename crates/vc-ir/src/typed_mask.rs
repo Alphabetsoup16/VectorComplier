@@ -311,6 +311,8 @@ struct OpenFrame {
     body: Vec<Instr>,
 }
 
+type Transition = (Vec<ValType>, Vec<OpenFrame>, bool);
+
 /// Finite-horizon WebAssembly typed stack + control-frame automaton.
 #[derive(Clone, Debug)]
 pub struct TypedStackMaskState {
@@ -542,46 +544,47 @@ impl TypedStackMaskState {
     }
 
     pub fn valid_mask(&self) -> Vec<bool> {
-        let mut mask = vec![false; self.vocab.len()];
-        if self.finished {
-            return mask;
-        }
-        let rem = self.cfg.max_tokens.saturating_sub(self.steps_taken);
-        if rem == 0 {
-            return mask;
-        }
-        let rem_after = rem - 1;
-        for (id, tok) in self.vocab.iter().enumerate() {
-            if let Some((next_stack, next_frames, finished)) = self.try_transition(tok) {
-                if finished {
-                    mask[id] = true;
-                } else {
-                    let min_need = simulate_min_close(&next_stack, &next_frames, self.cfg.result);
-                    mask[id] = min_need <= rem_after;
-                }
-            }
-        }
-        mask
+        let Some(remaining) = self.remaining_after_step() else {
+            return vec![false; self.vocab.len()];
+        };
+        self.vocab
+            .iter()
+            .map(|tok| self.viable_transition(tok, remaining).is_some())
+            .collect()
     }
 
     pub fn step(&mut self, id: usize) -> Result<bool, TokenError> {
-        let mask = self.valid_mask();
-        let tok = self
-            .vocab
-            .get(id)
-            .ok_or(TokenError::InvalidTokenId(id))?
-            .clone();
-        if !mask[id] {
-            return Err(TokenError::MaskedToken("typed_token"));
+        let tok = self.vocab.get(id).ok_or(TokenError::InvalidTokenId(id))?;
+        let transition = self
+            .remaining_after_step()
+            .and_then(|remaining| self.viable_transition(tok, remaining))
+            .ok_or(TokenError::MaskedToken("typed_token"))?;
+        self.apply_token(tok.clone(), transition)
+    }
+
+    fn remaining_after_step(&self) -> Option<usize> {
+        if self.finished {
+            return None;
         }
-        self.apply_token(tok)
+        self.cfg
+            .max_tokens
+            .saturating_sub(self.steps_taken)
+            .checked_sub(1)
+    }
+
+    fn viable_transition(&self, tok: &TypedToken, remaining: usize) -> Option<Transition> {
+        self.try_transition(tok)
+            .filter(|(next_stack, next_frames, finished)| {
+                *finished
+                    || simulate_min_close(next_stack, next_frames, self.cfg.result) <= remaining
+            })
     }
 
     fn current_base(&self) -> usize {
         self.frames.last().map_or(0, |f| f.base_len)
     }
 
-    fn try_transition(&self, tok: &TypedToken) -> Option<(Vec<ValType>, Vec<OpenFrame>, bool)> {
+    fn try_transition(&self, tok: &TypedToken) -> Option<Transition> {
         let base = self.current_base();
         let mut st = self.stack.clone();
         let mut fr = self.frames.clone();
@@ -975,10 +978,8 @@ impl TypedStackMaskState {
         Some((st, fr, false))
     }
 
-    fn apply_token(&mut self, tok: TypedToken) -> Result<bool, TokenError> {
-        let Some((next_st, mut next_fr, finished)) = self.try_transition(&tok) else {
-            return Err(TokenError::MaskedToken("typed_token"));
-        };
+    fn apply_token(&mut self, tok: TypedToken, transition: Transition) -> Result<bool, TokenError> {
+        let (next_st, mut next_fr, finished) = transition;
         match tok {
             TypedToken::Return => {
                 self.root_body.push(Instr::Return);
@@ -1829,6 +1830,81 @@ pub fn ir_body_to_typed_token_names(body: &[Instr]) -> Option<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typed_step_matches_mask_through_nested_control_and_token_budget() {
+        let program = [
+            TypedToken::I32Const(0),
+            TypedToken::If(Some(ValType::I32)),
+            TypedToken::I32Lit(0),
+            TypedToken::Else,
+            TypedToken::I32Const(0),
+            TypedToken::LocalGet(1),
+            TypedToken::ForLt(2),
+            TypedToken::I32Const(0),
+            TypedToken::I32Const(1),
+            TypedToken::I64Lit(0),
+            TypedToken::StoreI64Idx,
+            TypedToken::ForEnd,
+            TypedToken::I32Const(1),
+            TypedToken::End,
+            TypedToken::I32Eqz,
+            TypedToken::I32Eqz,
+            TypedToken::Return,
+        ];
+        let cfg = TypedValConfig {
+            memory_pages: Some(1),
+            max_tokens: program.len(),
+            allow_arena: true,
+            i32_lits: vec![17],
+            i64_lits: vec![99],
+            ..Default::default()
+        };
+        let mut state = TypedStackMaskState::new(cfg.clone()).unwrap();
+        let ids: Vec<_> = program
+            .iter()
+            .map(|token| {
+                state
+                    .vocab()
+                    .iter()
+                    .position(|other| other == token)
+                    .unwrap()
+            })
+            .collect();
+
+        for (step, next_id) in ids.iter().copied().map(Some).chain([None]).enumerate() {
+            let mask = state.valid_mask();
+            assert_eq!(state.steps_taken(), step);
+            for (id, allowed) in mask.iter().copied().enumerate() {
+                let token = &state.vocab()[id];
+                let expected = if allowed {
+                    Ok(*token == TypedToken::Return)
+                } else {
+                    Err(TokenError::MaskedToken("typed_token"))
+                };
+                assert_eq!(state.clone().step(id), expected, "step {step}, {token:?}");
+            }
+            let invalid = state.vocab_size();
+            assert_eq!(
+                state.step(invalid),
+                Err(TokenError::InvalidTokenId(invalid))
+            );
+
+            if let Some(id) = next_id {
+                if step == program.len() - 1 {
+                    assert_eq!(mask.iter().filter(|&&allowed| allowed).count(), 1);
+                }
+                assert!(mask[id], "step {step}, {:?}", state.vocab()[id]);
+                assert_eq!(state.step(id), Ok(step == program.len() - 1));
+            } else {
+                assert!(state.is_finished());
+                assert!(mask.iter().all(|allowed| !allowed));
+            }
+        }
+
+        let module = state.into_module("run").unwrap();
+        assert_eq!(module, decode_typed_tokens(cfg, &ids, "run").unwrap());
+    }
 
     #[test]
     fn typed_control_flow_and_memory_rollouts_always_validate() {
