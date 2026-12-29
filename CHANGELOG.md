@@ -4,6 +4,13 @@ All notable changes to VectorCompiler (`manifold` + `vectorc` + `vectorcompiler`
 
 ## [Unreleased]
 
+## [6.15.0] - 2026-12-29
+
+- Added Direct Arena v3 codec (`vectorcompiler.arena_direct_v3`: `V=130`, `L=16`) supporting linear-memory control flow (`emit_scan_break`, `fold_piecewise_continue`), streak/guard result checks (`res_streak_guard`, `res_guard_count`), 4-field records (`rec_n_sum_minmax`, `rec_two_acc_post`), `sub_div`/`add_div`, `lit2`/`lit0_mul_s0`, `mask_all`/`mask_any`, and `bind_direct_v3_literals`.
+- Added calibrated 3-head consensus loader and runner (`vectorcompiler.arena_consensus`: `ARENA_DIRECT_V3_PUBLIC_RELEASE`, `FastConsensusArenaV3Runner`, `load_arena_direct_v3_consensus`, `compute_step_signals`, `NonfiniteLegalLogit`) pinned to `cal_p95_jsd05` (`0/730` wrong-emits, `268/268` safety abstention, `0` boundary failures, `536/730` PO / `529/730` IG).
+- Shared Direct Arena v2/v3 validation, lowering, and literal-scanning helpers while keeping v2 behavior backward-compatible.
+- Decoupled PyPI publishing from GitHub Release asset attachment (#90) and trimmed unused helpers/dependencies (#88, #89, #91).
+
 ## [6.14.0] - 2026-12-28
 
 - Added Direct Arena v2 IR, codec, and fast 3-head consensus runner (`vectorcompiler.arena_consensus`: `load_arena_direct_v2_consensus`, `FastConsensusArenaV2Runner`, pinned `ARENA_DIRECT_V2_PUBLIC_RELEASE`). Pass the manifest's `pinned_operating_point` explicitly (`tau_prob=0.970`, `tau_margin=0.0`, `early_exit=True`).

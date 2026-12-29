@@ -257,13 +257,20 @@ _V2_LIT_STRIP_RE = re.compile(
     r"\b(?:i32|i64|u8|u32|u64|f32|f64|s0|32-bit|64-bit|8-bit|bit\s+\d+|version\s+\d+|v\d+)\b|a\[i(?:\s*[+-]\s*\d+)?\]|range\(\s*\d+",
     flags=re.I,
 )
+_DIRECT_SHAPE_RE = re.compile(
+    r"\b(?<![.+-])(?!4-field\s+(?:\w+\s+)?tuple\b)\d+[-\u2010\u2011](?:field|tuple)\b", re.I
+)
 _V2_INT_RE = re.compile(r"(?<![A-Za-z0-9_.])-?\d+(?!-bit\b|[A-Za-z0-9_.])")
 _V2_FLT_RE = re.compile(r"(?<![A-Za-z0-9_.])-?\d+(?:\.\d+)?(?!-bit\b|[A-Za-z0-9_])")
 
 
 def extract_direct_v2_literals(prompt: str, elem_type: str = "i32") -> list[int | float]:
     """Extract unique non-zero typed literals from raw prompt (`zero` has its own IR token)."""
-    cleaned = _V2_LIT_STRIP_RE.sub(" ", str(prompt))
+    return _scan_direct_literals(_DIRECT_SHAPE_RE.sub(" ", str(prompt)), elem_type)
+
+
+def _scan_direct_literals(prompt: str, elem_type: str) -> list[int | float]:
+    cleaned = _V2_LIT_STRIP_RE.sub(" ", prompt)
     out: list[int | float] = []
     if elem_type == "f32":
         for tok in _V2_FLT_RE.findall(cleaned):
@@ -358,6 +365,26 @@ def validate_direct_v2(
 ) -> tuple[bool, str]:
     if p.family not in D_FAMILIES or p.elem_type not in D_ELEM_TYPES or p.n_scalars not in (0, 1):
         return False, "bad_header"
+    if (
+        p.stage not in D_STAGES
+        or p.op1 not in D_OP1
+        or p.op2 not in D_OP2
+        or p.rhs1 not in D_RHS
+        or p.rhs2 not in D_RHS
+        or p.comb not in D_COMB
+        or p.pred1 not in D_PRED1
+        or p.pred2 not in D_PRED2
+        or p.prhs1 not in D_PRHS1
+        or p.prhs2 not in D_PRHS2
+        or p.out_et not in D_OET
+    ):
+        return False, "bad_v2_slot"
+    return _validate_shared_program(p, literals)
+
+
+def _validate_shared_program(
+    p: ArenaDirectV2Program, literals: list[int | float] | None
+) -> tuple[bool, str]:
     if p.n_scalars == 0 and "s0" in (p.rhs1, p.rhs2, p.prhs1, p.prhs2):
         return False, "s0_without_scalar_param"
     if p.family == "scalar_fold":
@@ -524,6 +551,10 @@ def _res_val(kind: str, et: str, lits: list[int | float]) -> Expr:
         return 0.0 if et == "f32" else 0
     if kind == "s0":
         return "s0"
+    if kind == "lit0_mul_s0":
+        return ["mul", _res_val("lit0", et, lits), "s0"]
+    if kind == "lit2":
+        return _f32_round(float(lits[2])) if et == "f32" else _i32_wrap(int(lits[2]))
     if kind == "lit0":
         return _f32_round(float(lits[0])) if et == "f32" else _i32_wrap(int(lits[0]))
     if kind == "lit1":
@@ -531,17 +562,19 @@ def _res_val(kind: str, et: str, lits: list[int | float]) -> Expr:
     raise ValueError(f"bad_rhs:{kind}")
 
 
-def _build_pred(pred: str, prhs: str, et: str, lits: list[int | float]) -> Expr:
+def _build_pred(
+    pred: str, prhs: str, et: str, lits: list[int | float], value: Expr = "a[i]"
+) -> Expr:
     if pred == "even":
-        return ["eq", ["and", "a[i]", 1], 0]
+        return ["eq", ["and", value, 1], 0]
     if pred == "odd":
-        return ["ne", ["and", "a[i]", 1], 0]
+        return ["ne", ["and", value, 1], 0]
     rv = _res_val(prhs, et, lits)
     if pred == "mask_all":
-        return ["eq", ["and", "a[i]", rv], rv]
+        return ["eq", ["and", value, rv], rv]
     if pred == "mask_any":
-        return ["ne", ["and", "a[i]", rv], 0]
-    return [pred, "a[i]", rv]
+        return ["ne", ["and", value, rv], 0]
+    return [pred, value, rv]
 
 
 def _build_cond(p: ArenaDirectV2Program, lits: list[int | float]) -> Expr | None:
@@ -560,11 +593,24 @@ def _build_val_expr(p: ArenaDirectV2Program, lits: list[int | float]) -> Expr:
         t1 = ["abs", "a[i]"]
     elif p.op1 == "f32_clamp":
         t1 = ["min", _res_val(p.rhs1, "f32", lits), ["max", 0.0, "a[i]"]]
+    elif p.op1 in ("sub_div", "add_div"):
+        op = "sub" if p.op1 == "sub_div" else "add"
+        t1 = [op, "a[i]", ["div", "a[i]", _res_val(p.rhs1, p.elem_type, lits)]]
     else:
         t1 = [p.op1, "a[i]", _res_val(p.rhs1, p.elem_type, lits)]
     if p.op2 == "id":
         return t1
     return [p.op2, t1, _res_val(p.rhs2, p.elem_type, lits)]
+
+
+def _result_code(p: ArenaDirectV2Program, literals: list[int | float]) -> int:
+    if p.rhs1 in ("lit0", "lit1", "lit2"):
+        value = int(literals[int(p.rhs1[-1])])
+        if p.op1 == "sub":
+            return -abs(value)
+        if p.op1 == "add":
+            return _i32_wrap(value)
+    return -1
 
 
 def direct_v2_to_arena_micro_ir(
@@ -574,6 +620,25 @@ def direct_v2_to_arena_micro_ir(
     ok, msg = validate_direct_v2(p, literals=literals)
     if not ok:
         raise ValueError(f"v2_validation_failed:{msg}")
+    return _lower_shared_program(p, literals, implicit_sum_error=True)
+
+
+def _fold_update(stage: str, value: Expr) -> Stmt:
+    if stage in ("max", "min"):
+        cmp = "gt" if stage == "max" else "lt"
+        assign = {"op": "set", "var": "acc", "expr": value}
+        return {"op": "if", "cond": [cmp, value, "acc"], "then": [assign], "else": []}
+    op = "add" if stage in ("sum", "count") else stage
+    return {"op": "set", "var": "acc", "expr": [op, "acc", 1 if stage == "count" else value]}
+
+
+def _lower_shared_program(
+    p: ArenaDirectV2Program,
+    literals: list[int | float],
+    *,
+    implicit_sum_error: bool = False,
+) -> ArenaMicroIRSpec:
+    """Lower validated shared control flow with operands from either Direct vocabulary."""
     et = p.elem_type
     oet = et if p.out_et == "same" else p.out_et
     om = direct_v2_output_mode(p)
@@ -585,34 +650,12 @@ def direct_v2_to_arena_micro_ir(
 
     if p.family == "scalar_fold":
         val_e = _build_val_expr(p, literals)
-        if p.stage == "count":
-            upd: Stmt = {"op": "set", "var": "acc", "expr": ["add", "acc", 1]}
-        elif p.stage in ("sum", "xor", "or", "and"):
-            op = "add" if p.stage == "sum" else p.stage
-            upd = {"op": "set", "var": "acc", "expr": [op, "acc", val_e]}
-        elif p.stage == "max":
-            upd = {
-                "op": "if",
-                "cond": ["gt", val_e, "acc"],
-                "then": [{"op": "set", "var": "acc", "expr": val_e}],
-                "else": [],
-            }
-        else:
-            upd = {
-                "op": "if",
-                "cond": ["lt", val_e, "acc"],
-                "then": [{"op": "set", "var": "acc", "expr": val_e}],
-                "else": [],
-            }
+        upd = _fold_update(p.stage, val_e)
         cond = _build_cond(p, literals)
         if cond is None:
             body: tuple[Stmt, ...] = (upd,)
         else:
-            eb: list[Stmt] = (
-                [{"op": "set", "var": "acc", "expr": ["add", "acc", "a[i]"]}]
-                if p.comb == "else_x"
-                else []
-            )
+            eb = [_fold_update(p.stage, "a[i]")] if p.comb == "else_x" else []
             body = ({"op": "if", "cond": cond, "then": [upd], "else": eb},)
         if p.aux == "init_a0_empty0":
             early = (ArenaGuard(["eq", "n", 0], 0),)
@@ -627,10 +670,9 @@ def direct_v2_to_arena_micro_ir(
 
     elif p.family == "scalar_adj":
         if p.aux == "adj_next":
-            # e.g. csv_crlf_pairs_u8: for i in 0..n-1: if a[i]==lit0 and a[i+1]==lit1: acc+=1
-            c_l: Expr = [p.pred1, "a[i]", _res_val(p.prhs1, et, literals)]
+            c_l = _build_pred(p.pred1, p.prhs1, et, literals)
             if p.comb in ("land", "lor"):
-                c_l = [p.comb, c_l, [p.pred2, "a[i+1]", _res_val(p.prhs2, et, literals)]]
+                c_l = [p.comb, c_l, _build_pred(p.pred2, p.prhs2, et, literals, "a[i+1]")]
             body = (
                 {
                     "op": "if",
@@ -766,13 +808,13 @@ def direct_v2_to_arena_micro_ir(
             post = (ArenaGuard(["lt", "pos", 0], ["err", -1]),)
             ret_e = ["ok", "pos"]
         elif p.aux == "res_ok_sum":
-            err_c: Any = -1
-            err_idx = 1 if p.rhs1 == "lit1" else 0
-            if p.op1 == "sub" and p.rhs1 in ("lit0", "lit1") and len(literals) > err_idx:
-                err_c = -abs(int(literals[err_idx]))
-            elif p.op1 == "add" and p.rhs1 in ("lit0", "lit1") and len(literals) > err_idx:
-                err_c = _i32_wrap(int(literals[err_idx]))
-            elif p.op1 == "id" and direct_v2_max_lit_needed(p) >= 1 and p.prhs1 != "lit0":
+            err_c: Expr = _result_code(p, literals)
+            if (
+                implicit_sum_error
+                and p.op1 == "id"
+                and direct_v2_max_lit_needed(p) >= 1
+                and "lit0" not in (p.prhs1, p.prhs2)
+            ):
                 err_c = _res_val("lit0", et, literals)
             body = (
                 {
@@ -786,12 +828,7 @@ def direct_v2_to_arena_micro_ir(
             passes = (ArenaPass(start=0, end_offset=0, body=body),)
             ret_e = ["ok", "acc"]
         else:  # res_ok_n
-            err_c = -1
-            err_idx = 1 if p.rhs1 == "lit1" else 0
-            if p.op1 == "sub" and p.rhs1 in ("lit0", "lit1") and len(literals) > err_idx:
-                err_c = -abs(int(literals[err_idx]))
-            elif p.op1 == "add" and p.rhs1 in ("lit0", "lit1") and len(literals) > err_idx:
-                err_c = _i32_wrap(int(literals[err_idx]))
+            err_c = _result_code(p, literals)
             vars_t = ()
             body = (
                 {

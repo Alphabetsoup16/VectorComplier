@@ -117,11 +117,45 @@ info = inspect_checkpoint_header("qwen3_14b_exec_ir160.safetensors")
 print(info.head_type, info.layer_split, info.num_params)
 ```
 
-### 8. Direct Arena v2 — Fast 3-Head Consensus (`Qwen3-14B`, `0` Source Tokens)
+### 8. Direct Arena v3 — Calibrated 3-Head Consensus (`Qwen3-14B`, `0` Source Tokens)
 
-> **Install:** `vectorcompiler.arena_consensus` (`load_arena_direct_v2_consensus`, `FastConsensusArenaV2Runner`) ships in `vectorcompiler>=6.14.0`:
+> **Install:** `vectorcompiler.arena_direct_v3` and `vectorcompiler.arena_consensus` (`load_arena_direct_v3_consensus`, `FastConsensusArenaV3Runner`) ship in `vectorcompiler>=6.15.0`:
 > ```bash
-> pip install "vectorcompiler>=6.14.0"
+> pip install "vectorcompiler>=6.15.0"
+> ```
+
+Load the pinned `Qwen/Qwen3-14B` (`40c069824f4251a91eefaf281ebe4c544efd3e18`) Direct Arena v3 calibrated consensus ensemble (`swolf616/vectorcompiler`, revision `fdf76479cb5ff63d215737e6b2ae9ba6799483a3`) with SHA-256 verification and pass the manifest's `pinned_operating_point` (`cal_p95_jsd05`) explicitly (`decode_consensus_fast` defaults to ungated thresholds when omitted):
+
+```python
+from vectorcompiler import (
+    ARENA_DIRECT_V3_PUBLIC_RELEASE,
+    load_arena_direct_v3_consensus,
+)
+
+runner, manifest = load_arena_direct_v3_consensus(
+    "/path/to/qwen3_14b_arena_direct_v3_consensus.json", device="cuda"
+)
+op = manifest["pinned_operating_point"]  # cal_p95_jsd05
+pred = runner.decode_consensus_fast(
+    enc_stack,
+    enc_pad_mask,
+    prompt=prompt,
+    temperatures=op["temperatures"],
+    tau_cal_prob=float(op["tau_cal_prob"]),  # 0.95
+    tau_max_jsd=float(op["tau_max_jsd"]),  # 0.05
+    tau_abstain=float(op["tau_abstain"]),  # 0.05
+    early_exit=bool(op["early_exit"]),  # True
+)
+# Verified at 0/730 wrong-emits, 268/268 safety abstention, 0 boundary failures, 536/730 PO / 529/730 IG.
+```
+
+> **Scope note:** `cal_p95_jsd05` enforces `0/730` wrong-emits and `268/268` safety abstention by abstaining on ambiguous or out-of-distribution phrasings (`31/60` on the disjoint 60-task suite, `70/128` on Unseen Contract Suite C). For `interface_given` mode, supply `manifest["calibration"]["interface_given_temperatures"]`. See `ARENA_DIRECT_V3_PUBLIC_RELEASE` for pinned SHA-256 digests.
+
+### 9. Direct Arena v2 — Fast 3-Head Consensus (`Qwen3-14B`, `0` Source Tokens)
+
+> **Install:** `vectorcompiler.arena_consensus` (`load_arena_direct_v2_consensus`, `FastConsensusArenaV2Runner`) ships in `vectorcompiler>=6.15.0`:
+> ```bash
+> pip install "vectorcompiler>=6.15.0"
 > ```
 
 Load the pinned `Qwen/Qwen3-14B` Direct Arena v2 consensus ensemble (`swolf616/vectorcompiler`, revision `95c01e041d5eed433749309f2f6d3aaf835fa86a`) with SHA-256 verification and pass the manifest's `pinned_operating_point` explicitly (`decode_consensus_fast` defaults to `tau_prob=0.0`, ungated, when omitted):

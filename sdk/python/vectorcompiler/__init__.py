@@ -5,16 +5,23 @@ from __future__ import annotations
 from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
-__version__ = "6.14.0"
+__version__ = "6.15.0"
 
 if TYPE_CHECKING:
     from .adaptive_spec import AdaptiveDraftController as AdaptiveDraftController
     from .adaptive_spec import MacroPrefixMotifTable as MacroPrefixMotifTable
     from .arena_consensus import ARENA_DIRECT_V2_PUBLIC_RELEASE as ARENA_DIRECT_V2_PUBLIC_RELEASE
+    from .arena_consensus import ARENA_DIRECT_V3_PUBLIC_RELEASE as ARENA_DIRECT_V3_PUBLIC_RELEASE
     from .arena_consensus import FastConsensusArenaV2Runner as FastConsensusArenaV2Runner
+    from .arena_consensus import FastConsensusArenaV3Runner as FastConsensusArenaV3Runner
+    from .arena_consensus import NonfiniteLegalLogit as NonfiniteLegalLogit
     from .arena_consensus import build_arena_direct_v2_head as build_arena_direct_v2_head
+    from .arena_consensus import build_arena_direct_v3_head as build_arena_direct_v3_head
+    from .arena_consensus import compute_step_signals as compute_step_signals
     from .arena_consensus import load_arena_direct_v2_checkpoint as load_arena_direct_v2_checkpoint
     from .arena_consensus import load_arena_direct_v2_consensus as load_arena_direct_v2_consensus
+    from .arena_consensus import load_arena_direct_v3_checkpoint as load_arena_direct_v3_checkpoint
+    from .arena_consensus import load_arena_direct_v3_consensus as load_arena_direct_v3_consensus
     from .arena_direct_v2 import DIRECT_MAX_SEQ_LEN as DIRECT_MAX_SEQ_LEN
     from .arena_direct_v2 import DIRECT_VOCAB as DIRECT_VOCAB
     from .arena_direct_v2 import DIRECT_VOCAB_SIZE as DIRECT_VOCAB_SIZE
@@ -27,6 +34,28 @@ if TYPE_CHECKING:
     from .arena_direct_v2 import extract_direct_v2_literals as extract_direct_v2_literals
     from .arena_direct_v2 import legal_next_direct_v2_tokens as legal_next_direct_v2_tokens
     from .arena_direct_v2 import validate_direct_v2 as validate_direct_v2
+    from .arena_direct_v3 import DIRECT_V3_ABSTAIN_ID as DIRECT_V3_ABSTAIN_ID
+    from .arena_direct_v3 import DIRECT_V3_BOS_ID as DIRECT_V3_BOS_ID
+    from .arena_direct_v3 import DIRECT_V3_MAX_SEQ_LEN as DIRECT_V3_MAX_SEQ_LEN
+    from .arena_direct_v3 import DIRECT_V3_PAD_ID as DIRECT_V3_PAD_ID
+    from .arena_direct_v3 import DIRECT_V3_TOKEN_TO_ID as DIRECT_V3_TOKEN_TO_ID
+    from .arena_direct_v3 import DIRECT_V3_VOCAB as DIRECT_V3_VOCAB
+    from .arena_direct_v3 import DIRECT_V3_VOCAB_SIZE as DIRECT_V3_VOCAB_SIZE
+    from .arena_direct_v3 import TARGET_VERSION_V3 as TARGET_VERSION_V3
+    from .arena_direct_v3 import ArenaDirectV3Program as ArenaDirectV3Program
+    from .arena_direct_v3 import bind_direct_v3_literals as bind_direct_v3_literals
+    from .arena_direct_v3 import canonical_direct_v3_key as canonical_direct_v3_key
+    from .arena_direct_v3 import (
+        compile_and_run_direct_v3_wasm as compile_and_run_direct_v3_wasm,
+    )
+    from .arena_direct_v3 import decode_tokens_to_direct_v3 as decode_tokens_to_direct_v3
+    from .arena_direct_v3 import direct_v3_max_lit_needed as direct_v3_max_lit_needed
+    from .arena_direct_v3 import direct_v3_output_mode as direct_v3_output_mode
+    from .arena_direct_v3 import direct_v3_to_arena_micro_ir as direct_v3_to_arena_micro_ir
+    from .arena_direct_v3 import encode_direct_v3_to_tokens as encode_direct_v3_to_tokens
+    from .arena_direct_v3 import extract_direct_v3_literals as extract_direct_v3_literals
+    from .arena_direct_v3 import legal_next_direct_v3_tokens as legal_next_direct_v3_tokens
+    from .arena_direct_v3 import validate_direct_v3 as validate_direct_v3
     from .arena_micro_ir import ArenaGuard as ArenaGuard
     from .arena_micro_ir import ArenaMicroIRSpec as ArenaMicroIRSpec
     from .arena_micro_ir import ArenaPass as ArenaPass
@@ -227,13 +256,22 @@ if TYPE_CHECKING:
 _EXPORTS = {
     "AGENT_PRESETS": "launch",
     "ARENA_DIRECT_V2_PUBLIC_RELEASE": "arena_consensus",
+    "ARENA_DIRECT_V3_PUBLIC_RELEASE": "arena_consensus",
     "CAND_FEATURE_DIM": "decomposer",
     "CODEC_SCHEMA_VERSION": "motif_codec",
     "DAG_OUTLINER_ARCH": "dag_outliner",
     "DAG_TOPOLOGIES": "dag_outliner",
     "DIRECT_MAX_SEQ_LEN": "arena_direct_v2",
+    "DIRECT_V3_ABSTAIN_ID": "arena_direct_v3",
+    "DIRECT_V3_BOS_ID": "arena_direct_v3",
+    "DIRECT_V3_MAX_SEQ_LEN": "arena_direct_v3",
+    "DIRECT_V3_PAD_ID": "arena_direct_v3",
+    "DIRECT_V3_TOKEN_TO_ID": "arena_direct_v3",
+    "DIRECT_V3_VOCAB": "arena_direct_v3",
+    "DIRECT_V3_VOCAB_SIZE": "arena_direct_v3",
     "DIRECT_VOCAB": "arena_direct_v2",
     "DIRECT_VOCAB_SIZE": "arena_direct_v2",
+    "TARGET_VERSION_V3": "arena_direct_v3",
     "FROZEN_PILOT_CAP": "stage_conditioned",
     "INTERFACE_EXTRACTOR_ARCH": "interface_extractor",
     "MODEL_ALIASES": "auto",
@@ -248,6 +286,7 @@ _EXPORTS = {
     "AgentPreset": "launch",
     "AlignedResultProjector": "latent_gate",
     "ArenaDirectV2Program": "arena_direct_v2",
+    "ArenaDirectV3Program": "arena_direct_v3",
     "ArenaGuard": "arena_micro_ir",
     "ArenaMicroIRSpec": "arena_micro_ir",
     "ArenaPass": "arena_micro_ir",
@@ -286,6 +325,8 @@ _EXPORTS = {
     "ExecutionFeedbackSpec": "decomposer",
     "ExecutionResultSpec": "latent_gate",
     "FastConsensusArenaV2Runner": "arena_consensus",
+    "FastConsensusArenaV3Runner": "arena_consensus",
+    "NonfiniteLegalLogit": "arena_consensus",
     "GateVerdict": "latent_gate",
     "HierarchicalLatentPlanner": "planner",
     "InferredInterface": "interface_extractor",
@@ -339,8 +380,11 @@ _EXPORTS = {
     "attach_executable_head": "executable_head",
     "autoregressive_masked_greedy_decode": "block_drafter",
     "block_speculative_decode": "block_drafter",
+    "bind_direct_v3_literals": "arena_direct_v3",
     "build_agent_launch_env": "launch",
     "build_arena_direct_v2_head": "arena_consensus",
+    "build_arena_direct_v3_head": "arena_consensus",
+    "compute_step_signals": "arena_consensus",
     "build_dag_outline_prompt": "dag_outliner",
     "build_frozen_group_splits": "p2_decision_gate",
     "build_neutral_length_matched_packet": "stage_conditioned",
@@ -348,6 +392,8 @@ _EXPORTS = {
     "build_reserved_confirmation_manifest": "p2_decision_gate",
     "build_verdict_assumptions": "router",
     "canonical_direct_v2_key": "arena_direct_v2",
+    "canonical_direct_v3_key": "arena_direct_v3",
+    "compile_and_run_direct_v3_wasm": "arena_direct_v3",
     "canonical_sig_id": "interface_extractor",
     "canonicalize_prompt": "ratchet_cache",
     "classify_request": "router",
@@ -365,10 +411,15 @@ _EXPORTS = {
     "create_latent_http_server": "server",
     "default_stage_specs_for_topology": "dag_outliner",
     "decode_tokens_to_direct_v2": "arena_direct_v2",
+    "decode_tokens_to_direct_v3": "arena_direct_v3",
     "detect_model_profile": "server",
     "direct_v2_output_mode": "arena_direct_v2",
     "direct_v2_to_arena_micro_ir": "arena_direct_v2",
+    "direct_v3_max_lit_needed": "arena_direct_v3",
+    "direct_v3_output_mode": "arena_direct_v3",
+    "direct_v3_to_arena_micro_ir": "arena_direct_v3",
     "encode_direct_v2_to_tokens": "arena_direct_v2",
+    "encode_direct_v3_to_tokens": "arena_direct_v3",
     "encode_execution_feedback": "decomposer",
     "encode_execution_result": "latent_gate",
     "encode_f16_b64": "latent",
@@ -382,6 +433,7 @@ _EXPORTS = {
     "evaluate_paired_arm_gate": "p2_decision_gate",
     "expand_macro_motifs": "decomposer",
     "extract_direct_v2_literals": "arena_direct_v2",
+    "extract_direct_v3_literals": "arena_direct_v3",
     "find_manifold_binary": "client",
     "format_row_prompt": "prompt_conditioning",
     "format_sig_header_v1": "prompt_conditioning",
@@ -392,8 +444,11 @@ _EXPORTS = {
     "inspect_checkpoint_header": "executable_head",
     "interface_from_public_cases": "interface_extractor",
     "legal_next_direct_v2_tokens": "arena_direct_v2",
+    "legal_next_direct_v3_tokens": "arena_direct_v3",
     "load_arena_direct_v2_checkpoint": "arena_consensus",
     "load_arena_direct_v2_consensus": "arena_consensus",
+    "load_arena_direct_v3_checkpoint": "arena_consensus",
+    "load_arena_direct_v3_consensus": "arena_consensus",
     "load_native_wasm_head_metadata": "mlx_runtime",
     "load_safetensors_selective": "mlx_runtime",
     "localize_general_divergence": "trace_repair",
@@ -421,6 +476,7 @@ _EXPORTS = {
     "validate_arena_micro_ir": "arena_micro_ir",
     "validate_composition_edge": "composition_diag",
     "validate_direct_v2": "arena_direct_v2",
+    "validate_direct_v3": "arena_direct_v3",
     "verify_block_greedy": "block_drafter",
     "vllm_worker_patch_snippet": "engine_tap",
 }
