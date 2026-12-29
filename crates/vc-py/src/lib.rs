@@ -560,6 +560,11 @@ fn eval_single_cases_request(req: &Value) -> Value {
         None
     };
 
+    let mut session = if cases.len() > 1 {
+        compiled.prepare_stateless_invoke(export)
+    } else {
+        None
+    };
     let mut passed = 0usize;
     let mut trapped = false;
     for case in cases {
@@ -623,7 +628,9 @@ fn eval_single_cases_request(req: &Value) -> Value {
                 }
             }
         } else {
-            let exec_res = if let Some(reg) = reg_opt {
+            let exec_res = if let Some(session) = session.as_mut() {
+                session.invoke_scalar_return(&args, limits)
+            } else if let Some(reg) = reg_opt {
                 compiled.invoke_scalar_return_with_host(export, &args, limits, reg)
             } else {
                 compiled.invoke_scalar_return(export, &args, limits)
@@ -943,7 +950,7 @@ impl CompiledWindow {
     }
 }
 
-/// Reuse Wasmtime compilation while keeping each call's store and fuel independent.
+/// Reuse Wasmtime compilation and stateless instances with independent fuel per call.
 #[pyclass(frozen, module = "vectorcompiler._vc_py")]
 struct CompiledI32 {
     module: CompiledModule,
@@ -970,14 +977,15 @@ impl CompiledI32 {
     ) -> PyResult<Vec<i32>> {
         let limits = Limits { fuel, max_wall_ms };
         py.allow_threads(|| {
-            rows.iter()
-                .enumerate()
-                .map(|(i, args)| {
-                    self.module
-                        .invoke_i32_return(export, args, limits)
-                        .map_err(|err| PyRuntimeError::new_err(format!("row {i}: {err}")))
+            self.module
+                .invoke_i32_batch_parallel(export, &rows, limits, 1)
+                .map_err(|err| {
+                    let message = match err.chain().nth(1) {
+                        Some(cause) => format!("{err}: {cause}"),
+                        None => err.to_string(),
+                    };
+                    PyRuntimeError::new_err(message)
                 })
-                .collect()
         })
     }
 

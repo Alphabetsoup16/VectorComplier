@@ -16,8 +16,8 @@ use vc_verify::{
     load_certificate_envelope, parse_ed25519_signing_key, parse_ed25519_verifying_key,
     resolve_ed25519_signing_key, sha256_hex, sign_certificate_ed25519, verify_certificate_ed25519,
     verify_receipt_path, CompileLimits, CompiledComponent, CompiledModule, ContractAttestation,
-    DsseEnvelope, ExecutionAttestation, HostRegistry, Limits, MemoryReadOffset, PolicyAttestation,
-    SafetyCertificate, WasmPolicy, WasmScalar, CERTIFICATE_SCHEMA_VERSION,
+    DsseEnvelope, ExecutionAttestation, HostRegistry, InvokeSession, Limits, MemoryReadOffset,
+    PolicyAttestation, SafetyCertificate, WasmPolicy, WasmScalar, CERTIFICATE_SCHEMA_VERSION,
 };
 
 use super::common::{
@@ -929,6 +929,7 @@ fn execute_case(
     read_mem_len: usize,
     limits: Limits,
     reg_opt: Option<&HostRegistry>,
+    session: Option<&mut InvokeSession>,
 ) -> Result<ExecuteCaseOutput, OpError> {
     if init_mem.is_some() || compiled.has_memory() {
         let mem_in = init_mem.unwrap_or(&[]);
@@ -963,7 +964,9 @@ fn execute_case(
             mem_out,
         ))
     } else if let Some(ref sargs) = spec.typed_args {
-        let val = if let Some(reg) = reg_opt {
+        let val = if let Some(session) = session {
+            session.invoke_scalar_return(sargs, limits)
+        } else if let Some(reg) = reg_opt {
             compiled.invoke_scalar_return_with_host(export, sargs, limits, reg)
         } else {
             compiled.invoke_scalar_return(export, sargs, limits)
@@ -976,14 +979,18 @@ fn execute_case(
         })?;
         Ok((val, None, None, Vec::new()))
     } else {
-        let (val, used) = compiled
-            .invoke_i32_return_with_fuel_used(export, &spec.arg_vals, limits, reg_opt)
-            .map_err(|e| {
-                OpError::new(
-                    format!("Wasm execution failed: {e:#}"),
-                    "Check `export` name, `args` arity, or increase `fuel`.",
-                )
-            })?;
+        let (val, used) = match session {
+            Some(session) => session.invoke_i32_return_with_fuel_used(&spec.arg_vals, limits),
+            None => {
+                compiled.invoke_i32_return_with_fuel_used(export, &spec.arg_vals, limits, reg_opt)
+            }
+        }
+        .map_err(|e| {
+            OpError::new(
+                format!("Wasm execution failed: {e:#}"),
+                "Check `export` name, `args` arity, or increase `fuel`.",
+            )
+        })?;
         Ok((WasmScalar::I32(val), Some(used), None, Vec::new()))
     }
 }
@@ -1260,6 +1267,11 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
     if let Some(specs) = batch_cases {
         let compact = args.get("compact_memory").and_then(Value::as_bool) == Some(true);
         let total = specs.len();
+        let mut session = if total > 1 && init_mem.is_none() {
+            compiled.prepare_stateless_invoke(export)
+        } else {
+            None
+        };
         let mut passed = 0usize;
         let mut any_expect = false;
         let mut all_matched = true;
@@ -1280,6 +1292,7 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
                     read_mem_len,
                     limits,
                     reg_opt.as_ref(),
+                    session.as_mut(),
                 )?;
                 let scalar_json = scalar_to_json(&output.0)?;
                 Ok((spec, output, scalar_json))
@@ -1387,6 +1400,7 @@ pub(crate) fn op_run(args: &serde_json::Map<String, Value>) -> Result<OpOutcome,
         read_mem_len,
         limits,
         reg_opt.as_ref(),
+        None,
     )?;
 
     let got_i32 = scalar_i32_value(&got_scalar);
@@ -1584,6 +1598,43 @@ mod receipt_tests {
         assert_eq!(rows[1]["trapped"], false);
         assert_eq!(rows[2]["index"], 2);
         assert_eq!(rows[2]["result_i32"], 7);
+    }
+
+    #[test]
+    fn batched_stateless_rows_match_fresh_values_and_fuel() {
+        use serde_json::json;
+        let mut request = json!({"ir_tokens": "arg0 arg1 add ret"});
+        let rows = [
+            json!({"args": [6, 7]}),
+            json!({"args": [1]}),
+            json!({"typed_args": [{"type":"i32","value":10},{"type":"i32","value":5}]}),
+            json!({"args": [6, 7]}),
+        ];
+        let run = |request: &serde_json::Value| {
+            super::op_run(request.as_object().expect("request"))
+                .expect("run")
+                .structured
+        };
+        let mut batch_request = request.clone();
+        batch_request["cases"] = json!(rows);
+        batch_request["continue_on_error"] = json!(true);
+        let batch = run(&batch_request);
+        assert_eq!(batch["cases_passed"], 3);
+        assert_eq!(batch["batch_results"][1]["trapped"], false);
+        for index in [0, 2, 3] {
+            request
+                .as_object_mut()
+                .expect("request")
+                .retain(|key, _| key == "ir_tokens");
+            request
+                .as_object_mut()
+                .expect("request")
+                .extend(rows[index].as_object().expect("row").clone());
+            let fresh = run(&request);
+            let reused = &batch["batch_results"][index];
+            assert_eq!(reused["result_scalar"], fresh["result_scalar"]);
+            assert_eq!(reused["fuel_used"], fresh["fuel_used"]);
+        }
     }
 
     #[test]
