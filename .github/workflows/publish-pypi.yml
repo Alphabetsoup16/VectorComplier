@@ -92,7 +92,7 @@ jobs:
 
   publish-pypi:
     name: Publish to PyPI (OIDC Trusted Publishing)
-    needs: attach-python
+    needs: build-python
     permissions:
       id-token: write
     if: startsWith(github.ref, 'refs/tags/v') && vars.PYPI_TRUSTED_PUBLISHER_ENABLED == 'true'
