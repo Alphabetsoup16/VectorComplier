@@ -136,6 +136,8 @@ if TYPE_CHECKING:
     from .engine_tap import VllmHiddenStateTap as VllmHiddenStateTap
     from .engine_tap import sglang_model_runner_snippet as sglang_model_runner_snippet
     from .engine_tap import vllm_worker_patch_snippet as vllm_worker_patch_snippet
+    from .exec14b import ArenaProgram as ArenaProgram
+    from .exec14b import ExecutionModel as ExecutionModel
     from .executable_head import CheckpointHeaderInfo as CheckpointHeaderInfo
     from .executable_head import ExecutableHeadBundle as ExecutableHeadBundle
     from .executable_head import ExecutableHeadSpec as ExecutableHeadSpec
@@ -287,6 +289,8 @@ _EXPORTS = {
     "AlignedResultProjector": "latent_gate",
     "ArenaDirectV2Program": "arena_direct_v2",
     "ArenaDirectV3Program": "arena_direct_v3",
+    "ArenaProgram": "exec14b",
+    "ExecutionModel": "exec14b",
     "ArenaGuard": "arena_micro_ir",
     "ArenaMicroIRSpec": "arena_micro_ir",
     "ArenaPass": "arena_micro_ir",

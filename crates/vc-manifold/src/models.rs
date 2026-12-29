@@ -11,6 +11,9 @@ pub enum Pack {
     /// Apple silicon MLX 4-bit plus the v5 execution head.
     #[value(name = "exec-4b")]
     Exec4b,
+    /// Qwen3-14B BF16 and three calibrated array heads (~30 GB, `PyTorch`).
+    #[value(name = "exec-14b")]
+    Exec14b,
     /// Small Rust synth checkpoints, no LLM required.
     Core,
 }
@@ -22,16 +25,25 @@ pub enum ModelAction {
         #[arg(value_enum)]
         model: Pack,
     },
-    /// Show the local exec-4b installation without network access.
-    List,
+    /// Show the local installation without network access.
+    List {
+        #[arg(default_value = "exec-4b",value_parser=["exec-4b","exec-14b"])]
+        model: String,
+    },
     /// Show the active revision and whether the shared worker is loaded.
-    Status,
-    /// Check the public Hugging Face channel without changing the installation.
+    Status {
+        #[arg(default_value = "exec-4b",value_parser=["exec-4b","exec-14b"])]
+        model: String,
+    },
+    /// Check the exec-4b Hugging Face channel without changing the installation.
     Check,
-    /// Install the compatible head promoted on Hugging Face, then unload the old worker.
+    /// Install the compatible exec-4b head promoted on Hugging Face, then unload the old worker.
     Update,
     /// Stop the shared worker without deleting weights.
-    Unload,
+    Unload {
+        #[arg(default_value = "exec-4b",value_parser=["exec-4b","exec-14b"])]
+        model: String,
+    },
     /// Delete only managed exec-4b weights, including previous revisions.
     Remove {
         #[arg(value_parser = ["exec-4b"])]
@@ -43,12 +55,18 @@ impl ModelAction {
     pub fn name(&self) -> &'static str {
         match self {
             Self::Pull { model: Pack::Core } => "core",
+            Self::Pull {
+                model: Pack::Exec14b,
+            } => "14b-pull",
+            Self::Status { model } if model == "exec-14b" => "14b-status",
+            Self::Unload { model } if model == "exec-14b" => "14b-unload",
             Self::Pull { .. } => "pull",
-            Self::List => "list",
-            Self::Status => "status",
+            Self::List { model } if model == "exec-14b" => "14b-status",
+            Self::List { .. } => "list",
+            Self::Status { .. } => "status",
             Self::Check => "check",
             Self::Update => "update",
-            Self::Unload => "unload",
+            Self::Unload { .. } => "unload",
             Self::Remove { .. } => "remove",
         }
     }
@@ -62,10 +80,11 @@ pub fn doctor() -> Value {
             json!({"sdk":null,"error":e.to_string(),"hint":"Install the matching vectorcompiler[mlx] SDK on Apple silicon or use solve."})
         }
     };
+    let array = call("14b-status", &json!({})).unwrap_or_else(|e| json!({"error":e.to_string()}));
     let z3 = std::env::var_os("PATH")
         .is_some_and(|paths| std::env::split_paths(&paths).any(|p| p.join("z3").is_file()));
-    json!({"version":env!("CARGO_PKG_VERSION"),"solve":true,"exec_4b":neural,"z3_on_path":z3,
-        "profiles":["--compact","--compact --attached","--compact --exec-4b","--bits-only"]})
+    json!({"version":env!("CARGO_PKG_VERSION"),"solve":true,"exec_4b":neural,"exec_14b":array,"z3_on_path":z3,
+        "profiles":["--compact","--compact --attached","--compact --exec-4b","--compact --exec-14b","--bits-only"]})
 }
 
 pub fn catalog(profile: crate::cli::Profile) -> Vec<ToolDef> {
@@ -113,6 +132,22 @@ pub fn catalog(profile: crate::cli::Profile) -> Vec<ToolDef> {
             annotations: ToolAnnotations {read_only_hint:true, destructive_hint:false, idempotent_hint:true, open_world_hint:false},
         });
     }
+    if profile.exec_14b {
+        let array = json!({"type":"array","maxItems":256,"items":{"type":"number"}});
+        tools.push(ToolDef {
+            name:"manifold_execute_array", cli_subcommand:"execute",
+            title:"Predict and run an array computation",
+            description:"Use exec-14b for short typed array tasks (i32, u8, f32). Supply one array, optional scalar s0, and distinct checks. On abstained=true there is no result. Do not guess or weaken checks. Outputs are predictions, not proofs. Offline.",
+            input_schema:json!({"type":"object","additionalProperties":false,"required":["prompt","input"],
+                "properties":{"prompt":{"type":"string","minLength":1,"maxLength":512},"input":array,"elem_type":{"type":"string","enum":["i32","u8","f32"]},"s0":{"type":"number"},
+                "cases":{"type":"array","maxItems":32,"items":{"type":"object","additionalProperties":false,
+                "required":["input","expect"],"properties":{"input":array,"s0":{"type":"number"},
+                "expect":{"oneOf":[{"type":"number"},array]}}}}}}),
+            output_schema:json!({"type":"object","required":["abstained","model","verified","policy"],
+                "properties":{"abstained":{"type":"boolean"},"model":{"const":"exec-14b"},"verified":{"const":false},"policy":{"const":"cal_p95_jsd05"}}}),
+            annotations:ToolAnnotations{read_only_hint:true,destructive_hint:false,idempotent_hint:true,open_world_hint:false},
+        });
+    }
     tools
 }
 
@@ -149,7 +184,12 @@ pub fn call(action: &str, args: &Value) -> Result<Value> {
     ensure!(
         !reason.contains("No module named 'vectorcompiler")
             && !reason.contains("No module named vectorcompiler"),
-        "Set MANIFOLD_PYTHON to the Python with vectorcompiler[mlx]=={} installed.",
+        "Set MANIFOLD_PYTHON to the Python with vectorcompiler[{}]=={} installed.",
+        if action.starts_with("14b-") {
+            "torch"
+        } else {
+            "mlx"
+        },
         env!("CARGO_PKG_VERSION")
     );
     ensure!(output.status.success(), "{}", reason.trim());
@@ -202,6 +242,39 @@ fn prepare(args: &mut Value) -> Result<Option<i32>, OpError> {
         args["cases"] = json!(checks);
     }
     Ok(expected)
+}
+
+pub fn execute_array(args: &Value) -> Result<OpOutcome, OpError> {
+    let hint="Use manifold models status exec-14b. Pass one array and independent checks. Do not weaken failed checks.";
+    if args.to_string().len() > 60_000
+        || !args.as_object().is_some_and(|obj| {
+            obj.keys().all(|k| {
+                matches!(
+                    k.as_str(),
+                    "input" | "prompt" | "cases" | "s0" | "elem_type"
+                )
+            })
+        })
+    {
+        return Err(OpError::new("Invalid or oversized exec-14b request", hint));
+    }
+    let structured = call("14b-execute", args).map_err(|e| OpError::new(e.to_string(), hint))?;
+    let summary = if structured["abstained"] == true {
+        format!(
+            "exec-14b abstained at {} ({}). No program was executed.",
+            structured["decision"].as_str().unwrap_or("decode"),
+            structured["reason"].as_str().unwrap_or("unknown")
+        )
+    } else {
+        format!(
+            "{} (exec-14b, {} examples passed, unverified)",
+            structured["result"], structured["cases_passed"]
+        )
+    };
+    Ok(OpOutcome {
+        summary,
+        structured,
+    })
 }
 
 pub fn execute(args: &Value) -> Result<OpOutcome, OpError> {

@@ -266,6 +266,9 @@ _V2_FLT_RE = re.compile(r"(?<![A-Za-z0-9_.])-?\d+(?:\.\d+)?(?!-bit\b|[A-Za-z0-9_
 
 def extract_direct_v2_literals(prompt: str, elem_type: str = "i32") -> list[int | float]:
     """Extract unique non-zero typed literals from raw prompt (`zero` has its own IR token)."""
+    # A sentence terminator is not part of a decimal or a dotted identifier.
+    if elem_type != "f32" and "." in prompt:
+        prompt = re.sub(r"(?<=\d)\.(?=\s|$)", " ", prompt)
     return _scan_direct_literals(_DIRECT_SHAPE_RE.sub(" ", str(prompt)), elem_type)
 
 

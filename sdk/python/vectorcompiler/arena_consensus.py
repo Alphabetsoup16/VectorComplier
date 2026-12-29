@@ -1006,6 +1006,13 @@ class FastConsensusArenaV3Runner(FastConsensusArenaV2Runner):
                         "program": None,
                         "abstained": True,
                         "agreed": not disagree,
+                        "stop_reason": (
+                            "head_disagreement"
+                            if len(set(chosen_ids)) != 1
+                            else "explicit_abstention"
+                            if disagree
+                            else "confidence_gate"
+                        ),
                         "min_step_prob": 0.0 if disagree else float(min_prob),
                         "min_margin": 0.0 if disagree else float(min_margin),
                         "min_logit_margin": cur_lm,

@@ -10,7 +10,8 @@ license: Apache-2.0
 
 - For known integer operations, use `manifold solve` or `manifold_solve`. Use one formula like `(x+y)*z` or a postfix program. Bind signed i32 operands in order as `x y z w`. Use every supplied operand.
 - For repeated inputs, send up to 64 equal-width rows at once. Pipe JSON with `--input -`. If the host offers attached rows, send only `prompt`. Reuse an existing MCP connection for successive batches. Avoid one shell process per row. For a literal expression, `manifold bits` also works.
-- For model prediction, use `manifold execute` or `manifold_execute`. Check availability with `manifold doctor --json` when needed. Supply independent examples with distinct inputs excluding the requested input. Exact prompts `x XOR y` and `popcount(x)` generate checks when omitted. Switch methods on rejection without weakening checks.
+- For typed arrays, use `manifold execute --model exec-14b` or `manifold_execute_array` when offered. State the element type, pass one array, and use distinct checks with `input` and `expect`. Respect abstentions. Never pull weights implicitly.
+- For scalar model prediction, use `manifold execute` or `manifold_execute`. Check availability with `manifold doctor --json` when needed. Supply independent examples with distinct inputs excluding the requested input. Exact prompts `x XOR y` and `popcount(x)` generate checks when omitted. Switch methods on rejection without weakening checks.
 - For an existing program use `run`. For synthesis from examples use `synth`. For equivalence use `verify`. Use `superopt` for optimization and inspect the proof or counterexample. Use `launch` only when the requested agent workflow needs it.
 
 ## Common calls on 6.11+
