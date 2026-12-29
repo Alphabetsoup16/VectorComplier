@@ -4,6 +4,8 @@
 
 Our goal is for one model to turn an unfamiliar request into a reusable WebAssembly program with zero source-code tokens.
 
+On [998 unseen and disjoint tasks with **Direct Arena v3** (`Qwen3-14B`, `v6.15.0`)](#what-the-tests-show), calibrated 3-head consensus hit **`0 / 730` wrong-emits**, **`268 / 268` safety abstention**, **`0` boundary-witness failures**, and **`536 / 730` accepted** (`44.56 ms` head decode, `1.81 ms` warm Wasm) — with **zero source-code tokens**. Install via `pip install "vectorcompiler>=6.15.0"` or grab the weights from [Hugging Face (`fdf76479`)](https://huggingface.co/swolf616/vectorcompiler/tree/fdf76479cb5ff63d215737e6b2ae9ba6799483a3).
+
 On [136 tasks with Qwen3-4B](#what-the-tests-show), median time to generate and test a program was **79 ms** with VectorCompiler and **699 ms** with Python generation.
 
 **[Try the playground →](https://alphabetsoup16.github.io/VectorComplier/#demo)** · [Run locally](#try-the-compiler) · [Python SDK](sdk/python/README.md) · [Models](https://huggingface.co/swolf616/vectorcompiler)
@@ -79,19 +81,39 @@ MANIFOLD_BIN="$PWD/target/release/manifold" python3 examples/real_world_workflow
 
 ## What the tests show
 
+### Direct Arena v3 · Calibrated 3-Head Consensus (`Qwen3-14B`, `v6.15.0`)
+
+A frozen `Qwen/Qwen3-14B` (`40c069824f4251a91eefaf281ebe4c544efd3e18`) paired with three lightweight execution heads (`3 × 36.7 MB` fp32 safetensors, `V=130`, `L=16`) compiles `i32`/`u8`/`f32` folds, slices, result guards, and 4-field records directly to sandboxed WebAssembly with **zero source-code tokens**. At the pinned `cal_p95_jsd05` operating point (`tau_cal_prob=0.95`, `tau_max_jsd=0.05`, `tau_abstain=0.05`):
+
+| Suite (`998` tasks total) | `prompt_only` | `interface_given` | Wrong emits | Safety abstain | Boundary failures |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Unseen Contract Suite A (`160` exec + `64` neg) | **`130 / 160`** | **`129 / 160`** | **`0`** | **`64 / 64`** | **`0`** |
+| Unseen Contract Suite B (`160` exec + `64` neg) | **`117 / 160`** | **`117 / 160`** | **`0`** | **`64 / 64`** | **`0`** |
+| Unseen Contract Suite C (`128` exec + `64` neg) | **`70 / 128`** | **`70 / 128`** | **`0`** | **`64 / 64`** | **`0`** |
+| Disjoint 60-Task Suite (`60` exec + `12` neg) | **`31 / 60`** | **`29 / 60`** | **`0`** | **`12 / 12`** | **`0`** |
+| Contrast 36-Task Suite (`36` exec) | **`31 / 36`** | **`26 / 36`** | **`0`** | `—` | **`0`** |
+| Held-Out Arena v3 (`186` exec + `64` neg) | **`157 / 186`** | **`158 / 186`** | **`0`** | **`64 / 64`** | **`0`** |
+| **TOTAL (`730` exec + `268` neg)** | **`536 / 730` (`73.4%`)** | **`529 / 730` (`72.5%`)** | **`0 / 730`** | **`268 / 268`** | **`0`** |
+
+- **Latency (`float32` stacked KV runner + early exit, excludes backbone prefill):** **`44.56 ms`** head decode · **`0.091 ms`** IR lowering · **`1.82 ms`** first / **`1.81 ms`** warm Wasm execution (`24 / 24` fast-vs-sequential parity, `max_abs_diff = 1.24e-5`).
+- **Invariance:** `shuffle_invariant=True` and `metadata_invariant=True` across all 6 suites × 2 modes.
+- **Scope:** `cal_p95_jsd05` holds `0 / 730` wrong-emits and `268 / 268` safety abstention by abstaining when heads disagree or confidence drops below threshold (`~27%` of executable tasks). See the [Python SDK guide](sdk/python/README.md) and [pinned Hugging Face weights](https://huggingface.co/swolf616/vectorcompiler/tree/fdf76479cb5ff63d215737e6b2ae9ba6799483a3).
+
+### Earlier Paired Baseline (`Qwen3-4B`, `136` tasks)
+
 On 136 small tasks, the Qwen3-4B execution model produced 136 programs that passed structural checks. **83 passed every supplied test.** [Try finding a wrong answer yourself.](https://alphabetsoup16.github.io/VectorComplier/#verify)
 
 [![Tasks solved and median time to generate and test a program. Execution model 83 in 79 ms, Python 72 in 699 ms, constrained Wasm text 34 in 1079 ms.](docs/assets/decoder-comparison.svg)](https://alphabetsoup16.github.io/VectorComplier/#results)
 
 Each method got one attempt and knew the input and output types. The [paired evaluation](benchmarks/results/m3_sealed_and_paired_qwen3_4b_results.json) measured six methods on one GPU. The chart shows three. [Timing](mlx/eval_m3_sealed_and_paired_cloud.py#L1518-L1599) excludes warmup and chat. The execution model averaged 18.37 internal instruction tokens.
 
-Results depend on the task. Python with supplied arguments did better on a separate 60-task test. On a [12-task pilot](docs/ROADMAP.md#generalization), even trying eight candidates solved only two tasks with the 14B model.
+Results depend on the task. Python with supplied arguments did better on a separate 60-task test. The earlier `v10` [12-task pilot](docs/ROADMAP.md#generalization) solved only 2 of 12 tasks with 14B search — the baseline that motivated Direct Arena v3 above.
 
 [All results](benchmarks/results) · [Evaluation protocol](docs/RESEARCH_PROTOCOL.md) · [Verification limits](docs/THREAT_MODEL.md) · [Dataset](https://huggingface.co/datasets/swolf616/executable-bench-296)
 
 ## What comes next
 
-Today’s models handle small calculations and some loops. Longer programs and unfamiliar tasks remain open [research questions](docs/ROADMAP.md).
+Direct Arena v3 now covers multi-mode `i32`/`u8`/`f32` folds, slices, result guards, and 4-field records with calibrated zero-wrong-emit gating. Longer multi-function programs and higher recall without relaxing the zero-wrong-emit boundary remain open [research questions](docs/ROADMAP.md).
 
 ## Build on VectorCompiler
 
