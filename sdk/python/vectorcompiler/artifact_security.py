@@ -16,7 +16,7 @@ import sqlite3
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 GENESIS_HASH = "0" * 64
 
@@ -512,8 +512,11 @@ class AuditEntry:
         }
 
 
-class AuditReplayLog:
-    """SQLite-backed hash-chained immutable audit ledger with optional JSONL export."""
+_AuditReplayLogT = TypeVar("_AuditReplayLogT", bound="_AuditReplayLog")
+
+
+class _AuditReplayLog:
+    """Shared storage and verification for the audit ledger."""
 
     def __init__(self, db_path: str | Path, jsonl_path: str | Path | None = None) -> None:
         self.db_path = Path(db_path)
@@ -544,7 +547,7 @@ class AuditReplayLog:
     def close(self) -> None:
         self._conn.close()
 
-    def __enter__(self) -> AuditReplayLog:
+    def __enter__(self: _AuditReplayLogT) -> _AuditReplayLogT:
         return self
 
     def __exit__(self, *_exc: object) -> None:
@@ -621,8 +624,7 @@ class AuditReplayLog:
                 fh.write(json.dumps(entry.to_dict(), sort_keys=True) + "\n")
         return entry
 
-    def verify_chain(self) -> tuple[bool, int | None]:
-        """Verify every SHA-256 link in SQLite order; return ``(ok, bad_seq)``."""
+    def _first_chain_error(self) -> tuple[int, str] | None:
         expected_prev = GENESIS_HASH
         rows = self._conn.execute(
             """
@@ -644,9 +646,21 @@ class AuditReplayLog:
                 "outputs_sha256": str(row[8]),
             }
             if str(row[9]) != expected_prev:
-                return False, seq
+                return seq, "broken_prev_hash"
             recomputed = _compute_entry_hash(expected_prev, payload)
             if str(row[10]) != recomputed:
-                return False, seq
+                return seq, "tampered_entry_hash"
             expected_prev = recomputed
-        return True, None
+        return None
+
+
+class AuditReplayLog(_AuditReplayLog):
+    """SQLite-backed hash-chained immutable audit ledger with optional JSONL export."""
+
+    def verify_chain(self) -> tuple[bool, int | None]:
+        """Verify every SHA-256 link in SQLite order; return ``(ok, bad_seq)``."""
+        error = self._first_chain_error()
+        if error is None:
+            return True, None
+        seq, _ = error
+        return False, seq

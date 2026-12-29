@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .client import ManifoldClient
-from .latent_gate import _gelu_tanh, _load_safetensors_np, _save_safetensors_np
+from .latent_gate import _load_safetensors_np, _save_safetensors_np
 from .planner import ModuleOutline, PlannedFuncSpec, compute_wavefront_levels
 
 if TYPE_CHECKING:
@@ -298,10 +298,6 @@ class LatentRepairHead:
             hidden_dim=int(meta.get("hidden_dim", "64")),
             source_model=str(meta.get("source_model", "")),
         )
-
-
-def _unused_import_keep(_x: np.ndarray) -> np.ndarray:
-    return _gelu_tanh(_x)
 
 
 @dataclass(frozen=True, slots=True)

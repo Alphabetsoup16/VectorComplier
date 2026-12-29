@@ -16,3 +16,5 @@ PYTHONPATH="$PWD/sdk/python:$PWD/mlx:$PWD" python -m pytest -q mlx/tests
 ```
 
 For model-side execution, see the [MLX runtime guide](../docs/MLX_AND_LATENT_SEARCH.md) and [model assets](../models/README.md). Check the evaluator's `--help` for its input suite, checkpoint and output requirements.
+
+Both M3 evaluators use [paired_metrics.py](paired_metrics.py). When staging a cloud run, keep that file beside the evaluator. Include `report_upload.py` for opt-in uploads. The metrics module uses only the Python standard library.

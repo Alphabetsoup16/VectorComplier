@@ -12,7 +12,6 @@ description = "Zero-FFI bitvector SMT (QF_BV) lowering and differential equivale
 anyhow = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-thiserror = { workspace = true }
 vc-ir = { path = "../vc-ir" }
 
 [dev-dependencies]
