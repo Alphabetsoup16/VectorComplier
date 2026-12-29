@@ -154,16 +154,6 @@ def _extract_reference_skeleton_prefix_detailed(item: dict[str, Any]) -> dict[st
     }
 
 
-def _extract_reference_skeleton_prefix(item: dict[str, Any]) -> tuple[list[str], bool]:
-    """Translate leading Program IR v2 ops up to the first `loop_void` into Macro-IR v4 tokens.
-
-    Returns `(prefix_tokens, reached_loop_void)`. Stops before any op that cannot be represented
-    in the frozen v4 160-token vocabulary (e.g. `local_set_8`).
-    """
-    det = _extract_reference_skeleton_prefix_detailed(item)
-    return list(det["prefix_tokens"]), bool(det["reached_loop_void"])
-
-
 def audit_matrix_vocab_coverage(items: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """Pure-CPU audit of Phase 2 loop matrix length, local indices, and v4 prefix truncation."""
     matrix = build_phase2_loop_matrix() if items is None else items
@@ -563,33 +553,6 @@ def _decode_forced_prefix_and_complete(
             "reached_loop_void": "loop_void" in actually_forced,
         }
         return tok_ids, mod, trace
-
-
-def _decode_with_optional_prefix(
-    head: Any,
-    h_prompt: Any,
-    sig_id: int,
-    task: dict[str, Any],
-    pool: Any,
-    *,
-    prefix_names: list[str],
-    vocab_names: tuple[str, ...],
-    name_to_id: dict[str, int],
-    max_seq_len: int,
-) -> tuple[list[int], dict[str, Any] | None]:
-    """Greedy decode with `head`, optionally forcing `prefix_names` first (diagnostic arm)."""
-    tok_ids, mod, _trace = _decode_forced_prefix_and_complete(
-        head,
-        h_prompt,
-        sig_id,
-        task,
-        pool,
-        prefix_names=prefix_names,
-        vocab_names=vocab_names,
-        name_to_id=name_to_id,
-        max_seq_len=max_seq_len,
-    )
-    return tok_ids, mod
 
 
 def _run_self_test() -> None:

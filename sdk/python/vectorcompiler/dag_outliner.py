@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Any
 
 from .client import ManifoldClient
 from .decomposer import WavefrontDecomposer
-from .latent_gate import _gelu_tanh, _load_safetensors_np, _save_safetensors_np, _softmax
+from .latent_gate import _load_safetensors_np, _save_safetensors_np, _softmax
 from .planner import ModuleOutline, PlannedFuncSpec
 
 if TYPE_CHECKING:
@@ -372,10 +372,6 @@ class LearnedWavefrontOutliner:
             b_stages=tensors["b_stages"],
             source_model=str(meta.get("source_model", "")),
         )
-
-
-def _keep_gelu_import(_x: np.ndarray) -> np.ndarray:
-    return _gelu_tanh(_x)
 
 
 _VALID_WASM_TYPES: frozenset[str] = frozenset({"i32", "i64", "f32"})

@@ -21,6 +21,20 @@ from benchmarks.research_v1.smoke_isolation import run_smoke  # noqa: E402
 
 
 class ResearchM0IsolationTest(unittest.TestCase):
+    def test_m3_paired_metrics(self) -> None:
+        import runpy
+
+        metrics = runpy.run_path(str(ROOT / "mlx" / "paired_metrics.py"))
+        latency = ([8.0, 2.0, 12.0, 5.0], [2.0, 3.0, 4.0, 1.0])
+        self.assertEqual(
+            metrics["_paired_latency_ratio_ci"](*latency, n_resamples=100),
+            paired_latency_ratio_ci(*latency, n_resamples=100),
+        )
+        delta = metrics["_paired_acc_delta_ci"](
+            ["a", "a", "b", "b"], [True] * 4, [True, False, True, False], n_resamples=100
+        )
+        self.assertEqual(delta, {"delta_pp": 50.0, "ci95_low_pp": 50.0, "ci95_high_pp": 50.0})
+
     def test_sanitize_allowlist_and_forbidden_keys(self) -> None:
         clean = sanitize_generator_request(
             {"request_id": "req_1", "prompt": "Compute 2 + 2", "track": "prompt_only"}
