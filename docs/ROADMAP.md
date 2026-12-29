@@ -10,15 +10,16 @@ Today this works on a limited set of tasks. We report how often programs pass th
 
 | Question | Published observation | What it tells us |
 | --- | --- | --- |
+| Can calibrated consensus reach zero wrong-emits? | With **Direct Arena v3** (`v6.15.0`, `Qwen/Qwen3-14B` @ `40c069824f4251a91eefaf281ebe4c544efd3e18`, `cal_p95_jsd05`, [weights @ `fdf76479`](https://huggingface.co/swolf616/vectorcompiler/tree/fdf76479cb5ff63d215737e6b2ae9ba6799483a3)), 3-head consensus accepted **`536 / 730` (`73.4%`)** `prompt_only` and **`529 / 730` (`72.5%`)** `interface_given` across 6 unseen/disjoint suites (`998` tasks) with **`0 / 730` wrong-emits**, **`268 / 268` safety abstention**, **`0` boundary-witness failures**, and **`44.56 ms`** decode / **`1.81 ms`** warm Wasm (excluding prefill). | Temperature-calibrated consensus + JSD disagreement guarding holds zero wrong-emits across multi-mode `i32`/`u8`/`f32` folds, slices, result guards, and 4-field records by abstaining on ~27% of executable tasks. |
 | Does trying more programs help? | On [AlgoBench-160](../benchmarks/results/p1a_4b_v92_algobench160_repair_results.json), Qwen3-4B v9.2 passed hidden tests on 94 of 160 tasks in one try and 107 of 160 with up to eight candidates. | Search helped on this suite. Three candidates accepted by the public checks still failed hidden tests. |
 | Can we trust a trace? | In the [12-task pilot](../benchmarks/results/p1_frozen_4b_v92_capped_pilot_results.json), all 12 traces matched the reference execution. Rankings changed on four tasks and no additional tasks were solved. | A trace can show what happened without telling us how to fix it. |
 | Can we reuse verified work? | The [240-request simulation](../benchmarks/results/p1b_reuse_over_time_benchmark.json) avoided synthesizing 70.24% of program nodes. | This counts work skipped in a simulation. A real application still needs a timing comparison. |
 
 ## Generalization
 
-The [frozen confirmation_v3 evaluation](../benchmarks/results/confirmation_v3_frozen_results.json) has already been scored. On 12 reserved tasks, Qwen3-14B v10 passed hidden tests on **1 of 12** in one try and **2 of 12** with up to eight candidates. Qwen3-4B v10 scored **0 of 12** in both settings.
+**Direct Arena v3 (`v6.15.0`, `Qwen/Qwen3-14B`, `cal_p95_jsd05`)** marks a major jump beyond the earlier `v10` pilot: across 6 unseen and disjoint evaluation suites (`730` executable + `268` safety-negative = `998` tasks total), calibrated 3-head consensus achieved **`536 / 730` (`73.4%`)** `prompt_only` (`529 / 730` `interface_given`), **`0 / 730` wrong-emits**, **`268 / 268` safety abstention**, and **`0` boundary-witness failures** (`shuffle_invariant=True`, `metadata_invariant=True`, `24 / 24` fast-vs-sequential parity). Full per-suite breakdown is in the [root README](../README.md#what-the-tests-show) and [Hugging Face model card](https://huggingface.co/swolf616/vectorcompiler/tree/fdf76479cb5ff63d215737e6b2ae9ba6799483a3).
 
-These are different tasks from AlgoBench-160. The small sample cannot establish how well the model handles entirely new families of algorithms. Future claims need fresh tasks and a clear account of what the model saw before evaluation.
+For historical comparison, the earlier [frozen confirmation_v3 evaluation](../benchmarks/results/confirmation_v3_frozen_results.json) (12 reserved tasks) passed hidden tests on **1 of 12** in one try and **2 of 12** with up to eight candidates on Qwen3-14B v10 (**0 of 12** on Qwen3-4B v10). Future claims should continue to use fresh unseen suites and keep abstention, wrong-emits, and latency boundaries explicit.
 
 ## Upcoming public release milestones
 

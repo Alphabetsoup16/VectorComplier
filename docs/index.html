@@ -171,9 +171,33 @@
 <a href="https://github.com/Alphabetsoup16/VectorComplier/blob/main/scripts/bench_invoice.mjs">Reproduce the test ↗</a> · <a href="https://github.com/Alphabetsoup16/VectorComplier/blob/main/benchmarks/results/invoice_runtime.json">Raw times ↗</a>
 </div>
 </section>
+<section id="arena-v3" class="split">
+<div>
+<p class="label">04 / Direct Arena v3 · v6.15.0</p>
+<h2>Zero wrong-emits across 998 unseen tasks.</h2>
+<p class="lead">Attached to a frozen <strong>Qwen3-14B</strong> backbone, three lightweight execution heads (<code>3 × 36.7 MB</code>) compile folds, slices, result guards, and 4-field records directly to sandboxed WebAssembly with <strong>zero source-code tokens</strong>.</p>
+<p>At the pinned <code>cal_p95_jsd05</code> operating point, temperature-calibrated consensus and a JSD disagreement guard reject uncertain or unsafe inputs before emitting a byte of Wasm. Exact SHA-256 verification ships in <code>vectorcompiler&gt;=6.15.0</code>.</p>
+<div class="actions"><a class="primary" href="https://huggingface.co/swolf616/vectorcompiler/tree/fdf76479cb5ff63d215737e6b2ae9ba6799483a3">Get v3 weights ↗</a>
+<a href="https://pypi.org/project/vectorcompiler/">PyPI ↗</a>
+<a href="https://github.com/Alphabetsoup16/VectorComplier/blob/main/sdk/python/README.md#8-direct-arena-v3--calibrated-3-head-consensus-qwen3-14b-0-source-tokens">SDK guide ↗</a></div>
+</div>
+<div class="panel" id="v3-panel">
+<div class="top"><strong>cal_p95_jsd05 · Recorded evaluation</strong><span>Qwen3-14B</span></div>
+<div class="v3-stats">
+<div class="v3-stat v3-ok"><strong>536 / 730</strong><span>prompt_only accepted (73.4%)</span></div>
+<div class="v3-stat v3-ok"><strong>0 / 730</strong><span>wrong-emits</span></div>
+<div class="v3-stat v3-ok"><strong>268 / 268</strong><span>safety abstention (100%)</span></div>
+<div class="v3-stat v3-ok"><strong>0</strong><span>boundary-witness failures</span></div>
+</div>
+<div class="line"><span><code>interface_given</code> accepted</span><strong>529 / 730 (72.5%)</strong></div>
+<div class="line"><span>Head decode · IR lower · warm Wasm</span><strong>44.56 ms · 0.091 ms · 1.81 ms</strong></div>
+<pre class="v3-install">pip install "vectorcompiler&gt;=6.15.0"</pre>
+<p class="small">Timing uses the float32 stacked KV runner with early exit and excludes backbone prefill (<code>24/24</code> fast-vs-sequential parity, <code>1.24e-5</code> max diff). <code>cal_p95_jsd05</code> abstains on ~27% of executable tasks to hold zero wrong-emits. No live model runs in this browser.</p>
+</div>
+</section>
 <section id="results" class="split">
 <div>
-<p class="label">04 / Published results</p>
+<p class="label">05 / Earlier paired baseline</p>
 <h2>How often did it work?</h2>
 <p class="lead">On 136 small tasks, the Qwen3-4B execution model produced 136 programs that passed structural checks. <strong>83 passed every supplied test.</strong></p>
 <p>The model averaged 18.37 internal instruction tokens per task. Each method got one attempt with known input and output types on the same RTX PRO 6000. Python did better on a separate test.</p>
@@ -186,9 +210,9 @@
 </div>
 </section>
 <section id="start">
-<p class="label">05 / Open source</p>
+<p class="label">06 / Open source</p>
 <h2>Try it on your machine.</h2>
-<p class="lead">Today’s models handle small calculations and some loops. Longer programs and unfamiliar tasks remain open research questions.</p>
+<p class="lead">Direct Arena v3 handles multi-mode <code>i32</code>, <code>u8</code>, and <code>f32</code> kernels with calibrated zero-wrong-emit gating. Longer multi-function programs and higher recall remain open research questions.</p>
 <div class="actions"><a class="primary" href="https://github.com/Alphabetsoup16/VectorComplier#try-the-compiler">Run locally ↗</a>
 <a href="https://huggingface.co/swolf616/vectorcompiler">Models ↗</a>
 <a href="https://github.com/Alphabetsoup16/VectorComplier/blob/main/docs/ROADMAP.md">Research ↗</a>
