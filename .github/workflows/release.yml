@@ -16,6 +16,7 @@ jobs:
   build:
     needs: verify-tag
     name: Build (${{ matrix.target }})
+    continue-on-error: ${{ matrix.os == 'macos-15' }}
     strategy:
       fail-fast: false
       matrix:
@@ -25,7 +26,7 @@ jobs:
           - os: macos-15
             target: aarch64-apple-darwin
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -64,12 +65,13 @@ jobs:
   release:
     permissions:
       contents: write
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [verify-tag, build]
+    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.verify-tag.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
+          pattern: dist-*
           path: artifacts
       - name: Publish GitHub Release
         env:
@@ -78,7 +80,14 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          shopt -s nullglob
+          tarballs=(artifacts/*/*.tar.gz)
+          checksums=(artifacts/*/*.sha256)
+          if [ ${#tarballs[@]} -eq 0 ]; then
+            echo "::error::No release tarballs produced"
+            exit 1
+          fi
           if ! gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
             gh release create "$TAG" --verify-tag --repo "$REPO" --title "$TAG" --generate-notes
           fi
-          gh release upload "$TAG" --repo "$REPO" artifacts/*/*.tar.gz artifacts/*/*.sha256 --clobber
+          gh release upload "$TAG" --repo "$REPO" "${tarballs[@]}" "${checksums[@]}" --clobber
