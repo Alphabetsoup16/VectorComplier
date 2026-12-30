@@ -18,6 +18,7 @@ from .arena_direct_v3 import bind_direct_v3_literals, direct_v3_to_arena_micro_i
 from .arena_micro_ir import (
     MAX_OUT_ELEMS,
     ArenaMicroIRSpec,
+    _f32_round,
     lower_arena_micro_ir_module,
     run_arena_micro_ir_wasm,
 )
@@ -114,6 +115,18 @@ def validate_request(req: dict[str, Any]) -> None:
         if key in seen:
             raise ValueError("Use distinct cases excluding the requested input")
         seen.append(key)
+
+
+def _typed_expectation(spec: ArenaMicroIRSpec, expected: Any) -> Any:
+    """Round only declared f32 outputs, preserving exact integer and shape checks."""
+    if spec.output_mode == "scalar" and spec.ret_type == "f32" and not isinstance(expected, list):
+        return _f32_round(expected)
+    if isinstance(expected, list):
+        if spec.output_mode == "slice" and spec.out_elem_type == "f32":
+            return [_f32_round(v) for v in expected]
+        if spec.output_mode == "record" and len(expected) == len(spec.record_types):
+            return [_f32_round(v) if t == "f32" else v for v, t in zip(expected, spec.record_types)]
+    return expected
 
 
 @dataclass(frozen=True)
@@ -281,7 +294,8 @@ class ExecutionModel:
                 keys.add(key)
         with ManifoldClient() as client:
             for case in checks:
-                if program._run(client, case["input"], case.get("s0")) != case["expect"]:
+                expected = _typed_expectation(program.spec, case["expect"])
+                if program._run(client, case["input"], case.get("s0")) != expected:
                     raise ValueError("Rejected neural candidate. Failed independent examples")
             result = program._run(client, input, s0)
         return dict(
