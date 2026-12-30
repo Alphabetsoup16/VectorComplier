@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import {parseRule, compileInvoice, invoicePython} from "../docs/invoice.js";
 import {mortgage,compareLoans} from "../docs/mortgage.js";
 import signals from "../docs/signal-programs.js";
-import {runSignal, checkSignal} from "../docs/signal.js";
+import {runSignal, checkSignal, sampleDay, clockTime} from "../docs/signal.js";
 import site from "../docs/programs.js";
 
 const { demos, programs, results } = site;
@@ -32,6 +32,14 @@ for (const [key, example] of Object.entries(signals)) {
   assert.deepEqual(WebAssembly.Module.imports(wasm), []);
   const mod = new WebAssembly.Instance(wasm).exports;
   assert.equal(checkSignal(key,mod),7);
+  if (key==="jumps") {
+    const day = sampleDay(0,true);
+    assert.equal(day.length,96);
+    assert.deepEqual(runSignal(mod,day,25),[]);
+    day[39]=100;
+    assert.deepEqual(runSignal(mod,day,25).map(clockTime),["09:45","10:00"]);
+    assert.equal(clockTime(95),"23:45");
+  }
   assert.throws(()=>runSignal(mod,Array(257).fill(0),0),RangeError);
   const a = [0,25,25,51,100,0];
   for (const t of [0,25,100]) {

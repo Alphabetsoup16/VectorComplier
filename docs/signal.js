@@ -24,35 +24,46 @@ function checkSignal(key, mod) {
   return cases.length;
 }
 
+// One simulated day, sampled at 15-minute intervals from midnight.
+const clamp = n => Math.max(0,Math.min(100,Math.round(n)));
+function sampleDay(phase, quiet=false) {
+  return Array.from({length:96},(_,i) => clamp(
+    45+10*Math.sin(i*.25+phase)+5*Math.cos(i*.61-phase)+3*Math.sin(i*2.1)
+    + (quiet ? 0 : i===22 || i===68 ? 43 : i===49 ? -34 : 0)
+  ));
+}
+
+function clockTime(i) {
+  return String(Math.floor(i/4)).padStart(2,"0")+":"+["00","15","30","45"][i%4];
+}
+
 function startSignal() {
   const wave=$("wave"), limit=$("limit"), buttons=$("modes").querySelectorAll("button");
-  const clamp = n => Math.max(0,Math.min(100,Math.round(n)));
-  const generate = phase => Array.from({length:96},(_,i) => clamp(
-    45+10*Math.sin(i*.25+phase)+5*Math.cos(i*.61-phase)+3*Math.sin(i*2.1)
-    + (i===22 || i===68 ? 43 : i===49 ? -34 : 0)));
-  let a=generate(0), selected=22, key, mod;
+  let a=sampleDay(0), selected=22, key, mod;
   function render() {
     const t=Number(limit.value), result=runSignal(mod,a,t);
     $("level").textContent=t;
     const jumps=key==="jumps", stats=key==="stats";
-    $("request").textContent=stats ? "Return the count, sum, lowest and highest readings."
-      : jumps ? "Flag every jump or drop greater than "+t+"."
-      : "Keep every reading of "+t+" or more.";
-    $("signalAnswer").textContent=stats ? result[0]+" readings" :
-      result.length+(jumps ? (result.length===1?" change":" changes") : " kept");
-    $("signalValues").textContent=stats ? "Sum "+result[1]+" · Min "+result[2]+" · Max "+result[3]
-      : result.length ? (jumps?"Positions ":"Values ")+result.slice(0,7).join(", ")+(result.length>7?" …":"")
-      : "No matches";
+    $("request").textContent=stats ? "What was the average load, low and peak?"
+      : jumps ? "Flag changes over "+t+" percentage points."
+      : "Keep readings at or above "+t+"%.";
+    $("signalAnswer").textContent=stats ? (result[1]/result[0]).toFixed(1)+"% average" :
+      result.length+(jumps ? (result.length===1?" alert":" alerts") : " kept");
+    const first=result[0];
+    $("signalValues").textContent=stats ? "Low "+result[2]+"% · Peak "+result[3]+"%"
+      : !result.length ? (t===100 && jumps?"Lower the threshold":"No matches")
+      : jumps ? "First at "+clockTime(first)+" · "+a[first-1]+"% → "+a[first]+"%"
+      : result.slice(0,5).map(v=>v+"%").join(", ")+(result.length>5?" …":"");
     $("timeResult").textContent="";
     const w=wave.clientWidth || 480;
     const x=i=>10+i*(w-20)/(a.length-1), y=v=>146-v*1.15;
     const points=a.map((v,i)=>x(i)+","+y(v)).join(" ");
     const markers=jumps ? result : stats ? [] : a.flatMap((v,i)=>v>=t?[i]:[]);
     const guides=stats ? [result[2],result[3]] : jumps ? [] : [t];
-    const text="["+selected+"]  "+a[selected];
+    const text=clockTime(selected)+" · "+a[selected]+"%";
     wave.setAttribute("viewBox","0 0 "+w+" 160");
     wave.setAttribute("aria-valuenow",a[selected]);
-    wave.setAttribute("aria-valuetext","Reading "+selected+", value "+a[selected]);
+    wave.setAttribute("aria-valuetext",clockTime(selected)+", "+a[selected]+" percent");
     // Every interpolated coordinate and label is numeric.
     wave.innerHTML=`
       <defs><linearGradient id="wash" x1="0" y1="0" x2="0" y2="1">
@@ -64,7 +75,7 @@ function startSignal() {
       ${markers.map(i=>`<circle cx="${x(i)}" cy="${y(a[i])}" r="4" fill="var(--sun)" stroke="var(--panel)"/>`).join("")}
       <path stroke="var(--muted)" stroke-dasharray="2 3" d="M${x(selected)} 23V146"/>
       <circle cx="${x(selected)}" cy="${y(a[selected])}" r="7" stroke="var(--blue)" stroke-width="2" fill="none"/>
-      <text x="${Math.max(46,Math.min(w-46,x(selected)))}" y="16" text-anchor="middle" fill="var(--text)">${text}</text>`;
+      <text x="${Math.max(58,Math.min(w-58,x(selected)))}" y="16" text-anchor="middle" fill="var(--text)">${text}</text>`;
   }
   function select(mode) {
     key=mode;
@@ -77,8 +88,8 @@ function startSignal() {
     $("choices").textContent=signalPrograms[key].instructions.join("  ");
     $("listing").textContent=signalPrograms[key].listing;
     $("explain").textContent={
-      jumps:"Compare neighboring readings. If the absolute difference exceeds the threshold, emit the second index. Positions start at zero.",
-      stats:"Scan once and return four integers. An empty signal returns four zeros.",
+      jumps:"Compare neighboring readings. If the absolute difference exceeds the threshold, emit the second index. The page displays each index as a time from midnight.",
+      stats:"Wasm returns count, sum, low and peak. The page divides sum by count to show the average. An empty signal returns four zeros.",
       filter:"Compare each reading with the threshold. Write matching values in the original order, including duplicates."
     }[key];
     $("checkResult").textContent="";
@@ -106,8 +117,9 @@ function startSignal() {
   };
   limit.oninput=render;
   buttons.forEach(b=>b.onclick=()=>select(b.dataset.mode));
-  $("restore").onclick=()=>{a=generate(0);selected=22;limit.value=25;render();};
-  $("shuffle").onclick=()=>{a=generate(Math.random()*6.28);render();};
+  $("restore").onclick=()=>{a=sampleDay(0);selected=22;limit.value=25;render();};
+  $("quiet").onclick=()=>{a=sampleDay(0,true);selected=22;render();};
+  $("shuffle").onclick=()=>{a=sampleDay(Math.random()*6.28);render();};
   $("spike").onclick=()=>{
     selected=(selected+17)%a.length;
     a[selected]=a[selected]===100?0:100;
@@ -131,7 +143,7 @@ function startSignal() {
   new ResizeObserver(render).observe(wave);
 }
 
-if (typeof module !== "undefined") module.exports={runSignal,checkSignal};
+if (typeof module !== "undefined") module.exports={runSignal,checkSignal,sampleDay,clockTime};
 if (typeof document !== "undefined") {
   try { startSignal(); }
   catch {

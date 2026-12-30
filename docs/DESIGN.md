@@ -78,14 +78,14 @@ Give the first screen one working example. On wide screens put the explanation o
 
 ## Voice
 
-Write like the person who built it, sitting beside someone trying it for the first time. Start with familiar nouns. Use a number if it makes the sentence easier to picture. Save implementation names for the second explanation.
+Write like the person who built it, sitting beside someone trying it for the first time. Start with familiar nouns. Use a number if it makes the sentence easier to picture. Show what changes when someone runs the same tool on new data. Explain the distinct benefit of skipping source generation separately. Save implementation names for the second explanation.
 
 | Moment | Copy |
 | --- | --- |
 | Shared headline | AI that builds programs without writing source code. |
 | Supporting line | The model chooses operations. VectorCompiler turns them directly into runnable WebAssembly with zero source-code tokens. |
-| Invitation | Try 12 tickets |
-| Explanation | The booking fee applies once to the whole order. |
+| Invitation | Try the monitor |
+| Explanation | One spike triggers two alerts as the load rises and falls. |
 | Recovery | Enter a whole number from 0 to 10,000. |
 | Research limit | Longer programs and unfamiliar tasks are still open research questions. |
 

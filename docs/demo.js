@@ -199,6 +199,10 @@ function build() {
 }
 for (const price of prices) Object.assign(price,{min:0,max:10000,step:0.01,oninput:calculate});
 rule.oninput = build;
+$("offer").onclick = () => {
+  rule.value = rule.defaultValue.replace("20%", "30%");
+  build();
+};
 $("reset").onclick = () => {
   for (const input of [rule,...prices]) input.value = input.defaultValue;
   build();

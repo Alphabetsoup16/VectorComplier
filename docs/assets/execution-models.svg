@@ -20,7 +20,7 @@
 <text x="58" y="325" font-size="61" font-weight="400" fill="#202522" font-family="Georgia,serif" font-style="italic" letter-spacing="-.045em">writing source code.</text>
 <g transform="translate(622 61)">
 <rect x="-20" y="-22" width="610" height="332" rx="24" fill="#FFFEFA" stroke="#DCDDD5"/>
-<text x="4" y="20" font-size="23" font-weight="600" fill="#202522">Find changes greater than 25</text>
+<text x="4" y="20" font-size="23" font-weight="600" fill="#202522">Server CPU · Changes over 25 points</text>
 <path stroke="#DCDDD5" d="M0 52H570 M0 93H570 M0 134H570 M0 175H570 M0 216H570"/>
 <polyline fill="none" stroke="#175AA3" stroke-linejoin="round" stroke-width="3" points="0,118 6,111 12,119 18,116 24,114 30,122 36,116 42,109 48,114 54,108 60,104 66,116 72,119 78,124 84,141 90,142 96,142 102,150 108,142 114,134 120,139 126,131 132,56 138,137 144,134 150,129 156,136 162,124 168,113 174,114 180,103 186,98 192,108 198,108 204,111 210,127 216,126 222,126 228,134 234,127 240,126 246,134 252,132 258,134 264,149 270,146 276,146 282,150 288,137 294,184 300,127 306,114 312,108 318,116 324,111 330,111 336,122 342,116 348,113 354,118 360,109 366,108 372,119 378,119 384,126 390,142 396,142 402,146 408,83 414,142 420,137 426,139 432,127 438,126 444,132 450,127 456,126 462,132 468,121 474,114 480,114 486,103 492,99 498,108 504,104 510,113 516,127 522,127 528,131 534,141 540,132 546,131 552,137 558,131 564,134 570,146"/>
 <g fill="#C86A36" stroke="#FFFEFA" stroke-width="2">
@@ -32,6 +32,6 @@
 <circle cx="414" cy="142" r="7"/>
 </g>
 <rect y="245" width="570" height="46" rx="10" fill="#E3F2E9"/>
-<text x="15" y="276" font-size="23" font-weight="650" fill="#11684F">6 changes</text>
-<text x="548" y="275" text-anchor="end" font-size="20" font-family="monospace" fill="#11684F">22, 23, 49, 50, 68, 69</text>
+<text x="15" y="276" font-size="23" font-weight="650" fill="#11684F">6 alerts</text>
+<text x="548" y="275" text-anchor="end" font-size="20" font-family="monospace" fill="#11684F">First at 05:30</text>
 </g></svg>
