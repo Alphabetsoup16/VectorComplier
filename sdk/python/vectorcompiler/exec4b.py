@@ -1,4 +1,4 @@
-"""Private local worker for manifold. One serial MLX session per user, no TCP."""
+"""Private local worker for manifold. Separate serial sessions for each model, no TCP."""
 
 from __future__ import annotations
 
@@ -9,15 +9,19 @@ import shutil
 import socket
 import subprocess
 import sys
-from typing import Any
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from . import __version__
-from . import model_store as store
-from .auto import AutoExecutableModel
+from ._contracts import MODEL_DIR
+
+if TYPE_CHECKING:
+    from .auto import AutoExecutableModel
 
 IDLE = 300
-RUNTIME = store.ROOT.parent / ".runtime"
+RUNTIME = MODEL_DIR / ".runtime"
 ADDRESS = str(RUNTIME / "exec-4b.sock")
+LARGE = "exec-14b"
 LIMIT = 65536
 
 
@@ -48,6 +52,8 @@ def _validate(req: dict[str, Any]) -> None:
 
 
 def _execute(model: AutoExecutableModel, req: dict[str, Any]) -> dict[str, Any]:
+    from . import model_store as store
+
     _validate(req)
     args = req["input"]
     out = model.run(
@@ -92,8 +98,8 @@ def _send(conn: socket.socket, data: dict[str, Any]) -> None:
     conn.sendall(json.dumps(data, allow_nan=False).encode() + b"\n")
 
 
-def _read(conn: socket.socket) -> dict[str, Any]:
-    conn.settimeout(120)
+def _read(conn: socket.socket, timeout: int = 120) -> dict[str, Any]:
+    conn.settimeout(timeout)
     with conn.makefile("rb") as f:
         data = f.readline(LIMIT)
     if not data.endswith(b"\n"):
@@ -106,10 +112,10 @@ def _read(conn: socket.socket) -> dict[str, Any]:
     return obj
 
 
-def _serve(fd: int) -> None:
+def _serve(fd: int, large: bool = False) -> None:
     with socket.socket(fileno=fd) as server:
         server.settimeout(IDLE)
-        model = None
+        model: Any = None
         try:
             while True:
                 try:
@@ -120,7 +126,7 @@ def _serve(fd: int) -> None:
                     try:
                         req = _read(conn)
                         if req.get("op") == "unload":
-                            if model:
+                            if model and not large:
                                 model.close()
                                 model = None
                             server.close()
@@ -130,9 +136,23 @@ def _serve(fd: int) -> None:
                             _send(conn, {"loaded": model is not None, "version": __version__})
                             continue
                         if req.get("version") != __version__:
-                            raise ValueError("Run 'manifold models unload' after upgrading")
+                            suffix = " exec-14b" if large else ""
+                            raise ValueError(
+                                f"Run 'manifold models unload{suffix}' after upgrading"
+                            )
+                        if large:
+                            from .exec14b import ExecutionModel, validate_request
+
+                            payload = {k: v for k, v in req.items() if k not in ("op", "version")}
+                            if model is None:
+                                validate_request(payload)
+                                model = ExecutionModel.from_pretrained()
+                            _send(conn, model.execute(**payload))
+                            continue
                         _validate(req)
                         if model is None:
+                            from .auto import AutoExecutableModel
+
                             model = AutoExecutableModel.from_pretrained(
                                 "exec-4b", backend="mlx", require_neural_head=True
                             )
@@ -142,27 +162,38 @@ def _serve(fd: int) -> None:
                         if model is None:
                             return
         finally:
-            if model:
+            if model and not large:
                 model.close()
 
 
-def _request(op: str, args: dict[str, Any]) -> dict[str, Any]:
+def _request(op: str, args: dict[str, Any], large: bool = False) -> dict[str, Any]:
+    address = str(RUNTIME / "exec-14b.sock") if large else ADDRESS
     with socket.socket(socket.AF_UNIX) as conn:
         try:
-            conn.connect(ADDRESS)
+            conn.connect(address)
         except (FileNotFoundError, ConnectionRefusedError):
             # The client holds the process lock. An idle worker can leave a stale socket.
-            (RUNTIME / "exec-4b.sock").unlink(missing_ok=True)
+            Path(address).unlink(missing_ok=True)
             if op != "execute":
                 return {"loaded": False}
-            if not store.active():
-                raise ValueError("Run 'manifold models pull exec-4b' first") from None
+            if not large:
+                from . import model_store as store
+
+                if not store.active():
+                    raise ValueError("Run 'manifold models pull exec-4b' first") from None
             with socket.socket(socket.AF_UNIX) as server:
-                server.bind(ADDRESS)
+                server.bind(address)
                 server.listen(1)
                 fd = server.fileno()
                 subprocess.Popen(
-                    [sys.executable, "-I", "-m", __spec__.name, "worker", str(fd)],
+                    [
+                        sys.executable,
+                        "-I",
+                        "-m",
+                        __spec__.name,
+                        "worker14" if large else "worker",
+                        str(fd),
+                    ],
                     pass_fds=(fd,),
                     start_new_session=True,
                     cwd=RUNTIME,
@@ -170,15 +201,17 @@ def _request(op: str, args: dict[str, Any]) -> dict[str, Any]:
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                 )
-                conn.connect(ADDRESS)
+                conn.connect(address)
         _send(conn, dict(args, op=op, version=__version__))
-        result = _read(conn)
+        result = _read(conn, 600 if large else 120)
         if "error" in result:
             raise RuntimeError(result["error"])
         return result
 
 
 def dispatch(action: str, args: dict[str, Any]) -> dict[str, Any]:
+    from . import model_store as store
+
     if action == "execute":
         _validate(args)
         return _request(action, args)
@@ -225,12 +258,38 @@ def dispatch(action: str, args: dict[str, Any]) -> dict[str, Any]:
     return state
 
 
+def _large(action: str, args: dict[str, Any]) -> dict[str, Any]:
+    from . import exec14b
+
+    if action == "execute":
+        exec14b.validate_request(args)
+        return _request(action, args, True)
+    if action == "pull":
+        exec14b.ExecutionModel.pull()
+    elif action == "unload":
+        _request("unload", {}, True)
+    elif action != "status":
+        raise ValueError("Unsupported exec-14b command")
+    return dict(
+        _request("status", {}, True),
+        model=LARGE,
+        installed=exec14b.installed(),
+        sdk_version=__version__,
+        revision=exec14b.RELEASE["hf_revision"],
+        idle_seconds=IDLE,
+        dependencies=all(
+            importlib.util.find_spec(m) is not None
+            for m in ("transformers", "torch", "safetensors")
+        ),
+    )
+
+
 def main() -> None:
     import fcntl
 
     action = sys.argv[1]
-    if action == "worker":
-        _serve(int(sys.argv[2]))
+    if action in ("worker", "worker14"):
+        _serve(int(sys.argv[2]), action == "worker14")
         return
     if sys.argv[2] != __version__:
         raise ValueError(f"SDK {__version__} does not match manifold {sys.argv[2]}")
@@ -241,9 +300,11 @@ def main() -> None:
         or RUNTIME.stat().st_mode & 0o077
     ):
         raise ValueError("Expected private runtime directory with mode 0700")
-    with (RUNTIME / "lock").open("a") as lock:
+    large = action.startswith("14b-")
+    with (RUNTIME / ("exec-14b.lock" if large else "lock")).open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        print(json.dumps(dispatch(action, json.load(sys.stdin))))
+        handler = _large if large else dispatch
+        print(json.dumps(handler(action.removeprefix("14b-"), json.load(sys.stdin))))
 
 
 if __name__ == "__main__":

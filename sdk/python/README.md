@@ -119,10 +119,46 @@ print(info.head_type, info.layer_split, info.num_params)
 
 ### 8. Direct Arena v3 — Calibrated 3-Head Consensus (`Qwen3-14B`, `0` Source Tokens)
 
-> **Install:** `vectorcompiler.arena_direct_v3` and `vectorcompiler.arena_consensus` (`load_arena_direct_v3_consensus`, `FastConsensusArenaV3Runner`) ship in `vectorcompiler>=6.15.0`:
-> ```bash
-> pip install "vectorcompiler>=6.15.0"
-> ```
+For the high-level API, install the SDK and both binaries from the same checkout.
+Use Python 3.10+ and a machine that can hold the BF16 backbone (~30 GB of
+weights plus runtime memory). CUDA is preferred. The loader also supports
+explicit `device="cpu"` or `device="mps"` on compatible hardware.
+
+```sh
+python -m pip install './sdk/python[torch]'
+export MANIFOLD_PYTHON="$(python -c 'import sys; print(sys.executable)')"
+manifold models pull exec-14b
+```
+
+Only the pull step downloads weights. Python users can call `ExecutionModel.pull()`
+instead. Both use the same pinned Hugging Face cache.
+
+```python
+from vectorcompiler import ExecutionModel
+
+model = ExecutionModel.from_pretrained("exec-14b")
+reply = model.execute(
+    "Count i32 values strictly greater than s0. Return a wrapping i32.",
+    [6, 12, 18, 20],
+    s0=8,
+    elem_type="i32",
+    cases=[{"input": [8, 9], "s0": 8, "expect": 1}],
+)
+if reply["abstained"]:
+    print(reply["reason"], reply.get("decision"))
+else:
+    print(reply["result"], reply["cases_passed"])
+```
+
+To reuse a prediction, call `program = model.compile(prompt)` once. It returns
+`None` on abstention. Otherwise inspect `program.spec`, test `program.run(values, s0=8)`
+on independent examples and export `program.wasm()` as bytes. This uses the
+[arena ABI](vectorcompiler/arena_micro_ir.py) with input, length and output
+pointers and optional scalar. The program can run without the model.
+Passing examples checks those inputs only. A mismatch raises an exception.
+See [CLI and MCP](../../docs/MANIFOLD_MCP.md#typed-arrays-with-exec-14b) for limits.
+
+#### Low-level decoder
 
 Load the pinned `Qwen/Qwen3-14B` (`40c069824f4251a91eefaf281ebe4c544efd3e18`) Direct Arena v3 calibrated consensus ensemble (`swolf616/vectorcompiler`, revision `fdf76479cb5ff63d215737e6b2ae9ba6799483a3`) with SHA-256 verification and pass the manifest's `pinned_operating_point` (`cal_p95_jsd05`) explicitly (`decode_consensus_fast` defaults to ungated thresholds when omitted):
 
@@ -149,7 +185,7 @@ pred = runner.decode_consensus_fast(
 # Verified at 0/730 wrong-emits, 268/268 safety abstention, 0 boundary failures, 536/730 PO / 529/730 IG.
 ```
 
-> **Scope note:** `cal_p95_jsd05` enforces `0/730` wrong-emits and `268/268` safety abstention by abstaining on ambiguous or out-of-distribution phrasings (`31/60` on the disjoint 60-task suite, `70/128` on Unseen Contract Suite C). For `interface_given` mode, supply `manifest["calibration"]["interface_given_temperatures"]`. See `ARENA_DIRECT_V3_PUBLIC_RELEASE` for pinned SHA-256 digests.
+> **Scope note:** On the release benchmark, `cal_p95_jsd05` recorded zero wrong emissions in 730 executable tasks and abstained on all 268 negative requests (`31/60` on the disjoint 60-task suite, `70/128` on Unseen Contract Suite C). For `interface_given` mode, supply `manifest["calibration"]["interface_given_temperatures"]`. See `ARENA_DIRECT_V3_PUBLIC_RELEASE` for pinned SHA-256 digests.
 
 ### 9. Direct Arena v2 — Fast 3-Head Consensus (`Qwen3-14B`, `0` Source Tokens)
 

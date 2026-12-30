@@ -2574,3 +2574,59 @@ fn solve_from_pipe() -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn array_execution_is_opt_in_and_separate_from_scalar_execution() -> anyhow::Result<()> {
+    for (flags, expected) in [
+        (vec![], json!(["manifold_solve"])),
+        (
+            vec!["--exec-14b"],
+            json!(["manifold_solve", "manifold_execute_array"]),
+        ),
+        (
+            vec!["--exec-14b", "--exec-4b"],
+            json!([
+                "manifold_solve",
+                "manifold_execute",
+                "manifold_execute_array"
+            ]),
+        ),
+    ] {
+        let out = Command::new(manifold_bin())
+            .args(["tools", "--compact", "--brief", "--json"])
+            .args(flags)
+            .output()?;
+        assert_eq!(serde_json::from_slice::<Value>(&out.stdout)?, expected);
+    }
+    let mut child = Command::new(manifold_bin())
+        .args(["mcp", "--compact", "--exec-14b"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let mut input = child.stdin.take().ok_or_else(|| anyhow::anyhow!("stdin"))?;
+    let mut output = BufReader::new(
+        child
+            .stdout
+            .take()
+            .ok_or_else(|| anyhow::anyhow!("stdout"))?,
+    );
+    let list = send_rpc(
+        &mut input,
+        &mut output,
+        json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
+    );
+    let tool = &list["result"]["tools"][1];
+    assert_eq!(tool["name"], "manifold_execute_array");
+    assert_eq!(tool["inputSchema"]["properties"]["input"]["maxItems"], 256);
+    for name in ["manifold_execute", "manifold_execute_array"] {
+        let resp = send_rpc(
+            &mut input,
+            &mut output,
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":name,"arguments":{"prompt":"sum","input":[],"pull":true}}}),
+        );
+        assert!(resp["result"]["isError"] == true || resp.get("error").is_some());
+    }
+    drop(input);
+    child.wait()?;
+    Ok(())
+}

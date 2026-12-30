@@ -171,7 +171,6 @@ def bind_direct_v3_literals(
     if program.aux == "res_find_first":
         operands = _FIND_STATUS.sub(" ", prompt)
         if operands != prompt:
-            operands = re.sub(r"(?<=\d)\.(?=\s|$)", " ", operands)
             compact = extract_direct_v3_literals(operands, elem_type)
             if direct_v3_max_lit_needed(program) <= len(compact):
                 return compact

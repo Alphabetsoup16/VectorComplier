@@ -19,7 +19,7 @@ use crate::schema::tool_catalog;
 
 #[derive(clap::Args, Clone, Copy, Default)]
 pub struct Profile {
-    /// Offer solve alone, or solve and execute with --exec-4b.
+    /// Offer solve and only the explicitly enabled execution models.
     #[arg(long, conflicts_with = "bits_only")]
     pub compact: bool,
     /// Host attaches rows on every solve call via the vectorcompiler/input key in params._meta.
@@ -28,6 +28,9 @@ pub struct Profile {
     /// Include local neural prediction. Never downloads weights.
     #[arg(long, conflicts_with = "bits_only")]
     pub exec_4b: bool,
+    /// Include offline calibrated Qwen3-14B array prediction. Never downloads weights.
+    #[arg(long, conflicts_with = "bits_only")]
+    pub exec_14b: bool,
     /// Offer only the literal postfix calculator.
     #[arg(long)]
     pub bits_only: bool,
@@ -548,26 +551,39 @@ pub enum ManifoldCommand {
     #[command(
         after_help = "On Apple silicon, install vectorcompiler[mlx] matching manifold --version in a virtual environment.
 Set MANIFOLD_PYTHON to its absolute Python path for CLI and MCP.
-First run: manifold models pull exec-4b (~2.35 GB). Use check before update.
+For scalar prediction: manifold models pull exec-4b (~2.35 GB). Use check before update.
+For arrays: install matching vectorcompiler[torch], then manifold models pull exec-14b (~30 GB).
+Use models status exec-14b or models unload exec-14b. Shared Hugging Face files are retained.
 For example-based synth outside the repo, use manifold models pull core."
     )]
     Models {
         #[command(subcommand)]
         action: ModelAction,
     },
-    /// Predict and run an unverified i32 function with the installed exec-4b model.
+    /// Predict and run a scalar function (exec-4b) or an array kernel (exec-14b).
     #[command(
         after_help = r#"Example: manifold execute "Return x + y." --input '[20,22]' --cases '[{"args":[2,3],"expect_i32":5}]' --json
-Name operands explicitly. Input lists scalar arguments. Array memory is unsupported.
+Array example: manifold execute --model exec-14b "Count i32 values strictly greater than s0. Return a wrapping i32." --s0 8 --input '[6,12,18,20]' --cases '[{"input":[8,9],"s0":8,"expect":1}]' --json
+Use models pull exec-14b first. Up to 256 elements. An abstention returns no result.
+For exec-4b name operands explicitly. Input lists scalar arguments.
 For XOR or set-bit counts, use "x XOR y" --input '[5,3]' or "popcount(x)" --input '[-1]'.
 These exact prompts check results and add examples if omitted. Otherwise supply distinct
 examples excluding the requested input. Switch methods on rejection. Passing examples is not a proof.
-Requires models pull exec-4b. Offline, no symbolic fallback."#
+Scalar mode requires models pull exec-4b. Offline, no symbolic fallback."#
     )]
     Execute {
-        /// Describe a short scalar function.
+        /// Choose the local execution model. No implicit fallback.
+        #[arg(long,default_value="exec-4b",value_parser=["exec-4b","exec-14b"])]
+        model: String,
+        /// Reject a different predicted array type before execution (exec-14b).
+        #[arg(long,value_parser=["i32","u8","f32"])]
+        elem_type: Option<String>,
+        /// Optional numeric scalar parameter for exec-14b.
+        #[arg(long, allow_negative_numbers = true)]
+        s0: Option<serde_json::Number>,
+        /// Describe the computation and element type.
         prompt: String,
-        /// JSON list of 1 to 4 signed 32-bit integer arguments.
+        /// JSON array of scalar arguments (4B) or one typed input array (14B).
         #[arg(long)]
         input: String,
         /// Up to 32 test cases evaluated after prediction. Any mismatch rejects the answer.
@@ -882,7 +898,7 @@ pub fn run_cli_with(cli: ManifoldCli) -> Result<()> {
             let mut catalog = models::catalog(profile);
             if let Some(key) = name {
                 catalog.retain(|t| t.name == key || t.cli_subcommand == key);
-                anyhow::ensure!(!catalog.is_empty(),"Unknown tool in this profile. Try tools --compact --exec-4b or tools --bits-only.");
+                anyhow::ensure!(!catalog.is_empty(),"Unknown tool in this profile. Try tools --compact with --exec-4b or --exec-14b, or tools --bits-only.");
             }
             if brief {
                 let names: Vec<_> = catalog.iter().map(|t| t.name).collect();
@@ -1510,13 +1526,28 @@ fn command_to_tool_call(cmd: ManifoldCommand) -> Result<(&'static str, Value)> {
         }
         ManifoldCommand::Bits { program } => ("manifold_bits", json!({"program":program})),
         ManifoldCommand::Execute {
+            model,
             prompt,
             input,
             cases,
-        } => (
-            "manifold_execute",
-            json!({"prompt":prompt,"input":serde_json::from_str::<Value>(&input)?,"cases":serde_json::from_str::<Value>(&cases)?}),
-        ),
+            elem_type,
+            s0,
+        } => {
+            let mut args = json!({"prompt":prompt,"input":serde_json::from_str::<Value>(&input)?,"cases":serde_json::from_str::<Value>(&cases)?});
+            if model == "exec-14b" {
+                if let Some(t) = elem_type {
+                    args["elem_type"] = json!(t);
+                }
+                if let Some(v) = s0 {
+                    args["s0"] = json!(v);
+                }
+                ("manifold_execute_array", args)
+            } else {
+                anyhow::ensure!(elem_type.is_none(), "--elem-type requires --model exec-14b");
+                anyhow::ensure!(s0.is_none(), "--s0 requires --model exec-14b");
+                ("manifold_execute", args)
+            }
+        }
         ManifoldCommand::Models { .. }
         | ManifoldCommand::MaskServer
         | ManifoldCommand::LatentServer

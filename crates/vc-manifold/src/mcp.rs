@@ -50,7 +50,9 @@ impl McpServer {
             engine: ManifoldEngine::new(cfg),
             catalog: models::catalog(profile),
             attached: profile.attached,
-            instructions: if profile.compact {
+            instructions: if profile.exec_14b {
+                "Use manifold_execute_array for typed array predictions. Use manifold_solve for known scalar operations when offered. Respect abstention and failed checks."
+            } else if profile.compact {
                 "Use manifold_solve first for known integer operations. Only use manifold_execute if offered and prediction is needed."
             } else if profile.bits_only {
                 "Use manifold_bits for a single bounded postfix program."

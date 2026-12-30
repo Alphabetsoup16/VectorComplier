@@ -159,6 +159,51 @@ The agent chooses the expression. A valid expression can still misinterpret the 
 This mode uses no neural inference and is separate from `--exec-4b`. The default
 catalog is unchanged.
 
+## Typed arrays with exec-14b
+
+Use this opt-in model to predict a WebAssembly program from a short description
+of an array computation. Keep `solve` for known formulas and `exec-4b` for
+scalar predictions. Build both binaries and install the SDK from this checkout
+in a virtual environment. Allow ~30 GB for the BF16 model plus runtime memory.
+
+```sh
+cargo build --release --locked --bin manifold --bin vectorc
+export PATH="$PWD/target/release:$PATH"
+python -m pip install './sdk/python[torch]'
+export MANIFOLD_PYTHON="$(python -c 'import sys; print(sys.executable)')"
+manifold models pull exec-14b
+manifold models status exec-14b
+manifold execute --model exec-14b 'Count i32 values strictly greater than s0. Return a wrapping i32.' --elem-type i32 --s0 8 --input '[6,12,18,20]' \
+  --cases '[{"input":[8,9],"s0":8,"expect":1}]' --json
+manifold mcp --compact --exec-14b
+```
+
+Pass the same `MANIFOLD_PYTHON` and binary path to the MCP host. Call
+`manifold_execute_array` with the following arguments.
+
+```json
+{"prompt":"Count i32 values strictly greater than s0. Return a wrapping i32.","elem_type":"i32","s0":8,"input":[6,12,18,20],"cases":[{"input":[8,9],"s0":8,"expect":1}]}
+```
+
+- State the element type in the prompt. Use `--elem-type` or `elem_type`
+  to enforce it before execution. Supply up to 256 values (`i32`, `u8`
+  or finite `f32`). Use `--s0` or the numeric `s0` field if the program takes
+  a scalar parameter. Prompts are limited to 512 characters and 192 tokens.
+- The model sees the prompt alone. The SDK applies the released calibration
+  gates automatically. An abstention returns no result. Look at `reason`
+  and, when available, `step` and `decision`. For example, `fam` means program
+  family and `op1` means the first transformation. Explicit
+  failures abort the call. Never drop a failed check to get an answer.
+- Up to 32 distinct examples, separate from the requested input, run after
+  prediction. Expected values are compared exactly. Scalars return numbers,
+  slices and records return arrays, and guarded results return
+  `[tag, payload]` (0 for success, 1 for error). Predictions stay unverified.
+- CLI and MCP reuse one local worker per model for five idle minutes.
+  `manifold models unload exec-14b` releases memory. Only explicit pull
+  downloads the pinned model. Shared Hugging Face files stay in the cache.
+  Use Hugging Face's cache manager for disk cleanup. Model management is
+  unavailable over MCP. Add `--exec-4b` to offer both tools.
+
 ## Optional local execution model
 
 On Apple silicon, `exec-4b` uses Qwen3-4B in MLX 4-bit with a v5 execution head.
@@ -171,7 +216,7 @@ Install matching `manifold` and `vectorc` binaries in the same directory. In a P
 `python -m pip install './sdk/python[mlx]'` instead of the PyPI command below.
 
 ```sh
-python -m pip install 'vectorcompiler[mlx]==6.12.0'
+python -m pip install "vectorcompiler[mlx]==$(manifold --version | cut -d' ' -f2)"
 export MANIFOLD_PYTHON="$(python -c 'import sys; print(sys.executable)')"
 manifold models pull exec-4b
 manifold execute 'Return x + y.' --input '[20,22]' \
@@ -206,7 +251,7 @@ Use `instruction_count` to inspect the size of the returned function body.
 ### Connect an agent
 
 Start `manifold mcp --exec-4b`. The CLI and MCP first use `MANIFOLD_PYTHON`, then
-`~/.local/share/vectorcompiler/sdk/6.12.0/bin/python` if installed, then `python3` on PATH.
+`~/.local/share/vectorcompiler/sdk/<version>/bin/python` if installed, then `python3` on PATH.
 Use the versioned virtual environment for agents that start outside your shell.
 Inspect `manifold tools --exec-4b --json` for the schema. Call `manifold_execute` with
 `prompt`, `input` and optional `cases` as JSON values. The default MCP catalog still has

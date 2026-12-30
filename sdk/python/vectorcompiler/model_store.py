@@ -11,11 +11,12 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from ._contracts import MODEL_DIR
 from .auto import MODEL_ALIASES
 from .mlx_runtime import load_native_wasm_head_metadata
 
 BASE = MODEL_ALIASES["manifold-exec-4b-v5"]
-ROOT = Path.home() / ".cache/vectorcompiler/models/exec-4b"
+ROOT = MODEL_DIR / "exec-4b"
 BACKBONE = "4dcb3d101c2a062e5c1d4bb173588c54ea6c4d25"
 FILES = {
     "config.json": "b5efdcf3b0035a3638e7228dad4d85f5c4a23f156eb7cdb0b44c8366a5d34d9b",

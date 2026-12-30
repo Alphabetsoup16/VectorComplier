@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any
+
+MODEL_DIR = Path.home() / ".cache/vectorcompiler/models"
 
 
 def z3_proven(proof: Mapping[str, Any]) -> bool:

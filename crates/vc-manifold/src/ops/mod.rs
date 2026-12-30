@@ -256,6 +256,7 @@ impl ManifoldEngine {
             "manifold_bits" => bits::execute(&args),
             "manifold_run" => run::op_run(obj),
             "manifold_link" => self.op_link(obj),
+            "manifold_execute_array" => crate::models::execute_array(&args),
             "manifold_execute" => crate::models::execute(&args),
             "manifold_mask" => mask::op_mask(obj),
             other => Err(OpError::new(
