@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>VectorCompiler | Execution Models for WebAssembly</title>
-<meta name="description" content="See how an AI model can build reusable WebAssembly programs with zero source-code tokens. Build a downloadable invoice calculator and run prepared examples in your browser.">
+<meta name="description" content="See how an AI model can build reusable WebAssembly programs with zero source-code tokens. Draw a signal, run WebAssembly in your browser and inspect decompiled code.">
 <link rel="canonical" href="https://alphabetsoup16.github.io/VectorComplier/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="VectorCompiler">
@@ -25,10 +25,13 @@
 </script>
 <script src="programs.js" defer></script>
 <script src="invoice.js" defer></script>
+<script src="signal-programs.js" defer></script>
 <script src="demo.js" defer></script>
+<script src="signal.js" defer></script>
+<script src="mortgage.js" defer></script>
 </head>
 <body>
-<a class="skip" href="#demo">Skip to demo</a>
+<a class="skip" href="#signal">Skip to demo</a>
 <header><nav aria-label="Main">
 <a class="brand" href="./"><img src="assets/logo.svg" alt="" width="38" height="38">VectorCompiler</a>
 <a href="#how">How it works</a><a href="#verify">Verification</a><a href="#scale">Runtime</a><a href="#results">Results</a>
@@ -40,9 +43,49 @@
 <div class="intro">
 <p class="label">Execution models</p>
 <h1>AI that builds <span>programs without</span> <em>writing source code.</em></h1>
-<p>Our goal is for one model to turn an unfamiliar request into a reusable WebAssembly program with zero source-code tokens.</p>
-<div class="actions"><a class="primary" href="#demo">Try it ↓</a><a href="#results">See results →</a></div>
+<p>The model selects instructions. The compiler builds WebAssembly. <strong>Zero source-code tokens.</strong> Run it here with no extra sandbox to set up.</p>
+<div class="actions"><a class="primary" href="#how">Compare the paths ↓</a><a href="#mortgage">Try the mortgage →</a></div>
 </div>
+<div class="panel" id="signal" tabindex="-1" aria-label="Signal explorer" role="region">
+<div class="top"><strong>Signal explorer</strong><span>Live WebAssembly</span></div>
+<p class="small">Three prepared programs · No model runs here</p>
+<noscript>Enable JavaScript to edit the signal and run the programs.</noscript>
+<div id="instrument" hidden>
+<div class="tabs" id="modes" role="group" aria-label="Signal program">
+<button data-mode="jumps" aria-pressed="true">Find jumps</button>
+<button data-mode="stats" aria-pressed="false">Summarize</button>
+<button data-mode="filter" aria-pressed="false">Filter</button>
+</div>
+<p id="request"></p>
+<svg id="wave" role="slider" aria-orientation="vertical" tabindex="0" aria-label="Edit selected reading" aria-describedby="editHint" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"></svg>
+<div class="line"><small id="editHint">Draw or use ← → to select and ↑ ↓ to edit.</small><button id="restore">Reset</button></div>
+<label id="limitRow">Threshold <output id="level" for="limit">25</output><input type="range" min="0" max="100" value="25" id="limit"></label>
+<div class="reading" aria-live="polite" aria-atomic="true"><strong id="signalAnswer"></strong><span id="signalValues"></span></div>
+<div class="line tools"><button id="spike">Add spike</button><button id="shuffle">New signal</button><a id="moduleLink" download>Save Wasm ↓</a></div>
+<details id="inside"><summary>See instructions, checks and readable code</summary>
+<p id="explain"></p><p class="small">No host imports. Your browser validates the module and runs it in its built-in sandbox. No separate setup.</p><pre id="choices"></pre>
+<div class="line"><button id="challenge">Run edge cases</button><button id="speed">Time 10,000 calls</button></div>
+<p class="small" role="status" id="checkResult"></p><p class="small" role="status" id="timeResult"></p>
+<h3>Decompiled pseudocode</h3>
+<p class="small">WABT reconstructed this listing from the Wasm. The arguments are the input address, length, output address and, when used, the threshold. Use it as a guide when reading the instructions.</p>
+<pre id="listing"></pre>
+</details>
+</div>
+<p id="signalError" role="status"></p>
+</div>
+</section>
+<section id="how" class="split">
+<div><p class="label">From request to program</p>
+<h2>What does the model produce?</h2>
+<p>A typical coding model writes source text one token at a time. An execution head selects operations and the values they act on. Both programs can run again without AI.</p>
+<p>Our goal is for one model to turn an unfamiliar request into a reusable WebAssembly program with zero source-code tokens.</p>
+<details><summary>Can I get readable source?</summary>
+<p>Yes, for supported programs. A decompiler can reconstruct code from Wasm. It cannot recover names or comments that never existed.</p>
+<p class="small">Python reconstructed from the <a href="#tickets">ticket module</a> with Manifold. The arguments are ticket count, price and fee.</p>
+<pre>manifold decompile --wasm mul-add.wasm --export run --lang python</pre>
+<pre id="ticketCode">def run(a: int, b: int, c: int) -&gt; int:
+    return (a * b) + c</pre>
+</details></div>
 <div id="compare" class="panel" role="region" aria-label="Python and VectorCompiler comparison">
 <div class="run-head"><h2>One request, two runs</h2><button id="play" class="primary" hidden>▶ Play runs</button></div>
 <p class="prompt">“Add a $2 fee to 8 tickets at $6 each.”</p>
@@ -64,7 +107,41 @@
 <p class="small" id="evidence"><a href="#results">Qwen3-4B · 136 tasks</a> · Measured separately</p>
 </div>
 </section>
-<section id="how" class="split">
+<section class="split" id="mortgage">
+<div>
+<p class="label">Fixed-rate mortgage</p>
+<h2>What’s one cent worth?</h2>
+<p>Find the lowest monthly payment that clears the loan on time. Then pay a little extra and watch the balance fall faster.</p>
+<div id="loanInputs">
+<label>Loan amount <output id="borrowed" for="borrow"></output><input id="borrow" type="range" min="10000" max="2000000" step="5000" value="350000"></label>
+<label>Annual interest <output id="annual" for="apr"></output><input id="apr" type="range" min="0" max="1500" step="5" value="625"></label>
+<label>Loan term <output id="duration" for="years"></output><input id="years" type="range" min="5" max="30" step="5" value="30"></label>
+<label>Extra each month <output id="added" for="extra"></output><input id="extra" type="range" min="0" max="5000" step="25" value="250"></label>
+</div>
+<button id="loanReset">Reset loan</button>
+<p class="small">Illustration only. Fixed rate, monthly interest rounded half up to cents, smaller final payment if needed. Excludes taxes, insurance, fees and prepayment penalties.</p>
+<p id="loanError" role="status"></p>
+</div>
+<div class="panel" id="loanPanel" hidden>
+<div class="top"><strong>Remaining balance</strong><span>Prepared Wasm · 137 bytes</span></div>
+<svg viewBox="0 0 500 160" aria-hidden="true">
+<path d="M5 6H495M5 43H495M5 80H495M5 117H495M5 154H495" stroke="var(--line)"/>
+<polyline id="standard" stroke="var(--blue)" stroke-dasharray="7 4"/>
+<polyline id="accelerated" stroke="var(--green)"/>
+</svg>
+<div class="line"><strong id="usual"></strong><span id="standardTotal"></span></div>
+<div class="line"><strong id="boosted"></strong><span id="acceleratedTotal"></span></div>
+<div class="reading" role="status"><strong id="saved"></strong><span id="earlier"></span></div>
+<p id="penny"></p>
+<details><summary>What did we check?</summary>
+<p id="checked"></p>
+<p>JavaScript searches for the minimum payment in cents. A prepared Wasm loop calculates every month. We check that the loan clears and that paying one cent less leaves a balance. These checks cover your inputs. The loop has no formal proof.</p>
+<p>The module imports no host functions. Your browser runs it in its built-in WebAssembly sandbox. No model or server handles your numbers.</p>
+<div class="file"><a id="loanFile" download="mortgage.wasm"></a><a href="mortgage.vcir" download>Compiler input ↓</a></div>
+</details>
+</div>
+</section>
+<section class="split">
 <div>
 <p class="label">01 / How it works</p>
 <h2>One rule. Two files.</h2>
@@ -148,7 +225,12 @@
 <h2>Can a working program be wrong?</h2>
 <p>Does a $100 item qualify for a discount on items <em>over</em> $100? One word changes the answer.</p>
 <p>Compare your <a href="#demo">invoice rule</a> with a copy that gets the boundary wrong. Both are real Wasm files. This demonstration deliberately introduces the mistake.</p>
-<p class="small">VectorCompiler can prove that an optimization preserves behavior for supported programs. A counterexample can still expose a mistake in the original rule.</p></div>
+<h3>71 bytes → 46 bytes</h3>
+<p>VectorCompiler shrank the <a href="#combine">profit example</a> by 35%. Z3 proved the original and optimized calculations equivalent in the compiler’s instruction format. A proof can preserve a mistaken rule, too.</p>
+<details><summary>Reproduce the proof</summary>
+<p>Download monthly-profit.wasm from the example. With Manifold and Z3 installed, run</p>
+<pre>manifold superopt --wasm monthly-profit.wasm --export run --solver z3 --json</pre>
+<p class="small">Look for proven_formal and proof_scope. The proof covers the lifted instructions. The 46-byte result is one optimization, with no guarantee of minimum size.</p></details></div>
 <div class="panel">
 <h3>Where do they disagree?</h3>
 <p class="small" id="boundary"></p>
@@ -174,9 +256,9 @@
 <section id="arena-v3" class="split">
 <div>
 <p class="label">04 / Direct Arena v3 · v6.15.0</p>
-<h2>Zero wrong-emits across 998 unseen tasks.</h2>
-<p class="lead">Attached to a frozen <strong>Qwen3-14B</strong> backbone, three lightweight execution heads (<code>3 × 36.7 MB</code>) compile folds, slices, result guards, and 4-field records directly to sandboxed WebAssembly with <strong>zero source-code tokens</strong>.</p>
-<p>At the pinned <code>cal_p95_jsd05</code> operating point, temperature-calibrated consensus and a JSD disagreement guard reject uncertain or unsafe inputs before emitting a byte of Wasm. Exact SHA-256 verification ships in <code>vectorcompiler&gt;=6.15.0</code>.</p>
+<h2>How often did the model produce a working program?</h2>
+<p class="lead">On the 14B release benchmark, 536 of 730 programming tasks produced a program that passed the checks. The model declined the other 194.</p>
+<p>Three execution heads must agree and meet confidence checks. Even then, a program can be wrong on a new request. Test the behavior you need.</p>
 <div class="actions"><a class="primary" href="https://huggingface.co/swolf616/vectorcompiler/tree/fdf76479cb5ff63d215737e6b2ae9ba6799483a3">Get v3 weights ↗</a>
 <a href="https://pypi.org/project/vectorcompiler/">PyPI ↗</a>
 <a href="https://github.com/Alphabetsoup16/VectorComplier/blob/main/sdk/python/README.md#8-direct-arena-v3--calibrated-3-head-consensus-qwen3-14b-0-source-tokens">SDK guide ↗</a></div>
@@ -184,15 +266,15 @@
 <div class="panel" id="v3-panel">
 <div class="top"><strong>cal_p95_jsd05 · Recorded evaluation</strong><span>Qwen3-14B</span></div>
 <div class="v3-stats">
-<div class="v3-stat v3-ok"><strong>536 / 730</strong><span>prompt_only accepted (73.4%)</span></div>
-<div class="v3-stat v3-ok"><strong>0 / 730</strong><span>wrong-emits</span></div>
-<div class="v3-stat v3-ok"><strong>268 / 268</strong><span>safety abstention (100%)</span></div>
-<div class="v3-stat v3-ok"><strong>0</strong><span>boundary-witness failures</span></div>
+<div class="v3-stat v3-ok"><strong>536 / 730</strong><span>programs accepted from the prompt alone</span></div>
+<div class="v3-stat v3-ok"><strong>0 / 536</strong><span>accepted programs failing these checks</span></div>
+<div class="v3-stat v3-ok"><strong>268 / 268</strong><span>safety requests declined</span></div>
+<div class="v3-stat v3-ok"><strong>0</strong><span>failures on boundary checks</span></div>
 </div>
 <div class="line"><span><code>interface_given</code> accepted</span><strong>529 / 730 (72.5%)</strong></div>
 <div class="line"><span>Head decode · IR lower · warm Wasm</span><strong>44.56 ms · 0.091 ms · 1.81 ms</strong></div>
 <pre class="v3-install">pip install "vectorcompiler&gt;=6.15.0"</pre>
-<p class="small">Timing uses the float32 stacked KV runner with early exit and excludes backbone prefill (<code>24/24</code> fast-vs-sequential parity, <code>1.24e-5</code> max diff). <code>cal_p95_jsd05</code> abstains on ~27% of executable tasks to hold zero wrong-emits. No live model runs in this browser.</p>
+<p class="small">Timing uses the float32 stacked KV runner with early exit and excludes backbone prefill (<code>24/24</code> fast-vs-sequential parity, <code>1.24e-5</code> max diff). <code>cal_p95_jsd05</code> abstains on about 27% of executable tasks on this suite. No live model runs in this browser.</p>
 </div>
 </section>
 <section id="results" class="split">

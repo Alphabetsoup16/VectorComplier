@@ -62,7 +62,7 @@ spacing:
 
 # VectorCompiler
 
-**Let people change something and see what stays the same.** Eight tickets cost $50. Change eight to twelve and the total becomes $74. The same 46-byte program calculated both orders. That little discovery is the heart of the site.
+**Let people change something and see what stays the same.** Start with the same 96 readings on Pages and in the README. Mark the six changes above 25. Show how changing a reading affects the result and how choosing a different operation changes the program.
 
 Use this guide for GitHub Pages, README figures, social previews and public research illustrations. [SITE.md](SITE.md) covers publishing and checks. The values above describe the default sizes and both palettes. For implementation, edit [site.css](site.css).
 
@@ -101,7 +101,7 @@ Use **VectorCompiler** for the project and **execution model** for the idea. Say
 
 ### Give the result a familiar shape
 
-For the ticket example, the answer is printed on a mint ticket with two small notches. A striped sun above fine green curves gives it the feel of an admission stub. Within the playground, reserve this illustration for tickets. Repeat it on the README banner and social card. Other examples use a plain result area. The artwork carries no information and stays hidden from assistive technology.
+For the ticket example, the answer is printed on a mint ticket with two small notches. A striped sun above fine green curves gives it the feel of an admission stub. Within the playground, reserve this illustration for tickets. Use the signal for the README banner and keep the sun on the social card. Other examples use a plain result area. The artwork carries no information and stays hidden from assistive technology.
 
 - Put the number first and the calculation directly beneath it. Leave the right side for the illustration. Hide the artwork when a long total needs the space.
 - Keep the preset beside the question. Let it wrap below the question on phones. Keep the file name, size and download in place as the inputs change.
@@ -155,4 +155,4 @@ Choose an example, edit a value, read the result and calculation, then inspect o
 
 ## Before shipping
 
-Ask a new reader to change the ticket count and explain what ran. They should be able to tell that the file stayed the same and that the page did not call an AI. Check the mark, headline, terminology and color roles across surfaces. Follow the [site checklist](SITE.md), including `./scripts/dev.py check --site`, before publishing.
+Ask a new reader to draw a spike and explain what ran. They should be able to tell that the file stayed the same and that the page did not call an AI. Check the mark, headline, terminology and color roles across surfaces. Follow the [site checklist](SITE.md), including `./scripts/dev.py check --site`, before publishing.

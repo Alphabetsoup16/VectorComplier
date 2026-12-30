@@ -1,0 +1,70 @@
+{
+  "program_ir_version": 2,
+  "export_name": "run",
+  "memory_pages": 1,
+  "func": {
+    "sig": {
+      "params": [
+        "i64",
+        "i64",
+        "i64",
+        "i32"
+      ],
+      "results": [
+        "i64"
+      ]
+    },
+    "locals": [
+      "i32",
+      "i64"
+    ],
+    "body": [
+      {
+        "op": "loop",
+        "body": [
+          {"op": "local_get", "index": 0},
+          {"op": "local_get", "index": 1},
+          {"op": "i64_mul"},
+          {"op": "i64_const", "value": 60000},
+          {"op": "i64_add"},
+          {"op": "i64_const", "value": 120000},
+          {"op": "i64_div_u"},
+          {"op": "local_set", "index": 5},
+          {"op": "local_get", "index": 0},
+          {"op": "local_get", "index": 5},
+          {"op": "i64_add"},
+          {"op": "local_set", "index": 0},
+          {"op": "local_get", "index": 0},
+          {"op": "local_get", "index": 2},
+          {"op": "i64_sub"},
+          {"op": "i64_const", "value": 0},
+          {"op": "local_get", "index": 0},
+          {"op": "local_get", "index": 2},
+          {"op": "i64_gt_u"},
+          {"op": "select"},
+          {"op": "local_set", "index": 0},
+          {"op": "local_get", "index": 4},
+          {"op": "local_get", "index": 0},
+          {"op": "i64_store", "offset": 0},
+          {"op": "local_get", "index": 4},
+          {"op": "local_get", "index": 5},
+          {"op": "i64_store", "offset": 8},
+          {"op": "local_get", "index": 4},
+          {"op": "i32_const", "value": 16},
+          {"op": "i32_add"},
+          {"op": "local_set", "index": 4},
+          {"op": "local_get", "index": 3},
+          {"op": "i32_const", "value": 1},
+          {"op": "i32_sub"},
+          {"op": "local_set", "index": 3},
+          {"op": "local_get", "index": 3},
+          {"op": "i32_const", "value": 0},
+          {"op": "i32_gt_s"},
+          {"op": "br_if", "depth": 0}
+        ]
+      },
+      {"op": "local_get", "index": 0},
+      {"op": "return"}
+    ]
+  }
+}

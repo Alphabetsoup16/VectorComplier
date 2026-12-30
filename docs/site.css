@@ -247,3 +247,47 @@ footer {padding:32px 0}
   #demo {grid-area:auto;grid-row:2}
   #how {grid-template-rows:auto;row-gap:18px}
 }
+
+/* One editable input for three prepared Arena programs. */
+#signal {scroll-margin-top:20px}
+.hero:has(#inside[open]) .intro {align-self:start}
+#signalError:empty,#checkResult:empty,#timeResult:empty {display:none}
+#request {color:var(--text);font-size:18px;font-weight:550;margin:15px 0 8px}
+#wave {display:block;width:100%;height:160px;touch-action:none;cursor:crosshair;font:13px var(--mono)}
+#wave:focus-visible {outline:2px solid var(--blue);border-radius:8px}
+#restore {border:none;color:var(--blue);padding:0 4px}
+#limitRow[hidden] {display:none}
+#limitRow {display:flex;gap:10px;align-items:center}
+#level {font:600 16px var(--mono);min-width:3ch;color:var(--blue)}
+#limit {padding:0;accent-color:var(--blue);margin:0;cursor:pointer}
+.reading {display:flex;align-items:center;flex-wrap:wrap;gap:4px 14px;padding:12px 16px;border-radius:12px;background:var(--paper);color:var(--green);font:14px var(--mono);margin:8px 0 14px}
+.reading strong {color:inherit;font:650 20px var(--sans)}
+#inside {border-top:1px solid var(--line);margin-top:14px}
+#inside pre {font-size:13px;max-height:300px;overflow:auto}
+#inside summary {font-weight:550;color:var(--blue)}
+#inside h3 {margin:20px 0 8px}
+#signal .line {gap:4px 8px}
+#signal .tools {justify-content:flex-start}
+#signal button {font-size:14px}
+#signal .tools button,#inside button {padding:6px 10px}
+#moduleLink {font-size:14px;margin-left:auto}
+@media(max-width:480px) {
+  #signal .tabs {justify-content:space-between;gap:2px}
+  #signal button,#moduleLink {font-size:13px}
+  #signal .tools button {padding:4px 7px}
+  #signal #editHint {font-size:12px}
+  #request {font-size:16px}
+}
+
+#loanInputs {display:grid;grid-template-columns:1fr 1fr;gap:12px 24px}
+#loanInputs output {font:600 17px var(--mono);color:var(--blue)}
+#loanInputs input {accent-color:var(--blue);margin:0;padding:0;cursor:pointer}
+#loanPanel svg {display:block;width:100%;margin:24px 0 12px}
+#loanPanel polyline {fill:none;stroke-width:3}
+#loanPanel .line {gap:4px 12px;font-size:14px;margin:10px 0}
+#usual,#boosted {padding-left:10px;border-left:4px dashed var(--blue)}
+#boosted {border-left:4px solid var(--green)}
+#penny {font-weight:550}
+@media(max-width:400px) {
+  #loanInputs {grid-template-columns:1fr}
+}
