@@ -10,6 +10,12 @@ The graph edits 96 integer readings from 0 to 100. The three programs use prepar
 
 To rebuild the checked-in modules and pseudocode, put the matching `vectorc` and WABT’s `wasm-decompile` (1.0.39) on PATH and run `PYTHONPATH=sdk/python python3 scripts/build_signal.py`. Review the generated diff and run the site checks. Keep the README waveform and byte count in sync. The ticket example shows Python from Manifold for small integers. Do not promise runnable Python for arbitrary modules.
 
+## Mortgage and proof examples
+
+Compile `vectorc compile -i docs/mortgage.vcir -o /tmp/mortgage.wasm`. The hex in `docs/mortgage.js` must match the output. The prepared loop takes principal in cents, annual basis points, payment in cents and months. It writes pairs of little-endian i64 values (remaining cents and interest cents) from offset zero and returns the final balance. The host bounds inputs, searches for the smallest payment and checks the rows. Increasing a payment cannot increase the next balance because rounded interest is monotone. This makes the one-cent comparison meaningful.
+
+Keep optimization claims separate. Reproduce the command in the verification section on the Functions download. Require `proven_formal`, `formal_equivalent`, `proof_scope: lifted_ir` and the reported byte sizes. The mortgage loop has no such proof. Never infer model coverage from a prepared program.
+
 ## Before publishing
 
 - Start with a concrete example. Use one idea per sentence. Explain an unfamiliar term the first time it appears.

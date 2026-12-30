@@ -278,3 +278,16 @@ footer {padding:32px 0}
   #signal #editHint {font-size:12px}
   #request {font-size:16px}
 }
+
+#loanInputs {display:grid;grid-template-columns:1fr 1fr;gap:12px 24px}
+#loanInputs output {font:600 17px var(--mono);color:var(--blue)}
+#loanInputs input {accent-color:var(--blue);margin:0;padding:0;cursor:pointer}
+#loanPanel svg {display:block;width:100%;margin:24px 0 12px}
+#loanPanel polyline {fill:none;stroke-width:3}
+#loanPanel .line {gap:4px 12px;font-size:14px;margin:10px 0}
+#usual,#boosted {padding-left:10px;border-left:4px dashed var(--blue)}
+#boosted {border-left:4px solid var(--green)}
+#penny {font-weight:550}
+@media(max-width:400px) {
+  #loanInputs {grid-template-columns:1fr}
+}

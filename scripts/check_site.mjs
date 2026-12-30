@@ -4,6 +4,7 @@ import { readFileSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import {parseRule, compileInvoice, invoicePython} from "../docs/invoice.js";
+import {mortgage,compareLoans} from "../docs/mortgage.js";
 import signals from "../docs/signal-programs.js";
 import {runSignal, checkSignal} from "../docs/signal.js";
 import site from "../docs/programs.js";
@@ -13,7 +14,7 @@ const root = new URL("../", import.meta.url);
 const read = path => readFileSync(new URL(path, root), "utf8");
 const page = read("docs/index.html");
 const readme = read("README.md");
-const js = read("docs/demo.js") + read("docs/signal.js");
+const js = read("docs/demo.js") + read("docs/signal.js") + read("docs/mortgage.js");
 execFileSync(process.execPath, ["--check", fileURLToPath(new URL("docs/demo.js",root))]);
 const ids = [...page.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]);
 assert.equal(ids.length, new Set(ids).size, "duplicate IDs");
@@ -42,6 +43,29 @@ for (const [key, example] of Object.entries(signals)) {
     assert.deepEqual(runSignal(mod,a,t),expected[key]);
   }
 }
+const loanBytes = Buffer.from(mortgage.loan.hex,"hex");
+assert.equal(loanBytes.length,137);
+const loanModule = new WebAssembly.Module(loanBytes);
+assert.deepEqual(WebAssembly.Module.imports(loanModule),[]);
+const loan = new WebAssembly.Instance(loanModule).exports;
+const example = compareLoans(loan,35000000,625,360,25000);
+assert.deepEqual([example.payment,example.shortfall,example.base.interest,example.faster.interest,
+  example.faster.months],[215502,12,42579698,30679331,274]);
+for (const amount of [1000000,35000000,200000000]) {
+  for (const rate of [0,5,625,1500]) {
+    for (const months of [60,180,360]) {
+      const {payment,shortfall,base,faster} = compareLoans(loan,amount,rate,months,500000);
+      assert(faster.months<=base.months && faster.interest<=base.interest);
+      let due=amount;
+      for(let i=0;i<months;i++) due+=Math.round(due*rate/120000)-(payment-1);
+      assert.equal(shortfall,due);
+      if (!rate) assert.equal(payment,Math.ceil(amount/months));
+    }
+  }
+}
+assert.throws(()=>compareLoans(loan,35000000,625,361,0),RangeError);
+assert.equal(programs.combine.hex.length/2,71);
+
 const ticketCode = page.match(/<pre id="ticketCode">([^<]+)<\/pre>/)[1].replace("&gt;",">");
 assert(readme.includes(ticketCode));
 assert(page.includes("manifold decompile --wasm "+demos.tickets.file+".wasm --export run --lang python"));

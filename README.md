@@ -2,9 +2,19 @@
 
 [![VectorCompiler. AI that builds programs without writing source code.](docs/assets/execution-models.svg)](https://alphabetsoup16.github.io/VectorComplier/#signal)
 
-An execution head reads a model’s internal state and chooses instructions. The compiler turns those instructions into WebAssembly. **The model never has to write the source code.**
+An execution head reads a model’s internal state and chooses instructions. The compiler turns those instructions into WebAssembly. **Zero source-code tokens.** The model still processes the prompt and makes decisions.
 
 **[Try the signal explorer →](https://alphabetsoup16.github.io/VectorComplier/#signal)** · [Run locally](#try-the-compiler) · [Python SDK](sdk/python/README.md) · [Models](https://huggingface.co/swolf616/vectorcompiler)
+
+[See a real optimization](https://alphabetsoup16.github.io/VectorComplier/#verify). VectorCompiler reduced the monthly profit example from **71 to 46 bytes**. Z3 proved that the two calculations agree at the instruction level. That proof covers this optimization. You still need to check that the original rule matches your intent.
+
+## A 137-byte Wasm loop for a 30-year mortgage
+
+[Change the loan or pay extra →](https://alphabetsoup16.github.io/VectorComplier/#mortgage) For a $350,000 loan at 6.25%, $2,155.02 a month clears the balance in 30 years. Pay **one cent less** and 12 cents remain.
+
+The browser searches for the payment. A [prepared program](docs/mortgage.vcir) compiled by VectorCompiler calculates every month. A separate calculation checks each balance and interest charge. The module has **zero imports** and runs in the browser’s built-in sandbox. No Python installation, separate sandbox or model server required.
+
+This example measures the compiled calculation only. The browser supplies the search, checks and chart. It illustrates fixed monthly payments with interest rounded to cents, excluding taxes, insurance and fees.
 
 ## Find a sudden change in 96 readings
 

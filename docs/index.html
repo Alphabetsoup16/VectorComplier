@@ -28,6 +28,7 @@
 <script src="signal-programs.js" defer></script>
 <script src="demo.js" defer></script>
 <script src="signal.js" defer></script>
+<script src="mortgage.js" defer></script>
 </head>
 <body>
 <a class="skip" href="#signal">Skip to demo</a>
@@ -42,8 +43,8 @@
 <div class="intro">
 <p class="label">Execution models</p>
 <h1>AI that builds <span>programs without</span> <em>writing source code.</em></h1>
-<p>An execution head reads the model’s internal state and selects instructions. The compiler turns those instructions into WebAssembly with <strong>zero source-code tokens.</strong></p>
-<div class="actions"><a class="primary" href="#how">Compare the paths ↓</a><a href="#arena-v3">See results →</a></div>
+<p>The model selects instructions. The compiler builds WebAssembly. <strong>Zero source-code tokens.</strong> Run it here with no extra sandbox to set up.</p>
+<div class="actions"><a class="primary" href="#how">Compare the paths ↓</a><a href="#mortgage">Try the mortgage →</a></div>
 </div>
 <div class="panel" id="signal" tabindex="-1" aria-label="Signal explorer" role="region">
 <div class="top"><strong>Signal explorer</strong><span>Live WebAssembly</span></div>
@@ -62,7 +63,7 @@
 <div class="reading" aria-live="polite" aria-atomic="true"><strong id="signalAnswer"></strong><span id="signalValues"></span></div>
 <div class="line tools"><button id="spike">Add spike</button><button id="shuffle">New signal</button><a id="moduleLink" download>Save Wasm ↓</a></div>
 <details id="inside"><summary>See instructions, checks and readable code</summary>
-<p id="explain"></p><pre id="choices"></pre>
+<p id="explain"></p><p class="small">No host imports. Your browser validates the module and runs it in its built-in sandbox. No separate setup.</p><pre id="choices"></pre>
 <div class="line"><button id="challenge">Run edge cases</button><button id="speed">Time 10,000 calls</button></div>
 <p class="small" role="status" id="checkResult"></p><p class="small" role="status" id="timeResult"></p>
 <h3>Decompiled pseudocode</h3>
@@ -104,6 +105,40 @@
 </div>
 <div class="run-head"><span id="progress" role="status">Illustration · No live model</span><a href="#tickets">Try the file →</a></div>
 <p class="small" id="evidence"><a href="#results">Qwen3-4B · 136 tasks</a> · Measured separately</p>
+</div>
+</section>
+<section class="split" id="mortgage">
+<div>
+<p class="label">Fixed-rate mortgage</p>
+<h2>What’s one cent worth?</h2>
+<p>Find the lowest monthly payment that clears the loan on time. Then pay a little extra and watch the balance fall faster.</p>
+<div id="loanInputs">
+<label>Loan amount <output id="borrowed" for="borrow"></output><input id="borrow" type="range" min="10000" max="2000000" step="5000" value="350000"></label>
+<label>Annual interest <output id="annual" for="apr"></output><input id="apr" type="range" min="0" max="1500" step="5" value="625"></label>
+<label>Loan term <output id="duration" for="years"></output><input id="years" type="range" min="5" max="30" step="5" value="30"></label>
+<label>Extra each month <output id="added" for="extra"></output><input id="extra" type="range" min="0" max="5000" step="25" value="250"></label>
+</div>
+<button id="loanReset">Reset loan</button>
+<p class="small">Illustration only. Fixed rate, monthly interest rounded half up to cents, smaller final payment if needed. Excludes taxes, insurance, fees and prepayment penalties.</p>
+<p id="loanError" role="status"></p>
+</div>
+<div class="panel" id="loanPanel" hidden>
+<div class="top"><strong>Remaining balance</strong><span>Prepared Wasm · 137 bytes</span></div>
+<svg viewBox="0 0 500 160" aria-hidden="true">
+<path d="M5 6H495M5 43H495M5 80H495M5 117H495M5 154H495" stroke="var(--line)"/>
+<polyline id="standard" stroke="var(--blue)" stroke-dasharray="7 4"/>
+<polyline id="accelerated" stroke="var(--green)"/>
+</svg>
+<div class="line"><strong id="usual"></strong><span id="standardTotal"></span></div>
+<div class="line"><strong id="boosted"></strong><span id="acceleratedTotal"></span></div>
+<div class="reading" role="status"><strong id="saved"></strong><span id="earlier"></span></div>
+<p id="penny"></p>
+<details><summary>What did we check?</summary>
+<p id="checked"></p>
+<p>JavaScript searches for the minimum payment in cents. A prepared Wasm loop calculates every month. We check that the loan clears and that paying one cent less leaves a balance. These checks cover your inputs. The loop has no formal proof.</p>
+<p>The module imports no host functions. Your browser runs it in its built-in WebAssembly sandbox. No model or server handles your numbers.</p>
+<div class="file"><a id="loanFile" download="mortgage.wasm"></a><a href="mortgage.vcir" download>Compiler input ↓</a></div>
+</details>
 </div>
 </section>
 <section class="split">
@@ -190,7 +225,12 @@
 <h2>Can a working program be wrong?</h2>
 <p>Does a $100 item qualify for a discount on items <em>over</em> $100? One word changes the answer.</p>
 <p>Compare your <a href="#demo">invoice rule</a> with a copy that gets the boundary wrong. Both are real Wasm files. This demonstration deliberately introduces the mistake.</p>
-<p class="small">VectorCompiler can prove that an optimization preserves behavior for supported programs. A counterexample can still expose a mistake in the original rule.</p></div>
+<h3>71 bytes → 46 bytes</h3>
+<p>VectorCompiler shrank the <a href="#combine">profit example</a> by 35%. Z3 proved the original and optimized calculations equivalent in the compiler’s instruction format. A proof can preserve a mistaken rule, too.</p>
+<details><summary>Reproduce the proof</summary>
+<p>Download monthly-profit.wasm from the example. With Manifold and Z3 installed, run</p>
+<pre>manifold superopt --wasm monthly-profit.wasm --export run --solver z3 --json</pre>
+<p class="small">Look for proven_formal and proof_scope. The proof covers the lifted instructions. The 46-byte result is one optimization, with no guarantee of minimum size.</p></details></div>
 <div class="panel">
 <h3>Where do they disagree?</h3>
 <p class="small" id="boundary"></p>
