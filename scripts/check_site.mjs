@@ -33,6 +33,8 @@ for (const [key, example] of Object.entries(signals)) {
   const mod = new WebAssembly.Instance(wasm).exports;
   assert.equal(checkSignal(key,mod),7);
   if (key==="jumps") {
+    assert.equal(example.hex.length/2,197);
+    assert.deepEqual(runSignal(mod,sampleDay(0),25),[22,23,49,50,68,69]);
     const day = sampleDay(0,true);
     assert.equal(day.length,96);
     assert.deepEqual(runSignal(mod,day,25),[]);
@@ -119,6 +121,8 @@ const rule = parseRule(sentence);
 const invoice = compileInvoice(rule);
 assert.deepEqual(WebAssembly.Module.imports(invoice.module),[]);
 assert.deepEqual(invoice.run(15000,5000,30000),[50000,9000,4100,45100]);
+const offer = compileInvoice({...rule, percent:30});
+assert.deepEqual(offer.run(15000,5000,30000),[50000,13500,3650,40150]);
 for (const bad of ["", sentence+" plus shipping", sentence.replace("20%","101%"),
   sentence.replace("$100","$0"), sentence.replace("10%","-1%")]) assert.equal(parseRule(bad),null);
 for (const inclusive of [true,false]) {

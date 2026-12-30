@@ -167,6 +167,7 @@ function build() {
   invoice = copy = null;
   policy = parseRule(rule.value);
   rule.setAttribute("aria-invalid",!policy);
+  $("offer").disabled = !policy || policy.percent === 30;
   $("witness").textContent = "Find a counterexample";
   $("ruleError").hidden = !!policy;
   $("files").hidden = $("artifact").hidden = $("witness").disabled = !policy;
@@ -200,7 +201,7 @@ function build() {
 for (const price of prices) Object.assign(price,{min:0,max:10000,step:0.01,oninput:calculate});
 rule.oninput = build;
 $("offer").onclick = () => {
-  rule.value = rule.defaultValue.replace("20%", "30%");
+  rule.value = rule.value.replace(/\d+%/, "30%");
   build();
 };
 $("reset").onclick = () => {

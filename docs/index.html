@@ -44,12 +44,12 @@
 <p class="label">Execution models</p>
 <h1>AI that builds <span>programs without</span> <em>writing source code.</em></h1>
 <p>“Flag sudden changes in server load.” Imagine asking once and getting a tool that checks a new day of readings without another AI call.</p>
-<p>VectorCompiler turns a model’s choices into a reusable WebAssembly program. <strong>Zero source-code tokens.</strong></p>
+<p>The model chooses operations. VectorCompiler turns them into a reusable WebAssembly program. <strong>Zero source-code tokens.</strong></p>
 <div class="actions"><a class="primary" href="#signal">Try the monitor</a><a href="#demo">Build an invoice →</a></div>
 </div>
 <div class="panel" id="signal" tabindex="-1" aria-label="Server CPU monitor" role="region">
 <div class="top"><strong>Server CPU load</strong><span>Live WebAssembly</span></div>
-<p class="small">Simulated day · Prepared programs · No live AI</p>
+<p class="small">Simulated readings every 15 min · Prepared programs · No live AI</p>
 <noscript>Enable JavaScript to edit the signal and run the programs.</noscript>
 <div id="instrument" hidden>
 <div class="tabs" id="modes" role="group" aria-label="Signal program">
@@ -59,7 +59,7 @@
 </div>
 <p id="request"></p>
 <svg id="wave" role="slider" aria-orientation="vertical" tabindex="0" aria-label="Edit CPU load" aria-describedby="editHint" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"></svg>
-<div class="line"><small id="editHint">Every 15 min. Draw or select with ← → and edit with ↑ ↓.</small><button id="restore">Reset</button></div>
+<div class="line"><small id="editHint">Draw or use ← → to select and ↑ ↓ to edit.</small><button id="restore">Reset</button></div>
 <label id="limitRow">Threshold <output id="level" for="limit">25</output><input type="range" min="0" max="100" value="25" id="limit"></label>
 <div class="reading" aria-live="polite" aria-atomic="true"><strong id="signalAnswer"></strong><span id="signalValues"></span></div>
 <div class="line tools"><button id="quiet">Quiet day</button><button id="spike">Add spike</button><button id="shuffle">New day</button><a id="moduleLink" download>Save Wasm ↓</a></div>
@@ -79,7 +79,7 @@
 <div><p class="label">From request to program</p>
 <h2>How does a request become a tool?</h2>
 <p>A coding model might write Python one token at a time. An execution model chooses operations and their inputs directly. Both programs can run again without AI.</p>
-<p>For the ticket order, the execution head selects multiply and add. VectorCompiler builds a portable WebAssembly (Wasm) file. Change the ticket count and the same file calculates the new total.</p>
+<p>In this illustration, the execution head selects multiply and add. VectorCompiler builds a portable WebAssembly (Wasm) file. Change the ticket count and the same file calculates the new total.</p>
 <p>Our goal is for one model to turn an unfamiliar request into a reusable WebAssembly program with zero source-code tokens.</p>
 <details><summary>Can I get readable source?</summary>
 <p>Yes, for supported programs. A decompiler can reconstruct code from Wasm. It cannot recover names or comments that never existed.</p>
@@ -163,7 +163,7 @@
 <div id="builder" hidden>
 <label>Change the rule
 <textarea id="rule" rows="2" maxlength="140" spellcheck="false" aria-describedby="syntax ruleError">Take 20% off items over $100, then add 10% tax.</textarea></label>
-<div class="line"><span id="syntax" class="small">Edit the numbers or try a preset.</span><button id="offer">Try 30% off</button><button id="reset">Reset</button></div>
+<div class="line"><span id="syntax" class="small">Edit the numbers in the rule.</span><button id="offer">Try 30% off</button><button id="reset">Reset</button></div>
 <p id="ruleError" role="alert" hidden></p>
 <div class="pair" id="prices">
 <label>Keyboard ($)<input type="number" value="150" required></label>

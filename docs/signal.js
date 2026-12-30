@@ -45,7 +45,7 @@ function startSignal() {
     $("level").textContent=t;
     const jumps=key==="jumps", stats=key==="stats";
     $("request").textContent=stats ? "What was the average load, low and peak?"
-      : jumps ? "Flag changes over "+t+" percentage points."
+      : jumps ? "Flag changes over "+t+" percentage point"+(t===1?".":"s.")
       : "Keep readings at or above "+t+"%.";
     $("signalAnswer").textContent=stats ? (result[1]/result[0]).toFixed(1)+"% average" :
       result.length+(jumps ? (result.length===1?" alert":" alerts") : " kept");
