@@ -1,26 +1,42 @@
 # VectorCompiler · Execution Models for WebAssembly
 
-[![VectorCompiler. AI that builds programs without writing source code.](docs/assets/execution-models.svg)](https://alphabetsoup16.github.io/VectorComplier/)
+[![VectorCompiler. AI that builds programs without writing source code.](docs/assets/execution-models.svg)](https://alphabetsoup16.github.io/VectorComplier/#signal)
+
+An execution head reads a model’s internal state and chooses instructions. The compiler turns those instructions into WebAssembly. **The model never has to write the source code.**
+
+**[Try the signal explorer →](https://alphabetsoup16.github.io/VectorComplier/#signal)** · [Run locally](#try-the-compiler) · [Python SDK](sdk/python/README.md) · [Models](https://huggingface.co/swolf616/vectorcompiler)
+
+## Find a sudden change in 96 readings
+
+[Draw on the signal](https://alphabetsoup16.github.io/VectorComplier/#signal). A 197-byte program compares each reading with its neighbor and flags changes greater than 25. Switch programs to calculate four statistics or filter the readings.
+
+These are **prepared WebAssembly examples** compiled with the public SDK. Your browser runs the actual files. No model runs on the page.
+
+### Can I read the code?
+
+Yes, for supported programs. The source view comes **after** compilation. Download [the ticket example](https://alphabetsoup16.github.io/VectorComplier/#tickets) and run this command.
+
+```sh
+manifold decompile --wasm mul-add.wasm --export run --lang python
+```
+
+```python
+def run(a: int, b: int, c: int) -> int:
+    return (a * b) + c
+```
+
+This reconstructed Python calculates the ticket total. More complex modules can produce pseudocode that needs editing. Decompilation cannot restore original names or comments.
+
+## How well does the model work?
 
 Our goal is for one model to turn an unfamiliar request into a reusable WebAssembly program with zero source-code tokens.
 
-On [998 unseen and disjoint tasks with **Direct Arena v3** (`Qwen3-14B`, `v6.15.0`)](#what-the-tests-show), calibrated 3-head consensus hit **`0 / 730` wrong-emits**, **`268 / 268` safety abstention**, **`0` boundary-witness failures**, and **`536 / 730` accepted** (`44.56 ms` head decode, `1.81 ms` warm Wasm) — with **zero source-code tokens**. Install via `pip install "vectorcompiler>=6.15.0"` or grab the weights from [Hugging Face (`fdf76479`)](https://huggingface.co/swolf616/vectorcompiler/tree/fdf76479cb5ff63d215737e6b2ae9ba6799483a3).
+- On the [14B release benchmark](#what-the-tests-show), 536 of 730 executable tasks produced programs that passed the checks. The model declined the other 194 and all 268 safety requests. New requests can still produce incorrect programs.
+- On [136 tasks with Qwen3-4B](#what-the-tests-show), median time to generate and test a program was **79 ms** with VectorCompiler and **699 ms** with Python generation.
 
-On [136 tasks with Qwen3-4B](#what-the-tests-show), median time to generate and test a program was **79 ms** with VectorCompiler and **699 ms** with Python generation.
+### More browser examples
 
-**[Try the playground →](https://alphabetsoup16.github.io/VectorComplier/#demo)** · [Run locally](#try-the-compiler) · [Python SDK](sdk/python/README.md) · [Models](https://huggingface.co/swolf616/vectorcompiler)
-
-## Try it in your browser
-
-[Build an invoice calculator](https://alphabetsoup16.github.io/VectorComplier/#demo), [catch a boundary mistake](https://alphabetsoup16.github.io/VectorComplier/#verify) or [compare Python and Wasm on a million invoices](https://alphabetsoup16.github.io/VectorComplier/#scale). The demo uses a fixed English pattern. No AI runs in your browser.
-
-## One program, two orders
-
-Eight tickets at $6 each, plus a single $2 booking fee, cost **$50**. Change the count to twelve and the same 46-byte program returns **$74**.
-
-[![The same 46-byte Wasm file calculates $50 for eight tickets and $74 for twelve.](docs/assets/reuse.svg)](https://alphabetsoup16.github.io/VectorComplier/#tickets)
-
-[Change the order](https://alphabetsoup16.github.io/VectorComplier/#tickets), inspect the instructions or download the file. These are **prepared WebAssembly examples**.
+[Build an invoice calculator](https://alphabetsoup16.github.io/VectorComplier/#demo), [catch a boundary mistake](https://alphabetsoup16.github.io/VectorComplier/#verify) or [compare Python and Wasm on a million invoices](https://alphabetsoup16.github.io/VectorComplier/#scale). The calculator accepts a fixed English pattern.
 
 | Try it | What to look for |
 | --- | --- |
@@ -96,8 +112,8 @@ A frozen `Qwen/Qwen3-14B` (`40c069824f4251a91eefaf281ebe4c544efd3e18`) paired wi
 | **TOTAL (`730` exec + `268` neg)** | **`536 / 730` (`73.4%`)** | **`529 / 730` (`72.5%`)** | **`0 / 730`** | **`268 / 268`** | **`0`** |
 
 - **Latency (`float32` stacked KV runner + early exit, excludes backbone prefill):** **`44.56 ms`** head decode · **`0.091 ms`** IR lowering · **`1.82 ms`** first / **`1.81 ms`** warm Wasm execution (`24 / 24` fast-vs-sequential parity, `max_abs_diff = 1.24e-5`).
-- **Invariance:** `shuffle_invariant=True` and `metadata_invariant=True` across all 6 suites × 2 modes.
-- **Scope:** `cal_p95_jsd05` holds `0 / 730` wrong-emits and `268 / 268` safety abstention by abstaining when heads disagree or confidence drops below threshold (`~27%` of executable tasks). See the [Python SDK guide](sdk/python/README.md) and [pinned Hugging Face weights](https://huggingface.co/swolf616/vectorcompiler/tree/fdf76479cb5ff63d215737e6b2ae9ba6799483a3).
+- **Order and metadata.** Changing the order and evaluation metadata preserved results across all six suites in both modes. These checks did not test paraphrases.
+- **Scope.** The three heads must agree and meet confidence checks. Passing the release checks does not guarantee correctness on other inputs. See the [Python SDK guide](sdk/python/README.md) and [pinned Hugging Face weights](https://huggingface.co/swolf616/vectorcompiler/tree/fdf76479cb5ff63d215737e6b2ae9ba6799483a3).
 
 ### Earlier Paired Baseline (`Qwen3-4B`, `136` tasks)
 

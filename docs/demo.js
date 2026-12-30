@@ -1,14 +1,15 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const cache = new Map();
-function load(key) {
-  if (!cache.has(key)) {
-    const bytes = Uint8Array.from(programs[key].hex.match(/../g), x => parseInt(x,16));
+function load(key, catalog = programs) {
+  const entry = catalog[key];
+  if (!cache.has(entry)) {
+    const bytes = Uint8Array.from(entry.hex.match(/../g), x => parseInt(x,16));
     const instance = new WebAssembly.Instance(new WebAssembly.Module(bytes));
     const url = URL.createObjectURL(new Blob([bytes], {type:"application/wasm"}));
-    cache.set(key, {...instance.exports, url, size:bytes.length});
+    cache.set(entry, {...instance.exports, url, size:bytes.length});
   }
-  return cache.get(key);
+  return cache.get(entry);
 }
 
 function draw(steps) {
@@ -110,9 +111,6 @@ for (const [key,d] of Object.entries(demos)) {
   b.onclick = () => {location.hash = key;};
   $("tabs").append(b);
 }
-document.querySelector('.intro .primary').addEventListener('click', () => {
-  requestAnimationFrame(() => $("rule").focus());
-});
 addEventListener("hashchange",start);
 start();
 
