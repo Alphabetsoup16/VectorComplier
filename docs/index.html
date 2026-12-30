@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>VectorCompiler | Execution Models for WebAssembly</title>
-<meta name="description" content="See how an AI model can build reusable WebAssembly programs with zero source-code tokens. Draw a signal, run WebAssembly in your browser and inspect decompiled code.">
+<meta name="description" content="Explore how AI can build small tools with zero source-code tokens. Try a server monitor or an invoice calculator running WebAssembly in your browser.">
 <link rel="canonical" href="https://alphabetsoup16.github.io/VectorComplier/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="VectorCompiler">
@@ -34,7 +34,7 @@
 <a class="skip" href="#signal">Skip to demo</a>
 <header><nav aria-label="Main">
 <a class="brand" href="./"><img src="assets/logo.svg" alt="" width="38" height="38">VectorCompiler</a>
-<a href="#how">How it works</a><a href="#verify">Verification</a><a href="#scale">Runtime</a><a href="#results">Results</a>
+<a href="#how">How it works</a><a href="#verify">Verification</a><a href="#scale">Runtime</a><a href="#arena-v3">Results</a>
 <button id="theme" aria-label="Dark mode" aria-pressed="false" title="Switch color theme"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path fill="currentColor" d="M12 3v18a9 9 0 0 0 0-18"/></svg></button>
 <a class="git" href="https://github.com/Alphabetsoup16/VectorComplier">GitHub ↗</a>
 </nav></header>
@@ -43,12 +43,13 @@
 <div class="intro">
 <p class="label">Execution models</p>
 <h1>AI that builds <span>programs without</span> <em>writing source code.</em></h1>
-<p>The model selects instructions. The compiler builds WebAssembly. <strong>Zero source-code tokens.</strong> Run it here with no extra sandbox to set up.</p>
-<div class="actions"><a class="primary" href="#how">Compare the paths ↓</a><a href="#mortgage">Try the mortgage →</a></div>
+<p>“Flag sudden changes in server load.” Imagine asking once and getting a tool that checks a new day of readings without another AI call.</p>
+<p>The model chooses operations. VectorCompiler turns them into a reusable WebAssembly program. <strong>Zero source-code tokens.</strong></p>
+<div class="actions"><a class="primary" href="#signal">Try the monitor</a><a href="#demo">Build an invoice →</a></div>
 </div>
-<div class="panel" id="signal" tabindex="-1" aria-label="Signal explorer" role="region">
-<div class="top"><strong>Signal explorer</strong><span>Live WebAssembly</span></div>
-<p class="small">Three prepared programs · No model runs here</p>
+<div class="panel" id="signal" tabindex="-1" aria-label="Server CPU monitor" role="region">
+<div class="top"><strong>Server CPU load</strong><span>Live WebAssembly</span></div>
+<p class="small">Simulated readings every 15 min · Prepared programs · No live AI</p>
 <noscript>Enable JavaScript to edit the signal and run the programs.</noscript>
 <div id="instrument" hidden>
 <div class="tabs" id="modes" role="group" aria-label="Signal program">
@@ -57,11 +58,11 @@
 <button data-mode="filter" aria-pressed="false">Filter</button>
 </div>
 <p id="request"></p>
-<svg id="wave" role="slider" aria-orientation="vertical" tabindex="0" aria-label="Edit selected reading" aria-describedby="editHint" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"></svg>
+<svg id="wave" role="slider" aria-orientation="vertical" tabindex="0" aria-label="Edit CPU load" aria-describedby="editHint" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"></svg>
 <div class="line"><small id="editHint">Draw or use ← → to select and ↑ ↓ to edit.</small><button id="restore">Reset</button></div>
 <label id="limitRow">Threshold <output id="level" for="limit">25</output><input type="range" min="0" max="100" value="25" id="limit"></label>
 <div class="reading" aria-live="polite" aria-atomic="true"><strong id="signalAnswer"></strong><span id="signalValues"></span></div>
-<div class="line tools"><button id="spike">Add spike</button><button id="shuffle">New signal</button><a id="moduleLink" download>Save Wasm ↓</a></div>
+<div class="line tools"><button id="quiet">Quiet day</button><button id="spike">Add spike</button><button id="shuffle">New day</button><a id="moduleLink" download>Save Wasm ↓</a></div>
 <details id="inside"><summary>See instructions, checks and readable code</summary>
 <p id="explain"></p><p class="small">No host imports. Your browser validates the module and runs it in its built-in sandbox. No separate setup.</p><pre id="choices"></pre>
 <div class="line"><button id="challenge">Run edge cases</button><button id="speed">Time 10,000 calls</button></div>
@@ -76,8 +77,9 @@
 </section>
 <section id="how" class="split">
 <div><p class="label">From request to program</p>
-<h2>What does the model produce?</h2>
-<p>A typical coding model writes source text one token at a time. An execution head selects operations and the values they act on. Both programs can run again without AI.</p>
+<h2>How does a request become a tool?</h2>
+<p>A coding model might write Python one token at a time. An execution model chooses operations and their inputs directly. Both programs can run again without AI.</p>
+<p>In this illustration, the execution head selects multiply and add. VectorCompiler builds a portable WebAssembly (Wasm) file. Change the ticket count and the same file calculates the new total.</p>
 <p>Our goal is for one model to turn an unfamiliar request into a reusable WebAssembly program with zero source-code tokens.</p>
 <details><summary>Can I get readable source?</summary>
 <p>Yes, for supported programs. A decompiler can reconstruct code from Wasm. It cannot recover names or comments that never existed.</p>
@@ -110,7 +112,7 @@
 <section class="split" id="mortgage">
 <div>
 <p class="label">Fixed-rate mortgage</p>
-<h2>What’s one cent worth?</h2>
+<h2>What difference does a penny make?</h2>
 <p>Find the lowest monthly payment that clears the loan on time. Then pay a little extra and watch the balance fall faster.</p>
 <div id="loanInputs">
 <label>Loan amount <output id="borrowed" for="borrow"></output><input id="borrow" type="range" min="10000" max="2000000" step="5000" value="350000"></label>
@@ -144,9 +146,9 @@
 <section class="split">
 <div>
 <p class="label">01 / How it works</p>
-<h2>One rule. Two files.</h2>
-<p>A typical language model writes source code. An execution head reads the model’s internal state and chooses instructions. The compiler turns them into a runnable WebAssembly file.</p>
-<p>Edit the rule to rebuild both files. Change a price to run the same Wasm again.</p>
+<h2>Set a discount once. Reuse it at checkout.</h2>
+<p>In the starting order, the keyboard and monitor qualify for 20% off. The mouse stays at full price.</p>
+<p>Try 30% off to rebuild both files. Then change a price to reuse the same Wasm.</p>
 </div>
 <div id="files" hidden>
 <div class="output"><div class="file"><strong>Python source</strong><a id="pythonFile" download="invoice.py">↓ invoice.py</a></div>
@@ -161,7 +163,7 @@
 <div id="builder" hidden>
 <label>Change the rule
 <textarea id="rule" rows="2" maxlength="140" spellcheck="false" aria-describedby="syntax ruleError">Take 20% off items over $100, then add 10% tax.</textarea></label>
-<div class="line"><span id="syntax" class="small">Try 30% off, or change a price.</span><button id="reset">Reset</button></div>
+<div class="line"><span id="syntax" class="small">Edit the numbers in the rule.</span><button id="offer">Try 30% off</button><button id="reset">Reset</button></div>
 <p id="ruleError" role="alert" hidden></p>
 <div class="pair" id="prices">
 <label>Keyboard ($)<input type="number" value="150" required></label>
@@ -280,7 +282,7 @@
 <section id="results" class="split">
 <div>
 <p class="label">05 / Earlier paired baseline</p>
-<h2>How often did it work?</h2>
+<h2>How did it compare with Python?</h2>
 <p class="lead">On 136 small tasks, the Qwen3-4B execution model produced 136 programs that passed structural checks. <strong>83 passed every supplied test.</strong></p>
 <p>The model averaged 18.37 internal instruction tokens per task. Each method got one attempt with known input and output types on the same RTX PRO 6000. Python did better on a separate test.</p>
 <a href="https://github.com/Alphabetsoup16/VectorComplier/blob/main/benchmarks/results/m3_sealed_and_paired_qwen3_4b_results.json">View the measurements ↗</a>

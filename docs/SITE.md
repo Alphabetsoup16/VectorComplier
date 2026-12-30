@@ -6,7 +6,7 @@ Use [DESIGN.md](DESIGN.md) for the visual language, interaction patterns and voi
 
 ## Signal explorer
 
-The graph edits 96 integer readings from 0 to 100. The three programs use prepared instruction sequences, with no inference. A jump requires a difference strictly above the threshold. Filtering includes equality. Positions start at zero. The host writes at byte 64 and reads at 4096, with room for 256 input values. Only the warm call loop is timed. Edge checks cover selected examples.
+The server monitor uses 96 simulated CPU percentages sampled every 15 minutes from midnight. Wasm returns indices for changes, matching values for the filter, or count, sum, minimum and maximum. The page formats times and computes the average. Quiet day followed by Add spike should show two alerts at the default threshold, using the same module. The three programs use prepared instruction sequences, with no inference. A jump requires a difference strictly above the threshold. Filtering includes equality. Positions start at zero. The host writes at byte 64 and reads at 4096, with room for 256 input values. Only the warm call loop is timed. Edge checks cover selected examples.
 
 To rebuild the checked-in modules and pseudocode, put the matching `vectorc` and WABT’s `wasm-decompile` (1.0.39) on PATH and run `PYTHONPATH=sdk/python python3 scripts/build_signal.py`. Review the generated diff and run the site checks. Keep the README waveform and byte count in sync. The ticket example shows Python from Manifold for small integers. Do not promise runnable Python for arbitrary modules.
 
