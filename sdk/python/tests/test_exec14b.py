@@ -230,3 +230,33 @@ def test_array_client_skips_scalar_dependencies():
         ],
         check=True,
     )
+
+
+def test_f32_expected_values_use_output_types(monkeypatch):
+    from dataclasses import replace
+
+    program = ArenaDirectV3Program(
+        "slice_emit", "f32", 0, "sum", "id", "none", "id", "none", "always", "none", aux="emit_val"
+    )
+    spec = exec14b.direct_v3_to_arena_micro_ir(program, [])
+    candidate = exec14b.ArenaProgram(spec, exec14b.lower_arena_micro_ir_module(spec))
+    model = ExecutionModel(None, None, None)
+    monkeypatch.setattr(model, "_predict", lambda _: (candidate, {}))
+
+    def check(expected):
+        return model.execute(
+            "Copy the f32 array.", [1.0], cases=[dict(input=[0.1], expect=expected)]
+        )
+
+    assert check([0.1])["cases_passed"] == 1
+    for wrong in ([0.10000000894069672], [], 0.1, [float("inf")]):
+        with pytest.raises(ValueError):
+            check(wrong)
+
+    scalar = replace(spec, output_mode="scalar", ret_type="f32")
+    assert exec14b._typed_expectation(scalar, 0.1) == 0.10000000149011612
+    count = replace(scalar, ret_type="i32")
+    assert exec14b._typed_expectation(count, 16777217) == 16777217
+    record = replace(spec, output_mode="record", record_types=("i32", "f32"))
+    assert exec14b._typed_expectation(record, [16777217, 0.1]) == [16777217, 0.10000000149011612]
+    assert exec14b._typed_expectation(record, [1, 2, 3]) == [1, 2, 3]

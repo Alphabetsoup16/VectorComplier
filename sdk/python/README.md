@@ -155,7 +155,8 @@ To reuse a prediction, call `program = model.compile(prompt)` once. It returns
 on independent examples and export `program.wasm()` as bytes. This uses the
 [arena ABI](vectorcompiler/arena_micro_ir.py) with input, length and output
 pointers and optional scalar. The program can run without the model.
-Passing examples checks those inputs only. A mismatch raises an exception.
+The SDK, CLI and MCP compare expected float outputs at Wasm `f32` precision.
+Integer outputs remain exact. Passing examples checks those inputs only. A mismatch raises an exception.
 See [CLI and MCP](../../docs/MANIFOLD_MCP.md#typed-arrays-with-exec-14b) for limits.
 
 #### Low-level decoder

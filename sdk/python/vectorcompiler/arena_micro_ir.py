@@ -1970,16 +1970,24 @@ def find_arena_smt_witness(
     """Bounded Z3 `BitVec(32)` differential witness finder for integer `ArenaMicroIRSpec` pairs.
 
     Returns `{status: 'sat'|'unsat_bounded'|'fallback', witness_arr, witness_s0, length, method}`.
-    Falls back cleanly to deterministic differential probing for `f32`/`slice` specs or complex loops.
+    Only a complete solver search can return unsat_bounded. A probe miss is inconclusive.
     """
-    if spec_a.elem_type != spec_b.elem_type or spec_a.output_mode != spec_b.output_mode:
-        return {
-            "status": "sat",
-            "witness_arr": [],
-            "witness_s0": 0,
-            "length": 0,
-            "method": "signature_mismatch",
-        }
+    if max_len < 0:
+        raise ValueError("max_len must be nonnegative")
+    if (
+        spec_a.elem_type != spec_b.elem_type
+        or spec_a.output_mode != spec_b.output_mode
+        or spec_a.n_scalars != spec_b.n_scalars
+        or spec_a.ret_type != spec_b.ret_type
+        or spec_a.record_types != spec_b.record_types
+        or (spec_a.output_mode == "slice" and spec_a.out_elem_type != spec_b.out_elem_type)
+    ):
+        raise ValueError("Witness search requires matching signatures")
+
+    def _differs(arr: list[Any], scalar: int | float) -> bool:
+        return eval_arena_micro_ir_exact(spec_a, arr, scalar)[:2] != eval_arena_micro_ir_exact(
+            spec_b, arr, scalar
+        )[:2]
 
     def _diff_fallback() -> dict[str, Any]:
         et = spec_a.elem_type
@@ -1992,10 +2000,10 @@ def find_arena_smt_witness(
         else:
             arrs.extend([[0], [-1], [128, 3, 7], [60, 70, 80, 10]])
         for a in arrs:
+            if len(a) > max_len:
+                continue
             for sv in s0_vals:
-                ra, ba, _ = eval_arena_micro_ir_exact(spec_a, a, sv)
-                rb, bb, _ = eval_arena_micro_ir_exact(spec_b, a, sv)
-                if ra != rb or ba != bb:
+                if _differs(a, sv):
                     return {
                         "status": "sat",
                         "witness_arr": a,
@@ -2004,7 +2012,7 @@ def find_arena_smt_witness(
                         "method": "differential_fallback",
                     }
         return {
-            "status": "unsat_bounded",
+            "status": "fallback",
             "witness_arr": None,
             "witness_s0": None,
             "length": max_len,
@@ -2327,6 +2335,8 @@ def find_arena_smt_witness(
             w_arr = [_to_i(el) for el in elems]
             sv_raw = mdl.eval(s0_sym, model_completion=True).as_long()
             w_s0 = sv_raw - 0x100000000 if sv_raw >= 0x80000000 else sv_raw
+            if not _differs(w_arr, w_s0):
+                return _diff_fallback()
             return {
                 "status": "sat",
                 "witness_arr": w_arr,
