@@ -1985,9 +1985,10 @@ def find_arena_smt_witness(
         raise ValueError("Witness search requires matching signatures")
 
     def _differs(arr: list[Any], scalar: int | float) -> bool:
-        return eval_arena_micro_ir_exact(spec_a, arr, scalar)[:2] != eval_arena_micro_ir_exact(
-            spec_b, arr, scalar
-        )[:2]
+        return (
+            eval_arena_micro_ir_exact(spec_a, arr, scalar)[:2]
+            != eval_arena_micro_ir_exact(spec_b, arr, scalar)[:2]
+        )
 
     def _diff_fallback() -> dict[str, Any]:
         et = spec_a.elem_type
