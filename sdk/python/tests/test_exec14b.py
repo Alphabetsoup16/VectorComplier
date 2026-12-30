@@ -39,7 +39,7 @@ def _fixture(program, prompt="Sum the i32 array."):
         }
         assert kwargs["early_exit"] and kwargs["tau_cal_prob"] == 0.95
         assert kwargs["tau_max_jsd"] == kwargs["tau_abstain"] == 0.05
-        assert kwargs["temperatures"] == [1.186536, 1.300305, 1.244089]
+        assert kwargs["temperatures"] == [1.136323, 1.318692, 1.29868]
         return {"abstained": program is None, "program": program}
 
     return ExecutionModel(tokenize, Backbone(), SimpleNamespace(decode_consensus_fast=decode))

@@ -4,6 +4,12 @@ All notable changes to VectorCompiler (`manifold` + `vectorc` + `vectorcompiler`
 
 ## [Unreleased]
 
+## [6.16.0] - 2026-12-30
+
+- Promoted updated Direct Arena v3 (`Qwen/Qwen3-14B`) 3-head consensus checkpoints pinned to `cal_p95_jsd05` (`tau_cal_prob=0.95`, `tau_max_jsd=0.05`, `tau_abstain=0.05`, HF revision `92dd08c6d03f3f64061d2ea5e503ab4f179dce1b`): **`542 / 730` (`74.2%`)** `prompt_only` accepted with **`0 / 730` wrong-emits**, **`268 / 268` safety abstention**, **`0` boundary failures**, **`35.89 ms`** head decode (`0.087 ms` lower, `1.89 ms` first / `1.86 ms` warm Wasm), **`24 / 24`** fast-vs-sequential parity (`1.10e-5`), and `shuffle_invariant`/`metadata_invariant` passing across all 6 suites in both modes.
+- Verified zero-wrong-emit robustness across additional disjoint contrast suites: slice wording (`38/48` gated, `48/48` ungated), single-factor phrasing (`95/96` gated, `96/96` ungated), within-scan stage selection (`30/32` gated, `32/32` ungated), clamp and relation symmetry (`17/32` gated, `32/32` ungated), and enterprise contrasts (`102/137` gated, `120/137` ungated).
+- Prior `v6.15.0` weights remain archived at HF revision `fdf76479cb5ff63d215737e6b2ae9ba6799483a3`, and Paper 1 `v7.1` remains archived at `4dab3ba`.
+
 ## [6.15.0] - 2026-12-29
 
 - Added Direct Arena v3 codec (`vectorcompiler.arena_direct_v3`: `V=130`, `L=16`) supporting linear-memory control flow (`emit_scan_break`, `fold_piecewise_continue`), streak/guard result checks (`res_streak_guard`, `res_guard_count`), 4-field records (`rec_n_sum_minmax`, `rec_two_acc_post`), `sub_div`/`add_div`, `lit2`/`lit0_mul_s0`, `mask_all`/`mask_any`, and `bind_direct_v3_literals`.

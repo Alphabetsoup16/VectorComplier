@@ -71,18 +71,18 @@ ARENA_DIRECT_V2_PUBLIC_RELEASE: dict[str, Any] = {
 
 ARENA_DIRECT_V3_PUBLIC_RELEASE: dict[str, Any] = {
     "repo_id": "swolf616/vectorcompiler",
-    "hf_revision": "fdf76479cb5ff63d215737e6b2ae9ba6799483a3",
+    "hf_revision": "92dd08c6d03f3f64061d2ea5e503ab4f179dce1b",
     "manifest_file": "qwen3_14b_arena_direct_v3_consensus.json",
     "model_id": "Qwen/Qwen3-14B",
     "backbone_revision": "40c069824f4251a91eefaf281ebe4c544efd3e18",
     "layer_indices": [13, 26, 38],
     "calibration": {
-        "prompt_only_temperatures": [1.186536, 1.300305, 1.244089],
-        "interface_given_temperatures": [1.231119, 1.340556, 1.290784],
+        "prompt_only_temperatures": [1.136323, 1.318692, 1.29868],
+        "interface_given_temperatures": [1.174961, 1.369526, 1.340735],
     },
     "pinned_operating_point": {
         "policy_name": "cal_p95_jsd05",
-        "temperatures": [1.186536, 1.300305, 1.244089],
+        "temperatures": [1.136323, 1.318692, 1.29868],
         "tau_cal_prob": 0.95,
         "tau_max_jsd": 0.05,
         "tau_abstain": 0.05,
@@ -97,19 +97,19 @@ ARENA_DIRECT_V3_PUBLIC_RELEASE: dict[str, Any] = {
         {
             "file": "qwen3_14b_arena_direct_v3_s146.safetensors",
             "seed": 146,
-            "sha256": "9a7da2857f98ff23471d4755b3a66868babc1780f24f1671eb6f7d2f9b56243f",
+            "sha256": "757c65e5b37941a6c2da1b2d778b59d52bfcbc7266322f7364861d806cfef5b6",
             "bytes": 36667884,
         },
         {
             "file": "qwen3_14b_arena_direct_v3_s246.safetensors",
             "seed": 246,
-            "sha256": "2f7244c1e9394a466e8067a4a5082955a05f75f77767f71ec73a2da2b8179841",
+            "sha256": "38ff9cdda78b6e5e2f34ddb0376a4c0506fc12ce8d5f18bb616a0e2dd0a49ad7",
             "bytes": 36667884,
         },
         {
             "file": "qwen3_14b_arena_direct_v3_s346.safetensors",
             "seed": 346,
-            "sha256": "bd9f845600a8870ca91402f62cbd80ef2a0691eeafa65b55f7a02d6c57c8637b",
+            "sha256": "559f81dc3387573b3d8f748c3c69ac1c5392c6183597c6fdc1283ceb1067cd06",
             "bytes": 36667884,
         },
     ],
