@@ -43,7 +43,7 @@ bash scripts/demo.sh
 bash scripts/sync-packaging.sh v6.16.0
 ```
 
-> **PyPI Publishing Note:** `.github/workflows/publish-pypi.yml` always builds, `twine`-checks, import-tests the Python wheel in an isolated venv, and attaches `sdist`/`wheel` assets on tag releases; OIDC upload to `pypi.org` runs when the repository variable `PYPI_TRUSTED_PUBLISHER_ENABLED` is set to `'true'`.
+A version tag runs CI against the tagged commit. The release coordinator requires both Linux and Apple Silicon archives, their checksums and the tested wheel and source distribution. A branch dispatch exercises the build without publishing. An existing release must match the staged files exactly. Reuse the original artifacts when retrying. PyPI follows GitHub only when `PYPI_TRUSTED_PUBLISHER_ENABLED` is `true`.
 
 ---
 
@@ -110,3 +110,14 @@ developer tools, including pytest. The site mode needs no Python packages. The l
 full suite builds release binaries and runs the isolation and host-path checks.
 CI owns the separate security and nightly fuzz jobs. A local fuzz-only change needs
 nightly and cargo-fuzz. Use full mode if local history is stale.
+
+Formula-only changes run a Ruby syntax check alongside the lightweight repository checks.
+Full CI checks the locked Rust workspace at its minimum supported compiler.
+Full and Python changes test the minimum Python version with an installed SDK,
+then run CPU-only model contracts offline. A skipped contract fails that job.
+
+Monday and manual branch runs also collect advisory workspace coverage and
+sample mutations on Rust lines changed in the past week. Check the seven-day
+`test-quality` artifact for missed mutations. A time limit can leave mutations
+untested. Reproduce a focused run with `git diff origin/main...HEAD > /tmp/vc.diff`
+and `cargo mutants --in-diff /tmp/vc.diff --cargo-arg=--locked`.

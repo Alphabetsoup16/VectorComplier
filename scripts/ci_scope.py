@@ -19,13 +19,21 @@ def classify(paths: list[str]) -> str:
     # Every fast path is an allowlist. Renames arrive as deletion + addition.
     kinds = set()
     for path in paths:
-        if path in {"README.md", "AGENTS.md", "CHANGELOG.md", "CONTRIBUTING.md"} or (
+        if path in {
+            "README.md",
+            "AGENTS.md",
+            "CHANGELOG.md",
+            "CONTRIBUTING.md",
+            "packaging/README.md",
+        } or (
             path.startswith("docs/")
             and path.endswith((".md", ".js", ".css", ".html", ".svg", ".png", ".xml"))
         ):
             continue
         if path.startswith(("sdk/python/", "mlx/")) and path.endswith(".py"):
             kinds.add("python")
+        elif path == "packaging/homebrew/manifold.rb":
+            kinds.add("packaging")
         elif path.startswith("fuzz/fuzz_targets/") and path.endswith(".rs"):
             kinds.add("fuzz")
         else:
