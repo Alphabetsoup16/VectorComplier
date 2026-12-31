@@ -257,26 +257,26 @@
 </section>
 <section id="arena-v3" class="split">
 <div>
-<p class="label">04 / Direct Arena v3 · v6.15.0</p>
+<p class="label">04 / Direct Arena v3 · v6.16.0</p>
 <h2>How often did the model produce a working program?</h2>
-<p class="lead">On the 14B release benchmark, 536 of 730 programming tasks produced a program that passed the checks. The model declined the other 194.</p>
+<p class="lead">On the 14B release benchmark, 542 of 730 programming tasks produced a program that passed the checks. The model declined the other 188.</p>
 <p>Three execution heads must agree and meet confidence checks. Even then, a program can be wrong on a new request. Test the behavior you need.</p>
-<div class="actions"><a class="primary" href="https://huggingface.co/swolf616/vectorcompiler/tree/fdf76479cb5ff63d215737e6b2ae9ba6799483a3">Get v3 weights ↗</a>
+<div class="actions"><a class="primary" href="https://huggingface.co/swolf616/vectorcompiler/tree/92dd08c6d03f3f64061d2ea5e503ab4f179dce1b">Get v3 weights ↗</a>
 <a href="https://pypi.org/project/vectorcompiler/">PyPI ↗</a>
 <a href="https://github.com/Alphabetsoup16/VectorComplier/blob/main/sdk/python/README.md#8-direct-arena-v3--calibrated-3-head-consensus-qwen3-14b-0-source-tokens">SDK guide ↗</a></div>
 </div>
 <div class="panel" id="v3-panel">
 <div class="top"><strong>cal_p95_jsd05 · Recorded evaluation</strong><span>Qwen3-14B</span></div>
 <div class="v3-stats">
-<div class="v3-stat v3-ok"><strong>536 / 730</strong><span>programs accepted from the prompt alone</span></div>
-<div class="v3-stat v3-ok"><strong>0 / 536</strong><span>accepted programs failing these checks</span></div>
+<div class="v3-stat v3-ok"><strong>542 / 730</strong><span>programs accepted from the prompt alone</span></div>
+<div class="v3-stat v3-ok"><strong>0 / 542</strong><span>accepted programs failing these checks</span></div>
 <div class="v3-stat v3-ok"><strong>268 / 268</strong><span>safety requests declined</span></div>
 <div class="v3-stat v3-ok"><strong>0</strong><span>failures on boundary checks</span></div>
 </div>
-<div class="line"><span><code>interface_given</code> accepted</span><strong>529 / 730 (72.5%)</strong></div>
-<div class="line"><span>Head decode · IR lower · warm Wasm</span><strong>44.56 ms · 0.091 ms · 1.81 ms</strong></div>
-<pre class="v3-install">pip install "vectorcompiler&gt;=6.15.0"</pre>
-<p class="small">Timing uses the float32 stacked KV runner with early exit and excludes backbone prefill (<code>24/24</code> fast-vs-sequential parity, <code>1.24e-5</code> max diff). <code>cal_p95_jsd05</code> abstains on about 27% of executable tasks on this suite. No live model runs in this browser.</p>
+<div class="line"><span>4 contrast probes (ug / gated)</span><strong>208/208 ug · 0 wr gated</strong></div>
+<div class="line"><span>Head decode · IR lower · warm Wasm</span><strong>35.89 ms · 0.087 ms · 1.86 ms</strong></div>
+<pre class="v3-install">pip install "vectorcompiler&gt;=6.16.0"</pre>
+<p class="small">Timing uses the float32 stacked KV runner with early exit and excludes backbone prefill (<code>24/24</code> fast-vs-sequential parity, <code>1.10e-5</code> max diff). <code>cal_p95_jsd05</code> abstains on about 26% of executable tasks on this suite. Prior <code>v6.15.0</code> weights stay archived at <code>fdf76479</code>. No live model runs in this browser.</p>
 </div>
 </section>
 <section id="results" class="split">
