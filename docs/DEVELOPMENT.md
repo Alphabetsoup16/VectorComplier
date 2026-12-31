@@ -83,16 +83,21 @@ the local runner.
 | Changes in a PR | Additional Linux checks |
 | --- | --- |
 | Public docs, Pages or listed root Markdown only | None |
-| Python files under sdk/python or mlx | Lint, schemas, security, build both CLI binaries, SDK tests and demo |
+| Python files under sdk/python or mlx | Lint, schemas, security, build both CLI binaries, SDK tests, demo and native parity |
 | Fuzz target sources only | Lint, schemas, security and compile every fuzz target |
 | Rust, dependencies, workflows, mixed Python and fuzz, other or ambiguous changes | All of the above plus Rust formatting, Clippy, workspace tests and CLI smoke tests |
+
+Linux runs nextest plus a separate doctest pass. Local `cargo test --workspace --locked`
+remains supported. The standalone Python extension has its own lockfile. Refresh
+it alongside the workspace lock when package versions or dependencies change.
+The parity check loads the exact extension built in that job.
 
 Docs may accompany a focused change. Renames check both paths. A missing diff runs
 the full suite. Keep the workflow trigger unfiltered so each required check reports.
 The fuzz cache tracks the separate fuzz workspace. Building the targets checks that
 they compile. It does not run a fuzz campaign.
 
-On main, reuse expensive PR checks only when the latest successful CI run identifies the
+On main, reuse expensive PR checks only when the latest CI run succeeded and identifies the
 same merged PR, head, base and Git tree. The PR run title records GitHub’s test
 merge SHA. Missing evidence or API errors keep the normal checks for those paths.
 Security still runs on code changes. Weekly Monday runs, v* tags and manual runs

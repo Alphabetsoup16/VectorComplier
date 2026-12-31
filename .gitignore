@@ -28,7 +28,6 @@ __pycache__/
 checkpoints/
 exports/
 models/*_250k.safetensors
-crates/vc-py/Cargo.lock
 
 # Secrets & local env
 .env

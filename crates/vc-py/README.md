@@ -12,3 +12,5 @@ python -m pytest -q sdk/python/tests/test_native_accel.py
 ```
 
 The [parity tests](../../sdk/python/tests/test_native_accel.py) cover native execution and SDK fallback.
+
+Memory cases accept compact hex or ASCII whitespace between digits, with one optional lowercase `0x` prefix. Use plain hex for portability to older releases. Both backends use the same Rust decoder.

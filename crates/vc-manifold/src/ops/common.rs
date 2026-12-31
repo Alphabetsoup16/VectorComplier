@@ -114,7 +114,25 @@ pub struct CasePair {
 }
 
 pub fn decode_hex_bytes(hex_str: &str) -> Result<Vec<u8>, OpError> {
-    let s = hex_str.trim().trim_start_matches("0x");
+    let raw = hex_str.trim();
+    let s = raw.strip_prefix("0x").unwrap_or(raw);
+    // Keep compact inputs allocation-free until decoding. Native callers also use spaced bytes.
+    let compact;
+    let s = if s.bytes().any(|b| b.is_ascii_whitespace()) {
+        compact = s
+            .chars()
+            .filter(|c| !c.is_ascii_whitespace())
+            .collect::<String>();
+        compact.as_str()
+    } else {
+        s
+    };
+    if s.is_empty() && !hex_str.is_empty() {
+        return Err(OpError::new(
+            "empty hex payload",
+            "Supply hex bytes after the prefix.",
+        ));
+    }
     if !s.len().is_multiple_of(2) {
         return Err(OpError::new(
             "invalid `memory_hex` length (must be even number of hex digits)",

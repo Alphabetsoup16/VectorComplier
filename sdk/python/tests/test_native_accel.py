@@ -471,6 +471,33 @@ class NativeAccelTest(unittest.TestCase):
             self.assertEqual(run.call_count, 18)
 
     @unittest.skipUnless(has_native_batch_accel(), "requires vc-py")
+    def test_memory_spelling_parity(self) -> None:
+        ir = dict(
+            _ADD_IR,
+            memory_pages=1,
+            func={
+                "sig": {"params": ["i32"], "results": ["i32"]},
+                "locals": [],
+                "body": [
+                    {"op": "local_get", "index": 0},
+                    {"op": "i32_load8_u", "offset": 0},
+                    {"op": "return"},
+                ],
+            },
+        )
+        rows = []
+        for raw in ("ab00", "0xab00", "AB 00", "0xAB 00", "ab0", "zz", "0x", "0x0xab00"):
+            for key in ("memory_hex", "expect_memory_hex"):
+                case = dict(args=[0], expect=171, memory_hex="ab00", expect_memory_hex="ab00")
+                case[key] = raw
+                rows.append(dict(ir=ir, cases=[case]))
+        for native in (False, True):
+            with AccelBackend(prefer_native=native) as backend:
+                self.assertEqual(backend.is_native, native)
+                results = backend.eval_cases_batch(rows)
+                self.assertEqual([r["passed"] for r in results], [1] * 8 + [0] * 8)
+
+    @unittest.skipUnless(has_native_batch_accel(), "requires vc-py")
     def test_export_and_case_parity(self) -> None:
         identity = dict(
             _ADD_IR,

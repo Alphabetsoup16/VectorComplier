@@ -26,6 +26,8 @@ jobs:
     name: Rust & Python SDK (ubuntu-latest)
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
 
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -58,9 +60,16 @@ jobs:
         if: needs.lint-and-schema.outputs.scope == 'full'
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
-      - name: cargo test
+      - name: Install nextest
         if: needs.lint-and-schema.outputs.scope == 'full'
-        run: cargo test --workspace --locked
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2
+        with:
+          tool: cargo-nextest@0.9.155
+      - name: Rust tests and doctests
+        if: needs.lint-and-schema.outputs.scope == 'full'
+        run: |
+          cargo nextest run --workspace --locked
+          cargo test --workspace --locked --doc
 
       - name: Build vectorc & manifold once for smoke/SDK/demo
         run: cargo build --locked --bin vectorc --bin manifold
@@ -94,19 +103,27 @@ jobs:
           MANIFOLD_BIN: ${{ github.workspace }}/target/debug/manifold
           PYTHONPATH: ${{ github.workspace }}/sdk/python
         run: |
-          pytest sdk/python/tests mlx/tests
+          pytest -rs sdk/python/tests mlx/tests
           bash scripts/demo.sh
 
       - name: Verify native and subprocess parity
-        if: needs.lint-and-schema.outputs.scope == 'full' || needs.lint-and-schema.outputs.native == 'true'
         env:
           MANIFOLD_BIN: ${{ github.workspace }}/target/debug/manifold
           VECTORC_BIN: ${{ github.workspace }}/target/debug/vectorc
           PYTHONPATH: ${{ github.workspace }}/sdk/python
         run: |
-          cargo build --manifest-path crates/vc-py/Cargo.toml --target-dir target
-          cp target/debug/lib_vc_py.so sdk/python/vectorcompiler/_vc_py.so
-          python -c 'from vectorcompiler.native_accel import has_native_batch_accel; assert has_native_batch_accel()'
+          manifest=crates/vc-py/Cargo.toml
+          cargo fmt --manifest-path "$manifest" --check
+          cargo clippy --locked --manifest-path "$manifest" --target-dir target --all-targets -- -D warnings
+          cargo build --locked --manifest-path "$manifest" --target-dir target
+          ln -sf "$PWD/target/debug/lib_vc_py.so" sdk/python/vectorcompiler/_vc_py.so
+          python - <<'PY'
+          from pathlib import Path
+          from vectorcompiler.native_accel import _try_import_native, has_native_batch_accel
+          mod = _try_import_native()
+          assert has_native_batch_accel(native_module=mod)
+          assert Path(mod.__file__).samefile("target/debug/lib_vc_py.so")
+          PY
           pytest -q sdk/python/tests/test_native_accel.py
 
   lint-and-schema:
@@ -119,7 +136,6 @@ jobs:
       pull-requests: read
     outputs:
       scope: ${{ steps.plan.outputs.scope }}
-      native: ${{ steps.plan.outputs.native }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -135,11 +151,7 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
-        run: |
-          python3 scripts/ci_scope.py
-          if [[ -n "$BASE" ]] && ! git diff --quiet "$BASE" HEAD -- sdk/python/vectorcompiler/client.py sdk/python/vectorcompiler/native_accel.py sdk/python/tests/test_native_accel.py; then
-            echo "native=true" >> "$GITHUB_OUTPUT"
-          fi
+        run: python3 scripts/ci_scope.py
 
       - name: Check public demo
         run: ./scripts/dev.py check --site
@@ -256,6 +268,8 @@ jobs:
     name: Rust (macos-15, manual)
     runs-on: macos-15
     timeout-minutes: 25
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
 
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
