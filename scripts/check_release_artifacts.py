@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import os
 import re
 import stat
@@ -166,14 +167,36 @@ def check_native(path: Path, stage: str) -> None:
                 raise ValueError("native release members must be nonempty executables")
 
 
+def check_targets(root: Path, tag: str) -> None:
+    """Require both independent native builds and their original checksum files."""
+    targets = ("x86_64-unknown-linux-gnu", "aarch64-apple-darwin")
+    if set(root.iterdir()) != {root / f"dist-{t}" for t in targets}:
+        raise ValueError("incomplete or unexpected native targets")
+    for target in targets:
+        folder = root / f"dist-{target}"
+        stage = f"manifold-{tag}-{target}"
+        archive = folder / f"{stage}.tar.gz"
+        checksum = folder / f"{archive.name}.sha256"
+        if set(folder.iterdir()) != {archive, checksum}:
+            raise ValueError(f"unexpected files for {target}")
+        with archive.open("rb") as stream:
+            hasher = hashlib.sha256()
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                hasher.update(block)
+            digest = hasher.hexdigest()
+        if checksum.read_text().split() != [digest, archive.name]:
+            raise ValueError(f"checksum mismatch for {target}")
+        check_native(archive, stage)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("kind", choices=("sdk", "native"))
+    parser.add_argument("kind", choices=("sdk", "native", "targets"))
     parser.add_argument("path", type=Path, help="SDK distribution directory or native tarball")
     parser.add_argument("label", help="SDK version or native tarball staging directory name")
     args = parser.parse_args()
     try:
-        check = check_sdk if args.kind == "sdk" else check_native
+        check = {"sdk": check_sdk, "native": check_native, "targets": check_targets}[args.kind]
         check(args.path, args.label)
     except ValueError as exc:
         raise SystemExit(f"Release artifact check failed: {exc}") from None

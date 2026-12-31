@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import stat
 import subprocess
@@ -10,7 +11,13 @@ import zipfile
 from pathlib import Path
 
 import pytest
-from check_release_artifacts import SDIST_METADATA, WHEEL_METADATA, check_native, check_sdk
+from check_release_artifacts import (
+    SDIST_METADATA,
+    WHEEL_METADATA,
+    check_native,
+    check_sdk,
+    check_targets,
+)
 
 VERSION = "1.2.3"
 PACKAGE = f"vectorcompiler-{VERSION}"
@@ -175,3 +182,29 @@ def test_native_tar_metadata_allows_timestamps(tmp_path: Path, header: str) -> N
     else:
         with pytest.raises(ValueError, match="unexpected tar archive metadata"):
             check_native(package, stage)
+
+
+def test_complete_release(tmp_path: Path) -> None:
+    tag = "v1.2.3"
+    for target in ("x86_64-unknown-linux-gnu", "aarch64-apple-darwin"):
+        folder = tmp_path / f"dist-{target}"
+        folder.mkdir()
+        stage = f"manifold-{tag}-{target}"
+        path = folder / f"{stage}.tar.gz"
+        with tarfile.open(path, "w:gz") as archive:
+            for name in ("manifold", "vectorc"):
+                _add_file(archive, f"{stage}/{name}", b"binary")
+        checksum = folder / f"{path.name}.sha256"
+        checksum.write_text(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n")
+        if target.startswith("x86"):
+            with pytest.raises(ValueError, match="targets"):
+                check_targets(tmp_path, tag)
+    check_targets(tmp_path, tag)
+    with pytest.raises(ValueError, match="files"):
+        check_targets(tmp_path, "v1.2.4")
+    checksum.write_text("invalid")
+    with pytest.raises(ValueError, match="checksum"):
+        check_targets(tmp_path, tag)
+    checksum.unlink()
+    with pytest.raises(ValueError, match="files"):
+        check_targets(tmp_path, tag)

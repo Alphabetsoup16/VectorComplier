@@ -11,6 +11,16 @@ def test_allowlist():
     assert ci.classify(["docs/SITE.md", "sdk/python/tests/test_x.py", "mlx/eval.py"]) == "python"
     assert ci.classify(["fuzz/fuzz_targets/new.rs"]) == "fuzz"
     assert ci.classify(["mlx/a.py", "fuzz/fuzz_targets/new.rs"]) == "full"
+    formula = "packaging/homebrew/manifold.rb"
+    assert ci.classify(["packaging/README.md"]) == "site"
+    assert ci.classify([formula, "packaging/README.md"]) == "packaging"
+    for other in (
+        "sdk/python/a.py",
+        "Cargo.toml",
+        "packaging/homebrew/other.rb",
+        "scripts/sync-packaging.sh",
+    ):
+        assert ci.classify([formula, other]) == "full"
     assert ci.classify([]) == "full"
     for name in (
         "Cargo.lock",

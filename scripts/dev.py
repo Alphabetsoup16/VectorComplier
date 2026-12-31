@@ -266,7 +266,9 @@ def cmd_check(args: argparse.Namespace) -> None:
         scope = changed()
     print(f"Local check scope: {scope}", flush=True)
     script_tests = ["scripts/test_ci_scope.py", "scripts/test_release_artifacts.py"]
-    if scope in {"site", "fuzz"}:
+    if scope in {"site", "fuzz", "packaging"}:
+        if scope == "packaging":
+            _run(["ruby", "-c", "packaging/homebrew/manifold.rb"])
         tests = [*script_tests, "sdk/python/tests/test_privacy_hygiene.py"]
         _run(["python3", "-m", "pytest", "-q", *tests], env=path_env)
         if scope == "fuzz":

@@ -1,22 +1,14 @@
-name: Release
+name: Native release builds
 
 on:
-  push:
-    tags:
-      - 'v*'
-  workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 jobs:
-  verify-tag:
-    uses: ./.github/workflows/check-release-source.yml
-
   build:
-    needs: verify-tag
     name: Build (${{ matrix.target }})
-    continue-on-error: ${{ matrix.os == 'macos-15' }}
     strategy:
       fail-fast: false
       matrix:
@@ -26,7 +18,7 @@ jobs:
           - os: macos-15
             target: aarch64-apple-darwin
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -46,6 +38,13 @@ jobs:
           set -euo pipefail
           TAG="${GITHUB_REF_NAME//\//-}"
           STAGE="manifold-${TAG}-${{ matrix.target }}"
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            for bin in manifold vectorc; do
+              test "$(target/${{ matrix.target }}/release/$bin --version)" = "$bin ${TAG#v}"
+            done
+          fi
+          target/${{ matrix.target }}/release/manifold --json tools --compact >/dev/null
+          target/${{ matrix.target }}/release/vectorc --help >/dev/null
           mkdir -p "dist/${STAGE}"
           cp "target/${{ matrix.target }}/release/manifold" "dist/${STAGE}/"
           cp "target/${{ matrix.target }}/release/vectorc" "dist/${STAGE}/"
@@ -61,33 +60,3 @@ jobs:
             ${{ steps.package.outputs.archive }}
             ${{ steps.package.outputs.archive }}.sha256
           if-no-files-found: error
-
-  release:
-    permissions:
-      contents: write
-    needs: [verify-tag, build]
-    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.verify-tag.result == 'success'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          pattern: dist-*
-          path: artifacts
-      - name: Publish GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-          REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-          tarballs=(artifacts/*/*.tar.gz)
-          checksums=(artifacts/*/*.sha256)
-          if [ ${#tarballs[@]} -eq 0 ]; then
-            echo "::error::No release tarballs produced"
-            exit 1
-          fi
-          if ! gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
-            gh release create "$TAG" --verify-tag --repo "$REPO" --title "$TAG" --generate-notes
-          fi
-          gh release upload "$TAG" --repo "$REPO" "${tarballs[@]}" "${checksums[@]}" --clobber
