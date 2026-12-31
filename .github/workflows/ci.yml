@@ -325,11 +325,12 @@ jobs:
           pip install pytest numpy transformers==4.57.6 z3-solver
       - name: Require optional contracts to execute
         env:
+          MANIFOLD_BIN: ${{ github.workspace }}/target/debug/manifold
           VECTORC_BIN: ${{ github.workspace }}/target/debug/vectorc
           HF_HUB_OFFLINE: "1"
           OMP_NUM_THREADS: "1"
         run: |
-          test -x "$VECTORC_BIN"
+          test -x "$VECTORC_BIN" && test -x "$MANIFOLD_BIN"
           python -m pytest -q -o addopts="" --junitxml=cpu.xml \
             sdk/python/tests/test_exec14b.py \
             sdk/python/tests/test_execution_contracts.py::test_torch_checkpoint_decode \
