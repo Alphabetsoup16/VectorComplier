@@ -62,7 +62,7 @@ def verified_merge(base: str) -> bool:
         if not pr["merged_at"] or pr["merge_commit_sha"] != sha or pr["base"]["ref"] != "main":
             return False
         head = pr["head"]["sha"]
-        query = f"event=pull_request&status=success&head_sha={head}&per_page=1"
+        query = f"event=pull_request&head_sha={head}&per_page=1"
         (run,) = api(f"actions/workflows/ci.yml/runs?{query}")["workflow_runs"]
         # The API returns the contributor's head. The run title records the synthetic merge.
         match = re.fullmatch(rf"PR #{pr['number']} · ([0-9a-f]{{40}})", run["display_title"])

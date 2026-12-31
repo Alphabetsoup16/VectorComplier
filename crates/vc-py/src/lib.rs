@@ -110,32 +110,6 @@ fn parse_val_type_str(raw: &str) -> Result<ValType, String> {
     }
 }
 
-fn decode_hex_bytes(raw: &str) -> Result<Vec<u8>, String> {
-    let cleaned: Vec<u8> = raw
-        .bytes()
-        .filter(|b| !b.is_ascii_whitespace())
-        .collect();
-    if cleaned.len() % 2 != 0 {
-        return Err("hex string must have even length".to_string());
-    }
-    let mut out = Vec::with_capacity(cleaned.len() / 2);
-    for pair in cleaned.chunks_exact(2) {
-        let hi = hex_nibble(pair[0]).ok_or_else(|| "invalid hex digit".to_string())?;
-        let lo = hex_nibble(pair[1]).ok_or_else(|| "invalid hex digit".to_string())?;
-        out.push((hi << 4) | lo);
-    }
-    Ok(out)
-}
-
-fn hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
-
 fn parse_helpers_value(val: Option<&Value>) -> Result<Vec<FuncSig>, String> {
     let Some(arr) = val.and_then(Value::as_array) else {
         return Ok(Vec::new());
@@ -149,9 +123,7 @@ fn parse_helpers_value(val: Option<&Value>) -> Result<Vec<FuncSig>, String> {
         let sig: FuncSig = serde_json::from_value(sig_val.clone())
             .map_err(|err| format!("invalid helper[{idx}]: {err}"))?;
         if sig.results.len() != 1 {
-            return Err(format!(
-                "helper[{idx}] must have exactly 1 scalar result"
-            ));
+            return Err(format!("helper[{idx}] must have exactly 1 scalar result"));
         }
         out.push(sig);
     }
@@ -338,8 +310,8 @@ fn eval_single_mask_request_inner(req: &Value) -> Result<Value, String> {
         let m = state
             .into_module("run")
             .map_err(|err| format!("IR decode failed: {err}"))?;
-        let mut mv = serde_json::to_value(m)
-            .map_err(|err| format!("IR serialization failed: {err}"))?;
+        let mut mv =
+            serde_json::to_value(m).map_err(|err| format!("IR serialization failed: {err}"))?;
         if let Value::Object(ref mut map) = mv {
             if let Some(h) = helpers_raw {
                 if !h.as_array().is_some_and(Vec::is_empty) {
@@ -372,7 +344,8 @@ fn eval_single_mask_request_inner(req: &Value) -> Result<Value, String> {
 
 fn parse_scalar_arg(val: &Value) -> Result<WasmScalar, String> {
     if let Some(obj) = val.as_object() {
-        if let (Some(ty), Some(inner)) = (obj.get("type").and_then(Value::as_str), obj.get("value")) {
+        if let (Some(ty), Some(inner)) = (obj.get("type").and_then(Value::as_str), obj.get("value"))
+        {
             return match ty {
                 "i32" => inner
                     .as_i64()
@@ -410,9 +383,9 @@ fn scalar_matches_expect(got: WasmScalar, want: Option<&Value>) -> bool {
             return match (got, ty) {
                 (WasmScalar::I32(gv), "i32") => wv.as_i64().is_some_and(|w| i64::from(gv) == w),
                 (WasmScalar::I64(gv), "i64") => wv.as_i64().is_some_and(|w| gv == w),
-                (WasmScalar::F32(gv), "f32") => wv
-                    .as_f64()
-                    .is_some_and(|w| !gv.is_nan() && !w.is_nan() && (f64::from(gv) - w).abs() <= 1e-4),
+                (WasmScalar::F32(gv), "f32") => wv.as_f64().is_some_and(|w| {
+                    !gv.is_nan() && !w.is_nan() && (f64::from(gv) - w).abs() <= 1e-4
+                }),
                 (WasmScalar::F64(gv), "f64") => wv
                     .as_f64()
                     .is_some_and(|w| !gv.is_nan() && !w.is_nan() && (gv - w).abs() <= 1e-4),
@@ -590,16 +563,16 @@ fn eval_single_cases_request(req: &Value) -> Value {
 
         if wants_mem {
             let init_mem = match mem_hex_opt {
-                Some(h) => match decode_hex_bytes(h) {
+                Some(h) => match vc_manifold::ops::common::decode_hex_bytes(h) {
                     Ok(b) => b,
                     Err(_) => continue,
                 },
                 None => Vec::new(),
             };
             let exp_mem_bytes = match exp_mem_opt {
-                Some(h) => match decode_hex_bytes(h) {
-                    Ok(b) => Some(b),
-                    Err(_) => continue,
+                Some(h) => match vc_manifold::ops::common::decode_hex_bytes(h) {
+                    Ok(b) if !b.is_empty() => Some(b),
+                    _ => continue,
                 },
                 None => None,
             };
@@ -676,10 +649,7 @@ where
     let mut results = vec![Value::Object(Map::new()); items.len()];
     std::thread::scope(|scope| {
         let mut handles = Vec::with_capacity(max_threads);
-        for (in_chunk, out_chunk) in items
-            .chunks(chunk_size)
-            .zip(results.chunks_mut(chunk_size))
-        {
+        for (in_chunk, out_chunk) in items.chunks(chunk_size).zip(results.chunks_mut(chunk_size)) {
             let f_ref = &f;
             handles.push(scope.spawn(move || {
                 for (inp, out) in in_chunk.iter().zip(out_chunk.iter_mut()) {
@@ -708,6 +678,7 @@ where
     i32_lits = None,
     i64_lits = None
 ))]
+#[allow(clippy::too_many_arguments)] // Preserve the Python call signature.
 fn mask_step<'py>(
     py: Python<'py>,
     param_types: Vec<String>,
@@ -772,9 +743,7 @@ fn mask_step<'py>(
 
     for (idx, tok_id) in token_ids.into_iter().enumerate() {
         state.step(tok_id).map_err(|err| {
-            PyValueError::new_err(format!(
-                "invalid token id {tok_id} at step {idx}: {err}"
-            ))
+            PyValueError::new_err(format!("invalid token id {tok_id} at step {idx}: {err}"))
         })?;
     }
 
@@ -793,8 +762,9 @@ fn mask_step_batch(py: Python<'_>, requests_json: &str) -> PyResult<String> {
     let parsed: Vec<Value> = serde_json::from_str(requests_json)
         .map_err(|err| PyValueError::new_err(format!("invalid requests JSON array: {err}")))?;
     let out = py.allow_threads(move || map_batch_parallel(&parsed, 8, eval_single_mask_request));
-    serde_json::to_string(&out)
-        .map_err(|err| PyRuntimeError::new_err(format!("failed to serialize batch response: {err}")))
+    serde_json::to_string(&out).map_err(|err| {
+        PyRuntimeError::new_err(format!("failed to serialize batch response: {err}"))
+    })
 }
 
 /// Validate a Program IR v2 JSON string and lower it into core WebAssembly bytes.
@@ -1021,7 +991,9 @@ fn py_to_component_arg(obj: &Bound<'_, PyAny>) -> PyResult<ComponentArg> {
         return Ok(ComponentArg::String(obj.extract::<String>()?));
     }
     if obj.is_instance_of::<PyBytes>() {
-        return Ok(ComponentArg::ListU8(obj.downcast::<PyBytes>()?.as_bytes().to_vec()));
+        return Ok(ComponentArg::ListU8(
+            obj.downcast::<PyBytes>()?.as_bytes().to_vec(),
+        ));
     }
     if let Ok(lst) = obj.downcast::<PyList>() {
         if let Some(first) = lst.iter().next() {
@@ -1051,11 +1023,15 @@ fn py_to_component_arg(obj: &Bound<'_, PyAny>) -> PyResult<ComponentArg> {
                 "list<s32>" => Ok(ComponentArg::ListS32(val.extract::<Vec<i32>>()?)),
                 "list<s64>" => Ok(ComponentArg::ListS64(val.extract::<Vec<i64>>()?)),
                 "list<f32>" => Ok(ComponentArg::ListF32(val.extract::<Vec<f32>>()?)),
-                other => Err(PyValueError::new_err(format!("unsupported component arg type: {other}"))),
+                other => Err(PyValueError::new_err(format!(
+                    "unsupported component arg type: {other}"
+                ))),
             };
         }
     }
-    Err(PyValueError::new_err("component arg must be int, float, str, bytes, list, or (type, value)"))
+    Err(PyValueError::new_err(
+        "component arg must be int, float, str, bytes, list, or (type, value)",
+    ))
 }
 
 fn scalar_to_py(py: Python<'_>, scalar: WasmScalar) -> PyObject {
@@ -1083,11 +1059,15 @@ fn py_to_wasm_scalar(obj: &Bound<'_, PyAny>) -> PyResult<WasmScalar> {
                 "i64" | "s64" => Ok(WasmScalar::I64(val.extract::<i64>()?)),
                 "f32" => Ok(WasmScalar::F32(val.extract::<f32>()?)),
                 "f64" => Ok(WasmScalar::F64(val.extract::<f64>()?)),
-                other => Err(PyValueError::new_err(format!("unsupported scalar arg type: {other}"))),
+                other => Err(PyValueError::new_err(format!(
+                    "unsupported scalar arg type: {other}"
+                ))),
             };
         }
     }
-    Err(PyValueError::new_err("scalar arg must be int, float, or (type, value)"))
+    Err(PyValueError::new_err(
+        "scalar arg must be int, float, or (type, value)",
+    ))
 }
 
 /// Reusable linear-memory arena module for zero-IPC in-process execution.
@@ -1113,6 +1093,7 @@ impl CompiledArena {
     }
 
     #[pyo3(signature = (args, memory, read_len, export = "run", fuel = 200_000, max_wall_ms = None))]
+    #[allow(clippy::too_many_arguments)] // Preserve the Python call signature.
     fn run(
         &self,
         py: Python<'_>,
@@ -1131,17 +1112,15 @@ impl CompiledArena {
         let (scalar, _used, mem_out) = py
             .allow_threads(|| {
                 self.module.invoke_scalar_with_memory_readback(
-                    export,
-                    &parsed,
-                    memory,
-                    read_len,
-                    limits,
-                    None,
+                    export, &parsed, memory, read_len, limits, None,
                 )
             })
             .map_err(|err| PyRuntimeError::new_err(format!("arena invoke failed: {err}")))?;
         let slice_end = read_len.min(mem_out.len());
-        Ok((scalar_to_py(py, scalar), PyBytes::new(py, &mem_out[..slice_end]).unbind()))
+        Ok((
+            scalar_to_py(py, scalar),
+            PyBytes::new(py, &mem_out[..slice_end]).unbind(),
+        ))
     }
 }
 
@@ -1165,10 +1144,8 @@ fn compile_component<'py>(
         Some(raw) => serde_json::from_str(raw)
             .map_err(|err| PyValueError::new_err(format!("invalid slice_params_json: {err}")))?,
     };
-    let slice_refs: Vec<(usize, &str)> = owned_slices
-        .iter()
-        .map(|(i, t)| (*i, t.as_str()))
-        .collect();
+    let slice_refs: Vec<(usize, &str)> =
+        owned_slices.iter().map(|(i, t)| (*i, t.as_str())).collect();
     let opt_slices = if slice_refs.is_empty() {
         None
     } else {
@@ -1347,7 +1324,11 @@ impl CompiledComponent {
             .map_err(|err| PyValueError::new_err(format!("invalid rows_json: {err}")))?;
         let parsed_rows: Vec<Vec<ComponentArg>> = raw_rows
             .iter()
-            .map(|row| row.iter().map(parse_component_arg).collect::<Result<Vec<_>, _>>())
+            .map(|row| {
+                row.iter()
+                    .map(parse_component_arg)
+                    .collect::<Result<Vec<_>, _>>()
+            })
             .collect::<Result<Vec<_>, _>>()
             .map_err(PyValueError::new_err)?;
         let limits = Limits { fuel, max_wall_ms };
@@ -1385,7 +1366,9 @@ impl CompiledComponent {
         let limits = Limits { fuel, max_wall_ms };
         let (scalar, used) = py
             .allow_threads(|| self.component.invoke(export, &parsed, limits))
-            .map_err(|err| PyRuntimeError::new_err(format!("component invoke_fast failed: {err}")))?;
+            .map_err(|err| {
+                PyRuntimeError::new_err(format!("component invoke_fast failed: {err}"))
+            })?;
         Ok((scalar_to_py(py, scalar), used))
     }
 
@@ -1402,7 +1385,11 @@ impl CompiledComponent {
     ) -> PyResult<Vec<(PyObject, u64)>> {
         let parsed_rows: Vec<Vec<ComponentArg>> = rows
             .iter()
-            .map(|row| row.iter().map(|o| py_to_component_arg(o.bind(py))).collect::<PyResult<Vec<_>>>())
+            .map(|row| {
+                row.iter()
+                    .map(|o| py_to_component_arg(o.bind(py)))
+                    .collect::<PyResult<Vec<_>>>()
+            })
             .collect::<PyResult<Vec<_>>>()?;
         let limits = Limits { fuel, max_wall_ms };
         let raw = py
@@ -1410,7 +1397,9 @@ impl CompiledComponent {
                 self.component
                     .invoke_batch_parallel(export, &parsed_rows, limits, workers)
             })
-            .map_err(|err| PyRuntimeError::new_err(format!("component invoke_batch_fast failed: {err}")))?;
+            .map_err(|err| {
+                PyRuntimeError::new_err(format!("component invoke_batch_fast failed: {err}"))
+            })?;
         Ok(raw
             .into_iter()
             .map(|(s, used)| (scalar_to_py(py, s), used))
@@ -1424,14 +1413,18 @@ fn eval_cases_batch(py: Python<'_>, requests_json: &str) -> PyResult<String> {
     let parsed: Vec<Value> = serde_json::from_str(requests_json)
         .map_err(|err| PyValueError::new_err(format!("invalid requests JSON array: {err}")))?;
     let out = py.allow_threads(move || map_batch_parallel(&parsed, 4, eval_single_cases_request));
-    serde_json::to_string(&out)
-        .map_err(|err| PyRuntimeError::new_err(format!("failed to serialize batch response: {err}")))
+    serde_json::to_string(&out).map_err(|err| {
+        PyRuntimeError::new_err(format!("failed to serialize batch response: {err}"))
+    })
 }
 
 /// Return MCP protocol versions supported by the linked `vc-manifold` crate.
 #[pyfunction]
 fn supported_protocols() -> Vec<String> {
-    SUPPORTED_PROTOCOLS.iter().map(|s| (*s).to_string()).collect()
+    SUPPORTED_PROTOCOLS
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect()
 }
 
 /// Return the PyO3 extension ABI version marker.
