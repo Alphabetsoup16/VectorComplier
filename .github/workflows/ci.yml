@@ -309,15 +309,27 @@ jobs:
         run: |
           pip install --no-deps ./sdk/python
           python -I -c 'import vectorcompiler'
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: "1.97.0"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: msrv
+      - name: Build the locked workspace and SDK compiler at MSRV
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+        run: cargo +1.97.0 build --workspace --locked
       - name: Install CPU fixtures
         run: |
           pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cpu
           pip install pytest numpy transformers==4.57.6 z3-solver
       - name: Require optional contracts to execute
         env:
+          VECTORC_BIN: ${{ github.workspace }}/target/debug/vectorc
           HF_HUB_OFFLINE: "1"
           OMP_NUM_THREADS: "1"
         run: |
+          test -x "$VECTORC_BIN"
           python -m pytest -q -o addopts="" --junitxml=cpu.xml \
             sdk/python/tests/test_exec14b.py \
             sdk/python/tests/test_execution_contracts.py::test_torch_checkpoint_decode \
@@ -326,13 +338,6 @@ jobs:
             sdk/python/tests/test_arena_witness.py::test_solver_and_unknown \
             mlx/tests/test_v80b_batched_eval_and_windowed.py::test_decode_greedy_batch_exact_parity_and_compaction
           python -c 'import xml.etree.ElementTree as ET; assert not ET.parse("cpu.xml").findall(".//skipped")'
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
-        if: needs.lint-and-schema.outputs.scope == 'full'
-        with:
-          toolchain: "1.97.0"
-      - name: Check locked workspace at MSRV
-        if: needs.lint-and-schema.outputs.scope == 'full'
-        run: cargo +1.97.0 check --workspace --locked
 
   test-quality:
     if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch')
