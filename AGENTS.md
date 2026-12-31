@@ -32,3 +32,14 @@ For runtime changes build both release binaries and run
 
 For README, Pages, demo or preview changes, follow [DESIGN.md](docs/DESIGN.md) and [the public site guide](docs/SITE.md)
 and run `./scripts/dev.py check --site`. Keep prepared examples distinct from model results.
+
+## Recurring work
+
+Use the matching skill from the repository root. Read the linked file directly if your agent lacks skill discovery.
+
+- [vectorcompiler](skills/vectorcompiler/SKILL.md) — Run Manifold or inspect CLI and MCP contracts.
+- [vc-maintain](.agents/skills/vc-maintain/SKILL.md) — Change code, run tests or audit a PR.
+- [vc-site](.agents/skills/vc-site/SKILL.md) — Update public examples, design or performance claims.
+- [vc-release](.agents/skills/vc-release/SKILL.md) — Check release readiness or reconcile distribution channels.
+
+When a workflow changes, update its skill alongside the owning guide. Keep commands reproducible and retest them in an isolated checkout.
