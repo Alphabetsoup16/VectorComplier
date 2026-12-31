@@ -2,25 +2,25 @@
 
 [![VectorCompiler. AI that builds programs without writing source code.](docs/assets/execution-models.svg)](https://alphabetsoup16.github.io/VectorComplier/#signal)
 
-An execution head reads a model’s internal state and chooses instructions. The compiler turns those instructions into WebAssembly. **Zero source-code tokens.** The model still processes the prompt and makes decisions.
+**“Flag sudden changes in server load.”** Imagine asking an AI agent once and getting a tool you can run locally every day, without another model call.
 
-**[Try the signal explorer →](https://alphabetsoup16.github.io/VectorComplier/#signal)** · [Run locally](#try-the-compiler) · [Python SDK](sdk/python/README.md) · [Models](https://huggingface.co/swolf616/vectorcompiler)
+VectorCompiler explores how AI can build small tools directly. An **execution model** chooses operations and their inputs. The compiler turns those choices into WebAssembly (Wasm), a portable program. **Zero source-code tokens.** Reading the request and choosing instructions still take computation.
 
-[See a real optimization](https://alphabetsoup16.github.io/VectorComplier/#verify). VectorCompiler reduced the monthly profit example from **71 to 46 bytes**. Z3 proved that the two calculations agree at the instruction level. That proof covers this optimization. You still need to check that the original rule matches your intent.
+**[Try the server monitor →](https://alphabetsoup16.github.io/VectorComplier/#signal)** · [Run locally](#try-the-compiler) · [Python SDK](sdk/python/README.md) · [Models](https://huggingface.co/swolf616/vectorcompiler)
 
-## A 137-byte Wasm loop for a 30-year mortgage
+## One tool, a new day of data
 
-[Change the loan or pay extra →](https://alphabetsoup16.github.io/VectorComplier/#mortgage) For a $350,000 loan at 6.25%, $2,155.02 a month clears the balance in 30 years. Pay **one cent less** and 12 cents remain.
+[Load a quiet day, then add a spike](https://alphabetsoup16.github.io/VectorComplier/#signal). The same **197-byte** program checks 96 CPU readings and flags each change over 25 percentage points. The quiet day produces **zero alerts**. One spike produces **two** as the load rises and falls.
 
-The browser searches for the payment. A [prepared program](docs/mortgage.vcir) compiled by VectorCompiler calculates every month. A separate calculation checks each balance and interest charge. The module has **zero imports** and runs in the browser’s built-in sandbox. No Python installation, separate sandbox or model server required.
+| Try it in your browser | What to look for |
+| --- | --- |
+| [Set a store discount](https://alphabetsoup16.github.io/VectorComplier/#demo) | Switch from 20% to 30% off. The total drops from $451 to $401.50. |
+| [Check a mortgage payment](https://alphabetsoup16.github.io/VectorComplier/#mortgage) | Pay one cent less each month and see what remains after 30 years. |
+| [Catch a rule error](https://alphabetsoup16.github.io/VectorComplier/#verify) | See why “over $100” and “at least $100” can pass the same test. |
 
-This example measures the compiled calculation only. The browser supplies the search, checks and chart. It illustrates fixed monthly payments with interest rounded to cents, excluding taxes, insurance and fees.
+These are **prepared WebAssembly examples** and a fixed invoice template. Your browser runs real Wasm with no live AI. The [model results](#what-the-tests-show) measure what the model built from prompts.
 
-## Find a sudden change in 96 readings
-
-[Draw on the signal](https://alphabetsoup16.github.io/VectorComplier/#signal). A 197-byte program compares each reading with its neighbor and flags changes greater than 25. Switch programs to calculate four statistics or filter the readings.
-
-These are **prepared WebAssembly examples** compiled with the public SDK. Your browser runs the actual files. No model runs on the page.
+More tools · [Cap a fee](https://alphabetsoup16.github.io/VectorComplier/#fee) · [Compare permissions](https://alphabetsoup16.github.io/VectorComplier/#flags) · [Search text](https://alphabetsoup16.github.io/VectorComplier/#search) · [Add sales](https://alphabetsoup16.github.io/VectorComplier/#sum) · [Calculate profit](https://alphabetsoup16.github.io/VectorComplier/#combine) · [Compare a million invoices](https://alphabetsoup16.github.io/VectorComplier/#scale)
 
 ### Can I read the code?
 
@@ -42,19 +42,7 @@ This reconstructed Python calculates the ticket total. More complex modules can 
 Our goal is for one model to turn an unfamiliar request into a reusable WebAssembly program with zero source-code tokens.
 
 - On the [14B release benchmark](#what-the-tests-show), 542 of 730 executable tasks produced programs that passed the checks. The model declined the other 188 and all 268 safety requests. New requests can still produce incorrect programs.
-- On [136 tasks with Qwen3-4B](#what-the-tests-show), median time to generate and test a program was **79 ms** with VectorCompiler and **699 ms** with Python generation.
-
-### More browser examples
-
-[Build an invoice calculator](https://alphabetsoup16.github.io/VectorComplier/#demo), [catch a boundary mistake](https://alphabetsoup16.github.io/VectorComplier/#verify) or [compare Python and Wasm on a million invoices](https://alphabetsoup16.github.io/VectorComplier/#scale). The calculator accepts a fixed English pattern.
-
-| Try it | What to look for |
-| --- | --- |
-| [Cap a fee](https://alphabetsoup16.github.io/VectorComplier/#fee) | Double the amount and watch the fee stop at $10. |
-| [Compare permissions](https://alphabetsoup16.github.io/VectorComplier/#flags) | See exactly which settings changed. |
-| [Search text](https://alphabetsoup16.github.io/VectorComplier/#search) | Count the letter “a” in your own text. |
-| [Add a list](https://alphabetsoup16.github.io/VectorComplier/#sum) | Change the daily sales and see the new total. |
-| [Combine functions](https://alphabetsoup16.github.io/VectorComplier/#combine) | Subtract costs, then multiply by the number of months. |
+- On [136 tasks with Qwen3-4B](#what-the-tests-show), VectorCompiler passed **83/136** in a median **79 ms** per task. Python generation passed **72/136** in **699 ms**. Timing includes generation and testing.
 
 ## From a request to an answer
 
@@ -140,7 +128,7 @@ Results depend on the task. Python with supplied arguments did better on a separ
 
 ## What comes next
 
-Direct Arena v3 now covers multi-mode `i32`/`u8`/`f32` folds, slices, result guards, and 4-field records with calibrated zero-wrong-emit gating. Longer multi-function programs and higher recall without relaxing the zero-wrong-emit boundary remain open [research questions](docs/ROADMAP.md).
+Can the model build longer programs, handle unfamiliar wording and answer more requests without accepting more mistakes? See the [research roadmap](docs/ROADMAP.md).
 
 ## Build on VectorCompiler
 
