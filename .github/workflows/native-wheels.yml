@@ -84,32 +84,45 @@ jobs:
           "${RUNNER_TEMP}/native-smoke/bin/pip" install --no-deps ./sdk/python dist/vectorcompiler_native-*.whl
           "${RUNNER_TEMP}/native-smoke/bin/python" -I - <<'PY'
           import base64
+          import json
           import vectorcompiler as vc
           import vectorcompiler.native_accel as na
 
           assert na.has_native_batch_accel(), "expected native batch accel"
           assert na.has_native_ed25519(), "expected native Ed25519 bindings"
-          kp = na.generate_ed25519_keypair()
-          priv_hex = kp["signing_key_hex"]
-          pub_hex = kp["verifying_key_hex"]
+          mod = na._try_import_native()
+          assert mod is not None
+          sk_hex, pk_hex = mod.generate_ed25519_keypair()
+          ptype = "application/vnd.vectorcompiler.smoke+json"
           payload = b'{"smoke":true}'
-          env = na.sign_dsse_ed25519("application/vnd.vectorcompiler.smoke+json", payload, priv_hex)
-          res = na.verify_dsse_ed25519(env, pub_hex)
-          assert res["ok"] is True, res
-          bad = dict(env)
+          env_json = mod.sign_dsse_ed25519(ptype, payload, sk_hex)
+          decoded = mod.verify_dsse_ed25519(env_json, pk_hex, ptype)
+          assert bytes(decoded) == payload
+          bad = json.loads(env_json)
           bad["payload"] = base64.b64encode(b'{"smoke":false}').decode("ascii")
-          assert na.verify_dsse_ed25519(bad, pub_hex)["ok"] is False
-          wasm = na.compile_wasm(
-              {
-                  "schema_version": 2,
-                  "export": "f",
-                  "params": ["i32", "i32"],
-                  "result": "i32",
-                  "body": [{"op": "local_get", "idx": 0}, {"op": "local_get", "idx": 1}, {"op": "i32_add"}],
-              }
-          )
+          try:
+              mod.verify_dsse_ed25519(json.dumps(bad), pk_hex, ptype)
+          except ValueError:
+              pass
+          else:
+              raise AssertionError("tampered DSSEv1 envelope must fail verification")
+          add_ir = {
+              "program_ir_version": 2,
+              "export_name": "run",
+              "func": {
+                  "sig": {"params": ["i32", "i32"], "results": ["i32"]},
+                  "locals": [],
+                  "body": [
+                      {"op": "local_get", "index": 0},
+                      {"op": "local_get", "index": 1},
+                      {"op": "i32_add"},
+                      {"op": "return"},
+                  ],
+              },
+          }
+          wasm = mod.compile_wasm(json.dumps(add_ir))
           assert isinstance(wasm, (bytes, bytearray)) and wasm[:4] == b"\x00asm"
-          print("native wheel smoke OK:", vc.__version__, na._try_import_native().__file__)
+          print("native wheel smoke OK:", vc.__version__, mod.__file__)
           PY
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
