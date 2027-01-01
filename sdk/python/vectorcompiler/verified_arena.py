@@ -8,6 +8,7 @@ strict-verify Ed25519 ``DSSEv1`` receipts.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import re
@@ -38,6 +39,12 @@ PROOF_SCOPE_STRENGTH: dict[str, int] = {
 }
 
 DSSE_VERIFIED_ARENA_PAYLOAD_TYPE = "application/vnd.vectorcompiler.verified-arena.v1+json"
+DSSE_VERIFIED_ARENA_DAG_PAYLOAD_TYPE = "application/vnd.vectorcompiler.verified-arena-dag.v1+json"
+DSSE_VERIFIED_COMPONENT_PAYLOAD_TYPE = "application/vnd.vectorcompiler.verified-component.v1+json"
+
+_COMPONENT_MAGIC = b"\x00asm\x0d\x00\x01\x00"
+_WIT_IMPORT_RE = re.compile(r"^\s*import\s+([^;\s{]+)")
+_WIT_WASI_RE = re.compile(r"wasi:[a-z0-9-]+/[a-z0-9.-]+(?:@[0-9.]+)?")
 
 
 def _sha256_hex(data: bytes) -> str:
@@ -518,15 +525,639 @@ def execute_and_attest_arena(
     }
 
 
+@dataclass(frozen=True)
+class VerifiedArenaStage:
+    """Single Arena stage inside a verified multi-stage composition DAG."""
+
+    name: str
+    spec: ArenaMicroIRSpec
+    arr_source: str = "initial"
+    s0_source: str = "initial"
+    spec_label: str = ""
+
+
+def _inspect_wit_imports(wit_text: str) -> list[str]:
+    found: list[str] = []
+    for raw in str(wit_text or "").splitlines():
+        line = raw.split("//", 1)[0].strip()
+        if not line:
+            continue
+        m_imp = _WIT_IMPORT_RE.match(line)
+        if m_imp:
+            found.append(m_imp.group(1))
+        found.extend(_WIT_WASI_RE.findall(line))
+    return sorted(set(found))
+
+
+def verify_arena_dag_receipt(
+    envelope: dict[str, Any],
+    verifying_key_hex: str,
+    *,
+    min_proof_scope: str | None = None,
+    require_isolation: bool = True,
+    require_all_passed: bool = True,
+    verifier: Callable[[str, str, str], bytes] | None = None,
+) -> dict[str, Any]:
+    """Strict-verify an Ed25519 ``DSSEv1`` receipt for a multi-stage Arena DAG."""
+    if envelope.get("payloadType") != DSSE_VERIFIED_ARENA_DAG_PAYLOAD_TYPE:
+        return {
+            "ok": False,
+            "error": "payload_type_mismatch",
+            "proof_scope": None,
+            "payload": None,
+        }
+    verify_fn = verifier if verifier is not None else _require_native_ed25519().verify_dsse_ed25519
+    try:
+        raw_payload = bytes(
+            verify_fn(
+                json.dumps(envelope, sort_keys=True, separators=(",", ":")),
+                verifying_key_hex,
+                DSSE_VERIFIED_ARENA_DAG_PAYLOAD_TYPE,
+            )
+        )
+    except Exception:
+        return {
+            "ok": False,
+            "error": "signature_mismatch",
+            "proof_scope": None,
+            "payload": None,
+        }
+
+    try:
+        body = json.loads(raw_payload.decode("utf-8"))
+    except Exception:
+        return {
+            "ok": False,
+            "error": "invalid_payload_json",
+            "proof_scope": None,
+            "payload": None,
+        }
+    scope = body.get("proofScope")
+    if min_proof_scope is not None and not proof_scope_satisfies(scope, min_proof_scope):
+        return {
+            "ok": False,
+            "error": f"proof_scope_insufficient:got={scope},need={min_proof_scope}",
+            "proof_scope": scope,
+            "payload": body,
+        }
+    if require_isolation and body.get("allIsolationOk") is not True:
+        return {
+            "ok": False,
+            "error": "isolation_not_attested",
+            "proof_scope": scope,
+            "payload": body,
+        }
+    stage_count = body.get("stageCount")
+    if not isinstance(stage_count, int) or stage_count < 1:
+        return {
+            "ok": False,
+            "error": "invalid_stage_count",
+            "proof_scope": scope,
+            "payload": body,
+        }
+    if require_all_passed:
+        if body.get("allCasesPassed") is not True:
+            return {
+                "ok": False,
+                "error": "cases_not_all_passed",
+                "proof_scope": scope,
+                "payload": body,
+            }
+        c_tot = body.get("casesTotal")
+        c_ok = body.get("casesPassed")
+        p_tot = body.get("propertiesTotal")
+        p_ok = body.get("propertiesPassed")
+        if not isinstance(c_tot, int) or c_tot <= 0 or c_ok != c_tot:
+            return {
+                "ok": False,
+                "error": "cases_not_all_passed",
+                "proof_scope": scope,
+                "payload": body,
+            }
+        if not isinstance(p_tot, int) or p_tot < 0 or p_ok != p_tot:
+            return {
+                "ok": False,
+                "error": "properties_not_all_passed",
+                "proof_scope": scope,
+                "payload": body,
+            }
+    return {
+        "ok": True,
+        "error": "ok",
+        "proof_scope": scope,
+        "payload": body,
+    }
+
+
+def execute_and_attest_arena_dag(
+    stages: Sequence[VerifiedArenaStage],
+    mc: Any,
+    cases: Sequence[dict[str, Any]],
+    *,
+    signing_key_hex: str,
+    verifying_key_hex: str | None = None,
+    properties: (
+        Sequence[tuple[str, Callable[[Callable[..., dict[str, Any]]], bool | tuple[bool, str]]]]
+        | None
+    ) = None,
+    dag_label: str = "",
+    host_policy: str = "pure_arena_no_imports",
+    proof_scope: str | None = None,
+    fuel: int = 2_000_000,
+    prefer_native: bool = True,
+    signer: Callable[[str, bytes, str], str] | None = None,
+    verifier: Callable[[str, str, str], bytes] | None = None,
+) -> dict[str, Any]:
+    """Validate, lower, execute, and Ed25519-attest a deterministic multi-stage Arena DAG."""
+    stage_list = list(stages)
+    case_list = list(cases)
+    prop_list = list(properties or ())
+    if not stage_list:
+        raise ValueError("empty_stages")
+    if not case_list:
+        raise ValueError("empty_cases")
+
+    seen_names: set[str] = set()
+    compiled_stages: list[dict[str, Any]] = []
+    accel = AccelBackend(client=mc)
+    for st in stage_list:
+        if not st.name or st.name in seen_names:
+            raise ValueError(f"invalid_or_duplicate_stage_name:{st.name}")
+        for src_kind, src_val in (("arr", st.arr_source), ("s0", st.s0_source)):
+            if src_val == "initial" or (src_kind == "s0" and src_val == "zero"):
+                continue
+            if not src_val.startswith("stage:"):
+                raise ValueError(f"invalid_{src_kind}_source:{src_val}")
+            ref_name = src_val[len("stage:") :]
+            if ref_name not in seen_names:
+                raise ValueError(f"non_causal_or_unknown_ref:{st.name}->{ref_name}")
+        ok_ir, err_ir = validate_arena_micro_ir(st.spec)
+        if not ok_ir:
+            raise ValueError(f"invalid_stage_ir:{st.name}:{err_ir}")
+        mod = lower_arena_micro_ir_module(st.spec)
+        ir_bytes = json.dumps(mod, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ir_sha = _sha256_hex(ir_bytes)
+        wasm_bytes = bytes(accel.compile_wasm(mod))
+        wasm_sha = _sha256_hex(wasm_bytes)
+        compiled_stages.append(
+            {
+                "stage": st,
+                "mod": mod,
+                "ir_sha256": ir_sha,
+                "wasm_sha256": wasm_sha,
+            }
+        )
+        seen_names.add(st.name)
+
+    dag_manifest = [
+        {
+            "name": cs["stage"].name,
+            "arr_source": cs["stage"].arr_source,
+            "s0_source": cs["stage"].s0_source,
+            "ir_sha256": cs["ir_sha256"],
+            "wasm_sha256": cs["wasm_sha256"],
+        }
+        for cs in compiled_stages
+    ]
+    dag_sha = _sha256_hex(
+        json.dumps(dag_manifest, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    )
+    achieved_scope = proof_scope or (
+        PROOF_SCOPE_PROPERTY_AND_EXAMPLE_CHECKED if prop_list else PROOF_SCOPE_EXAMPLE_CHECKED
+    )
+    if achieved_scope not in PROOF_SCOPE_STRENGTH:
+        raise ValueError(f"unknown_proof_scope:{achieved_scope}")
+
+    all_iso = True
+    exec_count = 0
+
+    def _run_dag(arr: list[int | float], s0: int | float = 0) -> dict[str, Any]:
+        nonlocal all_iso, exec_count
+        outputs: dict[str, tuple[str, Any]] = {}
+        last_res: dict[str, Any] = {"ok": False, "error": "no_stages", "isolation_ok": False}
+        last_spec: ArenaMicroIRSpec | None = None
+        for cs in compiled_stages:
+            st: VerifiedArenaStage = cs["stage"]
+            if st.arr_source == "initial":
+                in_arr: list[int | float] = list(arr)
+            else:
+                up_name = st.arr_source[len("stage:") :]
+                up_kind, up_val = outputs[up_name]
+                if up_kind in ("slice", "record"):
+                    in_arr = list(up_val)
+                elif up_kind == "scalar":
+                    in_arr = [up_val]
+                elif up_kind == "result_i32":
+                    if not up_val["ok"]:
+                        return {
+                            "ok": False,
+                            "error": f"upstream_err:{up_name}",
+                            "isolation_ok": True,
+                            "failed_stage": up_name,
+                        }
+                    in_arr = [up_val["value"]]
+                else:
+                    return {
+                        "ok": False,
+                        "error": f"unsupported_upstream_kind:{up_kind}",
+                        "isolation_ok": True,
+                    }
+
+            if st.s0_source == "initial":
+                in_s0: int | float = s0
+            elif st.s0_source == "zero":
+                in_s0 = 0.0 if st.spec.elem_type == "f32" else 0
+            else:
+                up_name = st.s0_source[len("stage:") :]
+                up_kind, up_val = outputs[up_name]
+                if up_kind == "scalar":
+                    in_s0 = up_val
+                elif up_kind == "result_i32":
+                    if not up_val["ok"]:
+                        return {
+                            "ok": False,
+                            "error": f"upstream_err:{up_name}",
+                            "isolation_ok": True,
+                            "failed_stage": up_name,
+                        }
+                    in_s0 = up_val["value"]
+                else:
+                    return {
+                        "ok": False,
+                        "error": f"invalid_s0_upstream_kind:{up_kind}",
+                        "isolation_ok": True,
+                    }
+
+            res = run_arena_micro_ir_wasm(
+                mc,
+                cs["mod"],
+                st.spec,
+                in_arr,
+                in_s0,
+                fuel=fuel,
+                prefer_native=prefer_native,
+            )
+            exec_count += 1
+            if not res.get("isolation_ok", False):
+                all_iso = False
+                return {
+                    "ok": False,
+                    "error": f"isolation_violation:{st.name}",
+                    "isolation_ok": False,
+                    "failed_stage": st.name,
+                }
+            if not res.get("ok", False):
+                return {
+                    "ok": False,
+                    "error": f"exec_failed:{st.name}:{res.get('error')}",
+                    "isolation_ok": True,
+                    "failed_stage": st.name,
+                }
+            try:
+                out_kind, out_val = _extract_result_kind_and_value(res, st.spec)
+            except ValueError as exc:
+                return {
+                    "ok": False,
+                    "error": f"decode_failed:{st.name}:{exc}",
+                    "isolation_ok": True,
+                    "failed_stage": st.name,
+                }
+            outputs[st.name] = (out_kind, out_val)
+            last_res = res
+            last_spec = st.spec
+        return {
+            **last_res,
+            "final_spec": last_spec,
+            "final_kind": outputs[compiled_stages[-1]["stage"].name][0],
+            "final_value": outputs[compiled_stages[-1]["stage"].name][1],
+            "stage_outputs": outputs,
+        }
+
+    cases_passed = 0
+    results: list[dict[str, Any]] = []
+    for case in case_list:
+        res = _run_dag(case["arr"], case.get("s0", 0))
+        matched = bool(res.get("ok", False))
+        if matched and "want_kind" in case and "want" in case:
+            matched = _values_match(
+                res["final_kind"], res["final_value"], case["want_kind"], case["want"]
+            )
+        if matched:
+            cases_passed += 1
+        results.append(
+            {
+                "ok": bool(res.get("ok", False)),
+                "matched": matched,
+                "error": res.get("error"),
+                "isolation_ok": bool(res.get("isolation_ok", False)),
+                "final_kind": res.get("final_kind"),
+                "final_value": res.get("final_value"),
+            }
+        )
+
+    props_passed = 0
+    prop_results: list[dict[str, Any]] = []
+    for pname, pfn in prop_list:
+        try:
+            verdict = pfn(_run_dag)
+        except Exception as exc:
+            p_ok, p_err = False, f"exception:{type(exc).__name__}"
+        else:
+            if isinstance(verdict, tuple):
+                p_ok, p_err = bool(verdict[0]), str(verdict[1])
+            else:
+                p_ok, p_err = bool(verdict), "ok" if verdict else "property_false"
+        if p_ok:
+            props_passed += 1
+        prop_results.append({"name": pname, "ok": p_ok, "detail": p_err})
+
+    all_iso = bool(all_iso and exec_count > 0)
+    all_passed = bool(all_iso and cases_passed == len(case_list) and props_passed == len(prop_list))
+    envelope: dict[str, Any] | None = None
+    verification: dict[str, Any] | None = None
+    if all_passed:
+        label_sha = _sha256_hex(_normalize_spec_label(dag_label).encode("utf-8"))
+        payload_body: dict[str, Any] = {
+            "schemaVersion": 1,
+            "kind": "verified_arena_dag_receipt",
+            "dagSha256": dag_sha,
+            "labelSha256": label_sha,
+            "hostPolicy": host_policy,
+            "proofScope": achieved_scope,
+            "stageCount": len(compiled_stages),
+            "stages": dag_manifest,
+            "casesPassed": cases_passed,
+            "casesTotal": len(case_list),
+            "propertiesPassed": props_passed,
+            "propertiesTotal": len(prop_list),
+            "allCasesPassed": True,
+            "allIsolationOk": all_iso,
+        }
+        raw_payload = json.dumps(payload_body, sort_keys=True, separators=(",", ":")).encode(
+            "utf-8"
+        )
+        sign_fn = signer if signer is not None else _require_native_ed25519().sign_dsse_ed25519
+        env_json = sign_fn(DSSE_VERIFIED_ARENA_DAG_PAYLOAD_TYPE, raw_payload, signing_key_hex)
+        envelope = dict(json.loads(env_json))
+
+        if verifying_key_hex is not None:
+            verification = verify_arena_dag_receipt(
+                envelope,
+                verifying_key_hex,
+                min_proof_scope=achieved_scope,
+                require_isolation=True,
+                require_all_passed=True,
+                verifier=verifier,
+            )
+
+    ok = bool(all_passed and (verification is None or verification["ok"]))
+    return {
+        "ok": ok,
+        "dag_sha256": dag_sha,
+        "proof_scope": achieved_scope,
+        "stage_count": len(compiled_stages),
+        "stages": dag_manifest,
+        "cases_passed": cases_passed,
+        "cases_total": len(case_list),
+        "properties_passed": props_passed,
+        "properties_total": len(prop_list),
+        "all_isolation_ok": all_iso,
+        "results": results,
+        "property_results": prop_results,
+        "envelope": envelope,
+        "verification": verification,
+    }
+
+
+def verify_component_receipt(
+    envelope: dict[str, Any],
+    verifying_key_hex: str,
+    *,
+    min_proof_scope: str | None = None,
+    require_zero_ambient: bool = True,
+    require_component_verified: bool = True,
+    verifier: Callable[[str, str, str], bytes] | None = None,
+) -> dict[str, Any]:
+    """Strict-verify an Ed25519 ``DSSEv1`` receipt for an exported WebAssembly Component."""
+    if envelope.get("payloadType") != DSSE_VERIFIED_COMPONENT_PAYLOAD_TYPE:
+        return {
+            "ok": False,
+            "error": "payload_type_mismatch",
+            "proof_scope": None,
+            "payload": None,
+        }
+    verify_fn = verifier if verifier is not None else _require_native_ed25519().verify_dsse_ed25519
+    try:
+        raw_payload = bytes(
+            verify_fn(
+                json.dumps(envelope, sort_keys=True, separators=(",", ":")),
+                verifying_key_hex,
+                DSSE_VERIFIED_COMPONENT_PAYLOAD_TYPE,
+            )
+        )
+    except Exception:
+        return {
+            "ok": False,
+            "error": "signature_mismatch",
+            "proof_scope": None,
+            "payload": None,
+        }
+
+    try:
+        body = json.loads(raw_payload.decode("utf-8"))
+    except Exception:
+        return {
+            "ok": False,
+            "error": "invalid_payload_json",
+            "proof_scope": None,
+            "payload": None,
+        }
+    scope = body.get("proofScope")
+    if min_proof_scope is not None and not proof_scope_satisfies(scope, min_proof_scope):
+        return {
+            "ok": False,
+            "error": f"proof_scope_insufficient:got={scope},need={min_proof_scope}",
+            "proof_scope": scope,
+            "payload": body,
+        }
+    if require_zero_ambient and body.get("zeroAmbientImports") is not True:
+        return {
+            "ok": False,
+            "error": "ambient_imports_not_excluded",
+            "proof_scope": scope,
+            "payload": body,
+        }
+    if require_component_verified and body.get("componentVerified") is not True:
+        return {
+            "ok": False,
+            "error": "component_not_verified",
+            "proof_scope": scope,
+            "payload": body,
+        }
+    return {
+        "ok": True,
+        "error": "ok",
+        "proof_scope": scope,
+        "payload": body,
+    }
+
+
+def export_verified_component(
+    mc: Any,
+    *,
+    spec: ArenaMicroIRSpec | None = None,
+    ir_module: dict[str, Any] | None = None,
+    package: str = "vectorcompiler:verified@0.5.0",
+    interface: str = "exports",
+    slice_params: list[dict[str, Any]] | None = None,
+    output_component: str | Path | None = None,
+    signing_key_hex: str,
+    verifying_key_hex: str | None = None,
+    spec_label: str = "",
+    host_policy: str = "zero_ambient_component",
+    proof_scope: str = PROOF_SCOPE_EXAMPLE_CHECKED,
+    require_zero_ambient: bool = True,
+    signer: Callable[[str, bytes, str], str] | None = None,
+    verifier: Callable[[str, str, str], bytes] | None = None,
+) -> dict[str, Any]:
+    """Emit, validate, check zero-ambient imports, and Ed25519-attest a ``.component.wasm``."""
+    if (spec is None) == (ir_module is None):
+        raise ValueError("exactly_one_of_spec_or_ir_module_required")
+    if proof_scope not in PROOF_SCOPE_STRENGTH:
+        raise ValueError(f"unknown_proof_scope:{proof_scope}")
+    if spec is not None:
+        ok_ir, err_ir = validate_arena_micro_ir(spec)
+        if not ok_ir:
+            raise ValueError(f"invalid_arena_ir:{err_ir}")
+        mod = lower_arena_micro_ir_module(spec)
+    else:
+        assert ir_module is not None
+        mod = dict(ir_module)
+
+    ir_bytes = json.dumps(mod, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ir_sha = _sha256_hex(ir_bytes)
+    emitted = mc.emit_component(
+        ir=mod,
+        package=package,
+        interface=interface,
+        slice_params=slice_params,
+        output_component=str(output_component) if output_component is not None else None,
+        verify_component=True,
+    )
+    if not emitted.get("ok"):
+        return {
+            "ok": False,
+            "error": str(emitted.get("error") or "emit_component_failed"),
+            "component_verified": False,
+            "zero_ambient_imports": False,
+            "envelope": None,
+        }
+    raw_comp = base64.b64decode(emitted["component_b64"])
+    if raw_comp[:8] != _COMPONENT_MAGIC:
+        return {
+            "ok": False,
+            "error": "invalid_component_magic",
+            "component_verified": False,
+            "zero_ambient_imports": False,
+            "envelope": None,
+        }
+    comp_sha = _sha256_hex(raw_comp)
+    if emitted.get("sha256") and emitted["sha256"] != comp_sha:
+        return {
+            "ok": False,
+            "error": "component_sha256_mismatch",
+            "component_verified": False,
+            "zero_ambient_imports": False,
+            "envelope": None,
+        }
+    comp_verified = bool(emitted.get("component_verified", False))
+    wit_text = str(emitted.get("wit") or emitted.get("wit_text") or "")
+    wit_imports = _inspect_wit_imports(wit_text)
+    zero_ambient = len(wit_imports) == 0
+    if require_zero_ambient and not zero_ambient:
+        return {
+            "ok": False,
+            "error": "unauthorized_wit_imports",
+            "wit_imports": wit_imports,
+            "component_verified": comp_verified,
+            "zero_ambient_imports": False,
+            "envelope": None,
+        }
+    if not comp_verified:
+        return {
+            "ok": False,
+            "error": "component_not_verified",
+            "wit_imports": wit_imports,
+            "component_verified": False,
+            "zero_ambient_imports": zero_ambient,
+            "envelope": None,
+        }
+
+    spec_sha = _sha256_hex(_normalize_spec_label(spec_label).encode("utf-8"))
+    wit_sha = _sha256_hex(wit_text.encode("utf-8"))
+    payload_body: dict[str, Any] = {
+        "schemaVersion": 1,
+        "kind": "verified_component_receipt",
+        "specSha256": spec_sha,
+        "irSha256": ir_sha,
+        "componentSha256": comp_sha,
+        "witSha256": wit_sha,
+        "package": str(package),
+        "interface": str(interface),
+        "hostPolicy": host_policy,
+        "proofScope": proof_scope,
+        "zeroAmbientImports": zero_ambient,
+        "witImports": wit_imports,
+        "componentVerified": comp_verified,
+        "sizeBytes": len(raw_comp),
+    }
+    raw_payload = json.dumps(payload_body, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    sign_fn = signer if signer is not None else _require_native_ed25519().sign_dsse_ed25519
+    env_json = sign_fn(DSSE_VERIFIED_COMPONENT_PAYLOAD_TYPE, raw_payload, signing_key_hex)
+    envelope = dict(json.loads(env_json))
+
+    verification: dict[str, Any] | None = None
+    if verifying_key_hex is not None:
+        verification = verify_component_receipt(
+            envelope,
+            verifying_key_hex,
+            min_proof_scope=proof_scope,
+            require_zero_ambient=require_zero_ambient,
+            require_component_verified=True,
+            verifier=verifier,
+        )
+    ok = bool(verification is None or verification["ok"])
+    return {
+        "ok": ok,
+        "component_bytes": raw_comp,
+        "component_sha256": comp_sha,
+        "ir_sha256": ir_sha,
+        "wit_sha256": wit_sha,
+        "wit_imports": wit_imports,
+        "zero_ambient_imports": zero_ambient,
+        "component_verified": comp_verified,
+        "proof_scope": proof_scope,
+        "envelope": envelope,
+        "verification": verification,
+    }
+
+
 __all__ = [
+    "DSSE_VERIFIED_ARENA_DAG_PAYLOAD_TYPE",
     "DSSE_VERIFIED_ARENA_PAYLOAD_TYPE",
+    "DSSE_VERIFIED_COMPONENT_PAYLOAD_TYPE",
     "PROOF_SCOPE_EXAMPLE_CHECKED",
     "PROOF_SCOPE_FORMAL_PROVEN",
     "PROOF_SCOPE_PROPERTY_AND_EXAMPLE_CHECKED",
     "PROOF_SCOPE_STRENGTH",
     "CachedArenaArtifact",
     "VerifiedArenaCache",
+    "VerifiedArenaStage",
     "execute_and_attest_arena",
+    "execute_and_attest_arena_dag",
+    "export_verified_component",
     "proof_scope_satisfies",
+    "verify_arena_dag_receipt",
     "verify_arena_receipt",
+    "verify_component_receipt",
 ]

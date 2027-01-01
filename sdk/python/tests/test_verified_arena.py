@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 
 from vectorcompiler.arena_micro_ir import (
+    ArenaGuard,
     ArenaMicroIRSpec,
     ArenaPass,
     validate_arena_micro_ir,
@@ -18,17 +19,24 @@ from vectorcompiler.arena_micro_ir import (
 from vectorcompiler.client import ManifoldClient
 from vectorcompiler.native_accel import _try_import_native, has_native_ed25519
 from vectorcompiler.verified_arena import (
+    DSSE_VERIFIED_ARENA_DAG_PAYLOAD_TYPE,
     DSSE_VERIFIED_ARENA_PAYLOAD_TYPE,
+    DSSE_VERIFIED_COMPONENT_PAYLOAD_TYPE,
     PROOF_SCOPE_EXAMPLE_CHECKED,
     PROOF_SCOPE_FORMAL_PROVEN,
     PROOF_SCOPE_PROPERTY_AND_EXAMPLE_CHECKED,
     CachedArenaArtifact,
     VerifiedArenaCache,
+    VerifiedArenaStage,
     _extract_result_kind_and_value,
     _values_match,
     execute_and_attest_arena,
+    execute_and_attest_arena_dag,
+    export_verified_component,
     proof_scope_satisfies,
+    verify_arena_dag_receipt,
     verify_arena_receipt,
+    verify_component_receipt,
 )
 
 
@@ -258,6 +266,167 @@ class VerifiedArenaTests(unittest.TestCase):
         self.assertFalse(r_err["ok"])
         self.assertIsNone(r_err["envelope"])
         self.assertEqual(r_err["property_results"][0]["detail"], "exception:RuntimeError")
+
+    def test_execute_and_attest_arena_dag_and_upstream_err(self) -> None:
+        if not has_native_ed25519():
+            self.skipTest("native _vc_py Ed25519 bindings not installed")
+        mod = _try_import_native()
+        assert mod is not None
+        sk_hex, pk_hex = mod.generate_ed25519_keypair()
+
+        # Stage 1: emit positive elements into slice.
+        pos_slice = ArenaMicroIRSpec(
+            elem_type="i32",
+            output_mode="slice",
+            ret_type="i32",
+            n_scalars=0,
+            out_elem_type="i32",
+            record_types=(),
+            early_returns=(),
+            vars=(),
+            passes=(
+                ArenaPass(
+                    start=0,
+                    end_offset=0,
+                    body=(
+                        {
+                            "op": "if",
+                            "cond": ["gt", "a[i]", 0],
+                            "then": [{"op": "emit", "expr": "a[i]"}],
+                            "else": [],
+                        },
+                    ),
+                ),
+            ),
+            return_expr="out_len",
+        )
+        sum_spec = _sum_i32_spec()
+        stages = [
+            VerifiedArenaStage(name="positives", spec=pos_slice),
+            VerifiedArenaStage(
+                name="total",
+                spec=sum_spec,
+                arr_source="stage:positives",
+                s0_source="zero",
+            ),
+        ]
+        res = execute_and_attest_arena_dag(
+            stages,
+            ManifoldClient(),
+            [
+                {"arr": [-3, 4, 0, 6], "s0": 0, "want_kind": "scalar", "want": 10},
+                {"arr": [-1, -2], "s0": 0, "want_kind": "scalar", "want": 0},
+            ],
+            signing_key_hex=sk_hex,
+            verifying_key_hex=pk_hex,
+            dag_label="positive sum pipeline",
+        )
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["stage_count"], 2)
+        self.assertTrue(res["all_isolation_ok"])
+        self.assertEqual(res["envelope"]["payloadType"], DSSE_VERIFIED_ARENA_DAG_PAYLOAD_TYPE)
+        self.assertTrue(res["verification"]["ok"])
+
+        # Tamper and scope downgrade must fail closed.
+        bad = dict(res["envelope"])
+        decoded = json.loads(base64.b64decode(bad["payload"]))
+        decoded["allIsolationOk"] = False
+        bad["payload"] = base64.b64encode(json.dumps(decoded).encode("utf-8")).decode("ascii")
+        self.assertFalse(verify_arena_dag_receipt(bad, pk_hex)["ok"])
+        self.assertFalse(
+            verify_arena_dag_receipt(
+                res["envelope"], pk_hex, min_proof_scope=PROOF_SCOPE_FORMAL_PROVEN
+            )["ok"]
+        )
+
+        # Upstream result_i32 error must fail closed into the DAG receipt path.
+        guard_res = ArenaMicroIRSpec(
+            elem_type="i32",
+            output_mode="result_i32",
+            ret_type="i32",
+            n_scalars=0,
+            out_elem_type="i32",
+            record_types=(),
+            early_returns=(ArenaGuard(cond=["eq", "n", 0], ret_expr=["err", -1]),),
+            vars=(),
+            passes=(ArenaPass(start=0, end_offset=0, body=()),),
+            return_expr=["ok", "n"],
+        )
+        scale_spec = ArenaMicroIRSpec(
+            elem_type="i32",
+            output_mode="scalar",
+            ret_type="i32",
+            n_scalars=1,
+            out_elem_type="i32",
+            record_types=(),
+            early_returns=(),
+            vars=(),
+            passes=(ArenaPass(start=0, end_offset=0, body=()),),
+            return_expr=["mul", "s0", 10],
+        )
+        err_dag = execute_and_attest_arena_dag(
+            [
+                VerifiedArenaStage(name="check", spec=guard_res),
+                VerifiedArenaStage(
+                    name="scale",
+                    spec=scale_spec,
+                    arr_source="initial",
+                    s0_source="stage:check",
+                ),
+            ],
+            ManifoldClient(),
+            [
+                {"arr": [1, 2, 3], "s0": 0, "want_kind": "scalar", "want": 30},
+                {"arr": [], "s0": 0, "want_kind": "scalar", "want": 0},
+            ],
+            signing_key_hex=sk_hex,
+            verifying_key_hex=pk_hex,
+            dag_label="checked scale pipeline",
+        )
+        self.assertFalse(err_dag["ok"])
+        self.assertIsNone(err_dag["envelope"])
+        self.assertEqual(err_dag["results"][1]["error"], "upstream_err:check")
+
+    def test_export_verified_component_native_ed25519(self) -> None:
+        if not has_native_ed25519():
+            self.skipTest("native _vc_py Ed25519 bindings not installed")
+        mod = _try_import_native()
+        assert mod is not None
+        sk_hex, pk_hex = mod.generate_ed25519_keypair()
+
+        with ManifoldClient() as mc:
+            scalar_mod = mc.decode_compact_tokens(
+                ["local_get_0", "local_get_1", "i32_add", "return"],
+                mode="typed_wasm",
+                param_types=["i32", "i32"],
+                result_type="i32",
+            )
+            res = export_verified_component(
+                mc,
+                ir_module=scalar_mod,
+                package="vectorcompiler:verifiedtest@0.5.0",
+                interface="math",
+                signing_key_hex=sk_hex,
+                verifying_key_hex=pk_hex,
+                spec_label="i32 add component",
+            )
+        self.assertTrue(res["ok"], res)
+        self.assertTrue(res["component_verified"])
+        self.assertTrue(res["zero_ambient_imports"])
+        self.assertEqual(res["component_bytes"][:8], b"\x00asm\x0d\x00\x01\x00")
+        self.assertEqual(res["envelope"]["payloadType"], DSSE_VERIFIED_COMPONENT_PAYLOAD_TYPE)
+        self.assertTrue(res["verification"]["ok"])
+
+        bad = dict(res["envelope"])
+        decoded = json.loads(base64.b64decode(bad["payload"]))
+        decoded["zeroAmbientImports"] = False
+        bad["payload"] = base64.b64encode(json.dumps(decoded).encode("utf-8")).decode("ascii")
+        self.assertFalse(verify_component_receipt(bad, pk_hex)["ok"])
+        self.assertFalse(
+            verify_component_receipt(
+                res["envelope"], pk_hex, min_proof_scope=PROOF_SCOPE_FORMAL_PROVEN
+            )["ok"]
+        )
 
 
 if __name__ == "__main__":
