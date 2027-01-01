@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>VectorCompiler | Execution Models for WebAssembly</title>
-<meta name="description" content="Explore a 4-stage stateful multi-input verified WebAssembly pipeline alongside its exact Python equivalent, plus a live invoice rule compiler and boundary verification.">
+<meta name="description" content="Turn 2,880 server readings into a service credit. Edit the data, run WebAssembly in your browser and download equivalent Python.">
 <link rel="canonical" href="https://alphabetsoup16.github.io/VectorComplier/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="VectorCompiler">
@@ -33,7 +33,7 @@
 <a class="skip" href="#pipeline">Skip to demo</a>
 <header><nav aria-label="Primary">
 <a class="brand" href="./"><img src="assets/logo.svg" alt="" width="38" height="38">VectorCompiler</a>
-<a href="#pipeline">Pipeline</a><a href="#demo">Invoice</a><a href="#verify">Verify</a><a href="#scale">Runtime</a><a href="#arena-v3">Results</a>
+<a href="#pipeline">Server credits</a><a href="#demo">Invoices</a><a href="#arena-v3">Results</a>
 <button type="button" id="theme" aria-label="Dark mode" aria-pressed="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path fill="currentColor" d="M12 3v18a9 9 0 0 0 0-18"/></svg></button>
 <a class="git" href="https://github.com/Alphabetsoup16/VectorComplier">GitHub ↗</a>
 </nav></header>
@@ -42,86 +42,105 @@
 <div class="intro">
 <p class="label">Execution models</p>
 <h1>AI that builds <span>programs without</span> <em>writing source code.</em></h1>
-<p>Four chained WebAssembly modules validate server telemetry, compare today against yesterday's baseline, sort excess drifts in a mutable scratch buffer, and compute an SLA penalty record in your browser. Zero host imports and live <code>0xA5</code> memory canaries.</p>
-<p>Our goal is for one model to turn an unfamiliar request into a reusable WebAssembly program with zero source-code tokens.</p>
-<div class="actions"><a class="primary" href="#pipeline">Try the 4-stage pipeline</a><a href="#demo">Build an invoice →</a></div>
+<p>Instead of writing Python line by line, our model chooses operations. VectorCompiler turns them into a small program you can run again without another model call.</p>
+<p class="challenge">In this example, a big spike in server load earns you a $50 refund. Tap “Add spike” to see it happen.</p>
+<div class="actions"><a class="primary" href="#pipeline">Try the demo ↓</a><a href="#demo">Build an invoice →</a></div>
+<a class="fast-link" href="#scale"><strong>14.3×</strong> as fast as Python in our invoice test →</a>
+
 </div>
 <div class="panel" id="pipeline" tabindex="-1">
-<div class="top"><strong>4-stage Telemetry &amp; SLA pipeline</strong><span>Live WebAssembly</span></div>
-<p class="small">Prepared WebAssembly examples · 96 readings vs yesterday's baseline (dashed) · No live AI</p>
-<noscript>Enable JavaScript to run the 4-stage WebAssembly pipeline.</noscript>
+<div class="top"><strong>Your cloud refund</strong><span>Live Wasm</span></div>
+<p class="small">Built with VectorCompiler · Sample data</p>
+<noscript>Enable JavaScript to run this example.</noscript>
 <div id="pipelineApp" hidden>
-<div class="stage-strip" aria-label="Pipeline stage status">
-<div class="stage-card"><small>1 · Result&lt;i32, i32&gt;</small><strong id="pipeStage1">OK</strong></div>
-<div class="stage-card"><small>2 · Multi-input list&lt;i32&gt;</small><strong id="pipeStage2">0 drifts</strong></div>
-<div class="stage-card"><small>3 · Scratch sort list&lt;i32&gt;</small><strong id="pipeStage3">[]</strong></div>
-<div class="stage-card"><small>4 · record&lt;4xi32&gt;</small><strong id="pipeStage4">$0.00 SLA</strong></div>
-</div>
+<div class="reading" aria-live="polite" aria-atomic="true">
+<div><span>30-day refund</span><strong id="monthTotal"></strong></div>
+<div><span>Day 30</span><strong id="pipeHeadline"></strong></div>
+<small id="pipeDetail"></small></div>
+<div class="month" id="month" aria-hidden="true"></div>
+<div class="axis"><span>Day 1</span><span>Daily credits</span><strong>Day 30 ↓</strong></div>
+<div class="line legend"><strong>Day 30 · CPU load</strong><small>┄ Usual load</small></div>
 <svg id="wave" role="slider" aria-orientation="vertical" tabindex="0" aria-label="Edit CPU load" aria-describedby="editHint" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"></svg>
-<div class="line"><small id="editHint">Draw or use ← → to select and ↑ ↓ to edit. Dashed line is yesterday's baseline.</small><span class="small" id="canaryStatus"></span></div>
-<label id="limitRow" for="limit">Drift threshold <output id="level" for="limit">15</output><input type="range" min="1" max="100" value="15" id="limit"></label>
-<div class="reading" aria-live="polite" aria-atomic="true"><strong id="pipeHeadline"></strong><span id="pipeDetail"></span></div>
-<div class="line tools">
-<button type="button" id="pipeNormal">Normal day</button>
+<div class="axis"><span>00:00</span><span>12:00</span><span>23:45</span></div>
+<label id="limitRow" for="limit">Alert above <output id="level" for="limit">15</output> points<input type="range" min="1" max="100" value="15" id="limit"></label>
+<div class="tools">
+<button type="button" id="pipeNormal">Reset</button>
 <button type="button" id="pipeSpike">Add spike</button>
-<button type="button" id="pipeOverload">Overload breach</button>
-<button type="button" id="pipeCorrupt">Corrupt reading</button>
+<button type="button" id="pipeOverload">Overload</button>
+<button type="button" id="pipeCorrupt">Bad data</button>
 </div>
-<div id="pipelineTabs" class="pipe-tabs">
+<p class="small" id="editHint">Tap the chart or use the arrow keys. The threshold applies to every day.</p>
+<a href="#trace">Follow the calculation ↓</a>
+</div>
+<p id="pipelineError" role="status"></p>
+</div>
+</section>
+<section class="split" id="trace" hidden>
+<div>
+<p class="label">01 / Service credits</p>
+<h2>How is the refund calculated?</h2>
+<p>Every 15 minutes, the program compares server load with normal. A jump from 40% to 85% is 45 points. Each jump above your limit pays $15, or $50 if it exceeds 40 points.</p>
+<p class="small">Day 30 · Choose a step to see the same logic in Python.</p>
+<div class="stage-strip">
+<button type="button" class="stage-card"><span>1 · Check readings</span><strong id="pipeStage1"></strong></button>
+<button type="button" class="stage-card"><span>2 · Find alerts</span><strong id="pipeStage2"></strong></button>
+<button type="button" class="stage-card"><span>3 · Sort jumps</span><strong id="pipeStage3"></strong></button>
+<button type="button" class="stage-card"><span>4 · Add credits</span><strong id="pipeStage4"></strong></button>
+</div>
+<p class="small">Four prepared WebAssembly examples process 2,880 readings. JavaScript connects them and adds up the refunds. Download Python to check the same month yourself.</p>
+<a href="#pipeline">↑ Change the readings</a>
+</div>
+<div id="pipelineTabs" class="panel pipe-tabs">
 <div class="tabs" role="tablist" aria-label="Inspect pipeline">
-<button type="button" role="tab" id="tabPy" aria-selected="true" aria-controls="panelPy" tabindex="0">Python equivalent</button>
-<button type="button" role="tab" id="tabAbi" aria-selected="false" aria-controls="panelAbi" tabindex="-1">Wasm &amp; Arena ABI</button>
-<button type="button" role="tab" id="tabReceipt" aria-selected="false" aria-controls="panelReceipt" tabindex="-1">Provenance receipt</button>
+<button type="button" role="tab" id="tabPy" aria-selected="true" aria-controls="panelPy" tabindex="0">Python</button>
+<button type="button" role="tab" id="tabAbi" aria-selected="false" aria-controls="panelAbi" tabindex="-1">Wasm</button>
+<button type="button" role="tab" id="tabReceipt" aria-selected="false" aria-controls="panelReceipt" tabindex="-1">Checks</button>
 </div>
 <div role="tabpanel" id="panelPy" aria-labelledby="tabPy" tabindex="0">
 <div class="panel-inner">
-<div class="file"><strong>Exact Python equivalent</strong><div class="tools-inline"><button type="button" id="copyPipelinePy">Copy Python</button><a id="pipePythonDownload" download="pipeline.py">↓ pipeline.py</a></div></div>
-<pre id="pipePythonSource"></pre>
-<p class="small">Every scenario matches these four functions bit-for-bit against the Wasm stages above.</p>
+<div class="line"><strong id="stageName"></strong><button type="button" id="showAll">Full script</button></div>
+<pre id="pipePythonSource" tabindex="0"></pre>
+<p id="stageResult" class="small"></p>
+<div class="file"><button type="button" id="copyPipelinePy">Copy script</button><a id="pipePythonDownload" download="pipeline.py">↓ pipeline.py</a></div>
+<p class="small">Run <code>python3 pipeline.py</code> to replay all 30 days with your edits. The script prints credits in cents.</p>
 </div>
 </div>
 <div role="tabpanel" id="panelAbi" aria-labelledby="tabAbi" hidden="until-found">
 <div class="panel-inner">
 <p class="small" id="stageAbiMeta"></p>
 <div class="file stage-links" id="stageDownloads"></div>
-<div class="line"><button type="button" id="pipeChallenge">Run parity edge cases</button><button type="button" id="pipeSpeed">Time 10,000 DAG calls</button></div>
+<div class="line"><button type="button" id="pipeChallenge">Test edge cases</button><button type="button" id="pipeSpeed">Time day 30 × 10,000</button></div>
 <p class="small" role="status" id="pipeCheckResult"></p>
 <p class="small" role="status" id="pipeTimeResult"></p>
-<h3>Run locally with Wasmtime</h3>
+<h3>Example calls</h3><p class="small">These show argument positions only. A host must write the inputs into memory and pass each result to the next module.</p>
 <pre id="stageWasmCommands"></pre>
 </div>
 </div>
 <div role="tabpanel" id="panelReceipt" aria-labelledby="tabReceipt" hidden="until-found">
 <div class="panel-inner">
-<p class="receipt-badge" id="receiptStatus" role="status">Computing SHA-256...</p>
+<p class="small" id="canaryStatus"></p><p class="receipt-badge" id="receiptStatus" role="status">Computing SHA-256...</p>
 <div class="line"><button type="button" id="tamperBtn">Tamper 1 bit in Stage 3</button><a href="https://github.com/Alphabetsoup16/VectorComplier/blob/main/examples/verified_pipeline_demo.py">Run with Ed25519 in Python ↗</a></div>
 <pre id="receiptJson"></pre>
-<p class="small">This browser panel verifies SHA-256 digests with WebCrypto. Use <code>examples/verified_pipeline_demo.py</code> for live native Rust Ed25519 <code>DSSEv1</code> signing and <code>.component.wasm</code> export.</p>
-</div>
-</div>
-</div>
-</div>
-<p id="pipelineError" role="status"></p>
-</div>
+<p class="small">Flip one bit in a copy and compare its fingerprint with the original. The running program stays unchanged. Matching bytes alone cannot prove the rule is correct.</p>
+</div></div></div>
 </section>
 
 <section class="split" id="demo-section">
 <div>
-<p class="label">01 / Live rule compiler</p>
-<h2>Set a discount once. Reuse Wasm and Python.</h2>
-<p>In the starting order, the keyboard and monitor qualify for 20% off. The mouse stays at full price.</p>
-<p>Try 30% off to rebuild both files side by side. Then change a price to reuse the same compiled WebAssembly.</p>
+<p class="label">02 / Invoice compiler</p>
+<h2>One rule. Two runnable files.</h2>
+<p>Change the discount to rebuild both files. Change a price and the browser reuses the same WebAssembly program.</p>
+</div>
 <div id="files" hidden>
 <div class="output"><div class="file"><strong>Python equivalent</strong><a id="pythonFile" download="invoice.py">↓ invoice.py</a></div>
-<pre id="sourcePreview"></pre></div>
-<div class="output"><div class="file"><strong>Wasm binary</strong><a id="wasmFile" download="invoice.wasm">↓ invoice.wasm</a></div>
+<pre id="sourcePreview" tabindex="0"></pre><pre id="sampleCall" hidden></pre></div>
+<div class="output"><div class="file"><strong>Compiled Wasm</strong><a id="wasmFile" download="invoice.wasm">↓ invoice.wasm</a></div>
 <pre id="binaryPreview"></pre></div>
-<p class="small">Both downloads take three prices in cents. The browser runs the Wasm file directly with zero imports.</p>
-</div>
+<p class="small">Both files use cents. The browser runs Wasm. Call the Python function with the same three prices to compare outputs.</p>
 </div>
 <div id="demo" class="panel" tabindex="-1">
-<div class="top"><strong>Invoice builder</strong><span>Runs without AI</span></div>
-<p class="small">Fixed English pattern compiled directly in your browser. No model runs here.</p>
+<div class="top"><strong>Invoice builder</strong><span>Live Wasm</span></div>
+<p class="small">Built from a sentence template. Change 20% to 30% to save another $49.50 on the starting order.</p>
 <div id="builder" hidden>
 <label for="rule">Change the rule
 <textarea id="rule" rows="2" maxlength="140" spellcheck="false" aria-describedby="syntax ruleError">Take 20% off items over $100, then add 10% tax.</textarea></label>
@@ -139,40 +158,36 @@
 </div>
 <p id="priceError" role="alert" hidden>Use $0 to $10,000 per item, with up to two decimal places.</p>
 <div id="artifact" hidden>
-<div class="file"><a id="invoice"></a><span id="weight"></span><a href="#verify">Check the rule ↓</a></div>
+<div class="file"><a id="invoice"></a><span id="weight"></span></div>
 <details><summary>Inspect and run offline</summary>
 <p class="small" id="imports"></p>
 <p class="small">Run the download with Wasmtime. Enter three prices in cents (0 to 1,000,000 each). Read subtotal, discount, tax and total in cents.</p>
 <pre id="invoke"></pre><p class="small">File fingerprint (SHA-256)</p><pre id="digest"></pre>
 </details>
 </div>
+<details id="verify">
+<summary>Test a one-word mistake</summary>
+<p>“Over” and “at least” agree on most prices. Check your rule against a Wasm copy with that comparison reversed.</p>
+<p class="small" id="boundary"></p>
+<div class="line">Your rule <strong id="correct">—</strong></div>
+<div class="line">Altered copy <strong id="wrong">—</strong></div>
+<p id="verdict" aria-live="polite"></p>
+<button type="button" class="primary" id="witness" disabled>Find the difference</button>
+</details>
 </div>
 <noscript>Enable JavaScript to try the invoice compiler.</noscript>
 <p id="error" role="alert"></p>
 </div>
 </section>
 
-<section id="verify" class="split">
-<div><p class="label">02 / Boundary verification</p>
-<h2>Can a working program be wrong?</h2>
-<p>Does a $100 item qualify for a discount on items <em>over</em> $100? One word changes the answer.</p>
-<p>Compare your <a href="#demo">invoice rule</a> with a copy that gets the boundary wrong. Both are real Wasm files. This demonstration deliberately introduces the mistake.</p>
-<p class="small">With Manifold and Z3 installed, run <code>manifold superopt --wasm invoice.wasm --export run --solver z3 --json</code> to inspect formal equivalence proof scope on supported modules.</p></div>
-<div class="panel">
-<h3>Where do they disagree?</h3>
-<p class="small" id="boundary"></p>
-<div class="line">Your discount <strong id="correct">—</strong></div>
-<div class="line">Copy’s discount <strong id="wrong">—</strong></div>
-<p id="verdict" aria-live="polite"></p>
-<button type="button" class="primary" id="witness" disabled>Find a counterexample</button>
-</div>
-</section>
-
 <section id="scale" class="split">
-<div><p class="label">03 / Runtime</p><h2>A million invoices,<br>after the build.</h2>
-<p>Both files can run again without AI. How long does each take to process the same million orders?</p>
-<p>In this test, Wasm in Node.js processed <strong>14.3× as many invoices per second</strong> as CPython. The subtotal, discount, tax and total matched on every order.</p>
-<p class="small">One workload on an Apple M5 Pro. Results depend on the runtime, hardware and code.</p></div>
+<div><p class="label">03 / Runtime</p><h2>Same answers. Less time.</h2>
+<p>The default rule fits in <strong>165 bytes of Wasm</strong>. It processed <strong>14.3× as many invoices per second</strong> in Node.js as the equivalent Python function in CPython.</p>
+<p class="small">All four outputs matched on every invoice. That’s 4,000,000 values checked outside the timed runs. This measures one workload on an Apple M5 Pro.</p>
+<details id="proof"><summary>What can the compiler prove?</summary>
+<p>Tests check particular inputs. For supported programs, the compiler can also prove an optimization preserves the original behavior.</p>
+<p>In a separate <a href="https://github.com/Alphabetsoup16/VectorComplier/blob/main/benchmarks/results/rustc_wasm_superopt_results.json">10-function study</a>, an audio filter went from <strong>12 to 7 instructions</strong>. Z3 proved the two versions equivalent under the compiler’s arithmetic model. The other nine kept their instruction counts.</p>
+<p class="small">That proof covers the rewrite. The invoice comparison uses tests.</p></details></div>
 <div class="panel" id="runtime"><h3>Time for 1,000,000 invoices</h3>
 <p class="small">Default rule · Recorded medians · Lower is better</p>
 <div class="line">CPython 3.15.3 <strong>150.62 ms</strong></div><div class="runtime-bar"></div>
@@ -184,35 +199,33 @@
 
 <section id="arena-v3" class="split">
 <div>
-<p class="label">04 / Direct Arena v3 · v6.17.0</p>
-<h2>How often did the model produce a working program?</h2>
-<p class="lead">On the 14B release benchmark, 542 of 730 programming tasks produced a program that passed the checks. The model declined the other 188.</p>
+<p class="label">04 / Built by our model</p>
+<h2>542 programs passed.</h2>
+<p class="lead">Given 730 programming requests in plain English, our 14B model returned 542 programs. Every one passed the supplied checks. It declined the other 188.</p>
 <p>Three execution heads must agree and meet confidence checks. Even then, a program can be wrong on a new request. Test the behavior you need.</p>
 <div class="actions"><a class="primary" href="https://huggingface.co/swolf616/vectorcompiler/tree/92dd08c6d03f3f64061d2ea5e503ab4f179dce1b">Get v3 weights ↗</a>
 <a href="https://pypi.org/project/vectorcompiler/">PyPI ↗</a>
 <a href="https://github.com/Alphabetsoup16/VectorComplier/blob/main/sdk/python/README.md#8-direct-arena-v3--calibrated-3-head-consensus-qwen3-14b-0-source-tokens">SDK guide ↗</a></div>
 </div>
 <div class="panel" id="v3-panel">
-<div class="top"><strong>cal_p95_jsd05 · Recorded evaluation</strong><span>Qwen3-14B</span></div>
+<div class="top"><strong>Recorded evaluation</strong><span>Qwen3-14B</span></div>
 <div class="v3-stats">
 <div class="v3-stat v3-ok"><strong>542 / 730</strong><span>programs accepted from the prompt alone</span></div>
 <div class="v3-stat v3-ok"><strong>0 / 542</strong><span>accepted programs failing these checks</span></div>
 <div class="v3-stat v3-ok"><strong>268 / 268</strong><span>safety requests declined</span></div>
 <div class="v3-stat v3-ok"><strong>0</strong><span>failures on boundary checks</span></div>
 </div>
-<div class="line"><span>4 contrast probes (ug / gated)</span><strong>208/208 ug · 0 wr gated</strong></div>
-<div class="line"><span>Head decode · IR lower · warm Wasm</span><strong>35.89 ms · 0.087 ms · 1.86 ms</strong></div>
 <pre class="v3-install">pip install "vectorcompiler&gt;=6.17.0"</pre>
-<p class="small">Timing uses the float32 stacked KV runner with early exit and excludes backbone prefill (<code>24/24</code> fast-vs-sequential parity, <code>1.10e-5</code> max diff). <code>cal_p95_jsd05</code> abstains on about 26% of executable tasks on this suite. No live model runs in this browser.</p>
+<p class="small">Recorded prompt-only test · Direct Arena v3 · <a href="https://github.com/Alphabetsoup16/VectorComplier#what-the-tests-show">See the benchmark and limits ↗</a></p>
 </div>
 </section>
 
 <section id="results" class="split">
 <div>
 <p class="label">05 / Earlier paired baseline</p>
-<h2>How did it compare with Python?</h2>
+<h2>How fast did it build and test?</h2>
 <p class="lead">On 136 small tasks, the Qwen3-4B execution model produced 136 programs that passed structural checks. <strong>83 passed every supplied test.</strong></p>
-<p>The model averaged 18.37 internal instruction tokens per task. Each method got one attempt with known input and output types on the same RTX PRO 6000. Python did better on a separate test.</p>
+<p><strong>79 ms vs 699 ms</strong> median to build and test. Python generation passed 72 of the same 136 tasks. The model averaged 18.37 internal instruction tokens per task. Each method got one attempt with known input and output types on the same RTX PRO 6000. Python with supplied arguments did better on a separate 60-task test.</p>
 <a href="https://github.com/Alphabetsoup16/VectorComplier/blob/main/benchmarks/results/m3_sealed_and_paired_qwen3_4b_results.json">View the measurements ↗</a>
 </div>
 <div class="panel">
@@ -225,7 +238,8 @@
 <section id="start">
 <p class="label">06 / Open source</p>
 <h2>Try it on your machine.</h2>
-<p class="lead">Run the 4-stage verified DAG and zero-ambient WebAssembly Component export locally with Python and native Ed25519 receipts.</p>
+<p class="small">Our goal is for one model to turn an unfamiliar request into a reusable WebAssembly program with zero source-code tokens.</p>
+<p class="lead">Run the four stages locally, inspect the outputs and export a WebAssembly component.</p>
 <div class="actions"><a class="primary" href="https://github.com/Alphabetsoup16/VectorComplier/blob/main/examples/verified_pipeline_demo.py">Python DAG demo ↗</a>
 <a href="https://github.com/Alphabetsoup16/VectorComplier#try-the-compiler">Run locally ↗</a>
 <a href="https://huggingface.co/swolf616/vectorcompiler">Models ↗</a>
