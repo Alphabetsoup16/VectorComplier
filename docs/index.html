@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>VectorCompiler | Execution Models for WebAssembly</title>
-<meta name="description" content="Explore how AI can build small tools with zero source-code tokens. Try a server monitor or an invoice calculator running WebAssembly in your browser.">
+<meta name="description" content="Explore a 3-stage verified WebAssembly pipeline alongside its exact Python equivalent, plus a live invoice rule compiler and boundary verification.">
 <link rel="canonical" href="https://alphabetsoup16.github.io/VectorComplier/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="VectorCompiler">
@@ -25,17 +25,16 @@
 </script>
 <script src="programs.js" defer></script>
 <script src="invoice.js" defer></script>
-<script src="signal-programs.js" defer></script>
+<script src="pipeline-programs.js" defer></script>
+<script src="pipeline.js" defer></script>
 <script src="demo.js" defer></script>
-<script src="signal.js" defer></script>
-<script src="mortgage.js" defer></script>
 </head>
 <body>
-<a class="skip" href="#signal">Skip to demo</a>
-<header><nav aria-label="Main">
+<a class="skip" href="#pipeline">Skip to demo</a>
+<header><nav aria-label="Primary">
 <a class="brand" href="./"><img src="assets/logo.svg" alt="" width="38" height="38">VectorCompiler</a>
-<a href="#how">How it works</a><a href="#verify">Verification</a><a href="#scale">Runtime</a><a href="#arena-v3">Results</a>
-<button id="theme" aria-label="Dark mode" aria-pressed="false" title="Switch color theme"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path fill="currentColor" d="M12 3v18a9 9 0 0 0 0-18"/></svg></button>
+<a href="#pipeline">Pipeline</a><a href="#demo">Invoice</a><a href="#verify">Verify</a><a href="#scale">Runtime</a><a href="#arena-v3">Results</a>
+<button type="button" id="theme" aria-label="Dark mode" aria-pressed="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path fill="currentColor" d="M12 3v18a9 9 0 0 0 0-18"/></svg></button>
 <a class="git" href="https://github.com/Alphabetsoup16/VectorComplier">GitHub ↗</a>
 </nav></header>
 <main>
@@ -43,147 +42,96 @@
 <div class="intro">
 <p class="label">Execution models</p>
 <h1>AI that builds <span>programs without</span> <em>writing source code.</em></h1>
-<p>“Flag sudden changes in server load.” Imagine asking once and getting a tool that checks a new day of readings without another AI call.</p>
-<p>The model chooses operations. VectorCompiler turns them into a reusable WebAssembly program. <strong>Zero source-code tokens.</strong></p>
-<div class="actions"><a class="primary" href="#signal">Try the monitor</a><a href="#demo">Build an invoice →</a></div>
-</div>
-<div class="panel" id="signal" tabindex="-1" aria-label="Server CPU monitor" role="region">
-<div class="top"><strong>Server CPU load</strong><span>Live WebAssembly</span></div>
-<p class="small">Simulated readings every 15 min · Prepared programs · No live AI</p>
-<noscript>Enable JavaScript to edit the signal and run the programs.</noscript>
-<div id="instrument" hidden>
-<div class="tabs" id="modes" role="group" aria-label="Signal program">
-<button data-mode="jumps" aria-pressed="true">Find jumps</button>
-<button data-mode="stats" aria-pressed="false">Summarize</button>
-<button data-mode="filter" aria-pressed="false">Filter</button>
-</div>
-<p id="request"></p>
-<svg id="wave" role="slider" aria-orientation="vertical" tabindex="0" aria-label="Edit CPU load" aria-describedby="editHint" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"></svg>
-<div class="line"><small id="editHint">Draw or use ← → to select and ↑ ↓ to edit.</small><button id="restore">Reset</button></div>
-<label id="limitRow">Threshold <output id="level" for="limit">25</output><input type="range" min="0" max="100" value="25" id="limit"></label>
-<div class="reading" aria-live="polite" aria-atomic="true"><strong id="signalAnswer"></strong><span id="signalValues"></span></div>
-<div class="line tools"><button id="quiet">Quiet day</button><button id="spike">Add spike</button><button id="shuffle">New day</button><a id="moduleLink" download>Save Wasm ↓</a></div>
-<details id="inside"><summary>See instructions, checks and readable code</summary>
-<p id="explain"></p><p class="small">No host imports. Your browser validates the module and runs it in its built-in sandbox. No separate setup.</p><pre id="choices"></pre>
-<div class="line"><button id="challenge">Run edge cases</button><button id="speed">Time 10,000 calls</button></div>
-<p class="small" role="status" id="checkResult"></p><p class="small" role="status" id="timeResult"></p>
-<h3>Decompiled pseudocode</h3>
-<p class="small">WABT reconstructed this listing from the Wasm. The arguments are the input address, length, output address and, when used, the threshold. Use it as a guide when reading the instructions.</p>
-<pre id="listing"></pre>
-</details>
-</div>
-<p id="signalError" role="status"></p>
-</div>
-</section>
-<section id="how" class="split">
-<div><p class="label">From request to program</p>
-<h2>How does a request become a tool?</h2>
-<p>A coding model might write Python one token at a time. An execution model chooses operations and their inputs directly. Both programs can run again without AI.</p>
-<p>In this illustration, the execution head selects multiply and add. VectorCompiler builds a portable WebAssembly (Wasm) file. Change the ticket count and the same file calculates the new total.</p>
+<p>Three chained WebAssembly modules validate server telemetry, filter sudden spikes, and compute an SLA penalty record in your browser. Zero host imports and live <code>0xA5</code> memory canaries.</p>
 <p>Our goal is for one model to turn an unfamiliar request into a reusable WebAssembly program with zero source-code tokens.</p>
-<details><summary>Can I get readable source?</summary>
-<p>Yes, for supported programs. A decompiler can reconstruct code from Wasm. It cannot recover names or comments that never existed.</p>
-<p class="small">Python reconstructed from the <a href="#tickets">ticket module</a> with Manifold. The arguments are ticket count, price and fee.</p>
-<pre>manifold decompile --wasm mul-add.wasm --export run --lang python</pre>
-<pre id="ticketCode">def run(a: int, b: int, c: int) -&gt; int:
-    return (a * b) + c</pre>
-</details></div>
-<div id="compare" class="panel" role="region" aria-label="Python and VectorCompiler comparison">
-<div class="run-head"><h2>One request, two runs</h2><button id="play" class="primary" hidden>▶ Play runs</button></div>
-<p class="prompt">“Add a $2 fee to 8 tickets at $6 each.”</p>
-<div class="paths" id="paths">
-<div><h3>Typical LLM</h3>
-<ol>
-<li>Write Python code<code><span>def cost(n,p,f):</span><span>  return n*p+f</span></code></li>
-<li>Load in Python<code>cost(8, 6, 2)</code></li>
-<li>Run and check<strong>$50</strong></li>
-</ol></div>
-<div><h3>Execution model</h3>
-<ol>
-<li>Pick instructions<code><span>multiply  8 × 6</span><span>add       48 + 2</span></code></li>
-<li>Compile to Wasm<code>mul-add.wasm</code></li>
-<li>Run and check<strong id="ticketResult">$50</strong></li>
-</ol></div>
+<div class="actions"><a class="primary" href="#pipeline">Try the 3-stage pipeline</a><a href="#demo">Build an invoice →</a></div>
 </div>
-<div class="run-head"><span id="progress" role="status">Illustration · No live model</span><a href="#tickets">Try the file →</a></div>
-<p class="small" id="evidence"><a href="#results">Qwen3-4B · 136 tasks</a> · Measured separately</p>
+<div class="panel" id="pipeline" tabindex="-1">
+<div class="top"><strong>3-stage Telemetry &amp; SLA pipeline</strong><span>Live WebAssembly</span></div>
+<p class="small">Prepared WebAssembly examples · 96 readings every 15 min · No live AI</p>
+<noscript>Enable JavaScript to run the 3-stage WebAssembly pipeline.</noscript>
+<div id="pipelineApp" hidden>
+<div class="stage-strip" aria-label="Pipeline stage status">
+<div class="stage-card"><small>1 · Result&lt;i32, i32&gt;</small><strong id="pipeStage1">OK</strong></div>
+<div class="stage-card"><small>2 · list&lt;i32&gt;</small><strong id="pipeStage2">0 spikes</strong></div>
+<div class="stage-card"><small>3 · record&lt;4×i32&gt;</small><strong id="pipeStage3">$0.00 SLA</strong></div>
 </div>
-</section>
-<section class="split" id="mortgage">
-<div>
-<p class="label">Fixed-rate mortgage</p>
-<h2>What difference does a penny make?</h2>
-<p>Find the lowest monthly payment that clears the loan on time. Then pay a little extra and watch the balance fall faster.</p>
-<div id="loanInputs">
-<label>Loan amount <output id="borrowed" for="borrow"></output><input id="borrow" type="range" min="10000" max="2000000" step="5000" value="350000"></label>
-<label>Annual interest <output id="annual" for="apr"></output><input id="apr" type="range" min="0" max="1500" step="5" value="625"></label>
-<label>Loan term <output id="duration" for="years"></output><input id="years" type="range" min="5" max="30" step="5" value="30"></label>
-<label>Extra each month <output id="added" for="extra"></output><input id="extra" type="range" min="0" max="5000" step="25" value="250"></label>
+<svg id="wave" role="slider" aria-orientation="vertical" tabindex="0" aria-label="Edit CPU load" aria-describedby="editHint" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"></svg>
+<div class="line"><small id="editHint">Draw or use ← → to select and ↑ ↓ to edit.</small><span class="small" id="canaryStatus"></span></div>
+<label id="limitRow" for="limit">Spike threshold <output id="level" for="limit">25</output><input type="range" min="1" max="100" value="25" id="limit"></label>
+<div class="reading" aria-live="polite" aria-atomic="true"><strong id="pipeHeadline"></strong><span id="pipeDetail"></span></div>
+<div class="line tools">
+<button type="button" id="pipeNormal">Normal day</button>
+<button type="button" id="pipeSpike">Add spike</button>
+<button type="button" id="pipeOverload">Overload breach</button>
+<button type="button" id="pipeCorrupt">Corrupt reading</button>
 </div>
-<button id="loanReset">Reset loan</button>
-<p class="small">Illustration only. Fixed rate, monthly interest rounded half up to cents, smaller final payment if needed. Excludes taxes, insurance, fees and prepayment penalties.</p>
-<p id="loanError" role="status"></p>
+<div id="pipelineTabs" class="pipe-tabs">
+<div class="tabs" role="tablist" aria-label="Inspect pipeline">
+<button type="button" role="tab" id="tabPy" aria-selected="true" tabindex="0">Python equivalent</button>
+<button type="button" role="tab" id="tabAbi" aria-selected="false" tabindex="-1">Wasm &amp; Arena ABI</button>
+<button type="button" role="tab" id="tabReceipt" aria-selected="false" tabindex="-1">Provenance receipt</button>
 </div>
-<div class="panel" id="loanPanel" hidden>
-<div class="top"><strong>Remaining balance</strong><span>Prepared Wasm · 137 bytes</span></div>
-<svg viewBox="0 0 500 160" aria-hidden="true">
-<path d="M5 6H495M5 43H495M5 80H495M5 117H495M5 154H495" stroke="var(--line)"/>
-<polyline id="standard" stroke="var(--blue)" stroke-dasharray="7 4"/>
-<polyline id="accelerated" stroke="var(--green)"/>
-</svg>
-<div class="line"><strong id="usual"></strong><span id="standardTotal"></span></div>
-<div class="line"><strong id="boosted"></strong><span id="acceleratedTotal"></span></div>
-<div class="reading" role="status"><strong id="saved"></strong><span id="earlier"></span></div>
-<p id="penny"></p>
-<details><summary>What did we check?</summary>
-<p id="checked"></p>
-<p>JavaScript searches for the minimum payment in cents. A prepared Wasm loop calculates every month. We check that the loan clears and that paying one cent less leaves a balance. These checks cover your inputs. The loop has no formal proof.</p>
-<p>The module imports no host functions. Your browser runs it in its built-in WebAssembly sandbox. No model or server handles your numbers.</p>
-<div class="file"><a id="loanFile" download="mortgage.wasm"></a><a href="mortgage.vcir" download>Compiler input ↓</a></div>
-</details>
+<div role="tabpanel" aria-labelledby="tabPy" tabindex="0">
+<div class="panel-inner">
+<div class="file"><strong>Exact Python equivalent</strong><div class="tools-inline"><button type="button" id="copyPipelinePy">Copy Python</button><a id="pipePythonDownload" download="pipeline.py">↓ pipeline.py</a></div></div>
+<pre id="pipePythonSource"></pre>
+<p class="small">Every scenario matches these three functions bit-for-bit against the Wasm stages above.</p>
+</div>
+</div>
+<div role="tabpanel" aria-labelledby="tabAbi" hidden>
+<div class="panel-inner">
+<p class="small" id="stageAbiMeta"></p>
+<div class="file stage-links" id="stageDownloads"></div>
+<div class="line"><button type="button" id="pipeChallenge">Run parity edge cases</button><button type="button" id="pipeSpeed">Time 10,000 DAG calls</button></div>
+<p class="small" role="status" id="pipeCheckResult"></p>
+<p class="small" role="status" id="pipeTimeResult"></p>
+<h3>Run locally with Wasmtime</h3>
+<pre id="stageWasmCommands"></pre>
+</div>
+</div>
+<div role="tabpanel" aria-labelledby="tabReceipt" hidden>
+<div class="panel-inner">
+<p class="receipt-badge" id="receiptStatus" role="status">Computing SHA-256...</p>
+<div class="line"><button type="button" id="tamperBtn">Tamper 1 bit in Stage 2</button><a href="https://github.com/Alphabetsoup16/VectorComplier/blob/main/examples/verified_pipeline_demo.py">Run with Ed25519 in Python ↗</a></div>
+<pre id="receiptJson"></pre>
+<p class="small">This browser panel verifies SHA-256 digests with WebCrypto. Use <code>examples/verified_pipeline_demo.py</code> for live native Rust Ed25519 <code>DSSEv1</code> signing and <code>.component.wasm</code> export.</p>
+</div>
+</div>
+</div>
+</div>
+<p id="pipelineError" role="status"></p>
 </div>
 </section>
-<section class="split">
+
+<section class="split" id="demo-section">
 <div>
-<p class="label">01 / How it works</p>
-<h2>Set a discount once. Reuse it at checkout.</h2>
+<p class="label">01 / Live rule compiler</p>
+<h2>Set a discount once. Reuse Wasm and Python.</h2>
 <p>In the starting order, the keyboard and monitor qualify for 20% off. The mouse stays at full price.</p>
-<p>Try 30% off to rebuild both files. Then change a price to reuse the same Wasm.</p>
-</div>
+<p>Try 30% off to rebuild both files side by side. Then change a price to reuse the same compiled WebAssembly.</p>
 <div id="files" hidden>
-<div class="output"><div class="file"><strong>Python source</strong><a id="pythonFile" download="invoice.py">↓ invoice.py</a></div>
+<div class="output"><div class="file"><strong>Python equivalent</strong><a id="pythonFile" download="invoice.py">↓ invoice.py</a></div>
 <pre id="sourcePreview"></pre></div>
 <div class="output"><div class="file"><strong>Wasm binary</strong><a id="wasmFile" download="invoice.wasm">↓ invoice.wasm</a></div>
 <pre id="binaryPreview"></pre></div>
-<p class="small">Both downloads take three prices in cents. The browser runs the Wasm file. The Python example needs a Python interpreter.</p>
+<p class="small">Both downloads take three prices in cents. The browser runs the Wasm file directly with zero imports.</p>
 </div>
-<div id="demo" role="region" aria-label="WebAssembly playground" class="panel" tabindex="-1">
+</div>
+<div id="demo" class="panel" tabindex="-1">
 <div class="top"><strong>Invoice builder</strong><span>Runs without AI</span></div>
-<p class="small">This browser demo uses a fixed English pattern. No model runs here.</p>
+<p class="small">Fixed English pattern compiled directly in your browser. No model runs here.</p>
 <div id="builder" hidden>
-<label>Change the rule
+<label for="rule">Change the rule
 <textarea id="rule" rows="2" maxlength="140" spellcheck="false" aria-describedby="syntax ruleError">Take 20% off items over $100, then add 10% tax.</textarea></label>
-<div class="line"><span id="syntax" class="small">Edit the numbers in the rule.</span><button id="offer">Try 30% off</button><button id="reset">Reset</button></div>
+<div class="line"><span id="syntax" class="small">Edit the numbers in the rule.</span><button type="button" id="offer">Try 30% off</button><button type="button" id="reset">Reset</button></div>
 <p id="ruleError" role="alert" hidden></p>
 <div class="pair" id="prices">
-<label>Keyboard ($)<input type="number" value="150" required></label>
-<label>Mouse ($)<input type="number" value="50" required></label>
-<label>Monitor ($)<input type="number" value="300" required></label>
+<label for="priceKeyboard">Keyboard ($)<input id="priceKeyboard" type="number" value="150" required></label>
+<label for="priceMouse">Mouse ($)<input id="priceMouse" type="number" value="50" required></label>
+<label for="priceMonitor">Monitor ($)<input id="priceMonitor" type="number" value="300" required></label>
 </div>
 <div class="receipt">
-<svg class="print" aria-hidden="true" viewBox="0 0 240 128" preserveAspectRatio="xMaxYMid slice">
-<defs>
-<pattern id="hatch" width="4" height="4" patternUnits="userSpaceOnUse"><path d="M0 1H4" stroke="var(--sun)" stroke-width="2.7"/></pattern>
-<path id="ridge" d="M-10 111C42 107 69 50 116 72S189 86 252 21"/>
-<path id="tide" d="M-10 78C48 119 105 94 145 70S196 56 250 99"/>
-<g id="ridges"><use href="#ridge"/><use href="#ridge" y="4"/><use href="#ridge" y="8"/><use href="#ridge" y="12"/></g>
-<g id="tides"><use href="#tide"/><use href="#tide" y="4"/><use href="#tide" y="8"/><use href="#tide" y="12"/></g>
-</defs>
-<g id="landscape"><circle cx="153" cy="40" r="24" fill="url(#hatch)"/>
-<g fill="none" stroke="currentColor" stroke-width="1.1">
-<use href="#ridges"/><use href="#ridges" y="16"/><use href="#ridges" y="32"/><use href="#ridges" y="48"/><use href="#ridges" y="64"/><use href="#ridges" y="80"/>
-<use href="#tides"/><use href="#tides" y="16"/><use href="#tides" y="32"/><use href="#tides" y="48"/><use href="#tides" y="64"/>
-</g></g></svg>
 <div class="small">Invoice total</div>
 <output id="total" aria-label="Invoice total" aria-live="polite"></output>
 <div class="flow" id="breakdown"></div>
@@ -193,55 +141,32 @@
 <div class="file"><a id="invoice"></a><span id="weight"></span><a href="#verify">Check the rule ↓</a></div>
 <details><summary>Inspect and run offline</summary>
 <p class="small" id="imports"></p>
-<p class="small">Run the download with Wasmtime. Enter three prices in cents (0–1,000,000 each). Read subtotal, discount, tax and total in cents. Each discount and the final tax round half up.</p>
+<p class="small">Run the download with Wasmtime. Enter three prices in cents (0 to 1,000,000 each). Read subtotal, discount, tax and total in cents.</p>
 <pre id="invoke"></pre><p class="small">File fingerprint (SHA-256)</p><pre id="digest"></pre>
 </details>
 </div>
 </div>
-<noscript>Enable JavaScript to try the examples.</noscript>
+<noscript>Enable JavaScript to try the invoice compiler.</noscript>
 <p id="error" role="alert"></p>
-<details id="examples"><summary>Explore six prepared examples</summary>
-<div id="lab" hidden>
-<div id="tabs" class="tabs" role="group" aria-label="Choose an example"></div>
-<div class="task"><h2 id="question"></h2><button id="preset"></button></div>
-<div id="fields"></div>
-<div class="receipt">
-<svg class="print" aria-hidden="true" viewBox="0 0 240 128" preserveAspectRatio="xMaxYMid slice"><use href="#landscape"/></svg>
-<div class="result"><div><span id="unit"></span>
-<output aria-live="polite" aria-labelledby="unit" id="answer"></output></div></div>
-<div class="flow" id="flow" aria-label="Calculation steps" role="group"></div>
-</div>
-<p id="hint" class="small" aria-live="polite"></p>
-<div class="file"><a id="download"></a><span id="size"></span><a id="share">Link to example</a></div>
-<details><summary>Inspect the file</summary>
-<p id="units"></p><pre id="command"></pre>
-<h3>WebAssembly instructions</h3><pre id="wat"></pre>
-<h3>File bytes in hexadecimal</h3><pre id="hex"></pre>
-</details>
-</div>
-</details>
 </div>
 </section>
+
 <section id="verify" class="split">
-<div><p class="label">02 / Verification</p>
+<div><p class="label">02 / Boundary verification</p>
 <h2>Can a working program be wrong?</h2>
 <p>Does a $100 item qualify for a discount on items <em>over</em> $100? One word changes the answer.</p>
 <p>Compare your <a href="#demo">invoice rule</a> with a copy that gets the boundary wrong. Both are real Wasm files. This demonstration deliberately introduces the mistake.</p>
-<h3>71 bytes → 46 bytes</h3>
-<p>VectorCompiler shrank the <a href="#combine">profit example</a> by 35%. Z3 proved the original and optimized calculations equivalent in the compiler’s instruction format. A proof can preserve a mistaken rule, too.</p>
-<details><summary>Reproduce the proof</summary>
-<p>Download monthly-profit.wasm from the example. With Manifold and Z3 installed, run</p>
-<pre>manifold superopt --wasm monthly-profit.wasm --export run --solver z3 --json</pre>
-<p class="small">Look for proven_formal and proof_scope. The proof covers the lifted instructions. The 46-byte result is one optimization, with no guarantee of minimum size.</p></details></div>
+<p class="small">With Manifold and Z3 installed, run <code>manifold superopt --wasm invoice.wasm --export run --solver z3 --json</code> to inspect formal equivalence proof scope on supported modules.</p></div>
 <div class="panel">
 <h3>Where do they disagree?</h3>
 <p class="small" id="boundary"></p>
 <div class="line">Your discount <strong id="correct">—</strong></div>
 <div class="line">Copy’s discount <strong id="wrong">—</strong></div>
 <p id="verdict" aria-live="polite"></p>
-<button class="primary" id="witness" disabled>Find a counterexample</button>
+<button type="button" class="primary" id="witness" disabled>Find a counterexample</button>
 </div>
 </section>
+
 <section id="scale" class="split">
 <div><p class="label">03 / Runtime</p><h2>A million invoices,<br>after the build.</h2>
 <p>Both files can run again without AI. How long does each take to process the same million orders?</p>
@@ -255,9 +180,10 @@
 <a href="https://github.com/Alphabetsoup16/VectorComplier/blob/main/scripts/bench_invoice.mjs">Reproduce the test ↗</a> · <a href="https://github.com/Alphabetsoup16/VectorComplier/blob/main/benchmarks/results/invoice_runtime.json">Raw times ↗</a>
 </div>
 </section>
+
 <section id="arena-v3" class="split">
 <div>
-<p class="label">04 / Direct Arena v3 · v6.16.0</p>
+<p class="label">04 / Direct Arena v3 · v6.16.1</p>
 <h2>How often did the model produce a working program?</h2>
 <p class="lead">On the 14B release benchmark, 542 of 730 programming tasks produced a program that passed the checks. The model declined the other 188.</p>
 <p>Three execution heads must agree and meet confidence checks. Even then, a program can be wrong on a new request. Test the behavior you need.</p>
@@ -275,10 +201,11 @@
 </div>
 <div class="line"><span>4 contrast probes (ug / gated)</span><strong>208/208 ug · 0 wr gated</strong></div>
 <div class="line"><span>Head decode · IR lower · warm Wasm</span><strong>35.89 ms · 0.087 ms · 1.86 ms</strong></div>
-<pre class="v3-install">pip install "vectorcompiler&gt;=6.16.0"</pre>
-<p class="small">Timing uses the float32 stacked KV runner with early exit and excludes backbone prefill (<code>24/24</code> fast-vs-sequential parity, <code>1.10e-5</code> max diff). <code>cal_p95_jsd05</code> abstains on about 26% of executable tasks on this suite. Prior <code>v6.15.0</code> weights stay archived at <code>fdf76479</code>. No live model runs in this browser.</p>
+<pre class="v3-install">pip install "vectorcompiler&gt;=6.16.1"</pre>
+<p class="small">Timing uses the float32 stacked KV runner with early exit and excludes backbone prefill (<code>24/24</code> fast-vs-sequential parity, <code>1.10e-5</code> max diff). <code>cal_p95_jsd05</code> abstains on about 26% of executable tasks on this suite. No live model runs in this browser.</p>
 </div>
 </section>
+
 <section id="results" class="split">
 <div>
 <p class="label">05 / Earlier paired baseline</p>
@@ -288,19 +215,20 @@
 <a href="https://github.com/Alphabetsoup16/VectorComplier/blob/main/benchmarks/results/m3_sealed_and_paired_qwen3_4b_results.json">View the measurements ↗</a>
 </div>
 <div class="panel">
-<div class="tabs" role="group" aria-label="Chart metric"><button id="accuracy" aria-pressed="true">Tasks solved</button><button id="time" aria-pressed="false">Build + test time</button><button id="tokens" aria-pressed="false">Text tokens</button></div>
+<div class="tabs" role="group" aria-label="Chart metric"><button type="button" id="accuracy" aria-pressed="true">Tasks solved</button><button type="button" id="time" aria-pressed="false">Build + test time</button><button type="button" id="tokens" aria-pressed="false">Text tokens</button></div>
 <div id="chart" aria-live="polite"></div><noscript>The execution model solved 83 tasks, Python solved 72 and constrained Wasm text solved 34.</noscript>
 <p class="small" id="caption"></p>
 </div>
 </section>
+
 <section id="start">
 <p class="label">06 / Open source</p>
 <h2>Try it on your machine.</h2>
-<p class="lead">Direct Arena v3 handles multi-mode <code>i32</code>, <code>u8</code>, and <code>f32</code> kernels with calibrated zero-wrong-emit gating. Longer multi-function programs and higher recall remain open research questions.</p>
-<div class="actions"><a class="primary" href="https://github.com/Alphabetsoup16/VectorComplier#try-the-compiler">Run locally ↗</a>
+<p class="lead">Run the 3-stage verified DAG and zero-ambient WebAssembly Component export locally with Python and native Ed25519 receipts.</p>
+<div class="actions"><a class="primary" href="https://github.com/Alphabetsoup16/VectorComplier/blob/main/examples/verified_pipeline_demo.py">Python DAG demo ↗</a>
+<a href="https://github.com/Alphabetsoup16/VectorComplier#try-the-compiler">Run locally ↗</a>
 <a href="https://huggingface.co/swolf616/vectorcompiler">Models ↗</a>
-<a href="https://github.com/Alphabetsoup16/VectorComplier/blob/main/docs/ROADMAP.md">Research ↗</a>
-<a href="https://github.com/Alphabetsoup16/VectorComplier/blob/main/CONTRIBUTING.md">Contribute ↗</a></div>
+<a href="https://github.com/Alphabetsoup16/VectorComplier/blob/main/docs/ROADMAP.md">Research ↗</a></div>
 </section>
 </main>
 <footer>VectorCompiler · Apache 2.0 <a href="#">Back to top ↑</a></footer>

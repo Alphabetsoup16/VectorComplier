@@ -1,33 +1,36 @@
 # VectorCompiler · Execution Models for WebAssembly
 
-[![VectorCompiler. AI that builds programs without writing source code.](docs/assets/execution-models.svg)](https://alphabetsoup16.github.io/VectorComplier/#signal)
+[![VectorCompiler. AI that builds programs without writing source code.](docs/assets/execution-models.svg)](https://alphabetsoup16.github.io/VectorComplier/#pipeline)
 
-**“Flag sudden changes in server load.”** Imagine asking an AI agent once and getting a tool you can run locally every day, without another model call.
+**“Validate telemetry, filter spikes, and price SLA breaches.”** Imagine asking an AI agent once and getting a chained, sandboxed tool you can run locally every day, without another model call.
 
 VectorCompiler explores how AI can build small tools directly. An **execution model** chooses operations and their inputs. The compiler turns those choices into WebAssembly (Wasm), a portable program. **Zero source-code tokens.** Reading the request and choosing instructions still take computation.
 
-**[Try the server monitor →](https://alphabetsoup16.github.io/VectorComplier/#signal)** · [Run locally](#try-the-compiler) · [Python SDK](sdk/python/README.md) · [Models](https://huggingface.co/swolf616/vectorcompiler)
+**[Try the 3-stage pipeline →](https://alphabetsoup16.github.io/VectorComplier/#pipeline)** · [Run locally](#try-the-compiler) · [Python SDK](sdk/python/README.md) · [Models](https://huggingface.co/swolf616/vectorcompiler)
 
-## One tool, a new day of data
+## Two consolidated demos, with exact Python equivalents
 
-[Load a quiet day, then add a spike](https://alphabetsoup16.github.io/VectorComplier/#signal). The same **197-byte** program checks 96 CPU readings and flags each change over 25 percentage points. The quiet day produces **zero alerts**. One spike produces **two** as the load rises and falls.
+[Run the 3-stage Telemetry & SLA pipeline](https://alphabetsoup16.github.io/VectorComplier/#pipeline) in your browser alongside its exact Python equivalent. Three chained WebAssembly modules (**759 bytes total**, zero host imports) guard linear memory with `0xA5` canaries and halt fail-closed on invalid or sustained-overload batches.
 
 | Try it in your browser | What to look for |
 | --- | --- |
-| [Set a store discount](https://alphabetsoup16.github.io/VectorComplier/#demo) | Switch from 20% to 30% off. The total drops from $451 to $401.50. |
-| [Check a mortgage payment](https://alphabetsoup16.github.io/VectorComplier/#mortgage) | Pay one cent less each month and see what remains after 30 years. |
-| [Catch a rule error](https://alphabetsoup16.github.io/VectorComplier/#verify) | See why “over $100” and “at least $100” can pass the same test. |
+| [3-stage Telemetry & SLA pipeline](https://alphabetsoup16.github.io/VectorComplier/#pipeline) | `Result<i32, i32>` gate -> `list<i32>` spike filter -> `record<4×i32>` SLA summary, exact Python code, and 1-bit tamper rejection. |
+| [Live invoice rule compiler](https://alphabetsoup16.github.io/VectorComplier/#demo) | Edit the rule (20% -> 30% off) to rebuild both Wasm and Python side by side; total drops from $451 to $401.50. |
+| [Catch a boundary bug](https://alphabetsoup16.github.io/VectorComplier/#verify) | See why “over $100” and “at least $100” can pass the same test and disagree at the boundary. |
+| [Compare a million invoices](https://alphabetsoup16.github.io/VectorComplier/#scale) | Recorded median runtime: `150.62 ms` in CPython vs `10.54 ms` in Wasm (`14.3×`). |
 
 These are **prepared WebAssembly examples** and a fixed invoice template. Your browser runs real Wasm with no live AI. The [model results](#what-the-tests-show) measure what the model built from prompts.
 
-More tools · [Cap a fee](https://alphabetsoup16.github.io/VectorComplier/#fee) · [Compare permissions](https://alphabetsoup16.github.io/VectorComplier/#flags) · [Search text](https://alphabetsoup16.github.io/VectorComplier/#search) · [Add sales](https://alphabetsoup16.github.io/VectorComplier/#sum) · [Calculate profit](https://alphabetsoup16.github.io/VectorComplier/#combine) · [Compare a million invoices](https://alphabetsoup16.github.io/VectorComplier/#scale)
-
-### Can I read the code?
-
-Yes, for supported programs. The source view comes **after** compilation. Download [the ticket example](https://alphabetsoup16.github.io/VectorComplier/#tickets) and run this command.
+Run the same 3-stage pipeline locally with native Ed25519 `DSSEv1` receipts and zero-ambient `.component.wasm` export:
 
 ```sh
-manifold decompile --wasm mul-add.wasm --export run --lang python
+MANIFOLD_BIN="$PWD/target/release/manifold" python3 examples/verified_pipeline_demo.py
+```
+
+For single-function decompilation, supported modules can be inspected as Python **after** compilation:
+
+```sh
+manifold decompile --wasm module.wasm --export run --lang python
 ```
 
 ```python
@@ -35,7 +38,7 @@ def run(a: int, b: int, c: int) -> int:
     return (a * b) + c
 ```
 
-This reconstructed Python calculates the ticket total. More complex modules can produce pseudocode that needs editing. Decompilation cannot restore original names or comments.
+More complex modules can produce pseudocode that needs editing. Decompilation cannot restore original names or comments.
 
 ## How well does the model work?
 
