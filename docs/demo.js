@@ -2,6 +2,8 @@
 const $ = id => document.getElementById(id);
 
 function revealTest() {
+  const target = document.getElementById(location.hash.slice(1));
+  if ($("examples").contains(target)) $("examples").open = true;
   if (location.hash === "#verify") $("verify").open = true;
 }
 window.addEventListener("hashchange", revealTest);

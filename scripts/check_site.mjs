@@ -1,7 +1,9 @@
 // Offline. Run from the checkout with Node 20 or newer.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { readFileSync, statSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { parseRule, compileInvoice, invoicePython } from "../docs/invoice.js";
@@ -17,6 +19,8 @@ import {
   sampleBaseline,
   clockTime,
 } from "../docs/pipeline.js";
+import recordings from "../docs/recordings.js";
+import studio from "../docs/studio.js";
 import site from "../docs/programs.js";
 
 const { results } = site;
@@ -24,7 +28,7 @@ const root = new URL("../", import.meta.url);
 const read = path => readFileSync(new URL(path, root), "utf8");
 const page = read("docs/index.html");
 const readme = read("README.md");
-const js = read("docs/demo.js") + read("docs/pipeline.js");
+const js = read("docs/studio.js") + read("docs/demo.js") + read("docs/pipeline.js");
 
 execFileSync(process.execPath, ["--check", fileURLToPath(new URL("docs/demo.js", root))]);
 execFileSync(process.execPath, ["--check", fileURLToPath(new URL("docs/pipeline.js", root))]);
@@ -55,6 +59,65 @@ for (const copy of [readme, page]) {
   assert(/prepared WebAssembly examples/i.test(copy));
   assert(/zero source-code tokens/i.test(copy));
   assert(!/zero (output )?tokens/i.test(copy));
+}
+
+// Recorded execution heads. Verify byte identity, then run each module independently.
+const kernels = {};
+for (const [key, ex] of Object.entries(recordings.examples)) {
+  const bytes = studio.bytes(ex.wasm);
+  assert.equal(createHash("sha256").update(bytes).digest("hex"),ex.sha256);
+  assert.equal(WebAssembly.Module.imports(new WebAssembly.Module(bytes)).length,0);
+  const fn = kernels[key] = studio.load(bytes);
+  assert.equal(fn(...ex.args),ex.answer);
+  const python = "x,y,z=" + JSON.stringify([...ex.args,0].slice(0,3)) + "\nprint(" + ex.expression + ")";
+  assert.equal(Number(execFileSync("python3",["-I","-"],{input:python})),ex.answer);
+  assert.equal(ex.expression.trim().split(/ +/).length,ex.tokenIds.length);
+  for (const x of [-2147483648,-1,0,1,2147483647]) {
+    for (const y of [-1,0,1,x]) {
+      const args = [x,y,71].slice(0,ex.args.length);
+      assert.equal(fn(...args),studio.reference[key](...args),key);
+    }
+  }
+}
+assert.equal(recordings.code_tokens,0);
+assert(page.includes(studio.bytes(recordings.examples.pay.wasm).length+"-byte program"));
+const csv = "department,hours,rate_cents,bonus_cents\n";
+const custom=studio.parseCSV(csv+"1,40,2500,7500\r\n2,41,2501,0\n4,80,100000,1000000");
+for (const invalid of ["", "5,40,2500,0","1,81,1,0","3,0,-1,0","1,40,1.1,0","1,0,1,=1"])
+  assert.throws(()=>studio.parseCSV(csv+invalid));
+for (const [limit,percent,input] of [[40,10,null],[35,0,custom],[40,20,custom],[45,10,custom]]) {
+  const rows = input || Array.from({length:10000},(_,i)=>studio.sample(i));
+  let total=0;
+  for (const [,h,r,b] of rows) {
+    const net=studio.payroll(kernels,h,r,b,limit,percent);
+    assert.equal(net,studio.payroll(studio.reference,h,r,b,limit,percent));
+    total+=net;
+  }
+  const script=studio.pythonPay(rows.length,limit,percent,input);
+  const result=execFileSync("python3",["-I","-"],{input:script,encoding:"utf8"});
+  assert.equal(result.split("\n")[0],"Net cents: "+total);
+}
+
+// Optional full replay on hosts with the compiler and Z3 installed.
+if (process.argv.includes("--proof")) {
+  const dir = mkdtempSync(join(tmpdir(),"vc-proof-"));
+  try {
+    const formulas = {pay:"zyx*+",subtract:"x0y-+",cap:"yxyx<s",add:"yx+",floor:"yxyx>s"};
+    const opcode = {"*":"i32_mul","+":"i32_add","-":"i32_sub","<":"i32_lt_s",">":"i32_gt_s",s:"select"};
+    for (const [key,ex] of Object.entries(recordings.examples)) {
+      const ops = [...formulas[key]].map(c=>opcode[c] ? {op:opcode[c]} :
+        c==="0" ? {op:"i32_const",value:0} : {op:"local_get",index:"xyz".indexOf(c)});
+      const ir = body => JSON.stringify({program_ir_version:2,export_name:"run",func:{
+        body,locals:[],sig:{params:ex.args.map(()=>"i32"),results:["i32"]}}});
+      const spec=join(dir,"spec.json"), cand=join(dir,"candidate.json"), wasm=join(dir,key+".wasm");
+      writeFileSync(spec,ir([...ops,{op:"return"}]));
+      writeFileSync(cand,ir(ex.body));
+      execFileSync("vectorc",["compile","-i",cand,"-o",wasm]);
+      assert.equal(readFileSync(wasm).toString("hex"),ex.wasm);
+      const proof=JSON.parse(execFileSync("manifold",["verify","--spec-ir",spec,"--cand-ir",cand,"--solver","z3","--json"]));
+      assert(proof.proven_formal && proof.formal_equivalent && proof.logic==="QF_BV" && proof.solver==="z3",key);
+    }
+  } finally { rmSync(dir,{recursive:true,force:true}); }
 }
 
 // Check 4-stage stateful pipeline Wasm modules, SHA-256 manifest, 0 imports, 0xA5 canaries, and real Python parity.
@@ -216,4 +279,4 @@ for (const copy of [page, readme]) {
   assert(copy.includes(head.valid + " programs that passed structural checks"));
   assert(copy.includes(head.solved + " passed every supplied test"));
 }
-console.log("Consolidated pipeline demo, Python parity, links, metadata and benchmarks checked.");
+console.log("Recordings, payroll, pipeline, Python parity, links, metadata and benchmarks checked.");
