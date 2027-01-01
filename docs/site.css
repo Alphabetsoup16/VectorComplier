@@ -269,3 +269,70 @@ footer {padding:32px 0}
   .fast-link {font-size:14px;line-height:1.4;margin-top:10px}
   #limitRow {font-size:13px;gap:4px}
 }
+
+/* Recorded outputs and local execution */
+#studio,#proofLab,#payroll,.archive {scroll-margin-top:16px}
+#studio label,#payroll label {margin-top:12px;color:var(--text)}
+select {width:100%;min-width:0;min-height:44px;padding:8px;border:1px solid var(--control);background:var(--panel);color:var(--blue);font:600 16px var(--sans);border-radius:10px}
+select:focus-visible {outline:3px solid var(--blue);outline-offset:3px}
+#requestChoice {font:italic 20px var(--serif);color:var(--text);background:var(--bg)}
+.fork {margin-top:18px;text-align:center;font-size:14px}
+.node {display:inline-block;padding:6px 16px;border-radius:24px;background:var(--text);color:var(--panel);font-weight:600}
+.fork svg {display:block;width:100%;height:30px;fill:none;stroke-width:2;stroke:var(--purple)}
+.fork path+path {stroke:var(--green)}
+.lanes,.workbench {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.lanes>div {display:grid;grid-template-rows:auto auto 1fr auto;gap:3px;min-width:0;padding:14px 8px;border-radius:14px;color:var(--purple);background:color-mix(in srgb,var(--purple) 8%,var(--panel))}
+.lanes>div+div {background:var(--paper);color:var(--green)}
+.lanes code {display:grid;place-items:center;min-height:72px;font:600 14px/1.55 var(--mono);overflow-wrap:anywhere}
+.lanes small,.lanes span {font-size:13px}
+#studio .line {margin-top:10px}
+#studio .file {gap:8px}
+#studio .file a {white-space:nowrap}
+#studio .reading strong {font-size:clamp(20px,2vw,30px);overflow-wrap:anywhere}
+#studio .small {font-size:13px;margin:0}
+#studio .file,#payroll .file {display:flex;justify-content:space-between;margin-top:12px}
+#studio .file a,#payroll .file a {display:inline-flex;align-items:center;min-height:44px}
+#studio .reading {margin-top:12px}
+#studio pre,#paySource {font:13px/1.6 var(--mono)}
+#studio details p {margin:14px 0}
+#studio input {padding:6px}
+#caseNote.failed {color:var(--error)}
+#bugFormula {background:var(--paper);color:var(--green);font:600 18px/1.5 var(--mono)}
+.workbench {margin-top:24px;gap:24px;align-items:start}
+.workbench .line {margin-top:10px}
+.workbench select {padding:6px}
+#payroll .pair {gap:8px}
+#payroll .receipt {color:var(--green)}
+#payroll .receipt .small {margin-bottom:0;color:inherit}
+#net {font-size:clamp(22px,3vw,36px)}
+#departments .line {font-size:14px;overflow-wrap:anywhere}
+#raceResult:not(:empty) {margin:16px 0;font-size:14px}
+#raceResult .bar:last-child {background:var(--purple)}
+#raceResult .line:first-child+.bar {background:var(--green)}
+.archive {border-bottom:1px solid var(--line)}
+.archive>summary {font-size:clamp(18px,2vw,24px);font-weight:600;color:var(--blue);padding:26px 0}
+@media(max-width:840px) {
+  .workbench {grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:640px) {
+  #studio .top strong {font-size:19px}
+  .lanes {gap:6px}
+  .lanes>div {padding:10px 4px}
+  .lanes strong {font-size:13px}
+  .lanes span,.lanes small {font-size:11px}
+  .lanes code {font-size:12px;min-height:82px}
+  #requestChoice {font-size:16px}
+  #studio .line {gap:4px}
+  #studio #playStatus {font-size:12px}
+  #studio .file {gap:6px;font-size:13px}
+  #studio .reading strong {font-size:20px}
+  #operands label {font-size:12px}
+  .intro>p.small:not(.label) {font-size:14px;margin-bottom:0}
+  #studio .pair input {font-size:16px}
+  #studio .pair {gap:6px}
+  #payroll label {font-size:13px}
+  #payroll select {padding:3px}
+  #payroll .pair label:first-child {flex:1.3}
+  #payroll .pair label:nth-child(2) {flex:1.2}
+  #payroll .line strong {font-size:14px}
+}

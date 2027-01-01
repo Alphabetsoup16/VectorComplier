@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>VectorCompiler | Execution Models for WebAssembly</title>
-<meta name="description" content="Turn 2,880 server readings into a service credit. Edit the data, run WebAssembly in your browser and download equivalent Python.">
+<meta name="description" content="Replay real Qwen3-4B outputs. Run the model’s WebAssembly, compare Python and test a million synthetic paychecks locally.">
 <link rel="canonical" href="https://alphabetsoup16.github.io/VectorComplier/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="VectorCompiler">
@@ -27,13 +27,15 @@
 <script src="invoice.js" defer></script>
 <script src="pipeline-programs.js" defer></script>
 <script src="pipeline.js" defer></script>
+<script src="recordings.js" defer></script>
+<script src="studio.js" defer></script>
 <script src="demo.js" defer></script>
 </head>
 <body>
-<a class="skip" href="#pipeline">Skip to demo</a>
+<a class="skip" href="#studio">Skip to demo</a>
 <header><nav aria-label="Primary">
 <a class="brand" href="./"><img src="assets/logo.svg" alt="" width="38" height="38">VectorCompiler</a>
-<a href="#pipeline">Server credits</a><a href="#demo">Invoices</a><a href="#arena-v3">Results</a>
+<a href="#studio">Replay</a><a href="#proofLab">Verification</a><a href="#payroll">Payroll</a><a href="#arena-v3">Results</a>
 <button type="button" id="theme" aria-label="Dark mode" aria-pressed="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path fill="currentColor" d="M12 3v18a9 9 0 0 0 0-18"/></svg></button>
 <a class="git" href="https://github.com/Alphabetsoup16/VectorComplier">GitHub ↗</a>
 </nav></header>
@@ -42,12 +44,87 @@
 <div class="intro">
 <p class="label">Execution models</p>
 <h1>AI that builds <span>programs without</span> <em>writing source code.</em></h1>
-<p>Instead of writing Python line by line, our model chooses operations. VectorCompiler turns them into a small program you can run again without another model call.</p>
-<p class="challenge">In this example, a big spike in server load earns you a $50 refund. Tap “Add spike” to see it happen.</p>
-<div class="actions"><a class="primary" href="#pipeline">Try the demo ↓</a><a href="#demo">Build an invoice →</a></div>
-<a class="fast-link" href="#scale"><strong>14.3×</strong> as fast as Python in our invoice test →</a>
-
+<p>Hours × rate + bonus. Qwen3-4B wrote this as Python. With an execution head and our compiler, the same model produced a 46-byte program with zero source-code tokens.</p>
+<div class="actions"><a class="primary" href="#studio">Run a program ↓</a><a href="#payroll">Try 10,000 paychecks →</a></div>
+<p class="small">Try a raise. Change the hourly rate and run the same program again, right on your device.</p>
 </div>
+<div id="studio" class="panel" tabindex="-1">
+<div class="top"><strong>One request, two outputs</strong><span>Qwen3-4B replay</span></div>
+<label for="requestChoice">Recorded request<select id="requestChoice"></select></label>
+<div class="fork" aria-label="Two recorded outputs from the same backbone">
+<div class="node">Qwen3-4B · two recorded runs</div>
+<svg viewBox="0 0 400 32" preserveAspectRatio="none" aria-hidden="true"><path d="M200 0 C200 24 100 4 100 32"/><path d="M200 0 C200 24 300 4 300 32"/></svg>
+<div class="lanes">
+<div><strong>Language head</strong><span>Python completion</span><code id="pyLine"></code><small id="pyCount"></small></div>
+<div><strong>Execution head</strong><span>Instructions → Wasm</span><code id="opsLine"></code><small>0 source-code tokens</small></div>
+</div></div>
+<div class="line"><button id="playTrace" type="button">▶ Replay steps</button><span id="playStatus" class="small">Illustrative pace</span></div>
+<div id="operands" class="pair"></div>
+<div class="reading"><div><span>Live Wasm result</span><strong id="value" aria-live="polite"></strong></div><div><span>Reusable file</span><strong id="size"></strong></div><small id="equation"></small></div>
+<div class="file"><a id="saveWasm">↓ Wasm</a><a id="savePython">↓ Python</a><a href="#proofLab">Test a bug ↓</a></div>
+<details><summary>What did the model actually see?</summary>
+<p class="small">Separate runs on the same 4-bit backbone. Python received the request and a function stub through <code>return</code>. We show its first line of completion. The execution path received the request and a signed 32-bit function signature. Operands are runtime inputs. Playback shows the recorded outputs in order, not elapsed time.</p>
+<pre id="rawTrace"></pre>
+<a href="https://github.com/Alphabetsoup16/VectorComplier/blob/main/docs/SITE.md">Recording and proof details ↗</a>
+</details>
+<noscript>Enable JavaScript to run the recorded programs.</noscript>
+</div>
+</section>
+<section class="split" id="proofLab">
+<div>
+<p class="label">01 / Verification</p>
+<h2>What if one operation is wrong?</h2>
+<p>Suppose a shift pays $25 an hour plus a $75 bonus. A sign error can turn a bonus into a deduction. See how a test with a zero bonus misses the error.</p>
+<p class="small">We used Z3 to check each recorded instruction sequence against a reference formula for all signed 32-bit inputs with wraparound. That checks the arithmetic. People still have to choose the right formula.</p>
+</div>
+<div class="panel">
+<div class="top"><strong>Shift pay</strong><span>Live test</span></div>
+<pre id="bugFormula"></pre>
+<div class="line">Expected <strong id="expected"></strong></div>
+<div class="line">Program returned <strong id="actual"></strong></div>
+<p id="caseNote" role="status"></p>
+<button type="button" id="breakPay" class="primary">Introduce a bug</button>
+</div>
+</section>
+<section id="payroll">
+<p class="label">02 / Putting the pieces together</p>
+<h2>From one shift to a whole company.</h2>
+<p>We combined the five model-built functions into one Wasm program for the whole batch. Our example policy pays time and a half for overtime, adds bonuses and deducts a flat percentage. Change the settings to rerun every row.</p>
+<div class="workbench">
+<div class="panel">
+<div class="pair">
+<label>Staff<select id="staff"><option>100</option><option value="10000" selected>10,000</option><option value="1000000">1,000,000</option></select></label>
+<label>Overtime after<select id="cutoff"><option>35</option><option selected>40</option><option>45</option></select></label>
+<label>Deduct<select id="deduct"><option value="0">0%</option><option value="10" selected>10%</option><option value="20">20%</option></select></label>
+</div>
+<p class="small">Fictional weekly policy · Overtime rate rounded up to the next cent when needed</p>
+<div class="receipt"><span>Take-home pay</span><output id="net"></output><div id="gross" class="small"></div></div>
+<div id="departments"></div>
+<div class="file"><a id="exportPayroll" download="payroll.csv">↓ Results CSV</a><a id="payPython" download="payroll.py">↓ Python</a></div>
+<details><summary>Try your own CSV</summary>
+<p class="small">Use synthetic records only. One row per worker. Four integer columns with no quotes. Department 1–4, hours 0–80, hourly rate 1–100,000 cents, bonus 0–1,000,000 cents. Up to 10,000 rows. Invalid files leave the previous run unchanged.</p>
+<pre>department,hours,rate_cents,bonus_cents
+1,44,2500,7500
+2,35,3000,0</pre>
+<label>Open locally<input id="csv" type="file" accept=".csv,text/csv"></label><p role="status" id="csvNote"></p>
+</details>
+</div>
+<div class="panel" id="race">
+<h3>Race your device</h3>
+<p class="small">One Wasm call runs the entire batch. Compare it with a direct JavaScript loop. Either can win. Lower time is better.</p>
+<button class="primary" id="runRace" type="button">Run comparison</button>
+<div id="raceResult" role="status"></div>
+<details><summary>Run the equivalent Python locally</summary>
+<p class="small">Download payroll.py and run it locally with Python 3. It includes the selected data and policy. Compare the total in cents before comparing times across runtimes.</p>
+<pre id="paySource" tabindex="0"></pre></details>
+<p class="small">Median time per batch over five warm samples. Each language loops over the same data and sums take-home pay. Small batches repeat to improve timing precision. Setup, checks and display are excluded.</p>
+<a href="#scale">See the measured CPython invoice comparison ↓</a>
+</div></div>
+</section>
+<details class="archive" id="examples"><summary>More examples · Cloud refunds and invoices</summary>
+<section class="split" id="cloud">
+<div><p class="label">Prepared example</p><h2>How much does your cloud provider owe you?</h2>
+<p class="challenge">In this example, a big spike in server load earns you a $50 refund. Tap “Add spike” to see it happen.</p></div>
 <div class="panel" id="pipeline" tabindex="-1">
 <div class="top"><strong>Your cloud refund</strong><span>Live Wasm</span></div>
 <p class="small">Built with VectorCompiler · Sample data</p>
@@ -180,6 +257,7 @@
 </div>
 </section>
 
+</details>
 <section id="scale" class="split">
 <div><p class="label">03 / Runtime</p><h2>Same answers. Less time.</h2>
 <p>The default rule fits in <strong>165 bytes of Wasm</strong>. It processed <strong>14.3× as many invoices per second</strong> in Node.js as the equivalent Python function in CPython.</p>

@@ -1,14 +1,16 @@
 # VectorCompiler · Execution Models for WebAssembly
 
-[![VectorCompiler. AI that builds programs without writing source code.](docs/assets/execution-models.svg)](https://alphabetsoup16.github.io/VectorComplier/#pipeline)
+[![VectorCompiler. AI that builds programs without writing source code.](docs/assets/execution-models.svg)](https://alphabetsoup16.github.io/VectorComplier/#studio)
 
-**“How much does my cloud provider owe me for spikes in server load?”** Set the rule once and run it on a new month of data without another model call.
+**40 hours × $25 + a $75 bonus = $1,075.** Qwen3-4B and VectorCompiler turned that calculation into a 46-byte program. Change the inputs and run it again without another model call.
 
 VectorCompiler explores how AI can build small tools directly. An **execution model** chooses operations and their inputs. The compiler turns those choices into WebAssembly (Wasm), a portable program. **Zero source-code tokens.** Reading the request and choosing instructions still take computation.
 
-**[Try the 4-stage pipeline →](https://alphabetsoup16.github.io/VectorComplier/#pipeline)** · [Run locally](#try-the-compiler) · [Python SDK](sdk/python/README.md) · [Models](https://huggingface.co/swolf616/vectorcompiler)
+**[Replay the model outputs →](https://alphabetsoup16.github.io/VectorComplier/#studio)** · [Run locally](#try-the-compiler) · [Python SDK](sdk/python/README.md) · [Models](https://huggingface.co/swolf616/vectorcompiler)
 
 ## Run the same calculation in Wasm and Python
+
+[Run a million paychecks](https://alphabetsoup16.github.io/VectorComplier/#payroll). We connected five recorded model outputs in JavaScript. Change the overtime rule, compare Wasm and JavaScript on your device or download the equivalent Python.
 
 [Turn 2,880 server readings into a monthly credit](https://alphabetsoup16.github.io/VectorComplier/#pipeline). Add a spike on day 30 and watch the credit rise by $50. Download the Python script to replay your edited month.
 
