@@ -2720,15 +2720,15 @@ def parse_python_arena_ir(
                     raise _Err("nested_loop_too_deep" if in_inner else "nested_for_invalid")
                 if st.orelse:
                     raise _Err("for_else_unsupported")
-                it = st.iter
+                iter_n = st.iter
                 if not isinstance(st.target, ast.Name):
                     raise _Err("bad_for_inner")
                 in_raw = st.target.id
                 if (
-                    isinstance(it, ast.Call)
-                    and isinstance(it.func, ast.Name)
-                    and it.func.id == "range"
-                    and len(it.args) in (1, 2)
+                    isinstance(iter_n, ast.Call)
+                    and isinstance(iter_n.func, ast.Name)
+                    and iter_n.func.id == "range"
+                    and len(iter_n.args) in (1, 2)
                 ):
                     if in_raw == iv or in_raw in reserved_var_names:
                         raise _Err(f"inner_loop_var_collision:{in_raw}")
@@ -2741,11 +2741,11 @@ def parse_python_arena_ir(
                     elif var_types[in_vn] != "i32":
                         raise _Err("for_inner_var_not_i32")
                     st_e: Expr = 0
-                    if len(it.args) == 2:
-                        st_e, st_t = _ce(it.args[0], iv)
+                    if len(iter_n.args) == 2:
+                        st_e, st_t = _ce(iter_n.args[0], iv)
                         if st_t != "i32":
                             raise _Err("for_inner_start_not_i32")
-                    hi_e, hi_t = _ce(it.args[-1], iv)
+                    hi_e, hi_t = _ce(iter_n.args[-1], iv)
                     if hi_t != "i32":
                         raise _Err("for_inner_end_not_i32")
                     ibody = _cs(st.body, iv, in_loop=True, in_inner=True)
@@ -2761,7 +2761,7 @@ def parse_python_arena_ir(
                     )
                 else:
                     kind_s, s_si, _e_si, st_se, bd_se, elem_src, elem_t = _decode_iter_source(
-                        it, iv=iv
+                        iter_n, iv=iv
                     )
                     if kind_s != "seq" or elem_src is None or elem_t is None:
                         raise _Err("bad_for_inner")
