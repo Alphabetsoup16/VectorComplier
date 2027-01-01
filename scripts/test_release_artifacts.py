@@ -15,6 +15,7 @@ from check_release_artifacts import (
     SDIST_METADATA,
     WHEEL_METADATA,
     check_native,
+    check_native_wheel,
     check_sdk,
     check_targets,
 )
@@ -208,3 +209,49 @@ def test_complete_release(tmp_path: Path) -> None:
     checksum.unlink()
     with pytest.raises(ValueError, match="files"):
         check_targets(tmp_path, tag)
+
+
+def test_native_wheel_validates_extension_and_rejects_extras(tmp_path: Path) -> None:
+    def _build_wheel(name: str, members: dict[str, bytes], *, symlink_ext: bool = False) -> Path:
+        whl = tmp_path / name
+        with zipfile.ZipFile(whl, "w") as archive:
+            for member, body in members.items():
+                if symlink_ext and member.endswith(".so"):
+                    info = zipfile.ZipInfo(member)
+                    info.create_system = 3
+                    info.external_attr = stat.S_IFLNK << 16
+                    archive.writestr(info, "target")
+                else:
+                    archive.writestr(member, body)
+        return whl
+
+    prefix = "vectorcompiler_native-0.1.0.dist-info"
+    base = {
+        "_vc_py/__init__.py": b"",
+        "_vc_py/_vc_py.abi3.so": b"\x7fELFsynthetic",
+        f"{prefix}/METADATA": b"Name: vectorcompiler-native\n",
+        f"{prefix}/WHEEL": b"Wheel-Version: 1.0\n",
+    }
+    good = {**base, f"{prefix}/RECORD": "".join(f"{k},,\n" for k in (*base, f"{prefix}/RECORD")).encode()}
+    check_native_wheel(_build_wheel("good.whl", good), "0.1.0")
+
+    bad_extra = {**base, "vectorcompiler/unexpected.py": b"x = 1"}
+    bad_extra[f"{prefix}/RECORD"] = "".join(
+        f"{k},,\n" for k in (*bad_extra, f"{prefix}/RECORD")
+    ).encode()
+    with pytest.raises(ValueError, match="unexpected archive member"):
+        check_native_wheel(_build_wheel("extra.whl", bad_extra), "0.1.0")
+
+    no_ext = {k: v for k, v in base.items() if not k.endswith(".so")}
+    no_ext[f"{prefix}/RECORD"] = "".join(
+        f"{k},,\n" for k in (*no_ext, f"{prefix}/RECORD")
+    ).encode()
+    with pytest.raises(ValueError, match="exactly one _vc_py extension"):
+        check_native_wheel(_build_wheel("noext.whl", no_ext), "0.1.0")
+
+    bad_rec = {**good, f"{prefix}/RECORD": good[f"{prefix}/RECORD"] + b"ghost.txt,,\n"}
+    with pytest.raises(ValueError, match="RECORD does not match"):
+        check_native_wheel(_build_wheel("badrec.whl", bad_rec), "0.1.0")
+
+    with pytest.raises(ValueError, match="unexpected archive member or member type"):
+        check_native_wheel(_build_wheel("sym.whl", good, symlink_ext=True), "0.1.0")

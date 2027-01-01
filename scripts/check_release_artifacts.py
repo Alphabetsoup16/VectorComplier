@@ -167,6 +167,64 @@ def check_native(path: Path, stage: str) -> None:
                 raise ValueError("native release members must be nonempty executables")
 
 
+def check_native_wheel(path: Path, version: str) -> None:
+    """Validate an optional prebuilt `_vc_py` Maturin wheel without extracting it."""
+    if not path.is_file() or path.is_symlink():
+        raise ValueError("native wheel must be a regular file")
+    info_prefix = f"vectorcompiler_native-{version}.dist-info/"
+    ext_re = re.compile(r"^_vc_py/_vc_py[^/]*\.(?:so|pyd)$")
+    with zipfile.ZipFile(path) as archive:
+        if archive.comment:
+            raise ValueError("unexpected wheel archive comment")
+        entries = list(_zip_entries(archive))
+        files: set[str] = set()
+        seen: set[str] = set()
+        for name, kind in entries:
+            if name in seen:
+                raise ValueError("duplicate archive member")
+            seen.add(name)
+            if kind == "file":
+                files.add(name)
+            elif kind != "directory":
+                raise ValueError("unexpected archive member or member type")
+
+        ext_files = [name for name in files if ext_re.fullmatch(name)]
+        if len(ext_files) != 1:
+            raise ValueError("native wheel must contain exactly one _vc_py extension binary")
+        ext_name = ext_files[0]
+        if archive.getinfo(ext_name).file_size == 0:
+            raise ValueError("native extension binary must be nonempty")
+
+        required_meta = {f"{info_prefix}{name}" for name in ("METADATA", "WHEEL", "RECORD")}
+        if not required_meta.issubset(files):
+            raise ValueError("required archive member is missing")
+
+        allowed_meta = {f"{info_prefix}{name}" for name in WHEEL_METADATA}
+        for name in files:
+            if name == ext_name or name == "_vc_py/__init__.py":
+                continue
+            if name in allowed_meta or name.startswith(f"{info_prefix}licenses/"):
+                continue
+            if name.startswith(f"{info_prefix}LICENSE"):
+                continue
+            raise ValueError("unexpected archive member or member type")
+
+        record_text = ""
+        for name in sorted(files):
+            if name == ext_name:
+                continue
+            with archive.open(name) as stream:
+                decoded = _check_file(stream, None)
+            if name == f"{info_prefix}RECORD":
+                record_text = decoded
+
+        records = list(csv.reader(record_text.splitlines()))
+        if any(len(row) != 3 for row in records) or sorted(row[0] for row in records) != sorted(
+            files
+        ):
+            raise ValueError("wheel RECORD does not match archive membership")
+
+
 def check_targets(root: Path, tag: str) -> None:
     """Require both independent native builds and their original checksum files."""
     targets = ("x86_64-unknown-linux-gnu", "aarch64-apple-darwin")
@@ -191,12 +249,17 @@ def check_targets(root: Path, tag: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("kind", choices=("sdk", "native", "targets"))
+    parser.add_argument("kind", choices=("sdk", "native", "native-wheel", "targets"))
     parser.add_argument("path", type=Path, help="SDK distribution directory or native tarball")
     parser.add_argument("label", help="SDK version or native tarball staging directory name")
     args = parser.parse_args()
     try:
-        check = {"sdk": check_sdk, "native": check_native, "targets": check_targets}[args.kind]
+        check = {
+            "sdk": check_sdk,
+            "native": check_native,
+            "native-wheel": check_native_wheel,
+            "targets": check_targets,
+        }[args.kind]
         check(args.path, args.label)
     except ValueError as exc:
         raise SystemExit(f"Release artifact check failed: {exc}") from None
