@@ -40,7 +40,7 @@ bash scripts/preflight.sh
 bash scripts/demo.sh
 
 # Release packaging sync (updates Homebrew SHA-256 digests & installer default version)
-bash scripts/sync-packaging.sh v6.16.0
+bash scripts/sync-packaging.sh v6.16.1
 ```
 
 A version tag runs CI against the tagged commit. The release coordinator requires both Linux and Apple Silicon archives, their checksums and the tested wheel and source distribution. A branch dispatch exercises the build without publishing. An existing release must match the staged files exactly. Reuse the original artifacts when retrying. PyPI follows GitHub only when `PYPI_TRUSTED_PUBLISHER_ENABLED` is `true`.
