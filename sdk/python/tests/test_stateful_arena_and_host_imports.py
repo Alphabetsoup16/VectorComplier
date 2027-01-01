@@ -16,7 +16,9 @@ from vectorcompiler.arena_micro_ir import (
     ArenaMicroIRSpec,
     ArenaPass,
     eval_arena_micro_ir_exact,
+    find_arena_smt_witness,
     lower_arena_micro_ir_module,
+    parse_python_arena_ir,
     run_arena_micro_ir_wasm,
     validate_arena_micro_ir,
 )
@@ -518,6 +520,374 @@ class StatefulArenaTests(unittest.TestCase):
             )
             self.assertTrue(res["ok"], res)
             self.assertTrue(res["all_isolation_ok"])
+
+
+class ArenaParserHardeningTests(unittest.TestCase):
+    def _count_returns(self, body: list[dict[str, Any]]) -> int:
+        total = 0
+        for ins in body:
+            if ins.get("op") == "return":
+                total += 1
+            for key in ("body", "then_body", "else_body"):
+                sub = ins.get(key)
+                if isinstance(sub, list):
+                    total += self._count_returns(sub)
+        return total
+
+    def _run_parity(
+        self,
+        spec: ArenaMicroIRSpec,
+        cases: list[tuple[list[int | float], int | float, list[int | float] | None]],
+    ) -> None:
+        ok, err = validate_arena_micro_ir(spec)
+        self.assertTrue(ok, err)
+        mod = lower_arena_micro_ir_module(spec)
+        # Rust vc-ir requires `return` only as the final function instruction.
+        self.assertEqual(mod["func"]["body"][-1], {"op": "return"})
+        self.assertEqual(self._count_returns(mod["func"]["body"]), 1)
+        with ManifoldClient() as mc:
+            for arr, s0, b in cases:
+                want_ret, want_bytes, _ = eval_arena_micro_ir_exact(spec, arr, s0, b=b)
+                res = run_arena_micro_ir_wasm(mc, mod, spec, arr, s0, b=b, prefer_native=False)
+                self.assertTrue(res["ok"], res)
+                self.assertTrue(res["isolation_ok"], f"isolation failed for arr={arr}, s0={s0}")
+                self.assertEqual(res["ret"], want_ret, f"ret mismatch for arr={arr}, s0={s0}")
+                self.assertEqual(
+                    res["out_bytes"], want_bytes, f"bytes mismatch for arr={arr}, s0={s0}"
+                )
+
+    def test_pre_loop_buf_write_and_to_dict(self) -> None:
+        src = (
+            "def kernel(a, n):\n"
+            "    if n <= 0:\n"
+            "        return 0\n"
+            "    buf = [0] * 16\n"
+            "    buf[0] = a[0]\n"
+            "    acc = buf[0]\n"
+            "    for i in range(1, n):\n"
+            "        buf[i] = buf[i - 1] + a[i]\n"
+            "        acc += buf[i]\n"
+            "    return acc\n"
+        )
+        spec, err = parse_python_arena_ir(src, "i32", "scalar")
+        self.assertIsNotNone(spec, err)
+        assert spec is not None
+        self.assertTrue(spec.pre_stmts)
+        self.assertIn("pre_stmts", spec.to_dict())
+        self.assertEqual(eval_arena_micro_ir_exact(spec, [1, 2, 3])[0], 10)
+        self.assertEqual(eval_arena_micro_ir_exact(spec, [])[0], 0)
+        self._run_parity(spec, [([], 0, None), ([5], 0, None), ([1, 2, 3, 4], 0, None)])
+
+    def test_if_guarded_for_and_while_loops(self) -> None:
+        for_src = (
+            "def kernel(a, n, s0):\n"
+            "    acc = 0\n"
+            "    if s0 > 0:\n"
+            "        for i in range(n):\n"
+            "            acc += a[i]\n"
+            "    else:\n"
+            "        acc = -7\n"
+            "    return acc\n"
+        )
+        spec_for, err_for = parse_python_arena_ir(for_src, "i32", "scalar")
+        self.assertIsNotNone(spec_for, err_for)
+        assert spec_for is not None
+        self.assertEqual(eval_arena_micro_ir_exact(spec_for, [2, 3, 4], 1)[0], 9)
+        self.assertEqual(eval_arena_micro_ir_exact(spec_for, [2, 3, 4], 0)[0], -7)
+        self._run_parity(spec_for, [([2, 3, 4], 1, None), ([2, 3, 4], 0, None), ([], 1, None)])
+
+        while_src = (
+            "def kernel(a, n, s0):\n"
+            "    k = 0\n"
+            "    acc = 0\n"
+            "    if s0 > 0:\n"
+            "        while k < n:\n"
+            "            acc += a[k]\n"
+            "            k += 1\n"
+            "    return acc\n"
+        )
+        spec_w, err_w = parse_python_arena_ir(while_src, "i32", "scalar")
+        self.assertIsNotNone(spec_w, err_w)
+        assert spec_w is not None
+        self._run_parity(spec_w, [([3, 4, 5], 1, None), ([3, 4, 5], 0, None)])
+
+    def test_buf_param_collision_explicit_and_implicit(self) -> None:
+        explicit_src = (
+            "def kernel(a, n, buf):\n"
+            "    buf = [0] * 8\n"
+            "    total = 0\n"
+            "    for i in range(n):\n"
+            "        buf[i] = a[i] * 2\n"
+            "        total += buf[i]\n"
+            "    return total\n"
+        )
+        spec_exp, err_exp = parse_python_arena_ir(explicit_src, "i32", "scalar")
+        self.assertIsNotNone(spec_exp, err_exp)
+        assert spec_exp is not None
+        self.assertEqual(spec_exp.n_scalars, 0)
+        self.assertEqual(spec_exp.scratch_len, 8)
+        self._run_parity(spec_exp, [([1, 2, 3], 0, None)])
+
+        implicit_src = (
+            "def kernel(a, n, buf):\n"
+            "    for i in range(n):\n"
+            "        buf[i] = a[i] + 1\n"
+            "    acc = 0\n"
+            "    for x in buf[:n]:\n"
+            "        acc += x\n"
+            "    return acc\n"
+        )
+        spec_imp, err_imp = parse_python_arena_ir(implicit_src, "i32", "scalar")
+        self.assertIsNotNone(spec_imp, err_imp)
+        assert spec_imp is not None
+        self.assertEqual(spec_imp.n_scalars, 0)
+        self.assertEqual(spec_imp.scratch_len, 64)
+        self._run_parity(spec_imp, [([10, 20, 30], 0, None)])
+
+    def test_ann_assign_chained_assign_and_mixed_tuple_swap(self) -> None:
+        src = (
+            "def kernel(a, n):\n"
+            "    buf = [0] * 8\n"
+            "    x: int = 0\n"
+            "    y = z = 0\n"
+            "    buf[0] = 10\n"
+            "    buf[1] = 20\n"
+            "    for i in range(n):\n"
+            "        buf[0], buf[1] = buf[1], buf[0]\n"
+            "        x, buf[2] = buf[0], x + a[i]\n"
+            "        y = z = x + buf[2]\n"
+            "    return y + z\n"
+        )
+        spec, err = parse_python_arena_ir(src, "i32", "scalar")
+        self.assertIsNotNone(spec, err)
+        assert spec is not None
+        # i=0: swap -> (20,10); x,buf[2] = 20, 0+3 -> (20,3); y=z=23
+        # i=1: swap -> (10,20); x,buf[2] = 10, 20+5 -> (10,25); y=z=35 -> return 70
+        self.assertEqual(eval_arena_micro_ir_exact(spec, [3, 5])[0], 70)
+        self._run_parity(spec, [([], 0, None), ([3], 0, None), ([3, 5], 0, None)])
+
+    def test_bounded_sequence_loops_and_slice_diagnostic(self) -> None:
+        outer_src = (
+            "def kernel(a, n, b, m):\n"
+            "    buf = [0] * 16\n"
+            "    k = 0\n"
+            "    for x in a:\n"
+            "        buf[k] = x\n"
+            "        k += 1\n"
+            "    s = 0\n"
+            "    for y in b:\n"
+            "        s += y\n"
+            "    for z in buf[:k]:\n"
+            "        s += z\n"
+            "    return s\n"
+        )
+        spec, err = parse_python_arena_ir(outer_src, "i32", "scalar")
+        self.assertIsNotNone(spec, err)
+        assert spec is not None
+        self.assertEqual(eval_arena_micro_ir_exact(spec, [1, 2, 3], 0, b=[10, 20])[0], 36)
+        self._run_parity(spec, [([1, 2, 3], 0, [10, 20]), ([], 0, [5])])
+
+        inner_src = (
+            "def kernel(a, n):\n"
+            "    buf = [0] * 16\n"
+            "    total = 0\n"
+            "    for i in range(n):\n"
+            "        buf[i] = a[i]\n"
+            "        for v in buf[:i]:\n"
+            "            total += v\n"
+            "    return total\n"
+        )
+        spec_in, err_in = parse_python_arena_ir(inner_src, "i32", "scalar")
+        self.assertIsNotNone(spec_in, err_in)
+        assert spec_in is not None
+        # i=0: buf=[1], +0; i=1: buf=[1,2], +1; i=2: buf=[1,2,3], +1+2=3 -> total=4
+        self.assertEqual(eval_arena_micro_ir_exact(spec_in, [1, 2, 3])[0], 4)
+        self._run_parity(spec_in, [([1, 2, 3], 0, None), ([4], 0, None)])
+
+        slice_src = "def kernel(a, n):\n    x = a[0:2]\n    return x\n"
+        spec_sl, err_sl = parse_python_arena_ir(slice_src, "i32", "scalar")
+        self.assertIsNone(spec_sl)
+        self.assertEqual(err_sl, "py_slice_unsupported_use_range_loop")
+
+        # SMT witness finder must fall back safely on dynamic bound_expr loops.
+        spec_dyn, err_dyn = parse_python_arena_ir(
+            "def kernel(a, n, s0):\n"
+            "    acc = 0\n"
+            "    for x in a[:s0]:\n"
+            "        acc += x\n"
+            "    return acc\n",
+            "i32",
+            "scalar",
+        )
+        self.assertIsNotNone(spec_dyn, err_dyn)
+        assert spec_dyn is not None
+        self._run_parity(spec_dyn, [([10, 20, 30], 10, None), ([], 3, None), ([10, 20], 1, None)])
+        wit = find_arena_smt_witness(spec_dyn, spec_dyn, max_len=3)
+        self.assertEqual(wit["method"], "differential_fallback")
+
+    def test_ret_in_pre_stmts_and_post_without_mid_func_return(self) -> None:
+        # Both validator and Wasmtime must accept ret inside pre_stmts and p.post
+        # and match exact evaluator output (skipping remaining passes).
+        spec = ArenaMicroIRSpec(
+            elem_type="i32",
+            output_mode="scalar",
+            ret_type="i32",
+            n_scalars=1,
+            out_elem_type="i32",
+            record_types=(),
+            early_returns=(),
+            vars=(("acc", "i32", 0), ("flag", "i32", 0)),
+            passes=(
+                ArenaPass(
+                    start=0,
+                    end_offset=0,
+                    body=({"op": "set", "var": "acc", "expr": ["add", "acc", "a[i]"]},),
+                    post=(
+                        {
+                            "op": "if",
+                            "cond": ["gt", "acc", 10],
+                            "then": [
+                                {
+                                    "op": "if",
+                                    "cond": ["eq", "s0", 2],
+                                    "then": [{"op": "ret", "expr": 777}],
+                                    "else": [{"op": "ret", "expr": ["add", "acc", 100]}],
+                                }
+                            ],
+                            "else": [],
+                        },
+                    ),
+                ),
+                ArenaPass(
+                    start=0,
+                    end_offset=0,
+                    body=({"op": "set", "var": "flag", "expr": 999},),
+                ),
+            ),
+            return_expr=["add", "acc", "flag"],
+            pre_stmts=(
+                {
+                    "op": "if",
+                    "cond": ["lt", "s0", 0],
+                    "then": [{"op": "ret", "expr": -42}],
+                    "else": [],
+                },
+            ),
+        )
+        self.assertEqual(eval_arena_micro_ir_exact(spec, [1, 2], -1)[0], -42)
+        self.assertEqual(eval_arena_micro_ir_exact(spec, [6, 6], 2)[0], 777)
+        self.assertEqual(eval_arena_micro_ir_exact(spec, [6, 6], 0)[0], 112)
+        self.assertEqual(eval_arena_micro_ir_exact(spec, [1, 2], 0)[0], 1002)
+        self._run_parity(
+            spec,
+            [([1, 2], -1, None), ([6, 6], 2, None), ([6, 6], 0, None), ([1, 2], 0, None)],
+        )
+
+        # Also test parsed ret after pre-loop buf write.
+        parsed_pre_ret = (
+            "def kernel(a, n):\n"
+            "    if n <= 0:\n"
+            "        return 0\n"
+            "    buf = [0] * 8\n"
+            "    buf[0] = a[0]\n"
+            "    if buf[0] < 0:\n"
+            "        return -99\n"
+            "    acc = 0\n"
+            "    for i in range(n):\n"
+            "        acc += a[i]\n"
+            "    return acc\n"
+        )
+        spec_pr, err_pr = parse_python_arena_ir(parsed_pre_ret, "i32", "scalar")
+        self.assertIsNotNone(spec_pr, err_pr)
+        assert spec_pr is not None
+        self.assertEqual(eval_arena_micro_ir_exact(spec_pr, [-5, 10])[0], -99)
+        self.assertEqual(eval_arena_micro_ir_exact(spec_pr, [5, 10])[0], 15)
+        self._run_parity(spec_pr, [([], 0, None), ([-5, 10], 0, None), ([5, 10], 0, None)])
+
+    def test_unary_pow_multiarg_minmax_bool_and_diagnostics(self) -> None:
+        src = (
+            "def kernel(a, n):\n"
+            "    acc = 0\n"
+            "    for i in range(n):\n"
+            "        v = +a[i]\n"
+            "        inv = ~v\n"
+            "        sq = v ** 2\n"
+            "        cu = v ** 3\n"
+            "        lo = min(v, sq, cu)\n"
+            "        hi = max(v, sq, cu)\n"
+            "        nz = bool(v)\n"
+            "        acc += (hi - lo) + nz + (inv & 1)\n"
+            "    return acc\n"
+        )
+        spec, err = parse_python_arena_ir(src, "i32", "scalar")
+        self.assertIsNotNone(spec, err)
+        assert spec is not None
+        self._run_parity(spec, [([0, 2, -3], 0, None)])
+
+        f32_inv, err_inv = parse_python_arena_ir(
+            "def kernel(a, n):\n"
+            "    x = 0.0\n"
+            "    for i in range(n):\n"
+            "        x = ~a[i]\n"
+            "    return x\n",
+            "f32",
+            "scalar",
+        )
+        self.assertIsNone(f32_inv)
+        self.assertEqual(err_inv, "bad_invert_f32")
+
+        pow4, err_pow4 = parse_python_arena_ir(
+            "def kernel(a, n):\n"
+            "    x = 0\n"
+            "    for i in range(n):\n"
+            "        x = a[i] ** 4\n"
+            "    return x\n",
+            "i32",
+            "scalar",
+        )
+        self.assertIsNone(pow4)
+        self.assertEqual(err_pow4, "bad_binop:Pow_unsupported")
+
+        mat, err_mat = parse_python_arena_ir(
+            "def kernel(a, n):\n"
+            "    x = 0\n"
+            "    for i in range(n):\n"
+            "        x = a[i] @ 2\n"
+            "    return x\n",
+            "i32",
+            "scalar",
+        )
+        self.assertIsNone(mat)
+        self.assertEqual(err_mat, "bad_binop:MatMult_unsupported")
+
+        cmp_in, err_cmp = parse_python_arena_ir(
+            "def kernel(a, n):\n"
+            "    x = 0\n"
+            "    for i in range(n):\n"
+            "        if a[i] in a:\n"
+            "            x += 1\n"
+            "    return x\n",
+            "i32",
+            "scalar",
+        )
+        self.assertIsNone(cmp_in)
+        self.assertEqual(err_cmp, "bad_cmp:In_use_explicit_loop")
+
+        call_bad, err_call = parse_python_arena_ir(
+            "def kernel(a, n):\n    return sorted(a)\n",
+            "i32",
+            "scalar",
+        )
+        self.assertIsNone(call_bad)
+        self.assertEqual(err_call, "unsupported_call:sorted_use_loops_and_buf")
+
+        meth_bad, err_meth = parse_python_arena_ir(
+            "def kernel(a, n):\n    a.sort()\n    return 0\n",
+            "i32",
+            "scalar",
+        )
+        self.assertIsNone(meth_bad)
+        self.assertEqual(err_meth, "unsupported_method:sort_use_buf_or_out_append")
 
 
 class ScopedHostImportTests(unittest.TestCase):
