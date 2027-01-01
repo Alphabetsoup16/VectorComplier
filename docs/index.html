@@ -184,7 +184,7 @@
 
 <section id="arena-v3" class="split">
 <div>
-<p class="label">04 / Direct Arena v3 · v6.16.1</p>
+<p class="label">04 / Direct Arena v3 · v6.17.0</p>
 <h2>How often did the model produce a working program?</h2>
 <p class="lead">On the 14B release benchmark, 542 of 730 programming tasks produced a program that passed the checks. The model declined the other 188.</p>
 <p>Three execution heads must agree and meet confidence checks. Even then, a program can be wrong on a new request. Test the behavior you need.</p>
@@ -202,7 +202,7 @@
 </div>
 <div class="line"><span>4 contrast probes (ug / gated)</span><strong>208/208 ug · 0 wr gated</strong></div>
 <div class="line"><span>Head decode · IR lower · warm Wasm</span><strong>35.89 ms · 0.087 ms · 1.86 ms</strong></div>
-<pre class="v3-install">pip install "vectorcompiler&gt;=6.16.1"</pre>
+<pre class="v3-install">pip install "vectorcompiler&gt;=6.17.0"</pre>
 <p class="small">Timing uses the float32 stacked KV runner with early exit and excludes backbone prefill (<code>24/24</code> fast-vs-sequential parity, <code>1.10e-5</code> max diff). <code>cal_p95_jsd05</code> abstains on about 26% of executable tasks on this suite. No live model runs in this browser.</p>
 </div>
 </section>

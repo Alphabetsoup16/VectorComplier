@@ -4,6 +4,13 @@ All notable changes to VectorCompiler (`manifold` + `vectorc` + `vectorcompiler`
 
 ## [Unreleased]
 
+## [6.17.0] - 2027-01-01
+
+- Extended `ArenaMicroIRSpec` inside a single 64 KiB Wasm page with dual inputs (`IN2_BASE=8256`), mutable scratch memory (`SCRATCH_BASE=12288`, `MAX_SCRATCH_ELEMS=256`), 5-band `0xA5` canary guards (320 bytes), depth-2 nested loops, and widened AST/pass limits (`MAX_VARS=20`, `MAX_PASSES=6`, `MAX_IF_DEPTH=6`, `MAX_AST_NODES=384`, `MAX_INNER_STEPS=256`) (#113).
+- Added explicit capability-scoped host import checks and honest Ed25519 `DSSEv1` provenance receipts (`execute_and_attest_hosted_module`, `verify_hosted_module_receipt`, `validate_import_allowlist`, `inspect_wasm_imports`, and upgraded `export_verified_component`/`verify_component_receipt`) (#113).
+- Rejected duplicate Wasm section 2 import sections (`duplicate_wasm_import_section`) in `_parse_wasm_imports_bytes` (#114).
+- Upgraded the public interactive demo and `examples/verified_pipeline_demo.py` to a 4-stage Stateful & Multi-Input Telemetry & SLA Pipeline (`validate`, `baseline_drift`, `sort_spikes`, `sla_summary`; 1,387 bytes total, 0 imports) with Python source parity (#114).
+
 ## [6.16.1] - 2027-01-01
 
 - Exposed generic Ed25519 `DSSEv1` envelope helpers in `vc-verify` (`DsseEnvelope::sign_bytes_ed25519`, `verify_bytes_ed25519`) and optional PyO3 bindings in `vc-py` (`generate_ed25519_keypair`, `sign_dsse_ed25519`, `verify_dsse_ed25519`) (#105).

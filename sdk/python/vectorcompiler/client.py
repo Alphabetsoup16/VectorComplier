@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, cast
 
 DEFAULT_RELEASE_BASE_URL = "https://github.com/Alphabetsoup16/VectorComplier/releases"
-SDK_VERSION = "6.16.1"
+SDK_VERSION = "6.17.0"
 
 
 class ManifoldError(RuntimeError):
