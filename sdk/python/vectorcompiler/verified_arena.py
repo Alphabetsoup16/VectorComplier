@@ -432,9 +432,7 @@ def execute_and_attest_arena(
         prop_results.append({"name": pname, "ok": p_ok, "detail": p_err})
 
     all_iso = bool(all_iso and exec_count > 0)
-    all_passed = bool(
-        all_iso and cases_passed == len(case_list) and props_passed == len(prop_list)
-    )
+    all_passed = bool(all_iso and cases_passed == len(case_list) and props_passed == len(prop_list))
     envelope: dict[str, Any] | None = None
     verification: dict[str, Any] | None = None
     if all_passed:
