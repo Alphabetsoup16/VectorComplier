@@ -248,13 +248,14 @@ footer {padding:32px 0}
   #how {grid-template-rows:auto;row-gap:18px}
 }
 
-/* 3-stage verified pipeline explorer */
-.stage-strip {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0 14px}
-.stage-card {border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--bg);display:grid;gap:2px}
-.stage-card small {font:500 11px/1.3 var(--mono);color:var(--muted)}
-.stage-card strong {font:650 14px/1.25 var(--mono);color:var(--green)}
+/* 4-stage stateful verified pipeline explorer */
+.stage-strip {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:12px 0 14px}
+.stage-card {border:1px solid var(--line);border-radius:12px;padding:9px 10px;background:var(--bg);display:grid;gap:2px;min-width:0}
+.stage-card small {font:500 10.5px/1.3 var(--mono);color:var(--muted);overflow-wrap:anywhere}
+.stage-card strong {font:650 13px/1.25 var(--mono);color:var(--green);overflow-wrap:anywhere}
 .stage-card strong[data-state=error] {color:var(--error)}
 .stage-card strong[data-state=halted] {color:var(--muted)}
+.baseline-line {stroke:var(--muted);stroke-width:1.5;stroke-dasharray:4 4;fill:none;opacity:.72}
 .pipe-tabs {margin-top:16px}
 .pipe-tabs .tabs {flex-wrap:nowrap;overflow-x:auto;gap:4px}
 .pipe-tabs [role=tab] {position:relative;flex:none;white-space:nowrap;border:none;border-radius:0;padding:10px 12px;min-height:44px;font-size:14px;color:var(--muted);background:transparent}
@@ -270,8 +271,11 @@ footer {padding:32px 0}
 #pipeline .tools {gap:8px;margin-top:12px}
 #pipeline .tools button {font-size:13px;padding:8px 12px}
 #pipeline #wave {width:100%;height:auto;display:block;touch-action:none;cursor:crosshair}
-@media(max-width:640px) {
-  .stage-strip {grid-template-columns:1fr}
+@media(max-width:1040px) {
+  .stage-strip {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:480px) {
+  .stage-strip {grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
 }
 
 /* One editable input for three prepared Arena programs. */

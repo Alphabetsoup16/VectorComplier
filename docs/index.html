@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>VectorCompiler | Execution Models for WebAssembly</title>
-<meta name="description" content="Explore a 3-stage verified WebAssembly pipeline alongside its exact Python equivalent, plus a live invoice rule compiler and boundary verification.">
+<meta name="description" content="Explore a 4-stage stateful multi-input verified WebAssembly pipeline alongside its exact Python equivalent, plus a live invoice rule compiler and boundary verification.">
 <link rel="canonical" href="https://alphabetsoup16.github.io/VectorComplier/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="VectorCompiler">
@@ -42,23 +42,24 @@
 <div class="intro">
 <p class="label">Execution models</p>
 <h1>AI that builds <span>programs without</span> <em>writing source code.</em></h1>
-<p>Three chained WebAssembly modules validate server telemetry, filter sudden spikes, and compute an SLA penalty record in your browser. Zero host imports and live <code>0xA5</code> memory canaries.</p>
+<p>Four chained WebAssembly modules validate server telemetry, compare today against yesterday's baseline, sort excess drifts in a mutable scratch buffer, and compute an SLA penalty record in your browser. Zero host imports and live <code>0xA5</code> memory canaries.</p>
 <p>Our goal is for one model to turn an unfamiliar request into a reusable WebAssembly program with zero source-code tokens.</p>
-<div class="actions"><a class="primary" href="#pipeline">Try the 3-stage pipeline</a><a href="#demo">Build an invoice →</a></div>
+<div class="actions"><a class="primary" href="#pipeline">Try the 4-stage pipeline</a><a href="#demo">Build an invoice →</a></div>
 </div>
 <div class="panel" id="pipeline" tabindex="-1">
-<div class="top"><strong>3-stage Telemetry &amp; SLA pipeline</strong><span>Live WebAssembly</span></div>
-<p class="small">Prepared WebAssembly examples · 96 readings every 15 min · No live AI</p>
-<noscript>Enable JavaScript to run the 3-stage WebAssembly pipeline.</noscript>
+<div class="top"><strong>4-stage Telemetry &amp; SLA pipeline</strong><span>Live WebAssembly</span></div>
+<p class="small">Prepared WebAssembly examples · 96 readings vs yesterday's baseline (dashed) · No live AI</p>
+<noscript>Enable JavaScript to run the 4-stage WebAssembly pipeline.</noscript>
 <div id="pipelineApp" hidden>
 <div class="stage-strip" aria-label="Pipeline stage status">
 <div class="stage-card"><small>1 · Result&lt;i32, i32&gt;</small><strong id="pipeStage1">OK</strong></div>
-<div class="stage-card"><small>2 · list&lt;i32&gt;</small><strong id="pipeStage2">0 spikes</strong></div>
-<div class="stage-card"><small>3 · record&lt;4×i32&gt;</small><strong id="pipeStage3">$0.00 SLA</strong></div>
+<div class="stage-card"><small>2 · Multi-input list&lt;i32&gt;</small><strong id="pipeStage2">0 drifts</strong></div>
+<div class="stage-card"><small>3 · Scratch sort list&lt;i32&gt;</small><strong id="pipeStage3">[]</strong></div>
+<div class="stage-card"><small>4 · record&lt;4xi32&gt;</small><strong id="pipeStage4">$0.00 SLA</strong></div>
 </div>
 <svg id="wave" role="slider" aria-orientation="vertical" tabindex="0" aria-label="Edit CPU load" aria-describedby="editHint" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"></svg>
-<div class="line"><small id="editHint">Draw or use ← → to select and ↑ ↓ to edit.</small><span class="small" id="canaryStatus"></span></div>
-<label id="limitRow" for="limit">Spike threshold <output id="level" for="limit">25</output><input type="range" min="1" max="100" value="25" id="limit"></label>
+<div class="line"><small id="editHint">Draw or use ← → to select and ↑ ↓ to edit. Dashed line is yesterday's baseline.</small><span class="small" id="canaryStatus"></span></div>
+<label id="limitRow" for="limit">Drift threshold <output id="level" for="limit">15</output><input type="range" min="1" max="100" value="15" id="limit"></label>
 <div class="reading" aria-live="polite" aria-atomic="true"><strong id="pipeHeadline"></strong><span id="pipeDetail"></span></div>
 <div class="line tools">
 <button type="button" id="pipeNormal">Normal day</button>
@@ -68,18 +69,18 @@
 </div>
 <div id="pipelineTabs" class="pipe-tabs">
 <div class="tabs" role="tablist" aria-label="Inspect pipeline">
-<button type="button" role="tab" id="tabPy" aria-selected="true" tabindex="0">Python equivalent</button>
-<button type="button" role="tab" id="tabAbi" aria-selected="false" tabindex="-1">Wasm &amp; Arena ABI</button>
-<button type="button" role="tab" id="tabReceipt" aria-selected="false" tabindex="-1">Provenance receipt</button>
+<button type="button" role="tab" id="tabPy" aria-selected="true" aria-controls="panelPy" tabindex="0">Python equivalent</button>
+<button type="button" role="tab" id="tabAbi" aria-selected="false" aria-controls="panelAbi" tabindex="-1">Wasm &amp; Arena ABI</button>
+<button type="button" role="tab" id="tabReceipt" aria-selected="false" aria-controls="panelReceipt" tabindex="-1">Provenance receipt</button>
 </div>
-<div role="tabpanel" aria-labelledby="tabPy" tabindex="0">
+<div role="tabpanel" id="panelPy" aria-labelledby="tabPy" tabindex="0">
 <div class="panel-inner">
 <div class="file"><strong>Exact Python equivalent</strong><div class="tools-inline"><button type="button" id="copyPipelinePy">Copy Python</button><a id="pipePythonDownload" download="pipeline.py">↓ pipeline.py</a></div></div>
 <pre id="pipePythonSource"></pre>
-<p class="small">Every scenario matches these three functions bit-for-bit against the Wasm stages above.</p>
+<p class="small">Every scenario matches these four functions bit-for-bit against the Wasm stages above.</p>
 </div>
 </div>
-<div role="tabpanel" aria-labelledby="tabAbi" hidden>
+<div role="tabpanel" id="panelAbi" aria-labelledby="tabAbi" hidden="until-found">
 <div class="panel-inner">
 <p class="small" id="stageAbiMeta"></p>
 <div class="file stage-links" id="stageDownloads"></div>
@@ -90,10 +91,10 @@
 <pre id="stageWasmCommands"></pre>
 </div>
 </div>
-<div role="tabpanel" aria-labelledby="tabReceipt" hidden>
+<div role="tabpanel" id="panelReceipt" aria-labelledby="tabReceipt" hidden="until-found">
 <div class="panel-inner">
 <p class="receipt-badge" id="receiptStatus" role="status">Computing SHA-256...</p>
-<div class="line"><button type="button" id="tamperBtn">Tamper 1 bit in Stage 2</button><a href="https://github.com/Alphabetsoup16/VectorComplier/blob/main/examples/verified_pipeline_demo.py">Run with Ed25519 in Python ↗</a></div>
+<div class="line"><button type="button" id="tamperBtn">Tamper 1 bit in Stage 3</button><a href="https://github.com/Alphabetsoup16/VectorComplier/blob/main/examples/verified_pipeline_demo.py">Run with Ed25519 in Python ↗</a></div>
 <pre id="receiptJson"></pre>
 <p class="small">This browser panel verifies SHA-256 digests with WebCrypto. Use <code>examples/verified_pipeline_demo.py</code> for live native Rust Ed25519 <code>DSSEv1</code> signing and <code>.component.wasm</code> export.</p>
 </div>
@@ -224,7 +225,7 @@
 <section id="start">
 <p class="label">06 / Open source</p>
 <h2>Try it on your machine.</h2>
-<p class="lead">Run the 3-stage verified DAG and zero-ambient WebAssembly Component export locally with Python and native Ed25519 receipts.</p>
+<p class="lead">Run the 4-stage verified DAG and zero-ambient WebAssembly Component export locally with Python and native Ed25519 receipts.</p>
 <div class="actions"><a class="primary" href="https://github.com/Alphabetsoup16/VectorComplier/blob/main/examples/verified_pipeline_demo.py">Python DAG demo ↗</a>
 <a href="https://github.com/Alphabetsoup16/VectorComplier#try-the-compiler">Run locally ↗</a>
 <a href="https://huggingface.co/swolf616/vectorcompiler">Models ↗</a>

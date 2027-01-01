@@ -2,12 +2,12 @@
 
 The README gives the short explanation. [GitHub Pages](https://alphabetsoup16.github.io/VectorComplier/) showcases two consolidated interactive demos alongside their exact Python equivalents:
 
-1. **3-stage Telemetry & SLA pipeline (`#pipeline`):** Chains three real `ArenaMicroIRSpec` WebAssembly modules (`validate` `Result<i32, i32>` -> `filter_spikes` `list<i32>` -> `sla_summary` `record<4xi32>`, `759 bytes` total, `0` host imports) with live `0xA5` canary guard-band checks (`192/192` intact), side-by-side Python code, WebCrypto SHA-256 verification, and an interactive 1-bit tamper test.
+1. **4-stage stateful Telemetry & SLA pipeline (`#pipeline`):** Chains four real `ArenaMicroIRSpec` WebAssembly modules (`validate` `Result<i32, i32>` -> `baseline_drift` multi-input `(a, b, s0)` `list<i32>` -> `sort_spikes` mutable scratch `buf` insertion sort `list<i32>` -> `sla_summary` `record<4xi32>`, `1,387 bytes` total, `0` host imports) with live `0xA5` canary guard-band checks (`320/320` on extended 5-band Stages 2 and 3, `192/192` on legacy 3-band Stages 1 and 4), side-by-side Python code, WebCrypto SHA-256 verification, and an interactive 1-bit tamper test on Stage 3.
 2. **Live invoice rule compiler (`#demo`) & boundary verifier (`#verify`):** Rebuilds both Wasm and Python from a fixed English rule and demonstrates a `>` vs `>=` boundary counterexample.
 
 Use [DESIGN.md](DESIGN.md) for the visual language, interaction patterns and voice.
 
-## Rebuilding the 3-stage pipeline modules
+## Rebuilding the 4-stage pipeline modules
 
 Put `vectorc` on `PATH` and run:
 

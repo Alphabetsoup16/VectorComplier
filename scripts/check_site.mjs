@@ -7,10 +7,12 @@ import { execFileSync } from "node:child_process";
 import { parseRule, compileInvoice, invoicePython } from "../docs/invoice.js";
 import pipelinePrograms from "../docs/pipeline-programs.js";
 import {
+  LEGACY_CANARY_BYTES,
   TOTAL_CANARY_BYTES,
   runPipeline,
   checkPipeline,
   sampleDay,
+  sampleBaseline,
   clockTime,
 } from "../docs/pipeline.js";
 import site from "../docs/programs.js";
@@ -53,8 +55,8 @@ for (const copy of [readme, page]) {
   assert(!/zero (output )?tokens/i.test(copy));
 }
 
-// Check 3-stage pipeline Wasm modules, SHA-256 manifest, 0 imports, 0xA5 canaries, and real Python parity.
-const stageKeys = ["validate", "filter_spikes", "sla_summary"];
+// Check 4-stage stateful pipeline Wasm modules, SHA-256 manifest, 0 imports, 0xA5 canaries, and real Python parity.
+const stageKeys = ["validate", "baseline_drift", "sort_spikes", "sla_summary"];
 const mods = {};
 for (const key of stageKeys) {
   const st = pipelinePrograms.stages[key];
@@ -74,34 +76,49 @@ const expectedDagSha = createHash("sha256")
   .update(JSON.stringify(canonicalManifest))
   .digest("hex");
 assert.equal(expectedDagSha, pipelinePrograms.dag_sha256, "dag_sha256 mismatch");
-assert.equal(checkPipeline(mods), 10);
+assert.equal(TOTAL_CANARY_BYTES, 320, "expected 320-byte 5-band canary total");
+assert.equal(LEGACY_CANARY_BYTES, 192, "expected 192-byte 3-band canary total");
+assert.equal(checkPipeline(mods), 11);
 
+const base96 = sampleBaseline(96);
 const testInputs = [
-  [[], 25],
-  [[42], 25],
-  [sampleDay(0), 25],
-  [sampleDay(0, true), 25],
-  [[20, 90, 95, 92, 30], 25],
-  [[10, 127, 20], 25],
-  [[10, -3, 20], 25],
-  [Array.from({ length: 256 }, (_, i) => i % 101), 25],
+  [[], base96, 15],
+  [[42], [20], 15],
+  [[80, 90, 60, 50, 95], [30, 65, 20, 40, 45], 15],
+  [[80, 70, 60], [], 15],
+  [sampleDay(0), base96, 15],
+  [sampleDay(0, true), base96, 15],
+  [[20, 90, 95, 92, 30], [20, 20, 20, 20, 20], 15],
+  [[10, 127, 20], [10, 10, 10], 15],
+  [[10, -3, 20], [10, 10, 10], 15],
+  [
+    Array.from({ length: 256 }, (_, i) => (i * 37) % 101),
+    Array.from({ length: 256 }, (_, i) => i % 40),
+    15,
+  ],
 ];
 const pyCheckScript =
   pipelinePrograms.python_source +
   "\nimport json\n" +
   `cases = json.loads(${JSON.stringify(JSON.stringify(testInputs))})\n` +
-  "out = [run_pipeline(arr, thr) for arr, thr in cases]\n" +
+  "out = [run_pipeline(arr, base, thr) for arr, base, thr in cases]\n" +
   "print(json.dumps(out))\n";
 const pyOutputs = JSON.parse(execFileSync("python3", ["-I", "-c", pyCheckScript], { encoding: "utf8" }));
 for (let i = 0; i < testInputs.length; i++) {
-  const [arr, thr] = testInputs[i];
-  const got = runPipeline(mods, arr, thr);
+  const [arr, base, thr] = testInputs[i];
+  const got = runPipeline(mods, arr, base, thr);
   const want = pyOutputs[i];
   assert.equal(got.isolationOk, true);
-  assert.equal(got.canaryIntact, TOTAL_CANARY_BYTES);
+  if (got.ok) {
+    assert.equal(got.canaryIntact, TOTAL_CANARY_BYTES);
+    assert.equal(got.legacyCanaryIntact, LEGACY_CANARY_BYTES);
+  } else {
+    assert.equal(got.canaryIntact, LEGACY_CANARY_BYTES);
+  }
   assert.equal(got.ok, want.ok);
   assert.equal(got.errorCode, want.error_code);
-  assert.deepEqual(got.deltas, want.deltas);
+  assert.deepEqual(got.drifts, want.drifts);
+  assert.deepEqual(got.sortedDrifts, want.sorted_drifts);
   assert.deepEqual(got.summary, want.summary);
 }
 assert.equal(clockTime(95), "23:45");

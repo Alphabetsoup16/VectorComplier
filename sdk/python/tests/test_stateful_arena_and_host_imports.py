@@ -573,6 +573,22 @@ class ScopedHostImportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "truncated_wasm_section"):
             inspect_wasm_imports(b"\x00asm\x01\x00\x00\x00\x02\x10\x01")
 
+    def test_duplicate_wasm_import_section_rejected(self) -> None:
+        # Import entry: module="std.bits", name="popcnt", kind=0x00 (func), type_idx=0
+        mod_bytes = b"std.bits"
+        name_bytes = b"popcnt"
+        imp_payload = (
+            bytes([1, len(mod_bytes)])
+            + mod_bytes
+            + bytes([len(name_bytes)])
+            + name_bytes
+            + bytes([0x00, 0x00])
+        )
+        sec2 = bytes([2, len(imp_payload)]) + imp_payload
+        dup_wasm = b"\x00asm\x01\x00\x00\x00" + sec2 + sec2
+        with self.assertRaisesRegex(ValueError, "duplicate_wasm_import_section"):
+            inspect_wasm_imports(dup_wasm)
+
     def test_execute_and_attest_hosted_module_popcnt(self) -> None:
         ir = _popcnt_ir_module()
         with ManifoldClient() as mc:

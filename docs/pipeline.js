@@ -1,34 +1,63 @@
 "use strict";
 
-// 3-stage Arena ABI with real 0xA5 canary guard bands:
-//   [0..64): canary, [64..4032): input slice, [4032..4096): canary,
+// 4-stage Arena ABI with real 0xA5 canary guard bands:
+// Legacy 3-band layout (Stages 1 & 4, 192 B canaries):
+//   [0..64): canary, [64..4032): input a, [4032..4096): canary,
 //   [4096..8192): output arena, [8192..8256): canary.
+// Extended 5-band layout (Stages 2 & 3, 320 B canaries):
+//   Adds [8256..12224): input b, [12224..12288): canary,
+//   [12288..16384): mutable scratch buffer, [16384..16448): canary.
 const CANARY_BYTE = 0xa5;
 const IN_BASE = 64;
 const OUT_BASE = 4096;
-const GUARD_BANDS = [
+const IN2_BASE = 8256;
+const SCRATCH_BASE = 12288;
+const LEGACY_GUARD_BANDS = [
   [0, 64],
   [4032, 4096],
   [8192, 8256],
 ];
-const TOTAL_CANARY_BYTES = 192;
+const EXTENDED_GUARD_BANDS = [
+  [0, 64],
+  [4032, 4096],
+  [8192, 8256],
+  [12224, 12288],
+  [16384, 16448],
+];
+const LEGACY_CANARY_BYTES = 192;
+const TOTAL_CANARY_BYTES = 320;
 
 function hexToBytes(hex) {
   return Uint8Array.from(hex.match(/../g), x => parseInt(x, 16));
 }
 
-function fillAndWriteI32(memory, values) {
+function fillCanaries(memory, bands) {
   const bytes = new Uint8Array(memory.buffer);
-  for (const [lo, hi] of GUARD_BANDS) bytes.fill(CANARY_BYTE, lo, hi);
-  if (values.length > 256) throw new RangeError("At most 256 readings");
-  new Int32Array(memory.buffer, IN_BASE, 256).fill(0);
-  if (values.length) new Int32Array(memory.buffer, IN_BASE, values.length).set(values);
+  for (const [lo, hi] of bands) bytes.fill(CANARY_BYTE, lo, hi);
 }
 
-function countIntactCanaries(memory) {
+function writeI32Slice(memory, base, values) {
+  if (values.length > 256) throw new RangeError("At most 256 readings");
+  new Int32Array(memory.buffer, base, 256).fill(0);
+  if (values.length) new Int32Array(memory.buffer, base, values.length).set(values);
+}
+
+function fillAndWriteLegacy(memory, values) {
+  fillCanaries(memory, LEGACY_GUARD_BANDS);
+  writeI32Slice(memory, IN_BASE, values);
+}
+
+function fillAndWriteExtended(memory, values, secondValues = []) {
+  fillCanaries(memory, EXTENDED_GUARD_BANDS);
+  writeI32Slice(memory, IN_BASE, values);
+  writeI32Slice(memory, IN2_BASE, secondValues);
+  new Int32Array(memory.buffer, SCRATCH_BASE, 256).fill(0);
+}
+
+function countIntactCanaries(memory, bands) {
   const bytes = new Uint8Array(memory.buffer);
   let intact = 0;
-  for (const [lo, hi] of GUARD_BANDS) {
+  for (const [lo, hi] of bands) {
     for (let i = lo; i < hi; i++) {
       if (bytes[i] === CANARY_BYTE) intact++;
     }
@@ -37,66 +66,97 @@ function countIntactCanaries(memory) {
 }
 
 function runStage1(mod, readings) {
-  fillAndWriteI32(mod.memory, readings);
+  fillAndWriteLegacy(mod.memory, readings);
   const tag = mod.run(IN_BASE, readings.length, OUT_BASE);
   const view = new Int32Array(mod.memory.buffer, OUT_BASE, 2);
-  const intact = countIntactCanaries(mod.memory);
+  const intact = countIntactCanaries(mod.memory, LEGACY_GUARD_BANDS);
   return {
     ok: tag === 0 && view[0] === 0,
     tag,
     payload: view[1],
     intact,
+    totalCanaries: LEGACY_CANARY_BYTES,
+    isolationOk: intact === LEGACY_CANARY_BYTES,
+  };
+}
+
+function runStage2(mod, readings, baseline, threshold) {
+  fillAndWriteExtended(mod.memory, readings, baseline);
+  const count = mod.run(IN_BASE, readings.length, OUT_BASE, threshold, IN2_BASE, baseline.length);
+  const drifts = count > 0 ? Array.from(new Int32Array(mod.memory.buffer, OUT_BASE, count)) : [];
+  const intact = countIntactCanaries(mod.memory, EXTENDED_GUARD_BANDS);
+  return {
+    count,
+    drifts,
+    intact,
+    totalCanaries: TOTAL_CANARY_BYTES,
     isolationOk: intact === TOTAL_CANARY_BYTES,
   };
 }
 
-function runStage2(mod, readings, threshold) {
-  fillAndWriteI32(mod.memory, readings);
-  const count = mod.run(IN_BASE, readings.length, OUT_BASE, threshold);
-  const out = count > 0 ? Array.from(new Int32Array(mod.memory.buffer, OUT_BASE, count)) : [];
-  const intact = countIntactCanaries(mod.memory);
-  return { count, deltas: out, intact, isolationOk: intact === TOTAL_CANARY_BYTES };
+function runStage3(mod, drifts) {
+  fillAndWriteExtended(mod.memory, drifts);
+  const count = mod.run(IN_BASE, drifts.length, OUT_BASE, SCRATCH_BASE);
+  const sortedDrifts =
+    count > 0 ? Array.from(new Int32Array(mod.memory.buffer, OUT_BASE, count)) : [];
+  const intact = countIntactCanaries(mod.memory, EXTENDED_GUARD_BANDS);
+  return {
+    count,
+    sortedDrifts,
+    intact,
+    totalCanaries: TOTAL_CANARY_BYTES,
+    isolationOk: intact === TOTAL_CANARY_BYTES,
+  };
 }
 
-function runStage3(mod, deltas) {
-  fillAndWriteI32(mod.memory, deltas);
-  const fields = mod.run(IN_BASE, deltas.length, OUT_BASE);
+function runStage4(mod, sortedDrifts) {
+  fillAndWriteLegacy(mod.memory, sortedDrifts);
+  const fields = mod.run(IN_BASE, sortedDrifts.length, OUT_BASE);
   const vals = Array.from(new Int32Array(mod.memory.buffer, OUT_BASE, fields));
-  const intact = countIntactCanaries(mod.memory);
+  const intact = countIntactCanaries(mod.memory, LEGACY_GUARD_BANDS);
   return {
     fields,
     summary: vals,
     intact,
-    isolationOk: intact === TOTAL_CANARY_BYTES,
+    totalCanaries: LEGACY_CANARY_BYTES,
+    isolationOk: intact === LEGACY_CANARY_BYTES,
   };
 }
 
-function runPipeline(mods, readings, threshold = 25) {
+function runPipeline(mods, readings, baseline, threshold = 15) {
   const s1 = runStage1(mods.validate, readings);
   if (!s1.ok) {
     return {
       ok: false,
       errorCode: s1.payload,
       peak: null,
-      deltas: [],
+      drifts: [],
+      sortedDrifts: [],
       summary: null,
       haltedAt: "validate",
       canaryIntact: s1.intact,
+      canaryTotal: LEGACY_CANARY_BYTES,
+      legacyCanaryIntact: s1.intact,
       isolationOk: s1.isolationOk,
     };
   }
-  const s2 = runStage2(mods.filter_spikes, readings, threshold);
-  const s3 = runStage3(mods.sla_summary, s2.deltas);
-  const minIntact = Math.min(s1.intact, s2.intact, s3.intact);
+  const s2 = runStage2(mods.baseline_drift, readings, baseline, threshold);
+  const s3 = runStage3(mods.sort_spikes, s2.drifts);
+  const s4 = runStage4(mods.sla_summary, s3.sortedDrifts);
+  const extIntact = Math.min(s2.intact, s3.intact);
+  const legIntact = Math.min(s1.intact, s4.intact);
   return {
     ok: true,
     errorCode: 0,
     peak: s1.payload,
-    deltas: s2.deltas,
-    summary: s3.summary,
+    drifts: s2.drifts,
+    sortedDrifts: s3.sortedDrifts,
+    summary: s4.summary,
     haltedAt: null,
-    canaryIntact: minIntact,
-    isolationOk: s1.isolationOk && s2.isolationOk && s3.isolationOk,
+    canaryIntact: extIntact,
+    canaryTotal: TOTAL_CANARY_BYTES,
+    legacyCanaryIntact: legIntact,
+    isolationOk: s1.isolationOk && s2.isolationOk && s3.isolationOk && s4.isolationOk,
   };
 }
 
@@ -107,78 +167,118 @@ function errorLabel(code) {
   return "Policy rejection (err " + code + ")";
 }
 
-function pyRefPipeline(readings, threshold = 25) {
-  if (readings.length === 0) return { ok: false, errorCode: -1, peak: null, deltas: [], summary: null };
+function pyRefPipeline(readings, baseline, threshold = 15) {
+  if (readings.length === 0) {
+    return { ok: false, errorCode: -1, peak: null, drifts: [], sortedDrifts: [], summary: null };
+  }
   let streak = 0;
   let peak = 0;
   for (const v of readings) {
-    if (v < 0 || v > 100) return { ok: false, errorCode: -2, peak: null, deltas: [], summary: null };
+    if (v < 0 || v > 100) {
+      return { ok: false, errorCode: -2, peak: null, drifts: [], sortedDrifts: [], summary: null };
+    }
     if (v > peak) peak = v;
     if (v >= 90) {
       streak++;
-      if (streak >= 3) return { ok: false, errorCode: -3, peak: null, deltas: [], summary: null };
+      if (streak >= 3) {
+        return { ok: false, errorCode: -3, peak: null, drifts: [], sortedDrifts: [], summary: null };
+      }
     } else {
       streak = 0;
     }
   }
-  const deltas = [];
-  for (let i = 1; i < readings.length; i++) {
-    const d = Math.abs(readings[i] - readings[i - 1]);
-    if (d > threshold) deltas.push(d);
+  const drifts = [];
+  const limit = Math.min(readings.length, baseline.length);
+  for (let i = 0; i < limit; i++) {
+    const diff = readings[i] - baseline[i];
+    if (diff > threshold) drifts.push(diff);
   }
-  let total = 0;
-  let maxJump = 0;
+  const buf = drifts.slice();
+  for (let i = 1; i < buf.length; i++) {
+    const key = buf[i];
+    let j = i - 1;
+    while (j >= 0 && buf[j] > key) {
+      buf[j + 1] = buf[j];
+      j--;
+    }
+    buf[j + 1] = key;
+  }
+  const n = buf.length;
+  const median = n > 0 ? buf[Math.floor(n / 2)] : 0;
+  const maxDrift = n > 0 ? buf[n - 1] : 0;
   let penalty = 0;
-  for (const d of deltas) {
-    total += d;
-    if (d > maxJump) maxJump = d;
-    penalty += d > 40 ? 5000 : 1500;
-  }
-  return { ok: true, errorCode: 0, peak, deltas, summary: [deltas.length, total, maxJump, penalty] };
-}
-
-function checkPipeline(mods) {
-  const cases = [
-    [[], 25],
-    [[42], 25],
-    [[0, 25, 25, 51, 100, 0], 25],
-    [[20, 90, 95, 92, 30], 25],
-    [[20, 90, 95, 89, 92, 93], 25],
-    [[10, 101, 20], 25],
-    [[10, -5, 20], 25],
-    [sampleDay(0), 25],
-    [sampleDay(0, true), 25],
-    [Array.from({ length: 256 }, (_, i) => i % 101), 25],
-  ];
-  for (const [arr, thr] of cases) {
-    const got = runPipeline(mods, arr, thr);
-    const want = pyRefPipeline(arr, thr);
-    if (!got.isolationOk) throw new Error("0xA5 canary violation");
-    if (got.ok !== want.ok || got.errorCode !== want.errorCode || got.peak !== want.peak) {
-      throw new Error("Stage 1 parity mismatch on len=" + arr.length);
-    }
-    if (JSON.stringify(got.deltas) !== JSON.stringify(want.deltas)) {
-      throw new Error("Stage 2 parity mismatch on len=" + arr.length);
-    }
-    if (JSON.stringify(got.summary) !== JSON.stringify(want.summary)) {
-      throw new Error("Stage 3 parity mismatch on len=" + arr.length);
-    }
-  }
-  return cases.length;
+  for (const d of buf) penalty += d > 40 ? 5000 : 1500;
+  return {
+    ok: true,
+    errorCode: 0,
+    peak,
+    drifts,
+    sortedDrifts: buf,
+    summary: [n, median, maxDrift, penalty],
+  };
 }
 
 const clampReading = n => Math.max(0, Math.min(100, Math.round(n)));
 
-function sampleDay(phase, quiet = false) {
-  return Array.from({ length: 96 }, (_, i) =>
-    clampReading(
-      45 +
-        10 * Math.sin(i * 0.25 + phase) +
-        5 * Math.cos(i * 0.61 - phase) +
-        3 * Math.sin(i * 2.1) +
-        (quiet ? 0 : i === 22 || i === 68 ? 43 : i === 49 ? -34 : 0)
-    )
+function sampleBaseline(length = 96) {
+  return Array.from({ length }, (_, i) =>
+    clampReading(42 + 10 * Math.sin(i * 0.25) + 5 * Math.cos(i * 0.61))
   );
+}
+
+function sampleDay(phase, quiet = false) {
+  const base = sampleBaseline(96);
+  return base.map((b, i) => {
+    const jitter = Math.round(3 * Math.sin(i * 2.1 + phase));
+    let spike = 0;
+    if (!quiet) {
+      if (i === 14) spike = 24;
+      else if (i === 22) spike = 46;
+      else if (i === 49) spike = -26;
+      else if (i === 68) spike = 33;
+      else if (i === 82) spike = 44;
+    }
+    return clampReading(b + jitter + spike);
+  });
+}
+
+function checkPipeline(mods) {
+  const base96 = sampleBaseline(96);
+  const cases = [
+    [[], base96, 15],
+    [[42], [20], 15],
+    [[80, 70, 60, 50], [], 15],
+    [[80, 90, 60, 50, 95], [30, 65, 20, 40, 45], 15],
+    [[20, 90, 95, 92, 30], [20, 20, 20, 20, 20], 15],
+    [[20, 90, 95, 89, 92, 93], [10, 10, 10, 10, 10, 10], 15],
+    [[10, 101, 20], [10, 10, 10], 15],
+    [[10, -5, 20], [10, 10, 10], 15],
+    [sampleDay(0), base96, 15],
+    [sampleDay(0, true), base96, 15],
+    [
+      Array.from({ length: 256 }, (_, i) => (i * 37) % 101),
+      Array.from({ length: 256 }, (_, i) => i % 40),
+      15,
+    ],
+  ];
+  for (const [arr, base, thr] of cases) {
+    const got = runPipeline(mods, arr, base, thr);
+    const want = pyRefPipeline(arr, base, thr);
+    if (!got.isolationOk) throw new Error("0xA5 canary violation");
+    if (got.ok !== want.ok || got.errorCode !== want.errorCode || got.peak !== want.peak) {
+      throw new Error("Stage 1 parity mismatch on len=" + arr.length);
+    }
+    if (JSON.stringify(got.drifts) !== JSON.stringify(want.drifts)) {
+      throw new Error("Stage 2 parity mismatch on len=" + arr.length);
+    }
+    if (JSON.stringify(got.sortedDrifts) !== JSON.stringify(want.sortedDrifts)) {
+      throw new Error("Stage 3 parity mismatch on len=" + arr.length);
+    }
+    if (JSON.stringify(got.summary) !== JSON.stringify(want.summary)) {
+      throw new Error("Stage 4 parity mismatch on len=" + arr.length);
+    }
+  }
+  return cases.length;
 }
 
 function clockTime(i) {
@@ -205,14 +305,22 @@ function setupTabs(root) {
       tab.tabIndex = selected ? 0 : -1;
       const panel = panels[idx];
       if (panel) {
-        panel.hidden = !selected;
-        if (selected) panel.tabIndex = 0;
-        else panel.removeAttribute("tabindex");
+        if (selected) {
+          panel.removeAttribute("hidden");
+          panel.tabIndex = 0;
+        } else {
+          panel.setAttribute("hidden", "until-found");
+          panel.removeAttribute("tabindex");
+        }
       }
     });
     if (focusTab) targetTab.focus();
   }
   tabs.forEach((tab, idx) => {
+    const panel = panels[idx];
+    if (panel) {
+      panel.addEventListener("beforematch", () => activate(tab, false));
+    }
     tab.addEventListener("click", () => activate(tab, false));
     tab.addEventListener("keydown", e => {
       let nextIdx = idx;
@@ -230,7 +338,7 @@ function setupTabs(root) {
 function startPipelineDemo() {
   const wave = $("wave");
   const limit = $("limit");
-  const stageKeys = ["validate", "filter_spikes", "sla_summary"];
+  const stageKeys = ["validate", "baseline_drift", "sort_spikes", "sla_summary"];
   const mods = {};
   const rawBytes = {};
   const urls = {};
@@ -246,13 +354,16 @@ function startPipelineDemo() {
     urls[key] = URL.createObjectURL(new Blob([bytes], { type: "application/wasm" }));
   }
 
+  const baseline = sampleBaseline(96);
   let readings = sampleDay(0);
   let selected = 22;
   let tampered = false;
 
   const pySrc = pipelinePrograms.python_source.trim();
   $("pipePythonSource").textContent = pySrc;
-  const pyUrl = URL.createObjectURL(new Blob([pipelinePrograms.python_source], { type: "text/plain" }));
+  const pyUrl = URL.createObjectURL(
+    new Blob([pipelinePrograms.python_source], { type: "text/plain" })
+  );
   $("pipePythonDownload").href = pyUrl;
   $("copyPipelinePy").addEventListener("click", async () => {
     try {
@@ -279,68 +390,82 @@ function startPipelineDemo() {
   }
   const totalBytes = stageKeys.reduce((s, k) => s + mods[k].size, 0);
   $("stageAbiMeta").textContent =
-    "3 chained modules (" +
+    "4 chained modules (" +
     totalBytes +
     " bytes total) · " +
     stageKeys.reduce((s, k) => s + mods[k].imports, 0) +
     " host imports · " +
     TOTAL_CANARY_BYTES +
-    " bytes of 0xA5 canary guards per stage.";
+    " B 0xA5 guards on extended Stages 2 & 3 (" +
+    LEGACY_CANARY_BYTES +
+    " B on Stages 1 & 4).";
   $("stageWasmCommands").textContent = stageKeys
     .map(k => pipelinePrograms.stages[k].wasmtime_cmd)
     .join("\n");
 
   async function renderReceipt() {
-    const activeBytes = rawBytes.filter_spikes.slice();
+    const targetKey = "sort_spikes";
+    const activeBytes = rawBytes[targetKey].slice();
     if (tampered) activeBytes[activeBytes.length - 1] ^= 0x01;
-    const s2Sha = await sha256Hex(activeBytes);
-    const verified = s2Sha === pipelinePrograms.stages.filter_spikes.sha256;
+    const s3Sha = await sha256Hex(activeBytes);
+    const verified = s3Sha === pipelinePrograms.stages[targetKey].sha256;
     const badge = $("receiptStatus");
     badge.textContent = verified
-      ? "VERIFIED · Stage 2 SHA-256 matches pinned manifest (0 host imports)"
-      : "REJECTED · 1-bit tamper detected in Stage 2 (expected " +
-        pipelinePrograms.stages.filter_spikes.sha256.slice(0, 12) +
+      ? "VERIFIED · Stage 3 SHA-256 matches pinned manifest (0 host imports)"
+      : "REJECTED · 1-bit tamper detected in Stage 3 (expected " +
+        pipelinePrograms.stages[targetKey].sha256.slice(0, 12) +
         "..., got " +
-        s2Sha.slice(0, 12) +
+        s3Sha.slice(0, 12) +
         "...)";
     badge.dataset.state = verified ? "ok" : "error";
     const receipt = {
-      schemaVersion: 1,
+      schemaVersion: 2,
       kind: "verified_arena_dag_receipt",
       status: verified ? "manifest_verified" : "tamper_rejected",
       dagSha256: pipelinePrograms.dag_sha256,
       hostPolicy: "pure_arena_no_imports",
-      canaryGuards: TOTAL_CANARY_BYTES + "/" + TOTAL_CANARY_BYTES + " intact (0xA5)",
+      canaryGuards:
+        TOTAL_CANARY_BYTES +
+        "/" +
+        TOTAL_CANARY_BYTES +
+        " extended (5 bands), " +
+        LEGACY_CANARY_BYTES +
+        "/" +
+        LEGACY_CANARY_BYTES +
+        " legacy (3 bands) intact (0xA5)",
       stages: stageKeys.map(k => ({
         name: k,
         mode: pipelinePrograms.stages[k].mode,
+        guardBands: pipelinePrograms.stages[k].guard_bands,
         sizeBytes: mods[k].size,
-        wasmSha256: k === "filter_spikes" ? s2Sha : mods[k].sha256,
+        wasmSha256: k === targetKey ? s3Sha : mods[k].sha256,
         expectedSha256: mods[k].sha256,
-        matches: k === "filter_spikes" ? verified : true,
+        matches: k === targetKey ? verified : true,
       })),
     };
     $("receiptJson").textContent = JSON.stringify(receipt, null, 2);
-    $("tamperBtn").textContent = tampered ? "Restore valid Wasm" : "Tamper 1 bit in Stage 2";
+    $("tamperBtn").textContent = tampered ? "Restore valid Wasm" : "Tamper 1 bit in Stage 3";
   }
 
   function render() {
     const thr = Number(limit.value);
     $("level").textContent = thr;
-    const res = runPipeline(mods, readings, thr);
-    const ref = pyRefPipeline(readings, thr);
+    const res = runPipeline(mods, readings, baseline, thr);
+    const ref = pyRefPipeline(readings, baseline, thr);
     const parityOk =
       res.ok === ref.ok &&
       res.errorCode === ref.errorCode &&
-      JSON.stringify(res.deltas) === JSON.stringify(ref.deltas) &&
+      JSON.stringify(res.drifts) === JSON.stringify(ref.drifts) &&
+      JSON.stringify(res.sortedDrifts) === JSON.stringify(ref.sortedDrifts) &&
       JSON.stringify(res.summary) === JSON.stringify(ref.summary);
 
     $("canaryStatus").textContent =
-      "0xA5 canaries: " +
       res.canaryIntact +
       "/" +
-      TOTAL_CANARY_BYTES +
-      " intact · Python parity: " +
+      res.canaryTotal +
+      " 0xA5 canaries intact" +
+      (res.ok ? "" : " (halted at Stage 1)") +
+      " · Python parity: " +
       (parityOk ? "MATCH" : "MISMATCH");
 
     if (!res.ok) {
@@ -350,28 +475,31 @@ function startPipelineDemo() {
       $("pipeStage2").dataset.state = "halted";
       $("pipeStage3").textContent = "HALTED";
       $("pipeStage3").dataset.state = "halted";
+      $("pipeStage4").textContent = "HALTED";
+      $("pipeStage4").dataset.state = "halted";
       $("pipeHeadline").textContent = errorLabel(res.errorCode);
-      $("pipeDetail").textContent = "Fail-closed: Stages 2 and 3 did not execute.";
+      $("pipeDetail").textContent = "Fail-closed: Stages 2, 3, and 4 did not execute.";
     } else {
-      const [count, totalDelta, maxJump, penaltyCents] = res.summary;
+      const [count, medianDrift, maxDrift, penaltyCents] = res.summary;
       $("pipeStage1").textContent = "OK · peak " + res.peak + "%";
       $("pipeStage1").dataset.state = "ok";
-      $("pipeStage2").textContent = count + (count === 1 ? " spike" : " spikes");
+      $("pipeStage2").textContent = count + (count === 1 ? " drift" : " drifts");
       $("pipeStage2").dataset.state = "ok";
-      $("pipeStage3").textContent = moneyCents(penaltyCents) + " SLA";
+      $("pipeStage3").textContent =
+        count === 0 ? "[]" : "[" + res.sortedDrifts.slice(0, 4).join(", ") + (count > 4 ? ", ..." : "") + "]";
       $("pipeStage3").dataset.state = "ok";
+      $("pipeStage4").textContent = moneyCents(penaltyCents) + " SLA";
+      $("pipeStage4").dataset.state = "ok";
       $("pipeHeadline").textContent =
-        count === 0
-          ? "No SLA alerts"
-          : moneyCents(penaltyCents) + " estimated SLA penalty";
+        count === 0 ? "No SLA alerts" : moneyCents(penaltyCents) + " estimated SLA penalty";
       $("pipeDetail").textContent =
         count === 0
-          ? "Peak " + res.peak + "% · 0 jumps > " + thr + " pts"
+          ? "Peak " + res.peak + "% · 0 drifts > " + thr + " pts above baseline"
           : count +
-            " alerts · sum delta " +
-            totalDelta +
-            " pts · max jump " +
-            maxJump +
+            " alerts · median drift " +
+            medianDrift +
+            " pts · max drift " +
+            maxDrift +
             " pts";
     }
 
@@ -379,15 +507,29 @@ function startPipelineDemo() {
     const x = i => 10 + (i * (w - 20)) / (readings.length - 1);
     const y = v => 146 - Math.max(0, Math.min(100, v)) * 1.15;
     const pts = readings.map((v, i) => x(i) + "," + y(v)).join(" ");
-    const jumpIdxs = [];
-    for (let i = 1; i < readings.length; i++) {
-      if (Math.abs(readings[i] - readings[i - 1]) > thr) jumpIdxs.push(i);
+    const basePts = baseline.map((v, i) => x(i) + "," + y(v)).join(" ");
+    const driftIdxs = [];
+    for (let i = 0; i < Math.min(readings.length, baseline.length); i++) {
+      if (readings[i] - baseline[i] > thr) driftIdxs.push(i);
     }
     const selVal = readings[selected];
-    const selLabel = clockTime(selected) + " · " + selVal + "%";
+    const selDiff = selVal - baseline[selected];
+    const selLabel =
+      clockTime(selected) +
+      " · " +
+      selVal +
+      "% (base " +
+      baseline[selected] +
+      "%, " +
+      (selDiff >= 0 ? "+" : "") +
+      selDiff +
+      ")";
     wave.setAttribute("viewBox", "0 0 " + w + " 160");
     wave.setAttribute("aria-valuenow", String(Math.max(0, Math.min(100, selVal))));
-    wave.setAttribute("aria-valuetext", clockTime(selected) + ", " + selVal + " percent");
+    wave.setAttribute(
+      "aria-valuetext",
+      clockTime(selected) + ", " + selVal + " percent, baseline " + baseline[selected] + " percent"
+    );
     wave.innerHTML =
       '<defs><linearGradient id="wash" x1="0" y1="0" x2="0" y2="1">' +
       '<stop stop-color="var(--blue)" stop-opacity=".2"/>' +
@@ -406,10 +548,13 @@ function startPipelineDemo() {
       " " +
       (w - 10) +
       ',146" fill="url(#wash)"/>' +
+      '<polyline class="baseline-line" points="' +
+      basePts +
+      '"/>' +
       '<polyline points="' +
       pts +
       '" stroke="var(--blue)" stroke-width="2" stroke-linejoin="round" fill="none"/>' +
-      jumpIdxs
+      driftIdxs
         .map(
           i =>
             '<circle cx="' +
@@ -428,7 +573,7 @@ function startPipelineDemo() {
       y(selVal) +
       '" r="7" stroke="var(--blue)" stroke-width="2" fill="none"/>' +
       '<text x="' +
-      Math.max(58, Math.min(w - 58, x(selected))) +
+      Math.max(105, Math.min(w - 105, x(selected))) +
       '" y="16" text-anchor="middle" fill="var(--text)">' +
       selLabel +
       "</text>";
@@ -482,12 +627,12 @@ function startPipelineDemo() {
   $("pipeNormal").addEventListener("click", () => {
     readings = sampleDay(0);
     selected = 22;
-    limit.value = 25;
+    limit.value = 15;
     render();
   });
   $("pipeSpike").addEventListener("click", () => {
     selected = (selected + 17) % readings.length;
-    readings[selected] = readings[selected] === 100 ? 0 : 100;
+    readings[selected] = clampReading(baseline[selected] + 45);
     render();
   });
   $("pipeOverload").addEventListener("click", () => {
@@ -511,23 +656,42 @@ function startPipelineDemo() {
         n +
         "/" +
         n +
-        " edge cases matched Python bit-for-bit (empty, overload, corrupt, 256 readings) with 192/192 0xA5 canaries intact.";
+        " edge cases matched Python bit-for-bit (empty, mismatched lengths, overload, corrupt, 256 readings) with " +
+        TOTAL_CANARY_BYTES +
+        "/" +
+        TOTAL_CANARY_BYTES +
+        " extended and " +
+        LEGACY_CANARY_BYTES +
+        "/" +
+        LEGACY_CANARY_BYTES +
+        " legacy 0xA5 canaries intact.";
     } catch (err) {
       $("pipeCheckResult").textContent = err.message;
     }
   });
   $("pipeSpeed").addEventListener("click", () => {
     const thr = Number(limit.value);
-    runPipeline(mods, readings, thr);
+    runPipeline(mods, readings, baseline, thr);
+    fillAndWriteExtended(mods.baseline_drift.memory, readings, baseline);
+    fillCanaries(mods.sort_spikes.memory, EXTENDED_GUARD_BANDS);
+    fillCanaries(mods.sla_summary.memory, LEGACY_GUARD_BANDS);
     const t0 = performance.now();
     for (let i = 0; i < 10000; i++) {
       mods.validate.run(IN_BASE, readings.length, OUT_BASE);
-      const c = mods.filter_spikes.run(IN_BASE, readings.length, OUT_BASE, thr);
-      mods.sla_summary.run(OUT_BASE, c, OUT_BASE);
+      const c = mods.baseline_drift.run(
+        IN_BASE,
+        readings.length,
+        OUT_BASE,
+        thr,
+        IN2_BASE,
+        baseline.length
+      );
+      const sc = mods.sort_spikes.run(IN_BASE, c, OUT_BASE, SCRATCH_BASE);
+      mods.sla_summary.run(OUT_BASE, sc, OUT_BASE);
     }
     const elapsed = performance.now() - t0;
     $("pipeTimeResult").textContent =
-      "10,000 chained 3-stage Wasm calls in " +
+      "10,000 chained 4-stage Wasm calls in " +
       elapsed.toFixed(1) +
       " ms here (warm loop only; excludes compilation and receipt signing).";
   });
@@ -546,14 +710,19 @@ function startPipelineDemo() {
 if (typeof module !== "undefined") {
   module.exports = {
     CANARY_BYTE,
+    LEGACY_CANARY_BYTES,
     TOTAL_CANARY_BYTES,
+    LEGACY_GUARD_BANDS,
+    EXTENDED_GUARD_BANDS,
     runStage1,
     runStage2,
     runStage3,
+    runStage4,
     runPipeline,
     pyRefPipeline,
     checkPipeline,
     sampleDay,
+    sampleBaseline,
     clockTime,
   };
 }
