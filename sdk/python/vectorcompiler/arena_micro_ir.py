@@ -849,9 +849,7 @@ def eval_arena_micro_ir_exact(
         if op == "buf_get":
             ki = _i32(int(_ev(e[1], idx)))
             return (
-                scratch_buf[ki]
-                if 0 <= ki < spec.scratch_len
-                else (0.0 if buf_et == "f32" else 0)
+                scratch_buf[ki] if 0 <= ki < spec.scratch_len else (0.0 if buf_et == "f32" else 0)
             )
         if op == "neg":
             x = _ev(e[1], idx)
