@@ -8,13 +8,13 @@ VectorCompiler explores how AI can build small tools directly. An **execution mo
 
 **[Try the 4-stage pipeline →](https://alphabetsoup16.github.io/VectorComplier/#pipeline)** · [Run locally](#try-the-compiler) · [Python SDK](sdk/python/README.md) · [Models](https://huggingface.co/swolf616/vectorcompiler)
 
-## Two consolidated demos, with exact Python equivalents
+## Run the same calculation in Wasm and Python
 
-[Run the 4-stage stateful Telemetry & SLA pipeline](https://alphabetsoup16.github.io/VectorComplier/#pipeline) in your browser alongside its exact Python equivalent. Four chained WebAssembly modules (**1,387 bytes total**, zero host imports) guard linear memory with `0xA5` canaries (**320 bytes / 5 bands** on multi-input `baseline_drift` and scratch-sorting `sort_spikes`, **192 bytes / 3 bands** on `validate` and `sla_summary`) and halt fail-closed on invalid or sustained-overload batches.
+[Turn 2,880 server readings into a monthly credit](https://alphabetsoup16.github.io/VectorComplier/#pipeline). Add a spike on day 30 and watch the credit rise by $50. Download the Python script to replay your edited month.
 
 | Try it in your browser | What to look for |
 | --- | --- |
-| [4-stage Telemetry & SLA pipeline](https://alphabetsoup16.github.io/VectorComplier/#pipeline) | `Result<i32, i32>` gate -> multi-input `(a, b, s0)` `baseline_drift` -> scratch `buf` insertion sort `sort_spikes` -> `record<4xi32>` SLA summary, exact Python code, and 1-bit tamper rejection on Stage 3. |
+| [Follow the calculation](https://alphabetsoup16.github.io/VectorComplier/#trace) | Four Wasm modules check readings, find unusual jumps, sort them and calculate daily credits. Select a step to inspect the matching Python function. |
 | [Live invoice rule compiler](https://alphabetsoup16.github.io/VectorComplier/#demo) | Edit the rule (20% -> 30% off) to rebuild both Wasm and Python side by side; total drops from $451 to $401.50. |
 | [Catch a boundary bug](https://alphabetsoup16.github.io/VectorComplier/#verify) | See why “over $100” and “at least $100” can pass the same test and disagree at the boundary. |
 | [Compare a million invoices](https://alphabetsoup16.github.io/VectorComplier/#scale) | Recorded median runtime: `150.62 ms` in CPython vs `10.54 ms` in Wasm (`14.3×`). |

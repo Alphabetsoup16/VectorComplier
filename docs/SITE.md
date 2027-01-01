@@ -1,9 +1,9 @@
 # Maintaining the public demo
 
-The README gives the short explanation. [GitHub Pages](https://alphabetsoup16.github.io/VectorComplier/) showcases two consolidated interactive demos alongside their exact Python equivalents:
+The [public demo](https://alphabetsoup16.github.io/VectorComplier/) pairs two browser programs with runnable Python. No live inference runs on the page.
 
-1. **4-stage stateful Telemetry & SLA pipeline (`#pipeline`):** Chains four real `ArenaMicroIRSpec` WebAssembly modules (`validate` `Result<i32, i32>` -> `baseline_drift` multi-input `(a, b, s0)` `list<i32>` -> `sort_spikes` mutable scratch `buf` insertion sort `list<i32>` -> `sla_summary` `record<4xi32>`, `1,387 bytes` total, `0` host imports) with live `0xA5` canary guard-band checks (`320/320` on extended 5-band Stages 2 and 3, `192/192` on legacy 3-band Stages 1 and 4), side-by-side Python code, WebCrypto SHA-256 verification, and an interactive 1-bit tamper test on Stage 3.
-2. **Live invoice rule compiler (`#demo`) & boundary verifier (`#verify`):** Rebuilds both Wasm and Python from a fixed English rule and demonstrates a `>` vs `>=` boundary counterexample.
+- **Service credits** (`#pipeline`, `#trace`). Four prepared modules validate 96 CPU readings, filter against a baseline, sort jumps in scratch memory and calculate daily credits. JavaScript links the modules, caches the first 29 days until the threshold changes and totals all 30. The final day is editable. A rejected batch holds the month. The Python download includes the current inputs and the aggregation loop. The on-page reference runs in JavaScript. CI checks parity with real Python.
+- **Invoice** (`#demo`, `#verify`, `#scale`). A fixed pattern generates Python and Wasm. Price edits reuse the program. The expandable comparison changes one boundary and retests three prices. The recorded million-order timings cover only the default workload.
 
 Use [DESIGN.md](DESIGN.md) for the visual language, interaction patterns and voice.
 
@@ -37,5 +37,7 @@ MANIFOLD_BIN="$PWD/target/release/manifold" python3 examples/verified_pipeline_d
 node scripts/check_site.mjs
 python3 -m http.server 8000 --bind 127.0.0.1 --directory docs
 ```
+
+Check the $2,840 starting credit and the $2,890 credit after one spike. Run the edited download with Python and compare cents. Test at 320 px and a desktop width. Scroll over the chart without editing, then tap to edit.
 
 Open [the local page](http://127.0.0.1:8000/) and test phone/desktop widths, dark/light themes, keyboard controls, all 3 pipeline tabs, scenario presets, the 1-bit tamper toggle, invoice edits, boundary counterexample, and benchmark chart modes.

@@ -160,13 +160,6 @@ function runPipeline(mods, readings, baseline, threshold = 15) {
   };
 }
 
-function errorLabel(code) {
-  if (code === -1) return "Empty batch (err -1)";
-  if (code === -2) return "Out-of-range reading < 0 or > 100 (err -2)";
-  if (code === -3) return "Sustained overload >= 90% for 3 intervals (err -3)";
-  return "Policy rejection (err " + code + ")";
-}
-
 function pyRefPipeline(readings, baseline, threshold = 15) {
   if (readings.length === 0) {
     return { ok: false, errorCode: -1, peak: null, drifts: [], sortedDrifts: [], summary: null };
@@ -285,8 +278,9 @@ function clockTime(i) {
   return String(Math.floor(i / 4)).padStart(2, "0") + ":" + ["00", "15", "30", "45"][i % 4];
 }
 
+const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 function moneyCents(cents) {
-  return "$" + (cents / 100).toFixed(2);
+  return usd.format(cents / 100);
 }
 
 async function sha256Hex(bytes) {
@@ -335,7 +329,43 @@ function setupTabs(root) {
   });
 }
 
+// The host dispatches one independent batch per day. The last day is editable.
+function sampleMonth() {
+  const days = Array.from({ length: 29 }, (_, d) => {
+    const values = sampleDay(d, true);
+    for (let j = 0; j < (7 * d + 3) % 9; j++) {
+      const i = (13 * d + 17 * j) % values.length;
+      values[i] = clampReading(values[i] + 12 + (31 * d + 11 * j) % 42);
+    }
+    return values;
+  });
+  return [...days, sampleDay(0)];
+}
+
+function pythonReplay(source, days, baseline, threshold) {
+  return source.trim() + `
+
+
+if __name__ == "__main__":
+    baseline = ${JSON.stringify(baseline)}
+    days = [
+        ${days.map(day => JSON.stringify(day)).join(",\n        ")}
+    ]
+    credits = []
+    for day, readings in enumerate(days, 1):
+        result = run_pipeline(readings, baseline, ${threshold})
+        if not result["ok"]:
+            print("Stopped on day", day, result["error_code"])
+            break
+        credits.append(result["summary"][3])
+    else:
+        print("Day 30:", credits[-1])
+        print("Month:", sum(credits))
+`;
+}
+
 function startPipelineDemo() {
+  const $ = id => document.getElementById(id);
   const wave = $("wave");
   const limit = $("limit");
   const stageKeys = ["validate", "baseline_drift", "sort_spikes", "sla_summary"];
@@ -355,25 +385,54 @@ function startPipelineDemo() {
   }
 
   const baseline = sampleBaseline(96);
-  let readings = sampleDay(0);
+  const days = sampleMonth();
+  let readings = days.at(-1);
+  let lastThreshold, priorDays;
+  const bars = days.map(() => $("month").appendChild(document.createElement("span")));
+  const steps = [...document.querySelectorAll(".stage-card")];
+  let step = 3, replay, result;
+  const functions = pipelinePrograms.python_source.split(/(?=^def )/m).slice(1);
+  function inspect() {
+    const full = step === -1;
+    steps.forEach((b, i) => b.setAttribute("aria-pressed", String(i === step)));
+    $("stageName").textContent = full ? "All 30 days" : steps[step].firstElementChild.textContent;
+    $("showAll").textContent = full ? "Show step 4" : "Full script";
+    const code = full ? replay : functions[step].trim();
+    if ($("pipePythonSource").textContent !== code) {
+      $("pipePythonSource").textContent = code;
+      $("pipePythonSource").scrollTo(0, 0);
+    }
+    $("stageResult").textContent = full ? "Monthly credit · " + $("monthTotal").textContent :
+      "Day 30 → " + (!result.ok && step > 0 ? "Skipped" :
+      JSON.stringify([result.ok ? ["ok",result.peak] : ["err",result.errorCode], result.drifts,
+        result.sortedDrifts, result.summary][step])) + (result.ok && step === 3 ? " · alerts, upper median, maximum, cents" : "");
+  }
+  steps.forEach((button,i) => button.addEventListener("click", () => {
+    step = i;
+    $("tabPy").click();
+    inspect();
+    if (matchMedia("(max-width:1040px)").matches) $("pipelineTabs").scrollIntoView({block:"nearest"});
+  }));
+  $("showAll").onclick = () => { step = step === -1 ? 3 : -1; inspect(); };
   let selected = 22;
   let tampered = false;
 
-  const pySrc = pipelinePrograms.python_source.trim();
-  $("pipePythonSource").textContent = pySrc;
-  const pyUrl = URL.createObjectURL(
-    new Blob([pipelinePrograms.python_source], { type: "text/plain" })
-  );
-  $("pipePythonDownload").href = pyUrl;
+  let pyUrl;
+  function updateScript(threshold) {
+    replay = pythonReplay(pipelinePrograms.python_source, days, baseline, threshold);
+    if (pyUrl) URL.revokeObjectURL(pyUrl);
+    pyUrl = URL.createObjectURL(new Blob([replay], { type: "text/plain" }));
+    $("pipePythonDownload").href = pyUrl;
+  }
   $("copyPipelinePy").addEventListener("click", async () => {
     try {
-      await navigator.clipboard.writeText(pySrc);
+      await navigator.clipboard.writeText(replay);
       $("copyPipelinePy").textContent = "Copied Python";
     } catch {
       $("copyPipelinePy").textContent = "Copy unavailable";
     }
     setTimeout(() => {
-      $("copyPipelinePy").textContent = "Copy Python";
+      $("copyPipelinePy").textContent = "Copy script";
     }, 1800);
   });
 
@@ -405,18 +464,19 @@ function startPipelineDemo() {
 
   async function renderReceipt() {
     const targetKey = "sort_spikes";
+    if (!globalThis.crypto?.subtle) {
+      $("receiptStatus").textContent = "Fingerprint checks require HTTPS or localhost.";
+      $("tamperBtn").disabled = true;
+      return;
+    }
     const activeBytes = rawBytes[targetKey].slice();
     if (tampered) activeBytes[activeBytes.length - 1] ^= 0x01;
-    const s3Sha = await sha256Hex(activeBytes);
-    const verified = s3Sha === pipelinePrograms.stages[targetKey].sha256;
+    const snapshot = tampered;
+    const hashes = await Promise.all(stageKeys.map(k => sha256Hex(k === targetKey ? activeBytes : rawBytes[k])));
+    if (snapshot !== tampered) return;
+    const verified = stageKeys.every((k,i) => hashes[i] === mods[k].sha256);
     const badge = $("receiptStatus");
-    badge.textContent = verified
-      ? "VERIFIED · Stage 3 SHA-256 matches pinned manifest (0 host imports)"
-      : "REJECTED · 1-bit tamper detected in Stage 3 (expected " +
-        pipelinePrograms.stages[targetKey].sha256.slice(0, 12) +
-        "..., got " +
-        s3Sha.slice(0, 12) +
-        "...)";
+    badge.textContent = verified ? "All four module fingerprints match" : "Fingerprint mismatch · copy rejected";
     badge.dataset.state = verified ? "ok" : "error";
     const receipt = {
       schemaVersion: 2,
@@ -424,50 +484,54 @@ function startPipelineDemo() {
       status: verified ? "manifest_verified" : "tamper_rejected",
       dagSha256: pipelinePrograms.dag_sha256,
       hostPolicy: "pure_arena_no_imports",
-      canaryGuards:
-        TOTAL_CANARY_BYTES +
-        "/" +
-        TOTAL_CANARY_BYTES +
-        " extended (5 bands), " +
-        LEGACY_CANARY_BYTES +
-        "/" +
-        LEGACY_CANARY_BYTES +
-        " legacy (3 bands) intact (0xA5)",
-      stages: stageKeys.map(k => ({
+      stages: stageKeys.map((k,i) => ({
         name: k,
         mode: pipelinePrograms.stages[k].mode,
         guardBands: pipelinePrograms.stages[k].guard_bands,
         sizeBytes: mods[k].size,
-        wasmSha256: k === targetKey ? s3Sha : mods[k].sha256,
+        wasmSha256: hashes[i],
         expectedSha256: mods[k].sha256,
-        matches: k === targetKey ? verified : true,
+        matches: hashes[i] === mods[k].sha256,
       })),
     };
     $("receiptJson").textContent = JSON.stringify(receipt, null, 2);
     $("tamperBtn").textContent = tampered ? "Restore valid Wasm" : "Tamper 1 bit in Stage 3";
   }
 
+  const canSpike = (v,i) => v <= baseline[i]+15 && baseline[i]<44;
   function render() {
     const thr = Number(limit.value);
     $("level").textContent = thr;
-    const res = runPipeline(mods, readings, baseline, thr);
+    if (thr !== lastThreshold) {
+      priorDays = days.slice(0,-1).map(day => runPipeline(mods, day, baseline, thr));
+      lastThreshold = thr;
+    }
+    days[29] = readings;
+    const res = result = runPipeline(mods, readings, baseline, thr);
+    const runs = [...priorDays, res];
+    const passed = runs.every(day => day.ok && day.isolationOk);
+    const credits = runs.map(day => day.summary?.[3] ?? 0);
+    const max = Math.max(1, ...credits);
+    bars.forEach((bar,i) => {
+      bar.style.height = (100 * credits[i] / max) + "%";
+      bar.title = "Day " + (i+1) + " · " + (runs[i].ok ? moneyCents(credits[i]) : "Stopped");
+    });
+    $("monthTotal").textContent = passed ? moneyCents(credits.reduce((a,b) => a+b,0)) : "On hold";
+    $("pipeSpike").disabled = !res.ok || !readings.some(canSpike);
+    $("pipeSpeed").disabled = !passed;
+    $("pipeTimeResult").textContent = "";
+    updateScript(thr);
     const ref = pyRefPipeline(readings, baseline, thr);
     const parityOk =
       res.ok === ref.ok &&
+      res.peak === ref.peak &&
       res.errorCode === ref.errorCode &&
       JSON.stringify(res.drifts) === JSON.stringify(ref.drifts) &&
       JSON.stringify(res.sortedDrifts) === JSON.stringify(ref.sortedDrifts) &&
       JSON.stringify(res.summary) === JSON.stringify(ref.summary);
 
-    $("canaryStatus").textContent =
-      res.canaryIntact +
-      "/" +
-      res.canaryTotal +
-      " 0xA5 canaries intact" +
-      (res.ok ? "" : " (halted at Stage 1)") +
-      " · Python parity: " +
-      (parityOk ? "MATCH" : "MISMATCH");
-
+    $("canaryStatus").textContent = (runs.every(day => day.isolationOk) ? "Memory guards intact" : "Guard check failed") +
+      " · Day 30 JavaScript reference " + (parityOk ? "matches" : "differs");
     if (!res.ok) {
       $("pipeStage1").textContent = "ERR " + res.errorCode;
       $("pipeStage1").dataset.state = "error";
@@ -477,32 +541,29 @@ function startPipelineDemo() {
       $("pipeStage3").dataset.state = "halted";
       $("pipeStage4").textContent = "HALTED";
       $("pipeStage4").dataset.state = "halted";
-      $("pipeHeadline").textContent = errorLabel(res.errorCode);
-      $("pipeDetail").textContent = "Fail-closed: Stages 2, 3, and 4 did not execute.";
+      $("pipeHeadline").textContent = "Stopped";
+      $("pipeDetail").textContent = res.errorCode === -3 ? "Three readings at 90% or higher. Review the overload before billing." : "Invalid reading. Reset the day to resume billing.";
     } else {
-      const [count, medianDrift, maxDrift, penaltyCents] = res.summary;
+      const [count, , maxDrift, penaltyCents] = res.summary;
       $("pipeStage1").textContent = "OK · peak " + res.peak + "%";
       $("pipeStage1").dataset.state = "ok";
-      $("pipeStage2").textContent = count + (count === 1 ? " drift" : " drifts");
+      $("pipeStage2").textContent = count + (count === 1 ? " alert" : " alerts");
       $("pipeStage2").dataset.state = "ok";
       $("pipeStage3").textContent =
         count === 0 ? "[]" : "[" + res.sortedDrifts.slice(0, 4).join(", ") + (count > 4 ? ", ..." : "") + "]";
       $("pipeStage3").dataset.state = "ok";
-      $("pipeStage4").textContent = moneyCents(penaltyCents) + " SLA";
+      $("pipeStage4").textContent = moneyCents(penaltyCents);
       $("pipeStage4").dataset.state = "ok";
-      $("pipeHeadline").textContent =
-        count === 0 ? "No SLA alerts" : moneyCents(penaltyCents) + " estimated SLA penalty";
-      $("pipeDetail").textContent =
-        count === 0
-          ? "Peak " + res.peak + "% · 0 drifts > " + thr + " pts above baseline"
-          : count +
-            " alerts · median drift " +
-            medianDrift +
-            " pts · max drift " +
-            maxDrift +
-            " pts";
+      $("pipeHeadline").textContent = moneyCents(penaltyCents);
+      const high = res.drifts.filter(d => d > 40).length;
+      $("pipeDetail").textContent = count ? `${count - high} × $15 + ${high} × $50 · Peak jump +${maxDrift} pts` : "No jumps above the threshold today";
     }
+    inspect();
 
+    draw(thr);
+  }
+
+  function draw(thr) {
     const w = wave.clientWidth || 480;
     const x = i => 10 + (i * (w - 20)) / (readings.length - 1);
     const y = v => 146 - Math.max(0, Math.min(100, v)) * 1.15;
@@ -514,16 +575,7 @@ function startPipelineDemo() {
     }
     const selVal = readings[selected];
     const selDiff = selVal - baseline[selected];
-    const selLabel =
-      clockTime(selected) +
-      " · " +
-      selVal +
-      "% (base " +
-      baseline[selected] +
-      "%, " +
-      (selDiff >= 0 ? "+" : "") +
-      selDiff +
-      ")";
+    const selLabel = clockTime(selected) + " · " + selVal + "% · " + (selDiff >= 0 ? "+" : "") + selDiff + " pts";
     wave.setAttribute("viewBox", "0 0 " + w + " 160");
     wave.setAttribute("aria-valuenow", String(Math.max(0, Math.min(100, selVal))));
     wave.setAttribute(
@@ -590,11 +642,15 @@ function startPipelineDemo() {
   }
 
   wave.addEventListener("pointerdown", e => {
+    if (e.pointerType === "touch") return;
     wave.setPointerCapture(e.pointerId);
     editWave(e);
   });
+  wave.addEventListener("pointerup", e => {
+    if (e.pointerType === "touch") editWave(e);
+  });
   wave.addEventListener("pointermove", e => {
-    if (wave.hasPointerCapture(e.pointerId)) editWave(e);
+    if (e.pointerType !== "touch" && wave.hasPointerCapture(e.pointerId)) editWave(e);
   });
   wave.addEventListener("keydown", e => {
     switch (e.key) {
@@ -631,7 +687,9 @@ function startPipelineDemo() {
     render();
   });
   $("pipeSpike").addEventListener("click", () => {
-    selected = (selected + 17) % readings.length;
+    const next = readings.findIndex(canSpike);
+    if (next < 0 || !result.ok) return;
+    selected = next;
     readings[selected] = clampReading(baseline[selected] + 45);
     render();
   });
@@ -656,7 +714,7 @@ function startPipelineDemo() {
         n +
         "/" +
         n +
-        " edge cases matched Python bit-for-bit (empty, mismatched lengths, overload, corrupt, 256 readings) with " +
+        " edge cases matched the JavaScript reference (empty, mismatched lengths, overload, corrupt, 256 readings) with " +
         TOTAL_CANARY_BYTES +
         "/" +
         TOTAL_CANARY_BYTES +
@@ -672,28 +730,13 @@ function startPipelineDemo() {
   $("pipeSpeed").addEventListener("click", () => {
     const thr = Number(limit.value);
     runPipeline(mods, readings, baseline, thr);
-    fillAndWriteExtended(mods.baseline_drift.memory, readings, baseline);
-    fillCanaries(mods.sort_spikes.memory, EXTENDED_GUARD_BANDS);
-    fillCanaries(mods.sla_summary.memory, LEGACY_GUARD_BANDS);
     const t0 = performance.now();
-    for (let i = 0; i < 10000; i++) {
-      mods.validate.run(IN_BASE, readings.length, OUT_BASE);
-      const c = mods.baseline_drift.run(
-        IN_BASE,
-        readings.length,
-        OUT_BASE,
-        thr,
-        IN2_BASE,
-        baseline.length
-      );
-      const sc = mods.sort_spikes.run(IN_BASE, c, OUT_BASE, SCRATCH_BASE);
-      mods.sla_summary.run(OUT_BASE, sc, OUT_BASE);
-    }
+    for (let i = 0; i < 10000; i++) runPipeline(mods, readings, baseline, thr);
     const elapsed = performance.now() - t0;
     $("pipeTimeResult").textContent =
       "10,000 chained 4-stage Wasm calls in " +
       elapsed.toFixed(1) +
-      " ms here (warm loop only; excludes compilation and receipt signing).";
+      " ms here (warm, including data copies and guard checks).";
   });
   $("tamperBtn").addEventListener("click", () => {
     tampered = !tampered;
@@ -701,10 +744,10 @@ function startPipelineDemo() {
   });
 
   setupTabs($("pipelineTabs"));
-  $("pipelineApp").hidden = false;
+  $("pipelineApp").hidden = $("trace").hidden = false;
   render();
   renderReceipt();
-  new ResizeObserver(render).observe(wave);
+  new ResizeObserver(() => draw(Number(limit.value))).observe(wave);
 }
 
 if (typeof module !== "undefined") {
@@ -721,6 +764,8 @@ if (typeof module !== "undefined") {
     runPipeline,
     pyRefPipeline,
     checkPipeline,
+    sampleMonth,
+    pythonReplay,
     sampleDay,
     sampleBaseline,
     clockTime,
@@ -730,8 +775,8 @@ if (typeof document !== "undefined") {
   try {
     startPipelineDemo();
   } catch (err) {
-    $("pipelineApp").hidden = true;
-    $("pipelineError").textContent =
+    document.getElementById("pipelineApp").hidden = document.getElementById("trace").hidden = true;
+    document.getElementById("pipelineError").textContent =
       "The verified pipeline demo requires WebAssembly: " + (err?.message || "unavailable");
   }
 }

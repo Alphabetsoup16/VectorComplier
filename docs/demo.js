@@ -1,6 +1,12 @@
 "use strict";
 const $ = id => document.getElementById(id);
 
+function revealTest() {
+  if (location.hash === "#verify") $("verify").open = true;
+}
+window.addEventListener("hashchange", revealTest);
+revealTest();
+
 const rule = $("rule");
 const prices = [...$("prices").querySelectorAll("input")];
 const money = cents => "$" + (cents / 100).toFixed(2);
@@ -11,9 +17,11 @@ function calculate() {
   $("priceError").hidden = valid;
   $("total").textContent = "—";
   $("breakdown").textContent = $("invoke").textContent = "";
+  $("sampleCall").hidden = !valid || !invoice;
   if (!valid || !invoice) return;
   const args = prices.map(input => Math.round(input.valueAsNumber * 100));
   const [sum, discount, tax, total] = invoice.run(...args);
+  $("sampleCall").textContent = `>>> run(${args.join(", ")})\n(${[sum, discount, tax, total].join(", ")})`;
   $("total").textContent = money(total);
   $("breakdown").textContent = money(sum) + " - " + money(discount) + " discount + " + money(tax) + " tax";
   $("invoke").textContent =
@@ -51,7 +59,7 @@ function compare() {
       " it.",
     "The copy now uses your comparison. Both agree on all three test prices."
   ][stage];
-  $("witness").textContent = ["Find a counterexample", "Use my rule and retest", "Start again"][stage];
+  $("witness").textContent = ["Find the difference", "Use my rule and retest", "Start again"][stage];
 }
 
 $("witness").addEventListener("click", () => {
@@ -71,7 +79,8 @@ function build() {
   policy = parseRule(rule.value);
   rule.setAttribute("aria-invalid", String(!policy));
   $("offer").disabled = !policy || policy.percent === 30;
-  $("witness").textContent = "Find a counterexample";
+  $("witness").textContent = "Find the difference";
+  $("verify").hidden = !policy;
   $("ruleError").hidden = !!policy;
   $("files").hidden = $("artifact").hidden = $("witness").disabled = !policy;
   if (!policy) {

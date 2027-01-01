@@ -11,6 +11,8 @@ import {
   TOTAL_CANARY_BYTES,
   runPipeline,
   checkPipeline,
+  sampleMonth,
+  pythonReplay,
   sampleDay,
   sampleBaseline,
   clockTime,
@@ -81,6 +83,29 @@ assert.equal(LEGACY_CANARY_BYTES, 192, "expected 192-byte 3-band canary total");
 assert.equal(checkPipeline(mods), 11);
 
 const base96 = sampleBaseline(96);
+// Replay the actual browser download, including edits and rejected days.
+const month = sampleMonth();
+assert.equal(month.length, 30);
+assert(month.every(day => day.length === 96));
+function checkMonth(threshold, expected) {
+  const results = month.map(day => runPipeline(mods, day, base96, threshold));
+  assert(results.every(r => r.isolationOk));
+  const rejected = results.findIndex(r => !r.ok);
+  const output = rejected >= 0
+    ? `Stopped on day ${rejected + 1} ${results[rejected].errorCode}`
+    : `Day 30: ${results.at(-1).summary[3]}\nMonth: ${results.reduce((n,r) => n+r.summary[3],0)}`;
+  const script = pythonReplay(pipelinePrograms.python_source, month, base96, threshold);
+  assert.equal(execFileSync("python3", ["-I", "-"], {input:script, encoding:"utf8"}).trim(), output);
+  if (expected) assert.equal(output, expected);
+}
+checkMonth(15, "Day 30: 13000\nMonth: 284000");
+month[29][0] = base96[0] + 45;
+checkMonth(15, "Day 30: 18000\nMonth: 289000");
+checkMonth(40);
+checkMonth(100, "Day 30: 0\nMonth: 0");
+month[29][0] = 127;
+checkMonth(15, "Stopped on day 30 -2");
+
 const testInputs = [
   [[], base96, 15],
   [[42], [20], 15],
