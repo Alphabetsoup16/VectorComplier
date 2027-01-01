@@ -232,7 +232,10 @@ def test_native_wheel_validates_extension_and_rejects_extras(tmp_path: Path) -> 
         f"{prefix}/METADATA": b"Name: vectorcompiler-native\n",
         f"{prefix}/WHEEL": b"Wheel-Version: 1.0\n",
     }
-    good = {**base, f"{prefix}/RECORD": "".join(f"{k},,\n" for k in (*base, f"{prefix}/RECORD")).encode()}
+    good = {
+        **base,
+        f"{prefix}/RECORD": "".join(f"{k},,\n" for k in (*base, f"{prefix}/RECORD")).encode(),
+    }
     check_native_wheel(_build_wheel("good.whl", good), "0.1.0")
 
     bad_extra = {**base, "vectorcompiler/unexpected.py": b"x = 1"}
@@ -243,9 +246,7 @@ def test_native_wheel_validates_extension_and_rejects_extras(tmp_path: Path) -> 
         check_native_wheel(_build_wheel("extra.whl", bad_extra), "0.1.0")
 
     no_ext = {k: v for k, v in base.items() if not k.endswith(".so")}
-    no_ext[f"{prefix}/RECORD"] = "".join(
-        f"{k},,\n" for k in (*no_ext, f"{prefix}/RECORD")
-    ).encode()
+    no_ext[f"{prefix}/RECORD"] = "".join(f"{k},,\n" for k in (*no_ext, f"{prefix}/RECORD")).encode()
     with pytest.raises(ValueError, match="exactly one _vc_py extension"):
         check_native_wheel(_build_wheel("noext.whl", no_ext), "0.1.0")
 
