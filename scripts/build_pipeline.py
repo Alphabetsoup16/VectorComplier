@@ -1,6 +1,6 @@
-"""Build the 3-stage verified Telemetry & SLA Pipeline Wasm modules for the public site.
+"""Build the 4-stage verified Telemetry & SLA Pipeline Wasm modules for the public site.
 
-Compiles three real `ArenaMicroIRSpec` stages with `vectorc`, verifies bit-for-bit parity
+Compiles four real `ArenaMicroIRSpec` stages with `vectorc`, verifies bit-for-bit parity
 against the embedded Python equivalent, and writes `docs/pipeline-programs.js`.
 """
 
@@ -24,7 +24,7 @@ from vectorcompiler.arena_micro_ir import (
 ROOT = Path(__file__).resolve().parents[1]
 
 PYTHON_SOURCE = '''\
-"""Exact Python equivalent of the 3-stage Telemetry & SLA WebAssembly pipeline."""
+"""Exact Python equivalent of the 4-stage Telemetry & SLA WebAssembly pipeline."""
 
 
 def stage1_validate(readings: list[int]) -> tuple[str, int]:
@@ -47,40 +47,71 @@ def stage1_validate(readings: list[int]) -> tuple[str, int]:
     return ("ok", peak)
 
 
-def stage2_filter_spikes(readings: list[int], threshold: int = 25) -> list[int]:
-    """Emit absolute adjacent jumps strictly greater than threshold."""
-    deltas: list[int] = []
-    for i in range(1, len(readings)):
-        diff = abs(readings[i] - readings[i - 1])
+def stage2_baseline_drift(
+    readings: list[int], baseline: list[int], threshold: int = 15
+) -> list[int]:
+    """Emit positive baseline drift (readings[i] - baseline[i]) strictly above threshold."""
+    drifts: list[int] = []
+    limit = min(len(readings), len(baseline))
+    for i in range(limit):
+        diff = readings[i] - baseline[i]
         if diff > threshold:
-            deltas.append(diff)
-    return deltas
+            drifts.append(diff)
+    return drifts
 
 
-def stage3_sla_summary(deltas: list[int]) -> tuple[int, int, int, int]:
-    """Return (alert_count, total_delta, max_jump, sla_penalty_cents)."""
-    total = 0
-    max_jump = 0
+def stage3_sort_spikes(drifts: list[int]) -> list[int]:
+    """Sort excess drifts in ascending order using a bounded insertion sort."""
+    buf = list(drifts)
+    for i in range(1, len(buf)):
+        key = buf[i]
+        j = i - 1
+        while j >= 0 and buf[j] > key:
+            buf[j + 1] = buf[j]
+            j -= 1
+        buf[j + 1] = key
+    return buf
+
+
+def stage4_sla_summary(sorted_drifts: list[int]) -> tuple[int, int, int, int]:
+    """Return (alert_count, median_drift, max_drift, sla_penalty_cents)."""
+    n = len(sorted_drifts)
+    median = sorted_drifts[n // 2] if n > 0 else 0
+    max_drift = sorted_drifts[n - 1] if n > 0 else 0
     penalty = 0
-    for diff in deltas:
-        total += diff
-        if diff > max_jump:
-            max_jump = diff
+    for diff in sorted_drifts:
         if diff > 40:
             penalty += 5000
         else:
             penalty += 1500
-    return (len(deltas), total, max_jump, penalty)
+    return (n, median, max_drift, penalty)
 
 
-def run_pipeline(readings: list[int], threshold: int = 25) -> dict:
-    """Fail-closed 3-stage DAG: validate -> filter_spikes -> sla_summary."""
+def run_pipeline(
+    readings: list[int], baseline: list[int], threshold: int = 15
+) -> dict:
+    """Fail-closed 4-stage DAG: validate -> baseline_drift -> sort_spikes -> sla_summary."""
     status, payload = stage1_validate(readings)
     if status != "ok":
-        return {"ok": False, "error_code": payload, "peak": None, "deltas": [], "summary": None}
-    deltas = stage2_filter_spikes(readings, threshold)
-    summary = stage3_sla_summary(deltas)
-    return {"ok": True, "error_code": 0, "peak": payload, "deltas": deltas, "summary": summary}
+        return {
+            "ok": False,
+            "error_code": payload,
+            "peak": None,
+            "drifts": [],
+            "sorted_drifts": [],
+            "summary": None,
+        }
+    drifts = stage2_baseline_drift(readings, baseline, threshold)
+    sorted_drifts = stage3_sort_spikes(drifts)
+    summary = stage4_sla_summary(sorted_drifts)
+    return {
+        "ok": True,
+        "error_code": 0,
+        "peak": payload,
+        "drifts": drifts,
+        "sorted_drifts": sorted_drifts,
+        "summary": summary,
+    }
 '''
 
 
@@ -131,7 +162,7 @@ def build_stage_specs() -> list[dict[str, Any]]:
         return_expr=["ok", "peak"],
     )
 
-    filter_spec = ArenaMicroIRSpec(
+    drift_spec = ArenaMicroIRSpec(
         elem_type="i32",
         output_mode="slice",
         ret_type="i32",
@@ -142,13 +173,19 @@ def build_stage_specs() -> list[dict[str, Any]]:
         vars=(("diff", "i32", 0), ("cnt", "i32", 0)),
         passes=(
             ArenaPass(
-                start=1,
+                start=0,
                 end_offset=0,
                 body=(
                     {
+                        "op": "if",
+                        "cond": ["ge", "i", "m"],
+                        "then": [{"op": "break"}],
+                        "else": [],
+                    },
+                    {
                         "op": "set",
                         "var": "diff",
-                        "expr": ["abs", ["sub", "a[i]", "a[i-1]"]],
+                        "expr": ["sub", "a[i]", ["at_b", "i"]],
                     },
                     {
                         "op": "if",
@@ -163,6 +200,52 @@ def build_stage_specs() -> list[dict[str, Any]]:
             ),
         ),
         return_expr="cnt",
+        has_second_input=True,
+        b_elem_type="i32",
+    )
+
+    sort_spec = ArenaMicroIRSpec(
+        elem_type="i32",
+        output_mode="slice",
+        ret_type="i32",
+        n_scalars=0,
+        out_elem_type="i32",
+        record_types=(),
+        early_returns=(),
+        vars=(("key", "i32", 0), ("j", "i32", 0)),
+        passes=(
+            ArenaPass(
+                start=0,
+                end_offset=0,
+                body=({"op": "buf_set", "index": "i", "expr": "a[i]"},),
+            ),
+            ArenaPass(
+                start=1,
+                end_offset=0,
+                body=(
+                    {"op": "set", "var": "key", "expr": ["buf_get", "i"]},
+                    {"op": "set", "var": "j", "expr": ["sub", "i", 1]},
+                    {
+                        "op": "while_inner",
+                        "cond": ["land", ["ge", "j", 0], ["gt", ["buf_get", "j"], "key"]],
+                        "max_steps": 256,
+                        "body": [
+                            {"op": "buf_set", "index": ["add", "j", 1], "expr": ["buf_get", "j"]},
+                            {"op": "set", "var": "j", "expr": ["sub", "j", 1]},
+                        ],
+                    },
+                    {"op": "buf_set", "index": ["add", "j", 1], "expr": "key"},
+                ),
+            ),
+            ArenaPass(
+                start=0,
+                end_offset=0,
+                body=({"op": "emit", "expr": ["buf_get", "i"]},),
+            ),
+        ),
+        return_expr="n",
+        scratch_len=256,
+        scratch_elem_type="i32",
     )
 
     summary_spec = ArenaMicroIRSpec(
@@ -173,17 +256,27 @@ def build_stage_specs() -> list[dict[str, Any]]:
         out_elem_type="i32",
         record_types=("i32", "i32", "i32", "i32"),
         early_returns=(),
-        vars=(("total", "i32", 0), ("max_j", "i32", 0), ("penalty", "i32", 0)),
+        vars=(
+            ("mid", "i32", ["div", "n", 2]),
+            ("median", "i32", 0),
+            ("max_d", "i32", 0),
+            ("penalty", "i32", 0),
+        ),
         passes=(
             ArenaPass(
                 start=0,
                 end_offset=0,
                 body=(
-                    {"op": "set", "var": "total", "expr": ["add", "total", "a[i]"]},
                     {
                         "op": "if",
-                        "cond": ["gt", "a[i]", "max_j"],
-                        "then": [{"op": "set", "var": "max_j", "expr": "a[i]"}],
+                        "cond": ["eq", "i", "mid"],
+                        "then": [{"op": "set", "var": "median", "expr": "a[i]"}],
+                        "else": [],
+                    },
+                    {
+                        "op": "if",
+                        "cond": ["eq", "i", ["sub", "n", 1]],
+                        "then": [{"op": "set", "var": "max_d", "expr": "a[i]"}],
                         "else": [],
                     },
                     {
@@ -195,7 +288,7 @@ def build_stage_specs() -> list[dict[str, Any]]:
                 ),
             ),
         ),
-        return_expr=["tuple", "n", "total", "max_j", "penalty"],
+        return_expr=["tuple", "n", "median", "max_d", "penalty"],
     )
 
     return [
@@ -203,26 +296,43 @@ def build_stage_specs() -> list[dict[str, Any]]:
             "key": "validate",
             "title": "Stage 1: Policy Gate",
             "mode": "result_i32",
+            "guard_bands": 3,
+            "canary_bytes": 192,
             "spec": validate_spec,
             "abi": "run(in_ptr=64, len, out_ptr=4096) -> tag (0=ok, 1=err); out=[tag, payload]",
             "signature": "Result<i32, i32>",
             "wasmtime_cmd": "wasmtime --invoke run validate.wasm 64 96 4096",
         },
         {
-            "key": "filter_spikes",
-            "title": "Stage 2: Spike Filter",
+            "key": "baseline_drift",
+            "title": "Stage 2: Multi-Input Baseline Drift",
             "mode": "slice",
-            "spec": filter_spec,
-            "abi": "run(in_ptr=64, len, out_ptr=4096, threshold) -> count; out=i32[count]",
-            "signature": "list<i32>",
-            "wasmtime_cmd": "wasmtime --invoke run filter_spikes.wasm 64 96 4096 25",
+            "guard_bands": 5,
+            "canary_bytes": 320,
+            "spec": drift_spec,
+            "abi": "run(in_ptr=64, n, out_ptr=4096, threshold, in2_ptr=8256, m) -> count; out=i32[count]",
+            "signature": "list<i32> (a, b, s0)",
+            "wasmtime_cmd": "wasmtime --invoke run baseline_drift.wasm 64 96 4096 15 8256 96",
+        },
+        {
+            "key": "sort_spikes",
+            "title": "Stage 3: Scratch Insertion Sort",
+            "mode": "slice",
+            "guard_bands": 5,
+            "canary_bytes": 320,
+            "spec": sort_spec,
+            "abi": "run(in_ptr=64, len, out_ptr=4096, scratch_ptr=12288) -> count; out=i32[count]",
+            "signature": "list<i32> (scratch buf)",
+            "wasmtime_cmd": "wasmtime --invoke run sort_spikes.wasm 64 6 4096 12288",
         },
         {
             "key": "sla_summary",
-            "title": "Stage 3: SLA Summary",
+            "title": "Stage 4: SLA Summary",
             "mode": "record",
+            "guard_bands": 3,
+            "canary_bytes": 192,
             "spec": summary_spec,
-            "abi": "run(in_ptr=64, len, out_ptr=4096) -> 4; out=(count, total_delta, max_jump, penalty_cents)",
+            "abi": "run(in_ptr=64, len, out_ptr=4096) -> 4; out=(count, median_drift, max_drift, penalty_cents)",
             "signature": "record<i32, i32, i32, i32>",
             "wasmtime_cmd": "wasmtime --invoke run sla_summary.wasm 64 6 4096",
         },
@@ -252,6 +362,8 @@ def build() -> dict[str, Any]:
             stages_out[key] = {
                 "title": item["title"],
                 "mode": item["mode"],
+                "guard_bands": item["guard_bands"],
+                "canary_bytes": item["canary_bytes"],
                 "signature": item["signature"],
                 "abi": item["abi"],
                 "wasmtime_cmd": item["wasmtime_cmd"],
@@ -273,7 +385,7 @@ def build() -> dict[str, Any]:
         json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "dag_sha256": dag_sha,
         "stages": stages_out,
         "manifest": manifest,
@@ -294,4 +406,4 @@ if __name__ == "__main__":
     )
     print(f"Wrote {out} dag_sha256={data['dag_sha256']}")
     for k, st in data["stages"].items():
-        print(f"  {k}: {st['size']} bytes sha256={st['sha256'][:16]}...")
+        print(f"  {k}: {st['size']} bytes ({st['canary_bytes']} B canaries) sha256={st['sha256'][:16]}...")

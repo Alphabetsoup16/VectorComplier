@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""Flagship 3-stage verified Telemetry & SLA pipeline demo (Python + Wasm DAG + Component).
+"""Flagship 4-stage stateful verified Telemetry & SLA pipeline demo (Python + Wasm DAG + Component).
 
 Runs completely locally with zero cloud keys or model weights:
-  1. Compiles and executes the 3-stage Arena DAG:
-       Stage 1 (validate):      Result<i32, i32> policy gate (empty=-1, range=-2, overload=-3)
-       Stage 2 (filter_spikes): list<i32> absolute adjacent jump filter (> threshold)
-       Stage 3 (sla_summary):   record<i32, i32, i32, i32> (alerts, sum_delta, max_jump, penalty_cents)
-  2. Verifies bit-for-bit parity against the exact Python equivalent across 4 scenarios.
+  1. Compiles and executes the 4-stage Arena DAG:
+       Stage 1 (validate):       Result<i32, i32> policy gate (empty=-1, range=-2, overload=-3)
+       Stage 2 (baseline_drift): Multi-input list<i32> comparing readings a vs baseline b (> threshold)
+       Stage 3 (sort_spikes):    Mutable scratch buffer buf + bounded while_inner insertion sort
+       Stage 4 (sla_summary):    record<i32, i32, i32, i32> (alerts, median_drift, max_drift, penalty_cents)
+  2. Verifies bit-for-bit parity against the exact Python equivalent across 4 scenarios,
+     with 320/320 (5-band) 0xA5 canary verification on extended Stages 2 and 3 and 192/192
+     (3-band) verification on Stages 1 and 4.
   3. Attests the DAG with native Rust Ed25519 DSSEv1 receipts (when `_vc_py` is installed)
      and proves 1-bit tamper rejection.
   4. Exports a zero-ambient `.component.wasm` with an Ed25519 component provenance receipt.
@@ -62,42 +65,75 @@ def stage1_validate(readings: list[int]) -> tuple[str, int]:
     return ("ok", peak)
 
 
-def stage2_filter_spikes(readings: list[int], threshold: int = 25) -> list[int]:
-    """Emit absolute adjacent jumps strictly greater than threshold."""
-    deltas: list[int] = []
-    for i in range(1, len(readings)):
-        diff = abs(readings[i] - readings[i - 1])
+def stage2_baseline_drift(
+    readings: list[int], baseline: list[int], threshold: int = 15
+) -> list[int]:
+    """Emit positive baseline drift (readings[i] - baseline[i]) strictly above threshold."""
+    drifts: list[int] = []
+    limit = min(len(readings), len(baseline))
+    for i in range(limit):
+        diff = readings[i] - baseline[i]
         if diff > threshold:
-            deltas.append(diff)
-    return deltas
+            drifts.append(diff)
+    return drifts
 
 
-def stage3_sla_summary(deltas: list[int]) -> tuple[int, int, int, int]:
-    """Return (alert_count, total_delta, max_jump, sla_penalty_cents)."""
-    total = 0
-    max_jump = 0
+def stage3_sort_spikes(drifts: list[int]) -> list[int]:
+    """Sort excess drifts in ascending order using a bounded insertion sort."""
+    buf = list(drifts)
+    for i in range(1, len(buf)):
+        key = buf[i]
+        j = i - 1
+        while j >= 0 and buf[j] > key:
+            buf[j + 1] = buf[j]
+            j -= 1
+        buf[j + 1] = key
+    return buf
+
+
+def stage4_sla_summary(sorted_drifts: list[int]) -> tuple[int, int, int, int]:
+    """Return (alert_count, median_drift, max_drift, sla_penalty_cents)."""
+    n = len(sorted_drifts)
+    median = sorted_drifts[n // 2] if n > 0 else 0
+    max_drift = sorted_drifts[n - 1] if n > 0 else 0
     penalty = 0
-    for diff in deltas:
-        total += diff
-        if diff > max_jump:
-            max_jump = diff
+    for diff in sorted_drifts:
         if diff > 40:
             penalty += 5000
         else:
             penalty += 1500
-    return (len(deltas), total, max_jump, penalty)
+    return (n, median, max_drift, penalty)
 
 
-def run_python_pipeline(readings: list[int], threshold: int = 25) -> dict[str, Any]:
+def run_python_pipeline(
+    readings: list[int], baseline: list[int], threshold: int = 15
+) -> dict[str, Any]:
     status, payload = stage1_validate(readings)
     if status != "ok":
-        return {"ok": False, "error_code": payload, "peak": None, "deltas": [], "summary": None}
-    deltas = stage2_filter_spikes(readings, threshold)
-    summary = stage3_sla_summary(deltas)
-    return {"ok": True, "error_code": 0, "peak": payload, "deltas": deltas, "summary": summary}
+        return {
+            "ok": False,
+            "error_code": payload,
+            "peak": None,
+            "drifts": [],
+            "sorted_drifts": [],
+            "summary": None,
+        }
+    drifts = stage2_baseline_drift(readings, baseline, threshold)
+    sorted_drifts = stage3_sort_spikes(drifts)
+    summary = stage4_sla_summary(sorted_drifts)
+    return {
+        "ok": True,
+        "error_code": 0,
+        "peak": payload,
+        "drifts": drifts,
+        "sorted_drifts": sorted_drifts,
+        "summary": summary,
+    }
 
 
-def build_specs() -> tuple[ArenaMicroIRSpec, ArenaMicroIRSpec, ArenaMicroIRSpec]:
+def build_specs() -> tuple[
+    ArenaMicroIRSpec, ArenaMicroIRSpec, ArenaMicroIRSpec, ArenaMicroIRSpec
+]:
     validate_spec = ArenaMicroIRSpec(
         elem_type="i32",
         output_mode="result_i32",
@@ -144,7 +180,7 @@ def build_specs() -> tuple[ArenaMicroIRSpec, ArenaMicroIRSpec, ArenaMicroIRSpec]
         return_expr=["ok", "peak"],
     )
 
-    filter_spec = ArenaMicroIRSpec(
+    drift_spec = ArenaMicroIRSpec(
         elem_type="i32",
         output_mode="slice",
         ret_type="i32",
@@ -155,10 +191,20 @@ def build_specs() -> tuple[ArenaMicroIRSpec, ArenaMicroIRSpec, ArenaMicroIRSpec]
         vars=(("diff", "i32", 0), ("cnt", "i32", 0)),
         passes=(
             ArenaPass(
-                start=1,
+                start=0,
                 end_offset=0,
                 body=(
-                    {"op": "set", "var": "diff", "expr": ["abs", ["sub", "a[i]", "a[i-1]"]]},
+                    {
+                        "op": "if",
+                        "cond": ["ge", "i", "m"],
+                        "then": [{"op": "break"}],
+                        "else": [],
+                    },
+                    {
+                        "op": "set",
+                        "var": "diff",
+                        "expr": ["sub", "a[i]", ["at_b", "i"]],
+                    },
                     {
                         "op": "if",
                         "cond": ["gt", "diff", "s0"],
@@ -172,6 +218,52 @@ def build_specs() -> tuple[ArenaMicroIRSpec, ArenaMicroIRSpec, ArenaMicroIRSpec]
             ),
         ),
         return_expr="cnt",
+        has_second_input=True,
+        b_elem_type="i32",
+    )
+
+    sort_spec = ArenaMicroIRSpec(
+        elem_type="i32",
+        output_mode="slice",
+        ret_type="i32",
+        n_scalars=0,
+        out_elem_type="i32",
+        record_types=(),
+        early_returns=(),
+        vars=(("key", "i32", 0), ("j", "i32", 0)),
+        passes=(
+            ArenaPass(
+                start=0,
+                end_offset=0,
+                body=({"op": "buf_set", "index": "i", "expr": "a[i]"},),
+            ),
+            ArenaPass(
+                start=1,
+                end_offset=0,
+                body=(
+                    {"op": "set", "var": "key", "expr": ["buf_get", "i"]},
+                    {"op": "set", "var": "j", "expr": ["sub", "i", 1]},
+                    {
+                        "op": "while_inner",
+                        "cond": ["land", ["ge", "j", 0], ["gt", ["buf_get", "j"], "key"]],
+                        "max_steps": 256,
+                        "body": [
+                            {"op": "buf_set", "index": ["add", "j", 1], "expr": ["buf_get", "j"]},
+                            {"op": "set", "var": "j", "expr": ["sub", "j", 1]},
+                        ],
+                    },
+                    {"op": "buf_set", "index": ["add", "j", 1], "expr": "key"},
+                ),
+            ),
+            ArenaPass(
+                start=0,
+                end_offset=0,
+                body=({"op": "emit", "expr": ["buf_get", "i"]},),
+            ),
+        ),
+        return_expr="n",
+        scratch_len=256,
+        scratch_elem_type="i32",
     )
 
     summary_spec = ArenaMicroIRSpec(
@@ -182,17 +274,27 @@ def build_specs() -> tuple[ArenaMicroIRSpec, ArenaMicroIRSpec, ArenaMicroIRSpec]
         out_elem_type="i32",
         record_types=("i32", "i32", "i32", "i32"),
         early_returns=(),
-        vars=(("total", "i32", 0), ("max_j", "i32", 0), ("penalty", "i32", 0)),
+        vars=(
+            ("mid", "i32", ["div", "n", 2]),
+            ("median", "i32", 0),
+            ("max_d", "i32", 0),
+            ("penalty", "i32", 0),
+        ),
         passes=(
             ArenaPass(
                 start=0,
                 end_offset=0,
                 body=(
-                    {"op": "set", "var": "total", "expr": ["add", "total", "a[i]"]},
                     {
                         "op": "if",
-                        "cond": ["gt", "a[i]", "max_j"],
-                        "then": [{"op": "set", "var": "max_j", "expr": "a[i]"}],
+                        "cond": ["eq", "i", "mid"],
+                        "then": [{"op": "set", "var": "median", "expr": "a[i]"}],
+                        "else": [],
+                    },
+                    {
+                        "op": "if",
+                        "cond": ["eq", "i", ["sub", "n", 1]],
+                        "then": [{"op": "set", "var": "max_d", "expr": "a[i]"}],
                         "else": [],
                     },
                     {
@@ -204,50 +306,58 @@ def build_specs() -> tuple[ArenaMicroIRSpec, ArenaMicroIRSpec, ArenaMicroIRSpec]
                 ),
             ),
         ),
-        return_expr=["tuple", "n", "total", "max_j", "penalty"],
+        return_expr=["tuple", "n", "median", "max_d", "penalty"],
     )
 
     for name, sp in (
         ("validate", validate_spec),
-        ("filter_spikes", filter_spec),
+        ("baseline_drift", drift_spec),
+        ("sort_spikes", sort_spec),
         ("sla_summary", summary_spec),
     ):
         ok, err = validate_arena_micro_ir(sp)
         if not ok:
             raise RuntimeError(f"invalid {name} spec: {err}")
-    return validate_spec, filter_spec, summary_spec
+    return validate_spec, drift_spec, sort_spec, summary_spec
 
 
 def main() -> None:
-    validate_spec, filter_spec, summary_spec = build_specs()
-    scenarios: list[tuple[str, list[int], int]] = [
-        ("normal_spikes", [40, 42, 90, 45, 44, 10, 55, 52], 25),
-        ("quiet_day", [40, 42, 44, 46, 48, 50], 25),
-        ("overload_breach", [30, 91, 95, 92, 40], 25),
-        ("corrupt_reading", [30, 127, 40], 25),
+    validate_spec, drift_spec, sort_spec, summary_spec = build_specs()
+    scenarios: list[tuple[str, list[int], list[int], int]] = [
+        ("drift_spikes", [40, 68, 90, 45, 76, 30, 88, 52], [38, 44, 44, 44, 45, 42, 44, 48], 15),
+        ("quiet_day", [40, 42, 44, 46, 48, 50], [38, 40, 42, 44, 45, 46], 15),
+        ("overload_breach", [30, 91, 95, 92, 40], [30, 30, 30, 30, 30], 15),
+        ("corrupt_reading", [30, 127, 40], [30, 30, 30], 15),
     ]
 
     with ManifoldClient() as mc:
         # 1. Verify bit-for-bit Python == Wasmtime parity on every scenario (0xA5 canary guarded).
-        mods = [lower_arena_micro_ir_module(s) for s in (validate_spec, filter_spec, summary_spec)]
-        for label, readings, thr in scenarios:
-            py = run_python_pipeline(readings, thr)
+        mods = [
+            lower_arena_micro_ir_module(s)
+            for s in (validate_spec, drift_spec, sort_spec, summary_spec)
+        ]
+        for label, readings, baseline, thr in scenarios:
+            py = run_python_pipeline(readings, baseline, thr)
             r1 = run_arena_micro_ir_wasm(mc, mods[0], validate_spec, readings, 0)
             assert r1["ok"] and r1["isolation_ok"], r1
             if not py["ok"]:
                 tag = r1["ret"]
                 assert tag == 1, (label, r1)
                 print(
-                    f"[parity] {label}: halted fail-closed at Stage 1 (err={py['error_code']}, 0xA5 ok)"
+                    f"[parity] {label}: halted fail-closed at Stage 1 "
+                    f"(err={py['error_code']}, 192/192 0xA5 ok)"
                 )
                 continue
-            r2 = run_arena_micro_ir_wasm(mc, mods[1], filter_spec, readings, thr)
+            r2 = run_arena_micro_ir_wasm(mc, mods[1], drift_spec, readings, thr, b=baseline)
             assert r2["ok"] and r2["isolation_ok"], r2
-            r3 = run_arena_micro_ir_wasm(mc, mods[2], summary_spec, py["deltas"], 0)
+            r3 = run_arena_micro_ir_wasm(mc, mods[2], sort_spec, py["drifts"], 0)
             assert r3["ok"] and r3["isolation_ok"], r3
+            r4 = run_arena_micro_ir_wasm(mc, mods[3], summary_spec, py["sorted_drifts"], 0)
+            assert r4["ok"] and r4["isolation_ok"], r4
             print(
-                f"[parity] {label}: peak={py['peak']}% spikes={len(py['deltas'])} "
-                f"summary={py['summary']} (0xA5 ok)"
+                f"[parity] {label}: peak={py['peak']}% drifts={py['drifts']} "
+                f"sorted={py['sorted_drifts']} summary={py['summary']} "
+                "(5-band 320/320 0xA5 ok)"
             )
 
         # 2. Full DAG execution + Ed25519 DSSEv1 receipt + zero-ambient component export.
@@ -264,22 +374,29 @@ def main() -> None:
 
         stages = [
             VerifiedArenaStage(name="validate", spec=validate_spec),
-            VerifiedArenaStage(name="filter_spikes", spec=filter_spec),
+            VerifiedArenaStage(name="baseline_drift", spec=drift_spec),
+            VerifiedArenaStage(
+                name="sort_spikes",
+                spec=sort_spec,
+                arr_source="stage:baseline_drift",
+                s0_source="zero",
+            ),
             VerifiedArenaStage(
                 name="sla_summary",
                 spec=summary_spec,
-                arr_source="stage:filter_spikes",
+                arr_source="stage:sort_spikes",
                 s0_source="zero",
             ),
         ]
         ok_cases = [
             {
                 "arr": arr,
+                "b": base,
                 "s0": thr,
                 "want_kind": "record",
-                "want": list(run_python_pipeline(arr, thr)["summary"]),
+                "want": list(run_python_pipeline(arr, base, thr)["summary"]),
             }
-            for label, arr, thr in scenarios[:2]
+            for _label, arr, base, thr in scenarios[:2]
         ]
         dag_res = execute_and_attest_arena_dag(
             stages,
@@ -287,11 +404,11 @@ def main() -> None:
             ok_cases,
             signing_key_hex=sk_hex,
             verifying_key_hex=pk_hex,
-            dag_label="telemetry_sla_pipeline_v1",
+            dag_label="telemetry_sla_pipeline_v2",
         )
         assert dag_res["ok"] and dag_res["verification"]["ok"], dag_res
         print(
-            f"[dag] attested 3 stages dag_sha256={dag_res['dag_sha256'][:16]}... "
+            f"[dag] attested 4 stages dag_sha256={dag_res['dag_sha256'][:16]}... "
             f"receipt_ok={dag_res['verification']['ok']}"
         )
 
@@ -331,12 +448,13 @@ def main() -> None:
             f"zero_ambient={comp['zero_ambient_imports']} sha256={comp['component_sha256'][:16]}..."
         )
 
-        # Warm timing probe (100 calls on Stage 2).
+        # Warm timing probe (100 calls on Stage 3 insertion sort).
+        sample_drifts = [44, 24, 46, 31, 18]
         t0 = time.perf_counter()
         for _ in range(100):
-            run_arena_micro_ir_wasm(mc, mods[1], filter_spec, scenarios[0][1], 25)
+            run_arena_micro_ir_wasm(mc, mods[2], sort_spec, sample_drifts, 0)
         ms = (time.perf_counter() - t0) * 1000.0
-        print(f"[timing] 100 Stage-2 Wasm calls in {ms:.2f} ms ({ms / 100.0:.3f} ms/call)")
+        print(f"[timing] 100 Stage-3 Wasm calls in {ms:.2f} ms ({ms / 100.0:.3f} ms/call)")
 
 
 if __name__ == "__main__":

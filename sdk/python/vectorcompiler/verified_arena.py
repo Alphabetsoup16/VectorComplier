@@ -175,6 +175,7 @@ def _parse_wasm_imports_bytes(wasm_bytes: bytes) -> list[str]:
     total = len(wasm_bytes)
     pos = 8
     found: list[str] = []
+    seen_import_sec = False
     while pos < total:
         sec_id = wasm_bytes[pos]
         pos += 1
@@ -183,6 +184,9 @@ def _parse_wasm_imports_bytes(wasm_bytes: bytes) -> list[str]:
         if sec_end > total:
             raise ValueError("truncated_wasm_section")
         if sec_id == 2:
+            if seen_import_sec:
+                raise ValueError("duplicate_wasm_import_section")
+            seen_import_sec = True
             count, pos = _read_leb128_u(wasm_bytes, pos, sec_end)
             for _ in range(count):
                 mod_name, pos = _read_wasm_name(wasm_bytes, pos, sec_end)

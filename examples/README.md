@@ -1,6 +1,6 @@
 # SDK examples
 
-The [3-stage verified Telemetry & SLA pipeline](verified_pipeline_demo.py) chains `Result<i32, i32> -> list<i32> -> record<4xi32>` with bit-for-bit Python parity checks, `0xA5` memory canary verification, native Ed25519 `DSSEv1` DAG receipts, tamper rejection, and zero-ambient `.component.wasm` export.
+The [4-stage stateful verified Telemetry & SLA pipeline](verified_pipeline_demo.py) chains `Result<i32, i32> -> multi-input baseline_drift (a, b, s0) -> scratch sort_spikes (buf + while_inner) -> record<4xi32>` with bit-for-bit Python parity checks, 5-band `0xA5` memory canary verification (`320/320` on extended stages), native Ed25519 `DSSEv1` DAG receipts, tamper rejection, and zero-ambient `.component.wasm` export.
 
 The [local workflow example](real_world_workflows.py) exercises a fee kernel, linear-memory slice processing and a cached policy function. It uses local Manifold and the [Python SDK](../sdk/python/README.md).
 
