@@ -231,6 +231,7 @@ def test_native_wheel_validates_extension_and_rejects_extras(tmp_path: Path) -> 
         "_vc_py/_vc_py.abi3.so": b"\x7fELFsynthetic",
         f"{prefix}/METADATA": b"Name: vectorcompiler-native\n",
         f"{prefix}/WHEEL": b"Wheel-Version: 1.0\n",
+        f"{prefix}/sboms/vc-py.cyclonedx.json": b'{"bomFormat":"CycloneDX"}',
     }
     good = {
         **base,

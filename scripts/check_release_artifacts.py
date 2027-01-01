@@ -205,6 +205,8 @@ def check_native_wheel(path: Path, version: str) -> None:
                 continue
             if name in allowed_meta or name.startswith(f"{info_prefix}licenses/"):
                 continue
+            if name.startswith(f"{info_prefix}sboms/") and name.endswith(".json"):
+                continue
             if name.startswith(f"{info_prefix}LICENSE"):
                 continue
             raise ValueError("unexpected archive member or member type")
