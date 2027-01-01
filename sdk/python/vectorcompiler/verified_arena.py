@@ -39,12 +39,8 @@ PROOF_SCOPE_STRENGTH: dict[str, int] = {
 }
 
 DSSE_VERIFIED_ARENA_PAYLOAD_TYPE = "application/vnd.vectorcompiler.verified-arena.v1+json"
-DSSE_VERIFIED_ARENA_DAG_PAYLOAD_TYPE = (
-    "application/vnd.vectorcompiler.verified-arena-dag.v1+json"
-)
-DSSE_VERIFIED_COMPONENT_PAYLOAD_TYPE = (
-    "application/vnd.vectorcompiler.verified-component.v1+json"
-)
+DSSE_VERIFIED_ARENA_DAG_PAYLOAD_TYPE = "application/vnd.vectorcompiler.verified-arena-dag.v1+json"
+DSSE_VERIFIED_COMPONENT_PAYLOAD_TYPE = "application/vnd.vectorcompiler.verified-component.v1+json"
 
 _COMPONENT_MAGIC = b"\x00asm\x0d\x00\x01\x00"
 _WIT_IMPORT_RE = re.compile(r"^\s*import\s+([^;\s{]+)")
