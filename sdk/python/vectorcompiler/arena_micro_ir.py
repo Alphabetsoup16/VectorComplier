@@ -2216,18 +2216,14 @@ def parse_python_arena_ir(
                             if vn not in reserved_var_names and vn not in promoted_f32:
                                 promoted_f32.add(vn)
                                 ch = True
-            elif (
-                isinstance(nd, ast.AnnAssign)
-                and nd.value is not None
-                and isinstance(nd.target, ast.Name)
-            ):
+            elif isinstance(nd, (ast.AnnAssign, ast.AugAssign)) and isinstance(nd.target, ast.Name):
                 vn = nd.target.id
-                if vn not in reserved_var_names and vn not in promoted_f32 and _may_f(nd.value):
-                    promoted_f32.add(vn)
-                    ch = True
-            elif isinstance(nd, ast.AugAssign) and isinstance(nd.target, ast.Name):
-                vn = nd.target.id
-                if vn not in reserved_var_names and vn not in promoted_f32 and _may_f(nd.value):
+                if (
+                    nd.value is not None
+                    and vn not in reserved_var_names
+                    and vn not in promoted_f32
+                    and _may_f(nd.value)
+                ):
                     promoted_f32.add(vn)
                     ch = True
         if not ch:
