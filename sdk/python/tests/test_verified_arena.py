@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import struct
 import tempfile
 import unittest
 from pathlib import Path
@@ -23,6 +24,8 @@ from vectorcompiler.verified_arena import (
     PROOF_SCOPE_PROPERTY_AND_EXAMPLE_CHECKED,
     CachedArenaArtifact,
     VerifiedArenaCache,
+    _extract_result_kind_and_value,
+    _values_match,
     execute_and_attest_arena,
     proof_scope_satisfies,
     verify_arena_receipt,
@@ -127,6 +130,75 @@ class VerifiedArenaTests(unittest.TestCase):
         self.assertFalse(verdict["ok"])
         self.assertEqual(verdict["error"], "payload_type_mismatch")
 
+    def test_structured_output_decoding_and_matching(self) -> None:
+        slice_spec = ArenaMicroIRSpec(
+            elem_type="i32",
+            output_mode="slice",
+            ret_type="i32",
+            n_scalars=0,
+            out_elem_type="i32",
+            record_types=(),
+            early_returns=(),
+            vars=(),
+            passes=(),
+            return_expr=0,
+        )
+        k, v = _extract_result_kind_and_value(
+            {"ret": 2, "out_bytes": struct.pack("<ii", 10, -3)}, slice_spec
+        )
+        self.assertTrue(_values_match(k, v, "slice", [10, -3]))
+        self.assertFalse(_values_match(k, v, "slice", [10, 99]))
+
+        rec_spec = ArenaMicroIRSpec(
+            elem_type="i32",
+            output_mode="record",
+            ret_type="i32",
+            n_scalars=0,
+            out_elem_type="i32",
+            record_types=("i32", "f32"),
+            early_returns=(),
+            vars=(),
+            passes=(),
+            return_expr=0,
+        )
+        k, v = _extract_result_kind_and_value(
+            {"ret": 2, "out_bytes": struct.pack("<if", 7, 1.5)}, rec_spec
+        )
+        self.assertTrue(_values_match(k, v, "record", [7, 1.5]))
+
+        res_spec = ArenaMicroIRSpec(
+            elem_type="i32",
+            output_mode="result_i32",
+            ret_type="i32",
+            n_scalars=0,
+            out_elem_type="i32",
+            record_types=(),
+            early_returns=(),
+            vars=(),
+            passes=(),
+            return_expr=0,
+        )
+        k, v = _extract_result_kind_and_value(
+            {"ret": 0, "out_bytes": struct.pack("<ii", 0, 42)}, res_spec
+        )
+        self.assertTrue(_values_match(k, v, "result_i32", {"ok": True, "tag": 0, "value": 42}))
+
+    def test_verify_arena_receipt_rejects_partial_pass(self) -> None:
+        partial_payload = json.dumps(
+            {
+                "proofScope": PROOF_SCOPE_EXAMPLE_CHECKED,
+                "allIsolationOk": True,
+                "casesPassed": 1,
+                "casesTotal": 2,
+                "propertiesPassed": 0,
+                "propertiesTotal": 0,
+            }
+        ).encode("utf-8")
+        env = {"payloadType": DSSE_VERIFIED_ARENA_PAYLOAD_TYPE, "payload": "", "signatures": []}
+        verdict = verify_arena_receipt(env, "00" * 32, verifier=lambda a, b, c: partial_payload)
+        self.assertFalse(verdict["ok"])
+        self.assertEqual(verdict["error"], "cases_not_all_passed")
+
     def test_execute_and_attest_arena_native_ed25519(self) -> None:
         if not has_native_ed25519():
             self.skipTest("native _vc_py Ed25519 bindings not installed")
@@ -169,6 +241,23 @@ class VerifiedArenaTests(unittest.TestCase):
                 res["envelope"], pk_hex, min_proof_scope=PROOF_SCOPE_FORMAL_PROVEN
             )["ok"]
         )
+
+        # Raising property or failing case must fail closed without emitting a receipt.
+        def _boom(_run_fn):
+            raise RuntimeError("boom")
+
+        r_err = execute_and_attest_arena(
+            ManifoldClient(),
+            spec,
+            [{"arr": [1, 2], "s0": 0, "want_kind": "scalar", "want": 3}],
+            signing_key_hex=sk_hex,
+            verifying_key_hex=pk_hex,
+            properties=[("boom", _boom)],
+            spec_label="sum fail",
+        )
+        self.assertFalse(r_err["ok"])
+        self.assertIsNone(r_err["envelope"])
+        self.assertEqual(r_err["property_results"][0]["detail"], "exception:RuntimeError")
 
 
 if __name__ == "__main__":

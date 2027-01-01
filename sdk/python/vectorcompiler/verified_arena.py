@@ -11,13 +11,16 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import struct
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from .arena_micro_ir import (
+    MAX_OUT_ELEMS,
     ArenaMicroIRSpec,
+    elem_stride,
     lower_arena_micro_ir_module,
     run_arena_micro_ir_wasm,
     validate_arena_micro_ir,
@@ -69,17 +72,54 @@ def _values_match(got_kind: str, got_val: Any, want_kind: str, want_val: Any) ->
         return False
     if got_kind == "scalar" and isinstance(want_val, float):
         return abs(float(got_val) - float(want_val)) <= 1e-4
+    if got_kind in ("slice", "record"):
+        if not isinstance(got_val, (list, tuple)) or not isinstance(want_val, (list, tuple)):
+            return False
+        if len(got_val) != len(want_val):
+            return False
+        for gv, wv in zip(got_val, want_val, strict=True):
+            if isinstance(wv, float):
+                if abs(float(gv) - float(wv)) > 1e-4:
+                    return False
+            elif gv != wv:
+                return False
+        return True
     return bool(got_val == want_val)
 
 
-def _extract_result_kind_and_value(res: dict[str, Any], output_mode: str) -> tuple[str, Any]:
-    if output_mode == "slice":
-        return "slice", list(res.get("out_bytes") or b"")
-    if output_mode == "record":
-        return "record", res.get("ret")
-    if output_mode == "result_i32":
-        return "result_i32", res.get("ret")
-    return "scalar", res.get("ret")
+def _extract_result_kind_and_value(
+    res: dict[str, Any],
+    spec: ArenaMicroIRSpec,
+) -> tuple[str, Any]:
+    out_bytes = bytes(res.get("out_bytes") or b"")
+    ret = res.get("ret")
+    if spec.output_mode == "scalar":
+        return "scalar", ret
+    if spec.output_mode == "slice":
+        count = int(ret) if ret is not None else -1
+        if not 0 <= count <= MAX_OUT_ELEMS or len(out_bytes) != count * elem_stride(
+            spec.out_elem_type
+        ):
+            raise ValueError("invalid_slice_length")
+        if spec.out_elem_type == "u8":
+            return "slice", list(out_bytes[:count])
+        fmt = "<" + ("f" if spec.out_elem_type == "f32" else "i") * count
+        return "slice", list(struct.unpack(fmt, out_bytes[: 4 * count])) if count > 0 else []
+    if spec.output_mode == "record":
+        if len(out_bytes) != 4 * len(spec.record_types):
+            raise ValueError("invalid_record_length")
+        vals: list[int | float] = []
+        for idx, rt in enumerate(spec.record_types):
+            chunk = out_bytes[4 * idx : 4 * (idx + 1)]
+            vals.append(struct.unpack("<f" if rt == "f32" else "<i", chunk)[0])
+        return "record", vals
+    # `result_i32`: `[tag, payload]` where `0=Ok, 1=Err`.
+    if len(out_bytes) != 8:
+        raise ValueError("invalid_result_length")
+    tag, payload = struct.unpack("<ii", out_bytes)
+    if tag not in (0, 1) or tag != ret:
+        raise ValueError("invalid_result_tag")
+    return "result_i32", {"ok": tag == 0, "tag": int(tag), "value": int(payload)}
 
 
 @dataclass(frozen=True)
@@ -207,6 +247,7 @@ def verify_arena_receipt(
     *,
     min_proof_scope: str | None = None,
     require_isolation: bool = True,
+    require_all_passed: bool = True,
     verifier: Callable[[str, str, str], bytes] | None = None,
 ) -> dict[str, Any]:
     """Strict-verify an Ed25519 ``DSSEv1`` Arena receipt and optional proof-scope policy."""
@@ -258,6 +299,25 @@ def verify_arena_receipt(
             "proof_scope": scope,
             "payload": body,
         }
+    if require_all_passed:
+        c_tot = body.get("casesTotal")
+        c_ok = body.get("casesPassed")
+        p_tot = body.get("propertiesTotal")
+        p_ok = body.get("propertiesPassed")
+        if not isinstance(c_tot, int) or c_tot <= 0 or c_ok != c_tot:
+            return {
+                "ok": False,
+                "error": "cases_not_all_passed",
+                "proof_scope": scope,
+                "payload": body,
+            }
+        if not isinstance(p_tot, int) or p_tot < 0 or p_ok != p_tot:
+            return {
+                "ok": False,
+                "error": "properties_not_all_passed",
+                "proof_scope": scope,
+                "payload": body,
+            }
     return {
         "ok": True,
         "error": "ok",
@@ -304,6 +364,7 @@ def execute_and_attest_arena(
     )
 
     all_iso = True
+    exec_count = 0
     cases_passed = 0
     results: list[dict[str, Any]] = []
     for case in case_list:
@@ -316,12 +377,16 @@ def execute_and_attest_arena(
             fuel=fuel,
             prefer_native=prefer_native,
         )
+        exec_count += 1
         if not res.get("isolation_ok", False):
             all_iso = False
         matched = bool(res.get("ok", False))
         if matched and "want_kind" in case and "want" in case:
-            got_kind, got_val = _extract_result_kind_and_value(res, spec.output_mode)
-            matched = _values_match(got_kind, got_val, case["want_kind"], case["want"])
+            try:
+                got_kind, got_val = _extract_result_kind_and_value(res, spec)
+                matched = _values_match(got_kind, got_val, case["want_kind"], case["want"])
+            except ValueError:
+                matched = False
         if matched:
             cases_passed += 1
         results.append(
@@ -336,7 +401,7 @@ def execute_and_attest_arena(
     props_passed = 0
 
     def _run_checked(arr: list[int | float], s0: int | float = 0) -> dict[str, Any]:
-        nonlocal all_iso
+        nonlocal all_iso, exec_count
         r = run_arena_micro_ir_wasm(
             mc,
             mod,
@@ -346,58 +411,69 @@ def execute_and_attest_arena(
             fuel=fuel,
             prefer_native=prefer_native,
         )
+        exec_count += 1
         if not r.get("isolation_ok", False):
             all_iso = False
         return r
 
     prop_results: list[dict[str, Any]] = []
     for pname, pfn in prop_list:
-        verdict = pfn(_run_checked)
-        if isinstance(verdict, tuple):
-            p_ok, p_err = bool(verdict[0]), str(verdict[1])
+        try:
+            verdict = pfn(_run_checked)
+        except Exception as exc:
+            p_ok, p_err = False, f"exception:{type(exc).__name__}"
         else:
-            p_ok, p_err = bool(verdict), "ok" if verdict else "property_false"
+            if isinstance(verdict, tuple):
+                p_ok, p_err = bool(verdict[0]), str(verdict[1])
+            else:
+                p_ok, p_err = bool(verdict), "ok" if verdict else "property_false"
         if p_ok:
             props_passed += 1
         prop_results.append({"name": pname, "ok": p_ok, "detail": p_err})
 
-    label_sha = _sha256_hex(_normalize_spec_label(spec_label).encode("utf-8"))
-    payload_body: dict[str, Any] = {
-        "schemaVersion": 1,
-        "kind": "verified_arena_receipt",
-        "specSha256": label_sha,
-        "hostPolicy": host_policy,
-        "proofScope": proof_scope,
-        "irSha256": ir_sha,
-        "wasmSha256": wasm_sha,
-        "casesPassed": cases_passed,
-        "casesTotal": len(case_list),
-        "propertiesPassed": props_passed,
-        "propertiesTotal": len(prop_list),
-        "allIsolationOk": all_iso,
-    }
-    raw_payload = json.dumps(payload_body, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    sign_fn = signer if signer is not None else _require_native_ed25519().sign_dsse_ed25519
-    env_json = sign_fn(DSSE_VERIFIED_ARENA_PAYLOAD_TYPE, raw_payload, signing_key_hex)
-    envelope: dict[str, Any] = dict(json.loads(env_json))
-
-    verification: dict[str, Any] | None = None
-    if verifying_key_hex is not None:
-        verification = verify_arena_receipt(
-            envelope,
-            verifying_key_hex,
-            min_proof_scope=proof_scope,
-            require_isolation=True,
-            verifier=verifier,
-        )
-
-    ok = bool(
-        all_iso
-        and cases_passed == len(case_list)
-        and props_passed == len(prop_list)
-        and (verification is None or verification["ok"])
+    all_iso = bool(all_iso and exec_count > 0)
+    all_passed = bool(
+        all_iso and cases_passed == len(case_list) and props_passed == len(prop_list)
     )
+    envelope: dict[str, Any] | None = None
+    verification: dict[str, Any] | None = None
+    if all_passed:
+        label_sha = _sha256_hex(_normalize_spec_label(spec_label).encode("utf-8"))
+        payload_body: dict[str, Any] = {
+            "schemaVersion": 1,
+            "kind": "verified_arena_receipt",
+            "specSha256": label_sha,
+            "hostPolicy": host_policy,
+            "proofScope": proof_scope,
+            "irSha256": ir_sha,
+            "wasmSha256": wasm_sha,
+            "casesPassed": cases_passed,
+            "casesTotal": len(case_list),
+            "propertiesPassed": props_passed,
+            "propertiesTotal": len(prop_list),
+            "allCasesPassed": True,
+            "allIsolationOk": all_iso,
+        }
+        raw_payload = json.dumps(payload_body, sort_keys=True, separators=(",", ":")).encode(
+            "utf-8"
+        )
+        sign_fn = signer if signer is not None else _require_native_ed25519().sign_dsse_ed25519
+        env_json = sign_fn(DSSE_VERIFIED_ARENA_PAYLOAD_TYPE, raw_payload, signing_key_hex)
+        envelope = dict(json.loads(env_json))
+
+        if verifying_key_hex is not None:
+            verification = verify_arena_receipt(
+                envelope,
+                verifying_key_hex,
+                min_proof_scope=proof_scope,
+                require_isolation=True,
+                require_all_passed=True,
+                verifier=verifier,
+            )
+
+    ok = bool(all_passed and (verification is None or verification["ok"]))
     if ok and cache is not None:
+        label_sha = _sha256_hex(_normalize_spec_label(spec_label).encode("utf-8"))
         abi_sig = f"arena:{spec.elem_type}:{spec.output_mode}:{spec.n_scalars}"
         verifier_digest = _sha256_hex(
             json.dumps(
