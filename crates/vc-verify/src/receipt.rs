@@ -171,24 +171,23 @@ pub fn generate_ed25519_keypair() -> Result<(String, String)> {
 }
 
 impl DsseEnvelope {
-    /// Sign `receipt` with `signing_key` under `DSSEv1` (`payloadType = application/vnd.vectorcompiler.receipt+json`).
-    pub fn sign_receipt_ed25519(
-        receipt: &VerificationReceipt,
+    /// Sign raw `payload` bytes with `signing_key` under `DSSEv1` for an arbitrary `payload_type`.
+    pub fn sign_bytes_ed25519(
+        payload_type: &str,
+        payload: &[u8],
         signing_key: &SigningKey,
     ) -> Result<Self> {
         ensure!(
-            receipt.schema_version == RECEIPT_SCHEMA_VERSION,
-            "unsupported receipt schema_version {}",
-            receipt.schema_version
+            !payload_type.trim().is_empty(),
+            "DSSE payloadType cannot be empty"
         );
-        let payload = receipt.canonical_signing_bytes()?;
-        let pae = dsse_pae(DSSE_PAYLOAD_TYPE, &payload);
+        let pae = dsse_pae(payload_type, payload);
         let sig = signing_key.sign(&pae);
         let pub_bytes = signing_key.verifying_key().to_bytes();
         let keyid = format!("ed25519:{}", &sha256_hex(&pub_bytes)[..16]);
         Ok(Self {
-            payload_type: DSSE_PAYLOAD_TYPE.to_string(),
-            payload: BASE64_STD.encode(&payload),
+            payload_type: payload_type.to_string(),
+            payload: BASE64_STD.encode(payload),
             signatures: vec![DsseSignature {
                 keyid,
                 sig: BASE64_STD.encode(sig.to_bytes()),
@@ -196,15 +195,15 @@ impl DsseEnvelope {
         })
     }
 
-    /// Strict-verify `DSSEv1` Ed25519 signature, decode receipt payload, and check optional `.wasm` digest.
-    pub fn verify_ed25519(
+    /// Strict-verify a `DSSEv1` Ed25519 envelope for `expected_payload_type` and return raw payload bytes.
+    pub fn verify_bytes_ed25519(
         &self,
         verifying_key: &VerifyingKey,
-        wasm_bytes: Option<&[u8]>,
-    ) -> Result<VerificationReceipt> {
+        expected_payload_type: &str,
+    ) -> Result<Vec<u8>> {
         ensure!(
-            self.payload_type == DSSE_PAYLOAD_TYPE,
-            "unexpected DSSE payloadType `{}` (expected `{DSSE_PAYLOAD_TYPE}`)",
+            self.payload_type == expected_payload_type,
+            "unexpected DSSE payloadType `{}` (expected `{expected_payload_type}`)",
             self.payload_type
         );
         ensure!(
@@ -234,6 +233,30 @@ impl DsseEnvelope {
             }
         }
         ensure!(verified, "DSSE Ed25519 signature verification failed");
+        Ok(payload_bytes)
+    }
+
+    /// Sign `receipt` with `signing_key` under `DSSEv1` (`payloadType = application/vnd.vectorcompiler.receipt+json`).
+    pub fn sign_receipt_ed25519(
+        receipt: &VerificationReceipt,
+        signing_key: &SigningKey,
+    ) -> Result<Self> {
+        ensure!(
+            receipt.schema_version == RECEIPT_SCHEMA_VERSION,
+            "unsupported receipt schema_version {}",
+            receipt.schema_version
+        );
+        let payload = receipt.canonical_signing_bytes()?;
+        Self::sign_bytes_ed25519(DSSE_PAYLOAD_TYPE, &payload, signing_key)
+    }
+
+    /// Strict-verify `DSSEv1` Ed25519 signature, decode receipt payload, and check optional `.wasm` digest.
+    pub fn verify_ed25519(
+        &self,
+        verifying_key: &VerifyingKey,
+        wasm_bytes: Option<&[u8]>,
+    ) -> Result<VerificationReceipt> {
+        let payload_bytes = self.verify_bytes_ed25519(verifying_key, DSSE_PAYLOAD_TYPE)?;
 
         let rec: VerificationReceipt =
             serde_json::from_slice(&payload_bytes).context("parse decoded DSSE receipt payload")?;
@@ -696,5 +719,39 @@ mod tests {
         let pk_b64 = BASE64_STD.encode(pk.to_bytes());
         verify_receipt_path(&p, None, Some(&pk_b64), Some(wasm)).expect("auto verify b64");
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn dsse_bytes_ed25519_generic_roundtrip_and_tamper() {
+        const ATTEST_PT: &str = "application/vnd.vectorcompiler.attestation+json";
+        let (sk_hex, pk_hex) = generate_ed25519_keypair().expect("keygen");
+        let sk = parse_ed25519_signing_key(&sk_hex).expect("parse sk");
+        let pk = parse_ed25519_verifying_key(&pk_hex).expect("parse pk");
+        let payload = br#"{"kind":"custom_attestation","subject":"demo_pipeline","passed":true}"#;
+
+        // Empty or whitespace payloadType rejects
+        assert!(DsseEnvelope::sign_bytes_ed25519("   ", payload, &sk).is_err());
+
+        let env = DsseEnvelope::sign_bytes_ed25519(ATTEST_PT, payload, &sk).expect("sign bytes");
+        assert_eq!(env.payload_type, ATTEST_PT);
+        let decoded = env
+            .verify_bytes_ed25519(&pk, ATTEST_PT)
+            .expect("verify bytes");
+        assert_eq!(decoded.as_slice(), payload);
+
+        // Wrong expected payloadType rejects
+        assert!(env.verify_bytes_ed25519(&pk, DSSE_PAYLOAD_TYPE).is_err());
+
+        // 1-bit payload tamper rejects
+        let mut bad = env.clone();
+        let mut raw = BASE64_STD.decode(&bad.payload).expect("b64");
+        raw[0] ^= 0x01;
+        bad.payload = BASE64_STD.encode(raw);
+        assert!(bad.verify_bytes_ed25519(&pk, ATTEST_PT).is_err());
+
+        // Wrong public key rejects
+        let (_sk2, pk2_hex) = generate_ed25519_keypair().expect("keygen 2");
+        let pk2 = parse_ed25519_verifying_key(&pk2_hex).expect("parse pk2");
+        assert!(env.verify_bytes_ed25519(&pk2, ATTEST_PT).is_err());
     }
 }

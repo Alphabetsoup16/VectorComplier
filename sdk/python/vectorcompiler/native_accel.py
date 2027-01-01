@@ -10,10 +10,13 @@ transparently falls back to ``ManifoldClient``.
 from __future__ import annotations
 
 import importlib
+import importlib.util
 import json
 import os
 import shutil
+import site
 import subprocess
+import sys
 import tempfile
 from collections.abc import Iterator, Mapping, Sequence
 from itertools import groupby, islice
@@ -56,12 +59,53 @@ def _find_vectorc_binary() -> str:
     )
 
 
+def _iter_native_so_candidates() -> list[Path]:
+    roots: list[str] = []
+    try:
+        roots.extend(site.getsitepackages())
+    except Exception:
+        pass
+    try:
+        user_sp = site.getusersitepackages()
+        if user_sp:
+            roots.append(user_sp)
+    except Exception:
+        pass
+    found: list[Path] = []
+    seen: set[Path] = set()
+    for root in roots:
+        base = Path(root)
+        for pattern in (
+            "vectorcompiler/_vc_py*.so",
+            "vectorcompiler/_vc_py*.pyd",
+            "_vc_py/_vc_py*.so",
+            "_vc_py/_vc_py*.pyd",
+        ):
+            for cand in sorted(base.glob(pattern)):
+                resolved = cand.resolve()
+                if resolved.is_file() and resolved not in seen:
+                    seen.add(resolved)
+                    found.append(cand)
+    return found
+
+
 def _try_import_native() -> Any | None:
     for mod_name in ("vectorcompiler._vc_py", "_vc_py"):
         try:
             return importlib.import_module(mod_name)
         except ImportError:
             continue
+    for so_path in _iter_native_so_candidates():
+        spec = importlib.util.spec_from_file_location("vectorcompiler._vc_py", so_path)
+        if spec is None or spec.loader is None:
+            continue
+        try:
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+        except Exception:
+            continue
+        sys.modules["vectorcompiler._vc_py"] = module
+        return module
     return None
 
 
@@ -72,6 +116,17 @@ def has_native_accel(*, native_module: Any | None = None) -> bool:
         return False
     return all(
         callable(getattr(mod, name, None)) for name in ("mask_step", "compile_wasm", "execute_wasm")
+    )
+
+
+def has_native_ed25519(*, native_module: Any | None = None) -> bool:
+    """Return ``True`` when ``_vc_py`` exposes generic Ed25519 ``DSSEv1`` bindings."""
+    mod = native_module if native_module is not None else _try_import_native()
+    if mod is None:
+        return False
+    return all(
+        callable(getattr(mod, name, None))
+        for name in ("generate_ed25519_keypair", "sign_dsse_ed25519", "verify_dsse_ed25519")
     )
 
 

@@ -1251,8 +1251,12 @@ _COMPILED_ARENA_CACHE: dict[str, Any] = {}
 
 def _try_get_compiled_arena(mod: dict[str, Any]) -> Any | None:
     try:
-        import vectorcompiler._vc_py as vcpy  # type: ignore[import-not-found]
+        from .native_accel import _try_import_native
+
+        vcpy = _try_import_native()
     except Exception:
+        return None
+    if vcpy is None:
         return None
     if not hasattr(vcpy, "CompiledArena") or not hasattr(vcpy, "compile_wasm"):
         return None

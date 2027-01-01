@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
+import tempfile
 import types
 import unittest
 from pathlib import Path
@@ -14,8 +16,11 @@ from vectorcompiler.client import ManifoldClient
 from vectorcompiler.native_accel import (
     AccelBackend,
     _find_vectorc_binary,
+    _iter_native_so_candidates,
+    _try_import_native,
     has_native_accel,
     has_native_batch_accel,
+    has_native_ed25519,
 )
 
 
@@ -728,6 +733,62 @@ class NativeAccelTest(unittest.TestCase):
                 self.assertEqual(nr["trapped"], sr["trapped"], f"idx={idx}")
             self.assertTrue(all(nat_e[i]["all_passed"] for i in range(5)))
             self.assertTrue(nat_e[5]["trapped"] and not nat_e[5]["all_passed"])
+
+    def test_iter_native_so_candidates_discovers_both_wheel_layouts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sp = Path(tmp) / "site-packages"
+            pkg_so = sp / "vectorcompiler" / "_vc_py.abi3.so"
+            top_so = sp / "_vc_py" / "_vc_py.abi3.so"
+            pkg_so.parent.mkdir(parents=True)
+            top_so.parent.mkdir(parents=True)
+            pkg_so.write_bytes(b"")
+            top_so.write_bytes(b"")
+            with (
+                mock.patch(
+                    "vectorcompiler.native_accel.site.getsitepackages", return_value=[str(sp)]
+                ),
+                mock.patch(
+                    "vectorcompiler.native_accel.site.getusersitepackages", return_value=str(sp)
+                ),
+            ):
+                found = _iter_native_so_candidates()
+            self.assertEqual([p.resolve() for p in found], [pkg_so.resolve(), top_so.resolve()])
+
+    def test_has_native_ed25519_helper(self) -> None:
+        self.assertFalse(has_native_ed25519(native_module=_MockNativeModule()))
+        full = types.SimpleNamespace(
+            generate_ed25519_keypair=lambda: ("", ""),
+            sign_dsse_ed25519=lambda pt, payload, sk: "",
+            verify_dsse_ed25519=lambda env, pk, pt: b"",
+        )
+        self.assertTrue(has_native_ed25519(native_module=full))
+
+    def test_native_ed25519_dsse_roundtrip_and_tamper(self) -> None:
+        if not has_native_ed25519():
+            self.skipTest("native _vc_py Ed25519 bindings not installed")
+        mod = _try_import_native()
+        self.assertIsNotNone(mod)
+        assert mod is not None
+        payload_type = "application/vnd.vectorcompiler.attestation+json"
+        payload = b'{"kind":"custom_attestation","subject":"demo_pipeline","passed":true}'
+        sk_hex, pk_hex = mod.generate_ed25519_keypair()
+        env_json = mod.sign_dsse_ed25519(payload_type, payload, sk_hex)
+        decoded = mod.verify_dsse_ed25519(env_json, pk_hex, payload_type)
+        self.assertEqual(bytes(decoded), payload)
+
+        with self.assertRaises(ValueError):
+            mod.verify_dsse_ed25519(env_json, pk_hex, "application/vnd.vectorcompiler.other+json")
+
+        tampered = json.loads(env_json)
+        raw = bytearray(base64.b64decode(tampered["payload"]))
+        raw[0] ^= 0x01
+        tampered["payload"] = base64.b64encode(bytes(raw)).decode("ascii")
+        with self.assertRaises(ValueError):
+            mod.verify_dsse_ed25519(json.dumps(tampered), pk_hex, payload_type)
+
+        _, pk2_hex = mod.generate_ed25519_keypair()
+        with self.assertRaises(ValueError):
+            mod.verify_dsse_ed25519(env_json, pk2_hex, payload_type)
 
 
 if __name__ == "__main__":

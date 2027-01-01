@@ -8,6 +8,7 @@
 //! - `CompiledI32`: reuse compiled code across batches with isolated invocations
 //! - `CompiledWindow`: reusable isolated Wasmtime worker pool with input-immutability check
 //! - `eval_cases_batch`: GIL-released parallel compile-once multi-case verification
+//! - `generate_ed25519_keypair`, `sign_dsse_ed25519`, `verify_dsse_ed25519`: generic Ed25519 `DSSEv1` signing and strict verification
 //! - `supported_protocols`: MCP protocol versions exported by `vc-manifold`
 
 use std::sync::OnceLock;
@@ -1433,8 +1434,49 @@ fn abi_version() -> &'static str {
     "abi3-py310-v2"
 }
 
+/// Generate a fresh Ed25519 keypair returning lowercase hex `(signing_seed_hex, verifying_key_hex)`.
+#[pyfunction]
+fn generate_ed25519_keypair() -> PyResult<(String, String)> {
+    vc_verify::generate_ed25519_keypair().map_err(|err| PyRuntimeError::new_err(err.to_string()))
+}
+
+/// Sign arbitrary bytes into a canonical `DSSEv1` Ed25519 envelope JSON string.
+#[pyfunction]
+fn sign_dsse_ed25519(
+    payload_type: &str,
+    payload: &[u8],
+    signing_key_hex: &str,
+) -> PyResult<String> {
+    let sk = vc_verify::parse_ed25519_signing_key(signing_key_hex)
+        .map_err(|err| PyValueError::new_err(err.to_string()))?;
+    let env = vc_verify::DsseEnvelope::sign_bytes_ed25519(payload_type, payload, &sk)
+        .map_err(|err| PyValueError::new_err(err.to_string()))?;
+    serde_json::to_string(&env).map_err(|err| PyRuntimeError::new_err(err.to_string()))
+}
+
+/// Strict-verify a `DSSEv1` Ed25519 envelope JSON string and return raw decoded payload bytes.
+#[pyfunction]
+fn verify_dsse_ed25519<'py>(
+    py: Python<'py>,
+    envelope_json: &str,
+    verifying_key_hex: &str,
+    expected_payload_type: &str,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let env: vc_verify::DsseEnvelope = serde_json::from_str(envelope_json)
+        .map_err(|err| PyValueError::new_err(format!("invalid DSSE envelope JSON: {err}")))?;
+    let pk = vc_verify::parse_ed25519_verifying_key(verifying_key_hex)
+        .map_err(|err| PyValueError::new_err(err.to_string()))?;
+    let decoded = env
+        .verify_bytes_ed25519(&pk, expected_payload_type)
+        .map_err(|err| PyValueError::new_err(err.to_string()))?;
+    Ok(PyBytes::new(py, &decoded))
+}
+
 #[pymodule]
 fn _vc_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(generate_ed25519_keypair, m)?)?;
+    m.add_function(wrap_pyfunction!(sign_dsse_ed25519, m)?)?;
+    m.add_function(wrap_pyfunction!(verify_dsse_ed25519, m)?)?;
     m.add_function(wrap_pyfunction!(mask_step, m)?)?;
     m.add_function(wrap_pyfunction!(mask_step_batch, m)?)?;
     m.add_function(wrap_pyfunction!(compile_wasm, m)?)?;
