@@ -88,13 +88,18 @@ def encode_slice_bytes(vals: list[int | float], elem_type: str) -> bytes:
 IN_BASE = 64
 ARENA_BASE_ADDR = 4096
 TOTAL_ARENA_MEM_BYTES = 8256
+IN2_BASE = 8256
+SCRATCH_BASE = 12288
+EXTENDED_ARENA_MEM_BYTES = 16448
 CANARY_BYTE = 0xA5
 MAX_OUT_ELEMS = 256
+MAX_SCRATCH_ELEMS = 256
+MAX_INNER_STEPS = 256
 MAX_RECORD_FIELDS = 6
-MAX_VARS = 8
-MAX_PASSES = 2
-MAX_IF_DEPTH = 3
-MAX_AST_NODES = 96
+MAX_VARS = 20
+MAX_PASSES = 6
+MAX_IF_DEPTH = 6
+MAX_AST_NODES = 384
 
 _INT32_MIN = -2147483648
 _INT32_MAX = 2147483647
@@ -121,6 +126,8 @@ class ArenaPass:
     kind: str = "for"  # "for" | "while"
     while_cond: Expr | None = None
     max_steps: int = 1024
+    bound_expr: Expr | None = None
+    start_expr: Expr | None = None
 
 
 @dataclass(frozen=True)
@@ -136,6 +143,10 @@ class ArenaMicroIRSpec:
     passes: tuple[ArenaPass, ...]
     return_expr: Expr
     post_returns: tuple[ArenaGuard, ...] = ()
+    has_second_input: bool = False
+    b_elem_type: str = ""
+    scratch_len: int = 0
+    scratch_elem_type: str = "i32"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -145,6 +156,10 @@ class ArenaMicroIRSpec:
             "n_scalars": self.n_scalars,
             "out_elem_type": self.out_elem_type,
             "record_types": list(self.record_types),
+            "has_second_input": self.has_second_input,
+            "b_elem_type": self.b_elem_type,
+            "scratch_len": self.scratch_len,
+            "scratch_elem_type": self.scratch_elem_type,
             "guards": [[g.cond, g.ret_expr] for g in self.early_returns],
             "vars": [[n, t, e] for n, t, e in self.vars],
             "passes": [
@@ -154,6 +169,8 @@ class ArenaMicroIRSpec:
                     "kind": p.kind,
                     "while_cond": p.while_cond,
                     "max_steps": p.max_steps,
+                    "start_expr": p.start_expr,
+                    "bound_expr": p.bound_expr,
                     "body": list(p.body),
                     "post": list(p.post),
                 }
@@ -227,6 +244,14 @@ def _count_nodes_s(stmts: tuple[Stmt, ...] | list[Stmt]) -> int:
         op = s.get("op")
         if op in ("set", "emit"):
             tot += _count_nodes_e(s.get("expr"))
+        elif op == "buf_set":
+            tot += _count_nodes_e(s.get("index")) + _count_nodes_e(s.get("expr"))
+        elif op == "for_inner":
+            tot += _count_nodes_e(s.get("start")) + _count_nodes_e(s.get("end"))
+            tot += _count_nodes_s(s.get("body", []))
+        elif op == "while_inner":
+            tot += _count_nodes_e(s.get("cond"))
+            tot += _count_nodes_s(s.get("body", []))
         elif op == "if":
             tot += _count_nodes_e(s.get("cond"))
             tot += _count_nodes_s(s.get("then", []))
@@ -257,10 +282,17 @@ def _guard_nonempty(g: ArenaGuard) -> bool:
 def validate_arena_micro_ir(spec: ArenaMicroIRSpec) -> tuple[bool, str]:
     if spec.elem_type not in ("i32", "u8", "f32"):
         return False, f"bad_elem_type:{spec.elem_type}"
+    b_et = spec.b_elem_type or spec.elem_type
+    if b_et not in ("i32", "u8", "f32"):
+        return False, f"bad_b_elem_type:{b_et}"
     if spec.output_mode not in _OUTPUT_MODES:
         return False, f"bad_output_mode:{spec.output_mode}"
     if spec.out_elem_type not in ("i32", "u8", "f32"):
         return False, f"bad_out_elem_type:{spec.out_elem_type}"
+    if spec.scratch_len < 0 or spec.scratch_len > MAX_SCRATCH_ELEMS:
+        return False, f"bad_scratch_len:{spec.scratch_len}"
+    if spec.scratch_elem_type not in ("i32", "u8", "f32"):
+        return False, f"bad_scratch_elem_type:{spec.scratch_elem_type}"
     if spec.output_mode != "scalar" and spec.ret_type != "i32":
         return False, "arena_mode_requires_i32_ret"
     if spec.output_mode == "record" and not (2 <= len(spec.record_types) <= MAX_RECORD_FIELDS):
@@ -273,12 +305,16 @@ def validate_arena_micro_ir(spec: ArenaMicroIRSpec) -> tuple[bool, str]:
         return False, f"too_many_vars:{len(spec.vars)}"
 
     sc_t = "f32" if spec.elem_type == "f32" else "i32"
+    b_sc_t = "f32" if b_et == "f32" else "i32"
+    buf_sc_t = "f32" if spec.scratch_elem_type == "f32" else "i32"
     nonempty = any(_guard_nonempty(g) for g in spec.early_returns)
     tot = sum(_count_nodes_e(g.cond) + _count_nodes_e(g.ret_expr) for g in spec.early_returns)
     tot += sum(1 + _count_nodes_e(e) for _, _, e in spec.vars)
     tot += sum(
         1
         + (0 if p.while_cond is None else _count_nodes_e(p.while_cond))
+        + (0 if p.start_expr is None else _count_nodes_e(p.start_expr))
+        + (0 if p.bound_expr is None else _count_nodes_e(p.bound_expr))
         + _count_nodes_s(p.body)
         + _count_nodes_s(p.post)
         for p in spec.passes
@@ -300,6 +336,8 @@ def validate_arena_micro_ir(spec: ArenaMicroIRSpec) -> tuple[bool, str]:
         if isinstance(e, str):
             if e == "n":
                 return "i32", "ok"
+            if e == "m":
+                return ("i32", "ok") if spec.has_second_input else (None, "m_without_second_input")
             if e == "i":
                 return ("i32", "ok") if in_loop else (None, "i_outside_loop")
             if e == "s0":
@@ -323,6 +361,26 @@ def validate_arena_micro_ir(spec: ArenaMicroIRSpec) -> tuple[bool, str]:
                 e[1], env, in_loop=in_loop, start=start, end_off=end_off, allow_a0=allow_a0
             )
             return (sc_t, "ok") if ti == "i32" else (None, er if ti is None else "at_idx_not_i32")
+        if op == "at_b" and len(e) == 2:
+            if not spec.has_second_input:
+                return None, "at_b_without_second_input"
+            ti, er = _chk_e(
+                e[1], env, in_loop=in_loop, start=start, end_off=end_off, allow_a0=allow_a0
+            )
+            return (
+                (b_sc_t, "ok") if ti == "i32" else (None, er if ti is None else "at_b_idx_not_i32")
+            )
+        if op == "buf_get" and len(e) == 2:
+            if spec.scratch_len <= 0:
+                return None, "buf_get_without_scratch"
+            ti, er = _chk_e(
+                e[1], env, in_loop=in_loop, start=start, end_off=end_off, allow_a0=allow_a0
+            )
+            return (
+                (buf_sc_t, "ok")
+                if ti == "i32"
+                else (None, er if ti is None else "buf_get_idx_not_i32")
+            )
         if op in _UNARY_OPS and len(e) == 2:
             t1, er = _chk_e(
                 e[1], env, in_loop=in_loop, start=start, end_off=end_off, allow_a0=allow_a0
@@ -420,7 +478,7 @@ def validate_arena_micro_ir(spec: ArenaMicroIRSpec) -> tuple[bool, str]:
 
     env: dict[str, str] = {}
     for nm, vt, init_e in spec.vars:
-        if vt not in ("i32", "f32") or nm in env or nm in ("i", "n", "s0", "out"):
+        if vt not in ("i32", "f32") or nm in env or nm in ("i", "n", "m", "s0", "out"):
             return False, f"bad_var:{nm}"
         ti, eri = _chk_e(init_e, env, in_loop=False, start=0, end_off=0, allow_a0=nonempty)
         if ti != vt:
@@ -430,30 +488,60 @@ def validate_arena_micro_ir(spec: ArenaMicroIRSpec) -> tuple[bool, str]:
     want_out_t = "f32" if spec.out_elem_type == "f32" else "i32"
 
     def _chk_stmts(
-        stmts: tuple[Stmt, ...] | list[Stmt], *, depth: int, in_loop: bool, start: int, end_off: int
+        stmts: tuple[Stmt, ...] | list[Stmt],
+        *,
+        depth: int,
+        in_loop: bool,
+        in_inner: bool,
+        cur_env: dict[str, str],
+        start: int,
+        end_off: int,
     ) -> tuple[bool, str]:
         for s in stmts:
             op = s.get("op")
             if op == "set":
                 vn = s.get("var")
-                if not isinstance(vn, str) or vn not in env:
+                if not isinstance(vn, str) or vn not in cur_env:
                     return False, f"set_undef:{vn}"
                 te, er = _chk_e(
                     s.get("expr"),
-                    env,
+                    cur_env,
                     in_loop=in_loop,
                     start=start,
                     end_off=end_off,
                     allow_a0=nonempty,
                 )
-                if te != env[vn]:
-                    return False, f"set_type:{vn}:{er if te is None else f'{te}!={env[vn]}'}"
+                if te != cur_env[vn]:
+                    return False, f"set_type:{vn}:{er if te is None else f'{te}!={cur_env[vn]}'}"
+            elif op == "buf_set":
+                if spec.scratch_len <= 0:
+                    return False, "buf_set_without_scratch"
+                ti, eri = _chk_e(
+                    s.get("index"),
+                    cur_env,
+                    in_loop=in_loop,
+                    start=start,
+                    end_off=end_off,
+                    allow_a0=nonempty,
+                )
+                if ti != "i32":
+                    return False, f"buf_set_idx:{eri if ti is None else 'not_i32'}"
+                te, er = _chk_e(
+                    s.get("expr"),
+                    cur_env,
+                    in_loop=in_loop,
+                    start=start,
+                    end_off=end_off,
+                    allow_a0=nonempty,
+                )
+                if te != buf_sc_t:
+                    return False, f"buf_set_type:{er if te is None else f'{te}!={buf_sc_t}'}"
             elif op == "emit":
                 if spec.output_mode != "slice":
                     return False, "emit_requires_slice_mode"
                 te, er = _chk_e(
                     s.get("expr"),
-                    env,
+                    cur_env,
                     in_loop=in_loop,
                     start=start,
                     end_off=end_off,
@@ -466,7 +554,7 @@ def validate_arena_micro_ir(spec: ArenaMicroIRSpec) -> tuple[bool, str]:
                     return False, f"if_depth:{depth + 1}"
                 tc, erc = _chk_e(
                     s.get("cond"),
-                    env,
+                    cur_env,
                     in_loop=in_loop,
                     start=start,
                     end_off=end_off,
@@ -478,6 +566,8 @@ def validate_arena_micro_ir(spec: ArenaMicroIRSpec) -> tuple[bool, str]:
                     s.get("then", []),
                     depth=depth + 1,
                     in_loop=in_loop,
+                    in_inner=in_inner,
+                    cur_env=cur_env,
                     start=start,
                     end_off=end_off,
                 )
@@ -487,16 +577,92 @@ def validate_arena_micro_ir(spec: ArenaMicroIRSpec) -> tuple[bool, str]:
                     s.get("else", []),
                     depth=depth + 1,
                     in_loop=in_loop,
+                    in_inner=in_inner,
+                    cur_env=cur_env,
                     start=start,
                     end_off=end_off,
                 )
                 if not ok_e:
                     return False, er_e
+            elif op == "for_inner":
+                if not in_loop:
+                    return False, "inner_loop_outside_pass"
+                if in_inner:
+                    return False, "loop_nesting_too_deep"
+                vn = s.get("var")
+                if not isinstance(vn, str) or not vn or vn in ("i", "n", "m", "s0", "out"):
+                    return False, f"bad_inner_var:{vn}"
+                if vn in cur_env and cur_env[vn] != "i32":
+                    return False, f"inner_var_not_i32:{vn}"
+                ms = s.get("max_steps", MAX_INNER_STEPS)
+                if not _is_int(ms) or not (1 <= ms <= MAX_INNER_STEPS):
+                    return False, "bad_inner_max_steps"
+                ts, ers = _chk_e(
+                    s.get("start"),
+                    cur_env,
+                    in_loop=in_loop,
+                    start=start,
+                    end_off=end_off,
+                    allow_a0=nonempty,
+                )
+                if ts != "i32":
+                    return False, f"for_inner_start:{ers if ts is None else 'not_i32'}"
+                te_b, ere = _chk_e(
+                    s.get("end"),
+                    cur_env,
+                    in_loop=in_loop,
+                    start=start,
+                    end_off=end_off,
+                    allow_a0=nonempty,
+                )
+                if te_b != "i32":
+                    return False, f"for_inner_end:{ere if te_b is None else 'not_i32'}"
+                inner_env = {**cur_env, vn: "i32"}
+                ok_ib, er_ib = _chk_stmts(
+                    s.get("body", []),
+                    depth=0,
+                    in_loop=True,
+                    in_inner=True,
+                    cur_env=inner_env,
+                    start=start,
+                    end_off=end_off,
+                )
+                if not ok_ib:
+                    return False, er_ib
+            elif op == "while_inner":
+                if not in_loop:
+                    return False, "inner_loop_outside_pass"
+                if in_inner:
+                    return False, "loop_nesting_too_deep"
+                ms = s.get("max_steps", MAX_INNER_STEPS)
+                if not _is_int(ms) or not (1 <= ms <= MAX_INNER_STEPS):
+                    return False, "bad_inner_max_steps"
+                tc, erc = _chk_e(
+                    s.get("cond"),
+                    cur_env,
+                    in_loop=in_loop,
+                    start=start,
+                    end_off=end_off,
+                    allow_a0=nonempty,
+                )
+                if tc != "i32":
+                    return False, f"while_inner_cond:{erc if tc is None else 'not_i32'}"
+                ok_ib, er_ib = _chk_stmts(
+                    s.get("body", []),
+                    depth=0,
+                    in_loop=True,
+                    in_inner=True,
+                    cur_env=cur_env,
+                    start=start,
+                    end_off=end_off,
+                )
+                if not ok_ib:
+                    return False, er_ib
             elif op == "ret":
                 if not in_loop:
                     return False, "ret_outside_loop"
                 ok_rv, er_rv = _chk_ret_val(
-                    s.get("expr"), env, in_loop=True, start=start, end_off=end_off
+                    s.get("expr"), cur_env, in_loop=True, start=start, end_off=end_off
                 )
                 if not ok_rv:
                     return False, f"inloop_ret:{er_rv}"
@@ -516,20 +682,56 @@ def validate_arena_micro_ir(spec: ArenaMicroIRSpec) -> tuple[bool, str]:
             )
             if twc != "i32":
                 return False, f"while_cond:{erwc if twc is None else 'not_i32'}"
-            ok_b, er_b = _chk_stmts(p.body, depth=0, in_loop=True, start=0, end_off=0)
+            ok_b, er_b = _chk_stmts(
+                p.body,
+                depth=0,
+                in_loop=True,
+                in_inner=False,
+                cur_env=env,
+                start=0,
+                end_off=0,
+            )
             if not ok_b:
                 return False, er_b
         elif p.kind == "for":
-            if p.start not in (0, 1) or p.end_offset not in (0, -1):
+            if p.start_expr is not None:
+                tse, erse = _chk_e(
+                    p.start_expr, env, in_loop=False, start=0, end_off=0, allow_a0=nonempty
+                )
+                if tse != "i32":
+                    return False, f"pass_start_expr:{erse if tse is None else 'not_i32'}"
+            elif p.start not in (0, 1):
                 return False, "bad_pass_bounds"
+            if p.bound_expr is not None:
+                tbe, erbe = _chk_e(
+                    p.bound_expr, env, in_loop=False, start=0, end_off=0, allow_a0=nonempty
+                )
+                if tbe != "i32":
+                    return False, f"pass_bound_expr:{erbe if tbe is None else 'not_i32'}"
+            elif p.end_offset not in (0, -1):
+                return False, "bad_pass_bounds"
+            eff_start = (
+                p.start_expr
+                if _is_int(p.start_expr)
+                else (0 if p.start_expr is not None else p.start)
+            )
+            eff_end_off = 0 if p.bound_expr is not None else p.end_offset
             ok_b, er_b = _chk_stmts(
-                p.body, depth=0, in_loop=True, start=p.start, end_off=p.end_offset
+                p.body,
+                depth=0,
+                in_loop=True,
+                in_inner=False,
+                cur_env=env,
+                start=eff_start,
+                end_off=eff_end_off,
             )
             if not ok_b:
                 return False, er_b
         else:
             return False, f"bad_pass_kind:{p.kind}"
-        ok_p, er_p = _chk_stmts(p.post, depth=0, in_loop=False, start=0, end_off=0)
+        ok_p, er_p = _chk_stmts(
+            p.post, depth=0, in_loop=False, in_inner=False, cur_env=env, start=0, end_off=0
+        )
         if not ok_p:
             return False, er_p
 
@@ -544,13 +746,19 @@ def validate_arena_micro_ir(spec: ArenaMicroIRSpec) -> tuple[bool, str]:
     return _chk_ret_val(spec.return_expr, env)
 
 
-def _infer_t(e: Expr, vtypes: dict[str, str], sc_t: str) -> str:
+def _infer_t(
+    e: Expr,
+    vtypes: dict[str, str],
+    sc_t: str,
+    b_sc_t: str = "i32",
+    buf_sc_t: str = "i32",
+) -> str:
     if isinstance(e, float):
         return "f32"
     if isinstance(e, int):
         return "i32"
     if isinstance(e, str):
-        if e in ("i", "n"):
+        if e in ("i", "n", "m"):
             return "i32"
         if e in ("s0", "a[i]", "a[i-1]", "a[i+1]", "a[0]"):
             return sc_t
@@ -558,30 +766,51 @@ def _infer_t(e: Expr, vtypes: dict[str, str], sc_t: str) -> str:
     op = e[0]
     if op == "at":
         return sc_t
+    if op == "at_b":
+        return b_sc_t
+    if op == "buf_get":
+        return buf_sc_t
     if op in (_CMP_BIN | _LOGIC_BIN | _BIT_BIN) or op in ("lnot", "to_i32"):
         return "i32"
     if op in ("to_f32", "sqrt"):
         return "f32"
     if op == "select":
-        return _infer_t(e[2], vtypes, sc_t)
-    return _infer_t(e[1], vtypes, sc_t)
+        return _infer_t(e[2], vtypes, sc_t, b_sc_t, buf_sc_t)
+    return _infer_t(e[1], vtypes, sc_t, b_sc_t, buf_sc_t)
 
 
 def eval_arena_micro_ir_exact(
     spec: ArenaMicroIRSpec,
     arr: list[int | float],
     s0: int | float = 0,
+    b: list[int | float] | None = None,
 ) -> tuple[int | float, bytes, Any]:
     """Exact Python reference returning `(ret_val, arena_out_bytes, decoded_value)`."""
     et = spec.elem_type
+    b_et = spec.b_elem_type or et
+    buf_et = spec.scratch_elem_type
     sc_t = "f32" if et == "f32" else "i32"
+    b_sc_t = "f32" if b_et == "f32" else "i32"
+    buf_sc_t = "f32" if buf_et == "f32" else "i32"
     vals: list[int | float] = [
         _f32_round(float(v))
         if et == "f32"
         else (int(_wrap_elem(int(v), et)) & 0xFF if et == "u8" else _i32(int(v)))
         for v in arr
     ]
+    b_vals: list[int | float] = (
+        [
+            _f32_round(float(v))
+            if b_et == "f32"
+            else (int(_wrap_elem(int(v), b_et)) & 0xFF if b_et == "u8" else _i32(int(v)))
+            for v in (b or [])
+        ]
+        if spec.has_second_input
+        else []
+    )
+    scratch_buf: list[int | float] = [0.0 if buf_et == "f32" else 0] * spec.scratch_len
     n = len(vals)
+    m = len(b_vals)
     s0_v: int | float = _f32_round(float(s0)) if et == "f32" else _i32(int(s0))
     vtypes = {nm: vt for nm, vt, _ in spec.vars}
     env: dict[str, int | float] = {}
@@ -595,6 +824,8 @@ def eval_arena_micro_ir_exact(
         if isinstance(e, str):
             if e == "n":
                 return _i32(n)
+            if e == "m":
+                return _i32(m)
             if e == "i":
                 return _i32(idx)
             if e == "s0":
@@ -612,12 +843,26 @@ def eval_arena_micro_ir_exact(
         if op == "at":
             ki = _i32(int(_ev(e[1], idx)))
             return vals[ki] if 0 <= ki < n else (0.0 if et == "f32" else 0)
+        if op == "at_b":
+            ki = _i32(int(_ev(e[1], idx)))
+            return b_vals[ki] if 0 <= ki < m else (0.0 if b_et == "f32" else 0)
+        if op == "buf_get":
+            ki = _i32(int(_ev(e[1], idx)))
+            return (
+                scratch_buf[ki]
+                if 0 <= ki < spec.scratch_len
+                else (0.0 if buf_et == "f32" else 0)
+            )
         if op == "neg":
             x = _ev(e[1], idx)
-            return _f32_round(-float(x)) if _infer_t(e[1], vtypes, sc_t) == "f32" else _i32(-int(x))
+            return (
+                _f32_round(-float(x))
+                if _infer_t(e[1], vtypes, sc_t, b_sc_t, buf_sc_t) == "f32"
+                else _i32(-int(x))
+            )
         if op == "abs":
             x = _ev(e[1], idx)
-            if _infer_t(e[1], vtypes, sc_t) == "f32":
+            if _infer_t(e[1], vtypes, sc_t, b_sc_t, buf_sc_t) == "f32":
                 return _f32_round(abs(float(x)))
             ix = _i32(int(x))
             return _i32(-ix) if ix < 0 else ix
@@ -635,9 +880,9 @@ def eval_arena_micro_ir_exact(
             return _f32_round(math.sqrt(fx)) if fx >= 0.0 else 0.0
         if op == "select":
             return _ev(e[2], idx) if _i32(int(_ev(e[1], idx))) != 0 else _ev(e[3], idx)
-        a, b = _ev(e[1], idx), _ev(e[2], idx)
-        if _infer_t(e[1], vtypes, sc_t) == "f32":
-            fa, fb = _f32_round(float(a)), _f32_round(float(b))
+        a, b_arg = _ev(e[1], idx), _ev(e[2], idx)
+        if _infer_t(e[1], vtypes, sc_t, b_sc_t, buf_sc_t) == "f32":
+            fa, fb = _f32_round(float(a)), _f32_round(float(b_arg))
             fops = {
                 "add": lambda x, y: _f32_round(x + y),
                 "sub": lambda x, y: _f32_round(x - y),
@@ -654,7 +899,7 @@ def eval_arena_micro_ir_exact(
             }
             if op in fops:
                 return float(fops[op](fa, fb))
-        ia, ib = _i32(int(a)), _i32(int(b))
+        ia, ib = _i32(int(a)), _i32(int(b_arg))
         iops = {
             "add": lambda x, y: _i32(x + y),
             "sub": lambda x, y: _i32(x - y),
@@ -719,6 +964,16 @@ def eval_arena_micro_ir_exact(
             op = s["op"]
             if op == "set":
                 env[s["var"]] = _ev(s["expr"], idx)
+            elif op == "buf_set":
+                bi = _i32(int(_ev(s["index"], idx)))
+                if 0 <= bi < spec.scratch_len:
+                    bv = _ev(s["expr"], idx)
+                    if buf_et == "f32":
+                        scratch_buf[bi] = _f32_round(float(bv))
+                    elif buf_et == "u8":
+                        scratch_buf[bi] = _i32(int(bv)) & 0xFF
+                    else:
+                        scratch_buf[bi] = _i32(int(bv))
             elif op == "emit":
                 if len(out_slice) < MAX_OUT_ELEMS:
                     ev = _ev(s["expr"], idx)
@@ -728,6 +983,41 @@ def eval_arena_micro_ir_exact(
                         out_slice.append(_i32(int(ev)) & 0xFF)
                     else:
                         out_slice.append(_i32(int(ev)))
+            elif op == "for_inner":
+                vn = s["var"]
+                ms = min(int(s.get("max_steps", MAX_INNER_STEPS)), MAX_INNER_STEPS)
+                i_start = _i32(int(_ev(s["start"], idx)))
+                i_end = _i32(int(_ev(s["end"], idx)))
+                had_v = vn in env
+                old_vt = vtypes.get(vn)
+                vtypes[vn] = "i32"
+                steps_in = 0
+                jv = i_start
+                while steps_in < ms and jv < i_end:
+                    steps_in += 1
+                    env[vn] = _i32(jv)
+                    sig = _exec(s.get("body", []), idx)
+                    if isinstance(sig, tuple) and sig[0] == "ret":
+                        return sig
+                    if sig == "break":
+                        break
+                    jv = _i32(jv + 1)
+                if not had_v:
+                    env.pop(vn, None)
+                    if old_vt is None:
+                        vtypes.pop(vn, None)
+                elif old_vt is not None:
+                    vtypes[vn] = old_vt
+            elif op == "while_inner":
+                ms = min(int(s.get("max_steps", MAX_INNER_STEPS)), MAX_INNER_STEPS)
+                steps_in = 0
+                while steps_in < ms and _i32(int(_ev(s["cond"], idx))) != 0:
+                    steps_in += 1
+                    sig = _exec(s.get("body", []), idx)
+                    if isinstance(sig, tuple) and sig[0] == "ret":
+                        return sig
+                    if sig == "break":
+                        break
             elif op == "if":
                 branch = s["then"] if _i32(int(_ev(s["cond"], idx))) != 0 else s["else"]
                 sig = _exec(branch, idx)
@@ -760,7 +1050,11 @@ def eval_arena_micro_ir_exact(
                 if sig == "break":
                     break
         else:
-            for idx in range(p.start, max(p.start, n + p.end_offset)):
+            p_start = _i32(int(_ev(p.start_expr, 0))) if p.start_expr is not None else p.start
+            p_end = (
+                _i32(int(_ev(p.bound_expr, 0))) if p.bound_expr is not None else n + p.end_offset
+            )
+            for idx in range(p_start, max(p_start, p_end)):
                 sig = _exec(p.body, idx)
                 if isinstance(sig, tuple) and sig[0] == "ret":
                     r_val_f: tuple[int | float, bytes, Any] = sig[1]
@@ -777,13 +1071,30 @@ def eval_arena_micro_ir_exact(
 
 
 def lower_arena_micro_ir_module(spec: ArenaMicroIRSpec) -> dict[str, Any]:
-    """Lower validated `ArenaMicroIRSpec` to `vc_ir` v2 `(in_ptr, in_len, out_ptr[, s0]) -> ret`."""
+    """Lower validated `ArenaMicroIRSpec` to `vc_ir` v2."""
     ok, err = validate_arena_micro_ir(spec)
     if not ok:
         raise ValueError(f"invalid_arena_micro_ir:{err}")
     et = spec.elem_type
+    b_et = spec.b_elem_type or et
+    buf_et = spec.scratch_elem_type
     sc_t = "f32" if et == "f32" else "i32"
-    params = ["i32", "i32", "i32", *([sc_t] if spec.n_scalars == 1 else [])]
+    b_sc_t = "f32" if b_et == "f32" else "i32"
+    buf_sc_t = "f32" if buf_et == "f32" else "i32"
+    params = [
+        "i32",
+        "i32",
+        "i32",
+        *([sc_t] if spec.n_scalars == 1 else []),
+        *(["i32", "i32"] if spec.has_second_input else []),
+        *(["i32"] if spec.scratch_len > 0 else []),
+    ]
+    next_p = 3 + spec.n_scalars
+    in2_ptr_l = next_p if spec.has_second_input else -1
+    in2_len_l = (next_p + 1) if spec.has_second_input else -1
+    if spec.has_second_input:
+        next_p += 2
+    scratch_ptr_l = next_p if spec.scratch_len > 0 else -1
     n_p = len(params)
     locals_t: list[str] = ["i32", "i32", spec.ret_type]  # idx, out_len, ret_l
     idx_l, olen_l, ret_l = n_p, n_p + 1, n_p + 2
@@ -822,6 +1133,8 @@ def lower_arena_micro_ir_module(spec: ArenaMicroIRSpec) -> dict[str, Any]:
         if isinstance(e, str):
             if e == "n":
                 return [_lg(1)], "i32"
+            if e == "m":
+                return [_lg(in2_len_l)], "i32"
             if e == "i":
                 return [_lg(idx_l)], "i32"
             if e == "s0":
@@ -862,6 +1175,62 @@ def lower_arena_micro_ir_module(spec: ArenaMicroIRSpec) -> dict[str, Any]:
                 },
                 _lg(to),
             ], sc_t
+        if op == "at_b":
+            ck, _ = _emit(e[1])
+            tk = _tmp("i32")
+            to = _tmp(b_sc_t)
+            z_op = (
+                {"op": "f32_const", "value": 0.0}
+                if b_sc_t == "f32"
+                else {"op": "i32_const", "value": 0}
+            )
+            return [
+                *ck,
+                _ls(tk),
+                _lg(tk),
+                {"op": "i32_const", "value": 0},
+                {"op": "i32_ge_s"},
+                _lg(tk),
+                _lg(in2_len_l),
+                {"op": "i32_lt_s"},
+                {"op": "i32_and"},
+                {
+                    "op": "if_else",
+                    "then_body": [*_elem_addr(in2_ptr_l, tk, b_et, 0), _load_instr(b_et), _ls(to)],
+                    "else_body": [z_op, _ls(to)],
+                },
+                _lg(to),
+            ], b_sc_t
+        if op == "buf_get":
+            ck, _ = _emit(e[1])
+            tk = _tmp("i32")
+            to = _tmp(buf_sc_t)
+            z_op = (
+                {"op": "f32_const", "value": 0.0}
+                if buf_sc_t == "f32"
+                else {"op": "i32_const", "value": 0}
+            )
+            return [
+                *ck,
+                _ls(tk),
+                _lg(tk),
+                {"op": "i32_const", "value": 0},
+                {"op": "i32_ge_s"},
+                _lg(tk),
+                {"op": "i32_const", "value": spec.scratch_len},
+                {"op": "i32_lt_s"},
+                {"op": "i32_and"},
+                {
+                    "op": "if_else",
+                    "then_body": [
+                        *_elem_addr(scratch_ptr_l, tk, buf_et, 0),
+                        _load_instr(buf_et),
+                        _ls(to),
+                    ],
+                    "else_body": [z_op, _ls(to)],
+                },
+                _lg(to),
+            ], buf_sc_t
         if op == "neg":
             c1, t1 = _emit(e[1])
             return (
@@ -1083,7 +1452,10 @@ def lower_arena_micro_ir_module(spec: ArenaMicroIRSpec) -> dict[str, Any]:
     early_flag_l = _tmp("i32")
 
     def _emit_stmts(
-        stmts: tuple[Stmt, ...] | list[Stmt], *, loop_depth: int = 0
+        stmts: tuple[Stmt, ...] | list[Stmt],
+        *,
+        loop_depth: int = 0,
+        outer_break_depth: int | None = None,
     ) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
         for s in stmts:
@@ -1091,6 +1463,35 @@ def lower_arena_micro_ir_module(spec: ArenaMicroIRSpec) -> dict[str, Any]:
             if op == "set":
                 ce, _ = _emit(s["expr"])
                 out.extend([*ce, _ls(vloc[s["var"]])])
+            elif op == "buf_set":
+                ci, _ = _emit(s["index"])
+                cv, _ = _emit(s["expr"])
+                ti = _tmp("i32")
+                tv = _tmp(buf_sc_t)
+                out.extend(
+                    [
+                        *ci,
+                        _ls(ti),
+                        *cv,
+                        _ls(tv),
+                        _lg(ti),
+                        {"op": "i32_const", "value": 0},
+                        {"op": "i32_ge_s"},
+                        _lg(ti),
+                        {"op": "i32_const", "value": spec.scratch_len},
+                        {"op": "i32_lt_s"},
+                        {"op": "i32_and"},
+                        {
+                            "op": "if_else",
+                            "then_body": [
+                                *_elem_addr(scratch_ptr_l, ti, buf_et, 0),
+                                _lg(tv),
+                                _store_instr(buf_et),
+                            ],
+                            "else_body": [],
+                        },
+                    ]
+                )
             elif op == "emit":
                 ce, _ = _emit(s["expr"])
                 out.extend(
@@ -1113,25 +1514,136 @@ def lower_arena_micro_ir_module(spec: ArenaMicroIRSpec) -> dict[str, Any]:
                         },
                     ]
                 )
+            elif op == "for_inner":
+                vn = s["var"]
+                ms = min(int(s.get("max_steps", MAX_INNER_STEPS)), MAX_INNER_STEPS)
+                cs, _ = _emit(s["start"])
+                ce_b, _ = _emit(s["end"])
+                end_l = _tmp("i32")
+                step_l = _tmp("i32")
+                had_v = vn in vloc
+                old_vl = vloc.get(vn)
+                old_vt = vtypes.get(vn)
+                jl = vloc[vn] if had_v else _tmp("i32")
+                vloc[vn] = jl
+                vtypes[vn] = "i32"
+                inner_body = _emit_stmts(
+                    s.get("body", []),
+                    loop_depth=0,
+                    outer_break_depth=loop_depth + 5,
+                )
+                if not had_v:
+                    vloc.pop(vn, None)
+                    vtypes.pop(vn, None)
+                else:
+                    assert old_vl is not None and old_vt is not None
+                    vloc[vn] = old_vl
+                    vtypes[vn] = old_vt
+                out.extend(
+                    [
+                        *cs,
+                        _ls(jl),
+                        *ce_b,
+                        _ls(end_l),
+                        {"op": "i32_const", "value": 0},
+                        _ls(step_l),
+                        {
+                            "op": "block",
+                            "body": [
+                                {
+                                    "op": "loop",
+                                    "body": [
+                                        _lg(step_l),
+                                        {"op": "i32_const", "value": ms},
+                                        {"op": "i32_ge_s"},
+                                        {"op": "br_if", "depth": 1},
+                                        _lg(jl),
+                                        _lg(end_l),
+                                        {"op": "i32_ge_s"},
+                                        {"op": "br_if", "depth": 1},
+                                        {"op": "block", "body": inner_body},
+                                        _lg(step_l),
+                                        {"op": "i32_const", "value": 1},
+                                        {"op": "i32_add"},
+                                        _ls(step_l),
+                                        _lg(jl),
+                                        {"op": "i32_const", "value": 1},
+                                        {"op": "i32_add"},
+                                        _ls(jl),
+                                        {"op": "br", "depth": 0},
+                                    ],
+                                }
+                            ],
+                        },
+                    ]
+                )
+            elif op == "while_inner":
+                ms = min(int(s.get("max_steps", MAX_INNER_STEPS)), MAX_INNER_STEPS)
+                step_l = _tmp("i32")
+                cwc, _ = _emit(s["cond"])
+                inner_body = _emit_stmts(
+                    s.get("body", []),
+                    loop_depth=0,
+                    outer_break_depth=loop_depth + 5,
+                )
+                out.extend(
+                    [
+                        {"op": "i32_const", "value": 0},
+                        _ls(step_l),
+                        {
+                            "op": "block",
+                            "body": [
+                                {
+                                    "op": "loop",
+                                    "body": [
+                                        _lg(step_l),
+                                        {"op": "i32_const", "value": ms},
+                                        {"op": "i32_ge_s"},
+                                        {"op": "br_if", "depth": 1},
+                                        *cwc,
+                                        {"op": "i32_eqz"},
+                                        {"op": "br_if", "depth": 1},
+                                        _lg(step_l),
+                                        {"op": "i32_const", "value": 1},
+                                        {"op": "i32_add"},
+                                        _ls(step_l),
+                                        {"op": "block", "body": inner_body},
+                                        {"op": "br", "depth": 0},
+                                    ],
+                                }
+                            ],
+                        },
+                    ]
+                )
             elif op == "if":
                 cc, _ = _emit(s["cond"])
+                next_outer = None if outer_break_depth is None else outer_break_depth + 1
                 out.extend(
                     [
                         *cc,
                         {
                             "op": "if_else",
-                            "then_body": _emit_stmts(s["then"], loop_depth=loop_depth + 1),
-                            "else_body": _emit_stmts(s["else"], loop_depth=loop_depth + 1),
+                            "then_body": _emit_stmts(
+                                s["then"],
+                                loop_depth=loop_depth + 1,
+                                outer_break_depth=next_outer,
+                            ),
+                            "else_body": _emit_stmts(
+                                s["else"],
+                                loop_depth=loop_depth + 1,
+                                outer_break_depth=next_outer,
+                            ),
                         },
                     ]
                 )
             elif op == "ret":
+                br_d = outer_break_depth if outer_break_depth is not None else loop_depth + 2
                 out.extend(
                     [
                         *_emit_ret_store(s["expr"]),
                         {"op": "i32_const", "value": 1},
                         _ls(early_flag_l),
-                        {"op": "br", "depth": loop_depth + 2},
+                        {"op": "br", "depth": br_d},
                     ]
                 )
             elif op == "continue":
@@ -1182,12 +1694,24 @@ def lower_arena_micro_ir_module(spec: ArenaMicroIRSpec) -> dict[str, Any]:
                     ],
                 },
             ]
-        lim: list[dict[str, Any]] = [_lg(1)]
-        if p.end_offset != 0:
-            lim.extend([{"op": "i32_const", "value": -p.end_offset}, {"op": "i32_sub"}])
+        if p.start_expr is not None:
+            start_ins, _ = _emit(p.start_expr)
+            init_idx = [*start_ins, _ls(idx_l)]
+        else:
+            init_idx = [{"op": "i32_const", "value": p.start}, _ls(idx_l)]
+        if p.bound_expr is not None:
+            bound_ins, _ = _emit(p.bound_expr)
+            lim_l = _tmp("i32")
+            init_lim: list[dict[str, Any]] = [*bound_ins, _ls(lim_l)]
+            lim: list[dict[str, Any]] = [_lg(lim_l)]
+        else:
+            init_lim = []
+            lim = [_lg(1)]
+            if p.end_offset != 0:
+                lim.extend([{"op": "i32_const", "value": -p.end_offset}, {"op": "i32_sub"}])
         return [
-            {"op": "i32_const", "value": p.start},
-            _ls(idx_l),
+            *init_idx,
+            *init_lim,
             {
                 "op": "block",
                 "body": [
@@ -1283,6 +1807,7 @@ def run_arena_micro_ir_wasm(
     arr: list[int | float],
     s0: int | float = 0,
     *,
+    b: list[int | float] | None = None,
     fuel: int = 2_000_000,
     prefer_native: bool = True,
 ) -> dict[str, Any]:
@@ -1291,13 +1816,36 @@ def run_arena_micro_ir_wasm(
     Uses in-process `CompiledArena` (zero JSON-RPC subprocess IPC) when `bin_v93+` is loaded.
     """
     et = spec.elem_type
+    b_et = spec.b_elem_type or et
     sc_t = "f32" if et == "f32" else "i32"
-    buf = bytearray([CANARY_BYTE]) * TOTAL_ARENA_MEM_BYTES
+    uses_ext = bool(spec.has_second_input or spec.scratch_len > 0)
+    mem_len = EXTENDED_ARENA_MEM_BYTES if uses_ext else TOTAL_ARENA_MEM_BYTES
+    buf = bytearray([CANARY_BYTE]) * mem_len
     raw = encode_slice_bytes(arr, et)
     if len(raw) > (ARENA_BASE_ADDR - 128):
         raise ValueError("arena_input_exceeds_region")
     buf[IN_BASE : IN_BASE + len(raw)] = raw
+    b_list: list[int | float] = list(b or []) if spec.has_second_input else []
+    if spec.has_second_input:
+        b_raw = encode_slice_bytes(b_list, b_et)
+        if len(b_raw) > (SCRATCH_BASE - IN2_BASE - 64):
+            raise ValueError("arena_second_input_exceeds_region")
+        buf[IN2_BASE : IN2_BASE + len(b_raw)] = b_raw
     mem_bytes = bytes(buf)
+
+    def _check_isolation(after: bytes, out_len: int) -> bool:
+        if spec.scratch_len > 0:
+            scratch_bytes = spec.scratch_len * elem_stride(spec.scratch_elem_type)
+            return (
+                after[:ARENA_BASE_ADDR] == mem_bytes[:ARENA_BASE_ADDR]
+                and after[ARENA_BASE_ADDR + out_len : SCRATCH_BASE]
+                == mem_bytes[ARENA_BASE_ADDR + out_len : SCRATCH_BASE]
+                and after[SCRATCH_BASE + scratch_bytes : EXTENDED_ARENA_MEM_BYTES]
+                == mem_bytes[SCRATCH_BASE + scratch_bytes : EXTENDED_ARENA_MEM_BYTES]
+            )
+        return (after[:ARENA_BASE_ADDR] == mem_bytes[:ARENA_BASE_ADDR]) and (
+            after[ARENA_BASE_ADDR + out_len :] == mem_bytes[ARENA_BASE_ADDR + out_len :]
+        )
 
     if prefer_native:
         arena = _try_get_compiled_arena(mod)
@@ -1305,8 +1853,12 @@ def run_arena_micro_ir_wasm(
             nargs: list[Any] = [IN_BASE, len(arr), ARENA_BASE_ADDR]
             if spec.n_scalars == 1:
                 nargs.append(float(_f32_round(float(s0))) if sc_t == "f32" else _i32(int(s0)))
+            if spec.has_second_input:
+                nargs.extend([IN2_BASE, len(b_list)])
+            if spec.scratch_len > 0:
+                nargs.append(SCRATCH_BASE)
             try:
-                ret_v, after = arena.run(nargs, mem_bytes, TOTAL_ARENA_MEM_BYTES, "run", fuel, None)
+                ret_v, after = arena.run(nargs, mem_bytes, mem_len, "run", fuel, None)
             except Exception as exc:
                 return {
                     "ok": False,
@@ -1315,7 +1867,7 @@ def run_arena_micro_ir_wasm(
                     "out_bytes": b"",
                     "isolation_ok": False,
                 }
-            if len(after) != TOTAL_ARENA_MEM_BYTES:
+            if len(after) != mem_len:
                 return {
                     "ok": True,
                     "ret": ret_v,
@@ -1332,9 +1884,7 @@ def run_arena_micro_ir_wasm(
             else:
                 out_len = 0
             out_bytes = after[ARENA_BASE_ADDR : ARENA_BASE_ADDR + out_len]
-            iso_ok = (after[:ARENA_BASE_ADDR] == mem_bytes[:ARENA_BASE_ADDR]) and (
-                after[ARENA_BASE_ADDR + out_len :] == mem_bytes[ARENA_BASE_ADDR + out_len :]
-            )
+            iso_ok = _check_isolation(after, out_len)
             return {"ok": True, "ret": ret_v, "out_bytes": out_bytes, "isolation_ok": iso_ok}
 
     targs: list[dict[str, Any]] = [
@@ -1349,6 +1899,15 @@ def run_arena_micro_ir_wasm(
                 "value": float(_f32_round(float(s0))) if sc_t == "f32" else _i32(int(s0)),
             }
         )
+    if spec.has_second_input:
+        targs.extend(
+            [
+                {"type": "i32", "value": IN2_BASE},
+                {"type": "i32", "value": len(b_list)},
+            ]
+        )
+    if spec.scratch_len > 0:
+        targs.append({"type": "i32", "value": SCRATCH_BASE})
     res = mc.run(
         ir=mod,
         typed_args=targs,
@@ -1356,7 +1915,7 @@ def run_arena_micro_ir_wasm(
         fuel=fuel,
         memory_hex=mem_bytes.hex(),
         read_memory_offset=0,
-        read_memory_len=TOTAL_ARENA_MEM_BYTES,
+        read_memory_len=mem_len,
     )
     if not res.get("ok"):
         return {
@@ -1370,7 +1929,7 @@ def run_arena_micro_ir_wasm(
     if ret_v is None and isinstance(res.get("result_scalar"), dict):
         ret_v = res["result_scalar"].get("value")
     after = bytes.fromhex(res.get("memory_out_hex") or "")
-    if len(after) != TOTAL_ARENA_MEM_BYTES:
+    if len(after) != mem_len:
         return {
             "ok": True,
             "ret": ret_v,
@@ -1389,10 +1948,8 @@ def run_arena_micro_ir_wasm(
         out_len = 0
 
     out_bytes = after[ARENA_BASE_ADDR : ARENA_BASE_ADDR + out_len]
-    # Strict guard-band isolation: everything outside [ARENA_BASE_ADDR, ARENA_BASE_ADDR + out_len) MUST be untouched!
-    iso_ok = (after[:ARENA_BASE_ADDR] == mem_bytes[:ARENA_BASE_ADDR]) and (
-        after[ARENA_BASE_ADDR + out_len :] == mem_bytes[ARENA_BASE_ADDR + out_len :]
-    )
+    # Strict guard-band isolation across all 0xA5 canary bands.
+    iso_ok = _check_isolation(after, out_len)
     return {"ok": True, "ret": ret_v, "out_bytes": out_bytes, "isolation_ok": iso_ok}
 
 
@@ -1984,6 +2541,10 @@ def find_arena_smt_witness(
         or spec_a.n_scalars != spec_b.n_scalars
         or spec_a.ret_type != spec_b.ret_type
         or spec_a.record_types != spec_b.record_types
+        or spec_a.has_second_input != spec_b.has_second_input
+        or spec_a.b_elem_type != spec_b.b_elem_type
+        or spec_a.scratch_len != spec_b.scratch_len
+        or spec_a.scratch_elem_type != spec_b.scratch_elem_type
         or (spec_a.output_mode == "slice" and spec_a.out_elem_type != spec_b.out_elem_type)
     ):
         raise ValueError("Witness search requires matching signatures")
@@ -2024,7 +2585,14 @@ def find_arena_smt_witness(
             "method": "differential_fallback",
         }
 
-    if spec_a.elem_type == "f32" or spec_a.output_mode == "slice":
+    if (
+        spec_a.elem_type == "f32"
+        or spec_a.output_mode == "slice"
+        or spec_a.has_second_input
+        or spec_a.scratch_len > 0
+        or spec_b.has_second_input
+        or spec_b.scratch_len > 0
+    ):
         return _diff_fallback()
     try:
         import z3  # type: ignore[import-not-found]

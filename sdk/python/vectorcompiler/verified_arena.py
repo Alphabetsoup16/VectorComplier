@@ -41,7 +41,11 @@ PROOF_SCOPE_STRENGTH: dict[str, int] = {
 DSSE_VERIFIED_ARENA_PAYLOAD_TYPE = "application/vnd.vectorcompiler.verified-arena.v1+json"
 DSSE_VERIFIED_ARENA_DAG_PAYLOAD_TYPE = "application/vnd.vectorcompiler.verified-arena-dag.v1+json"
 DSSE_VERIFIED_COMPONENT_PAYLOAD_TYPE = "application/vnd.vectorcompiler.verified-component.v1+json"
+DSSE_VERIFIED_HOSTED_MODULE_PAYLOAD_TYPE = (
+    "application/vnd.vectorcompiler.verified-hosted-module.v1+json"
+)
 
+_WASM_CORE_MAGIC = b"\x00asm\x01\x00\x00\x00"
 _COMPONENT_MAGIC = b"\x00asm\x0d\x00\x01\x00"
 _WIT_IMPORT_RE = re.compile(r"^\s*import\s+([^;\s{]+)")
 _WIT_WASI_RE = re.compile(r"wasi:[a-z0-9-]+/[a-z0-9.-]+(?:@[0-9.]+)?")
@@ -72,6 +76,214 @@ def _require_native_ed25519() -> Any:
             "vectorcompiler-native wheel or pass a custom signer/verifier."
         )
     return mod
+
+
+def _normalize_import_key(module: str, name: str | None) -> str:
+    mod_s = str(module).strip()
+    if not mod_s:
+        raise ValueError("empty_import_module")
+    if name is None:
+        return mod_s
+    name_s = str(name).strip()
+    if not name_s:
+        raise ValueError("empty_import_name")
+    return f"{mod_s}:{name_s}"
+
+
+def _extract_ir_declared_imports(ir_module: dict[str, Any]) -> list[str]:
+    raw = ir_module.get("imports")
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise ValueError("invalid_ir_imports_type")
+    found: list[str] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            raise ValueError("invalid_ir_import_entry")
+        mod_val = item.get("module")
+        if not isinstance(mod_val, str) or not mod_val.strip():
+            raise ValueError("invalid_ir_import_module")
+        name_val = item.get("name")
+        if name_val is not None and (not isinstance(name_val, str) or not name_val.strip()):
+            raise ValueError("invalid_ir_import_name")
+        found.append(_normalize_import_key(mod_val, name_val))
+    return sorted(set(found))
+
+
+def _read_leb128_u(data: bytes, pos: int, end: int, *, max_bits: int = 32) -> tuple[int, int]:
+    result = 0
+    shift = 0
+    while True:
+        if pos >= end:
+            raise ValueError("truncated_wasm_leb128")
+        byte = data[pos]
+        pos += 1
+        result |= (byte & 0x7F) << shift
+        if (byte & 0x80) == 0:
+            if shift >= max_bits and byte != 0:
+                raise ValueError("wasm_leb128_overflow")
+            return result, pos
+        shift += 7
+        if shift > max_bits + 7:
+            raise ValueError("wasm_leb128_overflow")
+
+
+def _read_leb128_s(data: bytes, pos: int, end: int, *, max_bits: int = 33) -> tuple[int, int]:
+    result = 0
+    shift = 0
+    while True:
+        if pos >= end:
+            raise ValueError("truncated_wasm_sleb128")
+        byte = data[pos]
+        pos += 1
+        result |= (byte & 0x7F) << shift
+        shift += 7
+        if (byte & 0x80) == 0:
+            if shift < max_bits and (byte & 0x40):
+                result |= -(1 << shift)
+            return result, pos
+        if shift > max_bits + 7:
+            raise ValueError("wasm_sleb128_overflow")
+
+
+def _read_wasm_name(data: bytes, pos: int, end: int) -> tuple[str, int]:
+    n_len, pos = _read_leb128_u(data, pos, end)
+    if pos + n_len > end:
+        raise ValueError("truncated_wasm_name")
+    raw = data[pos : pos + n_len]
+    try:
+        return raw.decode("utf-8"), pos + n_len
+    except UnicodeDecodeError as exc:
+        raise ValueError("invalid_wasm_utf8") from exc
+
+
+def _skip_wasm_limits(data: bytes, pos: int, end: int) -> int:
+    if pos >= end:
+        raise ValueError("truncated_wasm_limits")
+    flags = data[pos]
+    pos += 1
+    max_bits = 64 if (flags & 0x04) else 32
+    _, pos = _read_leb128_u(data, pos, end, max_bits=max_bits)
+    if flags & 0x01:
+        _, pos = _read_leb128_u(data, pos, end, max_bits=max_bits)
+    return pos
+
+
+def _parse_wasm_imports_bytes(wasm_bytes: bytes) -> list[str]:
+    if len(wasm_bytes) < 8 or wasm_bytes[:8] != _WASM_CORE_MAGIC:
+        raise ValueError("invalid_wasm_magic")
+    total = len(wasm_bytes)
+    pos = 8
+    found: list[str] = []
+    while pos < total:
+        sec_id = wasm_bytes[pos]
+        pos += 1
+        sec_size, pos = _read_leb128_u(wasm_bytes, pos, total)
+        sec_end = pos + sec_size
+        if sec_end > total:
+            raise ValueError("truncated_wasm_section")
+        if sec_id == 2:
+            count, pos = _read_leb128_u(wasm_bytes, pos, sec_end)
+            for _ in range(count):
+                mod_name, pos = _read_wasm_name(wasm_bytes, pos, sec_end)
+                field_name, pos = _read_wasm_name(wasm_bytes, pos, sec_end)
+                if pos >= sec_end:
+                    raise ValueError("truncated_wasm_import_desc")
+                kind = wasm_bytes[pos]
+                pos += 1
+                if kind == 0x00:
+                    _, pos = _read_leb128_u(wasm_bytes, pos, sec_end)
+                elif kind == 0x01:
+                    if pos >= sec_end:
+                        raise ValueError("truncated_wasm_table_type")
+                    reftype = wasm_bytes[pos]
+                    pos += 1
+                    if reftype in (0x63, 0x64):
+                        _, pos = _read_leb128_s(wasm_bytes, pos, sec_end)
+                    pos = _skip_wasm_limits(wasm_bytes, pos, sec_end)
+                elif kind == 0x02:
+                    pos = _skip_wasm_limits(wasm_bytes, pos, sec_end)
+                elif kind == 0x03:
+                    if pos + 2 > sec_end:
+                        raise ValueError("truncated_wasm_global_type")
+                    pos += 2
+                elif kind == 0x04:
+                    if pos >= sec_end:
+                        raise ValueError("truncated_wasm_tag_type")
+                    pos += 1
+                    _, pos = _read_leb128_u(wasm_bytes, pos, sec_end)
+                else:
+                    raise ValueError(f"unknown_wasm_import_kind:{kind}")
+                found.append(_normalize_import_key(mod_name, field_name))
+            if pos != sec_end:
+                raise ValueError("malformed_wasm_import_section")
+        else:
+            pos = sec_end
+    return sorted(set(found))
+
+
+def inspect_wasm_imports(wasm_bytes: bytes) -> list[str]:
+    """Extract and normalize sorted unique ``module:name`` imports from core Wasm bytes."""
+    if not isinstance(wasm_bytes, (bytes, bytearray, memoryview)):
+        raise ValueError("invalid_wasm_bytes_type")
+    raw = bytes(wasm_bytes)
+    if len(raw) < 8 or raw[:8] != _WASM_CORE_MAGIC:
+        raise ValueError("invalid_wasm_magic")
+
+    native_mod = _try_import_native()
+    inspect_fn = getattr(native_mod, "inspect_imports", None) if native_mod is not None else None
+    if callable(inspect_fn):
+        try:
+            items = inspect_fn(raw)
+        except Exception as exc:
+            raise ValueError(f"inspect_wasm_imports_failed:{exc}") from exc
+        norm: list[str] = []
+        for item in items:
+            if isinstance(item, dict):
+                norm.append(_normalize_import_key(item["module"], item.get("name")))
+            elif isinstance(item, (tuple, list)) and len(item) == 2:
+                norm.append(_normalize_import_key(item[0], item[1]))
+            elif isinstance(item, str):
+                s = item.strip()
+                if not s:
+                    raise ValueError("empty_import_entry")
+                norm.append(s)
+            else:
+                raise ValueError("invalid_native_import_entry")
+        return sorted(set(norm))
+
+    return _parse_wasm_imports_bytes(raw)
+
+
+def _has_wildcard_allowlist(allowed_imports: Sequence[str] | None) -> bool:
+    if allowed_imports is None:
+        return False
+    return any("*" in str(entry) for entry in allowed_imports)
+
+
+def validate_import_allowlist(
+    declared_imports: Sequence[str],
+    *,
+    allowed_imports: Sequence[str] | None = None,
+    require_zero_ambient: bool = True,
+) -> tuple[bool, list[str]]:
+    """Strictly validate declared imports against zero-ambient or exact allowlist policy."""
+    if _has_wildcard_allowlist(allowed_imports):
+        return False, ["wildcard_allowlist_disallowed"]
+    declared = sorted({str(imp).strip() for imp in declared_imports if str(imp).strip()})
+    if require_zero_ambient:
+        if declared:
+            return False, [f"unauthorized_import:{imp}" for imp in declared]
+        return True, []
+    if allowed_imports is None:
+        if declared:
+            return False, ["missing_import_allowlist"]
+        return True, []
+    allow_set = {str(entry).strip() for entry in allowed_imports if str(entry).strip()}
+    unauthorized = [f"unauthorized_import:{imp}" for imp in declared if imp not in allow_set]
+    if unauthorized:
+        return False, unauthorized
+    return True, []
 
 
 def _values_match(got_kind: str, got_val: Any, want_kind: str, want_val: Any) -> bool:
@@ -381,6 +593,7 @@ def execute_and_attest_arena(
             spec,
             case["arr"],
             case.get("s0", 0),
+            b=case.get("b") if spec.has_second_input else None,
             fuel=fuel,
             prefer_native=prefer_native,
         )
@@ -407,7 +620,11 @@ def execute_and_attest_arena(
 
     props_passed = 0
 
-    def _run_checked(arr: list[int | float], s0: int | float = 0) -> dict[str, Any]:
+    def _run_checked(
+        arr: list[int | float],
+        s0: int | float = 0,
+        b: list[int | float] | None = None,
+    ) -> dict[str, Any]:
         nonlocal all_iso, exec_count
         r = run_arena_micro_ir_wasm(
             mc,
@@ -415,6 +632,7 @@ def execute_and_attest_arena(
             spec,
             arr,
             s0,
+            b=b if spec.has_second_input else None,
             fuel=fuel,
             prefer_native=prefer_native,
         )
@@ -479,7 +697,11 @@ def execute_and_attest_arena(
     ok = bool(all_passed and (verification is None or verification["ok"]))
     if ok and cache is not None:
         label_sha = _sha256_hex(_normalize_spec_label(spec_label).encode("utf-8"))
-        abi_sig = f"arena:{spec.elem_type}:{spec.output_mode}:{spec.n_scalars}"
+        abi_sig = (
+            f"arena:{spec.elem_type}:{spec.output_mode}:{spec.n_scalars}"
+            f":b={int(spec.has_second_input)}:{spec.b_elem_type}"
+            f":s={spec.scratch_len}:{spec.scratch_elem_type}"
+        )
         verifier_digest = _sha256_hex(
             json.dumps(
                 {"cases": case_list, "properties": [name for name, _ in prop_list]},
@@ -714,6 +936,10 @@ def execute_and_attest_arena_dag(
             "name": cs["stage"].name,
             "arr_source": cs["stage"].arr_source,
             "s0_source": cs["stage"].s0_source,
+            "has_second_input": cs["stage"].spec.has_second_input,
+            "b_elem_type": cs["stage"].spec.b_elem_type,
+            "scratch_len": cs["stage"].spec.scratch_len,
+            "scratch_elem_type": cs["stage"].spec.scratch_elem_type,
             "ir_sha256": cs["ir_sha256"],
             "wasm_sha256": cs["wasm_sha256"],
         }
@@ -731,7 +957,11 @@ def execute_and_attest_arena_dag(
     all_iso = True
     exec_count = 0
 
-    def _run_dag(arr: list[int | float], s0: int | float = 0) -> dict[str, Any]:
+    def _run_dag(
+        arr: list[int | float],
+        s0: int | float = 0,
+        b: list[int | float] | None = None,
+    ) -> dict[str, Any]:
         nonlocal all_iso, exec_count
         outputs: dict[str, tuple[str, Any]] = {}
         last_res: dict[str, Any] = {"ok": False, "error": "no_stages", "isolation_ok": False}
@@ -794,6 +1024,7 @@ def execute_and_attest_arena_dag(
                 st.spec,
                 in_arr,
                 in_s0,
+                b=b if st.spec.has_second_input else None,
                 fuel=fuel,
                 prefer_native=prefer_native,
             )
@@ -836,7 +1067,7 @@ def execute_and_attest_arena_dag(
     cases_passed = 0
     results: list[dict[str, Any]] = []
     for case in case_list:
-        res = _run_dag(case["arr"], case.get("s0", 0))
+        res = _run_dag(case["arr"], case.get("s0", 0), b=case.get("b"))
         matched = bool(res.get("ok", False))
         if matched and "want_kind" in case and "want" in case:
             matched = _values_match(
@@ -935,10 +1166,18 @@ def verify_component_receipt(
     *,
     min_proof_scope: str | None = None,
     require_zero_ambient: bool = True,
+    allowed_imports: Sequence[str] | None = None,
     require_component_verified: bool = True,
     verifier: Callable[[str, str, str], bytes] | None = None,
 ) -> dict[str, Any]:
     """Strict-verify an Ed25519 ``DSSEv1`` receipt for an exported WebAssembly Component."""
+    if _has_wildcard_allowlist(allowed_imports):
+        return {
+            "ok": False,
+            "error": "wildcard_allowlist_disallowed",
+            "proof_scope": None,
+            "payload": None,
+        }
     if envelope.get("payloadType") != DSSE_VERIFIED_COMPONENT_PAYLOAD_TYPE:
         return {
             "ok": False,
@@ -980,13 +1219,43 @@ def verify_component_receipt(
             "proof_scope": scope,
             "payload": body,
         }
-    if require_zero_ambient and body.get("zeroAmbientImports") is not True:
+    declared_raw = body.get("declaredHostImports", [])
+    wit_raw = body.get("witImports", [])
+    if (
+        not isinstance(declared_raw, list)
+        or not all(isinstance(x, str) for x in declared_raw)
+        or not isinstance(wit_raw, list)
+        or not all(isinstance(x, str) for x in wit_raw)
+    ):
+        return {
+            "ok": False,
+            "error": "invalid_imports_field",
+            "proof_scope": scope,
+            "payload": body,
+        }
+    combined_imports = sorted(set(declared_raw) | set(wit_raw))
+    if require_zero_ambient and (
+        body.get("zeroAmbientImports") is not True or len(declared_raw) > 0 or len(wit_raw) > 0
+    ):
         return {
             "ok": False,
             "error": "ambient_imports_not_excluded",
             "proof_scope": scope,
             "payload": body,
         }
+    if allowed_imports is not None:
+        ok_allow, allow_errs = validate_import_allowlist(
+            combined_imports,
+            allowed_imports=allowed_imports,
+            require_zero_ambient=False,
+        )
+        if not ok_allow:
+            return {
+                "ok": False,
+                "error": allow_errs[0],
+                "proof_scope": scope,
+                "payload": body,
+            }
     if require_component_verified and body.get("componentVerified") is not True:
         return {
             "ok": False,
@@ -1017,10 +1286,11 @@ def export_verified_component(
     host_policy: str = "zero_ambient_component",
     proof_scope: str = PROOF_SCOPE_EXAMPLE_CHECKED,
     require_zero_ambient: bool = True,
+    allowed_imports: Sequence[str] | None = None,
     signer: Callable[[str, bytes, str], str] | None = None,
     verifier: Callable[[str, str, str], bytes] | None = None,
 ) -> dict[str, Any]:
-    """Emit, validate, check zero-ambient imports, and Ed25519-attest a ``.component.wasm``."""
+    """Emit, validate, check declared/WIT imports, and Ed25519-attest a ``.component.wasm``."""
     if (spec is None) == (ir_module is None):
         raise ValueError("exactly_one_of_spec_or_ir_module_required")
     if proof_scope not in PROOF_SCOPE_STRENGTH:
@@ -1033,6 +1303,28 @@ def export_verified_component(
     else:
         assert ir_module is not None
         mod = dict(ir_module)
+
+    declared_host_imports = _extract_ir_declared_imports(mod)
+    allowed_host_imports = (
+        sorted({str(x).strip() for x in allowed_imports if str(x).strip()})
+        if allowed_imports is not None
+        else []
+    )
+    ok_pre, pre_errs = validate_import_allowlist(
+        declared_host_imports,
+        allowed_imports=allowed_imports,
+        require_zero_ambient=require_zero_ambient,
+    )
+    if not ok_pre:
+        return {
+            "ok": False,
+            "error": pre_errs[0],
+            "declared_host_imports": declared_host_imports,
+            "allowed_host_imports": allowed_host_imports,
+            "component_verified": False,
+            "zero_ambient_imports": len(declared_host_imports) == 0,
+            "envelope": None,
+        }
 
     ir_bytes = json.dumps(mod, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ir_sha = _sha256_hex(ir_bytes)
@@ -1048,6 +1340,8 @@ def export_verified_component(
         return {
             "ok": False,
             "error": str(emitted.get("error") or "emit_component_failed"),
+            "declared_host_imports": declared_host_imports,
+            "allowed_host_imports": allowed_host_imports,
             "component_verified": False,
             "zero_ambient_imports": False,
             "envelope": None,
@@ -1057,6 +1351,8 @@ def export_verified_component(
         return {
             "ok": False,
             "error": "invalid_component_magic",
+            "declared_host_imports": declared_host_imports,
+            "allowed_host_imports": allowed_host_imports,
             "component_verified": False,
             "zero_ambient_imports": False,
             "envelope": None,
@@ -1066,6 +1362,8 @@ def export_verified_component(
         return {
             "ok": False,
             "error": "component_sha256_mismatch",
+            "declared_host_imports": declared_host_imports,
+            "allowed_host_imports": allowed_host_imports,
             "component_verified": False,
             "zero_ambient_imports": False,
             "envelope": None,
@@ -1073,20 +1371,30 @@ def export_verified_component(
     comp_verified = bool(emitted.get("component_verified", False))
     wit_text = str(emitted.get("wit") or emitted.get("wit_text") or "")
     wit_imports = _inspect_wit_imports(wit_text)
-    zero_ambient = len(wit_imports) == 0
-    if require_zero_ambient and not zero_ambient:
+    combined_imports = sorted(set(declared_host_imports) | set(wit_imports))
+    zero_ambient = len(declared_host_imports) == 0 and len(wit_imports) == 0
+    ok_post, post_errs = validate_import_allowlist(
+        combined_imports,
+        allowed_imports=allowed_imports,
+        require_zero_ambient=require_zero_ambient,
+    )
+    if not ok_post:
         return {
             "ok": False,
-            "error": "unauthorized_wit_imports",
+            "error": post_errs[0] if declared_host_imports else "unauthorized_wit_imports",
+            "declared_host_imports": declared_host_imports,
+            "allowed_host_imports": allowed_host_imports,
             "wit_imports": wit_imports,
             "component_verified": comp_verified,
-            "zero_ambient_imports": False,
+            "zero_ambient_imports": zero_ambient,
             "envelope": None,
         }
     if not comp_verified:
         return {
             "ok": False,
             "error": "component_not_verified",
+            "declared_host_imports": declared_host_imports,
+            "allowed_host_imports": allowed_host_imports,
             "wit_imports": wit_imports,
             "component_verified": False,
             "zero_ambient_imports": zero_ambient,
@@ -1106,6 +1414,8 @@ def export_verified_component(
         "interface": str(interface),
         "hostPolicy": host_policy,
         "proofScope": proof_scope,
+        "declaredHostImports": declared_host_imports,
+        "allowedHostImports": allowed_host_imports,
         "zeroAmbientImports": zero_ambient,
         "witImports": wit_imports,
         "componentVerified": comp_verified,
@@ -1123,6 +1433,7 @@ def export_verified_component(
             verifying_key_hex,
             min_proof_scope=proof_scope,
             require_zero_ambient=require_zero_ambient,
+            allowed_imports=allowed_imports,
             require_component_verified=True,
             verifier=verifier,
         )
@@ -1133,6 +1444,8 @@ def export_verified_component(
         "component_sha256": comp_sha,
         "ir_sha256": ir_sha,
         "wit_sha256": wit_sha,
+        "declared_host_imports": declared_host_imports,
+        "allowed_host_imports": allowed_host_imports,
         "wit_imports": wit_imports,
         "zero_ambient_imports": zero_ambient,
         "component_verified": comp_verified,
@@ -1142,10 +1455,256 @@ def export_verified_component(
     }
 
 
+def verify_hosted_module_receipt(
+    envelope: dict[str, Any],
+    verifying_key_hex: str,
+    *,
+    allowed_imports: Sequence[str] | None = None,
+    require_zero_ambient: bool = False,
+    require_all_passed: bool = True,
+    verifier: Callable[[str, str, str], bytes] | None = None,
+) -> dict[str, Any]:
+    """Strict-verify an Ed25519 ``DSSEv1`` receipt for a capability-scoped hosted module."""
+    if _has_wildcard_allowlist(allowed_imports):
+        return {
+            "ok": False,
+            "error": "wildcard_allowlist_disallowed",
+            "payload": None,
+        }
+    if envelope.get("payloadType") != DSSE_VERIFIED_HOSTED_MODULE_PAYLOAD_TYPE:
+        return {
+            "ok": False,
+            "error": "payload_type_mismatch",
+            "payload": None,
+        }
+    verify_fn = verifier if verifier is not None else _require_native_ed25519().verify_dsse_ed25519
+    try:
+        raw_payload = bytes(
+            verify_fn(
+                json.dumps(envelope, sort_keys=True, separators=(",", ":")),
+                verifying_key_hex,
+                DSSE_VERIFIED_HOSTED_MODULE_PAYLOAD_TYPE,
+            )
+        )
+    except Exception:
+        return {
+            "ok": False,
+            "error": "signature_mismatch",
+            "payload": None,
+        }
+
+    try:
+        body = json.loads(raw_payload.decode("utf-8"))
+    except Exception:
+        return {
+            "ok": False,
+            "error": "invalid_payload_json",
+            "payload": None,
+        }
+    declared = body.get("declaredHostImports")
+    if not isinstance(declared, list) or not all(isinstance(x, str) for x in declared):
+        return {
+            "ok": False,
+            "error": "invalid_declared_imports",
+            "payload": body,
+        }
+    if require_all_passed:
+        c_tot = body.get("casesTotal")
+        c_ok = body.get("casesPassed")
+        if (
+            body.get("allCasesPassed") is not True
+            or not isinstance(c_tot, int)
+            or c_tot <= 0
+            or c_ok != c_tot
+        ):
+            return {
+                "ok": False,
+                "error": "cases_not_all_passed",
+                "payload": body,
+            }
+    if require_zero_ambient and (body.get("zeroAmbientImports") is not True or len(declared) > 0):
+        return {
+            "ok": False,
+            "error": "ambient_imports_not_excluded",
+            "payload": body,
+        }
+    if allowed_imports is not None:
+        ok_allow, allow_errs = validate_import_allowlist(
+            declared,
+            allowed_imports=allowed_imports,
+            require_zero_ambient=False,
+        )
+        if not ok_allow:
+            return {
+                "ok": False,
+                "error": allow_errs[0],
+                "payload": body,
+            }
+    return {
+        "ok": True,
+        "error": "ok",
+        "payload": body,
+    }
+
+
+def _check_hosted_case_expect(res: dict[str, Any], case: dict[str, Any]) -> bool:
+    if not res.get("ok") or res.get("trapped"):
+        return False
+    got = res.get("result_i32")
+    got_scalar = res.get("result_scalar")
+    if got is None and isinstance(got_scalar, dict):
+        got = got_scalar.get("value")
+    for key in ("expect", "expect_i32", "want"):
+        if key in case:
+            want = case[key]
+            if isinstance(want, dict):
+                w_ty = want.get("type")
+                w_val = want.get("value")
+                if (
+                    isinstance(got_scalar, dict)
+                    and w_ty is not None
+                    and got_scalar.get("type") != w_ty
+                ):
+                    return False
+                if isinstance(w_val, float):
+                    return got is not None and abs(float(got) - w_val) <= 1e-4
+                return bool(got == w_val)
+            if isinstance(want, float):
+                return got is not None and abs(float(got) - want) <= 1e-4
+            return bool(got == want)
+    return True
+
+
+def execute_and_attest_hosted_module(
+    mc: Any,
+    ir_module: dict[str, Any],
+    cases: Sequence[dict[str, Any]],
+    *,
+    allowed_imports: Sequence[str],
+    signing_key_hex: str,
+    verifying_key_hex: str | None = None,
+    link_builtin: bool = True,
+    host_policy: str = "capability_scoped_host_imports",
+    fuel: int = 2_000_000,
+    signer: Callable[[str, bytes, str], str] | None = None,
+    verifier: Callable[[str, str, str], bytes] | None = None,
+) -> dict[str, Any]:
+    """Validate scoped host imports, execute cases, and sign an honest Ed25519 receipt."""
+    case_list = list(cases)
+    if not case_list:
+        raise ValueError("empty_cases")
+    ir_declared = _extract_ir_declared_imports(ir_module)
+    ok_pre, pre_errs = validate_import_allowlist(
+        ir_declared,
+        allowed_imports=allowed_imports,
+        require_zero_ambient=False,
+    )
+    if not ok_pre:
+        raise ValueError(pre_errs[0])
+
+    ir_bytes = json.dumps(ir_module, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ir_sha = _sha256_hex(ir_bytes)
+    wasm_bytes = bytes(AccelBackend(client=mc).compile_wasm(ir_module))
+    wasm_sha = _sha256_hex(wasm_bytes)
+    wasm_imports = inspect_wasm_imports(wasm_bytes)
+    if set(wasm_imports) != set(ir_declared):
+        raise ValueError(f"wasm_import_mismatch:ir={ir_declared},wasm={wasm_imports}")
+    ok_w, w_errs = validate_import_allowlist(
+        wasm_imports,
+        allowed_imports=allowed_imports,
+        require_zero_ambient=False,
+    )
+    if not ok_w:
+        raise ValueError(w_errs[0])
+
+    export_name = str(ir_module.get("export_name", "run"))
+    cases_passed = 0
+    results: list[dict[str, Any]] = []
+    for case in case_list:
+        run_kwargs: dict[str, Any] = {
+            "ir": ir_module,
+            "export": export_name,
+            "fuel": fuel,
+            "link_builtin": link_builtin,
+        }
+        if "typed_args" in case:
+            run_kwargs["typed_args"] = case["typed_args"]
+        else:
+            run_kwargs["args"] = case.get("args", [])
+        res = mc.run(**run_kwargs)
+        matched = _check_hosted_case_expect(res, case)
+        if matched:
+            cases_passed += 1
+        ret_val = res.get("result_i32")
+        if ret_val is None and isinstance(res.get("result_scalar"), dict):
+            ret_val = res["result_scalar"].get("value")
+        results.append(
+            {
+                "ok": bool(res.get("ok", False)),
+                "matched": matched,
+                "result": ret_val,
+                "error": res.get("error"),
+            }
+        )
+
+    allowed_sorted = sorted({str(x).strip() for x in allowed_imports if str(x).strip()})
+    zero_ambient = len(ir_declared) == 0
+    all_passed = cases_passed == len(case_list)
+    envelope: dict[str, Any] | None = None
+    verification: dict[str, Any] | None = None
+    if all_passed:
+        payload_body: dict[str, Any] = {
+            "schemaVersion": 1,
+            "kind": "verified_hosted_module_receipt",
+            "irSha256": ir_sha,
+            "wasmSha256": wasm_sha,
+            "hostPolicy": host_policy,
+            "declaredHostImports": ir_declared,
+            "allowedHostImports": allowed_sorted,
+            "zeroAmbientImports": zero_ambient,
+            "casesPassed": cases_passed,
+            "casesTotal": len(case_list),
+            "allCasesPassed": True,
+        }
+        raw_payload = json.dumps(payload_body, sort_keys=True, separators=(",", ":")).encode(
+            "utf-8"
+        )
+        sign_fn = signer if signer is not None else _require_native_ed25519().sign_dsse_ed25519
+        env_json = sign_fn(DSSE_VERIFIED_HOSTED_MODULE_PAYLOAD_TYPE, raw_payload, signing_key_hex)
+        envelope = dict(json.loads(env_json))
+
+        if verifying_key_hex is not None:
+            verification = verify_hosted_module_receipt(
+                envelope,
+                verifying_key_hex,
+                allowed_imports=allowed_imports,
+                require_zero_ambient=False,
+                require_all_passed=True,
+                verifier=verifier,
+            )
+
+    ok = bool(all_passed and (verification is None or verification["ok"]))
+    return {
+        "ok": ok,
+        "ir_sha256": ir_sha,
+        "wasm_sha256": wasm_sha,
+        "declared_host_imports": ir_declared,
+        "wasm_imports": wasm_imports,
+        "allowed_host_imports": allowed_sorted,
+        "zero_ambient_imports": zero_ambient,
+        "cases_passed": cases_passed,
+        "cases_total": len(case_list),
+        "results": results,
+        "envelope": envelope,
+        "verification": verification,
+    }
+
+
 __all__ = [
     "DSSE_VERIFIED_ARENA_DAG_PAYLOAD_TYPE",
     "DSSE_VERIFIED_ARENA_PAYLOAD_TYPE",
     "DSSE_VERIFIED_COMPONENT_PAYLOAD_TYPE",
+    "DSSE_VERIFIED_HOSTED_MODULE_PAYLOAD_TYPE",
     "PROOF_SCOPE_EXAMPLE_CHECKED",
     "PROOF_SCOPE_FORMAL_PROVEN",
     "PROOF_SCOPE_PROPERTY_AND_EXAMPLE_CHECKED",
@@ -1155,9 +1714,13 @@ __all__ = [
     "VerifiedArenaStage",
     "execute_and_attest_arena",
     "execute_and_attest_arena_dag",
+    "execute_and_attest_hosted_module",
     "export_verified_component",
+    "inspect_wasm_imports",
     "proof_scope_satisfies",
+    "validate_import_allowlist",
     "verify_arena_dag_receipt",
     "verify_arena_receipt",
     "verify_component_receipt",
+    "verify_hosted_module_receipt",
 ]
