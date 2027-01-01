@@ -10,6 +10,6 @@ requires-python = ">=3.10"
 license = { text = "Apache-2.0" }
 
 [tool.maturin]
-module-name = "vectorcompiler._vc_py"
+module-name = "_vc_py"
 features = ["pyo3/extension-module"]
 strip = true
