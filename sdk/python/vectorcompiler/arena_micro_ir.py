@@ -712,7 +712,7 @@ def validate_arena_micro_ir(spec: ArenaMicroIRSpec) -> tuple[bool, str]:
                 return False, "bad_pass_bounds"
             eff_start = (
                 p.start_expr
-                if _is_int(p.start_expr)
+                if isinstance(p.start_expr, int) and not isinstance(p.start_expr, bool)
                 else (0 if p.start_expr is not None else p.start)
             )
             eff_end_off = 0 if p.bound_expr is not None else p.end_offset
