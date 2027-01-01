@@ -2,7 +2,7 @@
 
 [![VectorCompiler. AI that builds programs without writing source code.](docs/assets/execution-models.svg)](https://alphabetsoup16.github.io/VectorComplier/#pipeline)
 
-**“Validate telemetry, filter spikes, and price SLA breaches.”** Imagine asking an AI agent once and getting a chained, sandboxed tool you can run locally every day, without another model call.
+**“How much does my cloud provider owe me for spikes in server load?”** Set the rule once and run it on a new month of data without another model call.
 
 VectorCompiler explores how AI can build small tools directly. An **execution model** chooses operations and their inputs. The compiler turns those choices into WebAssembly (Wasm), a portable program. **Zero source-code tokens.** Reading the request and choosing instructions still take computation.
 
@@ -19,7 +19,7 @@ VectorCompiler explores how AI can build small tools directly. An **execution mo
 | [Catch a boundary bug](https://alphabetsoup16.github.io/VectorComplier/#verify) | See why “over $100” and “at least $100” can pass the same test and disagree at the boundary. |
 | [Compare a million invoices](https://alphabetsoup16.github.io/VectorComplier/#scale) | Recorded median runtime: `150.62 ms` in CPython vs `10.54 ms` in Wasm (`14.3×`). |
 
-These are **prepared WebAssembly examples** and a fixed invoice template. Your browser runs real Wasm with no live AI. The [model results](#what-the-tests-show) measure what the model built from prompts.
+These are **prepared WebAssembly examples** and a fixed invoice template. Your browser runs the compiled programs locally. The [model results](#what-the-tests-show) measure what the model built from prompts.
 
 Run the same 4-stage pipeline locally with native Ed25519 `DSSEv1` receipts and zero-ambient `.component.wasm` export:
 

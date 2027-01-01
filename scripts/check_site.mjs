@@ -173,6 +173,14 @@ for (const inclusive of [true, false]) {
   assert.deepEqual(actual.trim().split(" ").map(Number), compileInvoice(policy).run(...inputs));
 }
 
+assert(page.includes(invoice.bytes.length + " bytes of Wasm"));
+const study = JSON.parse(read("benchmarks/results/rustc_wasm_superopt_results.json"));
+const changes = study.kernels.filter(k => k.orig_instrs !== k.opt_instrs);
+assert.equal(study.kernels.length, 10);
+assert.equal(changes.length, 1);
+const [clip] = changes;
+assert(clip.export === "dsp_soft_clip_f32" && clip.formal_equivalent && clip.wasmtime_verified);
+assert(page.includes(clip.orig_instrs + " to " + clip.opt_instrs + " instructions"));
 const runtime = JSON.parse(read("benchmarks/results/invoice_runtime.json"));
 assert.deepEqual(runtime.rule, rule);
 assert.equal(runtime.count, 1_000_000);
@@ -198,6 +206,9 @@ for (const [, arm, n, ms, tokens] of results) {
   );
 }
 const head = run.executable_bench_136_paired_1shot_greedy.native_wasm_head_rloo;
+const python = run.executable_bench_136_paired_1shot_greedy.raw_python;
+assert(page.includes(Math.round(head.p50_ms) + " ms vs " + Math.round(python.p50_ms) + " ms"));
+assert(page.includes((4 * runtime.count).toLocaleString("en-US") + " values checked"));
 assert(page.includes(head.mean_ir_tokens + " internal instruction tokens"));
 for (const copy of [page, readme]) {
   assert(copy.includes(source));
