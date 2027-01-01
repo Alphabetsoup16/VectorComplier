@@ -747,7 +747,13 @@ function startPipelineDemo() {
   $("pipelineApp").hidden = $("trace").hidden = false;
   render();
   renderReceipt();
-  new ResizeObserver(() => draw(Number(limit.value))).observe(wave);
+  // Updating the viewBox changes the SVG height. Avoid resizing inside observer delivery.
+  new ResizeObserver(() => {
+    const width = wave.clientWidth;
+    if (width && width !== wave.viewBox.baseVal.width) {
+      requestAnimationFrame(() => draw(Number(limit.value)));
+    }
+  }).observe(wave);
 }
 
 if (typeof module !== "undefined") {
