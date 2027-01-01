@@ -4,6 +4,14 @@ All notable changes to VectorCompiler (`manifold` + `vectorc` + `vectorcompiler`
 
 ## [Unreleased]
 
+## [6.16.1] - 2027-01-01
+
+- Exposed generic Ed25519 `DSSEv1` envelope helpers in `vc-verify` (`DsseEnvelope::sign_bytes_ed25519`, `verify_bytes_ed25519`) and optional PyO3 bindings in `vc-py` (`generate_ed25519_keypair`, `sign_dsse_ed25519`, `verify_dsse_ed25519`) (#105).
+- Added `has_native_ed25519` and automatic discovery of both `vectorcompiler/_vc_py*.{so,pyd}` and Maturin's non-shadowing `_vc_py/_vc_py*.{so,pyd}` wheel layouts across `native_accel.py` and `arena_micro_ir.py` (#105).
+- Unified memory input decoding and enforced standalone Python extension parity in CI (#102).
+- Required complete release verification and exercised offline SDK contracts and minimum versions (`MSRV 1.97`, Python `3.10`) in CI (#103).
+- Added repository skills for runtime use, maintenance, demos, and releases (#104).
+
 ## [6.16.0] - 2026-12-30
 
 - Promoted updated Direct Arena v3 (`Qwen/Qwen3-14B`) 3-head consensus checkpoints pinned to `cal_p95_jsd05` (`tau_cal_prob=0.95`, `tau_max_jsd=0.05`, `tau_abstain=0.05`, HF revision `92dd08c6d03f3f64061d2ea5e503ab4f179dce1b`): **`542 / 730` (`74.2%`)** `prompt_only` accepted with **`0 / 730` wrong-emits**, **`268 / 268` safety abstention**, **`0` boundary failures**, **`35.89 ms`** head decode (`0.087 ms` lower, `1.89 ms` first / `1.86 ms` warm Wasm), **`24 / 24`** fast-vs-sequential parity (`1.10e-5`), and `shuffle_invariant`/`metadata_invariant` passing across all 6 suites in both modes.
