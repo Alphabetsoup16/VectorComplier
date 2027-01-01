@@ -253,6 +253,15 @@ if TYPE_CHECKING:
     from .trace_repair import localize_general_divergence as localize_general_divergence
     from .trace_repair import normalize_i32_public_case as normalize_i32_public_case
     from .trace_repair import run_general_trace_repair as run_general_trace_repair
+    from .verified_arena import (
+        DSSE_VERIFIED_HOSTED_MODULE_PAYLOAD_TYPE as DSSE_VERIFIED_HOSTED_MODULE_PAYLOAD_TYPE,
+    )
+    from .verified_arena import (
+        execute_and_attest_hosted_module as execute_and_attest_hosted_module,
+    )
+    from .verified_arena import inspect_wasm_imports as inspect_wasm_imports
+    from .verified_arena import validate_import_allowlist as validate_import_allowlist
+    from .verified_arena import verify_hosted_module_receipt as verify_hosted_module_receipt
 
 # Keep the public API discoverable without importing model runtimes or evaluation tools.
 _EXPORTS = {
@@ -351,6 +360,7 @@ _EXPORTS = {
     "DSSE_VERIFIED_ARENA_DAG_PAYLOAD_TYPE": "verified_arena",
     "DSSE_VERIFIED_ARENA_PAYLOAD_TYPE": "verified_arena",
     "DSSE_VERIFIED_COMPONENT_PAYLOAD_TYPE": "verified_arena",
+    "DSSE_VERIFIED_HOSTED_MODULE_PAYLOAD_TYPE": "verified_arena",
     "PROOF_SCOPE_EXAMPLE_CHECKED": "verified_arena",
     "PROOF_SCOPE_FORMAL_PROVEN": "verified_arena",
     "PROOF_SCOPE_PROPERTY_AND_EXAMPLE_CHECKED": "verified_arena",
@@ -445,6 +455,7 @@ _EXPORTS = {
     "eval_arena_micro_ir_exact": "arena_micro_ir",
     "execute_and_attest_arena": "verified_arena",
     "execute_and_attest_arena_dag": "verified_arena",
+    "execute_and_attest_hosted_module": "verified_arena",
     "export_verified_component": "verified_arena",
     "evaluate_p2_decision_gate": "p2_decision_gate",
     "evaluate_paired_arm_gate": "p2_decision_gate",
@@ -459,6 +470,7 @@ _EXPORTS = {
     "has_native_batch_accel": "native_accel",
     "infer_interface_from_prompt": "interface_extractor",
     "inspect_checkpoint_header": "executable_head",
+    "inspect_wasm_imports": "verified_arena",
     "interface_from_public_cases": "interface_extractor",
     "legal_next_direct_v2_tokens": "arena_direct_v2",
     "legal_next_direct_v3_tokens": "arena_direct_v3",
@@ -495,9 +507,11 @@ _EXPORTS = {
     "validate_composition_edge": "composition_diag",
     "validate_direct_v2": "arena_direct_v2",
     "validate_direct_v3": "arena_direct_v3",
+    "validate_import_allowlist": "verified_arena",
     "verify_arena_dag_receipt": "verified_arena",
     "verify_arena_receipt": "verified_arena",
     "verify_component_receipt": "verified_arena",
+    "verify_hosted_module_receipt": "verified_arena",
     "verify_block_greedy": "block_drafter",
     "vllm_worker_patch_snippet": "engine_tap",
 }
