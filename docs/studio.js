@@ -23,6 +23,36 @@ const studio = (() => {
     return ops.subtract(gross, Math.floor((gross * percent + 50) / 100));
   }
 
+  // Both timed loops read the same interleaved rows in Wasm memory.
+  function prepareBatch(hex) {
+    const {memory, sum} = new WebAssembly.Instance(new WebAssembly.Module(bytes(hex))).exports;
+    return {
+      allocate(count) {
+        if (!Number.isInteger(count) || count < 0 || count > 1000000) throw RangeError("Invalid row count");
+        const more = count * 12 - memory.buffer.byteLength;
+        if (more > 0) memory.grow(Math.ceil(more / 65536));
+        return new Int32Array(memory.buffer, 0, count * 3);
+      },
+      run(rows, limit, percent) {
+        return Number(sum(rows.byteLength, limit, percent));
+      },
+    };
+  }
+
+  function jsGross(h, r, bonus, limit) {
+    return Math.min(h, limit) * r + bonus + Math.max(0, h - limit) * Math.ceil(3 * r / 2);
+  }
+
+  function jsTotal(rows, limit, percent) {
+    let total = 0;
+    for (let i = 0; i < rows.length; i += 3) {
+      const h = rows[i], r = rows[i + 1];
+      const gross = jsGross(h, r, rows[i + 2], limit);
+      total += gross - Math.floor((gross * percent + 50) / 100);
+    }
+    return total;
+  }
+
   const header = "department,hours,rate_cents,bonus_cents";
   function parseCSV(text) {
     const lines = text.trim().split(/\r?\n/);
@@ -179,6 +209,7 @@ print("Median ms:", median(times))
     };
     challenge();
 
+    const batch = prepareBatch(data.batch);
     let rows,
       count,
       limit,
@@ -193,7 +224,7 @@ print("Median ms:", median(times))
       count = custom ? custom.length : Number($("staff").value);
       limit = Number($("cutoff").value);
       percent = Number($("deduct").value);
-      if (!rows || rows.length !== count * 3) rows = new Int32Array(count * 3);
+      rows = batch.allocate(count);
       totals = [0, 0, 0, 0];
       let gross = 0;
       for (let i = 0; i < count; i++) {
@@ -205,9 +236,10 @@ print("Median ms:", median(times))
         if (net !== payroll(reference, h, r, b, limit, percent))
           throw Error("Arithmetic mismatch on row " + (i + 1));
         totals[dept - 1] += net;
-        gross += payroll(ops, h, r, b, limit, 0);
+        gross += jsGross(h, r, b, limit);
       }
       const total = totals.reduce((a, b) => a + b, 0);
+      if (batch.run(rows, limit, percent) !== total) throw Error("Batch total mismatch");
       $("net").textContent = dollars(total);
       $("gross").textContent =
         count.toLocaleString("en-US") + " rows matched JS · " + dollars(gross - total) + " deducted";
@@ -265,12 +297,6 @@ print("Median ms:", median(times))
         $("csvNote").textContent = e.message;
       }
     };
-    function batch(api) {
-      let sum = 0;
-      for (let i = 0; i < rows.length; i += 3)
-        sum += payroll(api, rows[i], rows[i + 1], rows[i + 2], limit, percent);
-      return sum;
-    }
     $("runRace").onclick = async () => {
       const startVersion = version;
       const result = $("raceResult");
@@ -278,20 +304,23 @@ print("Median ms:", median(times))
       result.textContent = "Checking both totals…";
       const expected = totals.reduce((a, b) => a + b, 0);
       const times = [[], []];
-      for (let n = 0; n < 6; n++) {
+      const passes = Math.min(1000, Math.ceil(1000000 / count));
+      const runners = [batch.run, jsTotal];
+      for (let n = 0; n < 8; n++) {
         await new Promise((resolve) => setTimeout(resolve, 16));
         if (version !== startVersion) return;
         for (const index of n % 2 ? [0, 1] : [1, 0]) {
-          const api = index ? reference : ops;
+          const run = runners[index];
+          let answer = 0;
           const start = performance.now();
-          const answer = batch(api);
+          for (let pass = 0; pass < passes; pass++) answer += run(rows, limit, percent);
           const elapsed = performance.now() - start;
-          if (answer !== expected) {
+          if (answer !== expected * passes) {
             result.textContent = "Mismatch. Timings discarded.";
             $("runRace").disabled = false;
             return;
           }
-          if (n) times[index].push(elapsed);
+          if (n >= 3) times[index].push(elapsed / passes);
         }
       }
       const medians = times.map((t) => t.sort((a, b) => a - b)[2]);
@@ -303,7 +332,7 @@ print("Median ms:", median(times))
         line.className = "line";
         bar.className = "bar";
         line.append(i ? "JavaScript" : "Wasm", value);
-        value.textContent = ms ? ms.toFixed(2) + " ms" : "Below timer resolution";
+        value.textContent = !ms ? "Below timer resolution" : ms < 0.01 ? "<0.01 ms" : ms.toFixed(2) + " ms";
         bar.style.width = (100 * ms) / (Math.max(...medians) || 1) + "%";
         result.append(line, bar);
       });
@@ -311,7 +340,7 @@ print("Median ms:", median(times))
     };
     update();
   }
-  return { mount, load, bytes, payroll, parseCSV, sample, pythonPay, reference };
+  return { mount, load, bytes, prepareBatch, jsTotal, payroll, parseCSV, sample, pythonPay, reference };
 })();
 if (typeof module !== "undefined") module.exports = studio;
 if (typeof document !== "undefined") {

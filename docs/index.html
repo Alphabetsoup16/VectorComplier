@@ -89,7 +89,7 @@
 <section id="payroll">
 <p class="label">02 / Putting the pieces together</p>
 <h2>From one shift to a whole company.</h2>
-<p>We connected the five model-built functions in JavaScript. Our example policy pays time and a half for overtime, adds bonuses and deducts a flat percentage. Change the settings to rerun every row.</p>
+<p>We combined the five model-built functions into one Wasm program for the whole batch. Our example policy pays time and a half for overtime, adds bonuses and deducts a flat percentage. Change the settings to rerun every row.</p>
 <div class="workbench">
 <div class="panel">
 <div class="pair">
@@ -111,13 +111,13 @@
 </div>
 <div class="panel" id="race">
 <h3>Race your device</h3>
-<p class="small">Compare Wasm and JavaScript on the same rows. Either can win. Lower time is better.</p>
+<p class="small">One Wasm call runs the entire batch. Compare it with a direct JavaScript loop. Either can win. Lower time is better.</p>
 <button class="primary" id="runRace" type="button">Run comparison</button>
 <div id="raceResult" role="status"></div>
 <details><summary>Run the equivalent Python locally</summary>
 <p class="small">Download payroll.py and run it locally with Python 3. It includes the selected data and policy. Compare the total in cents before comparing times across runtimes.</p>
 <pre id="paySource" tabindex="0"></pre></details>
-<p class="small">Median of five warm passes. Includes the host loop, arithmetic and summing net pay. Excludes compilation, setup, validation and rendering. Browser timers may round small durations to zero.</p>
+<p class="small">Median time per batch over five warm samples. Each language loops over the same data and sums take-home pay. Small batches repeat to improve timing precision. Setup, checks and display are excluded.</p>
 <a href="#scale">See the measured CPython invoice comparison ↓</a>
 </div></div>
 </section>

@@ -85,6 +85,17 @@ const csv = "department,hours,rate_cents,bonus_cents\n";
 const custom=studio.parseCSV(csv+"1,40,2500,7500\r\n2,41,2501,0\n4,80,100000,1000000");
 for (const invalid of ["", "5,40,2500,0","1,81,1,0","3,0,-1,0","1,40,1.1,0","1,0,1,=1"])
   assert.throws(()=>studio.parseCSV(csv+invalid));
+const batch = studio.prepareBatch(recordings.batch);
+assert.equal(batch.run(batch.allocate(0),40,10),0);
+assert.throws(()=>batch.allocate(1000001), RangeError);
+const million = batch.allocate(1000000);
+for (let i=0; i<million.length; i+=3) {
+  million[i]=80;
+  million[i+1]=100000;
+  million[i+2]=1000000;
+}
+assert.equal(batch.run(million,35,0),11250000000000);
+assert.equal(batch.run(million,35,20),studio.jsTotal(million,35,20));
 for (const [limit,percent,input] of [[40,10,null],[35,0,custom],[40,20,custom],[45,10,custom]]) {
   const rows = input || Array.from({length:10000},(_,i)=>studio.sample(i));
   let total=0;
@@ -93,6 +104,10 @@ for (const [limit,percent,input] of [[40,10,null],[35,0,custom],[40,20,custom],[
     assert.equal(net,studio.payroll(studio.reference,h,r,b,limit,percent));
     total+=net;
   }
+  const packed=batch.allocate(rows.length);
+  rows.forEach((row,i)=>packed.set(row.slice(1),3*i));
+  assert.equal(batch.run(packed,limit,percent),total);
+  assert.equal(studio.jsTotal(packed,limit,percent),total);
   const script=studio.pythonPay(rows.length,limit,percent,input);
   const result=execFileSync("python3",["-I","-"],{input:script,encoding:"utf8"});
   assert.equal(result.split("\n")[0],"Net cents: "+total);
