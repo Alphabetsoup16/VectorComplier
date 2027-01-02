@@ -561,10 +561,10 @@ class ArenaContractsTests(unittest.TestCase):
         self.assertIsNotNone(dot_spec, dot_err)
         assert dot_spec is not None
         dot_ctr = ArenaContract(clauses=({"kind": "dot_product_ab"},))
-        self.assertEqual(verify_arena_contract_z3(dot_spec, dot_ctr, max_len=2)["status"], "unsat_bounded")
-        v_dot_probe = verify_arena_contract_z3(
-            dot_spec, dot_ctr, max_len=2, use_probe_screen=True
+        self.assertEqual(
+            verify_arena_contract_z3(dot_spec, dot_ctr, max_len=2)["status"], "unsat_bounded"
         )
+        v_dot_probe = verify_arena_contract_z3(dot_spec, dot_ctr, max_len=2, use_probe_screen=True)
         self.assertEqual(v_dot_probe["status"], "sat")
         self.assertEqual(v_dot_probe["method"], "concrete_probe_screen")
         self.assertIsNone(v_dot_probe["fallback_reason"])
