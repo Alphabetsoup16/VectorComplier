@@ -137,9 +137,9 @@ Choose an example, edit a value, read the result and calculation, then inspect o
 
 **Pages.** Lead with measured program creation time, then one editable example. Put technical details and other examples behind disclosures. Preserve example URLs, including [the ticket example](https://alphabetsoup16.github.io/VectorComplier/#tickets). Use the existing static HTML, CSS and JavaScript.
 
-**README.** Lead with the shared headline, a one-sentence explanation and a link to try it. Show one program with two inputs in a static figure. Give the result in nearby text. Use a self-contained background for SVGs so GitHub themes cannot erase labels.
+**README.** Use the same PNG as the social card. Put the paired counts and units in accessible text, with a link to the measurements. Keep price examples hypothetical and distinguish new generations from repeated runs.
 
-**Social preview.** At 1280 × 640, leave 80 px at the edges. Put the mark and name together. Set the shared headline large enough to read at 320 px wide. Keep the striped sun clear of the headline and let the curves bleed off the bottom edge. Drop secondary material before reducing headline size.
+**Social preview.** Render `assets/social-preview.svg` at 1280 × 640 after fonts load. Leave 80 px around the content. Lead with the path from prompt to program. Keep model names, timings, prices and speedups in labeled benchmark sections so the card stays current. Update the PNG and the Pages image revision together.
 
 **Evidence.** Keep a zero baseline for bars. Label values, units and the direction of improvement. Show the model, suite, denominator, attempt budget, supplied inputs and timing boundary in the caption. Say when another approach did better. Never promote a private trial to a public claim.
 

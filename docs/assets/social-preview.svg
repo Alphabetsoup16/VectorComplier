@@ -15,10 +15,12 @@
   </g>
 </g>
 <text x="164" y="138" font-size="42" font-weight="650" fill="#202522" letter-spacing="-.033em">VectorCompiler</text>
-<text x="80" y="280" font-size="83" font-weight="650" fill="#202522" letter-spacing="-.033em">AI that builds</text>
-<text x="80" y="367" font-size="83" font-weight="650" fill="#202522" letter-spacing="-.033em">programs without</text>
-<text x="80" y="456" font-size="86" font-weight="400" fill="#202522" font-family="Georgia,serif" font-style="italic" letter-spacing="-.045em">writing source code.</text>
-<g transform="translate(485 238) scale(3.72)">
+<g fill="#202522" letter-spacing="-.04em">
+  <text x="80" y="287" font-size="98" font-weight="650">From a prompt</text>
+  <text x="80" y="393" font-size="111" font-style="italic" font-family="Georgia,serif">to a program.</text>
+</g>
+<text x="82" y="488" font-size="38" font-weight="550" letter-spacing="-.018em" fill="#11684F">WebAssembly with zero source-code tokens.</text>
+<g transform="translate(549 247) scale(3.37)">
 <defs>
 <pattern id="hatch" width="4" height="4" patternUnits="userSpaceOnUse"><path d="M0 1H4" stroke="#C86A36" stroke-width="2.7"/></pattern>
 <path id="ridge" d="M-60 165C40 160 73 35 147 77S220 60 288 14"/>
