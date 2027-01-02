@@ -739,6 +739,13 @@ def execute_and_attest_arena(
             payload_body["contractMode"] = contract_mode
             payload_body["contractStatus"] = contract_verdict.get("status")
             payload_body["contractMethod"] = contract_verdict.get("method")
+            payload_body["smtMaxLen"] = contract_verdict.get("max_len")
+            payload_body["smtMethod"] = contract_verdict.get("method")
+            payload_body["smtFallbackReason"] = contract_verdict.get("fallback_reason")
+            payload_body["contractPreconditions"] = contract_verdict.get(
+                "preconditions", list(contract.preconditions)
+            )
+            payload_body["checkedRepresentation"] = contract_verdict.get("checked_representation")
         raw_payload = json.dumps(payload_body, sort_keys=True, separators=(",", ":")).encode(
             "utf-8"
         )

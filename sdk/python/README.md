@@ -19,9 +19,9 @@ pip install "vectorcompiler[numpy]"
 pip install "vectorcompiler[mlx]"
 ```
 
-## Current release (`v6.17.0`)
+## Current release (`v6.18.0`)
 
-Current release `v6.17.0` ships the pinned Direct Arena v3 (`Qwen3-14B`) calibrated 3-head consensus ensemble alongside the extended `ArenaMicroIRSpec` (dual inputs, mutable scratch memory, nested loops, and 5-band `320 B` `0xA5` canary guards), capability-scoped host import checks, and honest Ed25519 `DSSEv1` provenance receipts. `main` additionally includes the hardened stateful/multi-input `ArenaMicroIR` parser from PR #117 (`pre_stmts`, guarded loops, swaps, and slice bounds).
+Current release `v6.18.0` adds declarative Arena postcondition contracts (`vectorcompiler.arena_contracts`), the Z3 `BitVec(32)` Contract-CEGAR verifier with explicit `max_len`, `fallback_reason`, and `checked_representation` metadata, `PROOF_SCOPE_INFERRED_CONTRACT_PROVEN` receipt attestation, `examples/contract_cegar_demo.py`, and the hardened `ArenaMicroIR` parser (`pre_stmts`, guarded loops, swaps, slice bounds, local-`m` handling, and `_expr_uses_local`), alongside the pinned Direct Arena v3 (`Qwen3-14B`) calibrated 3-head consensus ensemble.
 
 See [`examples/verified_pipeline_demo.py`](../../examples/verified_pipeline_demo.py) for the 4-stage Stateful & Multi-Input Telemetry & SLA Pipeline (`validate`, `baseline_drift`, `sort_spikes`, `sla_summary`; `1,387 B` total, `0` imports).
 
@@ -198,7 +198,7 @@ pred = runner.decode_consensus_fast(
 
 > **Install:** `vectorcompiler.arena_consensus` (`load_arena_direct_v2_consensus`, `FastConsensusArenaV2Runner`) is part of the current release (earlier Direct Arena v2 API kept for backward compatibility):
 > ```bash
-> pip install "vectorcompiler>=6.17.0"
+> pip install "vectorcompiler>=6.18.0"
 > ```
 
 Load the pinned `Qwen/Qwen3-14B` Direct Arena v2 consensus ensemble (`swolf616/vectorcompiler`, revision `95c01e041d5eed433749309f2f6d3aaf835fa86a`) with SHA-256 verification and pass the manifest's `pinned_operating_point` explicitly (`decode_consensus_fast` defaults to `tau_prob=0.0`, ungated, when omitted):

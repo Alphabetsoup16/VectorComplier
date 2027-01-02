@@ -559,6 +559,9 @@ def _deterministic_contract_probes(
 def _verify_contract_concrete(
     spec: ArenaMicroIRSpec,
     contract: ArenaContract,
+    *,
+    max_len: int = 0,
+    fallback_reason: str = "concrete_only",
 ) -> dict[str, Any]:
     probes = _deterministic_contract_probes(spec, contract.preconditions)
     for arr, s0, b_arr in probes:
@@ -574,12 +577,20 @@ def _verify_contract_concrete(
                     "witness_b": b_arr,
                     "got": f"({got_k}, {got_v})",
                     "method": "concrete_25",
+                    "max_len": int(max_len),
+                    "preconditions": list(contract.preconditions),
+                    "checked_representation": "arena_micro_ir_concrete_25",
+                    "fallback_reason": fallback_reason,
                 }
     return {
         "status": "concrete_passed",
         "method": "concrete_25",
         "n_probes": len(probes),
         "clauses_checked": [str(c["kind"]) for c in contract.clauses],
+        "max_len": int(max_len),
+        "preconditions": list(contract.preconditions),
+        "checked_representation": "arena_micro_ir_concrete_25",
+        "fallback_reason": fallback_reason,
     }
 
 
@@ -997,12 +1008,22 @@ def verify_arena_contract_z3(
         or spec.scratch_elem_type == "f32"
         or (spec.output_mode == "slice" and spec.out_elem_type == "f32")
     ):
-        return _verify_contract_concrete(spec, contract)
+        return _verify_contract_concrete(
+            spec,
+            contract,
+            max_len=max_len,
+            fallback_reason="f32_or_concrete_only",
+        )
 
     try:
         import z3  # type: ignore[import-not-found]
     except ImportError:
-        return _verify_contract_concrete(spec, contract)
+        return _verify_contract_concrete(
+            spec,
+            contract,
+            max_len=max_len,
+            fallback_reason="z3_not_installed",
+        )
 
     max_out_cap = max(8, 2 * max_len + 2) if spec.output_mode == "slice" else 0
     b_lens = range(0, max_len + 1) if use_b else range(0, 1)
@@ -1022,7 +1043,12 @@ def verify_arena_contract_z3(
                 max_out_cap=max_out_cap,
             )
             if sym is None:
-                return _verify_contract_concrete(spec, contract)
+                return _verify_contract_concrete(
+                    spec,
+                    contract,
+                    max_len=max_len,
+                    fallback_reason="sym_eval_unsupported",
+                )
             ret_t, ret_fs, inc_f = sym
 
             def _add_domain_and_pre(
@@ -1055,14 +1081,24 @@ def verify_arena_contract_z3(
             _add_domain_and_pre(slv_inc)
             slv_inc.add(inc_f)
             if slv_inc.check() != z3.unsat:
-                return _verify_contract_concrete(spec, contract)
+                return _verify_contract_concrete(
+                    spec,
+                    contract,
+                    max_len=max_len,
+                    fallback_reason="unroll_incomplete",
+                )
 
             for cl in contract.clauses:
                 prop = _z3_encode_clause(
                     z3, cl, spec, elems, elems_b, s0_sym, n_len, m_len, ret_t, ret_fs
                 )
                 if prop is None:
-                    return _verify_contract_concrete(spec, contract)
+                    return _verify_contract_concrete(
+                        spec,
+                        contract,
+                        max_len=max_len,
+                        fallback_reason="clause_unencodable",
+                    )
                 slv = z3.Solver()
                 slv.set("timeout", int(timeout_ms))
                 _add_domain_and_pre(slv)
@@ -1084,7 +1120,12 @@ def verify_arena_contract_z3(
                     rv, ob, _ = eval_arena_micro_ir_exact(spec, w_arr, w_s0, b=w_b)
                     # Confirm counterexample concretely before reporting `sat`.
                     if _eval_clause_concrete(cl, spec, w_arr, w_b, w_s0, rv, ob):
-                        return _verify_contract_concrete(spec, contract)
+                        return _verify_contract_concrete(
+                            spec,
+                            contract,
+                            max_len=max_len,
+                            fallback_reason="z3_witness_unconfirmed",
+                        )
                     got_k, got_v = _decode_arena_output(spec, rv, ob)
                     return {
                         "status": "sat",
@@ -1095,15 +1136,29 @@ def verify_arena_contract_z3(
                         "got": f"({got_k}, {got_v})",
                         "length": n_len,
                         "method": "z3_bv32",
+                        "max_len": int(max_len),
+                        "preconditions": list(contract.preconditions),
+                        "checked_representation": "arena_micro_ir_bv32",
+                        "fallback_reason": None,
                     }
                 if chk != z3.unsat:
-                    return _verify_contract_concrete(spec, contract)
+                    reason = str(slv.reason_unknown() or "").lower()
+                    fb_reason = "z3_timeout" if "timeout" in reason else "z3_unknown"
+                    return _verify_contract_concrete(
+                        spec,
+                        contract,
+                        max_len=max_len,
+                        fallback_reason=fb_reason,
+                    )
 
     return {
         "status": "unsat_bounded",
         "method": "z3_bv32",
         "clauses_proven": [str(c["kind"]) for c in contract.clauses],
         "max_len": int(max_len),
+        "preconditions": list(contract.preconditions),
+        "checked_representation": "arena_micro_ir_bv32",
+        "fallback_reason": None,
     }
 
 
