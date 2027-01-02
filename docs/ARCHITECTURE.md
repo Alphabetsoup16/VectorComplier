@@ -1,6 +1,6 @@
 # Architecture
 
-One model reads a request. Its execution head chooses typed instructions. The compiler validates the program and lowers it to reusable WebAssembly. The direct path generates no source code. Search, assisted generation and offline teachers are separate experiments.
+An execution head can select typed instructions without writing source code. The compiler validates those instructions and lowers them to WebAssembly. A caller can also supply an Arena program and a contract. Report the program’s origin, the properties checked on the IR and the behavior observed in Wasm separately.
 
 ## Reuse first
 

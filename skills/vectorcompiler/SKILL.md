@@ -29,6 +29,8 @@ For MCP clients, `manifold mcp --compact` exposes the solver. Add `--exec-4b` fo
 
 ## Preserve the verification contract
 
+- Identify the path that produced the program. Count any generated source or structured text, including retries. Only claim zero source-code tokens for a measured direct-head run.
+- A passing property can be weaker than the request. Keep original requirements and independent checks fixed when comparing revisions.
 - For component workflows, check instantiation separately from core Wasm validity. Review the host boundary in `docs/THREAT_MODEL.md` when working in the source repository.
 - Keep the requested cases, guards, component checks and memory expectations. Include relevant edge cases such as zero, negatives, overflow and short slices. For linear memory check mutations with `read_memory_len` and `expect_memory_hex`.
 - Inspect `verdict_assumptions`, especially host import axioms. Report Wasm validity, bounded examples and formal proof separately. State proof assumptions and bounds. Treat unknown, timeout and fallback outcomes explicitly.

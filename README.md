@@ -2,7 +2,7 @@
 
 [![VectorCompiler. From a prompt to a program. WebAssembly with zero source-code tokens.](docs/assets/social-preview.png)](https://alphabetsoup16.github.io/VectorComplier/#demo)
 
-**An execution model chooses operations directly.** VectorCompiler turns them into runnable WebAssembly (Wasm), skipping the step of writing source code token by token.
+**Turn a rule into a program you can run again.** In this demo, an execution head selects operations and VectorCompiler builds runnable WebAssembly (Wasm) with zero source-code tokens.
 
 [**Try the demo →**](https://alphabetsoup16.github.io/VectorComplier/#demo) · [Compare results](https://alphabetsoup16.github.io/VectorComplier/#results) · [Quickstart](#try-the-compiler) · [Python SDK](sdk/python/README.md) · [Models](https://huggingface.co/swolf616/vectorcompiler)
 
@@ -95,13 +95,13 @@ Results depend on the task. Python with supplied arguments did better on a separ
 
 ## What comes next
 
-Our goal is for one model to turn an unfamiliar request into a reusable WebAssembly program with zero source-code tokens.
+Our goal is for one model to turn an unfamiliar request into a reusable WebAssembly program that works on new inputs.
 
-[Research roadmap](docs/ROADMAP.md)
+We measure whether the program works, what was checked and how much generation it took. [Research roadmap](docs/ROADMAP.md)
 
 ## Build on VectorCompiler
 
-- **Developers** can connect the [Python SDK](sdk/python/README.md), try the [declarative Contract-CEGAR demo](examples/contract_cegar_demo.py) (`v6.18.0`), or use the [CLI and MCP server](docs/MANIFOLD_MCP.md).
+- **Developers** can connect the [Python SDK](sdk/python/README.md), try the [contract verification example](examples/contract_cegar_demo.py), or use the [CLI and MCP server](docs/MANIFOLD_MCP.md).
 - **Contributors** can start with the [development guide](docs/DEVELOPMENT.md), [contribution guidelines](CONTRIBUTING.md) and [design guide](docs/DESIGN.md).
 - **Researchers** can browse the [references](docs/REFERENCES.md), [changelog](CHANGELOG.md) and [citation](CITATION.cff).
 
