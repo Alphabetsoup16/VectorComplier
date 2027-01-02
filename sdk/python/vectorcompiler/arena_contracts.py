@@ -98,6 +98,24 @@ TWO_INPUT_CLAUSES: frozenset[str] = frozenset(
     k for k in ALLOWED_CLAUSE_KINDS if k.endswith("_ab") or k == "first_substring_u8"
 )
 
+CLAUSE_ELEM_TYPES: dict[str, frozenset[str]] = {
+    "weighted_clamp_sum_f32": frozenset({"f32"}),
+    "first_substring_u8": frozenset({"u8"}),
+    "mode_bucket_u8": frozenset({"u8"}),
+}
+
+GENERAL_COMPOSABLE_CLAUSES: frozenset[str] = frozenset(
+    {
+        "non_decreasing",
+        "strictly_increasing",
+        "non_negative",
+        "elem_bounds",
+        "len_eq",
+        "result_err_iff_empty",
+        "sum_eq",
+    }
+)
+
 _CONCRETE_ONLY_CLAUSES: frozenset[str] = frozenset({"weighted_clamp_sum_f32"})
 _BW = 32
 _I32_MIN = -(1 << 31)
@@ -991,12 +1009,14 @@ def verify_arena_contract_z3(
     *,
     max_len: int = 3,
     timeout_ms: int = 2500,
+    use_probe_screen: bool = True,
 ) -> dict[str, Any]:
     """Verify ``spec`` against ``contract`` using Z3 ``BitVec(32)`` with concrete fallback.
 
-    Uses standard ``z3.Solver()`` and gracefully falls back to tuple-normalized concrete checking
-    whenever ``z3`` is unavailable, returns ``unknown``, the unroll bound may be exceeded, or the
-    contract/kernel uses ``f32``.
+    When ``use_probe_screen=True``, the existing deterministic concrete probes run once as a cheap
+    rejection screen before symbolic solving. A ``sat`` hit returns immediately with
+    ``method="concrete_probe_screen"`` and ``fallback_reason=None``. A clean screen continues
+    through all Z3 symbolic checks unchanged and is reused without re-running on symbolic fallback.
     """
     b_et = _effective_b_elem_type(spec)
     use_b = spec.has_second_input
@@ -1015,15 +1035,36 @@ def verify_arena_contract_z3(
             fallback_reason="f32_or_concrete_only",
         )
 
-    try:
-        import z3  # type: ignore[import-not-found]
-    except ImportError:
+    probe_res: dict[str, Any] | None = None
+    if use_probe_screen and int(max_len) > 0:
+        probe_res = _verify_contract_concrete(
+            spec,
+            contract,
+            max_len=max_len,
+            fallback_reason="probe_screen",
+        )
+        if probe_res["status"] == "sat":
+            return {
+                **probe_res,
+                "method": "concrete_probe_screen",
+                "checked_representation": "arena_micro_ir_concrete_25",
+                "fallback_reason": None,
+            }
+
+    def _concrete_fallback(reason: str) -> dict[str, Any]:
+        if probe_res is not None:
+            return {**probe_res, "fallback_reason": reason}
         return _verify_contract_concrete(
             spec,
             contract,
             max_len=max_len,
-            fallback_reason="z3_not_installed",
+            fallback_reason=reason,
         )
+
+    try:
+        import z3  # type: ignore[import-not-found]
+    except ImportError:
+        return _concrete_fallback("z3_not_installed")
 
     max_out_cap = max(8, 2 * max_len + 2) if spec.output_mode == "slice" else 0
     b_lens = range(0, max_len + 1) if use_b else range(0, 1)
@@ -1043,12 +1084,7 @@ def verify_arena_contract_z3(
                 max_out_cap=max_out_cap,
             )
             if sym is None:
-                return _verify_contract_concrete(
-                    spec,
-                    contract,
-                    max_len=max_len,
-                    fallback_reason="sym_eval_unsupported",
-                )
+                return _concrete_fallback("sym_eval_unsupported")
             ret_t, ret_fs, inc_f = sym
 
             def _add_domain_and_pre(
@@ -1081,24 +1117,14 @@ def verify_arena_contract_z3(
             _add_domain_and_pre(slv_inc)
             slv_inc.add(inc_f)
             if slv_inc.check() != z3.unsat:
-                return _verify_contract_concrete(
-                    spec,
-                    contract,
-                    max_len=max_len,
-                    fallback_reason="unroll_incomplete",
-                )
+                return _concrete_fallback("unroll_incomplete")
 
             for cl in contract.clauses:
                 prop = _z3_encode_clause(
                     z3, cl, spec, elems, elems_b, s0_sym, n_len, m_len, ret_t, ret_fs
                 )
                 if prop is None:
-                    return _verify_contract_concrete(
-                        spec,
-                        contract,
-                        max_len=max_len,
-                        fallback_reason="clause_unencodable",
-                    )
+                    return _concrete_fallback("clause_unencodable")
                 slv = z3.Solver()
                 slv.set("timeout", int(timeout_ms))
                 _add_domain_and_pre(slv)
@@ -1120,12 +1146,7 @@ def verify_arena_contract_z3(
                     rv, ob, _ = eval_arena_micro_ir_exact(spec, w_arr, w_s0, b=w_b)
                     # Confirm counterexample concretely before reporting `sat`.
                     if _eval_clause_concrete(cl, spec, w_arr, w_b, w_s0, rv, ob):
-                        return _verify_contract_concrete(
-                            spec,
-                            contract,
-                            max_len=max_len,
-                            fallback_reason="z3_witness_unconfirmed",
-                        )
+                        return _concrete_fallback("z3_witness_unconfirmed")
                     got_k, got_v = _decode_arena_output(spec, rv, ob)
                     return {
                         "status": "sat",
@@ -1144,12 +1165,7 @@ def verify_arena_contract_z3(
                 if chk != z3.unsat:
                     reason = str(slv.reason_unknown() or "").lower()
                     fb_reason = "z3_timeout" if "timeout" in reason else "z3_unknown"
-                    return _verify_contract_concrete(
-                        spec,
-                        contract,
-                        max_len=max_len,
-                        fallback_reason=fb_reason,
-                    )
+                    return _concrete_fallback(fb_reason)
 
     return {
         "status": "unsat_bounded",
@@ -1167,8 +1183,9 @@ def validate_contract_for_output_mode(
     output_mode: str,
     *,
     has_second_input: bool,
+    elem_type: str | None = None,
 ) -> tuple[bool, str]:
-    """Reject clauses incompatible with the kernel's output mode or input arity."""
+    """Reject clauses incompatible with the kernel's output mode, arity, or element type."""
     for cl in contract.clauses:
         kind = str(cl["kind"])
         allowed_modes = CLAUSE_OUTPUT_MODES.get(kind)
@@ -1177,6 +1194,13 @@ def validate_contract_for_output_mode(
                 False,
                 f"clause_mode_mismatch:{kind}:requires_{sorted(allowed_modes)}_got_{output_mode}",
             )
+        if elem_type is not None:
+            allowed_ets = CLAUSE_ELEM_TYPES.get(kind)
+            if allowed_ets is not None and elem_type not in allowed_ets:
+                return (
+                    False,
+                    f"clause_elem_type_mismatch:{kind}:requires_{sorted(allowed_ets)}_got_{elem_type}",
+                )
         if kind in TWO_INPUT_CLAUSES and not has_second_input:
             return False, f"clause_requires_second_input:{kind}"
     for pre in contract.preconditions:
@@ -1210,7 +1234,9 @@ def parse_inferred_contract_json(raw_text: str) -> tuple[ArenaContract | None, s
 __all__ = [
     "ALLOWED_CLAUSE_KINDS",
     "ALLOWED_PRECONDITIONS",
+    "CLAUSE_ELEM_TYPES",
     "CLAUSE_OUTPUT_MODES",
+    "GENERAL_COMPOSABLE_CLAUSES",
     "TWO_INPUT_CLAUSES",
     "ArenaContract",
     "parse_inferred_contract_json",

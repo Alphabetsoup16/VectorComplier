@@ -101,7 +101,7 @@ Our goal is for one model to turn an unfamiliar request into a reusable WebAssem
 
 ## Build on VectorCompiler
 
-- **Developers** can connect the [Python SDK](sdk/python/README.md) or use the [CLI and MCP server](docs/MANIFOLD_MCP.md).
+- **Developers** can connect the [Python SDK](sdk/python/README.md), try the [declarative Contract-CEGAR demo](examples/contract_cegar_demo.py) (`v6.18.0`), or use the [CLI and MCP server](docs/MANIFOLD_MCP.md).
 - **Contributors** can start with the [development guide](docs/DEVELOPMENT.md), [contribution guidelines](CONTRIBUTING.md) and [design guide](docs/DESIGN.md).
 - **Researchers** can browse the [references](docs/REFERENCES.md), [changelog](CHANGELOG.md) and [citation](CITATION.cff).
 
