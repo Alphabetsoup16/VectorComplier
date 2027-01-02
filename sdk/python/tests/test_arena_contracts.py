@@ -1,0 +1,471 @@
+"""Tests for declarative Arena contracts, Z3/fallback verification, and proof scopes."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import unittest
+from typing import Any
+
+from vectorcompiler import (
+    PROOF_SCOPE_INFERRED_CONTRACT_PROVEN,
+    ArenaContract,
+    parse_inferred_contract_json,
+    validate_contract_for_output_mode,
+    verify_arena_contract_z3,
+)
+from vectorcompiler.arena_micro_ir import (
+    ArenaGuard,
+    ArenaMicroIRSpec,
+    ArenaPass,
+    eval_arena_micro_ir_exact,
+    parse_python_arena_ir,
+    validate_arena_micro_ir,
+)
+from vectorcompiler.client import ManifoldClient
+from vectorcompiler.verified_arena import (
+    PROOF_SCOPE_EXAMPLE_CHECKED,
+    PROOF_SCOPE_FORMAL_PROVEN,
+    PROOF_SCOPE_PROPERTY_AND_EXAMPLE_CHECKED,
+    PROOF_SCOPE_STRENGTH,
+    VerifiedArenaCache,
+    execute_and_attest_arena,
+    proof_scope_satisfies,
+)
+
+
+def _insertion_sort_spec(*, descending: bool = False) -> ArenaMicroIRSpec:
+    cmp_op = "lt" if descending else "gt"
+    spec = ArenaMicroIRSpec(
+        elem_type="i32",
+        output_mode="slice",
+        ret_type="i32",
+        n_scalars=0,
+        out_elem_type="i32",
+        record_types=(),
+        early_returns=(),
+        vars=(("lim", "i32", ["min", "n", 64]), ("key", "i32", 0), ("j", "i32", 0)),
+        passes=(
+            ArenaPass(
+                start=0,
+                end_offset=0,
+                bound_expr="lim",
+                body=({"op": "buf_set", "index": "i", "expr": "a[i]"},),
+            ),
+            ArenaPass(
+                start=1,
+                end_offset=0,
+                bound_expr="lim",
+                body=(
+                    {"op": "set", "var": "key", "expr": ["buf_get", "i"]},
+                    {"op": "set", "var": "j", "expr": ["sub", "i", 1]},
+                    {
+                        "op": "while_inner",
+                        "cond": ["land", ["ge", "j", 0], [cmp_op, ["buf_get", "j"], "key"]],
+                        "max_steps": 64,
+                        "body": [
+                            {"op": "buf_set", "index": ["add", "j", 1], "expr": ["buf_get", "j"]},
+                            {"op": "set", "var": "j", "expr": ["sub", "j", 1]},
+                        ],
+                    },
+                    {"op": "buf_set", "index": ["add", "j", 1], "expr": "key"},
+                ),
+            ),
+            ArenaPass(
+                start=0,
+                end_offset=0,
+                bound_expr="lim",
+                body=({"op": "emit", "expr": ["buf_get", "i"]},),
+            ),
+        ),
+        return_expr="lim",
+        scratch_len=64,
+        scratch_elem_type="i32",
+    )
+    ok, err = validate_arena_micro_ir(spec)
+    assert ok, err
+    return spec
+
+
+def _prefix_max_spec(*, buggy: bool = False) -> ArenaMicroIRSpec:
+    cmp_op = "lt" if buggy else "gt"
+    spec = ArenaMicroIRSpec(
+        elem_type="i32",
+        output_mode="slice",
+        ret_type="i32",
+        n_scalars=0,
+        out_elem_type="i32",
+        record_types=(),
+        early_returns=(),
+        vars=(("cur", "i32", 0),),
+        passes=(
+            ArenaPass(
+                start=0,
+                end_offset=0,
+                body=(
+                    {
+                        "op": "if",
+                        "cond": ["lor", ["eq", "i", 0], [cmp_op, "a[i]", "cur"]],
+                        "then": [{"op": "set", "var": "cur", "expr": "a[i]"}],
+                        "else": [],
+                    },
+                    {"op": "emit", "expr": "cur"},
+                ),
+            ),
+        ),
+        return_expr="n",
+    )
+    ok, err = validate_arena_micro_ir(spec)
+    assert ok, err
+    return spec
+
+
+def _dot_product_spec(*, buggy: bool = False) -> ArenaMicroIRSpec:
+    arith = "add" if buggy else "mul"
+    spec = ArenaMicroIRSpec(
+        elem_type="i32",
+        output_mode="scalar",
+        ret_type="i32",
+        n_scalars=0,
+        out_elem_type="i32",
+        record_types=(),
+        early_returns=(),
+        vars=(("acc", "i32", 0),),
+        passes=(
+            ArenaPass(
+                start=0,
+                end_offset=0,
+                bound_expr=["min", "n", "m"],
+                body=(
+                    {
+                        "op": "set",
+                        "var": "acc",
+                        "expr": ["add", "acc", [arith, "a[i]", ["at_b", "i"]]],
+                    },
+                ),
+            ),
+        ),
+        return_expr="acc",
+        has_second_input=True,
+        b_elem_type="i32",
+    )
+    ok, err = validate_arena_micro_ir(spec)
+    assert ok, err
+    return spec
+
+
+def _upper_median_spec(*, buggy: bool = False) -> ArenaMicroIRSpec:
+    rank_expr: Any = ["div", ["sub", "lim", 1], 2] if buggy else ["div", "lim", 2]
+    spec = ArenaMicroIRSpec(
+        elem_type="i32",
+        output_mode="result_i32",
+        ret_type="i32",
+        n_scalars=0,
+        out_elem_type="i32",
+        record_types=(),
+        early_returns=(ArenaGuard(cond=["eq", "n", 0], ret_expr=["err", -1]),),
+        vars=(("lim", "i32", ["min", "n", 64]), ("key", "i32", 0), ("j", "i32", 0)),
+        passes=(
+            ArenaPass(
+                start=0,
+                end_offset=0,
+                bound_expr="lim",
+                body=({"op": "buf_set", "index": "i", "expr": "a[i]"},),
+            ),
+            ArenaPass(
+                start=1,
+                end_offset=0,
+                bound_expr="lim",
+                body=(
+                    {"op": "set", "var": "key", "expr": ["buf_get", "i"]},
+                    {"op": "set", "var": "j", "expr": ["sub", "i", 1]},
+                    {
+                        "op": "while_inner",
+                        "cond": ["land", ["ge", "j", 0], ["gt", ["buf_get", "j"], "key"]],
+                        "max_steps": 64,
+                        "body": [
+                            {"op": "buf_set", "index": ["add", "j", 1], "expr": ["buf_get", "j"]},
+                            {"op": "set", "var": "j", "expr": ["sub", "j", 1]},
+                        ],
+                    },
+                    {"op": "buf_set", "index": ["add", "j", 1], "expr": "key"},
+                ),
+            ),
+        ),
+        return_expr=["ok", ["buf_get", rank_expr]],
+        scratch_len=64,
+        scratch_elem_type="i32",
+    )
+    ok, err = validate_arena_micro_ir(spec)
+    assert ok, err
+    return spec
+
+
+def _fake_sign_verify() -> tuple[Any, Any]:
+    """Deterministic stub DSSEv1 signer/verifier for unit tests without native wheel."""
+
+    def _sign(payload_type: str, payload: bytes, key_hex: str) -> str:
+        sig = hashlib.sha256(key_hex.encode("utf-8") + b":" + payload).hexdigest()
+        return json.dumps(
+            {
+                "payloadType": payload_type,
+                "payload": base64.b64encode(payload).decode("ascii"),
+                "signatures": [{"keyid": "stub", "sig": sig}],
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+
+    def _verify(env_json: str, _pub_hex: str, expected_type: str) -> bytes:
+        env = json.loads(env_json)
+        if env.get("payloadType") != expected_type:
+            raise ValueError("type_mismatch")
+        return base64.b64decode(env["payload"])
+
+    return _sign, _verify
+
+
+class ArenaContractsTests(unittest.TestCase):
+    def test_contract_validation_and_serialization(self) -> None:
+        c = ArenaContract(
+            preconditions=("a_non_decreasing",),
+            clauses=({"kind": "non_decreasing"}, {"kind": "same_multiset_a", "cap": 64}),
+            description="Sort ascending.",
+        )
+        roundtrip = ArenaContract.from_dict(c.to_dict())
+        self.assertEqual(roundtrip.sha256(), c.sha256())
+
+        with self.assertRaisesRegex(ValueError, "contract_requires_at_least_one_clause"):
+            ArenaContract(clauses=())
+        with self.assertRaisesRegex(ValueError, "unknown_precondition"):
+            ArenaContract(preconditions=("bad_pre",), clauses=({"kind": "non_decreasing"},))
+        with self.assertRaisesRegex(ValueError, "unknown_clause_kind"):
+            ArenaContract(clauses=({"kind": "nope"},))
+        with self.assertRaisesRegex(ValueError, "clause_not_json_safe"):
+            ArenaContract(clauses=({"kind": "elem_bounds", "lo": float("nan")},))
+
+    def test_validate_contract_for_output_mode(self) -> None:
+        sort_c = ArenaContract(clauses=({"kind": "non_decreasing"},))
+        self.assertEqual(
+            validate_contract_for_output_mode(sort_c, "slice", has_second_input=False),
+            (True, "ok"),
+        )
+        ok, err = validate_contract_for_output_mode(sort_c, "scalar", has_second_input=False)
+        self.assertFalse(ok)
+        self.assertIn("clause_mode_mismatch", err)
+
+        dot_c = ArenaContract(clauses=({"kind": "dot_product_ab"},))
+        ok_b, err_b = validate_contract_for_output_mode(dot_c, "scalar", has_second_input=False)
+        self.assertFalse(ok_b)
+        self.assertEqual(err_b, "clause_requires_second_input:dot_product_ab")
+
+        pre_b = ArenaContract(
+            preconditions=("b_non_decreasing",),
+            clauses=({"kind": "non_decreasing"},),
+        )
+        ok_p, err_p = validate_contract_for_output_mode(pre_b, "slice", has_second_input=False)
+        self.assertFalse(ok_p)
+        self.assertEqual(err_p, "precondition_requires_second_input:b_non_decreasing")
+
+    def test_parse_inferred_contract_json_fail_closed(self) -> None:
+        c, err = parse_inferred_contract_json("")
+        self.assertIsNone(c)
+        self.assertEqual(err, "empty_contract")
+
+        c, err = parse_inferred_contract_json("ABSTAIN: unsupported I/O")
+        self.assertIsNone(c)
+        self.assertEqual(err, "model_abstained")
+
+        c, err = parse_inferred_contract_json("not json at all")
+        self.assertIsNone(c)
+        self.assertEqual(err, "no_json_object")
+
+        c, err = parse_inferred_contract_json('{"preconditions": [], "clauses": []}')
+        self.assertIsNone(c)
+        self.assertIn("invalid_contract", err)
+
+        fenced = '```json\n{"preconditions": [], "clauses": [{"kind": "non_decreasing"}]}\n```'
+        c_ok, err_ok = parse_inferred_contract_json(fenced)
+        self.assertIsNotNone(c_ok)
+        self.assertEqual(err_ok, "ok")
+
+    def test_gold_pass_and_mutation_catch_across_core_kernels(self) -> None:
+        cases = [
+            (
+                "sort",
+                _insertion_sort_spec(descending=False),
+                _insertion_sort_spec(descending=True),
+                ArenaContract(
+                    clauses=({"kind": "non_decreasing"}, {"kind": "same_multiset_a", "cap": 64})
+                ),
+            ),
+            (
+                "prefix_max",
+                _prefix_max_spec(buggy=False),
+                _prefix_max_spec(buggy=True),
+                ArenaContract(clauses=({"kind": "prefix_max_a", "cap": 64},)),
+            ),
+            (
+                "dot_product",
+                _dot_product_spec(buggy=False),
+                _dot_product_spec(buggy=True),
+                ArenaContract(clauses=({"kind": "dot_product_ab"},)),
+            ),
+            (
+                "upper_median",
+                _upper_median_spec(buggy=False),
+                _upper_median_spec(buggy=True),
+                ArenaContract(
+                    clauses=(
+                        {"kind": "result_err_iff_empty", "err_code": -1},
+                        {"kind": "upper_median_a", "cap": 64, "err_code": -1},
+                    )
+                ),
+            ),
+        ]
+        for label, gold_spec, bad_spec, contract in cases:
+            v_ok = verify_arena_contract_z3(gold_spec, contract, max_len=3)
+            self.assertIn(v_ok["status"], ("unsat_bounded", "concrete_passed"), (label, v_ok))
+            v_bad = verify_arena_contract_z3(bad_spec, contract, max_len=3)
+            self.assertEqual(v_bad["status"], "sat", (label, v_bad))
+            self.assertIn("violated_clause", v_bad)
+
+    def test_local_m_variable_without_second_input_and_undefined_m_rejected(self) -> None:
+        code = (
+            "def f(a, n):\n"
+            "    m = n\n"
+            "    if m == 0:\n"
+            "        return 0\n"
+            "    acc = 0\n"
+            "    for i in range(m):\n"
+            "        acc += a[i]\n"
+            "    return acc\n"
+        )
+        spec, err = parse_python_arena_ir(code, "i32", "scalar")
+        self.assertIsNotNone(spec, err)
+        assert spec is not None
+        self.assertFalse(spec.has_second_input)
+        ok, verr = validate_arena_micro_ir(spec)
+        self.assertTrue(ok, verr)
+        self.assertEqual(eval_arena_micro_ir_exact(spec, [])[0], 0)
+        self.assertEqual(eval_arena_micro_ir_exact(spec, [3, 4, 5])[0], 12)
+
+        undef_m = ArenaMicroIRSpec(
+            elem_type="i32",
+            output_mode="scalar",
+            ret_type="i32",
+            n_scalars=0,
+            out_elem_type="i32",
+            record_types=(),
+            early_returns=(),
+            vars=(),
+            passes=(ArenaPass(start=0, end_offset=0, body=()),),
+            return_expr="m",
+        )
+        ok_u, err_u = validate_arena_micro_ir(undef_m)
+        self.assertFalse(ok_u)
+        self.assertEqual(err_u, "m_without_second_input")
+
+    def test_proof_scope_ordering_and_verified_arena_contract_receipt(self) -> None:
+        self.assertLess(
+            PROOF_SCOPE_STRENGTH[PROOF_SCOPE_EXAMPLE_CHECKED],
+            PROOF_SCOPE_STRENGTH[PROOF_SCOPE_INFERRED_CONTRACT_PROVEN],
+        )
+        self.assertLess(
+            PROOF_SCOPE_STRENGTH[PROOF_SCOPE_INFERRED_CONTRACT_PROVEN],
+            PROOF_SCOPE_STRENGTH[PROOF_SCOPE_PROPERTY_AND_EXAMPLE_CHECKED],
+        )
+        self.assertLess(
+            PROOF_SCOPE_STRENGTH[PROOF_SCOPE_PROPERTY_AND_EXAMPLE_CHECKED],
+            PROOF_SCOPE_STRENGTH[PROOF_SCOPE_FORMAL_PROVEN],
+        )
+        self.assertTrue(
+            proof_scope_satisfies(
+                PROOF_SCOPE_INFERRED_CONTRACT_PROVEN,
+                PROOF_SCOPE_EXAMPLE_CHECKED,
+            )
+        )
+        self.assertFalse(
+            proof_scope_satisfies(
+                PROOF_SCOPE_INFERRED_CONTRACT_PROVEN,
+                PROOF_SCOPE_PROPERTY_AND_EXAMPLE_CHECKED,
+            )
+        )
+
+        contract = ArenaContract(
+            clauses=({"kind": "non_decreasing"}, {"kind": "same_multiset_a", "cap": 64})
+        )
+        good_spec = _insertion_sort_spec(descending=False)
+        bad_spec = _insertion_sort_spec(descending=True)
+        sign_fn, verify_fn = _fake_sign_verify()
+        cache = VerifiedArenaCache()
+        cases = [
+            {"arr": [], "s0": 0, "want_kind": "slice", "want": []},
+            {"arr": [3, 1, 2], "s0": 0, "want_kind": "slice", "want": [1, 2, 3]},
+        ]
+
+        with ManifoldClient() as mc:
+            # Buggy candidate must be rejected before issuing any receipt.
+            r_bad = execute_and_attest_arena(
+                mc,
+                bad_spec,
+                cases,
+                contract=contract,
+                contract_mode="caller",
+                signing_key_hex="00" * 32,
+                verifying_key_hex="11" * 32,
+                signer=sign_fn,
+                verifier=verify_fn,
+            )
+            self.assertFalse(r_bad["ok"])
+            self.assertIsNone(r_bad["envelope"])
+            self.assertEqual(r_bad["contract_verdict"]["status"], "sat")
+
+            r_caller = execute_and_attest_arena(
+                mc,
+                good_spec,
+                cases,
+                contract=contract,
+                contract_mode="caller",
+                signing_key_hex="00" * 32,
+                verifying_key_hex="11" * 32,
+                spec_label="bounded sort caller",
+                cache=cache,
+                signer=sign_fn,
+                verifier=verify_fn,
+            )
+            self.assertTrue(r_caller["ok"], r_caller)
+            self.assertTrue(r_caller["verification"]["ok"])
+            v_status = r_caller["contract_verdict"]["status"]
+            want_caller_scope = (
+                PROOF_SCOPE_FORMAL_PROVEN
+                if v_status == "unsat_bounded"
+                else PROOF_SCOPE_PROPERTY_AND_EXAMPLE_CHECKED
+            )
+            self.assertEqual(r_caller["proof_scope"], want_caller_scope)
+
+            r_inf = execute_and_attest_arena(
+                mc,
+                good_spec,
+                cases,
+                contract=contract,
+                contract_mode="inferred",
+                signing_key_hex="00" * 32,
+                verifying_key_hex="11" * 32,
+                spec_label="bounded sort inferred",
+                cache=cache,
+                signer=sign_fn,
+                verifier=verify_fn,
+            )
+            self.assertTrue(r_inf["ok"], r_inf)
+            want_inf_scope = (
+                PROOF_SCOPE_INFERRED_CONTRACT_PROVEN
+                if v_status == "unsat_bounded"
+                else PROOF_SCOPE_PROPERTY_AND_EXAMPLE_CHECKED
+            )
+            self.assertEqual(r_inf["proof_scope"], want_inf_scope)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -273,6 +273,10 @@ def _count_nodes_s(stmts: tuple[Stmt, ...] | list[Stmt]) -> int:
     return tot
 
 
+def _effective_b_elem_type(spec: ArenaMicroIRSpec) -> str:
+    return spec.b_elem_type if spec.b_elem_type else spec.elem_type
+
+
 def _guard_nonempty(g: ArenaGuard) -> bool:
     c = g.cond
     if not isinstance(c, list) or len(c) != 3:
@@ -342,7 +346,11 @@ def validate_arena_micro_ir(spec: ArenaMicroIRSpec) -> tuple[bool, str]:
             if e == "n":
                 return "i32", "ok"
             if e == "m":
-                return ("i32", "ok") if spec.has_second_input else (None, "m_without_second_input")
+                if spec.has_second_input:
+                    return "i32", "ok"
+                if "m" in env:
+                    return env["m"], "ok"
+                return None, "m_without_second_input"
             if e == "i":
                 return ("i32", "ok") if in_loop else (None, "i_outside_loop")
             if e == "s0":
@@ -481,9 +489,12 @@ def validate_arena_micro_ir(spec: ArenaMicroIRSpec) -> tuple[bool, str]:
         if not ok_r:
             return False, f"guard_ret:{err_r}"
 
+    reserved = {"i", "n", "s0", "out"}
+    if spec.has_second_input:
+        reserved.add("m")
     env: dict[str, str] = {}
     for nm, vt, init_e in spec.vars:
-        if vt not in ("i32", "f32") or nm in env or nm in ("i", "n", "m", "s0", "out"):
+        if vt not in ("i32", "f32") or nm in env or nm in reserved:
             return False, f"bad_var:{nm}"
         ti, eri = _chk_e(init_e, env, in_loop=False, start=0, end_off=0, allow_a0=nonempty)
         if ti != vt:
@@ -773,8 +784,10 @@ def _infer_t(
     if isinstance(e, int):
         return "i32"
     if isinstance(e, str):
-        if e in ("i", "n", "m"):
+        if e in ("i", "n"):
             return "i32"
+        if e == "m":
+            return vtypes.get("m", "i32")
         if e in ("s0", "a[i]", "a[i-1]", "a[i+1]", "a[0]"):
             return sc_t
         return vtypes[e]
@@ -839,7 +852,7 @@ def eval_arena_micro_ir_exact(
         if isinstance(e, str):
             if e == "n":
                 return _i32(n)
-            if e == "m":
+            if e == "m" and spec.has_second_input:
                 return _i32(m)
             if e == "i":
                 return _i32(idx)
@@ -1154,7 +1167,7 @@ def lower_arena_micro_ir_module(spec: ArenaMicroIRSpec) -> dict[str, Any]:
         if isinstance(e, str):
             if e == "n":
                 return [_lg(1)], "i32"
-            if e == "m":
+            if e == "m" and spec.has_second_input:
                 return [_lg(in2_len_l)], "i32"
             if e == "i":
                 return [_lg(idx_l)], "i32"
@@ -3071,7 +3084,20 @@ def parse_python_arena_ir(
             ):
                 ce, _ = _ce(st.test, None)
                 re_e, _, _ = _ce_ret(st.body[0].value)
-                guards.append(ArenaGuard(ce, re_e))
+
+                def _expr_uses_local(expr: Any, vnames: dict[str, str] = var_types) -> bool:
+                    if isinstance(expr, str):
+                        return expr in vnames
+                    if isinstance(expr, list):
+                        return any(_expr_uses_local(x, vnames) for x in expr[1:])
+                    return False
+
+                if not _expr_uses_local(ce) and not _expr_uses_local(re_e):
+                    guards.append(ArenaGuard(ce, re_e))
+                else:
+                    pre_stmts.append(
+                        {"op": "if", "cond": ce, "then": [{"op": "ret", "expr": re_e}], "else": []}
+                    )
             elif not seen_loop:
                 pre_stmts.extend(_cs([st], None, top_init=True))
             elif (
@@ -3114,6 +3140,579 @@ def parse_python_arena_ir(
 
     ok, err = validate_arena_micro_ir(spec)
     return (spec, "ok") if ok else (None, err)
+
+
+def _sym_eval_arena_micro_ir(
+    spec: ArenaMicroIRSpec,
+    elems: list[Any],
+    elems_b: list[Any],
+    s0_sym: Any,
+    n_len: int,
+    m_len: int,
+    *,
+    max_out_cap: int = 8,
+) -> tuple[Any, list[Any], Any] | None:
+    """Symbolically evaluate `spec` over Z3 `BitVec(32)` inputs with completeness tracking."""
+    import z3  # type: ignore[import-not-found]
+
+    bw = 32
+    is_slice_mode = spec.output_mode == "slice"
+    out_cap = max_out_cap if is_slice_mode else 0
+    z_i = z3.BitVecVal(0, bw)
+    z_mask_u8 = z3.BitVecVal(0xFF, bw)
+    z3_buf_cap = min(spec.scratch_len, 16)
+    buf_is_u8 = spec.scratch_elem_type == "u8"
+    out_is_u8 = spec.out_elem_type == "u8"
+    sbuf_init = [z_i] * z3_buf_cap
+    incomplete_acc: list[Any] = [z3.BoolVal(False)]
+
+    def _mark_inc(cond: Any) -> None:
+        incomplete_acc[0] = z3.Or(incomplete_acc[0], cond)
+
+    def _sym_select(arr_syms: list[Any], k_sym: Any) -> Any:
+        acc = z_i
+        for pos in range(len(arr_syms)):
+            acc = z3.If(k_sym == z3.BitVecVal(pos, bw), arr_syms[pos], acc)
+        return acc
+
+    def _ev(e: Expr, env: dict[str, Any], sbuf: list[Any], idx: Any, active: Any) -> Any | None:
+        if isinstance(e, bool):
+            return z3.BitVecVal(1 if e else 0, bw)
+        if isinstance(e, int):
+            return z3.BitVecVal(e & 0xFFFFFFFF, bw)
+        if isinstance(e, float):
+            return None
+        if isinstance(e, str):
+            if e == "n":
+                return z3.BitVecVal(n_len, bw)
+            if e == "m" and spec.has_second_input:
+                return z3.BitVecVal(m_len, bw)
+            if e == "i":
+                return z3.BitVecVal(idx, bw) if isinstance(idx, int) else idx
+            if e == "s0":
+                return s0_sym
+            if e == "a[0]":
+                return elems[0] if n_len > 0 else z_i
+            if e == "a[i]":
+                return elems[idx] if isinstance(idx, int) else _sym_select(elems, idx)
+            if e == "a[i-1]":
+                return (
+                    elems[idx - 1]
+                    if isinstance(idx, int)
+                    else _sym_select(elems, idx - z3.BitVecVal(1, bw))
+                )
+            if e == "a[i+1]":
+                return (
+                    elems[idx + 1]
+                    if isinstance(idx, int)
+                    else _sym_select(elems, idx + z3.BitVecVal(1, bw))
+                )
+            return env[e]
+        op = e[0]
+        if op == "at":
+            k_sym = _ev(e[1], env, sbuf, idx, active)
+            if k_sym is None:
+                return None
+            return _sym_select(elems, k_sym)
+        if op == "at_b":
+            k_sym = _ev(e[1], env, sbuf, idx, active)
+            if k_sym is None:
+                return None
+            return _sym_select(elems_b, k_sym)
+        if op == "buf_get":
+            k_sym = _ev(e[1], env, sbuf, idx, active)
+            if k_sym is None:
+                return None
+            if spec.scratch_len > z3_buf_cap:
+                _mark_inc(
+                    z3.And(
+                        active,
+                        k_sym >= z3.BitVecVal(z3_buf_cap, bw),
+                        k_sym < z3.BitVecVal(spec.scratch_len, bw),
+                    )
+                )
+            return _sym_select(sbuf, k_sym)
+        if op == "neg":
+            a = _ev(e[1], env, sbuf, idx, active)
+            return None if a is None else (-a)
+        if op == "abs":
+            a = _ev(e[1], env, sbuf, idx, active)
+            return None if a is None else z3.If(a < 0, -a, a)
+        if op == "lnot":
+            a = _ev(e[1], env, sbuf, idx, active)
+            return None if a is None else z3.If(a == 0, z3.BitVecVal(1, bw), z_i)
+        if op == "select":
+            c = _ev(e[1], env, sbuf, idx, active)
+            t = _ev(e[2], env, sbuf, idx, active)
+            f = _ev(e[3], env, sbuf, idx, active)
+            return None if (c is None or t is None or f is None) else z3.If(c != 0, t, f)
+        a = _ev(e[1], env, sbuf, idx, active)
+        b = _ev(e[2], env, sbuf, idx, active)
+        if a is None or b is None:
+            return None
+        if op == "add":
+            return a + b
+        if op == "sub":
+            return a - b
+        if op == "mul":
+            return a * b
+        if op == "div":
+            ovf = z3.And(a == z3.BitVecVal(-2147483648, bw), b == z3.BitVecVal(-1, bw))
+            return z3.If(z3.Or(b == 0, ovf), z_i, a / b)
+        if op == "rem":
+            ovf = z3.And(a == z3.BitVecVal(-2147483648, bw), b == z3.BitVecVal(-1, bw))
+            return z3.If(z3.Or(b == 0, ovf), z_i, z3.SRem(a, b))
+        if op == "and":
+            return a & b
+        if op == "or":
+            return a | b
+        if op == "xor":
+            return a ^ b
+        if op == "shl":
+            return a << (b & 31)
+        if op == "shr_s":
+            return a >> (b & 31)
+        if op == "shr_u":
+            return z3.LShR(a, b & 31)
+        if op == "min":
+            return z3.If(a < b, a, b)
+        if op == "max":
+            return z3.If(a > b, a, b)
+        if op == "eq":
+            return z3.If(a == b, z3.BitVecVal(1, bw), z_i)
+        if op == "ne":
+            return z3.If(a != b, z3.BitVecVal(1, bw), z_i)
+        if op == "lt":
+            return z3.If(a < b, z3.BitVecVal(1, bw), z_i)
+        if op == "le":
+            return z3.If(a <= b, z3.BitVecVal(1, bw), z_i)
+        if op == "gt":
+            return z3.If(a > b, z3.BitVecVal(1, bw), z_i)
+        if op == "ge":
+            return z3.If(a >= b, z3.BitVecVal(1, bw), z_i)
+        if op == "land":
+            return z3.If(z3.And(a != 0, b != 0), z3.BitVecVal(1, bw), z_i)
+        if op == "lor":
+            return z3.If(z3.Or(a != 0, b != 0), z3.BitVecVal(1, bw), z_i)
+        return None
+
+    def _enc_ret(
+        rv: Expr,
+        env: dict[str, Any],
+        sbuf: list[Any],
+        idx: Any,
+        active: Any,
+        olen_cur: Any,
+        oslots_cur: list[Any],
+    ) -> tuple[Any, list[Any]] | None:
+        if spec.output_mode == "result_i32":
+            assert isinstance(rv, list)
+            tag = z3.BitVecVal(0 if rv[0] == "ok" else 1, bw)
+            pay = _ev(rv[1], env, sbuf, idx, active)
+            return None if pay is None else (tag, [tag, pay])
+        if spec.output_mode == "record":
+            assert isinstance(rv, list)
+            fs: list[Any] = []
+            for x in rv[1:]:
+                fx = _ev(x, env, sbuf, idx, active)
+                if fx is None:
+                    return None
+                fs.append(fx)
+            return (z3.BitVecVal(len(fs), bw), fs)
+        if is_slice_mode:
+            return (olen_cur, list(oslots_cur))
+        v = _ev(rv, env, sbuf, idx, active)
+        return None if v is None else (v, [])
+
+    def _sym_stmts(
+        stmts: tuple[Stmt, ...] | list[Stmt],
+        env: dict[str, Any],
+        sbuf: list[Any],
+        idx: Any,
+        ctrl: dict[str, Any],
+        outer_active: Any,
+    ) -> tuple[dict[str, Any], list[Any], dict[str, Any]] | None:
+        cur_env = dict(env)
+        cur_buf = list(sbuf)
+        cur_ctrl = dict(ctrl)
+        for s in stmts:
+            active = z3.And(
+                outer_active,
+                z3.Not(cur_ctrl["brk"]),
+                z3.Not(cur_ctrl["cont"]),
+                z3.Not(cur_ctrl["ret_f"]),
+            )
+            op = s["op"]
+            if op == "set":
+                ve = _ev(s["expr"], cur_env, cur_buf, idx, active)
+                if ve is None:
+                    return None
+                cur_env[s["var"]] = z3.If(active, ve, cur_env[s["var"]])
+            elif op == "buf_set":
+                ke = _ev(s["index"], cur_env, cur_buf, idx, active)
+                ve = _ev(s["expr"], cur_env, cur_buf, idx, active)
+                if ke is None or ve is None:
+                    return None
+                if spec.scratch_len > z3_buf_cap:
+                    _mark_inc(
+                        z3.And(
+                            active,
+                            ke >= z3.BitVecVal(z3_buf_cap, bw),
+                            ke < z3.BitVecVal(spec.scratch_len, bw),
+                        )
+                    )
+                masked_v = (ve & z_mask_u8) if buf_is_u8 else ve
+                cur_buf = [
+                    z3.If(z3.And(active, ke == z3.BitVecVal(pos, bw)), masked_v, cur_buf[pos])
+                    for pos in range(z3_buf_cap)
+                ]
+            elif op == "emit":
+                if not is_slice_mode:
+                    return None
+                ve = _ev(s["expr"], cur_env, cur_buf, idx, active)
+                if ve is None:
+                    return None
+                masked_ev = (ve & z_mask_u8) if out_is_u8 else ve
+                ol = cur_ctrl["olen"]
+                _mark_inc(z3.And(active, ol >= z3.BitVecVal(out_cap, bw)))
+                can_write = z3.And(active, ol < z3.BitVecVal(out_cap, bw))
+                cur_ctrl["oslots"] = [
+                    z3.If(
+                        z3.And(can_write, ol == z3.BitVecVal(pos, bw)),
+                        masked_ev,
+                        cur_ctrl["oslots"][pos],
+                    )
+                    for pos in range(out_cap)
+                ]
+                cur_ctrl["olen"] = z3.If(can_write, ol + z3.BitVecVal(1, bw), ol)
+            elif op == "for_inner":
+                vn = s["var"]
+                st_v = _ev(s["start"], cur_env, cur_buf, idx, active)
+                end_v = _ev(s["end"], cur_env, cur_buf, idx, active)
+                if st_v is None or end_v is None:
+                    return None
+                had_v = vn in cur_env
+                old_v = cur_env.get(vn, z_i)
+                cur_env[vn] = z3.If(active, st_v, old_v)
+                max_inner = min(
+                    int(s.get("max_steps", MAX_INNER_STEPS)),
+                    max(2 * max(n_len, m_len) + 4, 8),
+                )
+                in_ctrl = {
+                    **cur_ctrl,
+                    "brk": z3.BoolVal(False),
+                    "cont": z3.BoolVal(False),
+                    "ret_f": cur_ctrl["ret_f"],
+                }
+                for _istep in range(max_inner):
+                    exited = z3.And(
+                        z3.Not(in_ctrl["brk"]),
+                        z3.Not(in_ctrl["ret_f"]),
+                        cur_env[vn] >= end_v,
+                    )
+                    in_ctrl["brk"] = z3.Or(in_ctrl["brk"], exited)
+                    in_ctrl["cont"] = z3.BoolVal(False)
+                    iter_active = z3.And(active, z3.Not(in_ctrl["brk"]), z3.Not(in_ctrl["ret_f"]))
+                    ir = _sym_stmts(s["body"], cur_env, cur_buf, idx, in_ctrl, iter_active)
+                    if ir is None:
+                        return None
+                    cur_env, cur_buf, in_ctrl = ir
+                    step_done = z3.And(active, z3.Not(in_ctrl["brk"]), z3.Not(in_ctrl["ret_f"]))
+                    cur_env[vn] = z3.If(step_done, cur_env[vn] + z3.BitVecVal(1, bw), cur_env[vn])
+                still_run = z3.And(
+                    active,
+                    z3.Not(in_ctrl["brk"]),
+                    z3.Not(in_ctrl["ret_f"]),
+                    cur_env[vn] < end_v,
+                )
+                _mark_inc(still_run)
+                if not had_v:
+                    cur_env.pop(vn, None)
+                cur_ctrl["ret_f"] = in_ctrl["ret_f"]
+                cur_ctrl["ret_t"] = in_ctrl["ret_t"]
+                cur_ctrl["ret_fs"] = in_ctrl["ret_fs"]
+                cur_ctrl["olen"] = in_ctrl["olen"]
+                cur_ctrl["oslots"] = in_ctrl["oslots"]
+            elif op == "while_inner":
+                max_inner = min(
+                    int(s.get("max_steps", MAX_INNER_STEPS)),
+                    max(2 * max(n_len, m_len) + 4, 8),
+                )
+                in_ctrl = {
+                    **cur_ctrl,
+                    "brk": z3.BoolVal(False),
+                    "cont": z3.BoolVal(False),
+                    "ret_f": cur_ctrl["ret_f"],
+                }
+                for _istep in range(max_inner):
+                    check_active = z3.And(active, z3.Not(in_ctrl["brk"]), z3.Not(in_ctrl["ret_f"]))
+                    cv = _ev(s["cond"], cur_env, cur_buf, idx, check_active)
+                    if cv is None:
+                        return None
+                    exited = z3.And(z3.Not(in_ctrl["brk"]), z3.Not(in_ctrl["ret_f"]), cv == 0)
+                    in_ctrl["brk"] = z3.Or(in_ctrl["brk"], exited)
+                    in_ctrl["cont"] = z3.BoolVal(False)
+                    iter_active = z3.And(active, z3.Not(in_ctrl["brk"]), z3.Not(in_ctrl["ret_f"]))
+                    ir = _sym_stmts(s["body"], cur_env, cur_buf, idx, in_ctrl, iter_active)
+                    if ir is None:
+                        return None
+                    cur_env, cur_buf, in_ctrl = ir
+                tail_active = z3.And(active, z3.Not(in_ctrl["brk"]), z3.Not(in_ctrl["ret_f"]))
+                cv_after = _ev(s["cond"], cur_env, cur_buf, idx, tail_active)
+                if cv_after is None:
+                    return None
+                _mark_inc(z3.And(tail_active, cv_after != 0))
+                cur_ctrl["ret_f"] = in_ctrl["ret_f"]
+                cur_ctrl["ret_t"] = in_ctrl["ret_t"]
+                cur_ctrl["ret_fs"] = in_ctrl["ret_fs"]
+                cur_ctrl["olen"] = in_ctrl["olen"]
+                cur_ctrl["oslots"] = in_ctrl["oslots"]
+            elif op == "continue":
+                cur_ctrl["cont"] = z3.Or(cur_ctrl["cont"], active)
+            elif op == "break":
+                cur_ctrl["brk"] = z3.Or(cur_ctrl["brk"], active)
+            elif op == "ret":
+                pk = _enc_ret(
+                    s["expr"], cur_env, cur_buf, idx, active, cur_ctrl["olen"], cur_ctrl["oslots"]
+                )
+                if pk is None:
+                    return None
+                cur_ctrl["ret_t"] = z3.If(active, pk[0], cur_ctrl["ret_t"])
+                cur_ctrl["ret_fs"] = [
+                    z3.If(active, pk[1][k], cur_ctrl["ret_fs"][k])
+                    for k in range(len(cur_ctrl["ret_fs"]))
+                ]
+                cur_ctrl["ret_f"] = z3.Or(cur_ctrl["ret_f"], active)
+            elif op == "if":
+                cv = _ev(s["cond"], cur_env, cur_buf, idx, active)
+                if cv is None:
+                    return None
+                c_bool = z3.And(active, cv != 0)
+                e_bool = z3.And(active, cv == 0)
+                sub_base = {
+                    **cur_ctrl,
+                    "brk": z3.BoolVal(False),
+                    "cont": z3.BoolVal(False),
+                    "ret_f": z3.BoolVal(False),
+                }
+                t_res = _sym_stmts(s["then"], cur_env, cur_buf, idx, sub_base, c_bool)
+                e_res = _sym_stmts(s["else"], cur_env, cur_buf, idx, sub_base, e_bool)
+                if t_res is None or e_res is None:
+                    return None
+                t_env, t_buf, t_c = t_res
+                e_env, e_buf, e_c = e_res
+                cur_env = {
+                    k: z3.If(c_bool, t_env[k], z3.If(e_bool, e_env[k], cur_env[k])) for k in cur_env
+                }
+                cur_buf = [
+                    z3.If(c_bool, t_buf[k], z3.If(e_bool, e_buf[k], cur_buf[k]))
+                    for k in range(z3_buf_cap)
+                ]
+                cur_ctrl["brk"] = z3.Or(
+                    cur_ctrl["brk"], z3.And(c_bool, t_c["brk"]), z3.And(e_bool, e_c["brk"])
+                )
+                cur_ctrl["cont"] = z3.Or(
+                    cur_ctrl["cont"], z3.And(c_bool, t_c["cont"]), z3.And(e_bool, e_c["cont"])
+                )
+                take_tr = z3.And(c_bool, t_c["ret_f"])
+                take_er = z3.And(e_bool, e_c["ret_f"])
+                cur_ctrl["ret_t"] = z3.If(
+                    take_tr, t_c["ret_t"], z3.If(take_er, e_c["ret_t"], cur_ctrl["ret_t"])
+                )
+                cur_ctrl["ret_fs"] = [
+                    z3.If(
+                        take_tr,
+                        t_c["ret_fs"][k],
+                        z3.If(take_er, e_c["ret_fs"][k], cur_ctrl["ret_fs"][k]),
+                    )
+                    for k in range(len(cur_ctrl["ret_fs"]))
+                ]
+                cur_ctrl["ret_f"] = z3.Or(cur_ctrl["ret_f"], take_tr, take_er)
+                cur_ctrl["olen"] = z3.If(
+                    c_bool, t_c["olen"], z3.If(e_bool, e_c["olen"], cur_ctrl["olen"])
+                )
+                cur_ctrl["oslots"] = [
+                    z3.If(
+                        c_bool,
+                        t_c["oslots"][k],
+                        z3.If(e_bool, e_c["oslots"][k], cur_ctrl["oslots"][k]),
+                    )
+                    for k in range(out_cap)
+                ]
+            else:
+                return None
+        return cur_env, cur_buf, cur_ctrl
+
+    n_fs = (
+        2
+        if spec.output_mode == "result_i32"
+        else (len(spec.record_types) if spec.output_mode == "record" else out_cap)
+    )
+    env0: dict[str, Any] = {nm: z_i for nm, _vt, _ie in spec.vars}
+    sbuf = list(sbuf_init)
+    init_ctrl: dict[str, Any] = {
+        "brk": z3.BoolVal(False),
+        "cont": z3.BoolVal(False),
+        "ret_f": z3.BoolVal(False),
+        "ret_t": z_i,
+        "ret_fs": [z_i] * n_fs,
+        "olen": z_i,
+        "oslots": [z_i] * out_cap,
+    }
+    for g in spec.early_returns:
+        act_g = z3.Not(init_ctrl["ret_f"])
+        gc = _ev(g.cond, env0, sbuf, 0, act_g)
+        gr = _enc_ret(g.ret_expr, env0, sbuf, 0, act_g, init_ctrl["olen"], init_ctrl["oslots"])
+        if gc is None or gr is None:
+            return None
+        fire = z3.And(act_g, gc != 0)
+        init_ctrl["ret_t"] = z3.If(fire, gr[0], init_ctrl["ret_t"])
+        init_ctrl["ret_fs"] = [z3.If(fire, gr[1][k], init_ctrl["ret_fs"][k]) for k in range(n_fs)]
+        init_ctrl["ret_f"] = z3.Or(init_ctrl["ret_f"], fire)
+
+    init_act = z3.Not(init_ctrl["ret_f"])
+    for nm, _vt, ie in spec.vars:
+        iv = _ev(ie, env0, sbuf, 0, init_act)
+        if iv is None:
+            return None
+        env0[nm] = iv
+
+    ctrl = dict(init_ctrl)
+    env = dict(env0)
+    if spec.pre_stmts:
+        pre_r = _sym_stmts(spec.pre_stmts, env, sbuf, 0, ctrl, z3.BoolVal(True))
+        if pre_r is None:
+            return None
+        env, sbuf, ctrl = pre_r
+    for p in spec.passes:
+        if p.kind == "while":
+            if p.while_cond is None:
+                return None
+            max_unroll = min(int(p.max_steps), max(2 * max(n_len, m_len) + 4, 8))
+            p_ctrl = {**ctrl, "brk": z3.BoolVal(False), "cont": z3.BoolVal(False)}
+            for _step in range(max_unroll):
+                chk_act = z3.And(z3.Not(p_ctrl["brk"]), z3.Not(p_ctrl["ret_f"]))
+                cv = _ev(p.while_cond, env, sbuf, 0, chk_act)
+                if cv is None:
+                    return None
+                exited_by_cond = z3.And(chk_act, cv == 0)
+                p_ctrl["brk"] = z3.Or(p_ctrl["brk"], exited_by_cond)
+                p_ctrl["cont"] = z3.BoolVal(False)
+                step_r = _sym_stmts(p.body, env, sbuf, 0, p_ctrl, z3.BoolVal(True))
+                if step_r is None:
+                    return None
+                env, sbuf, p_ctrl = step_r
+            tail_act = z3.And(z3.Not(p_ctrl["brk"]), z3.Not(p_ctrl["ret_f"]))
+            cv_after = _ev(p.while_cond, env, sbuf, 0, tail_act)
+            if cv_after is None:
+                return None
+            _mark_inc(z3.And(tail_act, cv_after != 0))
+            ctrl = {**p_ctrl, "brk": z3.BoolVal(False), "cont": z3.BoolVal(False)}
+            post_r = _sym_stmts(p.post, env, sbuf, 0, ctrl, z3.BoolVal(True))
+            if post_r is None:
+                return None
+            env, sbuf, ctrl = post_r
+            continue
+        if p.start_expr is not None or p.bound_expr is not None:
+            st_c = (
+                p.start_expr
+                if isinstance(p.start_expr, int) and not isinstance(p.start_expr, bool)
+                else (p.start if p.start_expr is None else None)
+            )
+            hi_c = (
+                m_len
+                if p.bound_expr == "m" and spec.has_second_input
+                else (
+                    p.bound_expr
+                    if isinstance(p.bound_expr, int)
+                    and not isinstance(p.bound_expr, bool)
+                    and 0 <= p.bound_expr <= 16
+                    else (max(0, n_len + p.end_offset) if p.bound_expr is None else None)
+                )
+            )
+            if st_c is not None and hi_c is not None and 0 <= hi_c - st_c <= 16:
+                p_ctrl = {**ctrl, "brk": z3.BoolVal(False), "cont": z3.BoolVal(False)}
+                for idx in range(st_c, max(st_c, hi_c)):
+                    p_ctrl["cont"] = z3.BoolVal(False)
+                    step_r = _sym_stmts(p.body, env, sbuf, idx, p_ctrl, z3.BoolVal(True))
+                    if step_r is None:
+                        return None
+                    env, sbuf, p_ctrl = step_r
+                ctrl = {**p_ctrl, "brk": z3.BoolVal(False), "cont": z3.BoolVal(False)}
+                post_r = _sym_stmts(p.post, env, sbuf, 0, ctrl, z3.BoolVal(True))
+                if post_r is None:
+                    return None
+                env, sbuf, ctrl = post_r
+                continue
+            p_act = z3.Not(ctrl["ret_f"])
+            st_v = (
+                _ev(p.start_expr, env, sbuf, 0, p_act)
+                if p.start_expr is not None
+                else z3.BitVecVal(p.start, bw)
+            )
+            hi_v = (
+                _ev(p.bound_expr, env, sbuf, 0, p_act)
+                if p.bound_expr is not None
+                else z3.BitVecVal(max(0, n_len + p.end_offset), bw)
+            )
+            if st_v is None or hi_v is None:
+                return None
+            max_unroll = min(int(p.max_steps), max(max(n_len, m_len) + 4, 8))
+            cur_idx = st_v
+            p_ctrl = {**ctrl, "brk": z3.BoolVal(False), "cont": z3.BoolVal(False)}
+            for _step in range(max_unroll):
+                chk_act = z3.And(z3.Not(p_ctrl["brk"]), z3.Not(p_ctrl["ret_f"]))
+                exited = z3.And(chk_act, cur_idx >= hi_v)
+                p_ctrl["brk"] = z3.Or(p_ctrl["brk"], exited)
+                p_ctrl["cont"] = z3.BoolVal(False)
+                step_r = _sym_stmts(p.body, env, sbuf, cur_idx, p_ctrl, z3.BoolVal(True))
+                if step_r is None:
+                    return None
+                env, sbuf, p_ctrl = step_r
+                step_done = z3.And(z3.Not(p_ctrl["brk"]), z3.Not(p_ctrl["ret_f"]))
+                _mark_inc(z3.And(step_done, cur_idx == z3.BitVecVal(0x7FFFFFFF, bw)))
+                cur_idx = z3.If(step_done, cur_idx + z3.BitVecVal(1, bw), cur_idx)
+            tail_act = z3.And(z3.Not(p_ctrl["brk"]), z3.Not(p_ctrl["ret_f"]))
+            _mark_inc(z3.And(tail_act, cur_idx < hi_v))
+            ctrl = {**p_ctrl, "brk": z3.BoolVal(False), "cont": z3.BoolVal(False)}
+            post_r = _sym_stmts(p.post, env, sbuf, 0, ctrl, z3.BoolVal(True))
+            if post_r is None:
+                return None
+            env, sbuf, ctrl = post_r
+            continue
+        p_ctrl = {**ctrl, "brk": z3.BoolVal(False), "cont": z3.BoolVal(False)}
+        for idx in range(p.start, max(p.start, n_len + p.end_offset)):
+            p_ctrl["cont"] = z3.BoolVal(False)
+            step_r = _sym_stmts(p.body, env, sbuf, idx, p_ctrl, z3.BoolVal(True))
+            if step_r is None:
+                return None
+            env, sbuf, p_ctrl = step_r
+        ctrl = {**p_ctrl, "brk": z3.BoolVal(False), "cont": z3.BoolVal(False)}
+        post_r = _sym_stmts(p.post, env, sbuf, 0, ctrl, z3.BoolVal(True))
+        if post_r is None:
+            return None
+        env, sbuf, ctrl = post_r
+
+    for g in spec.post_returns:
+        act_g = z3.Not(ctrl["ret_f"])
+        gc = _ev(g.cond, env, sbuf, 0, act_g)
+        gr = _enc_ret(g.ret_expr, env, sbuf, 0, act_g, ctrl["olen"], ctrl["oslots"])
+        if gc is None or gr is None:
+            return None
+        fire = z3.And(act_g, gc != 0)
+        ctrl["ret_t"] = z3.If(fire, gr[0], ctrl["ret_t"])
+        ctrl["ret_fs"] = [z3.If(fire, gr[1][k], ctrl["ret_fs"][k]) for k in range(n_fs)]
+        ctrl["ret_f"] = z3.Or(ctrl["ret_f"], fire)
+
+    fin = _enc_ret(
+        spec.return_expr, env, sbuf, 0, z3.Not(ctrl["ret_f"]), ctrl["olen"], ctrl["oslots"]
+    )
+    if fin is None:
+        return None
+    active = z3.Not(ctrl["ret_f"])
+    out_t = z3.If(active, fin[0], ctrl["ret_t"])
+    out_fs = [z3.If(active, fin[1][k], ctrl["ret_fs"][k]) for k in range(n_fs)]
+    return out_t, out_fs, incomplete_acc[0]
 
 
 def find_arena_smt_witness(
