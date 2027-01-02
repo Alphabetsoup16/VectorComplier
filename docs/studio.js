@@ -217,11 +217,30 @@ print("Median ms:", median(times))
       custom,
       totals,
       version = 0;
+    function previewShift() {
+      const inputs = [...$("shift").querySelectorAll("input")];
+      const valid = inputs.every(input => input.validity.valid);
+      $("weekly").textContent = "—";
+      $("shiftBreakdown").textContent = "Use 0–80 whole hours, $0.01–$1,000 per hour and a bonus up to $10,000.";
+      if (!valid) return;
+      const [hours, rate, bonus] = inputs.map((input, i) => Math.round(input.valueAsNumber * (i ? 100 : 1)));
+      const cutoff = Number($("cutoff").value);
+      const deduction = Number($("deduct").value);
+      const gross = jsGross(hours, rate, bonus, cutoff);
+      const net = payroll(ops, hours, rate, bonus, cutoff, deduction);
+      $("weekly").textContent = dollars(net);
+      $("shiftBreakdown").textContent = Math.max(0, hours - cutoff) + " h at 1.5× · " +
+        dollars(gross) + " gross − " + dollars(gross - net);
+    }
+    $("shift").oninput = previewShift;
+    previewShift();
+
     function update() {
       version++;
       $("raceResult").replaceChildren();
       $("runRace").disabled = false;
       count = custom ? custom.length : Number($("staff").value);
+      $("runRace").textContent = "Run " + count.toLocaleString("en-US") + (count === 1 ? " paycheck" : " paychecks");
       limit = Number($("cutoff").value);
       percent = Number($("deduct").value);
       rows = batch.allocate(count);
@@ -274,7 +293,13 @@ print("Median ms:", median(times))
       }
       download("exportPayroll", parts, "payroll.csv", "text/csv");
     };
-    $("cutoff").onchange = $("deduct").onchange = update;
+    $("settings").ontoggle = () => {
+      if ($("settings").open && !rows) update();
+    };
+    $("cutoff").onchange = $("deduct").onchange = () => {
+      previewShift();
+      if (rows) update();
+    };
     $("staff").onchange = () => {
       custom = null;
       $("csv").value = $("csvNote").textContent = "";
@@ -298,6 +323,7 @@ print("Median ms:", median(times))
       }
     };
     $("runRace").onclick = async () => {
+      if (!rows) update();
       const startVersion = version;
       const result = $("raceResult");
       $("runRace").disabled = true;
@@ -324,7 +350,7 @@ print("Median ms:", median(times))
         }
       }
       const medians = times.map((t) => t.sort((a, b) => a - b)[2]);
-      result.textContent = count.toLocaleString("en-US") + " rows · " + expected + " cents in both runs";
+      result.textContent = count.toLocaleString("en-US") + " rows · " + dollars(expected) + " in both runs";
       medians.forEach((ms, i) => {
         const line = document.createElement("div"),
           value = document.createElement("strong"),
@@ -338,7 +364,6 @@ print("Median ms:", median(times))
       });
       $("runRace").disabled = false;
     };
-    update();
   }
   return { mount, load, bytes, prepareBatch, jsTotal, payroll, parseCSV, sample, pythonPay, reference };
 })();

@@ -122,7 +122,7 @@ Use system fonts with no external requests. Mirror the three CSS font stacks in 
 | Playground | 20–32 px inset, 16 px on phones, one fine border and a soft shadow |
 | Controls | 44 px minimum target height, 8–12 px corners, 12 px between fields |
 
-Stack the hero below 1040 px. At 640 px and below, wrap the six example choices into two rows. At 320 px, give labels room to wrap and move actions to the next line. Never shrink the entire page to fit a diagram.
+Stack the hero below 1040 px. On a phone, keep the three benchmark controls in one row. At 320 px, give labels room to wrap and move actions to the next line. Never shrink the entire page to fit a diagram.
 
 ## The working example
 
@@ -135,7 +135,7 @@ Choose an example, edit a value, read the result and calculation, then inspect o
 
 ## Carry it across surfaces
 
-**Pages.** Follow the working example with the three-step explanation, a counterexample, public measurements, then the local setup. Preserve example URLs, including [the ticket example](https://alphabetsoup16.github.io/VectorComplier/#tickets). Use the existing static HTML, CSS and JavaScript.
+**Pages.** Lead with measured program creation time, then one editable example. Put technical details and other examples behind disclosures. Preserve example URLs, including [the ticket example](https://alphabetsoup16.github.io/VectorComplier/#tickets). Use the existing static HTML, CSS and JavaScript.
 
 **README.** Lead with the shared headline, a one-sentence explanation and a link to try it. Show one program with two inputs in a static figure. Give the result in nearby text. Use a self-contained background for SVGs so GitHub themes cannot erase labels.
 
@@ -155,4 +155,4 @@ Choose an example, edit a value, read the result and calculation, then inspect o
 
 ## Before shipping
 
-Ask a new reader to draw a spike and explain what ran. They should be able to tell that the file stayed the same and that the page did not call an AI. Check the mark, headline, terminology and color roles across surfaces. Follow the [site checklist](SITE.md), including `./scripts/dev.py check --site`, before publishing.
+Ask a new reader to change the pay rate and explain what ran. They should be able to tell that the file stayed the same and that the page did not call an AI. Check the mark, headline, terminology and color roles across surfaces. Follow the [site checklist](SITE.md), including `./scripts/dev.py check --site`, before publishing.

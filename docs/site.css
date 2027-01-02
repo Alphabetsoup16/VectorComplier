@@ -87,7 +87,33 @@ details h3 {font-size:17px}
 .bar {height:10px;border-radius:3px;background:var(--purple);margin-top:8px}
 .line:first-child+.bar {background:var(--green)}
 .bar:last-child {background:var(--blue)}
-#caption {margin:24px 0 0}
+#headline {margin-top:28px;color:var(--green);font-size:clamp(31px,4vw,54px)}
+#caption {margin:8px 0 24px}
+#chart .line {font-size:17px;color:var(--text)}
+#chart strong {font-size:19px;font-weight:600}
+.track {height:18px;border-radius:5px;background:color-mix(in srgb,var(--text) 7%,transparent);margin-top:8px}
+.track span {display:block;height:100%;border-radius:inherit;background:var(--purple);transform-origin:left}
+.track:last-child span {background:var(--green)}
+@media(prefers-reduced-motion:no-preference) {
+  .track span {animation:measure 0s linear both}
+  @keyframes measure {from {transform:scaleX(0)} to {transform:scaleX(1)}}
+}
+.evidence {padding-top:20px;margin:26px 0 0;border-top:1px solid var(--line)}
+#results summary,#settings>summary {color:var(--blue);font-weight:600}
+#runRace {width:100%;margin:6px 0 8px}
+#shift input {min-height:44px}
+#runRace:disabled {opacity:.7}
+#benefits {display:grid;grid-template-columns:repeat(3,1fr);gap:6%}
+#benefits p {margin:10px 0}
+#start pre {display:inline-block;background:var(--panel);margin-bottom:0}
+@media(max-width:760px) {
+  #benefits {grid-template-columns:1fr;gap:28px}
+  #results .tabs {justify-content:space-between;gap:0}
+  #results .tabs button {padding:4px 0;font-size:clamp(12px,3.5vw,14px)}
+  #headline {margin-top:18px}
+  #chart .line {margin-top:12px}
+  #shift input {padding:6px}
+}
 footer {padding:32px 0}
 @media(max-width:1040px) {
   nav,main,footer {width:min(720px,91%)}
@@ -280,7 +306,7 @@ select:focus-visible {outline:3px solid var(--blue);outline-offset:3px}
 .node {display:inline-block;padding:6px 16px;border-radius:24px;background:var(--text);color:var(--panel);font-weight:600}
 .fork svg {display:block;width:100%;height:30px;fill:none;stroke-width:2;stroke:var(--purple)}
 .fork path+path {stroke:var(--green)}
-.lanes,.workbench {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.lanes {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .lanes>div {display:grid;grid-template-rows:auto auto 1fr auto;gap:3px;min-width:0;padding:14px 8px;border-radius:14px;color:var(--purple);background:color-mix(in srgb,var(--purple) 8%,var(--panel))}
 .lanes>div+div {background:var(--paper);color:var(--green)}
 .lanes code {display:grid;place-items:center;min-height:72px;font:600 14px/1.55 var(--mono);overflow-wrap:anywhere}
@@ -298,9 +324,6 @@ select:focus-visible {outline:3px solid var(--blue);outline-offset:3px}
 #studio input {padding:6px}
 #caseNote.failed {color:var(--error)}
 #bugFormula {background:var(--paper);color:var(--green);font:600 18px/1.5 var(--mono)}
-.workbench {margin-top:24px;gap:24px;align-items:start}
-.workbench .line {margin-top:10px}
-.workbench select {padding:6px}
 #payroll .pair {gap:8px}
 #payroll .receipt {color:var(--green)}
 #payroll .receipt .small {margin-bottom:0;color:inherit}
@@ -311,9 +334,6 @@ select:focus-visible {outline:3px solid var(--blue);outline-offset:3px}
 #raceResult .line:first-child+.bar {background:var(--green)}
 .archive {border-bottom:1px solid var(--line)}
 .archive>summary {font-size:clamp(18px,2vw,24px);font-weight:600;color:var(--blue);padding:26px 0}
-@media(max-width:840px) {
-  .workbench {grid-template-columns:minmax(0,1fr)}
-}
 @media(max-width:640px) {
   #studio .top strong {font-size:19px}
   .lanes {gap:6px}

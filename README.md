@@ -6,11 +6,11 @@
 
 VectorCompiler explores how AI can build small tools directly. An **execution model** chooses operations and their inputs. The compiler turns those choices into WebAssembly (Wasm), a portable program. **Zero source-code tokens.** Reading the request and choosing instructions still take computation.
 
-**[Replay the model outputs →](https://alphabetsoup16.github.io/VectorComplier/#studio)** · [Run locally](#try-the-compiler) · [Python SDK](sdk/python/README.md) · [Models](https://huggingface.co/swolf616/vectorcompiler)
+**[Compare build times →](https://alphabetsoup16.github.io/VectorComplier/#results) · [Replay the model outputs →](https://alphabetsoup16.github.io/VectorComplier/#studio)** · [Run locally](#try-the-compiler) · [Python SDK](sdk/python/README.md) · [Models](https://huggingface.co/swolf616/vectorcompiler)
 
 ## Run the same calculation in Wasm and Python
 
-[Run a million paychecks](https://alphabetsoup16.github.io/VectorComplier/#payroll). We connected five recorded model outputs in JavaScript. Change the overtime rule, compare Wasm and JavaScript on your device or download the equivalent Python.
+[Run a million paychecks](https://alphabetsoup16.github.io/VectorComplier/#payroll). We combined five model-built functions with a handwritten Wasm loop. Change the overtime rule, compare Wasm and JavaScript on your device or download the equivalent Python.
 
 [Turn 2,880 server readings into a monthly credit](https://alphabetsoup16.github.io/VectorComplier/#pipeline). Add a spike on day 30 and watch the credit rise by $50. Download the Python script to replay your edited month.
 

@@ -3,10 +3,18 @@ const $ = id => document.getElementById(id);
 
 function revealTest() {
   const target = document.getElementById(location.hash.slice(1));
-  if ($("examples").contains(target)) $("examples").open = true;
-  if (location.hash === "#verify") $("verify").open = true;
+  if (!target) return;
+  for (let node = target; node; node = node.parentElement) {
+    if (node.tagName === "DETAILS") node.open = true;
+  }
+  target.scrollIntoView();
+  if (target.id === "payroll") $("shift").querySelector("input").focus({preventScroll:true});
 }
 window.addEventListener("hashchange", revealTest);
+document.addEventListener("click", event => {
+  const link = event.target.closest("a");
+  if (link?.hash && link.hash === location.hash) revealTest();
+});
 revealTest();
 
 const rule = $("rule");
@@ -141,31 +149,38 @@ try {
   $("error").textContent = "The invoice compiler needs a browser with multi-value WebAssembly.";
 }
 
+const [direct, python] = results;
 const metrics = [
-  ["accuracy", " / 136", "First attempt on ExecutableBench-136. Higher is better."],
-  ["time", " ms", "Median per task, rounded to milliseconds. Lower is better. Excludes warmup and chat."],
-  ["tokens", "", "Average text tokens generated per task. Excludes the prompt and internal instructions."]
+  ["accuracy", " / 136", (direct[2] - python[2]) + " more tasks", "Programs passing every supplied test. Higher is better."],
+  ["time", " ms", Math.round(100 * (1 - direct[3] / python[3])) + "% less time", "Median time to generate a program and test it."],
+  ["tokens", "", "Zero text tokens", "Average generated text tokens per task. The execution head still selects instructions."]
 ];
-function chart(index) {
+function chart(index, animate = false) {
   metrics.forEach(([id], i) => $(id).setAttribute("aria-pressed", String(i === index)));
+  const [,unit,title,caption] = metrics[index];
+  $("headline").textContent = title;
+  $("caption").textContent = caption;
   $("chart").replaceChildren();
-  const max = index === 0 ? 136 : Math.max(...results.map(row => row[index + 2]));
-  for (const [name, , ...values] of results) {
+  const max = index === 0 ? 136 : python[index + 2];
+  for (const row of [python, direct]) {
     const label = document.createElement("div");
     const bar = document.createElement("div");
     label.className = "line";
-    label.textContent = name;
+    label.textContent = row === direct ? "Direct Wasm" : "Python source";
     const value = document.createElement("strong");
-    value.textContent = values[index] + metrics[index][1];
+    value.textContent = row[index + 2] + unit;
     label.append(value);
-    bar.className = "bar";
-    bar.style.width = (values[index] / max) * 100 + "%";
+    bar.className = "track";
+    const fill = document.createElement("span");
+    const ratio = row[index + 2] / max;
+    fill.style.width = 100 * ratio + "%";
+    if (animate) fill.style.animationDuration = row[3] + "ms";
+    bar.append(fill);
     $("chart").append(label, bar);
   }
-  $("caption").textContent = metrics[index][2];
 }
 metrics.forEach(([id], i) => $(id).addEventListener("click", () => chart(i)));
-chart(0);
+chart(1, true);
 
 $("theme").addEventListener("click", () => {
   const root = document.documentElement;
