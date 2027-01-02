@@ -1036,7 +1036,7 @@ def verify_arena_contract_z3(
         )
 
     probe_res: dict[str, Any] | None = None
-    if use_probe_screen:
+    if use_probe_screen and int(max_len) > 0:
         probe_res = _verify_contract_concrete(
             spec,
             contract,
