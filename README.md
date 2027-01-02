@@ -29,6 +29,8 @@ Run the same 4-stage pipeline locally with native Ed25519 `DSSEv1` receipts and 
 MANIFOLD_BIN="$PWD/target/release/manifold" python3 examples/verified_pipeline_demo.py
 ```
 
+Current release `v6.17.0` pairs the extended `ArenaMicroIRSpec` (dual inputs, scratch memory, nested loops, and 5-band 320 B `0xA5` canary guards) with capability-scoped host import checks and honest Ed25519 `DSSEv1` provenance receipts. `main` additionally includes the hardened stateful/multi-input `ArenaMicroIR` parser from PR #117 (`pre_stmts`, guarded loops, swaps, and slice bounds).
+
 For single-function decompilation, supported modules can be inspected as Python **after** compilation:
 
 ```sh
@@ -100,7 +102,7 @@ MANIFOLD_BIN="$PWD/target/release/manifold" python3 examples/real_world_workflow
 
 ## What the tests show
 
-### Direct Arena v3 · Calibrated 3-Head Consensus (`Qwen3-14B`, `v6.16.0`)
+### Direct Arena v3 · Calibrated 3-Head Consensus (`Qwen3-14B`, `v6.17.0`)
 
 A frozen `Qwen/Qwen3-14B` (`40c069824f4251a91eefaf281ebe4c544efd3e18`) paired with three lightweight execution heads (`3 × 36.7 MB` fp32 safetensors, `V=130`, `L=16`) compiles `i32`/`u8`/`f32` folds, slices, result guards, and 4-field records directly to sandboxed WebAssembly with **zero source-code tokens**. At the pinned `cal_p95_jsd05` operating point (`tau_cal_prob=0.95`, `tau_max_jsd=0.05`, `tau_abstain=0.05`):
 
@@ -116,7 +118,7 @@ A frozen `Qwen/Qwen3-14B` (`40c069824f4251a91eefaf281ebe4c544efd3e18`) paired wi
 
 - **Additional contrast robustness (`0` wrong emits gated):** Slice wording (`38/48` gated, `48/48` ungated), single-factor phrasing (`95/96` gated, `96/96` ungated), within-scan stage selection (`30/32` gated, `32/32` ungated), clamp and relation symmetry (`17/32` gated, `32/32` ungated), and enterprise contrasts (`102/137` gated, `120/137` ungated).
 - **Latency (`float32` stacked KV runner + early exit, excludes backbone prefill):** **`35.89 ms`** head decode · **`0.087 ms`** IR lowering · **`1.89 ms`** first / **`1.86 ms`** warm Wasm execution (`24 / 24` fast-vs-sequential parity, `max_abs_diff = 1.10e-5`).
-- **Order and metadata.** Changing the order and evaluation metadata preserved results across all six suites in both `prompt_only` and `interface_given` modes. Prior `v6.15.0` weights (`536/730` PO, `529/730` IG) remain archived at `fdf76479`.
+- **Order and metadata.** Changing the order and evaluation metadata preserved results across all six suites in both `prompt_only` and `interface_given` modes. Release `v6.17.0` ships this pinned Direct Arena v3 ensemble (`92dd08c6`); earlier Direct Arena v3 weights (`536/730` PO, `529/730` IG) remain archived at `fdf76479`.
 - **Scope.** The three heads must agree and meet confidence checks. Passing the release checks does not guarantee correctness on other inputs. See the [Python SDK guide](sdk/python/README.md) and [pinned Hugging Face weights](https://huggingface.co/swolf616/vectorcompiler/tree/92dd08c6d03f3f64061d2ea5e503ab4f179dce1b).
 
 ### Earlier Paired Baseline (`Qwen3-4B`, `136` tasks)
@@ -127,7 +129,7 @@ On 136 small tasks, the Qwen3-4B execution model produced 136 programs that pass
 
 Each method got one attempt and knew the input and output types. The [paired evaluation](benchmarks/results/m3_sealed_and_paired_qwen3_4b_results.json) measured six methods on one GPU. The chart shows three. [Timing](mlx/eval_m3_sealed_and_paired_cloud.py#L1518-L1599) excludes warmup and chat. The execution model averaged 18.37 internal instruction tokens.
 
-Results depend on the task. Python with supplied arguments did better on a separate 60-task test. The earlier `v10` [12-task pilot](docs/ROADMAP.md#generalization) solved only 2 of 12 tasks with 14B search — the baseline that motivated Direct Arena v3 above.
+Results depend on the task. Python with supplied arguments did better on a separate 60-task test. The earlier `v10` [12-task pilot](docs/ROADMAP.md#generalization) solved only 2 of 12 tasks with 14B search, which motivated Direct Arena v3 above.
 
 [All results](benchmarks/results) · [Evaluation protocol](docs/RESEARCH_PROTOCOL.md) · [Verification limits](docs/THREAT_MODEL.md) · [Dataset](https://huggingface.co/datasets/swolf616/executable-bench-296)
 

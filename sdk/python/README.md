@@ -19,11 +19,17 @@ pip install "vectorcompiler[numpy]"
 pip install "vectorcompiler[mlx]"
 ```
 
+## Current release (`v6.17.0`)
+
+Current release `v6.17.0` ships the pinned Direct Arena v3 (`Qwen3-14B`) calibrated 3-head consensus ensemble alongside the extended `ArenaMicroIRSpec` (dual inputs, mutable scratch memory, nested loops, and 5-band `320 B` `0xA5` canary guards), capability-scoped host import checks, and honest Ed25519 `DSSEv1` provenance receipts. `main` additionally includes the hardened stateful/multi-input `ArenaMicroIR` parser from PR #117 (`pre_stmts`, guarded loops, swaps, and slice bounds).
+
+See [`examples/verified_pipeline_demo.py`](../../examples/verified_pipeline_demo.py) for the 4-stage Stateful & Multi-Input Telemetry & SLA Pipeline (`validate`, `baseline_drift`, `sort_spikes`, `sla_summary`; `1,387 B` total, `0` imports).
+
 ## Quick Start
 
-### 1. Single-Command Verified Neural Execution (`v9.4` / `Macro-IR v5`, Pinned)
+### 1. Legacy Single-Head Neural Execution (`Macro-IR v5`, Pinned for Compatibility)
 
-Run the promoted `Qwen3-14B v9.4` (`Macro-IR v5`, `172`-token: `204/296` `eval_296`, `1,091/1,206` `val_1206`, `15/40` `RealWorldBench_v2`) directly with SHA-256 verification and truthful `RuntimeProvenance`:
+For backward compatibility with the earlier single-head `Macro-IR v5` (`172`-token) API (`204/296` `eval_296`, `1,091/1,206` `val_1206`, `15/40` `RealWorldBench_v2`), load the pinned `manifold-exec-14b-v5` checkpoint with SHA-256 verification and truthful `RuntimeProvenance`. For new `Qwen3-14B` deployments, prefer Direct Arena v3 (Section 8).
 
 ```python
 from vectorcompiler import AutoExecutableModel
@@ -117,7 +123,7 @@ info = inspect_checkpoint_header("qwen3_14b_exec_ir160.safetensors")
 print(info.head_type, info.layer_split, info.num_params)
 ```
 
-### 8. Direct Arena v3 — Calibrated 3-Head Consensus (`Qwen3-14B`, `0` Source Tokens)
+### 8. Direct Arena v3 · Calibrated 3-Head Consensus (`Qwen3-14B`, `0` Source Tokens)
 
 For the high-level API, install the SDK and both binaries from the same checkout.
 Use Python 3.10+ and a machine that can hold the BF16 backbone (~30 GB of
@@ -186,13 +192,13 @@ pred = runner.decode_consensus_fast(
 # Verified at 0/730 wrong-emits, 268/268 safety abstention, 0 boundary failures, 542/730 PO (35.89 ms decode).
 ```
 
-> **Scope note:** On the release benchmark, `cal_p95_jsd05` recorded zero wrong emissions in 730 executable tasks and abstained on all 268 negative requests (`34/60` on the disjoint 60-task suite, `70/128` on Unseen Contract Suite C). For `interface_given` mode, supply `manifest["calibration"]["interface_given_temperatures"]`. See `ARENA_DIRECT_V3_PUBLIC_RELEASE` for pinned SHA-256 digests. Prior `v6.15.0` weights remain archived at `fdf76479`.
+> **Scope note:** On the release benchmark, `cal_p95_jsd05` recorded zero wrong emissions in 730 executable tasks and abstained on all 268 negative requests (`34/60` on the disjoint 60-task suite, `70/128` on Unseen Contract Suite C). For `interface_given` mode, supply `manifest["calibration"]["interface_given_temperatures"]`. See `ARENA_DIRECT_V3_PUBLIC_RELEASE` for pinned SHA-256 digests. Release `v6.17.0` keeps this pinned ensemble (`92dd08c6`); earlier Direct Arena v3 weights (`536/730` PO, `529/730` IG) remain archived at `fdf76479`.
 
-### 9. Direct Arena v2 — Fast 3-Head Consensus (`Qwen3-14B`, `0` Source Tokens)
+### 9. Direct Arena v2 · Fast 3-Head Consensus (`Qwen3-14B`, Backward Compatibility)
 
-> **Install:** `vectorcompiler.arena_consensus` (`load_arena_direct_v2_consensus`, `FastConsensusArenaV2Runner`) ships in `vectorcompiler>=6.15.0` (latest `6.16.0`):
+> **Install:** `vectorcompiler.arena_consensus` (`load_arena_direct_v2_consensus`, `FastConsensusArenaV2Runner`) is part of the current release (earlier Direct Arena v2 API kept for backward compatibility):
 > ```bash
-> pip install "vectorcompiler>=6.16.0"
+> pip install "vectorcompiler>=6.17.0"
 > ```
 
 Load the pinned `Qwen/Qwen3-14B` Direct Arena v2 consensus ensemble (`swolf616/vectorcompiler`, revision `95c01e041d5eed433749309f2f6d3aaf835fa86a`) with SHA-256 verification and pass the manifest's `pinned_operating_point` explicitly (`decode_consensus_fast` defaults to `tau_prob=0.0`, ungated, when omitted):
@@ -295,6 +301,8 @@ Register reusable helpers with their exact input conditions. Local helper IDs
 include nested code. Old snapshots remain readable. Replacing a custom ID with
 different code requires an explicit replacement and updated evidence.
 
-### Capability firewall and disk cache (`vectorcompiler.artifact_security`)
+### Capability firewall, stateful Arena IR, and honest receipts (`artifact_security` & `verified_arena`)
 
 `vectorcompiler.artifact_security` provides zero-dependency runtime security primitives for Wasm artifacts: `CapabilityPolicy`, `inspect_core_wasm_imports`, `inspect_wit_imports`, and `check_capability_policy` reject unauthorized imports before instantiation; `ContentAddressedArtifactCache` and SQLite-backed `DiskArtifactCache` enforce monotonic `proof_scope` ordering (`unverified < sampled_pass < cegar_blackbox < formal_proven`); and `PooledArtifactRunner` gates optional `vectorcompiler._vc_py.{CompiledWindow, CompiledI32}` pools behind the firewall policy.
+
+`vectorcompiler.arena_micro_ir` (extended `ArenaMicroIRSpec`) supports dual inputs (`IN2_BASE=8256`), mutable scratch memory (`SCRATCH_BASE=12288`, `MAX_SCRATCH_ELEMS=256`), depth-2 nested loops, and 5-band `320 B` `0xA5` canary guard bands; `main` further hardens the parser with `pre_stmts`, guarded loops, swaps, and slice bounds (PR #117). `vectorcompiler.verified_arena` pairs this with capability-scoped host import checks (`inspect_wasm_imports`, `validate_import_allowlist`, rejecting duplicate Wasm import sections) and honest Ed25519 `DSSEv1` provenance receipts (`execute_and_attest_arena_dag`, `verify_arena_dag_receipt`, `execute_and_attest_hosted_module`, `verify_hosted_module_receipt`, `export_verified_component`, `verify_component_receipt`).
