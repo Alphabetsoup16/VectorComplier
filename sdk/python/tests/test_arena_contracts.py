@@ -352,6 +352,11 @@ class ArenaContractsTests(unittest.TestCase):
                     v_bad["checked_representation"], "arena_micro_ir_bv32", (label, v_bad)
                 )
                 self.assertIsNone(v_bad["fallback_reason"], (label, v_bad))
+            elif v_bad["method"] == "concrete_probe_screen":
+                self.assertEqual(
+                    v_bad["checked_representation"], "arena_micro_ir_concrete_25", (label, v_bad)
+                )
+                self.assertIsNone(v_bad["fallback_reason"], (label, v_bad))
             else:
                 self.assertEqual(
                     v_bad["checked_representation"], "arena_micro_ir_concrete_25", (label, v_bad)
@@ -532,6 +537,68 @@ class ArenaContractsTests(unittest.TestCase):
                 else PROOF_SCOPE_PROPERTY_AND_EXAMPLE_CHECKED
             )
             self.assertEqual(r_inf["proof_scope"], want_inf_scope)
+
+    def test_probe_screen_and_elem_type_filtering(self) -> None:
+        from unittest.mock import patch
+
+        from vectorcompiler import arena_contracts as ac
+
+        bad_sort = _insertion_sort_spec(descending=True)
+        good_sort = _insertion_sort_spec(descending=False)
+        contract = ArenaContract(
+            clauses=({"kind": "non_decreasing"}, {"kind": "same_multiset_a", "cap": 64}),
+        )
+
+        # Buggy sort is caught cheaply by the concrete probe screen before symbolic solving.
+        v_bad = verify_arena_contract_z3(bad_sort, contract, max_len=2, use_probe_screen=True)
+        self.assertEqual(v_bad["status"], "sat")
+        self.assertEqual(v_bad["method"], "concrete_probe_screen")
+        self.assertIsNone(v_bad["fallback_reason"])
+        self.assertEqual(v_bad["checked_representation"], "arena_micro_ir_concrete_25")
+
+        # Clean screen continues through Z3 unchanged and deduplicates fallback on error.
+        v_good_stock = verify_arena_contract_z3(
+            good_sort, contract, max_len=2, use_probe_screen=False
+        )
+        v_good_probe = verify_arena_contract_z3(
+            good_sort, contract, max_len=2, use_probe_screen=True
+        )
+        self.assertEqual(v_good_stock["status"], v_good_probe["status"])
+        self.assertEqual(v_good_stock["method"], v_good_probe["method"])
+
+        orig_concrete = ac._verify_contract_concrete
+        calls = {"n": 0}
+
+        def _counted(*args: Any, **kwargs: Any) -> dict[str, Any]:
+            calls["n"] += 1
+            return orig_concrete(*args, **kwargs)
+
+        with (
+            patch.object(ac, "_verify_contract_concrete", side_effect=_counted),
+            patch.object(ac, "_sym_eval_arena_micro_ir", return_value=None),
+        ):
+            v_fb = verify_arena_contract_z3(good_sort, contract, max_len=2, use_probe_screen=True)
+        self.assertEqual(v_fb["status"], "concrete_passed")
+        self.assertEqual(calls["n"], 1)
+
+        # Element-type filtering rejects mismatched f32/u8 clauses for i32 kernels.
+        ok_f32, err_f32 = validate_contract_for_output_mode(
+            ArenaContract(clauses=({"kind": "weighted_clamp_sum_f32"},)),
+            "scalar",
+            has_second_input=True,
+            elem_type="i32",
+        )
+        self.assertFalse(ok_f32)
+        self.assertTrue(err_f32.startswith("clause_elem_type_mismatch:weighted_clamp_sum_f32"))
+
+        ok_u8, err_u8 = validate_contract_for_output_mode(
+            ArenaContract(clauses=({"kind": "mode_bucket_u8"},)),
+            "result_i32",
+            has_second_input=False,
+            elem_type="i32",
+        )
+        self.assertFalse(ok_u8)
+        self.assertTrue(err_u8.startswith("clause_elem_type_mismatch:mode_bucket_u8"))
 
 
 if __name__ == "__main__":

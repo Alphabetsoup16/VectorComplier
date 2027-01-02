@@ -78,6 +78,16 @@ See the [crate map](../crates/README.md) for ownership, entry points and tests. 
 
 ---
 
+## Declarative Arena Contracts & Z3 Contract-CEGAR (`v6.18.0`)
+
+The zero-ML module [`sdk/python/vectorcompiler/arena_contracts.py`](../sdk/python/vectorcompiler/arena_contracts.py) pairs `ArenaMicroIRSpec` with declarative postconditions (`ArenaContract`) and bounded Z3 `BitVec(32)` verification (`verify_arena_contract_z3`):
+
+- **Probe-first rejection screening:** deterministic concrete probes run once as a cheap pre-filter before symbolic solving. A `sat` hit returns immediately with `method="concrete_probe_screen"` and `fallback_reason=None`. Clean screens continue through all Z3 symbolic checks unchanged and are reused without re-running on symbolic fallback (`f32_or_concrete_only`, `z3_not_installed`, `sym_eval_unsupported`, `unroll_incomplete`, `clause_unencodable`, `z3_witness_unconfirmed`, `z3_timeout`, `z3_unknown`).
+- **Element-type and signature guards:** `validate_contract_for_output_mode` checks output mode, input arity, and element type (`CLAUSE_ELEM_TYPES`).
+- **Honest proof scopes and receipts:** `execute_and_attest_arena` records `formal_proven`, `property_and_example_checked`, `inferred_contract_proven`, or `example_checked` along with explicit receipt fields (`smtMaxLen`, `smtMethod`, `smtFallbackReason`, `checkedRepresentation`, and `contractPreconditions`). See [`examples/contract_cegar_demo.py`](../examples/contract_cegar_demo.py) for a runnable end-to-end example.
+
+---
+
 ## Drop-In Executable Head Architecture
 
 Beyond the standalone Rust compiler, the Python SDK (`sdk/python/vectorcompiler/`) packages a standardized 4-component executable head (`schemas/executable_head_spec_v1.schema.json`, [`docs/EXECUTABLE_HEAD_SPEC.md`](EXECUTABLE_HEAD_SPEC.md)) occupying **`0.30%–0.38%`** of backbone parameters (`Qwen3-4B`: `15.34M` / `30.7 MB`; `Llama-3.1-8B`: `24.13M` / `50.05 MB`; `Qwen3-14B`: `53.20M` / `114.44 MB`):

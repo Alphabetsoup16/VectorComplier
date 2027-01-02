@@ -21,9 +21,28 @@ pip install "vectorcompiler[mlx]"
 
 ## Current release (`v6.18.0`)
 
-Current release `v6.18.0` adds declarative Arena postcondition contracts (`vectorcompiler.arena_contracts`), the Z3 `BitVec(32)` Contract-CEGAR verifier with explicit `max_len`, `fallback_reason`, and `checked_representation` metadata, `PROOF_SCOPE_INFERRED_CONTRACT_PROVEN` receipt attestation, `examples/contract_cegar_demo.py`, and the hardened `ArenaMicroIR` parser (`pre_stmts`, guarded loops, swaps, slice bounds, local-`m` handling, and `_expr_uses_local`), alongside the pinned Direct Arena v3 (`Qwen3-14B`) calibrated 3-head consensus ensemble.
+Current release `v6.18.0` adds declarative Arena postcondition contracts (`vectorcompiler.arena_contracts`), the Z3 `BitVec(32)` Contract-CEGAR verifier with probe-first concrete rejection screening (`use_probe_screen=True`, deduplicated symbolic fallback), element-type clause validation (`CLAUSE_ELEM_TYPES`), explicit `max_len`, `fallback_reason`, and `checked_representation` metadata, `PROOF_SCOPE_INFERRED_CONTRACT_PROVEN` receipt attestation, `examples/contract_cegar_demo.py`, and the hardened `ArenaMicroIR` parser (`pre_stmts`, guarded loops, swaps, slice bounds, local-`m` handling, and `_expr_uses_local`), alongside the pinned Direct Arena v3 (`Qwen3-14B`) calibrated 3-head consensus ensemble.
 
-See [`examples/verified_pipeline_demo.py`](../../examples/verified_pipeline_demo.py) for the 4-stage Stateful & Multi-Input Telemetry & SLA Pipeline (`validate`, `baseline_drift`, `sort_spikes`, `sla_summary`; `1,387 B` total, `0` imports).
+```python
+from vectorcompiler import ArenaContract, verify_arena_contract_z3
+from vectorcompiler.arena_micro_ir import parse_python_arena_ir
+
+spec, err = parse_python_arena_ir(
+    "def kernel(a, n):\n    out = []\n    for i in range(n):\n        if a[i] >= 0:\n            out.append(a[i])\n    return len(out)\n",
+    "i32",
+    "slice",
+    out_elem_type="i32",
+)
+assert spec is not None and err == "ok"
+ver = verify_arena_contract_z3(
+    spec,
+    ArenaContract(clauses=({"kind": "non_negative"},)),
+    max_len=3,
+)
+print(ver["status"], ver["method"], ver["fallback_reason"])
+```
+
+See [`examples/contract_cegar_demo.py`](../../examples/contract_cegar_demo.py) for the zero-LLM Contract-CEGAR bounded sort demo and [`examples/verified_pipeline_demo.py`](../../examples/verified_pipeline_demo.py) for the 4-stage Stateful & Multi-Input Telemetry & SLA Pipeline (`validate`, `baseline_drift`, `sort_spikes`, `sla_summary`; `1,387 B` total, `0` imports).
 
 ## Quick Start
 
