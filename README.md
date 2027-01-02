@@ -1,21 +1,18 @@
 # VectorCompiler
 
-[![VectorCompiler. From a prompt to a program. WebAssembly with zero source-code tokens.](docs/assets/social-preview.png)](https://alphabetsoup16.github.io/VectorComplier/#results)
+[![VectorCompiler. From a prompt to a program. WebAssembly with zero source-code tokens.](docs/assets/social-preview.png)](https://alphabetsoup16.github.io/VectorComplier/#demo)
 
 **An execution model chooses operations directly.** VectorCompiler turns them into runnable WebAssembly (Wasm), skipping the step of writing source code token by token.
 
-[**Try the demo →**](https://alphabetsoup16.github.io/VectorComplier/#payroll) · [Compare results](https://alphabetsoup16.github.io/VectorComplier/#results) · [Quickstart](#try-the-compiler) · [Python SDK](sdk/python/README.md) · [Models](https://huggingface.co/swolf616/vectorcompiler)
+[**Try the demo →**](https://alphabetsoup16.github.io/VectorComplier/#demo) · [Compare results](https://alphabetsoup16.github.io/VectorComplier/#results) · [Quickstart](#try-the-compiler) · [Python SDK](sdk/python/README.md) · [Models](https://huggingface.co/swolf616/vectorcompiler)
 
-## What changes when you skip source code?
+## Will the show make money?
 
-[**Try a paycheck calculation →**](https://alphabetsoup16.github.io/VectorComplier/#studio) The rule is **hours × rate + bonus**.
+[Sell tickets in the browser →](https://alphabetsoup16.github.io/VectorComplier/#demo) Tickets cost $25 and the concert costs $1,500. Sell 50 seats and you lose $250. Sell 60 and you break even. Sell all 100 and you make $1,000.
 
-| Python generation | Direct Wasm |
-| --- | --- |
-| Complete a supplied `return` with `x * y + z` | Select multiply and add, then compile |
-| Five generated text tokens | **Zero source-code tokens** |
+We gave Qwen3-4B the same rule twice. With a Python function started for it, the model completed `return` with `x * y - z`. With an execution head, it chose multiply and subtract. Our compiler produced a **46-byte Wasm program with zero source-code tokens**.
 
-Both programs can run again without another model call. Skipping source generation can save time and output charges on **new builds**.
+[Compare the outputs](https://alphabetsoup16.github.io/VectorComplier/#how) · [Inspect the recording](docs/recordings.js) · [How we checked all 101 ticket counts](docs/SITE.md)
 
 <details>
 <summary>Estimate the output charges for your workload</summary>
@@ -24,100 +21,22 @@ If you pay by generated text token, estimate the source-code charge you could av
 
 `new builds × average source tokens per build × price per million tokens ÷ 1,000,000`
 
-For a million completions like the five-token example, that’s five million tokens. At an illustrative $10 per million, the source text alone would cost $50. Running one saved program a million times adds no generation charge on either path.
+For a million completions like this five-token Python expression, that’s five million tokens. At an illustrative $10 per million, the source text alone would cost $50. Running one saved program a million times adds no generation charge on either path.
 
 The model still reads the prompt and selects instructions. Compare total costs including inference, compilation, testing and retries.
 
 </details>
 
-<details>
-<summary>More examples and Python inspection</summary>
-
-## Run the same calculation in Wasm and Python
-
-[Service credits](https://alphabetsoup16.github.io/VectorComplier/#pipeline) and [invoice discounts](https://alphabetsoup16.github.io/VectorComplier/#demo) are prepared WebAssembly examples. The [payroll demo](https://alphabetsoup16.github.io/VectorComplier/#payroll) combines five recorded model outputs with a handwritten Wasm loop.
-
-Run the same 4-stage pipeline locally with native Ed25519 `DSSEv1` receipts and zero-ambient `.component.wasm` export:
-
-```sh
-MANIFOLD_BIN="$PWD/target/release/manifold" python3 examples/verified_pipeline_demo.py
-```
-
-Current release `v6.17.0` pairs the extended `ArenaMicroIRSpec` (dual inputs, scratch memory, nested loops, and 5-band 320 B `0xA5` canary guards) with capability-scoped host import checks and honest Ed25519 `DSSEv1` provenance receipts. `main` additionally includes the hardened stateful/multi-input `ArenaMicroIR` parser from PR #117 (`pre_stmts`, guarded loops, swaps, and slice bounds).
-
-For single-function decompilation, supported modules can be inspected as Python **after** compilation:
-
-```sh
-manifold decompile --wasm module.wasm --export run --lang python
-```
-
-```python
-def run(a: int, b: int, c: int) -> int:
-    return (a * b) + c
-```
-
-More complex modules can produce pseudocode that needs editing. Decompilation cannot restore original names or comments.
-
-</details>
-
-<details>
-<summary>How the execution head works</summary>
-
-## From a request to an answer
-
-1. A language model reads a request like [“Compute i32 317 * 241 + 19.”](benchmarks/research_v1/pilot_120/prompts.jsonl#L7)
-2. The **execution head**, a trained part of the model, reads the model’s internal state and selects [instructions](docs/PROGRAM_IR.md) such as multiply and add.
-3. VectorCompiler’s Rust code builds a WebAssembly (Wasm) file. [Wasmtime](https://wasmtime.dev/) runs it with a work limit.
-
-VectorCompiler can [optimize supported programs](docs/MANIFOLD_MCP.md) and prove the optimized version behaves like the original. Tests check the output against your examples.
-
-[Architecture](docs/ARCHITECTURE.md) · [Rust crate map](crates/README.md) · [Model components](docs/EXECUTABLE_HEAD_SPEC.md) · [Inference](docs/MLX_AND_LATENT_SEARCH.md) · [Local model setup](docs/LOCAL_LLM_RUNTIME.md)
-
-</details>
-
 ## Try the compiler
 
-Install Git, Rust via rustup, Python 3.10+, Z3 and the Wasmtime CLI.
+Download the [concert program](https://alphabetsoup16.github.io/VectorComplier/#how) and run it with [Wasmtime](https://wasmtime.dev/). Pass the number of tickets sold, the ticket price and the cost of the show.
 
 ```sh
-git clone https://github.com/Alphabetsoup16/VectorComplier.git
-cd VectorComplier
-cargo build --release --locked --bin manifold --bin vectorc
-python3 scripts/demo_wasmtime.py --fast --out mul-add.wasm
-
-wasmtime --invoke run mul-add.wasm 8 6 2
-# 50
-wasmtime --invoke run mul-add.wasm 12 6 2
-# 74
+wasmtime --invoke run concert.wasm 80 25 1500
+# 500
 ```
 
-The [fast demo](scripts/demo_wasmtime.py) uses five examples instead of model inference. Look for `equivalent=True` and check the mode. `synthesized` means the compiler found a candidate. `ref_ir` means it used the built-in reference. Z3 checks equivalence to that reference under 32-bit integer arithmetic.
-
-<details>
-<summary>Use the CLI or connect an agent</summary>
-
-### Give an agent one calculation
-
-How many switches changed between two readings? Each bit represents one switch.
-Compare two pairs of readings in a single call.
-
-```sh
-./target/release/manifold solve 'Count the differing bits between x and y' \
-  --input '[[215,107],[7,7]]' --json
-# result: [5, 0]
-```
-
-This example runs a known operation in Wasmtime. It needs no weights. Start with
-`manifold doctor --json` to inspect your installation or
-[connect an agent with a compact tool menu](docs/MANIFOLD_MCP.md#start-here-for-agents).
-
-For a loop over text, fee calculations and cached permission checks, run [the SDK examples](examples/real_world_workflows.py) from the same directory.
-
-```sh
-MANIFOLD_BIN="$PWD/target/release/manifold" python3 examples/real_world_workflows.py
-```
-
-</details>
+[Local setup](docs/DEVELOPMENT.md) · [CLI and MCP](docs/MANIFOLD_MCP.md) · [Architecture](docs/ARCHITECTURE.md) · [Model components](docs/EXECUTABLE_HEAD_SPEC.md)
 
 ## How well does the model work?
 

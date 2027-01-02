@@ -6,4 +6,4 @@ The [local workflow example](real_world_workflows.py) exercises a fee kernel, li
 
 The [multi-tenant serving simulation](vllm_sglang_multi_tenant_demo.py) shows hidden-state capture, tenant-scoped reuse and fallback. It uses NumPy and simulated serving hooks.
 
-For the interactive browser demo, visit [GitHub Pages](https://alphabetsoup16.github.io/VectorComplier/#pipeline). For test fixtures and measured results, see [benchmarks](../benchmarks/README.md).
+For the interactive browser demo, visit [GitHub Pages](https://alphabetsoup16.github.io/VectorComplier/#demo). For test fixtures and measured results, see [benchmarks](../benchmarks/README.md).
