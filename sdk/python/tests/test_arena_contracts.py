@@ -327,9 +327,63 @@ class ArenaContractsTests(unittest.TestCase):
         for label, gold_spec, bad_spec, contract in cases:
             v_ok = verify_arena_contract_z3(gold_spec, contract, max_len=3)
             self.assertIn(v_ok["status"], ("unsat_bounded", "concrete_passed"), (label, v_ok))
+            self.assertEqual(v_ok["max_len"], 3, (label, v_ok))
+            self.assertEqual(v_ok["preconditions"], list(contract.preconditions), (label, v_ok))
+            if v_ok["status"] == "unsat_bounded":
+                self.assertEqual(v_ok["method"], "z3_bv32", (label, v_ok))
+                self.assertEqual(
+                    v_ok["checked_representation"], "arena_micro_ir_bv32", (label, v_ok)
+                )
+                self.assertIsNone(v_ok["fallback_reason"], (label, v_ok))
+            else:
+                self.assertEqual(v_ok["method"], "concrete_25", (label, v_ok))
+                self.assertEqual(
+                    v_ok["checked_representation"], "arena_micro_ir_concrete_25", (label, v_ok)
+                )
+                self.assertIsNotNone(v_ok["fallback_reason"], (label, v_ok))
+
             v_bad = verify_arena_contract_z3(bad_spec, contract, max_len=3)
             self.assertEqual(v_bad["status"], "sat", (label, v_bad))
             self.assertIn("violated_clause", v_bad)
+            self.assertEqual(v_bad["max_len"], 3, (label, v_bad))
+            self.assertEqual(v_bad["preconditions"], list(contract.preconditions), (label, v_bad))
+            if v_bad["method"] == "z3_bv32":
+                self.assertEqual(
+                    v_bad["checked_representation"], "arena_micro_ir_bv32", (label, v_bad)
+                )
+                self.assertIsNone(v_bad["fallback_reason"], (label, v_bad))
+            else:
+                self.assertEqual(
+                    v_bad["checked_representation"], "arena_micro_ir_concrete_25", (label, v_bad)
+                )
+                self.assertIsNotNone(v_bad["fallback_reason"], (label, v_bad))
+
+    def test_concrete_f32_fallback_metadata(self) -> None:
+        f32_spec = ArenaMicroIRSpec(
+            elem_type="f32",
+            output_mode="scalar",
+            ret_type="f32",
+            n_scalars=0,
+            out_elem_type="f32",
+            record_types=(),
+            early_returns=(),
+            vars=(),
+            passes=(ArenaPass(start=0, end_offset=0, body=()),),
+            return_expr=0.0,
+        )
+        ok, err = validate_arena_micro_ir(f32_spec)
+        self.assertTrue(ok, err)
+        contract = ArenaContract(
+            preconditions=("s0_non_negative",),
+            clauses=({"kind": "non_negative"},),
+        )
+        verdict = verify_arena_contract_z3(f32_spec, contract, max_len=3)
+        self.assertEqual(verdict["status"], "concrete_passed")
+        self.assertEqual(verdict["method"], "concrete_25")
+        self.assertEqual(verdict["max_len"], 3)
+        self.assertEqual(verdict["preconditions"], ["s0_non_negative"])
+        self.assertEqual(verdict["checked_representation"], "arena_micro_ir_concrete_25")
+        self.assertEqual(verdict["fallback_reason"], "f32_or_concrete_only")
 
     def test_local_m_variable_without_second_input_and_undefined_m_rejected(self) -> None:
         code = (
@@ -437,13 +491,26 @@ class ArenaContractsTests(unittest.TestCase):
             )
             self.assertTrue(r_caller["ok"], r_caller)
             self.assertTrue(r_caller["verification"]["ok"])
-            v_status = r_caller["contract_verdict"]["status"]
+            v_caller = r_caller["contract_verdict"]
+            v_status = v_caller["status"]
             want_caller_scope = (
                 PROOF_SCOPE_FORMAL_PROVEN
                 if v_status == "unsat_bounded"
                 else PROOF_SCOPE_PROPERTY_AND_EXAMPLE_CHECKED
             )
             self.assertEqual(r_caller["proof_scope"], want_caller_scope)
+            caller_body = r_caller["verification"]["payload"]
+            self.assertEqual(caller_body["smtMaxLen"], 3)
+            self.assertEqual(caller_body["smtMethod"], v_caller["method"])
+            self.assertEqual(caller_body["smtFallbackReason"], v_caller["fallback_reason"])
+            self.assertEqual(caller_body["contractPreconditions"], list(contract.preconditions))
+            self.assertEqual(
+                caller_body["checkedRepresentation"], v_caller["checked_representation"]
+            )
+            if v_status == "unsat_bounded":
+                self.assertEqual(caller_body["smtMethod"], "z3_bv32")
+                self.assertIsNone(caller_body["smtFallbackReason"])
+                self.assertEqual(caller_body["checkedRepresentation"], "arena_micro_ir_bv32")
 
             r_inf = execute_and_attest_arena(
                 mc,

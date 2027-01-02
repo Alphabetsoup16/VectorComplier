@@ -4,6 +4,14 @@ All notable changes to VectorCompiler (`manifold` + `vectorc` + `vectorcompiler`
 
 ## [Unreleased]
 
+## [6.18.0] - 2027-01-01
+
+- Added declarative Arena postcondition contracts (`vectorcompiler.arena_contracts`: `ArenaContract`, `validate_contract_for_output_mode`, `parse_inferred_contract_json`) and the Z3 `BitVec(32)` Contract-CEGAR verifier (`verify_arena_contract_z3`) with tuple-normalized concrete fallback and explicit `max_len`, `preconditions`, `checked_representation`, and `fallback_reason` metadata (`f32_or_concrete_only`, `z3_not_installed`, `sym_eval_unsupported`, `unroll_incomplete`, `clause_unencodable`, `z3_witness_unconfirmed`, `z3_timeout`, `z3_unknown`) (#125).
+- Added `PROOF_SCOPE_INFERRED_CONTRACT_PROVEN` (strictly ordered between `example_checked` and `property_and_example_checked` / `formal_proven`) and recorded `smtMaxLen`, `smtMethod`, `smtFallbackReason`, `contractPreconditions`, and `checkedRepresentation` inside signed `DSSEv1` Arena receipts when a contract is verified (#125).
+- Added `examples/contract_cegar_demo.py` demonstrating a zero-LLM Contract-CEGAR loop over `ArenaMicroIR` (#125).
+- Hardened the `ArenaMicroIR` Python parser with `pre_stmts`, guarded loops, swaps, slice bounds (#117), local-`m` variable support without requiring a second input, and `_expr_uses_local` validation checks (#125).
+- Refreshed the public site demo with a single recorded concert program, runnable Python counterpart, and paired build-time presentation (#118, #119, #120, #121, #123, #124).
+
 ## [6.17.0] - 2027-01-01
 
 - Extended `ArenaMicroIRSpec` inside a single 64 KiB Wasm page with dual inputs (`IN2_BASE=8256`), mutable scratch memory (`SCRATCH_BASE=12288`, `MAX_SCRATCH_ELEMS=256`), 5-band `0xA5` canary guards (320 bytes), depth-2 nested loops, and widened AST/pass limits (`MAX_VARS=20`, `MAX_PASSES=6`, `MAX_IF_DEPTH=6`, `MAX_AST_NODES=384`, `MAX_INNER_STEPS=256`) (#113).
