@@ -22,6 +22,12 @@ if TYPE_CHECKING:
     from .arena_consensus import load_arena_direct_v2_consensus as load_arena_direct_v2_consensus
     from .arena_consensus import load_arena_direct_v3_checkpoint as load_arena_direct_v3_checkpoint
     from .arena_consensus import load_arena_direct_v3_consensus as load_arena_direct_v3_consensus
+    from .arena_contracts import ArenaContract as ArenaContract
+    from .arena_contracts import parse_inferred_contract_json as parse_inferred_contract_json
+    from .arena_contracts import (
+        validate_contract_for_output_mode as validate_contract_for_output_mode,
+    )
+    from .arena_contracts import verify_arena_contract_z3 as verify_arena_contract_z3
     from .arena_direct_v2 import DIRECT_MAX_SEQ_LEN as DIRECT_MAX_SEQ_LEN
     from .arena_direct_v2 import DIRECT_VOCAB as DIRECT_VOCAB
     from .arena_direct_v2 import DIRECT_VOCAB_SIZE as DIRECT_VOCAB_SIZE
@@ -257,6 +263,9 @@ if TYPE_CHECKING:
         DSSE_VERIFIED_HOSTED_MODULE_PAYLOAD_TYPE as DSSE_VERIFIED_HOSTED_MODULE_PAYLOAD_TYPE,
     )
     from .verified_arena import (
+        PROOF_SCOPE_INFERRED_CONTRACT_PROVEN as PROOF_SCOPE_INFERRED_CONTRACT_PROVEN,
+    )
+    from .verified_arena import (
         execute_and_attest_hosted_module as execute_and_attest_hosted_module,
     )
     from .verified_arena import inspect_wasm_imports as inspect_wasm_imports
@@ -296,6 +305,7 @@ _EXPORTS = {
     "AdaptiveDraftController": "adaptive_spec",
     "AgentPreset": "launch",
     "AlignedResultProjector": "latent_gate",
+    "ArenaContract": "arena_contracts",
     "ArenaDirectV2Program": "arena_direct_v2",
     "ArenaDirectV3Program": "arena_direct_v3",
     "ArenaProgram": "exec14b",
@@ -363,6 +373,7 @@ _EXPORTS = {
     "DSSE_VERIFIED_HOSTED_MODULE_PAYLOAD_TYPE": "verified_arena",
     "PROOF_SCOPE_EXAMPLE_CHECKED": "verified_arena",
     "PROOF_SCOPE_FORMAL_PROVEN": "verified_arena",
+    "PROOF_SCOPE_INFERRED_CONTRACT_PROVEN": "verified_arena",
     "PROOF_SCOPE_PROPERTY_AND_EXAMPLE_CHECKED": "verified_arena",
     "PROOF_SCOPE_STRENGTH": "verified_arena",
     "MlxQwenResidualBackend": "mlx_runtime",
@@ -486,6 +497,7 @@ _EXPORTS = {
     "mine_macro_motifs": "decomposer",
     "normalize_i32_public_case": "trace_repair",
     "pack_ternary_2bit": "ternary",
+    "parse_inferred_contract_json": "arena_contracts",
     "parse_stage_specs_json": "dag_outliner",
     "proof_scope_satisfies": "verified_arena",
     "quantize_absmean_ternary": "ternary",
@@ -505,9 +517,11 @@ _EXPORTS = {
     "unpack_ternary_2bit": "ternary",
     "validate_arena_micro_ir": "arena_micro_ir",
     "validate_composition_edge": "composition_diag",
+    "validate_contract_for_output_mode": "arena_contracts",
     "validate_direct_v2": "arena_direct_v2",
     "validate_direct_v3": "arena_direct_v3",
     "validate_import_allowlist": "verified_arena",
+    "verify_arena_contract_z3": "arena_contracts",
     "verify_arena_dag_receipt": "verified_arena",
     "verify_arena_receipt": "verified_arena",
     "verify_component_receipt": "verified_arena",

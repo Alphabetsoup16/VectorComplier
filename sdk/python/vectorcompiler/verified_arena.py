@@ -18,6 +18,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .arena_contracts import (
+    ArenaContract,
+    validate_contract_for_output_mode,
+    verify_arena_contract_z3,
+)
 from .arena_micro_ir import (
     MAX_OUT_ELEMS,
     ArenaMicroIRSpec,
@@ -29,13 +34,15 @@ from .arena_micro_ir import (
 from .native_accel import AccelBackend, _try_import_native, has_native_ed25519
 
 PROOF_SCOPE_EXAMPLE_CHECKED = "example_checked"
+PROOF_SCOPE_INFERRED_CONTRACT_PROVEN = "inferred_contract_proven"
 PROOF_SCOPE_PROPERTY_AND_EXAMPLE_CHECKED = "property_and_example_checked"
 PROOF_SCOPE_FORMAL_PROVEN = "formal_proven"
 
 PROOF_SCOPE_STRENGTH: dict[str, int] = {
     PROOF_SCOPE_EXAMPLE_CHECKED: 1,
-    PROOF_SCOPE_PROPERTY_AND_EXAMPLE_CHECKED: 2,
-    PROOF_SCOPE_FORMAL_PROVEN: 3,
+    PROOF_SCOPE_INFERRED_CONTRACT_PROVEN: 2,
+    PROOF_SCOPE_PROPERTY_AND_EXAMPLE_CHECKED: 3,
+    PROOF_SCOPE_FORMAL_PROVEN: 4,
 }
 
 DSSE_VERIFIED_ARENA_PAYLOAD_TYPE = "application/vnd.vectorcompiler.verified-arena.v1+json"
@@ -560,6 +567,9 @@ def execute_and_attest_arena(
         Sequence[tuple[str, Callable[[Callable[..., dict[str, Any]]], bool | tuple[bool, str]]]]
         | None
     ) = None,
+    contract: ArenaContract | None = None,
+    contract_mode: str = "caller",
+    contract_max_len: int = 3,
     spec_label: str = "",
     host_policy: str = "pure_arena_no_imports",
     cache: VerifiedArenaCache | None = None,
@@ -573,18 +583,61 @@ def execute_and_attest_arena(
     prop_list = list(properties or ())
     if not case_list:
         raise ValueError("empty_cases")
+    if contract_mode not in ("caller", "inferred"):
+        raise ValueError(f"invalid_contract_mode:{contract_mode}")
     ok_ir, err_ir = validate_arena_micro_ir(spec)
     if not ok_ir:
         raise ValueError(f"invalid_arena_ir:{err_ir}")
+
+    contract_verdict: dict[str, Any] | None = None
+    if contract is not None:
+        ok_cm, err_cm = validate_contract_for_output_mode(
+            contract,
+            spec.output_mode,
+            has_second_input=spec.has_second_input,
+        )
+        if not ok_cm:
+            raise ValueError(f"invalid_contract_for_spec:{err_cm}")
+        contract_verdict = verify_arena_contract_z3(spec, contract, max_len=contract_max_len)
+        c_status = contract_verdict.get("status")
+        if c_status == "sat":
+            return {
+                "ok": False,
+                "error": f"contract_violated:{contract_verdict.get('violated_clause')}",
+                "proof_scope": None,
+                "ir_sha256": None,
+                "wasm_sha256": None,
+                "cases_passed": 0,
+                "cases_total": len(case_list),
+                "properties_passed": 0,
+                "properties_total": len(prop_list),
+                "all_isolation_ok": False,
+                "results": [],
+                "property_results": [],
+                "contract_verdict": contract_verdict,
+                "envelope": None,
+                "verification": None,
+            }
+        if c_status == "unsat_bounded":
+            proof_scope = (
+                PROOF_SCOPE_FORMAL_PROVEN
+                if contract_mode == "caller"
+                else PROOF_SCOPE_INFERRED_CONTRACT_PROVEN
+            )
+        elif c_status == "concrete_passed":
+            proof_scope = PROOF_SCOPE_PROPERTY_AND_EXAMPLE_CHECKED
+        else:
+            raise ValueError(f"unexpected_contract_status:{c_status}")
+    else:
+        proof_scope = (
+            PROOF_SCOPE_PROPERTY_AND_EXAMPLE_CHECKED if prop_list else PROOF_SCOPE_EXAMPLE_CHECKED
+        )
 
     mod = lower_arena_micro_ir_module(spec)
     ir_bytes = json.dumps(mod, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ir_sha = _sha256_hex(ir_bytes)
     wasm_bytes = bytes(AccelBackend(client=mc).compile_wasm(mod))
     wasm_sha = _sha256_hex(wasm_bytes)
-    proof_scope = (
-        PROOF_SCOPE_PROPERTY_AND_EXAMPLE_CHECKED if prop_list else PROOF_SCOPE_EXAMPLE_CHECKED
-    )
 
     all_iso = True
     exec_count = 0
@@ -681,6 +734,11 @@ def execute_and_attest_arena(
             "allCasesPassed": True,
             "allIsolationOk": all_iso,
         }
+        if contract is not None and contract_verdict is not None:
+            payload_body["contractSha256"] = contract.sha256()
+            payload_body["contractMode"] = contract_mode
+            payload_body["contractStatus"] = contract_verdict.get("status")
+            payload_body["contractMethod"] = contract_verdict.get("method")
         raw_payload = json.dumps(payload_body, sort_keys=True, separators=(",", ":")).encode(
             "utf-8"
         )
@@ -706,12 +764,15 @@ def execute_and_attest_arena(
             f":b={int(spec.has_second_input)}:{spec.b_elem_type}"
             f":s={spec.scratch_len}:{spec.scratch_elem_type}"
         )
+        verifier_obj: dict[str, Any] = {
+            "cases": case_list,
+            "properties": [name for name, _ in prop_list],
+        }
+        if contract is not None:
+            verifier_obj["contract_sha256"] = contract.sha256()
+            verifier_obj["contract_mode"] = contract_mode
         verifier_digest = _sha256_hex(
-            json.dumps(
-                {"cases": case_list, "properties": [name for name, _ in prop_list]},
-                sort_keys=True,
-                default=str,
-            ).encode("utf-8")
+            json.dumps(verifier_obj, sort_keys=True, default=str).encode("utf-8")
         )
         ckey = cache.make_cache_key(
             spec_label or ir_sha,
@@ -746,6 +807,7 @@ def execute_and_attest_arena(
         "all_isolation_ok": all_iso,
         "results": results,
         "property_results": prop_results,
+        "contract_verdict": contract_verdict,
         "envelope": envelope,
         "verification": verification,
     }
@@ -1711,6 +1773,7 @@ __all__ = [
     "DSSE_VERIFIED_HOSTED_MODULE_PAYLOAD_TYPE",
     "PROOF_SCOPE_EXAMPLE_CHECKED",
     "PROOF_SCOPE_FORMAL_PROVEN",
+    "PROOF_SCOPE_INFERRED_CONTRACT_PROVEN",
     "PROOF_SCOPE_PROPERTY_AND_EXAMPLE_CHECKED",
     "PROOF_SCOPE_STRENGTH",
     "CachedArenaArtifact",
