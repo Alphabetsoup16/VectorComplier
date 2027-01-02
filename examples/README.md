@@ -1,6 +1,6 @@
 # SDK examples
 
-The [4-stage stateful verified Telemetry & SLA pipeline](verified_pipeline_demo.py) chains `Result<i32, i32> -> multi-input baseline_drift (a, b, s0) -> scratch sort_spikes (buf + while_inner) -> record<4xi32>` with bit-for-bit Python parity checks, 5-band `0xA5` memory canary verification (`320/320` on extended stages), native Ed25519 `DSSEv1` DAG receipts, tamper rejection, and zero-ambient `.component.wasm` export.
+The [4-stage stateful Telemetry & SLA pipeline](verified_pipeline_demo.py) chains `validate` (`Result<i32, i32>`) -> `baseline_drift` (multi-input `(a, b, s0)`) -> `sort_spikes` (mutable scratch `buf` + bounded `while_inner`) -> `sla_summary` (`record<4xi32>`) at `1,387 B` total with `0` host imports. It exercises the `v6.17.0` extended `ArenaMicroIRSpec` (dual inputs, scratch memory, nested loops, and 5-band `320 B` `0xA5` memory canary verification on extended stages), bit-for-bit Python parity checks, capability-scoped host import checks, honest Ed25519 `DSSEv1` provenance receipts, 1-bit tamper rejection, and zero-ambient `.component.wasm` export. `main` also includes the hardened stateful/multi-input `ArenaMicroIR` parser from PR #117 (`pre_stmts`, guarded loops, swaps, and slice bounds).
 
 The [local workflow example](real_world_workflows.py) exercises a fee kernel, linear-memory slice processing and a cached policy function. It uses local Manifold and the [Python SDK](../sdk/python/README.md).
 
