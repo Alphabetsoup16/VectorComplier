@@ -285,11 +285,7 @@ class ArenaContractsTests(unittest.TestCase):
         self.assertIsNone(c)
         self.assertIn("invalid_contract", err)
 
-        fenced = (
-            "```json\n"
-            '{"preconditions": [], "clauses": [{"kind": "non_decreasing"}]}\n'
-            "```"
-        )
+        fenced = '```json\n{"preconditions": [], "clauses": [{"kind": "non_decreasing"}]}\n```'
         c_ok, err_ok = parse_inferred_contract_json(fenced)
         self.assertIsNotNone(c_ok)
         self.assertEqual(err_ok, "ok")

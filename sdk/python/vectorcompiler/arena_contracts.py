@@ -697,9 +697,7 @@ def _z3_encode_clause(
                 if m_len > 0
                 else z3.BoolVal(False)
             )
-            sound_parts.append(
-                z3.Implies(z3.ULT(z3.BitVecVal(k, bw), ret_t), z3.And(in_a, in_b))
-            )
+            sound_parts.append(z3.Implies(z3.ULT(z3.BitVecVal(k, bw), ret_t), z3.And(in_a, in_b)))
         comp_parts = []
         for i in range(n_len):
             in_b = (
@@ -728,9 +726,7 @@ def _z3_encode_clause(
         for i in range(n_len):
             in_b = z3.Or(*[elems_b[j] == elems[i] for j in range(m_len)])
             first_i = (
-                z3.And(*[elems[p] != elems[i] for p in range(i)])
-                if i > 0
-                else z3.BoolVal(True)
+                z3.And(*[elems[p] != elems[i] for p in range(i)]) if i > 0 else z3.BoolVal(True)
             )
             terms.append(z3.If(z3.And(in_b, first_i), z1, z0))
         return ret_t == z3.Sum(terms)
@@ -859,9 +855,7 @@ def _z3_encode_clause(
         if spec.output_mode != "scalar":
             return None
         terms = [
-            z3.If(elems[i] == elems[j], z1, z0)
-            for i in range(n_len)
-            for j in range(i + 1, n_len)
+            z3.If(elems[i] == elems[j], z1, z0) for i in range(n_len) for j in range(i + 1, n_len)
         ]
         want_c = z3.Sum(terms) if terms else z0
         return ret_t == want_c
@@ -904,9 +898,7 @@ def _z3_encode_clause(
             return None
         lim = min(n_len, m_len)
         eq_c = (
-            z3.Sum([z3.If(elems[i] == elems_b[i], z1, z0) for i in range(lim)])
-            if lim > 0
-            else z0
+            z3.Sum([z3.If(elems[i] == elems_b[i], z1, z0) for i in range(lim)]) if lim > 0 else z0
         )
         ne_c = z3.BitVecVal(lim, bw) - eq_c
         return z3.And(ret_fs[0] == z3.BitVecVal(lim, bw), ret_fs[1] == eq_c, ret_fs[2] == ne_c)
@@ -1083,9 +1075,7 @@ def verify_arena_contract_z3(
                         iv = int(_mdl.eval(v, model_completion=True).as_long())
                         return iv if is_u8 else (iv - 0x100000000 if iv >= 0x80000000 else iv)
 
-                    w_arr: list[int | float] = [
-                        _to_i(el, spec.elem_type == "u8") for el in elems
-                    ]
+                    w_arr: list[int | float] = [_to_i(el, spec.elem_type == "u8") for el in elems]
                     w_b: list[int | float] | None = (
                         [_to_i(el, b_et == "u8") for el in elems_b] if use_b else None
                     )
