@@ -3,6 +3,8 @@ name: vc-maintain
 description: Implement, audit or test VectorCompiler Rust, Python, CLI, MCP or CI changes and review PRs. Use for code changes and regressions.
 ---
 
+For model or verifier changes, test a known program through each affected layer. Report the first failing stage and keep independent behavior checks separate from type checks and bounded proofs.
+
 Read the root AGENTS.md first. Check the remote, branch, open PRs and worktrees. Start from current main in an isolated worktree. Leave other agents’ jobs, caches and edits alone.
 
 1. Use crates/README.md to locate the owner. Reproduce the behavior with a focused test before changing the implementation. For parser and lowering changes use proptest for invariants and save a minimal regression case. Compare CLI, MCP and SDK behavior on the same inputs, including a rejection.

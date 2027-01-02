@@ -1,6 +1,6 @@
 # `vectorcompiler` Python SDK
 
-**Executable Models** for frozen open-weight LLMs: compile hidden states directly to verified **WebAssembly** with **`0` emitted code tokens**, formal **Z3** equivalence proofs, and sandboxed **Wasmtime** execution.
+Compile typed programs to WebAssembly and run them in Wasmtime. Direct execution heads can select programs with zero source-code tokens. The [contract example](../../examples/contract_cegar_demo.py) shows how to check a supplied program. Read each result with its assumptions and bounds.
 
 The core `vectorcompiler` package has **zero mandatory runtime dependencies** and connects cleanly to the `manifold` Rust MCP server, binary tensor channel (`manifold latent-server`), and constrained logit-masking oracle.
 
