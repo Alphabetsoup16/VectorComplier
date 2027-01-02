@@ -1009,14 +1009,16 @@ def verify_arena_contract_z3(
     *,
     max_len: int = 3,
     timeout_ms: int = 2500,
-    use_probe_screen: bool = True,
+    use_probe_screen: bool = False,
 ) -> dict[str, Any]:
     """Verify ``spec`` against ``contract`` using Z3 ``BitVec(32)`` with concrete fallback.
 
-    When ``use_probe_screen=True``, the existing deterministic concrete probes run once as a cheap
-    rejection screen before symbolic solving. A ``sat`` hit returns immediately with
-    ``method="concrete_probe_screen"`` and ``fallback_reason=None``. A clean screen continues
-    through all Z3 symbolic checks unchanged and is reused without re-running on symbolic fallback.
+    Direct bounded queries keep ``use_probe_screen=False`` by default so callers get exact
+    length-bounded semantics. Synthesis loops opt in (``use_probe_screen=True``) to run the
+    existing deterministic concrete probes once as a cheap rejection screen before symbolic
+    solving. A ``sat`` hit returns immediately with ``method="concrete_probe_screen"`` and
+    ``fallback_reason=None``. A clean screen continues through all Z3 symbolic checks unchanged
+    and is reused without re-running on symbolic fallback.
     """
     b_et = _effective_b_elem_type(spec)
     use_b = spec.has_second_input
@@ -1036,7 +1038,7 @@ def verify_arena_contract_z3(
         )
 
     probe_res: dict[str, Any] | None = None
-    if use_probe_screen and int(max_len) > 0:
+    if use_probe_screen:
         probe_res = _verify_contract_concrete(
             spec,
             contract,

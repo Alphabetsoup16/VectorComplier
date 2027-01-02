@@ -21,7 +21,7 @@ pip install "vectorcompiler[mlx]"
 
 ## Current release (`v6.18.0`)
 
-Current release `v6.18.0` adds declarative Arena postcondition contracts (`vectorcompiler.arena_contracts`), the Z3 `BitVec(32)` Contract-CEGAR verifier with probe-first concrete rejection screening (`use_probe_screen=True`, deduplicated symbolic fallback), element-type clause validation (`CLAUSE_ELEM_TYPES`), explicit `max_len`, `fallback_reason`, and `checked_representation` metadata, `PROOF_SCOPE_INFERRED_CONTRACT_PROVEN` receipt attestation, `examples/contract_cegar_demo.py`, and the hardened `ArenaMicroIR` parser (`pre_stmts`, guarded loops, swaps, slice bounds, local-`m` handling, and `_expr_uses_local`), alongside the pinned Direct Arena v3 (`Qwen3-14B`) calibrated 3-head consensus ensemble.
+Current release `v6.18.0` adds declarative Arena postcondition contracts (`vectorcompiler.arena_contracts`), the Z3 `BitVec(32)` Contract-CEGAR verifier with opt-in probe-first concrete rejection screening (`use_probe_screen=True` for synthesis loops, `False` by default for direct bounded queries, deduplicated symbolic fallback), element-type clause validation (`CLAUSE_ELEM_TYPES`), explicit `max_len`, `fallback_reason`, and `checked_representation` metadata, `PROOF_SCOPE_INFERRED_CONTRACT_PROVEN` receipt attestation, `examples/contract_cegar_demo.py`, and the hardened `ArenaMicroIR` parser (`pre_stmts`, guarded loops, swaps, slice bounds, local-`m` handling, and `_expr_uses_local`), alongside the pinned Direct Arena v3 (`Qwen3-14B`) calibrated 3-head consensus ensemble.
 
 ```python
 from vectorcompiler import ArenaContract, verify_arena_contract_z3
